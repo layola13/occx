@@ -443,8 +443,7 @@ let zstd_compress input =
   in
   blocks 0;
   let checksum =
-    Int64.logand (Int64.shift_right_logical (xxhash64 input) 11)
-      0xffffffffL
+    Int64.logand (xxhash64 input) 0xffffffffL
   in
   for i = 0 to 3 do
     Buffer.add_char buf
@@ -578,10 +577,9 @@ let repeat_advance state ~literal_length ~stored_value offset =
    input size in the frame header upstream emits). Trailing
    literals after the last match are the literals section
    remainder, not a sequence. *)
-let zstd_sequence_plan data =
+let zstd_sequence_plan_window ~window data =
   let tokens =
-    lz_parse ~window:(2 * 1024 * 1024) ~max_chain:64
-      ~max_length:131_075 data
+    lz_parse ~window ~max_chain:64 ~max_length:131_075 data
   in
   let sequences = ref [] in
   let literals = Buffer.create 256 in
@@ -596,6 +594,9 @@ let zstd_sequence_plan data =
           Buffer.clear literals)
     tokens;
   (List.rev !sequences, Buffer.contents literals)
+
+let zstd_sequence_plan data =
+  zstd_sequence_plan_window ~window:(2 * 1024 * 1024) data
 
 (* Estimated compressed size of a sequence plan: literals at
    face value (Huffman would only shrink them), each sequence

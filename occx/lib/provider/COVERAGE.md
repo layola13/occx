@@ -3407,3 +3407,24 @@ fields, ASCII JSON), headers (compat order, exclude-stream-
 fields, UA arch), retry (inner pre-head only, flags, shared
 with unauthorized recovery), login status/logout effects are
 ready; exec integration remains root wiring (#153).
+
+## Differential fix round 4 + pass 5 (2026-12-24, provider partition)
+
+Verdict counts: total 158, 一致 97 (91), 真不同 11 (17, net -6),
+版本漂移 11, blocked-live 39. Flips: #37 sentry/feedback
+rollout tar.gz + feedback ZIP, #39 prost unknown-field
+asymmetry, #43 zstd request compression (full sequence+Huffman
+encoder, reference-decoder verified), #86 WS zstd stream
+flush encoder, #95 cached-str packed inline, #100 blocking
+LRU guard/OnceLock. Turn-metadata payload completed to
+upstream declaration order with 8096-byte bound and whole-URL
+workspace fitting; exec_identity defaults and model-metadata
+warning supply verified against oracle mock (agent /root,
+distinct context_window_id, metadata booleans/stamp/model).
+Remaining true: #1/#7/#8/#153 root supply (UA suffix,
+thread_source/turn_trigger/sandbox, developer input, tool
+set, warning item render, final error event, compression
+gate pass-through), engine-bound #28/#53/#140/#141/#144/
+#151/#157 (sqrequest h2/TLS/header-order/capability frames).
+Build: provider selftest 155 checks pass; main.exe build
+blocked by tools/root WIP outside provider at pass time.

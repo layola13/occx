@@ -949,3 +949,41 @@ let should_fetch ~strategy ~cache_fresh =
   | In_memory | Offline -> false
   | Online -> true
   | Online_if_uncached -> not cache_fresh
+
+(* ---------- model metadata warning (turn_context.rs) ----------
+   maybe_emit_model_warnings_for_turn: a synthetic-origin
+   (fallback) model emits a Warning event before the turn;
+   exec --json renders it as an item.completed error item
+   (oracle capture item_0). Provider supply for the root
+   renderer: message, event JSON, and the catalog-membership
+   predicate that decides synthetic origin for a slug. *)
+
+let model_metadata_warning_message slug =
+  Printf.sprintf
+    "Model metadata for `%s` not found. Defaulting to fallback \
+     metadata; this can degrade performance and cause issues."
+    slug
+
+let model_metadata_warning_event_json ~item_id slug =
+  J.obj
+    [
+      ("type", J.str "item.completed");
+      ( "item",
+        J.obj
+          [
+            ("id", J.str item_id);
+            ("type", J.str "error");
+            ("message", J.str (model_metadata_warning_message slug));
+          ] );
+    ]
+
+(* Synthetic origin = slug absent from the resolved catalog
+   (bundled models.json merged with any remote refresh the
+   caller supplies as [catalog_slugs]). *)
+let model_origin_is_synthetic ~catalog_slugs slug =
+  not (List.mem slug catalog_slugs)
+
+let bundled_catalog_slugs () =
+  match bundled_models () with
+  | Ok models -> List.map (fun model -> model.slug) models
+  | Error _ -> []

@@ -5,10 +5,11 @@
    route_aware_client_pool/execution,native_roots,client_tls}.rs.
    Reuse: Codex_transport sqrequest sending engine (HTTP/1.1);
    policy/decision logic transcribed here. The zstd encoder is
-   Codex_compress (RLE/raw block choice + xxHash64 checksum +
-   sequence-plan semantics); upstream uses zstd level 3, so
-   bytes differ while the wire format and content-encoding
-   semantics match. *)
+   Codex_zstd_fse.zstd_compress_full (sequence blocks +
+   Huffman literals, activated fix round 4 after reference-
+   decoder verification); upstream uses zstd level 3, so
+   bytes differ while the wire format, ratio class and
+   content-encoding semantics match. *)
 
 module U = Codex_encoding_utilities
 module T = Codex_transport
@@ -17,10 +18,9 @@ module T = Codex_transport
 
 let xxhash64 = Codex_compress.xxhash64
 
-(* Frame encoder lives in Codex_compress (RLE/raw block choice
-   plus the sequence-plan semantics); this name is kept for
-   existing callers. *)
-let zstd_compress = Codex_compress.zstd_compress
+(* Frame encoder lives in Codex_zstd_fse (full sequence +
+   Huffman emission); this name is kept for existing callers. *)
+let zstd_compress = Codex_zstd_fse.zstd_compress_full
 
 (* ---------- request.rs prepare_body_for_send ---------- *)
 

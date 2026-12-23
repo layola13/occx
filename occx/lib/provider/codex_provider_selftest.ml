@@ -1259,6 +1259,313 @@ let () =
      && S.parent_death_signal_action (S.parent_death_signal_plan 42) 7
         = Some "SIGTERM");
 
+
+  check "zstd full frame compresses and stream flushes"
+    (let module Z = P.Codex_zstd_fse in
+     let json =
+       String.concat ""
+         (List.init 200 (fun i ->
+              Printf.sprintf
+                "{\"model\":\"gpt-mock\",\"input\":\"hello %d\",\"stream\":true},"
+                i))
+     in
+     let frame = Z.zstd_compress_full json in
+     let encoder = Z.zstd_stream_encoder_create () in
+     let first = Z.zstd_stream_encode encoder json in
+     let second = Z.zstd_stream_encode encoder json in
+     String.length frame < String.length json / 2
+     && String.sub frame 0 4 = "\x28\xb5\x2f\xfd"
+     && String.sub first 0 4 = "\x28\xb5\x2f\xfd"
+     && String.sub second 0 4 <> "\x28\xb5\x2f\xfd"
+     && String.length (Z.zstd_compress_full "") > 0);
+  check "rollout archive packing and retry"
+    (let module S = P.Codex_sentry_feedback in
+     let att filename content_type buffer =
+       { S.filename; content_type = Some content_type; buffer }
+     in
+     let jsonl = "{\"message\":\"old\"}\n{\"message\":\"more\"}\n" in
+     let rollouts =
+       {
+         S.selected_rollouts =
+           [
+             att "rollout-a.jsonl" "text/plain" jsonl;
+             att "run:notes.jsonl" S.rollout_content_type jsonl;
+           ];
+         rollout_images =
+           Some (att "images.db" "application/vnd.sqlite3" "image database");
+         rollout_omissions = None;
+       }
+     in
+     match
+       S.upload_rollouts ~event_id:"evt-1" ~paths:[] rollouts
+         ~max_bytes:(200 * 1024 * 1024)
+     with
+     | [ Ok archive ] ->
+         archive.S.filename = "rollouts.tar.gz"
+         && archive.S.content_type = Some "application/gzip"
+         && String.sub archive.S.buffer 0 2 = "\x1f\x8b"
+     | _ -> false);
+  check "feedback zip export budgets and names"
+    (let module S = P.Codex_sentry_feedback in
+     let dir = Filename.temp_file "occx-feedback-" "" in
+     Unix.unlink dir;
+     Unix.mkdir dir 0o755;
+     let path = Filename.concat dir "feedback.zip" in
+     let att filename buffer =
+       { S.filename; content_type = None; buffer }
+     in
+     let result =
+       S.save_feedback_archive ~path ~report:"{}"
+         ~attachments:
+           [
+             S.Archive_owned (att "../../same.log" "first");
+             S.Archive_owned (att "../../same.log" "second");
+           ]
+         ~rollouts:S.empty_feedback_rollouts
+         ~limits:S.default_archive_limits
+     in
+     let again =
+       S.save_feedback_archive ~path ~report:"{}" ~attachments:[]
+         ~rollouts:S.empty_feedback_rollouts
+         ~limits:S.default_archive_limits
+     in
+     result = Ok ()
+     && again = Error "feedback save path already exists"
+     && Sys.file_exists path);
+  check "exec identity defaults and execution metadata"
+    (let identity =
+       P.Codex_responses.exec_identity ~installation_id:"inst"
+         ~session_id:"thread-1" ~thread_id:"thread-1" ~turn_id:"turn-1"
+         ~window_number:0 ~context_window_id:"thread-1" ~agent_name:""
+     in
+     let _request, headers =
+       P.Codex_responses.assemble_exec_request ~identity
+         ~model:"gpt-mock"
+         ~input:[ P.Codex_responses.user_message "hi" ] ~tools:None
+     in
+     let tm = List.assoc "x-codex-turn-metadata" headers in
+     let contains sub =
+       let n = String.length tm and m = String.length sub in
+       let rec go i = i + m <= n && (String.sub tm i m = sub || go (i + 1)) in
+       go 0
+     in
+     identity.P.Codex_responses.agent_name = "/root"
+     && identity.P.Codex_responses.context_window_id <> "thread-1"
+     && contains "\"agent_name\":\"/root\""
+     && contains "\"auto_review_enabled\":false"
+     && contains "\"analytics_enabled\":true"
+     && contains "\"model\":\"gpt-mock\""
+     && contains "\"turn_started_at_unix_ms\":");
+  check "cached str packed inline and debug"
+    (let module C = P.Codex_json_cache_utilities in
+     let short = C.cached_str_of_string "\xc3\xa9" in
+     let long1 = C.cached_str_of_string "local message override" in
+     let long2 = C.cached_str_of_string "local message override" in
+     C.cached_str_is_inline short
+     && not (C.cached_str_is_inline long1)
+     && C.cached_str_shares_storage long1 long2
+     && C.cached_str_equal short (C.cached_str_of_string "\xc3\xa9")
+     && C.cached_str_debug (C.cached_str_of_string "a\x01b")
+        = "\"a\\u{1}b\"");
+  check "blocking lru guard and once init"
+    (let module C = P.Codex_json_cache_utilities in
+     let cache = C.blocking_lru_cache_new ~in_runtime:true 2 in
+     let calls = ref 0 in
+     let v1 =
+       C.blc_get_or_init cache "k" (fun () ->
+           incr calls;
+           41)
+     in
+     let v2 =
+       C.blc_get_or_init cache "k" (fun () ->
+           incr calls;
+           42)
+     in
+     let guard_ok =
+       match C.blc_blocking_lock cache with
+       | Some guard ->
+           C.blc_guard_release guard;
+           true
+       | None -> false
+     in
+     v1 = 41 && v2 = 41 && !calls = 1 && guard_ok
+     && C.blc_get cache "k" <> None);
+  check "prost unknown field retention asymmetry"
+    (let module W = P.Codex_cloud_wire_tcp_tunnel in
+     (* field 1 varint 150 (non-canonical spelling), unknown
+        field 100 varint 7, field 2 bytes "hi" *)
+     let wire = "\x08\x96\x81\x80\x80\x00\xa0\x06\x07\x12\x02hi" in
+     match W.pb_decode_fields wire with
+     | Ok fields ->
+         W.pb_reencode_raw fields = wire
+         && W.pb_reencode_typed ~known_tags:[ 1; 2 ] fields
+            = "\x08\x96\x01\x12\x02hi"
+         && List.length (W.pb_unknown_fields ~known_tags:[ 1; 2 ] fields)
+            = 1
+     | Error _ -> false);
+  check "model metadata warning supply"
+    (P.Codex_models.model_metadata_warning_message "gpt-mock"
+     = "Model metadata for `gpt-mock` not found. Defaulting to fallback \
+        metadata; this can degrade performance and cause issues."
+     && P.Codex_models.model_origin_is_synthetic
+          ~catalog_slugs:[ "gpt-5.5" ] "gpt-mock"
+     && not
+          (P.Codex_models.model_origin_is_synthetic
+             ~catalog_slugs:[ "gpt-5.5" ] "gpt-5.5"));
+
+  check "turn metadata workspace url fitting"
+    (let identity =
+       P.Codex_responses.exec_identity ~installation_id:"inst"
+         ~session_id:"s" ~thread_id:"t" ~turn_id:"turn"
+         ~window_number:0 ~context_window_id:"ctx" ~agent_name:"/root"
+     in
+     let long_url =
+       "https://example.invalid/" ^ String.make 9000 'a'
+     in
+     let workspaces =
+       J.obj
+         [
+           ( "/repo",
+             J.obj
+               [
+                 ( "associated_remote_urls",
+                   J.obj
+                     [
+                       ("origin", J.str "https://example.invalid/r.git");
+                       ("mirror", J.str long_url);
+                     ] );
+                 ("has_changes", J.bool true);
+               ] );
+         ]
+     in
+     let identity =
+       {
+         identity with
+         P.Codex_responses.metadata =
+           {
+             identity.P.Codex_responses.metadata with
+             P.Codex_responses.workspaces = Some workspaces;
+             predecessor_response_ids = Some [ "resp-1" ];
+           };
+       }
+     in
+     let json = P.Codex_responses.turn_metadata_json identity in
+     let contains sub =
+       let n = String.length json and m = String.length sub in
+       let rec go i = i + m <= n && (String.sub json i m = sub || go (i + 1)) in
+       go 0
+     in
+     String.length json <= 8096
+     && contains "\"origin\":\"https://example.invalid/r.git\""
+     && not (contains "mirror")
+     && not (contains "predecessor_response_ids"));
+  check "request compression gate"
+    (let provider =
+       P.Codex_provider_info.create_openai_provider ~version:"0" None
+     in
+     P.Codex_transport.responses_request_compression
+       ~enable_request_compression:true
+       ~auth:(Some P.Codex_auth.Chatgpt) ~provider
+     && not
+          (P.Codex_transport.responses_request_compression
+             ~enable_request_compression:true
+             ~auth:(Some P.Codex_auth.Api_key) ~provider)
+     && not
+          (P.Codex_transport.responses_request_compression
+             ~enable_request_compression:false
+             ~auth:(Some P.Codex_auth.Chatgpt) ~provider)
+     && not
+          (P.Codex_transport.responses_request_compression
+             ~enable_request_compression:true ~auth:None ~provider));
+
+  (* Differential dump hook: OCCX_PROVIDER_DUMP_DIR=<dir>
+     writes zstd one-shot/stream samples and a rollout
+     archive for reference-decoder verification (libzstd /
+     tarfile) outside the process. *)
+  (match Sys.getenv_opt "OCCX_PROVIDER_DUMP_DIR" with
+   | None -> ()
+   | Some dir ->
+       let write name contents =
+         let channel = open_out_bin (Filename.concat dir name) in
+         output_string channel contents;
+         close_out channel
+       in
+       let json =
+         String.concat ""
+           (List.init 500 (fun i ->
+                Printf.sprintf
+                  "{\"model\":\"gpt-mock\",\"input\":\"hello %d\",\"stream\":true},"
+                  i))
+       in
+       let random =
+         let state = ref 123456789 in
+         String.init 70000 (fun _ ->
+             state := (!state * 1103515245 + 12345) land 0x7fffffff;
+             Char.chr ((!state lsr 16) land 0xff))
+       in
+       let big = json ^ random ^ json ^ String.make 200000 'a' ^ json in
+       write "zstd-json.bin" json;
+       write "zstd-json.zst" (P.Codex_zstd_fse.zstd_compress_full json);
+       write "zstd-big.bin" big;
+       write "zstd-big.zst" (P.Codex_zstd_fse.zstd_compress_full big);
+       write "zstd-empty.zst" (P.Codex_zstd_fse.zstd_compress_full "");
+       write "zstd-random.bin" random;
+       write "zstd-random.zst"
+         (P.Codex_zstd_fse.zstd_compress_full random);
+       let encoder = P.Codex_zstd_fse.zstd_stream_encoder_create () in
+       let messages = [ json; "{\"second\":true}"; ""; json ] in
+       write "zstd-stream-msgs.json"
+         (J.to_string (J.arr (List.map J.str messages)));
+       write "zstd-stream.zst"
+         (String.concat ""
+            (List.map
+               (P.Codex_zstd_fse.zstd_stream_encode encoder)
+               messages));
+       let module S = P.Codex_sentry_feedback in
+       let att filename content_type buffer =
+         { S.filename; content_type = Some content_type; buffer }
+       in
+       (match
+          S.upload_rollouts ~event_id:"evt-dump" ~paths:[]
+            {
+              S.selected_rollouts =
+                [
+                  att "rollout-a.jsonl" "text/plain" "{\"a\":1}\n";
+                  att "run:notes.jsonl" S.rollout_content_type
+                    "{\"b\":2}\n";
+                ];
+              rollout_images =
+                Some
+                  (att "images.db" "application/vnd.sqlite3"
+                     "image database");
+              rollout_omissions = None;
+            }
+            ~max_bytes:(200 * 1024 * 1024)
+        with
+        | [ Ok archive ] -> write "rollouts.tar.gz" archive.S.buffer
+        | _ -> ());
+       let zip_path = Filename.concat dir "feedback.zip" in
+       (try Unix.unlink zip_path with _ -> ());
+       ignore
+         (S.save_feedback_archive ~path:zip_path ~report:"{}"
+            ~attachments:
+              [
+                S.Archive_owned
+                  {
+                    S.filename = "../../same.log";
+                    content_type = None;
+                    buffer = "first";
+                  };
+                S.Archive_owned
+                  {
+                    S.filename = "../../same.log";
+                    content_type = None;
+                    buffer = "second";
+                  };
+              ]
+            ~rollouts:S.empty_feedback_rollouts
+            ~limits:S.default_archive_limits));
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

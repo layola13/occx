@@ -1881,14 +1881,13 @@ let encode_literals_section ~previous_weights literals =
       else best)
     (List.hd candidates) candidates
 
-(* Content checksum: low 32 bits of (XXH64 >> 11), RFC 8878
-   3.1.1. The earlier provider frames stored the low 32 bits
-   unshifted; that is corrected here and in Codex_compress /
-   Codex_zstd_fse (precision corner, section 7). *)
+(* Content checksum: low 32 bits of XXH64, RFC 8878 3.1.1.
+   An earlier round shifted right 11 (that is the skippable-
+   frame / dictionary-id convention, not the content
+   checksum); fix round 4 reference-decoder verification
+   caught it: libzstd rejected every frame. *)
 let zstd_content_checksum input =
-  Int64.logand
-    (Int64.shift_right_logical (C.xxhash64 input) 11)
-    0xffffffffL
+  Int64.logand (C.xxhash64 input) 0xffffffffL
 
 (* Full opt-in frame: per 128KiB chunk, sequences section from
    Codex_zstd_fse joined with the literals choice above;

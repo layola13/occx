@@ -509,22 +509,67 @@ let rec json_to_toml = function
 (* ================================================================== *)
 
 (* DefaultAtom inline capacity: strings up to 7 bytes inline
-   (string_cache), longer interned in the global atom table. *)
+   (string_cache MAX_INLINE_LEN = 7, verified against the
+   crate docs fix round 4), longer interned in the global
+   atom table and shared by reference. Inline atoms pack
+   into one u64: tag 0b01 in bits 0-1, length in bits 4-7,
+   data bytes from bit 8 upward (little-endian layout). *)
 let cached_str_inline_max = 7
 
 let cached_str_table : (string, string) Hashtbl.t = Hashtbl.create 256
 
-type cached_str = { cs_text : string; cs_inline : bool }
+type cached_str = {
+  cs_text : string;
+  cs_inline : bool;
+  cs_packed : int64 option;
+}
+
+let cached_str_pack_inline text =
+  let packed = ref (Int64.of_int ((String.length text lsl 4) lor 1)) in
+  String.iteri
+    (fun i c ->
+      packed :=
+        Int64.logor !packed
+          (Int64.shift_left (Int64.of_int (Char.code c)) (8 * (i + 1))))
+    text;
+  !packed
 
 let cached_str_of_string text =
   if String.length text <= cached_str_inline_max then
-    { cs_text = text; cs_inline = true }
+    {
+      cs_text = text;
+      cs_inline = true;
+      cs_packed = Some (cached_str_pack_inline text);
+    }
   else
     match Hashtbl.find_opt cached_str_table text with
-    | Some shared -> { cs_text = shared; cs_inline = false }
+    | Some shared -> { cs_text = shared; cs_inline = false; cs_packed = None }
     | None ->
         Hashtbl.add cached_str_table text text;
-        { cs_text = text; cs_inline = false }
+        { cs_text = text; cs_inline = false; cs_packed = None }
+
+(* Clone shares storage: inline atoms copy the packed word,
+   dynamic atoms bump the entry refcount; either way the
+   text is physically shared, as the upstream ptr::eq test
+   asserts. *)
+let cached_str_clone s = s
+
+let cached_str_shares_storage a b = a.cs_text == b.cs_text
+
+(* Atom hash: inline atoms hash as their packed word (the
+   crate notes this is a poor hash used directly); dynamic
+   atoms carry a precomputed hash of the text. Equality is
+   packed-word equality for inline, shared-entry identity
+   for dynamic, text equality across the boundary. *)
+let cached_str_hash s =
+  match s.cs_packed with
+  | Some packed -> packed
+  | None -> Codex_compress.xxhash64 s.cs_text
+
+let cached_str_equal a b =
+  match (a.cs_packed, b.cs_packed) with
+  | Some x, Some y -> x = y
+  | _ -> a.cs_text = b.cs_text
 
 let cached_str_default = cached_str_of_string ""
 let cached_str_as_str s = s.cs_text
@@ -535,8 +580,32 @@ let cached_str_of_json = function
   | J.Str s -> Some (cached_str_of_string s)
   | _ -> None
 
-(* Debug delegates to str Debug (quoted, escaped). *)
-let cached_str_debug s = J.to_string (J.str s.cs_text)
+(* Debug delegates to str Debug: quoted, Rust escape_debug
+   spelling (\u{1} for controls, not JSON \u0001; graphic
+   Unicode kept verbatim). *)
+let cached_str_debug s =
+  let buf = Buffer.create (String.length s.cs_text + 2) in
+  Buffer.add_char buf '"';
+  let rec go i =
+    if i < String.length s.cs_text then begin
+      let c = s.cs_text.[i] in
+      (match c with
+       | '"' -> Buffer.add_string buf "\\\""
+       | '\\' -> Buffer.add_string buf "\\\\"
+       | '\n' -> Buffer.add_string buf "\\n"
+       | '\r' -> Buffer.add_string buf "\\r"
+       | '\t' -> Buffer.add_string buf "\\t"
+       | '\x00' -> Buffer.add_string buf "\\0"
+       | c when Char.code c < 0x20 || Char.code c = 0x7f ->
+           Buffer.add_string buf
+             (Printf.sprintf "\\u{%x}" (Char.code c))
+       | c -> Buffer.add_char buf c);
+      go (i + 1)
+    end
+  in
+  go 0;
+  Buffer.add_char buf '"';
+  Buffer.contents buf
 let cached_str_display s = s.cs_text
 let cached_str_compare a b = String.compare a.cs_text b.cs_text
 
@@ -905,13 +974,33 @@ let lru_clear cache = cache.lru_entries <- []
 type ('k, 'v) blocking_lru_cache = {
   blc_inner : ('k, 'v) lru_cache;
   blc_in_runtime : bool;
+  (* lock_if_runtime: tokio Mutex behind block_in_place.
+     Fix round 4: the guard is a real Mutex, so concurrent
+     callers serialize exactly as upstream (the factory in
+     get_or_insert_with runs under the guard, as upstream;
+     get_or_init's factory runs outside it, below). *)
+  blc_mutex : Mutex.t;
 }
+
+let blc_with_lock cache f =
+  Mutex.lock cache.blc_mutex;
+  match f () with
+  | value ->
+      Mutex.unlock cache.blc_mutex;
+      value
+  | exception exn ->
+      Mutex.unlock cache.blc_mutex;
+      raise exn
 
 (* new(capacity: NonZeroUsize); try_with_capacity(0) = None. *)
 let blocking_lru_cache_new ~in_runtime capacity =
   if capacity <= 0 then
     invalid_arg "BlockingLruCache::new requires a non-zero capacity";
-  { blc_inner = lru_new capacity; blc_in_runtime = in_runtime }
+  {
+    blc_inner = lru_new capacity;
+    blc_in_runtime = in_runtime;
+    blc_mutex = Mutex.create ();
+  }
 
 let blocking_lru_cache_try_with_capacity ~in_runtime capacity =
   if capacity = 0 then None
@@ -919,62 +1008,132 @@ let blocking_lru_cache_try_with_capacity ~in_runtime capacity =
 
 let blc_get_or_insert_with cache key value =
   if cache.blc_in_runtime then
-    match lru_get cache.blc_inner key with
-    | Some v -> v
-    | None ->
-        let v = value () in
-        ignore (lru_put cache.blc_inner key v);
-        v
+    blc_with_lock cache (fun () ->
+        match lru_get cache.blc_inner key with
+        | Some v -> v
+        | None ->
+            let v = value () in
+            ignore (lru_put cache.blc_inner key v);
+            v)
   else value ()
 
 let blc_get_or_try_insert_with cache key value =
   if cache.blc_in_runtime then
-    match lru_get cache.blc_inner key with
-    | Some v -> Ok v
-    | None -> (
-        match value () with
-        | Error e -> Error e
-        | Ok v ->
-            ignore (lru_put cache.blc_inner key v);
-            Ok v)
+    blc_with_lock cache (fun () ->
+        match lru_get cache.blc_inner key with
+        | Some v -> Ok v
+        | None -> (
+            match value () with
+            | Error e -> Error e
+            | Ok v ->
+                ignore (lru_put cache.blc_inner key v);
+                Ok v))
   else value ()
 
 let blc_get cache key =
-  if cache.blc_in_runtime then lru_get cache.blc_inner key else None
+  if cache.blc_in_runtime then
+    blc_with_lock cache (fun () -> lru_get cache.blc_inner key)
+  else None
 
 let blc_insert cache key value =
-  if cache.blc_in_runtime then lru_put cache.blc_inner key value else None
+  if cache.blc_in_runtime then
+    blc_with_lock cache (fun () -> lru_put cache.blc_inner key value)
+  else None
 
 let blc_remove cache key =
-  if cache.blc_in_runtime then lru_pop cache.blc_inner key else None
+  if cache.blc_in_runtime then
+    blc_with_lock cache (fun () -> lru_pop cache.blc_inner key)
+  else None
 
 let blc_clear cache =
-  if cache.blc_in_runtime then lru_clear cache.blc_inner
+  if cache.blc_in_runtime then
+    blc_with_lock cache (fun () -> lru_clear cache.blc_inner)
 
 let blc_with_mut cache callback =
-  if cache.blc_in_runtime then callback cache.blc_inner
+  if cache.blc_in_runtime then
+    blc_with_lock cache (fun () -> callback cache.blc_inner)
   else callback (lru_unbounded ())
 
-(* blocking_lock: guard only inside a runtime. *)
+(* blocking_lock: guard only inside a runtime. The guard
+   holds the mutex until [blc_guard_release]; dropping the
+   upstream MutexGuard is the same release. *)
+type ('k, 'v) blc_guard = {
+  blc_guard_cache : ('k, 'v) blocking_lru_cache;
+  mutable blc_guard_released : bool;
+}
+
 let blc_blocking_lock cache =
-  if cache.blc_in_runtime then Some cache.blc_inner else None
+  if cache.blc_in_runtime then begin
+    Mutex.lock cache.blc_mutex;
+    Some { blc_guard_cache = cache; blc_guard_released = false }
+  end
+  else None
+
+let blc_guard_inner guard = guard.blc_guard_cache.blc_inner
+
+let blc_guard_release guard =
+  if not guard.blc_guard_released then begin
+    guard.blc_guard_released <- true;
+    Mutex.unlock guard.blc_guard_cache.blc_mutex
+  end
 
 (* get_or_init over Arc<OnceLock<V>> entries: initialization
    outside the global cache lock; an in-flight entry can be
    evicted and initialized again, so factories must be
    deterministic. *)
-type 'v once_lock = { mutable ol_value : 'v option }
+(* Arc<OnceLock<V>>: concurrent callers share one
+   initialization and wait for it (block_in_place around
+   get_or_init); the factory runs outside the cache lock. *)
+type 'v once_lock = {
+  mutable ol_value : 'v option;
+  mutable ol_initializing : bool;
+  ol_mutex : Mutex.t;
+  ol_condition : Condition.t;
+}
+
+let once_lock_create () =
+  {
+    ol_value = None;
+    ol_initializing = false;
+    ol_mutex = Mutex.create ();
+    ol_condition = Condition.create ();
+  }
+
+let once_lock_get_or_init entry value =
+  Mutex.lock entry.ol_mutex;
+  let rec wait () =
+    match entry.ol_value with
+    | Some v ->
+        Mutex.unlock entry.ol_mutex;
+        v
+    | None ->
+        if entry.ol_initializing then begin
+          Condition.wait entry.ol_condition entry.ol_mutex;
+          wait ()
+        end
+        else begin
+          entry.ol_initializing <- true;
+          Mutex.unlock entry.ol_mutex;
+          let result =
+            match value () with
+            | v -> Ok v
+            | exception exn -> Error exn
+          in
+          Mutex.lock entry.ol_mutex;
+          entry.ol_initializing <- false;
+          (match result with
+           | Ok v -> entry.ol_value <- Some v
+           | Error _ -> ());
+          Condition.broadcast entry.ol_condition;
+          Mutex.unlock entry.ol_mutex;
+          match result with Ok v -> v | Error exn -> raise exn
+        end
+  in
+  wait ()
 
 let blc_get_or_init cache key value =
-  let entry =
-    blc_get_or_insert_with cache key (fun () -> { ol_value = None })
-  in
-  match entry.ol_value with
-  | Some v -> v
-  | None ->
-      let v = value () in
-      entry.ol_value <- Some v;
-      v
+  let entry = blc_get_or_insert_with cache key once_lock_create in
+  once_lock_get_or_init entry value
 
 (* sha1_digest: Codex_encoding_utilities SHA-1 executed (20-byte digest). *)
 let sha1_digest bytes = U.sha1 bytes

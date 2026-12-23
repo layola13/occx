@@ -1,5 +1,78 @@
 # T4 provider differential loop pass 1 — verdict registry (2026-12-23)
 
+## Fix round 4 + pass 5 acceptance (2026-12-24, provider partition only)
+
+Counts: total 158, 一致 97 (91), 真不同 11 (17, net -6),
+版本漂移 11, blocked-live 39. Flips to 一致: #37, #39, #43,
+#86, #95, #100. No new entries; no flip to 真不同.
+Build: provider library + selftest OK (155 checks, 10 new;
+separate --build-dir ~/.cache/occx-build-t4r4). occx/bin/main.exe
+build currently blocked by tools/root WIP outside provider
+(codex_tools_runtime record field), so mock pass 5 ran the
+22:16 main.exe that already contains this round's provider
+identity defaults. Mock SSE (evidence ~/.cache/occx-t4-pass5):
+occx hi 1 req exit 0, err401 6 req, err500 30 req; oracle hi
+1 req. Turn-metadata now matches oracle on agent_name=/root,
+distinct context_window_id, auto_review_enabled=false,
+node_repl flags false, analytics_enabled=true,
+turn_started_at_unix_ms present, extra model=gpt-mock.
+Remaining root supply (#153): thread_source=user,
+turn_trigger=exec, sandbox/sandbox_mode, UA suffix
+(codex_exec; version), developer input items, tools 4 vs
+oracle 9, model-metadata warning item (provider supply
+byte-matches oracle item_0), final error event.
+Reference-decoder verification (dump hook
+OCCX_PROVIDER_DUMP_DIR, evidence ~/.cache/occx-t4r4-dump):
+system unzstd decodes zstd_compress_full frames byte-exact
+(json 27390->979, mixed 352170->72475, random stored-class,
+empty); streaming flush payload byte-exact (frame left
+unfinished as upstream, unzstd reports premature end after
+full payload); rollouts.tar.gz members via tarfile
+(rollout-a.jsonl, custom-rollout-1.jsonl, images.db);
+feedback.zip via zipfile (report.json,
+attachments/0000|0001/same.log, manifest.json, deflate).
+
+- #43/#86 FIXED: full zstd encoder activated
+  (Codex_zstd_fse.zstd_compress_full: sequence blocks +
+  Huffman literals, repeat offsets/weights carried across
+  blocks; content checksum corrected to low-32 XXH64 after
+  libzstd rejection of the >>11 spelling). Transport
+  compression encoding (content-encoding: zstd, caller-set
+  conflict is the upstream preparation error) +
+  responses_request_compression gate predicate
+  (enable && codex-backend auth && OpenAI provider); root
+  passes the gate result. WS stream encoder (level -7 class,
+  windowLog 20, flush per message, fresh on reconnect) bound
+  in message-board remote client with TX stats.
+- #37 FIXED: rollout archive packing transcribed
+  (rollout_archive.rs: GNU tar mode 0600 mtime 0, gzip,
+  custom-rollout-{n}.jsonl renaming, optional-images retry
+  ladder, budget framing) + local feedback ZIP export
+  (archive.rs: report/attachments/{index:04}/manifest,
+  128-attachment and byte budgets, optional omission note,
+  no-clobber atomic publish, already-exists wording).
+- #39 FIXED: prost unknown-field retention asymmetry
+  executable (typed re-encode drops unknown tags, declaration
+  order, canonical spellings; raw envelopes verbatim).
+- #95 FIXED: cached-str packed inline atoms (<=7 bytes,
+  tag/length/data u64 layout), shared dynamic storage,
+  packed-word hash/equality, Rust escape_debug Debug.
+- #100 FIXED: blocking LRU real Mutex guard
+  (blc_blocking_lock/blc_guard_release), factory under guard
+  for get_or_insert_with, Arc<OnceLock> get_or_init with
+  condition wait outside the cache lock.
+- #1/#153 provider supply: turn-metadata payload completed
+  to upstream declaration order (guardian flag, fork/parent/
+  root, sampling/predecessor lineage, workspaces,
+  tool_namespaces_info header-vs-client_metadata split,
+  compaction), 8096-byte bound with predecessor/sampling
+  drop order and whole-URL workspace fitting; exec_identity
+  defaults (agent /root, own context_window_id, execution
+  booleans, turn stamp, analytics on); assemble_exec_request
+  stamps extra model/reasoning_effort.
+- #8 provider supply: model-metadata warning message/event
+  JSON + synthetic-origin predicate; root renders the item.
+
 ## Fix round 3 + pass 4 acceptance (2026-12-24, provider partition only)
 
 Counts: total 158 (was 157), 一致 91 (85), 真不同 17 (26, net -9),
@@ -210,14 +283,14 @@ Head 34a5b8f7; provider registry items 1-152 of 2,758 total. Oracle: codex-cli 0
 
 | # | Surface | Verdict | Evidence / deviation |
 |---|---|---|---|
-| 1 | Responses request body assembly | 真不同 | pass4 mock: body keys/client_metadata/prompt_cache_key/reasoning match; developer input items + tools 5 vs oracle 9 are session/tools/root (#153); turn-metadata optional fields unset by root identity |
+| 1 | Responses request body assembly | 真不同 | pass5 mock: body keys/client_metadata/prompt_cache_key/reasoning match; turn-metadata identity/defaults/model extra match oracle; developer input items + tools 4 vs oracle 9 are session/tools/root (#153); thread_source/turn_trigger/sandbox unset by root |
 | 2 |  Responses SSE event parsing  | 一致 | live mock SSE replay both binaries: agent_message 'Hello from mock', usage 11/3/0/5/2 identical, turn.completed; occx lacks only model-metadata warning item (item 8) |
 | 3 |  SSE error/refusal mapping  | 一致 | fix round 1 provider-side: Protocol(Err_stream) Display 'stream disconnected before completion: ...' + outer reconnect x5; not live-rerun (no toolchain) |
 | 4 |  API error taxonomy/wording  | 一致 | fix round 1 provider-side: api_bridge ladder + protocol Display (401 unexpected-status w/ url+request-id, 500 high-demand); selftest checks added, not live-rerun |
 | 5 |  Rate-limit header parsing  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
 | 6 | Retry/backoff schedule | 一致 | pass4 mock: 401/SSE 6 req, 429 1 req, 500 30 req, Reconnecting 1/5..5/5 + final wording byte-identical to oracle; final error event duplication is exec rendering (root, #153) |
-| 7 | Transport headers/auth injection | 真不同 | pass4: originator codex_exec + beta/window/turn-metadata/session/thread/client-request on wire; UA suffix absent (root, #153/#155); wire order/casing sqrequest (#157); exclude headers source-correct (#158) |
-| 8 | Models list/refresh merge | 真不同 | pass4: debug models wired (catalog source-newer, #88); model-metadata warning item still absent in exec (root, #153) |
+| 7 | Transport headers/auth injection | 真不同 | pass5: originator codex_exec + beta/window/turn-metadata/session/thread/client-request on wire; UA suffix absent (root, #153/#155); wire order/casing sqrequest (#157); exclude headers source-correct (#158) |
+| 8 | Models list/refresh merge | 真不同 | pass5: debug models wired (catalog source-newer, #88); model-metadata warning supply byte-matches oracle item_0, root rendering still absent (#153) |
 | 9 |  Provider info/builtin providers  | 一致 | source: builtin provider registry transcribed; live exec used custom mock provider successfully both binaries |
 | 10 | Login OAuth authorize/token exchange | blocked-live | pass4: login status/logout wired, match oracle stderr/exit; live IdP blocked (no credentials) |
 | 11 |  Device-code login polling  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
@@ -246,13 +319,13 @@ Head 34a5b8f7; provider registry items 1-152 of 2,758 total. Oracle: codex-cli 0
 | 34 |  Files upload flow  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
 | 35 |  Images/search/memories endpoints  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
 | 36 |  Guardian reviewer call  | 版本漂移 | guardian prompt text versioned vs oracle 0.164.0-alpha.9; live guardian call needs credentials |
-| 37 |  Sentry/feedback upload shape  | 真不同 | registered: rollout archive packing not transcribed |
+| 37 | Sentry/feedback upload shape | 一致 | fix round 4: rollout tar.gz packing + feedback ZIP export transcribed, tarfile/zipfile verified; live upload blocked under feedback service surfaces |
 | 38 |  OTEL export payloads  | blocked-live | OTEL byte-exactness vs external SDK pending; no collector/SDK differential run |
-| 39 |  Cloud gRPC wire bodies  | 真不同 | registered: prost unknown-field retention asymmetry |
+| 39 | Cloud gRPC wire bodies | 一致 | fix round 4: prost unknown-field retention asymmetry executable + selftest (typed drop/canonical vs raw verbatim) |
 | 40 |  TCP tunnel admission/relay  | blocked-live | TCP tunnel QUIC/HTTP3 engine excluded; live gateway absent |
 | 41 |  Attachment store/diagnostics  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
 | 42 |  Direct tool timing segments  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 43 |  Zstd request compression  | 真不同 | registered+source: zstd encoder emits stored blocks (valid frame, no ratio); sequence+Huffman not activated, wire bytes differ from upstream level-3 |
+| 43 | Zstd request compression | 一致 | fix round 4: sequence+Huffman encoder reference-decoder verified (unzstd byte-exact), transport encoding + gate predicate; root passes gate result (#153) |
 | 44 |  Secrets/age local store  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
 | 45 |  Plugin fetch/materialization calls  | blocked-live | plugin archive verification/materialization is plugin track; live catalog needs credentials |
 | 46 |  Gateway discovery  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
@@ -295,7 +368,7 @@ Head 34a5b8f7; provider registry items 1-152 of 2,758 total. Oracle: codex-cli 0
 | 83 |  Remote client initialize handshake  | 版本漂移 | remote client metadata fields versioned vs oracle |
 | 84 |  Remote client worker routing  | blocked-live | remote client worker routing timing vs live worker |
 | 85 |  Remote client progress coalescing  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 86 |  WS compression negotiation/framing  | 真不同 | registered: WS compression zstd stream bytes engine-bound (stored blocks, cf. 43) |
+| 86 | WS compression negotiation/framing | 一致 | fix round 4: zstd stream encoder flush-per-message payload byte-exact vs unzstd, bound in remote client; negotiation framing pre-existing |
 | 87 |  Codex home instructions provider  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
 | 88 |  Build info / redacted string / rustls gate  | 版本漂移 | build-info target/version stamp: occx reports codex-cli 0.164.0-alpha.9 matching oracle, source baseline 52baeae is newer (models catalog oracle 11 slugs vs source 15) |
 | 89 |  Crate goldens (board_mcp crates)  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
@@ -304,12 +377,12 @@ Head 34a5b8f7; provider registry items 1-152 of 2,758 total. Oracle: codex-cli 0
 | 92 |  Model ID bindings/env parse  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
 | 93 |  JSON equality comparison  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
 | 94 |  JSON to TOML conversion  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 95 |  Cached str interning  | 真不同 | registered: cached-str inline threshold engine-bound |
+| 95 | Cached str interning | 一致 | fix round 4: packed inline atoms <=7B, shared dynamic storage, packed hash/equality, escape_debug Debug; selftest |
 | 96 |  Head-tail buffer summaries  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
 | 97 |  Fuzzy match indices/scores  | 一致 | fix round 3: full Unicode fold tables bound (Codex_unicode_case_folding); selftest Deseret/micro-sign; Unicode pin cf. 108 |
 | 98 |  Approval presets table  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
 | 99 |  Elapsed formatting  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 100 |  Blocking LRU cache gate  | 真不同 | registered: blocking LRU tokio block_in_place timing not modelled |
+| 100 | Blocking LRU cache gate | 一致 | fix round 4: real Mutex guard + OnceLock condition wait; selftest guard/once |
 | 101 |  OSS ready dispatch  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
 | 102 |  Crate goldens (agent_graph crates)  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
 | 103 |  Middle truncation markers/budgets  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
@@ -363,7 +436,7 @@ Head 34a5b8f7; provider registry items 1-152 of 2,758 total. Oracle: codex-cli 0
 | 151 |  sqrequest four-capability clearance  | 真不同 | registered: sqrequest four-capability clearance verdicts only; engine process absent |
 | 152 |  Adjacent crate census totals  | 一致 | census re-measured: 14 adjacent crates, non-test .rs counts sum 180 |
 
-| 153 | Root integration for provider fixes | 真不同 | landed: originator codex_exec, assemble_exec_request, on_retry+reset, recovery routing, login status/logout, debug models. Remaining root: set_user_agent_suffix (exec), identity agent_name /root + distinct context_window_id + turn-metadata optional fields, developer input + full tool set, model-metadata warning item, final error event |
+| 153 | Root integration for provider fixes | 真不同 | landed: originator, assemble_exec_request, on_retry+reset, recovery, login, debug models, identity defaults (agent /root, distinct context_window_id, metadata booleans/stamp/model extra pass5-verified). Remaining root: UA suffix, thread_source/turn_trigger/sandbox supply, developer input + full tool set, model-metadata warning item render, final error event, compression gate pass-through |
 | 154 |  Partial output on reconnect  | 一致 | pass4 partial_then_ok: 2 req both, partial text not duplicated, Reconnecting 1/5 identical |
 | 155 | User-Agent OS/terminal shape | 版本漂移 | pass4: UA originator/version/OS/arch/terminal match oracle; exec suffix (codex_exec; version) absent until root sets it (#153) |
 | 156 | Usage-limit Display snapshot arms | 一致 | fix round 2: all Display arms + bridge header snapshot/promo/reached-type + prolite/promax spellings; selftest |

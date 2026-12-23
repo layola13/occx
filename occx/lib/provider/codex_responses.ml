@@ -502,9 +502,14 @@ let default_beta_features = "remote_compaction_v2"
    app-server metadata after reserved-key filtering), emitted
    sorted by key after every named field. *)
 type turn_metadata_fields = {
+  guardian_recorded_items : bool;
   history_initialization : string;
+  forked_from_thread_id : string option;
+  forked_from_ordinal_exclusive : int64 option;
   parent_thread_id : string option;
   parent_turn_id : string option;
+  sampling_request_id : string option;
+  predecessor_response_ids : string list option;
   subagent_kind : string option;
   thread_source : string option;
   turn_trigger : string option;
@@ -513,17 +518,25 @@ type turn_metadata_fields = {
   auto_review_enabled : bool option;
   node_repl_auto_review_required : bool option;
   node_repl_disabled : bool option;
+  workspaces : J.t option;
+  tool_namespaces_info : J.t option;
   turn_started_at_unix_ms : int64 option;
   history_ingest_requested : bool option;
   analytics_enabled : bool option;
+  compaction : J.t option;
   extra : (string * string) list;
 }
 
 let default_turn_metadata_fields =
   {
+    guardian_recorded_items = false;
     history_initialization = "new";
+    forked_from_thread_id = None;
+    forked_from_ordinal_exclusive = None;
     parent_thread_id = None;
     parent_turn_id = None;
+    sampling_request_id = None;
+    predecessor_response_ids = None;
     subagent_kind = None;
     thread_source = None;
     turn_trigger = None;
@@ -532,9 +545,12 @@ let default_turn_metadata_fields =
     auto_review_enabled = None;
     node_repl_auto_review_required = None;
     node_repl_disabled = None;
+    workspaces = None;
+    tool_namespaces_info = None;
     turn_started_at_unix_ms = None;
     history_ingest_requested = None;
     analytics_enabled = None;
+    compaction = None;
     extra = [];
   }
 
@@ -549,6 +565,14 @@ type exec_request_identity = {
   metadata : turn_metadata_fields;
 }
 
+(* TurnMetadataState::new defaults (turn_metadata.rs): agent
+   name falls back to AgentPath::root ("/root") when the
+   session source carries no agent path, the context window
+   id is its own id (never the thread id), and the turn start
+   stamp is taken at turn creation. Execution-metadata
+   booleans default false (auto-review routing off, model
+   node-repl flags off) and analytics defaults on; callers
+   with real settings overwrite [metadata] afterwards. *)
 let exec_identity ~installation_id ~session_id ~thread_id ~turn_id
     ~window_number ~context_window_id ~agent_name =
   {
@@ -557,9 +581,22 @@ let exec_identity ~installation_id ~session_id ~thread_id ~turn_id
     thread_id;
     turn_id;
     window_number;
-    context_window_id;
-    agent_name;
-    metadata = default_turn_metadata_fields;
+    context_window_id =
+      (if context_window_id = "" || context_window_id = thread_id then
+         U.uuid_of_bytes (U.random_bytes 16)
+       else context_window_id);
+    agent_name = (if agent_name = "" then "/root" else agent_name);
+    metadata =
+      {
+        default_turn_metadata_fields with
+        auto_review_enabled = Some false;
+        node_repl_auto_review_required = Some false;
+        node_repl_disabled = Some false;
+        turn_started_at_unix_ms =
+          Some
+            (Int64.of_float (Unix.gettimeofday () *. 1000.0));
+        analytics_enabled = Some true;
+      };
   }
 
 let window_id_of identity =
@@ -568,7 +605,23 @@ let window_id_of identity =
 (* CodexTurnMetadataPayload (turn request kind): the JSON that
    travels both as the x-codex-turn-metadata header and inside
    client_metadata. *)
-let turn_metadata_json identity =
+(* CodexTurnMetadataPayload in declaration order
+   (responses_metadata.rs): guardian flag first, identity,
+   fork/parent/root, internal sampling lineage, subagent/
+   thread/trigger/sandbox, execution booleans, workspaces,
+   tool namespaces, turn stamp, history/analytics, compaction,
+   then flattened extra sorted by key. The header form drops
+   tool_namespaces_info (bounded compatibility headers); the
+   client_metadata form keeps it. Both are ASCII JSON bounded
+   at 8096 bytes (bounded_turn_metadata_json): over budget,
+   predecessor_response_ids drops first, then
+   sampling_request_id, then workspace remote URLs are fitted
+   whole (never shortened) into the remaining budget; if even
+   the remote-stripped payload is over budget the full payload
+   is sent as upstream does. *)
+let max_turn_metadata_bytes = 8096
+
+let turn_metadata_payload identity ~include_tool_namespaces =
   let m = identity.metadata in
   let opt_str name = function
     | Some value -> [ (name, J.str value) ]
@@ -578,40 +631,237 @@ let turn_metadata_json identity =
     | Some value -> [ (name, J.bool value) ]
     | None -> []
   in
-  J.to_ascii_string
-    (J.obj
-       ([
-          ("installation_id", J.str identity.installation_id);
-          ("session_id", J.str identity.session_id);
-          ("thread_id", J.str identity.thread_id);
-          ("agent_name", J.str identity.agent_name);
-          ("turn_id", J.str identity.turn_id);
-          ("window_id", J.str (window_id_of identity));
-          ("window_number", J.int identity.window_number);
-          ("context_window_id", J.str identity.context_window_id);
-          ("request_kind", J.str "turn");
-          ("history_initialization", J.str m.history_initialization);
-        ]
-       @ opt_str "parent_thread_id" m.parent_thread_id
-       @ opt_str "parent_turn_id" m.parent_turn_id
-       @ [ ("root_turn_id", J.str identity.turn_id) ]
-       @ opt_str "subagent_kind" m.subagent_kind
-       @ opt_str "thread_source" m.thread_source
-       @ opt_str "turn_trigger" m.turn_trigger
-       @ opt_str "sandbox" m.sandbox
-       @ opt_str "sandbox_mode" m.sandbox_mode
-       @ opt_bool "auto_review_enabled" m.auto_review_enabled
-       @ opt_bool "node_repl_auto_review_required"
-           m.node_repl_auto_review_required
-       @ opt_bool "node_repl_disabled" m.node_repl_disabled
-       @ (match m.turn_started_at_unix_ms with
-          | Some value -> [ ("turn_started_at_unix_ms", J.int64 value) ]
-          | None -> [])
-       @ opt_bool "history_ingest_requested" m.history_ingest_requested
-       @ opt_bool "analytics_enabled" m.analytics_enabled
-       @ List.map
-           (fun (k, v) -> (k, J.str v))
-           (List.sort (fun (a, _) (b, _) -> String.compare a b) m.extra)))
+  let opt_i64 name = function
+    | Some value -> [ (name, J.int64 value) ]
+    | None -> []
+  in
+  let opt_json name = function
+    | Some value -> [ (name, value) ]
+    | None -> []
+  in
+  J.obj
+    ((if m.guardian_recorded_items then
+        [ ("guardian_recorded_items", J.bool true) ]
+      else [])
+    @ [
+        ("installation_id", J.str identity.installation_id);
+        ("session_id", J.str identity.session_id);
+        ("thread_id", J.str identity.thread_id);
+        ("agent_name", J.str identity.agent_name);
+        ("turn_id", J.str identity.turn_id);
+        ("window_id", J.str (window_id_of identity));
+        ("window_number", J.int identity.window_number);
+        ("context_window_id", J.str identity.context_window_id);
+        ("request_kind", J.str "turn");
+        ("history_initialization", J.str m.history_initialization);
+      ]
+    @ opt_str "forked_from_thread_id" m.forked_from_thread_id
+    @ opt_i64 "forked_from_ordinal_exclusive"
+        m.forked_from_ordinal_exclusive
+    @ opt_str "parent_thread_id" m.parent_thread_id
+    @ opt_str "parent_turn_id" m.parent_turn_id
+    @ [ ("root_turn_id", J.str identity.turn_id) ]
+    @ opt_str "sampling_request_id" m.sampling_request_id
+    @ (match m.predecessor_response_ids with
+       | Some ids ->
+           [ ("predecessor_response_ids", J.arr (List.map J.str ids)) ]
+       | None -> [])
+    @ opt_str "subagent_kind" m.subagent_kind
+    @ opt_str "thread_source" m.thread_source
+    @ opt_str "turn_trigger" m.turn_trigger
+    @ opt_str "sandbox" m.sandbox
+    @ opt_str "sandbox_mode" m.sandbox_mode
+    @ opt_bool "auto_review_enabled" m.auto_review_enabled
+    @ opt_bool "node_repl_auto_review_required"
+        m.node_repl_auto_review_required
+    @ opt_bool "node_repl_disabled" m.node_repl_disabled
+    @ opt_json "workspaces" m.workspaces
+    @ (if include_tool_namespaces then
+         opt_json "tool_namespaces_info" m.tool_namespaces_info
+       else [])
+    @ opt_i64 "turn_started_at_unix_ms" m.turn_started_at_unix_ms
+    @ opt_bool "history_ingest_requested" m.history_ingest_requested
+    @ opt_bool "analytics_enabled" m.analytics_enabled
+    @ opt_json "compaction" m.compaction
+    @ List.map
+        (fun (k, v) -> (k, J.str v))
+        (List.sort (fun (a, _) (b, _) -> String.compare a b) m.extra))
+
+let rec bounded_turn_metadata_json identity ~include_tool_namespaces =
+  let full =
+    J.to_ascii_string
+      (turn_metadata_payload identity ~include_tool_namespaces)
+  in
+  if String.length full <= max_turn_metadata_bytes then full
+  else
+    let m = identity.metadata in
+    if m.predecessor_response_ids <> None then
+      bounded_turn_metadata_json
+        { identity with
+          metadata = { m with predecessor_response_ids = None } }
+        ~include_tool_namespaces
+    else if m.sampling_request_id <> None then
+      bounded_turn_metadata_json
+        { identity with metadata = { m with sampling_request_id = None } }
+        ~include_tool_namespaces
+    else
+      match m.workspaces with
+      | Some (J.Obj workspaces) ->
+          (* bounded_turn_metadata_json workspace fitting
+             (responses_metadata.rs): reserve all non-remote
+             metadata, then greedily re-add whole remote URLs
+             (origin first, then shortest entry, path, name)
+             that fit the remaining budget. *)
+          let ascii_len j = String.length (J.to_ascii_string j) in
+          let candidates = ref [] in
+          let stripped =
+            List.map
+              (fun (path, workspace) ->
+                match workspace with
+                | J.Obj fields -> (
+                    match
+                      List.assoc_opt "associated_remote_urls" fields
+                    with
+                    | Some (J.Obj ((_ :: _) as remotes)) ->
+                        let without =
+                          J.Obj
+                            (List.filter
+                               (fun (k, _) ->
+                                 k <> "associated_remote_urls")
+                               fields)
+                        in
+                        let with_empty =
+                          J.Obj
+                            (List.map
+                               (fun (k, v) ->
+                                 if k = "associated_remote_urls" then
+                                   (k, J.Obj [])
+                                 else (k, v))
+                               fields)
+                        in
+                        let first_map_overhead =
+                          ascii_len with_empty - ascii_len without
+                        in
+                        List.iter
+                          (fun (name, url) ->
+                            match url with
+                            | J.Str url ->
+                                let entry_len =
+                                  ascii_len
+                                    (J.Arr [ J.Str name; J.Str url ])
+                                  - 2
+                                in
+                                candidates :=
+                                  ( path,
+                                    name,
+                                    url,
+                                    entry_len,
+                                    first_map_overhead )
+                                  :: !candidates
+                            | _ -> ())
+                          remotes;
+                        (path, without)
+                    | _ -> (path, workspace))
+                | _ -> (path, workspace))
+              workspaces
+          in
+          let with_workspaces ws =
+            J.to_ascii_string
+              (turn_metadata_payload
+                 { identity with
+                   metadata = { m with workspaces = Some (J.Obj ws) } }
+                 ~include_tool_namespaces)
+          in
+          let projected = ref (String.length (with_workspaces stripped)) in
+          if !projected > max_turn_metadata_bytes || !candidates = []
+          then full
+          else begin
+            let candidates =
+              List.sort
+                (fun (p1, n1, _, e1, _) (p2, n2, _, e2, _) ->
+                  let c =
+                    compare (n1 <> "origin") (n2 <> "origin")
+                  in
+                  if c <> 0 then c
+                  else
+                    let c = compare e1 e2 in
+                    if c <> 0 then c
+                    else
+                      let c = String.compare p1 p2 in
+                      if c <> 0 then c else String.compare n1 n2)
+                !candidates
+            in
+            let fitted = ref stripped in
+            List.iter
+              (fun (path, name, url, entry_len, first_map_overhead) ->
+                let workspace =
+                  List.assoc_opt path !fitted
+                in
+                let has_map =
+                  match workspace with
+                  | Some (J.Obj fields) ->
+                      List.mem_assoc "associated_remote_urls" fields
+                  | _ -> false
+                in
+                let overhead =
+                  if has_map then 1 else first_map_overhead
+                in
+                if
+                  entry_len + overhead
+                  <= max_turn_metadata_bytes - !projected
+                then begin
+                  projected := !projected + entry_len + overhead;
+                  fitted :=
+                    List.map
+                      (fun (p, ws) ->
+                        if p <> path then (p, ws)
+                        else
+                          match ws with
+                          | J.Obj fields ->
+                              let remotes =
+                                match
+                                  List.assoc_opt
+                                    "associated_remote_urls" fields
+                                with
+                                | Some (J.Obj existing) -> existing
+                                | _ -> []
+                              in
+                              let remotes =
+                                List.sort
+                                  (fun (a, _) (b, _) ->
+                                    String.compare a b)
+                                  ((name, J.Str url) :: remotes)
+                              in
+                              let fields =
+                                if has_map then
+                                  List.map
+                                    (fun (k, v) ->
+                                      if
+                                        k = "associated_remote_urls"
+                                      then (k, J.Obj remotes)
+                                      else (k, v))
+                                    fields
+                                else
+                                  (* associated_remote_urls is
+                                     the first declared field *)
+                                  ( "associated_remote_urls",
+                                    J.Obj remotes )
+                                  :: fields
+                              in
+                              (p, J.Obj fields)
+                          | _ -> (p, ws))
+                      !fitted
+                end)
+              candidates;
+            with_workspaces !fitted
+          end
+      | _ -> full
+
+let turn_metadata_json identity =
+  bounded_turn_metadata_json identity ~include_tool_namespaces:true
+
+let turn_metadata_header_json identity =
+  bounded_turn_metadata_json identity ~include_tool_namespaces:false
 
 (* responses_metadata.client_metadata (include_internal=false
    surface): installation/originator/session/thread/window,
@@ -638,7 +888,7 @@ let exec_request_headers identity ~beta_features =
     ~turn_state:None
   @ [
       ("x-codex-window-id", window_id_of identity);
-      ("x-codex-turn-metadata", turn_metadata_json identity);
+      ("x-codex-turn-metadata", turn_metadata_header_json identity);
     ]
   @ session_headers ~session_id:(Some identity.session_id)
       ~thread_id:(Some identity.thread_id)
@@ -651,9 +901,33 @@ let exec_request_headers identity ~beta_features =
    and the tool array remain caller-owned: they come from the
    session/tools tracks. *)
 let assemble_exec_request ~identity ~model ~input ~tools =
+  (* ExecutionMetadata::apply_to (turn_metadata.rs): extra
+     model always, reasoning_effort when the request carries
+     one (removed when it does not). *)
+  let base = default_request ~model ~input in
+  let effort =
+    match base.reasoning with
+    | Some reasoning -> reasoning.effort
+    | None -> None
+  in
+  let extra =
+    ("model", model)
+    :: List.filter
+         (fun (key, _) -> key <> "model" && key <> "reasoning_effort")
+         identity.metadata.extra
+  in
+  let extra =
+    match effort with
+    | Some effort ->
+        ("reasoning_effort", M.reasoning_effort_to_string effort) :: extra
+    | None -> extra
+  in
+  let identity =
+    { identity with metadata = { identity.metadata with extra } }
+  in
   let request =
     {
-      (default_request ~model ~input) with
+      base with
       tools;
       prompt_cache_key = Some identity.thread_id;
       client_metadata =

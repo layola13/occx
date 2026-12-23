@@ -902,6 +902,37 @@ let rc_codec_pair_ids = function
       rc_next_native_connection_id := Int64.succ id;
       (id, "native_client")
 
+(* ZstdEncoder (fix round 4): one persistent stream per
+   direction over Codex_zstd_fse's streaming encoder (level
+   -7 class, windowLog 20, flush per message, frame never
+   finished between messages, fresh on reconnect). TX stats
+   record encoded payloads even if the socket write later
+   fails. The decoder half stays engine-bound (no zstd
+   decoder in this partition); its bound verdicts are below. *)
+type rc_zstd_encoder = {
+  rc_encoder_stream : Codex_zstd_fse.zstd_stream_encoder;
+  rc_encoder_stats : rc_compression_stats option;
+}
+
+let rc_zstd_encoder_create ?stats () =
+  {
+    rc_encoder_stream = Codex_zstd_fse.zstd_stream_encoder_create ();
+    rc_encoder_stats = stats;
+  }
+
+let rc_zstd_encode encoder text =
+  let encoded =
+    Codex_zstd_fse.zstd_stream_encode encoder.rc_encoder_stream text
+  in
+  (match encoder.rc_encoder_stats with
+   | Some stats ->
+       ignore
+         (rc_stats_record stats
+            ~uncompressed:(String.length text)
+            ~compressed:(String.length encoded) ~elapsed_secs:0)
+   | None -> ());
+  encoded
+
 (* Decoder bound verdicts over the engine's per-step status:
    a step writing past the remaining budget is the size-limit
    error; a zero-progress step with input left is the invalid

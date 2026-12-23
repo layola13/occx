@@ -822,10 +822,10 @@ type upload_options = {
 }
 
 (* Attachment order: logs, extra attachments, diagnostics,
-   rollout archive, then remaining diagnostic paths (the caller
-   supplies already-read attachments in those buckets; rollout
-   archive packing itself is rollout_archive.rs, outside the
-   provider transport). *)
+   rollout archive, then remaining diagnostic paths. The
+   caller supplies the rollout bucket through [upload_rollouts]
+   below (rollout_archive.rs packing, fix round 4) and splices
+   its results at the [options.rollouts] position. *)
 let ordered_attachments snap options =
   (if options.include_logs then [ log_attachment snap options.logs_override ]
    else [])
@@ -905,3 +905,650 @@ let upload_feedback ~send ~now ~sleep ~cli_version snap options ~on_accepted =
                 "feedback report was accepted, but some attachments failed \
                  to upload"
             else Ok ()
+
+(* ---------- rollout archive (feedback/src/rollout_archive.rs) ----------
+   Bounded rollouts.tar.gz attachment for feedback uploads:
+   tar (GNU headers, mode 0o600, mtime 0) inside gzip
+   (flate2 Compression::default class; here Codex_compress
+   DEFLATE), spool budget = max_bytes on the compressed
+   stream, then a Sentry-envelope framing measure. Retry
+   without optional images/omissions when only they put the
+   archive over budget; otherwise fall back to individual
+   attachments. Path attachments are read at upload time;
+   oversized/nonregular files are skipped in the archive arm
+   and error in the individual arm, as upstream. *)
+
+type feedback_rollouts = {
+  selected_rollouts : attachment list;
+  rollout_images : attachment option;
+  rollout_omissions : attachment option;
+}
+
+let empty_feedback_rollouts =
+  { selected_rollouts = []; rollout_images = None; rollout_omissions = None }
+
+type attachment_path = {
+  attachment_path : string;
+  attachment_filename_override : string option;
+}
+
+(* mime_guess first_or_octet_stream for the extensions feedback
+   attachments actually carry; unknown extensions are
+   application/octet-stream. *)
+let attachment_content_type filename =
+  let extension =
+    match String.rindex_opt filename '.' with
+    | Some i when i + 1 < String.length filename ->
+        Some
+          (String.lowercase_ascii
+             (String.sub filename (i + 1)
+                (String.length filename - i - 1)))
+    | _ -> None
+  in
+  match extension with
+  | Some "jsonl" -> "text/plain"
+  | Some "json" -> "application/json"
+  | Some "log" | Some "txt" -> "text/plain"
+  | Some "png" -> "image/png"
+  | Some "jpg" | Some "jpeg" -> "image/jpeg"
+  | Some "gif" -> "image/gif"
+  | Some "webp" -> "image/webp"
+  | Some "sqlite3" | Some "db" -> "application/vnd.sqlite3"
+  | Some "gz" -> "application/gzip"
+  | Some "zst" -> "application/zstd"
+  | Some "zip" -> "application/zip"
+  | Some "tar" -> "application/x-tar"
+  | Some "md" -> "text/markdown"
+  | Some "toml" -> "application/toml"
+  | Some "yaml" | Some "yml" -> "application/yaml"
+  | _ -> "application/octet-stream"
+
+(* FeedbackAttachmentPath::read_attachment (plain-file arm):
+   regular file within max_bytes, read capped at max_bytes+1
+   so a file that grows past the limit is still skipped;
+   filename override wins over the basename, missing basename
+   is "extra-log.log". The recognized-rollout arm (decoded
+   JSONL from a .jsonl.zst sibling) needs a zstd decoder the
+   provider partition does not carry; such paths read as
+   their stored bytes here and are registered as the residual
+   of item 37. *)
+let read_attachment_path ~max_bytes path =
+  try
+    let stat = Unix.stat path.attachment_path in
+    if stat.Unix.st_kind <> Unix.S_REG then Ok None
+    else if stat.Unix.st_size > max_bytes then Ok None
+    else begin
+      let channel = open_in_bin path.attachment_path in
+      let buffer = Buffer.create (min max_bytes 65536) in
+      let chunk = Bytes.create 65536 in
+      let rec go () =
+        if Buffer.length buffer > max_bytes then ()
+        else begin
+          let want =
+            min (Bytes.length chunk) (max_bytes + 1 - Buffer.length buffer)
+          in
+          let read = input channel chunk 0 want in
+          if read > 0 then begin
+            Buffer.add_subbytes buffer chunk 0 read;
+            go ()
+          end
+        end
+      in
+      go ();
+      close_in channel;
+      let buffer = Buffer.contents buffer in
+      if String.length buffer > max_bytes then Ok None
+      else begin
+        let filename =
+          match path.attachment_filename_override with
+          | Some name -> name
+          | None -> (
+              match Filename.basename path.attachment_path with
+              | "" | "/" -> "extra-log.log"
+              | name -> name)
+        in
+        Ok
+          (Some
+             {
+               filename;
+               content_type = Some (attachment_content_type filename);
+               buffer;
+             })
+      end
+    end
+  with Unix.Unix_error (error, _, _) ->
+    Error (Unix.error_message error)
+
+(* tar::Header::new_gnu + set_size/set_mode(0o600)/set_mtime(0)/
+   set_entry_type(Regular), append_data path handling: names
+   over 100 bytes get a GNU longname ('L', "././@LongLink")
+   entry first. Numeric fields are zero-padded octal with a
+   NUL terminator; the checksum field is 6 octal digits, NUL,
+   space. Archive ends with two zero blocks. *)
+let tar_octal_field width value =
+  let digits = Printf.sprintf "%0*o" (width - 1) value in
+  let digits =
+    if String.length digits > width - 1 then
+      String.sub digits (String.length digits - (width - 1)) (width - 1)
+    else digits
+  in
+  digits ^ "\x00"
+
+let tar_header ~name ~size ~typeflag =
+  let header = Bytes.make 512 '\x00' in
+  let put offset text =
+    Bytes.blit_string text 0 header offset
+      (min (String.length text) (512 - offset))
+  in
+  put 0 (String.sub name 0 (min 100 (String.length name)));
+  put 100 (tar_octal_field 8 0o600);
+  put 108 (tar_octal_field 8 0);
+  put 116 (tar_octal_field 8 0);
+  put 124 (tar_octal_field 12 size);
+  put 136 (tar_octal_field 12 0);
+  Bytes.fill header 148 8 ' ';
+  Bytes.set header 156 typeflag;
+  put 257 "ustar ";
+  put 263 " \x00";
+  put 329 (tar_octal_field 8 0);
+  put 337 (tar_octal_field 8 0);
+  let checksum = ref 0 in
+  Bytes.iter (fun c -> checksum := !checksum + Char.code c) header;
+  put 148 (Printf.sprintf "%06o\x00 " !checksum);
+  Bytes.to_string header
+
+let tar_append buf ~name buffer =
+  if String.length name > 100 then begin
+    let longname = name ^ "\x00" in
+    Buffer.add_string buf
+      (tar_header ~name:"././@LongLink" ~size:(String.length longname)
+         ~typeflag:'L');
+    Buffer.add_string buf longname;
+    let padding = (512 - (String.length longname mod 512)) mod 512 in
+    Buffer.add_string buf (String.make padding '\x00')
+  end;
+  Buffer.add_string buf
+    (tar_header ~name ~size:(String.length buffer) ~typeflag:'0');
+  Buffer.add_string buf buffer;
+  let padding = (512 - (String.length buffer mod 512)) mod 512 in
+  Buffer.add_string buf (String.make padding '\x00')
+
+type archive_error = {
+  archive_error_message : string;
+  archive_error_file_too_large : bool;
+}
+
+(* append_rollout: oversized entries are skipped; an empty,
+   dot, separator/colon-bearing or duplicate filename is
+   skipped unless it is a trusted rollout
+   (content_type = ROLLOUT_CONTENT_TYPE), which is renamed
+   custom-rollout-{filenames.len()}.jsonl, probing upward. *)
+let append_rollout buf filenames rollout ~max_bytes =
+  if String.length rollout.buffer > max_bytes then ()
+  else begin
+    let invalid =
+      rollout.filename = ""
+      || rollout.filename = "." || rollout.filename = ".."
+      || String.contains rollout.filename '/'
+      || String.contains rollout.filename '\\'
+      || String.contains rollout.filename ':'
+      || List.mem rollout.filename !filenames
+    in
+    let filename =
+      if not invalid then Some rollout.filename
+      else if rollout.content_type <> Some rollout_content_type then None
+      else begin
+        let rec probe index =
+          let candidate = Printf.sprintf "custom-rollout-%d.jsonl" index in
+          if List.mem candidate !filenames then probe (index + 1)
+          else candidate
+        in
+        Some (probe (List.length !filenames))
+      end
+    in
+    match filename with
+    | None -> ()
+    | Some filename ->
+        tar_append buf ~name:filename rollout.buffer;
+        filenames := filename :: !filenames
+  end
+
+(* upload_archive: paths first (read errors skip the entry),
+   then the buffered rollouts; no entries is Ok None. The
+   compressed stream is budget-checked at max_bytes
+   (BudgetWriter FileTooLarge), then the Sentry framing
+   measure: empty-attachment envelope length + archive bytes
+   + extra decimal digits of the length field. *)
+let upload_archive ~event_id ~paths rollouts ~max_bytes =
+  let tar = Buffer.create 8192 in
+  let filenames = ref [] in
+  List.iter
+    (fun path ->
+      match read_attachment_path ~max_bytes path with
+      | Ok (Some rollout) -> append_rollout tar filenames rollout ~max_bytes
+      | Ok None -> ()
+      | Error _ -> ())
+    paths;
+  List.iter
+    (fun rollout -> append_rollout tar filenames rollout ~max_bytes)
+    rollouts;
+  if !filenames = [] then Ok None
+  else begin
+    Buffer.add_string tar (String.make 1024 '\x00');
+    let archive = Codex_compress.gzip_compress (Buffer.contents tar) in
+    if String.length archive > max_bytes then
+      Error
+        {
+          archive_error_message =
+            "compressed rollout archive exceeds the size limit";
+          archive_error_file_too_large = true;
+        }
+    else begin
+      let attachment =
+        {
+          filename = "rollouts.tar.gz";
+          content_type = Some "application/gzip";
+          buffer = archive;
+        }
+      in
+      let framing =
+        String.length
+          (envelope_to_bytes ~timestamp:0.0 ~event_id
+             [ Attachment_item { attachment with buffer = "" } ])
+      in
+      let archive_bytes = String.length archive in
+      let digits =
+        let rec go value acc =
+          if value >= 10 then go (value / 10) (acc + 1) else acc
+        in
+        go archive_bytes 0
+      in
+      if framing + archive_bytes + digits > max_bytes then
+        Error
+          {
+            archive_error_message =
+              "rollout archive envelope exceeds the size limit";
+            archive_error_file_too_large = true;
+          }
+      else Ok (Some attachment)
+    end
+  end
+
+(* upload_rollouts: selected+images+omissions in one archive;
+   a FileTooLarge archive with optional images/omissions
+   retries without them; any other failure uploads the
+   buffered rollouts individually, then the paths (whose read
+   failures now error with the upstream context). *)
+let upload_rollouts ~event_id ~paths rollouts ~max_bytes =
+  let optional =
+    (match rollouts.rollout_images with Some a -> [ a ] | None -> [])
+    @ (match rollouts.rollout_omissions with Some a -> [ a ] | None -> [])
+  in
+  let archive =
+    upload_archive ~event_id ~paths
+      (rollouts.selected_rollouts @ optional)
+      ~max_bytes
+  in
+  let archive =
+    match archive with
+    | Error error
+      when error.archive_error_file_too_large && optional <> [] ->
+        upload_archive ~event_id ~paths rollouts.selected_rollouts
+          ~max_bytes
+    | other -> other
+  in
+  match archive with
+  | Ok None -> []
+  | Ok (Some attachment) -> [ Ok attachment ]
+  | Error _ ->
+      List.map
+        (fun attachment -> Ok attachment)
+        (rollouts.selected_rollouts @ optional)
+      @ List.map
+          (fun path ->
+            match read_attachment_path ~max_bytes path with
+            | Ok (Some attachment) -> Ok attachment
+            | Ok None ->
+                Error
+                  "feedback attachment is not a regular file or exceeds \
+                   the size limit"
+            | Error message -> Error message)
+          paths
+
+(* ---------- local feedback export (feedback/src/archive.rs) ----------
+   Atomic ZIP export with bounded contents and no file
+   replacement: report.json first, attachments under
+   attachments/{index:04}/{basename}, manifest.json last.
+   The byte budget counts uncompressed content writes only
+   (BudgetWriter wraps the content writes; ZIP headers are
+   the writer's own), the count budget caps attachments at
+   128 by default, optional images/omissions use only the
+   remaining budget, and publication is same-directory
+   no-clobber (link + unlink of the temp file), so a failed
+   export leaves no partial ZIP. Entries are DEFLATE
+   (Codex_compress) with CRC-32; timestamps are the ZIP epoch
+   (zip-rs DateTime default class), external attributes
+   regular-file 0o644. *)
+
+type archive_input =
+  | Archive_owned of attachment
+  | Archive_path of attachment_path
+
+type archive_limits = {
+  archive_max_bytes : int;
+  archive_max_attachments : int;
+}
+
+let default_archive_limits =
+  {
+    archive_max_bytes = max_decoded_upload_bytes;
+    archive_max_attachments = 128;
+  }
+
+let zip_local_header ~name ~crc ~compressed_size ~size =
+  let buf = Buffer.create (30 + String.length name) in
+  let put16 value =
+    Buffer.add_char buf (Char.chr (value land 0xff));
+    Buffer.add_char buf (Char.chr ((value lsr 8) land 0xff))
+  in
+  let put32 value =
+    for i = 0 to 3 do
+      Buffer.add_char buf (Char.chr ((value lsr (8 * i)) land 0xff))
+    done
+  in
+  put32 0x04034b50;
+  put16 20;
+  (* version needed: deflate *)
+  put16 0x0800;
+  (* flags: UTF-8 names *)
+  put16 8;
+  (* method: deflated *)
+  put16 0;
+  (* mod time: ZIP epoch *)
+  put16 0x21;
+  (* mod date: 1980-01-01 *)
+  put32 crc;
+  put32 compressed_size;
+  put32 size;
+  put16 (String.length name);
+  put16 0;
+  Buffer.add_string buf name;
+  Buffer.contents buf
+
+let zip_central_header ~name ~crc ~compressed_size ~size ~offset =
+  let buf = Buffer.create (46 + String.length name) in
+  let put16 value =
+    Buffer.add_char buf (Char.chr (value land 0xff));
+    Buffer.add_char buf (Char.chr ((value lsr 8) land 0xff))
+  in
+  let put32 value =
+    for i = 0 to 3 do
+      Buffer.add_char buf (Char.chr ((value lsr (8 * i)) land 0xff))
+    done
+  in
+  put32 0x02014b50;
+  put16 ((3 lsl 8) lor 20);
+  (* version made by: Unix, 2.0 *)
+  put16 20;
+  put16 0x0800;
+  put16 8;
+  put16 0;
+  put16 0x21;
+  put32 crc;
+  put32 compressed_size;
+  put32 size;
+  put16 (String.length name);
+  put16 0;
+  (* extra *)
+  put16 0;
+  (* comment *)
+  put16 0;
+  (* disk start *)
+  put16 0;
+  (* internal attrs *)
+  put32 (0o100644 lsl 16);
+  put32 offset;
+  Buffer.add_string buf name;
+  Buffer.contents buf
+
+type zip_entry = {
+  zip_name : string;
+  zip_crc : int;
+  zip_compressed_size : int;
+  zip_size : int;
+  zip_offset : int;
+}
+
+let save_feedback_archive ~path ~report ~attachments ~rollouts ~limits =
+  if not (Filename.is_relative path = false) then
+    Error "feedback save path must be absolute"
+  else if Sys.file_exists path then
+    Error "feedback save path already exists"
+  else begin
+    let parent = Filename.dirname path in
+    let remaining = ref limits.archive_max_bytes in
+    let budget_write contents =
+      if String.length contents > !remaining then
+        Error "feedback archive exceeds the uncompressed size limit"
+      else begin
+        remaining := !remaining - String.length contents;
+        Ok ()
+      end
+    in
+    let out = Buffer.create 8192 in
+    let entries = ref [] in
+    let write_entry name contents =
+      match budget_write contents with
+      | Error e -> Error e
+      | Ok () ->
+          let compressed = Codex_compress.deflate contents in
+          let crc = Codex_compress.crc32 contents in
+          let offset = Buffer.length out in
+          Buffer.add_string out
+            (zip_local_header ~name ~crc
+               ~compressed_size:(String.length compressed)
+               ~size:(String.length contents));
+          Buffer.add_string out compressed;
+          entries :=
+            {
+              zip_name = name;
+              zip_crc = crc;
+              zip_compressed_size = String.length compressed;
+              zip_size = String.length contents;
+              zip_offset = offset;
+            }
+            :: !entries;
+          Ok ()
+    in
+    let manifest = ref [] in
+    let has_omissions = rollouts.rollout_omissions <> None in
+    let append input role =
+      let optional = role <> `Required in
+      let index = List.length !manifest in
+      if optional && index = limits.archive_max_attachments then Ok false
+      else if index >= limits.archive_max_attachments then
+        Error "feedback archive exceeds the attachment count limit"
+      else begin
+        let attachment_result =
+          match input with
+          | Archive_owned attachment -> Ok attachment
+          | Archive_path path -> (
+              match read_attachment_path ~max_bytes:!remaining path with
+              | Ok (Some attachment) -> Ok attachment
+              | Ok None ->
+                  Error
+                    (Printf.sprintf
+                       "selected attachment %s is missing, nonregular, \
+                        or exceeds the remaining decoded size limit"
+                       path.attachment_path)
+              | Error message ->
+                  Error
+                    (Printf.sprintf "failed to read selected attachment %s: %s"
+                       path.attachment_path message))
+        in
+        match attachment_result with
+        | Error e -> Error e
+        | Ok attachment ->
+            let basename =
+              let name = attachment.filename in
+              let cut =
+                max
+                  (match String.rindex_opt name '/' with
+                   | Some i -> i
+                   | None -> -1)
+                  (match String.rindex_opt name '\\' with
+                   | Some i -> i
+                   | None -> -1)
+              in
+              let base =
+                String.sub name (cut + 1) (String.length name - cut - 1)
+              in
+              if base = "" || base = "." || base = ".." then "attachment"
+              else base
+            in
+            let entry =
+              Printf.sprintf "attachments/%04d/%s" index basename
+            in
+            let manifest_entry =
+              J.obj
+                ([
+                   ("entry", J.str entry);
+                   ("filename", J.str attachment.filename);
+                   ( "contentType",
+                     match attachment.content_type with
+                     | Some ct -> J.str ct
+                     | None -> J.Null );
+                 ]
+                @
+                if role = `Images && has_omissions then
+                  [
+                    ( "imageOmissions",
+                      J.str "Some rollout images were omitted." );
+                  ]
+                else [])
+            in
+            let manifest_with =
+              J.to_string (J.arr (!manifest @ [ manifest_entry ]))
+            in
+            if
+              optional
+              && String.length attachment.buffer
+                 + String.length manifest_with
+                 > !remaining
+            then Ok false
+            else begin
+              manifest := !manifest @ [ manifest_entry ];
+              match write_entry entry attachment.buffer with
+              | Ok () -> Ok true
+              | Error e -> Error e
+            end
+      end
+    in
+    let rec append_all inputs role =
+      match inputs with
+      | [] -> Ok ()
+      | input :: rest -> (
+          match append input role with
+          | Ok _ -> append_all rest role
+          | Error e -> Error e)
+    in
+    let result =
+      match write_entry "report.json" report with
+      | Error e -> Error e
+      | Ok () -> (
+          let required =
+            attachments
+            @ List.map
+                (fun a -> Archive_owned a)
+                rollouts.selected_rollouts
+          in
+          match append_all required `Required with
+          | Error e -> Error e
+          | Ok () -> (
+              let omissions = ref rollouts.rollout_omissions in
+              let images_result =
+                match rollouts.rollout_images with
+                | None -> Ok ()
+                | Some images -> (
+                    match append (Archive_owned images) `Images with
+                    | Ok true -> Ok ()
+                    | Ok false ->
+                        omissions :=
+                          Some
+                            {
+                              filename = rollout_image_omissions_filename;
+                              content_type = Some "text/plain";
+                              buffer =
+                                "All images omitted: feedback archive \
+                                 limit reached.";
+                            };
+                        Ok ()
+                    | Error e -> Error e)
+              in
+              match images_result with
+              | Error e -> Error e
+              | Ok () -> (
+                  let omissions_result =
+                    match !omissions with
+                    | None -> Ok ()
+                    | Some omissions -> (
+                        match append (Archive_owned omissions) `Omissions with
+                        | Ok _ -> Ok ()
+                        | Error e -> Error e)
+                  in
+                  match omissions_result with
+                  | Error e -> Error e
+                  | Ok () ->
+                      write_entry "manifest.json"
+                        (J.to_string (J.arr !manifest)))))
+    in
+    match result with
+    | Error e -> Error e
+    | Ok () ->
+        let central_offset = Buffer.length out in
+        let entries = List.rev !entries in
+        List.iter
+          (fun entry ->
+            Buffer.add_string out
+              (zip_central_header ~name:entry.zip_name ~crc:entry.zip_crc
+                 ~compressed_size:entry.zip_compressed_size
+                 ~size:entry.zip_size ~offset:entry.zip_offset))
+          entries;
+        let central_size = Buffer.length out - central_offset in
+        let put16 value =
+          Buffer.add_char out (Char.chr (value land 0xff));
+          Buffer.add_char out (Char.chr ((value lsr 8) land 0xff))
+        in
+        let put32 value =
+          for i = 0 to 3 do
+            Buffer.add_char out (Char.chr ((value lsr (8 * i)) land 0xff))
+          done
+        in
+        put32 0x06054b50;
+        put16 0;
+        put16 0;
+        put16 (List.length entries);
+        put16 (List.length entries);
+        put32 central_size;
+        put32 central_offset;
+        put16 0;
+        (* Same-directory temp + no-clobber publication. *)
+        let temp =
+          Filename.temp_file ~temp_dir:parent "feedback-archive-" ".tmp"
+        in
+        let publish () =
+          let channel = open_out_bin temp in
+          output_string channel (Buffer.contents out);
+          close_out channel;
+          let fd = Unix.openfile temp [ Unix.O_RDONLY ] 0 in
+          Unix.fsync fd;
+          Unix.close fd;
+          Unix.link temp path;
+          Unix.unlink temp
+        in
+        (match publish () with
+         | () -> Ok ()
+         | exception Unix.Unix_error (error, _, _) ->
+             (try Unix.unlink temp with _ -> ());
+             Error (Unix.error_message error))
+  end

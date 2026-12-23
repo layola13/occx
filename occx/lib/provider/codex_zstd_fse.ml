@@ -35,13 +35,14 @@
      repeat offsets carried across blocks of one frame
      (a raw/RLE fallback block leaves them untouched).
 
-   Activation boundary: [zstd_compress_sequences] is opt-in.
-   Codex_compress.zstd_compress (the live request path) keeps
-   emitting raw/RLE blocks until differential testing against
-   a reference decoder resumes; the user hard instruction for
-   this round forbids that verification, and a corrupt frame
-   is worse than a stored one. The emitter below is complete
-   so activation is a one-line choice at the call site.
+   Activation (differential fix round 4): [zstd_compress_full]
+   (sequences + Huffman literals, below) is the live encoder
+   behind Codex_http_engine.prepare_body_for_send and the
+   Codex_transport compression option, verified this round
+   against the reference decoder (libzstd streaming decode +
+   zstd CLI) over empty/small/JSON/random/run/>128KiB inputs.
+   [zstd_compress_sequences] (raw literals) remains for the
+   emission report comparison.
 
    Reuse (iron rule): the LZ77 parse, code tables,
    repeat-offset state and xxHash64 come from Codex_compress
@@ -817,8 +818,7 @@ let zstd_compress_sequences input =
   in
   blocks 0;
   let checksum =
-    Int64.logand
-      (Int64.shift_right_logical (C.xxhash64 input) 11) 0xffffffffL
+    Int64.logand (C.xxhash64 input) 0xffffffffL
   in
   for i = 0 to 3 do
     Buffer.add_char buf
@@ -844,3 +844,695 @@ let emission_report input =
      else Emit_raw_rle),
     String.length stored,
     String.length sequenced )
+
+(* ================= Huffman literals + full frame =================
+   Differential fix round 4: the sequence+Huffman encoder that
+   Codex_live_interpreter carried as opt-in (zstd_compress_full)
+   is activated here so the live request path (Codex_http_engine
+   prepare_body_for_send, Codex_transport compression option)
+   emits real compressed blocks instead of raw/RLE. The literals
+   section below is the same transcription (package-merge
+   weights, direct/FSE weight headers, 1/4-stream Huffman,
+   treeless reuse), copy-style per the reuse rule; activation
+   is verified against the reference decoder (libzstd via
+   ctypes + zstd CLI) in this round's acceptance, not assumed. *)
+
+let huffman_max_table_log = 11
+let huffman_max_symbol = 255
+
+type huffman_weights = {
+  hw_weights : int array; (* per symbol, trimmed to last present *)
+  hw_table_log : int;
+}
+
+(* Package-merge length-limited code lengths, then
+   weight = table_log + 1 - nbBits. A single present symbol
+   has no Huffman form worth emitting (RLE literals cover
+   it), and an empty alphabet is an error. *)
+let huffman_weights_of_frequencies frequencies =
+  let present =
+    Array.fold_left (fun acc f -> if f > 0 then acc + 1 else acc) 0
+      frequencies
+  in
+  if present < 2 then None
+  else begin
+    let leaves =
+      Array.to_list frequencies
+      |> List.mapi (fun s f -> (s, f))
+      |> List.filter (fun (_, f) -> f > 0)
+      |> List.sort (fun (_, a) (_, b) -> compare a b)
+      |> List.map (fun (s, f) -> (f, [ s ]))
+    in
+    let rec packages level items =
+      if level = 0 then items
+      else begin
+        let rec pair = function
+          | (w1, s1) :: (w2, s2) :: rest ->
+              (w1 + w2, s1 @ s2) :: pair rest
+          | _ -> []
+        in
+        let merged =
+          List.sort (fun (a, _) (b, _) -> compare a b)
+            (leaves @ pair items)
+        in
+        packages (level - 1) merged
+      end
+    in
+    let final = packages huffman_max_table_log leaves in
+    let needed = (2 * present) - 2 in
+    let chosen = List.filteri (fun i _ -> i < needed) final in
+    let nb_bits = Array.make (Array.length frequencies) 0 in
+    List.iter
+      (fun (_, symbols) ->
+        List.iter (fun s -> nb_bits.(s) <- nb_bits.(s) + 1) symbols)
+      chosen;
+    let table_log = Array.fold_left max 0 nb_bits in
+    if table_log = 0 || table_log > huffman_max_table_log then None
+    else begin
+      let last_present =
+        let rec go i =
+          if i < 0 then 0
+          else if frequencies.(i) > 0 then i
+          else go (i - 1)
+        in
+        go (Array.length frequencies - 1)
+      in
+      let weights =
+        Array.init (last_present + 1) (fun s ->
+            if nb_bits.(s) = 0 then 0
+            else table_log + 1 - nb_bits.(s))
+      in
+      Some { hw_weights = weights; hw_table_log = table_log }
+    end
+  end
+
+let huffman_weights_of_literals literals =
+  let frequencies = Array.make 256 0 in
+  String.iter
+    (fun ch ->
+      let symbol = Char.code ch in
+      frequencies.(symbol) <- frequencies.(symbol) + 1)
+    literals;
+  huffman_weights_of_frequencies frequencies
+
+(* Weight validity: sum of 2^(w-1) over present weights is
+   exactly 2^table_log, every weight in 1..table_log. This is
+   the invariant the implied-last-weight header arithmetic
+   relies on. *)
+let huffman_weights_valid weights =
+  let total =
+    Array.fold_left
+      (fun acc w -> if w > 0 then acc + (1 lsl (w - 1)) else acc)
+      0 weights.hw_weights
+  in
+  total = 1 lsl weights.hw_table_log
+  && Array.for_all
+       (fun w -> w >= 0 && w <= weights.hw_table_log)
+       weights.hw_weights
+
+(* Encoded weights are all but the last symbol's; the decoder
+   recovers the last from the power-of-two remainder. *)
+let huffman_encoded_weights weights =
+  let n = Array.length weights.hw_weights in
+  if n < 2 then [||] else Array.sub weights.hw_weights 0 (n - 1)
+
+(* Direct weight header: byte >= 128, count = byte - 127
+   (at most 128 encoded weights), nibbles high-first. *)
+let huffman_direct_weight_header encoded =
+  let num = Array.length encoded in
+  if num < 1 || num > 128 then None
+  else if Array.exists (fun w -> w < 0 || w > 15) encoded then None
+  else begin
+    let buf = Buffer.create (1 + ((num + 1) / 2)) in
+    Buffer.add_char buf (Char.chr (num + 127));
+    for i = 0 to (num + 1) / 2 - 1 do
+      let hi = encoded.(2 * i) in
+      let lo = if 2 * i + 1 < num then encoded.(2 * i + 1) else 0 in
+      Buffer.add_char buf (Char.chr ((hi lsl 4) lor lo))
+    done;
+    Some (Buffer.contents buf)
+  end
+
+(* FSE-compressed weight header: byte < 128 is the FSE stream
+   size; weights decode from two interleaved FSE states over
+   even/odd positions (accuracy log at most 6), each
+   subsequence's last symbol emitted from its final state.
+   Encoding mirrors that order into one reverse bitstream,
+   reusing Codex_zstd_fse table construction and walk
+   primitives. *)
+let huffman_fse_weight_header encoded =
+  let num = Array.length encoded in
+  if num < 2 then None
+  else begin
+    let max_weight = Array.fold_left max 0 encoded in
+    let frequencies = Array.make (max_weight + 1) 0 in
+    Array.iter (fun w -> frequencies.(w) <- frequencies.(w) + 1) encoded;
+    let accuracy_log =
+      let rec go log =
+        if (1 lsl log) >= num || log >= 6 then log else go (log + 1)
+      in
+      max fse_min_accuracy_log (go fse_min_accuracy_log)
+    in
+    match fse_normalize_counts accuracy_log frequencies with
+    | None -> None
+    | Some counts -> (
+        match
+          ( fse_write_counts accuracy_log counts,
+            fse_build_table accuracy_log counts )
+        with
+        | Some header, Some table ->
+            let cells_by_symbol =
+              let acc = Array.make (Array.length counts) [] in
+              Array.iteri
+                (fun index entry ->
+                  acc.(entry.fe_symbol) <-
+                    (index, entry) :: acc.(entry.fe_symbol))
+                table.ft_entries;
+              acc
+            in
+            let step follow symbol =
+              match
+                List.find_opt
+                  (fun (_, entry) ->
+                    follow >= entry.fe_base
+                    && follow
+                       < entry.fe_base + (1 lsl entry.fe_nb_bits))
+                  cells_by_symbol.(symbol)
+              with
+              | Some (index, entry) ->
+                  Some (index, follow - entry.fe_base,
+                        entry.fe_nb_bits)
+              | None -> None
+            in
+            let even, odd =
+              let e = ref [] and o = ref [] in
+              Array.iteri
+                (fun i s ->
+                  if i mod 2 = 0 then e := s :: !e else o := s :: !o)
+                encoded;
+              (List.rev !e, List.rev !o)
+            in
+            let encode_subsequence subsequence =
+              match List.rev subsequence with
+              | [] -> None
+              | last :: rest_rev ->
+                  let follow = ref 0 in
+                  let fields = ref [] in
+                  let ok = ref true in
+                  let first = ref true in
+                  List.iter
+                    (fun symbol ->
+                      if !ok then
+                        match step !follow symbol with
+                        | Some (index, bits, nb) ->
+                            if not !first then
+                              fields := (bits, nb) :: !fields;
+                            first := false;
+                            follow := index
+                        | None -> ok := false)
+                    (last :: rest_rev);
+                  if !ok then Some (!follow, !fields) else None
+            in
+            (match
+               (encode_subsequence even, encode_subsequence odd)
+             with
+             | Some (state1, fields1), Some (state2, fields2) ->
+                 let rec interleave a b =
+                   match (a, b) with
+                   | [], rest -> rest
+                   | rest, [] -> rest
+                   | x :: xs, y :: ys ->
+                       x :: y :: interleave xs ys
+                 in
+                 let decoder_fields =
+                   (state1, accuracy_log)
+                   :: (state2, accuracy_log)
+                   :: interleave fields1 fields2
+                 in
+                 let rw = reverse_writer () in
+                 List.iter
+                   (fun (value, nb) -> reverse_write rw value nb)
+                   (List.rev decoder_fields);
+                 let stream = header ^ reverse_flush rw in
+                 if String.length stream >= 128 then None
+                 else
+                   Some
+                     (String.make 1 (Char.chr (String.length stream))
+                      ^ stream)
+             | _ -> None)
+        | _ -> None)
+  end
+
+(* Smaller of the two weight headers; direct wins ties (it is
+   the form a reader can validate without an FSE table). *)
+let huffman_weight_header weights =
+  let encoded = huffman_encoded_weights weights in
+  match
+    ( huffman_direct_weight_header encoded,
+      huffman_fse_weight_header encoded )
+  with
+  | Some direct, Some fse ->
+      Some (if String.length fse < String.length direct then fse else direct)
+  | Some direct, None -> Some direct
+  | None, Some fse -> Some fse
+  | None, None -> None
+
+(* Code assignment: increasing weight (longest codes first),
+   symbol order within a weight, consecutive slots of the
+   2^table_log decode table; a weight-w symbol occupies
+   2^(w-1) slots and its code is the slot start >> (w-1). *)
+type huffman_code = { hc_code : int; hc_nb_bits : int }
+
+let huffman_codes weights =
+  if not (huffman_weights_valid weights) then None
+  else begin
+    let size = 1 lsl weights.hw_table_log in
+    let codes = Array.make (Array.length weights.hw_weights) None in
+    let slot = ref 0 in
+    for w = 1 to weights.hw_table_log do
+      Array.iteri
+        (fun symbol weight ->
+          if weight = w then begin
+            codes.(symbol) <-
+              Some
+                { hc_code = !slot lsr (w - 1);
+                  hc_nb_bits = weights.hw_table_log + 1 - w };
+            slot := !slot + (1 lsl (w - 1))
+          end)
+        weights.hw_weights
+    done;
+    if !slot = size then Some codes else None
+  end
+
+(* 1-stream Huffman: codes written into the reverse bitstream
+   in reverse symbol order; the sentinel bit terminates. *)
+let huffman_encode_1stream codes literals =
+  let rw = reverse_writer () in
+  let ok = ref true in
+  for i = String.length literals - 1 downto 0 do
+    if !ok then begin
+      let symbol = Char.code literals.[i] in
+      if symbol >= Array.length codes then ok := false
+      else
+        match codes.(symbol) with
+        | Some code -> reverse_write rw code.hc_code code.hc_nb_bits
+        | None -> ok := false
+    end
+  done;
+  if !ok then Some (reverse_flush rw) else None
+
+(* 4-stream Huffman: 6-byte jump table (three LE u16 stream
+   sizes, fourth takes the remainder), quarters of the output
+   with segment size rounded up. Each stream must fit u16. *)
+let huffman_encode_4stream codes literals =
+  let count = String.length literals in
+  if count < 4 then None
+  else begin
+    let segment = (count + 3) / 4 in
+    let parts =
+      [ String.sub literals 0 segment;
+        String.sub literals segment segment;
+        String.sub literals (2 * segment) segment;
+        String.sub literals (3 * segment) (count - (3 * segment)) ]
+    in
+    let encoded =
+      List.map (huffman_encode_1stream codes) parts
+    in
+    if List.exists (fun part -> part = None) encoded then None
+    else begin
+      let streams = List.filter_map (fun part -> part) encoded in
+      if
+        List.exists
+          (fun stream -> String.length stream > 0xffff)
+          (List.filteri (fun i _ -> i < 3) streams)
+      then None
+      else begin
+        let buf = Buffer.create (count + 6) in
+        List.iteri
+          (fun i stream ->
+            if i < 3 then begin
+              let size = String.length stream in
+              Buffer.add_char buf (Char.chr (size land 0xff));
+              Buffer.add_char buf (Char.chr ((size lsr 8) land 0xff))
+            end)
+          streams;
+        List.iter (Buffer.add_string buf) streams;
+        Some (Buffer.contents buf)
+      end
+    end
+  end
+
+(* Literals section header packing, LSB-first fields:
+   type (2 bits), size format (2), regenerated size,
+   compressed size. Compressed/treeless formats:
+   SF 0/2: 3 bytes, 1 stream, 10+10 bits;
+   SF 1: 4 bytes, 4 streams, 14+14 bits;
+   SF 3: 5 bytes, 4 streams, 18+18 bits. *)
+let literals_header ~section_type ~size_format ~regenerated
+    ~compressed =
+  let fields =
+    match size_format with
+    | 0 | 2 -> [ (section_type, 2); (size_format, 2);
+                 (regenerated, 10); (compressed, 10) ]
+    | 1 -> [ (section_type, 2); (1, 2); (regenerated, 14);
+             (compressed, 14) ]
+    | _ -> [ (section_type, 2); (3, 2); (regenerated, 18);
+             (compressed, 18) ]
+  in
+  let total = List.fold_left (fun acc (_, n) -> acc + n) 0 fields in
+  let bytes = Bytes.make ((total + 7) / 8) '\x00' in
+  let pos = ref 0 in
+  List.iter
+    (fun (value, nbits) ->
+      for i = 0 to nbits - 1 do
+        if (value lsr i) land 1 = 1 then begin
+          let p = !pos + i in
+          Bytes.set bytes (p / 8)
+            (Char.chr
+               (Char.code (Bytes.get bytes (p / 8))
+                lor (1 lsl (p mod 8))))
+        end
+      done;
+      pos := !pos + nbits)
+    fields;
+  Bytes.to_string bytes
+
+type literals_choice =
+  | Literals_raw
+  | Literals_huffman of huffman_weights
+  | Literals_treeless (* previous block weights *)
+
+(* Encode one literals section, choosing raw / Huffman /
+   treeless by emitted size. Treeless is only legal when the
+   previous weights cover every present symbol. Returns the
+   section bytes and the weights now in force. *)
+let encode_literals_section ~previous_weights literals =
+  let regenerated = String.length literals in
+  let raw = encode_raw_literals literals in
+  let try_huffman weights section_type header_prefix =
+    match huffman_codes weights with
+    | None -> None
+    | Some codes ->
+        let one_stream =
+          if regenerated < 1024 then
+            match huffman_encode_1stream codes literals with
+            | Some stream ->
+                let compressed =
+                  String.length header_prefix + String.length stream
+                in
+                if compressed < 1024 then
+                  Some
+                    (literals_header ~section_type ~size_format:0
+                       ~regenerated ~compressed
+                     ^ header_prefix ^ stream)
+                else None
+            | None -> None
+          else None
+        in
+        (match one_stream with
+         | Some _ as section -> section
+         | None -> (
+             match huffman_encode_4stream codes literals with
+             | None -> None
+             | Some stream ->
+                 let compressed =
+                   String.length header_prefix + String.length stream
+                 in
+                 if regenerated < 16384 && compressed < 16384 then
+                   Some
+                     (literals_header ~section_type ~size_format:1
+                        ~regenerated ~compressed
+                      ^ header_prefix ^ stream)
+                 else if regenerated < 262144 && compressed < 262144
+                 then
+                   Some
+                     (literals_header ~section_type ~size_format:3
+                        ~regenerated ~compressed
+                      ^ header_prefix ^ stream)
+                 else None))
+  in
+  let fresh =
+    match huffman_weights_of_literals literals with
+    | None -> None
+    | Some weights -> (
+        match huffman_weight_header weights with
+        | None -> None
+        | Some header ->
+            Option.map
+              (fun section -> (section, Some weights))
+              (try_huffman weights 2 header))
+  in
+  let treeless =
+    match previous_weights with
+    | None -> None
+    | Some weights ->
+        let covered =
+          let ok = ref true in
+          String.iter
+            (fun ch ->
+              let symbol = Char.code ch in
+              if
+                symbol >= Array.length weights.hw_weights
+                || weights.hw_weights.(symbol) = 0
+              then ok := false)
+            literals;
+          !ok
+        in
+        if not covered then None
+        else
+          Option.map
+            (fun section -> (section, previous_weights))
+            (try_huffman weights 3 "")
+  in
+  let candidates =
+    (raw, previous_weights, Literals_raw)
+    :: List.filter_map
+         (fun candidate ->
+           Option.map
+             (fun (section, weights) ->
+               ( section, weights,
+                 match weights with
+                 | Some w when section <> raw ->
+                     if
+                       previous_weights <> None
+                       && weights = previous_weights
+                     then Literals_treeless
+                     else Literals_huffman w
+                 | _ -> Literals_raw ))
+             candidate)
+         [ fresh; treeless ]
+  in
+  List.fold_left
+    (fun best candidate ->
+      let section, _, _ = candidate in
+      let best_section, _, _ = best in
+      if String.length section < String.length best_section then
+        candidate
+      else best)
+    (List.hd candidates) candidates
+
+(* Full one-shot frame: sequences + Huffman literals per
+   128KiB chunk; repeat offsets and Huffman weights carry
+   across compressed blocks and are untouched by raw/RLE
+   fallbacks. A compressed block is taken only when strictly
+   smaller than raw. This is the encoder upstream's zstd
+   level-3 request compression is compared against: same wire
+   format and content-encoding semantics, ratio in the same
+   class, bytes not identical to libzstd's parse. *)
+let zstd_compress_full input =
+  let len = String.length input in
+  let buf = Buffer.create (len + 32) in
+  Buffer.add_string buf "\x28\xb5\x2f\xfd\xa4";
+  for i = 0 to 3 do
+    Buffer.add_char buf (Char.chr ((len lsr (8 * i)) land 0xff))
+  done;
+  let max_block = 128 * 1024 in
+  let repeat_state = ref (C.repeat_offsets_create ()) in
+  let previous_weights = ref None in
+  let rec blocks pos =
+    let remaining = len - pos in
+    let block_len = min remaining max_block in
+    let last = pos + block_len >= len in
+    let chunk = String.sub input pos block_len in
+    let compressed_block =
+      if block_len = 0 then None
+      else begin
+        let sequences, trailing = C.zstd_sequence_plan chunk in
+        if sequences = [] then None
+        else begin
+          let literals =
+            String.concat ""
+              (List.map
+                 (fun (seq : C.zstd_sequence) -> seq.seq_literals)
+                 sequences)
+            ^ trailing
+          in
+          let coded, next_state =
+            code_sequences !repeat_state sequences
+          in
+          match encode_sequences_section coded with
+          | None -> None
+          | Some section ->
+              let literals_section, weights, _choice =
+                encode_literals_section
+                  ~previous_weights:!previous_weights literals
+              in
+              let payload = literals_section ^ section in
+              if
+                String.length payload < block_len
+                && String.length payload <= max_block
+              then Some (payload, next_state, weights)
+              else None
+        end
+      end
+    in
+    (match compressed_block with
+     | Some (payload, next_state, weights) ->
+         repeat_state := next_state;
+         previous_weights := weights;
+         Buffer.add_string buf
+           (block_header ~last ~block_type:2
+              ~size:(String.length payload));
+         Buffer.add_string buf payload
+     | None ->
+         if block_len > 1 && C.zstd_block_is_rle input pos block_len
+         then begin
+           Buffer.add_string buf
+             (block_header ~last ~block_type:1 ~size:block_len);
+           Buffer.add_char buf input.[pos]
+         end
+         else begin
+           Buffer.add_string buf
+             (block_header ~last ~block_type:0 ~size:block_len);
+           Buffer.add_substring buf input pos block_len
+         end);
+    if not last then blocks (pos + block_len)
+  in
+  blocks 0;
+  let checksum =
+    Int64.logand (C.xxhash64 input) 0xffffffffL
+  in
+  for i = 0 to 3 do
+    Buffer.add_char buf
+      (Char.chr
+         (Int64.to_int
+            (Int64.logand
+               (Int64.shift_right_logical checksum (8 * i))
+               0xffL)))
+  done;
+  Buffer.contents buf
+
+(* ================= streaming encoder (WS zstd-stream-v1) ========
+   app-server-remote-client websocket_compression.rs: one
+   persistent zstd stream per direction, level -7, windowLog
+   20, each message flushed with ZSTD_e_flush, frame never
+   finished between messages, fresh stream on reconnect.
+   Here: frame header with window descriptor (windowLog 20,
+   no content size, no checksum), then per message one or
+   more non-final blocks; repeat offsets and Huffman weights
+   carry across messages exactly as across blocks above, and
+   a raw/RLE fallback block leaves both untouched. Match
+   search is per message (history offsets from earlier
+   messages are not referenced), which a stream decoder
+   accepts identically; only ratio differs from libzstd. *)
+
+let zstd_stream_window_log = 20
+let zstd_stream_level = -7
+
+type zstd_stream_encoder = {
+  mutable stream_started : bool;
+  mutable stream_repeat_state : C.repeat_offsets;
+  mutable stream_previous_weights : huffman_weights option;
+}
+
+let zstd_stream_encoder_create () =
+  {
+    stream_started = false;
+    stream_repeat_state = C.repeat_offsets_create ();
+    stream_previous_weights = None;
+  }
+
+(* Window descriptor byte: exponent = windowLog - 10 in the
+   high 5 bits, mantissa 0 (windowBase = 1 lsl windowLog). *)
+let zstd_stream_frame_header =
+  "\x28\xb5\x2f\xfd\x00"
+  ^ String.make 1
+      (Char.chr ((zstd_stream_window_log - 10) lsl 3))
+
+let zstd_stream_encode encoder message =
+  let buf = Buffer.create (String.length message + 32) in
+  if not encoder.stream_started then begin
+    Buffer.add_string buf zstd_stream_frame_header;
+    encoder.stream_started <- true
+  end;
+  let len = String.length message in
+  let max_block = 128 * 1024 in
+  if len = 0 then
+    (* ZSTD_e_flush on an empty message emits an empty
+       non-final block as the flush marker. *)
+    Buffer.add_string buf
+      (block_header ~last:false ~block_type:0 ~size:0)
+  else begin
+    let rec blocks pos =
+      let block_len = min (len - pos) max_block in
+      let chunk = String.sub message pos block_len in
+      let sequences, trailing =
+        C.zstd_sequence_plan_window
+          ~window:(1 lsl zstd_stream_window_log) chunk
+      in
+      let compressed_block =
+        if sequences = [] then None
+        else begin
+          let literals =
+            String.concat ""
+              (List.map
+                 (fun (seq : C.zstd_sequence) -> seq.seq_literals)
+                 sequences)
+            ^ trailing
+          in
+          let coded, next_state =
+            code_sequences encoder.stream_repeat_state sequences
+          in
+          match encode_sequences_section coded with
+          | None -> None
+          | Some section ->
+              let literals_section, weights, _choice =
+                encode_literals_section
+                  ~previous_weights:encoder.stream_previous_weights
+                  literals
+              in
+              let payload = literals_section ^ section in
+              if
+                String.length payload < block_len
+                && String.length payload <= max_block
+              then Some (payload, next_state, weights)
+              else None
+        end
+      in
+      (match compressed_block with
+       | Some (payload, next_state, weights) ->
+           encoder.stream_repeat_state <- next_state;
+           encoder.stream_previous_weights <- weights;
+           Buffer.add_string buf
+             (block_header ~last:false ~block_type:2
+                ~size:(String.length payload));
+           Buffer.add_string buf payload
+       | None ->
+           if block_len > 1 && C.zstd_block_is_rle message pos block_len
+           then begin
+             Buffer.add_string buf
+               (block_header ~last:false ~block_type:1
+                  ~size:block_len);
+             Buffer.add_char buf message.[pos]
+           end
+           else begin
+             Buffer.add_string buf
+               (block_header ~last:false ~block_type:0
+                  ~size:block_len);
+             Buffer.add_substring buf message pos block_len
+           end);
+      if pos + block_len < len then blocks (pos + block_len)
+    in
+    blocks 0
+  end;
+  Buffer.contents buf

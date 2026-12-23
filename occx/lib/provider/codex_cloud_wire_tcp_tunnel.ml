@@ -322,6 +322,51 @@ let pb_enc_key field wire =
 
 let pb_enc_varint_value v = Analytics_events.pb_bytes_of_ints (Analytics_events.pb_varint v)
 
+(* Unknown-field retention asymmetry (prost 0.14): a typed
+   message decode drops unknown fields, and re-encoding emits
+   only known fields, in declaration order, with canonical
+   varint/length spellings. Raw envelopes (history rows,
+   attach payloads, nested length-delimited events) keep the
+   original bytes verbatim, unknown fields included. The two
+   re-encoders below make that split executable instead of
+   leaving every caller to re-derive it from raw slices. *)
+let pb_unknown_fields ~known_tags fields =
+  List.filter (fun f -> not (List.mem f.pf_tag known_tags)) fields
+
+let pb_reencode_raw fields =
+  String.concat "" (List.map (fun f -> f.pf_raw) fields)
+
+let pb_reencode_field_canonical f =
+  let key = pb_enc_key f.pf_tag f.pf_wire in
+  match f.pf_wire with
+  | 0 -> (
+      match f.pf_varint with
+      | Some v -> key ^ pb_enc_varint_value v
+      | None -> f.pf_raw)
+  | 2 -> (
+      match f.pf_bytes with
+      | Some payload ->
+          key
+          ^ pb_enc_varint_value (Int64.of_int (String.length payload))
+          ^ payload
+      | None -> f.pf_raw)
+  | _ -> f.pf_raw
+
+(* Typed re-encode: unknown tags dropped; known fields grouped
+   in the caller's declaration order, wire order kept within a
+   tag (repeated fields accumulate), spellings canonicalized. *)
+let pb_reencode_typed ~known_tags fields =
+  let buf = Buffer.create 256 in
+  List.iter
+    (fun tag ->
+      List.iter
+        (fun f ->
+          if f.pf_tag = tag then
+            Buffer.add_string buf (pb_reencode_field_canonical f))
+        fields)
+    known_tags;
+  Buffer.contents buf
+
 let pb_enc_plain_varint field v =
   if v = 0L then "" else pb_enc_key field wire_varint ^ pb_enc_varint_value v
 

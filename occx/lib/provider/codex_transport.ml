@@ -397,6 +397,20 @@ let protocol_error_of_api_error err =
   let codex_err, _retry_after = Codex_api_error.map_api_error err in
   Codex_api_error.Protocol codex_err
 
+(* ResponsesHttpExecutor::responses_request_compression
+   (core/src/client.rs): zstd only when the feature is enabled,
+   the auth uses the codex backend, and the provider is the
+   built-in OpenAI provider. Root passes the result as
+   [~compression] to stream_responses_with_options_and_compression. *)
+let responses_request_compression ~enable_request_compression ~auth
+    ~provider =
+  enable_request_compression
+  &&
+  (match auth with
+   | Some auth -> Codex_auth.uses_codex_backend auth
+   | None -> false)
+  && Codex_provider_info.is_openai provider
+
 (* One Responses streaming attempt over an injectable streaming
    transport (sqrequest in production). Events are delivered
    live, in upstream order, once the head confirms 2xx. The idle
@@ -409,9 +423,28 @@ let protocol_error_of_api_error err =
 let stream_responses_attempt
     ?(send_streaming_idle = Sqrequest_transport.send_streaming_idle)
     ?(idle_timeout_ms = Codex_responses.default_stream_idle_timeout_ms)
-    ~base_url ~headers ~request ~on_event () =
+    ?(compression = false) ~base_url ~headers ~request ~on_event () =
   let url = Codex_responses.responses_url ~base_url () in
   let body = Codex_json.to_string (Codex_responses.request_to_json request) in
+  (* Request compression (core/src/client.rs
+     responses_request_compression: enable_request_compression
+     && codex-backend auth && OpenAI provider; the caller owns
+     that gate, this layer owns the encoding): zstd level-3
+     class frame via Codex_zstd_fse.zstd_compress_full plus
+     content-encoding: zstd, unconditionally when requested
+     (http-client prepare_encoded_json). A caller-set
+     content-encoding is the upstream preparation error. *)
+  let compression_conflict =
+    compression
+    && List.exists
+         (fun (k, _) -> String.lowercase_ascii k = "content-encoding")
+         headers
+  in
+  let body =
+    if compression && not compression_conflict then
+      Codex_zstd_fse.zstd_compress_full body
+    else body
+  in
   (* Default-client headers (originator/User-Agent) merge under
      caller headers; without them the sqrequest engine's own
      User-Agent leaks. Compatibility headers are derived from
@@ -465,6 +498,9 @@ let stream_responses_attempt
            else [ ("accept", "text/event-stream") ])
         @ (if has_header "content-type" then []
            else [ ("content-type", "application/json") ])
+        @ (if compression && not compression_conflict then
+             [ ("content-encoding", "zstd") ]
+           else [])
         @ default_headers;
       body = Some body;
     }
@@ -506,6 +542,18 @@ let stream_responses_attempt
     end
     else Buffer.add_string error_body chunk
   in
+  if compression_conflict then
+    Stream_failed
+      {
+        error =
+          Codex_api_error.Protocol
+            (Codex_api_error.Err_fatal
+               "request compression was requested but \
+                content-encoding is already set");
+        events_delivered = false;
+        head_received = false;
+      }
+  else
   match
     send_streaming_idle ~idle_timeout_ms
       ~activity:(fun () -> !last_activity)
@@ -615,12 +663,12 @@ let default_stream_retry_options =
    unauthorized-recovery paths so both make 30 requests on a
    persistent 500. *)
 let stream_responses_attempt_with_request_retry options
-    ?send_streaming_idle ?idle_timeout_ms ~base_url ~headers ~request
-    ~on_event () =
+    ?send_streaming_idle ?idle_timeout_ms ?compression ~base_url ~headers
+    ~request ~on_event () =
   let rec inner attempt =
     match
       stream_responses_attempt ?send_streaming_idle ?idle_timeout_ms
-        ~base_url ~headers ~request ~on_event ()
+        ?compression ~base_url ~headers ~request ~on_event ()
     with
     | Http_status { status; headers = resp_headers; _ } as outcome ->
         if
@@ -663,15 +711,15 @@ let stream_responses_attempt_with_request_retry options
   in
   inner 0
 
-let stream_responses_with_options options ~base_url ~headers ~request
-    ~on_event =
+let stream_responses_with_options_and_compression options
+    ?(compression = false) ~base_url ~headers ~request ~on_event () =
   let stream_max_retries = options.stream_max_retries in
   let on_retry = options.on_retry in
   let sleep_ms = options.sleep_ms in
   let rec outer retries =
     match
-      stream_responses_attempt_with_request_retry options ~base_url ~headers
-        ~request ~on_event ()
+      stream_responses_attempt_with_request_retry options ~compression
+        ~base_url ~headers ~request ~on_event ()
     with
     | Stream_ok -> Ok ()
     | (Http_status { error; _ } | Stream_failed { error; _ }) as outcome ->
@@ -700,6 +748,14 @@ let stream_responses_with_options options ~base_url ~headers ~request
         | _ -> Error error)
   in
   outer 0
+
+(* Compat entry without the compression knob (existing root
+   callers); compression callers use the _and_compression
+   form above. *)
+let stream_responses_with_options options ~base_url ~headers ~request
+    ~on_event =
+  stream_responses_with_options_and_compression options ~base_url ~headers
+    ~request ~on_event ()
 
 let stream_responses ~base_url ~headers ~request ~on_event =
   stream_responses_with_options default_stream_retry_options ~base_url
