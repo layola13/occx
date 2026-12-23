@@ -763,3 +763,117 @@ client_tracker (appserver transport), plugin bundle download/
 archive verification/materialization and catalog cache files,
 sentry-rust exact optional-field omission in event JSON,
 gzip ratio (stored blocks; raw fallback normally taken).
+
+## Eighth pass (2026-12-23, gateway discovery provider side)
+
+New module codex_gateway_discovery.ml (2,477 lines) + dune
+registration. No network/login/dialogue verification per hard
+instruction; only `dune build -j 2 occx/lib/provider/`.
+STUB markers remain 0. Reuse: sqrequest sending engine
+(Codex_transport), Codex_provider_info registry/validation,
+Codex_models_refresh cache/refresh state machine,
+Codex_http_client URL policy, Codex_models catalog types.
+
+- [x] `config/src/config_server.rs` -> codex_gateway_discovery
+  (explicit/discover OAuth shapes, validated_base_url HTTPS/
+  query/client-id/redirect-port rules and wording, resolution
+  record)
+- [x] `config/src/requirements_layers/gateway.rs` ->
+  codex_gateway_discovery (enrollment expansion to
+  {root}/v1 + /v1/models + /v1/usage/me, reserved/azure name
+  rule, resolution-reuse only for the identical server,
+  highest-priority enrollment wins, lower non-enterprise
+  layers stripped of allowed_model_providers/model_provider/
+  model_providers, config_server/model_providers.gateway
+  conflict wording, extend_mdm_allowlist effective-server
+  rule, include_gateway bootstrap/pin/gateway-only rules)
+- [x] `config/src/model_provider_requirements.rs` ->
+  codex_gateway_discovery (default selection,
+  manages_chatgpt_route, check_model_provider empty/pin/
+  missing-definition wording incl. TOML key quoting, apply
+  stripping local redirection fields and extending managed
+  definitions)
+- [x] `config/src/model_provider_defaults.rs` ->
+  codex_gateway_discovery (default gcloud auth command/args/
+  30s/3_000_000ms/session cwd, fill-only)
+- [x] `config/src/config_toml.rs` validate_model_providers ->
+  codex_gateway_discovery (reserved ids with openai-catalog-
+  only and bedrock/gcp exceptions, sorted backticked
+  conflicts, bedrock-override/aws-only/name/gcp/validate
+  order and wording); merge_model_providers discovery entry
+  (validate first, openai catalog host rule, bedrock/gcp
+  replace-vs-extend field rules with header-map extend
+  replacing same-name headers, custom ids insert-only so
+  ollama/lmstudio never replace built-ins)
+- [x] `cloud-config/src/discovery.rs` ->
+  codex_gateway_discovery (explicit wins with no traffic,
+  5s deadline, anonymous only when unconfigured, configured-
+  but-undiscovered error, client-id required wording, device
+  endpoint override/metadata/invalid-shape, scopes override
+  incl. [] vs protected-resource scopes, keyring default,
+  resolution cache keyed by configured+proxy-policy+fallback
+  with revalidation)
+- [x] `rmcp-client/src/oauth_discovery.rs` +
+  `www_authenticate.rs` valid_scope_token ->
+  codex_gateway_discovery (credential-free GET probe seeded
+  with bare Bearer so base-URL scope hints are ignored,
+  same-origin resource_metadata pointer only, protected-
+  resource well-known candidates, authorization-server
+  RFC8414/OpenID candidates with path insertion, 404/405
+  absent vs other-status/transport failure, issuer-mismatch
+  failure, unusable/legacy-synthesized metadata discarded,
+  protected-resource scopes filtered by scope-token rule and
+  deduplicated, issuer scopes_supported never selected)
+- [x] `model-provider/src/models_endpoint.rs` endpoint
+  selection -> codex_gateway_discovery (gateway/provider
+  catalog predicates, redirect-reject + no-request-logging
+  rule, without-interactive-login rule, auth scope = catalog
+  URL else base, API-key Codex-backend/FedRAMP base swap,
+  catalog vs /models request URL construction with query
+  params and client_version, implicit-gateway 1MiB body cap
+  with upstream limit wording, response-debug suppression,
+  metric auth mode, slug uniqueness wording, provider-error
+  url/headers/body redaction with status preserved,
+  originator header replacement, bundled-model-auth /
+  tool-search-fallback / api-key predicates)
+- [x] `codex-api/src/endpoint/models.rs` ->
+  codex_gateway_discovery (catalog_request_url encoding and
+  relative-URL error, request_url client_version separator,
+  ETag capture, decode-failure shape)
+- [x] `otel/src/metrics/catalog_lookups.rs` +
+  `models-manager/src/lookup.rs` -> codex_gateway_discovery
+  (purpose/result/source labels, metric names,
+  Resolution::selected outcome table, BUSY outcome,
+  catalog_dispatch_target configured/other/unclassified with
+  repeated-single-value query rule)
+- [x] `models-manager/src/cache.rs` remainder ->
+  codex_gateway_discovery (originator cache partition path,
+  is_fresh zero-TTL/age rule, refresh_ttl renew/noop/
+  cache-not-found decision)
+- [x] `models-manager/src/{manager,catalog,model_info,
+  collaboration_mode_presets}.rs` remainder ->
+  codex_gateway_discovery (build_available_models sort/
+  filter/mark-default, default/requested model selection
+  incl. static fallback variant, matches_access_programs
+  exact-single-row rule, longest-prefix + namespaced-suffix
+  lookup, model_info_from_slug fallback descriptor,
+  with_config_overrides incl. personality-section stripping,
+  construct_model_info origin preservation, catalog origins,
+  static manager surface, collaboration presets,
+  needs_initialization and refresh_after_auth_change
+  decisions with 5s deadline and log wording)
+- [x] `model-provider/src/catalog_factory.rs` ->
+  codex_gateway_discovery (settings clone with per-build
+  discovery default, shared live-discovery cell)
+
+Remaining long tail: RMCP AuthorizationManager internals
+beyond the test-pinned discovery shapes (candidate order for
+exotic issuer paths, redirect handling inside discovery,
+metadata fields beyond endpoints/device), cloud-config
+bundle/service/cache fetching (config track), requirements
+TOML decoding/merge_toml_values mechanics (config track),
+models-manager async lock/watch plumbing and originator
+manager registry (integrator wiring over the transcribed
+decisions), feedback archive packing, guardian transcript
+composition, realtime helper spawn/media, remote-control
+websocket dial, plugin bundle materialization.
