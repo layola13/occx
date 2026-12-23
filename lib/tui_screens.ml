@@ -4445,8 +4445,16 @@ type execute_view = {
 }
 
 let execute_title = "execute"
+
+(* dialog-execute.tsx: Math.max(3, Math.floor(height * 0.7) - 6).
+   The 0.7 double sits just below 7/10, so at heights 90, 170 and
+   180 the product lands just under the integer (62.999...) and
+   floors one below height * 70 / 100; integer arithmetic gave
+   the execute dialog one row too many there. *)
 let execute_max_height ~terminal_height =
-  max 3 (terminal_height * 70 / 100 - 6)
+  max 3
+    (int_of_float (Float.floor (float_of_int terminal_height *. 0.7))
+    - 6)
 
 (* util/execute-output.ts formatExecuteOutput: a JSON result
    (compact, first line) comes back indented as [json], the
