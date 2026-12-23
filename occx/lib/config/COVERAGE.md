@@ -1335,3 +1335,102 @@ only, per instruction). Build sanity only: dune build -j 2
 ~/.cache) codex_config.cma + codex_config_test.exe OK.
 No network testing, no login/dialogue testing, per hard
 instruction. No git commit/push.
+
+## Round 14 T1: live crypto本体 / zstd压缩编码 / RGI精确表 / request_builder / goldens
+
+New modules (each <=2000 lines, registered last in dune in
+order): codex_config_r14_crypto.ml (1620),
+codex_config_r14_ec.ml (1270), codex_config_r14_zstd.ml
+(1306), codex_config_r14_rgi.ml (720),
+codex_config_r14_live.ml (1055).  Closing the round-13
+remaining long tail on the semantic side; per-module
+checklists live in-code (crypto_coverage, ec_coverage,
+zstd_encoder_coverage, live14_coverage).
+
+- [x] TLS handshake/record crypto本体: SHA-256/384/512, HMAC,
+  MGF1, HKDF + HKDF-Expand-Label/Derive-Secret, AES-128/256-GCM
+  and ChaCha20-Poly1305 AEAD, X25519 with small-order check,
+  TLS 1.3 key schedule (early/binder/early-data/handshake/
+  master/application/exporter/resumption secrets, Finished,
+  PSK binder, KeyUpdate), TLS 1.3 record seal/open (nonce =
+  iv xor seq, inner type byte, padding strip, alert mapping),
+  CertificateVerify signed content + signature-scheme table,
+  TLS 1.2 PRF/P_hash, master/extended-master secret, key
+  block, Finished, AEAD AAD/nonce shapes (AES-GCM explicit
+  nonce, RFC 7905 ChaCha), RFC 5705 exporters.
+- [x] Public-key本体: Montgomery bignum + prime field,
+  secp256r1/secp384r1 Jacobian arithmetic, ECDHE public share
+  + shared secret with peer-point validation and contributory
+  checks, ECDSA verify (DER parsing, range checks), Ed25519
+  verify, RSA-PSS and RSA PKCS#1 v1.5 verify, named-group and
+  signature-scheme dispatch.  secp521r1/x448/ed448 registered
+  only (not negotiated by the rustls default provider).
+- [x] zstd compressed-block encoder本体: LZ77 hash-chain
+  match finder with lazy step and repeat-offset candidates,
+  sequence coding with FSE normalized counts + RFC 8878
+  count-header writer and predefined/RLE/repeat/custom table
+  choice by exact bit cost, Huffman literals (package-merge
+  length limit 11, direct-nibble and FSE weight headers,
+  1X1/4X1 streams, treeless reuse), block splitting at
+  min(window,128KiB), raw/RLE/compressed choice by size,
+  single-segment and window-descriptor frame headers with FCS
+  widths and checksum, stateful chunk compressor carrying
+  history/repeat-offsets/tables.  Frames are spec-valid;
+  libzstd exact cParams/heuristics byte-identity remains the
+  pending golden (honesty boundary in the module header).
+- [x] Exact RGI_Emoji membership: all 3,782 UTS #51 Unicode
+  15.1 sequences (1,386 basic, 12 keycap, 655 modifier, 258
+  flag, 3 tag, 1,468 ZWJ) packed as sorted UTF-8 lines with
+  kind tags, trie longest-match/prefix/segmentation queries
+  replacing the round-13 grammar recognizer for membership.
+- [x] config-adjacent uncopied surface: http-client
+  request_builder.rs + client.rs method surface (deferred-
+  error builder chain, Debug URL redaction, same-origin gate,
+  bearer sensitivity, json content-type rule, query/body/
+  body_stream, send dispatch over injected executors), http
+  crate Method/Version/HeaderName/HeaderValue validation,
+  serde_urlencoded serializer本体 (map/seq/option/enum
+  shapes, form-urlencoding byte set, error wording) with
+  query_pairs_mut append + empty-query cleanup.
+- [x] Date.parse implementation-defined formats beyond
+  ISO/RFC 2822: slash/dot/dash numeric dates with day-month
+  swap, month-name dates both orders, ordinal suffixes,
+  two-digit years, AM/PM, GMT/UTC offset forms, named US
+  zones, parenthesized comments, ISO week and ordinal dates,
+  over an injected local offset.
+- [x] Crate goldens r14: 10 computed (SHA-384, HKDF RFC 5869,
+  X25519 RFC 7748, AES-GCM NIST, TLS 1.3 schedule + Finished
+  precomputed independently, zstd compressed round-trip +
+  census, exact RGI membership, request-builder, Date.parse)
+  + 6 pending (libzstd bytes, ICU Unicode version, ryu/zmij
+  bytes, regex_lite span bytes, CFNetwork, WinHTTP); pending
+  never passes.
+
+Reuse (copy-style, not linked; config links only unix/str):
+SHA/AES-GCM/HMAC/MGF1 bodies carried verbatim from ococ
+sqrequest/bear_tls_server.ml, ChaCha20-Poly1305 from
+sqrequest/bear_chacha.ml, X25519 ladder from lib/x25519.ml,
+Montgomery bignum/curve/Ed25519/RSA bodies from
+bear_tls_server.ml (module-wrapped Bear_ec); RequestDraft/
+header-map/URL facts, decoder FSE/Huffman tables, xxHash64,
+JSON and trim from earlier occx config modules (ococ
+lib/json.ml shape).  New where ococ has no counterpart: TLS
+key-schedule/record layer as pure functions, ECDH/ECDSA
+verify surface, zstd compressor, RGI table, RequestBuilder,
+serde_urlencoded, Date.parse grammar.
+
+Self-checks: +5 in codex_config_test.ml (compile-checked
+only, per instruction).  Build sanity only: dune build -j 2
+(separate --build-dir ~/.cache/occx-config-r14, TMPDIR under
+~/.cache -- /tmp tmpfs full) codex_config.cma +
+codex_config_test.exe OK.  No network testing, no
+login/dialogue testing, per hard instruction.  No git
+commit/push.
+
+Remaining long tail: real socket/TLS/CFNetwork/WinHTTP
+execution and entropy generation driving these bodies
+(provider/http tracks, online pass); libzstd byte output,
+ICU Unicode version, ryu/zmij + regex_lite span
+byte-verification (pending goldens r14-*); secp521r1/x448/
+ed448 verify; zstd dictionary compression and long-distance
+matching; constant-time hardening of carried crypto bodies.

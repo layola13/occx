@@ -36,7 +36,12 @@
   codex_config_exec_platform
   codex_config_exec_schema
   codex_config_exec_pac
-  codex_config_exec)
+  codex_config_exec
+  codex_config_r14_crypto
+  codex_config_r14_ec
+  codex_config_r14_zstd
+  codex_config_r14_rgi
+  codex_config_r14_live)
  (libraries unix str))
 
 (test

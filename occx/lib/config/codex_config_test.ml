@@ -26,6 +26,11 @@ module Body = Codex_config.Codex_config_body
 module Eff = Codex_config.Codex_config_effects
 module Interp = Codex_config.Codex_config_interp
 module Exec = Codex_config.Codex_config_exec
+module Crypto14 = Codex_config.Codex_config_r14_crypto
+module Ec14 = Codex_config.Codex_config_r14_ec
+module Zstd14 = Codex_config.Codex_config_r14_zstd
+module Rgi14 = Codex_config.Codex_config_r14_rgi
+module Live14 = Codex_config.Codex_config_r14_live
 
 let failures = ref 0
 let checks = ref 0
@@ -1645,5 +1650,88 @@ code_mode = { enabled = true }
      && (let report = Exec.precomputed_verify_r13 () in
          report.Interp.pr_mismatch = []
          && List.length report.Interp.pr_pending = 4));
+
+  check "r14 crypto vectors + tls13 schedule/record"
+    (Crypto14.hex_of_string (Crypto14.sha384 "abc")
+     = "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7"
+     && Crypto14.hex_of_string
+          (Crypto14.x25519_public_key
+             (Crypto14.bytes_of_hex
+                "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"))
+        = "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"
+     && (let suite = Crypto14.suite_tls_aes_128_gcm_sha256 in
+         let schedule =
+           Crypto14.tls13_schedule suite ~psk:None
+             ~shared_secret:(String.init 32 Char.chr)
+             ~transcript_hash_ch_sh:
+               (Crypto14.sha256 "ClientHello..ServerHello")
+         in
+         let keys =
+           Crypto14.record_keys_of_secret suite
+             schedule.Crypto14.sched_client_handshake_traffic_secret
+         in
+         let record =
+           Crypto14.tls13_seal keys ~content_type:22 "finished-bytes"
+         in
+         let opener =
+           Crypto14.record_keys_of_secret suite
+             schedule.Crypto14.sched_client_handshake_traffic_secret
+         in
+         Crypto14.tls13_open opener record
+         = Crypto14.Open_ok (22, "finished-bytes")));
+  check "r14 ecdh p256 + scheme dispatch shape"
+    (let private_a = String.make 32 '\x01' in
+     let private_b = String.make 32 '\x02' in
+     match
+       ( Ec14.ecdh_public_share Ec14.group_secp256r1 private_a,
+         Ec14.ecdh_public_share Ec14.group_secp256r1 private_b )
+     with
+     | Some share_a, Some share_b ->
+         (match
+            ( Ec14.ecdh_shared_secret Ec14.group_secp256r1
+                ~private_scalar:private_a ~peer_share:share_b,
+              Ec14.ecdh_shared_secret Ec14.group_secp256r1
+                ~private_scalar:private_b ~peer_share:share_a )
+          with
+          | Ok secret_a, Ok secret_b -> secret_a = secret_b
+          | _ -> false)
+     | _ -> false);
+  check "r14 zstd compressed encoder roundtrip shape"
+    (let text =
+       String.concat ""
+         (List.init 200 (fun _ -> "the quick brown fox jumps "))
+     in
+     let frame = Zstd14.zstd_encode_all text in
+     String.length frame < String.length text
+     && Exec.zstd_decode_all frame = Ok text
+     && List.exists
+          (fun (block_type, _) -> block_type = 2)
+          (Zstd14.zstd_frame_block_census frame));
+  check "r14 rgi exact membership"
+    (Rgi14.rgi_sequence_count = 3782
+     && Rgi14.rgi_is_member_text "\240\159\135\186\240\159\135\184"
+     && not (Rgi14.rgi_is_member_text "\240\159\135\186"));
+  check "r14 request builder + date parse + goldens"
+    (let builder =
+       Live14.http_client_get
+         (Live14.http_client_direct ~default_headers:Exec.hm_empty)
+         "https://api.openai.com/v1/models"
+     in
+     let builder =
+       Live14.builder_query builder
+         (Live14.Q_map [ ("q", Live14.Q_string "two words") ])
+     in
+     (match builder.Live14.rb_request with
+      | Ok draft ->
+          Live14.url_query_of draft.Exec.rd_url = Some "q=two+words"
+      | Error _ -> false)
+     && Live14.date_parse_extended ~local_offset_minutes:480
+          "12/23/2026 07:36:00"
+        = Live14.date_parse_extended ~local_offset_minutes:0
+            "Wed, 23 Dec 2026 07:36:00 GMT+0800"
+     && (let report = Live14.precomputed_verify_r14 () in
+         report.Interp.pr_mismatch = []
+         && List.length report.Interp.pr_pending = 6));
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1
