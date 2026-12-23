@@ -5173,7 +5173,11 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
               if key = Form_present.Char_key "" then wait ()
               else
                 let next, outcome = Form_present.step_view !view key in
-                view := next;
+                (* the review scrollbox clamps scrollBy at its
+                   content end; clamp the stored offset so a
+                   down-overshoot does not swallow the next up
+                   keys (the paint clamp alone remembers it) *)
+                view := Tui_app.clamp_form_review_scroll !state next;
                 (match outcome with
                 | Some outcome -> finish outcome
                 | None -> wait ())
