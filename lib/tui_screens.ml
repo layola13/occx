@@ -228,6 +228,62 @@ let open_decode_target value =
    shared with the command palette. *)
 let open_parse_session_id text = Tui_dialog.parse_session_id text
 
+(* dialog-open.tsx matched resource / dialogs/open.rs matched:
+   an exact session id in the filter is looked up and appended
+   to the pool, exempt from the child/archived drop below, even
+   when it is outside the recent-50 root list the pool is built
+   from. ococ only exempted a matched id already in the pool
+   (open_matched_id was never fed), so typing the id of a child,
+   archived, or older session showed no row for it. The lookup
+   here reads the loaded session entries (state.sessions); a
+   session outside that snapshot still needs the remote
+   session.get the palette already runs. An id already in the
+   pool is not duplicated (the original dedupes, first wins). *)
+let open_pool_with_matched ~filter sessions
+    (entries : Tui_dialog.session_entry list) projects =
+  match open_parse_session_id filter with
+  | None -> (sessions, None)
+  | Some id ->
+      if
+        List.exists
+          (fun (session : open_session) -> session.session_id = id)
+          sessions
+      then (sessions, Some id)
+      else
+        match
+          List.find_opt
+            (fun (entry : Tui_dialog.session_entry) -> entry.id = id)
+            entries
+        with
+        | None -> (sessions, None)
+        | Some entry ->
+            let project =
+              List.find_opt
+                (fun (project : open_project) ->
+                  project.project_id = Some entry.project_id)
+                projects
+            in
+            let matched : open_session =
+              {
+                session_id = entry.id;
+                title = entry.title;
+                directory = entry.directory;
+                project_name =
+                  Option.bind project (fun project -> project.name);
+                project_canonical =
+                  Option.map
+                    (fun (project : open_project) -> project.canonical)
+                    project;
+                updated_ms = Int64.to_float entry.updated_ms;
+                attention = false;
+                running = false;
+                in_tab = false;
+                parent_id = entry.parent_id;
+                archived = entry.archived;
+              }
+            in
+            (sessions @ [ matched ], Some id)
+
 (* sessions(): dedupe, drop child/archived (matched id exempt),
    attention first then updated desc. Empty filter: recents exclude
    open tabs unless attention (the current session's own tab never
@@ -240,7 +296,13 @@ let open_visible_sessions ?current_id ~filter ~matched_id sessions =
     |> List.filter (fun session ->
            if List.mem session.session_id !seen then false
            else if
-             session.parent_id <> None && Some session.session_id <> matched_id
+             (* dialog-open.tsx !session.parentID: an empty parent
+                id is falsy, so the session counts as a root row,
+                as in the session list (session_is_root) *)
+             (match session.parent_id with
+              | None | Some "" -> false
+              | Some _ -> true)
+             && Some session.session_id <> matched_id
            then false
            else if session.archived && Some session.session_id <> matched_id
            then false
@@ -2774,14 +2836,29 @@ let media_mentioned_videos ~directory ?home text =
              | None ->
                  Option.map
                    (fun target ->
-                     (* a quoted title may follow the target *)
+                     (* a quoted title may follow the target:
+                        the title strip's separator is the full JS
+                        whitespace set, so a NBSP or ideographic
+                        space before the title also separates it,
+                        and the cut is before that codepoint,
+                        not its last byte *)
                      let n = String.length target in
                      if n >= 2 && target.[n - 1] = '"' then
                        match String.rindex_from_opt target (n - 2) '"' with
-                       | Some open_quote
-                         when open_quote > 0
-                              && is_space (Char.code target.[open_quote - 1]) ->
-                           String.sub target 0 (open_quote - 1)
+                       | Some open_quote when open_quote > 0 -> (
+                           let points = decode_utf8 target in
+                           let before =
+                             Array.fold_left
+                               (fun acc (cp, start, len) ->
+                                 if start + len = open_quote then
+                                   Some (cp, start)
+                                 else acc)
+                               None points
+                           in
+                           match before with
+                           | Some (cp, start) when is_space cp ->
+                               String.sub target 0 start
+                           | _ -> target)
                        | _ -> target
                      else target)
                    groups.(5)

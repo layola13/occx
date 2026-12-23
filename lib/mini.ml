@@ -613,20 +613,93 @@ let replay_entries options session =
 
 (* session.shared.ts sessionHistory: user prompts with text or a
    file part, adjacent duplicates (text+parts) dropped, newest 200.
-   The ring stores text here; attachment chips do not restore. *)
+   The ring stores text here; attachment chips do not restore.
+   promptSame / RunPrompt::same compare the whole part list, so
+   the dedup key is the normalized parts (prompt/parts.rs
+   from_message: file uri from source.uri, else uri, else a
+   data: URI built from mime+data; mime/name/description and the
+   mention ride along; agents by name, skills by id, each with
+   their mention) -- two prompts with the same text and file uri
+   but a different filename, mime, mention, agent or skill are
+   distinct history entries, not adjacent duplicates. *)
 let prompt_history_of_session session =
+  let field json key =
+    match json with
+    | Message.Object fields -> List.assoc_opt key fields
+    | _ -> None
+  in
+  let mention json =
+    match
+      ( field json "start",
+        field json "end",
+        file_json_string json "text" )
+    with
+    | Some (Message.Int start), Some (Message.Int stop), Some text
+      when start >= 0 && stop >= 0 ->
+        Json.Array
+          [
+            Json.Number (string_of_int start);
+            Json.Number (string_of_int stop);
+            Json.String text;
+          ]
+    | _ -> Json.Null
+  in
+  let opt_string = function
+    | Some value -> Json.String value
+    | None -> Json.Null
+  in
+  let parts_key files agents skills =
+    let file_part file =
+      let uri =
+        let source = Option.value (field file "source") ~default:Message.Null in
+        match
+          (if file_json_string source "type" = Some "uri" then
+             file_json_string source "uri"
+           else None)
+        with
+        | Some uri -> uri
+        | None -> (
+            match file_json_string file "uri" with
+            | Some uri -> uri
+            | None ->
+                Printf.sprintf "data:%s;base64,%s"
+                  (Option.value (file_json_string file "mime") ~default:"")
+                  (Option.value (file_json_string file "data") ~default:""))
+      in
+      Json.Array
+        [
+          Json.String "file";
+          Json.String uri;
+          opt_string (file_json_string file "mime");
+          opt_string (file_json_string file "name");
+          opt_string (file_json_string file "description");
+          mention (Option.value (field file "mention") ~default:Message.Null);
+        ]
+    in
+    let named_part kind key item =
+      Json.Array
+        [
+          Json.String kind;
+          Json.String
+            (Option.value (file_json_string item key) ~default:"");
+          mention (Option.value (field item "mention") ~default:Message.Null);
+        ]
+    in
+    Json.Array
+      (List.map file_part (Option.value files ~default:[])
+      @ List.map (named_part "agent" "name")
+          (Option.value agents ~default:[])
+      @ List.map (named_part "skill" "id")
+          (Option.value skills ~default:[]))
+  in
   Session.history session
   |> List.filter_map (function
-       | Message.User { text; files; _ } ->
+       | Message.User { text; files; agents; skills; _ } ->
            let has_file =
              match files with Some (_ :: _) -> true | _ -> false
            in
            if trim_rust text = "" && not has_file then None
-           else
-             Some
-               ( text,
-                 Option.value files ~default:[]
-                 |> List.filter_map (fun file -> file_json_string file "uri") )
+           else Some (text, parts_key files agents skills)
        | _ -> None)
   |> List.fold_left
        (fun acc item ->

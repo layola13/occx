@@ -6878,8 +6878,22 @@ let open_picker_dialog state ~filter =
         |> List.filter_map (fun (entry : Tui_dialog.session_entry) ->
                Option.map (fun glyph -> (entry.id, glyph)) entry.gutter)
       in
+      (* matched resource: an exact session id in the filter is
+         looked up in the loaded sessions and appended to the
+         recent pool, exempt from the child/archived drop, even
+         when it is not a recent root session *)
+      let pool, matched_id =
+        Tui_screens.open_pool_with_matched ~filter
+          state.screens.open_sessions state.sessions
+          state.screens.open_projects
+      in
+      let matched_id =
+        match matched_id with
+        | Some _ as id -> id
+        | None -> state.screens.open_matched_id
+      in
       let sessions =
-        state.screens.open_sessions
+        pool
         |> List.map (fun (session : Tui_screens.open_session) ->
                let glyph = List.assoc_opt session.session_id gutter_of in
                {
@@ -6891,18 +6905,6 @@ let open_picker_dialog state ~filter =
                    session.running || glyph = Some "◐"
                    || drive_running session.session_id;
                })
-      in
-      (* matched resource: an exact session id in the filter is
-         exempt from the child/archived drop *)
-      let matched_id =
-        match Tui_screens.open_parse_session_id filter with
-        | Some id
-          when List.exists
-                 (fun (session : Tui_screens.open_session) ->
-                   session.session_id = id)
-                 sessions ->
-            Some id
-        | _ -> state.screens.open_matched_id
       in
       Tui_screens.open_dialog ~theme ~color_enabled
         ~terminal_width:(width state) ~gutters:gutter_of
