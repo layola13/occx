@@ -31,6 +31,10 @@ module Ec14 = Codex_config.Codex_config_r14_ec
 module Zstd14 = Codex_config.Codex_config_r14_zstd
 module Rgi14 = Codex_config.Codex_config_r14_rgi
 module Live14 = Codex_config.Codex_config_r14_live
+module Ec448 = Codex_config.Codex_config_r15_ec448
+module Dict15 = Codex_config.Codex_config_r15_zstd_dict
+module Ct15 = Codex_config.Codex_config_r15_ct
+module Gold15 = Codex_config.Codex_config_r15_goldens
 
 let failures = ref 0
 let checks = ref 0
@@ -1732,6 +1736,85 @@ code_mode = { enabled = true }
      && (let report = Live14.precomputed_verify_r14 () in
          report.Interp.pr_mismatch = []
          && List.length report.Interp.pr_pending = 6));
+
+  check "r15 shake256 + p521 ecdh shape"
+    (Crypto14.hex_of_string (Ec448.shake256 ~out_len:32 "")
+     = "46b9dd2b0ba88d13233b3feb743eeb243fcd52ea62b81b82b50c27646ed5762f"
+     && (let scalar_a = String.make 65 '\000' ^ "\x01" in
+         let scalar_b = String.make 65 '\000' ^ "\x02" in
+         match
+           ( Ec448.p521_public_share scalar_a,
+             Ec448.p521_public_share scalar_b )
+         with
+         | Some share_a, Some share_b ->
+             String.length share_a = 133
+             && (match
+                   ( Ec448.p521_shared_secret
+                       ~private_scalar:scalar_a ~peer_share:share_b,
+                     Ec448.p521_shared_secret
+                       ~private_scalar:scalar_b ~peer_share:share_a )
+                 with
+                 | Ok secret_a, Ok secret_b -> secret_a = secret_b
+                 | _ -> false)
+         | _ -> false));
+  check "r15 x448 agreement + ed448 decode shape"
+    (let key_a = String.make 56 '\x01' in
+     let key_b = String.make 56 '\x02' in
+     (match
+        (Ec448.x448_public_key key_a, Ec448.x448_public_key key_b)
+      with
+      | Some pub_a, Some pub_b ->
+          (match
+             ( Ec448.x448_shared_secret ~private_key:key_a
+                 ~peer_public:pub_b,
+               Ec448.x448_shared_secret ~private_key:key_b
+                 ~peer_public:pub_a )
+           with
+           | Ok secret_a, Ok secret_b -> secret_a = secret_b
+           | _ -> false)
+      | _ -> false)
+     && Ec448.ed448_decode_point
+          (String.make 1 '\x13' ^ String.make 56 '\000')
+        <> None
+     && not
+          (Ec448.ed448_verify (String.make 57 '\000') "msg"
+             (String.make 114 '\000')));
+  check "r15 zstd dictionary + ldm shape"
+    (let dictionary =
+       Dict15.dictionary_of_raw_content
+         "the quick brown fox jumps over the lazy dog. "
+     in
+     dictionary.Dict15.dict_id <> 0L
+     && Dict15.dictionary_accepts_frame dictionary
+          ~frame_dict_id:dictionary.Dict15.dict_id
+     && not
+          (Dict15.dictionary_accepts_frame dictionary
+             ~frame_dict_id:1L)
+     && Dict15.ldm_validate Dict15.ldm_params_default = Ok ()
+     && Dict15.window_size_of_descriptor
+          (Dict15.window_descriptor_for_size (1 lsl 27))
+        >= 1 lsl 27
+     && (match
+           Dict15.parse_dictionary
+             (Dict15.dictionary_magic ^ "\x01\000\000\000")
+         with
+         | Error _ -> true
+         | Ok _ -> false));
+  check "r15 constant-time shapes"
+    (Ct15.ct_select_bytes ~bit:1 "aaaa" "bbbb" = "aaaa"
+     && Ct15.ct_select_bytes ~bit:0 "aaaa" "bbbb" = "bbbb"
+     && Ct15.ct_leq_be "\x01\x00" "\x01\x00"
+     && not (Ct15.ct_leq_be "\x02\x00" "\x01\xff")
+     && Ct15.ct_is_zero_bytes (String.make 32 '\000')
+     && List.length Ct15.timing_registry >= 15);
+  check "r15 goldens registry"
+    (let report = Gold15.precomputed_verify_r15 () in
+     report.Codex_config.Codex_config_interp.pr_mismatch = []
+     && List.length
+          report.Codex_config.Codex_config_interp.pr_pending
+        = 10
+     && List.length Gold15.pending_differentials = 10
+     && List.length Gold15.crate_pins >= 10);
 
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

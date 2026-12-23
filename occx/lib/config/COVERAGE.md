@@ -1434,3 +1434,104 @@ ICU Unicode version, ryu/zmij + regex_lite span
 byte-verification (pending goldens r14-*); secp521r1/x448/
 ed448 verify; zstd dictionary compression and long-distance
 matching; constant-time hardening of carried crypto bodies.
+
+## Round 15 T1: secp521r1/x448/ed448 verify / zstd字典+LDM / constant-time形状 / goldens登记
+
+New modules (each <=2000 lines, registered last in dune in
+order): codex_config_r15_ec448.ml (487),
+codex_config_r15_zstd_dict.ml (483), codex_config_r15_ct.ml
+(260), codex_config_r15_goldens.ml (304).  Closing the
+round-14 remaining long tail on the semantic side;
+per-module checklists live in-code (ec448_coverage,
+zstd_dict_coverage, ct_coverage, goldens15_coverage).
+
+- [x] secp521r1 verify本体: SEC 2 P-521 parameters as one
+  more Bear_ec.make_curve instantiation (a=-3 Jacobian
+  formulas are curve-generic), live named group 0x0019
+  with 133-byte share, ECDHE shared secret + peer
+  validation and ECDSA-SHA512 verify through the round-14
+  dispatch unchanged; scheme 0x0603 in the extended
+  dispatch.
+- [x] x448本体: Curve448 field p=2^448-2^224-1 over the
+  carried Montgomery bignum, decodeScalar448 clamp
+  (k[0]&=252, k[55]|=128), a24=39081 ladder in the carried
+  X25519 shape, basepoint u=5, all-zero contributory
+  rejection (RFC 8446 7.4.2).
+- [x] ed448 verify本体: Keccak-f1600 + SHAKE256 (FIPS 202,
+  rate 1088, suffix 0x1f..0x80), twisted Edwards a=-1
+  d=-39081 extended-coordinate addition, point decode
+  (57-byte y + sign bit, y>=p rejected, x recovery via
+  u^((p+1)/4) since p=3 mod 4), basepoint y=19 x even,
+  dom4 pure-Ed448, cofactorless [S]B = R + [k]A with
+  k=SHAKE256(dom4||R||A||M,114); S range bound 2^446
+  (exact L registered pending, not written from memory);
+  scheme 0x0808.
+- [x] zstd字典压缩: RFC 8878 section 5 formatted
+  dictionary parse (magic 0xEC30A437, dictID, Huffman
+  weights, OF/ML/LL FSE tables with decoder caps, repeat
+  offsets, content), raw-content dictionary with
+  xxh64-low-32 dictID (>=8 bytes rule), dictID flag width
+  choice 0/1/2/4, frame header with dictID (single-segment
+  suppressed when dictionary history present),
+  dictionary-seeded compressor state (history tail +
+  repeat offsets) over the round-14 encode_block,
+  decoder-side dictID acceptance decision.
+- [x] zstd长距离匹配: ZSTD_ldmParams_t shape + defaults
+  (windowLog 27, minMatch 64, bucketSizeLog 3,
+  hashRateLog 7), parameter validation bounds, window
+  descriptor encode/decode with mantissa to 128 MiB,
+  two-tier long-match census (hash table, bucket,
+  hashRate insertion spacing), LDM encode via round-14
+  encoder with raised window; COVER training parameter
+  shape + validation (100 KiB cap, 8x sample guidance,
+  k/d ranges), trainer本体 pending golden.
+- [x] constant-time形状: masked select/swap/copy over
+  bytes and limbs, ct is-zero/leq/scalar-range shapes,
+  double-and-add-always scalar multiplication over
+  carried Jacobian ops, ladder cswap replacement, RSA
+  blinding shape (injected r), zeroize shape, timing
+  registry classifying all 18 carried crypto bodies
+  (constant/masked/variable/public) + hardening checklist.
+  Honesty boundary: OCaml GC/boxing, shape only, no
+  machine-level claim.
+- [x] goldens语义登记: crate pins read from Cargo.lock at
+  52baeae (zstd 0.13.3 + 0.14.5, zstd-safe 7.2.4/8.4.0,
+  zstd-sys 2.2.0+zstd.1.6.0, ryu 1.0.22, zmij 1.0.19,
+  serde_json 1.0.157, regex-lite 0.1.8,
+  icu_properties_data/icu_normalizer_data 2.2.0,
+  idna_adapter 1.2.1); 10 pending differentials each with
+  capture procedure, normalization and closing evidence
+  (libzstd level-3/dict/LDM/COVER bytes, ICU Unicode
+  version, ryu/zmij bytes, regex-lite span, Ed448 exact
+  L, CFNetwork, WinHTTP) -- pending never passes;
+  7 computed goldens (SHAKE256 FIPS vector, P-521/X448
+  symmetry shapes, Ed448 decode, dict/LDM/ct shapes).
+
+Reuse (copy-style, not linked; config links only unix/str):
+Montgomery bignum/field/Jacobian bodies from
+Codex_config_r14_ec.Bear_ec (carried from ococ
+sqrequest/bear_tls_server.ml), X25519 ladder shape and
+ct_equal from the same carried bodies, decoder entropy
+primitives + xxh64 from Codex_config_exec, round-14
+compressor/encode_block/frame machinery, round-12
+precomputed registry/gate.  New where ococ has no
+counterpart: P-521 parameters, X448/Ed448, Keccak/SHAKE,
+zstd dictionary/LDM/COVER shapes, masked-select layer.
+
+Self-checks: +5 in codex_config_test.ml (compile-checked
+only, per instruction).  Build sanity only: dune build
+-j 2 (separate --build-dir ~/.cache/occx-config-r15,
+TMPDIR under ~/.cache) codex_config.cma +
+codex_config_test.exe OK.  No network testing, no
+login/dialogue testing, per hard instruction.  No git
+commit/push.
+
+Remaining long tail: real socket/TLS/CFNetwork/WinHTTP
+execution and entropy generation driving these bodies
+(provider/http tracks, online pass); pending goldens
+r15-* (libzstd bytes incl. dictionary entropy repeat-mode
+and COVER trainer本体, ICU Unicode version, ryu/zmij +
+regex_lite span byte-verification, Ed448 exact L);
+complete-formula point arithmetic + table-free AES/ChaCha
+bodies and machine-level constant-time (shape/registry
+here, differential pass); Ed448ph/ctx variants.

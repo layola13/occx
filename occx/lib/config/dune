@@ -41,7 +41,11 @@
   codex_config_r14_ec
   codex_config_r14_zstd
   codex_config_r14_rgi
-  codex_config_r14_live)
+  codex_config_r14_live
+  codex_config_r15_ec448
+  codex_config_r15_zstd_dict
+  codex_config_r15_ct
+  codex_config_r15_goldens)
  (libraries unix str))
 
 (test
