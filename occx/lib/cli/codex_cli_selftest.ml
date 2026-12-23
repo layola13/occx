@@ -1007,5 +1007,93 @@ let () =
          "--codex-run-as-sandbox-launcher does not accept additional \
           arguments");
 
+
+  (* Round 12: cases added, not run (hard rule). *)
+  check "root interpreter tui awaited after dispatch"
+    (let r =
+       Round12.root_execute ~platform:Longtail.Platform_linux ~argv:[]
+         ~outcome:(Longtail.Root_parsed None) (fun _ ->
+           Round12.Eff_continue)
+     in
+     r.Round12.rr_exit_code = 0 && r.Round12.rr_tui_awaited);
+  check "root interpreter guard error prevents tui"
+    (let r =
+       Round12.root_execute ~platform:Longtail.Platform_linux ~argv:[]
+         ~outcome:(Longtail.Root_parsed None) (fun instr ->
+           match instr with
+           | Round12.Ri_guard_cloud_surface ->
+               Round12.Eff_anyhow_error "cloud"
+           | _ -> Round12.Eff_continue)
+     in
+     r.Round12.rr_exit_code = 1 && not r.Round12.rr_tui_awaited);
+  check "precomputed root plans agree"
+    (Round12.verify_precomputed_root_plans () = []);
+  check "precomputed tls matrix agrees"
+    (Round12.verify_precomputed_tls_matrix () = []);
+  check "miniz goldens"
+    (List.for_all (fun v -> v.Round12.mg_ok) (Round12.miniz_goldens_check ()));
+  check "miniz deflate roundtrip level 1 and 6"
+    (let data = String.make 5000 'x' ^ "hello hello hello" in
+     Live_primitives.inflate (Round12.miniz_deflate ~level:1 data) = Ok data
+     && Live_primitives.inflate (Round12.miniz_deflate ~level:6 data)
+        = Ok data);
+  check "tls env bundle adds to native roots"
+    (let d =
+       Round12.tls_builder_decide
+         {
+           Round12.tb_platform = Longtail.Platform_linux;
+           tb_explicit_rustls = false;
+           tb_http2_prior_knowledge = false;
+           tb_macos_platform_verifier = false;
+           tb_explicit_root = false;
+           tb_client_identity = false;
+           tb_env = [ ("CODEX_CA_CERTIFICATE", Round12.Env_utf8 "/tmp/ca.pem") ];
+         }
+     in
+     Round12.tls_roots_tag d.Round12.td_roots = "native+env"
+     && d.Round12.td_backend = Longtail.Tls_rustls);
+  check "tls non-utf8 ssl cert file counts for custom trust only"
+    (Round12.tls_has_custom_trust_precise
+       [ ("SSL_CERT_FILE", Round12.Env_non_utf8) ]
+     && Round12.tls_configured_ca_bundle
+          [ ("SSL_CERT_FILE", Round12.Env_non_utf8) ]
+        = None);
+  check "tls fallback top message not scanned"
+    (not
+       (Round12.tls_should_retry_precise ~is_connect:true ~is_timeout:false
+          ~top_message:"tlsv1 alert protocol version" ~source_chain:[]));
+  check "tls fallback later veto kills recognised"
+    (not
+       (Round12.tls_chain_retryable_precise
+          [
+            {
+              Round12.ce_message = "bad protocol version";
+              ce_raw_os_error = None;
+              ce_is_io_error = false;
+            };
+            {
+              Round12.ce_message = "certificate expired";
+              ce_raw_os_error = None;
+              ce_is_io_error = false;
+            };
+          ]));
+  check "der item length long form"
+    (Round12.der_item_length ("\x30\x82\x01\x00" ^ String.make 256 'a')
+     = Some 260);
+  check "golden compare exit code class"
+    (let g =
+       {
+         Round12.gr_case = "x";
+         gr_stdout = "a";
+         gr_stderr = "";
+         gr_exit_code = 0;
+         gr_trace = [];
+       }
+     in
+     (Round12.golden_compare ~known_skew_surfaces:[] g
+        { g with Round12.gr_exit_code = 2 })
+       .Round12.gv_class
+     = Round12.Diff_exit_code);
+
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1

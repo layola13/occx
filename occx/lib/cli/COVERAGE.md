@@ -1239,3 +1239,92 @@ macOS/Windows and bwrap/seccomp execution (sandbox track),
 app-server handler bodies (appserver track), bin/main actual
 rewiring to root_plan (integrator; plan + driver are cli-side).
 Nothing was run live (hard rule to 2026-12-24 07:36 CST).
+
+## Round-12 root interpreter / precomputed / miniz / TLS corners (2026-12-23, no-network/no-debug)
+
+Minimum compile sanity only (dune build -j 2 --build-dir
+~/.cache/occx-cli-r12 occx/lib/cli/codex_cli_parse.cma +
+codex_cli_selftest.exe, ok; TMPDIR redirected under ~/.cache
+because /tmp was full); selftest cases added but not run (hard
+rule), no network, login/dialogue or oracle work.  New module
+codex_cli_round12.ml (2,116 lines, wired into dune +
+codex_cli_parse as Round12), STUB markers still 0.  bin/main
+untouched.
+
+- [x] bin/main root wiring execution semantics (cli/src/main.rs
+  main + dispatch_cli): root plan compiled to an instruction
+  program -- pre-dispatch guard order verbatim (cloud surface,
+  worktree, server-validation XOR override-usage, expand-flags,
+  daemon exe retain, session remote conflict, agents inherit,
+  root strict, profile-v2), per-arm step tables for all 29
+  subcommands + interactive (reject/inherit/prepend order,
+  loader choice, exec arm Error:{:?}+exit-1 peculiarity,
+  tcp-tunnel token-file branch, completion no-config), and an
+  interpreter over integrator effects with exact short-circuit,
+  anyhow/silent/exec exit shapes, deferred-TUI await only after
+  dispatch completes, fuel bound.  Current bin/main wiring
+  modelled read-only (sandbox arg0, parse, 4 wired paths,
+  vertical-slice exit 1) with a mechanical gap report.
+- [x] Live interpreter body: rpc program interpreter
+  (initialize/experimental gates, admit + recheck sampled
+  separately, serialization scope, gate drop, handler, error
+  send), TLS fallback program interpreter (cache-requires
+  rustls, native attempt, classify, remember, single rustls
+  retry, never plaintext), DEFLATE token program interpreter
+  with window validation + per-token trace.
+- [x] Precomputed comparison: golden records with separate
+  stdout/stderr/exit/trace channels, first-divergence offset +
+  context, CONTRACT three-way diff classification
+  (version-skew known / rendering / wording, plus exit/trace),
+  precomputed root-plan table for all 30 rows and TLS backend
+  matrix verified against computed values, root gap report.
+- [x] Crate goldens, miniz match search (flate2 1.1.8
+  rust_backend = miniz_oxide 0.8.9): level parameter table
+  (probes 0,1,6,32,16,32,128,256,512,768,1500; greedy +
+  static-forced at level <= 3), hash-chain search with probe
+  budget, quick reject, nearer-distance tie keep, lazy
+  deferral on strictly longer next match, insert-inside-match,
+  token execution validation, hand-derived token goldens with
+  first-divergence comparison, encoder over miniz tokens
+  (stored / forced-static / exact-cost choice) + gzip framing.
+- [x] TLS classification precision corners (client_tls /
+  custom_ca / client_builder / tls_backend_fallback /
+  rustls-provider): non-UTF8 env (selection collapses to unset,
+  has_custom_trust var_os presence for SSL_CERT_FILE/DIR),
+  untrimmed paths, env bundle ADDs to native roots + forces
+  rustls (correcting round-11 replace wording; explicit root
+  disables built-in roots and skips env bundle), identity
+  forces rustls + https_only, macOS verifier ALPN/no-fallback/
+  CA precedence, http2-prior-knowledge rustls, legacy
+  custom-CA fallback program, PEM trusted-label normalisation
+  (substring anywhere), CRL ignore/malformed-abort, section
+  order, first-DER trimming verbatim, CA error wording +
+  io-kind mapping, 1-based registration index, windows proxy
+  material order (roots before provider ensure, last key,
+  empty explicit store), fallback chain precision (top-level
+  message never scanned, per-entry veto-before-recognised,
+  later veto kills, ASCII lowercase, Schannel io-downcast),
+  destination key corners (explicit 443 = implicit, trailing
+  dot distinct, host absent), cache precision (arbitrary
+  eviction set, remember-existing early return without client
+  insert, first-client-wins, route-client drop rule), provider
+  install precision (host-preserved skips P-521 assert).
+
+Reuse this pass: ococ lib/cli.ml, lib/platform.ml,
+lib/http_server.ml and sqrequest/ checked -- opencode/Bun
+semantics, no codex root/TLS/miniz wording, nothing carried
+verbatim per lion criterion.  In-library reuse:
+Codex_cli_longtail (root plan, TLS classification, deflate
+choice/emission), Codex_cli_live_primitives (LZ tokens, bit
+writer, crc/adler), Codex_cli_dispatch (subcommand inventory).
+New-write share: 100% of the new module.
+
+Remaining long tail: bin/main actual rewiring to the root
+interpreter (integrator; program + interpreter + gap model are
+cli-side), handler/effect bodies behind the interpreter
+callbacks (owning tracks), miniz byte identity (block flushing
++ Huffman construction still exact-cost choice; tokenisation
+goldens are hand-derived, not crate-captured), TLS record
+layer + chain verification (provider track), Windows/macOS
+arms transcribed not executable on Linux x64.  Nothing was run
+live (hard rule to 2026-12-24 07:36 CST).
