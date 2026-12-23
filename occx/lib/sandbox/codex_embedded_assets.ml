@@ -59,8 +59,7 @@ type asset = {
 (* ---- 1. Verbatim asset bodies (upstream bytes, LF) ---- *)
 
 (* shell-command/src/command_safety/powershell_parser.ps1: 281 lines, 9439 bytes. *)
-let powershell_parser_ps1 = {|
-$ErrorActionPreference = 'Stop'
+let powershell_parser_ps1 = {|$ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
 # Long-lived PowerShell AST parser used by the Rust command-safety layer on Windows.
@@ -344,8 +343,7 @@ while (($requestLine = $stdin.ReadLine()) -ne $null) {
 |}
 
 (* windows-sandbox-service/src/registered_runtime/removal.ps1: 191 lines, 14848 bytes. *)
-let removal_ps1 = {|
-$ErrorActionPreference = 'Stop'
+let removal_ps1 = {|$ErrorActionPreference = 'Stop'
 $PSModuleAutoLoadingPreference = 'None'
 Import-Module -Name ($PSHOME + '\Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1') -ErrorAction Stop
 Import-Module -Name ($PSHOME + '\Modules\Appx\Appx.psd1') -ErrorAction Stop
@@ -539,8 +537,7 @@ while ($true) {
 |}
 
 (* windows-sandbox-rs/codex-windows-sandbox-setup.manifest: 10 lines, 370 bytes. *)
-let setup_manifest = {|
-<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+let setup_manifest = {|<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v2">
     <security>
@@ -554,7 +551,6 @@ let setup_manifest = {|
 
 (* execpolicy/examples/example.codexpolicy: 78 lines, 1342 bytes. *)
 let example_codexpolicy = {|
-
 # Example policy to illustrate syntax; not comprehensive and not recommended for actual use.
 
 prefix_rule(
@@ -635,8 +631,7 @@ prefix_rule(
 |}
 
 (* linux-sandbox/tests/suite/credential_file_probe.py: 89 lines, 3410 bytes. *)
-let credential_file_probe_py = {|
-"""Run the real Linux helper and rotate a credential after the command starts."""
+let credential_file_probe_py = {|"""Run the real Linux helper and rotate a credential after the command starts."""
 
 import fcntl
 import os
@@ -727,9 +722,8 @@ with subprocess.Popen(cmd, stdin=subprocess.PIPE, **options) as child:
 assert (project / "result").read_text() == "done\n"
 |}
 
-(* windows-sandbox-rs/sandbox_smoketests.py: 936 lines, 29086 bytes. *)
-let sandbox_smoketests_py = {|
-# sandbox_smoketests.py
+(* windows-sandbox-rs/sandbox_smoketests.py: 936 lines, 29090 bytes. *)
+let sandbox_smoketests_py = {|# sandbox_smoketests.py
 # Run a suite of smoke tests against the Windows sandbox via the Codex CLI
 # Requires: Python 3.8+ on Windows. No pip requirements.
 
@@ -1724,7 +1718,7 @@ let embedded_assets =
       asset_upstream = "windows-sandbox-rs/sandbox_smoketests.py";
       asset_class = Manual_smoke_suite;
       asset_lines = 936;
-      asset_bytes = 29086;
+      asset_bytes = 29090;
       asset_embedding = "manual Windows smoke suite driving `codex sandbox windows`";
     };
   ]

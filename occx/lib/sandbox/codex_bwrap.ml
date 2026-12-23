@@ -314,6 +314,96 @@ let filesystem_plan_mounts plan options =
   if options.mount_proc then mounts := !mounts @ [ at Proc "/proc" ];
   !mounts
 
+(* Daemon socket masks (daemon_mounts.rs DaemonMasks::inspect +
+   uds daemon_directory.rs): the shared app-server socket
+   directory is canonical-/tmp/codex-daemon-<euid>, created 0700
+   and validated user-owned 0700 (symlink_metadata: a symlink is
+   rejected) on every plan, so sandboxes hide it even before a
+   daemon starts. Mount-alias discovery through mountinfo
+   (DaemonMasks paths beyond the primary spelling) is registered
+   in COVERAGE.md; the primary path is masked here. *)
+let daemon_socket_directory () =
+  let canonical_tmp = try Unix.realpath "/tmp" with _ -> "/tmp" in
+  let name = Printf.sprintf "codex-daemon-%d" (Unix.geteuid ()) in
+  if canonical_tmp = "/" then "/" ^ name else canonical_tmp ^ "/" ^ name
+
+let prepare_daemon_socket_directory () =
+  let directory = daemon_socket_directory () in
+  let create_result =
+    try
+      Unix.mkdir directory 0o700;
+      Ok ()
+    with
+    | Unix.Unix_error (Unix.EEXIST, _, _) -> Ok ()
+    | Unix.Unix_error (error, _, _) -> Error (Unix.error_message error)
+  in
+  match create_result with
+  | Error _ as e -> e
+  | Ok () -> (
+      try
+        let st = Unix.lstat directory in
+        if
+          st.Unix.st_kind <> Unix.S_DIR
+          || st.Unix.st_uid <> Unix.geteuid ()
+          || st.Unix.st_perm land 0o777 <> 0o700
+        then
+          Error
+            "app-server socket directory must be a user-owned \
+             directory with mode 0700"
+        else Ok directory
+      with Unix.Unix_error (error, _, _) ->
+        Error (Unix.error_message error))
+
+(* finish_bind (bwrap.rs): mask any daemon sockets a bind exposes
+   before policy deny masks can hide their parents. A bind source
+   at or under the daemon directory is fatal; a daemon directory
+   under the source gets Tmpfs 0 + remount-ro at the projected
+   destination immediately after that bind. *)
+let apply_daemon_masks mounts =
+  match prepare_daemon_socket_directory () with
+  | Error _ as e -> e
+  | Ok daemon_directory ->
+      let path_at_or_under ~parent path =
+        path = parent
+        || (String.length path > String.length parent
+            && String.sub path 0 (String.length parent + 1)
+               = parent ^ "/")
+      in
+      let relative_under ~parent path =
+        if parent = "/" then
+          Some (String.sub path 1 (String.length path - 1))
+        else if path_at_or_under ~parent path && path <> parent then
+          Some
+            (String.sub path (String.length parent + 1)
+               (String.length path - String.length parent - 1))
+        else None
+      in
+      let rec go acc = function
+        | [] -> Ok (List.rev acc)
+        | ({ dest; op } as mount) :: rest -> (
+            match op with
+            | Read (Path source) | Write (Path source) ->
+                if path_at_or_under ~parent:daemon_directory source then
+                  Error
+                    "app-server socket directory cannot be a sandbox \
+                     mount root"
+                else
+                  (match relative_under ~parent:source daemon_directory with
+                   | None -> go (mount :: acc) rest
+                   | Some relative ->
+                       let destination =
+                         if dest = "/" then "/" ^ relative
+                         else dest ^ "/" ^ relative
+                       in
+                       go
+                         (at Remount_read_only destination
+                          :: at (Tmpfs (Some 0)) destination
+                          :: mount :: acc)
+                         rest)
+            | _ -> go (mount :: acc) rest)
+      in
+      go [] mounts
+
 (* create_bwrap_command_args (bwrap.rs). Returns the argv after the
    program name, or the command unchanged when both filesystem and
    network are unrestricted. Mounts are spliced in right after
@@ -333,6 +423,9 @@ let create_bwrap_command_args ~command ~policy ~sandbox_policy_cwd
           if full_filesystem then full_filesystem_mounts options
           else filesystem_mounts policy ~cwd:sandbox_policy_cwd options
     in
+    match apply_daemon_masks mounts with
+    | Error _ as e -> e
+    | Ok mounts -> (
     match render_mounts ~fd_binds:true mounts with
     | Error e -> Error e
     | Ok (mount_args, _verify) ->
@@ -361,7 +454,7 @@ let create_bwrap_command_args ~command ~policy ~sandbox_policy_cwd
           @ (match chdir with Some cwd -> [ "--chdir"; cwd ] | None -> [])
           @ [ "--cap-drop"; "ALL"; "--" ] @ command
         in
-        Ok args
+        Ok args)
 
 (* launcher.rs::exec_bwrap: insert --as-pid-1 at argv[1] when the
    plan unshares the pid namespace. [argv] includes "bwrap" at 0. *)
@@ -843,8 +936,41 @@ let restricted_filesystem_mounts ~read_roots ~writable_roots
   !mounts
 
 (* linux_run_main.rs is_proc_mount_failure / preflight: restrictive
-   containers deny --proc /proc; the launcher retries mount_proc=false. *)
+   containers deny --proc /proc; the launcher retries mount_proc=false.
+   Exact upstream matcher: a line containing "Can't mount proc on "
+   (split_once, so a "bwrap: " prefix is fine) whose destination is
+   /newroot/proc (bubblewrap < 0.12) or /proc and whose errno
+   wording is one of the three handled spellings. *)
 let is_proc_mount_failure stderr =
-  contains stderr "Can't mount proc"
-  || contains stderr "mounting proc"
-  || (contains stderr "/proc" && contains stderr "Operation not permitted")
+  let find_sub s sub =
+    let ls = String.length s and lsub = String.length sub in
+    let rec go i =
+      if i + lsub > ls then None
+      else if String.sub s i lsub = sub then Some i
+      else go (i + 1)
+    in
+    go 0
+  in
+  List.exists
+    (fun line ->
+      let prefix = "Can't mount proc on " in
+      match find_sub line prefix with
+      | None -> false
+      | Some at ->
+          let rest =
+            String.sub line (at + String.length prefix)
+              (String.length line - at - String.length prefix)
+          in
+          (match find_sub rest ": " with
+           | None -> false
+           | Some colon ->
+               let dest = String.sub rest 0 colon in
+               let diag =
+                 String.sub rest (colon + 2)
+                   (String.length rest - colon - 2)
+               in
+               (dest = "/newroot/proc" || dest = "/proc")
+               && List.mem diag
+                    [ "Invalid argument"; "Operation not permitted";
+                      "Permission denied" ]))
+    (String.split_on_char '\n' stderr)

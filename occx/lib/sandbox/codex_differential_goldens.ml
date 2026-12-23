@@ -1336,7 +1336,7 @@ let round17_goldens_hold =
   && List.length (differential_by_method Platform_state) >= 15
   && List.length (differential_by_method Bwrap_behavior) >= 7
   && List.length (differential_by_method Policy_bytes) >= 10
-  && golden_totals linux_suite_goldens = (9, 2543, 24)
+  && golden_totals linux_suite_goldens = (9, 2543, 25)
   && golden_totals windows_test_goldens = (38, 5252, 0)
   && setup_mode_of_spelling "read-acls-only" = Some Sm_read_acls_only
   && setup_provisions_accounts Sm_full ~refresh_only:true = false
@@ -1371,7 +1371,7 @@ let round17_goldens_hold =
        ~current:(Some [ "ace1"; "\x00\x10rest" ]) ~expected:[ "ace1" ]
   && not
        (metadata_policy_matches
-          ~current:(Some [ "ace1"; "extra" ]) ~expected:[ "ace1" ])
+          ~current:(Some [ "ace1"; "\x00\x00extra" ]) ~expected:[ "ace1" ])
   && elevated_cap_sid_selection ~uses_write_capabilities:true
        ~write_root_cap_sids:[] ~readonly_cap_sid:"S-1"
      = Error elevated_no_write_cap_wording

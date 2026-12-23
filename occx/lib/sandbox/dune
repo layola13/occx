@@ -5,6 +5,7 @@
   codex_approval codex_sandbox_manager codex_domain_matcher
   codex_linux_sandbox codex_sandbox_integrity
   codex_linux_helper_mounts codex_linux_managed_proxy_routing
+  codex_managed_proxy_bridge
   codex_sandbox_launch codex_synthetic_registry
   codex_managed_tcp_stack codex_seatbelt_windows
   codex_mount_projection_policy codex_guardian_review
@@ -33,7 +34,7 @@
   codex_sandbox_surface_census codex_proxy_config_dial_policy
   codex_windows_setup_diagnostics codex_execpolicy_check_command
   codex_debug_sandbox_command)
- (libraries unix)
+ (libraries unix threads)
  (foreign_stubs
   (language c)
   (names sandbox_stubs)

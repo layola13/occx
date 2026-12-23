@@ -3051,3 +3051,90 @@ Root/cli wiring list (integrator, not done here):
    grammar: pass Codex_sandbox.Codex_tree_sitter_cst_binding
    .bash_grammar_parse / .powershell_grammar_parse (or the
    *_default entries) instead of an absent grammar.
+
+## Differential fix round 2 (2026-12-24, T6 sandbox line)
+Head 353e9336; only occx/lib/sandbox/ touched. Verdicts:
+consistent 279 -> 282, blocked-live 33 -> 29, true-diff
+2 -> 3 (108 daemon alias gap newly identified),
+blocked-platform 122, drift 3 (VERDICT.md detail).
+Selftest 4 FAIL -> 0 (222 checks, all pass).
+
+- codex_managed_proxy_bridge.ml (new, ~560 lines): live
+  managed-proxy executor. prepare_host_proxy_route_spec
+  (disable dumping, attribution token extract + env removal via
+  new unsetenv stub, fail-closed refusals, one socketpair per
+  endpoint, route-spec JSON), start_host_proxy_bridges /
+  run_host_bridge (supervisor threads, detach stdio with saved
+  stderr diagnostics, SCM_RIGHTS listener handoff, ready byte,
+  accept EMFILE/ENFILE 100ms retry, 128 connection slots --
+  Explicit drops, TransparentTcp waits in accept loop --
+  upstream dial + attribution frame before application bytes,
+  bidirectional select pump with half-close shutdown), and
+  activate_proxy_routes_in_netns (spec parse, claim-once
+  CLOEXEC bootstrap descriptors, 30s handoff timeout, loopback
+  listener bind with lo-up retry, env rewrite, ALL_PROXY
+  socks5/socks5h bridge detection). Residuals: private
+  per-thread descriptor table (close_range UNSHARE) not
+  reproduced -- OCaml threads share one table, so bridges run
+  upstream's documented fallback arm; route-spec serde error
+  wording approximated; transparent-TCP relay/TUN drive stays
+  registered (socks bridge port is returned for it).
+- codex_linux_sandbox.ml: outer stage prepares bridges and
+  forks the proxy supervisor (child setpgid + PDEATHSIG via new
+  stubs, sandbox bootstrap fds preserved across exec,
+  --launcher-statm-fd inserted after the inner program);
+  inner stage activates proxy routes before seccomp with
+  upstream panic wording/locations. Real-run verified against
+  a fake upstream echo on 127.0.0.1:18601: env rewritten to
+  the in-netns port, bridge echo, direct host-port connect
+  refused, external ENETUNREACH, attribution frame bytes exact
+  and token absent from sandbox env, exit 7 passthrough,
+  fail-closed panics verbatim; unix-socket allow-all keeps TCP
+  isolation.
+- codex_bwrap.ml: daemon socket masks live. Every plan
+  prepares canonical-/tmp/codex-daemon-<euid> (0700 create,
+  owner/mode/symlink validation, verbatim unsafe wording) and
+  finish_bind masks any bind exposing it (Tmpfs 0 +
+  remount-ro at the projected destination; source at/under
+  the daemon directory is fatal verbatim). Real-run: host
+  reaches the daemon socket, sandbox with network + tmp write
+  grants gets EACCES on list/connect/plant. Residual:
+  mountinfo alias discovery (DaemonMasks paths beyond the
+  primary spelling) not wired -- bind-mount alias startup
+  rejection is verdict 108, now true-diff.
+- Selftest N1 fixes: proc-mount failure matcher is the exact
+  upstream split_once form in both codex_helper_stage_order
+  and live codex_bwrap (upstream positive/negative cases);
+  embedded asset bodies lose the spurious leading newline
+  (all six byte-identical to upstream, smoketests registry
+  bytes 29086 -> 29090); guardian reserved-prefix and
+  differential-goldens hold expectations corrected against
+  upstream (final-msg-only reserve; 25 linux suite test
+  names; metadata ACE test byte).
+- codex_execpolicy_check_command.ml:
+  evaluate_execpolicy_effect in the cli subcommand-driver
+  effect shape (rules as (path, contents) pairs) plus a
+  with-options variant threading resolve-host-executables.
+- sandbox_stubs.c: unsetenv, kill_on_parent_death
+  (PR_SET_PDEATHSIG SIGKILL + getppid race), setpgid_self.
+- dune: codex_managed_proxy_bridge added; library links
+  threads (bridge/supervisor threads).
+
+Root/cli wiring list (integrator, not done here):
+1. execpolicy check effect: replace default_effects
+   evaluate_execpolicy stub with
+   Codex_sandbox.Codex_execpolicy_check_command
+   .evaluate_execpolicy_effect (owner label in the stub says
+   tools; the engine is sandbox). Thread the parsed
+   --resolve-host-executables flag through the with-options
+   variant (cli effect record has no such field yet).
+2. `codex sandbox ...` debug dispatch still missing in cli
+   driver (only sandbox uninstall); command body is
+   Codex_sandbox.Codex_debug_sandbox_command (round 1 list).
+3. Managed-network context production (loopback_ports,
+   allow_unix_sockets, attribution token env) stays
+   network-proxy/core: the helper now consumes it end-to-end
+   when --managed-network + proxy env are supplied.
+4. main.exe sanity: dune build occx/bin/main.exe passes
+   (after a concurrent config-track breakage cleared);
+   sandbox selftest 222 checks all pass.

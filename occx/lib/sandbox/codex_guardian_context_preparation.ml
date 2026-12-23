@@ -1843,7 +1843,11 @@ let round20_guardian_tail_hold =
   && allocation_section "planned_action" Ret_required = Ok Es_planned_action
   && allocation_section "nope" Ret_required = Error "nope"
   && reserved_id_prefixes [ Dk_user_content { items_empty = false; section_id = "x" } ]
-     = [ "msg"; "msg" ]
+     = [ "msg" ]
+  && reserved_id_prefixes
+       [ Dk_user_content { items_empty = false; section_id = "x" };
+         Dk_developer_entries ]
+     = [ "msg"; "msg"; "msg" ]
   && select_node_repl_responses ~costs:[ 10; 10; 10 ] ~framing_bytes:0
        ~layout:Repl_layout_text ~omitted_responses:0
      = (0, 0)

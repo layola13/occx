@@ -24,6 +24,8 @@
 #include <caml/unixsupport.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/prctl.h>
 #include <sys/syscall.h>
@@ -263,6 +265,46 @@ CAMLprim value caml_codex_disable_process_dumping(value unit) {
 #else
   caml_failwith("disable_process_dumping: Linux only");
 #endif
+  CAMLreturn(Val_unit);
+}
+
+/* proxy_routing.rs prepare_host_proxy_route_spec: the attribution
+ * token leaves the process environment before bubblewrap and the
+ * bridge threads start (std::env::remove_var). */
+CAMLprim value caml_codex_unsetenv(value name) {
+  CAMLparam1(name);
+  if (unsetenv(String_val(name)) != 0) uerror("unsetenv", name);
+  CAMLreturn(Val_unit);
+}
+
+/* linux_run_main.rs kill_on_parent_death: match bubblewrap's
+ * --die-with-parent even while TERM is blocked; SIGKILL via
+ * PR_SET_PDEATHSIG, with the getppid race check. Returns -1 on
+ * prctl failure (errno preserved in the second word via the
+ * return value pair is overkill: the caller panics with the
+ * upstream wording and the OS error text is not byte-pinned). */
+CAMLprim value caml_codex_kill_on_parent_death(value parent_pid) {
+  CAMLparam1(parent_pid);
+#ifdef __linux__
+  if (prctl(PR_SET_PDEATHSIG, 9 /* SIGKILL */, 0, 0, 0) != 0)
+    CAMLreturn(Val_int(-1));
+  if (getppid() != (pid_t)Int_val(parent_pid)) {
+    raise(9 /* SIGKILL */);
+    _exit(128 + 9);
+  }
+  CAMLreturn(Val_int(0));
+#else
+  (void)parent_pid;
+  CAMLreturn(Val_int(-1));
+#endif
+}
+
+/* linux_run_main.rs fork_supervised_child: setpgid(0, 0) puts
+ * the bubblewrap child in its own process group. OCaml's Unix
+ * module exposes setsid but not setpgid. */
+CAMLprim value caml_codex_setpgid_self(value unit) {
+  CAMLparam1(unit);
+  if (setpgid(0, 0) != 0) uerror("setpgid", Nothing);
   CAMLreturn(Val_unit);
 }
 

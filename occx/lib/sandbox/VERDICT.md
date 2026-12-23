@@ -8,10 +8,10 @@
 
 ## 四类计数 (+blocked-platform)
 
-- 一致: 279
+- 一致: 282
 - 版本漂移: 3
-- 真不同: 2
-- blocked-live: 33
+- 真不同: 3
+- blocked-live: 29
 - blocked-platform: 122
 - 合计: 439
 
@@ -76,6 +76,69 @@
   --argv0 路由); 上游该情形 ProcAccess 映射未核, 待复扫。
 - N3 build_inner_seccomp_command managed-network 缺 spec 的
   panic 位置用默认 resolve 位置, 上游确切行列未标。
+
+## 修复轮二 (2026-12-24, T6 sandbox 线)
+
+头 353e9336 起改, 只动 occx/lib/sandbox/。一致 279 -> 282,
+blocked-live 33 -> 29, 真不同 2 -> 3 (108 新识别缺口转入),
+blocked-platform 122 / 版本漂移 3 不变。selftest 4 FAIL -> 0
+(222 检查全过)。
+
+- managed proxy 桥活执行器 (新 codex_managed_proxy_bridge):
+  prepare_host_proxy_route_spec (disable dumping, attribution
+  token 抽取+env 移除, fail-closed 措辞, 每 endpoint 一
+  socketpair, spec JSON) + start_host_proxy_bridges (proxy
+  supervisor 线程, detach stdio, accept EMFILE 重试, 128 slots
+  Explicit 丢弃/Transparent 等待, attribution frame 先行,
+  双向 copy 半关闭) + activate_proxy_routes_in_netns (claim-once
+  CLOEXEC, netns loopback listener SCM_RIGHTS 交 host, ready
+  字节, env 改写, ALL_PROXY socks 探测); outer 接 supervisor
+  fork (setpgid/PDEATHSIG/launcher-statm/sandbox fd preserved),
+  inner 在 seccomp 前 activate。真跑 (fake upstream
+  127.0.0.1:18601 echo): env 改写 in-netns 端口, 桥 echo 通,
+  直连 host 端口 refused (netns 隔离), 外部 ENETUNREACH,
+  attribution frame 字节正确且沙箱 env 无 token, exit 7 透传;
+  fail-closed 三例 panic 101 措辞 verbatim。残差: private
+  per-thread fd 表未复现 (走上游 fallback 共享表, fd pressure
+  隔离弱于主臂), spec serde 错误措辞近似, transparent-TCP
+  relay/TUN 仍登记。
+  翻转: 28 (unix allow-all 真跑: unix echo 通 + TCP 直连拒 +
+  ALL_PROXY 改写), 106 (fail-closed + egress 真跑)。
+  27/104/105 仍 blocked-live (fd pressure/取消 reap/reaper
+  专项未逐条复跑)。
+- daemon socket mask 活接线 (codex_bwrap): 每 plan
+  prepare daemon 目录 (canonical /tmp/codex-daemon-<euid>,
+  0700 创建+owner/mode/symlink 校验, unsafe 措辞 verbatim) +
+  finish_bind 语义 (bind 暴露 daemon 目录即 Tmpfs 0 +
+  remount-ro 投影 mask, source 在 daemon 目录下 fatal)。
+  真跑: host 可连 daemon socket, 沙箱内 (network+tmp 写授权)
+  list/connect/plant 全 EACCES。翻转 107。
+  108 转真不同: bind-mount alias 发现 (mountinfo alias 路径集)
+  未接线, alias 作 mount root 时 mask 漏检且上游拒绝启动
+  未复现 (helper_mounts 纯 walk 已转写, live inputs 未绑)。
+- selftest N1 四 FAIL 修复: proc matcher 改上游 split_once
+  精确语义 (helper_stage_order + live codex_bwrap 同步收紧,
+  上游正负例全过); embedded asset body 首字节多余换行去除
+  (6 body 与上游逐字节一致, smoketests 登记字节 29086 ->
+  29090); guardian reserved 前缀 hold 期望修正 (上游单
+  user-content 只预留 final msg); differential linux goldens
+  测试名计数 24 -> 25 (25 名逐一核上游存在) + metadata ACE
+  测试数据修正 ("extra" 第二字节恰带 inherited 位)。
+- execpolicy effect 适配 (51/137): sandbox 侧新增
+  evaluate_execpolicy_effect 与 cli driver effect 记录同形
+  (rules (path,text) 列表), 根接线一行可插; 二进制仍走
+  default_effects 未接线 stub, 本条仍真不同。debug sandbox
+  命令体同轮一, cli 分发仍缺。
+- N3 关闭: build_inner 缺 spec panic 标注 1797:31。
+  N2 (proc fallback 时 pin 不 engaged) 仍登记待复扫。
+
+新发现登记:
+- N4 daemon alias 发现缺口 (108 转真不同, 见上)。
+- N5 bridge private fd 表残差 (27 专项, 见上)。
+- N6 main.exe sanity: 中途被 config 线并发改动挡住一次
+  (codex_config_diagnostics is_prefix 未绑定), 其修复后
+  dune build occx/bin/main.exe + selftest 均过。
+
 
 ## 真不同密度排序 (只登记)
 
@@ -143,8 +206,8 @@
 | 24 | wslg distro-root rejection + mountinfo identity | linux-sandbox/src/wslg.rs | codex_linux_helper_mounts | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 25 | proxy routing env keys + rewrite + route-spec JSON | linux-sandbox/src/proxy_routing.rs | codex_linux_managed_proxy_routing | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 26 | proxy lifecycle listener handoff (SCM_RIGHTS) | linux-sandbox/src/proxy_lifecycle.rs | codex_linux_managed_proxy_routing | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
-| 27 | managed proxy bridge lifecycle + fd pressure | linux-sandbox/tests/suite/managed_proxy_bridge_lifecycle_tests.rs | codex_differential_goldens | blocked-live | 修复轮一: D1 argv0 修复解除; 本条专项需 live 端点, 转 blocked-live 待复扫 |
-| 28 | managed proxy unix sockets allow-all isolation | linux-sandbox/tests/suite/managed_proxy_unix_sockets_tests.rs | codex_differential_goldens | blocked-live | 修复轮一: D1 argv0 修复解除; 本条专项需 live 端点, 转 blocked-live 待复扫 |
+| 27 | managed proxy bridge lifecycle + fd pressure | linux-sandbox/tests/suite/managed_proxy_bridge_lifecycle_tests.rs | codex_differential_goldens | blocked-live | 修复轮二: 桥活执行器真跑通(supervisor/ready/echo/attribution/exit透传); fd pressure private fd 表残差+取消 reap 专项未复跑, 仍 blocked-live |
+| 28 | managed proxy unix sockets allow-all isolation | linux-sandbox/tests/suite/managed_proxy_unix_sockets_tests.rs | codex_differential_goldens | 一致 | 修复轮二真跑: ALL_PROXY socks5h 改写 in-netns 端口, unix socket echo 通, TCP 直连 host 端口 refused, network isolation 保持 |
 | 29 | transparent TCP TUN stack + synthetic DNS answers | linux-sandbox/src/managed_tcp*.rs | codex_managed_tcp_stack | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
 | 30 | SOCKS5 greeting/CONNECT + reply validation | linux-sandbox/src/managed_tcp.rs | codex_linux_managed_proxy_routing | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 31 | domain matcher + connect decision (deny wins) | network-proxy/src/domain_matcher.rs | codex_domain_matcher | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
@@ -167,7 +230,7 @@
 | 48 | guardian transcript truncation + composition bytes | guardian-context/src/transcript.rs | codex_guardian_transcript | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 49 | approval requirement decision + /approve retry | core/src/exec_policy.rs | codex_approval | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
 | 50 | sandbox summary labels + writable-roots order | utils/sandbox-summary/src/lib.rs | codex_sandbox_summary_debug_service | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
-| 51 | debug-sandbox CLI arms + denial report format | cli/src/debug_sandbox.rs | codex_sandbox_summary_debug_service | 真不同 | 修复轮一: sandbox 侧命令体已修(codex_execpolicy_check_command JSON 与 oracle 逐字节一致三例+pretty; codex_debug_sandbox_command 别名 argv0); 二进制 CLI 分发待根/cli 接线, 接线前仍 exit1 |
+| 51 | debug-sandbox CLI arms + denial report format | cli/src/debug_sandbox.rs | codex_sandbox_summary_debug_service | 真不同 | 修复轮二: sandbox 命令体+execpolicy effect 适配就绪; cli driver 仍 default_effects 未接线 stub 且无 sandbox 调试分发, 接线前仍真不同 |
 | 52 | exec-server local_process start/read/write/exit | exec-server/src/local_process.rs | codex_local_process | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
 | 53 | exec-server remote prepare gate order | exec-server/src/process_sandbox.rs | codex_daemon_remote_spawn | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
 | 54 | seatbelt SBPL profile bytes (base/network/defaults) | sandboxing/src/seatbelt.rs | codex_seatbelt_windows | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
@@ -220,11 +283,11 @@
 | 101 | powershell tree-sitter allowlist + lowering order | shell-command/src/command_safety/powershell_tree_sitter.rs | codex_windows_unified_exec_shell | 一致 | 修复轮一: OCaml 编译 grammar(bash_grammar_parse/powershell_grammar_parse)产出 CST; selftest word-only/literal/allowlist/ERROR fail-closed 通过; 全量 error-recovery 树形残差登记 |
 | 102 | powershell lowering fixture 68 cases | shell-command/src/command_safety/fixtures/powershell_lowering.json | codex_policy_proxy_test_fixtures | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 103 | execpolicy basic goldens 32 tests | execpolicy/tests/basic.rs | codex_policy_proxy_test_fixtures | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
-| 104 | managed proxy skip probe decision | linux-sandbox/tests/suite/managed_proxy.rs | codex_policy_proxy_test_fixtures | blocked-live | 修复轮一: D1 argv0 修复解除; 本条专项需 live 端点, 转 blocked-live 待复扫 |
-| 105 | managed proxy reaper + bridges behaviour | linux-sandbox/tests/suite/managed_proxy.rs | codex_policy_proxy_test_fixtures | blocked-live | 修复轮一: D1 argv0 修复解除; 本条专项需 live 端点, 转 blocked-live 待复扫 |
-| 106 | managed proxy fail-closed + egress routing | linux-sandbox/tests/suite/managed_proxy.rs | codex_policy_proxy_test_fixtures | blocked-live | 修复轮一: D1 argv0 修复解除; 本条专项需 live 端点, 转 blocked-live 待复扫 |
-| 107 | daemon socket isolation private tmp | linux-sandbox/tests/suite/daemon_sockets_tests.rs | codex_policy_proxy_test_fixtures | blocked-live | 修复轮一: D1 argv0 修复解除; 本条专项需 live 端点, 转 blocked-live 待复扫 |
-| 108 | daemon socket alias startup rejection | linux-sandbox/tests/suite/daemon_sockets_tests.rs | codex_policy_proxy_test_fixtures | blocked-live | 修复轮一: D1 argv0 修复解除; 本条专项需 live 端点, 转 blocked-live 待复扫 |
+| 104 | managed proxy skip probe decision | linux-sandbox/tests/suite/managed_proxy.rs | codex_policy_proxy_test_fixtures | blocked-live | 修复轮二: 桥真跑通; skip probe 决策专项未逐条复跑, 仍 blocked-live |
+| 105 | managed proxy reaper + bridges behaviour | linux-sandbox/tests/suite/managed_proxy.rs | codex_policy_proxy_test_fixtures | blocked-live | 修复轮二: 桥+supervisor 真跑通; namespace reaper/orphan reap 专项未逐条复跑, 仍 blocked-live |
+| 106 | managed proxy fail-closed + egress routing | linux-sandbox/tests/suite/managed_proxy.rs | codex_policy_proxy_test_fixtures | 一致 | 修复轮二真跑: fail-closed 三例 panic 101 verbatim(无 env/端口不在 grants/无 loopback endpoint), egress 仅桥通, 直连 refused, 外部 ENETUNREACH |
+| 107 | daemon socket isolation private tmp | linux-sandbox/tests/suite/daemon_sockets_tests.rs | codex_policy_proxy_test_fixtures | 一致 | 修复轮二真跑: daemon 目录 mask 活接线, host 可连, 沙箱内 network+tmp 写授权下 list/connect/plant 全 EACCES |
+| 108 | daemon socket alias startup rejection | linux-sandbox/tests/suite/daemon_sockets_tests.rs | codex_policy_proxy_test_fixtures | 真不同 | 修复轮二新识别: bind-mount alias 发现(mountinfo alias 集)未接线, alias mount root mask 漏检, 上游启动拒绝未复现 |
 | 109 | legacy landlock read-only rejection | linux-sandbox/tests/suite/daemon_sockets_tests.rs | codex_policy_proxy_test_fixtures | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 110 | deny resolver test suite 22 cases | windows-sandbox-rs/src/deny_read_resolver.rs | codex_policy_proxy_test_fixtures | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
 | 111 | shell detect test suite | shell-command/src/shell_detect.rs | codex_policy_proxy_test_fixtures | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
@@ -240,7 +303,7 @@
 | 121 | removal script bytes | windows-sandbox-service/src/registered_runtime/removal.ps1 | codex_embedded_assets | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
 | 122 | setup manifest + build.rs embed arms | windows-sandbox-rs/build.rs | codex_embedded_assets | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
 | 123 | example codexpolicy load + match examples | execpolicy/examples/example.codexpolicy | codex_embedded_assets | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
-| 124 | credential file probe fixture rotation | linux-sandbox/tests/suite/credential_file_probe.py | codex_embedded_assets | blocked-live | 修复轮一: D1 argv0 修复解除; 本条专项需 live 端点, 转 blocked-live 待复扫 |
+| 124 | credential file probe fixture rotation | linux-sandbox/tests/suite/credential_file_probe.py | codex_embedded_assets | blocked-live | 修复轮二: credential projection live 绑定仍未接, 仍 blocked-live |
 | 125 | windows smoketests RO/WS write cases | windows-sandbox-rs/sandbox_smoketests.py | codex_embedded_assets | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
 | 126 | windows smoketests junction/symlink/ADS cases | windows-sandbox-rs/sandbox_smoketests.py | codex_embedded_assets | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
 | 127 | windows smoketests loopback proxy fixtures | windows-sandbox-rs/sandbox_smoketests.py | codex_embedded_assets | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
@@ -253,7 +316,7 @@
 | 134 | mxc README volume-root + identity contract | mxc-sandbox/README.md | codex_embedded_assets | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
 | 135 | mxc README limits contract | mxc-sandbox/README.md | codex_embedded_assets | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
 | 136 | execpolicy README shapes + host-executable contract | execpolicy/README.md | codex_embedded_assets | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
-| 137 | execpolicy README CLI + response contract | execpolicy/README.md | codex_embedded_assets | 真不同 | 修复轮一: sandbox 侧命令体已修(codex_execpolicy_check_command JSON 与 oracle 逐字节一致三例+pretty; codex_debug_sandbox_command 别名 argv0); 二进制 CLI 分发待根/cli 接线, 接线前仍 exit1 |
+| 137 | execpolicy README CLI + response contract | execpolicy/README.md | codex_embedded_assets | 真不同 | 修复轮二: evaluate_execpolicy_effect 与 cli effect 同形就绪; default_effects 仍未接线 stub, 接线前仍真不同 |
 | 138 | test-fn registry linux unit suites | linux-sandbox/src/*_tests.rs | codex_test_function_registry | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
 | 139 | test-fn registry linux suite sandbox.rs | linux-sandbox/tests/suite/sandbox.rs | codex_test_function_registry | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
 | 140 | test-fn registry sandboxing manager/policy | sandboxing/src/{manager,policy_transforms}_tests.rs | codex_test_function_registry | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |

@@ -876,32 +876,40 @@ let route_report_bytes ~marker ~system_candidate =
 let max_preflight_stderr_bytes = 64 * 1024
 
 let is_proc_mount_failure stderr =
-  let starts_with s prefix =
-    String.length s >= String.length prefix
-    && String.sub s 0 (String.length prefix) = prefix
+  (* Upstream split_once: the diagnostic may follow a "bwrap: "
+     prefix anywhere in the line; destination and errno wording
+     must match exactly after the ": " separator. *)
+  let find_sub s sub =
+    let ls = String.length s and lsub = String.length sub in
+    let rec go i =
+      if i + lsub > ls then None
+      else if String.sub s i lsub = sub then Some i
+      else go (i + 1)
+    in
+    go 0
   in
   List.exists
     (fun line ->
       let prefix = "Can't mount proc on " in
-      if not (starts_with line prefix) then false
-      else
-        let rest =
-          String.sub line (String.length prefix)
-            (String.length line - String.length prefix)
-        in
-        match String.index_opt rest ':' with
-        | None -> false
-        | Some colon ->
-            let dest = String.sub rest 0 colon in
-            let diag =
-              if colon + 2 <= String.length rest then
-                String.sub rest (colon + 2) (String.length rest - colon - 2)
-              else ""
-            in
-            (dest = "/newroot/proc" || dest = "/proc")
-            && List.mem diag
-                 [ "Invalid argument"; "Operation not permitted";
-                   "Permission denied" ])
+      match find_sub line prefix with
+      | None -> false
+      | Some at ->
+          let rest =
+            String.sub line (at + String.length prefix)
+              (String.length line - at - String.length prefix)
+          in
+          (match find_sub rest ": " with
+           | None -> false
+           | Some colon ->
+               let dest = String.sub rest 0 colon in
+               let diag =
+                 String.sub rest (colon + 2)
+                   (String.length rest - colon - 2)
+               in
+               (dest = "/newroot/proc" || dest = "/proc")
+               && List.mem diag
+                    [ "Invalid argument"; "Operation not permitted";
+                      "Permission denied" ]))
     (String.split_on_char '\n' stderr)
 
 let preflight_gate ~transparent_tcp ~projection_present ~mount_proc : bool =

@@ -52,6 +52,11 @@
 
 open Codex_sandbox_policy
 
+external kill_on_parent_death_stub : int -> int
+  = "caml_codex_kill_on_parent_death"
+
+external setpgid_self : unit -> unit = "caml_codex_setpgid_self"
+
 (* lib.rs *)
 let bundled_bwrap_digest_verification_failure_exit_code = 8
 
@@ -1078,6 +1083,15 @@ let exit_with_bwrap_build_error message =
   Printf.eprintf "%s\n%!" message;
   exit 1
 
+(* linux_run_main.rs kill_on_parent_death: PR_SET_PDEATHSIG
+   SIGKILL plus the getppid race check, so a supervised child
+   dies with its supervisor even while TERM is blocked. *)
+let kill_on_parent_death parent_pid =
+  if kill_on_parent_death_stub parent_pid <> 0 then
+    panic ~location:"linux-sandbox/src/linux_run_main.rs:1140:9"
+      "failed to set sandbox parent-death signal: Operation not \
+       permitted (os error 1)"
+
 (* POSIX signal numbers for 128+signal exit codes (OCaml Sys.sig*
    values are abstract). Linux x86_64 numbering. *)
 let os_signal_number signal =
@@ -1322,22 +1336,42 @@ let run_inner_stage cmd effective managed_network =
     if cmd.transparent_tcp then Codex_seccomp.Transparent_tcp
     else Codex_seccomp.Explicit
   in
-  (* Managed proxy activation (proxy_routing.rs bridges) is the
-     network-proxy track; the seccomp decision is transcribed: a
-     managed context keeps seccomp fail-closed, with proxy routing
-     only when local binding / loopback ports / unix sockets are
-     granted. Without a route spec the upstream panic fires. *)
-  let proxy_routing =
+  (* Managed proxy activation (proxy_routing.rs
+     activate_proxy_routes_in_netns) runs before seccomp: claim
+     each bootstrap descriptor, hand the host bridge a loopback
+     listener bound in this namespace, rewrite the proxy env
+     values to its port. A managed context keeps seccomp
+     fail-closed, with proxy routing only when local binding /
+     loopback ports / unix sockets are granted. Without a route
+     spec the upstream panic fires. The SOCKS bridge port feeds
+     the transparent-TCP relay, which stays registered
+     (managed_tcp_stack drive loop). *)
+  let _socks_bridge, proxy_routing =
     match managed_network with
-    | None -> None
+    | None -> (None, None)
     | Some context ->
-        if cmd.proxy_route_spec = None then
-          panic ~location:"linux-sandbox/src/linux_run_main.rs:422:36" "managed proxy mode requires --proxy-route-spec";
+        let spec =
+          match cmd.proxy_route_spec with
+          | Some spec -> spec
+          | None ->
+              panic ~location:"linux-sandbox/src/linux_run_main.rs:422:36"
+                "managed proxy mode requires --proxy-route-spec"
+        in
+        let socks_bridge =
+          match
+            Codex_managed_proxy_bridge.activate_proxy_routes_in_netns
+              ~spec ~loopback_ports:context.loopback_ports
+          with
+          | Ok socks_bridge -> socks_bridge
+          | Error e ->
+              panic ~location:"linux-sandbox/src/linux_run_main.rs:424:35"
+                ("error activating Linux proxy routing bridge: " ^ e)
+        in
         let use_proxy_seccomp =
           context.allow_local_binding || context.loopback_ports <> []
           || context.dangerously_allow_all_unix_sockets
         in
-        if use_proxy_seccomp then Some routing else None
+        (socks_bridge, if use_proxy_seccomp then Some routing else None)
   in
   (try
      Codex_seccomp.apply_to_current_thread effective.policy
@@ -1396,7 +1430,9 @@ let build_inner_seccomp_command ~program ~sandbox_policy_cwd ~command_cwd
         let spec =
           match proxy_route_spec with
           | Some spec -> spec
-          | None -> panic "managed proxy mode requires a proxy route spec"
+          | None ->
+              panic ~location:"linux-sandbox/src/linux_run_main.rs:1797:31"
+                "managed proxy mode requires a proxy route spec"
         in
         inner @ [ "--managed-network"; json; "--proxy-route-spec"; spec ]
   in
@@ -1526,12 +1562,34 @@ let run_outer_stage cmd effective managed_network =
     | Some json -> json
     | None -> panic ~location:"linux-sandbox/src/linux_run_main.rs:343:77" "missing permission profile configuration"
   in
+  (* Managed proxy bridges (proxy_routing.rs
+     prepare_host_proxy_route_spec): the outer supervisor holds
+     the upstream credential and host sockets; only the sandbox
+     bootstrap descriptors cross into bubblewrap, and the route
+     spec naming them rides the inner argv. *)
+  let proxy_route_spec, proxy_bridges =
+    match managed_network with
+    | None -> (cmd.proxy_route_spec, [])
+    | Some context -> (
+        let routing =
+          if cmd.transparent_tcp then Codex_seccomp.Transparent_tcp
+          else Codex_seccomp.Explicit
+        in
+        match
+          Codex_managed_proxy_bridge.prepare_host_proxy_route_spec
+            ~loopback_ports:context.loopback_ports ~routing ()
+        with
+        | Ok (spec, bridges) -> (Some spec, bridges)
+        | Error e ->
+            panic ~location:"linux-sandbox/src/linux_run_main.rs:562:35"
+              ("failed to prepare host proxy routing bridge: " ^ e))
+  in
   let inner =
     build_inner_seccomp_command ~program
       ~sandbox_policy_cwd:cmd.sandbox_policy_cwd
       ~command_cwd:cmd.command_cwd ~permission_profile_json
       ~managed_network_json:cmd.managed_network_json
-      ~proxy_route_spec:cmd.proxy_route_spec cmd.command
+      ~proxy_route_spec cmd.command
   in
   let inner =
     match cmd.expected_cwd_identity with
@@ -1621,10 +1679,65 @@ let run_outer_stage cmd effective managed_network =
             ( bwrap_program,
               Codex_bwrap.insert_as_pid_1 (bwrap_program :: args) )
         in
+        (* Proxy supervisor (linux_run_main.rs
+           start_bwrap_supervisors): with bridges, track the
+           launcher through /proc/self/statm so the inner stage
+           can detect a missed Stop, fork once -- the parent
+           starts the host bridge threads and supervises, the
+           child keeps only the sandbox bootstrap descriptors
+           (preserved across exec) in its own process group,
+           dying with the supervisor. *)
+        let argv =
+          if
+            proxy_bridges = [] || options.Codex_bwrap.inherit_pid_namespace
+            || exec_program <> bwrap_program
+          then argv
+          else
+            let statm_fd =
+              try
+                let fd =
+                  Unix.openfile "/proc/self/statm" [ Unix.O_RDONLY ] 0
+                in
+                Codex_bwrap.move_fd_above_stdio (Obj.magic fd : int)
+              with Unix.Unix_error (error, _, _) ->
+                Printf.eprintf "failed to open launcher statm: %s\n%!"
+                  (Unix.error_message error);
+                exit 1
+            in
+            Codex_bwrap.clear_cloexec statm_fd;
+            let rec insert_after_program index = function
+              | [] -> []
+              | "--" :: program :: rest when index = 0 ->
+                  "--" :: program
+                  :: Printf.sprintf "--launcher-statm-fd=%d" statm_fd
+                  :: rest
+              | arg :: rest -> arg :: insert_after_program index rest
+            in
+            insert_after_program 0 argv
+        in
         let previous_mask = block_forwarded_signals () in
+        let parent_pid = Unix.getpid () in
         (match Unix.fork () with
          | 0 ->
              reset_forwarded_signal_handlers_to_default ();
+             if proxy_bridges <> [] then begin
+               (try setpgid_self ()
+                with Unix.Unix_error (error, _, _) ->
+                  panic
+                    ~location:"linux-sandbox/src/linux_run_main.rs:1068:13"
+                    (Printf.sprintf
+                       "failed to place bubblewrap child in its own \
+                        process group: %s"
+                       (Unix.error_message error)));
+               kill_on_parent_death parent_pid;
+               List.iter
+                 (fun bridge ->
+                   close_fd
+                     bridge.Codex_managed_proxy_bridge.host_control;
+                   Codex_bwrap.clear_cloexec
+                     bridge.Codex_managed_proxy_bridge.sandbox_control)
+                 proxy_bridges
+             end;
              restore_signal_mask previous_mask;
              (try Unix.chdir command_cwd with _ -> ());
              (try
@@ -1634,6 +1747,12 @@ let run_outer_stage cmd effective managed_network =
                   (Printf.sprintf "Failed to execvp %s: %s" exec_program
                      (Unix.error_message error)))
          | pid ->
+             (* Bridge threads inherit the blocked signals; the
+                supervising thread receives cancellation and
+                forwards it to the child. *)
+             if proxy_bridges <> [] then
+               Codex_managed_proxy_bridge.start_host_proxy_bridges
+                 proxy_bridges;
              let previous_handlers = install_signal_forwarders pid in
              restore_signal_mask previous_mask;
              let _, status = wait_for_child pid in

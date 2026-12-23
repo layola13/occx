@@ -172,6 +172,42 @@ let run_command cmd =
       in
       Ok (format_matches_json matched_rules cmd.pretty)
 
+(* Integrator effect shape (cli subcommand driver): the cli arm
+   reads each --rules file itself and hands (path, contents) pairs
+   in argument order; evaluation and JSON rendering stay here.
+   Parse failures carry the load_policies context wording minus
+   the anyhow "Error: " head, which the driver adds. The cli
+   effect record has no resolve-host-executables field yet, so
+   [evaluate_execpolicy_effect] fixes it false; root/cli should
+   thread the parsed --resolve-host-executables flag through
+   [evaluate_execpolicy_effect_with_options] instead. *)
+let evaluate_execpolicy_effect_with_options ~rules ~command ~pretty
+    ~resolve_host_executables =
+  let builder = E.new_policy_builder () in
+  let rec go = function
+    | [] -> Ok (E.builder_build builder)
+    | (path, contents) :: rest -> (
+        match E.parse_into builder ~policy_identifier:path contents with
+        | Ok () -> go rest
+        | Error e ->
+            Error
+              (Printf.sprintf "failed to parse policy at %s\n\nCaused by:\n    %s"
+                 path (E.error_to_string e)))
+  in
+  match go rules with
+  | Error _ as e -> e
+  | Ok policy ->
+      let matched_rules =
+        E.matches_for_command_with_options policy command
+          ~heuristics_fallback:None
+          { E.resolve_host_executables }
+      in
+      Ok (format_matches_json matched_rules pretty)
+
+let evaluate_execpolicy_effect ~rules ~command ~pretty =
+  evaluate_execpolicy_effect_with_options ~rules ~command ~pretty
+    ~resolve_host_executables:false
+
 (* ---- clap surface (arguments after `execpolicy check`) ---- *)
 
 let usage = "Usage: codex execpolicy check [OPTIONS] --rules <PATH> <COMMAND>..."

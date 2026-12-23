@@ -48,6 +48,9 @@ let () =
        check_eq "workspace-write bwrap argv"
          [ "--new-session"; "--die-with-parent";
            "--ro-bind"; "/"; "/";
+           "--perms"; "000"; "--tmpfs";
+           Codex_bwrap.daemon_socket_directory ();
+           "--remount-ro"; Codex_bwrap.daemon_socket_directory ();
            "--dev"; "/dev";
            "--bind"; ws; ws;
            "--ro-bind"; ws ^ "/.git"; ws ^ "/.git";
@@ -73,7 +76,11 @@ let () =
    | Ok argv ->
        check_eq "read-only bwrap argv"
          [ "--new-session"; "--die-with-parent";
-           "--ro-bind"; "/"; "/"; "--dev"; "/dev"; "--proc"; "/proc";
+           "--ro-bind"; "/"; "/";
+           "--perms"; "000"; "--tmpfs";
+           Codex_bwrap.daemon_socket_directory ();
+           "--remount-ro"; Codex_bwrap.daemon_socket_directory ();
+           "--dev"; "/dev"; "--proc"; "/proc";
            "--unshare-user"; "--unshare-ipc"; "--unshare-pid";
            "--cap-drop"; "ALL"; "--"; "ls" ]
          argv);
@@ -1500,6 +1507,55 @@ let () =
               .first_unrecognized_named_kind root
             = Some "variable"
      | None -> false);
+  (* Differential fix round 2 (T6 sandbox): proc matcher exact
+     upstream cases, embedded asset byte lengths, managed proxy
+     bridge spec codec, execpolicy effect shape. *)
+  check "proc failure matcher upstream cases"
+    (Hs.is_proc_mount_failure
+       "bwrap: Can't mount proc on /proc: Permission denied\n"
+     && Hs.is_proc_mount_failure
+          "bwrap: Can't mount proc on /newroot/proc: Invalid argument\n"
+     && not
+          (Hs.is_proc_mount_failure
+             "bwrap: Can't bind mount /dev/null: Operation not permitted")
+     && not
+          (Hs.is_proc_mount_failure
+             "bwrap: Can't mount proc on /proc-other: Operation not \
+              permitted")
+     && not
+          (Hs.is_proc_mount_failure
+             "bwrap: Can't mount proc on /proc: Limit exceeded (ENOSPC)")
+     && Codex_bwrap.is_proc_mount_failure
+          "bwrap: Can't mount proc on /newroot/proc: Operation not \
+           permitted"
+     && not
+          (Codex_bwrap.is_proc_mount_failure
+             "bwrap: Can't mount proc on /proc: Limit exceeded (ENOSPC)"));
+  check "embedded asset bodies byte-exact lengths"
+    Codex_embedded_assets.asset_bodies_match_registry;
+  check "managed proxy route spec codec roundtrip"
+    (let spec =
+       Codex_linux_managed_proxy_routing.proxy_route_spec_to_json
+         [ { Codex_linux_managed_proxy_routing.env_key = "HTTP_PROXY";
+             control_fd = 7 };
+           { Codex_linux_managed_proxy_routing.env_key = "ALL_PROXY";
+             control_fd = 7 } ]
+     in
+     Codex_managed_proxy_bridge.parse_proxy_route_spec spec
+     = Ok
+         [ { Codex_linux_managed_proxy_routing.env_key = "HTTP_PROXY";
+             control_fd = 7 };
+           { Codex_linux_managed_proxy_routing.env_key = "ALL_PROXY";
+             control_fd = 7 } ]);
+  check "execpolicy effect shape"
+    (Codex_execpolicy_check_command.evaluate_execpolicy_effect
+       ~rules:
+         [ ( "t.rules",
+             "prefix_rule(pattern=[\"git\", \"status\"], decision=\"allow\")\n"
+           ) ]
+       ~command:[ "git"; "status" ] ~pretty:false
+     = Ok
+         "{\"matchedRules\":[{\"prefixRuleMatch\":{\"matchedPrefix\":[\"git\",\"status\"],\"decision\":\"allow\"}}],\"decision\":\"allow\"}");
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1
