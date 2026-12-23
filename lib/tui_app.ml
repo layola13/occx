@@ -9434,27 +9434,33 @@ let fork_failed state message =
 
 (* Revert settle (dialog-message.tsx): the restored prompt is
    appended to the composer only once the revert is staged. *)
-let revert_settled ?restored_entry state ~restored_prompt =
+let revert_settled ?restored_entry ?(redoable = true) state ~restored_prompt =
   match (restored_entry, restored_prompt) with
   | Some (entry : Tui_input.history_entry), _ when entry.text <> "" ->
       (* appendToSessionPrompt: appended after the draft with
          its chips shifted, not text alone *)
-      { state with input = Tui_input.append_entry state.input entry }
+      {
+        state with
+        input = Tui_input.append_entry ~redoable state.input entry;
+      }
   | _, Some text when text <> "" ->
       let draft = state.input.text in
       let merged = Tui_feature.append_prompt draft text in
+      let input =
+        {
+          state.input with
+          text = merged;
+          cursor = String.length merged;
+          mode = Tui_input.Normal;
+        }
+      in
       {
         state with
         input =
-          Tui_input.record_restored
-            {
-              state.input with
-              text = merged;
-              cursor = String.length merged;
-              mode = Tui_input.Normal;
-            }
-            text
-            (if draft = "" then 0 else String.length draft + 2);
+          (if redoable then
+             Tui_input.record_restored input text
+               (if draft = "" then 0 else String.length draft + 2)
+           else input);
       }
   | _ -> state
 
@@ -10057,8 +10063,13 @@ let apply_interrupt_revert state session =
                if commit then commit_staged_revert session;
                let entry = Prompt_attach.restored_prompt_entry message in
                let text = Tui_feature.restored_prompt_text message in
+               (* interrupt() appends the take-back with
+                  redoable:false (its revert is committed, so a
+                  later redo has nothing of it to take back);
+                  session.undo's staged revert keeps the record *)
+               let redoable = not commit in
                if Session.id (tui state).Tui.session = session_id then
-                 revert_settled state ?restored_entry:entry
+                 revert_settled state ?restored_entry:entry ~redoable
                    ~restored_prompt:text
                else
                  (* appendToSessionPrompt on an unmounted composer
@@ -10072,21 +10083,23 @@ let apply_interrupt_revert state session =
                    match (entry, text) with
                    | Some (entry : Tui_input.history_entry), _
                      when entry.text <> "" ->
-                       Tui_input.append_entry draft entry
+                       Tui_input.append_entry ~redoable draft entry
                    | _, Some text when text <> "" ->
                        let merged =
                          Tui_feature.append_prompt draft.Tui_input.text text
                        in
-                       Tui_input.record_restored
+                       let draft =
                          {
                            draft with
                            Tui_input.text = merged;
                            cursor = String.length merged;
                            mode = Tui_input.Normal;
                          }
-                         text
-                         (if draft.Tui_input.text = "" then 0
-                          else String.length draft.Tui_input.text + 2)
+                       in
+                       if redoable then
+                         Tui_input.record_restored draft text
+                           (String.length merged - String.length text)
+                       else draft
                    | _ -> draft
                  in
                  if draft.Tui_input.text = "" then state
