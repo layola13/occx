@@ -706,8 +706,81 @@ thread, analytics capture file IO/polling against a real
 debug binary), plus the round-7 tail above minus
 app-server-test-client.
 
+## Semantic round 9 (codex_host.ml)
+
+Live host-root wiring semantics transcribed as decisions / state
+machines / ordered plans, no server run, no network/login/dialogue:
+Host_root (app-server lib.rs run_main/run_main_with_transport_options
+startup plan + config-resolution/warning order, ShutdownState
+graceful-restart drain, biased outbound router, processor-loop exit
+reasons + ready-to-exit/teardown order, main.rs args + remote-control
+mode resolution, transport.rs DeliveryPolicy audience filtering +
+reserved-slot backpressure, connection cleanup, daemon thread
+recovery consume/snapshot); Transport_host (app-server-transport:
+enqueue_incoming backpressure -32001 vs wait, serialize-failure
+-32603 fallback, stdio dedicated-thread lifecycle + 45s watchdog +
+initialize client-name capture, websocket acceptor banner/routes/
+Origin 403/upgrade auth+compression negotiation/inbound-outbound
+loop decisions, unix control-socket private bind plan + parent
+validation + protected rendezvous path + prepare-path decision +
+verified-local-daemon check + accept-error classes + /daemon/shutdown
+pid handshake + startup-lock identity/retry + socket guard drop,
+daemon_recovery snapshot disk shape, windows daemon-shutdown file);
+Daemon (app-server-daemon lib/launch/settings/client/update_policy/
+thread_recovery + backend pid/pid_start + README contract: lifecycle
+outputs JSON, settings decode/merge-save/load-for-stop/telemetry
+tags, operation lock, probe client sequence + user-agent version
+parse, start/restart/stop/version/bootstrap/set-remote-control/
+ensure-updater/is-bootstrapped decision plans, restart_decision,
+feature-override merge incl. alias replacement, pid record codec +
+pid-file state classification, command args/env, signal selection,
+stop-with-grace timeline, stderr tail, detached start plan +
+managed-daemon flag probe + publish/failure cleanup); Codec_gen
+(common.rs definition-macro landing: 200 client + 10 server codec
+rows joined from Codex_methods x params/responses descriptor tables,
+serialization-scope expression parser/evaluator over normalized
+params, experimental-source precedence, params presence, manual
+payload set, unknown-wire errors, join validation report);
+Schema_ref (export/precomputed reference surface: 335 committed
+stable document paths embedded, per-method params/response and
+notification document resolution with experimental-filtered /
+v1-not-allowlisted / ignored / stable-schema-alias classification,
+server variant-named documents, bundle $ref missing/namespaced
+validation + flat-v2 rewrite, collision wording, schema fixups,
+precomputed archive path validation, generate-command archive
+selection; document bodies remain the protocol track's);
+Session_live (message_processor dispatch gates + admission classes
+with recheck set, turn_admission pause/admit/drain, connection rpc
+gate, request_serialization queue keys/access/drain batching/
+discard-closed, connection_closed + host close/incoming routing
+order, finish-initialize ordering, thread-created subscribers,
+daemon thread restore plan).  Reuse: Codex_json/Codex_rpc (ococ
+json/mcp framing ancestry), Codex_transport constants + websocket
+codec shape (ococ websocket.ml), Codex_methods/params/responses
+tables and codecs, Codex_live.Schema/Codex_deep.Export constants;
+host root/daemon/codec-registry decision layers are new writes (ococ
+has no app-server host or daemon lifecycle).
+
+Uncopied long tail after round 9: live execution behind these plans
+(actual acceptors/writer tasks, signal delivery, detached spawn,
+flock/socket syscalls, probe RPC against a real daemon), daemon
+install/update machinery bodies (managed_install, prepare_install,
+update_loop, manual_update, migration, release_pruning,
+remote_control_client, diagnostics/telemetry, stderr_log worker,
+windows backend), remote-control transport runtime, in-process
+embedder body, and the round-8 tail above.
+
 ## Verification
 
+Semantic round 9 per user direction (12h hard rule to
+2026-12-24 07:36 CST): transcription only, no network/login/
+dialogue testing, no debugging, server not run; minimal build
+sanity only (codex_host.ml + its direct dependency chain compile
+clean under ocamlc and ocamlopt, no warnings; the full
+`dune build -j 2 --build-dir /tmp/occx-r9-appserver
+occx/lib/appserver` was attempted but /tmp (512M tmpfs, shared
+with parallel tracks) filled during archive creation, so the
+library archive step is unverified this round; selftest not run).
 Semantic round 8 per user direction (12h hard rule to
 2026-12-24 07:36 CST): transcription only, no network/login/
 dialogue testing, no debugging; minimal build sanity only
