@@ -22,3 +22,10 @@ Next freeze step (P1): obtain/build upstream binary at a known
 release, capture `--help`, every subcommand `--help`,
 `--version`, exec JSONL and rollout samples under a temp
 CODEX_HOME, and replace/augment these with binary captures.
+- `sse/responses-hi.sse` — local mock Responses stream (golden
+  class c, CONTRACT.md section 7), frozen 2026-12-23 vertical
+  slice step 2. Event names/shapes transcribed from upstream
+  codex-api sse/responses.rs at 52baeae; payload values are
+  synthetic (resp_mock_1, "Hello from mock"). Replayed by
+  `../../conformance/mock_responses.py`; proves occx transport +
+  SSE machine + exec JSONL wiring, NOT real-backend inference.

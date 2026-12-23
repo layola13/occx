@@ -43,11 +43,12 @@ if CODEX_HOME="$tmp/home" "$BIN" frobnicate >"$tmp/out" 2>"$tmp/err"; then
 else grep -q "interactive TUI parsed and config loaded" "$tmp/err" \
   && echo "ok - prompt fallback" || { echo "FAIL - prompt fallback"; cat "$tmp/err"; fail=1; }
 fi
-# exec parses typed options and loads layered config before stub dispatch
-if CODEX_HOME="$tmp/home" "$BIN" exec --json -C "$tmp/work" hi >"$tmp/out" 2>"$tmp/err"; then
-  echo "FAIL - exec stub exited 0"; fail=1
-else grep -q "'exec' parsed and config loaded (2 layers)" "$tmp/err" \
-  && echo "ok - exec parse+config" || { echo "FAIL - exec parse+config"; cat "$tmp/err"; fail=1; }
+# exec is real since vertical slice step 2: with no credentials it
+# parses, loads config, then fails at provider resolution
+if CODEX_HOME="$tmp/home" OPENAI_API_KEY= CODEX_API_KEY= "$BIN" exec --json -C "$tmp/work" hi >"$tmp/out" 2>"$tmp/err"; then
+  echo "FAIL - exec without credentials exited 0"; fail=1
+else grep -q "not logged in" "$tmp/err" && grep -q '"type":"turn.failed"' "$tmp/out" \
+  && echo "ok - exec parse+config+auth gate" || { echo "FAIL - exec auth gate"; cat "$tmp/out" "$tmp/err"; fail=1; }
 fi
 # bad user config is fatal; --ignore-user-config skips it
 printf 'model = [\n' > "$tmp/home/config.toml"
@@ -56,9 +57,9 @@ if CODEX_HOME="$tmp/home" "$BIN" exec hi >"$tmp/out" 2>"$tmp/err"; then
 else grep -q "config.toml" "$tmp/err" \
   && echo "ok - bad config fatal" || { echo "FAIL - bad config message"; cat "$tmp/err"; fail=1; }
 fi
-if CODEX_HOME="$tmp/home" "$BIN" exec --ignore-user-config hi >"$tmp/out" 2>"$tmp/err"; then
-  echo "FAIL - ignore-user-config stub exited 0"; fail=1
-else grep -q "config loaded (1 layers)" "$tmp/err" \
+if CODEX_HOME="$tmp/home" OPENAI_API_KEY= CODEX_API_KEY= "$BIN" exec --ignore-user-config hi >"$tmp/out" 2>"$tmp/err"; then
+  echo "FAIL - ignore-user-config exited 0"; fail=1
+else grep -q "not logged in" "$tmp/err" \
   && echo "ok - ignore-user-config" || { echo "FAIL - ignore-user-config"; cat "$tmp/err"; fail=1; }
 fi
 # completion generates from spec tables; elvish is an explicit stub
@@ -76,6 +77,66 @@ if CODEX_HOME=/nonexistent-occx "$BIN" exec hi >"$tmp/out" 2>"$tmp/err"; then
 else grep -q 'CODEX_HOME points to "/nonexistent-occx", but that path does not exist' "$tmp/err" \
   && echo "ok - CODEX_HOME fatal" || { echo "FAIL - CODEX_HOME message"; cat "$tmp/err"; fail=1; }
 fi
+
+# vertical slice step 2: one streaming round over sqrequest against
+# a local mock Responses backend replaying the frozen SSE golden
+# (golden class c).  Real-backend inference is NOT covered here.
+SQREQ="${OCCX_SQREQUEST_PATH:-}"
+[ -n "$SQREQ" ] || SQREQ=$(command -v sqrequest || true)
+[ -n "$SQREQ" ] || { [ -x "$HOME/.opencode/bin/sqrequest" ] && SQREQ="$HOME/.opencode/bin/sqrequest"; }
+if [ -n "$SQREQ" ]; then
+  python3 occx/conformance/mock_responses.py \
+    "$FIX/sse/responses-hi.sse" "$tmp/capture.jsonl" > "$tmp/port" &
+  mock_pid=$!
+  trap 'kill $mock_pid 2>/dev/null || true; rm -rf "$tmp"' EXIT
+  for i in 1 2 3 4 5 6 7 8 9 10; do [ -s "$tmp/port" ] && break; sleep 0.3; done
+  port=$(cat "$tmp/port")
+  cat > "$tmp/home/config.toml" <<EOF2
+model = "gpt-mock"
+model_provider = "mock"
+[model_providers.mock]
+name = "Mock"
+base_url = "http://127.0.0.1:$port/v1"
+env_key = "OCCX_MOCK_KEY"
+wire_api = "responses"
+EOF2
+  if CODEX_HOME="$tmp/home" OCCX_MOCK_KEY=test-key OCCX_SQREQUEST_PATH="$SQREQ" \
+      "$BIN" exec --json -C "$tmp/work" hi >"$tmp/out" 2>"$tmp/err"; then
+    grep -q '"type":"thread.started"' "$tmp/out" \
+      && grep -q '"text":"Hello from mock"' "$tmp/out" \
+      && grep -q '"type":"turn.completed"' "$tmp/out" \
+      && grep -q '"input_tokens":11' "$tmp/out" \
+      && echo "ok - exec mock SSE round (json)" \
+      || { echo "FAIL - exec mock SSE round"; cat "$tmp/out" "$tmp/err"; fail=1; }
+  else
+    echo "FAIL - exec mock SSE round exit"; cat "$tmp/out" "$tmp/err"; fail=1
+  fi
+  # request shape captured by the mock: POST /v1/responses, auth
+  # present, stream=true, store=false, user input item verbatim
+  python3 - "$tmp/capture.jsonl" <<'PYEOF' && echo "ok - mock request shape" || { echo "FAIL - mock request shape"; cat "$tmp/capture.jsonl"; fail=1; }
+import json, sys
+cap = json.loads(open(sys.argv[1]).readline())
+assert cap["path"] == "/v1/responses", cap
+assert cap["authorization"] is True
+body = cap["body"]
+assert body["model"] == "gpt-mock" and body["stream"] is True and body["store"] is False
+assert body["input"][-1] == {"type": "message", "role": "user",
+  "content": [{"type": "input_text", "text": "hi"}]}, body["input"]
+PYEOF
+  # plain (non-json) mode prints the final agent message
+  if CODEX_HOME="$tmp/home" OCCX_MOCK_KEY=test-key OCCX_SQREQUEST_PATH="$SQREQ" \
+      "$BIN" exec -C "$tmp/work" hi >"$tmp/out" 2>"$tmp/err"; then
+    grep -qx "Hello from mock" "$tmp/out" \
+      && echo "ok - exec mock SSE round (plain)" \
+      || { echo "FAIL - exec plain"; cat "$tmp/out" "$tmp/err"; fail=1; }
+  else
+    echo "FAIL - exec plain exit"; cat "$tmp/out" "$tmp/err"; fail=1
+  fi
+  kill $mock_pid 2>/dev/null || true
+else
+  echo "skip - mock SSE round (no sqrequest binary found)"
+fi
+
 if [ -n "${CODEX_SRC:-}" ]; then
   python3 occx/conformance/extract_cli_commands.py \
     "$CODEX_SRC/codex-rs/cli/src/main.rs" > "$tmp/cli-commands.txt"

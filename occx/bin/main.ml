@@ -87,9 +87,93 @@ let run_completion (m : Clap.matches) =
                 (STUB, upstream baseline %s)."
                shell_name Codex_version.upstream_baseline))
 
+module Events = Cli.Exec_events
+
+let read_stdin_all () =
+  let buf = Buffer.create 4096 in
+  (try
+     while true do
+       Buffer.add_channel buf stdin 4096
+     done
+   with End_of_file -> ());
+  Buffer.contents buf
+
+(* Vertical slice step 2: `codex exec [PROMPT]` really runs one
+   streaming Responses round over sqrequest.  --json emits the
+   upstream exec JSONL events; plain mode prints the final agent
+   message.  Tools/rollout land in steps 3-4. *)
+let run_exec (m : Clap.matches) =
+  let result = load_config m in
+  let home =
+    match Codex_home.find_codex_home () with
+    | Ok home -> home
+    | Error err -> fatal err
+  in
+  let prompt =
+    match Clap.get_positional m "prompt" with
+    | Some "-" -> String.trim (read_stdin_all ())
+    | Some p -> p
+    | None -> String.trim (read_stdin_all ())
+  in
+  if prompt = "" then fatal "No prompt provided. Specify one as an argument or pipe it via stdin.";
+  let json = Clap.get_flag m "json" in
+  let emit ev =
+    if json then begin
+      print_string (Events.event_to_jsonl_line ev);
+      flush stdout
+    end
+  in
+  let thread_id =
+    Codex_integration.Protocol_ids.Thread_id.to_string
+      (Codex_integration.Protocol_ids.Thread_id.new_id ())
+  in
+  emit (Events.Thread_started { thread_id });
+  emit Events.Turn_started;
+  match Codex_turn.resolve_provider ~codex_home:home result.Loader.config with
+  | Error err ->
+      emit (Events.Turn_failed { error = { Events.message = err } });
+      fatal err
+  | Ok target -> (
+      let input =
+        [ Codex_turn.Resp.user_message prompt ]
+      in
+      match
+        Codex_turn.run_turn ~target ~thread_id ~input ~tools:None
+          ~run_tool:None ~on_text_delta:(fun _ -> ())
+          ~on_tool_call:(fun _ -> ())
+      with
+      | Error err ->
+          emit (Events.Turn_failed { error = { Events.message = err } });
+          fatal err
+      | Ok turn ->
+          let item : Events.thread_item =
+            {
+              id = "item_0";
+              details =
+                Events.Agent_message
+                  { text = turn.Codex_turn.text; phase = None };
+            }
+          in
+          emit (Events.Item_completed { item });
+          let usage =
+            match turn.Codex_turn.usage with
+            | None -> Events.zero_usage
+            | Some u ->
+                {
+                  Events.input_tokens = u.input_tokens;
+                  cached_input_tokens = u.cached_input_tokens;
+                  cache_write_input_tokens = u.cache_write_input_tokens;
+                  output_tokens = u.output_tokens;
+                  reasoning_output_tokens = u.reasoning_output_tokens;
+                }
+          in
+          emit (Events.Turn_completed { usage });
+          if not json then print_endline turn.Codex_turn.text)
+
 let dispatch (m : Clap.matches) =
   match m.Clap.command_path with
   | [ "codex"; "completion" ] -> run_completion m
+  | [ "codex"; "exec" ] -> run_exec m
   | path ->
       let result = load_config m in
       let what =
