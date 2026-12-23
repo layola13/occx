@@ -31,6 +31,56 @@ let exit_code_of_status ~code ~signal =
   | Some c -> c
   | None -> ( match signal with Some s -> 128 + s | None -> 1)
 
+(* Process exit-code classification across the cli surface
+   (round-5 long tail).  Sources: clap 4 (parse error 2, help and
+   version 0, on stderr/stdout respectively), cli/src/main.rs
+   (anyhow::Result main: Err prints "Error: {err:?}" and exits 1;
+   explicit process::exit(1) guards: login credential-source
+   conflict, removed --api-key, fatal AppExitInfo, exec cloud
+   guard; app-server Forced exit 0), cli/src/login.rs (status and
+   login/logout outcomes exit 0/1 in-process), cli/src/doctor.rs
+   (overall Fail -> 1, probe codes 0/2/3/4/5 in codex_doctor),
+   cli/src/debug_sandbox.rs (child status via handle_exit_status;
+   credential-rule diagnostic suppression exits 1 without the
+   anyhow line; Windows session returns its code verbatim),
+   exec/src/lib.rs (error_seen or truncated output -> 1 after
+   final-output suppression), arg0/src/lib.rs (apply-patch arg1
+   Ok 0 / Err or missing PATCH 1; helper mains never return).
+   Reuse note (ococ): ococ exit paths are opencode-shaped (single
+   main, no clap/doctor/sandbox-child classes); fresh table. *)
+type exit_class =
+  | Exit_ok (* 0: success, help, version, forced app-server exit *)
+  | Exit_anyhow_error (* 1: main returned Err, "Error: ..." printed *)
+  | Exit_silent_failure (* 1: process::exit(1), wording already printed *)
+  | Exit_clap_error (* 2: clap parse/validation error on stderr *)
+  | Exit_child_status of { code : int option; signal : int option }
+      (* sandbox child: code, else 128+signal, else 1 *)
+  | Exit_doctor_probe of int (* filesystem probe 0/2/3/4/5 verbatim *)
+  | Exit_windows_session of int (* windows sandbox session code verbatim *)
+
+let exit_code_of_class = function
+  | Exit_ok -> 0
+  | Exit_anyhow_error | Exit_silent_failure -> 1
+  | Exit_clap_error -> 2
+  | Exit_child_status { code; signal } -> exit_code_of_status ~code ~signal
+  | Exit_doctor_probe n | Exit_windows_session n -> n
+
+(* exec/src/lib.rs finish: final output is printed unless the
+   output was truncated or an interrupt cut off a goal turn that
+   had seen an error; the process then exits 1 iff error_seen or
+   truncated. *)
+let exec_finish_exit ~error_seen ~truncated ~goal_active =
+  let print_final = not (truncated || (goal_active && error_seen)) in
+  let cls =
+    if error_seen || truncated then Exit_silent_failure else Exit_ok
+  in
+  (print_final, cls)
+
+(* cli/src/main.rs handle_app_exit: fatal reason flushes stdout
+   and exits 1 before any update action runs. *)
+let app_exit_class ~is_fatal =
+  if is_fatal then Exit_silent_failure else Exit_ok
+
 (* ---- wsl_paths.rs ---- *)
 
 let win_path_to_wsl path =

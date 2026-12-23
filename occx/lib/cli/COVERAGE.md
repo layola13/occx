@@ -549,3 +549,80 @@ executable on Linux x64; completion byte identity vs the older
 oracle remains version-skew registered.  STUB markers in lib/cli
 code: 0.  Nothing was run live (hard rule to 2026-12-24 07:36
 CST).
+
+## Round-5 clap value_parser / conditional-requirements depth (2026-12-23, no-network/no-debug)
+
+Minimum compile sanity only (dune build -j 2
+occx/lib/cli/codex_cli_parse.cma and codex_cli_selftest.exe, ok);
+selftest cases added but not run (hard rule), no network,
+login/dialogue or oracle differential work.  Net +1,103 lines in
+lib/cli (19,354 -> 20,457 .ml lines), STUB markers still 0.
+
+- [x] clap value_parser engine (codex_clap.ml): typed parser per
+  arg/positional, canonical stored value (clap stores the parsed
+  type), invalid-value error shape `error: invalid value '<v>'
+  for '<arg>': <reason>` exit 2.  Parsers transcribed:
+  NonEmptyStringValueParser (queue message, service-tier,
+  model-provider), value_parser!(u64).range(1..) (migrate
+  --max-mib-per-second, i64 parse + range wording), typed ints
+  u16/u64/usize/NonZeroU16 with Rust ParseIntError wording
+  (ws-max-clock-skew-seconds, responses-api-proxy port,
+  tcp-tunnel port, logs backfill/poll-ms), ProfileV2Name
+  (--profile everywhere, protocol config_types), ThreadId
+  uuid::parse_str forms + uuid error wording (migrate --thread),
+  parse_env_pair (mcp add --env), parse_absolute_path /
+  parse_socket_path (sandbox readable roots, app-server proxy
+  --sock; lexical absolutize against cwd), startup_path
+  (model-catalog-file/log-dir, ~ passthrough + FilePath/DirPath
+  hints), SessionSource::from_startup_arg (trim/lowercase,
+  empty error), AppServerTransport from_listen_url (stdio/unix/
+  ws/off + Display wording), code-mode-host parse_host_url
+  (scheme/host/fragment/credentials/path rules), url::Url
+  (tcp-tunnel proxy-url), SocketAddr (tcp-tunnel target),
+  TcpUpstreamProxy host:port nonzero, RequestDispatchMode
+  NonZeroUsize (concurrent-requests), serde_json ClientInfo
+  (startup-client-info: name/title/version shape, missing-field
+  and type wording with line/column).
+- [x] clap conditional/env/case edges: requires_if(value, arg)
+  (exec-server remote-transport direct -> aws_sigv4,
+  exit-on-stdin-close true -> remote; flag/default effective
+  values), env = "VAR" injection for bool/value args with
+  invalid-env error and `[env: VAR=]` long-help extra
+  (exec-server proxy-private-ips / exit-on-stdin-close),
+  ignore_case value_enum with canonicalisation (logs level),
+  allow_hyphen_values trailing positional (execpolicy check
+  COMMAND: unknown hyphen token starts it, defined flags still
+  parse first).
+- [x] Standalone Parser specs not in the root tree
+  (codex_cli_spec.ml): logs_client Args (codex-state-logs,
+  env CODEX_HOME), SandboxSetupCommand (sandbox_user ArgGroup
+  required, user/current-user conflict, user requires
+  codex-home), standalone app-server AppServerArgs
+  (--session-source default vscode; differs from `codex
+  app-server`, which hardcodes VSCode upstream).
+- [x] Exit-code classification table (codex_cli_logic.ml):
+  clap 2 / help+version 0 / anyhow main Err 1 with Error line /
+  silent process::exit(1) guards / doctor Fail+probe codes /
+  debug-sandbox child status (128+signal) / windows session
+  verbatim / exec error_seen+truncated finish rule /
+  handle_app_exit fatal.  Doctor/debug/migrate/queue/agents/
+  archive bodies were covered in rounds 1-4 and are unchanged;
+  completion generator unchanged (env/requires_if/typed parsers
+  have no clap_complete surface; possible values already
+  emitted), oracle byte diff stays version-skew registered.
+
+Reuse this pass: no ococ code carried verbatim.  ococ lib/cli.ml
+flag validation and lib/json.ml carry opencode shapes/semantics;
+per lion criterion the parsers, ClientInfo check and exit table
+are fresh transcriptions of the upstream named in each header.
+New-write share: 100% of the +1,149/-46 diff lines.
+
+Remaining long tail: rama HostWithPort and url crate error
+wording reduced to the failure classes these flags can hit
+(exact dependency messages for exotic hosts are approximations);
+serde_json ClientInfo grammar errors approximated beyond the
+common shapes; env injection covers leaf-command args (global
+env args inherited into subcommands are not re-read); live
+backends/other-track bodies as before; Windows/macOS arms not
+executable on Linux x64.  Nothing was run live (hard rule to
+2026-12-24 07:36 CST).

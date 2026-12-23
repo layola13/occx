@@ -456,5 +456,73 @@ let () =
   in
   check "turn.completed usage" (contains line "\"input_tokens\":0");
 
+  (* round-5 value_parser / requires_if / env / standalone specs *)
+  expect_error "profile v2 name" [ "--profile"; "a/b" ]
+    "invalid --profile value `a/b`; pass a plain name such as `work`";
+  expect_error "queue empty message"
+    [ "queue"; "--thread"; "t"; "--message"; "" ] "value cannot be empty";
+  expect_error "migrate thread uuid" [ "migrate-rollouts"; "--thread"; "nope" ]
+    "invalid length: expected length 32 for simple format, found 4";
+  expect_error "migrate mib range"
+    [ "migrate-rollouts"; "--max-mib-per-second"; "0" ] "0 is not in 1..";
+  expect_error "migrate mib digit"
+    [ "migrate-rollouts"; "--max-mib-per-second"; "x" ]
+    "invalid digit found in string";
+  expect_error "app-server listen" [ "app-server"; "--listen"; "bogus" ]
+    "unsupported --listen URL `bogus`";
+  expect_error "app-server listen ws"
+    [ "app-server"; "--listen"; "ws://localhost" ]
+    "invalid websocket --listen URL";
+  expect_error "startup client info missing field"
+    [
+      "app-server"; "--print-startup-config"; "--startup-client-info"; "{}";
+    ]
+    "missing field `name`";
+  expect_error "mcp env pair" [ "mcp"; "add"; "srv"; "--env"; "NOEQUALS"; "--"; "cmd" ]
+    "environment entries must be in KEY=VALUE form";
+  expect_error "remote-transport direct requires aws"
+    [
+      "exec-server"; "--remote"; "https://example.com"; "--environment-id";
+      "env1"; "--remote-transport"; "direct";
+    ]
+    "--aws-sigv4";
+  expect_error "tcp-tunnel port zero"
+    [ "tcp-tunnel"; "--environment-id"; "e"; "--port"; "0" ]
+    "number would be zero for non-zero type";
+  expect_error "tcp-tunnel target addr"
+    [ "tcp-tunnel"; "--target"; "localhost:22"; "--token-file"; "f" ]
+    "invalid socket address syntax";
+  let m =
+    expect_parsed "execpolicy allow hyphen"
+      [ "execpolicy"; "check"; "-r"; "r.toml"; "-weird"; "--flag" ]
+  in
+  check "execpolicy command tokens"
+    (Clap.get_positionals m "command" = [ "-weird"; "--flag" ]);
+  (match Clap.parse Spec.logs_client_command [ "--level"; "INFO" ] with
+  | Parsed m -> check "logs level ignore_case" (Clap.get_one m "level" = Some "info")
+  | _ -> check "logs level ignore_case" false);
+  (match Clap.parse Spec.sandbox_setup_command [ "--elevated" ] with
+  | Error msg ->
+      check "sandbox setup group required"
+        (contains msg "the following required arguments were not provided")
+  | _ -> check "sandbox setup group required" false);
+  (match
+     Clap.parse Spec.standalone_app_server_command
+       [ "--session-source"; " VSCode " ]
+   with
+  | Parsed m ->
+      check "session source normalised"
+        (Clap.get_one m "session_source" = Some "vscode")
+  | _ -> check "session source normalised" false);
+  Unix.putenv "CODEX_EXEC_SERVER_EXIT_ON_STDIN_CLOSE" "true";
+  expect_error "env exit-on-stdin-close requires remote" [ "exec-server" ]
+    "--remote";
+  Unix.putenv "CODEX_EXEC_SERVER_EXIT_ON_STDIN_CLOSE" "false";
+  check "exit class clap" (Cli_logic.exit_code_of_class Cli_logic.Exit_clap_error = 2);
+  check "exit class signal"
+    (Cli_logic.exit_code_of_class
+       (Cli_logic.Exit_child_status { code = None; signal = Some 9 })
+     = 137);
+
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1

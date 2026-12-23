@@ -112,7 +112,7 @@ let shared_args ?(tui = false) ?(hide_worktree = false) () =
          specified with --oss, will use config default or show selection."
       ();
     value ~id:"config_profile_v2" ~long:"profile" ~short:'p'
-      ~value_name:"CONFIG_PROFILE_V2"
+      ~value_name:"CONFIG_PROFILE_V2" ~value_parser:Profile_v2_name
       ~help:"Layer $CODEX_HOME/<name>.config.toml on top of the base user config."
       ();
     value ~id:"sandbox_mode" ~long:"sandbox" ~short:'s'
@@ -250,6 +250,7 @@ let memory_args =
 
 let service_tier_arg =
   value ~id:"service_tier" ~long:"service-tier" ~value_name:"TIER"
+    ~value_parser:Non_empty_string
     ~help:
       "Request a service tier for a new local prompt, fork, or review (e.g. \
        fast or flex)."
@@ -655,6 +656,7 @@ let sandbox_command =
         arg ~id:"sandbox_state_readable_root" ~kind:Append
           ~long:"sandbox-state-readable-root"
           ~value_name:"SANDBOX_STATE_READABLE_ROOT"
+          ~value_parser:Absolute_path_resolve
           ~requires:[ "sandbox_state_json" ]
           ~help:
             "Add a readable root to the supplied sandbox state. Repeat for \
@@ -670,7 +672,7 @@ let sandbox_command =
           ~help:"Named permissions profile to apply from the active configuration stack."
           ();
         value ~id:"config_profile" ~long:"profile" ~short:'p'
-          ~value_name:"CONFIG_PROFILE"
+          ~value_name:"CONFIG_PROFILE" ~value_parser:Profile_v2_name
           ~help:
             "Layer $CODEX_HOME/<name>.config.toml on top of the base user \
              config."
@@ -890,7 +892,8 @@ let queue_command =
          value ~id:"thread" ~long:"thread" ~value_name:"THREAD"
            ~required:true ~help:"Session UUID or exact session name." ();
          value ~id:"message" ~long:"message" ~value_name:"TEXT"
-           ~required:true ~help:"Message text to queue." ();
+           ~required:true ~value_parser:Non_empty_string
+           ~help:"Message text to queue." ();
          flag ~id:"resume" ~long:"resume"
            ~help:
              "After queueing, try to resume the thread on the local daemon \
@@ -916,10 +919,11 @@ let migrate_rollouts_command =
              reports eligible sessions."
           ();
         arg ~id:"thread" ~kind:Append ~long:"thread" ~value_name:"THREAD_ID"
+          ~value_parser:Thread_id_uuid
           ~help:"Restrict inspection or migration to one or more thread IDs."
           ();
         value ~id:"max_mib_per_second" ~long:"max-mib-per-second"
-          ~value_name:"MIB"
+          ~value_name:"MIB" ~value_parser:(Ranged_u64 (1L, None))
           ~help:
             "Limit aggregate rollout read and write throughput, in MiB per \
              second."
@@ -963,6 +967,7 @@ let server_startup_args =
          storage."
       ();
     value ~id:"model_provider" ~long:"model-provider" ~value_name:"ID"
+      ~value_parser:Non_empty_string
       ~help:"Select a built-in or locally configured model provider at server startup."
       ~long_help:
         "Select a built-in or locally configured model provider at server \
@@ -970,7 +975,9 @@ let server_startup_args =
          A provider required by managed policy takes precedence."
       ();
     value ~id:"model_catalog_file" ~long:"model-catalog-file"
-      ~value_name:"PATH" ~help:"Load the model catalog from a JSON file."
+      ~value_name:"PATH" ~value_hint:Hint_file_path
+      ~value_parser:Startup_path
+      ~help:"Load the model catalog from a JSON file."
       ~long_help:
         "Load the model catalog from a JSON file.\n\n\
          Relative paths resolve from the server's launch directory. Keep \
@@ -984,6 +991,7 @@ let server_startup_args =
          This server ignores saved credentials that use a different method."
       ();
     value ~id:"log_dir" ~long:"log-dir" ~value_name:"DIR"
+      ~value_hint:Hint_dir_path ~value_parser:Startup_path
       ~help:"Directory for this server's SQLite logs." ();
   ]
 
@@ -1017,7 +1025,7 @@ let startup_config_args =
          starting the app server."
       ();
     value ~id:"startup_client_info" ~long:"startup-client-info"
-      ~requires:[ "startup_mode" ]
+      ~requires:[ "startup_mode" ] ~value_parser:Client_info_json
       ~value_name:"STARTUP_CLIENT_INFO"
       ~help:"ClientInfo JSON used for configuration/auth request identity." ();
   ]
@@ -1042,6 +1050,7 @@ let websocket_auth_args =
       ~help:"Expected audience for signed JWT bearer tokens." ();
     value ~id:"ws_max_clock_skew_seconds" ~long:"ws-max-clock-skew-seconds"
       ~value_name:"SECONDS"
+      ~value_parser:(Typed_int { bits = 64; signed = false; nonzero = false })
       ~help:"Maximum clock skew when validating signed JWT bearer tokens." ();
   ]
 
@@ -1078,6 +1087,7 @@ let app_server_command =
       (server_startup_args @ startup_config_args
       @ [
           value ~id:"code_mode_host" ~long:"code-mode-host" ~value_name:"URL"
+            ~value_parser:Code_mode_host_url
             ~help:"Connect to a remote code-mode host instead of starting a local host."
             ();
         ]
@@ -1090,7 +1100,7 @@ let app_server_command =
           ();
         strict_config_arg;
         value ~id:"listen" ~long:"listen" ~value_name:"URL"
-          ~default_value:"stdio://"
+          ~default_value:"stdio://" ~value_parser:App_server_transport
           ~help:"Transport endpoint URL."
           ~long_help:
             "Transport endpoint URL. Supported values: `stdio://` (default), \
@@ -1213,6 +1223,7 @@ let app_server_command =
           ~args:
             [
               value ~id:"socket_path" ~long:"sock" ~value_name:"SOCKET_PATH"
+                ~value_parser:Socket_path_resolve
                 ~help:"Path to the app-server Unix domain socket to connect to."
                 ();
             ]
@@ -1306,6 +1317,8 @@ let responses_api_proxy_command =
     ~args:
       [
         value ~id:"port" ~long:"port" ~value_name:"PORT"
+          ~value_parser:
+            (Typed_int { bits = 16; signed = false; nonzero = false })
           ~help:"Port to listen on. If not set, an ephemeral port is used." ();
         value ~id:"server_info" ~long:"server-info" ~value_name:"FILE"
           ~help:
@@ -1372,7 +1385,7 @@ let mcp_command =
           ~args:
             [
               arg ~id:"env" ~kind:Append ~long:"env"
-                ~value_name:"KEY=VALUE"
+                ~value_name:"KEY=VALUE" ~value_parser:Env_pair
                 ~help:
                   "Environment variables to set when launching the server. \
                    Only valid with stdio servers."
@@ -1664,12 +1677,14 @@ let exec_server_command =
            ~help:"Route managed Linux sandbox TCP through the SOCKS proxy." ();
          value ~id:"tcp_upstream_proxy" ~long:"tcp-upstream-proxy"
            ~value_name:"HOST:PORT" ~global_:true
+           ~value_parser:Tcp_upstream_proxy
            ~help:
              "Require this HTTP CONNECT proxy for raw TCP from the managed \
               SOCKS listener."
            ();
          flag ~id:"proxy_private_ips_via_upstream"
            ~long:"proxy-private-ips-via-upstream" ~global_:true
+           ~env_var:"CODEX_EXEC_SERVER_PROXY_PRIVATE_IPS_VIA_UPSTREAM"
            ~help:
              "Allow permitted private IP destinations to use the configured \
               upstream proxy. If no valid upstream proxy applies to the \
@@ -1677,7 +1692,7 @@ let exec_server_command =
               flag does not require upstream routing."
            ();
          value ~id:"request_dispatch_mode" ~long:"concurrent-requests"
-           ~value_name:"COUNT"
+           ~value_name:"COUNT" ~value_parser:Request_dispatch_mode
            ~help:
              "Concurrent requests per connection. Use 1 for sequential \
               processing."
@@ -1699,7 +1714,8 @@ let exec_server_command =
           value ~id:"remote_transport" ~long:"remote-transport"
             ~value_name:"REMOTE_TRANSPORT"
             ~possible_values:[ "noise"; "direct" ] ~default_value:"noise"
-            ~requires:[ "exec_server_remote" ] ~global_:true
+            ~requires:[ "exec_server_remote" ]
+            ~requires_if:[ ("direct", "aws_sigv4") ] ~global_:true
             ~help:"Transport used for the remote executor connection." ();
           value ~id:"environment_id" ~long:"environment-id" ~value_name:"ID"
             ~global_:true
@@ -1761,6 +1777,8 @@ let exec_server_command =
             ~global_:true ~help:"AWS signing service." ();
           flag ~id:"exit_on_stdin_close" ~long:"exit-on-stdin-close"
             ~global_:true
+            ~env_var:"CODEX_EXEC_SERVER_EXIT_ON_STDIN_CLOSE"
+            ~requires_if:[ ("true", "exec_server_remote") ]
             ~help:"Exit when the parent-owned standard-input pipe closes." ();
         ])
     ~subcommands:
@@ -1791,15 +1809,20 @@ let tcp_tunnel_command =
       [
         value ~id:"proxy_url" ~long:"proxy-url" ~value_name:"PROXY_URL"
           ~default_value:"https://codex-portals.api.openai.com"
+          ~value_parser:Url_parse
           ~help:"Verified HTTPS gateway origin." ();
         value ~id:"environment_id" ~long:"environment-id"
           ~value_name:"ENVIRONMENT_ID" ~conflicts_with:[ "target" ]
           ~required_unless:[ "target" ]
           ~help:"Canonical Cloud environment ID." ();
         value ~id:"port" ~long:"port" ~value_name:"PORT"
-          ~requires:[ "environment_id" ] ~help:"Published SSH port." ();
+          ~requires:[ "environment_id" ]
+          ~value_parser:
+            (Typed_int { bits = 16; signed = false; nonzero = true })
+          ~help:"Published SSH port." ();
         value ~id:"target" ~long:"target" ~value_name:"TARGET"
           ~requires:[ "token_file" ] ~conflicts_with:[ "environment_id" ]
+          ~value_parser:Socket_addr
           ~help:"ERS-issued legacy CONNECT authority; requires a private token file."
           ();
         value ~id:"token_file" ~long:"token-file" ~value_name:"TOKEN_FILE"
@@ -1857,7 +1880,7 @@ let execpolicy_command =
           ~positionals:
             [
               positional ~id:"command" ~value_name:"COMMAND" ~required:true
-                ~trailing_var_arg:true
+                ~trailing_var_arg:true ~allow_hyphen_values:true
                 ~help:"Command tokens to check against the policy." ();
             ]
           ();
@@ -1908,6 +1931,134 @@ let root =
         exec_server_command;
         features_command;
       ]
+    ()
+
+
+(* ---- standalone Parser structs (not in the root tree) ----
+
+   Round-5 long tail: upstream parses these with their own clap
+   Parser derive, outside `codex` root dispatch.  They are spec'd
+   here so the integrator parses them with the same engine instead
+   of re-deriving flags. *)
+
+(* cli/src/bin/logs_client.rs Args (binary codex-state-logs):
+   env = "CODEX_HOME", value_enum ignore_case level, usize/u64
+   typed fields with defaults. *)
+let logs_client_command =
+  command ~name:"codex-state-logs" ~bin_path:"codex-state-logs"
+    ~about:"Tail Codex logs from the dedicated logs SQLite DB with simple filters"
+    ~args:
+      [
+        value ~id:"codex_home" ~long:"codex-home" ~value_name:"CODEX_HOME"
+          ~env_var:"CODEX_HOME"
+          ~help:"Path to CODEX_HOME. Defaults to $CODEX_HOME or ~/.codex." ();
+        value ~id:"db" ~long:"db" ~value_name:"DB"
+          ~help:"Direct path to the logs SQLite database. Overrides --codex-home."
+          ();
+        value ~id:"level" ~long:"level" ~value_name:"LEVEL" ~ignore_case:true
+          ~possible_values:[ "trace"; "debug"; "info"; "warn"; "error" ]
+          ~help:"Minimum log level to include." ();
+        value ~id:"from" ~long:"from" ~value_name:"RFC3339|UNIX"
+          ~help:"Start timestamp (RFC3339 or unix seconds)." ();
+        value ~id:"to" ~long:"to" ~value_name:"RFC3339|UNIX"
+          ~help:"End timestamp (RFC3339 or unix seconds)." ();
+        arg ~id:"module" ~kind:Append ~long:"module" ~value_name:"MODULE"
+          ~help:"Substring match on module_path. Repeat to include multiple substrings."
+          ();
+        arg ~id:"file" ~kind:Append ~long:"file" ~value_name:"FILE"
+          ~help:"Substring match on file path. Repeat to include multiple substrings."
+          ();
+        arg ~id:"thread_id" ~kind:Append ~long:"thread-id"
+          ~value_name:"THREAD_ID"
+          ~help:"Match one or more thread ids. Repeat to include multiple threads."
+          ();
+        value ~id:"search" ~long:"search" ~value_name:"SEARCH"
+          ~help:"Substring match against the rendered log body." ();
+        flag ~id:"threadless" ~long:"threadless"
+          ~help:"Include logs that do not have a thread id." ();
+        value ~id:"backfill" ~long:"backfill" ~value_name:"BACKFILL"
+          ~default_value:"200"
+          ~value_parser:
+            (Typed_int { bits = 64; signed = false; nonzero = false })
+          ~help:"Number of matching rows to show before tailing." ();
+        value ~id:"poll_ms" ~long:"poll-ms" ~value_name:"POLL_MS"
+          ~default_value:"500"
+          ~value_parser:
+            (Typed_int { bits = 64; signed = false; nonzero = false })
+          ~help:"Poll interval in milliseconds." ();
+        flag ~id:"compact" ~long:"compact"
+          ~help:"Show compact output with only time, level, and rendered log body."
+          ();
+      ]
+    ()
+
+(* cli/src/sandbox_setup.rs SandboxSetupCommand: parsed from the
+   sandbox trailing tokens when the first is "setup"
+   (parse_setup_command); ArgGroup sandbox_user required,
+   user/current_user mutually exclusive, user requires codex_home. *)
+let sandbox_setup_command =
+  command ~name:"setup" ~bin_path:"setup" ~about:""
+    ~arg_groups:[ ("sandbox_user", [ "user"; "current_user" ], true, false) ]
+    ~args:
+      [
+        flag ~id:"elevated_sandbox_level" ~long:"elevated"
+          ~help:"Set up the elevated Windows sandbox." ();
+        value ~id:"user" ~long:"user" ~value_name:"USER"
+          ~conflicts_with:[ "current_user" ] ~requires:[ "codex_home" ]
+          ~help:"Windows user that will run Codex after managed deployment."
+          ();
+        flag ~id:"current_user" ~long:"current-user"
+          ~conflicts_with:[ "user" ]
+          ~help:"Use the current Windows user as the Codex user." ();
+        value ~id:"codex_home" ~long:"codex-home" ~value_name:"DIR"
+          ~help:"CODEX_HOME for the Codex user. Required with --user." ();
+      ]
+    ()
+
+(* app-server/src/main.rs AppServerArgs (standalone app-server
+   binary): differs from `codex app-server` by --session-source
+   (SessionSource::from_startup_arg, default vscode), no startup
+   config group, no subcommands, websocket auth before
+   strict-config.  Debug-only --disable-plugin-startup-tasks-for-
+   tests is cfg(debug_assertions) upstream and omitted, matching
+   release surface. *)
+let standalone_app_server_command =
+  command ~name:"codex-app-server" ~bin_path:"codex-app-server" ~about:""
+    ~version_flag:true
+    ~args:
+      (server_startup_args
+      @ [
+          value ~id:"cloud_skills_snapshot" ~long:"cloud-skills-snapshot"
+            ~value_name:"PATH"
+            ~help:"Load frozen cloud skills from a JSON snapshot instead of a live skill service."
+            ();
+          value ~id:"code_mode_host" ~long:"code-mode-host" ~value_name:"URL"
+            ~value_parser:Code_mode_host_url
+            ~help:"Connect to a remote code-mode host instead of starting a local host."
+            ();
+          value ~id:"listen" ~long:"listen" ~value_name:"URL"
+            ~default_value:"stdio://" ~value_parser:App_server_transport
+            ~help:
+              "Transport endpoint URL. Supported values: `stdio://` (default), `unix://`, `unix://PATH`, `ws://IP:PORT`, `off`."
+            ();
+          value ~id:"session_source" ~long:"session-source"
+            ~value_name:"SOURCE" ~default_value:"vscode"
+            ~value_parser:Session_source
+            ~help:"Session source used to derive product restrictions and metadata."
+            ();
+        ]
+      @ websocket_auth_args
+      @ [
+          flag ~id:"strict_config" ~long:"strict-config"
+            ~help:"Fail if config.toml contains unknown configuration fields."
+            ();
+          flag ~id:"remote_control" ~long:"remote-control" ~hidden:true
+            ~help:"Enable remote control for this app-server process without changing persistence."
+            ();
+          flag ~id:"managed_daemon" ~long:"managed-daemon" ~hidden:true
+            ~help:"Save loaded threads during managed daemon shutdown." ();
+        ]
+      @ plugin_mcp_launch_args)
     ()
 
 let find_command_path path =

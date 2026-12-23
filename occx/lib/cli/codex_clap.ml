@@ -46,6 +46,38 @@ type value_hint =
   | Hint_dir_path
   | Hint_other (* value_hint = ValueHint::Other, e.g. PROMPT *)
 
+(* clap value_parser / typed FromStr fields (round-5 long tail).
+   Each variant names the upstream parser; [validate_value] below
+   returns the canonical stored value (clap stores the parsed type:
+   resolved absolute paths, normalised session source, canonical
+   ignore_case possible value) or the parser's error wording, which
+   clap renders as: error: invalid value '<v>' for '<arg>': <reason>
+   Reuse note (ococ): ococ lib/cli.ml validates opencode flags with
+   ad-hoc checks and has none of these parsers/wordings; fresh
+   transcription per lion criterion. *)
+type value_parser =
+  | Parser_none
+  | Non_empty_string (* clap NonEmptyStringValueParser *)
+  | Ranged_u64 of int64 * int64 option
+      (* clap::value_parser!(u64).range(lo..) / range(lo..=hi) *)
+  | Typed_int of { bits : int; signed : bool; nonzero : bool }
+      (* derive FromStr for u16/u64/usize/NonZeroU16/NonZeroUsize *)
+  | Profile_v2_name (* protocol config_types ProfileV2Name::from_str *)
+  | Thread_id_uuid (* protocol ThreadId::from_string (uuid::parse_str) *)
+  | Env_pair (* cli mcp_cmd parse_env_pair *)
+  | Absolute_path_resolve
+      (* cli lib.rs parse_absolute_path: relative_to_current_dir *)
+  | Socket_path_resolve (* cli main.rs parse_socket_path *)
+  | Startup_path (* utils/cli server_startup startup_path *)
+  | Session_source (* protocol SessionSource::from_startup_arg *)
+  | App_server_transport (* app-server-transport from_listen_url *)
+  | Code_mode_host_url (* app-server code_mode_host parse_host_url *)
+  | Url_parse (* url::Url::from_str, e.g. tcp-tunnel proxy_url *)
+  | Socket_addr (* std SocketAddr::from_str, tcp-tunnel target *)
+  | Tcp_upstream_proxy (* network-proxy TcpUpstreamProxy::from_str *)
+  | Request_dispatch_mode (* exec-server RequestDispatchMode::from_str *)
+  | Client_info_json (* app-server startup_config serde_json ClientInfo *)
+
 type arg = {
   id : string; (* clap arg id (Rust field name) *)
   long : string option;
@@ -70,6 +102,11 @@ type arg = {
   required : bool;
   required_unless : string list; (* required_unless_present *)
   delimiter : bool; (* value_delimiter = ',' *)
+  value_parser : value_parser;
+  ignore_case : bool; (* clap ignore_case = true on value_enum *)
+  requires_if : (string * string) list;
+      (* clap requires_if(value, arg_id): conditional requirement *)
+  env_var : string option; (* clap env = "VAR" *)
 }
 
 let arg ?long ?short ?(aliases = []) ?(visible_aliases = []) ?value_name
@@ -78,8 +115,9 @@ let arg ?long ?short ?(aliases = []) ?(visible_aliases = []) ?value_name
     ?(value_hint = Hint_unknown) ?default_value ?default_missing_value
     ?(hidden = false) ?(global_ = false) ?(conflicts_with = [])
     ?(requires = []) ?(overrides_with = []) ?(required = false)
-    ?(required_unless = []) ?(delimiter = false) ~id ~kind
-    ~help () =
+    ?(required_unless = []) ?(delimiter = false)
+    ?(value_parser = Parser_none) ?(ignore_case = false)
+    ?(requires_if = []) ?env_var ~id ~kind ~help () =
   {
     id;
     long;
@@ -104,24 +142,29 @@ let arg ?long ?short ?(aliases = []) ?(visible_aliases = []) ?value_name
     required;
     required_unless;
     delimiter;
+    value_parser;
+    ignore_case;
+    requires_if;
+    env_var;
   }
 
 let flag ?long ?short ?aliases ?visible_aliases ?long_help ?hidden ?global_
-    ?conflicts_with ?requires ?overrides_with ~id ~help () =
+    ?conflicts_with ?requires ?overrides_with ?requires_if ?env_var ~id ~help
+    () =
   arg ?long ?short ?aliases ?visible_aliases ?long_help ?hidden ?global_
-    ?conflicts_with ?requires ?overrides_with ~id ~kind:Flag ~help ()
+    ?conflicts_with ?requires ?overrides_with ?requires_if ?env_var ~id
+    ~kind:Flag ~help ()
 
 let value ?long ?short ?aliases ?visible_aliases ?value_name ?long_help
     ?possible_values ?possible_value_help ?value_hint ?default_value
     ?default_missing_value ?hidden ?global_
-    ?conflicts_with ?requires ?overrides_with ?required ?required_unless ~id
-    ~help () =
+    ?conflicts_with ?requires ?overrides_with ?required ?required_unless
+    ?value_parser ?ignore_case ?requires_if ?env_var ~id ~help () =
   arg ?long ?short ?aliases ?visible_aliases ?value_name ?long_help
     ?possible_values ?possible_value_help ?value_hint ?default_value
     ?default_missing_value ?hidden ?global_
-    ?conflicts_with ?requires ?overrides_with ?required ?required_unless ~id
-    ~kind:Value ~help
-    ()
+    ?conflicts_with ?requires ?overrides_with ?required ?required_unless
+    ?value_parser ?ignore_case ?requires_if ?env_var ~id ~kind:Value ~help ()
 
 type positional = {
   pid : string;
@@ -134,12 +177,16 @@ type positional = {
   pdefault_value : string option;
   ptrailing_var_arg : bool;
   pconflicts_with : string list; (* arg ids, e.g. SessionTuiCli prompt vs last *)
+  pvalue_parser : value_parser;
+  pallow_hyphen_values : bool; (* clap allow_hyphen_values = true *)
+  pignore_case : bool;
 }
 
 let positional ?long_help ?(required = false) ?(possible_values = [])
     ?(value_hint = Hint_unknown) ?default_value
-    ?(trailing_var_arg = false) ?(conflicts_with = []) ~id ~value_name ~help
-    () =
+    ?(trailing_var_arg = false) ?(conflicts_with = [])
+    ?(value_parser = Parser_none) ?(allow_hyphen_values = false)
+    ?(ignore_case = false) ~id ~value_name ~help () =
   {
     pid = id;
     pvalue_name = value_name;
@@ -151,6 +198,9 @@ let positional ?long_help ?(required = false) ?(possible_values = [])
     pdefault_value = default_value;
     ptrailing_var_arg = trailing_var_arg;
     pconflicts_with = conflicts_with;
+    pvalue_parser = value_parser;
+    pallow_hyphen_values = allow_hyphen_values;
+    pignore_case = ignore_case;
   }
 
 type command = {
@@ -397,6 +447,9 @@ let help_body ~long a =
     | _ -> strip_trailing_period a.help
   in
   let extras = ref [] in
+  (match a.env_var with
+  | Some var -> extras := ("[env: " ^ var ^ "=]") :: !extras
+  | None -> ());
   (match a.default_value with
   | Some d -> extras := ("[default: " ^ d ^ "]") :: !extras
   | None -> ());
@@ -634,6 +687,649 @@ let err_wrong_number_of_values cmd a ~expected ~provided =
        (if provided = 1 then "was" else "were")
        (error_footer cmd))
 
+(* ---------- value_parser validation (clap ValueValidation) ---------- *)
+
+let err_invalid_value_reason a v reason =
+  Error
+    (Printf.sprintf
+       "error: invalid value '%s' for '%s': %s\n\n\
+        For more information, try '--help'.\n"
+       v (arg_display a) reason)
+
+let is_digit c = c >= '0' && c <= '9'
+let is_hex c = is_digit c || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+
+(* Rust str::parse::<int> error wording (ParseIntError Display). *)
+let parse_rust_int ~bits ~signed ~nonzero v : (string, string) result =
+  if v = "" then Error "cannot parse integer from empty string"
+  else
+    let neg, digits =
+      if v.[0] = '-' then (true, String.sub v 1 (String.length v - 1))
+      else if v.[0] = '+' then (false, String.sub v 1 (String.length v - 1))
+      else (false, v)
+    in
+    if digits = "" || not (String.for_all is_digit digits) then
+      Error "invalid digit found in string"
+    else if neg && not signed then Error "invalid digit found in string"
+    else
+      (* magnitude bound check on the digit string (no overflow) *)
+      let strip s =
+        let i = ref 0 in
+        while !i < String.length s - 1 && s.[!i] = '0' do
+          incr i
+        done;
+        String.sub s !i (String.length s - !i)
+      in
+      let mag = strip digits in
+      let limit =
+        match (bits, signed, neg) with
+        | 16, false, _ -> "65535"
+        | 16, true, true -> "32768"
+        | 16, true, false -> "32767"
+        | 32, false, _ -> "4294967295"
+        | 32, true, true -> "2147483648"
+        | 32, true, false -> "2147483647"
+        | _, false, _ -> "18446744073709551615" (* u64 / usize on x64 *)
+        | _, true, true -> "9223372036854775808"
+        | _, true, false -> "9223372036854775807"
+      in
+      let too_big =
+        String.length mag > String.length limit
+        || (String.length mag = String.length limit && mag > limit)
+      in
+      if too_big then
+        Error
+          (if neg then "number too small to fit in target type"
+           else "number too large to fit in target type")
+      else if nonzero && mag = "0" then
+        Error "number would be zero for non-zero type"
+      else Stdlib.Ok v
+
+(* uuid::parse_str (ThreadId::from_string): hyphenated, simple, braced
+   and urn:uuid: forms; uuid crate error wording. *)
+let validate_uuid v : (string, string) result =
+  let lower = String.lowercase_ascii v in
+  let body, braced =
+    if
+      String.length lower >= 9 && String.sub lower 0 9 = "urn:uuid:"
+    then (String.sub v 9 (String.length v - 9), false)
+    else if
+      String.length v >= 2 && v.[0] = '{' && v.[String.length v - 1] = '}'
+    then (String.sub v 1 (String.length v - 2), true)
+    else (v, false)
+  in
+  let n = String.length body in
+  let hex_at i = i < n && is_hex body.[i] in
+  if n = 36 || braced then
+    if n <> 36 then
+      Error
+        (Printf.sprintf
+           "invalid length: expected length 36 for hyphenated format, found \
+            %d"
+           n)
+    else
+      let rec go i =
+        if i = n then Stdlib.Ok v
+        else if List.mem i [ 8; 13; 18; 23 ] then
+          if body.[i] = '-' then go (i + 1)
+          else
+            Error
+              (Printf.sprintf
+                 "invalid character: expected an optional prefix of \
+                  `urn:uuid:` followed by [0-9a-fA-F-], found `%c` at %d"
+                 body.[i] (i + 1))
+        else if hex_at i then go (i + 1)
+        else
+          Error
+            (Printf.sprintf
+               "invalid character: expected an optional prefix of \
+                `urn:uuid:` followed by [0-9a-fA-F-], found `%c` at %d"
+               body.[i] (i + 1))
+      in
+      go 0
+  else if n = 32 then
+    let rec go i =
+      if i = n then Stdlib.Ok v
+      else if hex_at i then go (i + 1)
+      else
+        Error
+          (Printf.sprintf
+             "invalid character: expected an optional prefix of `urn:uuid:` \
+              followed by [0-9a-fA-F-], found `%c` at %d"
+             body.[i] (i + 1))
+    in
+    go 0
+  else if String.contains body '-' then
+    Error
+      (Printf.sprintf
+         "invalid length: expected length 36 for hyphenated format, found %d"
+         n)
+  else
+    Error
+      (Printf.sprintf
+         "invalid length: expected length 32 for simple format, found %d" n)
+
+(* Lexical absolutize (absolutize crate / std::path::absolute):
+   join cwd when relative, fold "." and ".." without touching disk. *)
+let absolutize_lexical v =
+  let joined =
+    if v <> "" && v.[0] = '/' then v
+    else
+      let cwd = try Sys.getcwd () with _ -> "/" in
+      if v = "" then cwd else cwd ^ "/" ^ v
+  in
+  let parts = String.split_on_char '/' joined in
+  let rec fold acc = function
+    | [] -> List.rev acc
+    | ("" | ".") :: tl -> fold acc tl
+    | ".." :: tl -> fold (match acc with _ :: r -> r | [] -> []) tl
+    | p :: tl -> fold (p :: acc) tl
+  in
+  "/" ^ String.concat "/" (fold [] parts)
+
+let validate_socket_addr v : (string, string) result =
+  (* std SocketAddr::from_str: IPv4:port or [IPv6]:port; the std
+     error Display is uniformly "invalid socket address syntax". *)
+  let err : (string, string) result =
+    Error "invalid socket address syntax"
+  in
+  let port_ok p =
+    p <> "" && String.for_all is_digit p
+    &&
+    match int_of_string_opt p with Some n -> n <= 65535 | None -> false
+  in
+  if v <> "" && v.[0] = '[' then
+    match String.index_opt v ']' with
+    | Some i
+      when i + 1 < String.length v && v.[i + 1] = ':'
+           && port_ok (String.sub v (i + 2) (String.length v - i - 2)) ->
+        let inside = String.sub v 1 (i - 1) in
+        if
+          inside <> ""
+          && String.for_all
+               (fun c -> is_hex c || c = ':' || c = '.' || c = '%')
+               inside
+          && String.contains inside ':'
+        then Stdlib.Ok v
+        else err
+    | _ -> err
+  else
+    match String.rindex_opt v ':' with
+    | None -> err
+    | Some i ->
+        let host = String.sub v 0 i in
+        let port = String.sub v (i + 1) (String.length v - i - 1) in
+        let octets = String.split_on_char '.' host in
+        if
+          port_ok port && List.length octets = 4
+          && List.for_all
+               (fun o ->
+                 o <> "" && String.for_all is_digit o
+                 &&
+                 match int_of_string_opt o with
+                 | Some n -> n <= 255
+                 | None -> false)
+               octets
+        then Stdlib.Ok v
+        else err
+
+(* url::Url::parse, reduced to the failure classes these flags can
+   hit; wording is url crate ParseError Display. *)
+let validate_url v : (string, string) result =
+  let scheme_end =
+    let rec go i =
+      if i >= String.length v then None
+      else
+        let c = v.[i] in
+        if c = ':' then Some i
+        else if
+          (c >= 'a' && c <= 'z')
+          || (c >= 'A' && c <= 'Z')
+          || (i > 0 && (is_digit c || c = '+' || c = '-' || c = '.'))
+        then go (i + 1)
+        else None
+    in
+    go 0
+  in
+  match scheme_end with
+  | None | Some 0 -> Error "relative URL without a base"
+  | Some i ->
+      let scheme = String.lowercase_ascii (String.sub v 0 i) in
+      let rest = String.sub v (i + 1) (String.length v - i - 1) in
+      if List.mem scheme [ "http"; "https"; "ws"; "wss"; "ftp"; "file" ] then
+        if String.length rest < 2 || String.sub rest 0 2 <> "//" then
+          Error "relative URL without a base"
+        else
+          let authority =
+            let r = String.sub rest 2 (String.length rest - 2) in
+            let cut =
+              List.fold_left
+                (fun acc c ->
+                  match String.index_opt r c with
+                  | Some j -> min acc j
+                  | None -> acc)
+                (String.length r) [ '/'; '?'; '#' ]
+            in
+            String.sub r 0 cut
+          in
+          let hostport =
+            match String.rindex_opt authority '@' with
+            | Some j ->
+                String.sub authority (j + 1) (String.length authority - j - 1)
+            | None -> authority
+          in
+          if hostport = "" && scheme <> "file" then Error "empty host"
+          else
+            let port_part =
+              if hostport <> "" && hostport.[0] = '[' then
+                match String.index_opt hostport ']' with
+                | Some j
+                  when j + 1 < String.length hostport
+                       && hostport.[j + 1] = ':' ->
+                    Some
+                      (String.sub hostport (j + 2)
+                         (String.length hostport - j - 2))
+                | _ -> None
+              else
+                match String.rindex_opt hostport ':' with
+                | Some j ->
+                    Some
+                      (String.sub hostport (j + 1)
+                         (String.length hostport - j - 1))
+                | None -> None
+            in
+            (match port_part with
+            | Some p
+              when not
+                     (p <> "" && String.for_all is_digit p
+                     &&
+                     match int_of_string_opt p with
+                     | Some n -> n <= 65535
+                     | None -> false) ->
+                Error "invalid port number"
+            | _ -> Stdlib.Ok v)
+      else Stdlib.Ok v
+
+(* serde_json::from_str::<ClientInfo>: {name: String, title?:
+   Option<String>, version: String}, camelCase, unknown fields
+   ignored.  Error wording follows serde_json for the common
+   shapes; full JSON grammar errors keep serde_json's phrasing
+   classes (expected value / key must be a string / trailing
+   characters) with line/column of the failure point. *)
+let validate_client_info_json v : (string, string) result =
+  let n = String.length v in
+  let pos = ref 0 in
+  let line_col i =
+    let line = ref 1 and col = ref 1 in
+    for k = 0 to min i (n - 1) do
+      if v.[k] = '\n' then (
+        incr line;
+        col := 1)
+      else incr col
+    done;
+    (!line, !col)
+  in
+  let fail : type a. string -> (a, string) result =
+   fun msg ->
+    let line, col = line_col !pos in
+    Stdlib.Error (Printf.sprintf "%s at line %d column %d" msg line col)
+  in
+  let skip_ws () =
+    while
+      !pos < n
+      && (v.[!pos] = ' ' || v.[!pos] = '\t' || v.[!pos] = '\n'
+         || v.[!pos] = '\r')
+    do
+      incr pos
+    done
+  in
+  let parse_string () : (string, string) result =
+    (* assumes v.[!pos] = '"' *)
+    incr pos;
+    let buf = Buffer.create 16 in
+    let rec go () =
+      if !pos >= n then fail "EOF while parsing a string"
+      else
+        match v.[!pos] with
+        | '"' ->
+            incr pos;
+            Stdlib.Ok (Buffer.contents buf)
+        | '\\' ->
+            if !pos + 1 >= n then fail "EOF while parsing a string"
+            else (
+              (match v.[!pos + 1] with
+              | 'n' -> Buffer.add_char buf '\n'
+              | 't' -> Buffer.add_char buf '\t'
+              | 'r' -> Buffer.add_char buf '\r'
+              | c -> Buffer.add_char buf c);
+              pos := !pos + 2;
+              go ())
+        | c ->
+            Buffer.add_char buf c;
+            incr pos;
+            go ()
+    in
+    go ()
+  in
+  let rec skip_value () : (unit, string) result =
+    skip_ws ();
+    if !pos >= n then fail "EOF while parsing a value"
+    else
+      match v.[!pos] with
+      | '"' -> (
+          match parse_string () with Stdlib.Ok _ -> Stdlib.Ok () | Stdlib.Error e -> Stdlib.Error e)
+      | '{' | '[' ->
+          let open_c = v.[!pos] in
+          let close_c = if open_c = '{' then '}' else ']' in
+          incr pos;
+          skip_ws ();
+          if !pos < n && v.[!pos] = close_c then (
+            incr pos;
+            Stdlib.Ok ())
+          else
+            let rec items () : (unit, string) result =
+              (if open_c = '{' then (
+                 skip_ws ();
+                 if !pos >= n || v.[!pos] <> '"' then
+                   fail "key must be a string"
+                 else
+                   match parse_string () with
+                   | Stdlib.Error e -> Stdlib.Error e
+                   | Stdlib.Ok _ ->
+                       skip_ws ();
+                       if !pos >= n || v.[!pos] <> ':' then
+                         fail "expected `:`"
+                       else (
+                         incr pos;
+                         skip_value ()))
+               else skip_value ())
+              |> function
+              | Stdlib.Error e -> Stdlib.Error e
+              | Stdlib.Ok () ->
+                  skip_ws ();
+                  if !pos < n && v.[!pos] = ',' then (
+                    incr pos;
+                    items ())
+                  else if !pos < n && v.[!pos] = close_c then (
+                    incr pos;
+                    Stdlib.Ok ())
+                  else
+                    fail
+                      (if open_c = '{' then "expected `,` or `}`"
+                       else "expected `,` or `]`")
+            in
+            items ()
+      | _ ->
+          let start = !pos in
+          while
+            !pos < n
+            && (match v.[!pos] with
+               | ',' | '}' | ']' | ' ' | '\t' | '\n' | '\r' -> false
+               | _ -> true)
+          do
+            incr pos
+          done;
+          let tok = String.sub v start (!pos - start) in
+          if
+            tok = "true" || tok = "false" || tok = "null"
+            || (tok <> ""
+               && (is_digit tok.[0] || tok.[0] = '-')
+               && String.for_all
+                    (fun c ->
+                      is_digit c || c = '.' || c = 'e' || c = 'E' || c = '+'
+                      || c = '-')
+                    tok)
+          then Stdlib.Ok ()
+          else fail "expected value"
+  in
+  skip_ws ();
+  if !pos >= n then fail "EOF while parsing a value"
+  else if v.[!pos] <> '{' then
+    (* serde: invalid type for struct ClientInfo *)
+    let kind =
+      match v.[!pos] with
+      | '"' -> "string"
+      | '[' -> "sequence"
+      | 't' | 'f' -> "boolean"
+      | 'n' -> "null"
+      | _ -> "number"
+    in
+    fail
+      (Printf.sprintf "invalid type: %s, expected struct ClientInfo" kind)
+  else (
+    incr pos;
+    let seen = ref [] in
+    let rec fields () : (unit, string) result =
+      skip_ws ();
+      if !pos < n && v.[!pos] = '}' then (
+        incr pos;
+        Stdlib.Ok ())
+      else if !pos >= n || v.[!pos] <> '"' then fail "key must be a string"
+      else
+        match parse_string () with
+        | Stdlib.Error e -> Stdlib.Error e
+        | Stdlib.Ok key ->
+            skip_ws ();
+            if !pos >= n || v.[!pos] <> ':' then fail "expected `:`"
+            else (
+              incr pos;
+              skip_ws ();
+              let check_string_field () : (unit, string) result =
+                if !pos < n && v.[!pos] = '"' then
+                  match parse_string () with
+                  | Stdlib.Ok _ -> Stdlib.Ok ()
+                  | Stdlib.Error e -> Stdlib.Error e
+                else if
+                  key = "title" && !pos + 4 <= n
+                  && String.sub v !pos 4 = "null"
+                then (
+                  pos := !pos + 4;
+                  Stdlib.Ok ())
+                else
+                  fail
+                    (Printf.sprintf
+                       "invalid type: %s, expected a string"
+                       (if !pos < n && is_digit v.[!pos] then "integer"
+                        else if !pos < n && v.[!pos] = '[' then "sequence"
+                        else if !pos < n && v.[!pos] = '{' then "map"
+                        else "boolean"))
+              in
+              let r =
+                if List.mem key [ "name"; "title"; "version" ] then (
+                  seen := key :: !seen;
+                  check_string_field ())
+                else skip_value ()
+              in
+              match r with
+              | Stdlib.Error e -> Stdlib.Error e
+              | Stdlib.Ok () ->
+                  skip_ws ();
+                  if !pos < n && v.[!pos] = ',' then (
+                    incr pos;
+                    fields ())
+                  else if !pos < n && v.[!pos] = '}' then (
+                    incr pos;
+                    Stdlib.Ok ())
+                  else fail "expected `,` or `}`")
+    in
+    match fields () with
+    | Stdlib.Error e -> Stdlib.Error e
+    | Stdlib.Ok () -> (
+        skip_ws ();
+        if !pos < n then fail "trailing characters"
+        else
+          match
+            List.find_opt
+              (fun req -> not (List.mem req !seen))
+              [ "name"; "version" ]
+          with
+          | Some req -> fail (Printf.sprintf "missing field `%s`" req)
+          | None -> Stdlib.Ok v))
+
+(* Returns canonical stored value or parser error wording. *)
+let validate_value parser v : (string, string) result =
+  match parser with
+  | Parser_none -> Stdlib.Ok v
+  | Non_empty_string ->
+      if v = "" then Error "value cannot be empty" else Stdlib.Ok v
+  | Ranged_u64 (lo, hi) -> (
+      (* clap RangedU64ValueParser parses i64, then range-checks *)
+      match parse_rust_int ~bits:64 ~signed:true ~nonzero:false v with
+      | Stdlib.Error e -> Stdlib.Error e
+      | Stdlib.Ok _ ->
+          let n = Int64.of_string v in
+          if n < lo || (match hi with Some h -> n > h | None -> false) then
+            Error
+              (Printf.sprintf "%s is not in %Ld..%s" v lo
+                 (match hi with
+                 | Some h -> Printf.sprintf "=%Ld" h
+                 | None -> ""))
+          else Stdlib.Ok v)
+  | Typed_int { bits; signed; nonzero } ->
+      parse_rust_int ~bits ~signed ~nonzero v
+  | Profile_v2_name ->
+      if
+        v = ""
+        || not
+             (String.for_all
+                (fun c ->
+                  (c >= 'a' && c <= 'z')
+                  || (c >= 'A' && c <= 'Z')
+                  || is_digit c || c = '_' || c = '-')
+                v)
+      then
+        Error
+          (Printf.sprintf
+             "invalid --profile value `%s`; pass a plain name such as `work`"
+             v)
+      else Stdlib.Ok v
+  | Thread_id_uuid -> validate_uuid v
+  | Env_pair -> (
+      match String.index_opt v '=' with
+      | Some i when String.trim (String.sub v 0 i) <> "" -> Stdlib.Ok v
+      | _ -> Error "environment entries must be in KEY=VALUE form")
+  | Absolute_path_resolve ->
+      (* relative_to_current_dir only fails when cwd is unreadable *)
+      Stdlib.Ok (absolutize_lexical v)
+  | Socket_path_resolve -> Stdlib.Ok (absolutize_lexical v)
+  | Startup_path ->
+      (* server_startup startup_path: "~..." passes through for the
+         config loader; everything else absolutized at parse time *)
+      if String.length v >= 1 && v.[0] = '~' then Stdlib.Ok v
+      else Stdlib.Ok (absolutize_lexical v)
+  | Session_source ->
+      let trimmed = String.trim v in
+      if trimmed = "" then Error "session source must not be empty"
+      else Stdlib.Ok (String.lowercase_ascii trimmed)
+  | App_server_transport ->
+      if v = "stdio://" || v = "off" then Stdlib.Ok v
+      else if String.length v >= 7 && String.sub v 0 7 = "unix://" then
+        Stdlib.Ok v (* empty path resolves via CODEX_HOME at run time *)
+      else if String.length v >= 5 && String.sub v 0 5 = "ws://" then
+        let addr = String.sub v 5 (String.length v - 5) in
+        (match validate_socket_addr addr with
+        | Stdlib.Ok _ -> Stdlib.Ok v
+        | Stdlib.Error _ ->
+            Error
+              (Printf.sprintf
+                 "invalid websocket --listen URL `%s`; expected \
+                  `ws://IP:PORT`"
+                 v))
+      else
+        Error
+          (Printf.sprintf
+             "unsupported --listen URL `%s`; expected `stdio://`, `unix://`, \
+              `unix://PATH`, `ws://IP:PORT`, or `off`"
+             v)
+  | Code_mode_host_url -> (
+      match validate_url v with
+      | Stdlib.Error e -> Stdlib.Error ("invalid code-mode host URL: " ^ e)
+      | Stdlib.Ok _ ->
+          let scheme =
+            match String.index_opt v ':' with
+            | Some i -> String.lowercase_ascii (String.sub v 0 i)
+            | None -> ""
+          in
+          let after_scheme =
+            match String.index_opt v ':' with
+            | Some i -> String.sub v (i + 1) (String.length v - i - 1)
+            | None -> v
+          in
+          let authority, path_query =
+            if
+              String.length after_scheme >= 2
+              && String.sub after_scheme 0 2 = "//"
+            then
+              let r =
+                String.sub after_scheme 2 (String.length after_scheme - 2)
+              in
+              let cut =
+                List.fold_left
+                  (fun acc c ->
+                    match String.index_opt r c with
+                    | Some j -> min acc j
+                    | None -> acc)
+                  (String.length r) [ '/'; '?'; '#' ]
+              in
+              ( String.sub r 0 cut,
+                String.sub r cut (String.length r - cut) )
+            else ("", after_scheme)
+          in
+          let has_fragment = String.contains v '#' in
+          let has_credentials =
+            match String.rindex_opt authority '@' with
+            | Some j -> j > 0 || String.contains authority ':'
+            | None -> false
+          in
+          let host =
+            match String.rindex_opt authority '@' with
+            | Some j ->
+                String.sub authority (j + 1) (String.length authority - j - 1)
+            | None -> authority
+          in
+          if (scheme <> "http" && scheme <> "https") || host = "" then
+            Error "code-mode host URL must use http:// or https:// with a host"
+          else if has_fragment then
+            Error "code-mode host URL must not contain a fragment"
+          else if has_credentials then
+            Error "gRPC code-mode host URL must not contain credentials"
+          else if path_query <> "" && path_query <> "/" then
+            Error "gRPC code-mode host URL must not contain a path or query"
+          else Stdlib.Ok v)
+  | Url_parse -> validate_url v
+  | Socket_addr -> validate_socket_addr v
+  | Tcp_upstream_proxy ->
+      (* rama HostWithPort: host:port or [ipv6]:port, port nonzero *)
+      let hostport =
+        if v <> "" && v.[0] = '[' then
+          match String.index_opt v ']' with
+          | Some i when i + 1 < String.length v && v.[i + 1] = ':' ->
+              Some
+                ( String.sub v 1 (i - 1),
+                  String.sub v (i + 2) (String.length v - i - 2) )
+          | _ -> None
+        else
+          match String.rindex_opt v ':' with
+          | Some i ->
+              Some
+                ( String.sub v 0 i,
+                  String.sub v (i + 1) (String.length v - i - 1) )
+          | None -> None
+      in
+      (match hostport with
+      | Some (host, port)
+        when host <> "" && port <> "" && String.for_all is_digit port -> (
+          match int_of_string_opt port with
+          | Some 0 -> Error "TCP upstream proxy port must be nonzero"
+          | Some n when n <= 65535 -> Stdlib.Ok v
+          | _ -> Error "invalid port number")
+      | _ -> Error "invalid host:port")
+  | Request_dispatch_mode ->
+      (* NonZeroUsize; 1 = Inline, else Concurrent capped at
+         Semaphore::MAX_PERMITS (cap applied by integrator) *)
+      parse_rust_int ~bits:64 ~signed:false ~nonzero:true v
+  | Client_info_json -> validate_client_info_json v
+
 (* ---------- parser ---------- *)
 
 exception Clap_error of outcome
@@ -676,29 +1372,74 @@ let parse root argv =
       occurrences := !occurrences @ [ { arg_id = a.id; values } ]
     in
     let check_value a v =
-      match a.possible_values with
-      | [] -> ()
-      | vs -> if not (List.mem v vs) then raise_err (err_invalid_value a v)
+      let v =
+        match a.possible_values with
+        | [] -> v
+        | vs ->
+            if List.mem v vs then v
+            else if a.ignore_case then
+              match
+                List.find_opt
+                  (fun cand ->
+                    String.lowercase_ascii cand = String.lowercase_ascii v)
+                  vs
+              with
+              | Some canonical -> canonical
+              | None -> raise_err (err_invalid_value a v)
+            else raise_err (err_invalid_value a v)
+      in
+      match validate_value a.value_parser v with
+      | Stdlib.Ok canonical -> canonical
+      | Stdlib.Error reason -> raise_err (err_invalid_value_reason a v reason)
     in
-    let record_values a vs =
-      List.iter (check_value a) vs;
-      record a vs
-    in
+    let record_values a vs = record a (List.map (check_value a) vs) in
     let add_positional v =
       let specs = cmd.positionals in
       let idx = !seen_positional in
       match List.nth_opt specs idx with
       | Some p when not p.ptrailing_var_arg ->
-          (match p.ppossible_values with
-          | [] -> ()
-          | vs ->
-              if not (List.mem v vs) then
+          let v =
+            match p.ppossible_values with
+            | [] -> v
+            | vs ->
+                if List.mem v vs then v
+                else if p.pignore_case then
+                  match
+                    List.find_opt
+                      (fun cand ->
+                        String.lowercase_ascii cand
+                        = String.lowercase_ascii v)
+                      vs
+                  with
+                  | Some canonical -> canonical
+                  | None ->
+                      raise_err
+                        (Error
+                           (Printf.sprintf
+                              "error: invalid value '%s' for '<%s>'\n  \
+                               [possible values: %s]\n\nFor more \
+                               information, try '--help'.\n"
+                              v p.pvalue_name (String.concat ", " vs)))
+                else
+                  raise_err
+                    (Error
+                       (Printf.sprintf
+                          "error: invalid value '%s' for '<%s>'\n  [possible \
+                           values: %s]\n\nFor more information, try \
+                           '--help'.\n"
+                          v p.pvalue_name (String.concat ", " vs)))
+          in
+          let v =
+            match validate_value p.pvalue_parser v with
+            | Stdlib.Ok canonical -> canonical
+            | Stdlib.Error reason ->
                 raise_err
                   (Error
                      (Printf.sprintf
-                        "error: invalid value '%s' for '<%s>'\n  [possible \
-                         values: %s]\n\nFor more information, try '--help'.\n"
-                        v p.pvalue_name (String.concat ", " vs))));
+                        "error: invalid value '%s' for '<%s>': %s\n\nFor \
+                         more information, try '--help'.\n"
+                        v p.pvalue_name reason))
+          in
           positionals := (p.pid, [ v ]) :: !positionals;
           incr seen_positional
       | Some p ->
@@ -739,6 +1480,31 @@ let parse root argv =
           else if tok = "-" then (
             add_positional tok;
             loop rest false)
+          else if
+            (* clap allow_hyphen_values on the trailing positional
+               (execpolicy check COMMAND): a hyphen token that is not
+               a defined flag starts the positional; defined flags
+               before it still parse as flags. *)
+            String.length tok >= 2 && tok.[0] = '-'
+            &&
+            (match List.nth_opt cmd.positionals !seen_positional with
+             | Some p -> p.ptrailing_var_arg && p.pallow_hyphen_values
+             | None -> false)
+            &&
+            (if String.length tok > 2 && String.sub tok 0 2 = "--" then
+               let body = String.sub tok 2 (String.length tok - 2) in
+               let name =
+                 match String.index_opt body '=' with
+                 | Some i -> String.sub body 0 i
+                 | None -> body
+               in
+               name <> "help"
+               && not (name = "version" && cmd.version_flag)
+               && find_long available name = None
+             else find_short available tok.[1] = None && tok.[1] <> 'h')
+          then
+            let p = List.nth cmd.positionals !seen_positional in
+            positionals := (p.pid, tok :: rest) :: !positionals
           else if String.length tok > 2 && String.sub tok 0 2 = "--" then
             loop_long tok rest
           else if String.length tok >= 2 && tok.[0] = '-' then
@@ -1072,18 +1838,64 @@ let parse root argv =
        When a subcommand ran, clap still validates globals/conflicts of
        the whole tree; approximate by validating at every level against
        the merged occurrence set for args defined at this level. *)
+    (* clap env = "VAR": an unset-on-argv arg takes its value from
+       the environment (bool flags parse true/false; an invalid env
+       value is the same invalid-value error, exit 2).  Only the
+       leaf command's own args are considered here; ancestors merge
+       through occurrences. *)
+    let occurrences =
+      if !sub_result <> None then occurrences
+      else
+        List.fold_left
+          (fun occ a ->
+            match a.env_var with
+            | None -> occ
+            | Some var ->
+                if List.exists (fun o -> o.arg_id = a.id) occ then occ
+                else
+                  match Sys.getenv_opt var with
+                  | None -> occ
+                  | Some raw -> (
+                      match a.kind with
+                      | Flag -> (
+                          match String.lowercase_ascii raw with
+                          | "true" -> occ @ [ { arg_id = a.id; values = [] } ]
+                          | "false" -> occ
+                          | _ ->
+                              raise_err
+                                (err_invalid_value_reason a raw
+                                   "provided string was not `true` or                                     `false`"))
+                      | _ ->
+                          let vs =
+                            if a.delimiter then split_delimiter raw
+                            else [ raw ]
+                          in
+                          let vs =
+                            List.map
+                              (fun v ->
+                                match validate_value a.value_parser v with
+                                | Stdlib.Ok canonical -> canonical
+                                | Stdlib.Error reason ->
+                                    raise_err
+                                      (err_invalid_value_reason a v reason))
+                              vs
+                          in
+                          occ @ [ { arg_id = a.id; values = vs } ]))
+          occurrences cmd.args
+    in
     let present_ids = inherited_ids @ List.map (fun o -> o.arg_id) occurrences in
     let is_present id = List.mem id present_ids in
     List.iter
       (fun a ->
-        if is_present a.id then (
-          List.iter
-            (fun other_id ->
-              if is_present other_id then
-                match List.find_opt (fun x -> x.id = other_id) available with
-                | Some b -> raise_err (err_conflict cmd a b)
-                | None -> ())
-            a.conflicts_with;
+        if is_present a.id || a.requires_if <> [] then (
+          if is_present a.id then
+            List.iter
+              (fun other_id ->
+                if is_present other_id then
+                  match List.find_opt (fun x -> x.id = other_id) available with
+                  | Some b -> raise_err (err_conflict cmd a b)
+                  | None -> ())
+              a.conflicts_with;
           let requirement_met r =
             is_present r
             ||
@@ -1093,8 +1905,30 @@ let parse root argv =
             | Some (_, members, _, _) -> List.exists is_present members
             | None -> false
           in
+          let effective_values =
+            let vs =
+              List.concat_map
+                (fun o -> if o.arg_id = a.id then o.values else [])
+                occurrences
+            in
+            match (vs, a.kind, a.default_value) with
+            | [], Flag, _ -> [ if is_present a.id then "true" else "false" ]
+            | [], _, Some d -> [ d ]
+            | vs, _, _ -> vs
+          in
+          let conditional_missing =
+            List.filter_map
+              (fun (trigger, r) ->
+                if List.mem trigger effective_values && not (requirement_met r)
+                then Some r
+                else None)
+              a.requires_if
+          in
           let missing =
-            List.filter (fun r -> not (requirement_met r)) a.requires
+            (if is_present a.id then
+               List.filter (fun r -> not (requirement_met r)) a.requires
+             else [])
+            @ conditional_missing
           in
           if missing <> [] then
             raise_err
