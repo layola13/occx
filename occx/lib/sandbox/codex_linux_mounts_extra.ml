@@ -10,18 +10,14 @@
    valid_source, sealed_file, stderr_matches, prepare validation
    wording). Baseline: openai/codex HEAD 52baeae.
 
-   STUB(credential_file.rs Projection::apply): the private tmpfs
-   tree rebuild over BwrapArgs.mounts needs the bwrap planner's
-   mount list binding (codex_bwrap filesystem_plan); validation,
-   refusal wording, procfs verification and descriptor restriction
-   are transcribed here, the tree splice is registered.
-   STUB(helper_mounts.rs HelperMounts::prepare): plan creation via
-   create_filesystem_plan + LinuxSandboxCommand parse binding;
-   snapshot construction from a mount list, digest, expected-mount
-   JSON and verification are transcribed.
-   STUB(linux_credential_files.rs prepare): async proxy extraction
-   (network-proxy track) and tokio launch relay; the synchronous
-   validation sequence and wording are transcribed.
+   credential_file.rs Projection::apply (private tmpfs tree
+   splice over the planner mount list), helper_mounts.rs
+   HelperMounts::prepare, and the linux_credential_files.rs
+   prepare sequence are in Codex_sandbox_longtail; validation,
+   refusal wording, procfs verification, descriptor restriction,
+   snapshot/digest/expected-mount JSON and verification are
+   transcribed here. Async proxy extraction stays network-proxy
+   wiring (callback in the longtail sequence).
    ococ reuse: C stub shape from ococ lib/spawn_stubs.c (see
    sandbox_stubs.c); sha256 below is a fresh transcription of the
    sha2 crate's digest use (helper_mounts/bundled_bwrap), ococ's
@@ -1462,8 +1458,8 @@ let bundled_source_validate path =
    upgrade. On the first enabled launch, copy the retained file,
    seal the copy, and verify its digest. The source may grow after
    the size check; reads are bounded to the inspected size.
-   STUB(bundled_bwrap.rs): RLIMIT_FSIZE unsupported-after-auth and
-   MFD_EXEC memfd flag (sealed_memfd stub has no EXEC variant). *)
+   RLIMIT_FSIZE bound + MFD_EXEC variant:
+   Codex_sandbox_longtail.seal_bundled_bwrap_bounded. *)
 let seal_bundled_bwrap ~source_fd ~path ~expected =
   match expected with
   | None -> Error "unsupported"

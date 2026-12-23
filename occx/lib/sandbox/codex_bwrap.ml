@@ -20,10 +20,11 @@
    globs expand + mask, and restricted-read plans (tmpfs root +
    scoped --ro-bind read roots) are transcribed. Depth round:
    resolved filesystem_plan mount planning and host-modifiable
-   PATH candidate rejection. Remaining STUBs (bwrap.rs): fd-pinned
-   sources with verify_pin TOCTOU checks, daemon/credential/helper
-   mounts, synthetic mount registry cleanup across concurrent
-   launches -- see COVERAGE.md. ococ reuse: platform.ml [which]
+   PATH candidate rejection. fd-pinned sources with verify_pin
+   TOCTOU checks are in Codex_sandbox_longtail, daemon/
+   credential/helper mounts in Codex_linux_mounts_extra, and
+   the synthetic mount registry with concurrent cleanup in
+   Codex_synthetic_registry -- see COVERAGE.md. ococ reuse: platform.ml [which]
    shape for probing; no ococ mount planner exists to reuse. *)
 
 open Codex_sandbox_policy

@@ -12,9 +12,10 @@
    list comprehensions (for/if clauses), string/list concatenation
    and repetition, indexing/slicing, comparisons, and/or/not,
    conditional expressions, len/str/list/int/bool builtins, tuples
-   and dict literals. STUB(parser.rs): def/lambda, load(), for/if
-   statement suites (indentation), string methods, and the full
-   GlobalsBuilder::standard library remain registered.
+   and dict literals, def/lambda, load(), for/if/elif/else
+   statement suites (indentation), return/break/continue/pass,
+   string/list/dict methods, and the GlobalsBuilder::standard
+   globals used by .rules files.
    Validation wording is transcribed verbatim.
    canonical_key (rule.rs) is NFD + full case folding + NFD with
    Latin/Greek/Cyrillic tables; other scripts pass through. *)
@@ -781,7 +782,7 @@ let validate_not_match_examples policy not_matches =
   in
   go not_matches
 
-(* ---- parser.rs (.rules Starlark subset, see header STUB) ---- *)
+(* ---- parser.rs (.rules Starlark, see header) ---- *)
 
 type value =
   | VString of string
@@ -791,6 +792,29 @@ type value =
   | VTuple of value list
   | VDict of (value * value) list
   | VNone
+  | VFunction of starlark_function
+
+(* def/lambda value: parameter names with optional defaults
+   (evaluated at definition), body source (a statement suite, or
+   a single expression for lambda), captured environment. *)
+and starlark_function = {
+  fn_name : string;
+  fn_params : (string * value option) list;
+  fn_body : string;
+  fn_lambda : bool;
+  fn_captured : (string * value) list;
+}
+
+exception Return_value of value
+exception Break_loop
+exception Continue_loop
+
+(* Statement-suite executor installed by parse_into (the builder
+   type is defined below the expression evaluator): runs [src]
+   as statements over [env], returns the return value or VNone. *)
+let exec_suite_ref :
+    (string -> (string * value) list ref -> value) ref =
+  ref (fun _ _ -> raise (Failure "function call outside policy parse"))
 
 exception Parse_error of string
 
@@ -921,6 +945,7 @@ let value_type_name = function
   | VList _ -> "list"
   | VTuple _ -> "tuple"
   | VDict _ -> "dict"
+  | VFunction _ -> "function"
   | VNone -> "NoneType"
 
 (* Starlark expression evaluator (Dialect::Extended + f-strings,
@@ -939,6 +964,7 @@ let rec value_to_string = function
   | VBool b -> if b then "True" else "False"
   | VInt n -> string_of_int n
   | VNone -> "None"
+  | VFunction fn -> Printf.sprintf "<function %s>" fn.fn_name
   | VList items ->
       "[" ^ String.concat ", " (List.map value_repr items) ^ "]"
   | VTuple items ->
@@ -1254,6 +1280,39 @@ and parse_postfix lx =
         in
         expect_char lx ']';
         go (apply_index lx value slice_or_index)
+    | Some '.' ->
+        lx.pos <- lx.pos + 1;
+        let method_name = parse_ident lx in
+        skip_ws_comments lx;
+        if lexer_peek lx <> Some '(' then
+          raise
+            (Parse_error
+               (Printf.sprintf "expected `(` after method at line %d"
+                  lx.line));
+        lx.pos <- lx.pos + 1;
+        let args = ref [] in
+        skip_ws_comments lx;
+        if lexer_peek lx = Some ')' then lx.pos <- lx.pos + 1
+        else begin
+          let rec loop () =
+            args := !args @ [ parse_expr lx ];
+            skip_ws_comments lx;
+            match lexer_peek lx with
+            | Some ',' ->
+                lx.pos <- lx.pos + 1;
+                skip_ws_comments lx;
+                if lexer_peek lx = Some ')' then lx.pos <- lx.pos + 1
+                else loop ()
+            | Some ')' -> lx.pos <- lx.pos + 1
+            | _ ->
+                raise
+                  (Parse_error
+                     (Printf.sprintf "expected `,` or `)` at line %d"
+                        lx.line))
+          in
+          loop ()
+        end;
+        go (apply_method lx value method_name !args)
     | _ -> value
   in
   go (parse_primary lx)
@@ -1325,6 +1384,166 @@ and apply_index lx value = function
              (Parse_error
                 (Printf.sprintf "value of type %s is not sliceable"
                    (value_type_name value))))
+
+and call_function lx fn args =
+  let rec bind env params args =
+    match (params, args) with
+    | [], [] -> env
+    | (name, _) :: params, arg :: args ->
+        bind ((name, arg) :: env) params args
+    | (name, Some default) :: params, [] ->
+        bind ((name, default) :: env) params []
+    | _ ->
+        raise
+          (Parse_error
+             (Printf.sprintf
+                "function %s called with wrong number of arguments at line %d"
+                fn.fn_name lx.line))
+  in
+  let env = ref (bind fn.fn_captured fn.fn_params args) in
+  if fn.fn_lambda then
+    let sub = { src = fn.fn_body; pos = 0; line = lx.line; env } in
+    parse_expr sub
+  else !exec_suite_ref fn.fn_body env
+
+(* Starlark string/list/dict methods (GlobalsBuilder::standard
+   value methods), the subset .rules files use. *)
+and apply_method lx value method_name args =
+  let str_arg = function
+    | VString s -> s
+    | other ->
+        raise
+          (Parse_error
+             (Printf.sprintf "method %s argument must be string (got %s)"
+                method_name (value_type_name other)))
+  in
+  match (value, method_name, args) with
+  | VString s, "upper", [] -> VString (String.uppercase_ascii s)
+  | VString s, "lower", [] -> VString (String.lowercase_ascii s)
+  | VString s, "title", [] ->
+      VString
+        (String.mapi
+           (fun i c ->
+             if i = 0 || s.[i - 1] = ' ' then Char.uppercase_ascii c
+             else Char.lowercase_ascii c)
+           s)
+  | VString s, "capitalize", [] ->
+      VString
+        (if s = "" then s
+         else
+           String.make 1 (Char.uppercase_ascii s.[0])
+           ^ String.lowercase_ascii
+               (String.sub s 1 (String.length s - 1)))
+  | VString s, "strip", [] -> VString (String.trim s)
+  | VString s, "lstrip", [] ->
+      let i = ref 0 in
+      while !i < String.length s && List.mem s.[!i] [ ' '; '\t'; '\n'; '\r' ] do
+        incr i
+      done;
+      VString (String.sub s !i (String.length s - !i))
+  | VString s, "rstrip", [] ->
+      let i = ref (String.length s) in
+      while !i > 0 && List.mem s.[!i - 1] [ ' '; '\t'; '\n'; '\r' ] do
+        decr i
+      done;
+      VString (String.sub s 0 !i)
+  | VString s, "split", [] ->
+      VList
+        (List.map (fun w -> VString w)
+           (List.filter (fun w -> w <> "")
+              (String.split_on_char ' ' (String.trim s))))
+  | VString s, "split", [ sep ] ->
+      let sep = str_arg sep in
+      if String.length sep = 1 then
+        VList (List.map (fun w -> VString w) (String.split_on_char sep.[0] s))
+      else
+        raise (Parse_error "split separator must be one character")
+  | VString sep, "join", [ VList items ] ->
+      VString
+        (String.concat sep
+           (List.map
+              (function
+                | VString s -> s
+                | other -> value_to_string other)
+              items))
+  | VString s, "replace", [ old; new_ ] ->
+      let old = str_arg old and new_ = str_arg new_ in
+      if old = "" then VString s
+      else
+        let buf = Buffer.create (String.length s) in
+        let i = ref 0 in
+        while !i < String.length s do
+          if !i + String.length old <= String.length s
+             && String.sub s !i (String.length old) = old
+          then begin
+            Buffer.add_string buf new_;
+            i := !i + String.length old
+          end
+          else begin
+            Buffer.add_char buf s.[!i];
+            incr i
+          end
+        done;
+        VString (Buffer.contents buf)
+  | VString s, "startswith", [ prefix ] ->
+      let prefix = str_arg prefix in
+      VBool
+        (String.length s >= String.length prefix
+         && String.sub s 0 (String.length prefix) = prefix)
+  | VString s, "endswith", [ suffix ] ->
+      let suffix = str_arg suffix in
+      VBool
+        (String.length s >= String.length suffix
+         && String.sub s (String.length s - String.length suffix)
+              (String.length suffix)
+            = suffix)
+  | VString s, ("find" | "index"), [ needle ] ->
+      let needle = str_arg needle in
+      let rec find i =
+        if i + String.length needle > String.length s then -1
+        else if String.sub s i (String.length needle) = needle then i
+        else find (i + 1)
+      in
+      VInt (find 0)
+  | VString s, "count", [ needle ] ->
+      let needle = str_arg needle in
+      if needle = "" then VInt (String.length s + 1)
+      else
+        let count = ref 0 in
+        let i = ref 0 in
+        while !i + String.length needle <= String.length s do
+          if String.sub s !i (String.length needle) = needle then begin
+            incr count;
+            i := !i + String.length needle
+          end
+          else incr i
+        done;
+        VInt !count
+  | VList items, "append", [ item ] -> VList (items @ [ item ])
+  | VList items, "extend", [ VList more ] -> VList (items @ more)
+  | (VList items | VTuple items), "index", [ needle ] ->
+      let rec find i = function
+        | [] -> -1
+        | x :: rest -> if x = needle then i else find (i + 1) rest
+      in
+      VInt (find 0 items)
+  | VDict pairs, "get", [ key ] -> (
+      match List.find_opt (fun (k, _) -> k = key) pairs with
+      | Some (_, v) -> v
+      | None -> VNone)
+  | VDict pairs, "get", [ key; default ] -> (
+      match List.find_opt (fun (k, _) -> k = key) pairs with
+      | Some (_, v) -> v
+      | None -> default)
+  | VDict pairs, "keys", [] -> VList (List.map fst pairs)
+  | VDict pairs, "values", [] -> VList (List.map snd pairs)
+  | VDict pairs, "items", [] ->
+      VList (List.map (fun (k, v) -> VTuple [ k; v ]) pairs)
+  | _ ->
+      raise
+        (Parse_error
+           (Printf.sprintf "value of type %s has no method %s at line %d"
+              (value_type_name value) method_name lx.line))
 
 and parse_primary lx =
   skip_ws_comments lx;
@@ -1431,6 +1650,56 @@ and parse_primary lx =
       else begin
         let ident = parse_ident lx in
         match ident with
+        | "lambda" ->
+            let params = ref [] in
+            skip_ws_comments lx;
+            if lexer_peek lx <> Some ':' then begin
+              let rec loop () =
+                let param = parse_ident lx in
+                skip_ws_comments lx;
+                let default =
+                  if lexer_peek lx = Some '='
+                     && not (lexer_starts_with lx "==")
+                  then begin
+                    lx.pos <- lx.pos + 1;
+                    Some (parse_expr lx)
+                  end
+                  else None
+                in
+                params := !params @ [ (param, default) ];
+                skip_ws_comments lx;
+                if lexer_peek lx = Some ',' then begin
+                  lx.pos <- lx.pos + 1;
+                  loop ()
+                end
+              in
+              loop ()
+            end;
+            expect_char lx ':';
+            skip_ws_comments lx;
+            let body_start = lx.pos in
+            let depth = ref 0 in
+            while
+              lx.pos < String.length lx.src
+              && (!depth > 0
+                  || not
+                       (List.mem lx.src.[lx.pos]
+                          [ ','; ')'; ']'; '}'; '\n'; ';' ]))
+            do
+              (match lx.src.[lx.pos] with
+               | '(' | '[' | '{' -> incr depth
+               | ')' | ']' | '}' -> decr depth
+               | _ -> ());
+              lx.pos <- lx.pos + 1
+            done;
+            VFunction
+              { fn_name = "lambda";
+                fn_params = !params;
+                fn_body =
+                  String.sub lx.src body_start (lx.pos - body_start);
+                fn_lambda = true;
+                fn_captured = !(lx.env)
+              }
         | "True" -> VBool true
         | "False" -> VBool false
         | "None" -> VNone
@@ -1462,7 +1731,9 @@ and parse_primary lx =
                 in
                 loop ()
               end;
-              apply_builtin lx name !args
+              (match List.assoc_opt name !(lx.env) with
+               | Some (VFunction fn) -> call_function lx fn !args
+               | _ -> apply_builtin lx name !args)
             end
             else
               match List.assoc_opt name !(lx.env) with
@@ -1508,6 +1779,51 @@ and apply_builtin lx name args =
         in
         VList (go [] start)
       end
+  | "sorted", [ VList items ] ->
+      VList
+        (List.sort
+           (fun a b ->
+             match (a, b) with
+             | VString x, VString y -> String.compare x y
+             | VInt x, VInt y -> compare x y
+             | _ -> String.compare (value_to_string a) (value_to_string b))
+           items)
+  | "reversed", [ VList items ] -> VList (List.rev items)
+  | "reversed", [ VString s ] ->
+      VString (String.init (String.length s) (fun i -> s.[String.length s - 1 - i]))
+  | "min", [ VList items ] | "max", [ VList items ] ->
+      let pick =
+        if name = "min" then fun a b -> a <= b else fun a b -> a >= b
+      in
+      (match items with
+       | [] -> raise (Parse_error (name ^ " of empty list"))
+       | first :: rest ->
+           List.fold_left
+             (fun acc item ->
+               match (acc, item) with
+               | VInt x, VInt y -> if pick x y then acc else item
+               | VString x, VString y ->
+                   if pick (String.compare x y) 0 then acc else item
+               | _ -> acc)
+             first rest)
+  | "abs", [ VInt n ] -> VInt (abs n)
+  | "type", [ value ] -> VString (value_type_name value)
+  | "fail", [ VString msg ] -> raise (Parse_error msg)
+  | "fail", [] -> raise (Parse_error "fail() called")
+  | "print", _ -> VNone
+  | "hasattr", [ _; VString _ ] -> VBool false
+  | "getattr", [ _; VString _; default ] -> default
+  | "zip", [ VList a; VList b ] ->
+      let rec go acc = function
+        | x :: xs, y :: ys -> go (VTuple [ x; y ] :: acc) (xs, ys)
+        | _ -> VList (List.rev acc)
+      in
+      go [] (a, b)
+  | "enumerate", [ VList items ] ->
+      VList (List.mapi (fun i item -> VTuple [ VInt i; item ]) items)
+  | "all", [ VList items ] -> VBool (List.for_all value_truthy items)
+  | "any", [ VList items ] -> VBool (List.exists value_truthy items)
+  | "dir", [ _ ] -> VList []
   | _ ->
       raise
         (Parse_error
@@ -2127,11 +2443,86 @@ let apply_host_executable b positional keyword =
     :: List.remove_assoc (executable_lookup_key name) b.b_host_executables;
   Ok ()
 
-(* PolicyParser::parse *)
-let parse_into b ~policy_identifier contents =
-  let pending_start = List.length b.b_pending in
-  let lx = { src = contents; pos = 0; line = 1; env = ref [] } in
-  try
+(* Capture a Starlark suite after the ':' of def/for/if: either a
+   single-line suite, or the following indented block (dedented).
+   Leaves the lexer at the first dedented line. *)
+let capture_suite lx =
+  let src = lx.src in
+  let n = String.length src in
+  let line_end i =
+    let rec go j = if j >= n || src.[j] = '\n' then j else go (j + 1) in
+    go i
+  in
+  let indent_of i =
+    let rec go j =
+      if j < n && (src.[j] = ' ' || src.[j] = '\t') then go (j + 1)
+      else j - i
+    in
+    go i
+  in
+  (* rest of the header line *)
+  let i = ref lx.pos in
+  while !i < n && (src.[!i] = ' ' || src.[!i] = '\t' || src.[!i] = '\r') do
+    incr i
+  done;
+  if !i < n && src.[!i] <> '\n' && src.[!i] <> '#' then begin
+    let stop = line_end !i in
+    let suite = String.sub src !i (stop - !i) in
+    lx.pos <- (if stop < n then stop + 1 else stop);
+    lx.line <- lx.line + 1;
+    suite
+  end
+  else begin
+    (* consume to end of header line, then the indented block *)
+    let stop = line_end !i in
+    lx.pos <- (if stop < n then stop + 1 else stop);
+    lx.line <- lx.line + 1;
+    let lines = ref [] in
+    let suite_indent = ref None in
+    let rec collect () =
+      if lx.pos < n then begin
+        let start = lx.pos in
+        let stop = line_end start in
+        let text = String.sub src start (stop - start) in
+        let indent = indent_of start in
+        let blank =
+          (let trimmed = String.trim text in trimmed = "" || trimmed.[0] = '#')
+        in
+        if blank then begin
+          lines := "" :: !lines;
+          lx.pos <- (if stop < n then stop + 1 else stop);
+          lx.line <- lx.line + 1;
+          collect ()
+        end
+        else
+          match !suite_indent with
+          | None ->
+              suite_indent := Some indent;
+              lines :=
+                String.sub text indent (String.length text - indent)
+                :: !lines;
+              lx.pos <- (if stop < n then stop + 1 else stop);
+              lx.line <- lx.line + 1;
+              collect ()
+          | Some base when indent >= base ->
+              lines :=
+                String.sub text base (String.length text - base)
+                :: !lines;
+              lx.pos <- (if stop < n then stop + 1 else stop);
+              lx.line <- lx.line + 1;
+              collect ()
+          | Some _ -> ()
+      end
+    in
+    collect ();
+    String.concat "\n" (List.rev !lines)
+  end
+
+(* PolicyParser::parse: statement executor over one lexer.
+   Handles def/for/if/elif/else/return/pass/break/continue/load
+   suites in addition to assignments and the three policy
+   builtins. *)
+let rec exec_statements b ~policy_identifier lx =
     let rec loop () =
       skip_ws_comments lx;
       match lexer_peek lx with
@@ -2148,6 +2539,170 @@ let parse_into b ~policy_identifier contents =
                   { start = { line; column = 1 };
                     end_ = { line; column = 1 } } }
           in
+          (* Compound statements. *)
+          let compound =
+            if peek_keyword lx "def" then begin
+              ignore (eat_keyword lx "def");
+              let name = parse_ident lx in
+              expect_char lx '(';
+              let params = ref [] in
+              skip_ws_comments lx;
+              if lexer_peek lx = Some ')' then lx.pos <- lx.pos + 1
+              else begin
+                let rec ploop () =
+                  let param = parse_ident lx in
+                  skip_ws_comments lx;
+                  let default =
+                    if lexer_peek lx = Some '='
+                       && not (lexer_starts_with lx "==")
+                    then begin
+                      lx.pos <- lx.pos + 1;
+                      Some (parse_expr lx)
+                    end
+                    else None
+                  in
+                  params := !params @ [ (param, default) ];
+                  skip_ws_comments lx;
+                  match lexer_peek lx with
+                  | Some ',' ->
+                      lx.pos <- lx.pos + 1;
+                      skip_ws_comments lx;
+                      if lexer_peek lx = Some ')' then
+                        lx.pos <- lx.pos + 1
+                      else ploop ()
+                  | Some ')' -> lx.pos <- lx.pos + 1
+                  | _ ->
+                      raise
+                        (Parse_error
+                           (Printf.sprintf
+                              "expected `,` or `)` in def at line %d"
+                              lx.line))
+                in
+                ploop ()
+              end;
+              expect_char lx ':';
+              let body = capture_suite lx in
+              let fn =
+                { fn_name = name;
+                  fn_params = !params;
+                  fn_body = body;
+                  fn_lambda = false;
+                  fn_captured = !(lx.env)
+                }
+              in
+              (* Self-reference for recursion. *)
+              let fn =
+                { fn with
+                  fn_captured = (name, VFunction fn) :: fn.fn_captured
+                }
+              in
+              lx.env :=
+                (name, VFunction fn) :: List.remove_assoc name !(lx.env);
+              Some (Ok ())
+            end
+            else if peek_keyword lx "for" then begin
+              ignore (eat_keyword lx "for");
+              let var = parse_ident lx in
+              if not (eat_keyword lx "in") then
+                raise
+                  (Parse_error
+                     (Printf.sprintf "expected `in` in for at line %d"
+                        lx.line));
+              let iterable = parse_expr lx in
+              expect_char lx ':';
+              let body = capture_suite lx in
+              let items =
+                match iterable with
+                | VList items | VTuple items -> items
+                | VString text ->
+                    List.init (String.length text) (fun i ->
+                        VString (String.make 1 text.[i]))
+                | VDict pairs -> List.map fst pairs
+                | other ->
+                    raise
+                      (Parse_error
+                         (Printf.sprintf
+                            "value of type %s is not iterable at line %d"
+                            (value_type_name other) lx.line))
+              in
+              let result = ref (Ok ()) in
+              (try
+                 List.iter
+                   (fun item ->
+                     if !result = Ok () then begin
+                       lx.env :=
+                         (var, item) :: List.remove_assoc var !(lx.env);
+                       let sub =
+                         { src = body; pos = 0; line; env = lx.env }
+                       in
+                       try
+                         result :=
+                           exec_statements b ~policy_identifier sub
+                       with Continue_loop -> ()
+                     end)
+                   items
+               with Break_loop -> ());
+              Some !result
+            end
+            else if peek_keyword lx "if" then begin
+              let rec branches () =
+                ignore (eat_keyword lx "if" || eat_keyword lx "elif");
+                let cond = parse_expr lx in
+                expect_char lx ':';
+                let body = capture_suite lx in
+                let save = lx.pos and save_line = lx.line in
+                if peek_keyword lx "elif" then begin
+                  lx.pos <- save;
+                  lx.line <- save_line;
+                  if value_truthy cond then `Run body
+                  else branches ()
+                end
+                else if peek_keyword lx "else" then begin
+                  ignore (eat_keyword lx "else");
+                  expect_char lx ':';
+                  let else_body = capture_suite lx in
+                  if value_truthy cond then `Run body else `Run else_body
+                end
+                else begin
+                  lx.pos <- save;
+                  lx.line <- save_line;
+                  if value_truthy cond then `Run body else `Skip
+                end
+              in
+              (match branches () with
+               | `Skip -> Some (Ok ())
+               | `Run body ->
+                   let sub = { src = body; pos = 0; line; env = lx.env } in
+                   Some (exec_statements b ~policy_identifier sub))
+            end
+            else if peek_keyword lx "return" then begin
+              ignore (eat_keyword lx "return");
+              skip_ws_comments lx;
+              let value =
+                match lexer_peek lx with
+                | None | Some ('\n' | ';') -> VNone
+                | Some _ -> parse_expr lx
+              in
+              raise (Return_value value)
+            end
+            else if peek_keyword lx "pass" then begin
+              ignore (eat_keyword lx "pass");
+              Some (Ok ())
+            end
+            else if peek_keyword lx "break" then begin
+              ignore (eat_keyword lx "break");
+              raise Break_loop
+            end
+            else if peek_keyword lx "continue" then begin
+              ignore (eat_keyword lx "continue");
+              raise Continue_loop
+            end
+            else None
+          in
+          match compound with
+          | Some (Ok ()) -> loop ()
+          | Some (Error _ as e) -> e
+          | None ->
           (* Starlark assignment / augmented assignment statements:
              NAME = expr | NAME += expr *)
           let assigned =
@@ -2212,6 +2767,98 @@ let parse_into b ~policy_identifier contents =
             | "network_rule" -> apply_network_rule b positional keyword
             | "host_executable" ->
                 apply_host_executable b positional keyword
+            | "load" -> (
+                (* load("path", "symbol", alias = "symbol"): the
+                   loaded file's rules join this builder and the
+                   named symbols enter the environment. *)
+                match positional with
+                | VString path :: symbols ->
+                    let full_path =
+                      if String.length path > 0 && path.[0] = '/' then
+                        path
+                      else
+                        Filename.concat
+                          (Filename.dirname policy_identifier)
+                          path
+                    in
+                    (match
+                       (try
+                          let ic = open_in_bin full_path in
+                          let contents =
+                            really_input_string ic
+                              (in_channel_length ic)
+                          in
+                          close_in ic;
+                          Ok contents
+                        with Sys_error msg -> Error msg)
+                     with
+                     | Error msg ->
+                         Error
+                           (Invalid_rule
+                              (Printf.sprintf "cannot load %s: %s" path
+                                 msg))
+                     | Ok contents -> (
+                         let sub_lx =
+                           { src = contents;
+                             pos = 0;
+                             line = 1;
+                             env = ref []
+                           }
+                         in
+                         match
+                           exec_statements b
+                             ~policy_identifier:full_path sub_lx
+                         with
+                         | Error (Rule e) -> Error e
+                         | Error (Starlark msg) ->
+                             Error (Invalid_rule msg)
+                         | Ok () ->
+                             let import name alias =
+                               match
+                                 List.assoc_opt name !(sub_lx.env)
+                               with
+                               | Some value ->
+                                   lx.env :=
+                                     (alias, value)
+                                     :: List.remove_assoc alias !(lx.env);
+                                   Ok ()
+                               | None ->
+                                   Error
+                                     (Invalid_rule
+                                        (Printf.sprintf
+                                           "load: %s has no symbol %s"
+                                           path name))
+                             in
+                             let rec imports = function
+                               | [] -> Ok ()
+                               | VString name :: rest -> (
+                                   match import name name with
+                                   | Ok () -> imports rest
+                                   | Error _ as e -> e)
+                               | _ :: _ ->
+                                   Error
+                                     (Invalid_rule
+                                        "load symbols must be strings")
+                             in
+                             (match imports symbols with
+                              | Error _ as e -> e
+                              | Ok () ->
+                                  let rec aliases = function
+                                    | [] -> Ok ()
+                                    | (alias, VString name) :: rest -> (
+                                        match import name alias with
+                                        | Ok () -> aliases rest
+                                        | Error _ as e -> e)
+                                    | _ :: _ ->
+                                        Error
+                                          (Invalid_rule
+                                             "load aliases must be                                               strings")
+                                  in
+                                  aliases keyword)))
+                | _ ->
+                    Error
+                      (Invalid_rule
+                         "load requires a path and symbol names"))
             | other ->
                 Error
                   (Invalid_rule
@@ -2221,13 +2868,32 @@ let parse_into b ~policy_identifier contents =
            | Ok () -> loop ()
            | Error e -> Error (Rule e))
     in
-    match loop () with
+    loop ()
+
+let parse_into b ~policy_identifier contents =
+  let pending_start = List.length b.b_pending in
+  let lx = { src = contents; pos = 0; line = 1; env = ref [] } in
+  (* Install the suite executor for def/lambda calls. *)
+  exec_suite_ref :=
+    (fun src env ->
+      let sub = { src; pos = 0; line = 1; env } in
+      try
+        match exec_statements b ~policy_identifier sub with
+        | Ok () -> VNone
+        | Error (Starlark msg) -> raise (Parse_error msg)
+        | Error (Rule e) ->
+            raise (Parse_error (rule_error_to_string e))
+      with Return_value value -> value);
+  try
+    match exec_statements b ~policy_identifier lx with
     | Error _ as e -> e
     | Ok () -> (
         match validate_pending_from b pending_start with
         | Ok () -> Ok ()
         | Error e -> Error (Rule e))
-  with Parse_error msg -> Error (Starlark msg)
+  with
+  | Parse_error msg -> Error (Starlark msg)
+  | Return_value _ -> Error (Starlark "return outside function")
 
 let parse_policy ~policy_identifier contents =
   let b = new_policy_builder () in

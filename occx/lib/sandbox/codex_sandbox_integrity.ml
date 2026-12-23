@@ -14,12 +14,13 @@
    to the protocol line (CONTRACT section 1); [fs_policy] below is
    the entry/root projection this track consumes (entries for glob
    denials, writable roots as resolve_for_enforcement produces).
-   STUB(protocol permissions.rs ReadDenyMatcher): glob matching here
-   is the local-path subset (double-star / star / question over path components);
-   symbolic-root expansion and scan limits stay protocol-side.
-   STUB(spawn.rs): the async PTY/pipe spawn itself is the tools line
-   (ococ pty_stubs/spawn_stubs engine shape); backend selection,
-   request types and error wording are transcribed here.
+   ReadDenyMatcher symbolic-root expansion + fail-closed
+   prepared matcher: Codex_sandbox_longtail; glob matching here
+   is the local-path subset (double-star / star / question over
+   path components). spawn.rs PTY/pipe spawn:
+   Codex_sandbox_longtail (ococ pty_stubs/spawn_stubs engine
+   shape); backend selection, request types and error wording
+   are transcribed here.
    ococ reuse: none applicable -- ococ has no sandbox integrity
    checker or terminal-query responder (permission.ml is the
    approval popup, CONTRACT section 9). *)
@@ -485,19 +486,18 @@ let spawn_tracing_name = "codex.process.spawn"
 
 (* macOS seatbelt: profile generation + sandbox-exec invocation is
    macOS-only; registered here so the surface is not lost.
-   STUB(sandboxing/src/seatbelt.rs): create_seatbelt_command_args,
-   seatbelt policy text (deny default, file-read/write roots,
-   network), seatbelt_credential_files.rs projection,
-   seatbelt_daemon.rs socket masking, seatbelt_scratch.rs scratch
-   dir handling. *)
+   create_seatbelt_command_args, seatbelt policy text,
+   credential-file protection, daemon socket masking and
+   scratch handling are transcribed as types/policy shapes in
+   Codex_seatbelt_windows (P2 platform execution registered). *)
 let seatbelt_executable = "/usr/bin/sandbox-exec"
 let seatbelt_platform_deferred = "macOS P2 (OCCX-057)"
 
 (* Windows: restricted-token + MXC backends are Windows-only.
-   STUB(sandboxing/src/windows.rs, windows_mxc.rs): session spawn,
-   filesystem overrides application, proxy settings mode.
-   Error wording on non-Windows hosts is transcribed in
-   [spawn_backend_of_request] above. *)
+   Filesystem-overrides decision, proxy routing and MXC
+   surface are transcribed in Codex_seatbelt_windows; session
+   spawn is P2 platform execution. Error wording on
+   non-Windows hosts is in [spawn_backend_of_request] above. *)
 let windows_platform_deferred = "Windows P2 (OCCX-058)"
 
 (* bwrap crate (codex-rs/bwrap): the bundled bubblewrap binary is

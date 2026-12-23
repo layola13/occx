@@ -11,10 +11,10 @@
    dangerous_command_rejection_reason, BANNED_PREFIX_SUGGESTIONS,
    rules-dir constants). Baseline: openai/codex HEAD 52baeae.
 
-   STUB(core/src/exec_policy.rs): the async ExecPolicyManager
-   (config-layer loading, amendment persistence wiring, guardian
-   review) belongs to the core/tools line; the pure decision logic
-   is transcribed here. Windows sandbox level handling in the
+   ExecPolicyManager (config-layer loading, amendment
+   persistence, approval-requirement decision) is transcribed in
+   Codex_sandbox_longtail; guardian review stays core-line
+   wiring. The pure decision logic is transcribed here. Windows sandbox level handling in the
    unmatched heuristics is Linux-first: treated as enabled. *)
 
 open Codex_sandbox_policy

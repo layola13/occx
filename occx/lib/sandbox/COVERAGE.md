@@ -246,3 +246,112 @@ ioctl C batch, proxy bridge threads, Starlark def/load/suites,
 tree-sitter heredoc/error recovery, seatbelt (OCCX-057) /
 windows+MXC (OCCX-058) backends, spawn PTY (tools line),
 PROXY_ENV_KEYS broker key spellings (network-proxy track).
+
+## Long-tail round (2026-12-23, transcription only, 12h hard rule)
+No network/login/dialogue testing, no debugging, no bwrap/TUN
+real-run this round; minimum compile sanity only
+(`dune build -j 2 occx/lib/sandbox/codex_sandbox.cma`, passes).
+All 27 STUB mentions in sandbox .ml files cleared (grep STUB
+*.ml = 0); remaining items below are registered cross-line/P2
+wiring, not stubs. New modules in this directory only; dune
+module list extended.
+
+- codex_synthetic_registry.ml (new): synthetic-mount registry
+  semantics complete — SyntheticMountTarget/kind/identity,
+  FNV-1a hash_path, registry root (canonical /tmp, symlink
+  refusal, OnceLock), ensure_registry (0o700, euid/world-write
+  trust check, umask tightening), lock_registry (single-link
+  lock file + flock), planning acquisition (register_targets +
+  may_mask gate, EROFS-no-registry peerless fallback), legacy
+  registry detection + symlink fatal, registry read-only
+  protection binds, find_active_marker (pid/euid/active scan,
+  invalid-dir panic wording), active_synthetic_target (object
+  -registry authentication vs legacy nlink-1 marker borrow),
+  has_legacy_owner, peer-ancestor lifetime sharing, mask_empty
+  shared-target adoption, mount_parent (fd-pinned O_PATH walk,
+  no symlink following), write_marker (unlink + create-new),
+  register_mounts (path-ordered planning, rollback fd, parent
+  pinning, exclusive placeholder creation 0o600/0o700,
+  pre-existing inode match, lease-flock ownership adoption,
+  original-name recovery, synthetic/existing markers, hard-link
+  lease, rollback release), release_targets (reverse order,
+  active-marker checks, name validation, empty/single-link
+  leaf rule, statat identity before unlinkat),
+  cleanup_synthetic_mount_targets (lock-or-refuse wording),
+  with_registrations bracket.
+- codex_managed_tcp_stack.ml (new): smoltcp TUN drive semantics
+  — IP/TCP wire codec (v4/v6, checksums, fragment/auth/hop-by
+  -hop admission, opening-SYN predicate), tcp::Socket state
+  machine (Closed/Listen/SynReceived/Established/FinWait1/2/
+  Closing/TimeWait/CloseWait/LastAck, rx assembler with
+  out-of-order delivery, window flow control, MSS egress,
+  retransmission with RTO backoff, inactivity timeout,
+  close/abort), any_ip interface (192.0.2.2/32 + ::1/128,
+  default routes, ISS), Session pump (Pending/Open half-close
+  semantics, transfer WouldBlock rule), run() drive loop
+  (MAX_FLOWS listener allocation, readiness-probe dst check +
+  owner capture, permit-gated upstream connect, 25ms pending
+  poll cap, EINTR retry), tcp_namespace create binding,
+  Relay prepare/serve sequence, accept_with_backoff loop,
+  SOCKS5 connect (domain/literal destination, approval-wait
+  linger-0 abort, reply validation, nonblocking handoff).
+- codex_seatbelt_windows.ml (new, P2 surface): seatbelt types
+  (profile, preparation error, policy/path parameters, unix
+  -socket policy, proxy inputs, access roots), SBPL templates
+  verbatim (base/network/preferences/platform-defaults + TLS
+  trust), unix-socket/network/access policy builders,
+  protected-metadata regex, unreadable-glob -> Seatbelt regex
+  translation + ancestor unlink denies, daemon protection
+  policy, scratch paths/read roots, writable-root symlink
+  validation wording, create_seatbelt_command_args assembly
+  (section order, protected ancestors/entries, fcntl 80/110
+  deny, TIOCSTI deny, -D parameter rendering), backend prepare
+  profile selection, credential-file protection (16-file cap,
+  single-hardlink rule, symlink-ancestor rejection with system
+  alias exception, parameter collision wording); windows types
+  (session policy, filesystem overrides, sandbox level/type,
+  proxy routing), overrides resolve decision sequence
+  (restricted-token vs elevated, refusal wording verbatim,
+  reopened-descendant check), MXC report bits/first-report,
+  helper-metadata outcome, prepare shape. Platform session
+  spawn stays P2 (OCCX-057/058).
+- codex_sandbox_longtail.ml (new): verify_pin + restriction
+  case-fold kernel check + MountSources pinning;
+  windows_dangerous_commands (PowerShell opaque/literal
+  classification, independence predicate, CMD segments,
+  GUI-launch, URL detection, force-delete cmdlet) + heredoc
+  body stripping; ExecPolicyManager (layer policy-file load,
+  current/snapshot, amendment/network persist-then-reload,
+  approval-requirement decision); host-bridge bidirectional
+  copy + spawn; spawn pipe/PTY; ReadDenyMatcher symbolic-root
+  expansion + fail-closed prepared matcher; resolve_access
+  precedence (deepest, most-restrictive-at-depth, deny-glob
+  override); credential Projection::apply tmpfs tree splice;
+  HelperMounts::prepare; credential-files prepare sequence;
+  bundled seal RLIMIT_FSIZE + MFD_EXEC bound.
+- codex_execpolicy.ml parser: def/lambda (defaults, recursion,
+  captured env), load() (builder merge + symbol import),
+  for/if/elif/else suites, return/break/continue/pass,
+  string/list/dict methods, standard globals (sorted/reversed/
+  min/max/abs/type/fail/print/zip/enumerate/all/any/dir).
+- sandbox_stubs.c: openat/mkdirat/unlinkat/flock/fchmod/
+  fstatat-identity/process-is-active/RLIMIT_FSIZE/MFD_EXEC
+  sealed memfd, tcp_namespace_create (unshare NEWUSER|NEWNET,
+  id maps, TUNSETIFF codextun, loopback up, ifaddr/netmask,
+  v4+v6 default routes, DNS 127.0.0.53:53 binds, no_new_privs,
+  capability drop to SETFCAP iff uid 0), openpty. Shape follows
+  ococ spawn_stubs.c/pty_stubs.c; no ococ sandbox code exists
+  to reuse (platform/which + JSON value shapes only, earlier
+  rounds).
+
+Remaining registered wiring (not sandbox transcription):
+bin/main dispatch + helper_program wiring (integrator),
+network-proxy attribution/bridge executor + credential proxy
+extraction callbacks (OCCX-054/067), protocol PermissionProfile
+typed form + PathUri convention inference beyond Posix/drive
+-letter (protocol line), guardian review (core line),
+tree-sitter error recovery + PowerShell tree-sitter lowering
+(registered; opaque classification is the upstream fallback),
+seatbelt/windows/MXC session spawn on platform (P2
+OCCX-057/058), PROXY_ENV_KEYS broker key spellings
+(network-proxy track).

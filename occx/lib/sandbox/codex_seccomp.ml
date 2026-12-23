@@ -365,7 +365,7 @@ let apply_to_current_thread policy ~managed_network ~proxy_routing
   | None -> ()
   | Some mode -> apply_mode ~dangerously_allow_all_unix_sockets mode
 
-(* Kept for first-pass callers: really installs now (was STUB). *)
+(* Kept for first-pass callers: really installs. *)
 let apply filter =
   try
     set_no_new_privs ();

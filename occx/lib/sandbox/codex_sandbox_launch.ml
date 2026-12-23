@@ -12,12 +12,12 @@
    PermissionProfile typed form is the protocol line's (CONTRACT
    section 1); [additional_permissions]/[fs_entry] here are the
    entry-level projection the transforms operate on.
-   STUB(protocol permissions.rs): resolve_access precedence is the
-   deepest covering path entry (deny glob matcher from
-   codex_sandbox_integrity); symbolic-root materialization beyond
-   :root/:workspace_roots/:tmpdir/:slash_tmp and PathUri convention
-   inference are protocol-side. Windows/macOS arms of launch.rs
-   are registered (P2), Linux arm transcribed.
+   resolve_access precedence (deepest covering entry, most
+   restrictive at equal depth, deny-glob override, symbolic
+   roots) is transcribed in Codex_sandbox_longtail; PathUri
+   convention inference beyond Posix/drive-letter stays
+   protocol-side. Windows/macOS arms of launch.rs are in
+   Codex_seatbelt_windows (P2), Linux arm transcribed here.
    ococ reuse: none applicable (no permission-profile algebra in
    ococ; permission.ml is the approval popup). *)
 
@@ -282,7 +282,8 @@ let glob_static_prefix_path pattern context =
       Some
         (if is_absolute pattern then pattern else join context.cwd pattern)
 
-(* resolve_access, deepest covering entry (see header STUB). *)
+(* resolve_access, deepest covering entry (full precedence in
+   Codex_sandbox_longtail.resolve_access). *)
 let resolve_access entries path context =
   let covering =
     List.filter_map

@@ -5,7 +5,9 @@
   codex_approval codex_sandbox_manager codex_domain_matcher
   codex_linux_sandbox codex_sandbox_integrity
   codex_linux_mounts_extra codex_linux_proxy_extra
-  codex_sandbox_launch)
+  codex_sandbox_launch codex_synthetic_registry
+  codex_managed_tcp_stack codex_seatbelt_windows
+  codex_sandbox_longtail)
  (libraries unix)
  (foreign_stubs
   (language c)

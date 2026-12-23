@@ -12,15 +12,12 @@
    (PROXY_ATTRIBUTION_TOKEN_ENV_KEY). Baseline: openai/codex
    HEAD 52baeae.
 
-   STUB(managed_tcp_stack.rs run): the smoltcp interface/socket-set
-   drive loop itself (no smoltcp in OCaml; TUN fd + packet
-   admission + session state machine are transcribed, the TCP
-   state machine is registered). STUB(tcp_namespace.rs create):
-   unshare/TUN ioctl sequence needs the C-stub batch registered in
-   COVERAGE.md; constants, id-map text and capability decision are
-   transcribed. STUB(proxy_routing.rs bridges): thread spawn +
-   bidirectional copy are executor wiring; planning, spec codec,
-   handoff validation and slot policy are transcribed.
+   managed_tcp_stack.rs run (smoltcp interface/socket-set drive
+   loop + TCP state machine), tcp_namespace.rs create
+   (unshare/TUN ioctl C batch), and proxy_routing.rs bridge
+   spawn + bidirectional copy are transcribed in
+   Codex_managed_tcp_stack / Codex_sandbox_longtail; planning,
+   spec codec, handoff validation and slot policy are here.
    No network testing this round (user hard rule 2026-12-23).
    ococ reuse: C stub shape from ococ lib/spawn_stubs.c; ococ
    sqrequest proxy handling carries opencode semantics and is not

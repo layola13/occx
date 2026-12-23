@@ -10,13 +10,11 @@
    to the protocol line (CONTRACT section 1); here transforms run
    on the SandboxPolicy-level shape this track owns, and the
    profile-JSON string is passed through opaquely exactly as
-   sandboxing/src/linux.rs emits it. STUB(sandboxing/src/
-   launch.rs + linux_policy.rs): helper-policy binding/encoding
-   (cwd identity, implicit tmpdir, credential files) needs the
-   protocol line's PermissionProfile; the argv order and flag
-   spellings are transcribed. STUB(seatbelt.rs/windows.rs):
-   macOS/Windows backends are P2 (PLAN 8-7); types + error
-   wording only. ococ reuse: none applicable -- ococ has no
+   sandboxing/src/linux.rs emits it. launch.rs + linux_policy.rs
+   helper-policy binding/encoding is transcribed in
+   Codex_sandbox_launch; argv order and flag spellings are here.
+   seatbelt.rs/windows.rs types + policy shapes are in
+   Codex_seatbelt_windows (P2 platform execution, PLAN 8-7). ococ reuse: none applicable -- ococ has no
    sandbox manager (permission.ml is the approval popup, a
    different surface; CONTRACT section 9 hybrid gate). *)
 
@@ -433,8 +431,8 @@ type spawn_options = {
   stderr_pipe : bool;
 }
 
-(* STUB(spawn.rs): PTY/process spawn belongs to the tools line
-   (ococ pty_stubs engine); this track only transforms argv. *)
+(* spawn.rs PTY/pipe spawn: Codex_sandbox_longtail (ococ
+   pty_stubs engine shape); this module transforms argv. *)
 
 (* ---- seatbelt.rs / windows.rs surface (P2, PLAN 8-7) ---- *)
 
@@ -445,6 +443,6 @@ type windows_sandbox_filesystem_overrides = {
   write_roots : string list;
 }
 
-(* STUB(sandboxing/src/seatbelt.rs, windows.rs, windows_mxc.rs):
-   profile generation is macOS/Windows-only; Linux-first pass
-   keeps the surface and error wording above. *)
+(* seatbelt.rs/windows.rs/windows_mxc.rs profile generation:
+   Codex_seatbelt_windows (types + policy shapes, P2); surface
+   and error wording above. *)

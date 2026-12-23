@@ -38,10 +38,12 @@
    COVERAGE.md "Integrator wiring"); everything after that dispatch
    is [run_main] here, which never returns.
 
-   Remaining STUBs: synthetic-mount registry + concurrent cleanup,
-   sealed bundled-bwrap exec, credential-file projection,
-   daemon/helper socket mounts, managed-proxy bridges and the
-   transparent-TCP TUN stack (network-proxy track, OCCX-054/067).
+   Synthetic-mount registry + concurrent cleanup:
+   Codex_synthetic_registry. Sealed bundled-bwrap exec,
+   credential-file projection, daemon/helper socket mounts:
+   Codex_linux_mounts_extra + Codex_sandbox_longtail.
+   Managed-proxy bridges and the transparent-TCP TUN stack:
+   Codex_managed_tcp_stack (OCCX-054/067 wiring).
    Domain allow/deny matching itself is transcribed in
    Codex_domain_matcher. ococ reuse: process spawn/signal shapes
    follow ococ spawn engine conventions; JSON value shape follows

@@ -8,12 +8,12 @@
    substitutions. The tokeniser below mirrors that node walk:
    dynamic words and redirections are omitted, non-literal heads
    ($cmd) do not match, plain word-only sequences are validated
-   separately. STUB(bash.rs): tree-sitter error recovery / heredoc
-   bodies are registered in COVERAGE.md.
-   STUB(shell-command/src/command_safety/
-   windows_dangerous_commands.rs): Windows/PowerShell rules are out
-   of scope for the Linux-first pass; the platform type and entry
-   points keep upstream shape and return None on Posix. *)
+   separately. Heredoc bodies are stripped before the walk
+   (Codex_sandbox_longtail.strip_heredoc_bodies); tree-sitter
+   error recovery is registered in COVERAGE.md.
+   windows_dangerous_commands.rs (PowerShell/CMD/GUI-launch
+   rules) is transcribed in Codex_sandbox_longtail; the platform
+   type and entry points here keep upstream shape. *)
 
 type platform = Posix | Windows
 
@@ -333,9 +333,9 @@ let parse_shell_lc_plain_commands command =
    Dynamic words and redirections are omitted. This is suitable
    for identifying dangerous literal commands, but must not be
    used to prove that a command is safe.
-   STUB(bash.rs tree-sitter): no tree-sitter-bash in OCaml; the
-   tokeniser above mirrors the node-walk semantics for the
-   constructs registered in COVERAGE.md. *)
+   No tree-sitter-bash in OCaml; the tokeniser above mirrors
+   the node-walk semantics for the constructs registered in
+   COVERAGE.md. *)
 let parse_shell_lc_literal_commands command =
   match extract_bash_command command with
   | None -> None
@@ -360,7 +360,8 @@ let rec dangerous_command_match_with_depth command wrapper_depth platform =
                   platform)
               commands
         | None ->
-            (* STUB(windows_dangerous_commands.rs): Windows check. *)
+            (* Windows check: Codex_sandbox_longtail
+               .is_dangerous_command_windows. *)
             None)
 
 and dangerous_command_match_for_exec command wrapper_depth platform =
