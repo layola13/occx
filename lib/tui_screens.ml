@@ -4134,38 +4134,52 @@ let format_reset ?(now_ms = Unix.gettimeofday () *. 1000.) ms =
         else day_text ^ ", " ^ time
 
 (* util/usage-limits.ts field scans over the raw response body:
-   a quoted field name, colon, quoted value; first match wins *)
-let body_string_field body name =
+   quoted name, \s*, colon, \s*, quoted non-empty value --
+   \s is the full JS whitespace set
+   (NBSP, ideographic space, FEFF, ...), not ASCII alone. Every
+   match in scan order: a caller whose pattern carries its own
+   value shape (goLimitLink org_/wrk_ word chars) skips a value
+   that does not fit and the regex engine moves on to the next
+   field, while refusalReset/goLimitName take the first match. *)
+let body_string_fields body name =
   match body with
-  | None -> None
+  | None -> []
   | Some body ->
       let needle = "\"" ^ name ^ "\"" in
       let n = String.length body and m = String.length needle in
-      let is_space c = List.mem c [ ' '; '\t'; '\n'; '\r'; '\011'; '\012' ] in
-      let rec scan i =
-        if i + m > n then None
-        else if String.sub body i m <> needle then scan (i + 1)
+      let skip_space j =
+        let j = ref j in
+        let continue = ref true in
+        while !continue && !j < n do
+          let cp, step = Tui_util.decode body !j in
+          if Tui_util.is_js_whitespace cp then j := !j + step
+          else continue := false
+        done;
+        !j
+      in
+      let rec scan i acc =
+        if i + m > n then List.rev acc
+        else if String.sub body i m <> needle then scan (i + 1) acc
         else
-          let j = ref (i + m) in
-          while !j < n && is_space body.[!j] do
-            incr j
-          done;
-          if !j >= n || body.[!j] <> ':' then scan (i + 1)
-          else begin
-            incr j;
-            while !j < n && is_space body.[!j] do
-              incr j
-            done;
-            if !j >= n || body.[!j] <> '"' then scan (i + 1)
+          let j = skip_space (i + m) in
+          if j >= n || body.[j] <> ':' then scan (i + 1) acc
+          else
+            let j = skip_space (j + 1) in
+            if j >= n || body.[j] <> '"' then scan (i + 1) acc
             else
-              let start = !j + 1 in
+              let start = j + 1 in
               match String.index_from_opt body start '"' with
               | Some stop when stop > start ->
-                  Some (String.sub body start (stop - start))
-              | _ -> scan (i + 1)
-          end
+                  scan (stop + 1)
+                    (String.sub body start (stop - start) :: acc)
+              | _ -> scan (i + 1) acc
       in
-      scan 0
+      scan 0 []
+
+let body_string_field body name =
+  match body_string_fields body name with
+  | first :: _ -> Some first
+  | [] -> None
 
 (* util/usage-limits.ts refusalReset: Console names it resetsAt in
    every protocol's error envelope *)
@@ -4176,10 +4190,14 @@ let refusal_reset_ms body =
 let go_limit_name body = body_string_field body "limitName"
 
 let go_limit_link body =
-  match body_string_field body "workspace" with
-  | Some workspace when Schema_contracts.go_workspace_valid workspace ->
-      "https://opencode.ai/console/" ^ workspace ^ "/go"
-  | _ -> "https://opencode.ai/console"
+  (* the org_/wrk_ shape is inside the regex, so an earlier
+     workspace value that does not fit does not end the scan *)
+  match
+    List.find_opt Schema_contracts.go_workspace_valid
+      (body_string_fields body "workspace")
+  with
+  | Some workspace -> "https://opencode.ai/console/" ^ workspace ^ "/go"
+  | None -> "https://opencode.ai/console"
 
 let limit_notice ?now_ms ?workspace_name ?(from_console = false)
     ?(served = false) ?(key = "/models") ~model_name ~base_ms
