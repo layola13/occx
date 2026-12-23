@@ -26,7 +26,11 @@
   codex_generated_python
   codex_sdk_types
   codex_json_schema
-  codex_schema_semantics))
+  codex_schema_semantics
+  codex_precomputed_payload
+  codex_pattern_ecma
+  codex_record_codecs
+  codex_sdk_surface))
 
 (executable
  (name codex_protocol_selfcheck)

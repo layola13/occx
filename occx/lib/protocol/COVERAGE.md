@@ -1259,3 +1259,132 @@ Remaining long tail (honest list):
   sdk/typescript tests remain untranscribed.
 None verified beyond compile sanity (hard rule until
 2026-12-24 07:36 CST).
+
+## Round 10 (T2 protocol): precomputed payload + record codecs + pydantic wording + ECMA pattern + ts_number retype + SDK tests
+
+New modules codex_precomputed_payload (1,708 lines) +
+codex_pattern_ecma (753) + codex_record_codecs (2,296) +
+codex_sdk_surface (131) = 4,888 new lines, dune module list
++4. `dune build -j 2 occx/lib/protocol` OK (compile sanity
+only; hard rule until 2026-12-24 07:36 CST, no network/
+login/dialogue testing, no debugging; TMPDIR was a
+protocol-local temp dir, removed after, because /tmp tmpfs
+was 100% full with other tracks' build dirs). Only
+occx/lib/protocol/ touched; no commit/push.
+
+- [x] Precomputed payload deepening: zstd frame block
+  structure parsed header-only for both archives (stable
+  186,613 bytes / 50 compressed blocks, experimental
+  201,075 / 58, single frame, end offset == file size, no
+  skippable frames/checksum/epilogue; per-block offset,
+  last flag, type, block-size field, payload bytes) --
+  payloads still not decompressed (hard rule). On-disk
+  tree content registry: schema/typescript 851 files
+  (96 root + 754 v2 + 1 serde_json, 506,461 bytes, 9,656
+  lines) + schema/json 335 (37 root + 2 v1 + 296 v2,
+  4,374,588 bytes, 172,504 lines), per file kind/bytes/
+  lines, three SHA-256 digests (raw, collect_export_files_
+  recursive CRLF->LF normalization = exact archive byte
+  shape, read_file_bytes fixture normalization: .ts header
+  stripped + CR/CRLF->LF, .json canonicalize_json sorted
+  keys / sortable-array sort + pretty reserialize),
+  generated-header flag, declared export, re-export count,
+  imports. Decompress-and-compare semantics transcribed
+  executable: normalize_export / normalize_ts_fixture /
+  canonicalize_json (schema_array_item_sort_key rules,
+  compact-serialization tie-break) / compare_map
+  (Only_in_archive/Only_in_tree/Content_differs first-diff
+  byte/Identical, BTreeMap union order) / compare_payload
+  (internal map shape-only: stable generated-to-tempdir,
+  experimental empty), expected stable key sets from the
+  registry, write_precomputed_exports plan (field order
+  typescript/json_schema/internal_json_schema, zstd level
+  19, serialize/compress/write contexts verbatim),
+  schema_fixtures generation/env/files_recursive semantics
+  in module header (ensure_empty_dir, experimental writes
+  archive only, CODEX_APP_SERVER_SCHEMA_* env wording,
+  symlink-following walk, sorted results).
+- [x] Record-level codec constructors, batched generation:
+  849 TS types (root 95 / v2 753 / serde_json 1; shapes
+  record 558, literal_union 147, tagged_union 47, map 36,
+  union 22, literal 16, intersection 11, alias 10, array 2)
+  + 472 Python-only classes (base_model 457, root_model 8,
+  enum 6, open_enum 1) = 1,321 lazy named constructors in
+  (source, shape/kind) batches chunked at 128, each with
+  decode/encode executing typed per-field validation
+  recursing into nested record/union/enum/root codecs
+  (depth cap 64, recursion_loop wording), discriminated
+  union tag dispatch via variant_mappings payload types.
+- [x] Pydantic error wording per type: 70-entry catalog
+  (missing, extra_forbidden, model_type, dict/list/tuple/
+  set/frozenset_type, string_type/too_short/too_long/
+  pattern_mismatch, int_type/int_parsing/int_from_float/
+  int_parsing_size, float_type/float_parsing, bool_type/
+  bool_parsing, none_required, literal_error, enum,
+  union_tag_invalid/union_tag_not_found with expected-tags
+  rendering, greater/less_than(_equal), multiple_of,
+  too_short/too_long, value_error, assertion_error,
+  json_invalid/type, finite_number, recursion_loop, plus
+  url/uuid/date/datetime/decimal/complex/timezone/frozen/
+  argument family), template ctx rendering, lax-mode
+  coercion semantics (int/float/bool string parsing,
+  integral-float int, bool-as-int), ValidationError
+  display rendering (loc, msg [type=, input_value= py-repr,
+  input_type=], errors.pydantic.dev/2.13/v/{type} line;
+  pyproject pydantic>=2.12, uv.lock 2.13.4/core 2.46.4).
+- [x] Pattern engine ECMA completion (codex_pattern_ecma):
+  capturing/named groups, backreferences \1-\9 and
+  \k<name>, lookahead/lookbehind positive+negative, \b/\B
+  (ASCII word definition), \xHH \uHHHH \u{H...} \cX legacy
+  octal, negated class escapes inside classes, []/[^]
+  empty-class semantics, unicode property escapes
+  \p{...}/\P{...} (general categories, binary properties,
+  gc=/sc= forms for common scripts), flags i/m/s/u/y/g/d
+  parsing with duplicate/invalid wording, simple case
+  folding, multiline anchors, dotAll, sticky, captures in
+  match result. Round-9 subset engine unchanged.
+- [x] ts_number retyping semantics: migration contract for
+  the 11 fields (uint32 -> int64 range-checked x3, int64
+  x1, uint64 -> uint64_text source text x1, double ->
+  float x3, arbitrary_number source text x3), retyped
+  decode/encode via round-9 exact codec, float->retyped
+  refusing >2^53/non-integral loss, retyped->float exactness
+  check. Field types in codex_generated_schema still float
+  (integrator applies the migration).
+- [x] SDK samples/tests surface: 84 files registered
+  (ts samples 4, ts tests 18, py examples 35, py tests 23,
+  py docs 3, py notebooks 1) with imports, declared test
+  names (206 pytest def test_*, 95 jest it/test names),
+  classes, pytest fixtures/marks, jest modifiers, Codex/
+  Thread/Turn symbols, .method( call surface. Behaviour
+  stays with appserver/cli tracks, not executed.
+
+Reuse (iron rule): Codex_json.t (ococ lib/json.ml shape,
+source-text numbers exact), round-9 plans/presence
+semantics and utf8_decode/re_class_matches, round-8/9
+mapping tables and ts_number resolutions, zstd CLI-child
+pattern for bulk decode. ococ has no codex precomputed/
+pydantic/ECMA/SDK-test semantics; no dune dependency on
+the ococ library.
+
+Remaining long tail (honest list):
+- Precomputed payloads still not decompressed/compared
+  against the trees (compare semantics + registry digests
+  ready; execution is verification, deferred by hard rule).
+  Internal_json_schema contents unregistered (no on-disk
+  tree; shape/emptiness only).
+- Record codecs validate typed fields and recurse, but
+  encode does not re-validate nested typed values, union
+  smart-mode branch choice is first-match, and Field(ge=)
+  bounds from schema minimum are catalogued, not wired per
+  field (constraint not in plan field rows).
+- Pydantic wording for types absent from v2_all (url/uuid/
+  date/...) is catalog-only; input_value repr truncation
+  for very large inputs not modelled.
+- ECMA property tables are range approximations for major
+  categories/scripts; v-flag class set notation (&&, nested
+  classes) not implemented; upstream pattern count is 0.
+- ts_number OCaml field types remain float pending
+  integrator retype; SDK test/sample behaviour unexecuted.
+None verified beyond compile sanity (hard rule until
+2026-12-24 07:36 CST).
