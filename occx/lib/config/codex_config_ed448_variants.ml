@@ -66,7 +66,9 @@ let ed448_order_l_bn =
    returned as 57 little-endian bytes. *)
 let scalar_mod_l bytes =
   let l = Lazy.force ed448_order_l_bn in
-  let plain = B.bn_of_bytes_le bytes 24 in
+  (* 114-byte hash inputs need 31 limbs; 24 would truncate *)
+  let limbs = ((String.length bytes * 8) + 29) / 30 + 1 in
+  let plain = B.bn_of_bytes_le bytes limbs in
   B.bn_to_bytes_le (B.bn_reduce plain l) 57
 
 let scalar_lt_l bytes =

@@ -296,10 +296,10 @@ let shake256 ?(out_len = 32) input =
 
 (* ---------- Ed448 verify (RFC 8032 5.2) ---------- *)
 
-(* Curve: -x^2 + y^2 = 1 + d x^2 y^2, d = -39081 mod p.
-   Extended coordinates (X, Y, Z, T), a = -1 addition
-   formulas (Hisil et al.), as in the carried Ed25519 body
-   shape. *)
+(* Curve: x^2 + y^2 = 1 + d x^2 y^2, d = -39081 mod p
+   (RFC 8032 5.2: Ed448 is the a = 1 twisted Edwards curve,
+   unlike Ed25519's a = -1).  Extended coordinates
+   (X, Y, Z, T), add-2008-hwcd formulas for a = 1. *)
 type ed448_point = B.bn * B.bn * B.bn * B.bn
 
 let ed448_d =
@@ -315,17 +315,18 @@ let ed448_identity =
 let ed448_add ((x1, y1, z1, t1) : ed448_point)
     ((x2, y2, z2, t2) : ed448_point) : ed448_point =
   let m = Lazy.force p448_mont in
-  let a = B.f_mul m (B.f_sub m y1 x1) (B.f_sub m y2 x2) in
-  let b = B.f_mul m (B.f_add m y1 x1) (B.f_add m y2 x2) in
-  let c =
-    B.f_mul m (f448_of_int 2)
-      (B.f_mul m (Lazy.force ed448_d) (B.f_mul m t1 t2))
+  let a = B.f_mul m x1 x2 in
+  let b = B.f_mul m y1 y2 in
+  let c = B.f_mul m (Lazy.force ed448_d) (B.f_mul m t1 t2) in
+  let d = B.f_mul m z1 z2 in
+  let e =
+    B.f_sub m
+      (B.f_sub m (B.f_mul m (B.f_add m x1 y1) (B.f_add m x2 y2)) a)
+      b
   in
-  let d = B.f_mul m (f448_of_int 2) (B.f_mul m z1 z2) in
-  let e = B.f_sub m b a in
   let f = B.f_sub m d c in
   let g = B.f_add m d c in
-  let h = B.f_add m b a in
+  let h = B.f_sub m b a in
   (B.f_mul m e f, B.f_mul m g h, B.f_mul m f g, B.f_mul m e h)
 
 let ed448_double point = ed448_add point point
@@ -382,10 +383,10 @@ let ed448_decode_point bytes =
       let y = B.mont_to m y_plain in
       let y2 = B.f_sqr m y in
       let one = B.f_one m in
-      (* x^2 = (y^2 - 1) / (d y^2 + 1) *)
-      let numerator = B.f_sub m y2 one in
+      (* x^2 = (1 - y^2) / (1 - d y^2) *)
+      let numerator = B.f_sub m one y2 in
       let denominator =
-        B.f_add m (B.f_mul m (Lazy.force ed448_d) y2) one
+        B.f_sub m one (B.f_mul m (Lazy.force ed448_d) y2)
       in
       if B.bn_is_zero denominator then None
       else

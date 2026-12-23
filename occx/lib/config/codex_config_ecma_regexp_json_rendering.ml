@@ -2808,7 +2808,7 @@ let windows_proxy_auth_curl_notes =
 (* ---- zstd frame facts (request.rs + reqwest decode) ---- *)
 
 let zstd_request_level = 3
-let zstd_magic = 0x28b52ffd
+let zstd_magic = 0xfd2fb528
 
 type zstd_frame_header = {
   zfh_magic_ok : bool;
@@ -2840,7 +2840,9 @@ let zstd_frame_parse bytes =
     if magic <> zstd_magic then None
     else
       let descriptor = byte 4 in
-      let content_size_flag = descriptor lsr 6 in
+      if descriptor land 0x08 <> 0 then None
+      else
+        let content_size_flag = descriptor lsr 6 in
       let single_segment = descriptor land 0x20 <> 0 in
       let checksum_flag = descriptor land 0x04 <> 0 in
       let dict_id_flag = descriptor land 0x03 in
@@ -2887,14 +2889,16 @@ let zstd_frame_parse bytes =
              else !value)
         end
       in
-      Some
-        { zfh_magic_ok = true;
-          zfh_frame_content_size = content_size;
-          zfh_single_segment = single_segment;
-          zfh_checksum_flag = checksum_flag;
-          zfh_dictionary_id = !dictionary_id;
-          zfh_window_descriptor = window_descriptor;
-          zfh_header_size = !pos }
+        let header =
+          { zfh_magic_ok = true;
+            zfh_frame_content_size = content_size;
+            zfh_single_segment = single_segment;
+            zfh_checksum_flag = checksum_flag;
+            zfh_dictionary_id = !dictionary_id;
+            zfh_window_descriptor = window_descriptor;
+            zfh_header_size = !pos }
+        in
+        if !pos > n then None else Some header
 
 (* reqwest content decoding: gzip/zstd features on; the
    Content-Encoding header is removed after decoding and
@@ -3149,7 +3153,7 @@ let golden_case_verify case =
   | "ecma-named" ->
       ecma_is_match "(?<y>\\d{4})-\\k<y>" "2026-2026"
   | "zstd-frame-1" ->
-      zstd_frame_parse "\x28\xb5\x2f\xfd\x00" <> None
+      zstd_frame_parse "\x28\xb5\x2f\xfd\x20\x00" <> None
   | "tls-fallback-1" ->
       tls_negotiation_retryable "bad protocol version"
   | "tls-fallback-2" ->

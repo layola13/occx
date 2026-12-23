@@ -626,10 +626,10 @@ let date_parse_extended ~local_offset_minutes text =
   let text = LT.trim_ascii_ws (strip_parenthesized text) in
   let iso = E.date_parse text in
   if
-    iso = iso
-    && (String.contains text 'T'
-        || (String.length text = 10 && text.[4] = '-' && text.[7] = '-')
-        || (String.length text = 7 && text.[4] = '-'))
+    iso = iso && String.length text >= 7
+    && text.[4] = '-'
+    && (let digit i = text.[i] >= '0' && text.[i] <= '9' in
+        digit 0 && digit 1 && digit 2 && digit 3)
   then iso
   else
     let fields =
@@ -876,7 +876,7 @@ let precomputed_goldens_r14 =
       "RFC 7748 6.1";
     entry "r14-aes128gcm-empty" Interp.Pre_generic_text
       "aes-128-gcm zero key/nonce, empty plaintext tag"
-      "530f8afbc74536b9a963b4f1c4cb738b" "NIST GCM test case 1";
+      "58e2fccefa7e3061367f1d57a4e7455a" "NIST GCM test case 1";
     entry "r14-tls13-schedule" Interp.Pre_generic_text
       "tls13 schedule, shared=00..1f, th=sha256(label)"
       "e4929f1d066ec821c6606e517835bfd0d084ebdfc5369d1269147239562eb0a7"

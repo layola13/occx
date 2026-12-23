@@ -3451,3 +3451,81 @@ effects/custom-ca/zstd, crate goldens, r14 request builder,
 r15 x448/constant-time/goldens, r16 live+goldens, r21 goldens)
 plus a pre-existing r16 precomputed crash (Ed448 L 56-byte BE
 indexed as 57) fixed in codex_config_execution_fold.ml.
+
+## Fix round 2 / third-pass acceptance (2026-12-24)
+
+Verdict ledger: 258 -> 262 rows; consistent 198 -> 207,
+version-drift 9, true-diff 20 -> 15 (6 flipped consistent
+incl. cfg-254 at the binary, 1 new true-diff cfg-259, net -5), blocked-live 31 unchanged.
+Self-check: 209 checks, 0 failures (was 206 checks, 8 failures
+at round start; +3 fix-round checks).
+
+### Self-check composites root-caused (cfg-34/50/76/92/94, cfg-262)
+
+- `codex_config_ecma_regexp_json_rendering.ml`: zstd magic
+  constant byte order (0xfd2fb528), reserved frame-header bit
+  rejected, truncated header -> None; zstd-frame-1 golden
+  input replaced with a legal frame.
+- `codex_config_zstd_encoder.ml`: fwd_write MSB-first vs
+  parser LSB-first broke every FSE counts header (COVER dict
+  parse); now LSB-first.
+- `codex_config_feature_configs.ml`: BLAKE3 IV typo
+  0x1F83D9AC -> 0x1F83D9AB.
+- `codex_config_constant_time.ml`: ct_leq_be borrow direction.
+- `codex_config_complete_formula_ct.ml`: Montgomery ladder
+  x3 aliased x1, in-place cswap corrupted the base point.
+- `codex_config_secp521_x448_ed448.ml` +
+  `codex_config_ed448_variants.ml` (cfg-261): Ed448 is an
+  a=1 curve (decode/add were a=-1); scalar_mod_l truncated
+  114-byte hashes at 24 limbs. Verified against independent
+  python RFC 8032 computation.
+- `codex_config_http_request_builder.ml`: Date.parse ISO gate
+  matched the T in GMT; AES-128-GCM empty golden expectation
+  corrected to the NIST GCM case-1 tag (openssl-checked).
+
+### Validation semantics (cfg-254/255/260)
+
+- Loader validates project_root_markers then projects trust
+  in merged-so-far (upstream order), relocating failures to
+  the first file layer carrying the value
+  (first_layer_config_error): bootstrap 0:/1: chain and exec
+  located block byte-checked against oracle probes, incl.
+  non-string trust_level (layer "wanted string or table" vs
+  cause "invalid type: unit variant, expected string only")
+  and marker element spans. `load_detailed` exposes both
+  renderings; root must pick exec_rendered for exec/tui
+  (cfg-255 remains true-diff at the binary).
+- Merged decode errors now record the structured form too
+  (exec "Error loading config.toml: <cause>" + empty line).
+
+### Config origins / read / write (cfg-259, new)
+
+- New `codex_config_origins_read_write.ml` (1072 lines):
+  origins_with_path_filter (aliases, feature-policy filter,
+  profiles network_proxy/credentials retention, tui
+  status_line retention), effective_config, flattened leaf
+  keys, config/read shaping (exclude_origins, exact-
+  requirement filter, apps origins injection, packaged-
+  defaults removal, high-to-low layers), exact
+  version_for_toml digest (canonical JSON sha256; the older
+  layer-stack digest is float/datetime-imprecise), and the
+  full config/batchWrite decision (keyPath parsing, merge/
+  upsert + structured-feature retention, shell-environment
+  filter representation switching, credential provider
+  edits, override metadata, expected_version conflict,
+  legacy profile/profiles errors, hooks trusted_hash split).
+  Digest byte-checked against oracle app-server config/read
+  (user layer sha256:cbe9262a... for the probe config).
+- Binary still returns origins={} / layers=[] and a partial
+  config object; appserver/root wiring pending (parallel
+  appserver track has its own codex_appserver_config_origins
+  in flight - coordinator to reconcile).
+
+### Third-pass binary probes (root wiring flips)
+
+- features enable <unknown>: now byte-consistent (flip).
+- Still true-diff at binary (cli/root/provider owned):
+  features list empty; enable unified_exec -> Unknown feature
+  flag; --profile gate missing; CODEX_HOME nonexistent
+  ignored on features list; mcp list/add/remove, plugin list,
+  doctor stub; login status/logout auth store not wired.

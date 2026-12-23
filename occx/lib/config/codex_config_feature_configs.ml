@@ -1398,7 +1398,7 @@ let install21_package_manifest facts ctx =
 
 let blake3_iv21 =
   [| 0x6A09E667l; 0xBB67AE85l; 0x3C6EF372l; 0xA54FF53Al;
-     0x510E527Fl; 0x9B05688Cl; 0x1F83D9ACl; 0x5BE0CD19l |]
+     0x510E527Fl; 0x9B05688Cl; 0x1F83D9ABl; 0x5BE0CD19l |]
 
 let blake3_msg_perm21 = [| 2; 6; 3; 10; 7; 0; 4; 13; 1; 11; 12; 5; 9; 14; 15; 8 |]
 

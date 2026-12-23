@@ -203,7 +203,7 @@ let ladder_always ~mont ~a24 ~bits ~scalar_bytes ~u_plain =
   let m = mont in
   let x1 = B.mont_to m u_plain in
   let x2 = ref (B.f_one m) and z2 = ref (B.f_zero m) in
-  let x3 = ref x1 and z3 = ref (B.f_one m) in
+  let x3 = ref (Array.copy x1) and z3 = ref (B.f_one m) in
   let swap = ref 0 in
   for t = bits - 1 downto 0 do
     let kt =
@@ -267,8 +267,8 @@ let x448_always ~scalar ~u =
 
 (* ---------- Ed448 double-and-add-always ---------- *)
 
-(* The Hisil a=-1 formulas are already complete for
-   Ed448 (a is a non-square, d is a non-square mod p),
+(* The Hisil a=1 formulas are already complete for
+   Ed448 (d is a non-square mod p),
    so the remaining secret branch was the scalar bit;
    every bit now adds and masked-selects.  Fixed width
    456 bits (the S/scalar encoding width). *)

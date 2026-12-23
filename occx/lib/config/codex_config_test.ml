@@ -77,6 +77,8 @@ module ScanPluginSandbox =
   Codex_config.Codex_config_scan_plugin_sandbox_discovery
 module ScanCensusOwnership =
   Codex_config.Codex_config_scan_census_ownership
+module Origins = Codex_config.Codex_config_origins_read_write
+module LayerSource = Codex_config.Codex_config_layer_source
 
 let failures = ref 0
 let checks = ref 0
@@ -2354,6 +2356,169 @@ code_mode = { enabled = true }
         = Ok "Removed global MCP server 'fs'."
      && Edit.remove_mcp_server ~codex_home:home ~name:"fs"
         = Ok "No MCP server named 'fs' found.");
+
+  check "fix2 origins + version digest + read shaping"
+    (let user =
+       LayerSource.make_layer
+         (LayerSource.User { file = "/home/u/.codex/config.toml"; profile = None })
+         (parse_exn "model = \"gpt-x\"\n[features]\napps = true\n[tui]\nstatus_line = [\"model\"]\n")
+     in
+     let system =
+       LayerSource.make_layer
+         (LayerSource.System { file = "/etc/codex/config.toml" })
+         (parse_exn "model = \"sys\"\nsandbox_mode = \"read-only\"\n")
+     in
+     let packaged =
+       LayerSource.make_layer
+         (LayerSource.Packaged_defaults { file = "defaults.toml" })
+         (parse_exn "file_opener = \"vscode\"\n")
+     in
+     let layers = [ packaged; system; user ] in
+     let origins = Origins.origins ~allows:(fun _ -> true) layers in
+     let origin_of path = List.assoc_opt path origins in
+     (match origin_of "model" with
+      | Some meta ->
+          meta.Origins.name
+          = LayerSource.User
+              { file = "/home/u/.codex/config.toml"; profile = None }
+          && meta.Origins.version
+             = "sha256:cbe9262ae880d3ed33ba6d0c23279b3adafaa5f12c31a4a7631f25cfcbacab07"
+      | None -> false)
+     && List.mem_assoc "features.apps" origins
+     && List.mem_assoc "tui.status_line.0" origins
+     && List.mem_assoc "sandbox_mode" origins
+     && Origins.version_for_toml (parse_exn "")
+        = "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+     && (let read_origins =
+           Origins.config_read_origins ~allows:(fun _ -> true)
+             ~exclude_origins:false ~exact_requirement:(fun _ -> None)
+             ~apps_origins:[] layers
+         in
+         not (List.mem_assoc "file_opener" read_origins)
+         && List.mem_assoc "model" read_origins)
+     && Origins.config_read_origins ~allows:(fun _ -> true)
+          ~exclude_origins:true ~exact_requirement:(fun _ -> None)
+          ~apps_origins:[] layers
+        = []
+     && List.length (Origins.config_read_layers layers) = 2
+     && Origins.flattened_leaf_keys user.LayerSource.config
+        = [ "features.apps"; "model"; "tui.status_line.0" ]);
+  check "fix2 config write decision"
+    (let user_file = "/home/u/.codex/config.toml" in
+     let user =
+       LayerSource.make_layer
+         (LayerSource.User { file = user_file; profile = None })
+         (parse_exn "model = \"a\"\n")
+     in
+     let session =
+       LayerSource.make_layer LayerSource.Session_flags
+         (parse_exn "model = \"session\"\n")
+     in
+     let decide ?expected_version edits =
+       Origins.apply_edits_decision ~allows:(fun _ -> true)
+         ~strict_config:false ~exact_requirement:(fun _ -> None)
+         ~check_provider:(fun _ -> None)
+         ~validate_shell_env:(fun _ -> Ok ())
+         ~validate_candidate:(fun ~user_config:_ ~written_features:_
+                                ~parsed_segments:_ -> Ok ())
+         ~validate_effective:(fun ~user_config:_ ~effective:_
+                                ~updated_layers:_ -> Ok ())
+         ~redact_otel:(fun otel -> otel)
+         ~layers:[ user; session ] ~allowed_path:user_file
+         ~provided_path:user_file ~expected_version ~edits
+     in
+     (match
+        decide
+          [ ("model", Some (T.String "b"), Origins.Replace) ]
+      with
+      | Ok response ->
+          response.Origins.status = Origins.Write_ok_overridden
+          && (match response.Origins.overridden_metadata with
+              | Some meta ->
+                  meta.Origins.message = "Overridden by session flags"
+                  && meta.Origins.effective_value = Some (T.String "session")
+              | None -> false)
+          && response.Origins.version
+             = Origins.version_for_toml response.Origins.user_config
+      | Error _ -> false)
+     && (match
+           decide ~expected_version:"sha256:stale"
+             [ ("model", Some (T.String "b"), Origins.Replace) ]
+         with
+         | Error e ->
+             e.Origins.code = "configVersionConflict"
+             && e.Origins.message
+                = "Configuration was modified since last read. Fetch latest version and retry."
+         | Ok _ -> false)
+     && (match decide [ ("profile", Some (T.String "x"), Origins.Replace) ] with
+         | Error e -> e.Origins.code = "configValidationError"
+         | Ok _ -> false)
+     && Origins.parse_key_path "a.\"b.c\".d" = Ok [ "a"; "b.c"; "d" ]
+     && Origins.parse_key_path "a..b" = Error "keyPath segments must not be empty"
+     && Origins.parse_key_path "  " = Error "keyPath must not be empty");
+  check "fix2 trust first-layer + exec rendering"
+    (let base =
+       Filename.concat (Filename.get_temp_dir_name ())
+         (Printf.sprintf "occx-config-fix2-%d" (Unix.getpid ()))
+     in
+     let home = Filename.concat base "home" in
+     let work = Filename.concat base "work" in
+     let mkdir_p dir =
+       let rec go d =
+         if d <> "/" && d <> "." && not (Sys.file_exists d) then begin
+           go (Filename.dirname d);
+           Unix.mkdir d 0o755
+         end
+       in
+       go dir
+     in
+     mkdir_p home;
+     mkdir_p work;
+     let write path contents =
+       let oc = open_out_bin path in
+       output_string oc contents;
+       close_out oc
+     in
+     let options =
+       {
+         (L.default_options ~codex_home:home) with
+         cwd = Some work;
+         system_config_path = Filename.concat base "no-system.toml";
+         system_requirements_path =
+           Filename.concat base "no-requirements.toml";
+         legacy_managed_config_path = Filename.concat base "no-managed.toml";
+       }
+     in
+     write (Filename.concat home "config.toml")
+       "[projects.\"/tmp/x\"]\ntrust_level = \"bogus\"\n";
+     (match L.load_detailed options with
+      | Error e ->
+          let config = Filename.concat home "config.toml" in
+          e.Diagnostics.bootstrap_rendered
+          = Printf.sprintf
+              "Error: failed to load bootstrap configuration\n\nCaused by:\n    0: %s:2:15: unknown variant `bogus`, expected `trusted` or `untrusted`\n    1: unknown variant `bogus`, expected `trusted` or `untrusted`\n       in `projects./tmp/x.trust_level`\n       "
+              config
+          && e.Diagnostics.exec_rendered
+             = Printf.sprintf
+                 "Error loading config.toml:\n%s:2:15: unknown variant `bogus`, expected `trusted` or `untrusted`\n  |\n2 | trust_level = \"bogus\"\n  |               ^^^^^^^"
+                 config
+      | Ok _ -> false)
+     && (write (Filename.concat home "config.toml") "model = 123\n";
+         match L.load_detailed options with
+         | Error e ->
+             e.Diagnostics.exec_rendered
+             = "Error loading config.toml: invalid type: integer `123`, expected a string\nin `model`\n"
+         | Ok _ -> false)
+     && (write (Filename.concat home "config.toml")
+           "project_root_markers = [123]\n";
+         match L.load_detailed options with
+         | Error e ->
+             let config = Filename.concat home "config.toml" in
+             e.Diagnostics.bootstrap_rendered
+             = Printf.sprintf
+                 "Error: failed to load bootstrap configuration\n\nCaused by:\n    %s:1:25: invalid type: integer `123`, expected a string"
+                 config
+         | Ok _ -> false));
 
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

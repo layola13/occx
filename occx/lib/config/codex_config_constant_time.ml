@@ -112,9 +112,10 @@ let ct_is_zero_limbs limbs =
 (* a <= b for equal-length big-endian byte strings, via
    borrow propagation over every byte. *)
 let ct_leq_be a b =
+  (* a <= b iff subtracting a from b does not borrow *)
   let borrow = ref 0 in
   for i = String.length a - 1 downto 0 do
-    let diff = Char.code a.[i] - Char.code b.[i] - !borrow in
+    let diff = Char.code b.[i] - Char.code a.[i] - !borrow in
     borrow := if diff < 0 then 1 else 0
   done;
   !borrow = 0

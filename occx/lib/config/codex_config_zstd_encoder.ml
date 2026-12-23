@@ -121,7 +121,8 @@ type fwd_writer = { mutable fw_bits : bool list }
 let fwd_writer () = { fw_bits = [] }
 
 let fwd_write writer value width =
-  for i = width - 1 downto 0 do
+  (* LSB first, matching fwd_read in the frame codec *)
+  for i = 0 to width - 1 do
     writer.fw_bits <- ((value lsr i) land 1 = 1) :: writer.fw_bits
   done
 

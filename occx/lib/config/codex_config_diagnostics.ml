@@ -577,3 +577,304 @@ let render_codex_home_error message =
   codex_home_alias_warning message
   ^ "\n"
   ^ render_anyhow_chain ~context:"failed to resolve CODEX_HOME" [ message ]
+
+(* ---------- first-layer location + structured load errors ----------
+
+   Upstream loader/mod.rs: when project-trust or
+   project-root-marker derivation fails on the merged config,
+   first_layer_config_error_from_entries re-decodes each file
+   layer on its own and surfaces the first concrete per-file
+   error as a ConfigLoadError ("path:line:column: message")
+   whose source is the original merged decode error, so the
+   bootstrap anyhow chain renders numbered causes 0:/1:.
+   Exec/TUI instead print "Error loading config.toml:\n" plus
+   format_config_error when a ConfigLoadError is present, or
+   "Error loading config.toml: <cause>" otherwise
+   (exec/src/lib.rs, tui/src/lib.rs).  [load_error] carries
+   both renderings so the caller picks by command; the plain
+   loader entry keeps returning [bootstrap_rendered]. *)
+
+type load_error = {
+  bootstrap_rendered : string;
+  exec_rendered : string;
+  config_error : config_error option;
+  cause : string;
+}
+
+let serde_path_cause ~path ~message =
+  match path with
+  | [] -> message ^ "\n"
+  | _ ->
+      Printf.sprintf "%s\nin `%s`\n" message (String.concat "." path)
+
+let load_error_of_decode ~path ~message =
+  let cause = serde_path_cause ~path ~message in
+  {
+    bootstrap_rendered =
+      render_anyhow_chain
+        ~context:"failed to load bootstrap configuration" [ cause ];
+    exec_rendered = "Error loading config.toml: " ^ cause;
+    config_error = None;
+    cause;
+  }
+
+let load_error_of_message message =
+  {
+    bootstrap_rendered =
+      render_anyhow_chain
+        ~context:"failed to load bootstrap configuration" [ message ];
+    exec_rendered = "Error loading config.toml: " ^ message;
+    config_error = None;
+    cause = message;
+  }
+
+(* ConfigLoadError with the merged decode error as its source:
+   bootstrap causes are [location; cause], exec prints the
+   formatted location block.  [layer_message] is the message
+   from decoding the single file layer, which can differ from
+   the merged [cause_message] (e.g. a non-string trust_level:
+   "wanted string or table" from text vs "invalid type: unit
+   variant, expected string only" from the merged value). *)
+let load_error_of_first_layer ~path ~contents ~range ~layer_message
+    ~cause_path ~cause_message =
+  let error = { path; range; message = layer_message } in
+  let cause = serde_path_cause ~path:cause_path ~message:cause_message in
+  {
+    bootstrap_rendered =
+      render_anyhow_chain
+        ~context:"failed to load bootstrap configuration"
+        [
+          Printf.sprintf "%s:%d:%d: %s" path range.start.line
+            range.start.column layer_message;
+          cause;
+        ];
+    exec_rendered =
+      "Error loading config.toml:\n" ^ format_config_error error contents;
+    config_error = Some error;
+    cause;
+  }
+
+(* ConfigLoadError without a source (project_root_markers
+   derivation): a single bootstrap cause, same exec block. *)
+let load_error_of_located ~path ~contents ~range ~message =
+  let error = { path; range; message } in
+  {
+    bootstrap_rendered =
+      render_anyhow_chain
+        ~context:"failed to load bootstrap configuration"
+        [
+          Printf.sprintf "%s:%d:%d: %s" path range.start.line
+            range.start.column message;
+        ];
+    exec_rendered =
+      "Error loading config.toml:\n" ^ format_config_error error contents;
+    config_error = Some error;
+    cause = message;
+  }
+
+(* TOML syntax failure in a config file, structured form of
+   render_bootstrap_toml_error. *)
+let load_error_of_toml ~path ~contents (e : T.error) =
+  let range = range_of_toml_error e in
+  let error = { path; range; message = e.message } in
+  {
+    bootstrap_rendered = render_bootstrap_toml_error ~path ~contents e;
+    exec_rendered =
+      "Error loading config.toml:\n" ^ format_config_error error contents;
+    config_error = Some error;
+    cause = toml_parse_error_display contents e;
+  }
+
+(* Value-token range for a key path (span_for_config_path:
+   the value node's span, not the key's).  Handles section
+   headers, dotted keys and inline-table ancestors; falls
+   back to the key range when the value cannot be located. *)
+let value_range_for_key_path contents path =
+  let lines = String.split_on_char '\n' contents in
+  let split_dotted text =
+    let n = String.length text in
+    let rec go i in_str start acc =
+      if i >= n then List.rev (String.sub text start (n - start) :: acc)
+      else
+        match text.[i] with
+        | '"' -> go (i + 1) (not in_str) start acc
+        | '.' when not in_str ->
+            go (i + 1) in_str (i + 1) (String.sub text start (i - start) :: acc)
+        | _ -> go (i + 1) in_str start acc
+    in
+    List.map String.trim (go 0 false 0 [])
+  in
+  let unquote text =
+    let t = String.trim text in
+    let n = String.length t in
+    if n >= 2 && (t.[0] = '"' || t.[0] = '\'') && t.[n - 1] = t.[0] then
+      String.sub t 1 (n - 2)
+    else t
+  in
+  let token_length line start =
+    let n = String.length line in
+    if start >= n then 1
+    else
+      match line.[start] with
+      | ('"' | '\'') as quote ->
+          if
+            start + 2 < n && line.[start + 1] = quote
+            && line.[start + 2] = quote
+          then 3
+          else begin
+            let rec scan i =
+              if i >= n then n - start
+              else if line.[i] = '\\' && quote = '"' then scan (i + 2)
+              else if line.[i] = quote then i - start + 1
+              else scan (i + 1)
+            in
+            scan (start + 1)
+          end
+      | '[' | '{' ->
+          let close = if line.[start] = '[' then ']' else '}' in
+          let rec scan i depth in_str =
+            if i >= n then n - start
+            else
+              match line.[i] with
+              | '"' -> scan (i + 1) depth (not in_str)
+              | c when not in_str && (c = '[' || c = '{') ->
+                  scan (i + 1) (depth + 1) in_str
+              | c when not in_str && (c = ']' || c = '}') ->
+                  if depth <= 1 && c = close then i - start + 1
+                  else scan (i + 1) (depth - 1) in_str
+              | _ -> scan (i + 1) depth in_str
+          in
+          scan start 0 false
+      | _ ->
+          let rec scan i =
+            if i >= n then n - start
+            else
+              match line.[i] with
+              | ' ' | '\t' | '#' | ',' | ']' | '}' | '\r' -> i - start
+              | _ -> scan (i + 1)
+          in
+          max 1 (scan start)
+  in
+  let make_range line_no column length =
+    {
+      start = { line = line_no; column };
+      end_ = { line = line_no; column = column + max 0 (length - 1) };
+    }
+  in
+  let skip_ws line i =
+    let rec go i =
+      if i < String.length line && (line.[i] = ' ' || line.[i] = '\t')
+      then go (i + 1)
+      else i
+    in
+    go i
+  in
+  let rec search line_no current_section = function
+    | [] -> None
+    | line :: rest ->
+        let trimmed = String.trim line in
+        if trimmed = "" || trimmed.[0] = '#' then
+          search (line_no + 1) current_section rest
+        else if trimmed.[0] = '[' then
+          let is_aot = String.length trimmed > 1 && trimmed.[1] = '[' in
+          (match String.index_opt trimmed ']' with
+           | None -> search (line_no + 1) current_section rest
+           | Some close ->
+               let inner =
+                 String.sub trimmed (if is_aot then 2 else 1)
+                   (close - if is_aot then 3 else 1)
+               in
+               let section = List.map unquote (split_dotted inner) in
+               search (line_no + 1) section rest)
+        else
+          let eq =
+            let n = String.length line in
+            let rec find i in_str =
+              if i >= n then None
+              else
+                match line.[i] with
+                | '"' -> find (i + 1) (not in_str)
+                | '=' when not in_str -> Some i
+                | '#' when not in_str -> None
+                | _ -> find (i + 1) in_str
+            in
+            find 0 false
+          in
+          (match eq with
+           | None -> search (line_no + 1) current_section rest
+           | Some eq ->
+               let key_path =
+                 current_section
+                 @ List.map unquote
+                     (split_dotted (String.sub line 0 eq))
+               in
+               let rec is_prefix a b =
+                 match (a, b) with
+                 | [], _ -> true
+                 | _ :: _, [] -> false
+                 | x :: xs, y :: ys -> x = y && is_prefix xs ys
+               in
+               if key_path = path then
+                 let start = skip_ws line (eq + 1) in
+                 Some
+                   (make_range line_no (start + 1)
+                      (token_length line start))
+               else if is_prefix key_path path then
+                 (* inline-table ancestor: walk the remaining
+                    keys inside the value text *)
+                 let rel =
+                   let rec drop n l =
+                     if n = 0 then l
+                     else
+                       match l with
+                       | [] -> []
+                       | _ :: xs -> drop (n - 1) xs
+                   in
+                   drop (List.length key_path) path
+                 in
+                 let rec find_inline from = function
+                   | [] -> None
+                   | [ key ] -> (
+                       match
+                         let needle = key in
+                         let rec scan i =
+                           if i + String.length needle > String.length line
+                           then None
+                           else if
+                             String.sub line i (String.length needle)
+                             = needle
+                           then Some i
+                           else scan (i + 1)
+                         in
+                         scan from
+                       with
+                       | None -> None
+                       | Some key_at -> (
+                           match String.index_from_opt line key_at '=' with
+                           | None -> None
+                           | Some eq2 ->
+                               let start = skip_ws line (eq2 + 1) in
+                               Some
+                                 (make_range line_no (start + 1)
+                                    (token_length line start))))
+                   | key :: rest -> (
+                       let rec scan i =
+                         if i + String.length key > String.length line then
+                           None
+                         else if
+                           String.sub line i (String.length key) = key
+                         then Some i
+                         else scan (i + 1)
+                       in
+                       match scan from with
+                       | None -> None
+                       | Some at -> find_inline (at + String.length key) rest)
+                 in
+                 (match find_inline (eq + 1) rel with
+                  | Some range -> Some range
+                  | None -> search (line_no + 1) current_section rest)
+               else search (line_no + 1) current_section rest)
+  in
+  match search 1 [] lines with
+  | Some range -> range
+  | None -> range_for_key_path contents path

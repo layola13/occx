@@ -85,7 +85,8 @@
   codex_config_sleep_inhibition
   codex_config_rustls_provider
   codex_config_scan_plugin_sandbox_discovery
-  codex_config_scan_census_ownership)
+  codex_config_scan_census_ownership
+  codex_config_origins_read_write)
  (libraries unix str))
 
 (test

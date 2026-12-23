@@ -139,10 +139,205 @@ let read_file path =
         Error (Printf.sprintf "failed to read config file %s" path)
       else Ok None
 
+(* Structured form of the most recent load failure, for
+   callers that render per command (exec/TUI vs bootstrap).
+   [load] keeps returning the bootstrap rendering; [load_detailed]
+   below exposes both.  Single-threaded CLI load path. *)
+let last_load_error : D.load_error option ref = ref None
+
+let record_load_error error =
+  last_load_error := Some error;
+  error.D.bootstrap_rendered
+
 let parse_layer ~path contents =
   match T.parse contents with
   | Ok v -> Ok v
-  | Error e -> Error (D.render_bootstrap_toml_error ~path ~contents e)
+  | Error e -> Error (record_load_error (D.load_error_of_toml ~path ~contents e))
+
+(* config_path_for_layer (diagnostics.rs): the file a layer's
+   diagnostics point at, when it has one. *)
+let config_path_for_layer (layer : L.config_layer) =
+  match layer.name with
+  | L.Packaged_defaults { file } -> Some file
+  | L.System { file } -> Some file
+  | L.User { file; _ } -> Some file
+  | L.Project { dot_codex_folder } ->
+      Some (Filename.concat dot_codex_folder L.config_toml_file)
+  | L.Legacy_managed_config_toml_from_file { file } -> Some file
+  | L.Mdm _ | L.Enterprise_managed _ | L.Session_flags
+  | L.Legacy_managed_config_toml_from_mdm ->
+      None
+
+(* first_layer_config_error_from_entries: first enabled layer
+   (low to high) whose own config carries the failing value,
+   with its raw text for span lookup. *)
+let first_layer_with layers predicate =
+  layers |> L.sort_layers
+  |> List.find_map (fun (layer : L.config_layer) ->
+         if L.is_disabled layer then None
+         else
+           match (layer.raw_toml, config_path_for_layer layer) with
+           | Some contents, Some path when predicate layer.config ->
+               Some (path, contents)
+           | _ -> None)
+
+(* Project-trust derivation decode (loader/mod.rs
+   ProjectTrustConfigToml): only [projects] is decoded from
+   the merged-so-far config, and a failure is re-located to
+   the first file layer carrying it (0:/1: bootstrap chain).
+   With no file layer (session flags only) the merged decode
+   cause stands alone. *)
+let validate_projects_trust layers merged =
+  let fail ~path ~cause_message ~layer_message ~predicate =
+    match first_layer_with layers predicate with
+    | Some (file, contents) ->
+        Error
+          (record_load_error
+             (D.load_error_of_first_layer ~path:file ~contents
+                ~range:(D.value_range_for_key_path contents path)
+                ~layer_message ~cause_path:path ~cause_message))
+    | None ->
+        Error
+          (record_load_error
+             (D.load_error_of_decode ~path ~message:cause_message))
+  in
+  match T.get "projects" merged with
+  | None -> Ok ()
+  | Some (T.Table projects) ->
+      let rec go = function
+        | [] -> Ok ()
+        | (key, T.Table entry) :: rest -> (
+            match List.assoc_opt "trust_level" entry with
+            | None -> go rest
+            | Some (T.String level) -> (
+                match Codex_config_toml_types.trust_level_of_string level with
+                | Some _ -> go rest
+                | None ->
+                    let message =
+                      Printf.sprintf
+                        "unknown variant `%s`, expected `trusted` or `untrusted`"
+                        level
+                    in
+                    fail
+                      ~path:[ "projects"; key; "trust_level" ]
+                      ~cause_message:message ~layer_message:message
+                      ~predicate:(fun config ->
+                        T.get_path [ "projects"; key; "trust_level" ] config
+                        = Some (T.String level)))
+            | Some _ ->
+                fail
+                  ~path:[ "projects"; key; "trust_level" ]
+                  ~cause_message:
+                    "invalid type: unit variant, expected string only"
+                  ~layer_message:"wanted string or table"
+                  ~predicate:(fun config ->
+                    match
+                      T.get_path [ "projects"; key; "trust_level" ] config
+                    with
+                    | Some (T.String _) | None -> false
+                    | Some _ -> true))
+        | (key, value) :: _ ->
+            let message =
+              Printf.sprintf "invalid type: %s, expected struct ProjectConfig"
+                (Codex_config_toml_types.unexpected value)
+            in
+            fail ~path:[ "projects"; key ] ~cause_message:message
+              ~layer_message:message
+              ~predicate:(fun config ->
+                T.get_path [ "projects"; key ] config = Some value)
+      in
+      go projects
+  | Some value ->
+      let message =
+        Printf.sprintf "invalid type: %s, expected a map"
+          (Codex_config_toml_types.unexpected value)
+      in
+      fail ~path:[ "projects" ] ~cause_message:message
+        ~layer_message:message
+        ~predicate:(fun config -> T.get "projects" config = Some value)
+
+(* project_root_markers_from_config + first-layer relocation:
+   a bad markers value in a file layer surfaces as a located
+   ConfigLoadError with no source; from session flags alone
+   the io message stands.  Returns the marker list. *)
+let project_root_markers_validated layers merged =
+  let bad_value value message element_index =
+    match
+      first_layer_with layers (fun config ->
+          T.get "project_root_markers" config = Some value)
+    with
+    | None ->
+        Error
+          (record_load_error
+             (D.load_error_of_message
+                "project_root_markers must be an array of strings"))
+    | Some (file, contents) ->
+        let range =
+          D.value_range_for_key_path contents [ "project_root_markers" ]
+        in
+        let range =
+          match element_index with
+          | None -> range
+          | Some index ->
+              (* span of the offending array element on the
+                 assignment line *)
+              let lines = String.split_on_char '\n' contents in
+              let line_text =
+                Option.value
+                  (List.nth_opt lines (range.D.start.line - 1))
+                  ~default:""
+              in
+              let start = range.D.start.column - 1 in
+              let rec element_at i pos =
+                let rec skip_ws pos =
+                  if
+                    pos < String.length line_text
+                    && (line_text.[pos] = ' ' || line_text.[pos] = '\t'
+                       || line_text.[pos] = '[' || line_text.[pos] = ',')
+                  then skip_ws (pos + 1)
+                  else pos
+                in
+                let pos = skip_ws pos in
+                if i = 0 then pos
+                else
+                  let rec skip_token pos =
+                    if
+                      pos < String.length line_text
+                      && line_text.[pos] <> ','
+                      && line_text.[pos] <> ']'
+                    then skip_token (pos + 1)
+                    else pos
+                  in
+                  element_at (i - 1) (skip_token pos)
+              in
+              let column = element_at index start + 1 in
+              {
+                D.start = { D.line = range.D.start.line; column };
+                D.end_ = { D.line = range.D.start.line; column };
+              }
+        in
+        Error
+          (record_load_error
+             (D.load_error_of_located ~path:file ~contents ~range ~message))
+  in
+  match T.get "project_root_markers" merged with
+  | None -> Ok [ ".git" ]
+  | Some (T.Array entries) ->
+      let rec go index acc = function
+        | [] -> Ok (List.rev acc)
+        | T.String marker :: rest -> go (index + 1) (marker :: acc) rest
+        | value :: _ ->
+            bad_value (T.Array entries)
+              (Printf.sprintf "invalid type: %s, expected a string"
+                 (Codex_config_toml_types.unexpected value))
+              (Some index)
+      in
+      go 0 [] entries
+  | Some value ->
+      bad_value value
+        (Printf.sprintf "invalid type: %s, expected a sequence"
+           (Codex_config_toml_types.unexpected value))
+        None
 
 let load_file_layer source path =
   match read_file path with
@@ -304,6 +499,10 @@ let load options =
             (L.effective_config !layers)
             session_value
         in
+        let* validated_markers =
+          project_root_markers_validated !layers merged_so_far
+        in
+        let* () = validate_projects_trust !layers merged_so_far in
         let projects_trust =
           match T.get "projects" merged_so_far with
           | Some (T.Table projects) ->
@@ -342,14 +541,7 @@ let load options =
         (* project root: nearest ancestor carrying a root marker
            (project_root_markers from merged config, default .git),
            else cwd itself *)
-        let markers =
-          match T.get "project_root_markers" merged_so_far with
-          | Some (T.Array xs) ->
-              List.filter_map
-                (function T.String s -> Some s | _ -> None)
-                xs
-          | _ -> [ ".git" ]
-        in
+        let markers = validated_markers in
         let project_root =
           dirs |> List.rev
           |> List.find_opt (fun dir ->
@@ -583,7 +775,9 @@ let load options =
   in
   match Codex_config_toml_types.decode effective with
   | Error e ->
-      Error (D.render_bootstrap_decode_error ~path:e.path ~message:e.message)
+      Error
+        (record_load_error
+           (D.load_error_of_decode ~path:e.path ~message:e.message))
   | Ok config -> (
       match validate_client_config config with
       | Error e -> Error (D.render_load_configuration_error e)
@@ -599,3 +793,25 @@ let load options =
               project_trust = derived_project_trust;
               project_trust_key = derived_project_trust_key;
             })
+
+
+(* [load] with the structured error: exec/TUI callers render
+   [exec_rendered], bootstrap callers [bootstrap_rendered]
+   (which is exactly what [load] returns).  Failures without a
+   recorded structured form fall back to the bootstrap text
+   for both renderings. *)
+let load_detailed options =
+  last_load_error := None;
+  match load options with
+  | Ok result -> Ok result
+  | Error rendered ->
+      Error
+        (match !last_load_error with
+         | Some error -> error
+         | None ->
+             {
+               D.bootstrap_rendered = rendered;
+               D.exec_rendered = rendered;
+               D.config_error = None;
+               D.cause = rendered;
+             })
