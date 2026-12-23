@@ -3128,3 +3128,146 @@ phases/events, switch hint/drain/fork; 218-219 task
 reads/receipts + STANDING filename-norm scan.
 (Full upstream/occx/method/PTY-size+keys/deviation
 per entry in module.)
+
+## Overview/cloud/config/background (round 25)
+
+Transcription + registration only (no network/login/
+debug/pty/differential; no dune build this round per
+task). Only `occx/lib/tui/`; no commit/push. Inventory:
+19 upstream app files remapped (agents_overview* 15,
+cloud_rows + selection, config_persistence,
+background_requests; status surface unchanged).
+Result: 8 new modules, 2,712 lines; lib/tui 169 .ml,
+101,936 lines incl selftest. Cap review:
+agents_overview_rows_grouping 590 (max), all <= 2000;
+stock over-cap untouched. Filename-norm standing scan
+rechecked: no digit/round/index/longtail/misc/depth/
+corners/live/areas/body/wiring/steps/tail/extra/part
+filename. Census: COVERAGE round-24 remainder
+(agents_overview*, cloud_rows*, config_persistence,
+background_requests) is now body-transcribed; semantic
+untranscribed remainder in this slice is none named --
+what remains is PTY/differential execution (scan
+not-run), integrator root edits, and peer app
+orchestration bodies outside this slice.
+
+New modules:
+- codex_app_agents_overview_rows_grouping (590):
+  agents_overview.rs + view + grouping + selection +
+  loading + errors. Group for_thread/labels/styles,
+  task content/title, PendingArchive protects/blocks,
+  blank release retry, retain/draft/listed/startup,
+  open dock/pane/offline/selection successor, view
+  state search/filter/more/blocked, project/directory
+  groups, workspace workers cap 4, grouping persisted
+  (Directory view-local), visible_indices pinned/
+  grouping/status/archived order, same_group, persist
+  edit path, loading/error/attach wording+order.
+- codex_app_agents_overview_actions_discovery (450):
+  actions + threads + discovery + new + pins + usage +
+  details + archive + preload. Visibility/root/pinning
+  support, pinned paging params/cursor/unsupported
+  codes, source merge/dedupe/search match, shared/
+  device pin target/ids/update/check/resolve batch 8
+  deadline 2s retry 10 recheck 60, confirm/action
+  wording, threads refresh/detail cap 10, usage lines
+  60s, detail preview 512, worktree gates/wording,
+  cloud preview bind.
+- codex_app_cloud_rows_selection (449): cloud_rows.rs
+  + selection.rs. Caps 128/32, row cancel/retry backoff
+  1..30, manages/sign-in/access wording, observe
+  reset/stream/notification routing, eligible row,
+  wanted editing-front cap, selecting gate, preload/
+  capacity probe, finish drain batch 8 + progress
+  plans + install order, admission drop revokes,
+  retry prompt, focus gates/dock close/cross-backend
+  clear, archived open 15s verify, install order.
+- codex_app_config_persistence_permissions (400):
+  config_persistence.rs. Runtime-worker build panic/
+  join, resume explicit-only, rebuild cwd/profile,
+  apply/select permission profile (builtin shortcut,
+  custom always server, retain intent), pending
+  rejects, adopt attached/server/inherited, refresh
+  disk/live preferences/best-effort, overridden
+  effective read, resume fallback, runtime override
+  carry scopes, feature flags + guardian companions +
+  overridden sync, memory settings/reset, reasoning
+  ultra clear, theme/pet sync, effective keys.
+- codex_app_background_requests_catalog (294):
+  background_requests.rs. Timeouts 65/15/2000ms,
+  request-id prefixes, failure wording, MCP login/
+  inventory/names filter sort-dedup, rate-limit source/
+  origin/timeout/params, thread usage/reset/headline,
+  skills/connectors/hooks/trust, plugin remote section
+  labels + error next-step classification, hidden
+  openai-bundled, marketplace source resolve, feedback
+  ZIP/params gates, spawn shape.
+- codex_goldens_overview_cloud_config (172): 35
+  deciding cases, 8 recomputed pins, upstream test
+  counts by grep (overview 75, actions 22, discovery
+  34, pins 4, usage 2, cloud_rows 12, config inline
+  21, background inline 10). Verdict not-run.
+- codex_diff_scan_overview_cloud_config (229): 25 NEW
+  scan entries (220-244 cumulative, incl. standing
+  filename-norm entry 244), PTY size/keys named per
+  TUI entry, verdict not-run per entry, validators
+  disjoint from prior 219.
+- codex_integrator_overview_cloud_config_stage (128):
+  cumulative aliases (+8) validated as data, stage 25
+  Tui_overview_cloud_config_background_scan, effect
+  notes, scan/golden aggregation, checklist (8 done
+  tui-side / 2 awaiting integrator / 3 post-hard-rule).
+
+照抄登记 (copied 1:1, masking later per user rule):
+view/action ids, group labels, Untitled/Loading/
+Dots/error/attach wording, grouping config path,
+archive sign-in/reconnect/pin notices, confirm titles,
+discovery page/pinned limits + cursor/state-DB
+wording, pin file/lock names + batch/deadline/retry,
+usage/detail wording, worktree wording, cloud caps
+128/32 + sign-in/connection/attachment/retry/focus
+wording, config keys (model/effort/provider/reviewer/
+policy/sandbox/memories) + permission/feature/memory
+wording + Approve for me/Ask for approval, background
+timeouts/request prefixes/failure/plugin next-step
+wording + openai-bundled. No credential values in
+this round's sources.
+
+ococ reuse (header-named, no dune dep per CONTRACT
+section 6): mini/mini_live loop+footer+scrollback,
+tui_notty paint/events/mouse, tui_input editor/draft/
+search, tui_dialog picker/confirm/retry, permission.ml
+hybrid Once/Always/Reject shape (unchanged),
+tui_util width/grapheme. ococ has no Command Center
+overview/pins/discovery, cloud row admission,
+permission profiles/effective-config sync, or
+background catalog; new-written codex surface.
+Estimate: 0 lines moved. Registered approximations:
+ThreadId/BackendId/Uuid strings, Thread/Config/handle
+tags, async RPC/fs/worktree/config writes as decision
+plans, SHA-256 hex injected, error formatting injected.
+
+Remaining long tail: semantic -- none named in the
+round-24 remainder slice (agents_overview/cloud_rows/
+config_persistence/background_requests bodies done);
+PTY/differential -- captures behind deciding cases/
+scan entries 220-244 (not-run, post-transcription
+loop), integrator root edits (aliases/stage/grapheme
+retarget), peer app orchestration bodies outside this
+slice (other tracks / later rounds), selftest,
+login/dialogue -- deferred. Not cleared: scan verdict
+stays not-run until differential loop; do not treat
+registration as parity.
+
+## Differential scan registry additions (round 25, registered not executed)
+
+Method/deviations as registry; verdict not-run for
+all 25. 25 new (220-244), in
+codex_diff_scan_overview_cloud_config: 220-225
+overview group/archive/open/grouping/workers/search;
+226-231 discovery/pins/actions/threads/new; 232-237
+cloud rows access/observe/finish/admission/focus/
+archived; 238-242 config rebuild/permission/adopt/
+feature/memory; 243 background catalog; 244 STANDING
+filename-norm scan. (Full upstream/occx/method/
+PTY-size+keys/deviation per entry in module.)

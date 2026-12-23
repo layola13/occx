@@ -161,7 +161,15 @@
   codex_app_cloud_open_switch_reads
   codex_goldens_backend_cloud
   codex_diff_scan_backend_cloud
-  codex_integrator_backend_cloud_stage))
+  codex_integrator_backend_cloud_stage
+  codex_app_agents_overview_rows_grouping
+  codex_app_agents_overview_actions_discovery
+  codex_app_cloud_rows_selection
+  codex_app_config_persistence_permissions
+  codex_app_background_requests_catalog
+  codex_goldens_overview_cloud_config
+  codex_diff_scan_overview_cloud_config
+  codex_integrator_overview_cloud_config_stage))
 
 (executable
  (name codex_tui_selftest)
