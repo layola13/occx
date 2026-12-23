@@ -1028,8 +1028,63 @@ suite/golden execution + differential traces against the oracle)
 -- all deferred past the hard rule; plus upstream test files
 counted, not transcribed.
 
+## Semantic round 14 (codex_round14.ml, 1,327 lines)
+
+COVERAGE long tail item by item, semantics only, nothing run:
+Processor_bodies (request-processor inner bodies previously only
+named in inventory: config_processor read layer-error-first +
+supported-feature injection (19 keys verbatim), batch
+session-defaults skip, enablement filter/order, reload
+generation/scope + guardian-pending state machines, requirements
+mappers; catalog pagination shape + cursor wording/nouns, skills
+concurrency 5, hooks/skills guards; mcp oauth-login validation
+order + resource-read guards + threadId meta; apps 90s timeout/
+merge/notification decision; fs/git/environment (header order,
+status-unknown response vs info error)/diagnostics; memory/status
+range-before-sqlite + ready decision; realtime/list page size;
+fuzzy search token supersede/ptr-eq removal + session registry;
+thread enrichment status precedence; token-usage replay
+attribution/fallback; daemon continuation guard chain + fragment
+verbatim); Live_body (executable (state,event)->effects fold over
+the rounds 11-12 topology: initialize/unknown-method/experimental/
+admission gate order, broadcast opt-out, optional-notification
+reserved slots, server ids from 0, shutdown drain/exit, canonical
+traces); Root_wiring (read-only audit of occx bin/main run_app_
+server at 85de348e vs upstream AppServerCommand: 11 entry-field
+rows with deltas -- stdio/listen precedence, config-load
+placement, mock hook, unwired resolved_config/model_catalog/
+approval-sandbox tail/version stamps -- 13 unwired subcommands,
+argv classification, guard order, integrator checklist; bin/main
+not edited); Crate_goldens (measured per-crate surface for 12
+crates: rs files/tokio+unit tests/snapshots, 6 insta snapshots
+with source/kind, executable insta header parser, INSTA_UPDATE
+modes, CONTRACT s7 class mapping); Precision14 (18 constants,
+16 ordering corners, pagination arithmetic).  Reuse: Codex_json/
+Codex_rpc (ococ json/mcp framing ancestry), Codex_transport
+constants (ococ websocket.ml shape), Codex_server entry_options
+field names, rounds 11-13 registries referenced not duplicated;
+processor bodies/live fold/golden registry are new writes (ococ
+has no app-server processors or insta suite).
+
+Uncopied long tail after round 14: live execution behind every
+plan/fold above (config layer stack, catalog/MCP/apps backends,
+fuzzy walker, threads/sockets/select runtime), bin/main
+subcommand arms + mock-hook replacement (integrator-owned),
+suite/golden execution + differential traces against the oracle,
+upstream test bodies beyond counts/snapshot registry, generated
+TS/Python schema bodies beyond descriptor tables -- all deferred
+past the hard rule.
+
+
 ## Verification
 
+Semantic round 14 per user direction (12h hard rule to
+2026-12-24 07:36 CST): transcription only, no network/login/
+dialogue testing, no debugging, server not run; minimal build
+sanity only (`dune build -j 2 --build-dir
+~/.cache/occx-appserver-r14-build occx/lib/appserver` passes, no
+warnings; selftest not run).  Crate test/snapshot counts measured
+locally from the upstream tree during transcription.
 Semantic round 13 per user direction (12h hard rule to
 2026-12-24 07:36 CST): transcription only, no network/login/
 dialogue testing, no debugging, server not run; minimal build
