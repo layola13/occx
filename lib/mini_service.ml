@@ -1301,7 +1301,9 @@ let menu_visible state items =
 (* ---------- @file completion (footer.prompt.tsx) ---------- *)
 
 (* prompt/display.ts mentionTriggerIndex: last @ before the cursor,
-   preceded by start/whitespace, query contains no whitespace. *)
+   preceded by start/whitespace, query contains no whitespace.
+   The \s set is the JS one (NBSP/U+3000/U+FEFF count, NEL does
+   not), as in Tui_input.mention_trigger. *)
 let mention_query text cursor =
   let before = String.sub text 0 (min cursor (String.length text)) in
   let rec last_at i =
@@ -1313,18 +1315,10 @@ let mention_query text cursor =
   | None -> None
   | Some index ->
       let query = String.sub before index (String.length before - index) in
-      let preceded =
-        index = 0
-        || (let c = before.[index - 1] in
-            c = ' ' || c = '\t' || c = '\n' || c = '\r')
-      in
-      let has_space =
-        String.exists
-          (fun c -> c = ' ' || c = '\t' || c = '\n' || c = '\r')
-          query
-      in
-      if preceded && not has_space then
-        Some (index, String.sub query 1 (String.length query - 1))
+      if
+        Tui_input.before_is_whitespace before index
+        && not (Tui_input.has_whitespace query)
+      then Some (index, String.sub query 1 (String.length query - 1))
       else None
 
 type mention_kind = Mention_agent | Mention_file | Mention_reference
@@ -1476,18 +1470,17 @@ let completion_description = function
    Byte offsets (the caller converts the codepoint cursor). *)
 let slash_query text cursor =
   let before = String.sub text 0 (min cursor (String.length text)) in
-  let is_space c = c = ' ' || c = '\t' || c = '\n' || c = '\r' in
   let rec find index =
     if index < 0 then None
     else if before.[index] <> '/' then find (index - 1)
-    else if index > 0 && not (is_space before.[index - 1]) then
+    else if not (Tui_input.before_is_whitespace before index) then
       find (index - 1)
     else
       let query =
         String.sub before index (String.length before - index)
       in
       if
-        String.exists is_space query
+        Tui_input.has_whitespace query
         || String.contains
              (String.sub query 1 (String.length query - 1))
              '/'
