@@ -16,7 +16,8 @@
   codex_starlark_corners
   codex_live_spawn_wiring codex_platform_host
   codex_platform_exec codex_platform_live_effect
-  codex_live_interpreter codex_daemon_remote_spawn)
+  codex_live_interpreter codex_daemon_remote_spawn
+  codex_crate_goldens_live)
  (libraries unix)
  (foreign_stubs
   (language c)

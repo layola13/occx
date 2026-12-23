@@ -1165,6 +1165,38 @@ let () =
          mn_credentials_apply_ok = true }
      = Codex_daemon_remote_spawn.Mn_without_executor_proxy
          { route_present = false; env_stripped = true });
+
+  check "crate goldens registry totals"
+    (Codex_crate_goldens_live.test_file_totals = (13258, 353)
+     && Codex_crate_goldens_live.sbpl_totals = (343, 12693)
+     && List.length Codex_crate_goldens_live.test_files = 30);
+  check "crate goldens all hold"
+    Codex_crate_goldens_live.all_goldens_hold;
+  check "seccomp golden errno matrix"
+    (Codex_crate_goldens_live.request_key_errno
+       Codex_seccomp.Vm_socket_restricted
+     = 38
+     && Codex_crate_goldens_live.request_key_errno Codex_seccomp.Restricted
+        = 1
+     && List.length
+          (Codex_crate_goldens_live.x32_denied_pairs Codex_seccomp.Restricted)
+        = 19);
+  check "violation goldens"
+    (List.for_all Codex_crate_goldens_live.violation_keyword_holds
+       Codex_crate_goldens_live.legacy_denial_keywords
+     && Codex_crate_goldens_live.violation_sigsys_holds
+     && Codex_crate_goldens_live.violation_none_holds);
+  check "terminal driver golden"
+    Codex_crate_goldens_live.terminal_driver_holds;
+  check "proxy routing goldens"
+    (Codex_crate_goldens_live.proxy_plan_holds
+     && Codex_crate_goldens_live.proxy_attribution_holds);
+  check "wslg identity golden" Codex_crate_goldens_live.wslg_identity_holds;
+  check "migration golden" Codex_crate_goldens_live.migration_holds;
+  check "windows temp golden"
+    (Codex_crate_goldens_live.windows_temp_write_roots
+       Codex_crate_goldens_live.Access_deny
+     = []);
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

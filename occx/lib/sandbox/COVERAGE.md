@@ -1305,3 +1305,67 @@ line), remote-control transport enrollment/pairing
 (app-server-transport line; only its sandbox-decision
 surface is transcribed here), host error wording goldens
 byte-verify on platform post-hard-rule.
+
+## Round 14 (2026-12-23, transcription only, 12h hard rule)
+No network/login/dialogue testing, no debugging, no platform
+real-run (seatbelt/windows P2 goldens recorded, OCCX-057/058);
+minimum compile sanity only (`dune build -j 2
+--build-dir ~/.cache/occx-sandbox-r14 occx/lib/sandbox` +
+selftest exe compile, pass; selftest not run). Net +1,199 lines
+.ml in this directory (1 new module 1,167 + selftest checks 32);
+STUB mentions in sandbox .ml remain 0. Only occx/lib/sandbox/
+touched by this track; bin/main not edited, no git commit/push.
+
+- codex_crate_goldens_live.ml (new): upstream crate test suites
+  as executable golden tables. (1) Registry: all 30 *_tests.rs
+  in linux-sandbox/sandboxing/execpolicy (13,258 lines, 353
+  test/test_case attributes at 52baeae) classified pure/host/
+  platform-P2, four .sbpl templates (343 lines, 12,693 bytes),
+  golden harness (all-verdict registry, id uniqueness,
+  pretty_assertions first-diff). (2) seccomp_tests: request_key
+  errno per mode (EPERM, VmSocketRestricted leaves ENOSYS),
+  install/mode matrix, x32 denied (native,x32) pairs per mode
+  (19/6/3) with all spellings incl. unflagged pre-5.4 alias,
+  allowed probes + AF_VSOCK denial. (3) violation_tests: 7
+  legacy keywords, backend normalization, shell-error cases
+  (127/0/empty), network-policy marker on success, seatbelt
+  path extraction incl. U+0130, aggregated cargo 101,
+  first-stream rule, SIGSYS 159 linux-only, None never.
+  (4) terminal_queries_tests: driver chunk/response/output
+  bytes exact, direct tty script + CRLF expectation.
+  (5) linux_tests: mode resolve managed-over-landlock, helper
+  flag adjacency, WSL1 matrix. (6) launcher/bundled/fd_mount/
+  exec_util: capability acceptance (--perms gate), help
+  fixture, legacy fd-mount argv splice + untrusted-stage
+  refusal, malformed/duplicate marker kinds (InvalidInput vs
+  PermissionDenied, close-always), discovery fixtures, digest
+  hex rules, FD_CLOEXEC clearing. (7) wslg mount_identity
+  fixture (same-device roots, stacked ambiguity). (8)
+  proxy_routing: exact-case keys, loopback endpoints, plan
+  grant/reject-whole, attribution extraction, rewrite, default
+  ports, route-spec JSON, bridge permit/drain outcomes.
+  (9) managed_tcp/relay/lifecycle: DNS capacity 8192 +
+  ServFail rcode 2 + malformed/MX allocation rules, SOCKS
+  greeting/selection/denied-reply bytes, lifecycle rejections.
+  (10) credential-env seal flags 0xF + reserved attribution
+  key, helper-mount identity. (11) windows temp override
+  (Read/Deny never grant write, Deny deny-path) + execpolicy
+  migration one-shot filter executable (banned allow prefixes
+  case-folded, marker "v1\n", input/expected verbatim).
+  (12) platform spawn arm order + seatbelt P2 golden registry.
+  (13) precision corners: errno/exit table, x32 bit 30, u16
+  ports, DNS capacity arithmetic, registry totals.
+  Reuse: Codex_seccomp, Codex_sandbox_manager violation
+  classifier, Codex_sandbox_integrity terminal responder,
+  Codex_linux_proxy_extra, Codex_linux_mounts_extra
+  (mount_identity/parse_sha256_hex/capabilities); ococ checked
+  -- no such goldens to carry over, noted in header.
+- codex_sandbox_selftest.ml: pure round-14 checks appended
+  (compile-checked only this round).
+- dune: codex_crate_goldens_live added to codex_sandbox modules.
+
+Remaining registered wiring (not sandbox transcription):
+host execution of the golden suites themselves post-hard-rule
+(fork/seccomp probes, bwrap runs, seatbelt/windows children
+OCCX-057/058), bin/main section-1 wiring (integrator),
+tree-sitter grammar compile, golden byte-verify on platform.
