@@ -1,5 +1,53 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Round-26 clear-out census (2026-12-23, transcription/
+census only, no build/network/scan execution): tools
+library 94,052 -> 94,678 lines .ml (+626, two new
+modules, each <=2,000 lines), STUB markers stay 0,
+scan registry 372 -> 387 (+15, verdict not-run each).
+- codex_external_table_census_body.ml (482): owning-
+  crate census at upstream 52baeae (14 rows: core/tools,
+  core/unified_exec, tools, codex-mcp, rmcp-client,
+  apply-patch, file-system, file-search, file-watcher,
+  exec-server-protocol, code-mode x4, shell-command,
+  execpolicy, git-utils; totals 385 production files,
+  182 test files, 127,229 production lines, 3,512
+  distinct fn names incl. inline-test fns), external
+  Cargo.lock pins copied verbatim, residual
+  classification, executable legacy_fields regen
+  parser+diff, tree-sitter consumer kind/field/query
+  inventory checked against grammar tables.
+- codex_differential_scan_table_census_body.ml (144):
+  15 byte-verify surfaces, registration only.
+Residual verdict (semantic vs byte-verify split):
+semantic transcription of owning crates is complete;
+the ONLY non-copyable-from-vendored-source item is
+tree-sitter generated LR table rows + node-types.json
+bytes (grammar crates not vendored, no parser.c/
+node-types.json/grammar.json in codex or ococ trees;
+structure, extractor/emitter, GLR/query execution and
+consumer inventory -- bash 21 kinds, powershell 21
+kinds, fields argument/name/redirect/value, apply-patch
+query verbatim -- are copied).  Unicode/nucleo/regex/
+miniz/legacy items are semantic-copied with byte-verify
+outstanding: unicode major-block/widened tables vs
+regex-syntax 0.8.8 + unicode-segmentation 1.12.0 ranges,
+nucleo-matcher 0.3.1 score constants/DP, regex-syntax
+error wordings/spans, miniz_oxide 0.8.9 deflate byte
+identity (probe order/block flush internal), legacy
+regen (census this round: upstream 295 = occx 295,
+missing/extra/drift empty whitespace-normalized;
+upstream header freezes the table).  Mention-scan
+spot re-checks (file-system find_nearest_*, file-search
+override/sort/reporter, file-watcher register/reconfigure)
+are already bodied under semantic names, recorded
+in-module.  ococ reuse: Codex_cli_legacy_fields_data,
+Codex_tree_sitter_grammar kind tables, scan entry/
+detailed/combined reused unchanged; no
+ocaml_opencode_lib link.  Clear-out state: semantic
+residual = 1 non-vendored table-data item; byte-verify
+registry 387 entries not-run.
+
 Rmcp OAuth/EMA/perform-login body round (2026-12-23,
 transcription only, no network/tests/build): tools
 library 90,636 -> 94,051 lines .ml (+3,415, four new

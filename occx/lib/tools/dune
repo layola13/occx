@@ -115,7 +115,9 @@
   codex_rmcp_oauth_store_body
   codex_rmcp_oauth_login_body
   codex_rmcp_ema_auth_body
-  codex_differential_scan_oauth_ema_body)
+  codex_differential_scan_oauth_ema_body
+  codex_external_table_census_body
+  codex_differential_scan_table_census_body)
  (libraries unix)
  (foreign_stubs
   (language c)
