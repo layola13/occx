@@ -1239,7 +1239,10 @@ let format_model_label ~providers (ref : Model_ref.t) variant =
     | None -> ref.model_id
   in
   model_name ^ " · " ^ provider_name
-  ^ match variant with Some variant -> " · " ^ variant | None -> ""
+  ^ match variant with
+    (* variant.shared.ts: variant ? " · variant" -- empty is falsy *)
+    | Some variant when variant <> "" -> " · " ^ variant
+    | _ -> ""
 
 (* footer.menu.tsx menu state: 8 rows, selection clamps (no wrap). *)
 let footer_menu_rows = 8
