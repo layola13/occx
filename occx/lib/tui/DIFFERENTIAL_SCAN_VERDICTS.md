@@ -605,3 +605,72 @@ Still true / root-blocked (not tui-fixable):
   151-154), internal dispatch entries unmeasured
   (179-182,238-242,247-249,251-258,260,262,264,268),
   transcript overlay/mouse/panic (27,46,47 partial).
+
+## Fix round three (2026-12-24, T7) PTY pass four
+
+Root wiring landed turn provider loop + onboarding
+(55f03edb). Re-scanned wired binary vs oracle
+0.164.0-alpha.9, isolated homes
+~/workspace/occx-scan-home/tui3/ (mock Responses
+127.0.0.1:18713, fake env key, no real login; evidence/
+oracle3*/occx3* 164 frames: main/status/turn/shell/
+narrow-resize/model/diff/help/onboard at 80x24, resize
+80->40->20->80). SGR styling cluster closed tui-side:
+styled screen twin (plain projection unchanged),
+header accent 38;5;75/bold/dim-version, dim cwd,
+bold prompt + dim placeholder, reverse+bold popup/
+picker/approval selection, dim descriptions, status
+theme colors 223/151, bold hint keys, user prefix
+bold+dim / agent dim, exec bullet green/red+bold +
+bold Ran/You ran/Running title (was "$ cmd"), session
+card dim labels/plain values, slash echo magenta,
+onboarding cyan selection, diff pager colors, shortcut
+overlay list layout at 80 cols (Compose/Session,
+accent keys, resize note) + status line kept, Esc
+closes overlay without arming backtrack, Mentions
+panel column widths + "/ @" trigger, user/agent cell
+leading blank. Selftest 155 checks ok.
+
+Frame results (normalised session id/clock): startup,
+typed, Ctrl-A/K, slash-esc, mention text, narrow
+20/40/80 text, model text, diff text, help text,
+onboarding text+esc, turn text all match oracle;
+esc frames match or differ only in tmux reset/indent
+normalisation on those surfaces.
+
+Verdict changes: consistent 45 -> 45, true-diff
+87 -> 87, blocked-live 137, drift 0 (net zero by
+entry, SGR subcluster closed across 1/2/5/8/10/20/44).
+Flipped to consistent: 1 onboarding (root supply +
+cyan styling, startup/down/up text+esc match),
+8 history cells (turn user/agent/worked text+SGR
+match; warning line below is root supply).
+Regressed to true (root supply, tui defaults are
+correct): 4 slash popup (root slash_visible includes
+daybreak/setup-default-sandbox, excludes
+experimental/approve; label column widens), 12 status
+card (root status_lines omit Model provider row,
+Directory absolute instead of ~-abbreviated).
+
+New findings / remaining clusters:
+- Bash command highlighting in exec cells: oracle
+  RGB theme spans (137;180;250 etc.), occx plain
+  command text. Entry 9 stays true.
+- Warning/f2 hint line after turn (oracle
+  "1 warning · f2 to view") not supplied by root.
+- Slash popup matched-prefix bold in unselected rows
+  (oracle /statusline with bold "status").
+- Shortcut overlay at keyboard widths: upstream
+  keyboard diagram / Tab heading; occx wide list.
+- Narrow resize 40 esc frame: one blank-row offset.
+- Unchanged true clusters: blossom/tooltip
+  (43,52-55,73-76,97-100), hyperlinks/images
+  (25,26,67-71,87-90), bidi/markdown-copy
+  (37,58,59,77-80), elicitation/editor/keymap/emoji/
+  update/goal/feedback (7,17,18,21,31,34,40),
+  activity/config toggles (146-148,151-154),
+  internal dispatch unmeasured (179-182,238-242,
+  247-249,251-258,260,262,264,268), transcript
+  overlay/mouse/panic (27,46,47 partial), markdown
+  streaming table/code (11, not re-measured: mock
+  reply was plain text this pass).

@@ -572,4 +572,86 @@ let () =
   check "worked line shape"
     (String.length (Codex_interactive_session.worked_line 0.1) > 20);
 
+  (* fix round three: SGR styling (oracle esc frames) *)
+  let contains hay needle =
+    let n = String.length hay and m = String.length needle in
+    let rec go i =
+      i + m <= n && (String.sub hay i m = needle || go (i + 1))
+    in
+    m = 0 || go 0
+  in
+  check "styled header accent"
+    (contains (List.nth screen.screen_styled_lines 1) "38;5;75");
+  check "styled header bold title"
+    (contains (List.nth screen.screen_styled_lines 1) "[1m");
+  check "styled cwd dim"
+    (contains (List.nth screen.screen_styled_lines 2) "[2m");
+  check "styled placeholder dim"
+    (contains (List.nth screen.screen_styled_lines 20) "[2m");
+  check "styled status theme colors"
+    (contains (List.nth screen.screen_styled_lines 22) "38;5;223"
+     && contains (List.nth screen.screen_styled_lines 22) "38;5;151");
+  check "styled hint key bold"
+    (contains (List.nth screen.screen_styled_lines 23) "[1m");
+  check "styled paint carries sgr"
+    (contains (Codex_render.paint_screen screen) "38;5;75");
+  check "popup selected reverse"
+    (contains
+       (snd
+          (Codex_render.popup_styled_line
+             "\xe2\x80\xba /model  choose")
+        |> Codex_style.render_line_ansi)
+       "7");
+  check "exec ran header"
+    (Codex_history_render.render_plain
+       (Codex_history_cell.Exec
+          { command = "touch x"; output = "";
+            status = Codex_history_cell.Completed 0 })
+     = [ "\xe2\x80\xa2 Ran touch x" ]);
+  check "session label dim value plain"
+    (let l =
+       Codex_history_render.session_info_line
+         "  Model:               gpt-mock (reasoning none)"
+     in
+     Codex_style.line_text l
+     = "  Model:               gpt-mock (reasoning none)"
+     && contains (Codex_style.render_line_ansi l) "[2m");
+  check "slash echo magenta"
+    (contains
+       (Codex_style.render_line_ansi
+          (Codex_history_render.session_info_line "/status"))
+       "38;5;5");
+  check "onboarding selected cyan"
+    (List.exists
+       (fun (_, spans) ->
+         contains (Codex_style.render_line_ansi spans) "38;5;6")
+       (Codex_render.style_onboarding_lines
+          (Codex_interactive_session.sign_in_lines 0)));
+  check "diff pager colors"
+    (List.exists
+       (fun (_, spans) ->
+         contains (Codex_style.render_line_ansi spans) "38;5;2")
+       (Codex_render.style_diff_lines [ "+hello"; "@@ -0,0 +1 @@" ]));
+  check "bottom plain projection unchanged"
+    (let plain, _, _ =
+       Codex_render.bottom_block_lines ~width:80
+         ~model_label:"gpt-mock default" ~cwd_display:"~/work" app
+     in
+     let styled, _, _ =
+       Codex_render.bottom_styled_lines ~width:80
+         ~model_label:"gpt-mock default" ~cwd_display:"~/work" app
+     in
+     plain = List.map fst styled);
+
+  check "mention after slash opens panel trigger"
+    (match Codex_mentions.detect ~text:"/@" ~cursor:2 with
+     | Some t -> t.kind = Codex_mentions.File_popup
+     | None -> false);
+  check "shortcut overlay 80 heading"
+    (List.nth (Codex_status.shortcut_overlay_lines ~width:80) 0
+     = "  Keyboard shortcuts");
+  check "shortcut overlay 80 resize note"
+    (List.mem "  \xe2\x80\xa6 resize to see all"
+       (Codex_status.shortcut_overlay_lines ~width:80));
+
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks

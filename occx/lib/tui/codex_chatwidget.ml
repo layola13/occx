@@ -278,7 +278,16 @@ let backtrack t =
    running; idle first press arms backtrack hint, second
    backtracks to edit the previous message. *)
 let handle_esc t =
-  if Codex_composer.popup_active t.composer then
+  if t.footer_mode = Codex_status.Shortcut_overlay then
+    (* Esc closes the shortcut overlay only; it does not
+       arm the backtrack hint (oracle help-esc frame) *)
+    ( { t with
+        footer_mode =
+          (if Codex_composer.is_empty t.composer then
+             Codex_status.Composer_empty
+           else Codex_status.Composer_has_draft) },
+      [ Redraw ] )
+  else if Codex_composer.popup_active t.composer then
     let composer, _ =
       Codex_composer.handle_key t.composer (Codex_key.plain Codex_key.Esc)
     in

@@ -119,31 +119,149 @@ let shortcut_rows =
     ("?", "toggle shortcuts");
   ]
 
-(* Upstream footer_mode_shortcut_overlay snapshot layout:
-   three columns above the composer. *)
+(* Shortcut overlay list layout (shortcut_overlay.rs
+   guide_lines + shortcut_help.rs group_lines): heading,
+   blank, Compose/Session columns (Transcript below
+   Session in the right column), /keymap footer; the
+   render area truncates with a dim resize note. Key
+   labels are the oracle Linux spellings. At keyboard
+   widths upstream switches to the keyboard diagram /
+   Tab heading (registered drift); the three-column list
+   below is kept for wide terminals. *)
+let shortcut_groups =
+  [ ("Compose",
+     [ ("/", "Commands"); ("@", "Mention files");
+       ("!", "Shell command"); ("^j", "New line");
+       ("^v", "Paste image"); ("^g", "External editor");
+       ("^r", "Search history");
+       ("esc esc", "Edit last message") ]);
+    ("Session",
+     [ ("tab", "Send message"); ("shift+tab", "Change mode");
+       ("alt+,", "Less reasoning"); ("alt+.", "More reasoning");
+       ("alt+\xe2\x86\x90 / alt+\xe2\x86\x92",
+        "Subagents (empty prompt)");
+       ("f4", "Inspect activity"); ("^c", "Quit") ]);
+    ("Transcript (open first)",
+     [ ("^t", "Open transcript"); ("f3", "Find text");
+       ("pgup / pgdn", "Scroll");
+       ("^space", "Start selection");
+       ("^home / ^end", "Top / latest") ]) ]
+
+let shortcut_overlay_spans ~width : Codex_style.line list =
+  let open Codex_style in
+  let accent =
+    fg (Indexed (rgb_to_indexed ui_accent)) default_style
+  in
+  if width >= 100 then
+    (* wide: previous three-column snapshot, plain spans *)
+    [ "  Keyboard shortcuts  \xc2\xb7  Tab: Keyboard"; "";
+      "  Compose                      Session                              Transcript (open first)";
+      "  /       Commands             tab      Send message                ^t            Open transcript";
+      "  @       Mention files        alt+,    Less reasoning              f3            Find text";
+      "  !       Shell command        alt+.    More reasoning              pgup / pgdn   Scroll";
+      "  ^j      New line             alt+\xe2\x86\x90 / alt+\xe2\x86\x92  Subagents (empty prompt)    ^space        Start selection";
+      "  ^v      Paste image          f4       Inspect activity            ^home / ^end  Top / latest";
+      "  ^g      External editor      ^c       Quit";
+      "  ^r      Search history";
+      "  esc esc Edit last message";
+      "";
+      "  /keymap customize";
+      "" ]
+    |> List.map (fun l ->
+           [ span (Codex_text.truncate_to_width l width) ])
+  else
+    let group_lines (title, entries) =
+      let key_width =
+        List.fold_left
+          (fun acc (k, _) -> max acc (Codex_text.display_width k))
+          0 entries
+      in
+      [ span ~style:(bold default_style) title ]
+      :: List.map
+           (fun (k, action) ->
+             [ span ~style:accent k;
+               span
+                 (String.make
+                    (key_width - Codex_text.display_width k + 2)
+                    ' ');
+               span action ])
+           entries
+    in
+    let groups = List.map group_lines shortcut_groups in
+    let widths =
+      List.map
+        (List.fold_left
+           (fun acc l -> max acc (Codex_text.display_width (line_text l)))
+           0)
+        groups
+    in
+    let columns cols col_widths =
+      let height =
+        List.fold_left (fun acc c -> max acc (List.length c)) 0 cols
+      in
+      List.init height (fun row ->
+          List.concat
+            (List.mapi
+               (fun ci col ->
+                 let entry =
+                   match List.nth_opt col row with
+                   | Some l -> l
+                   | None -> []
+                 in
+                 if ci + 1 < List.length cols then
+                   entry
+                   @ [ span
+                         (String.make
+                            (List.nth col_widths ci
+                             - Codex_text.display_width
+                                 (line_text entry)
+                             + 4)
+                            ' ') ]
+                 else entry)
+               cols))
+    in
+    let body =
+      match (groups, widths) with
+      | [ g0; g1; g2 ], [ w0; w1; w2 ] ->
+          if w0 + w1 + w2 + 8 <= width then
+            columns [ g0; g1; g2 ] [ w0; w1; w2 ]
+          else if w0 + 4 + max w1 w2 <= width then
+            columns [ g0; g1 @ [ [] ] @ g2 ] [ w0; max w1 w2 ]
+          else g0 @ [ [] ] @ g1 @ [ [] ] @ g2
+      | _ -> []
+    in
+    let heading =
+      [ span "  ";
+        span ~style:(bold default_style) "Keyboard shortcuts" ]
+    in
+    let footer =
+      [ span "  "; span ~style:accent "/keymap";
+        span ~style:(dim default_style) " customize" ]
+    in
+    let lines =
+      heading :: [] :: List.map (fun l -> span "  " :: l) body
+      @ [ []; footer ]
+    in
+    (* render-area truncation (oracle 80x24 frame: 11
+       overlay rows, resize note above the footer) *)
+    let budget = 11 in
+    if List.length lines <= budget then lines
+    else
+      List.filteri (fun i _ -> i < budget - 2) lines
+      @ [ [ span "  ";
+            span ~style:(dim default_style)
+              "\xe2\x80\xa6 resize to see all" ];
+          footer ]
+
 let shortcut_overlay_lines ~width =
-  if width < 60 then
+  if width < 40 then
     shortcut_rows
     |> List.map (fun (key, desc) ->
            Codex_text.truncate_to_width
              (Printf.sprintf "  %-18s %s" key desc)
              width)
   else
-    [ "  Keyboard shortcuts  \xc2\xb7  Tab: Keyboard";
-      "";
-      "  Compose                      Session                              Transcript (open first)";
-      "  /       Commands             tab      Send message                \xe2\x8c\x83t            Open transcript";
-      "  @       Mention files        \xe2\x8c\xa5,       Less reasoning              f3            Find text";
-      "  !       Shell command        \xe2\x8c\xa5.       More reasoning              pgup / pgdn   Scroll";
-      "  \xe2\x87\xa7enter  New line             \xe2\x8c\xa5\xe2\x86\x90 / \xe2\x8c\xa5\xe2\x86\x92  Subagents (empty prompt)    \xe2\x8c\x83space        Start selection";
-      "  \xe2\x8c\x83v      Paste image          f4       Inspect activity            \xe2\x8c\x83home / \xe2\x8c\x83end  Top / latest";
-      "  \xe2\x8c\x83g      External editor      \xe2\x8c\x83c       Quit                        \xe2\x87\xa7\xe2\x8c\xa5, / \xe2\x87\xa7\xe2\x8c\xa5.     Top / latest";
-      "  \xe2\x8c\x83r      Search history";
-      "  esc     Edit last message";
-      "";
-      "  /keymap customize";
-      "" ]
-    |> List.map (fun l -> Codex_text.truncate_to_width l width)
+    shortcut_overlay_spans ~width |> Codex_style.lines_text
 
 (* Styled footer: hint key bold, rest dim (footer.rs
    left_side_line spans). *)

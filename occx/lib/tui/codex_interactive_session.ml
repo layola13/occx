@@ -609,7 +609,7 @@ and run_diff_pager session =
     with exn -> (Printexc.to_string exn, 1)
   in
   let lines =
-    if String.trim output = "" then [ "No changes." ]
+    if String.trim output = "" then [ "No changes detected." ]
     else
       let output =
         if output.[String.length output - 1] = '\n' then
@@ -657,9 +657,9 @@ and run_diff_pager session =
     in
     write session
       (Codex_render.paint_screen
-         { Codex_render.screen_lines;
-           screen_cursor_row = 0;
-           screen_cursor_col = 0 });
+         (Codex_render.screen_of_styled ~height
+            ~cursor_row:0 ~cursor_col:0
+            (Codex_render.style_diff_lines screen_lines)));
     match
       Codex_terminal.read_event_timeout session.reader ~timeout_ms:250
     with
@@ -855,11 +855,9 @@ let run_onboarding session spec =
       | `Trust path -> trust_lines ~path !selected
     in
     let screen =
-      { Codex_render.screen_lines =
-          Codex_render.pad_to_height session.height
-            ("" :: lines);
-        screen_cursor_row = 0;
-        screen_cursor_col = 0 }
+      Codex_render.screen_of_styled ~height:session.height
+        ~cursor_row:0 ~cursor_col:0
+        (Codex_render.style_onboarding_lines lines)
     in
     write session (Codex_render.paint_screen screen);
     match

@@ -167,12 +167,17 @@ let render_diff text = Codex_diff.render_plain text
    bottom block of [popup/overlay rows, composer, blank,
    status line, hint line] anchored to the last rows.
    [screen_lines] builds exactly [height] plain lines plus
-   the cursor position; styling is layered by the loop's
-   paint step. [bottom_override] replaces the whole bottom
+   the cursor position; [screen_styled_lines] is the same
+   frame with SGR styling (fix round three: oracle esc
+   frames -- header accent/bold/dim, dim cwd, bold prompt
+   + dim placeholder, reverse+bold popup selection, dim
+   popup descriptions, theme status colors, bold hint
+   keys). [bottom_override] replaces the whole bottom
    block (picker / onboarding / approval surfaces). *)
 
 type screen = {
   screen_lines : string list;
+  screen_styled_lines : string list;
   screen_cursor_row : int; (* 0-based *)
   screen_cursor_col : int; (* display columns *)
 }
@@ -187,6 +192,87 @@ let pad_to_height height lines =
   if len >= height then take_last height lines
   else lines @ List.init (height - len) (fun _ -> "")
 
+(* ---- SGR styling helpers (Codex_style spans -> ANSI) ---- *)
+
+open Codex_style
+
+let dim_style = dim default_style
+let bold_style = bold default_style
+let accent_style = fg (Indexed (rgb_to_indexed ui_accent)) default_style
+let selected_style = add Reversed bold_style
+(* statusline theme colors observed in oracle esc frames
+   (status_line_style.rs scopes entity.name.type / string
+   softened, Ansi256): model 223, path 151 *)
+let status_model_style = fg (Indexed 223) default_style
+let status_path_style = fg (Indexed 151) default_style
+let shell_style = bold (fg (Indexed 9) default_style)
+
+let styled_of_spans spans = render_line_ansi spans
+let plain_pair line = (line, line)
+let spans_pair spans = (line_text spans, styled_of_spans spans)
+
+(* Truncate a styled line to [width] columns with the same
+   ellipsis rule as Codex_text.truncate_to_width. *)
+let styled_truncate ~width spans =
+  let plain = line_text spans in
+  if Codex_text.display_width plain <= width then spans
+  else
+    let budget = max 0 (width - 1) in
+    let rec go used acc = function
+      | [] -> List.rev acc
+      | (s : span) :: rest ->
+          let cps = Codex_text.codepoints s.text in
+          let rec take used acc_text = function
+            | [] -> (used, String.concat "" (List.rev acc_text), [])
+            | (cp, g) :: tl ->
+                let cw = Codex_text.codepoint_width cp in
+                if used + cw > budget then
+                  (used, String.concat "" (List.rev acc_text), (cp, g) :: tl)
+                else take (used + cw) (g :: acc_text) tl
+          in
+          let used', text', leftover = take used [] cps in
+          if leftover = [] then
+            go used' ({ s with text = text' } :: acc) rest
+          else
+            List.rev
+              ({ s with text = text' ^ "\xe2\x80\xa6" } :: acc)
+    in
+    go 0 [] spans
+
+(* Clip styled spans to [width] columns, no ellipsis
+   (composer hard-clip at narrow widths). *)
+let styled_clip ~width spans =
+  let rec go used acc = function
+    | [] -> List.rev acc
+    | (s : span) :: rest ->
+        let rec take used acc_text = function
+          | [] -> (used, String.concat "" (List.rev acc_text), false)
+          | (cp, g) :: tl ->
+              let cw = Codex_text.codepoint_width cp in
+              if used + cw > width then
+                (used, String.concat "" (List.rev acc_text), true)
+              else take (used + cw) (g :: acc_text) tl
+        in
+        let used', text', cut =
+          take used [] (Codex_text.codepoints s.text)
+        in
+        if cut then List.rev ({ s with text = text' } :: acc)
+        else go used' ({ s with text = text' } :: acc) rest
+  in
+  go 0 [] spans
+
+let pair_truncate ~width (plain, styled_spans) =
+  ( Codex_text.truncate_to_width plain width,
+    styled_of_spans (styled_truncate ~width styled_spans) )
+
+(* A (plain, spans) pair list is the styled frame currency;
+   plain lines stay byte-identical to the pre-styling
+   frame so text goldens do not move. *)
+type styled_line = string * span list
+
+let pair_of_spans spans : styled_line = (line_text spans, spans)
+let pair_of_plain line : styled_line = (line, [ span line ])
+
 (* Composer display text: shell mode shows the draft as-is
    ("! echo hi", no prompt glyph); slash-command entry
    shows "/ query" with the popup query separated
@@ -196,8 +282,6 @@ let composer_screen_block ~width (composer : Codex_composer.t) =
   if text = "" then
     ([ prompt_prefix ^ composer.placeholder_text ], 0, 2)
   else if composer.shell_mode then
-    (* oracle shell frame: "! echo hi" (space after bang)
-       even when typed "!echo" *)
     let shown =
       if String.length text > 1 && text.[1] <> ' ' then
         "! " ^ String.sub text 1 (String.length text - 1)
@@ -208,15 +292,48 @@ let composer_screen_block ~width (composer : Codex_composer.t) =
     String.length text > 0 && text.[0] = '/'
     && not (String.contains text '\n')
   then
-    (* slash entry display "/ query" with or without the
-       popup open (oracle /status typed, Tab-completed
-       "/ model" frames) *)
     let rest =
       String.trim (String.sub text 1 (String.length text - 1))
     in
     let shown = if rest = "" then "/" else "/ " ^ rest in
     ([ shown ], 0, Codex_text.display_width shown)
   else composer_block ~width composer
+
+(* Styled twin of composer_screen_block: bold prompt glyph,
+   dim placeholder, bold+accent slash, bold red shell bang
+   (oracle esc frames). *)
+let composer_styled_block ~width (composer : Codex_composer.t) =
+  let lines, row, col = composer_screen_block ~width composer in
+  let text = Codex_composer.text composer in
+  let styled =
+    List.mapi
+      (fun i line ->
+        if text = "" then
+          pair_of_spans
+            [ span ~style:bold_style "\xe2\x80\xba"; span " ";
+              span ~style:dim_style composer.placeholder_text ]
+        else if composer.shell_mode then
+          pair_of_spans
+            [ span ~style:shell_style "!";
+              span
+                (String.sub line 1 (String.length line - 1)) ]
+        else if
+          String.length text > 0 && text.[0] = '/'
+          && not (String.contains text '\n')
+        then
+          pair_of_spans
+            [ span ~style:(bold accent_style) "/";
+              span
+                (String.sub line 1 (String.length line - 1)) ]
+        else if i = 0 then
+          pair_of_spans
+            [ span ~style:bold_style "\xe2\x80\xba";
+              span
+                (String.sub line 3 (String.length line - 3)) ]
+        else pair_of_plain line)
+      lines
+  in
+  (styled, row, col)
 
 let hint_line_of_app ~width (app : Codex_app.t) =
   let chat = app.chat in
@@ -235,6 +352,35 @@ let hint_line_of_app ~width (app : Codex_app.t) =
     "  ? for shortcuts"
   else ""
 
+(* Hint styling: key bold, rest plain; Shell mode label in
+   shell red (oracle esc frames). *)
+let hint_styled_line ~width (app : Codex_app.t) : styled_line =
+  let plain = hint_line_of_app ~width app in
+  let chat = app.chat in
+  let key_rest key rest =
+    pair_of_spans
+      [ span "  "; span ~style:bold_style key; span rest ]
+  in
+  if plain = "" then pair_of_plain ""
+  else if chat.quit_armed then key_rest "ctrl-c" " again to quit"
+  else if chat.esc_armed then
+    key_rest "esc" " again to edit previous message"
+  else if chat.footer_mode = Codex_status.Shortcut_overlay then
+    pair_of_spans
+      [ span "  "; span ~style:bold_style "?"; span " / ";
+        span ~style:bold_style "esc"; span " close" ]
+  else if chat.composer.shell_mode then
+    let label = "Shell mode" in
+    let pad =
+      max 0 (width - 2 - Codex_text.display_width label)
+    in
+    pair_of_spans
+      [ span (String.make pad ' ');
+        span ~style:(fg (Indexed 9) default_style) label ]
+  else if Codex_chatwidget.is_task_running chat then
+    key_rest "esc" " to interrupt"
+  else key_rest "?" " for shortcuts"
+
 let status_screen_line ~model_label ~cwd_display (app : Codex_app.t) =
   let parts =
     List.filter
@@ -243,6 +389,27 @@ let status_screen_line ~model_label ~cwd_display (app : Codex_app.t) =
         (match app.chat.thread_name with Some n -> n | None -> "") ]
   in
   "  " ^ String.concat " \xc2\xb7 " parts
+
+let status_styled_line ~model_label ~cwd_display (app : Codex_app.t)
+    : styled_line =
+  let sep = span " \xc2\xb7 " in
+  let segments =
+    List.filter_map
+      (fun (text, style) ->
+        if text = "" then None else Some (span ~style text))
+      [ (model_label, status_model_style);
+        (cwd_display, status_path_style);
+        ( (match app.chat.thread_name with
+           | Some n -> n
+           | None -> ""),
+          default_style ) ]
+  in
+  let rec join = function
+    | [] -> []
+    | [ s ] -> [ s ]
+    | s :: rest -> s :: sep :: join rest
+  in
+  pair_of_spans (span "  " :: join segments)
 
 let mention_panel_lines ~width (composer : Codex_composer.t) =
   match composer.popup with
@@ -268,9 +435,9 @@ let mention_panel_lines ~width (composer : Codex_composer.t) =
                Codex_text.truncate_to_width
                  (match desc with
                   | Some d ->
-                      marker ^ Codex_text.pad_to_width name 18
+                      marker ^ Codex_text.pad_to_width name 17
                       ^ Codex_text.pad_to_width
-                          (Codex_text.truncate_to_width d 51) 51
+                          (Codex_text.truncate_to_width d 53) 53
                       ^ "  Skill"
                   | None -> marker ^ name)
                  width)
@@ -284,9 +451,257 @@ let mention_panel_lines ~width (composer : Codex_composer.t) =
          else "  " ^ popup_query);
         "" ]
       @ rows
-      @ [ ""; ""; "";
+      @ [ ""; ""; ""; "";
           "  enter/tab insert \xc2\xb7 esc close \xc2\xb7 \xe2\x86\x91/\xe2\x86\x93 select \xc2\xb7 \xe2\x86\x90/\xe2\x86\x92 filter" ]
   | _ -> []
+
+(* Mention panel styling (oracle esc frame): bold title,
+   dim subtitle/tabs (active tab bold+underlined), dim
+   search hint, reverse+bold selected row, dim other rows,
+   bold footer keys with dim separators. *)
+let mention_styled_lines ~width (composer : Codex_composer.t)
+    : styled_line list =
+  let plain = mention_panel_lines ~width composer in
+  let n = List.length plain in
+  List.mapi
+    (fun i line ->
+      if line = "  Mentions" then
+        pair_of_spans [ span "  "; span ~style:bold_style "Mentions" ]
+      else if
+        line = "  Files, directories, plugins, skills and tasks"
+        || line = "  Type to search mentions"
+      then pair_of_spans [ span ~style:dim_style line ]
+      else if
+        String.length line > 3
+        && String.sub line 0 3 = "   "
+        && Codex_text.contains_url_like line = false
+        && i = 3
+      then
+        pair_of_spans
+          [ span "  ";
+            span ~style:(add Underlined bold_style) " All Results ";
+            span " ";
+            span ~style:dim_style " Filesystem Only ";
+            span " ";
+            span ~style:dim_style " Plugins " ]
+      else if i = n - 1 && line <> "" then
+        (* footer keys *)
+        pair_of_spans
+          [ span "  "; span ~style:bold_style "enter/tab";
+            span ~style:dim_style " insert \xc2\xb7 ";
+            span ~style:bold_style "esc";
+            span ~style:dim_style " close \xc2\xb7 ";
+            span ~style:bold_style "\xe2\x86\x91/\xe2\x86\x93";
+            span ~style:dim_style " select \xc2\xb7 ";
+            span ~style:bold_style "\xe2\x86\x90/\xe2\x86\x92";
+            span ~style:dim_style " filter" ]
+      else if
+        String.length line >= 4
+        && String.sub line 0 4 = "\xe2\x80\xba "
+      then pair_of_spans [ span ~style:selected_style line ]
+      else if i >= 7 && line <> "" then
+        pair_of_spans [ span ~style:dim_style line ]
+      else pair_of_plain line)
+    plain
+
+(* Popup row styling: selected reverse+bold whole row;
+   unselected label plain, description dim (split at the
+   label-column gap); wrapped description continuations
+   dim. *)
+let popup_styled_line line : styled_line =
+  if
+    String.length line >= 4
+    && String.sub line 0 4 = "\xe2\x80\xba "
+  then pair_of_spans [ span ~style:selected_style line ]
+  else
+    let n = String.length line in
+    let rec find_gap i =
+      if i + 2 >= n then None
+      else if
+        line.[i] = ' ' && line.[i + 1] = ' ' && line.[i + 2] <> ' '
+      then Some i
+      else find_gap (i + 1)
+    in
+    (* continuation rows are all-indent then description *)
+    let rec first_nonspace i =
+      if i >= n || line.[i] <> ' ' then i else first_nonspace (i + 1)
+    in
+    if first_nonspace 0 >= 10 then
+      pair_of_spans [ span ~style:dim_style line ]
+    else
+      match find_gap 2 with
+      | Some j ->
+          pair_of_spans
+            [ span (String.sub line 0 (j + 2));
+              span ~style:dim_style
+                (String.sub line (j + 2) (n - j - 2)) ]
+      | None -> pair_of_plain line
+
+(* Approval overlay styling (hybrid surface, codex
+   wording): title bold, selected option reverse+bold,
+   detail labels dim, hint keys bold. *)
+let approval_styled_line is_first line : styled_line =
+  if
+    String.length line >= 4
+    && String.sub line 0 4 = "\xe2\x80\xba "
+  then pair_of_spans [ span ~style:selected_style line ]
+  else if is_first && line <> "" then
+    pair_of_spans [ span ~style:bold_style line ]
+  else pair_of_plain line
+
+(* Generic override surfaces (picker bottom block):
+   title lines before the first blank bold, selected row
+   reverse+bold, hint line keys bold / rest dim. *)
+let style_override_lines lines : styled_line list =
+  let seen_blank = ref false in
+  let n = List.length lines in
+  List.mapi
+    (fun i line ->
+      if line = "" then (
+        seen_blank := true;
+        pair_of_plain line)
+      else if
+        String.length line >= 4
+        && String.sub line 0 4 = "\xe2\x80\xba "
+      then pair_of_spans [ span ~style:selected_style line ]
+      else if not !seen_blank then
+        (* title: indent plain, text bold (oracle picker) *)
+        if String.length line > 2 && String.sub line 0 2 = "  " then
+          pair_of_spans
+            [ span "  ";
+              span ~style:bold_style
+                (String.sub line 2 (String.length line - 2)) ]
+        else pair_of_spans [ span ~style:bold_style line ]
+      else if i = n - 1 && String.length line > 2 then
+        (* hint: keys bold, rest dim, per " · " segment *)
+        let body = String.sub line 2 (String.length line - 2) in
+        let sep = " \xc2\xb7 " in
+        let rec split acc rest =
+          let n = String.length rest and m = String.length sep in
+          let rec find i =
+            if i + m > n then None
+            else if String.sub rest i m = sep then Some i
+            else find (i + 1)
+          in
+          match find 0 with
+          | None -> List.rev (rest :: acc)
+          | Some j ->
+              split
+                (String.sub rest 0 j :: acc)
+                (String.sub rest (j + m) (n - j - m))
+        in
+        let segments = split [] body in
+        let seg_spans seg =
+          match String.index_opt seg ' ' with
+          | Some j ->
+              [ span ~style:bold_style (String.sub seg 0 j);
+                span ~style:dim_style
+                  (String.sub seg j (String.length seg - j)) ]
+          | None -> [ span ~style:bold_style seg ]
+        in
+        let rec join = function
+          | [] -> []
+          | [ seg ] -> seg_spans seg
+          | seg :: rest ->
+              seg_spans seg
+              @ [ span ~style:dim_style sep ] @ join rest
+        in
+        pair_of_spans (span "  " :: join segments)
+      else popup_styled_line line)
+    lines
+
+(* Onboarding styling (oracle esc frame): bold Codex in
+   the welcome line, selected option cyan (indexed 6)
+   with dim marker/description, unselected descriptions
+   dim, Press-enter hint dim with bold enter. *)
+let style_onboarding_lines lines : styled_line list =
+  let cyan = fg (Indexed 6) default_style in
+  let cyan_dim = dim cyan in
+  let prev_selected = ref false in
+  List.map
+    (fun line ->
+      let starts s =
+        String.length line >= String.length s
+        && String.sub line 0 (String.length s) = s
+      in
+      if starts "  Welcome to Codex" then (
+        prev_selected := false;
+        pair_of_spans
+          [ span "  Welcome to "; span ~style:bold_style "Codex";
+            span ", OpenAI's command-line coding agent" ])
+      else if starts "> " then (
+        prev_selected := true;
+        (* "> 1. Label" *)
+        let rest = String.sub line 2 (String.length line - 2) in
+        match String.index_opt rest ' ' with
+        | Some j ->
+            pair_of_spans
+              [ span ~style:cyan_dim
+                  ("> " ^ String.sub rest 0 (j + 1));
+                span ~style:cyan
+                  (String.sub rest (j + 1)
+                     (String.length rest - j - 1)) ]
+        | None -> pair_of_spans [ span ~style:cyan line ])
+      else if starts "     " && line <> "     " then
+        if !prev_selected then (
+          prev_selected := false;
+          pair_of_spans [ span ~style:cyan_dim line ])
+        else pair_of_spans [ span ~style:dim_style line ]
+      else if starts "  Press enter" then
+        pair_of_spans
+          [ span ~style:dim_style "  Press ";
+            span ~style:bold_style "enter";
+            span ~style:dim_style " to continue" ]
+      else (
+        if line <> "" then prev_selected := false;
+        pair_of_plain line))
+    lines
+
+(* Diff pager styling (oracle esc frame): dim banner and
+   rule/footer, bold diff headers, cyan @@ hunks, green
+   additions, red deletions. *)
+let style_diff_lines lines : styled_line list =
+  List.map
+    (fun line ->
+      let starts s =
+        String.length line >= String.length s
+        && String.sub line 0 (String.length s) = s
+      in
+      if starts "/ D I F F" || starts "\xe2\x94\x80" then
+        pair_of_spans [ span ~style:dim_style line ]
+      else if
+        starts "diff --git" || starts "new file" || starts "index "
+        || starts "--- " || starts "+++ " || starts "Binary"
+        || starts "rename " || starts "deleted file"
+        || starts "similarity" || starts "old mode"
+        || starts "new mode"
+      then pair_of_spans [ span ~style:bold_style line ]
+      else if starts "@@" then
+        pair_of_spans
+          [ span ~style:(fg (Indexed 6) default_style) line ]
+      else if starts "+" then
+        pair_of_spans
+          [ span ~style:(fg (Indexed 2) default_style) line ]
+      else if starts "-" then
+        pair_of_spans
+          [ span ~style:(fg (Indexed 1) default_style) line ]
+      else if line = "No changes detected." then
+        pair_of_spans [ span ~style:(italic default_style) line ]
+      else if starts " \xe2\x86\x91" then
+        pair_of_spans
+          [ span " "; span ~style:bold_style "\xe2\x86\x91/\xe2\x86\x93";
+            span ~style:dim_style " to scroll \xc2\xb7 ";
+            span ~style:bold_style "pgup/pgdn";
+            span ~style:dim_style " to page \xc2\xb7 ";
+            span ~style:bold_style "home/end";
+            span ~style:dim_style " to jump" ]
+      else if starts " q close" then
+        pair_of_spans
+          [ span ~style:dim_style " ";
+            span ~style:bold_style "q";
+            span ~style:dim_style " close" ]
+      else pair_of_plain line)
+    lines
 
 let bottom_block_lines ~width ~model_label ~cwd_display
     ?bottom_override ?(vim_label = "") (app : Codex_app.t) =
@@ -316,16 +731,16 @@ let bottom_block_lines ~width ~model_label ~cwd_display
         in
         let mention_lines = mention_panel_lines ~width chat.composer in
         let above =
-          shortcut_lines
+          (if shortcut_lines = [] then []
+           else shortcut_lines @ [ "" ])
           @ (if mention_lines <> [] then mention_lines @ [ "" ]
              else if popup_lines = [] then []
              else popup_lines @ [ "" ])
         in
         let status_line =
-          if chat.footer_mode = Codex_status.Shortcut_overlay then ""
-          else if width < 40 && Codex_composer.is_empty chat.composer
+          if width < 40 && Codex_composer.is_empty chat.composer
              && popup_lines = []
-          then "" (* oracle 20-col startup: status dropped *)
+          then ""
           else status_screen_line ~model_label ~cwd_display app
         in
         let status_line =
@@ -344,6 +759,88 @@ let bottom_block_lines ~width ~model_label ~cwd_display
         in
         (lines, List.length above + crow, ccol)
 
+(* Styled twin of bottom_block_lines; plain projection is
+   identical (asserted in selftest). *)
+let bottom_styled_lines ~width ~model_label ~cwd_display
+    ?bottom_override ?(vim_label = "") (app : Codex_app.t)
+    : styled_line list * int * int =
+  match bottom_override with
+  | Some lines ->
+      (style_override_lines lines, List.length lines - 1, 0)
+  | None ->
+      let chat = app.chat in
+      if Codex_approval.is_active chat.approval then
+        let lines =
+          Codex_approval_render.render_lines ~width chat.approval
+        in
+        ( List.mapi
+            (fun i l -> approval_styled_line (i = 0) l)
+            lines,
+          List.length lines - 1, 0 )
+      else
+        let composer_styled, crow, ccol =
+          composer_styled_block ~width chat.composer
+        in
+        let composer_styled =
+          List.map
+            (fun (plain, spans) ->
+              ( Codex_text.clip_to_width plain width,
+                styled_clip ~width spans ))
+            composer_styled
+        in
+        let popup_styled =
+          match chat.composer.popup with
+          | Some { popup_kind = Codex_mentions.File_popup; _ } -> []
+          | _ ->
+              Codex_composer.popup_lines ~width chat.composer
+              |> List.map popup_styled_line
+        in
+        let shortcut_styled =
+          if chat.footer_mode = Codex_status.Shortcut_overlay then
+            Codex_status.shortcut_overlay_spans ~width
+            |> List.map pair_of_spans
+          else []
+        in
+        let mention_styled =
+          mention_styled_lines ~width chat.composer
+        in
+        let above =
+          (if shortcut_styled = [] then []
+           else shortcut_styled @ [ pair_of_plain "" ])
+          @ (if mention_styled <> [] then
+               mention_styled @ [ pair_of_plain "" ]
+             else if popup_styled = [] then []
+             else popup_styled @ [ pair_of_plain "" ])
+        in
+        let popup_plain_count = List.length popup_styled in
+        let status_styled =
+          if width < 40 && Codex_composer.is_empty chat.composer
+            && popup_plain_count = 0
+          then pair_of_plain ""
+          else
+            let base =
+              status_styled_line ~model_label ~cwd_display app
+            in
+            if vim_label <> "" then
+              let plain, spans = base in
+              let pad =
+                max 1
+                  (width - Codex_text.display_width plain
+                   - Codex_text.display_width vim_label)
+              in
+              ( plain ^ String.make pad ' ' ^ vim_label,
+                spans
+                @ [ span (String.make pad ' ');
+                    span ~style:dim_style vim_label ] )
+            else base
+        in
+        let lines =
+          above @ composer_styled
+          @ [ pair_of_plain ""; status_styled;
+              hint_styled_line ~width app ]
+        in
+        (lines, List.length above + crow, ccol)
+
 let transcript_screen_lines ~width ~version ~cwd_display
     (app : Codex_app.t) =
   let header =
@@ -352,15 +849,59 @@ let transcript_screen_lines ~width ~version ~cwd_display
       ^ Codex_text.center_truncate_path cwd_display (max 1 (width - 5));
       "" ]
   in
+  let lead cell =
+    match cell with
+    | Codex_history_cell.User _ | Codex_history_cell.Agent_message _ ->
+        [ "" ]
+    | _ -> []
+  in
   let cells =
     app.chat.transcript.committed
     |> List.concat_map (fun cell ->
-           Codex_history_render.render_plain ~width cell @ [ "" ])
+           lead cell
+           @ Codex_history_render.render_plain ~width cell @ [ "" ])
   in
   let streaming =
     match app.chat.transcript.streaming with
     | None -> []
-    | Some cell -> Codex_history_render.render_plain ~width cell
+    | Some cell -> lead cell @ Codex_history_render.render_plain ~width cell
+  in
+  header @ cells @ streaming
+
+let transcript_styled_lines ~width ~version ~cwd_display
+    (app : Codex_app.t) : styled_line list =
+  let cwd =
+    Codex_text.center_truncate_path cwd_display (max 1 (width - 5))
+  in
+  let header =
+    [ pair_of_plain "";
+      pair_of_spans
+        [ span "  "; span ~style:accent_style ">_ ";
+          span ~style:bold_style "OpenAI Codex";
+          span ~style:dim_style (" (v" ^ version ^ ")") ];
+      pair_of_spans
+        [ span "     "; span ~style:dim_style cwd ];
+      pair_of_plain "" ]
+  in
+  let cell_lines cell =
+    Codex_history_render.render_cell ~width cell
+    |> List.map pair_of_spans
+  in
+  let lead cell =
+    match cell with
+    | Codex_history_cell.User _ | Codex_history_cell.Agent_message _ ->
+        [ pair_of_plain "" ]
+    | _ -> []
+  in
+  let cells =
+    app.chat.transcript.committed
+    |> List.concat_map (fun cell ->
+           lead cell @ cell_lines cell @ [ pair_of_plain "" ])
+  in
+  let streaming =
+    match app.chat.transcript.streaming with
+    | None -> []
+    | Some cell -> lead cell @ cell_lines cell
   in
   header @ cells @ streaming
 
@@ -368,42 +909,55 @@ let screen_of_app ~width ~height ~version ~cwd_display ~model_label
     ?bottom_override ?vim_label (app : Codex_app.t) =
   let width = max 10 width and height = max 5 height in
   let bottom, cursor_in_bottom, cursor_col =
-    bottom_block_lines ~width ~model_label ~cwd_display
+    bottom_styled_lines ~width ~model_label ~cwd_display
       ?bottom_override ?vim_label app
   in
   let bottom = take_last (height - 1) bottom in
   let avail = max 0 (height - List.length bottom) in
   let transcript =
     if app.overlay = Codex_app.Transcript then
-      (* transcript overlay: full history, no header card *)
       app.chat.transcript.committed
       |> List.concat_map (fun cell ->
-             Codex_history_render.render_plain ~width cell @ [ "" ])
-    else transcript_screen_lines ~width ~version ~cwd_display app
+             (Codex_history_render.render_cell ~width cell
+              |> List.map pair_of_spans)
+             @ [ pair_of_plain "" ])
+    else transcript_styled_lines ~width ~version ~cwd_display app
   in
   let transcript =
-    transcript
-    |> List.map (fun l -> Codex_text.truncate_to_width l width)
-    |> take_last avail
+    let lines = List.map (pair_truncate ~width) transcript in
+    if
+      app.chat.transcript.committed = []
+      && app.chat.transcript.streaming = None
+      && app.overlay <> Codex_app.Transcript
+    then
+      (* header-only transcript stays top-anchored when a
+         tall bottom panel (Mentions) covers the cwd row *)
+      List.filteri (fun i _ -> i < avail) lines
+    else take_last avail lines
   in
-  let lines =
-    pad_to_height height
+  let bottom = List.map (pair_truncate ~width) bottom in
+  let blank = ("", "") in
+  let frame =
+    (fun lines ->
+      let len = List.length lines in
+      if len >= height then take_last height lines
+      else lines @ List.init (height - len) (fun _ -> blank))
       (transcript
-       @ List.init (avail - List.length transcript) (fun _ -> "")
-       @ List.map
-           (fun l -> Codex_text.truncate_to_width l width)
-           bottom)
+       @ List.init (avail - List.length transcript) (fun _ -> blank)
+       @ bottom)
   in
   {
-    screen_lines = lines;
+    screen_lines = List.map fst frame;
+    screen_styled_lines = List.map snd frame;
     screen_cursor_row = avail + cursor_in_bottom;
     screen_cursor_col = min cursor_col (width - 1);
   }
 
 (* Paint one full-screen frame: sync-output bracket, hide
-   cursor, home, clear+write each row, position cursor,
-   show cursor. Matches the oracle frame byte class
-   (2026 sync, 25l/25h, absolute rows). *)
+   cursor, home, clear+write each styled row, position
+   cursor, show cursor. Matches the oracle frame byte
+   class (2026 sync, 25l/25h, absolute rows, SGR spans
+   with per-span reset). *)
 let paint_screen screen =
   let buf = Buffer.create 4096 in
   Buffer.add_string buf Codex_terminal.sync_output_begin;
@@ -413,12 +967,32 @@ let paint_screen screen =
     (fun i line ->
       Buffer.add_string buf "\x1b[2K";
       Buffer.add_string buf line;
-      if i < List.length screen.screen_lines - 1 then
+      if i < List.length screen.screen_styled_lines - 1 then
         Buffer.add_string buf "\r\n")
-    screen.screen_lines;
+    screen.screen_styled_lines;
   Buffer.add_string buf
     (Printf.sprintf "\x1b[%d;%dH" (screen.screen_cursor_row + 1)
        (screen.screen_cursor_col + 1));
   Buffer.add_string buf Codex_terminal.show_cursor;
   Buffer.add_string buf Codex_terminal.sync_output_end;
   Buffer.contents buf
+
+(* Build a screen from plain lines + a styler (onboarding,
+   diff pager surfaces in the interactive loop). *)
+let screen_of_styled ~height ~cursor_row ~cursor_col styled =
+  let pairs =
+    List.map
+      (fun (plain, spans) -> (plain, styled_of_spans spans))
+      styled
+  in
+  let frame =
+    let len = List.length pairs in
+    if len >= height then take_last height pairs
+    else pairs @ List.init (height - len) (fun _ -> ("", ""))
+  in
+  {
+    screen_lines = List.map fst frame;
+    screen_styled_lines = List.map snd frame;
+    screen_cursor_row = cursor_row;
+    screen_cursor_col = cursor_col;
+  }

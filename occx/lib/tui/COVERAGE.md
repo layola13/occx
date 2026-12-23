@@ -3524,3 +3524,25 @@ root supply, and SGR styling remain; full record in
 DIFFERENTIAL_SCAN_VERDICTS.md fix round two. Selftest
 138 checks ok; dune build occx/bin/main.exe passes
 (toolchain restored from cached debs after VM restart).
+
+## Differential fix round three (2026-12-24, T7)
+
+Only `occx/lib/tui/` touched; no commit/push. SGR
+styling cluster closed: codex_render styled screen
+twin (screen_styled_lines, plain projection byte-
+identical, selftest-asserted), history/exec/session
+span styling, picker/onboarding/diff/approval/
+shortcut-overlay styling, Mentions trigger+columns,
+Esc-overlay routing, user/agent cell leading blank,
+exec Ran/You ran/Running header. PTY pass four vs
+oracle (evidence ~/workspace/occx-scan-home/tui3/):
+consistent 45, true-diff 87, blocked-live 137
+(flips 1,8; root-supply regressions 4,12; full record
+in DIFFERENTIAL_SCAN_VERDICTS.md fix round three).
+Selftest 155 checks ok; dune build occx/bin/main.exe
+passes (toolchain restored from cached debs after VM
+restart). Remaining main clusters: bash-highlight
+RGB spans, root supply (slash_visible, status card
+provider/directory, warning/f2), blossom/tooltip,
+hyperlinks/images, bidi/markdown-copy, internal
+dispatch unmeasured.

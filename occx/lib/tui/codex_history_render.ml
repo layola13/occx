@@ -17,19 +17,142 @@ let user_prefix = "\xe2\x80\xba " (* › *)
 let agent_prefix = "\xe2\x80\xa2 " (* • *)
 let continuation = "  "
 
-let with_prefix prefix lines =
+(* Oracle SGR (tmux esc frames, differential fix round
+   three): user prefix bold+dim, agent prefix dim,
+   continuation plain. *)
+let user_prefix_style = dim (bold default_style)
+let agent_prefix_style = dim default_style
+
+let with_prefix ?(prefix_style = default_style) prefix lines =
   match lines with
-  | [] -> [ [ span prefix ] ]
+  | [] -> [ [ span ~style:prefix_style prefix ] ]
   | first :: rest ->
-      (span prefix :: first)
+      (span ~style:prefix_style prefix :: first)
       :: List.map (fun l -> span continuation :: l) rest
 
-let wrap_plain ~width prefix text =
+let wrap_plain ?(prefix_style = default_style) ~width prefix text =
   Codex_text.wrap_text
     { (Codex_text.wrap_options width) with
       initial_indent = prefix; subsequent_indent = continuation }
     text
-  |> List.map (fun l -> [ span l ])
+  |> List.mapi (fun i l ->
+         if i = 0 && String.length l >= String.length prefix
+            && String.sub l 0 (String.length prefix) = prefix
+         then
+           [ span ~style:prefix_style prefix;
+             span
+               (String.sub l (String.length prefix)
+                  (String.length l - String.length prefix)) ]
+         else [ span l ])
+
+(* Exec header spans (exec_cell/render.rs): bullet
+   green+bold on success, red+bold on failure, dim while
+   running; title bold; command plain (bash highlighting
+   is the markdown/highlight cluster, still plain here);
+   output dim with dim └ connector for user shell. *)
+let exec_styled ~command ~output ~status ~user_shell =
+  let lines =
+    Codex_exec_cell.render ~command ~output ~status ~user_shell
+  in
+  let bullet_style =
+    match status with
+    | Codex_exec_cell.Completed 0 -> bold (fg Green default_style)
+    | Codex_exec_cell.Running -> dim default_style
+    | _ -> bold (fg Red default_style)
+  in
+  List.mapi
+    (fun i l ->
+      if i = 0 then
+        (* "• <Title> <command...>" *)
+        let bullet = "\xe2\x80\xa2" in
+        let rest =
+          String.sub l (String.length bullet + 1)
+            (String.length l - String.length bullet - 1)
+        in
+        let title, cmd =
+          match String.index_opt rest ' ' with
+          | Some j when String.sub rest 0 j = "You" ->
+              (match String.index_from_opt rest (j + 1) ' ' with
+               | Some k ->
+                   ( String.sub rest 0 k,
+                     String.sub rest k (String.length rest - k) )
+               | None -> (rest, ""))
+          | Some j ->
+              ( String.sub rest 0 j,
+                String.sub rest j (String.length rest - j) )
+          | None -> (rest, "")
+        in
+        [ span ~style:bullet_style bullet; span " ";
+          span ~style:(bold default_style) title; span cmd ]
+      else [ span ~style:(dim default_style) l ])
+    lines
+
+(* Session/status card line styling (history_cell/
+   session.rs + oracle /status esc frame): header title
+   accent/bold/dim-version, "Label:   value" labels dim
+   with plain values (trailing parenthetical dim), slash
+   command echo magenta (indexed 5), everything else dim
+   (Worked-for separator, Limits row). *)
+let accent_style =
+  fg (Indexed (rgb_to_indexed ui_accent)) default_style
+
+let session_info_line l =
+  let dim_span t = span ~style:(dim default_style) t in
+  if String.length l > 0 && l.[0] = '/' then
+    [ span ~style:(fg (Indexed 5) default_style) l ]
+  else if
+    String.length l > 5 && String.sub l 0 5 = "  >_ "
+  then
+    let rest = String.sub l 5 (String.length l - 5) in
+    (match String.index_opt rest '(' with
+     | Some j ->
+         [ span "  "; span ~style:accent_style ">_ ";
+           span ~style:(bold default_style)
+             (String.trim (String.sub rest 0 j));
+           dim_span
+             (" " ^ String.sub rest j (String.length rest - j)) ]
+     | None ->
+         [ span "  "; span ~style:accent_style ">_ ";
+           span ~style:(bold default_style) rest ])
+  else
+    (* label: two-space indent, label chars, ':', 2+ spaces *)
+    let n = String.length l in
+    let rec scan i =
+      if i >= n then None
+      else if l.[i] = ':' then Some i
+      else if
+        (l.[i] >= 'A' && l.[i] <= 'Z')
+        || (l.[i] >= 'a' && l.[i] <= 'z')
+        || l.[i] = ' ' || l.[i] = '.' || l.[i] = '-'
+      then scan (i + 1)
+      else None
+    in
+    match if n > 2 && String.sub l 0 2 = "  " then scan 2 else None with
+    | Some j
+      when j + 2 < n && l.[j + 1] = ' ' && l.[j + 2] = ' ' ->
+        let label_end =
+          let rec e k = if k < n && l.[k] = ' ' then e (k + 1) else k in
+          e (j + 1)
+        in
+        let value = String.sub l label_end (n - label_end) in
+        (* trailing " (...)" parenthetical is dim upstream *)
+        let label = String.sub l 2 (j - 2) in
+        if label = "Limits" then [ dim_span l ]
+        else
+        let vmain, vparen =
+          match
+            if label = "Model" || label = "Token usage" then
+              String.index_opt value '('
+            else None
+          with
+          | Some k when k > 0 && value.[k - 1] = ' ' ->
+              ( String.sub value 0 (k - 1),
+                String.sub value (k - 1) (String.length value - k + 1) )
+          | _ -> (value, "")
+        in
+        [ dim_span (String.sub l 0 label_end); span vmain;
+          dim_span vparen ]
+    | _ -> [ dim_span l ]
 
 let render_cell ?(width = 80) cell =
   let inner = max 10 (width - live_prefix_cols) in
@@ -43,9 +166,9 @@ let render_cell ?(width = 80) cell =
                    (if image_count = 1 then "" else "s")) ] ]
         else []
       in
-      wrap_plain ~width user_prefix message @ img
+      wrap_plain ~prefix_style:user_prefix_style ~width user_prefix message @ img
   | Agent_message { text } | Agent_streaming_tail { text } ->
-      with_prefix agent_prefix (Codex_markdown.render ~width:inner text)
+      with_prefix ~prefix_style:agent_prefix_style agent_prefix (Codex_markdown.render ~width:inner text)
   | Reasoning { summary } ->
       wrap_plain ~width agent_prefix summary
       |> List.map (List.map (fun s -> { s with style = dim (italic s.style) }))
@@ -56,8 +179,7 @@ let render_cell ?(width = 80) cell =
         | Completed c -> Codex_exec_cell.Completed c
         | Failed c -> Codex_exec_cell.Failed c
       in
-      Codex_exec_cell.render ~command ~output ~status:st ~user_shell:false
-      |> List.map (fun l -> [ span l ])
+      exec_styled ~command ~output ~status:st ~user_shell:false
   | User_shell { command; output; status } ->
       let st =
         match status with
@@ -65,8 +187,7 @@ let render_cell ?(width = 80) cell =
         | Completed c -> Codex_exec_cell.Completed c
         | Failed c -> Codex_exec_cell.Failed c
       in
-      Codex_exec_cell.render ~command ~output ~status:st ~user_shell:true
-      |> List.map (fun l -> [ span l ])
+      exec_styled ~command ~output ~status:st ~user_shell:true
   | Patch { summary } -> wrap_plain ~width agent_prefix summary
   | Patch_failure { message } ->
       wrap_plain ~width agent_prefix message
@@ -95,9 +216,7 @@ let render_cell ?(width = 80) cell =
   | Session_info { text } ->
       (* session/status card body renders verbatim
          (already indented upstream), no cell prefix *)
-      String.split_on_char '\n' text
-      |> List.map (fun l ->
-             [ { (span l) with style = dim default_style } ])
+      String.split_on_char '\n' text |> List.map session_info_line
   | Final_message_separator -> [ [] ]
 
 let render_transcript ?width (tr : transcript) =

@@ -58,15 +58,21 @@ let interaction_preview text =
     (String.concat " " (String.split_on_char '\n' text))
     max_interaction_preview_chars
 
-(* Cell lines: "• $ command" header, indented output. *)
+(* Cell lines: upstream exec_cell/render.rs command_display
+   header "• Running|Ran|You ran <command>", indented
+   output (oracle turn-tool frame: "• Ran touch ..."). *)
 let render ~command ~output ~status ~user_shell =
   let max_lines =
     if user_shell then user_shell_tool_call_max_lines
     else tool_call_max_lines
   in
+  let title =
+    match status with
+    | Running -> "Running"
+    | _ -> if user_shell then "You ran" else "Ran"
+  in
   let header =
-    (if user_shell then "\xe2\x80\xa2 You ran " else "\xe2\x80\xa2 $ ")
-    ^ command
+    "\xe2\x80\xa2 " ^ title ^ " " ^ command
     ^ (match status with
        | Running -> ""
        | Completed 0 -> ""

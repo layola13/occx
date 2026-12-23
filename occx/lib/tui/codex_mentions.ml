@@ -28,38 +28,50 @@ type trigger = {
 let detect ~text ~cursor =
   let cursor = max 0 (min cursor (String.length text)) in
   let before = String.sub text 0 cursor in
-  if String.length before > 0 && before.[0] = '/' then
-    let query = String.sub before 1 (String.length before - 1) in
-    if String.contains query ' ' || String.contains query '\n' then None
-    else Some { kind = Slash_popup; query; start = 0 }
-  else
-    (* scan back to last whitespace *)
-    let rec back i =
-      if i <= 0 then 0
+  (* @/$ mention trigger inside the current token wins over
+     the slash popup (oracle frame: "/ @" opens Mentions;
+     "/model @x" likewise). The trigger char must not be
+     preceded by a word char (email-like text). *)
+  let rec back i =
+    if i <= 0 then 0
+    else
+      match before.[i - 1] with
+      | ' ' | '\n' | '\t' -> i
+      | _ -> back (i - 1)
+  in
+  let token_start = back (String.length before) in
+  let mention =
+    let rec scan i =
+      if i < token_start then None
       else
-        match before.[i - 1] with
-        | ' ' | '\n' | '\t' -> i
-        | _ -> back (i - 1)
+        match before.[i] with
+        | ('@' | '$') as c
+          when i = token_start
+               || not
+                    ((before.[i - 1] >= 'a' && before.[i - 1] <= 'z')
+                     || (before.[i - 1] >= 'A' && before.[i - 1] <= 'Z')
+                     || (before.[i - 1] >= '0' && before.[i - 1] <= '9')
+                     || before.[i - 1] = '_') ->
+            Some
+              { kind =
+                  (if c = '@' then File_popup else Skill_popup);
+                query =
+                  String.sub before (i + 1)
+                    (String.length before - i - 1);
+                start = i }
+        | _ -> scan (i - 1)
     in
-    let start = back (String.length before) in
-    if start < String.length before then
-      match before.[start] with
-      | '@' ->
-          Some
-            { kind = File_popup;
-              query =
-                String.sub before (start + 1)
-                  (String.length before - start - 1);
-              start }
-      | '$' ->
-          Some
-            { kind = Skill_popup;
-              query =
-                String.sub before (start + 1)
-                  (String.length before - start - 1);
-              start }
-      | _ -> None
-    else None
+    scan (String.length before - 1)
+  in
+  match mention with
+  | Some _ as m -> m
+  | None ->
+      if String.length before > 0 && before.[0] = '/' then
+        let query = String.sub before 1 (String.length before - 1) in
+        if String.contains query ' ' || String.contains query '\n'
+        then None
+        else Some { kind = Slash_popup; query; start = 0 }
+      else None
 
 let is_shell_mode text =
   String.length text > 0 && text.[0] = '!'
