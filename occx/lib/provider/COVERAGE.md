@@ -1593,3 +1593,107 @@ sequence+Huffman activation after differential testing
 resumes, native media/platform stacks executing only in the
 helper / on their OSes, live registration and all online
 behaviour unverified per hard instruction.
+
+## Fifteenth pass (2026-12-23, round-13 dispatch long tail)
+
+New module codex_provider_r13.ml (1,564 lines) + dune
+registration. No network/login/dialogue verification per hard
+instruction; only `dune build -j 2 --build-dir
+~/.cache/occx-provider-r13 occx/lib/provider/` sanity (passed;
+TMPDIR redirected under ~/.cache). STUB markers remain 0.
+Reuse: sqrequest engine 100% via Codex_transport /
+Codex_root_wiring / Codex_longtail senders unchanged; ococ
+lib/oauth_exec.ml loopback mechanism reference for the OAuth
+session body; Codex_provider_r12 main_execute / golden
+acceptance and Codex_engine_accept capability state executed,
+not re-derived; new code only where ococ has no equivalent
+(cloud-client gRPC, Sentry attachments, WebRTC helper).
+
+- Cloud backend body (cloud-client lib/types/transport/turns/
+  transcript/realtime/environments): constants verbatim
+  (150s request, 64MiB message, 10s/1MiB model catalog,
+  10s/1MiB environment page, 30s connect, h2 keepalive
+  10s/60s, attachment cap 4MiB-256KiB, asenvcfg_base, fork
+  source 2); Error Display verbatim with RpcStatus code-only
+  debug; endpoint validation order (https or loopback http,
+  no credentials/query/fragment, path exactly "/", local-http
+  managed-policy gate); credentials (empty refused, header
+  validity, sensitive, redacted debug, account match);
+  correlation-id shapes (req_/req- + 32 hex, cf-ray 16 hex +
+  '-' + 3 uppercase, sensitive dropped, first wins, bare
+  UUID refused); malformed-status decision with upstream
+  reason precedence (conflicting > invalid_details >
+  multiple > valid > invalid_message > invalid_status),
+  status shape table, rewrite to "2" + retire + malformed
+  flag; initial-OK arm (mutation preserve+retire vs read
+  strip); pool plan (no redirects/logging, h2 prior
+  knowledge, loopback direct-only) and retire-only-if-current;
+  read execution over injected sender (malformed-only retry,
+  shared 150s deadline, fresh metadata) vs mutation exactly
+  once with RequireTrailers; model-catalog query order +
+  bounded-body accumulation with upstream chunk check;
+  transcript event codes with gaps, redacted Event debug;
+  realtime connect/clock/rejected arms; ResumeRequest tags;
+  required/nonempty decode failures.
+- OAuth session body (login oauth_session*): refresh skew
+  30s with strict-> usable rule (boundary not usable), HTTP
+  20s, browser 10min, LoginRequired/DeviceLoginRequired/
+  LoginInProgress wording verbatim, refresh policies
+  (WhenExpired/ObserveStored/AfterRejection token inequality),
+  interactive-login control (without_interactive_login keeps
+  reuse/refresh; explicit-login gate), resolve decision order
+  (reuse > refresh > in-progress > start login > fail),
+  request reject/recovering once-only, config validation
+  (forbidden authorization params, blank client_id, zero
+  redirect port), binding generation currency.
+- Sentry/feedback body (feedback diagnostics/daemon_logs/
+  guardian): proxy-env diagnostics in PROXY_ENV_VARS order
+  with verbatim values + attachment text shape; daemon-log
+  selection (suffix outer, legacy fallback inner, 256KiB
+  tails, regular-file only, empty omitted); guardian records
+  (64 / 8-per-thread / 8MiB caps, oversized discard,
+  per-thread then global eviction, discarded accounting,
+  snapshot attachment + most-recent-first thread ids,
+  persisted+fallback merge by id with fallback discarded
+  count, 250ms persist timeout). Envelope transport remains
+  Codex_sentry_feedback.
+- WebRTC body (realtime-webrtc helper_exit/client/session/
+  voice_call): exit stages 20-39 with 34/38 gaps, Connection
+  Error wording verbatim, budgets (startup 95s, answer 40s,
+  lock poll 200ms, client deadline 5s, runtime init 30s),
+  session close idempotence, take-error/take-peak drain
+  semantics, answer-after-close/timeout verdicts. Media
+  stays helper-side as upstream.
+- backend-client live arms: bootstrap GET 5s whole-request
+  bound with connect/timeout/request-only retry executed
+  over injected sender, no-redirect credential clients,
+  share-feedback Reject gate, statsig 10s knob, transcribe
+  64KiB bounded body, auth-owned header merge.
+- Transport host root + bin/main adoption plan: 11-step
+  checkable adoption list binding each main_execute phase to
+  its provider surface with the forbidden shortcut named,
+  trace validator (unknown/duplicate/out-of-order/missing),
+  host root binding (generation + capability state + drain
+  deadline, equal-derivation reuse, changed-derivation
+  capability reset), fork pid-stamp rule. bin/main itself
+  remains integrator-owned and untouched.
+- Crate goldens registry measured at 52baeae: 26 provider
+  crates, 516 .rs files, 172 test files, 0 .snap files;
+  duplicate/lookup determinism checks; golden diff decision
+  layered on r12 acceptance (unknown crate distinct, differs
+  never auto-accepted).
+- Precision corners II: gRPC code spelling 0..16, correlation
+  boundaries, bounded-body at/over MAX, tail seek, refresh
+  skew 29/30/31, attachment/message caps, helper-exit gaps,
+  registry totals, adoption completeness, transcript gaps;
+  precision_r13_report aggregates.
+
+Remaining long tail: integrator adoption of main_execute in
+bin/main (11-step plan + validator supplied; root files
+integrator-owned), sqrequest engine speaking the four
+capabilities, zstd sequence+Huffman activation after
+differential testing resumes, native media/platform stacks
+executing only in the helper / on their OSes, cloud gRPC
+protobuf wire bodies beyond the transcribed bounds/codes,
+live registration and all online behaviour unverified per
+hard instruction.
