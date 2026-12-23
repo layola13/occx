@@ -126,6 +126,7 @@ let cli_filenames =
     "codex_cli_deflate_optimal_parse.ml";
     "codex_cli_dispatch.ml";
     "codex_cli_dispatch_arms.ml";
+    "codex_cli_doctor_assembly.ml";
     "codex_cli_doctor_probe_plans.ml";
     "codex_cli_ecc_key_exchange.ml";
     "codex_cli_ecdsa_p521.ml";
@@ -181,6 +182,7 @@ let cli_filenames =
     "codex_cli_src_unit_tests.ml";
     "codex_cli_standalone_entries.ml";
     "codex_cli_startup_config.ml";
+    "codex_cli_subcommand_driver.ml";
     "codex_cli_subcommand_logic.ml";
     "codex_cli_tests_manifests_env.ml";
     "codex_cli_tls_deflate_sandbox.ml";

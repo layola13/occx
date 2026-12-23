@@ -1145,18 +1145,20 @@ let app_server_command =
     ~args:
       (server_startup_args @ startup_config_args
       @ [
+          (* AppServerCommand declaration order: cloud_skills_snapshot
+             before the code_mode_host flatten. *)
+          value ~id:"cloud_skills_snapshot" ~long:"cloud-skills-snapshot"
+            ~value_name:"PATH"
+            ~help:
+              "Load frozen cloud skills from a JSON snapshot instead of a \
+               live skill service."
+            ();
           value ~id:"code_mode_host" ~long:"code-mode-host" ~value_name:"URL"
             ~value_parser:Code_mode_host_url
             ~help:"Connect to a remote code-mode host instead of starting a local host."
             ();
         ]
       @ [
-        value ~id:"cloud_skills_snapshot" ~long:"cloud-skills-snapshot"
-          ~value_name:"PATH"
-          ~help:
-            "Load frozen cloud skills from a JSON snapshot instead of a live \
-             skill service."
-          ();
         strict_config_arg;
         value ~id:"listen" ~long:"listen" ~value_name:"URL"
           ~default_value:"stdio://" ~value_parser:App_server_transport

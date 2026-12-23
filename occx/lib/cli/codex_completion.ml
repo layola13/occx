@@ -30,19 +30,28 @@
    occx/conformance/oracle_known_diffs.txt (completion cases).  The spec
    is never rolled back to the older binary (CONTRACT.md section 7).
 
-   Argument ordering (clap_complete semantics, modelled in [expand]):
-   a command's effective args are its own args in spec declaration
-   order (which mirrors the upstream derive flatten order), followed
-   by inherited global args propagated top-down -- nearer ancestors
-   before the root -- deduplicated by id keeping the first (own args
-   shadow inherited ones), then the synthetic --help and, when the
-   command carries a version flag, --version.  Bash emits shorts
-   before longs, then positionals, then subcommands, with sorted
-   transitions; zsh emits options, positional specs, then the
-   subcommand state; fish/elvish/powershell emit options (long and
-   each visible alias) then subcommand entries, duplicating alias
-   subtrees.  Byte identity against the older oracle remains
-   version-skew registered, never rolled back.
+   Argument ordering (clap_complete semantics, modelled in [expand]
+   + [ordered_args]): a command's effective args are its own args in
+   spec declaration order (which mirrors the upstream derive flatten
+   order), followed by inherited global args propagated top-down --
+   nearer ancestors before the root -- deduplicated by id keeping
+   the first (own args shadow inherited ones), then the synthetic
+   --help and, when the command carries a version flag, --version.
+   Upstream [mut_arg] reinsertion moves the mutated args to the end
+   of their flatten group (tui mark_tui_args: bypass then
+   auto_review after add-dir on root/resume/fork; exec
+   mark_exec_global_args: model, bypass, bypass_hook_trust,
+   worktree after add-dir on exec), which [expand] applies by path.
+   The zsh/fish/elvish/powershell generators then emit value-taking
+   args before flags (stable partition, [ordered_args]); bash opts
+   keep declaration order and its case arms are the value args in
+   that order.  Bash emits shorts before longs, then positionals,
+   then subcommands, with sorted transitions; zsh emits options,
+   positional specs, then the subcommand state; fish/elvish/
+   powershell emit options (long and each visible alias) then
+   subcommand entries, duplicating alias subtrees (powershell
+   subcommands are ParameterValue).  Byte identity against the
+   older oracle remains version-skew registered, never rolled back.
 
    Reuse note (ococ): generation-from-tables follows the static-script
    mechanism of ococ lib/completions.ml; the generator shapes and
@@ -153,12 +162,63 @@ let clap_effective_args ~own ~inherited ~version_flag =
 let clap_child_inherited ~own_globals ~inherited =
   dedup_args (own_globals @ inherited)
 
+(* clap mut_arg removes and reinserts the arg, so mutated args land
+   at the end of the flatten group they were mutated in (here: just
+   after add-dir, the last SharedCliOptions field), in mut order. *)
+let mut_moved_args path args =
+  let move_ids =
+    match path with
+    | [ "codex" ] | [ "codex"; "resume" ] | [ "codex"; "fork" ] ->
+        [ "dangerously_bypass_approvals_and_sandbox"; "auto_review" ]
+    | [ "codex"; "exec" ] ->
+        [
+          "model";
+          "dangerously_bypass_approvals_and_sandbox";
+          "bypass_hook_trust";
+          "worktree";
+        ]
+    | _ -> []
+  in
+  match path with
+  | [ "codex"; "exec"; ("resume" | "fork" | "review") ] ->
+      (* defer(hide_worktree) mut_arg reinserts the inherited
+         worktree after bypass_hook_trust. *)
+      let worktree, rest =
+        List.partition (fun (a : arg) -> a.id = "worktree") args
+      in
+      let rec insert = function
+        | [] -> worktree
+        | (a : arg) :: tl when a.id = "bypass_hook_trust" ->
+            a :: (worktree @ tl)
+        | a :: tl -> a :: insert tl
+      in
+      insert rest
+  | _ -> (
+      match move_ids with
+      | [] -> args
+  | _ ->
+      let moved =
+        List.filter_map
+          (fun id -> List.find_opt (fun (a : arg) -> a.id = id) args)
+          move_ids
+      in
+      let rest =
+        List.filter (fun (a : arg) -> not (List.mem a.id move_ids)) args
+      in
+      let rec insert = function
+        | [] -> moved
+        | (a : arg) :: tl when a.id = "add_dir" -> a :: (moved @ tl)
+        | a :: tl -> a :: insert tl
+      in
+      insert rest)
+
 let expand root =
   let rec go path inherited (cmd : command) =
     let own_globals = List.filter (fun (a : arg) -> a.global_) cmd.args in
     let effective =
-      clap_effective_args ~own:cmd.args ~inherited
-        ~version_flag:cmd.version_flag
+      mut_moved_args path
+        (clap_effective_args ~own:cmd.args ~inherited
+           ~version_flag:cmd.version_flag)
     in
     let child_inherited =
       clap_child_inherited ~own_globals ~inherited
@@ -241,6 +301,13 @@ let about_desc (cmd : command) =
   strip_trailing_period (flatten_ws (first_paragraph cmd.about))
 
 let takes_value (a : arg) = a.kind <> Flag
+
+(* clap_complete zsh/fish/elvish/powershell generators iterate
+   value-taking args first, then flags (stable within each class);
+   inherited globals keep their appended position inside the class. *)
+let ordered_args node =
+  List.filter takes_value node.args
+  @ List.filter (fun a -> not (takes_value a)) node.args
 
 let value_name_of (a : arg) =
   match a.value_name with
@@ -479,10 +546,7 @@ let zsh_exclusions node (a : arg) =
     List.filter_map
       (fun (other : arg) ->
         if other.id = a.id then None
-        else if
-          List.mem other.id a.conflicts_with
-          || List.mem a.id other.conflicts_with
-        then Some other
+        else if List.mem other.id a.conflicts_with then Some other
         else None)
       node.args
   in
@@ -531,7 +595,7 @@ let zsh_arg_specs node =
           (Option.to_list a.long @ a.visible_aliases)
       in
       short_spec @ long_specs)
-    node.args
+    (ordered_args node)
 
 let zsh_positional_specs node =
   if node.is_help then []
@@ -793,7 +857,7 @@ let generate_fish root =
               Buffer.add_char line '\n';
               add (Buffer.contents line))
             longs)
-        node.args;
+        (ordered_args node);
       List.iter
         (fun (name, sub) ->
           let desc = about_desc sub.cmd in
@@ -859,7 +923,7 @@ let generate_elvish root =
           List.iter
             (fun l -> add (Printf.sprintf "            cand --%s '%s'\n" l desc))
             (Option.to_list a.long @ a.visible_aliases))
-        node.args;
+        (ordered_args node);
       List.iter
         (fun (name, sub) ->
           add
@@ -911,11 +975,11 @@ let generate_powershell root =
   List.iter
     (fun (path, node) ->
       add (Printf.sprintf "        '%s' {\n" (String.concat ";" path));
-      let emit text desc =
+      let emit ?(kind = "ParameterName") text desc =
         add
           (Printf.sprintf
-             "            [CompletionResult]::new('%s', '%s', [CompletionResultType]::ParameterName, '%s')\n"
-             text text (powershell_escape desc))
+             "            [CompletionResult]::new('%s', '%s', [CompletionResultType]::%s, '%s')\n"
+             text text kind (powershell_escape desc))
       in
       List.iter
         (fun (a : arg) ->
@@ -926,9 +990,10 @@ let generate_powershell root =
           List.iter
             (fun l -> emit ("--" ^ l) desc)
             (Option.to_list a.long @ a.visible_aliases))
-        node.args;
+        (ordered_args node);
       List.iter
-        (fun (name, sub) -> emit name (about_desc sub.cmd))
+        (fun (name, sub) ->
+          emit ~kind:"ParameterValue" name (about_desc sub.cmd))
         (subcommand_entries node);
       add "            break\n";
       add "        }\n")

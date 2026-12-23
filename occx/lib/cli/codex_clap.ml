@@ -1851,7 +1851,13 @@ let parse root argv =
       in
       match validate_value a.value_parser v with
       | Stdlib.Ok canonical -> canonical
-      | Stdlib.Error reason -> raise_err (err_invalid_value_reason a v reason)
+      | Stdlib.Error reason ->
+          (* RedactedHostUrlParser (app-server code_mode_host.rs)
+             returns clap::Error::raw(ValueValidation, msg): the
+             bare "error: <msg>" line, never echoing the URL. *)
+          if a.value_parser = Code_mode_host_url then
+            raise_err (Error ("error: " ^ reason))
+          else raise_err (err_invalid_value_reason a v reason)
     in
     let record_values a vs = record a (List.map (check_value a) vs) in
     let add_positional v =

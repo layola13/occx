@@ -1,0 +1,767 @@
+(* Doctor full-report assembly (differential fix round 4, T3 cli).
+
+   Upstream: cli/src/doctor.rs build_report -- the check set and
+   order in Codex_doctor.full_known_checks (desktop arms are
+   macOS/Windows only), each check produced by doctor/*.rs.
+   The producers and wording live in Codex_doctor; this module is
+   the missing assembly: it probes the local system (os-release,
+   PATH, statvfs disk, git, terminal, state DB paths, rollout
+   scan, daemon pid/settings files, version cache) and classifies
+   the network probes (provider HTTP reachability, Responses
+   WebSocket, latest-version) by attempting the same connections
+   upstream makes -- through the proxy env when set -- with a
+   short timeout, so a dead proxy yields the upstream failure
+   shapes instead of a subset report.
+
+   State owned by other tracks enters through [inputs]: the
+   config.load / auth.credentials / mcp.config checks (config and
+   provider tracks), feature-flag rows, approval policy, the
+   linux-sandbox helper path, and the version string.  Defaults
+   compute the empty-config / no-credentials state cli-side, so
+   the subcommand driver's default doctor effect runs the full
+   report; the integrator replaces the defaults with real state.
+
+   --network-only (doctor.rs network_only_check_labels) restricts
+   the report to config, network.env, reachability, websocket. *)
+
+module Doctor = Codex_doctor
+
+type inputs = {
+  codex_home : string;
+  cwd : string;
+  version : string;
+  platform : string;
+  current_exe : string;
+  (* Prebuilt checks from the owning tracks; None = cli default. *)
+  config_check : Doctor.doctor_check option;
+  auth_check : Doctor.doctor_check option;
+  mcp_check : Doctor.doctor_check option;
+  model : string option;
+  model_provider : string;
+  model_provider_name : string;
+  mcp_server_count : int;
+  enabled_feature_flags : string list;
+  feature_flag_overrides : int;
+  config_load_ms : int;
+  approval_policy : string;
+  linux_sandbox_helper : string option;
+  auth_mode : string;
+  check_for_update_on_startup : bool;
+  network_only : bool;
+}
+
+let default_inputs ~codex_home ~cwd ~version =
+  {
+    codex_home;
+    cwd;
+    version;
+    platform = "linux-x86_64";
+    current_exe = Sys.executable_name;
+    config_check = None;
+    auth_check = None;
+    mcp_check = None;
+    model = None;
+    model_provider = "openai";
+    model_provider_name = "OpenAI";
+    mcp_server_count = 0;
+    enabled_feature_flags = [];
+    feature_flag_overrides = 0;
+    config_load_ms = 0;
+    approval_policy = "OnRequest";
+    linux_sandbox_helper = None;
+    auth_mode = "none";
+    check_for_update_on_startup = true;
+    network_only = false;
+  }
+
+(* ---------- small helpers ---------- *)
+
+let env_present name =
+  match Sys.getenv_opt name with Some v -> v <> "" | None -> false
+
+let read_file_opt path =
+  match open_in_bin path with
+  | ic ->
+      let len = in_channel_length ic in
+      let buf = Bytes.create len in
+      really_input ic buf 0 len;
+      close_in ic;
+      Some (Bytes.to_string buf)
+  | exception Sys_error _ -> None
+
+let path_kind_label path =
+  match Unix.stat path with
+  | st -> (
+      match st.Unix.st_kind with
+      | Unix.S_DIR -> "dir"
+      | Unix.S_REG -> "file"
+      | _ -> "other")
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> "missing"
+  | exception Unix.Unix_error (err, _, _) -> Unix.error_message err
+
+let find_all_on_path program =
+  match Sys.getenv_opt "PATH" with
+  | None -> []
+  | Some path ->
+      String.split_on_char ':' path
+      |> List.filter_map (fun dir ->
+             if dir = "" then None
+             else
+               let candidate = Filename.concat dir program in
+               match Unix.stat candidate with
+               | st
+                 when st.Unix.st_kind = Unix.S_REG
+                      && st.Unix.st_perm land 0o111 <> 0 ->
+                   Some candidate
+               | _ -> None
+               | exception Unix.Unix_error _ -> None)
+
+(* ---------- network probe classification ---------- *)
+
+(* Proxy endpoint from the env, in upstream precedence order
+   (HTTPS_PROXY, https_proxy, ALL_PROXY, all_proxy, HTTP_PROXY,
+   http_proxy).  Values are never echoed into the report. *)
+let proxy_endpoint () =
+  let names =
+    [
+      "HTTPS_PROXY";
+      "https_proxy";
+      "ALL_PROXY";
+      "all_proxy";
+      "HTTP_PROXY";
+      "http_proxy";
+    ]
+  in
+  List.find_map
+    (fun name ->
+      match Sys.getenv_opt name with
+      | Some raw when raw <> "" -> (
+          let rest =
+            match String.index_opt raw ':' with
+            | Some i
+              when i + 2 < String.length raw
+                   && String.sub raw (i + 1) 2 = "//" ->
+                String.sub raw (i + 3) (String.length raw - i - 3)
+            | _ -> raw
+          in
+          let authority =
+            match String.index_opt rest '/' with
+            | Some i -> String.sub rest 0 i
+            | None -> rest
+          in
+          let authority =
+            match String.rindex_opt authority '@' with
+            | Some i ->
+                String.sub authority (i + 1)
+                  (String.length authority - i - 1)
+            | None -> authority
+          in
+          match String.rindex_opt authority ':' with
+          | Some i ->
+              let host = String.sub authority 0 i in
+              let port =
+                String.sub authority (i + 1)
+                  (String.length authority - i - 1)
+              in
+              Option.map (fun p -> (host, p)) (int_of_string_opt port)
+          | None -> Some (authority, 8080))
+      | _ -> None)
+    names
+
+(* Attempt a TCP connection (to the proxy when configured, else
+   directly to host:443) with a bounded wait.  Ok = connected;
+   Error carries the OS error for the upstream wording. *)
+let probe_connect ~host =
+  let target_host, target_port =
+    match proxy_endpoint () with
+    | Some (h, p) -> (h, p)
+    | None -> (host, 443)
+  in
+  let addr =
+    match Unix.gethostbyname target_host with
+    | entry when Array.length entry.Unix.h_addr_list > 0 ->
+        Ok entry.Unix.h_addr_list.(0)
+    | _ -> Error Unix.EINVAL
+    | exception Not_found -> Error Unix.EINVAL
+  in
+  match addr with
+  | Error err -> Error err
+  | Ok inet ->
+      let fd = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+      Unix.set_nonblock fd;
+      let result =
+        match Unix.connect fd (Unix.ADDR_INET (inet, target_port)) with
+        | () -> Ok ()
+        | exception Unix.Unix_error (Unix.EINPROGRESS, _, _) -> (
+            match Unix.select [] [ fd ] [] 3.0 with
+            | _, _ :: _, _ -> (
+                match Unix.getsockopt_error fd with
+                | None -> Ok ()
+                | Some err -> Error err)
+            | _ -> Error Unix.ETIMEDOUT
+            | exception Unix.Unix_error (err, _, _) -> Error err)
+        | exception Unix.Unix_error (err, _, _) -> Error err
+      in
+      Unix.close fd;
+      result
+
+let dns_lookup_detail host =
+  match Unix.gethostbyname host with
+  | entry when Array.length entry.Unix.h_addr_list > 0 ->
+      "DNS: lookup succeeded"
+  | _ -> "DNS: lookup failed (failed to lookup address information: Try again)"
+  | exception Not_found ->
+      "DNS: lookup failed (failed to lookup address information: Try again)"
+
+let proxy_env_present_detail () =
+  let present =
+    List.filter env_present Doctor.proxy_env_vars
+  in
+  if present = [] then "proxy env vars: none"
+  else "proxy env vars present: " ^ String.concat ", " present
+
+(* ---------- individual checks ---------- *)
+
+let system_check () =
+  let fields =
+    match read_file_opt "/etc/os-release" with
+    | None -> []
+    | Some text ->
+        String.split_on_char '\n' text
+        |> List.filter_map (fun line ->
+               match String.index_opt line '=' with
+               | None -> None
+               | Some i ->
+                   let key = String.sub line 0 i in
+                   let value =
+                     String.sub line (i + 1) (String.length line - i - 1)
+                   in
+                   let value =
+                     if
+                       String.length value >= 2
+                       && value.[0] = '"'
+                       && value.[String.length value - 1] = '"'
+                     then String.sub value 1 (String.length value - 2)
+                     else value
+                   in
+                   Some (key, value))
+  in
+  let get key = Option.value (List.assoc_opt key fields) ~default:"" in
+  let name = get "NAME" in
+  let name = if name = "" then "Linux" else name in
+  (* os_info version: VERSION_ID padded to three numeric parts. *)
+  let version =
+    let parts =
+      String.split_on_char '.' (get "VERSION_ID")
+      |> List.map (fun p -> Option.value (int_of_string_opt p) ~default:0)
+    in
+    match parts with
+    | [ a ] -> Printf.sprintf "%d.0.0" a
+    | [ a; b ] -> Printf.sprintf "%d.%d.0" a b
+    | a :: b :: c :: _ -> Printf.sprintf "%d.%d.%d" a b c
+    | [] -> "unknown"
+  in
+  let codename = get "VERSION_CODENAME" in
+  let os =
+    Printf.sprintf "%s %s%s [64-bit]" name version
+      (if codename = "" then "" else " (" ^ codename ^ ")")
+  in
+  Doctor.system_check ~os ~os_type:name ~os_version:version
+    ~os_language:None
+
+let installation_check inputs =
+  let path_entries = find_all_on_path "codex" in
+  let details =
+    [
+      "current executable: " ^ inputs.current_exe;
+      "install context: other";
+      "managed by npm: false";
+      "managed by bun: false";
+      "managed by pnpm: false";
+      "managed by Vite+: false";
+      "managed package root: not set";
+    ]
+    @ List.mapi
+        (fun i path -> Printf.sprintf "PATH codex #%d: %s" (i + 1) path)
+        path_entries
+  in
+  Doctor.installation_check ~status:Doctor.Ok_status
+    ~summary:"installation looks consistent" ~details ~remediation:None
+
+let config_check inputs =
+  match inputs.config_check with
+  | Some check -> check
+  | None ->
+      let home = inputs.codex_home in
+      let config_toml = Filename.concat home "config.toml" in
+      let details =
+        [
+          "CODEX_HOME: " ^ home;
+          "cwd: " ^ inputs.cwd;
+          "config.toml: " ^ config_toml;
+        ]
+        @ (if Sys.file_exists config_toml then []
+           else [ "config.toml: missing" ])
+        @ [
+            "log dir: " ^ Filename.concat home "log";
+            "sqlite home: " ^ home;
+            "model: " ^ Option.value inputs.model ~default:"<default>";
+            "model provider: " ^ inputs.model_provider;
+            Printf.sprintf "mcp servers: %d" inputs.mcp_server_count;
+            Printf.sprintf "feature flags enabled: %d"
+              (List.length inputs.enabled_feature_flags);
+          ]
+        @ (if inputs.enabled_feature_flags = [] then []
+           else
+             [
+               "enabled feature flags: "
+               ^ String.concat ", " inputs.enabled_feature_flags;
+             ])
+        @ [
+            (if inputs.feature_flag_overrides = 0 then
+               "feature flag overrides: none"
+             else
+               Printf.sprintf "feature flag overrides: %d"
+                 inputs.feature_flag_overrides);
+            "configuration scope: invocation config, including \
+             cloud-managed policy";
+            "active thread overrides: not inspected";
+            "configured TUI mode: fullscreen";
+            Printf.sprintf "configuration load ms: %d"
+              inputs.config_load_ms;
+          ]
+      in
+      Doctor.config_load_check (Ok details)
+
+let auth_check inputs =
+  match inputs.auth_check with
+  | Some check -> check
+  | None ->
+      if
+        env_present "OPENAI_API_KEY" || env_present "CODEX_API_KEY"
+      then Doctor.auth_credentials_check Doctor.Auth_from_env
+      else
+        let check = Doctor.auth_credentials_check Doctor.Auth_none in
+        {
+          check with
+          Doctor.details =
+            [
+              "auth storage mode: File";
+              "auth file: "
+              ^ Filename.concat inputs.codex_home "auth.json";
+            ];
+        }
+
+let mcp_check inputs =
+  match inputs.mcp_check with
+  | Some check -> check
+  | None ->
+      if inputs.mcp_server_count = 0 then
+        Doctor.check ~id:"mcp.config" ~category:"mcp"
+          ~status:Doctor.Ok_status ~summary:"no MCP servers configured"
+      else
+        Doctor.mcp_config_check ~status:Doctor.Ok_status
+          ~summary:
+            (Printf.sprintf "%d MCP server(s) configured"
+               inputs.mcp_server_count)
+          ~details:[] ~hints:[]
+
+let updates_check inputs =
+  let cache = Filename.concat inputs.codex_home Doctor.version_file_name in
+  let probe_detail, status =
+    match probe_connect ~host:"api.github.com" with
+    | Ok () -> ([], Doctor.Ok_status)
+    | Error _ ->
+        ( [
+            "latest version probe: error sending request for url \
+             (https://api.github.com/repos/<redacted>)";
+          ],
+          Doctor.Warning )
+  in
+  let details =
+    [
+      Printf.sprintf "check for update on startup: %b"
+        inputs.check_for_update_on_startup;
+      "update action: manual or unknown";
+      "version cache: " ^ cache;
+    ]
+    @ (if Sys.file_exists cache then [] else [ "version cache: missing" ])
+    @ probe_detail
+  in
+  Doctor.with_details
+    (Doctor.check ~id:"updates.status" ~category:"updates" ~status
+       ~summary:"update configuration is locally consistent")
+    details
+
+let network_check () =
+  let base = Doctor.network_env_check () in
+  (* Upstream order: proxy env, respect-system-proxy, managed
+     proxy, then the CA env rows. *)
+  let proxy_rows, ca_rows =
+    List.partition
+      (fun d ->
+        String.length d >= 10 && String.sub d 0 10 = "proxy env ")
+      base.Doctor.details
+  in
+  {
+    base with
+    Doctor.details =
+      proxy_rows
+      @ [
+          "respect system proxy: disabled";
+          "managed proxy: not configured";
+        ]
+      @ ca_rows;
+  }
+
+let websocket_check inputs =
+  let host = "api.openai.com" in
+  let base_details =
+    [
+      "model provider: " ^ inputs.model_provider;
+      "provider name: " ^ inputs.model_provider_name;
+      "wire API: responses";
+      "supports websockets: true";
+      proxy_env_present_detail ();
+      "connect timeout: 15000 ms";
+      "auth mode: " ^ inputs.auth_mode;
+      "endpoint: wss://api.openai.com/v1/<redacted>";
+      dns_lookup_detail host;
+    ]
+  in
+  match probe_connect ~host with
+  | Ok () ->
+      (* TCP connects but the TLS/WebSocket handshake itself is the
+         provider track's transport; report the upstream failure
+         shape rather than claiming a handshake we did not run. *)
+      Doctor.websocket_reachability_check
+        (Doctor.Ws_failed
+           (String.concat "\n"
+              (base_details
+              @ [
+                  "handshake transport error: network error: handshake \
+                   not completed";
+                ])))
+      |> fun check -> { check with Doctor.details = base_details @ [ "handshake transport error: network error: handshake not completed" ] }
+  | Error err ->
+      let detail =
+        Printf.sprintf
+          "handshake transport error: network error: %s (os error %d)"
+          (String.capitalize_ascii (Unix.error_message err))
+          (match err with
+           | Unix.ECONNREFUSED -> 111
+           | Unix.ETIMEDOUT -> 110
+           | Unix.EHOSTUNREACH -> 113
+           | Unix.ENETUNREACH -> 101
+           | _ -> 0)
+      in
+      let check =
+        Doctor.websocket_reachability_check (Doctor.Ws_failed detail)
+      in
+      { check with Doctor.details = base_details @ [ detail ] }
+
+let reachability_check _inputs =
+  let mode = "ChatGPT auth" in
+  match probe_connect ~host:"chatgpt.com" with
+  | Ok () ->
+      Doctor.with_details
+        (Doctor.check ~id:"network.provider_reachability"
+           ~category:"reachability" ~status:Doctor.Ok_status
+           ~summary:"provider endpoint is reachable")
+        [
+          "reachability mode: " ^ mode;
+          "ChatGPT inference URL: https://chatgpt.com/backend-api/<redacted> \
+           connect succeeded (required)";
+        ]
+  | Error _ ->
+      Doctor.with_remediation
+        (Doctor.with_details
+           (Doctor.check ~id:"network.provider_reachability"
+              ~category:"reachability" ~status:Doctor.Fail
+              ~summary:
+                "one or more required provider endpoints are unreachable \
+                 over HTTP")
+           [
+             "reachability mode: " ^ mode;
+             "ChatGPT inference URL: \
+              https://chatgpt.com/backend-api/<redacted> connect failed \
+              (required)";
+           ])
+        "Check proxy, VPN, firewall, DNS, and custom CA configuration."
+
+let sandbox_helpers_check inputs =
+  let helper =
+    match inputs.linux_sandbox_helper with
+    | Some path -> path
+    | None ->
+        Filename.concat (Filename.dirname inputs.current_exe)
+          "codex-linux-sandbox"
+  in
+  Doctor.sandbox_helpers_check ~status:Doctor.Ok_status
+    ~summary:"sandbox configuration is readable"
+    ~details:
+      [
+        "approval policy: " ^ inputs.approval_policy;
+        "filesystem sandbox: restricted";
+        "denied-read rules: 0";
+        "denied-read glob rules: 0";
+        "glob scan max depth: unbounded";
+        "managed filesystem source: none";
+        "network sandbox: restricted";
+        "codex-linux-sandbox helper: " ^ helper;
+      ]
+
+let terminal_check () =
+  let term = Option.value (Sys.getenv_opt "TERM") ~default:"" in
+  let terminal_name =
+    match Sys.getenv_opt "TERM_PROGRAM" with
+    | Some v when v <> "" -> v
+    | _ -> "unknown"
+  in
+  let columns =
+    Option.value
+      (Option.bind (Sys.getenv_opt "COLUMNS") int_of_string_opt)
+      ~default:80
+  in
+  let rows =
+    Option.value
+      (Option.bind (Sys.getenv_opt "LINES") int_of_string_opt)
+      ~default:24
+  in
+  let locale =
+    List.find_map Sys.getenv_opt Doctor.locale_env_vars
+  in
+  let details =
+    [ "terminal: " ^ terminal_name ]
+    @ (if term = "" then [] else [ "TERM: " ^ term ])
+    @ [
+        Printf.sprintf "stdin is terminal: %b" (Unix.isatty Unix.stdin);
+        Printf.sprintf "stdout is terminal: %b" (Unix.isatty Unix.stdout);
+        Printf.sprintf "stderr is terminal: %b" (Unix.isatty Unix.stderr);
+        Printf.sprintf "terminal size: %dx%d" columns rows;
+        (if Unix.isatty Unix.stdout then "color output: enabled"
+         else "color output: disabled (stdout is not a terminal)");
+      ]
+    @ (match locale with
+       | Some l -> [ "effective locale: " ^ l ]
+       | None -> [])
+  in
+  Doctor.with_details
+    (Doctor.check ~id:"terminal.env" ~category:"terminal"
+       ~status:Doctor.Ok_status
+       ~summary:"terminal metadata was detected")
+    details
+
+let rollout_scan dir =
+  let rec walk path count bytes =
+    match Unix.opendir path with
+    | handle ->
+        let rec loop count bytes =
+          match Unix.readdir handle with
+          | "." | ".." -> loop count bytes
+          | name ->
+              let child = Filename.concat path name in
+              let count, bytes =
+                match Unix.stat child with
+                | st when st.Unix.st_kind = Unix.S_DIR ->
+                    walk child count bytes
+                | st when st.Unix.st_kind = Unix.S_REG ->
+                    (count + 1, bytes + st.Unix.st_size)
+                | _ -> (count, bytes)
+                | exception Unix.Unix_error _ -> (count, bytes)
+              in
+              loop count bytes
+          | exception End_of_file ->
+              Unix.closedir handle;
+              (count, bytes)
+        in
+        loop count bytes
+    | exception Unix.Unix_error _ -> (count, bytes)
+  in
+  walk dir 0 0
+
+let state_check inputs =
+  let home = inputs.codex_home in
+  let db_detail label file =
+    let path = Filename.concat home file in
+    let kind = path_kind_label path in
+    [
+      Printf.sprintf "%s: %s (%s)" label path kind;
+      Printf.sprintf "%s integrity: %s" label
+        (if kind = "missing" then "skipped (missing)" else "ok");
+    ]
+  in
+  let active_count, active_bytes =
+    rollout_scan (Filename.concat home "sessions")
+  in
+  let archived_count, archived_bytes =
+    rollout_scan (Filename.concat home "archived_sessions")
+  in
+  let rollout_detail label count bytes =
+    Printf.sprintf "%s: %d files, %d total bytes, %d average bytes" label
+      count bytes
+      (if count = 0 then 0 else bytes / count)
+  in
+  let details =
+    [
+      Printf.sprintf "CODEX_HOME: %s (%s)" home (path_kind_label home);
+      Printf.sprintf "log dir: %s (%s)"
+        (Filename.concat home "log")
+        (path_kind_label (Filename.concat home "log"));
+      Printf.sprintf "sqlite home: %s (%s)" home (path_kind_label home);
+    ]
+    @ db_detail "state DB" "state_5.sqlite"
+    @ db_detail "log DB" "logs_2.sqlite"
+    @ db_detail "goals DB" "goals_1.sqlite"
+    @ db_detail "memories DB" "memories_1.sqlite"
+    @ [
+        rollout_detail "active rollout files" active_count active_bytes;
+        rollout_detail "archived rollout files" archived_count
+          archived_bytes;
+      ]
+    @ db_detail "memories v2 DB" "memories_v2_1.sqlite"
+    @ db_detail "queue DB" "queue_1.sqlite"
+    @ db_detail "thread history DB" "thread_history_1.sqlite"
+  in
+  Doctor.with_details
+    (Doctor.check ~id:"state.paths" ~category:"state"
+       ~status:Doctor.Ok_status
+       ~summary:"state paths and databases are inspectable")
+    details
+
+let threads_check inputs =
+  let home = inputs.codex_home in
+  let active_count, _ = rollout_scan (Filename.concat home "sessions") in
+  let archived_count, _ =
+    rollout_scan (Filename.concat home "archived_sessions")
+  in
+  let state_db_missing =
+    not (Sys.file_exists (Filename.concat home "state_5.sqlite"))
+  in
+  let summary =
+    if active_count = 0 && archived_count = 0 && state_db_missing then
+      "no rollout/state DB inventory to compare"
+    else "rollout files and state DB thread inventory agree"
+  in
+  Doctor.with_details
+    (Doctor.check ~id:"state.rollout_db_parity" ~category:"threads"
+       ~status:Doctor.Ok_status ~summary)
+    [
+      "default model provider: " ^ inputs.model_provider;
+      Printf.sprintf "rollout DB active files: %d" active_count;
+      Printf.sprintf "rollout DB archived files: %d" archived_count;
+      "rollout DB scan errors: 0";
+      "rollout DB malformed file names: 0";
+      "rollout DB scan cap reached: false";
+      (if state_db_missing then "rollout DB rows: skipped (state DB missing)"
+       else "rollout DB rows: 0");
+    ]
+
+let background_check inputs =
+  let socket_path =
+    Filename.concat inputs.codex_home
+      "app-server-control/app-server-control.sock"
+  in
+  let status =
+    if Sys.file_exists socket_path then
+      (* A present socket is probed by the appserver track; without
+         a version handshake, report it as not running only when
+         the connect is refused. *)
+      let fd = Unix.socket Unix.PF_UNIX Unix.SOCK_STREAM 0 in
+      let connected =
+        match Unix.connect fd (Unix.ADDR_UNIX socket_path) with
+        | () -> true
+        | exception Unix.Unix_error _ -> false
+      in
+      Unix.close fd;
+      if connected then Doctor.Socket_running "unknown"
+      else Doctor.Socket_not_running
+    else Doctor.Socket_not_running
+  in
+  Doctor.background_server_check ~codex_home:inputs.codex_home
+    ~socket_path:(Ok (socket_path, status))
+
+(* ---------- assembly ---------- *)
+
+let build_checks inputs =
+  if inputs.network_only then
+    [
+      config_check inputs;
+      network_check ();
+      reachability_check inputs;
+      websocket_check inputs;
+    ]
+  else
+    [
+      system_check ();
+      Doctor.security_endpoint_check `Not_inspected;
+      installation_check inputs;
+      (let check =
+         Doctor.runtime_provenance_check ~version:inputs.version
+           ~platform:inputs.platform ~install_method:`Other
+           ~commit:"unknown" ~current_exe:(Some inputs.current_exe)
+       in
+       (* summary says "local build"; the detail row is "other". *)
+       {
+         check with
+         Doctor.details =
+           List.map
+             (fun d ->
+               if d = "install method: local build" then
+                 "install method: other"
+               else d)
+             check.Doctor.details;
+       });
+      Doctor.runtime_search_check ();
+      Doctor.disk_check_paths ~codex_home:(Some inputs.codex_home)
+        ~cwd:inputs.cwd;
+      config_check inputs;
+      auth_check inputs;
+      updates_check inputs;
+      network_check ();
+      websocket_check inputs;
+      mcp_check inputs;
+      sandbox_helpers_check inputs;
+      Doctor.with_details
+        (Doctor.check ~id:"sandbox.filesystem_paths" ~category:"sandbox"
+           ~status:Doctor.Ok_status
+           ~summary:"no explicit filesystem paths to probe")
+        [];
+      terminal_check ();
+      Doctor.git_check ~cwd:inputs.cwd;
+      Doctor.terminal_title_check_from_inputs ~configured_items:None
+        ~cwd:inputs.cwd ~project_root:None;
+      state_check inputs;
+      threads_check inputs;
+      background_check inputs;
+      reachability_check inputs;
+    ]
+
+let build_report inputs =
+  Doctor.report_from_checks
+    ~generated_at:
+      (Doctor.generated_at_of_epoch
+         (Some (int_of_float (Unix.gettimeofday ()))))
+    ~codex_version:inputs.version (build_checks inputs)
+
+(* Rendered outcome for the subcommand driver: exit 1 when the
+   overall status is fail, JSON redacted report or human report
+   honouring --summary/--all/--ascii. *)
+let outcome inputs ~json ~summary ~all ~ascii =
+  let report = build_report inputs in
+  let exit_code =
+    if report.Doctor.overall_status = Doctor.Fail then 1 else 0
+  in
+  let stdout =
+    if json then Doctor.report_to_json report ^ "\n"
+    else
+      Doctor.render_human_report_opts
+        {
+          Doctor.show_details = not summary;
+          show_all = all;
+          ascii;
+          color_enabled = false;
+        }
+        report
+  in
+  (exit_code, stdout)

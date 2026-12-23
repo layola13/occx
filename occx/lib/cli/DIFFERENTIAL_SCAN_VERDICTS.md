@@ -764,3 +764,105 @@ sha256, blake3, byte goldens, miniz Char.chr crash;
 selftest-miniz-crash already registered).  Registry .ml
 tables not synced this round (verdict md is the record, as
 in rounds 1-2).
+
+## Fix round 4 (2026-12-24, T3 cli) + pass-5 acceptance
+
+Baseline: pass-4 cli true differences 122 (370 registered:
+一致 157, 版本漂移 37, 真不同 122, blocked-live 54).  Probes:
+isolated CODEX_HOME under ~/workspace/occx-scan-home/cli4,
+stdin closed, dead proxy, TERM=xterm-256color; head binary
+(721ecc94) for execpolicy/help/completion surfaces, cli-library
+probe executable (parse + root_guard_outcome + driver default
+effects) for the cli-side fixes, because sibling tracks'
+uncommitted breakage (provider/appserver/config) blocks the
+shared main.exe rebuild this round.  Cli library + selftest
+build clean (@occx/lib/cli/all).
+
+Cli-side fixes this round:
+
+- Completion ordering modelled as clap_complete actually emits:
+  value-taking args before flags (stable partition) in the
+  zsh/fish/elvish/powershell generators, upstream mut_arg
+  reinsertion (tui mark_tui_args bypass-then-approve after
+  add-dir on root/resume/fork; exec mark_exec_global_args
+  model/bypass/bypass-hook/worktree after add-dir; defer
+  hide_worktree on exec resume/fork/review), powershell
+  subcommands are ParameterValue (was ParameterName), zsh
+  exclusions only in the declared conflicts_with direction
+  (no reciprocal closure).  Fish common-set order vs oracle:
+  39/61 conditions differed, now 0/61; zsh/elvish/powershell
+  root sequences match modulo drift flags.
+- app-server proxy arm in the subcommand driver
+  (cli/src/app_server_proxy.rs): unix connect (default
+  <codex_home>/app-server-control/app-server-control.sock),
+  anyhow connect chain, bidirectional stdio relay with
+  half-close.  Byte-exact on relative/default missing socket;
+  live echo-socket relay identical to oracle.
+- code-mode-host value parser is clap Error::raw: bare
+  "error: <msg>" with no trailing newline and no URL echo
+  (credentials/path/query/fragment/scheme arms byte-exact).
+- Doctor full assembly (new codex_cli_doctor_assembly.ml,
+  91st .ml in this partition, semantic name, under cap):
+  all 21 Linux checks in build_report order, local probes
+  (os-release, PATH, statvfs disk, git, terminal, state DB
+  paths, rollout scan, daemon files, version cache) and
+  classified network probes (provider reachability, websocket,
+  latest-version; proxy-env aware, bounded connect).
+  config/auth/mcp checks, feature rows, approval policy,
+  sandbox helper path and version enter via inputs; driver
+  default doctor effect runs the assembly with empty-config
+  defaults.  Probe vs oracle: human 8827B vs 8896B, JSON
+  13060B vs 14312B; residual is version/exe/home identity,
+  feature-flag rows + load ms (root inputs), durationMs, and
+  the DNS detail (below).  doctor-human-report /
+  doctor-json-report / env-proxy-both-cases stay 真不同 at
+  binary level until bin/main's doctor effect adopts the
+  assembly (root supply, see below).
+- Spec: app-server declaration order cloud-skills-snapshot
+  before code-mode-host (help + completion).
+- Filename inventory synced to 91 .ml (subcommand_driver +
+  doctor_assembly were missing); scan-registry count strings
+  updated (76/81/89 -> 91).
+
+Verdict flips measured (pass-5):
+
+- 真不同 -> 一致 (11): app-server-proxy-stub,
+  host-credentials-redacted, host-reject-table,
+  execpolicy-check-allow, execpolicy-check-no-match,
+  execpolicy-check-pretty, execpolicy-check-missing-rules,
+  execpolicy-check-missing-file, execpolicy-trailing-command
+  (execpolicy arms byte-exact at head binary; parse-error
+  wording remains tools-owned, itest-execpolicy-check stays
+  真不同), filename-norm-inventory-grown,
+  filename-norm-inventory-adjacent-tests.
+- 真不同 -> 版本漂移 (4): completion-5-shells,
+  completion-arg-ordering, completion-global-insertion-order
+  (ordering now matches; residual is drift command-set/
+  wording/new flags), help-app-server (residual is drift
+  flags + -c/--enable wording).
+
+New findings registered this round (2):
+
+| entry | verdict | category | evidence |
+|---|---|---|---|
+| doctor-dns-lookup | 真不同 | subcommand-output | websocket DNS detail: occx gethostbyname succeeds, oracle lookup failed in dead-proxy env |
+| doctor-duration-ms | 真不同 | subcommand-output | doctor JSON durationMs always 0 in assembly; oracle per-check timings |
+
+Counts: cli true 122 -> 109 net (-11 to 一致, -4 to 版本漂移,
++2 new true), registered 370 -> 372 (一致 168, 版本漂移 41,
+真不同 109, blocked-live 54).  Selftest: new round-4 checks
+pass (fish ordering, powershell ParameterValue, zsh exclusion
+direction, host raw error, doctor assembly 21/4 check sets,
+inventory 91); pre-existing failures unchanged (daemon json
+order, store fallback, sha256, blake3, byte goldens, miniz
+Char.chr crash).  Registry .ml tables not synced this round
+(verdict md is the record, as in rounds 1-3).
+
+Root supply needed (coordinator): bin/main doctor_outcome
+replace subset checks with Doctor_assembly.outcome (pass
+version, config/auth/mcp checks, feature rows, load ms,
+approval policy, linux-sandbox helper path) -- flips
+doctor-human-report/doctor-json-report/env-proxy-both-cases;
+bin Version arm use Clap.last_version_name (bin-version-name,
+unchanged from round 3); tools execpolicy parse-error
+starlark wording (execpolicy-check-parse-error shape).

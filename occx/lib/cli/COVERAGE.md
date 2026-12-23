@@ -3418,3 +3418,34 @@ transcriptions of upstream clap/serde/session-command
 behaviour verified byte-wise against the oracle and, where
 the oracle is older, against source 52baeae per CONTRACT
 section 7 (drift registered, spec not rolled back).
+
+## Differential fix round 4 (2026-12-24, T3 cli)
+
+Pass-5 acceptance + cli-side residual fixes.  Full evidence
+and verdict deltas in DIFFERENTIAL_SCAN_VERDICTS.md (fix
+round 4 section): cli true differences 122 -> 109 net
+(11 to 一致, 4 to 版本漂移, 2 new true findings).
+
+Modules touched: codex_completion (values-before-flags
+partition, mut_arg reinsertion table, powershell
+ParameterValue, zsh declared-direction exclusions),
+codex_clap (code-mode-host raw error), codex_cli_spec
+(app-server cloud-skills/code-mode declaration order),
+codex_cli_subcommand_driver (app-server proxy relay arm,
+default doctor effect runs the assembly),
+codex_cli_doctor_assembly (new, 91st .ml: full 21-check
+doctor report assembly with local + classified network
+probes, --network-only subset), codex_cli_parse facade +
+dune wiring, codex_cli_module_rename_registry + scan
+registry count strings (inventory 91), codex_cli_selftest
+(round-4 regression checks).
+
+Reuse: no ococ code carried verbatim this round; fixes are
+transcriptions of upstream clap_complete generator ordering,
+app_server_proxy relay, RedactedHostUrlParser raw errors and
+doctor build_report assembly, verified byte-wise against the
+oracle and, where the oracle is older, against source
+52baeae per CONTRACT section 7 (drift registered, spec not
+rolled back).  Doctor assembly network probes connect only
+to the proxy env endpoint or the provider host on 443 with a
+bounded timeout and never echo proxy values.

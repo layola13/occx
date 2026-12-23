@@ -229,6 +229,86 @@ let () =
     [ Completion.Bash; Completion.Elvish; Completion.Fish;
       Completion.Powershell; Completion.Zsh ];
 
+  (* differential fix round 4: completion ordering (values before
+     flags, mut_arg reinsertion), powershell ParameterValue,
+     code-mode-host raw error, doctor assembly check set,
+     app-server proxy connect chain, filename inventory. *)
+  let index_of hay needle =
+    let n = String.length needle and h = String.length hay in
+    let rec go i =
+      if i + n > h then -1
+      else if String.sub hay i n = needle then i
+      else go (i + 1)
+    in
+    go 0
+  in
+  (match Completion.generate Completion.Fish Spec.root with
+   | Some script ->
+       check "fish values before flags"
+         (index_of script "-l image" < index_of script "-l strict-config"
+          && index_of script "-l ask-for-approval"
+             < index_of script "-l strict-config");
+       check "fish mut_arg bypass before approve"
+         (index_of script "-l worktree"
+          < index_of script "-l dangerously-bypass-approvals-and-sandbox"
+          && index_of script "-l dangerously-bypass-approvals-and-sandbox"
+             < index_of script "-l approve-for-me")
+   | None -> check "fish ordering exists" false);
+  (match Completion.generate Completion.Powershell Spec.root with
+   | Some script ->
+       check "powershell subcommand ParameterValue"
+         (contains script
+            "[CompletionResult]::new('exec', 'exec', \
+             [CompletionResultType]::ParameterValue")
+   | None -> check "powershell ordering exists" false);
+  (match Completion.generate Completion.Zsh Spec.root with
+   | Some script ->
+       check "zsh exclusion declared direction only"
+         (contains script
+            "'(-s --sandbox --dangerously-bypass-approvals-and-sandbox -a \
+             --ask-for-approval)--approve-for-me"
+          && not (contains script "'(--approve-for-me)-s"))
+   | None -> check "zsh ordering exists" false);
+  (match
+     parse
+       [
+         "app-server";
+         "--code-mode-host";
+         "https://user:secretpass@example.com/x";
+       ]
+   with
+   | Error msg ->
+       check "code-mode-host raw error"
+         (msg
+          = "error: gRPC code-mode host URL must not contain credentials")
+   | _ -> check "code-mode-host raw error is error" false);
+  check "doctor assembly full check set"
+    (let inputs =
+       Doctor_assembly.default_inputs ~codex_home:"/nonexistent-occx-home"
+         ~cwd:"/" ~version:"0.0.0"
+     in
+     let checks = Doctor_assembly.build_checks inputs in
+     List.length checks = 21
+     && List.exists
+          (fun (c : Doctor.doctor_check) -> c.id = "app_server.status")
+          checks
+     && List.exists
+          (fun (c : Doctor.doctor_check) ->
+            c.id = "network.provider_reachability")
+          checks);
+  check "doctor assembly network-only set"
+    (let inputs =
+       {
+         (Doctor_assembly.default_inputs
+            ~codex_home:"/nonexistent-occx-home" ~cwd:"/" ~version:"0.0.0")
+         with
+         Doctor_assembly.network_only = true;
+       }
+     in
+     List.length (Doctor_assembly.build_checks inputs) = 4);
+  check "filename inventory 91"
+    (Module_rename_registry.cli_filename_count = 91);
+
   (* second-pass flag tables: mcp / plugin / marketplace /
      remote-control / exec-server / tcp-tunnel / git-credential /
      execpolicy / app-server flatten / sandbox uninstall *)

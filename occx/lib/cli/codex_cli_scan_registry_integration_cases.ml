@@ -107,7 +107,7 @@ let scan_entries_integration_bodies =
     S.entry "filename-norm-inventory-grown" "filename-norm"
       "occx/lib/cli .ml inventory after this pass"
       "codex_cli_module_rename_registry" S.Golden_bytes
-      "76 .ml files, zero serial/index residue"
+      "91 .ml files, zero serial/index residue"
       "standing item: re-check every round";
   ]
 

@@ -1036,6 +1036,125 @@ let websocket_auth_guard (m : Clap.matches) =
            `--ws-auth signed-bearer-token`"
       else None
 
+
+(* app-server proxy (cli/src/app_server_proxy.rs): connect to the
+   control socket (default <codex_home>/app-server-control/
+   app-server-control.sock) and relay bytes stdio <-> socket.
+   Connect failure is the anyhow chain; the relay itself streams
+   (outcome stdout stays empty, bytes go straight to stdout). *)
+let os_error_display err =
+  let errno =
+    match err with
+    | Unix.ENOENT -> 2
+    | Unix.EACCES -> 13
+    | Unix.ECONNREFUSED -> 111
+    | Unix.ENOTDIR -> 20
+    | Unix.EISDIR -> 21
+    | Unix.EINVAL -> 22
+    | Unix.ENAMETOOLONG -> 36
+    | Unix.EPIPE -> 32
+    | Unix.ENOTCONN -> 107
+    | _ -> 0
+  in
+  let msg = Unix.error_message err in
+  let msg =
+    if msg = "" then msg
+    else
+      String.make 1 (Char.uppercase_ascii msg.[0])
+      ^ String.sub msg 1 (String.length msg - 1)
+  in
+  if errno = 0 then msg
+  else Printf.sprintf "%s (os error %d)" msg errno
+
+let run_app_server_proxy (effects : effects) (m : Clap.matches) =
+  let socket_path =
+    match Clap.get_one m "socket_path" with
+    | Some path -> path
+    | None -> daemon_socket_path (effects.codex_home ())
+  in
+  let fd = Unix.socket Unix.PF_UNIX Unix.SOCK_STREAM 0 in
+  match Unix.connect fd (Unix.ADDR_UNIX socket_path) with
+  | exception Unix.Unix_error (err, _, _) ->
+      Unix.close fd;
+      anyhow_error_caused
+        ("failed to connect to socket at " ^ socket_path)
+        (os_error_display err)
+  | () ->
+      let buf = Bytes.create 16384 in
+      let stdin_open = ref true in
+      let result = ref (ran 0) in
+      let relay_error context err =
+        result :=
+          ran
+            ~stderr:
+              (Printf.sprintf
+                 "Error: failed to relay data between stdio and socket\n\n\
+                  Caused by:\n    %s\n\nCaused by:\n    %s\n"
+                 context (os_error_display err))
+            1
+      in
+      let write_all target bytes off len =
+        let rec go off len =
+          if len > 0 then
+            let n = Unix.write target bytes off len in
+            go (off + n) (len - n)
+        in
+        go off len
+      in
+      let rec loop () =
+        let readers =
+          (if !stdin_open then [ Unix.stdin ] else []) @ [ fd ]
+        in
+        match Unix.select readers [] [] (-1.0) with
+        | exception Unix.Unix_error (Unix.EINTR, _, _) -> loop ()
+        | ready, _, _ ->
+            let socket_done = ref false in
+            List.iter
+              (fun ready_fd ->
+                if ready_fd = fd then (
+                  match Unix.read fd buf 0 (Bytes.length buf) with
+                  | 0 -> socket_done := true
+                  | n -> (
+                      match write_all Unix.stdout buf 0 n with
+                      | () -> ()
+                      | exception Unix.Unix_error (err, _, _) ->
+                          relay_error
+                            "failed to copy data from socket to stdout" err;
+                          socket_done := true)
+                  | exception Unix.Unix_error (err, _, _) ->
+                      relay_error
+                        "failed to copy data from socket to stdout" err;
+                      socket_done := true)
+                else
+                  match Unix.read Unix.stdin buf 0 (Bytes.length buf) with
+                  | 0 ->
+                      stdin_open := false;
+                      (match Unix.shutdown fd Unix.SHUTDOWN_SEND with
+                       | () -> ()
+                       | exception Unix.Unix_error (Unix.ENOTCONN, _, _) ->
+                           ()
+                       | exception Unix.Unix_error (err, _, _) ->
+                           relay_error "failed to shutdown socket writer"
+                             err;
+                           socket_done := true)
+                  | n -> (
+                      match write_all fd buf 0 n with
+                      | () -> ()
+                      | exception Unix.Unix_error (err, _, _) ->
+                          relay_error
+                            "failed to copy data from stdin to socket" err;
+                          socket_done := true)
+                  | exception Unix.Unix_error (err, _, _) ->
+                      relay_error "failed to copy data from stdin to socket"
+                        err;
+                      socket_done := true)
+              ready;
+            if not !socket_done then loop ()
+      in
+      loop ();
+      Unix.close fd;
+      !result
+
 let run_app_server (effects : effects) (m : Clap.matches) =
   match m.Clap.command_path with
   | [ "codex"; "app-server" ] -> (
@@ -1047,6 +1166,7 @@ let run_app_server (effects : effects) (m : Clap.matches) =
         match websocket_auth_guard m with
         | Some msg -> anyhow_error msg
         | None -> Not_cli_owned)
+  | [ "codex"; "app-server"; "proxy" ] -> run_app_server_proxy effects m
   | "codex" :: "app-server" :: "daemon" :: _ ->
       (* Daemon subcommands talk to the control socket first;
          bootstrap/start manage it (appserver-owned). *)
@@ -1235,7 +1355,29 @@ let default_effects =
                db home));
     debug_models =
       (fun ~bundled:_ -> Error "model catalog not wired yet (owner: provider)");
-    doctor = (fun _ -> Error "doctor body not wired yet (owner: cli)");
+    doctor =
+      (fun m ->
+        (* Full cli assembly with empty-config defaults; the
+           integrator effect supplies config/auth/mcp state and
+           the real version string. *)
+        let inputs =
+          {
+            (Codex_cli_doctor_assembly.default_inputs
+               ~codex_home:(default_codex_home ())
+               ~cwd:(try Sys.getcwd () with Sys_error _ -> ".")
+               ~version:"0.0.0")
+            with
+            Codex_cli_doctor_assembly.network_only =
+              Clap.get_flag m "network_only";
+          }
+        in
+        let exit_code, stdout =
+          Codex_cli_doctor_assembly.outcome inputs
+            ~json:(Clap.get_flag m "json")
+            ~summary:(Clap.get_flag m "summary")
+            ~all:(Clap.get_flag m "all") ~ascii:(Clap.get_flag m "ascii")
+        in
+        Ok { exit_code; stdout; stderr = "" });
     print_startup_config =
       (fun () -> Error "startup config not wired yet (owner: appserver)");
     remote_control_stop =
