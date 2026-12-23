@@ -861,56 +861,251 @@ let rewrite_table_body lines start_idx end_idx entries has_nested =
 
 (* Replace [[path]] array-of-tables blocks with [tables],
    preserving each surviving element's header line and body decor
-   (preserve_decor recursion into TomlItem::ArrayOfTables).
+   (preserve_decor recursion into TomlItem::ArrayOfTables),
+   including nested [path.sub] sections and [[path.sub]]
+   array-of-tables that belong to an element: those chunks are
+   rewritten against the element's replacement table (dropped
+   when their key is removed or their element is surplus).
    Surplus blocks drop; extra tables append new blocks after the
-   last existing one.  None when no such blocks. *)
+   last existing one, rendering nested tables as sections.
+   None when no such blocks. *)
 let replace_array_of_tables text path tables =
   let lines = split_lines text in
-  let blocks =
-    List.filter (fun b -> b.aot_path = path) (aot_blocks lines)
+  let arr = Array.of_list lines in
+  let n = Array.length arr in
+  let header_of line =
+    match aot_header_path line with
+    | Some p -> Some (`Aot, p)
+    | None -> (
+        match header_path line with
+        | Some p -> Some (`Section, p)
+        | None -> None)
   in
-  match blocks with
+  let is_prefix prefix p =
+    let rec go = function
+      | [], _ -> true
+      | _ :: _, [] -> false
+      | a :: rest, b :: rest' -> a = b && go (rest, rest')
+    in
+    go (prefix, p)
+  in
+  let drop_prefix prefix p =
+    let rec go = function
+      | [], rest -> rest
+      | _ :: rest, _ :: rest' -> go (rest, rest')
+      | _ -> []
+    in
+    go (prefix, p)
+  in
+  (* element spans: [[path]] header plus following nested
+     [path.*] / [[path.*]] chunks, up to the next header that is
+     not nested under [path] *)
+  let element_starts =
+    List.filter
+      (fun i -> header_of arr.(i) = Some (`Aot, path))
+      (List.init n (fun i -> i))
+  in
+  match element_starts with
   | [] -> None
   | _ ->
+      let span_end start =
+        let rec go i =
+          if i >= n then n
+          else
+            match header_of arr.(i) with
+            | Some (_, p)
+              when p <> path && is_prefix path p
+                   && List.length p > List.length path ->
+                go (i + 1)
+            | Some _ -> i
+            | None -> go (i + 1)
+        in
+        go (start + 1)
+      in
+      let spans =
+        List.map (fun start -> (start, span_end start)) element_starts
+      in
       let tables_arr = Array.of_list tables in
-      let block_index = ref 0 in
       let out = ref [] in
-      let i = ref 0 in
-      let n = List.length lines in
-      let arr = Array.of_list lines in
-      let last_block_end = (List.hd (List.rev blocks)).aot_end_idx in
-      while !i < n do
-        match
-          List.find_opt (fun b -> b.aot_header_idx = !i) blocks
-        with
-        | Some block ->
-            let index = !block_index in
-            incr block_index;
-            if index < Array.length tables_arr then begin
-              out := arr.(block.aot_header_idx) :: !out;
-              let body, _nested =
-                rewrite_table_body lines (block.aot_header_idx + 1)
-                  block.aot_end_idx tables_arr.(index) (fun _ -> false)
+      let emit line = out := line :: !out in
+      let render_appended_element index =
+        emit
+          ("[["
+          ^ String.concat "." (List.map key_to_string path)
+          ^ "]]");
+        let rec render_table prefix entries =
+          List.iter
+            (fun (key, value) ->
+              match value with
+              | T.Table sub ->
+                  emit (header_line (prefix @ [ key ]));
+                  render_table (prefix @ [ key ]) sub
+              | T.Array values
+                when values <> []
+                     && List.for_all
+                          (function T.Table _ -> true | _ -> false)
+                          values ->
+                  List.iter
+                    (fun value ->
+                      match value with
+                      | T.Table sub ->
+                          emit
+                            ("[["
+                            ^ String.concat "."
+                                (List.map key_to_string
+                                   (prefix @ [ key ]))
+                            ^ "]]");
+                          render_table (prefix @ [ key ]) sub
+                      | _ -> ())
+                    values
+              | _ -> emit (assignment_line key value ""))
+            entries
+        in
+        (* scalar/array leaves first so sections follow, as
+           toml_edit renders a fresh table *)
+        let leaves, nested =
+          List.partition
+            (fun (_, value) ->
+              match value with
+              | T.Table _ -> false
+              | T.Array values ->
+                  not
+                    (values <> []
+                    && List.for_all
+                         (function T.Table _ -> true | _ -> false)
+                         values)
+              | _ -> true)
+            tables_arr.(index)
+        in
+        render_table path leaves;
+        render_table path nested
+      in
+      let rewrite_element index start stop =
+        let entries = tables_arr.(index) in
+        emit arr.(start);
+        (* chunks inside the span: (kind, rel_path, header_idx,
+           body_start, body_end) *)
+        let chunk_starts =
+          List.filter
+            (fun i ->
+              i > start && i < stop && header_of arr.(i) <> None)
+            (List.init (stop - start) (fun i -> start + i))
+        in
+        let first_chunk =
+          match chunk_starts with [] -> stop | i :: _ -> i
+        in
+        let chunks =
+          List.mapi
+            (fun ci header_idx ->
+              let kind, p =
+                Option.get (header_of arr.(header_idx))
               in
-              List.iter (fun line -> out := line :: !out) body
-            end;
-            i := block.aot_end_idx;
-            if !i = last_block_end then
-              (* append tables beyond the existing block count *)
-              for index = List.length blocks
+              let body_end =
+                if ci + 1 < List.length chunk_starts then
+                  List.nth chunk_starts (ci + 1)
+                else stop
+              in
+              (kind, drop_prefix path p, header_idx, body_end))
+            chunk_starts
+        in
+        let has_nested rel key =
+          List.exists
+            (fun (_, chunk_rel, _, _) -> chunk_rel = rel @ [ key ])
+            chunks
+        in
+        let body, _ =
+          rewrite_table_body lines (start + 1) first_chunk entries
+            (has_nested [])
+        in
+        List.iter emit body;
+        (* nested chunks in document order; [[path.k]] chunks
+           consume replacement tables element by element *)
+        let aot_counts = Hashtbl.create 8 in
+        List.iter
+          (fun (kind, rel, header_idx, body_end) ->
+            match (kind, lookup_entries entries rel) with
+            | `Section, Some (T.Table sub) ->
+                emit arr.(header_idx);
+                let body, _ =
+                  rewrite_table_body lines (header_idx + 1) body_end
+                    sub (has_nested rel)
+                in
+                List.iter emit body
+            | `Aot, Some (T.Array values) ->
+                let sub_tables =
+                  List.filter_map
+                    (function T.Table e -> Some e | _ -> None)
+                    values
+                in
+                let occurrence =
+                  Option.value
+                    (Hashtbl.find_opt aot_counts rel)
+                    ~default:0
+                in
+                Hashtbl.replace aot_counts rel (occurrence + 1);
+                if occurrence < List.length sub_tables then begin
+                  emit arr.(header_idx);
+                  let body, _ =
+                    rewrite_table_body lines (header_idx + 1)
+                      body_end
+                      (List.nth sub_tables occurrence)
+                      (has_nested rel)
+                  in
+                  List.iter emit body
+                end
+            | _ -> (* key removed or shape changed: drop chunk *)
+                ())
+          chunks;
+        (* replacement [[path.k]] tables beyond the existing
+           chunk count append at the end of the element *)
+        List.iter
+          (fun (key, value) ->
+            match value with
+            | T.Array values
+              when List.exists
+                     (fun (_, rel, _, _) -> rel = [ key ])
+                     chunks ->
+                let sub_tables =
+                  List.filter_map
+                    (function T.Table e -> Some e | _ -> None)
+                    values
+                in
+                let existing =
+                  Option.value
+                    (Hashtbl.find_opt aot_counts [ key ])
+                    ~default:0
+                in
+                for i = existing to List.length sub_tables - 1 do
+                  emit
+                    ("[["
+                    ^ String.concat "."
+                        (List.map key_to_string (path @ [ key ]))
+                    ^ "]]");
+                  List.iter
+                    (fun (k, v) -> emit (assignment_line k v ""))
+                    (List.nth sub_tables i)
+                done
+            | _ -> ())
+          entries
+      in
+      let element_index = ref 0 in
+      let i = ref 0 in
+      let last_span_end = snd (List.hd (List.rev spans)) in
+      while !i < n do
+        match List.find_opt (fun (start, _) -> start = !i) spans with
+        | Some (start, stop) ->
+            let index = !element_index in
+            incr element_index;
+            if index < Array.length tables_arr then
+              rewrite_element index start stop;
+            i := stop;
+            if !i = last_span_end then
+              for index = List.length spans
                   to Array.length tables_arr - 1 do
-                out :=
-                  ("[["
-                  ^ String.concat "." (List.map key_to_string path)
-                  ^ "]]")
-                  :: !out;
-                List.iter
-                  (fun (key, value) ->
-                    out := assignment_line key value "" :: !out)
-                  tables_arr.(index)
+                render_appended_element index
               done
         | None ->
-            out := arr.(!i) :: !out;
+            emit arr.(!i);
             incr i
       done;
       Some (join_lines (List.rev !out))

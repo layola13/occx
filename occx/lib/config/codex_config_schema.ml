@@ -3980,11 +3980,95 @@ let property_annotations =
         annotation_maximum = None } );
   ]
 
+(* Remaining schemars validation annotations from upstream
+   core/config.schema.json that the description/default/range
+   table above does not carry: #[schemars(length(..))] /
+   #[schemars(regex(..))] string constraints and
+   #[schemars(range(min = 0.0, exclusive_min = true))] -- the
+   only exclusiveMinimum / minLength / maxLength / pattern
+   occurrences in the generated schema at baseline 52baeae
+   (MultiAgentV2ConfigToml.tool_namespace,
+   TokenBudgetConfigToml messages,
+   RolloutBudgetConfigToml.limit_budget, Tui.mouse_scroll_speed;
+   ReasoningEffort's minLength rides its definition below).
+   New code: ococ has no schemars emitter to reuse. *)
+type extra_annotation = {
+  extra_exclusive_minimum : string option;
+  extra_min_length : int option;
+  extra_max_length : int option;
+  extra_pattern : string option;
+}
+
+let no_extra =
+  {
+    extra_exclusive_minimum = None;
+    extra_min_length = None;
+    extra_max_length = None;
+    extra_pattern = None;
+  }
+
+let property_extra_annotations =
+  [
+    ( ("MultiAgentV2ConfigToml", "tool_namespace"),
+      {
+        no_extra with
+        extra_min_length = Some 1;
+        extra_max_length = Some 64;
+        extra_pattern = Some "^[a-zA-Z0-9_-]+$";
+      } );
+    ( ("TokenBudgetConfigToml", "auto_compact_fallback_prompt"),
+      { no_extra with extra_max_length = Some 2000 } );
+    ( ("TokenBudgetConfigToml", "guidance_message"),
+      { no_extra with extra_max_length = Some 2000 } );
+    ( ("TokenBudgetConfigToml", "reminder_message_template"),
+      {
+        no_extra with
+        extra_min_length = Some 1;
+        extra_max_length = Some 2000;
+      } );
+    ( ("RolloutBudgetConfigToml", "limit_budget"),
+      { no_extra with extra_exclusive_minimum = Some "0.0" } );
+    ( ("Tui", "mouse_scroll_speed"),
+      { no_extra with extra_exclusive_minimum = Some "0.0" } );
+  ]
+
+let apply_extra_annotation definition property schema =
+  match
+    List.assoc_opt (definition, property) property_extra_annotations
+  with
+  | None -> schema
+  | Some extra -> (
+      match schema with
+      | Obj entries ->
+          let add key value entries =
+            match value with
+            | None -> entries
+            | Some value ->
+                (key, value)
+                :: List.filter (fun (k, _) -> k <> key) entries
+          in
+          Obj
+            (entries
+            |> add "exclusiveMinimum"
+                 (Option.map (fun n -> Num n)
+                    extra.extra_exclusive_minimum)
+            |> add "minLength"
+                 (Option.map
+                    (fun n -> Num (string_of_int n))
+                    extra.extra_min_length)
+            |> add "maxLength"
+                 (Option.map
+                    (fun n -> Num (string_of_int n))
+                    extra.extra_max_length)
+            |> add "pattern"
+                 (Option.map (fun p -> Str p) extra.extra_pattern))
+      | other -> other)
+
 let apply_property_annotation definition property schema =
   match
     List.assoc_opt (definition, property) property_annotations
   with
-  | None -> schema
+  | None -> apply_extra_annotation definition property schema
   | Some annotation ->
       let schema =
         match schema with
@@ -4009,7 +4093,8 @@ let apply_property_annotation definition property schema =
                       annotation.annotation_maximum))
         | other -> other
       in
-      with_description annotation.annotation_description schema
+      apply_extra_annotation definition property
+        (with_description annotation.annotation_description schema)
 
 
 let definition_of_item (item : Codex_config_surface.item) =
@@ -4129,6 +4214,13 @@ let tagged_variant_schema kind properties required =
 
 let union_definitions =
   [
+    (* ReasoningEffort (protocol): transparent non-empty string,
+       schemars length(min = 1) *)
+    ( "ReasoningEffort",
+      with_description
+        "A non-empty reasoning effort value advertised by the model."
+        (Obj
+           [ ("type", Str "string"); ("minLength", Num "1") ]) );
     (* ConfigAskForApproval (schema.rs): untrusted is not a config
        spelling; granular carries GranularApprovalConfig. *)
     ( "AskForApproval",

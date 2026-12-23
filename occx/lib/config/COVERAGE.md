@@ -302,20 +302,92 @@ dune build -j 2 occx/lib/config/codex_config.cma OK
 the apt package cache, separate --build-dir to avoid other
 tracks' build lock).
 
+## Depth pass 4 (2026-12-23, T1 config, transcription window)
+
+Long-tail precision transcribed as real logic:
+
+- MCP regex (config/src/mcp_requirements.rs, the only upstream
+  regex_lite use in this track; patterns wrap as
+  \A(?:expression)\z, now parsed literally so a trailing (?x)
+  comment swallowing the \z fails as upstream):
+  \p{..}/\P{..} Unicode classes (general categories from
+  transcribed Unicode 15 range tables, common scripts,
+  Alphabetic/Uppercase/Lowercase/White_Space/ID_Start etc.,
+  gc=/sc= key spellings), nested character classes and set
+  intersection [a&&b] (subtraction via [a&&[^b]]), Unicode
+  \d (full Nd) / \w (Alphabetic+M+Nd+Pc+Join_Control) / \s
+  (White_Space), Unicode-aware POSIX classes, (?u)/(?-u)
+  toggle for \d\w\s\b and POSIX classes, (?R) CRLF anchors,
+  \b{start|end|start-half|end-half}, atomic groups (?>..),
+  named backreferences \k<name> / (?P=name), multi-digit
+  backreferences, possessive quantifiers committing to the
+  longest match, Unicode simple case folding (transcribed
+  fold table) for literals/classes/backreferences, and
+  regex_lite error Display shape (pattern + caret span +
+  message).  Character classes, greedy/lazy quantifiers,
+  anchors and capture groups were already carried; this pass
+  aligns their Unicode semantics with the regex crate subset
+  regex_lite exposes.
+- IDNA/UTS46 (url crate domain_to_ascii, WHATWG
+  domainToASCII: CheckBidi + CheckJoiners on, CheckHyphens +
+  STD3 + transitional off): UTS46 mapping (ignored code
+  points, fullwidth/halfwidth forms, compatibility letters,
+  case folding, final-sigma and İ specials, ß/ZWJ/ZWNJ
+  deviations kept), NFC normalization (canonical ordering +
+  transcribed composition table), label validation
+  (disallowed code points, leading combining mark, CONTEXTJ
+  virama/joining rules, CONTEXTO middle-dot/geresh/katakana/
+  Arabic-Indic digit rules, RFC 5893 bidi rules), punycode
+  encode + decode with xn-- round-trip validation, label
+  1..63 and domain 253/254 octet limits, ideographic/
+  fullwidth dot separators, strict UTF-8 host decoding.
+- WHATWG URL remaining corners: opaque paths (mailto:/data:/
+  custom:path, cannot-be-a-base), path-absolute non-special
+  URLs, opaque hosts for non-special authorities (no IDNA,
+  case preserved), empty path kept empty for non-special
+  authority URLs, file URLs (empty/localhost host, drive
+  letters file:C:/path, file:/C|/path, file://C:/path,
+  drive segment never popped by .., userinfo/port rejected),
+  opaque origin serialization ("null") for file/non-special.
+- Schema annotations remaining: the only exclusiveMinimum /
+  minLength / maxLength / pattern occurrences in upstream
+  core/config.schema.json (MultiAgentV2ConfigToml.tool_namespace,
+  TokenBudgetConfigToml message lengths,
+  RolloutBudgetConfigToml.limit_budget, Tui.mouse_scroll_speed)
+  plus the ReasoningEffort definition (minLength 1).
+- toml_edit preserve_decor: nested [path.sub] sections and
+  [[path.sub]] array-of-tables under an [[array]] element are
+  recursed per element (rewritten against the element table,
+  dropped with removed keys/surplus elements, extra nested
+  tables append); appended elements render nested tables as
+  sections.
+
+Reuse: no ococ module is linked into occx config (unix/str
+only); ococ lib/unicode_norm.ml table style was followed for
+the transcribed Unicode category/fold/NFC tables, and ococ
+has no regex_lite engine, IDNA/UTS46, WHATWG URL parser or
+schemars emitter to reuse (module headers record this).
+
+STUB markers in semantic modules: 0.  Build sanity only (no
+tests run, per instruction): dune build -j 2 with a separate
+--build-dir (other tracks hold the default build lock)
+occx/lib/config/codex_config.cma OK.
+
 ## Remaining long tail (not STUB-registered in code)
 
 - Actual HTTP/OAuth/keyring/HTTP-2 sockets behind the injected
-  callbacks (provider/auth/exec-server tracks); CoreFoundation FFI
-  and Windows owner/ACL checks behind injected probes (platform
-  modules are inert on Linux upstream as well).
-- regex_lite exact error Display wording (parse errors carry the
-  same message text without the crate's span/caret rendering);
-  \p{..} unicode classes and set operations [a&&b] rejected;
-  possessive quantifiers commit to the first inner match.
-- IDNA is punycode encoding without UTS46 mapping/validation
-  (no nameprep, bidi or joiner rules); WHATWG URL opaque-path
-  and file-drive-letter shapes beyond endpoint URLs.
-- toml_edit: nested [path.sub] sections under an [[array]]
-  element are not recursed per element.
-- thread proto unknown fields re-emit after known fields
-  (prost upstream drops them; preservation is round-trip only).
+  callbacks (provider/auth/exec-server tracks); CoreFoundation
+  FFI and Windows owner/ACL checks behind injected probes
+  (platform modules are inert on Linux upstream as well).
+- regex_lite: scripts beyond the common set carried here and
+  derived properties beyond those listed are rejected as
+  unrecognized classes rather than approximated; exact error
+  message texts follow regex_lite wording where known but are
+  not byte-verified against the crate (no-network window).
+- IDNA: derived-property classification is block-approximated
+  for rare/unassigned planes (assigned-script labels validate
+  fully; exotic unassigned code points in otherwise-valid
+  blocks may pass where the idna crate would reject).
+- Thread proto unknown fields: plain decode/encode drops them
+  (prost semantics); the *_with_unknown variants preserve them
+  after known fields by design (round-trip only).
