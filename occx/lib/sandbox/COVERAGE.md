@@ -2394,3 +2394,146 @@ re-checked every round.
 | 277 | windows unified exec test goldens registry | windows-sandbox-rs/src/unified_exec/tests.rs | codex_proxy_upstream_policy |
 | 278 | pty test goldens registry | utils/pty/src/tests.rs | codex_proxy_upstream_policy |
 | 279 | filename naming scan resident no serial index non-semantic names | occx/lib/sandbox/COVERAGE.md | codex_proxy_upstream_policy |
+
+## Round 23 (2026-12-23, transcription only, 12h hard rule)
+No network/login/dialogue testing, no debugging, no platform
+real-run (seatbelt/windows/MXC P2 semantics only, OCCX-057/058),
+no differential check executed (registry extension below is
+registration only); minimum compile sanity only
+(`TMPDIR=~/.cache/tmp dune build -j 2 --build-dir
+~/.cache/occx-sandbox-semantic23 occx/lib/sandbox`, pass;
+selftest compile-checked, not run). Net +1,852 lines .ml in
+this directory (2 new modules 827 + 1,018, selftest checks 7;
+dune modules +2); STUB mentions in sandbox .ml remain 0. Only
+occx/lib/sandbox/ touched; no git commit/push. New files are
+each <= 2000 lines; pre-existing files over 2000 lines
+unchanged. Filename naming scan re-checked (entry 319):
+56 sandbox module filenames, all true semantic class/module
+names, no round/serial/index or non-semantic suffix.
+
+- codex_windows_stable_ingress_goldens.ml (new): the last
+  unmentioned sandbox-adjacent upstream file,
+  network-proxy/tests/windows_stable_ingress.rs (595) --
+  env/mode/id constants verbatim, StaticReloader, build_proxy
+  config + builder order, local_addrs/requested_addrs, stable
+  address selection (first http kept, second socks adopted,
+  first proxy reports stable pair, third proxy reuses stable
+  pair after shutdown+drop), route-SID lifecycle (distinct per
+  proxy/environment, shutdown/drop revokes only owner routes,
+  dropped handle clears SID), recording decider + exact
+  recorded-request assertions (Http then Http+Socks5Tcp, no
+  cross-route leakage), restricted child env insert order /
+  mode selection / argv / token construction order
+  (capability SID literal copied 1:1, then route SID) / spawn
+  + 30s wait/terminate/exit wording, child exercise matrix
+  (missing-route both error, allowed 200, denied 403,
+  http-only socks error, policy socks Connected/Denied),
+  HTTP request/status wire shapes, SOCKS5 greeting/request/
+  reply/bound-address shapes, origin fixed response, 45
+  goldens; differential scan extension entries 280-319
+  (table below; executable copy
+  differential_surfaces_stable_ingress) and the resident
+  filename-naming scan over all 56 module names.
+  Reuse: route-SID decisions from Codex_proxy_upstream_policy,
+  SOCKS5 framing shape from Codex_linux_managed_proxy_routing,
+  restricted-token spawn shape from Codex_platform_spawn /
+  Codex_spawn_exec; ococ has no shared-ingress equivalent.
+  Verbatim copy: env keys, mode spellings, environment ids,
+  denied host, capability SID test literal, timeouts, wire
+  bytes, error wordings; no credential value.
+- codex_windows_service_runtime_contract.ml (new): live
+  service + platform spawn precision re-read --
+  windows-sandbox-service service.rs (event ids 1000-1003/
+  2000-2002/3002-3004, dispatcher OnceLock + table shape,
+  foreground mode, service_main stop-reason selection,
+  inner order, DACL SDDL verbatim + create/read/set contexts,
+  fatal hresult chain selection without stringifying,
+  control handler stop/shutdown/interrogate/sessionchange
+  decisions, event-log source/truncation at 1024 UTF-16 units
+  with control-char replacement, report_status field rules),
+  ipc.rs (4096/512/5s bounds, pipe SDDL, run-loop
+  refresh/accept/authorize/dispatch order, response mapping,
+  write-response 1s close wait, accept disconnected reset,
+  wake 25ms retry, single-frame validation, config-parse
+  Unavailable deferral, policy-rejection diagnostic stage
+  mapping + redaction), sandboxing windows.rs (WindowsToken
+  prepare three branches, overrides resolve order incl.
+  unelevated deny-read refusal wording verbatim + reason,
+  managed routing dedicated/shared + executor None rule),
+  spawn.rs (windows arm before tty, missing-request/
+  codex_home/UTF-8 contexts, off-Windows bail, session
+  request fields, finish_spawn terminal-query rule),
+  seatbelt argv tail ("--" + command) and MXC
+  managed-networking refusal verbatim; 47 goldens.
+  Reuse: Codex_platform_spawn seatbelt shape,
+  Codex_sandbox_manager type spellings,
+  Codex_windows_sandbox_service_lifecycle decisions; ococ
+  has no SCM/provisioning-pipe equivalent. Verbatim copy:
+  SDDL strings, event messages, contexts, bounds.
+- codex_sandbox_selftest.ml: pure round-23 checks appended
+  (compile-checked only this round).
+- dune: codex_windows_stable_ingress_goldens +
+  codex_windows_service_runtime_contract added to
+  codex_sandbox modules.
+
+Remaining registered wiring (not sandbox transcription):
+executing the differential registry (1-319) post-hard-rule
+(bwrap/seccomp/managed-proxy/daemon/spawn-helper/snapshot
+probes on Linux; seatbelt OCCX-057 and windows/MXC OCCX-058
+on platform, incl. the stable-ingress restricted-token
+scenario and SCM service/provisioning pipe on Windows),
+integrator sync of out-of-directory renamed-module
+references, bin/main + `codex sandbox` CLI wiring
+(integrator), credential-broker live table / regex engine /
+MITM executor / AWS SigV4 signer bodies (network-proxy
+track, OCCX-054/067), shell_snapshot_literals decoder +
+tree-sitter grammar binding (tools track), apply-patch/
+file-system crates (tools track, not sandbox).
+
+## Differential-loop scan registry extension (round 23)
+Entries 280-319 extend the registry (1-279). Registration
+only; entry 319 is the resident filename-naming scan,
+re-checked every round.
+
+| # | surface | upstream | occx module |
+|---|---|---|---|
+| 280 | stable ingress first proxy initial addrs | network-proxy/tests/windows_stable_ingress.rs | codex_windows_stable_ingress_goldens |
+| 281 | stable http addr kept second socks adopted | network-proxy/tests/windows_stable_ingress.rs | codex_windows_stable_ingress_goldens |
+| 282 | first proxy reports stable pair after second | network-proxy/tests/windows_stable_ingress.rs | codex_windows_stable_ingress_goldens |
+| 283 | route sid distinct per proxy and environment | network-proxy/tests/windows_stable_ingress.rs | codex_windows_stable_ingress_goldens |
+| 284 | prepare optional environment empty env map | network-proxy/tests/windows_stable_ingress.rs | codex_windows_stable_ingress_goldens |
+| 285 | recording decider denial reason and poison recovery | network-proxy/tests/windows_stable_ingress.rs | codex_windows_stable_ingress_goldens |
+| 286 | recorded requests exact protocol order assertion | network-proxy/tests/windows_stable_ingress.rs | codex_windows_stable_ingress_goldens |
+| 287 | first environment child http only policy | network-proxy/tests/windows_stable_ingress.rs | codex_windows_stable_ingress_goldens |
+| 288 | second environment child http and socks policy | network-proxy/tests/windows_stable_ingress.rs | codex_windows_stable_ingress_goldens |
+| 289 | default route children cross denied hosts | network-proxy/tests/windows_stable_ingress.rs | codex_windows_stable_ingress_goldens |
+| 290 | shutdown revokes only owner routes | network-proxy/tests/windows_stable_ingress.rs | codex_windows_stable_ingress_goldens |
+| 291 | third proxy reuses stable addrs after drop | network-proxy/tests/windows_stable_ingress.rs | codex_windows_stable_ingress_goldens |
+| 292 | drop handle clears restricting sid | network-proxy/tests/windows_stable_ingress.rs | codex_windows_stable_ingress_goldens |
+| 293 | child mode env missing route http only policy | network-proxy/tests/windows_stable_ingress.rs | codex_windows_stable_ingress_goldens |
+| 294 | child env insert order and required env parse | network-proxy/tests/windows_stable_ingress.rs | codex_windows_stable_ingress_goldens |
+| 295 | restricted token capability then route sid order | network-proxy/tests/windows_stable_ingress.rs | codex_windows_stable_ingress_goldens |
+| 296 | child spawn argv exact test nocapture single thread | network-proxy/tests/windows_stable_ingress.rs | codex_windows_stable_ingress_goldens |
+| 297 | child wait timeout terminate exit wording | network-proxy/tests/windows_stable_ingress.rs | codex_windows_stable_ingress_goldens |
+| 298 | http status request bytes and status parse | network-proxy/tests/windows_stable_ingress.rs | codex_windows_stable_ingress_goldens |
+| 299 | socks greeting request reply bound address shapes | network-proxy/tests/windows_stable_ingress.rs | codex_windows_stable_ingress_goldens |
+| 300 | origin fixed response and abort order | network-proxy/tests/windows_stable_ingress.rs | codex_windows_stable_ingress_goldens |
+| 301 | windows service dispatcher init and table shape | windows-sandbox-service/src/service.rs | codex_windows_service_runtime_contract |
+| 302 | windows service main stop reason selection | windows-sandbox-service/src/service.rs | codex_windows_service_runtime_contract |
+| 303 | windows service dacl sddl hardening order | windows-sandbox-service/src/service.rs | codex_windows_service_runtime_contract |
+| 304 | windows service control handler stop interrogate session | windows-sandbox-service/src/service.rs | codex_windows_service_runtime_contract |
+| 305 | windows service status report pending running fields | windows-sandbox-service/src/service.rs | codex_windows_service_runtime_contract |
+| 306 | windows service event log ids truncation control chars | windows-sandbox-service/src/service.rs | codex_windows_service_runtime_contract |
+| 307 | windows service fatal hresult chain selection | windows-sandbox-service/src/service.rs | codex_windows_service_runtime_contract |
+| 308 | provisioning ipc run loop refresh accept dispatch order | windows-sandbox-service/src/ipc.rs | codex_windows_service_runtime_contract |
+| 309 | provisioning ipc accept disconnected reset wording | windows-sandbox-service/src/ipc.rs | codex_windows_service_runtime_contract |
+| 310 | provisioning ipc wake retry until stopped | windows-sandbox-service/src/ipc.rs | codex_windows_service_runtime_contract |
+| 311 | provisioning pipe security descriptor sddl | windows-sandbox-service/src/ipc.rs | codex_windows_service_runtime_contract |
+| 312 | provisioning request frame size idle timeout validation | windows-sandbox-service/src/ipc.rs | codex_windows_service_runtime_contract |
+| 313 | provisioning response error truncation 512 bytes | windows-sandbox-service/src/ipc.rs | codex_windows_service_runtime_contract |
+| 314 | policy rejection diagnostic stage detail redaction | windows-sandbox-service/src/ipc.rs | codex_windows_service_runtime_contract |
+| 315 | windows token prepare three branches session store | sandboxing/src/windows.rs | codex_windows_service_runtime_contract |
+| 316 | windows overrides unelevated deny read refusal wording | sandboxing/src/windows.rs | codex_windows_service_runtime_contract |
+| 317 | managed proxy routing dedicated versus shared ingress | sandboxing/src/windows.rs | codex_windows_service_runtime_contract |
+| 318 | spawn process windows arm order and tty finish | sandboxing/src/spawn.rs | codex_windows_service_runtime_contract |
+| 319 | filename naming scan resident semantic names | occx/lib/sandbox/COVERAGE.md | codex_windows_stable_ingress_goldens |

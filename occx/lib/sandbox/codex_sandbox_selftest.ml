@@ -1330,6 +1330,13 @@ let () =
      && Codex_proxy_upstream_policy.differential_proxy_upstream_count
         = 40
      && Codex_proxy_upstream_policy.filename_naming_scan_hold);
+  check "windows stable ingress goldens + scan 280-319 + filename naming"
+    (Codex_windows_stable_ingress_goldens.windows_stable_ingress_hold
+     && Codex_windows_stable_ingress_goldens.differential_stable_ingress_count
+        = 40
+     && Codex_windows_stable_ingress_goldens.filename_naming_scan_hold);
+  check "windows service runtime contract"
+    Codex_windows_service_runtime_contract.windows_service_runtime_hold;
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

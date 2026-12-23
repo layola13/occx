@@ -24,7 +24,9 @@
   codex_test_function_registry
   codex_guardian_context_preparation codex_pty_spawn_helper
   codex_shell_snapshot codex_network_proxy_request_policy
-  codex_credential_broker_policy codex_proxy_upstream_policy)
+  codex_credential_broker_policy codex_proxy_upstream_policy
+  codex_windows_stable_ingress_goldens
+  codex_windows_service_runtime_contract)
  (libraries unix)
  (foreign_stubs
   (language c)
