@@ -2426,6 +2426,126 @@ codex_appserver_daemon_lifecycle_settings.ml Differential_scan
 | 439 | daemon telemetry diagnostics | `app-server-daemon/src/telemetry.rs` | `codex_appserver_daemon_lifecycle_settings Telemetry_diagnostics` | state-compare | reverse child labels tags record routing silent |
 | 440 | filename norm scan daemon lifecycle | `occx/lib/appserver` | `codex_appserver_daemon_lifecycle_settings Filename_scan` | file-compare | standing item zero residue |
 
+## Semantic round 26 (thread inner suite census 1,317 lines)
+
+Clear-out review census + residual inner flows:
+codex_appserver_thread_inner_suite_census.ml.  File/function
+census of the five named crates at 52baeae, every .rs file
+exactly once across File_census (395 non-suite files) and
+Suite_census (221 suite files): app-server 436 files /
+243,372 lines / 4,677 fns / 1,035 pub fns / 2,748 test attrs /
+152 pub types; app-server-protocol 98 / 43,925 / 992 / 171 /
+394 / 1,014; app-server-client 36 / 14,468 / 397 / 170 / 105 /
+32; app-server-daemon 37 / 13,379 / 402 / 114 / 105 / 33;
+app-server-test-client 9 / 3,939 / 132 / 13 / 5 / 3.  Per-file
+verdicts: 208 transcribed-surface+live-backend, 77
+wire-surface-transcribed, 108 test-body-registered, 2
+integrator-entry.  Residual thread_processor inner flows
+transcribed as decision functions/ordered plans (start gate
+order + task plan + implicit-trust five conditions + create
+error mapping; resume outer/permit/running-probe order,
+mismatch shutdown-vs-warn, attach history needs; fork gate
+order, prediction inheritance, prepared-fork errors, goal
+inheritance, response/token-usage/started/goal sequencing;
+list/search gates, relation exclusivity, streaming byte cap,
+batch dedupe; revert/archive/unarchive/metadata inner).
+Suite determination: app-server/tests is 221 files / 160,210
+lines / 2,218 test attrs (197 suite/v2, 6 suite, 15 common
+harness, 3 root/prompt-prefix; largest thread_resume.rs 7,502
+lines / 103 tests) -- bodies drive a live TestAppServer
+against mock/wiremock servers, so they are the differential
+oracle (differential-live / harness-live), not untranscribed
+semantics; registering the census is the clear-out step,
+execution stays in the differential phase.  Classification:
+live execution (core/store/network/process behind folds),
+integrator-owned (bin/main, core hook, catalog/MCP population,
+zstd FFI), differential execution (suite + unit bodies + scan
+oracle); uncopied semantics list is empty.  Reuse:
+Codex_json/Codex_rpc (ococ framing ancestry),
+Codex_appserver_thread_daemon_remote string helpers; census
+and inner-flow folds are new writes.  Wordings/constants
+verbatim per copy-first rule; no credential value
+materialised.
+
+Uncopied long tail after round 26: none semantic.  What
+remains is live execution behind the transcribed folds,
+integrator wiring, and differential execution (suite bodies
+and scan registry against the oracle), all classified in
+Clear_out_classification.
+
+## Differential scan registry extension (thread inner suite census, registration only)
+
+63 further entries (515-577), same methods and normalization
+rules as the earlier registry; mirrored in
+codex_appserver_thread_inner_suite_census.ml Differential_scan
+(verdict not-run).  No comparison was executed this round.
+
+| # | Surface | Upstream source | occx module | Method | Known version deviation |
+|---|---|---|---|---|---|
+| 515 | crate census five crates | `app-server+protocol+client+daemon+test-client` | `codex_appserver_thread_inner_suite_census Crate_census` | file-compare | files lines fns pub test attrs pub types |
+| 516 | file census app-server src | `app-server/src` | `codex_appserver_thread_inner_suite_census File_census` | file-compare | every file exactly once verdict per file |
+| 517 | file census protocol | `app-server-protocol/src` | `codex_appserver_thread_inner_suite_census File_census` | file-compare | wire surface transcribed |
+| 518 | file census client | `app-server-client/src` | `codex_appserver_thread_inner_suite_census File_census` | file-compare | cloud backend live behind folds |
+| 519 | file census daemon | `app-server-daemon/src` | `codex_appserver_thread_inner_suite_census File_census` | file-compare | processes locks sockets live |
+| 520 | file census test-client | `app-server-test-client/src` | `codex_appserver_thread_inner_suite_census File_census` | file-compare | harness plans transcribed |
+| 521 | suite census files | `app-server/tests` | `codex_appserver_thread_inner_suite_census Suite_census` | file-compare | 221 files lines test attrs verdict |
+| 522 | suite harness determination | `app-server/tests/common` | `codex_appserver_thread_inner_suite_census Suite_census` | state-compare | harness live not semantics |
+| 523 | suite v2 determination | `app-server/tests/suite/v2` | `codex_appserver_thread_inner_suite_census Suite_census` | state-compare | differential oracle not transcription |
+| 524 | thread start gate order | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_start_inner` | jsonrpc-bytes | isolated paginated sandbox project order |
+| 525 | thread start reviewer roots | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_start_inner` | state-compare | single implicit inherits several empty |
+| 526 | thread start task plan | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_start_inner` | notification-order | background task error as request error |
+| 527 | thread start implicit trust | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_start_inner` | state-compare | five conditions persist failure in-memory |
+| 528 | thread start warnings diff | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_start_inner` | notification-order | initial warnings not resent requester only |
+| 529 | thread start dynamic count | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_start_inner` | state-compare | callable functions not namespaces |
+| 530 | thread start history default | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_start_inner` | state-compare | paginated default non-ephemeral only |
+| 531 | thread start reserve order | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_start_inner` | state-compare | pending metadata connection before create |
+| 532 | thread start create errors | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_start_inner` | jsonrpc-bytes | unsupported becomes method not found |
+| 533 | thread start response sequence | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_start_inner` | notification-order | response originator then started |
+| 534 | thread resume outer order | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_resume_inner` | state-compare | closing before sandbox permit probe |
+| 535 | thread resume permit retry | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_resume_inner` | state-compare | needs exclusive retries whole inner |
+| 536 | thread resume daemon recovery | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_resume_inner` | state-compare | loaded continues saved turn breaks |
+| 537 | thread resume history source | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_resume_inner` | state-compare | history param skips stored source |
+| 538 | thread resume shared recheck | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_resume_inner` | state-compare | check id and share twice |
+| 539 | thread resume goal drain | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_resume_inner` | notification-order | goal lock waits shutdown drain |
+| 540 | thread resume deprecation once | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_resume_inner` | notification-order | paginated include turns client only |
+| 541 | thread resume multi-agent child | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_resume_inner` | jsonrpc-bytes | parent load or inspect wording |
+| 542 | thread resume root restore | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_resume_inner` | jsonrpc-bytes | retarget before validate wording |
+| 543 | thread resume override restore | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_resume_inner` | state-compare | tier summary personality unset only |
+| 544 | thread resume running history | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_resume_inner` | jsonrpc-bytes | history while running rejected |
+| 545 | thread resume running isolated | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_resume_inner` | jsonrpc-bytes | explicitly isolated rejected |
+| 546 | thread resume running stale path | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_resume_inner` | jsonrpc-bytes | normalized path compare wording |
+| 547 | thread resume mismatch shutdown | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_resume_inner` | state-compare | idle unsubscribed shutdown cold resume |
+| 548 | thread resume mismatch warn | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_resume_inner` | state-compare | overrides ignored joined details |
+| 549 | thread resume attach history | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_resume_inner` | state-compare | needs history persist paginated first |
+| 550 | thread fork gate order | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_fork_inner` | jsonrpc-bytes | prediction attach sandbox cutoff order |
+| 551 | thread fork prediction inherit | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_fork_inner` | jsonrpc-bytes | loaded parent unload delay bounds |
+| 552 | thread fork prepared paginated | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_fork_inner` | jsonrpc-bytes | notfound rollout wording unsupported kept |
+| 553 | thread fork settings restore | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_fork_inner` | state-compare | policy reviewer profile unset only |
+| 554 | thread fork goal inherit | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_fork_inner` | state-compare | defer plus feature flush then inherit |
+| 555 | thread fork error mapping | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_fork_inner` | jsonrpc-bytes | load failed invalid not internal |
+| 556 | thread fork response sequence | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_fork_inner` | notification-order | usage after response attach suppresses started |
+| 557 | thread list gate order | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_list_search_inner` | jsonrpc-bytes | project invalid params not request |
+| 558 | thread list relation filter | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_list_search_inner` | state-compare | parent ancestor attached exclusivity |
+| 559 | thread list sort defaults | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_list_search_inner` | state-compare | created at direction by key |
+| 560 | thread list backwards cursor | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_list_search_inner` | state-compare | first row only read states after |
+| 561 | thread search term gates | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_list_search_inner` | jsonrpc-bytes | trim empty stream byte cap params |
+| 562 | thread search batch dedupe | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_list_search_inner` | state-compare | emitted and in-batch remaining cap |
+| 563 | thread search cancel mapping | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_list_search_inner` | jsonrpc-bytes | cancelled invalid request stream params |
+| 564 | thread read inner wording | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_list_search_inner` | jsonrpc-bytes | not loaded read deprecation distinct |
+| 565 | thread revert gates | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_revert_archive_inner` | jsonrpc-bytes | ephemeral before paginated permit held |
+| 566 | thread revert shutdown drain | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_revert_archive_inner` | notification-order | subscribe before shutdown six errors |
+| 567 | thread revert receipt retire | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_revert_archive_inner` | state-compare | unread errors warn never block reload |
+| 568 | thread revert reload errors | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_revert_archive_inner` | jsonrpc-bytes | reload restore persist distinct |
+| 569 | thread archive subtree | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_revert_archive_inner` | state-compare | root false descendants true archived skipped |
+| 570 | thread archive order | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_revert_archive_inner` | state-compare | descendants reversed empty noop |
+| 571 | thread unarchive wording | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_revert_archive_inner` | jsonrpc-bytes | debug format unlike archive |
+| 572 | thread metadata inner gates | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_inner_suite_census Thread_revert_archive_inner` | jsonrpc-bytes | git field origin url not found distinct |
+| 573 | clear-out live classification | `occx/lib/appserver` | `codex_appserver_thread_inner_suite_census Clear_out_classification` | state-compare | live behind folds not semantics |
+| 574 | clear-out integrator classification | `occx/lib/appserver` | `codex_appserver_thread_inner_suite_census Clear_out_classification` | state-compare | bin main core hook catalog zstd |
+| 575 | clear-out differential classification | `occx/lib/appserver` | `codex_appserver_thread_inner_suite_census Clear_out_classification` | state-compare | suite unit bodies scan oracle |
+| 576 | clear-out uncopied empty | `occx/lib/appserver` | `codex_appserver_thread_inner_suite_census Clear_out_classification` | state-compare | no uncopied semantics remain |
+| 577 | filename norm scan thread inner suite | `occx/lib/appserver` | `codex_appserver_thread_inner_suite_census Filename_scan` | file-compare | standing item zero residue |
+
 ## Verification
 
 Semantic round 23 per user direction (12h hard rule to
@@ -2599,3 +2719,9 @@ Semantic round 25 per user direction (12h hard rule to
 dialogue testing, no debugging, and no dune build this round;
 scan entries 441-514 registered with verdict not-run, mirrored
 in code.  Nothing in this round is claimed verified.
+
+Semantic round 26 per user direction: transcription/census
+only, no network/login/dialogue testing, no debugging, and no
+dune build this round; scan entries 515-577 registered with
+verdict not-run, mirrored in code.  Nothing in this round is
+claimed verified.
