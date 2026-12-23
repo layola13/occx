@@ -1,5 +1,75 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Bundle/tree-sitter round 6 (2026-12-23, transcription only, no
+network/tests): library 27,913 -> 31,256 lines .ml (+3,343),
+STUB markers stay 0, `dune build -j 2 occx/lib/tools` OK.
+Two new modules; FS/tar-gzip/git/npm/HTTP/signature checks and
+the real C grammars are host injection, decision layer here:
+- codex_plugin_bundle.ml (1,863): plugin bundle materialization
+  — cache/data/staging layout, PluginId + version-segment
+  validation, semver ordering + active-version selection
+  (local wins), remote receipt parse/render + caps, manifest
+  discovery (agent plugin.json schema gate, discoverable legacy
+  paths, symlink hiding), agent name rule, default-prompt caps,
+  version-for-source (fallback manifest, agent hash segment),
+  pack preconditions + sorted tree plan + size-limited buffer,
+  unpack plan (checked tar paths incl. Windows drive colon,
+  link/other-type rejection, extracted-size cap, header mode
+  preserved incl. exec bit), npm package rules (250MiB, package/
+  root, fresh extracted dir), remote bundle validation order +
+  scheme/loopback gate + download limits/error-body rendering +
+  full error wording/sub-error/download-failure classification,
+  staging plan + global-marketplace manifest/app overrides +
+  checkout rules, store entry-state classification, local fast
+  path vs detach/replace, remote replacement + same-release
+  race, old-version removal, copy skip-symlink rule, receipt
+  backfill, writer gate, marketplace sources (local/git sparse+
+  sha verify/npm pack argv) + install/auth policy wire names,
+  curated/non-curated cache-refresh decisions, reconcile
+  (parallel/batch budgets, pending hook-trust marker, changes
+  accounting), http client selector contract. SHA-256 pure.
+  Upstream ticked: plugin-materialization/{lib,
+  plugin_bundle_archive,remote_bundle,store,store/writer,
+  reconcile,error_subtype,http_client_selector}.rs,
+  manifest.rs + agent_plugin_manifest.rs (discovery/version/
+  prompt/name subset), core-plugin-common/{plugin_id,
+  installed}.rs, utils/plugins/plugin_namespace.rs,
+  core-plugins/{loader materialize+refresh,npm_source,
+  marketplace source/policy}.rs.
+- codex_tree_sitter.ml (1,480): tree-sitter binding semantics
+  (0.25.10/bash 0.25/powershell =0.26.4, no C library bound) —
+  CST node model + stack walks, Query pattern/capture/predicate
+  matcher (fields, anchors, alternation, eq?/any-of?) with the
+  apply_patch heredoc query transcribed node-for-node and its
+  capture evaluation, bash lowering (word-only allowlists,
+  literal word/string/concatenation rules, plain vs literal
+  commands, extract_bash_command via Codex_shell_spawn_env),
+  PowerShell lowering (unicode aliases, --flag=value masking,
+  named-kind allowlist, #requires, command collection, source
+  coverage, literal argv decoding + bare-word rejection, error
+  wording), powershell.rs entry points + UTF-8 prefix,
+  dangerous-command wiring (depth-8 fail-closed, rm/sudo/env/
+  trap, literal-command recursion, windows order, powershell
+  independence + opaque/literal kind, invocation parsing; rules
+  themselves stay sandbox-line/host injection), parse_command /
+  shell-snapshot / canonicalization consumer contracts.
+  Upstream ticked: shell-command/{bash,powershell}.rs,
+  command_safety/{mod,is_dangerous_command,
+  powershell_tree_sitter}.rs + windows_dangerous_commands.rs
+  wiring, apply-patch/invocation.rs query, parse_command.rs +
+  shell_snapshot_{literals,capture}.rs consumer shapes.
+
+Registered long tail after round 6: real tar/gzip codec + FS
+effects, git/npm process execution, bundle HTTP download +
+archive signature verification (plugin-archive-verification
+crate), manifest full parse/resolve (paths/hooks/mcp/interface
+beyond discovery+version+prompts), command_migration rendering,
+remote catalog fetch (remote.rs beyond names/scope/id rule),
+reconcile async orchestration; real tree-sitter C grammars +
+error-recovery tree shapes, windows dangerous RULE predicates
+(sandbox line), powershell_parser.ps1 test oracle (test-only
+upstream), shell_snapshot literal walk body.
+
 Long-tail round 5 (2026-12-23, transcription only, no
 network/tests): library 24,773 -> 27,913 lines .ml
 (+3,140), STUB markers stay 0, `dune build -j 2
