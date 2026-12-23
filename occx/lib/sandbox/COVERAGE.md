@@ -1978,3 +1978,119 @@ Registration only.
 | 157 | helper manifest + support harness | windows-sandbox-rs/tests/helper_manifest.rs | codex_testfn_registry |
 | 158 | asset byte-length registry self-check | occx/lib/sandbox/codex_embedded_assets.ml | codex_embedded_assets |
 | 159 | scan registry 120-159 uniqueness | occx/lib/sandbox/codex_testfn_registry.ml | codex_testfn_registry |
+
+## Round 20 (2026-12-23, transcription only, 12h hard rule)
+No network/login/dialogue testing, no debugging, no platform
+real-run (seatbelt/windows/MXC P2 semantics only, OCCX-057/058),
+no differential check executed (registry extension below is
+registration only); minimum compile sanity only (`TMPDIR=~/.cache/tmp
+dune build -j 2 --build-dir ~/.cache/occx-sandbox-r20
+occx/lib/sandbox`, pass after one match-nesting fix; selftest
+compile-checked, not run). Net +2,662 lines .ml in this
+directory (2 new modules 1,854 + 803, selftest checks 5 lines;
+dune modules list +2/-1, COVERAGE +116); STUB mentions in sandbox .ml remain 0. Only
+occx/lib/sandbox/ touched; bin/main not edited, no git
+commit/push.
+
+- codex_guardian_context_tail.ml (new): every guardian-context
+  non-test file no earlier sandbox module named -- action
+  (mcp description strip, kind debug, sync/async/network/
+  terminal/native/encrypted framing, for_mcp pretty/compact/
+  preview binary search), authorization (versions, root message
+  role labeling + host notices, root/trusted-answers sections),
+  allocation (section id table, candidate framing cost, demand
+  allocate pinned/required-rev/optional-rev, quota headroom
+  scaling + packing-gap refill, reserved item ids, enforce loop
+  order), retained_instructions + verified_answers (legacy/
+  modern order labels, scoped render, omission prune/availability,
+  fixed vs elastic delivered removal, answer fits), trusted
+  skills/tool/descriptions + sender messages (768/512 caps,
+  attestation JSON), native_tool_call framing/evidence,
+  subagent_reply conversion, preparation root (handoff window 3,
+  900-token/16-message caps, legacy dedup, notice order), repl
+  (32000-byte suffix selection, layouts/markers), images (4 /
+  8MiB eviction), audio transcripts, async_entries + elastic
+  entry caps. Truncation-policy arithmetic (4 bytes/token)
+  pinned at module head.
+- codex_platform_spawn_tail.ml (new): utils/pty spawn_helper +
+  spawn_helper_main (init dispatch, env encoding 8MiB, helper
+  argv order, report prefix/errno protocol, fallback taxonomy,
+  setup order, exit 127), linux_fds (close_range gap walk,
+  getdents64 proc fallback), linux_process_group (pidfd group
+  termination), unix_io (reader/writer, VEOF close),
+  win/procthreadattr (wezterm MIT attribution, job/pseudoconsole
+  attribute values), uds windows_peer + windows_socket_validation
+  (peer elevation refusal wording, pinned directory), BUILD.bazel
+  registry for all 10 sandbox-crate files (compile_data, test
+  tags, manifest link contract, bwrap-ffi/sha256 env), and
+  differential scan extension entries 160-199 (40 surfaces with
+  concrete command/input/expected; executable copy in
+  differential_surfaces_round20).
+- codex_sandbox_selftest.ml: pure round-20 checks appended
+  (compile-checked only this round).
+- dune: codex_guardian_context_tail + codex_platform_spawn_tail
+  added to codex_sandbox modules.
+
+Remaining registered wiring (not sandbox transcription):
+executing the differential registry (1-199) post-hard-rule
+(bwrap/seccomp/managed-proxy/daemon/spawn-helper probes on
+Linux; seatbelt OCCX-057 and windows/MXC OCCX-058 on platform),
+bin/main section-1 + `codex sandbox` CLI wiring (integrator),
+tree-sitter C grammar compile + parser.c table extraction
+execution (tools track owns grammar modules + shell_snapshot),
+golden byte-verify on platform, network-proxy
+credential-broker/MITM executor bodies (network-proxy track,
+OCCX-054/067), guardian-context test-file goldens (registered
+in Codex_testfn_registry; bodies execute post-hard-rule).
+
+## Differential-loop scan registry extension (round 20)
+Entries 160-199 extend the round-17 registry (1-79), round-18
+extension (80-119) and round-19 extension (120-159). Methods
+and deviation rules as in the round-17 registry; executable
+copy: codex_platform_spawn_tail.differential_surfaces_round20
+(each entry also pins command/input/expected surface).
+Registration only.
+
+| # | surface | upstream | occx module |
+|---|---|---|---|
+| 160 | guardian root message role labeling | guardian-context/src/authorization.rs | codex_guardian_context_tail |
+| 161 | guardian host notice fixed texts | guardian-context/src/authorization.rs | codex_guardian_context_tail |
+| 162 | planned action sync/async/network framing | guardian-context/src/action.rs | codex_guardian_context_tail |
+| 163 | mcp action admission ladder + preview search | guardian-context/src/action.rs | codex_guardian_context_tail |
+| 164 | trusted skills path budget skip-continue | guardian-context/src/trusted_skills.rs | codex_guardian_context_tail |
+| 165 | trusted tool attestation JSON + truncation | guardian-context/src/trusted_tool.rs | codex_guardian_context_tail |
+| 166 | verified answers completeness + order labels | guardian-context/src/verified_answers.rs | codex_guardian_context_tail |
+| 167 | retained instructions legacy vs modern labels | guardian-context/src/retained_instructions.rs | codex_guardian_context_tail |
+| 168 | retained omission prune + availability notice | guardian-context/src/retained_instructions.rs | codex_guardian_context_tail |
+| 169 | delivered instruction removal fixed vs elastic | guardian-context/src/retained_instructions.rs | codex_guardian_context_tail |
+| 170 | native call framing + evidence output | guardian-context/src/native_tool_call.rs | codex_guardian_context_tail |
+| 171 | encrypted subagent reply conversion | guardian-context/src/subagent_reply.rs | codex_guardian_context_tail |
+| 172 | allocation section id table | guardian-context/src/allocation.rs | codex_guardian_context_tail |
+| 173 | elastic quota growth + packing-gap refill | guardian-context/src/allocation.rs | codex_guardian_context_tail |
+| 174 | reserved elastic item ids | guardian-context/src/allocation.rs | codex_guardian_context_tail |
+| 175 | root handoff window selection | guardian-context/src/preparation/root.rs | codex_guardian_context_tail |
+| 176 | root candidate preparation fixed vs elastic | guardian-context/src/preparation/root.rs | codex_guardian_context_tail |
+| 177 | node repl suffix selection + markers | guardian-context/src/preparation/repl.rs | codex_guardian_context_tail |
+| 178 | transcript image collect eviction | guardian-context/src/images.rs | codex_guardian_context_tail |
+| 179 | audio transcript collection gates | guardian-context/src/audio_transcripts.rs | codex_guardian_context_tail |
+| 180 | async entry caps trusted tool/skills/reviews | guardian-context/src/preparation/async_entries.rs | codex_guardian_context_tail |
+| 181 | elastic entry caps + verified answer replacement | guardian-context/src/preparation/elastic.rs | codex_guardian_context_tail |
+| 182 | spawn helper init dispatch + registration | utils/pty/src/spawn_helper.rs | codex_platform_spawn_tail |
+| 183 | spawn helper env encoding + argv order | utils/pty/src/spawn_helper.rs | codex_platform_spawn_tail |
+| 184 | spawn helper report protocol | utils/pty/src/spawn_helper.rs | codex_platform_spawn_tail |
+| 185 | spawn helper main validation + exit 127 | utils/pty/src/spawn_helper_main.rs | codex_platform_spawn_tail |
+| 186 | spawn helper setup order pipe vs pty | utils/pty/src/spawn_helper_main.rs | codex_platform_spawn_tail |
+| 187 | linux fd close_range gap walk | utils/pty/src/linux_fds.rs | codex_platform_spawn_tail |
+| 188 | linux fd proc fallback getdents parse | utils/pty/src/linux_fds.rs | codex_platform_spawn_tail |
+| 189 | pidfd process-group termination | utils/pty/src/linux_process_group.rs | codex_platform_spawn_tail |
+| 190 | pty unix io reader/writer + VEOF close | utils/pty/src/unix_io.rs | codex_platform_spawn_tail |
+| 191 | conpty attribute list job/pseudoconsole | utils/pty/src/win/procthreadattr.rs | codex_platform_spawn_tail |
+| 192 | windows daemon peer authentication | uds/src/windows_peer.rs | codex_platform_spawn_tail |
+| 193 | windows private socket path validation | uds/src/windows_socket_validation.rs | codex_platform_spawn_tail |
+| 194 | bazel sandboxing/linux compile data | sandboxing/BUILD.bazel + linux-sandbox/BUILD.bazel | codex_platform_spawn_tail |
+| 195 | bazel windows manifest link contract | windows-sandbox-rs/BUILD.bazel | codex_platform_spawn_tail |
+| 196 | bazel bwrap ffi + sha256 env | bwrap/BUILD.bazel | codex_platform_spawn_tail |
+| 197 | bazel remaining crate targets | execpolicy/mxc-sandbox/shell-command/arg0/windows-sandbox-service \
+       BUILD.bazel | codex_platform_spawn_tail |
+| 198 | guardian tail constants registry | guardian-context/src (round-20 files) | codex_guardian_context_tail |
+| 199 | scan registry 160-199 uniqueness | occx/lib/sandbox/codex_platform_spawn_tail.ml | codex_platform_spawn_tail |

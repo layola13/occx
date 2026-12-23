@@ -1311,6 +1311,11 @@ let () =
     (Codex_testfn_registry.round19_registry_hold
      && Codex_testfn_registry.differential_round19_count = 40
      && Codex_testfn_registry.unmentioned_test_fn_count > 0);
+  check "round20 guardian context tail"
+    Codex_guardian_context_tail.round20_guardian_tail_hold;
+  check "round20 platform spawn tail + scan 160-199"
+    (Codex_platform_spawn_tail.round20_spawn_tail_hold
+     && Codex_platform_spawn_tail.differential_round20_count = 40);
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1
