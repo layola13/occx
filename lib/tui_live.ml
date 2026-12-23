@@ -1731,6 +1731,21 @@ let revert_lines ~color ~width (tui : Tui.state) revert =
 let animations_of (tui : Tui.state) =
   tui.animations && not (Gc_policy.minimal_ui ())
 
+(* routes/session rows.ts pendingPermissions +
+   useToolPermission: the viewed session's permission-blocked
+   tool part partitions out of its collapsed group; it paints
+   in the warning color unless autoaccept suppresses it (a
+   required ask still warns). *)
+let pending_permission_tools state =
+  match state.permission with
+  | Some { request; _ }
+    when request.session_id = Session.id state.app.tui.session -> (
+      match request.source with
+      | Some source ->
+          [ (source.id, (not state.app.tui.auto) || request.required) ]
+      | None -> [])
+  | _ -> []
+
 let transcript_lines ?color ?diff_view ?diff_wrap ?find ?subagent_costs
     ?model_names ?subagent_running ?directory ~width ~height state =
   let width = max 1 width and height = max 1 height in
@@ -1752,7 +1767,9 @@ let transcript_lines ?color ?diff_view ?diff_wrap ?find ?subagent_costs
       ~turn_tokens:(Tui_message.turn_tokens_of_string tui.debug_turn_tokens)
       ~expanded_groups:state.expanded_reasoning_groups
       ~compaction_fold:tui.compaction_fold ?find ?subagent_costs
-      ?model_names ?subagent_running ?directory:(match directory with Some _ as v -> v | None -> Some tui.directory)
+      ?model_names ?subagent_running
+      ~pending_tools:(pending_permission_tools state)
+      ?directory:(match directory with Some _ as v -> v | None -> Some tui.directory)
       ~frame:(state.frame / 2) ?diff_view ?diff_wrap ~width history
     |> fun history_lines ->
     List.rev_append
@@ -1770,7 +1787,9 @@ let transcript_lines ?color ?diff_view ?diff_wrap ?find ?subagent_costs
                ~grouping:(grouping_of_tui tui)
                ~markdown:(markdown_of_tui tui)
                ~frame:(state.frame / 2) ?diff_view ?diff_wrap ?find
-               ?subagent_costs ?model_names ?subagent_running ?directory:(match directory with Some _ as v -> v | None -> Some tui.directory) ~width message
+               ?subagent_costs ?model_names ?subagent_running
+               ~pending_tools:(pending_permission_tools state)
+               ?directory:(match directory with Some _ as v -> v | None -> Some tui.directory) ~width message
            in
            (* no footer on a live (non-terminal) message and no
               trailing spinner row: the only running animation
@@ -1804,7 +1823,9 @@ let transcript_total ?color ?diff_view ?diff_wrap ?find ?subagent_costs
         ~turn_tokens:(Tui_message.turn_tokens_of_string tui.debug_turn_tokens)
         ~expanded_groups:state.expanded_reasoning_groups
         ~compaction_fold:tui.compaction_fold ?find ?subagent_costs
-        ?model_names ?subagent_running ?directory:(match directory with Some _ as v -> v | None -> Some tui.directory)
+        ?model_names ?subagent_running
+        ~pending_tools:(pending_permission_tools state)
+        ?directory:(match directory with Some _ as v -> v | None -> Some tui.directory)
         (* same copy-icons variant as the body window, or the
            two calls evict each other's per-message cache
            entries and re-render the whole history per frame *)
@@ -1824,7 +1845,9 @@ let transcript_total ?color ?diff_view ?diff_wrap ?find ?subagent_costs
               ~grouping:(grouping_of_tui tui)
               ~markdown:(markdown_of_tui tui)
               ~frame:(state.frame / 2) ?diff_view ?diff_wrap ?find
-               ?subagent_costs ?model_names ?subagent_running ?directory:(match directory with Some _ as v -> v | None -> Some tui.directory) ~width message
+               ?subagent_costs ?model_names ?subagent_running
+               ~pending_tools:(pending_permission_tools state)
+               ?directory:(match directory with Some _ as v -> v | None -> Some tui.directory) ~width message
           in
           List.length lines
     in
@@ -1849,7 +1872,9 @@ let transcript_body_window ?color ?copied_id ?diff_view ?diff_wrap ?(pending_lin
       ~verbosity:(verbosity_of_tui tui) ~grouping:(grouping_of_tui tui)
       ~markdown:(markdown_of_tui tui)
             ~frame:state.frame ?diff_view ?diff_wrap ?find ?subagent_costs
-            ?model_names ?subagent_running ?directory:(match directory with Some _ as v -> v | None -> Some tui.directory) ~width message
+            ?model_names ?subagent_running
+            ~pending_tools:(pending_permission_tools state)
+            ?directory:(match directory with Some _ as v -> v | None -> Some tui.directory) ~width message
         in
         lines
   in
@@ -1867,7 +1892,8 @@ let transcript_body_window ?color ?copied_id ?diff_view ?diff_wrap ?(pending_lin
       ~turn_tokens:(Tui_message.turn_tokens_of_string tui.debug_turn_tokens)
       ~expanded_groups:state.expanded_reasoning_groups
       ~compaction_fold:tui.compaction_fold ?find ?subagent_costs
-      ?model_names ?subagent_running ~frame:state.frame
+      ?model_names ?subagent_running
+      ~pending_tools:(pending_permission_tools state) ~frame:state.frame
       ~copy_icons:true ?copied_id ?diff_view ?diff_wrap
       ~width ~height:(height + List.length live)
       ~offset:

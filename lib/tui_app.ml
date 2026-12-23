@@ -4773,6 +4773,7 @@ let message_row_starts_of state =
     ~subagent_costs:(subagent_costs_of state)
     ~model_names:(model_names_of state)
     ~subagent_running:(subagent_running_of state)
+    ~pending_tools:(Tui_live.pending_permission_tools state.live)
         ~directory:tui.Tui.directory
     ~frame:state.live.frame
     ~diff_view:(diff_view_of_setting state)
@@ -4802,6 +4803,7 @@ let group_summary_rows_of state =
     ~subagent_costs:(subagent_costs_of state)
     ~model_names:(model_names_of state)
     ~subagent_running:(subagent_running_of state)
+    ~pending_tools:(Tui_live.pending_permission_tools state.live)
         ~directory:tui.Tui.directory
     ~frame:state.live.frame
     ~diff_view:(diff_view_of_setting state)
@@ -4831,6 +4833,7 @@ let group_summary_spans_of state =
     ~subagent_costs:(subagent_costs_of state)
     ~model_names:(model_names_of state)
     ~subagent_running:(subagent_running_of state)
+    ~pending_tools:(Tui_live.pending_permission_tools state.live)
         ~directory:tui.Tui.directory
     ~frame:state.live.frame
     ~diff_view:(diff_view_of_setting state)
@@ -4881,6 +4884,7 @@ let timeline_anchors_of state =
     ~subagent_costs:(subagent_costs_of state)
     ~model_names:(model_names_of state)
     ~subagent_running:(subagent_running_of state)
+    ~pending_tools:(Tui_live.pending_permission_tools state.live)
         ~directory:tui.Tui.directory
     ~frame:state.live.frame
     ~diff_view:(diff_view_of_setting state)
@@ -21811,6 +21815,8 @@ let copy_icon_hit state ~x ~y =
               ~subagent_costs:(subagent_costs_of state)
               ~model_names:(model_names_of state)
               ~subagent_running:(subagent_running_of state)
+              ~pending_tools:
+                (Tui_live.pending_permission_tools state.live)
         ~directory:tui.Tui.directory
               ~frame:state.live.frame
               ~diff_view:(diff_view_of_setting state)

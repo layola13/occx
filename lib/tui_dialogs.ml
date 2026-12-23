@@ -986,7 +986,7 @@ let config_dialog ?theme ?color_enabled ?current ?selected_id
              ~value:(string_of_int index) ~title:setting.title
              ~category:setting.category
              ~search_text:(String.concat " " setting.keywords)
-             ~footer
+             ~footer ~choice_footer:new_designs
              ~footer_overhang:(if new_designs then 2 else 0)
              ?detail:
                (if new_designs then Some setting.description else None)

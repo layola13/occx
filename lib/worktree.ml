@@ -1173,6 +1173,9 @@ type selection =
 type dialog_option = {
   title : string;
   title_view : string option;
+  title_suffix : string option;
+      (* dialogs/worktrees.rs subdirectory rows: the muted title
+         span is the separator plus the path relative to the root *)
   deleting : bool;
   removing : bool;
   value : selection;
@@ -1506,6 +1509,15 @@ let dialog_options ~(roots : directory_entry list) ~current_directory ~(sessions
              else if deleting then
                Some ("Press " ^ delete_shortcut ^ " again to confirm")
              else None);
+          title_suffix =
+            (if location = root.directory then None
+             else
+               let separator = if Platform.is_windows then "\\" else "/" in
+               let relative, _outside =
+                 relative_segments ~windows:Platform.is_windows
+                   root.directory location
+               in
+               Some (separator ^ String.concat separator relative));
           deleting;
           removing = is_removing;
           value =
