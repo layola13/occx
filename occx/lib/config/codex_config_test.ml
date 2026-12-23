@@ -22,6 +22,7 @@ module LT = Codex_config.Codex_config_longtail
 module Bundle = Codex_config.Codex_config_bundle
 module CB = Codex_config.Codex_config_cloud_backend
 module Live = Codex_config.Codex_config_live
+module Body = Codex_config.Codex_config_body
 
 let failures = ref 0
 let checks = ref 0
@@ -1257,5 +1258,113 @@ code_mode = { enabled = true }
                       ("properties", S.Obj []) ])
              (S.Obj [ ("nope", S.Bool true) ]))
      && List.length Live.schema_keyword_inventory = 23);
+
+  (* ---- round 10: transport/PAC/WinHTTP/serde/schema/ICU ---- *)
+  check "bounded body + execute error classification"
+    (Body.bounded_response_bytes ~content_length:(Some 10) ~max_bytes:4
+       [ Ok "ab"; Ok "cde" ]
+     = Error (Codex_config.Codex_config_injection.Transport_response_too_large { max_bytes = 4 })
+     && (match Body.transport_execute ~url:"https://x" ~now:0.0
+                 ~limit:(Some 4)
+                 { Body.tr_status = 401; tr_headers = [];
+                   tr_content_length = None }
+                 (Error Codex_config.Codex_config_injection.Transport_timeout) with
+         | Ok (Body.Execute_error
+                 (Codex_config.Codex_config_injection.Transport_http
+                    { status = 401; body = None; _ })) -> true
+         | _ -> false));
+  check "request prepare private/compression guards"
+    (let req =
+       { (Body.http_request_new "POST" "https://x") with
+         Body.rq_body =
+           Some (Body.Body_encoded_json
+                   (Body.encoded_json_with_private_json
+                      (Body.encoded_json_encode "{}") "{\"a\":1}")) }
+     in
+     Body.prepare_body_for_send ~compress:(fun s -> Ok s) req
+     = Error "private JSON requires Request::into_prepared"
+     && Body.request_body_for_trace req = "{}");
+  check "redirect 303/307 + referer downgrade"
+    (Body.redirect_request_decision ~status:303 ~method_:"POST"
+     = Body.Redirect_follow
+         { method_ = "GET"; drop_body = true;
+           remove_headers =
+             [ "content-type"; "content-length"; "content-encoding";
+               "transfer-encoding" ] }
+     && Body.redirect_requires_replay ~status:307 ~method_:"POST"
+     && Body.referer_value
+          { Body.uf_scheme = "https"; uf_host = "a.test";
+            uf_port = None; uf_username = ""; uf_password = None;
+            uf_path = "/x"; uf_query = None; uf_fragment = None }
+          { Body.uf_scheme = "http"; uf_host = "a.test";
+            uf_port = None; uf_username = ""; uf_password = None;
+            uf_path = "/y"; uf_query = None; uf_fragment = None }
+        = None);
+  check "macos pac array decision accumulation"
+    (Body.macos_resolve ~target_url_valid:true ~settings_present:true
+       ~proxies:(Some [ Body.Mac_socks; Body.Mac_none ])
+       ~execute_pac_url:(fun _ -> Error Live.Proxy_resolution_unavailable)
+       ~execute_pac_script:(fun _ -> Error Live.Proxy_resolution_unavailable)
+     = Live.System_direct
+     && Body.macos_concrete_proxy_entry ~scheme:"http"
+          (Some "::1") (Some 8080)
+        = Body.Entry_proxy "http://[::1]:8080"
+     && Body.pac_run_poll
+          (Body.pac_run_start ~source_created:true ~now:0.0) ~now:5.0
+        = Some (Error Live.Connect_timeout));
+  check "winhttp order bypass + classify"
+    (match Live.request_origin_parse "https://intranet/x" with
+     | Some origin ->
+         Body.proxy_bypass_matches_origin "<local>; *.example.com" origin
+         && Body.classify_winhttp_error 12002 = Live.Connect_timeout
+         && Body.classify_winhttp_error 99999 = Live.Resolver_error
+         && Body.winhttp_resolve_order ~origin
+              ~ie_config:(Ok Body.ie_proxy_config_default)
+              ~resolve_pac_url:(fun _ -> Live.System_direct)
+              ~resolve_auto_detect:(fun () -> Live.System_direct)
+            = Live.System_direct
+     | None -> false);
+  check "serde scanner corners"
+    ((match Body.serde_json_scan_v2 ~mode:Body.From_str "01" with
+     | Error e -> e.Body.sse_code = Live.Sj_trailing_characters
+     | Ok () -> false)
+    && (match Body.serde_json_scan_v2 ~mode:Body.From_str "1e999" with
+        | Error e -> e.Body.sse_code = Live.Sj_number_out_of_range
+        | Ok () -> false)
+    && (match Body.serde_json_scan_v2 ~mode:Body.From_slice "\"\xff\"" with
+        | Error e -> e.Body.sse_code = Live.Sj_invalid_unicode_code_point
+        | Ok () -> false)
+    && Body.serde_value_object
+         [ ("b", Cloud.Json_number "1"); ("a", Cloud.Json_number "2");
+           ("b", Cloud.Json_number "3") ]
+       = Cloud.Json_object
+           [ ("a", Cloud.Json_number "2"); ("b", Cloud.Json_number "3") ]);
+  check "schema full pattern/format/keywords"
+    ((Body.schema_is_valid_full
+       (S.Obj [ ("type", S.Str "string");
+                ("pattern", S.Str "^[a-zA-Z0-9_-]+$") ])
+       (S.Str "tool_ns-1")
+     && not
+          (Body.schema_is_valid_full
+             (S.Obj [ ("type", S.Str "integer");
+                      ("format", S.Str "uint8") ])
+             (S.Num "256"))
+     && Body.schema_is_valid_full
+          (S.Obj [ ("type", S.Str "string");
+                   ("format", S.Str "date-time") ])
+          (S.Str "2026-12-23T20:59:51+08:00")
+     && not
+          (Body.schema_is_valid_full
+             (S.Obj [ ("contains", S.Obj [ ("const", S.Num "3") ]);
+                      ("uniqueItems", S.Bool true) ])
+             (S.Arr [ S.Num "1"; S.Num "1.0" ]))));
+  check "icu registry v2 gate + pins"
+    ((List.assoc_opt "idna_adapter" Body.icu_crate_pins = Some "1.2.1"
+     && Body.unicode_version_compare "15.1.0" "16.0" = Some (-1)
+     && Body.pin_bump_gate [] = Body.Pin_bump_allowed
+     && (match Body.ucd_registry_parse
+                 (Body.ucd_registry_serialize []) with
+         | Some [] -> true
+         | _ -> false)));
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

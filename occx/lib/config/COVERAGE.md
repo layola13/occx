@@ -896,3 +896,119 @@ codex_config.cma + codex_config_test.exe OK (build-dir under
 ~/.cache; /tmp tmpfs was full with other tracks' build dirs).
 No network testing, no login/dialogue testing, per hard
 instruction.
+
+## Round 10 T1: injected-body本体 / PAC / WinHTTP / serde corners / full schema / ICU registry v2
+
+New module `codex_config_body.ml` (registered last in dune),
+closing the round-9 remaining long tail on the config side.
+Per-module checklist also lives in-code as `body_coverage`.
+
+- [x] Real HTTP transport本体 behind injected sockets
+  (http-client transport.rs/error.rs/request.rs/response.rs/
+  retry_after.rs/route_aware_redirect.rs): execute vs stream
+  error-body classification asymmetry (bounded failures
+  collapse to body=None on error status except
+  ResponseTooLarge/Policy; unbounded execute propagates,
+  unbounded stream collapses except Policy), bounded body
+  state machine (content-length early reject, whole-chunk
+  drop over budget), deadline = TransportError::Timeout,
+  map_error/map_route_aware_error variant mapping, request
+  body preparation (raw+compression refusal, prepared
+  passthrough, content-encoding conflict wording, zstd
+  injected, content-type insertion), into_prepared trace-byte
+  retention (private/omit/compression+trace), EncodedJsonBody
+  Debug redaction, method-token fallback to GET, Retry-After
+  deadline/remaining capture, redirect rules (301/302 POST
+  rewrite, 303, 307/308 replay requirement, MAX_REDIRECTS=10,
+  sensitive-header stripping, Referer downgrade/origin
+  collapse, private-body redirect prevention).
+- [x] macOS PAC resolver本体 (outbound_proxy/macos.rs, CF
+  facts injected): proxy-array first-win accumulation
+  (unsupported outranks unavailable, empty = Direct), entry
+  decisions (HTTPS type tunnels as http, SOCKS unsupported,
+  missing PAC URL/script unavailable), PAC result collapse,
+  resolve() error asymmetry (bad URL = InvalidProxyConfig,
+  missing settings/array = ProxyResolutionUnavailable),
+  configuration classification without executing PAC,
+  HTTPEnable/HTTPSEnable manual-proxy switches, PAC run-loop
+  state machine (null source, callback error/null, 5s
+  ConnectTimeout + invalidate, first callback wins), concrete
+  entry host/port/IPv6 bracketing, CF value coercions.
+- [x] Windows WinHTTP resolver本体 (outbound_proxy/windows.rs,
+  WinHTTP injected): IE-config ERROR_FILE_NOT_FOUND -> WPAD
+  fallback, empty wide strings -> None, autoproxy option
+  shapes (PAC URL autologon TRUE, WPAD DHCP|DNS_A autologon
+  FALSE), session agent/access, access-type handling
+  (NO_PROXY Direct, NAMED_PROXY via shared proxy-list parser,
+  other/missing = unavailable, returned bypass ignored),
+  resolve order PAC -> WPAD -> static+bypass -> unavailable/
+  direct with Unavailable-only fall-through, bypass splitting
+  + <local>, UTF-16 wide_null / from_utf16_lossy, WinHTTP
+  error-code table + classify arms (default ResolverError).
+- [x] serde_json scanner corners (1.0.157): number
+  classification (i64/u64/f64 fallback, float overflow =
+  number out of range, underflow accepted, -0.0 sign),
+  number Display, BOM rejection, ident/number edge spellings
+  (01 trailing, 1./1e invalid number), from_slice invalid
+  UTF-8 = invalid unicode code point, container depth
+  accounting (128 ok, 129th opener fails), lone trailing
+  surrogate message, derive expected-list grammar, Value
+  duplicate-key last-wins + sorted keys (preserve_order
+  registered as unverified Cargo-feature fact), data-error
+  end-position display.
+- [x] Full JSON Schema validation (draft-07 + later
+  keywords): boolean schemas, local $ref pointers with
+  ~0/~1 unescaping, type (incl. integer-valued numbers and
+  type arrays), const/enum numeric equality, numeric bounds
+  incl. draft-04 boolean exclusiveMinimum, multipleOf,
+  string length in code points, pattern as unanchored
+  ECMA search over the Codex_config_mcp regex_lite engine
+  (invalid pattern = schema error, fixture pattern
+  ^[a-zA-Z0-9_-]+$ covered), format assertions for all
+  fixture formats (uint/uint64/int64/uint16/uint32/double/
+  uint8/int32 ranges) + draft-07 standard formats
+  (date-time/date/time/duration/email/hostname/ipv4/ipv6/
+  uri/uuid/regex/json-pointer/...; unknown = annotation),
+  array items/tuple/additionalItems/contains/uniqueItems,
+  object properties/patternProperties/propertyNames/
+  required/additionalProperties/dependencies/
+  dependentRequired/dependentSchemas, allOf/anyOf/oneOf/not/
+  if-then-else, path-qualified error list.  Registered
+  divergence: $ref siblings are applied (2019-09+), draft-07
+  ignores them; fixture wraps described refs in allOf.
+- [x] ICU Unicode-version differential registration v2:
+  full Cargo.lock icu_*/idna/url pin table + dependency edges
+  (url->idna->idna_adapter->icu_normalizer/icu_properties
+  +_data), affected-surface taxonomy mapped to occx modules,
+  diff-kind -> surface expansion, deterministic probe plan
+  (deviation/CONTEXT controls + unassigned block starts),
+  registry merge/summarize/serialize/parse with v2 header,
+  pin-bump gate (unverified first_seen blocks silent bump),
+  dotted version comparison.  Upstream ICU Unicode version
+  remains unverified (not in Cargo.lock); no counts or
+  post-15.1 assignments fabricated.
+
+Reuse: proxy-list/origin/route-failure from
+Codex_config_live, TransportError/Retry-After from
+Codex_config_injection, regex_lite engine from
+Codex_config_mcp, JSON values from Codex_config_schema/
+Codex_config_cloud (ococ lib/json.ml shape), trim from
+Codex_config_longtail.  ococ has no PAC/WinHTTP resolver,
+route-aware redirect policy, serde_json scanner or JSON
+Schema validator to reuse (sqrequest fixed egress, opencode
+config unvalidated); those bodies are new, surface rewritten.
+
+Remaining long tail: actual sockets/TLS/zstd/CFNetwork/
+WinHTTP syscalls behind the injected facts (provider/http
+tracks; inert on Linux upstream for PAC/WinHTTP); ECMA-262
+regex constructs regex_lite rejects (lookahead, (?<name>))
+reported as invalid pattern; ryu f64 digit choice and
+serde_json preserve_order feature byte-verify in the
+differential pass; upstream ICU Unicode version + post-15.1
+goldens after the no-network window.
+
+Self-checks: +8 in codex_config_test.ml (compile-checked
+only, per instruction).  Build sanity only: dune build -j 2
+(separate --build-dir ~/.cache/occx-config-r10)
+codex_config.cma + codex_config_test.exe OK.  No network
+testing, no login/dialogue testing, per hard instruction.
