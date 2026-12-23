@@ -103,7 +103,21 @@ let handle_input_result t result =
   | Codex_composer.None_ | Codex_composer.Parent_owned_input_blocked ->
       (t, [])
   | Codex_composer.Submitted text ->
-      if is_task_running t then
+      if
+        String.length text > 1 && text.[0] = '!'
+        (* composer shell mode: "!cmd" is a user shell
+           command (Run_shell), not a model prompt; the
+           exec cell is committed by the loop with output *)
+      then
+        let cmd =
+          String.trim (String.sub text 1 (String.length text - 1))
+        in
+        if is_task_running t then
+          let q = { text = cmd; action = Codex_composer.Run_shell } in
+          ( { t with input_queue = t.input_queue @ [ q ] },
+            [ Queue_message q ] )
+        else (t, [ Run_shell cmd ])
+      else if is_task_running t then
         let q = { text; action = Codex_composer.Plain } in
         ({ t with input_queue = t.input_queue @ [ q ] }, [ Queue_message q ])
       else
@@ -156,18 +170,32 @@ let on_turn_complete t =
   in
   match t.input_queue with
   | [] -> (sync_composer t, [])
-  | q :: rest ->
-      ( {
-          t with
-          turn = Running;
-          input_queue = rest;
-          transcript =
-            Codex_history_cell.commit t.transcript
-              (Codex_history_cell.User
-                 { message = q.text; image_count = 0 });
-        }
-        |> sync_composer,
-        [ Start_turn q.text ] )
+  | q :: rest -> (
+      let t = { t with input_queue = rest } in
+      match q.action with
+      | Codex_composer.Run_shell ->
+          (* queued shell command runs as shell, never as
+             a model turn *)
+          (sync_composer t, [ Run_shell q.text ])
+      | Codex_composer.Parse_slash -> (
+          match Codex_slash.parse_input q.text with
+          | Codex_slash.Bare c -> (sync_composer t, [ Dispatch_slash (c, "") ])
+          | Codex_slash.With_args (c, args) ->
+              (sync_composer t, [ Dispatch_slash (c, args) ])
+          | Codex_slash.Unknown _ | Codex_slash.Not_a_command ->
+              (sync_composer t, [ Redraw ]))
+      | Codex_composer.Plain | Codex_composer.Literal
+      | Codex_composer.Persistent_command ->
+          ( {
+              t with
+              turn = Running;
+              transcript =
+                Codex_history_cell.commit t.transcript
+                  (Codex_history_cell.User
+                     { message = q.text; image_count = 0 });
+            }
+            |> sync_composer,
+            [ Start_turn q.text ] ))
 
 let on_agent_delta t delta =
   {
@@ -293,4 +321,19 @@ let handle_key t (ev : Codex_key.event) =
       [ Redraw ] )
   else
     let composer, result = Codex_composer.handle_key t.composer ev in
-    handle_input_result { t with composer; quit_armed = false } result
+    (* Footer mode follows the draft (footer.rs): typing
+       leaves Composer_empty (the "? for shortcuts" hint
+       line clears), clearing restores it. Overlay/reminder
+       modes are sticky until their own toggle. Any other
+       key also disarms the double-Esc backtrack hint. *)
+    let footer_mode =
+      match t.footer_mode with
+      | Codex_status.Composer_empty | Codex_status.Composer_has_draft ->
+          if Codex_composer.is_empty composer then
+            Codex_status.Composer_empty
+          else Codex_status.Composer_has_draft
+      | mode -> mode
+    in
+    handle_input_result
+      { t with composer; quit_armed = false; esc_armed = false; footer_mode }
+      result

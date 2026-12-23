@@ -74,31 +74,60 @@ let detail_lines = function
       @ List.map (fun f -> "  " ^ f) changed_files
   | Mcp_elicitation_req { message; _ } -> [ message ]
 
-(* Render: header, details, numbered options with selected
-   marker and (key) suffix, queue depth note. *)
-let render_lines t =
+(* Render in oracle frame shape (approval_overlay.rs,
+   differential scan entry 6): two-space indented header,
+   Environment/Reason detail blocks separated by blanks,
+   command line, blank pair, numbered options with
+   selected marker and (key) suffix wrapped under the
+   option text, blank, confirm/cancel hint. *)
+let render_lines ?(width = 80) t =
   match t.current with
   | None -> []
   | Some req ->
       let options = options_for req in
       let option_lines =
-        List.mapi
-          (fun i (o : option_) ->
-            let marker = if i = t.selected then "\xe2\x80\xba " else "  " in
-            Printf.sprintf "%s%d. %s (%s)" marker (i + 1) o.label
-              (shortcut_label o.shortcut_action))
-          options
+        options
+        |> List.mapi (fun i (o : option_) ->
+               let marker =
+                 if i = t.selected then "\xe2\x80\xba " else "  "
+               in
+               let first = Printf.sprintf "%s%d. " marker (i + 1) in
+               Codex_text.wrap_text
+                 {
+                   (Codex_text.wrap_options width) with
+                   initial_indent = first;
+                   subsequent_indent =
+                     String.make
+                       (Codex_text.display_width first)
+                       ' ';
+                 }
+                 (Printf.sprintf "%s (%s)" o.label
+                    (shortcut_label o.shortcut_action)))
+        |> List.concat
       in
       let queue_note =
         match t.queue with
         | [] -> []
         | q ->
-            [ Printf.sprintf "(%d more approval%s queued)"
+            [ Printf.sprintf "  (%d more approval%s queued)"
                 (List.length q)
                 (if List.length q = 1 then "" else "s") ]
       in
-      [ header req ] @ detail_lines req @ option_lines @ queue_note
-      @ [ Codex_picker.standard_popup_hint_line ]
+      let details =
+        match req with
+        | Exec { command; reason; _ } ->
+            [ ""; "  Environment: local" ]
+            @ (match reason with
+               | Some r -> [ ""; "  Reason: " ^ r ]
+               | None -> [])
+            @ [ ""; "  $ " ^ String.concat " " command ]
+        | _ ->
+            detail_lines req
+            |> List.concat_map (fun l -> [ ""; "  " ^ l ])
+      in
+      ("  " ^ header req) :: details @ [ ""; "" ] @ option_lines
+      @ queue_note
+      @ [ ""; "  Press enter to confirm or esc to cancel" ]
 
 (* Hybrid three-choice view of the same request: first
    Once/Always/Reject option each (opencode interaction). *)

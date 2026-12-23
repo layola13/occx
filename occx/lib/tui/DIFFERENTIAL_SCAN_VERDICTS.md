@@ -442,3 +442,99 @@ Blocked-live entries: 30, 32, 33, 41, 42, 49, 50, 51, 56, 57, 60, 61, 62, 63, 64
 Upstream/occx module/input/deviation per entry: see
 the `codex_diff_scan_*.ml` registry modules (unchanged
 this pass) and COVERAGE.md registry sections.
+
+## Fix round one (2026-12-24, T7)
+
+Root R1 addressed tui-side: new
+`codex_interactive_session.ml` (787 lines) is the closed
+loop the binary never had -- raw-mode enter/restore in
+oracle byte order, alternate-screen full-frame paint
+(sync 2026, header top, popup above composer, composer /
+blank / status / hint anchored bottom), buffered input
+reader, key dispatch through app/chatwidget/composer,
+slash popup + dispatch, generic picker, onboarding
+sign-in/trust sub-loops, approval overlay sub-loop
+(hybrid decision unchanged), paste, resize reflow,
+OSC 0 title + spinner, OSC 7501 idle/working/blocked,
+OSC 9 on unfocused turn completion, panic restore +
+`Session ID:` exit line. Provider/tools/config stay
+injected via callbacks; bin/main wiring is the
+coordinator's (checklist in COVERAGE.md), so no entry is
+re-verdicted consistent until the wired binary is
+re-scanned under PTY. Counts therefore unchanged this
+round (30/0/102/137); entries below move from
+"unwired stub" to "loop-wired, frame re-scan pending".
+
+Loop-wired pending re-scan (44): 1 startup/onboarding,
+2 composer, 3 paste, 4 slash popup/dispatch, 5 mention
+popup (candidates injected), 8 history cells, 9 exec
+cell, 11 markdown streaming, 12 status, 13 title,
+14 OSC 7501, 15 resize reflow, 20 pickers (generic,
+entries injected), 22 OSC 9, 24 palette query,
+27 transcript overlay, 28 resume picker (generic),
+36 width, 38 centre-truncate, 44 shortcut overlay,
+46 panic/restore, 47 mouse capture/wheel, 48 config
+pickers (generic), 150 composer usage hint, 157 file
+change approval, 158 footer selection routing,
+179-180 config panel save (picker + callback),
+182 notification test (OSC 9 path), 238-242 config
+adopt/feature/memory/theme (callback surface),
+247-249 dispatch dot/exit-arm/archive guards (exit arm
+in loop), 251 drain/queue, 252 same-thread resume,
+253 turn permissions (approval sub-loop), 254 key route
+overlay-first, 255 side backtrack Esc, 256 startup
+permission default, 257 protected modal, 258 thread
+read errors (callback), 260 adjacent wrap, 262 new
+session, 264 event replay, 266 request resolution
+(approval), 268 side discard.
+
+Still true-diff, not wired this round (58): 7 elicitation
+form, 10 diff pager (slash callback only), 16 selection/
+copy, 17 external editor, 18 keymap setup, 19 vim mode,
+21 emoji picker, 23 shimmer/spinner frame, 25/67-71/
+87-90 hyperlinks, 26 images, 29 multi-agent overview,
+31 update prompt, 34 goal display, 37 bidi layout,
+40 feedback, 43/52-55/73-76/97-100 blossom/tooltip,
+58-59/77-80 markdown copy, 72 git diff warnings,
+94 vis directive, 146-148 activity groups/archive,
+151-154 config toggle/experimental queue, and the
+per-surface frame diffs inside every loop-wired entry
+above (styling/colour, exact spacing, blossom art)
+until the PTY re-scan measures them.
+
+Blocked-live: unchanged at 137 (no live daemon/cloud/
+desktop/voice/platform oracle appeared this round);
+the loop gives those surfaces a driver once an oracle
+exists, which does not unblock the verdict.
+
+New findings registered this round:
+- F1 slash popup visible set is feature-gated upstream
+  (oracle first rows model/presets/ide/permissions/
+  keymap/vim/experimental/approve; daybreak and
+  setup-default-sandbox hidden). Composer now takes an
+  injected `slash_visible` gate; integrator must supply
+  it from config/features. Empty-query popup order was
+  also unstable (fuzzy sort without tiebreak); fixed to
+  enum order.
+- F2 oracle paints alternate-screen full frames, not
+  the inline viewport the first-pass render model
+  assumed; `screen_of_app` now models the oracle frame.
+  Inline `frame_of_app` remains for scrollback consumers.
+- F3 input reader dropped coalesced bytes (typing burst
+  lost text) and decoded OSC 10/11 colour replies as
+  Alt+']' keystrokes; both fixed (buffered reader,
+  string-sequence skip, kitty release drop).
+- F4 shell-mode submit (`!cmd`) was routed as a model
+  prompt and queued shell commands drained as turns;
+  fixed to Run_shell. Footer mode never followed the
+  draft; fixed. Approval overlay lacked
+  Environment/Reason blocks and oracle hint; fixed.
+- F5 composer typing during a running turn (queued
+  message editing) needs the async app-server loop; the
+  blocking callback loop only polls Esc/Ctrl-C
+  interrupt. Registered, not faked.
+- F6 shortcut overlay content is the transcribed row
+  list, not the oracle two-column layout; vim mode,
+  keymap setup, emoji picker, external editor, diff
+  pager and selection/copy have state machines in the
+  library but no loop surface yet.

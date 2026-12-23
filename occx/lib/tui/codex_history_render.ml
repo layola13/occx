@@ -84,8 +84,11 @@ let render_cell ?(width = 80) cell =
       wrap_plain ~width agent_prefix text
       |> List.map (List.map (fun s -> { s with style = fg Yellow s.style }))
   | Session_info { text } ->
-      wrap_plain ~width agent_prefix text
-      |> List.map (List.map (fun s -> { s with style = dim s.style }))
+      (* session/status card body renders verbatim
+         (already indented upstream), no cell prefix *)
+      String.split_on_char '\n' text
+      |> List.map (fun l ->
+             [ { (span l) with style = dim default_style } ])
   | Final_message_separator -> [ [] ]
 
 let render_transcript ?width (tr : transcript) =

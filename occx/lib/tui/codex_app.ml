@@ -40,7 +40,15 @@ type effect =
 
 let handle_key t ev =
   let open Codex_key in
-  if action_pressed "app" "open_transcript" ev then
+  if
+    t.overlay <> No_overlay && ev.code = Esc
+    && not (Codex_approval.is_active t.chat.approval)
+  then
+    (* Esc closes the overlay first (pager key routing);
+       it must not fall through to the chat Esc arm /
+       backtrack while the transcript is showing. *)
+    ({ t with overlay = No_overlay }, [])
+  else if action_pressed "app" "open_transcript" ev then
     let overlay =
       match t.overlay with Transcript -> No_overlay | _ -> Transcript
     in

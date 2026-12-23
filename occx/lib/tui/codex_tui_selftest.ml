@@ -321,7 +321,7 @@ let () =
   let a2 = Codex_approval.enqueue Codex_approval.empty req in
   let lines = Codex_approval_render.render_lines a2 in
   check "approval header"
-    (List.hd lines = "Would you like to run the following command?");
+    (List.hd lines = "  Would you like to run the following command?");
   check "approval option key" (List.exists
       (fun l -> l = "\xe2\x80\xba 1. Yes, proceed (y)") lines);
   check "hybrid choices" (List.map fst (Codex_approval_render.hybrid_options req)
@@ -408,5 +408,147 @@ let () =
     (Codex_history_render.render_plain
        (Codex_history_cell.User { message = "hi"; image_count = 0 })
      = [ "\xe2\x80\xba hi" ]);
+
+  (* --- fix round one: interactive loop wiring --- *)
+  (* shell submit is Run_shell, never a model turn *)
+  let chat = Codex_chatwidget.create () in
+  let _chat, effects =
+    Codex_chatwidget.handle_input_result chat
+      (Codex_composer.Submitted "!echo hi")
+  in
+  check "shell submit effect"
+    (effects = [ Codex_chatwidget.Run_shell "echo hi" ]);
+  (* queued shell drains as shell on turn complete *)
+  let chat =
+    { (Codex_chatwidget.create ()) with
+      turn = Codex_chatwidget.Running;
+      input_queue =
+        [ { Codex_chatwidget.text = "ls";
+            action = Codex_composer.Run_shell } ] }
+  in
+  let _chat, effects = Codex_chatwidget.on_turn_complete chat in
+  check "queued shell drains as shell"
+    (effects = [ Codex_chatwidget.Run_shell "ls" ]);
+  (* footer mode follows the draft *)
+  let chat = Codex_chatwidget.create () in
+  let chat, _ =
+    Codex_chatwidget.handle_key chat (Codex_key.plain (Char 'x'))
+  in
+  check "footer has draft"
+    (chat.footer_mode = Codex_status.Composer_has_draft);
+  let chat, _ =
+    Codex_chatwidget.handle_key chat (Codex_key.plain Backspace)
+  in
+  check "footer empty again"
+    (chat.footer_mode = Codex_status.Composer_empty);
+  (* OSC colour reply is skipped whole, not Alt+']' *)
+  (match Codex_terminal.parse_input "\x1b]11;rgb:0000/0000/0000\x07x" with
+   | Some (Codex_terminal.Unknown _, consumed) ->
+       check "osc reply skipped" (consumed = 24)
+   | _ -> check "osc reply skipped" false);
+  (* kitty release events are dropped *)
+  (match Codex_terminal.parse_input "\x1b[97;5:3u" with
+   | Some (Codex_terminal.Unknown _, _) ->
+       check "kitty release dropped" true
+   | _ -> check "kitty release dropped" false);
+  (* SGR mouse decode + wheel *)
+  (match Codex_terminal.decode_mouse "\x1b[<65;10;5M" with
+   | Some m ->
+       check "mouse wheel down"
+         (Codex_terminal.mouse_wheel_delta m = 1 && m.column = 10)
+   | None -> check "mouse wheel down" false);
+  (* slash popup description column is dynamic *)
+  let composer =
+    { (Codex_composer.create ()) with
+      slash_visible =
+        Some
+          [ "model"; "presets"; "ide"; "permissions"; "keymap";
+            "vim"; "experimental"; "approve" ] }
+  in
+  let composer, _ =
+    Codex_composer.handle_key composer (Codex_key.plain (Char '/'))
+  in
+  let lines = Codex_composer.popup_lines ~width:80 composer in
+  check "slash popup rows" (List.length lines >= 8);
+  check "slash popup enum order"
+    (match lines with
+     | first :: _ ->
+         String.length first > 9
+         && String.sub first 4 6 = "/model"
+     | [] -> false);
+  check "slash popup desc column"
+    (match lines with
+     | first :: _ ->
+         (* marker(2) + longest visible label(13) + gap(2)
+            puts the description at display column 17 *)
+         let idx =
+           let rec go i =
+             if i + 6 > String.length first then -1
+             else if String.sub first i 6 = "choose" then i
+             else go (i + 1)
+           in
+           go 0
+         in
+         idx > 0
+         && Codex_text.display_width (String.sub first 0 idx) = 17
+     | [] -> false);
+  (* full-screen frame: header top, composer/status/hints
+     anchored to the bottom rows *)
+  let app = Codex_app.create ~width:80 ~height:24 in
+  let screen =
+    Codex_render.screen_of_app ~width:80 ~height:24
+      ~version:"0.164.0-alpha.9" ~cwd_display:"~/work"
+      ~model_label:"gpt-mock default" app
+  in
+  check "screen height" (List.length screen.screen_lines = 24);
+  check "screen header"
+    (List.nth screen.screen_lines 1
+     = "  >_ OpenAI Codex (v0.164.0-alpha.9)");
+  check "screen composer row"
+    (List.nth screen.screen_lines 20
+     = "\xe2\x80\xba Ask Codex to do anything");
+  check "screen status row"
+    (List.nth screen.screen_lines 22
+     = "  gpt-mock default \xc2\xb7 ~/work");
+  check "screen hint row"
+    (List.nth screen.screen_lines 23 = "  ? for shortcuts");
+  check "screen cursor" (screen.screen_cursor_row = 20);
+  (* approval overlay oracle shape *)
+  let approval =
+    Codex_approval.enqueue Codex_approval.empty
+      (Codex_approval.Exec
+         { thread_id = "t";
+           id = "1";
+           command = [ "touch"; "/tmp/x" ];
+           reason = Some "scan approval surface";
+           available_decisions =
+             [ Codex_approval.Accept;
+               Codex_approval.Accept_with_execpolicy_amendment "touch";
+               Codex_approval.Cancel ];
+           network_host = None;
+           has_additional_permissions = false })
+  in
+  let lines = Codex_approval_render.render_lines ~width:80 approval in
+  check "approval header"
+    (List.hd lines = "  Would you like to run the following command?");
+  check "approval environment"
+    (List.mem "  Environment: local" lines);
+  check "approval hint"
+    (List.mem "  Press enter to confirm or esc to cancel" lines);
+  (* local slash outcomes *)
+  let options = Codex_interactive_session.default_options in
+  let quit_cmd =
+    List.find
+      (fun (c : Codex_slash.command) -> c.command = "quit")
+      Codex_slash.all
+  in
+  check "local slash quit"
+    (Codex_interactive_session.local_slash_outcome options quit_cmd ""
+     = Codex_interactive_session.Slash_quit);
+  (* onboarding welcome lines *)
+  let lines = Codex_interactive_session.sign_in_lines 0 in
+  check "onboarding welcome"
+    (List.hd lines
+     = "  Welcome to Codex, OpenAI's command-line coding agent");
 
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks

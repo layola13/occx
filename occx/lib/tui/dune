@@ -177,7 +177,8 @@
   codex_selftest_semantics_registry
   codex_goldens_census_peer_orchestration
   codex_diff_scan_census_peer_orchestration
-  codex_integrator_census_stage))
+  codex_integrator_census_stage
+  codex_interactive_session))
 
 (executable
  (name codex_tui_selftest)

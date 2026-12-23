@@ -185,9 +185,31 @@ type tty = {
   original : Unix.terminal_io option;
 }
 
-(* Enter raw mode + inline-viewport modes; returns state
-   for [restore]. Non-tty fds are left untouched. *)
-let enter ?(alternate_screen = false) ?(mouse = true) fd_in fd_out =
+let modify_other_keys_reset = "\x1b[>4;0m"
+let disable_alternate_scroll = "\x1b[?1007l"
+let enable_alternate_scroll = "\x1b[?1007h"
+
+(* OSC 0 title (terminal_title.rs): spinner frame prefix
+   while working, plain name when idle; sanitised by the
+   caller (Codex_terminal_title_status). *)
+let title_sequence title = "\x1b]0;" ^ title ^ "\x07"
+
+(* OSC 7501 program status (terminal_program_status.rs):
+   state=idle|working:app=codex, ST-terminated. *)
+let program_status_sequence state =
+  "\x1b]7501;state=" ^ state ^ ":app=codex\x1b\\"
+
+let clear_program_status_sequence = "\x1b]7501;state=clear\x1b\\"
+
+(* Enter raw mode + terminal modes in oracle byte order
+   (raw startup capture, differential scan entry 47):
+   bracketed paste, modify-other-keys reset, kitty push,
+   focus, CPR + OSC 10/11 colour queries, kitty flags +
+   DA queries; then, for the alternate screen, sync begin,
+   hide cursor, 1049, modify-other-keys reset, kitty push,
+   alternate-scroll off, mouse capture, hide cursor.
+   Returns state for [restore]. Non-tty fds untouched. *)
+let enter ?(alternate_screen = true) ?(mouse = true) fd_in fd_out =
   let original =
     if Unix.isatty fd_in then
       let orig = Unix.tcgetattr fd_in in
@@ -204,29 +226,54 @@ let enter ?(alternate_screen = false) ?(mouse = true) fd_in fd_out =
       Some orig
     else None
   in
-  let buf = Buffer.create 128 in
+  let buf = Buffer.create 256 in
   Buffer.add_string buf enable_bracketed_paste;
-  Buffer.add_string buf enable_focus_tracking;
+  Buffer.add_string buf modify_other_keys_reset;
   Buffer.add_string buf push_kitty_keyboard;
-  if mouse then Buffer.add_string buf enable_mouse_capture;
-  if alternate_screen then Buffer.add_string buf enter_alternate_screen;
-  Buffer.add_string buf hide_cursor;
+  Buffer.add_string buf enable_focus_tracking;
+  Buffer.add_string buf cursor_position_query;
+  Buffer.add_string buf default_color_query;
+  Buffer.add_string buf query_kitty_keyboard;
+  Buffer.add_string buf query_device_attributes;
+  if alternate_screen then (
+    Buffer.add_string buf sync_output_begin;
+    Buffer.add_string buf hide_cursor;
+    Buffer.add_string buf enter_alternate_screen;
+    Buffer.add_string buf modify_other_keys_reset;
+    Buffer.add_string buf push_kitty_keyboard;
+    Buffer.add_string buf disable_alternate_scroll;
+    if mouse then Buffer.add_string buf enable_mouse_capture;
+    Buffer.add_string buf hide_cursor)
+  else if mouse then Buffer.add_string buf enable_mouse_capture;
   ignore (Unix.write fd_out (Bytes.of_string (Buffer.contents buf)) 0
             (Buffer.length buf));
   { fd_in; fd_out; original }
 
-let restore ?(alternate_screen = false) tty =
-  let buf = Buffer.create 128 in
+(* Restore in reverse: clear title/program status, show
+   cursor, leave alternate screen, mouse off, kitty pop,
+   focus/paste off, then termios. First-error precedence
+   upstream; here best-effort so a dead tty cannot mask
+   the original exit path (panic restore, entry 46). *)
+let restore ?(alternate_screen = true) tty =
+  let buf = Buffer.create 256 in
+  Buffer.add_string buf (title_sequence "");
+  Buffer.add_string buf clear_program_status_sequence;
   Buffer.add_string buf show_cursor;
   if alternate_screen then Buffer.add_string buf leave_alternate_screen;
   Buffer.add_string buf disable_mouse_capture;
+  Buffer.add_string buf enable_alternate_scroll;
   Buffer.add_string buf pop_kitty_keyboard;
   Buffer.add_string buf disable_focus_tracking;
   Buffer.add_string buf disable_bracketed_paste;
-  ignore (Unix.write tty.fd_out (Bytes.of_string (Buffer.contents buf)) 0
-            (Buffer.length buf));
+  (try
+     ignore
+       (Unix.write tty.fd_out (Bytes.of_string (Buffer.contents buf)) 0
+          (Buffer.length buf))
+   with Unix.Unix_error _ -> ());
   match tty.original with
-  | Some orig -> Unix.tcsetattr tty.fd_in Unix.TCSANOW orig
+  | Some orig -> (
+      try Unix.tcsetattr tty.fd_in Unix.TCSANOW orig
+      with Unix.Unix_error _ -> ())
   | None -> ()
 
 let write_all fd s =
@@ -237,21 +284,30 @@ let write_all fd s =
   in
   go 0
 
-(* Live winsize: `stty size` against the tty (rows cols),
-   else COLUMNS/LINES, else 80x24. *)
+(* Live winsize: `stty size` with the tty as stdin (rows
+   cols), else COLUMNS/LINES, else 80x24. The fd must be
+   stty's stdin; inheriting the process stdin measures the
+   wrong terminal when stdin is redirected. *)
 let terminal_size fd =
   let from_stty () =
     try
-      let ic =
-        Unix.open_process_args_in "stty" [| "stty"; "size" |]
-      in
-      let line = try input_line ic with End_of_file -> "" in
-      ignore (Unix.close_process_in ic);
-      match String.split_on_char ' ' (String.trim line) with
-      | [ rows; cols ] ->
-          let r = int_of_string rows and c = int_of_string cols in
-          if r > 0 && c > 0 then Some (c, r) else None
-      | _ -> None
+      if not (Unix.isatty fd) then None
+      else
+        let rd, wr = Unix.pipe () in
+        let pid =
+          Unix.create_process "stty" [| "stty"; "size" |] fd wr
+            Unix.stderr
+        in
+        Unix.close wr;
+        let ic = Unix.in_channel_of_descr rd in
+        let line = try input_line ic with End_of_file -> "" in
+        close_in ic;
+        ignore (Unix.waitpid [] pid);
+        match String.split_on_char ' ' (String.trim line) with
+        | [ rows; cols ] ->
+            let r = int_of_string rows and c = int_of_string cols in
+            if r > 0 && c > 0 then Some (c, r) else None
+        | _ -> None
     with _ -> None
   in
   let env_int name fallback =
@@ -259,7 +315,6 @@ let terminal_size fd =
     | Some v -> (try int_of_string v with _ -> fallback)
     | None -> fallback
   in
-  ignore fd;
   match from_stty () with
   | Some size -> size
   | None -> (env_int "COLUMNS" 80, env_int "LINES" 24)
@@ -322,6 +377,28 @@ let parse_input s =
             1 )
     | '\x1b' ->
         if n = 1 then None (* maybe Esc, maybe sequence: wait *)
+        else if
+          s.[1] = ']' || s.[1] = 'P' || s.[1] = 'X' || s.[1] = '^'
+          || s.[1] = '_'
+        then
+          (* OSC/DCS/SOS/PM/APC string sequence: terminal
+             replies to our OSC 10/11 colour queries land
+             here and must be skipped whole, not decoded
+             as Alt+']' keystrokes into the composer.
+             Terminators: BEL (OSC only) or ST (ESC \). *)
+          let rec scan i =
+            if i >= n then None
+            else if s.[1] = ']' && s.[i] = '\x07' then Some (i + 1)
+            else if s.[i] = '\x1b' then
+              if i + 1 >= n then None
+              else if s.[i + 1] = '\\' then Some (i + 2)
+              else scan (i + 1)
+            else scan (i + 1)
+          in
+          (match scan 2 with
+           | None -> None
+           | Some consumed ->
+               Some (Unknown (String.sub s 0 consumed), consumed))
         else if s.[1] = '[' then (
           (* CSI: params/intermediates until final byte 0x40-0x7e *)
           let rec scan i =
@@ -338,9 +415,28 @@ let parse_input s =
               let nums =
                 String.split_on_char ';' params
                 |> List.map (fun p ->
-                       if p = "" then 0
+                       (* kitty sub-params ride after ':'
+                          (event type, shifted codepoint);
+                          the head value is the parameter *)
+                       let head =
+                         match String.index_opt p ':' with
+                         | Some i -> String.sub p 0 i
+                         | None -> p
+                       in
+                       if head = "" then 0
                        else
-                         try int_of_string (String.trim p) with _ -> 0)
+                         try int_of_string (String.trim head)
+                         with _ -> 0)
+              in
+              (* kitty event type: second sub-param of the
+                 modifier parameter, 3 = key release *)
+              let kitty_release =
+                match String.split_on_char ';' params with
+                | _ :: mods :: _ -> (
+                    match String.split_on_char ':' mods with
+                    | _ :: "3" :: _ -> true
+                    | _ -> false)
+                | _ -> false
               in
               let nth i d =
                 match List.nth_opt nums i with Some v -> v | None -> d
@@ -385,10 +481,15 @@ let parse_input s =
                         Unknown "paste-start"
                     | _ -> Unknown (String.sub s 0 consumed))
                 | 'u' ->
-                    (* kitty keyboard: CSI codepoint;mods u *)
+                    (* kitty keyboard: CSI codepoint;mods u.
+                       Release events (push flags 7 asks for
+                       them) are not key presses: drop, or
+                       every key would fire twice. *)
                     let cp = nth 0 0 in
                     let mods = mods_of_param (nth 1 1) in
-                    if cp = 27 then key Esc mods
+                    if kitty_release then
+                      Unknown (String.sub s 0 consumed)
+                    else if cp = 27 then key Esc mods
                     else if cp = 13 then key Enter mods
                     else if cp = 9 then key Tab mods
                     else if cp = 127 then key Backspace mods
@@ -436,64 +537,165 @@ let parse_input s =
 let paste_start = "\x1b[200~"
 let paste_end = "\x1b[201~"
 
-(* Blocking read of one input event, assembling escape
-   sequences and bracketed paste. A lone Esc is delivered
-   after a short poll with no following bytes. *)
-let read_event fd =
-  if take_resize () then Resize
+(* Buffered input reader. One read(2) routinely carries a
+   whole typing/paste burst or several escape sequences;
+   bytes past the first event stay in [pending] for the
+   next call instead of being dropped (the previous
+   one-shot read_event discarded them, losing typed text
+   whenever the terminal coalesced input). *)
+type reader = {
+  fd : Unix.file_descr;
+  mutable pending : string;
+  mutable eof : bool;
+}
+
+let create_reader fd = { fd; pending = ""; eof = false }
+
+let find_substring s needle =
+  let n = String.length s and m = String.length needle in
+  let rec go i =
+    if i + m > n then None
+    else if String.sub s i m = needle then Some i
+    else go (i + 1)
+  in
+  go 0
+
+(* Try to take one complete event out of [pending] without
+   IO. [flush_lone_esc] is set once the caller has waited
+   and no continuation byte arrived. *)
+let take_pending reader ~flush_lone_esc =
+  let s = reader.pending in
+  if s = "" then None
+  else if
+    String.length s >= String.length paste_start
+    && String.sub s 0 (String.length paste_start) = paste_start
+  then
+    match find_substring s paste_end with
+    | Some idx ->
+        let body_start = String.length paste_start in
+        reader.pending <-
+          String.sub s
+            (idx + String.length paste_end)
+            (String.length s - idx - String.length paste_end);
+        Some (Paste (String.sub s body_start (idx - body_start)))
+    | None ->
+        if reader.eof then (
+          reader.pending <- "";
+          Some (Paste s))
+        else None
   else
-    let buf = Buffer.create 64 in
-    let chunk = Bytes.create 4096 in
-    let fill () =
-      match Unix.select [ fd ] [] [] 0.05 with
-      | [], _, _ -> false
-      | _ ->
-          let got = Unix.read fd chunk 0 (Bytes.length chunk) in
-          if got = 0 then false
-          else (
-            Buffer.add_subbytes buf chunk 0 got;
-            true)
-    in
-    let rec loop () =
-      let s = Buffer.contents buf in
-      if String.length s >= String.length paste_start
-         && String.sub s 0 (String.length paste_start) = paste_start
-      then
-        (* collect until paste_end *)
-        let rec collect () =
-          let s = Buffer.contents buf in
-          let rec find i =
-            i + String.length paste_end <= String.length s
-            && (String.sub s i (String.length paste_end) = paste_end
-                || find (i + 1))
+    match parse_input s with
+    | Some (ev, consumed) ->
+        reader.pending <-
+          String.sub s consumed (String.length s - consumed);
+        Some ev
+    | None ->
+        if s = "\x1b" && flush_lone_esc then (
+          reader.pending <- "";
+          Some (Key (Codex_key.plain Codex_key.Esc)))
+        else if reader.eof then (
+          reader.pending <- "";
+          Some (Unknown s))
+        else None
+
+(* Read one event, waiting at most [timeout_ms] for the
+   first byte (None on timeout, so the loop can tick the
+   spinner / notice resize). Once bytes are flowing, a
+   short grace poll assembles split escape sequences and
+   decides lone-Esc. EOF synthesises Ctrl-D once, then
+   keeps returning it so the loop exits through its
+   normal quit path instead of spinning. *)
+let read_event_timeout reader ~timeout_ms =
+  if take_resize () then Some Resize
+  else
+    match take_pending reader ~flush_lone_esc:false with
+    | Some ev -> Some ev
+    | None ->
+        if reader.eof then
+          Some (Key (Codex_key.with_ctrl (Char 'd')))
+        else
+          let chunk = Bytes.create 4096 in
+          let fill wait_s =
+            match
+              (try Unix.select [ reader.fd ] [] [] wait_s
+               with Unix.Unix_error (Unix.EINTR, _, _) -> ([], [], []))
+            with
+            | [], _, _ -> false
+            | _ -> (
+                match
+                  try Unix.read reader.fd chunk 0 (Bytes.length chunk)
+                  with Unix.Unix_error (Unix.EINTR, _, _) -> -1
+                with
+                | 0 ->
+                    reader.eof <- true;
+                    true
+                | got when got > 0 ->
+                    reader.pending <-
+                      reader.pending ^ Bytes.sub_string chunk 0 got;
+                    true
+                | _ -> false)
           in
-          if find 0 then
-            let body_start = String.length paste_start in
-            let rec idx i =
-              if String.sub s i (String.length paste_end) = paste_end
-              then i
-              else idx (i + 1)
+          if not (fill (float_of_int timeout_ms /. 1000.0)) then
+            if take_resize () then Some Resize else None
+          else
+            let rec assemble () =
+              match take_pending reader ~flush_lone_esc:false with
+              | Some ev -> Some ev
+              | None ->
+                  if reader.eof then
+                    match take_pending reader ~flush_lone_esc:true with
+                    | Some ev -> Some ev
+                    | None ->
+                        Some (Key (Codex_key.with_ctrl (Char 'd')))
+                  else if fill 0.05 then assemble ()
+                  else take_pending reader ~flush_lone_esc:true
             in
-            Paste (String.sub s body_start (idx 0 - body_start))
-          else if fill () then collect ()
-          else Paste s
-        in
-        collect ()
-      else
-        match parse_input s with
-        | Some (ev, _) -> ev
-        | None ->
-            if s = "\x1b" then
-              if fill () then loop ()
-              else Key (Codex_key.plain Codex_key.Esc)
-            else if fill () then loop ()
-            else if s = "" then
-              (* EOF / timeout: block for the first byte *)
-              let got = Unix.read fd chunk 0 (Bytes.length chunk) in
-              if got = 0 then Key (Codex_key.with_ctrl (Char 'd'))
-              else (
-                Buffer.add_subbytes buf chunk 0 got;
-                loop ())
-            else Unknown s
-    in
-    loop ()
+            assemble ()
+
+(* Blocking compat wrapper (one reader per fd, kept in a
+   table so pending bytes survive across calls). *)
+let readers : (Unix.file_descr, reader) Hashtbl.t = Hashtbl.create 4
+
+let read_event fd =
+  let reader =
+    match Hashtbl.find_opt readers fd with
+    | Some r -> r
+    | None ->
+        let r = create_reader fd in
+        Hashtbl.replace readers fd r;
+        r
+  in
+  let rec go () =
+    match read_event_timeout reader ~timeout_ms:250 with
+    | Some ev -> ev
+    | None -> go ()
+  in
+  go ()
+
+(* SGR mouse decode (ESC [< b;x;y M/m): button code, 1-based
+   column/row, press vs release. Wheel buttons 64/65. *)
+type mouse_event = {
+  button : int;
+  column : int;
+  row : int;
+  pressed : bool;
+}
+
+let decode_mouse raw =
+  let n = String.length raw in
+  if n < 6 || String.sub raw 0 3 <> "\x1b[<" then None
+  else
+    let pressed = raw.[n - 1] = 'M' in
+    let body = String.sub raw 3 (n - 4) in
+    match
+      List.map int_of_string_opt (String.split_on_char ';' body)
+    with
+    | [ Some button; Some column; Some row ] ->
+        Some { button; column; row; pressed }
+    | _ -> None
+
+let mouse_wheel_delta m =
+  if not m.pressed then 0
+  else if m.button land 64 <> 0 then
+    if m.button land 1 <> 0 then 1 else -1
+  else 0

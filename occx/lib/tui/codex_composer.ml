@@ -129,6 +129,10 @@ type t = {
   dismissed_token : (int * string) option;
   file_candidates : string list; (* supplied by file search *)
   skill_candidates : (string * string option) list;
+  slash_visible : string list option;
+    (* feature/config-gated visible slash commands;
+       None = every built-in (oracle hides e.g. daybreak
+       and setup-default-sandbox by default) *)
   image_count : int; (* [Image #N] chips attached *)
   history_search : history_search option;
 }
@@ -149,6 +153,7 @@ let create ?(config = default_config) () =
     dismissed_token = None;
     file_candidates = [];
     skill_candidates = [];
+    slash_visible = None;
     image_count = 0;
     history_search = None;
   }
@@ -351,6 +356,10 @@ let popup_entries_for t (trig : Codex_mentions.trigger) =
       if not t.config.slash_commands_enabled then []
       else
         Codex_mentions.slash_entries trig.query
+        |> List.filter (fun (c : Codex_slash.command) ->
+               match t.slash_visible with
+               | None -> true
+               | Some visible -> List.mem c.command visible)
         |> List.map (fun (c : Codex_slash.command) ->
                (c.command, Some c.description))
   | Codex_mentions.File_popup ->
@@ -465,8 +474,12 @@ let popup_accept t =
           { t with editor; popup = None; dismissed_token = None })
 
 (* Visible popup rows: at most MAX_POPUP_ROWS around the
-   selection, "› value  description" (command_popup.rs /
-   file_search_popup.rs row shape). *)
+   selection (command_popup.rs / file_search_popup.rs).
+   The description column is dynamic: two spaces past the
+   longest visible label (oracle slash frame: labels
+   /model../approve put descriptions at column 17; a
+   single /model match puts it at column 9), and long
+   descriptions wrap under the description column. *)
 let popup_lines ?(width = 80) t =
   match t.popup with
   | None -> []
@@ -479,22 +492,48 @@ let popup_lines ?(width = 80) t =
             (min (p.popup_selected - max_popup_rows / 2)
                (n - max_popup_rows))
       in
-      p.popup_entries
-      |> List.mapi (fun i e -> (i, e))
-      |> List.filter (fun (i, _) -> i >= start && i < start + max_popup_rows)
-      |> List.map (fun (i, (value, desc)) ->
-             let marker = if i = p.popup_selected then "\xe2\x80\xba " else "  " in
-             let label =
-               match p.popup_kind with
-               | Codex_mentions.Slash_popup -> "/" ^ value
-               | Codex_mentions.File_popup -> value
-               | Codex_mentions.Skill_popup -> "$" ^ value
+      let visible =
+        p.popup_entries
+        |> List.mapi (fun i e -> (i, e))
+        |> List.filter (fun (i, _) ->
+               i >= start && i < start + max_popup_rows)
+      in
+      let label_of value =
+        match p.popup_kind with
+        | Codex_mentions.Slash_popup -> "/" ^ value
+        | Codex_mentions.File_popup -> value
+        | Codex_mentions.Skill_popup -> "$" ^ value
+      in
+      let label_width =
+        List.fold_left
+          (fun acc (_, (value, _)) ->
+            max acc (Codex_text.display_width (label_of value)))
+          0 visible
+      in
+      visible
+      |> List.concat_map (fun (i, (value, desc)) ->
+             let marker =
+               if i = p.popup_selected then "\xe2\x80\xba " else "  "
              in
-             let line =
-               marker ^ label
-               ^ (match desc with Some d -> "  " ^ d | None -> "")
-             in
-             Codex_text.truncate_to_width line width)
+             let label = label_of value in
+             match desc with
+             | None ->
+                 [ Codex_text.truncate_to_width (marker ^ label) width ]
+             | Some d ->
+                 let first_indent =
+                   marker
+                   ^ Codex_text.pad_to_width label (label_width + 2)
+                 in
+                 let rest_indent =
+                   String.make (Codex_text.display_width first_indent) ' '
+                 in
+                 Codex_text.wrap_text
+                   {
+                     (Codex_text.wrap_options width) with
+                     initial_indent = first_indent;
+                     subsequent_indent = rest_indent;
+                   }
+                   d)
 
 (* --- Ctrl+R history search --- *)
 let hs_matches t query =

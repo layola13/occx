@@ -3412,3 +3412,102 @@ in this directory. Evidence captures:
 ~/workspace/occx-scan-home/tui/evidence/ (isolated
 CODEX_HOME, mock provider 127.0.0.1:18701, no real
 login). No semantic code changed; no commit/push.
+
+## Differential fix round one (2026-12-24, T7)
+
+Only `occx/lib/tui/` touched; no commit/push. Root R1
+(interactive TUI unwired, 102 true-diff) addressed
+tui-side with a real closed loop; verdict counts
+unchanged until the wired binary is PTY re-scanned
+(44 entries loop-wired pending re-scan, 58 still
+true-diff, blocked-live unchanged 137; full split and
+new findings F1-F6 in DIFFERENTIAL_SCAN_VERDICTS.md).
+
+New module:
+- codex_interactive_session (787): run loop injected
+  with options + callbacks (run_turn with
+  emit_delta/emit_cell/request_approval/poll_input/
+  interrupted, run_shell, run_slash -> done/quit/clear/
+  picker/unhandled), local slash (quit/exit/clear/
+  status/pwd), generic picker + onboarding sign-in/trust
+  sub-loops, approval sub-loop, title/spinner, OSC 7501
+  idle/working/blocked:permission, OSC 9 unfocused,
+  panic restore + Session ID exit line.
+
+Changed modules:
+- codex_terminal: enter/restore in oracle byte order
+  (2004, modify-other-keys reset, kitty push, focus,
+  CPR + OSC 10/11 queries, kitty/DA queries, sync,
+  1049, 1007 off, mouse); buffered reader (coalesced
+  burst bytes kept, timeout tick for resize/spinner,
+  EOF -> Ctrl-D); OSC/DCS/APC reply skip; kitty release
+  drop; SGR mouse decode + wheel; winsize via stty with
+  the tty as stdin.
+- codex_render: screen_of_app full-screen frame
+  (header top, transcript, popup above composer,
+  composer/blank/status/hint bottom-anchored),
+  paint_screen sync-bracketed paint, shell/slash
+  composer display shapes, hint line states.
+- codex_chatwidget: `!cmd` submit and queued shell ->
+  Run_shell (was model prompt/turn); queued slash
+  drains as dispatch; footer mode follows draft;
+  Esc/quit arming resets on other keys.
+- codex_composer: popup description column dynamic
+  (longest visible label + 2) with wrapped descriptions;
+  injected slash_visible feature gate.
+- codex_mentions: slash popup stable enum order on
+  equal fuzzy scores.
+- codex_approval_render: oracle overlay shape
+  (Environment/Reason blocks, wrapped options,
+  confirm/cancel hint).
+- codex_app: Esc closes overlay before chat Esc arm.
+- codex_history_render: Session_info verbatim (status
+  card), no cell prefix.
+- codex_tui_selftest: +13 checks (133 total) (shell effect, queue
+  drain, footer, OSC skip, kitty release, mouse, popup
+  column/order, screen frame rows, approval shape,
+  local slash, onboarding).
+
+ococ reuse (copy-style, no dune dep): mini/mini_live
+loop+footer shape, tui_notty paint/events, tui_input
+editor keys, permission.ml hybrid Once/Always/Reject
+interaction. New-written codex surface: frame layout,
+slash/picker/onboarding/approval presentation, title/
+program-status sequences (照抄 oracle byte order and
+wording, masking later per user rule; no credentials).
+
+### Root wiring checklist (coordinator, bin/main + lib)
+
+1. occx/lib/codex_integration.ml: alias
+   `module Tui_session = Codex_tui.Codex_interactive_session`
+   (occx_lib already links codex_tui; no dune change).
+2. occx/bin/main.ml dispatch: `[ "codex" ]` and the
+   positional-prompt fallback call
+   `Tui_session.run options callbacks` instead of the
+   vertical-slice stub; exit with its return code.
+   options from loaded config: version
+   (Codex_version), cwd + ~-display, model_label
+   ("<model> <reasoning>"), session_id (rollout id),
+   initial_prompt (positional), status_lines (status
+   card from config/session), file_candidates (file
+   search), skill_candidates, slash_visible_commands
+   (feature/config gate, finding F1), onboarding spec
+   when auth/trust missing (choice callback performs
+   login/trust persistence; never log credentials).
+3. callbacks.run_turn: provider streaming round
+   (sqrequest) -> ctx.emit_delta per token chunk,
+   tool cells via ctx.emit_cell, approvals via
+   ctx.request_approval (map decision through
+   Codex_approval_render.hybrid_of_decision for the
+   permission gate), call ctx.poll_input periodically
+   and stop when ctx.interrupted (Esc/Ctrl-C).
+4. callbacks.run_shell: tools/sandbox exec, return
+   (combined output, exit code).
+5. callbacks.run_slash: model/permissions/theme/resume/
+   experimental/keymap/vim etc. via Slash_picker /
+   Slash_done; Slash_unhandled falls back to local
+   quit/clear/status/pwd, anything else gets an explicit
+   not-wired notice (never silent).
+6. After wiring: PTY re-scan registry 1-269 against the
+   oracle captures in ~/workspace/occx-scan-home/tui/
+   evidence/ and re-verdict the 44 loop-wired entries.

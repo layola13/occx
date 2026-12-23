@@ -156,3 +156,190 @@ let reflow_scrollback ~width (app : Codex_app.t) =
 
 let render_markdown ?width text = Codex_markdown.render_plain ?width text
 let render_diff text = Codex_diff.render_plain text
+
+(* ---- full-screen frame (alternate screen) ----
+   Oracle byte/frame evidence (differential scan entries
+   1/13/14/47): the alpha TUI paints a full-screen frame
+   in the alternate screen (1049), not an inline viewport:
+   session header at the top, transcript below it, and a
+   bottom block of [popup/overlay rows, composer, blank,
+   status line, hint line] anchored to the last rows.
+   [screen_lines] builds exactly [height] plain lines plus
+   the cursor position; styling is layered by the loop's
+   paint step. [bottom_override] replaces the whole bottom
+   block (picker / onboarding / approval surfaces). *)
+
+type screen = {
+  screen_lines : string list;
+  screen_cursor_row : int; (* 0-based *)
+  screen_cursor_col : int; (* display columns *)
+}
+
+let take_last n lines =
+  let len = List.length lines in
+  if len <= n then lines
+  else List.filteri (fun i _ -> i >= len - n) lines
+
+let pad_to_height height lines =
+  let len = List.length lines in
+  if len >= height then take_last height lines
+  else lines @ List.init (height - len) (fun _ -> "")
+
+(* Composer display text: shell mode shows the draft as-is
+   ("! echo hi", no prompt glyph); slash-command entry
+   shows "/ query" with the popup query separated
+   (oracle slash frames); otherwise the "› " prompt. *)
+let composer_screen_block ~width (composer : Codex_composer.t) =
+  let text = Codex_composer.text composer in
+  if text = "" then
+    ([ prompt_prefix ^ composer.placeholder_text ], 0, 2)
+  else if composer.shell_mode then
+    let visual = Codex_textarea.visual_lines composer.editor ~width in
+    let row, col = Codex_textarea.cursor_visual composer.editor ~width in
+    (List.map snd visual, row, col)
+  else
+    match composer.popup with
+    | Some { popup_kind = Codex_mentions.Slash_popup; popup_query; _ }
+      when String.length text > 0 && text.[0] = '/' ->
+        let shown = "/ " ^ popup_query in
+        ([ shown ], 0, Codex_text.display_width shown)
+    | _ -> composer_block ~width composer
+
+let hint_line_of_app ~width (app : Codex_app.t) =
+  let chat = app.chat in
+  let right_align label =
+    let pad = max 0 (width - Codex_text.display_width label) in
+    String.make pad ' ' ^ label
+  in
+  if chat.quit_armed then "  ctrl-c again to quit"
+  else if chat.esc_armed then "  esc again to edit previous message"
+  else if chat.footer_mode = Codex_status.Shortcut_overlay then
+    "  ? / esc close"
+  else if chat.composer.shell_mode then right_align "Shell mode"
+  else if Codex_chatwidget.is_task_running chat then
+    "  esc to interrupt"
+  else if Codex_composer.is_empty chat.composer then
+    "  ? for shortcuts"
+  else ""
+
+let status_screen_line ~model_label ~cwd_display (app : Codex_app.t) =
+  let parts =
+    List.filter
+      (fun s -> s <> "")
+      [ model_label; cwd_display;
+        (match app.chat.thread_name with Some n -> n | None -> "") ]
+  in
+  "  " ^ String.concat " \xc2\xb7 " parts
+
+let bottom_block_lines ~width ~model_label ~cwd_display
+    ?bottom_override (app : Codex_app.t) =
+  match bottom_override with
+  | Some lines -> (lines, List.length lines - 1, 0)
+  | None ->
+      let chat = app.chat in
+      if Codex_approval.is_active chat.approval then
+        let lines =
+          Codex_approval_render.render_lines ~width chat.approval
+        in
+        (lines, List.length lines - 1, 0)
+      else
+        let composer_lines, crow, ccol =
+          composer_screen_block ~width chat.composer
+        in
+        let popup_lines =
+          Codex_composer.popup_lines ~width chat.composer
+        in
+        let shortcut_lines =
+          if chat.footer_mode = Codex_status.Shortcut_overlay then
+            [ ""; "  Keyboard shortcuts"; "" ]
+            @ Codex_status.shortcut_overlay_lines ~width
+          else []
+        in
+        let above =
+          shortcut_lines
+          @ (if popup_lines = [] then [] else popup_lines @ [ "" ])
+        in
+        let lines =
+          above @ composer_lines
+          @ [ "";
+              status_screen_line ~model_label ~cwd_display app;
+              hint_line_of_app ~width app ]
+        in
+        (lines, List.length above + crow, ccol)
+
+let transcript_screen_lines ~width ~version ~cwd_display
+    (app : Codex_app.t) =
+  let header =
+    [ ""; "  >_ OpenAI Codex (v" ^ version ^ ")";
+      "     " ^ cwd_display; "" ]
+  in
+  let cells =
+    app.chat.transcript.committed
+    |> List.concat_map (fun cell ->
+           Codex_history_render.render_plain ~width cell @ [ "" ])
+  in
+  let streaming =
+    match app.chat.transcript.streaming with
+    | None -> []
+    | Some cell -> Codex_history_render.render_plain ~width cell
+  in
+  header @ cells @ streaming
+
+let screen_of_app ~width ~height ~version ~cwd_display ~model_label
+    ?bottom_override (app : Codex_app.t) =
+  let width = max 10 width and height = max 5 height in
+  let bottom, cursor_in_bottom, cursor_col =
+    bottom_block_lines ~width ~model_label ~cwd_display
+      ?bottom_override app
+  in
+  let bottom = take_last (height - 1) bottom in
+  let avail = max 0 (height - List.length bottom) in
+  let transcript =
+    if app.overlay = Codex_app.Transcript then
+      (* transcript overlay: full history, no header card *)
+      app.chat.transcript.committed
+      |> List.concat_map (fun cell ->
+             Codex_history_render.render_plain ~width cell @ [ "" ])
+    else transcript_screen_lines ~width ~version ~cwd_display app
+  in
+  let transcript =
+    transcript
+    |> List.map (fun l -> Codex_text.truncate_to_width l width)
+    |> take_last avail
+  in
+  let lines =
+    pad_to_height height
+      (transcript
+       @ List.init (avail - List.length transcript) (fun _ -> "")
+       @ List.map
+           (fun l -> Codex_text.truncate_to_width l width)
+           bottom)
+  in
+  {
+    screen_lines = lines;
+    screen_cursor_row = avail + cursor_in_bottom;
+    screen_cursor_col = min cursor_col (width - 1);
+  }
+
+(* Paint one full-screen frame: sync-output bracket, hide
+   cursor, home, clear+write each row, position cursor,
+   show cursor. Matches the oracle frame byte class
+   (2026 sync, 25l/25h, absolute rows). *)
+let paint_screen screen =
+  let buf = Buffer.create 4096 in
+  Buffer.add_string buf Codex_terminal.sync_output_begin;
+  Buffer.add_string buf Codex_terminal.hide_cursor;
+  Buffer.add_string buf "\x1b[H";
+  List.iteri
+    (fun i line ->
+      Buffer.add_string buf "\x1b[2K";
+      Buffer.add_string buf line;
+      if i < List.length screen.screen_lines - 1 then
+        Buffer.add_string buf "\r\n")
+    screen.screen_lines;
+  Buffer.add_string buf
+    (Printf.sprintf "\x1b[%d;%dH" (screen.screen_cursor_row + 1)
+       (screen.screen_cursor_col + 1));
+  Buffer.add_string buf Codex_terminal.show_cursor;
+  Buffer.add_string buf Codex_terminal.sync_output_end;
+  Buffer.contents buf

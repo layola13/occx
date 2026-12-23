@@ -67,13 +67,17 @@ let is_shell_mode text =
 (* Slash popup entries: built-in commands filtered/ranked by
    query (fuzzy), presentation order preserved on ties. *)
 let slash_entries ?debug query =
+  (* enum order is presentation order: equal fuzzy scores
+     (notably the empty query) must not reorder the popup *)
   Codex_slash.built_in ?debug ()
-  |> List.filter_map (fun (c : Codex_slash.command) ->
+  |> List.mapi (fun i c -> (i, c))
+  |> List.filter_map (fun (i, (c : Codex_slash.command)) ->
          match Codex_picker.fuzzy_score query c.command with
-         | Some s -> Some (s, c)
+         | Some s -> Some (s, i, c)
          | None -> None)
-  |> List.sort (fun (a, _) (b, _) -> compare b a)
-  |> List.map snd
+  |> List.sort (fun (a, i, _) (b, j, _) ->
+         if a <> b then compare b a else compare i j)
+  |> List.map (fun (_, _, c) -> c)
 
 let slash_picker_items ?debug query =
   slash_entries ?debug query
