@@ -23,3 +23,6 @@ module Sandbox_execpolicy = Codex_sandbox.Codex_execpolicy
 
 module Tui_slash = Codex_tui.Codex_slash
 module Tui_chatwidget = Codex_tui.Codex_chatwidget
+
+module Appserver_server = Codex_appserver.Codex_server
+module Appserver_methods = Codex_appserver.Codex_methods
