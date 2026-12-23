@@ -2661,3 +2661,163 @@ copies: codex_aws_sigv4_signing.differential_surfaces_aws_sigv4
 | 357 | legacy bash unicode escape literal retention | shell-command/src/shell_snapshot_literals.rs | codex_shell_snapshot_literals |
 | 358 | zsh trailing backslash ansi c refusal | shell-command/src/shell_snapshot_literals.rs | codex_shell_snapshot_literals |
 | 359 | filename naming scan resident semantic names | occx/lib/sandbox/COVERAGE.md | codex_shell_snapshot_literals |
+
+## Round 25 (2026-12-23, transcription only, 12h hard rule)
+No network/login/dialogue testing, no debugging, no platform
+real-run, no dune build this round (parent directive), no
+differential check executed (registry extension below is
+registration only, verdict not-run). Census of the round-24
+remaining list: credential-broker live table / regex engine /
+MITM executor bodies and the tree-sitter grammar binding were
+the semantic-not-yet-transcribed items; integrator wiring,
+platform goldens (seatbelt OCCX-057, windows/MXC OCCX-058) and
+apply-patch/file-system crates are wiring/platform-golden/
+tools-track, not sandbox semantics. Net +2,841 lines .ml in
+this directory (3 new modules 1,784 + 587 + 455, selftest
+checks +15; dune modules +3); STUB mentions in sandbox .ml
+remain 0. Only occx/lib/sandbox/ touched; no git commit/push.
+New files are each <= 2000 lines. Filename naming scan
+re-checked (entries 374/389/399): 61 sandbox module filenames,
+all true semantic class/module names, no round/serial/index
+or non-semantic suffix.
+
+- codex_credential_broker_live_table.ml (new): the registered
+  credential-broker live table + regex engine --
+  credential_broker.rs live state (configure revision/clear/
+  retain arms, register dedup + dummy-collision refusal,
+  owners/aliases, observe_host_binding history, virtualize_env
+  ACTIVE marker + dummy replacement + sorted/deduped brokered
+  marker JSON incl. "@alias:" pairs, restore_child_env alias
+  retention, safe_redaction_marker fail-closed empty arm,
+  is_dummy_value), registry.rs select_credentials (normalized
+  destination host, translated-match dedup, ambiguous-header
+  drop with Basic-merge exception) + value_match_ranges,
+  matching.rs known-span masking, environment.rs marker
+  derivation; configured.rs compile validation order + verbatim
+  wordings, candidates bounds, credential_matches longest-match
+  discovery + complete-token gate, known-value context ranges,
+  check_context_matches budget charging, header translation,
+  preserves_usable_auth_methods, dummy selection; and the
+  regex/regex-syntax/regex-automata/rand_regex engine those
+  consult (HIR-shaped parser: classes/POSIX/perl classes,
+  escapes, flags, groups, quantifier bounds, look-around
+  refusal; prepare_credential_pattern Discovery/AsciiDummy/
+  UnicodeDummy transforms; leftmost search, anchored longest
+  PikeVM-All match, full match; bounded dummy generation with
+  injected randomness, capacity bound). Reuse:
+  Codex_domain_matcher.normalize_host, provider shapes from
+  Codex_credential_broker_policy; ococ has no broker/regex
+  equivalent. Verbatim copy: env keys, bounds, wordings; no
+  secret value.
+- codex_mitm_forwarding_engine.ml (new): the registered MITM
+  executor body -- mitm.rs MitmState (inspect off, 4096,
+  32 review slots, 10s handshake deadline, debug shape),
+  mitm_stream extension extraction order + upstream selection
+  (review never rerouted) + dial-policy precedence,
+  handle_mitm_request hop-by-hop host/authorization marking +
+  error mapping (policy block vs 502 "mitm upstream error"),
+  evaluate_mitm_policy order (http destination, CONNECT,
+  host mismatch, host-blocked recheck, hook + placeholder
+  gate, Limited method clamp + opaque upgrade) with blocked
+  records/log lines verbatim, placeholders_match JWT and
+  placeholder arms, credential_destination OPTIONS-* rule,
+  forward_request step order with deny-on-failure arms,
+  apply_request_credentials broker/strip/inject order,
+  PendingJwt install re-evaluation, InspectStream poll/log-
+  once semantics, authority/path/host shapes; certs.rs
+  managed-CA constants, external-CA bound + error wordings,
+  artifact content-hash naming, prune-active-only decision,
+  DER item length, PEM rendering. Reuse: normalize_host,
+  Codex_linux_helper_mounts.sha256_hex; ococ has no MITM/CA
+  equivalent.
+- codex_tree_sitter_cst_binding.ml (new): the registered
+  tree-sitter grammar binding contract -- Parser lifecycle
+  (set_language panic/error wordings, parse with old_tree
+  always None), Node projection (kind/named/byte range/
+  children/fields/missing, utf8_text boundary rule, has_error
+  ERROR/missing subtree scan, preorder cursor order), bash.rs
+  consumers over the CST (word-only sequence allowlists +
+  command start-byte re-sort, literal commands with dynamic
+  omission), powershell_tree_sitter.rs consumer (unicode-alias
+  refusal, --flag=value one-byte masking, #requires comment
+  gate, allowed-kind allowlist + first-unrecognized wording,
+  iterative command collection, source coverage, using/empty
+  refusals, lower order + verbatim reasons). Grammar enters
+  as the injected parse function. Reuse: allowlists/literal
+  rules from Codex_shell_lowering, CST shape from
+  Codex_shell_snapshot_literals; ococ has no tree-sitter
+  binding.
+- codex_sandbox_selftest.ml: pure round-25 checks appended
+  (not compiled or run this round).
+- dune: codex_credential_broker_live_table +
+  codex_mitm_forwarding_engine + codex_tree_sitter_cst_binding
+  added to codex_sandbox modules.
+
+Remaining registered wiring (not sandbox transcription):
+executing the differential registry (1-399) post-hard-rule
+(Linux probes; seatbelt OCCX-057 and windows/MXC OCCX-058 on
+platform), integrator sync of out-of-directory renamed-module
+references, bin/main + `codex sandbox` CLI wiring
+(integrator), C grammar compile + parser.c table extraction
+behind the binding seam above (tools track owns grammar
+modules), TLS/CA issuance + listener host execution behind
+the MITM engine decisions, apply-patch/file-system crates
+(tools track, not sandbox). Semantic long tail for this
+track: cleared -- every round-24 semantic item now has an
+executable transcription; what remains is host/platform
+execution and differential verification, both deferred by
+the standing order (copy everything first, then loop).
+
+## Differential-loop scan registry extension (round 25)
+Entries 360-399 extend the registry (1-359). Registration
+only, verdict not-run; entries 374/389/399 are the resident
+filename-naming scan, re-checked every round. Executable
+copies: codex_credential_broker_live_table
+.differential_surfaces_credential_broker_live (360-374),
+codex_mitm_forwarding_engine
+.differential_surfaces_mitm_forwarding (375-389),
+codex_tree_sitter_cst_binding
+.differential_surfaces_tree_sitter_binding (390-399).
+
+| # | surface | upstream | occx module |
+|---|---|---|---|
+| 360 | regex parse classes escapes flags quantifier bounds | network-proxy/src/credential_broker/configured.rs | codex_credential_broker_live_table |
+| 361 | regex leftmost search greedy lazy alternation order | network-proxy/src/credential_broker/configured.rs | codex_credential_broker_live_table |
+| 362 | regex anchored longest match pikevm all kind | network-proxy/src/credential_broker/configured.rs | codex_credential_broker_live_table |
+| 363 | prepare pattern discovery greedy anchor look stripping | network-proxy/src/credential_broker/configured.rs | codex_credential_broker_live_table |
+| 364 | prepare pattern ascii dummy class intersect literal fail | network-proxy/src/credential_broker/configured.rs | codex_credential_broker_live_table |
+| 365 | configured provider compile validation order wordings | network-proxy/src/credential_broker/configured.rs | codex_credential_broker_live_table |
+| 366 | dummy candidates attempts length nul full match filter | network-proxy/src/credential_broker/configured.rs | codex_credential_broker_live_table |
+| 367 | credential matches distinctive prefix complete token gate | network-proxy/src/credential_broker/configured.rs | codex_credential_broker_live_table |
+| 368 | known value match ranges context byte boundaries | network-proxy/src/credential_broker/configured.rs | codex_credential_broker_live_table |
+| 369 | check context matches budget charge before examine | network-proxy/src/credential_broker/configured.rs | codex_credential_broker_live_table |
+| 370 | broker configure revision clear retain provider arms | network-proxy/src/credential_broker.rs | codex_credential_broker_live_table |
+| 371 | virtualize env active marker dummy replacement alias pairs | network-proxy/src/credential_broker/environment.rs | codex_credential_broker_live_table |
+| 372 | restore child env alias dummy retention | network-proxy/src/credential_broker.rs | codex_credential_broker_live_table |
+| 373 | select credentials ambiguous header drop basic merge | network-proxy/src/credential_broker/registry.rs | codex_credential_broker_live_table |
+| 374 | filename naming scan resident semantic names | occx/lib/sandbox/COVERAGE.md | codex_credential_broker_live_table |
+| 375 | mitm stream extension extraction upstream selection | network-proxy/src/mitm.rs | codex_mitm_forwarding_engine |
+| 376 | review handshake semaphore slot deadline cert order | network-proxy/src/mitm.rs | codex_mitm_forwarding_engine |
+| 377 | evaluate policy http destination connect host mismatch | network-proxy/src/mitm.rs | codex_mitm_forwarding_engine |
+| 378 | evaluate policy host blocked recheck hook placeholder gate | network-proxy/src/mitm.rs | codex_mitm_forwarding_engine |
+| 379 | method clamp limited opaque upgrade blocked record | network-proxy/src/mitm.rs | codex_mitm_forwarding_engine |
+| 380 | placeholders match jwt origin host single header | network-proxy/src/mitm.rs | codex_mitm_forwarding_engine |
+| 381 | credential destination options star authority rewrite | network-proxy/src/mitm.rs | codex_mitm_forwarding_engine |
+| 382 | forward request step order jwt sigv4 substitution deny | network-proxy/src/mitm.rs | codex_mitm_forwarding_engine |
+| 383 | apply credentials broker strip inject order | network-proxy/src/mitm.rs | codex_mitm_forwarding_engine |
+| 384 | pending jwt install reevaluation grant header current | network-proxy/src/mitm.rs | codex_mitm_forwarding_engine |
+| 385 | hop by hop connection host authorization marking | network-proxy/src/mitm.rs | codex_mitm_forwarding_engine |
+| 386 | inspect stream poll len truncated log once | network-proxy/src/mitm.rs | codex_mitm_forwarding_engine |
+| 387 | authority header ipv6 default port path log shapes | network-proxy/src/mitm.rs | codex_mitm_forwarding_engine |
+| 388 | managed ca artifact naming prune der length external bound | network-proxy/src/certs.rs | codex_mitm_forwarding_engine |
+| 389 | filename naming scan resident semantic names | occx/lib/sandbox/COVERAGE.md | codex_mitm_forwarding_engine |
+| 390 | parser lifecycle set language parse no old tree | shell-command/src/bash.rs | codex_tree_sitter_cst_binding |
+| 391 | node named children fields byte range utf8 text | shell-command/src/bash.rs | codex_tree_sitter_cst_binding |
+| 392 | has error missing node fail closed subtree scan | shell-command/src/bash.rs | codex_tree_sitter_cst_binding |
+| 393 | bash word only sequence allowlists command sort order | shell-command/src/bash.rs | codex_tree_sitter_cst_binding |
+| 394 | bash literal commands dynamic word omission | shell-command/src/bash.rs | codex_tree_sitter_cst_binding |
+| 395 | powershell unicode alias refusal requires directive | shell-command/src/command_safety/powershell_tree_sitter.rs | codex_tree_sitter_cst_binding |
+| 396 | powershell allowed named kinds first unrecognized | shell-command/src/command_safety/powershell_tree_sitter.rs | codex_tree_sitter_cst_binding |
+| 397 | powershell inline double dash equals masking ranges | shell-command/src/command_safety/powershell_tree_sitter.rs | codex_tree_sitter_cst_binding |
+| 398 | powershell source coverage using empty word refusals | shell-command/src/command_safety/powershell_tree_sitter.rs | codex_tree_sitter_cst_binding |
+| 399 | filename naming scan resident semantic names | occx/lib/sandbox/COVERAGE.md | codex_tree_sitter_cst_binding |

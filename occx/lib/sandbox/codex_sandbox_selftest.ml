@@ -1345,6 +1345,21 @@ let () =
      && Codex_shell_snapshot_literals
           .differential_snapshot_literals_count
         = 20);
+  check "credential broker live table + regex + scan 360-374"
+    (Codex_credential_broker_live_table
+       .credential_broker_live_table_hold
+     && Codex_credential_broker_live_table
+          .differential_credential_broker_live_count
+        = 15);
+  check "mitm forwarding engine + scan 375-389"
+    (Codex_mitm_forwarding_engine.mitm_forwarding_engine_hold
+     && Codex_mitm_forwarding_engine.differential_mitm_forwarding_count
+        = 15);
+  check "tree sitter cst binding + scan 390-399"
+    (Codex_tree_sitter_cst_binding.tree_sitter_cst_binding_hold
+     && Codex_tree_sitter_cst_binding
+          .differential_tree_sitter_binding_count
+        = 10);
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

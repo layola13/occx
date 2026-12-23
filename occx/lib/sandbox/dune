@@ -27,7 +27,9 @@
   codex_credential_broker_policy codex_proxy_upstream_policy
   codex_windows_stable_ingress_goldens
   codex_windows_service_runtime_contract codex_aws_sigv4_signing
-  codex_shell_snapshot_literals)
+  codex_shell_snapshot_literals
+  codex_credential_broker_live_table codex_mitm_forwarding_engine
+  codex_tree_sitter_cst_binding)
  (libraries unix)
  (foreign_stubs
   (language c)
