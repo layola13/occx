@@ -17,12 +17,12 @@ jobs:
       # build on Windows/mingw); only its pure-OCaml uutf dependency
       # comes from opam.
       - run: opam install . --deps-only -y
-      # Release size口径 (0.1.189): release profile +
-      # exclude-all-symbols (mingw export table), staged exes
-      # stripped in the fetch step before the gate.
+      # Release size口径 (0.1.189): release profile, staged
+      # exes stripped in the fetch step before the gate.
+      # exclude-all-symbols tried three flexlink spellings
+      # (-Wl,, -Xlinker, -- forms) and flexlink/gcc reject all;
+      # strip is the Windows size lever.
       - name: Build (release, size-trimmed)
-        env:
-          OCC_EXCLUDE_ALL_SYMBOLS: '1'
         run: opam exec -- dune build --profile release bin/main.exe sqrequest/sqrequest.exe test/test_spawn.exe test/test_win_tui.exe
       - run: ./_build/default/bin/main.exe --version
       - run: ./_build/default/bin/main.exe --help
