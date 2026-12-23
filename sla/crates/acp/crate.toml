@@ -1,0 +1,11 @@
+name = "acp"
+deps = ["str_util", "json", "filename_util", "unicode_norm"]
+entry = "src/acp.sla"
+oracle = "tests/acp_oracle.ml (real lib/acp.ml + real lib/json.ml, lib/message.ml, lib/session.ml, lib/unicode_norm.ml over permission/session_store/session_deep/sqlite_store/tool_patch/tool_edit/catalog_fetch stub faces)"
+# AG2 expansion: representation rework brought every unit
+# function within the default 5000-instruction fn-size
+# guard (999 fns) and the unit to ~44MB, under the 64MiB
+# SA source cap. The relay-74991 raises (fn_size_error =
+# 150000, sa_max_source_bytes = 536870912) are removed;
+# the native leg runs a single whole build-asm at SA
+# defaults (SA_NO_INLINE=1 whole-assembly caliber).

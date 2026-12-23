@@ -1,0 +1,1698 @@
+// Json -- SLA port of lib/json.ml value faces, merged from
+// five batch surfaces that coexist until the full json slice
+// unifies them (parse/print/equality land there):
+//   JsonT/JsonTField      (slice2: config_model)
+//   JVal/JField, jval_*   (batch C: provider_options_v1,
+//                          model_preference)
+//   JsonValue, json_value_* (batch F: codemode_inventory)
+//   JsonB, jsonb_*        (batch B: verbosity, event_logger)
+//   JsonE/JsonEPair, jsone_* (batch E: find/as_* incl. exact
+//                          as_int/as_float_bits)
+// Number keeps its source text (Str) exactly like the OCaml
+// original in every face; object field order is preserved.
+@import "../../str_util/src/str_util.sla"
+@import "../../float_bits_util/src/float_bits_util.sla"
+
+// Json -- SLA port of the Json.t value type and the find /
+// as_string accessors from lib/json.ml, the minimal surface
+// config_model (and later config consumers) need. This is a
+// different JSON type from lib/message.ml's Message.json
+// (sla/crates/message): here Number keeps its source text
+// (Str), exactly like the OCaml original, so printing
+// round-trips. The parser / printer / equal / as_int surface
+// of json.ml is a later slice (config_load); this crate
+// covers the value type plus find and as_string with their
+// full semantics:
+//
+//   find key (Object fields) = first field whose key is
+//     byte-equal to key (List.find_map: first match wins,
+//     duplicate keys take the first); find on any other
+//     variant = None.
+//   as_string (String s) = Some s; as_string _ = None.
+//
+// Representation mappings (behavior identical):
+//   - string -> Str (see str_util.sla, GAPS.md G1).
+//   - (string * t) list -> Vec<JsonTField>, order preserved.
+//   - Type/function names carry a T suffix (JsonT, JsonTField)
+//     so this crate can be imported alongside the message
+//     crate's Json without collisions.
+//   - Accessors borrow (&JsonT): OCaml pattern matching does
+//     not copy the value; by-value parameters would inline a
+//     recursive deep copy at every call site and trip the
+//     per-function instruction limit (GAPS.md G9). find still
+//     returns an owned copy of the found value, as an OCaml
+//     caller observes an immutable value either way.
+
+enum JsonT {
+    JNull,
+    JBool(bool),
+    JNumber(Str),
+    JString(Str),
+    JArray(Vec<JsonT>),
+    JObject(Vec<JsonTField>),
+}
+
+struct JsonTField {
+    key: Str,
+    value: JsonT,
+}
+
+// First field with a byte-equal key, or None (List.find_map).
+// The loop uses a done flag instead of an early return inside
+// a match: the early-return form trips a spurious duplicate-
+// function rejection in this frontend (GAPS.md G8 addendum).
+fn json_find_in_fields(key: Str, fields: &Vec<JsonTField>) -> Option<JsonT> {
+    let found: Option<JsonT> = None;
+    let done: bool = false;
+    let i: i64 = 0;
+    while i < len(fields) && !done {
+        if str_equal(fields[i].key, key) {
+            found = Some(json_t_clone(&fields[i].value));
+            done = true;
+        };
+        i = i + 1;
+    }
+    return found;
+}
+
+fn json_find(key: Str, value: &JsonT) -> Option<JsonT> {
+    return match value {
+        JsonT::JObject(fields) => {
+            let fs: Vec<JsonTField> = fields;
+            json_find_in_fields(key, &fs)
+        },
+        _ => { None }
+    };
+}
+
+fn json_as_string(value: &JsonT) -> Option<Str> {
+    return match value {
+        JsonT::JString(s) => { Some(s) },
+        _ => { None }
+    };
+}
+
+// Json -- minimal equivalent surface of lib/json.ml's Json.t,
+// covering what provider_options_v1 and model_preference use:
+//
+//   type t =
+//     | Null | Bool of bool | Number of string
+//     | String of string | Array of t list
+//     | Object of (string * t) list
+//
+// Number keeps its source text (Str), exactly like the OCaml
+// type. This is NOT Message.json (message crate): lib/json.ml
+// is the config JSONC value type. Named JVal/JField because the
+// message crate already defines Json/JsonField in the same
+// program namespace.
+//
+// Ported here: find (first match wins), as_string. Json.parse /
+// Json.to_string_pretty are NOT ported yet (GAPS.md G12);
+// model_preference load/save stay stubbed on them.
+
+enum JVal {
+    JNull,
+    JBool(bool),
+    JNumber(Str),
+    JString(Str),
+    JArray(Vec<JVal>),
+    JObject(Vec<JField>),
+}
+
+struct JField {
+    key: Str,
+    value: JVal,
+}
+
+// Json.find: first field with the key, None for non-objects.
+fn jval_find_in(fields: &Vec<JField>, key: Str) -> Option<JVal> {
+    let i: i64 = jval_find_index(fields, key);
+    if i < 0 { return None; };
+    return jval_some_field(&fields[i]);
+}
+
+fn jval_find(key: Str, j: &JVal) -> Option<JVal> {
+    return match j {
+        JVal::JObject(fields) => { jval_find_in(&fields, key) },
+        _ => { None }
+    };
+}
+
+fn jval_as_string(j: JVal) -> Option<Str> {
+    return match j {
+        JVal::JString(s) => { Some(s) },
+        _ => { None }
+    };
+}
+
+fn jval_is_object(j: JVal) -> bool {
+    return match j {
+        JVal::JObject(fields) => { true },
+        _ => { false }
+    };
+}
+
+// Field list of an object value; empty for non-objects
+// (the `match options with Json.Object entries -> entries | _ -> []`
+// idiom in the ported modules).
+fn jval_object_fields(j: JVal) -> Vec<JField> {
+    return match j {
+        JVal::JObject(fields) => { fields },
+        _ => {
+            let empty: Vec<JField> = Vec::new();
+            empty
+        }
+    };
+}
+
+fn jfield(key: string, value: JVal) -> JField {
+    return JField { key: str_from_string(key), value: value };
+}
+
+fn jstr(s: string) -> JVal {
+    return JVal::JString(str_from_string(s));
+}
+
+// Json -- minimal SLA surface for lib/json.ml `Json.t`, covering the
+// constructors and first-match object lookup used by batch F.
+// OCaml mapping: Number keeps source text as Str; String is Text(Str)
+// (JsonValue avoids colliding with Message.json's Json type); Object
+// preserves field order and duplicate keys exactly.
+
+enum JsonValue {
+    Null,
+    Bool(bool),
+    Number(Str),
+    Text(Str),
+    Array(Vec<JsonValue>),
+    Object(Vec<JsonValueField>),
+}
+
+struct JsonValueField {
+    key: Str,
+    value: JsonValue,
+}
+
+fn json_value_field(key: Str, value: JsonValue) -> JsonValueField {
+    return JsonValueField { key: key, value: value };
+}
+
+fn json_value_find_index(key: Str, fields: &Vec<JsonValueField>) -> i64 {
+    let i: i64 = 0;
+    while i < len(fields) {
+        if str_equal(fields[i].key, key) { return i; };
+        i = i + 1;
+    }
+    return -1;
+}
+
+fn json_value_find_fields(key: Str, fields: &Vec<JsonValueField>) -> Option<JsonValue> {
+    let i: i64 = json_value_find_index(key, fields);
+    if i < 0 { return None; };
+    return json_value_some_field(&fields[i]);
+}
+
+// lib/json.ml Json.find: first matching object field wins; every
+// non-object value yields None.
+fn json_value_find(key: Str, value: &JsonValue) -> Option<JsonValue> {
+    return match value {
+        JsonValue::Object(fields) => { json_value_find_fields(key, &fields) },
+        _ => { None }
+    };
+}
+
+fn json_value_is_bool_true(value: JsonValue) -> bool {
+    return match value {
+        JsonValue::Bool(b) => { b },
+        _ => { false }
+    };
+}
+
+// JsonB -- PARTIAL SLA port of lib/json.ml (batch B stub).
+//
+// Ported surface: the value type and the lookup/accessor
+// functions (find, as_string, as_bool, as_array, as_object),
+// which is what verbosity and event_logger use. NOT yet ported:
+// parse/parse_exn, to_string/to_string_pretty, equal, as_float,
+// as_int, error/syntax_error_string -- those land with the full
+// json slice; nothing here approximates them.
+//
+// Representation mappings (behavior identical for the ported
+// surface): OCaml String -> Text(Str); Number keeps its source
+// text as Str exactly like the original; Object fields keep list
+// order in Vec<JsonBField>; Array keeps order in Vec<JsonB>.
+
+enum JsonB {
+    Null,
+    Bool(bool),
+    Number(Str),
+    Text(Str),
+    Arr(Vec<JsonB>),
+    Obj(Vec<JsonBField>),
+}
+
+struct JsonBField {
+    key: Str,
+    value: JsonB,
+}
+
+// OCaml: find key -- first field whose key String.equal key wins;
+// non-objects yield None.
+fn jsonb_find(key: Str, j: &JsonB) -> Option<JsonB> {
+    return match j {
+        JsonB::Obj(fields) => { jsonb_find_fields(key, &fields) },
+        _ => { None }
+    };
+}
+
+fn jsonb_as_string(j: JsonB) -> Option<Str> {
+    return match j {
+        JsonB::Text(s) => { Some(s) },
+        _ => { None }
+    };
+}
+
+fn jsonb_as_bool(j: JsonB) -> Option<bool> {
+    return match j {
+        JsonB::Bool(b) => { Some(b) },
+        _ => { None }
+    };
+}
+
+fn jsonb_as_array(j: JsonB) -> Option<Vec<JsonB>> {
+    return match j {
+        JsonB::Arr(items) => { Some(items) },
+        _ => { None }
+    };
+}
+
+fn jsonb_as_object(j: JsonB) -> Option<Vec<JsonBField>> {
+    return match j {
+        JsonB::Obj(fields) => { Some(fields) },
+        _ => { None }
+    };
+}
+
+// Json -- minimal SLA face of lib/json.ml (JSON/JSONC values).
+// Ported here: the value type and the find/as_* accessors that
+// provider_gateway and pty_info use. The parser, printer, equal
+// and error shaping of lib/json.ml are later slices.
+//
+//   type t = Null | Bool of bool | Number of string
+//          | String of string | Array of t list
+//          | Object of (string * t) list
+//
+// Number keeps its source text exactly (Str), as in the original.
+// as_float returns f64 bits (Option<f64> is not in the SLA subset,
+// GAPS G6); as_int mirrors the original: float_of_string_opt, then
+// Float.is_integer and |f| < 2^53, then int_of_float.
+
+enum JsonE {
+    Null,
+    Bool(bool),
+    Number(Str),
+    Text(Str),
+    Arr(Vec<JsonE>),
+    Obj(Vec<JsonEPair>),
+}
+
+struct JsonEPair {
+    key: Str,
+    value: JsonE,
+}
+
+// List.find_map over Object fields: first matching key wins.
+fn jsone_find_from(fields: &Vec<JsonEPair>, key: Str, i: i64) -> Option<JsonE> {
+    if i >= len(fields) { return None; };
+    if str_equal(fields[i].key, key) { return jsone_some_field(&fields[i]); };
+    return jsone_find_from(fields, key, i + 1);
+}
+
+fn jsone_find(key: Str, value: &JsonE) -> Option<JsonE> {
+    return match value {
+        JsonE::Obj(fields) => { jsone_find_from(&fields, key, 0) },
+        _ => { None }
+    };
+}
+
+fn jsone_as_string(value: JsonE) -> Option<Str> {
+    return match value {
+        JsonE::Text(s) => { Some(s) },
+        _ => { None }
+    };
+}
+
+fn jsone_as_bool(value: JsonE) -> Option<bool> {
+    return match value {
+        JsonE::Bool(b) => { Some(b) },
+        _ => { None }
+    };
+}
+
+fn jsone_as_array(value: JsonE) -> Option<Vec<JsonE>> {
+    return match value {
+        JsonE::Arr(items) => { Some(items) },
+        _ => { None }
+    };
+}
+
+fn jsone_as_object(value: JsonE) -> Option<Vec<JsonEPair>> {
+    return match value {
+        JsonE::Obj(fields) => { Some(fields) },
+        _ => { None }
+    };
+}
+
+// Decimal float parse for Number source text (the JSON number
+// shapes lib/json.ml's parser produces, plus float_of_string's
+// "1." / ".5" forms). Returns f64 bits. The mantissa is
+// accumulated exactly in u64 (digits beyond u64 range round
+// half-up into the last kept digit), trailing zeros fold into
+// the decimal exponent, and scaling uses exact powers of ten
+// (10^k is exact in f64 for k <= 22) in chunks, so results match
+// OCaml's correctly-rounded float_of_string except possibly in
+// the last ulp for mantissas needing more than 19 digits with
+// large exponents (GAPS G11).
+struct NumScan {
+    mantissa: u64,
+    digits: i64,
+    dropped_first: i64,
+    dropped: i64,
+    next: u64,
+}
+
+fn jsone_scan_digits(raw: Str, from: u64, mantissa: u64, dropped_first: i64, dropped: i64) -> NumScan {
+    let i: u64 = from;
+    let m: u64 = mantissa;
+    let digits: i64 = 0;
+    let df: i64 = dropped_first;
+    let dr: i64 = dropped;
+    let scanning: bool = true;
+    while scanning && i < raw.len {
+        let b: i64 = str_byte(raw, i);
+        if b >= 48 && b <= 57 {
+            let d: u64 = (b - 48) as u64;
+            if m <= 1844674407370955160 {
+                m = m * 10 + d;
+            } else {
+                if dr == 0 { df = b - 48; };
+                dr = dr + 1;
+            };
+            digits = digits + 1;
+            i = i + 1;
+        } else {
+            scanning = false;
+        };
+    }
+    return NumScan { mantissa: m, digits: digits, dropped_first: df, dropped: dr, next: i };
+}
+
+struct ExpScan {
+    exp: i64,
+    ok: bool,
+    next: u64,
+}
+
+fn jsone_scan_exp(raw: Str, from: u64) -> ExpScan {
+    // raw[from] is 'e' or 'E'.
+    let i: u64 = from + 1;
+    let exp_neg: bool = false;
+    if i < raw.len && str_byte(raw, i) == 43 { i = i + 1; };
+    if i < raw.len && str_byte(raw, i) == 45 { exp_neg = true; i = i + 1; };
+    let exp: i64 = 0;
+    let exp_digits: i64 = 0;
+    let scanning: bool = true;
+    while scanning && i < raw.len {
+        let b: i64 = str_byte(raw, i);
+        if b >= 48 && b <= 57 {
+            if exp < 100000 { exp = exp * 10 + (b - 48); };
+            exp_digits = exp_digits + 1;
+            i = i + 1;
+        } else {
+            scanning = false;
+        };
+    }
+    if exp_digits == 0 { return ExpScan { exp: 0, ok: false, next: i }; };
+    if exp_neg { exp = 0 - exp; };
+    return ExpScan { exp: exp, ok: true, next: i };
+}
+
+fn jsone_pow10(k: i64) -> f64 {
+    // Exact for 0 <= k <= 22.
+    let v: f64 = 1.0;
+    let i: i64 = 0;
+    while i < k { v = v * 10.0; i = i + 1; };
+    return v;
+}
+
+fn jsone_scale_pow10(value: f64, exp: i64) -> f64 {
+    let v: f64 = value;
+    let e: i64 = exp;
+    while e > 0 {
+        let step: i64 = 22;
+        if e < 22 { step = e; };
+        v = v * jsone_pow10(step);
+        e = e - step;
+    };
+    while e < 0 {
+        let step: i64 = 22;
+        if e > -22 { step = 0 - e; };
+        v = v / jsone_pow10(step);
+        e = e + step;
+    };
+    return v;
+}
+
+fn jsone_parse_number_bits(raw: Str) -> Option<u64> {
+    let n: u64 = raw.len;
+    let neg: bool = n > 0 && str_byte(raw, 0) == 45;
+    let start: u64 = 0;
+    if neg { start = 1; };
+    let int_scan: NumScan = jsone_scan_digits(raw, start, 0, -1, 0);
+    let mantissa: u64 = int_scan.mantissa;
+    let digits: i64 = int_scan.digits;
+    let dropped_first: i64 = int_scan.dropped_first;
+    let dropped: i64 = int_scan.dropped;
+    let i: u64 = int_scan.next;
+    let exp10: i64 = 0;
+    if i < n && str_byte(raw, i) == 46 {
+        let frac_scan: NumScan = jsone_scan_digits(raw, i + 1, mantissa, dropped_first, dropped);
+        mantissa = frac_scan.mantissa;
+        digits = digits + frac_scan.digits;
+        dropped_first = frac_scan.dropped_first;
+        dropped = frac_scan.dropped;
+        exp10 = exp10 - frac_scan.digits;
+        i = frac_scan.next;
+    };
+    if digits == 0 { return None; };
+    if i < n && (str_byte(raw, i) == 101 || str_byte(raw, i) == 69) {
+        let es: ExpScan = jsone_scan_exp(raw, i);
+        if !es.ok { return None; };
+        exp10 = exp10 + es.exp;
+        i = es.next;
+    };
+    if i != n { return None; };
+    if dropped > 0 {
+        exp10 = exp10 + dropped;
+        if dropped_first >= 5 { mantissa = mantissa + 1; };
+    };
+    while mantissa != 0 && mantissa % 10 == 0 {
+        mantissa = mantissa / 10;
+        exp10 = exp10 + 1;
+    };
+    let value: f64 = jsone_scale_pow10(mantissa as f64, exp10);
+    if neg { value = 0.0 - value; };
+    return Some(f64_to_bits(value));
+}
+
+// Json.as_float, as bits: Number raw -> float_of_string_opt raw.
+fn jsone_as_float_bits(value: JsonE) -> Option<u64> {
+    return match value {
+        JsonE::Number(raw) => { jsone_parse_number_bits(raw) },
+        _ => { None }
+    };
+}
+
+// Json.as_int: Some (int_of_float f) when f is integer-valued and
+// |f| < 9007199254740992 (2^53); None otherwise (NaN included:
+// the bound comparison is false for NaN).
+fn jsone_as_int(value: JsonE) -> Option<i64> {
+    let bits: Option<u64> = jsone_as_float_bits(value);
+    return match bits {
+        Some(b) => {
+            let f: f64 = f64_from_bits(b);
+            let bound: f64 = 9007199254740992.0;
+            if f < bound && f > (0.0 - bound) {
+                let i: i64 = f as i64;
+                if (i as f64) == f { Some(i) } else { None }
+            } else {
+                None
+            }
+        },
+        None => { None }
+    };
+}
+
+// ---- JsonG surface (batch G merge): Json.t value type +
+// ---- canonical printing (session_view, tool_updates).
+// JsonG -- minimal equivalent surface of `JsonG.t` in lib/json.ml,
+// covering exactly what batch-G modules (tool_updates) carry:
+//
+//   type t =
+//     | Null | Bool of bool | Number of string | String of string
+//     | Array of t list | Object of (string * t) list
+//
+// Numbers keep their source text (Str), so printing round-trips
+// exactly as in the original. The parser/printer of lib/json.ml
+// is a later slice; this crate is the value type plus the
+// canonical printer used by differentials. OCaml `string` maps
+// to Str (see str_util.sla); Object fields keep list order.
+
+enum JsonG {
+    Null,
+    Bool(bool),
+    Number(Str),
+    Text(Str),
+    Arr(Vec<JsonG>),
+    Obj(Vec<JsonGField>),
+}
+
+struct JsonGField {
+    key: Str,
+    value: JsonG,
+}
+
+// Canonical compact printing (differential form): strings escaped
+// as \xNN outside printable ASCII, backslash doubled.
+fn jsong_esc(s: Str) -> Str {
+    let out: Vec<u8> = Vec::new();
+    let i: u64 = 0;
+    while i < s.len {
+        let b: i64 = str_byte(s, i);
+        if b >= 32 && b <= 126 && b != 92 {
+            out.push(b as u8);
+        } else if b == 92 {
+            out.push(92);
+            out.push(92);
+        } else {
+            out.push(92);
+            out.push(120);
+            let hi: i64 = b >> 4;
+            let lo: i64 = b & 15;
+            if hi < 10 { out.push((48 + hi) as u8); } else { out.push((87 + hi) as u8); };
+            if lo < 10 { out.push((48 + lo) as u8); } else { out.push((87 + lo) as u8); };
+        };
+        i = i + 1;
+    }
+    return str_from_vec(out);
+}
+
+fn jsong_canon(j: JsonG) -> Str {
+    return match j {
+        JsonG::Null => { str_from_string("null") },
+        JsonG::Bool(b) => {
+            if b { str_from_string("true") } else { str_from_string("false") }
+        },
+        JsonG::Number(n) => { str_cat(str_from_string("num:"), n) },
+        JsonG::Text(s) => {
+            str_cat(str_cat(str_from_string("str:\""), jsong_esc(s)), str_from_string("\""))
+        },
+        JsonG::Arr(items) => { jsong_canon_arr(items) },
+        JsonG::Obj(fields) => { jsong_canon_obj(fields) }
+    };
+}
+
+fn jsong_canon_arr(items: Vec<JsonG>) -> Str {
+    let s: Str = str_from_string("[");
+    let i: i64 = 0;
+    while i < len(items) {
+        if i > 0 { s = str_cat(s, str_from_string(",")); };
+        s = str_cat(s, jsong_canon(items[i]));
+        i = i + 1;
+    }
+    return str_cat(s, str_from_string("]"));
+}
+
+fn jsong_canon_obj(fields: Vec<JsonGField>) -> Str {
+    let s: Str = str_from_string("{");
+    let i: i64 = 0;
+    while i < len(fields) {
+        if i > 0 { s = str_cat(s, str_from_string(",")); };
+        s = str_cat(s, jsong_esc(fields[i].key));
+        s = str_cat(s, str_from_string(":"));
+        s = str_cat(s, jsong_canon(fields[i].value));
+        i = i + 1;
+    }
+    return str_cat(s, str_from_string("}"));
+}
+fn json_t_escape_into(out: Vec<u8>, s: Str) -> Vec<u8> {
+    out.push(34);
+    let i: u64 = 0;
+    while i < s.len {
+        let b: i64 = str_byte(s, i);
+        if b == 34 {
+            out.push(92);
+            out.push(34);
+        } else if b == 92 {
+            out.push(92);
+            out.push(92);
+        } else if b == 10 {
+            out.push(92);
+            out.push(110);
+        } else if b == 13 {
+            out.push(92);
+            out.push(114);
+        } else if b == 9 {
+            out.push(92);
+            out.push(116);
+        } else if b == 8 {
+            out.push(92);
+            out.push(98);
+        } else if b == 12 {
+            out.push(92);
+            out.push(102);
+        } else if b < 32 {
+            out.push(92);
+            out.push(117);
+            out.push(48);
+            out.push(48);
+            let hi: i64 = b >> 4;
+            let lo: i64 = b & 15;
+            if hi < 10 { out.push((48 + hi) as u8); } else { out.push((87 + hi) as u8); };
+            if lo < 10 { out.push((48 + lo) as u8); } else { out.push((87 + lo) as u8); };
+        } else {
+            out.push(b as u8);
+        };
+        i = i + 1;
+    }
+    out.push(34);
+    return out;
+}
+
+fn json_t_push_str(out: Vec<u8>, s: Str) -> Vec<u8> {
+    let i: u64 = 0;
+    while i < s.len {
+        out.push(str_byte(s, i) as u8);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn json_t_push_spaces(out: Vec<u8>, n: i64) -> Vec<u8> {
+    let i: i64 = 0;
+    while i < n {
+        out.push(32);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn json_t_write(out: Vec<u8>, v: JsonT) -> Vec<u8> {
+    return match v {
+        JsonT::JNull => { json_t_push_str(out, str_from_string("null")) },
+        JsonT::JBool(b) => {
+            if b { json_t_push_str(out, str_from_string("true")) } else { json_t_push_str(out, str_from_string("false")) }
+        },
+        JsonT::JNumber(raw) => { json_t_push_str(out, raw) },
+        JsonT::JString(s) => { json_t_escape_into(out, s) },
+        JsonT::JArray(items) => { json_t_write_array(out, items) },
+        JsonT::JObject(fields) => { json_t_write_object(out, fields) }
+    };
+}
+
+fn json_t_write_array(out: Vec<u8>, items: Vec<JsonT>) -> Vec<u8> {
+    out.push(91);
+    let i: i64 = 0;
+    while i < len(items) {
+        if i > 0 { out.push(44); };
+        out = json_t_write(out, items[i]);
+        i = i + 1;
+    }
+    out.push(93);
+    return out;
+}
+
+fn json_t_write_object(out: Vec<u8>, fields: Vec<JsonTField>) -> Vec<u8> {
+    out.push(123);
+    let i: i64 = 0;
+    while i < len(fields) {
+        if i > 0 { out.push(44); };
+        out = json_t_escape_into(out, fields[i].key);
+        out.push(58);
+        out = json_t_write(out, fields[i].value);
+        i = i + 1;
+    }
+    out.push(125);
+    return out;
+}
+
+fn json_t_to_string(v: JsonT) -> Str {
+    let out: Vec<u8> = Vec::new();
+    out = json_t_write(out, v);
+    return str_from_vec(out);
+}
+
+fn json_t_write_pretty(out: Vec<u8>, indent: i64, v: JsonT) -> Vec<u8> {
+    return match v {
+        JsonT::JArray(items) => { json_t_write_pretty_array(out, indent, items) },
+        JsonT::JObject(fields) => { json_t_write_pretty_object(out, indent, fields) },
+        _ => { json_t_write(out, v) }
+    };
+}
+
+fn json_t_write_pretty_array(out: Vec<u8>, indent: i64, items: Vec<JsonT>) -> Vec<u8> {
+    if len(items) == 0 {
+        return json_t_push_str(out, str_from_string("[]"));
+    };
+    out = json_t_push_str(out, str_from_string("[\n"));
+    let i: i64 = 0;
+    while i < len(items) {
+        out = json_t_push_spaces(out, indent + 2);
+        out = json_t_write_pretty(out, indent + 2, items[i]);
+        if i < len(items) - 1 { out.push(44); };
+        out.push(10);
+        i = i + 1;
+    }
+    out = json_t_push_spaces(out, indent);
+    out.push(93);
+    return out;
+}
+
+fn json_t_write_pretty_object(out: Vec<u8>, indent: i64, fields: Vec<JsonTField>) -> Vec<u8> {
+    if len(fields) == 0 {
+        return json_t_push_str(out, str_from_string("{}"));
+    };
+    out = json_t_push_str(out, str_from_string("{\n"));
+    let i: i64 = 0;
+    while i < len(fields) {
+        out = json_t_push_spaces(out, indent + 2);
+        out = json_t_escape_into(out, fields[i].key);
+        out = json_t_push_str(out, str_from_string(": "));
+        out = json_t_write_pretty(out, indent + 2, fields[i].value);
+        if i < len(fields) - 1 { out.push(44); };
+        out.push(10);
+        i = i + 1;
+    }
+    out = json_t_push_spaces(out, indent);
+    out.push(125);
+    return out;
+}
+
+fn json_t_to_string_pretty(v: JsonT) -> Str {
+    let out: Vec<u8> = Vec::new();
+    out = json_t_write_pretty(out, 0, v);
+    return str_from_vec(out);
+}
+fn jval_clone_items(items: &Vec<JVal>) -> Vec<JVal> {
+    let out: Vec<JVal> = Vec::new();
+    let i: i64 = 0;
+    while i < len(items) {
+        out.push(jval_clone(&items[i]));
+        i = i + 1;
+    }
+    return out;
+}
+
+fn jval_clone_fields(fields: &Vec<JField>) -> Vec<JField> {
+    let out: Vec<JField> = Vec::new();
+    let i: i64 = 0;
+    while i < len(fields) {
+        out.push(JField { key: fields[i].key, value: jval_clone(&fields[i].value) });
+        i = i + 1;
+    }
+    return out;
+}
+
+// Owned deep copy of a JVal, for callers that must keep using
+// the original after handing a copy to a by-value consumer.
+fn jval_clone(j: &JVal) -> JVal {
+    return match j {
+        JVal::JNull => { JVal::JNull },
+        JVal::JBool(b) => { JVal::JBool(b) },
+        JVal::JNumber(s) => { JVal::JNumber(s) },
+        JVal::JString(s) => { JVal::JString(s) },
+        JVal::JArray(items) => {
+            let its: Vec<JVal> = items;
+            JVal::JArray(jval_clone_items(&its))
+        },
+        JVal::JObject(fields) => {
+            let fs: Vec<JField> = fields;
+            JVal::JObject(jval_clone_fields(&fs))
+        }
+    };
+}
+
+fn jval_find_index(fields: &Vec<JField>, key: Str) -> i64 {
+    let i: i64 = 0;
+    while i < len(fields) {
+        if str_equal(fields[i].key, key) { return i; };
+        i = i + 1;
+    }
+    return -1;
+}
+
+fn jsonb_find_index(key: Str, fields: &Vec<JsonBField>) -> i64 {
+    let i: i64 = 0;
+    while i < len(fields) {
+        if str_equal(fields[i].key, key) { return i; };
+        i = i + 1;
+    }
+    return -1;
+}
+
+fn jsonb_find_fields(key: Str, fields: &Vec<JsonBField>) -> Option<JsonB> {
+    let i: i64 = jsonb_find_index(key, fields);
+    if i < 0 { return None; };
+    return jsonb_some_field(&fields[i]);
+}
+
+fn json_find_index(key: Str, fields: &Vec<JsonTField>) -> i64 {
+    let i: i64 = 0;
+    while i < len(fields) {
+        if str_equal(fields[i].key, key) { return i; };
+        i = i + 1;
+    }
+    return -1;
+}
+
+// --- JsonM face: Json.parse/to_string (batch M 3f6381b) ---
+struct JsonmParser {
+    input: Str,
+    pos: u64,
+    failed: bool,
+}
+
+struct JsonmValue {
+    p: JsonmParser,
+    value: JsonT,
+}
+
+struct JsonmStrValue {
+    p: JsonmParser,
+    value: Str,
+}
+
+struct JsonmHex {
+    p: JsonmParser,
+    value: i64,
+}
+
+struct JsonmHead {
+    p: JsonmParser,
+    b: i64,
+}
+
+struct JsonmSep {
+    p: JsonmParser,
+    done: bool,
+}
+
+struct JsonmFieldResult {
+    p: JsonmParser,
+    field: JsonTField,
+    ok: bool,
+}
+
+fn jsonm_byte(p: JsonmParser, at: u64) -> i64 {
+    if at >= p.input.len { return 0 - 1; };
+    return str_byte(p.input, at);
+}
+
+fn jsonm_peek_is(p: JsonmParser, byte: i64) -> bool {
+    return jsonm_byte(p, p.pos) == byte;
+}
+
+fn jsonm_skip_block_comment(p: JsonmParser) -> JsonmParser {
+    p.pos = p.pos + 2;
+    let closed: bool = false;
+    while closed == false {
+        if p.pos + 1 >= p.input.len {
+            p.failed = true;
+            closed = true;
+        } else if str_byte(p.input, p.pos) == 42 && str_byte(p.input, p.pos + 1) == 47 {
+            p.pos = p.pos + 2;
+            closed = true;
+        } else {
+            p.pos = p.pos + 1;
+        };
+    }
+    return p;
+}
+
+fn jsonm_skip(p: JsonmParser) -> JsonmParser {
+    let again: bool = true;
+    while again && p.failed == false {
+        again = false;
+        if p.pos == 0 && p.input.len >= 3
+            && str_byte(p.input, 0) == 239 && str_byte(p.input, 1) == 187
+            && str_byte(p.input, 2) == 191 {
+            p.pos = 3;
+            again = true;
+        } else if jsonm_peek_is(p, 32) || jsonm_peek_is(p, 9)
+            || jsonm_peek_is(p, 10) || jsonm_peek_is(p, 13) {
+            p.pos = p.pos + 1;
+            again = true;
+        } else if jsonm_peek_is(p, 47) && p.pos + 1 < p.input.len
+            && str_byte(p.input, p.pos + 1) == 47 {
+            while p.pos < p.input.len && str_byte(p.input, p.pos) != 10 {
+                p.pos = p.pos + 1;
+            }
+            again = true;
+        } else if jsonm_peek_is(p, 47) && p.pos + 1 < p.input.len
+            && str_byte(p.input, p.pos + 1) == 42 {
+            p = jsonm_skip_block_comment(p);
+            again = true;
+        };
+    }
+    return p;
+}
+
+fn jsonm_utf8_encode(out: Vec<u8>, code: i64) -> Vec<u8> {
+    if code < 128 {
+        out.push(code as u8);
+    } else if code < 2048 {
+        out.push((192 | (code >> 6)) as u8);
+        out.push((128 | (code & 63)) as u8);
+    } else if code < 65536 {
+        out.push((224 | (code >> 12)) as u8);
+        out.push((128 | ((code >> 6) & 63)) as u8);
+        out.push((128 | (code & 63)) as u8);
+    } else {
+        out.push((240 | (code >> 18)) as u8);
+        out.push((128 | ((code >> 12) & 63)) as u8);
+        out.push((128 | ((code >> 6) & 63)) as u8);
+        out.push((128 | (code & 63)) as u8);
+    };
+    return out;
+}
+
+fn jsonm_hex4(p: JsonmParser) -> JsonmHex {
+    if p.pos + 4 > p.input.len {
+        p.failed = true;
+        return JsonmHex { p: p, value: 0 };
+    };
+    let value: i64 = 0;
+    let i: u64 = 0;
+    while i < 4 {
+        let c: i64 = str_byte(p.input, p.pos + i);
+        let digit: i64 = 0 - 1;
+        if c >= 48 && c <= 57 { digit = c - 48; };
+        if c >= 97 && c <= 102 { digit = c - 97 + 10; };
+        if c >= 65 && c <= 70 { digit = c - 65 + 10; };
+        if digit < 0 {
+            p.failed = true;
+            return JsonmHex { p: p, value: 0 };
+        };
+        value = value * 16 + digit;
+        i = i + 1;
+    }
+    p.pos = p.pos + 4;
+    return JsonmHex { p: p, value: value };
+}
+
+fn jsonm_string_unicode(p: JsonmParser, out: Vec<u8>) -> JsonmStrValue {
+    let h: JsonmHex = jsonm_hex4(p);
+    p = h.p;
+    if p.failed {
+        return JsonmStrValue { p: p, value: str_from_vec(out) };
+    };
+    let code: i64 = h.value;
+    if code >= 55296 && code <= 56319 {
+        if p.pos + 1 < p.input.len && str_byte(p.input, p.pos) == 92
+            && str_byte(p.input, p.pos + 1) == 117 {
+            p.pos = p.pos + 2;
+            let h2: JsonmHex = jsonm_hex4(p);
+            p = h2.p;
+            if p.failed {
+                return JsonmStrValue { p: p, value: str_from_vec(out) };
+            };
+            if h2.value >= 56320 && h2.value <= 57343 {
+                out = jsonm_utf8_encode(out, 65536 + ((code - 55296) << 10) + (h2.value - 56320));
+            } else {
+                out = jsonm_utf8_encode(out, 65533);
+            };
+        } else {
+            out = jsonm_utf8_encode(out, 65533);
+        };
+    } else if code >= 56320 && code <= 57343 {
+        out = jsonm_utf8_encode(out, 65533);
+    } else {
+        out = jsonm_utf8_encode(out, code);
+    };
+    return JsonmStrValue { p: p, value: str_from_vec(out) };
+}
+
+fn jsonm_string_escape(p: JsonmParser, out: Vec<u8>) -> JsonmStrValue {
+    // p.pos is just past the backslash.
+    if p.pos >= p.input.len {
+        p.failed = true;
+        return JsonmStrValue { p: p, value: str_from_vec(out) };
+    };
+    let esc: i64 = str_byte(p.input, p.pos);
+    p.pos = p.pos + 1;
+    if esc == 34 { out.push(34); }
+    else if esc == 92 { out.push(92); }
+    else if esc == 47 { out.push(47); }
+    else if esc == 98 { out.push(8); }
+    else if esc == 102 { out.push(12); }
+    else if esc == 110 { out.push(10); }
+    else if esc == 114 { out.push(13); }
+    else if esc == 116 { out.push(9); }
+    else if esc == 117 {
+        return jsonm_string_unicode(p, out);
+    } else {
+        p.failed = true;
+    };
+    return JsonmStrValue { p: p, value: str_from_vec(out) };
+}
+
+fn jsonm_string_run(p: JsonmParser, out: Vec<u8>) -> JsonmStrValue {
+    let start: u64 = p.pos;
+    let scanning: bool = true;
+    while scanning {
+        if p.pos >= p.input.len {
+            scanning = false;
+        } else {
+            let c: i64 = str_byte(p.input, p.pos);
+            if c == 34 || c == 92 || c < 32 {
+                scanning = false;
+            } else {
+                p.pos = p.pos + 1;
+            };
+        };
+    }
+    let i: u64 = start;
+    while i < p.pos {
+        out.push(str_byte(p.input, i) as u8);
+        i = i + 1;
+    }
+    return JsonmStrValue { p: p, value: str_from_vec(out) };
+}
+
+fn jsonm_string(p: JsonmParser) -> JsonmStrValue {
+    if jsonm_peek_is(p, 34) == false {
+        p.failed = true;
+        return JsonmStrValue { p: p, value: str_from_string("") };
+    };
+    p.pos = p.pos + 1;
+    let out: Vec<u8> = Vec::new();
+    let done: bool = false;
+    while done == false && p.failed == false {
+        let r: JsonmStrValue = jsonm_string_run(p, out);
+        p = r.p;
+        out = Vec::new();
+        let i: u64 = 0;
+        while i < r.value.len {
+            out.push(str_byte(r.value, i) as u8);
+            i = i + 1;
+        }
+        if p.pos >= p.input.len {
+            p.failed = true;
+        } else if str_byte(p.input, p.pos) == 34 {
+            p.pos = p.pos + 1;
+            done = true;
+        } else if str_byte(p.input, p.pos) == 92 {
+            p.pos = p.pos + 1;
+            let r2: JsonmStrValue = jsonm_string_escape(p, out);
+            p = r2.p;
+            out = Vec::new();
+            let j: u64 = 0;
+            while j < r2.value.len {
+                out.push(str_byte(r2.value, j) as u8);
+                j = j + 1;
+            }
+        } else {
+            p.failed = true;
+        };
+    }
+    return JsonmStrValue { p: p, value: str_from_vec(out) };
+}
+
+fn jsonm_digit_at(p: JsonmParser, at: u64) -> bool {
+    let c: i64 = jsonm_byte(p, at);
+    return c >= 48 && c <= 57;
+}
+
+fn jsonm_scan_digits(p: JsonmParser) -> JsonmParser {
+    while jsonm_digit_at(p, p.pos) { p.pos = p.pos + 1; }
+    return p;
+}
+
+fn jsonm_number_tail(p: JsonmParser) -> JsonmParser {
+    if jsonm_peek_is(p, 46) {
+        p.pos = p.pos + 1;
+        if jsonm_digit_at(p, p.pos) == false {
+            p.failed = true;
+            return p;
+        };
+        p = jsonm_scan_digits(p);
+    };
+    let e: i64 = jsonm_byte(p, p.pos);
+    if e == 101 || e == 69 {
+        p.pos = p.pos + 1;
+        if jsonm_peek_is(p, 43) || jsonm_peek_is(p, 45) {
+            p.pos = p.pos + 1;
+        };
+        if jsonm_digit_at(p, p.pos) == false {
+            p.failed = true;
+            return p;
+        };
+        p = jsonm_scan_digits(p);
+    };
+    return p;
+}
+
+fn jsonm_number(p: JsonmParser) -> JsonmValue {
+    let start: u64 = p.pos;
+    if jsonm_peek_is(p, 45) { p.pos = p.pos + 1; };
+    let b: i64 = jsonm_byte(p, p.pos);
+    if b == 48 {
+        p.pos = p.pos + 1;
+    } else if b >= 49 && b <= 57 {
+        p = jsonm_scan_digits(p);
+    } else {
+        p.failed = true;
+        return jsonm_value_of(p, JsonT::JNull);
+    };
+    p = jsonm_number_tail(p);
+    if p.failed {
+        return jsonm_value_of(p, JsonT::JNull);
+    };
+    return jsonm_value_of(p, JsonT::JNumber(str_sub(p.input, start, p.pos - start)));
+}
+
+fn jsonm_literal(p: JsonmParser, word: Str, value: JsonT) -> JsonmValue {
+    let ok: bool = true;
+    let i: u64 = 0;
+    while i < word.len {
+        if jsonm_byte(p, p.pos + i) != str_byte(word, i) {
+            ok = false;
+        };
+        i = i + 1;
+    }
+    if ok {
+        p.pos = p.pos + word.len;
+        return JsonmValue { p: p, value: value };
+    };
+    p.failed = true;
+    return JsonmValue { p: p, value: JsonT::JNull };
+}
+
+fn jsonm_field_index(fields: &Vec<JsonTField>, key: Str) -> i64 {
+    let found: i64 = 0 - 1;
+    let j: i64 = 0;
+    while j < len(fields) {
+        if str_equal(fields[j].key, key) { found = j; };
+        j = j + 1;
+    }
+    return found;
+}
+
+fn jsonm_dedup_replace(out: Vec<JsonTField>, found: i64, field: JsonTField) -> Vec<JsonTField> {
+    let value: JsonT = field.value;
+    out[found] = JsonTField { key: out[found].key, value: value };
+    return out;
+}
+
+fn jsonm_dedup_push(out: Vec<JsonTField>, field: JsonTField) -> Vec<JsonTField> {
+    out.push(field);
+    return out;
+}
+
+fn jsonm_dedup_step(out: Vec<JsonTField>, field: JsonTField) -> Vec<JsonTField> {
+    let found: i64 = jsonm_field_index(&out, field.key);
+    if found >= 0 {
+        return jsonm_dedup_replace(out, found, field);
+    };
+    return jsonm_dedup_push(out, field);
+}
+
+fn jsonm_dedup_fields(fields: Vec<JsonTField>) -> Vec<JsonTField> {
+    let out: Vec<JsonTField> = Vec::new();
+    let i: i64 = 0;
+    while i < len(fields) {
+        out = jsonm_dedup_step(out, fields[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn jsonm_value_word(p: JsonmParser, b: i64) -> JsonmValue {
+    let word: Str = str_from_string("null");
+    let value: JsonT = JsonT::JNull;
+    if b == 116 { word = str_from_string("true"); value = JsonT::JBool(true); };
+    if b == 102 { word = str_from_string("false"); value = JsonT::JBool(false); };
+    return jsonm_literal(p, word, value);
+}
+
+fn jsonm_value_of(p: JsonmParser, value: JsonT) -> JsonmValue {
+    return JsonmValue { p: p, value: value };
+}
+
+fn jsonm_value_string(p: JsonmParser) -> JsonmValue {
+    let r: JsonmStrValue = jsonm_string(p);
+    return jsonm_value_of(r.p, JsonT::JString(r.value));
+}
+
+fn jsonm_value_scalar2(p: JsonmParser, b: i64) -> JsonmValue {
+    if b == 45 || (b >= 48 && b <= 57) { return jsonm_number(p); };
+    p.failed = true;
+    return jsonm_value_of(p, JsonT::JNull);
+}
+
+fn jsonm_value_scalar(p: JsonmParser, b: i64) -> JsonmValue {
+    if b == 34 { return jsonm_value_string(p); };
+    if b == 116 || b == 102 || b == 110 { return jsonm_value_word(p, b); };
+    return jsonm_value_scalar2(p, b);
+}
+
+fn jsonm_value_head(p: JsonmParser, depth: i64) -> JsonmHead {
+    if depth > 512 {
+        p.failed = true;
+        return JsonmHead { p: p, b: 0 - 1 };
+    };
+    p = jsonm_skip(p);
+    if p.failed { return JsonmHead { p: p, b: 0 - 1 }; };
+    let b: i64 = jsonm_byte(p, p.pos);
+    if b < 0 {
+        p.failed = true;
+        return JsonmHead { p: p, b: 0 - 1 };
+    };
+    return JsonmHead { p: p, b: b };
+}
+
+fn jsonm_value_dispatch(p: JsonmParser, b: i64, depth: i64) -> JsonmValue {
+    if b == 123 { return jsonm_object(p, depth); };
+    if b == 91 { return jsonm_array(p, depth); };
+    return jsonm_value_scalar(p, b);
+}
+
+fn jsonm_value(p: JsonmParser, depth: i64) -> JsonmValue {
+    let head: JsonmHead = jsonm_value_head(p, depth);
+    p = head.p;
+    let b: i64 = head.b;
+    if b < 0 {
+        return jsonm_value_of(p, JsonT::JNull);
+    };
+    return jsonm_value_dispatch(p, b, depth);
+}
+
+fn jsonm_sep(p: JsonmParser, close_b: i64) -> JsonmSep {
+    p = jsonm_skip(p);
+    let b: i64 = jsonm_byte(p, p.pos);
+    if b == 44 {
+        p.pos = p.pos + 1;
+        p = jsonm_skip(p);
+        if jsonm_peek_is(p, close_b) {
+            p.pos = p.pos + 1;
+            return JsonmSep { p: p, done: true };
+        };
+        return JsonmSep { p: p, done: false };
+    };
+    if b == close_b {
+        p.pos = p.pos + 1;
+        return JsonmSep { p: p, done: true };
+    };
+    p.failed = true;
+    return JsonmSep { p: p, done: false };
+}
+
+fn jsonm_array_items(p: JsonmParser, depth: i64, items: Vec<JsonT>) -> JsonmValue {
+    let done: bool = false;
+    while done == false && p.failed == false {
+        let r: JsonmValue = jsonm_value(p, depth + 1);
+        p = r.p;
+        if p.failed {
+            done = true;
+        } else {
+            items.push(r.value);
+            let sep: JsonmSep = jsonm_sep(p, 93);
+            p = sep.p;
+            done = sep.done;
+        };
+    }
+    if p.failed {
+        return JsonmValue { p: p, value: JsonT::JNull };
+    };
+    return JsonmValue { p: p, value: JsonT::JArray(items) };
+}
+
+fn jsonm_array(p: JsonmParser, depth: i64) -> JsonmValue {
+    p.pos = p.pos + 1;
+    p = jsonm_skip(p);
+    let items: Vec<JsonT> = Vec::new();
+    if jsonm_peek_is(p, 93) {
+        p.pos = p.pos + 1;
+        return JsonmValue { p: p, value: JsonT::JArray(items) };
+    };
+    return jsonm_array_items(p, depth, items);
+}
+
+fn jsonm_object_key(p: JsonmParser) -> JsonmStrValue {
+    p = jsonm_skip(p);
+    if jsonm_peek_is(p, 34) == false {
+        p.failed = true;
+        return JsonmStrValue { p: p, value: str_from_string("") };
+    };
+    let kr: JsonmStrValue = jsonm_string(p);
+    p = kr.p;
+    if p.failed {
+        return JsonmStrValue { p: p, value: str_from_string("") };
+    };
+    p = jsonm_skip(p);
+    if jsonm_peek_is(p, 58) == false {
+        p.failed = true;
+        return JsonmStrValue { p: p, value: str_from_string("") };
+    };
+    p.pos = p.pos + 1;
+    return JsonmStrValue { p: p, value: kr.value };
+}
+
+fn jsonm_field_fail(p: JsonmParser) -> JsonmFieldResult {
+    return JsonmFieldResult {
+        p: p,
+        field: JsonTField { key: str_from_string(""), value: JsonT::JNull },
+        ok: false,
+    };
+}
+
+fn jsonm_object_field_value(p: JsonmParser, depth: i64, key: Str) -> JsonmFieldResult {
+    let vr: JsonmValue = jsonm_value(p, depth + 1);
+    p = vr.p;
+    if p.failed {
+        return jsonm_field_fail(p);
+    };
+    return JsonmFieldResult {
+        p: p,
+        field: JsonTField { key: key, value: vr.value },
+        ok: true,
+    };
+}
+
+fn jsonm_object_field(p: JsonmParser, depth: i64) -> JsonmFieldResult {
+    let kr: JsonmStrValue = jsonm_object_key(p);
+    p = kr.p;
+    if p.failed {
+        return jsonm_field_fail(p);
+    };
+    return jsonm_object_field_value(p, depth, kr.value);
+}
+
+fn jsonm_object_fields(p: JsonmParser, depth: i64, fields: Vec<JsonTField>) -> JsonmValue {
+    let done: bool = false;
+    let failed: bool = false;
+    while done == false && failed == false {
+        let fr: JsonmFieldResult = jsonm_object_field(p, depth);
+        p = fr.p;
+        if fr.ok == false {
+            failed = true;
+            done = true;
+        } else {
+            fields.push(fr.field);
+            let sep: JsonmSep = jsonm_sep(p, 125);
+            p = sep.p;
+            done = sep.done;
+        };
+    }
+    if failed {
+        return JsonmValue { p: p, value: JsonT::JNull };
+    };
+    return JsonmValue { p: p, value: JsonT::JObject(jsonm_dedup_fields(fields)) };
+}
+
+fn jsonm_object(p: JsonmParser, depth: i64) -> JsonmValue {
+    p.pos = p.pos + 1;
+    p = jsonm_skip(p);
+    let fields: Vec<JsonTField> = Vec::new();
+    if jsonm_peek_is(p, 125) {
+        p.pos = p.pos + 1;
+        return JsonmValue { p: p, value: JsonT::JObject(fields) };
+    };
+    return jsonm_object_fields(p, depth, fields);
+}
+
+fn jsonm_parse_tail_ok(p: JsonmParser, input_len: u64) -> bool {
+    if p.failed { return false; };
+    p = jsonm_skip(p);
+    if p.failed { return false; };
+    return p.pos == input_len;
+}
+
+fn jsonm_parse_finish(p: JsonmParser, value: JsonT, input_len: u64) -> Option<JsonT> {
+    if jsonm_parse_tail_ok(p, input_len) {
+        return Some(value);
+    };
+    return None;
+}
+
+fn jsonm_parse(input: Str) -> Option<JsonT> {
+    let p: JsonmParser = JsonmParser { input: input, pos: 0, failed: false };
+    let r: JsonmValue = jsonm_value(p, 0);
+    return jsonm_parse_finish(r.p, r.value, input.len);
+}
+
+fn jsonm_hex_lower(n: i64) -> u8 {
+    if n < 10 { return (48 + n) as u8; };
+    return (87 + n) as u8;
+}
+
+fn jsonm_escape_ctrl(out: Vec<u8>, c: i64) -> Vec<u8> {
+    out.push(92);
+    out.push(117);
+    out.push(48);
+    out.push(48);
+    out.push(jsonm_hex_lower(c >> 4));
+    out.push(jsonm_hex_lower(c & 15));
+    return out;
+}
+
+fn jsonm_escape_byte(out: Vec<u8>, c: i64) -> Vec<u8> {
+    if c == 34 { out.push(92); out.push(34); return out; };
+    if c == 92 { out.push(92); out.push(92); return out; };
+    if c == 10 { out.push(92); out.push(110); return out; };
+    if c == 13 { out.push(92); out.push(114); return out; };
+    if c == 9 { out.push(92); out.push(116); return out; };
+    if c == 8 { out.push(92); out.push(98); return out; };
+    if c == 12 { out.push(92); out.push(102); return out; };
+    if c < 32 { return jsonm_escape_ctrl(out, c); };
+    out.push(c as u8);
+    return out;
+}
+
+fn jsonm_escape_into(out: Vec<u8>, s: Str) -> Vec<u8> {
+    out.push(34);
+    let i: u64 = 0;
+    while i < s.len {
+        out = jsonm_escape_byte(out, str_byte(s, i));
+        i = i + 1;
+    }
+    out.push(34);
+    return out;
+}
+
+fn jsonm_write(j: &JsonT, out: Vec<u8>) -> Vec<u8> {
+    return match j {
+        JsonT::JNull => { jsonm_write_lit(out, "null") },
+        JsonT::JBool(b) => {
+            if b { jsonm_write_lit(out, "true") } else { jsonm_write_lit(out, "false") }
+        },
+        JsonT::JNumber(raw) => { jsonm_write_str(out, raw) },
+        JsonT::JString(s) => { jsonm_escape_into(out, s) },
+        JsonT::JArray(items) => { jsonm_write_array(&items, out) },
+        JsonT::JObject(fields) => { jsonm_write_object(&fields, out) }
+    };
+}
+
+fn jsonm_write_lit(out: Vec<u8>, lit: string) -> Vec<u8> {
+    return jsonm_write_str(out, str_from_string(lit));
+}
+
+fn jsonm_write_str(out: Vec<u8>, s: Str) -> Vec<u8> {
+    let i: u64 = 0;
+    while i < s.len {
+        out.push(str_byte(s, i) as u8);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn jsonm_write_array(items: &Vec<JsonT>, out: Vec<u8>) -> Vec<u8> {
+    out.push(91);
+    let i: i64 = 0;
+    while i < len(items) {
+        if i > 0 { out.push(44); };
+        out = jsonm_write(&items[i], out);
+        i = i + 1;
+    }
+    out.push(93);
+    return out;
+}
+
+fn jsonm_write_object(fields: &Vec<JsonTField>, out: Vec<u8>) -> Vec<u8> {
+    out.push(123);
+    let i: i64 = 0;
+    while i < len(fields) {
+        if i > 0 { out.push(44); };
+        out = jsonm_escape_into(out, fields[i].key);
+        out.push(58);
+        out = jsonm_write(&fields[i].value, out);
+        i = i + 1;
+    }
+    out.push(125);
+    return out;
+}
+
+fn jsonm_to_string(j: &JsonT) -> Str {
+    return str_from_vec(jsonm_write(j, Vec::new()));
+}
+
+fn jval_some_field(f: &JField) -> Option<JVal> {
+    return Some(jval_clone(&f.value));
+}
+
+fn json_value_some_field(f: &JsonValueField) -> Option<JsonValue> {
+    return Some(json_value_clone(&f.value));
+}
+
+fn jsonb_some_field(f: &JsonBField) -> Option<JsonB> {
+    return Some(jsonb_clone(&f.value));
+}
+
+fn jsone_some_field(f: &JsonEPair) -> Option<JsonE> {
+    return Some(jsone_clone(&f.value));
+}
+
+// Deep copies for the find faces: find returns an owned value, so
+// the borrowed field payload is cloned (native shallow copies of
+// borrowed aggregates alias their Vec payloads; see G38/G42).
+fn json_t_clone_items(items: &Vec<JsonT>) -> Vec<JsonT> {
+    let out: Vec<JsonT> = Vec::new();
+    let i: i64 = 0;
+    while i < len(items) {
+        out.push(json_t_clone(&items[i]));
+        i = i + 1;
+    }
+    return out;
+}
+
+fn json_t_clone_fields(fields: &Vec<JsonTField>) -> Vec<JsonTField> {
+    let out: Vec<JsonTField> = Vec::new();
+    let i: i64 = 0;
+    while i < len(fields) {
+        out.push(JsonTField { key: fields[i].key, value: json_t_clone(&fields[i].value) });
+        i = i + 1;
+    }
+    return out;
+}
+
+fn json_t_clone(j: &JsonT) -> JsonT {
+    return match j {
+        JsonT::JNull => { JsonT::JNull },
+        JsonT::JBool(b) => { JsonT::JBool(b) },
+        JsonT::JNumber(s) => { JsonT::JNumber(s) },
+        JsonT::JString(s) => { JsonT::JString(s) },
+        JsonT::JArray(items) => {
+            let its: Vec<JsonT> = items;
+            JsonT::JArray(json_t_clone_items(&its))
+        },
+        JsonT::JObject(fields) => {
+            let fs: Vec<JsonTField> = fields;
+            JsonT::JObject(json_t_clone_fields(&fs))
+        }
+    };
+}
+
+fn json_value_clone_items(items: &Vec<JsonValue>) -> Vec<JsonValue> {
+    let out: Vec<JsonValue> = Vec::new();
+    let i: i64 = 0;
+    while i < len(items) {
+        out.push(json_value_clone(&items[i]));
+        i = i + 1;
+    }
+    return out;
+}
+
+fn json_value_clone_fields(fields: &Vec<JsonValueField>) -> Vec<JsonValueField> {
+    let out: Vec<JsonValueField> = Vec::new();
+    let i: i64 = 0;
+    while i < len(fields) {
+        out.push(JsonValueField { key: fields[i].key, value: json_value_clone(&fields[i].value) });
+        i = i + 1;
+    }
+    return out;
+}
+
+fn json_value_clone(j: &JsonValue) -> JsonValue {
+    return match j {
+        JsonValue::Null => { JsonValue::Null },
+        JsonValue::Bool(b) => { JsonValue::Bool(b) },
+        JsonValue::Number(s) => { JsonValue::Number(s) },
+        JsonValue::Text(s) => { JsonValue::Text(s) },
+        JsonValue::Array(items) => {
+            let its: Vec<JsonValue> = items;
+            JsonValue::Array(json_value_clone_items(&its))
+        },
+        JsonValue::Object(fields) => {
+            let fs: Vec<JsonValueField> = fields;
+            JsonValue::Object(json_value_clone_fields(&fs))
+        }
+    };
+}
+
+fn jsonb_clone_items(items: &Vec<JsonB>) -> Vec<JsonB> {
+    let out: Vec<JsonB> = Vec::new();
+    let i: i64 = 0;
+    while i < len(items) {
+        out.push(jsonb_clone(&items[i]));
+        i = i + 1;
+    }
+    return out;
+}
+
+fn jsonb_clone_fields(fields: &Vec<JsonBField>) -> Vec<JsonBField> {
+    let out: Vec<JsonBField> = Vec::new();
+    let i: i64 = 0;
+    while i < len(fields) {
+        out.push(JsonBField { key: fields[i].key, value: jsonb_clone(&fields[i].value) });
+        i = i + 1;
+    }
+    return out;
+}
+
+fn jsonb_clone(j: &JsonB) -> JsonB {
+    return match j {
+        JsonB::Null => { JsonB::Null },
+        JsonB::Bool(b) => { JsonB::Bool(b) },
+        JsonB::Number(s) => { JsonB::Number(s) },
+        JsonB::Text(s) => { JsonB::Text(s) },
+        JsonB::Arr(items) => {
+            let its: Vec<JsonB> = items;
+            JsonB::Arr(jsonb_clone_items(&its))
+        },
+        JsonB::Obj(fields) => {
+            let fs: Vec<JsonBField> = fields;
+            JsonB::Obj(jsonb_clone_fields(&fs))
+        }
+    };
+}
+
+fn jsone_clone_items(items: &Vec<JsonE>) -> Vec<JsonE> {
+    let out: Vec<JsonE> = Vec::new();
+    let i: i64 = 0;
+    while i < len(items) {
+        out.push(jsone_clone(&items[i]));
+        i = i + 1;
+    }
+    return out;
+}
+
+fn jsone_clone_fields(fields: &Vec<JsonEPair>) -> Vec<JsonEPair> {
+    let out: Vec<JsonEPair> = Vec::new();
+    let i: i64 = 0;
+    while i < len(fields) {
+        out.push(JsonEPair { key: fields[i].key, value: jsone_clone(&fields[i].value) });
+        i = i + 1;
+    }
+    return out;
+}
+
+fn jsone_clone(j: &JsonE) -> JsonE {
+    return match j {
+        JsonE::Null => { JsonE::Null },
+        JsonE::Bool(b) => { JsonE::Bool(b) },
+        JsonE::Number(s) => { JsonE::Number(s) },
+        JsonE::Text(s) => { JsonE::Text(s) },
+        JsonE::Arr(items) => {
+            let its: Vec<JsonE> = items;
+            JsonE::Arr(jsone_clone_items(&its))
+        },
+        JsonE::Obj(fields) => {
+            let fs: Vec<JsonEPair> = fields;
+            JsonE::Obj(jsone_clone_fields(&fs))
+        }
+    };
+}
+
+fn json_t_as_string(value: &JsonT) -> Option<Str> {
+    return json_as_string(value);
+}

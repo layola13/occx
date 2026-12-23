@@ -8,3 +8,4 @@ sqrequest/sqrequest
 *.cmx
 *.o
 test_spawn-diag.log
+sla/crates/tui_message/tests/work/

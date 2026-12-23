@@ -1,0 +1,4 @@
+name = "json"
+deps = ["str_util", "float_bits_util"]
+entry = "src/json.sla"
+oracle = "lib/json.ml (value faces + find/as_*; parser/printer/equality land with the full json slice)"

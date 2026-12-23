@@ -1,0 +1,297 @@
+// Fs_util -- SLA port of lib/fs_util.ml (FSUtil safe-read / resolve
+// fallbacks). The pure decision core is behavior-equivalent:
+// NotFound and access-denied (PermissionDenied, or Unknown+EPERM)
+// recover; every other failure is fatal with the original message
+// text. Host effects (cwd, realpath, readFile, stat) and OCaml
+// callback parameters cannot be represented directly in SLA yet
+// (GAPS.md G10), so callers supply the host outcome for the prepared
+// path; *_exn forms panic with a code because SLA panics carry no
+// message (G3), while the Result forms carry the exact text.
+@import "../../str_util/src/str_util.sla"
+
+struct FsFailure {
+    tag: Str,
+    code: Option<Str>,
+    method_name: Str,
+    path: Str,
+}
+
+enum FsStrOutcome {
+    Ok(Str),
+    Failed(FsFailure),
+}
+
+enum FsBoolOutcome {
+    Ok(bool),
+    Failed(FsFailure),
+}
+
+fn fs_failure_new(tag: Str, code: Option<Str>, method_name: Str, path: Str) -> FsFailure {
+    return FsFailure { tag: tag, code: code, method_name: method_name, path: path };
+}
+
+fn fs_is_access_denied(failure: FsFailure) -> bool {
+    if str_equal(failure.tag, str_from_string("PermissionDenied")) { return true; };
+    if !str_equal(failure.tag, str_from_string("Unknown")) { return false; };
+    return match failure.code {
+        Some(code) => { str_equal(code, str_from_string("EPERM")) },
+        None => { false }
+    };
+}
+
+fn fs_recoverable(failure: FsFailure) -> bool {
+    if str_equal(failure.tag, str_from_string("NotFound")) { return true; };
+    return fs_is_access_denied(failure);
+}
+
+fn fs_segment(path: Str, start: u64, end: u64) -> Str {
+    return str_sub(path, start, end - start);
+}
+
+fn fs_join_segments(segments: Vec<Str>) -> Str {
+    let out: Str = str_from_string("/");
+    let i: i64 = 0;
+    while i < len(segments) {
+        if i > 0 { out = str_cat(out, str_from_string("/")); };
+        out = str_cat(out, segments[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+// path.resolve for the host (posix) platform, with the working
+// directory supplied explicitly (Sys.getcwd is a host effect, G10).
+fn fs_path_resolve_from(cwd: Str, path: Str) -> Str {
+    let absolute: bool = path.len > 0 && str_byte(path, 0) == 47;
+    let full: Str = path;
+    if !absolute {
+        full = str_cat(str_cat(cwd, str_from_string("/")), path);
+    };
+    let segments: Vec<Str> = Vec::new();
+    let start: u64 = 0;
+    let i: u64 = 0;
+    while i <= full.len {
+        if i == full.len || str_byte(full, i) == 47 {
+            let segment: Str = fs_segment(full, start, i);
+            if segment.len == 0 || str_equal(segment, str_from_string(".")) {
+            } else if str_equal(segment, str_from_string("..")) {
+                if len(segments) > 0 {
+                    let dropped: Str = segments.pop().unwrap();
+                };
+            } else {
+                segments.push(segment);
+            };
+            start = i + 1;
+        };
+        i = i + 1;
+    }
+    return fs_join_segments(segments);
+}
+
+// Host cwd is unavailable in the SLA subset (G10); this stub traps
+// loudly instead of silently resolving against a wrong directory.
+fn fs_path_resolve_host_stub(path: Str) -> Str {
+    panic(9201);
+    return path;
+}
+
+fn fs_lowercase_ascii(s: Str) -> Str {
+    let out: Vec<u8> = Vec::new();
+    let i: u64 = 0;
+    while i < s.len {
+        let b: i64 = str_byte(s, i);
+        if b >= 65 && b <= 90 { b = b + 32; };
+        out.push(b as u8);
+        i = i + 1;
+    }
+    return str_from_vec(out);
+}
+
+fn fs_resolve_fatal_message(failure: FsFailure) -> Str {
+    let message: Str = str_cat(
+        str_from_string("Filesystem operation failed: "),
+        failure.method_name
+    );
+    return match failure.code {
+        Some(code) => { str_cat(str_cat(message, str_from_string(": ")), code) },
+        None => { message }
+    };
+}
+
+// resolve, second phase: [outcome] is the host realpath result for
+// [resolved] (see fs_resolve_prepare). Err carries the exact OCaml
+// failwith text; the original raises it (orDie).
+fn fs_resolve_finish(
+    platform: Str,
+    resolved: Str,
+    outcome: FsStrOutcome
+) -> Result<Str, Str> {
+    return match outcome {
+        FsStrOutcome::Ok(real) => {
+            if str_equal(platform, str_from_string("win32"))
+                && str_equal(fs_lowercase_ascii(real), fs_lowercase_ascii(resolved)) {
+                Ok(resolved)
+            } else {
+                Ok(real)
+            }
+        },
+        FsStrOutcome::Failed(failure) => {
+            if fs_recoverable(failure) {
+                Ok(resolved)
+            } else {
+                Err(fs_resolve_fatal_message(failure))
+            }
+        }
+    };
+}
+
+fn fs_resolve_prepare(cwd: Str, input: Str) -> Str {
+    return fs_path_resolve_from(cwd, input);
+}
+
+fn fs_resolve_from(
+    platform: Str,
+    cwd: Str,
+    input: Str,
+    outcome_of_resolved: FsStrOutcome
+) -> Result<Str, Str> {
+    return fs_resolve_finish(platform, fs_resolve_prepare(cwd, input), outcome_of_resolved);
+}
+
+fn fs_resolve_finish_exn(platform: Str, resolved: Str, outcome: FsStrOutcome) -> Str {
+    let result: Result<Str, Str> = fs_resolve_finish(platform, resolved, outcome);
+    if result.is_ok() { return result.unwrap(); };
+    panic(9202);
+    return resolved;
+}
+
+// readFileStringSafe: NotFound / access-denied reads as undefined;
+// other failures propagate as Failure(tag).
+fn fs_read_file_string_safe_outcome(
+    outcome: FsStrOutcome
+) -> Result<Option<Str>, Str> {
+    return match outcome {
+        FsStrOutcome::Ok(text) => { Ok(Some(text)) },
+        FsStrOutcome::Failed(failure) => {
+            if fs_recoverable(failure) {
+                Ok(None)
+            } else {
+                Err(failure.tag)
+            }
+        }
+    };
+}
+
+fn fs_read_file_string_safe_exn(outcome: FsStrOutcome) -> Option<Str> {
+    let result: Result<Option<Str>, Str> = fs_read_file_string_safe_outcome(outcome);
+    if result.is_ok() { return result.unwrap(); };
+    panic(9203);
+    return None;
+}
+
+fn fs_exists_safe(outcome: FsBoolOutcome) -> bool {
+    return match outcome {
+        FsBoolOutcome::Ok(value) => { value },
+        FsBoolOutcome::Failed(failure) => { false }
+    };
+}
+
+fn fs_is_dir(outcome: FsStrOutcome) -> bool {
+    return match outcome {
+        FsStrOutcome::Ok(kind) => { str_equal(kind, str_from_string("Directory")) },
+        FsStrOutcome::Failed(failure) => { false }
+    };
+}
+
+fn fs_is_file(outcome: FsStrOutcome) -> bool {
+    return match outcome {
+        FsStrOutcome::Ok(kind) => { str_equal(kind, str_from_string("File")) },
+        FsStrOutcome::Failed(failure) => { false }
+    };
+}
+
+// ---- stat-follow surface (batch C merge): lstat semantics via
+// ---- read_link chain; fs_is_dir(path) renamed fs_path_is_dir to
+// ---- avoid colliding with the outcome-based fs_is_dir above.
+@import "../../filename_util/src/filename_util.sla"
+@import "sa_std/fs.sai"
+
+struct FsStat {
+    is_dir: bool,
+    is_file: bool,
+    mode: u32,
+}
+
+fn fs_lstat(path: Str) -> Option<FsStat> {
+    let handle: u64 = 0;
+    let rc: i32 = sa_std_fs_metadata(path.ptr as ptr, path.len, &handle);
+    if rc != 0 { return None; };
+    let is_dir: u8 = sa_fs_metadata_is_directory(handle);
+    let is_file: u8 = sa_fs_metadata_is_file(handle);
+    let mode: u32 = sa_fs_metadata_mode(handle);
+    sa_std_fs_metadata_free(handle);
+    return Some(FsStat { is_dir: is_dir != 0, is_file: is_file != 0, mode: mode });
+}
+
+fn fs_is_symlink(path: Str) -> bool {
+    let handle: u64 = 0;
+    let rc: i32 = sa_std_fs_metadata(path.ptr as ptr, path.len, &handle);
+    if rc != 0 { return false; };
+    let is_link: u8 = sa_fs_metadata_is_symlink(handle);
+    sa_std_fs_metadata_free(handle);
+    return is_link != 0;
+}
+
+fn fs_read_link(path: Str) -> Option<Str> {
+    let handle: u64 = 0;
+    let rc: i32 = sa_std_fs_read_link(path.ptr as ptr, path.len, &handle);
+    if rc != 0 { return None; };
+    return Some(Str { ptr: sa_fmt_buffer_data(handle) as u64, len: sa_fmt_buffer_len(handle) });
+}
+
+fn fs_stat_follow(path: Str) -> Option<FsStat> {
+    let cur: Str = path;
+    let depth: i64 = 0;
+    while true {
+        let st: Option<FsStat> = fs_lstat(cur);
+        match st {
+            None => { return None; },
+            Some(s) => {
+                if !fs_is_symlink(cur) { return Some(s); };
+            }
+        }
+        if depth >= 40 { return None; };
+        let target: Option<Str> = fs_read_link(cur);
+        match target {
+            None => { return None; },
+            Some(t) => {
+                if t.len > 0 && str_byte(t, 0) == 47 {
+                    cur = t;
+                } else {
+                    cur = filename_concat(filename_dirname(cur), t);
+                };
+            }
+        }
+        depth = depth + 1;
+    }
+    return None;
+}
+
+// Unix.stat st_kind = S_DIR, errors -> false.
+fn fs_path_is_dir(path: Str) -> bool {
+    return match fs_stat_follow(path) {
+        Some(st) => { st.is_dir },
+        None => { false }
+    };
+}
+
+// Unix.access X_OK approximation: the sa_std surface has no
+// access(2) and no getuid/getgid, so this is "stat-follow
+// succeeds and any execute bit is set" (mode & 0o111 != 0).
+// See GAPS.md G11 for the divergence class.
+fn fs_access_x_ok(path: Str) -> bool {
+    return match fs_stat_follow(path) {
+        Some(st) => { (st.mode & 73) != 0 },
+        None => { false }
+    };
+}
