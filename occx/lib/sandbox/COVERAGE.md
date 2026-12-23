@@ -1369,3 +1369,86 @@ host execution of the golden suites themselves post-hard-rule
 (fork/seccomp probes, bwrap runs, seatbelt/windows children
 OCCX-057/058), bin/main section-1 wiring (integrator),
 tree-sitter grammar compile, golden byte-verify on platform.
+
+## Round 15 (2026-12-23, transcription only, 12h hard rule)
+No network/login/dialogue testing, no debugging, no platform
+real-run (seatbelt/windows/MXC P2 semantics only, OCCX-057/058);
+minimum compile sanity only (`dune build -j 2
+--build-dir ~/.cache/occx-sandbox-r15 occx/lib/sandbox`, pass,
+TMPDIR under ~/.cache; selftest compile-checked, not run). Net
++1,558 lines .ml in this directory (1 new module 1,517 + selftest
+checks 41); STUB mentions in sandbox .ml remain 0. Only
+occx/lib/sandbox/ touched by this track; bin/main not edited
+(registration table only), no git commit/push.
+
+- codex_live_backend_service.ml (new): remaining sandbox-adjacent
+  live-backend surfaces. (1) utils/sandbox-summary:
+  summarize_permission_profile[_category] executable over projected
+  entries (disabled/external early returns without network suffix,
+  full-disk-write label pick, workspace/other/tmpdir/slash-tmp
+  flags, opaque-cwd arm, writable-roots list order workdir,/tmp,
+  $TMPDIR,extra roots, custom/read-only arms) + 14 test goldens
+  (executor/UNC/drive/case-differing roots, opaque subpath).
+  (2) core/src/sandboxing/mod.rs: ExecRequest::new defaults,
+  direct_command token/no-program gates, prepare_local order
+  (override stamped after transform), from_sandbox_exec_request
+  first-failure order + wording + 900-token overrides truncation +
+  env insertions (network-disabled, macos-cfg seatbelt), execute
+  delegation/dropped exec_server fields. (3) cli debug_sandbox
+  live arms: entry matrix (seatbelt macos-only wording, linux
+  transparent-tcp, windows), ManagedRequirementsMode,
+  includes_managed_requirements, base-profile External->read_only
+  downgrade + disabled/disable-network bail + rebuild rule,
+  transparent-tcp OR/gates, backend selection incl. windows
+  session divert/MXC-first/off-windows bail, sandbox_exe source,
+  25-step start order (credential stderr silent exit 1, statsig
+  gate, proxy/credential gates, transform field assembly level
+  Disabled), spawn-child env/piped/kill_on_drop, wait_and_exit
+  order + denial report format, windows session request fields.
+  (4) seatbelt denial logger (P2): log-stream predicate/argv,
+  best-effort new, finish empty-pid early return (log not killed),
+  parse_message executable (non-greedy name, i32 pid), dedup
+  collect. (5) pid_tracker (P2): root<=0 None, stop ident 1,
+  events cap 32, child-list capacity growth, kill-0/EPERM alive,
+  watch ESRCH/other, add_pid_watch recursion rules,
+  track_descendants loop order. (6) cloud_config bootstrap gate +
+  steps (no credential values), two-pass config load (append
+  default_permissions, legacy sandbox_mode, else rebuild
+  ReadOnly, MXC requirement validation both builds).
+  (7) windows-sandbox-service (P2): run-mode parse (debug-only
+  foreground, verbatim errors), off-windows wording, ipc
+  constants (4096/512/5s/pipe access), response error truncation
+  executable, validate_request executable (size/one-frame/version/
+  home/refresh/port normalize/listener subset, verbatim wording),
+  machine_policy validate_requirements executable (elevated,
+  network-disabled, local-binding, required/unclassified ports) +
+  refresh short-circuit + contexts, uninstall clean policy,
+  home pinning order/dirs (3 registered/4 legacy)/wordings,
+  installation record (marker, 5s lock, restored-home decision),
+  SCM event ids/status order/fatal-reason mapping, ipc run loop +
+  write-response 1s/10ms timing. (8) tree-sitter grammar table:
+  pins 0.25.10/0.25/=0.26.4, bash/powershell allowlist rows over
+  round-7 tables, bash parse consumption steps; bin/main
+  section-1 registration for debug-sandbox arms + helper re-entry.
+  (9) crate goldens registry for round-15 test files + aggregate
+  goldens_hold. Reuse: Codex_sandbox_manager sandbox_type,
+  Codex_platform_host host_platform/first_failure,
+  Codex_shell_lowering allowlists, Codex_crate_goldens_live host
+  classification; ococ checked -- no sandbox-summary/debug-
+  sandbox/windows-service/denial-logger code to carry over
+  (pty/tool_bash opencode semantics, CONTRACT section 6), noted
+  in module header.
+- codex_sandbox_selftest.ml: pure round-15 checks appended
+  (compile-checked only this round).
+- dune: codex_live_backend_service added to codex_sandbox modules.
+
+Remaining registered wiring (not sandbox transcription):
+host execution of the arms above (debug-sandbox child spawn,
+seatbelt log stream/kqueue OCCX-057, Windows service SCM/pipe/
+impersonation + MXC OCCX-058), bin/main section-1 + `codex
+sandbox` CLI wiring (integrator; registration in
+codex_live_backend_service section 8), tree-sitter C grammar
+compile + parser.c table extraction execution, windows-sandbox-
+service package_lifecycle/registered_runtime/provisioning bodies
+beyond the decision surfaces above, golden byte-verify on
+platform post-hard-rule.

@@ -1197,6 +1197,47 @@ let () =
     (Codex_crate_goldens_live.windows_temp_write_roots
        Codex_crate_goldens_live.Access_deny
      = []);
+  check "round15 live backend service goldens"
+    Codex_live_backend_service.round15_goldens_hold;
+  check "round15 summary goldens"
+    Codex_live_backend_service.summary_goldens_hold;
+  check "round15 debug backend matrix"
+    (Codex_live_backend_service.debug_backend_decision
+       ~platform:Codex_platform_host.Host_windows
+       ~kind:Codex_live_backend_service.Dbg_windows
+       ~enforcement:Codex_live_backend_service.De_managed
+       ~transparent_tcp:false ~windows_use_mxc:true
+     = Codex_live_backend_service.Dbo_backend
+         Codex_sandbox_manager.Windows_mxc
+     && Codex_live_backend_service.debug_backend_decision
+          ~platform:Codex_platform_host.Host_linux
+          ~kind:Codex_live_backend_service.Dbg_windows
+          ~enforcement:Codex_live_backend_service.De_managed
+          ~transparent_tcp:false ~windows_use_mxc:false
+        = Codex_live_backend_service.Dbo_bail_windows_only);
+  check "round15 service request validation"
+    (match
+       Codex_live_backend_service.validate_service_request
+         {
+           Codex_live_backend_service.sr_byte_len = 100;
+           sr_frame =
+             Some (1, Codex_live_backend_service.Req_provision_sandbox);
+           sr_trailing_bytes = false;
+           sr_protocol_version = 1;
+           sr_codex_home = "C:\\Users\\test\\.codex";
+           sr_registered_core = false;
+           sr_refresh_only = true;
+           sr_proxy_ports = [ 8080 ];
+           sr_http_ports = [ 8080 ];
+           sr_socks_ports = [];
+         }
+     with
+     | Codex_live_backend_service.Sro_error _ -> true
+     | _ -> false);
+  check "round15 denial parse"
+    (Codex_live_backend_service.parse_denial_message
+       "Sandbox: my proc(42) deny(1) mach-lookup com.apple.x"
+     = Some (42, "my proc", "mach-lookup com.apple.x"));
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1
