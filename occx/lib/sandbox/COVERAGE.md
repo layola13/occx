@@ -2537,3 +2537,127 @@ re-checked every round.
 | 317 | managed proxy routing dedicated versus shared ingress | sandboxing/src/windows.rs | codex_windows_service_runtime_contract |
 | 318 | spawn process windows arm order and tty finish | sandboxing/src/spawn.rs | codex_windows_service_runtime_contract |
 | 319 | filename naming scan resident semantic names | occx/lib/sandbox/COVERAGE.md | codex_windows_stable_ingress_goldens |
+
+## Round 24 (2026-12-23, transcription only, 12h hard rule)
+No network/login/dialogue testing, no debugging, no platform
+real-run, no dune build this round (parent directive), no
+differential check executed (registry extension below is
+registration only, verdict not-run). Net +2,507 lines .ml in
+this directory (2 new modules 1,290 + 1,209, selftest checks
++8; dune modules +2); STUB mentions in sandbox .ml remain 0.
+Only occx/lib/sandbox/ touched; no git commit/push. New files
+are each <= 2000 lines. Filename naming scan re-checked
+(entries 339/359): 58 sandbox module filenames, all true
+semantic class/module names, no round/serial/index or
+non-semantic suffix.
+
+- codex_aws_sigv4_signing.ml (new): the registered AWS SigV4
+  executor body -- network-proxy/src/aws_sigv4.rs (656):
+  ProxySecretSource validate/resolve (env name shape, absolute
+  file path, empty/64KiB bound), AwsSigV4Config validate order
+  (placeholder/region/service/port/body-limit/sources) +
+  compile resolve order + provider name, signer Debug
+  non-exhaustive shape, authorization_keys (both AWS4
+  algorithms), unsupported_signing_headers (framing/eventstream/
+  trailer/aws-chunked/STREAMING-), preserve_signing_headers
+  Connection hop rule, guest placeholder overlap validation,
+  snapshot_env_keys gate, mask_local_aws_env selection/
+  ambiguity/token arms + mask_local_aws_text, plan validation
+  order (presigned query, preserved keys, selection-or-None,
+  field set, signature/date/scope, signed-header list,
+  payload-hash/aoss), sign preparation order (HTTPS origin,
+  unsigned vs buffered body + 30s/16MiB bounds, connection
+  headers, cookie join, S3-family settings, payload-hash
+  header, sensitive instruction headers, body-budget retain),
+  plus the aws-sigv4 crate canonical request / string-to-sign /
+  HMAC signing-key derivation under those settings and
+  aws_sigv4_tests.rs (370) goldens (6 tests, IAM vector,
+  payload hash). Reuse: Codex_linux_helper_mounts.sha256_hex,
+  Codex_network_proxy_request_policy framing predicates +
+  header shape; ococ has no AWS signing equivalent. Verbatim
+  copy: error wordings, bounds, header/env names, dummy
+  placeholder constants, test vectors; no real credential
+  value (resolvers injected).
+- codex_shell_snapshot_literals.ml (new): the registered
+  shell_snapshot_literals decoder body --
+  shell-command/src/shell_snapshot_literals.rs (715): Quoting
+  deferred modes, bash-backed-sh header promotion, snapshot +
+  LegacyBash passes, rcquotes flip tracking, backtick
+  escape-layer removal + deferred reparse, heredoc quoted/
+  strip-tabs segment decoding across expansions, declaration
+  resolution through noglob/time/builtin/command, alias and
+  bash array-initializer reparse with dynamic-placeholder
+  splice, zsh continuation-gap joining, adjacent static-piece
+  joining, literal_word_bytes dispatch, decode_ansi_c_bytes
+  (zsh control/meta modifiers, bash \c and extended UTF-8,
+  legacy-bash unicode retention). try_parse_shell tree-sitter
+  binding is the injected CST seam. Reuse:
+  Codex_seccomp_domain_policy.shlex_split_exact,
+  Codex_shell_snapshot header shape; ococ has no literal
+  decoder. Verbatim copy: escape tables, placeholder spelling,
+  prefix sets, fail-closed arms.
+- codex_sandbox_selftest.ml: pure round-24 checks appended
+  (not compiled or run this round).
+- dune: codex_aws_sigv4_signing + codex_shell_snapshot_literals
+  added to codex_sandbox modules.
+
+Remaining registered wiring (not sandbox transcription):
+executing the differential registry (1-359) post-hard-rule
+(Linux probes; seatbelt OCCX-057 and windows/MXC OCCX-058 on
+platform), integrator sync of out-of-directory renamed-module
+references, bin/main + `codex sandbox` CLI wiring
+(integrator), credential-broker live table / regex engine /
+MITM executor bodies (network-proxy track, OCCX-054/067),
+tree-sitter grammar binding behind the CST seam above,
+apply-patch/file-system crates (tools track, not sandbox).
+
+## Differential-loop scan registry extension (round 24)
+Entries 320-359 extend the registry (1-319). Registration
+only, verdict not-run; entries 339/359 are the resident
+filename-naming scan, re-checked every round. Executable
+copies: codex_aws_sigv4_signing.differential_surfaces_aws_sigv4
+(320-339), codex_shell_snapshot_literals
+.differential_surfaces_snapshot_literals (340-359).
+
+| # | surface | upstream | occx module |
+|---|---|---|---|
+| 320 | proxy secret source validate env file shapes | network-proxy/src/aws_sigv4.rs | codex_aws_sigv4_signing |
+| 321 | proxy secret resolve empty 64kib bound | network-proxy/src/aws_sigv4.rs | codex_aws_sigv4_signing |
+| 322 | aws config validate placeholder region service order | network-proxy/src/aws_sigv4.rs | codex_aws_sigv4_signing |
+| 323 | aws config compile resolve order provider name | network-proxy/src/aws_sigv4.rs | codex_aws_sigv4_signing |
+| 324 | authorization keys algorithms credential scope | network-proxy/src/aws_sigv4.rs | codex_aws_sigv4_signing |
+| 325 | unsupported signing headers streaming trailer chunked | network-proxy/src/aws_sigv4.rs | codex_aws_sigv4_signing |
+| 326 | preserve signing headers connection hop removal | network-proxy/src/aws_sigv4.rs | codex_aws_sigv4_signing |
+| 327 | guest placeholders overlap real credential refusal | network-proxy/src/aws_sigv4.rs | codex_aws_sigv4_signing |
+| 328 | snapshot env keys dummy secret ca bundle gate | network-proxy/src/aws_sigv4.rs | codex_aws_sigv4_signing |
+| 329 | mask local aws env selection ambiguity token arms | network-proxy/src/aws_sigv4.rs | codex_aws_sigv4_signing |
+| 330 | mask local aws text placeholder dummy replacement | network-proxy/src/aws_sigv4.rs | codex_aws_sigv4_signing |
+| 331 | plan presigned credential query refusal | network-proxy/src/aws_sigv4.rs | codex_aws_sigv4_signing |
+| 332 | plan authorization fields signature date scope | network-proxy/src/aws_sigv4.rs | codex_aws_sigv4_signing |
+| 333 | plan signed header list sorted host date token | network-proxy/src/aws_sigv4.rs | codex_aws_sigv4_signing |
+| 334 | plan payload hash ambiguity aoss unsigned refusal | network-proxy/src/aws_sigv4.rs | codex_aws_sigv4_signing |
+| 335 | canonical request query sort s3 encoded path | network-proxy/src/aws_sigv4_tests.rs | codex_aws_sigv4_signing |
+| 336 | iam published signature vector authorization | network-proxy/src/aws_sigv4_tests.rs | codex_aws_sigv4_signing |
+| 337 | sign payload hash cookie join sensitive headers | network-proxy/src/aws_sigv4_tests.rs | codex_aws_sigv4_signing |
+| 338 | sign transport port streaming body overflow rejects | network-proxy/src/aws_sigv4_tests.rs | codex_aws_sigv4_signing |
+| 339 | filename naming scan resident semantic names | occx/lib/sandbox/COVERAGE.md | codex_aws_sigv4_signing |
+| 340 | quoting deferred modes bash sh zsh selection | shell-command/src/shell_snapshot_literals.rs | codex_shell_snapshot_literals |
+| 341 | bash backed sh header promotion literal words | shell-command/src/shell_snapshot_literals.rs | codex_shell_snapshot_literals |
+| 342 | rcquotes setopt unsetopt quoting flip order | shell-command/src/shell_snapshot_literals.rs | codex_shell_snapshot_literals |
+| 343 | backtick escape layer removal double quote context | shell-command/src/shell_snapshot_literals.rs | codex_shell_snapshot_literals |
+| 344 | heredoc quoted delimiter static segment decode | shell-command/src/shell_snapshot_literals.rs | codex_shell_snapshot_literals |
+| 345 | heredoc strip tabs expansion boundary segments | shell-command/src/shell_snapshot_literals.rs | codex_shell_snapshot_literals |
+| 346 | declaration name noglob time builtin command prefixes | shell-command/src/shell_snapshot_literals.rs | codex_shell_snapshot_literals |
+| 347 | alias body deferred reparse checked once per mode | shell-command/src/shell_snapshot_literals.rs | codex_shell_snapshot_literals |
+| 348 | bash array initializer placeholder splice reparse | shell-command/src/shell_snapshot_literals.rs | codex_shell_snapshot_literals |
+| 349 | zsh continuation gap command word joining | shell-command/src/shell_snapshot_literals.rs | codex_shell_snapshot_literals |
+| 350 | adjacent static pieces never join across expansion | shell-command/src/shell_snapshot_literals.rs | codex_shell_snapshot_literals |
+| 351 | literal word bytes node kind dispatch shlex single | shell-command/src/shell_snapshot_literals.rs | codex_shell_snapshot_literals |
+| 352 | rcquotes adjacent raw strings apostrophe splice | shell-command/src/shell_snapshot_literals.rs | codex_shell_snapshot_literals |
+| 353 | zsh dollar string literal prefix retention | shell-command/src/shell_snapshot_literals.rs | codex_shell_snapshot_literals |
+| 354 | ansi c escape table control meta modifiers | shell-command/src/shell_snapshot_literals.rs | codex_shell_snapshot_literals |
+| 355 | ansi c octal hex unicode digit bounds | shell-command/src/shell_snapshot_literals.rs | codex_shell_snapshot_literals |
+| 356 | bash extended utf8 surrogate five six byte emission | shell-command/src/shell_snapshot_literals.rs | codex_shell_snapshot_literals |
+| 357 | legacy bash unicode escape literal retention | shell-command/src/shell_snapshot_literals.rs | codex_shell_snapshot_literals |
+| 358 | zsh trailing backslash ansi c refusal | shell-command/src/shell_snapshot_literals.rs | codex_shell_snapshot_literals |
+| 359 | filename naming scan resident semantic names | occx/lib/sandbox/COVERAGE.md | codex_shell_snapshot_literals |

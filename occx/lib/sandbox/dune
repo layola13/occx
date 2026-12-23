@@ -26,7 +26,8 @@
   codex_shell_snapshot codex_network_proxy_request_policy
   codex_credential_broker_policy codex_proxy_upstream_policy
   codex_windows_stable_ingress_goldens
-  codex_windows_service_runtime_contract)
+  codex_windows_service_runtime_contract codex_aws_sigv4_signing
+  codex_shell_snapshot_literals)
  (libraries unix)
  (foreign_stubs
   (language c)

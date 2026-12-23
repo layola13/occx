@@ -1337,6 +1337,14 @@ let () =
      && Codex_windows_stable_ingress_goldens.filename_naming_scan_hold);
   check "windows service runtime contract"
     Codex_windows_service_runtime_contract.windows_service_runtime_hold;
+  check "aws sigv4 signing + scan 320-339"
+    (Codex_aws_sigv4_signing.aws_sigv4_signing_hold
+     && Codex_aws_sigv4_signing.differential_aws_sigv4_count = 20);
+  check "shell snapshot literals + scan 340-359"
+    (Codex_shell_snapshot_literals.shell_snapshot_literals_hold
+     && Codex_shell_snapshot_literals
+          .differential_snapshot_literals_count
+        = 20);
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1
