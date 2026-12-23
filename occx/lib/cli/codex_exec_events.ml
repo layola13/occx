@@ -5,10 +5,18 @@
    field order follows the Rust struct declaration order, matching
    serde_json output for these types.
 
-   STUB: WebSearchItem.action (codex_protocol::models::WebSearchAction)
-   and McpToolCallItem arguments/result payloads are carried as raw
-   JSON strings until the protocol types land (OCCX-007); AgentMessage
-   phase is the wire string of MessagePhase. *)
+   WebSearchItem.action is the typed WebSearchAction of
+   codex-rs/protocol/src/models.rs (serde tag = "type", snake_case,
+   #[serde(other)] Other); McpToolCallItem arguments/result carry
+   serde_json::Value payloads (exec_events.rs McpToolCallItemResult:
+   content / _meta / structured_content), represented by the
+   json_value type below with a lossless parser/serializer (numbers
+   keep their source spelling, object order preserved).  AgentMessage
+   phase is the wire string of MessagePhase.
+
+   Reuse note (ococ): ococ lib/json.ml is an opencode-shaped JSON
+   helper; the wire shapes here are codex's, so the small Value type
+   is transcribed fresh (serde_json::Value semantics). *)
 
 type usage = {
   input_tokens : int64;
@@ -77,6 +85,30 @@ type error_severity = Warning
 
 type todo_item = { text : string; completed : bool }
 
+(* serde_json::Value (JsonValue in exec_events.rs). *)
+type json_value =
+  | Json_null
+  | Json_bool of bool
+  | Json_number of string (* source spelling, serde Number *)
+  | Json_string of string
+  | Json_array of json_value list
+  | Json_object of (string * json_value) list
+
+(* codex_protocol::models::WebSearchAction (protocol/src/models.rs). *)
+type web_search_action =
+  | Search of { query : string option; queries : string list option }
+  | Open_page of { url : string option }
+  | Find_in_page of { url : string option; pattern : string option }
+  | Other_action (* #[serde(other)] *)
+
+(* exec_events.rs McpToolCallItemResult: _meta skipped when absent,
+   structured_content always serialized (null when absent). *)
+type mcp_tool_call_item_result = {
+  content : json_value list;
+  meta : json_value option;
+  structured_content : json_value option;
+}
+
 type thread_item_details =
   | Agent_message of { text : string; phase : string option }
   | Reasoning of { text : string }
@@ -93,9 +125,9 @@ type thread_item_details =
   | Mcp_tool_call of {
       server : string;
       tool : string;
-      arguments_json : string; (* STUB: raw JSON, see header *)
+      arguments : json_value; (* #[serde(default)] upstream *)
       progress : string option;
-      result_json : string option; (* STUB: McpToolCallItemResult *)
+      result : mcp_tool_call_item_result option;
       error_message : string option;
       status : mcp_tool_call_status;
     }
@@ -114,8 +146,8 @@ type thread_item_details =
   | Web_search of {
       call_id : string;
       query : string;
-      action_json : string; (* STUB: WebSearchAction, see header *)
-      results_json : string option;
+      action : web_search_action;
+      results : json_value list option;
     }
   | Todo_list of { items : todo_item list }
   | Error_item of { message : string; severity : error_severity option }
@@ -225,6 +257,293 @@ let agent_status_str = function
   | Shutdown -> "shutdown"
   | Not_found -> "not_found"
 
+let rec json_value_json = function
+  | Json_null -> "null"
+  | Json_bool b -> bool b
+  | Json_number n -> n
+  | Json_string s -> str s
+  | Json_array xs -> arr (List.map json_value_json xs)
+  | Json_object fields ->
+      obj (List.map (fun (k, v) -> (k, json_value_json v)) fields)
+
+let web_search_action_json = function
+  | Search { query; queries } ->
+      obj
+        ([ ("type", str "search") ]
+        @ (match query with Some q -> [ ("query", str q) ] | None -> [])
+        @
+        match queries with
+        | Some qs -> [ ("queries", arr (List.map str qs)) ]
+        | None -> [])
+  | Open_page { url } ->
+      obj
+        ([ ("type", str "open_page") ]
+        @ match url with Some u -> [ ("url", str u) ] | None -> [])
+  | Find_in_page { url; pattern } ->
+      obj
+        ([ ("type", str "find_in_page") ]
+        @ (match url with Some u -> [ ("url", str u) ] | None -> [])
+        @ match pattern with Some p -> [ ("pattern", str p) ] | None -> [])
+  | Other_action -> obj [ ("type", str "other") ]
+
+let mcp_result_json r =
+  obj
+    ([ ("content", arr (List.map json_value_json r.content)) ]
+    @ (match r.meta with
+      | Some m -> [ ("_meta", json_value_json m) ]
+      | None -> [])
+    @ [
+        ( "structured_content",
+          match r.structured_content with
+          | Some v -> json_value_json v
+          | None -> "null" );
+      ])
+
+(* Lossless JSON parser for integrator-supplied payloads
+   (serde_json::from_str error surface is reduced to a message with
+   the byte offset; upstream wording is serde_json's). *)
+let json_value_of_string input =
+  let n = String.length input in
+  let pos = ref 0 in
+  let fail msg =
+    raise (Failure (Printf.sprintf "%s at position %d" msg !pos))
+  in
+  let peek () = if !pos < n then Some input.[!pos] else None in
+  let skip_ws () =
+    while
+      !pos < n
+      &&
+      match input.[!pos] with ' ' | '\t' | '\n' | '\r' -> true | _ -> false
+    do
+      incr pos
+    done
+  in
+  let expect lit =
+    let m = String.length lit in
+    if !pos + m > n || String.sub input !pos m <> lit then
+      fail ("expected " ^ lit)
+    else pos := !pos + m
+  in
+  let utf8 buf cp =
+    if cp < 0x80 then Buffer.add_char buf (Char.chr cp)
+    else if cp < 0x800 then (
+      Buffer.add_char buf (Char.chr (0xC0 lor (cp lsr 6)));
+      Buffer.add_char buf (Char.chr (0x80 lor (cp land 0x3F))))
+    else if cp < 0x10000 then (
+      Buffer.add_char buf (Char.chr (0xE0 lor (cp lsr 12)));
+      Buffer.add_char buf (Char.chr (0x80 lor ((cp lsr 6) land 0x3F)));
+      Buffer.add_char buf (Char.chr (0x80 lor (cp land 0x3F))))
+    else (
+      Buffer.add_char buf (Char.chr (0xF0 lor (cp lsr 18)));
+      Buffer.add_char buf (Char.chr (0x80 lor ((cp lsr 12) land 0x3F)));
+      Buffer.add_char buf (Char.chr (0x80 lor ((cp lsr 6) land 0x3F)));
+      Buffer.add_char buf (Char.chr (0x80 lor (cp land 0x3F))))
+  in
+  let parse_string () =
+    expect "\"";
+    let buf = Buffer.create 16 in
+    let hex4 () =
+      if !pos + 4 > n then fail "truncated \\u escape";
+      let v = int_of_string_opt ("0x" ^ String.sub input !pos 4) in
+      pos := !pos + 4;
+      match v with Some v -> v | None -> fail "invalid \\u escape"
+    in
+    let rec go () =
+      match peek () with
+      | None -> fail "unterminated string"
+      | Some '"' ->
+          incr pos;
+          Buffer.contents buf
+      | Some '\\' -> (
+          incr pos;
+          match peek () with
+          | Some ('"' | '\\' | '/' as c) ->
+              Buffer.add_char buf c;
+              incr pos;
+              go ()
+          | Some 'b' ->
+              Buffer.add_char buf '\b';
+              incr pos;
+              go ()
+          | Some 'f' ->
+              Buffer.add_char buf '\012';
+              incr pos;
+              go ()
+          | Some 'n' ->
+              Buffer.add_char buf '\n';
+              incr pos;
+              go ()
+          | Some 'r' ->
+              Buffer.add_char buf '\r';
+              incr pos;
+              go ()
+          | Some 't' ->
+              Buffer.add_char buf '\t';
+              incr pos;
+              go ()
+          | Some 'u' ->
+              incr pos;
+              let cp = hex4 () in
+              let cp =
+                if cp >= 0xD800 && cp <= 0xDBFF then (
+                  if !pos + 2 <= n && String.sub input !pos 2 = "\\u" then (
+                    pos := !pos + 2;
+                    let lo = hex4 () in
+                    if lo >= 0xDC00 && lo <= 0xDFFF then
+                      0x10000 + ((cp - 0xD800) lsl 10) + (lo - 0xDC00)
+                    else fail "invalid surrogate pair")
+                  else fail "lone leading surrogate")
+                else cp
+              in
+              utf8 buf cp;
+              go ()
+          | _ -> fail "invalid escape")
+      | Some c ->
+          Buffer.add_char buf c;
+          incr pos;
+          go ()
+    in
+    go ()
+  in
+  let parse_number () =
+    let start = !pos in
+    let digit () =
+      match peek () with Some c -> c >= '0' && c <= '9' | None -> false
+    in
+    if peek () = Some '-' then incr pos;
+    if not (digit ()) then fail "invalid number";
+    while digit () do
+      incr pos
+    done;
+    if peek () = Some '.' then (
+      incr pos;
+      if not (digit ()) then fail "invalid number";
+      while digit () do
+        incr pos
+      done);
+    (match peek () with
+    | Some ('e' | 'E') ->
+        incr pos;
+        (match peek () with Some ('+' | '-') -> incr pos | _ -> ());
+        if not (digit ()) then fail "invalid number";
+        while digit () do
+          incr pos
+        done
+    | _ -> ());
+    Json_number (String.sub input start (!pos - start))
+  in
+  let rec parse_value () =
+    skip_ws ();
+    match peek () with
+    | Some '{' ->
+        incr pos;
+        skip_ws ();
+        if peek () = Some '}' then (
+          incr pos;
+          Json_object [])
+        else
+          let rec fields acc =
+            skip_ws ();
+            let key = parse_string () in
+            skip_ws ();
+            expect ":";
+            let value = parse_value () in
+            skip_ws ();
+            match peek () with
+            | Some ',' ->
+                incr pos;
+                fields ((key, value) :: acc)
+            | Some '}' ->
+                incr pos;
+                Json_object (List.rev ((key, value) :: acc))
+            | _ -> fail "expected , or } in object"
+          in
+          fields []
+    | Some '[' ->
+        incr pos;
+        skip_ws ();
+        if peek () = Some ']' then (
+          incr pos;
+          Json_array [])
+        else
+          let rec items acc =
+            let value = parse_value () in
+            skip_ws ();
+            match peek () with
+            | Some ',' ->
+                incr pos;
+                items (value :: acc)
+            | Some ']' ->
+                incr pos;
+                Json_array (List.rev (value :: acc))
+            | _ -> fail "expected , or ] in array"
+          in
+          items []
+    | Some '"' -> Json_string (parse_string ())
+    | Some 't' ->
+        expect "true";
+        Json_bool true
+    | Some 'f' ->
+        expect "false";
+        Json_bool false
+    | Some 'n' ->
+        expect "null";
+        Json_null
+    | Some ('-' | '0' .. '9') -> parse_number ()
+    | _ -> fail "expected value"
+  in
+  try
+    let value = parse_value () in
+    skip_ws ();
+    if !pos <> n then fail "trailing characters" else Ok value
+  with Failure msg -> Error msg
+
+(* WebSearchAction from its wire object; unknown type -> Other_action
+   (#[serde(other)] drops the payload upstream too). *)
+let web_search_action_of_json = function
+  | Json_object fields -> (
+      let get_string name =
+        match List.assoc_opt name fields with
+        | Some (Json_string s) -> Some s
+        | _ -> None
+      in
+      match get_string "type" with
+      | Some "search" ->
+          Search
+            {
+              query = get_string "query";
+              queries =
+                (match List.assoc_opt "queries" fields with
+                | Some (Json_array xs) ->
+                    Some
+                      (List.filter_map
+                         (function Json_string s -> Some s | _ -> None)
+                         xs)
+                | _ -> None);
+            }
+      | Some "open_page" -> Open_page { url = get_string "url" }
+      | Some "find_in_page" ->
+          Find_in_page
+            { url = get_string "url"; pattern = get_string "pattern" }
+      | _ -> Other_action)
+  | _ -> Other_action
+
+let mcp_result_of_json = function
+  | Json_object fields ->
+      Ok
+        {
+          content =
+            (match List.assoc_opt "content" fields with
+            | Some (Json_array xs) -> xs
+            | _ -> []);
+          meta = List.assoc_opt "_meta" fields;
+          structured_content =
+            (match List.assoc_opt "structured_content" fields with
+            | Some Json_null | None -> None
+            | Some v -> Some v);
+        }
+  | _ -> Error "McpToolCallItemResult must be a JSON object"
+
 let item_json item =
   let fields =
     match item.details with
@@ -263,14 +582,17 @@ let item_json item =
           ("status", str (patch_status_str status));
         ]
     | Mcp_tool_call
-        { server; tool; arguments_json; progress; result_json; error_message; status } ->
+        { server; tool; arguments; progress; result; error_message; status } ->
         [ ("type", str "mcp_tool_call"); ("server", str server); ("tool", str tool);
-          ("arguments", arguments_json) ]
+          ("arguments", json_value_json arguments) ]
         @ (match progress with
           | Some p -> [ ("progress", str p) ]
           | None -> [])
         @ [
-            ("result", Option.value result_json ~default:"null");
+            ( "result",
+              match result with
+              | Some r -> mcp_result_json r
+              | None -> "null" );
             ( "error",
               match error_message with
               | None -> "null"
@@ -307,15 +629,15 @@ let item_json item =
                  agents_states) );
           ("status", str (collab_status_str status));
         ]
-    | Web_search { call_id; query; action_json; results_json } ->
+    | Web_search { call_id; query; action; results } ->
         [
           ("type", str "web_search");
           ("call_id", str call_id);
           ("query", str query);
-          ("action", action_json);
+          ("action", web_search_action_json action);
         ]
-        @ (match results_json with
-          | Some r -> [ ("results", r) ]
+        @ (match results with
+          | Some rs -> [ ("results", arr (List.map json_value_json rs)) ]
           | None -> [])
     | Todo_list { items } ->
         [

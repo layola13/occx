@@ -15,13 +15,14 @@
    opencode auth semantics; per lion's criterion not reused.  WSL path
    conversion and exit-status mapping have no ococ counterpart.
 
-   STUB: the effectful bodies that need other tracks (OAuth flows,
-   daemon lifecycle, marketplace fetch/install, sandbox
-   provisioning, auth/config store IO) — integration wiring against
-   config/provider/appserver tracks.  Wording/validation/formatting
-   and the pure execution layer (features list/edit, mcp add
-   transport validation, login-status decision, git-credential
-   handling) are transcribed at the bottom of this module. *)
+   Execution layer at the bottom of this module: features list/edit,
+   mcp add transport validation, login-status/secret decisions,
+   git-credential handling, plugin MCP launch settings, plugin/
+   marketplace output, remote-control human output, daemon confirm,
+   sandbox setup identity, shared sandbox launcher protocol,
+   app-server proxy relay (real Unix-socket relay), logs_client
+   surface.  OAuth/network/store bodies belong to provider/config/
+   appserver tracks and enter as classified results/callbacks. *)
 
 (* ---- exit_status.rs ---- *)
 
@@ -675,3 +676,935 @@ let git_credential_handle ~operation ~fields ~token =
         match token with
         | Some token -> Ok (git_credential_output token)
         | None -> Error git_credential_unavailable)
+
+(* ---- execution layer (long tail): plugin MCP launch settings,
+   login secret/outcome decisions, plugin/marketplace output,
+   remote-control human output, daemon confirm, sandbox setup
+   identity, shared sandbox launcher protocol, app-server proxy
+   relay, logs_client surface, debug-sandbox plan.  Network/OAuth/
+   store bodies belong to provider/config/appserver tracks and are
+   supplied as classified results/callbacks; validation, ordering
+   and wording are transcribed from the cli/src modules named. ---- *)
+
+(* ---- app-server/src/plugin_mcp_launch.rs into_settings ---- *)
+
+let validate_plugin_segment segment kind =
+  let allow_dots = kind = "plugin name" in
+  let contains_double_dot =
+    let rec go i =
+      i + 1 < String.length segment
+      && ((segment.[i] = '.' && segment.[i + 1] = '.') || go (i + 1))
+    in
+    go 0
+  in
+  if segment = "" then Error (Printf.sprintf "invalid %s: must not be empty" kind)
+  else if allow_dots && (segment = "." || segment = "..") then
+    Error (Printf.sprintf "invalid %s: path traversal is not allowed" kind)
+  else if
+    allow_dots
+    && (segment.[0] = '.'
+       || segment.[String.length segment - 1] = '.'
+       || contains_double_dot)
+  then
+    Error
+      (Printf.sprintf "invalid %s: dots must separate non-empty name segments"
+         kind)
+  else if
+    not
+      (String.for_all
+         (fun c ->
+           (c >= 'a' && c <= 'z')
+           || (c >= 'A' && c <= 'Z')
+           || (c >= '0' && c <= '9')
+           || c = '-' || c = '_' || (allow_dots && c = '.'))
+         segment)
+  then
+    Error
+      (Printf.sprintf "invalid %s: only %s are allowed" kind
+         (if allow_dots then "ASCII letters, digits, `.`, `_`, and `-`"
+          else "ASCII letters, digits, `_`, and `-`"))
+  else Ok ()
+
+(* PluginId::parse (core-plugin-common/src/plugin_id.rs) *)
+let parse_plugin_id key =
+  match String.rindex_opt key '@' with
+  | None ->
+      Error
+        (Printf.sprintf "invalid plugin key `%s`; expected <plugin>@<marketplace>"
+           key)
+  | Some i ->
+      let plugin = String.sub key 0 i in
+      let marketplace =
+        String.sub key (i + 1) (String.length key - i - 1)
+      in
+      if plugin = "" || marketplace = "" then
+        Error
+          (Printf.sprintf
+             "invalid plugin key `%s`; expected <plugin>@<marketplace>" key)
+      else
+        (match validate_plugin_segment plugin "plugin name" with
+        | Error e -> Error (Printf.sprintf "%s in `%s`" e key)
+        | Ok () -> (
+            match validate_plugin_segment marketplace "marketplace name" with
+            | Error e -> Error (Printf.sprintf "%s in `%s`" e key)
+            | Ok () -> Ok (plugin, marketplace)))
+
+let absolute_path_checked path =
+  let expanded =
+    if path = "~" then Option.value (Sys.getenv_opt "HOME") ~default:path
+    else if String.length path > 2 && String.sub path 0 2 = "~/" then
+      Option.value (Sys.getenv_opt "HOME") ~default:""
+      ^ String.sub path 1 (String.length path - 1)
+    else path
+  in
+  if expanded <> "" && expanded.[0] = '/' then Ok expanded
+  else Error ("path is not absolute: " ^ path)
+
+type plugin_mcp_launch = {
+  launch_cwd : string option;
+  launch_executable : string option;
+  launch_env : (string * string) list option;
+}
+
+let empty_plugin_mcp_launch =
+  { launch_cwd = None; launch_executable = None; launch_env = None }
+
+type mcp_launch_settings = {
+  plugins : ((string * string) * plugin_mcp_launch) list;
+  configured : (string * (string * string)) list;
+}
+
+let chunks3 values =
+  let rec go acc = function
+    | a :: b :: c :: rest -> go ((a, b, c) :: acc) rest
+    | _ -> List.rev acc
+  in
+  go [] values
+
+let parse_launch_env json =
+  match Codex_exec_events.json_value_of_string json with
+  | Ok (Codex_exec_events.Json_object fields) ->
+      let pairs =
+        List.map
+          (fun (k, v) ->
+            match v with
+            | Codex_exec_events.Json_string s -> Some (k, s)
+            | _ -> None)
+          fields
+      in
+      if List.exists (fun p -> p = None) pairs then
+        Error "invalid launch environment"
+      else
+        let pairs = List.filter_map (fun p -> p) pairs in
+        if
+          List.exists
+            (fun (k, v) ->
+              k = "" || String.contains k '=' || String.contains k '\000'
+              || String.contains v '\000')
+            pairs
+        then Error "invalid launch environment"
+        else Ok pairs
+  | Ok _ -> Error "invalid launch environment"
+  | Error e -> Error e
+
+(* into_settings: cwds, then commands, then envs, then configured
+   entries; duplicate command/env per (plugin, server) is an error,
+   duplicate cwd/configured overwrite (upstream insert). *)
+let plugin_mcp_launch_settings ~plugin_cwds ~plugin_commands ~plugin_envs
+    ~configured_entries =
+  let settings = ref { plugins = []; configured = [] } in
+  let get_launch plugin_id server =
+    match parse_plugin_id plugin_id with
+    | Error e -> Error e
+    | Ok _ ->
+        if server = "" then Error "server name must be nonempty UTF-8"
+        else
+          Ok
+            (match List.assoc_opt (plugin_id, server) !settings.plugins with
+            | Some launch -> launch
+            | None -> empty_plugin_mcp_launch)
+  in
+  let put_launch plugin_id server launch =
+    settings :=
+      {
+        !settings with
+        plugins =
+          ((plugin_id, server), launch)
+          :: List.remove_assoc (plugin_id, server) !settings.plugins;
+      }
+  in
+  let rec apply_cwds = function
+    | [] -> Ok ()
+    | (plugin_id, server, directory) :: rest -> (
+        match get_launch plugin_id server with
+        | Error e -> Error e
+        | Ok launch -> (
+            match absolute_path_checked directory with
+            | Error e -> Error e
+            | Ok cwd ->
+                put_launch plugin_id server { launch with launch_cwd = Some cwd };
+                apply_cwds rest))
+  in
+  let rec apply_commands = function
+    | [] -> Ok ()
+    | (plugin_id, server, executable) :: rest -> (
+        match get_launch plugin_id server with
+        | Error e -> Error e
+        | Ok launch ->
+            if launch.launch_executable <> None then
+              Error
+                (Printf.sprintf
+                   "duplicate --plugin-mcp-launch-command for %S and %S"
+                   plugin_id server)
+            else
+              (match absolute_path_checked executable with
+              | Error e -> Error e
+              | Ok exe ->
+                  put_launch plugin_id server
+                    { launch with launch_executable = Some exe };
+                  apply_commands rest))
+  in
+  let rec apply_envs = function
+    | [] -> Ok ()
+    | (plugin_id, server, env_json) :: rest -> (
+        match get_launch plugin_id server with
+        | Error e -> Error e
+        | Ok launch ->
+            if launch.launch_env <> None then
+              Error
+                (Printf.sprintf "duplicate --plugin-mcp-launch-env for %S and %S"
+                   plugin_id server)
+            else
+              (match parse_launch_env env_json with
+              | Error e -> Error e
+              | Ok env ->
+                  put_launch plugin_id server { launch with launch_env = Some env };
+                  apply_envs rest))
+  in
+  let rec apply_configured = function
+    | [] -> Ok ()
+    | (server, executable, directory) :: rest ->
+        if server = "" then Error "server name must be nonempty UTF-8"
+        else
+          (match
+             (absolute_path_checked executable, absolute_path_checked directory)
+           with
+          | Ok exe, Ok cwd ->
+              settings :=
+                {
+                  !settings with
+                  configured =
+                    (server, (exe, cwd))
+                    :: List.remove_assoc server !settings.configured;
+                };
+              apply_configured rest
+          | Error e, _ | _, Error e -> Error e)
+  in
+  match apply_cwds (chunks3 plugin_cwds) with
+  | Error e -> Error e
+  | Ok () -> (
+      match apply_commands (chunks3 plugin_commands) with
+      | Error e -> Error e
+      | Ok () -> (
+          match apply_envs (chunks3 plugin_envs) with
+          | Error e -> Error e
+          | Ok () -> (
+              match apply_configured (chunks3 configured_entries) with
+              | Error e -> Error e
+              | Ok () -> Ok !settings)))
+
+(* ---- login.rs secret reading + outcomes ---- *)
+
+type stdin_secret_kind = Api_key_secret | Access_token_secret
+
+let stdin_secret_messages = function
+  | Api_key_secret ->
+      ( "--with-api-key expects the API key on stdin. Try piping it, e.g. \
+         `printenv OPENAI_API_KEY | codex login --with-api-key`.",
+        "Reading API key from stdin...",
+        "No API key provided via stdin." )
+  | Access_token_secret ->
+      ( "--with-access-token expects the access token on stdin. Try piping \
+         it, e.g. `printenv CODEX_ACCESS_TOKEN | codex login \
+         --with-access-token`.",
+        "Reading access token from stdin...",
+        "No access token provided via stdin." )
+
+(* read_stdin_secret decision: (stderr lines, exit code / secret) *)
+let stdin_secret_outcome kind ~stdin_is_terminal ~contents =
+  let terminal_message, reading_message, empty_message =
+    stdin_secret_messages kind
+  in
+  if stdin_is_terminal then Error ([ terminal_message ], 1)
+  else
+    match contents with
+    | Error err ->
+        Error ([ reading_message; "Failed to read stdin: " ^ err ], 1)
+    | Ok buffer ->
+        let secret = String.trim buffer in
+        if secret = "" then Error ([ reading_message; empty_message ], 1)
+        else Ok ([ reading_message ], secret)
+
+let login_method_allowed_message = function
+  | `Chatgpt -> chatgpt_login_disabled_message
+  | `Api_key -> api_key_login_disabled_message
+  | `Access_token -> access_token_login_disabled_message
+
+(* device-code fallback: NotFound -> browser login, else error *)
+let device_code_outcome = function
+  | Ok () -> `Success
+  | Error `Not_found -> `Fallback_to_browser
+  | Error (`Other e) -> `Failed (error_logging_in_device_code e)
+
+type workload_chatgpt_account = {
+  principal_id : string;
+  workspace_id : string;
+  email : string option;
+}
+
+type workload_api_account = {
+  service_account_id : string;
+  project_id : string;
+}
+
+let workload_identity_status_lines = function
+  | None -> [ "Logged in using workload identity" ]
+  | Some (`Chatgpt ({ principal_id; workspace_id; email } : workload_chatgpt_account)) ->
+      [ "Logged in using workload identity";
+        "ChatGPT principal ID: " ^ principal_id;
+        "Workspace ID: " ^ workspace_id ]
+      @ (match email with
+        | Some email -> [ "Account email: " ^ email ]
+        | None -> [])
+  | Some (`Api ({ service_account_id; project_id } : workload_api_account)) ->
+      [ "Logged in using workload identity";
+        "API service account ID: " ^ service_account_id;
+        "API project ID: " ^ project_id ]
+
+(* run_logout outcome lines (exit 0 in all non-error arms) *)
+let logout_outcome ~logged_out ~config_server_logged_out
+    ~cleared_bedrock_config ~enterprise_cleanup_failed =
+  (if enterprise_cleanup_failed then
+     [ "Warning: failed to remove enterprise authorization; continuing account logout" ]
+   else [])
+  @ [
+      (if logged_out || config_server_logged_out || cleared_bedrock_config then
+         logout_success_message
+       else login_status_line `Not_logged_in);
+    ]
+
+let error_parsing_overrides e = "Error parsing -c overrides: " ^ e
+let error_loading_configuration e = "Error loading configuration: " ^ e
+
+let error_clearing_bedrock_config e =
+  "Error clearing Amazon Bedrock configuration after logout: " ^ e
+
+(* ---- plugin_cmd.rs / marketplace_cmd.rs output ---- *)
+
+let install_policy_label = function
+  | `Not_available -> "NOT_AVAILABLE"
+  | `Available -> "AVAILABLE"
+  | `Installed_by_default -> "INSTALLED_BY_DEFAULT"
+
+let auth_policy_label = function
+  | `On_install -> "ON_INSTALL"
+  | `On_use -> "ON_USE"
+
+let json_escape_cli s =
+  let buf = Buffer.create (String.length s) in
+  String.iter
+    (fun c ->
+      match c with
+      | '"' -> Buffer.add_string buf "\\\""
+      | '\\' -> Buffer.add_string buf "\\\\"
+      | '\n' -> Buffer.add_string buf "\\n"
+      | '\r' -> Buffer.add_string buf "\\r"
+      | '\t' -> Buffer.add_string buf "\\t"
+      | c when Char.code c < 0x20 ->
+          Buffer.add_string buf (Printf.sprintf "\\u%04x" (Char.code c))
+      | c -> Buffer.add_char buf c)
+    s;
+  Buffer.contents buf
+
+let json_str_cli s = "\"" ^ json_escape_cli s ^ "\""
+
+let plugin_add_json ~plugin_id ~marketplace_name ~installed_path =
+  Printf.sprintf "{\"pluginId\":%s,\"marketplaceName\":%s,\"installedPath\":%s}"
+    (json_str_cli plugin_id) (json_str_cli marketplace_name)
+    (json_str_cli installed_path)
+
+let plugin_remove_json ~plugin_id ~marketplace_name =
+  Printf.sprintf "{\"pluginId\":%s,\"marketplaceName\":%s}"
+    (json_str_cli plugin_id) (json_str_cli marketplace_name)
+
+let marketplace_add_json ~name ~source ~already_added ~installed_root =
+  Printf.sprintf
+    "{\"name\":%s,\"source\":%s,\"alreadyAdded\":%b,\"installedRoot\":%s}"
+    (json_str_cli name) (json_str_cli source) already_added
+    (json_str_cli installed_root)
+
+let marketplace_remove_json ~name =
+  Printf.sprintf "{\"name\":%s}" (json_str_cli name)
+
+(* print_upgrade_outcome: (stderr lines, stdout lines / error) *)
+let marketplace_upgrade_outcome ~marketplace_name ~selected ~upgraded_roots
+    ~errors =
+  let stderr =
+    List.map
+      (fun (name, message) ->
+        Printf.sprintf "Failed to upgrade marketplace `%s`: %s" name message)
+      errors
+  in
+  if errors <> [] then
+    Error
+      ( stderr,
+        Printf.sprintf "%d upgrade failure(s) occurred." (List.length errors) )
+  else
+    let selection_label =
+      Option.value marketplace_name ~default:"all configured Git marketplaces"
+    in
+    let stdout =
+      if selected = [] then [ "No configured Git marketplaces to upgrade." ]
+      else if upgraded_roots = [] then
+        [
+          (if marketplace_name <> None then
+             Printf.sprintf "Marketplace `%s` is already up to date."
+               selection_label
+           else "All configured Git marketplaces are already up to date.");
+        ]
+      else
+        (if marketplace_name <> None then
+           [
+             Printf.sprintf
+               "Upgraded marketplace `%s` to the latest configured revision."
+               selection_label;
+           ]
+         else
+           [
+             Printf.sprintf "Upgraded %d marketplace(s)."
+               (List.length upgraded_roots);
+           ])
+        @ List.map
+            (fun root -> "Installed marketplace root: " ^ root)
+            upgraded_roots
+    in
+    Ok (stderr, stdout)
+
+let marketplace_upgrade_json ~selected ~upgraded_roots ~errors =
+  Printf.sprintf
+    "{\"selectedMarketplaces\":[%s],\"upgradedRoots\":[%s],\"errors\":[%s]}"
+    (String.concat "," (List.map json_str_cli selected))
+    (String.concat "," (List.map json_str_cli upgraded_roots))
+    (String.concat ","
+       (List.map
+          (fun (name, message) ->
+            Printf.sprintf "{\"marketplaceName\":%s,\"message\":%s}"
+              (json_str_cli name) (json_str_cli message))
+          errors))
+
+(* ---- remote_control_cmd.rs human output ---- *)
+
+type remote_control_status = Connected | Connecting | Errored | Disabled
+
+let ensure_remote_control_startable ~status ~server_name =
+  match status with
+  | Connected | Connecting -> Ok ()
+  | Errored ->
+      Error
+        (Printf.sprintf
+           "Remote control is enabled on %s but the connection is errored."
+           server_name)
+  | Disabled ->
+      Error (Printf.sprintf "Remote control is disabled on %s." server_name)
+
+let remote_control_start_human_lines ~status ~server_name ~mode =
+  match ensure_remote_control_startable ~status ~server_name with
+  | Error e -> Error e
+  | Ok () ->
+      let first =
+        match status with
+        | Connected ->
+            Printf.sprintf "This machine is available for remote control as %s."
+              server_name
+        | Connecting ->
+            Printf.sprintf
+              "Remote control is enabled on %s and still connecting."
+              server_name
+        | Errored | Disabled -> assert false
+      in
+      Ok
+        (first
+        :: (match mode with `Foreground -> [ "Press Ctrl-C to stop." ] | `Daemon -> []))
+
+let daemon_app_server_human_lines ~managed_codex_path ~managed_codex_version =
+  [
+    "Daemon used app-server:";
+    "  path: " ^ managed_codex_path;
+    "  version: " ^ Option.value managed_codex_version ~default:"unknown";
+  ]
+
+let remote_control_pairing_output ~manual_pairing_code =
+  match manual_pairing_code with
+  | Some code -> Ok ("Pairing code: " ^ code)
+  | None ->
+      Error
+        "remote-control pairing response did not include a manual pairing code"
+
+let remote_control_stop_human_message = function
+  | `Stopped -> "Remote control stopped."
+  | `Not_running -> "Remote control is not running."
+  | `Started -> "Remote control stop completed with status Started."
+  | `Restarted -> "Remote control stop completed with status Restarted."
+  | `Already_running ->
+      "Remote control stop completed with status AlreadyRunning."
+  | `Running -> "Remote control stop completed with status Running."
+
+(* ---- daemon_install.rs confirm_install ---- *)
+
+let daemon_confirm_install ~yes ~interactive ~answer =
+  if yes then Ok true
+  else if not interactive then Error daemon_install_confirmation_required
+  else
+    Ok
+      (match String.lowercase_ascii (String.trim answer) with
+      | "y" | "yes" -> true
+      | _ -> false)
+
+(* ---- sandbox_setup.rs identity / sandbox_uninstall.rs ---- *)
+
+let sandbox_setup_level ~elevated =
+  if elevated then Ok `Elevated else Error sandbox_setup_requires_elevated
+
+let resolve_sandbox_setup_identity ~current_user ~user ~codex_home
+    ~env_user ~find_codex_home =
+  if current_user then
+    match env_user with
+    | Error e ->
+        Error ("failed to determine current user from environment: " ^ e)
+    | Ok real_user -> (
+        match codex_home with
+        | Some home -> Ok (real_user, home)
+        | None -> (
+            match find_codex_home () with
+            | Ok home -> Ok (real_user, home)
+            | Error e -> Error e))
+  else
+    match user with
+    | None -> Error "--user or --current-user is required"
+    | Some real_user -> (
+        match codex_home with
+        | None -> Error "--codex-home is required with --user"
+        | Some home -> Ok (real_user, home))
+
+let sandbox_setup_completed_message ~real_user ~codex_home =
+  Printf.sprintf "Windows elevated sandbox setup completed for %s at %s."
+    real_user codex_home
+
+let sandbox_setup_persist_error e =
+  "sandbox provisioning succeeded, but failed to persist elevated sandbox \
+   config: "
+  ^ e
+
+let sandbox_setup_config_load_error e =
+  "failed to load target user's Codex config for sandbox provisioning: " ^ e
+
+let sandbox_uninstall_outcome ~os =
+  if os = "windows" then Ok () else Error sandbox_uninstall_windows_only
+
+(* ---- shared_sandbox_launcher.rs protocol (serde tag=method,
+   content=params, camelCase; ready protocolVersion 4) ---- *)
+
+let shared_sandbox_protocol_version = 4
+let shared_sandbox_stdin_window = 1
+
+let shared_sandbox_ready_json =
+  Printf.sprintf
+    "{\"method\":\"ready\",\"params\":{\"protocolVersion\":%d,\"outputWindow\":%d,\"stdinWindow\":%d}}"
+    shared_sandbox_protocol_version shared_sandbox_output_window
+    shared_sandbox_stdin_window
+
+type shared_sandbox_request =
+  | Launcher_start of {
+      id : string;
+      cwd : string;
+      command : string list;
+      config_overrides : string list;
+      allow_unix_sockets : string list;
+    }
+  | Launcher_write of { id : string; data_base64 : string }
+  | Launcher_close_stdin of { id : string }
+  | Launcher_terminate of { id : string }
+  | Launcher_output_consumed of { id : string }
+
+let shared_sandbox_request_of_json line =
+  if String.length line > shared_sandbox_max_message_bytes then
+    Error "sandbox launcher message too large"
+  else
+    match Codex_exec_events.json_value_of_string line with
+    | Error _ -> Error "invalid sandbox launcher request"
+    | Ok (Codex_exec_events.Json_object fields) -> (
+        let get name = List.assoc_opt name fields in
+        let get_string name =
+          match get name with
+          | Some (Codex_exec_events.Json_string s) -> Some s
+          | _ -> None
+        in
+        let params =
+          match get "params" with
+          | Some (Codex_exec_events.Json_object p) -> p
+          | _ -> []
+        in
+        let p_string name =
+          match List.assoc_opt name params with
+          | Some (Codex_exec_events.Json_string s) -> Some s
+          | _ -> None
+        in
+        let p_strings name =
+          match List.assoc_opt name params with
+          | Some (Codex_exec_events.Json_array xs) ->
+              List.filter_map
+                (function
+                  | Codex_exec_events.Json_string s -> Some s | _ -> None)
+                xs
+          | _ -> []
+        in
+        match get_string "method" with
+        | Some "start" -> (
+            match (p_string "id", p_string "cwd") with
+            | Some id, Some cwd ->
+                Ok
+                  (Launcher_start
+                     {
+                       id;
+                       cwd;
+                       command = p_strings "command";
+                       config_overrides = p_strings "configOverrides";
+                       allow_unix_sockets = p_strings "allowUnixSockets";
+                     })
+            | _ -> Error "invalid sandbox launcher request")
+        | Some "write" -> (
+            match (p_string "id", p_string "data") with
+            | Some id, Some data ->
+                Ok (Launcher_write { id; data_base64 = data })
+            | _ -> Error "invalid sandbox launcher request")
+        | Some "closeStdin" -> (
+            match p_string "id" with
+            | Some id -> Ok (Launcher_close_stdin { id })
+            | None -> Error "invalid sandbox launcher request")
+        | Some "terminate" -> (
+            match p_string "id" with
+            | Some id -> Ok (Launcher_terminate { id })
+            | None -> Error "invalid sandbox launcher request")
+        | Some "outputConsumed" -> (
+            match p_string "id" with
+            | Some id -> Ok (Launcher_output_consumed { id })
+            | None -> Error "invalid sandbox launcher request")
+        | _ -> Error "invalid sandbox launcher request")
+    | Ok _ -> Error "invalid sandbox launcher request"
+
+let shared_sandbox_validate_start ~id ~cwd ~existing_ids =
+  if id = "" || String.length id > 256 || List.mem id existing_ids then
+    Error "invalid or duplicate process id"
+  else if cwd = "" || cwd.[0] <> '/' then Error "helper cwd must be absolute"
+  else Ok ()
+
+let shared_sandbox_error_json ~id ~message =
+  Printf.sprintf "{\"method\":\"error\",\"params\":{\"id\":%s,\"message\":%s}}"
+    (json_str_cli id) (json_str_cli message)
+
+type shared_sandbox_exit_status =
+  | Launcher_exit of int
+  | Launcher_signal of { signal : int; core_dumped : bool }
+
+let shared_sandbox_exited_json ~id status =
+  let status_json =
+    match status with
+    | Launcher_exit code ->
+        Printf.sprintf "{\"type\":\"exit\",\"code\":%d}" code
+    | Launcher_signal { signal; core_dumped } ->
+        Printf.sprintf "{\"type\":\"signal\",\"signal\":%d,\"coreDumped\":%b}"
+          signal core_dumped
+  in
+  Printf.sprintf "{\"method\":\"exited\",\"params\":{\"id\":%s,\"status\":%s}}"
+    (json_str_cli id) status_json
+
+let shared_sandbox_stdin_kind_error ~stdout =
+  if stdout then "sandbox launcher stdout must be a pipe or Unix socket"
+  else "sandbox launcher stdin must be a pipe or Unix socket"
+
+let shared_sandbox_invalid_stdin_data = "invalid stdin data"
+let shared_sandbox_stdin_window_error = "helper stdin window exceeded or closed"
+
+(* base64 decode for Launcher_write data (standard alphabet). *)
+let base64_decode input =
+  let value_of c =
+    if c >= 'A' && c <= 'Z' then Char.code c - Char.code 'A'
+    else if c >= 'a' && c <= 'z' then Char.code c - Char.code 'a' + 26
+    else if c >= '0' && c <= '9' then Char.code c - Char.code '0' + 52
+    else if c = '+' then 62
+    else if c = '/' then 63
+    else -1
+  in
+  let clean =
+    String.concat "" (String.split_on_char '\n' input)
+    |> String.split_on_char '\r' |> String.concat ""
+  in
+  let n = String.length clean in
+  if n mod 4 <> 0 then Error shared_sandbox_invalid_stdin_data
+  else
+    let buf = Buffer.create (n / 4 * 3) in
+    let rec go i =
+      if i >= n then Ok (Buffer.contents buf)
+      else
+        let pad =
+          if clean.[i + 3] = '=' then if clean.[i + 2] = '=' then 2 else 1
+          else 0
+        in
+        let v j = if clean.[i + j] = '=' then 0 else value_of clean.[i + j] in
+        let a, b, c, d = (v 0, v 1, v 2, v 3) in
+        if a < 0 || b < 0 || c < 0 || d < 0 then
+          Error shared_sandbox_invalid_stdin_data
+        else (
+          Buffer.add_char buf (Char.chr ((a lsl 2) lor (b lsr 4)));
+          if pad < 2 then
+            Buffer.add_char buf (Char.chr (((b land 15) lsl 4) lor (c lsr 2)));
+          if pad < 1 then
+            Buffer.add_char buf (Char.chr (((c land 3) lsl 6) lor d));
+          go (i + 4))
+    in
+    go 0
+
+(* ---- app_server_proxy.rs relay: stdio <-> Unix socket ---- *)
+
+let app_server_proxy_relay ~socket_path =
+  let sock = Unix.socket Unix.PF_UNIX Unix.SOCK_STREAM 0 in
+  match Unix.connect sock (Unix.ADDR_UNIX socket_path) with
+  | exception Unix.Unix_error _ ->
+      Unix.close sock;
+      Error (app_server_proxy_connect_error socket_path)
+  | () ->
+      let buf = Bytes.create 8192 in
+      let stdin_open = ref true in
+      let socket_open = ref true in
+      let result = ref (Ok ()) in
+      while !socket_open && !result = Ok () do
+        let readers =
+          (if !stdin_open then [ Unix.stdin ] else []) @ [ sock ]
+        in
+        match Unix.select readers [] [] (-1.0) with
+        | exception Unix.Unix_error (Unix.EINTR, _, _) -> ()
+        | ready, _, _ ->
+            List.iter
+              (fun fd ->
+                if fd = Unix.stdin then (
+                  match Unix.read Unix.stdin buf 0 (Bytes.length buf) with
+                  | 0 ->
+                      stdin_open := false;
+                      (try Unix.shutdown sock Unix.SHUTDOWN_SEND
+                       with Unix.Unix_error _ -> ())
+                  | n ->
+                      let rec write_all off =
+                        if off < n then
+                          write_all
+                            (off + Unix.write sock buf off (n - off))
+                      in
+                      (try write_all 0
+                       with Unix.Unix_error _ ->
+                         result := Error app_server_proxy_stdin_error)
+                  | exception Unix.Unix_error _ ->
+                      result := Error app_server_proxy_stdin_error)
+                else
+                  match Unix.read sock buf 0 (Bytes.length buf) with
+                  | 0 -> socket_open := false
+                  | n ->
+                      let rec write_all off =
+                        if off < n then
+                          write_all
+                            (off + Unix.write Unix.stdout buf off (n - off))
+                      in
+                      (try write_all 0
+                       with Unix.Unix_error _ ->
+                         result := Error app_server_proxy_relay_error)
+                  | exception Unix.Unix_error _ ->
+                      result := Error app_server_proxy_relay_error)
+              ready
+      done;
+      Unix.close sock;
+      !result
+
+(* ---- app_cmd.rs / desktop_app ---- *)
+
+let app_workspace_path path =
+  match Unix.realpath path with
+  | resolved -> resolved
+  | exception Unix.Unix_error _ -> path
+
+type app_launch = {
+  app_workspace : string;
+  app_download_url_override : string option;
+}
+
+let app_launch_plan ~os ~workspace ~download_url_override =
+  match os with
+  | "macos" | "windows" ->
+      Ok
+        (`Open_or_install
+           {
+             app_workspace = workspace;
+             app_download_url_override = download_url_override;
+           })
+  | _ -> Error "codex app is only supported on macOS and Windows"
+
+(* ---- debug_sandbox.rs plan ---- *)
+
+type debug_sandbox_type = Seatbelt | Linux_sandbox | Windows_sandbox
+
+let debug_sandbox_type_of_os = function
+  | "macos" -> Some Seatbelt
+  | "linux" -> Some Linux_sandbox
+  | "windows" -> Some Windows_sandbox
+  | _ -> None
+
+type managed_requirements_mode = Managed_requirements_on | Managed_requirements_off
+
+let cli_overrides_use_legacy_sandbox_mode keys =
+  List.exists (fun k -> k = "sandbox_mode" || k = "sandbox_workspace_write") keys
+
+(* ---- mcp_login.rs ---- *)
+
+let mcp_login_decision ~has_oauth ~already_logged_in =
+  if already_logged_in then `Already_logged_in
+  else if has_oauth then `Start_oauth_flow
+  else `No_oauth_support
+
+let mcp_no_oauth_message name =
+  Printf.sprintf "MCP server '%s' does not support OAuth login." name
+
+(* ---- queue_cmd.rs / migrate_*.rs summaries ---- *)
+
+let queue_message_queued_message ~thread_id =
+  Printf.sprintf "Queued message for thread %s." thread_id
+
+let migrate_rollouts_summary ~scanned ~eligible ~migrated ~failed =
+  Printf.sprintf "Scanned %d rollouts: %d eligible, %d migrated, %d failed."
+    scanned eligible migrated failed
+
+let migrate_nfs_db_summary ~source ~destination =
+  Printf.sprintf "Migrated state database from %s to %s." source destination
+
+(* ---- cli/src/bin/logs_client.rs (codex-state-logs) ---- *)
+
+let logs_client_name = "codex-state-logs"
+
+let logs_client_about =
+  "Tail Codex logs from the dedicated logs SQLite DB with simple filters"
+
+type log_level_threshold = Trace | Debug | Info | Warn | Error_level
+
+let log_level_threshold_of_string s =
+  match String.lowercase_ascii s with
+  | "trace" -> Some Trace
+  | "debug" -> Some Debug
+  | "info" -> Some Info
+  | "warn" -> Some Warn
+  | "error" -> Some Error_level
+  | _ -> None
+
+let log_levels_upper = function
+  | Trace -> [ "TRACE"; "DEBUG"; "INFO"; "WARN"; "ERROR" ]
+  | Debug -> [ "DEBUG"; "INFO"; "WARN"; "ERROR" ]
+  | Info -> [ "INFO"; "WARN"; "ERROR" ]
+  | Warn -> [ "WARN"; "ERROR" ]
+  | Error_level -> [ "ERROR" ]
+
+let logs_default_backfill = 200
+let logs_default_poll_ms = 500
+
+(* parse_timestamp: unix seconds or RFC3339 (date part validated,
+   time converted with a days-from-civil computation). *)
+let parse_log_timestamp value =
+  match int_of_string_opt (String.trim value) with
+  | Some secs -> Ok secs
+  | None -> (
+      let n = String.length value in
+      let digit i = i < n && value.[i] >= '0' && value.[i] <= '9' in
+      let num i len =
+        if i + len <= n then int_of_string_opt (String.sub value i len)
+        else None
+      in
+      match
+        ( num 0 4,
+          num 5 2,
+          num 8 2,
+          num 11 2,
+          num 14 2,
+          num 17 2 )
+      with
+      | Some year, Some month, Some day, Some hour, Some minute, Some second
+        when n >= 19 && value.[4] = '-' && value.[7] = '-'
+             && (value.[10] = 'T' || value.[10] = ' ')
+             && value.[13] = ':' && value.[16] = ':'
+             && digit 0 ->
+          let days_from_civil y m d =
+            let y = if m <= 2 then y - 1 else y in
+            let era = if y >= 0 then y else y - 399 in
+            let era = era / 400 in
+            let yoe = y - (era * 400) in
+            let mp = if m > 2 then m - 3 else m + 9 in
+            let doy = ((153 * mp) + 2) / 5 + d - 1 in
+            let doe = (yoe * 365) + (yoe / 4) - (yoe / 100) + doy in
+            (era * 146097) + doe - 719468
+          in
+          let offset =
+            if n > 19 && value.[n - 1] = 'Z' then 0
+            else if n >= 25 && (value.[19] = '+' || value.[19] = '-') then
+              match (num 20 2, num 23 2) with
+              | Some oh, Some om ->
+                  let sign = if value.[19] = '+' then 1 else -1 in
+                  sign * ((oh * 3600) + (om * 60))
+              | _ -> 0
+            else 0
+          in
+          Ok
+            ((days_from_civil year month day * 86400)
+            + (hour * 3600) + (minute * 60) + second - offset)
+      | _ ->
+          Error
+            (Printf.sprintf "expected RFC3339 or unix seconds, got %s" value))
+
+type log_row = {
+  log_id : int;
+  log_ts : int;
+  log_ts_nanos : int;
+  log_level : string;
+  log_thread_id : string option;
+  log_target : string;
+  log_message : string;
+}
+
+(* format_row plain form (ANSI colours upstream by level). *)
+let format_log_row ~compact row =
+  let tm = Unix.gmtime (float_of_int row.log_ts) in
+  let timestamp =
+    if compact then
+      Printf.sprintf "%02d:%02d:%02d" tm.Unix.tm_hour tm.Unix.tm_min
+        tm.Unix.tm_sec
+    else
+      Printf.sprintf "%04d-%02d-%02dT%02d:%02d:%02d.%09dZ"
+        (tm.Unix.tm_year + 1900) (tm.Unix.tm_mon + 1) tm.Unix.tm_mday
+        tm.Unix.tm_hour tm.Unix.tm_min tm.Unix.tm_sec row.log_ts_nanos
+  in
+  let level =
+    let upper = String.uppercase_ascii row.log_level in
+    upper ^ String.make (max 0 (5 - String.length upper)) ' '
+  in
+  if compact then
+    Printf.sprintf "%s %s %s" timestamp level row.log_message
+  else
+    Printf.sprintf "%s %s [%s] %s - %s" timestamp level
+      (Option.value row.log_thread_id ~default:"-")
+      row.log_target row.log_message
+
+let logs_fetch_backfill_error e = "failed to fetch backfill logs: " ^ e
+let logs_fetch_new_error e = "failed to fetch new logs: " ^ e
+let logs_fetch_max_id_error e = "failed to fetch max log id: " ^ e

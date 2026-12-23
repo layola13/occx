@@ -478,7 +478,7 @@ let zsh_arg_specs node =
   List.concat_map
     (fun (a : arg) ->
       let repeat =
-        match a.kind with Append | Multi -> "*" | Flag | Value -> ""
+        match a.kind with Append | Multi | Fixed_values _ -> "*" | Flag | Value -> ""
       in
       let excl = zsh_exclusions node a in
       let desc = zsh_escape_desc (arg_desc a) in

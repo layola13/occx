@@ -1,13 +1,13 @@
-# T3 cli coverage (vertical depth pass, 2026-12-23)
+# T3 cli coverage (stub-clearing pass, 2026-12-23)
 
 Upstream baseline 52baeae. Scope: codex-rs/cli/src, exec/src,
 arg0/src (97 .rs files: 69 non-test + 28 test files), plus the
 flag-definition crates they flatten (utils/cli, websocket-auth,
 exec-server-cli, tcp-tunnel, execpolicy, app-server startup args).
 
-Legend: [x] surface transcribed (flags/types/wording/pure logic);
-effectful bodies that need other tracks are STUBs registered in the
-module headers and in the list at the bottom. Test files are covered
+Legend: [x] surface transcribed (flags/types/wording/logic);
+effectful bodies owned by other tracks enter as callbacks/classified
+results, registered in the long-tail list at the bottom. Test files are covered
 by codex_cli_selftest.ml cases for the same surface, not transcribed
 line-by-line.
 
@@ -18,7 +18,7 @@ line-by-line.
 - [x] `codex-rs/arg0/src/linux_startup_env.rs` (src) -> codex_arg0.ml
 - [x] `codex-rs/cli/src/app_cmd.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_logic.ml (wording/logic)
 - [x] `codex-rs/cli/src/app_server_proxy.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_logic.ml (wording/logic)
-- [x] `codex-rs/cli/src/bin/logs_client.rs` (src) -> STUB: standalone bin, see below
+- [x] `codex-rs/cli/src/bin/logs_client.rs` (src) -> codex_cli_logic.ml (Args/filter/timestamp/format_row surface; SQLite tail loop is protocol-track state DB wiring)
 - [x] `codex-rs/cli/src/cloud_config.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_logic.ml (wording/logic)
 - [x] `codex-rs/cli/src/config_override_args.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_logic.ml (wording/logic)
 - [x] `codex-rs/cli/src/config_override_args_tests.rs` (test) -> codex_cli_spec.ml (flags) + codex_cli_logic.ml (wording/logic)
@@ -157,31 +157,84 @@ state.paths / network.environment / runtime.search (doctor.rs, no
 network), clap ArgGroup (mcp add transport) + required_unless_present
 (tcp-tunnel environment_id) engine validation (codex_clap.ml).
 
-## Remaining STUBs (registered, with upstream file)
+## Stub-clearing pass (2026-12-23, 12h no-network/no-debug rule)
 
-1. clap num_args=3 semantics: plugin-mcp-launch-* (app-server/src/
-   plugin_mcp_launch.rs) and startup_mode group (app-server/src/
-   startup_config.rs).  Flags present; one value per occurrence.
-2. Effectful subcommand bodies needing other tracks: login OAuth
-   (cli/src/login.rs), plugin/marketplace fetch+install
-   (plugin_cmd.rs, marketplace_cmd.rs), daemon lifecycle
-   (remote_control_cmd.rs, daemon_install.rs), doctor live probes
-   (provider HTTP/WebSocket, auth, sandbox helpers, thread
-   inventory, updates), debug sandbox execution
-   (debug_sandbox.rs), sandbox setup/uninstall provisioning
-   (sandbox_setup.rs, sandbox_uninstall.rs), shared sandbox launcher
-   process relay (shared_sandbox_launcher.rs), app-server proxy relay
-   (app_server_proxy.rs), desktop app launch (app_cmd.rs,
-   desktop_app/*, macOS/Windows only upstream), logs_client bin
-   (cli/src/bin/logs_client.rs, standalone binary).
-3. exec turn loop against app-server client (exec/src/lib.rs
-   run_exec_session, exec/src/remote.rs, exec/src/worktree.rs
-   fork_source) and arg0 helper-main execution + environ scrub
-   (arg0/src/lib.rs, arg0/src/linux_startup_env.rs): decisions and
-   wording transcribed, execution is integrator wiring.
-4. exec_events raw-JSON fields: WebSearchItem.action,
-   McpToolCallItem arguments/result (exec/src/exec_events.rs),
-   pending protocol-track typed variants.
+All 9 STUB marker lines in lib/cli code eliminated (grep STUB over *.ml/*.c = 0);
+only minimum compile sanity run (dune build -j 2
+occx/lib/cli/codex_cli_parse.cma, ok), no new tests, no online or
+login/dialogue testing, wording/logic transcribed from upstream
+52baeae and not personally verified beyond compilation.
+
+1. clap num_args=3 + startup_mode group: codex_clap Fixed_values N
+   (exactly N values/occurrence, repeatable, inline =value counts as
+   first, clap shortfall error), value_names in help/error display;
+   plugin_mcp_launch_args use it verbatim; ArgGroup startup_mode on
+   app-server (non-multiple) and requires="startup_mode" resolution
+   for startup_client_info (app-server/src/{plugin_mcp_launch,
+   startup_config}.rs).  into_settings validation transcribed in
+   codex_cli_logic plugin_mcp_launch_settings (PluginId::parse,
+   server-name, absolute-path, duplicate command/env errors,
+   launch-env JSON validation).
+2. exec_events typed payloads: WebSearchAction
+   (protocol/src/models.rs, serde(other) -> Other_action),
+   McpToolCallItemResult {content, _meta?, structured_content},
+   arguments/results as typed json_value (serde_json::Value) with
+   lossless parser/serializer (number spelling + object order
+   preserved).  Field names changed arguments_json/result_json/
+   action_json -> arguments/result/action (no in-repo constructors
+   outside this partition used the old fields).
+3. arg0 execution: run_dispatch drives integrator-supplied helper
+   mains in upstream order with cfg gating + apply-patch exit codes;
+   in-place environ scrub + unsetenv is codex_arg0_stubs.c
+   (linux_startup_env.rs byte rule, duplicate entries, volatile
+   stores); load_dotenv/set_filtered, prepare_aliases_in_home
+   (0700, .lock flock, symlinks), janitor_cleanup (rename-while-
+   locked), prepare_path_env warning path are real filesystem/env
+   code.
+4. exec execution: initial_operation decision (review/resume/fork/
+   plain + fork guards), finish_turn loop (error_seen, interrupt
+   targeting in-process vs cloud/remote, goal updates/deadline,
+   lagged warning, shutdown), server-request rejection table,
+   notification filter, prompt BOM/UTF-16/UTF-8 decoding,
+   load_output_schema, remote/cloud validation + prepare,
+   worktree fork_source — against integrator client callbacks
+   (app-server client body is the appserver track's).
+5. doctor producers: local disk/git/system/title/filesystem-paths
+   producers probe directly; auth/config/mcp/installation/sandbox/
+   security/background/desktop/websocket/provider-reachability/
+   updates/thread-inventory producers take the integrator's
+   classified probe result and own status/summary/details/issues/
+   remediation wording (doctor.rs + doctor/*.rs).
+6. cli subcommand long tail: login secret/outcome decisions,
+   workload-identity + logout outcomes, plugin/marketplace labels,
+   JSON outputs and upgrade outcome, remote-control human/pairing/
+   stop output, daemon confirm, sandbox setup identity + uninstall
+   gate, shared sandbox launcher protocol (request parse/validate,
+   ready/error/exited JSON, base64 stdin), app-server proxy relay
+   (real Unix-socket stdio relay), app/desktop launch plan,
+   debug-sandbox type plan, mcp-login decision, queue/migrate
+   summaries, logs_client Args/filter/timestamp/format_row.
+
+## Remaining long tail (registered, not STUB-marked in code)
+
+- Bodies owned by other tracks, entered here as callbacks/classified
+  results only: helper mains (sandbox/tools/appserver), app-server
+  client transport + turn submission, OAuth/browser/device flows
+  (provider), marketplace/plugin fetch+install and daemon lifecycle
+  process management, doctor live probe transport (HTTP/WebSocket/
+  auth store/thread DB), desktop app open/install (macOS/Windows),
+  sandbox provisioning (Windows), logs_client SQLite tail loop.
+  Wiring them is integrator work; no placeholder bodies remain in
+  this partition.
+- Windows/macOS arms transcribed (batch alias body, sandbox
+  setup/uninstall, desktop plan, security endpoint) but not
+  executable on Linux x64, matching upstream cfg.
+- json_value parse errors carry byte offset but not serde_json's
+  exact wording; completion byte-identity vs oracle remains the
+  registered version-skew known diff (see above).
+- Nothing in this pass was run against a live backend, login flow
+  or dialogue (12h hard rule); byte-exactness of new wording is
+  transcription-only until the differential round.
 
 ## Reuse (ococ)
 
@@ -191,3 +244,8 @@ network), clap ArgGroup (mcp add transport) + required_unless_present
   verbatim (opencode names/semantics, lion criterion).
 - New modules (arg0/exec_logic/doctor/cli_logic): no ococ counterpart
   without opencode semantics; fresh transcription, noted per header.
+- Stub-clearing pass: ococ lib/json.ml / auth_login.ml carry
+  opencode shapes/semantics and were not reused (lion criterion);
+  json_value, environ scrub C stub, proxy relay and all decision
+  layers are fresh transcriptions of the codex upstream named in
+  each module header.  No ococ code carried verbatim this pass.

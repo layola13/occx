@@ -19,9 +19,11 @@
    but with opencode prompt/flag semantics; per lion's criterion the
    surface is rewritten from upstream.  No ococ code carried.
 
-   STUB: driving the app-server client turn loop (exec/src/lib.rs
-   run_exec_session / remote.rs run_turn) and worktree creation
-   (worktree.rs fork_source) — integration wiring, not CLI surface. *)
+   Execution layer at the bottom: initial-operation decision,
+   finish_turn loop, server-request rejection, prompt decoding,
+   output-schema loading, remote/cloud validation and worktree
+   fork_source, all against integrator-supplied client callbacks
+   (the app-server client body is the appserver track's). *)
 
 let default_analytics_enabled = true
 
@@ -300,3 +302,511 @@ let format_with_separators n =
 
 let tokens_used_line total =
   "tokens used\n" ^ format_with_separators total
+
+(* ---- execution layer: initial operation, turn loop, server-request
+   rejection, remote/cloud validation, worktree fork source
+   (exec/src/lib.rs run_exec_session / finish_turn /
+   handle_server_request, exec/src/remote.rs, exec/src/worktree.rs).
+   The app-server client itself is the appserver track's; the
+   integrator supplies it as callbacks, this module owns the exec-side
+   state machine, ordering and wording. ---- *)
+
+type user_input_item =
+  | Input_text of string
+  | Input_local_image of string (* path *)
+
+type initial_operation =
+  | Fork_only
+  | User_turn of {
+      items : user_input_item list;
+      output_schema : Codex_exec_events.json_value option;
+    }
+  | Review of review_target
+
+(* run_exec_session command match: review / resume / fork / plain,
+   incl. the fork-without-prompt guards and resume --last prompt
+   reinterpretation.  [resolve_prompt] is stdin resolution above. *)
+type resume_command = {
+  session_id : string option;
+  last : bool;
+  resume_prompt : string option;
+  resume_images : string list;
+}
+
+type fork_command = { fork_prompt : string option; fork_images : string list }
+
+let initial_operation ~command ~prompt ~images ~output_schema
+    ~last_message_file ~ephemeral ~resolve_prompt =
+  let items prompt_text imgs =
+    List.map (fun path -> Input_local_image path) imgs
+    @ [ Input_text prompt_text ]
+  in
+  match command with
+  | `Review target -> Ok (Review target, None)
+  | `Resume ({ session_id; last; resume_prompt; resume_images } : resume_command) ->
+      let prompt_arg =
+        match resume_prompt with
+        | Some _ as p -> p
+        | None -> if last then session_id else prompt
+      in
+      let prompt_text = resolve_prompt prompt_arg in
+      Ok
+        ( User_turn
+            { items = items prompt_text (images @ resume_images); output_schema },
+          Some prompt_text )
+  | `Fork ({ fork_prompt; fork_images } : fork_command) -> (
+      match (match fork_prompt with Some _ as p -> p | None -> prompt) with
+      | Some prompt_arg ->
+          let prompt_text = resolve_prompt (Some prompt_arg) in
+          Ok
+            ( User_turn
+                {
+                  items = items prompt_text (images @ fork_images);
+                  output_schema;
+                },
+              Some prompt_text )
+      | None ->
+          if images <> [] || fork_images <> [] then
+            Error "Forking with images requires a prompt"
+          else if output_schema <> None || last_message_file <> None then
+            Error "Forking with output options requires a prompt"
+          else if ephemeral then Error "Ephemeral forks require a prompt"
+          else Ok (Fork_only, Some ""))
+  | `Plain ->
+      let prompt_text = resolve_prompt prompt in
+      Ok
+        ( User_turn { items = items prompt_text images; output_schema },
+          Some prompt_text )
+
+(* Daybreak gate in run_exec_session. *)
+let daybreak_oss_guard ~daybreak_enabled ~is_review ~oss ~is_resume_or_fork =
+  if daybreak_enabled && (not is_review) && oss && not is_resume_or_fork then
+    Error "Daybreak requires the OpenAI model provider"
+  else Ok ()
+
+let oss_provider_missing_error = "OSS provider not set but oss flag was used"
+let oss_setup_failed_error e = "OSS setup failed: " ^ e
+
+(* GoalUpdates (lib.rs): goal notifications can overtake turn
+   boundaries; pending per-turn status is applied on completion. *)
+type goal_updates = {
+  mutable goal_active : bool;
+  mutable last_completed : string option;
+  mutable pending : (string * bool) list;
+}
+
+let goal_updates () = { goal_active = false; last_completed = None; pending = [] }
+
+let goal_update g ~turn_id ~active =
+  match turn_id with
+  | Some id when g.last_completed = Some id -> g.goal_active <- active
+  | Some id -> g.pending <- (id, active) :: List.remove_assoc id g.pending
+  | None ->
+      g.goal_active <- active;
+      g.pending <- []
+
+let goal_complete_turn g turn_id =
+  g.last_completed <- Some turn_id;
+  match List.assoc_opt turn_id g.pending with
+  | Some active ->
+      g.goal_active <- active;
+      g.pending <- List.remove_assoc turn_id g.pending
+  | None -> ()
+
+(* should_process_notification filter (lib.rs), by method name +
+   thread/turn scoping. *)
+let should_process_notification ~method_ ~thread_id ~turn_id
+    ~notification_thread_id ~notification_turn_id =
+  match method_ with
+  | "configWarning" | "deprecationNotice" -> true
+  | "warning" ->
+      notification_thread_id = None || notification_thread_id = Some thread_id
+  | "authRecoveryStarted" | "authRecoveryCompleted" ->
+      notification_thread_id = Some thread_id
+      && notification_turn_id = Some turn_id
+  | _ -> notification_thread_id = Some thread_id
+
+(* handle_server_request rejection table (lib.rs): exec mode never
+   answers approvals interactively; MCP elicitation is cancelled. *)
+type server_request_decision = Cancel_elicitation | Reject_with of string
+
+let server_request_decision ~method_ ~thread_id =
+  let unsupported what =
+    Reject_with
+      (Printf.sprintf "%s is not supported in exec mode for thread `%s`" what
+         thread_id)
+  in
+  match method_ with
+  | "mcpServer/elicitation/request" -> Cancel_elicitation
+  | "item/commandExecution/requestApproval" ->
+      unsupported "command execution approval"
+  | "item/fileChange/requestApproval" -> unsupported "file change approval"
+  | "item/tool/requestUserInput" -> unsupported "request_user_input"
+  | "item/tool/call" -> unsupported "dynamic tool calls"
+  | "account/chatgptAuthTokens/refresh" ->
+      Reject_with "chatgpt auth token refresh is not supported in exec mode"
+  | "attestation/generate" ->
+      Reject_with "attestation generation is not supported in exec mode"
+  | "applyPatchApproval" -> unsupported "apply_patch approval"
+  | "execCommandApproval" -> unsupported "exec command approval"
+  | "item/permissions/requestApproval" -> unsupported "permissions approval"
+  | other ->
+      Reject_with
+        (Printf.sprintf "%s is not supported in exec mode for thread `%s`"
+           other thread_id)
+
+let resolve_server_request_error ~method_ e =
+  Printf.sprintf "failed to resolve `%s` server request: %s" method_ e
+
+let reject_server_request_error ~method_ e =
+  Printf.sprintf "failed to reject `%s` server request: %s" method_ e
+
+let canceled_elicitation_encode_error e =
+  "failed to encode mcp elicitation response: " ^ e
+
+(* finish_turn loop (lib.rs), client/processor as callbacks.
+   Events arrive already classified by the integrator's client;
+   this loop owns error_seen, interrupt handling (untargeted for
+   in-process, targeted for cloud/remote), goal-turn deadline and
+   the final shutdown request.  Exit status: error_seen -> 1. *)
+type turn_event =
+  | Turn_notification of string
+  | Turn_server_request of string
+  | Turn_completed_event of { turn_id : string; failed : bool }
+  | Turn_goal_update of { turn_id : string option; active : bool }
+  | Turn_lagged of int
+  | Turn_interrupt
+  | Turn_goal_deadline
+  | Turn_stream_closed
+
+type turn_client = {
+  next_event : unit -> turn_event;
+  send_interrupt : thread_id:string -> turn_id:string -> (unit, string) result;
+  send_shutdown : thread_id:string -> (unit, string) result;
+  process_notification : string -> unit;
+  process_warning : string -> unit;
+  resolve_request : string -> server_request_decision -> unit;
+}
+
+let finish_turn ~client ~thread_id ~turn_id ~follow_goals ~client_kind =
+  let goal = goal_updates () in
+  let error_seen = ref false in
+  let task_id = ref turn_id in
+  let rec loop () =
+    match client.next_event () with
+    | Turn_interrupt ->
+        if follow_goals then error_seen := true;
+        let interrupt_turn_id =
+          match client_kind with
+          | `In_process -> ""
+          | `Cloud | `Remote -> !task_id
+        in
+        (match client.send_interrupt ~thread_id ~turn_id:interrupt_turn_id with
+        | Ok () -> ()
+        | Error err -> client.process_warning ("turn/interrupt failed: " ^ err));
+        loop ()
+    | Turn_goal_deadline ->
+        client.process_warning
+          "Timed out waiting for the next goal turn to start.";
+        error_seen := true
+    | Turn_lagged skipped ->
+        client.process_warning (lagged_event_warning skipped);
+        loop ()
+    | Turn_notification method_ ->
+        client.process_notification method_;
+        loop ()
+    | Turn_server_request method_ ->
+        client.resolve_request method_
+          (server_request_decision ~method_ ~thread_id);
+        loop ()
+    | Turn_goal_update { turn_id = gid; active } ->
+        goal_update goal ~turn_id:gid ~active;
+        loop ()
+    | Turn_completed_event { turn_id = done_id; failed } ->
+        if failed then error_seen := true;
+        goal_complete_turn goal done_id;
+        if follow_goals && goal.goal_active then (
+          task_id := done_id;
+          loop ())
+    | Turn_stream_closed -> ()
+  in
+  loop ();
+  (match client.send_shutdown ~thread_id with
+  | Ok () -> ()
+  | Error err -> client.process_warning err);
+  if !error_seen then 1 else 0
+
+(* ---- prompt decoding (decode_prompt_bytes / decode_utf16) ---- *)
+
+type prompt_decode_error =
+  | Invalid_utf8 of int
+  | Invalid_utf16 of string
+  | Unsupported_bom of string
+
+let prompt_decode_error_message = function
+  | Invalid_utf8 valid_up_to ->
+      Printf.sprintf
+        "input is not valid UTF-8 (invalid byte at offset %d). Convert it to \
+         UTF-8 and retry (e.g., `iconv -f <ENC> -t UTF-8 prompt.txt`)."
+        valid_up_to
+  | Invalid_utf16 encoding ->
+      Printf.sprintf
+        "input looked like %s but could not be decoded. Convert it to UTF-8 \
+         and retry."
+        encoding
+  | Unsupported_bom encoding ->
+      Printf.sprintf "input appears to be %s. Convert it to UTF-8 and retry."
+        encoding
+
+let utf8_valid_up_to s =
+  let n = String.length s in
+  let cont i = i < n && Char.code s.[i] land 0xC0 = 0x80 in
+  let rec go i =
+    if i >= n then None
+    else
+      let c = Char.code s.[i] in
+      if c < 0x80 then go (i + 1)
+      else if c >= 0xC2 && c <= 0xDF then
+        if cont (i + 1) then go (i + 2) else Some i
+      else if c >= 0xE0 && c <= 0xEF then
+        if cont (i + 1) && cont (i + 2) then go (i + 3) else Some i
+      else if c >= 0xF0 && c <= 0xF4 then
+        if cont (i + 1) && cont (i + 2) && cont (i + 3) then go (i + 4)
+        else Some i
+      else Some i
+  in
+  go 0
+
+let decode_utf16_bytes input ~encoding ~little_endian =
+  let n = String.length input in
+  if n mod 2 <> 0 then Error (Invalid_utf16 encoding)
+  else
+    let unit_at i =
+      let a = Char.code input.[i] and b = Char.code input.[i + 1] in
+      if little_endian then a lor (b lsl 8) else (a lsl 8) lor b
+    in
+    let buf = Buffer.create n in
+    let add_utf8 cp =
+      if cp < 0x80 then Buffer.add_char buf (Char.chr cp)
+      else if cp < 0x800 then (
+        Buffer.add_char buf (Char.chr (0xC0 lor (cp lsr 6)));
+        Buffer.add_char buf (Char.chr (0x80 lor (cp land 0x3F))))
+      else if cp < 0x10000 then (
+        Buffer.add_char buf (Char.chr (0xE0 lor (cp lsr 12)));
+        Buffer.add_char buf (Char.chr (0x80 lor ((cp lsr 6) land 0x3F)));
+        Buffer.add_char buf (Char.chr (0x80 lor (cp land 0x3F))))
+      else (
+        Buffer.add_char buf (Char.chr (0xF0 lor (cp lsr 18)));
+        Buffer.add_char buf (Char.chr (0x80 lor ((cp lsr 12) land 0x3F)));
+        Buffer.add_char buf (Char.chr (0x80 lor ((cp lsr 6) land 0x3F)));
+        Buffer.add_char buf (Char.chr (0x80 lor (cp land 0x3F))))
+    in
+    let rec go i =
+      if i >= n then Ok (Buffer.contents buf)
+      else
+        let u = unit_at i in
+        if u >= 0xD800 && u <= 0xDBFF then
+          if i + 4 <= n then
+            let lo = unit_at (i + 2) in
+            if lo >= 0xDC00 && lo <= 0xDFFF then (
+              add_utf8 (0x10000 + ((u - 0xD800) lsl 10) + (lo - 0xDC00));
+              go (i + 4))
+            else Error (Invalid_utf16 encoding)
+          else Error (Invalid_utf16 encoding)
+        else if u >= 0xDC00 && u <= 0xDFFF then Error (Invalid_utf16 encoding)
+        else (
+          add_utf8 u;
+          go (i + 2))
+    in
+    go 0
+
+let decode_prompt_bytes input =
+  let starts_of s bytes =
+    let m = String.length bytes in
+    String.length s >= m && String.sub s 0 m = bytes
+  in
+  let strip_of s bytes =
+    String.sub s (String.length bytes) (String.length s - String.length bytes)
+  in
+  let input =
+    if starts_of input "\xEF\xBB\xBF" then strip_of input "\xEF\xBB\xBF"
+    else input
+  in
+  if starts_of input "\xFF\xFE\x00\x00" then Error (Unsupported_bom "UTF-32LE")
+  else if starts_of input "\x00\x00\xFE\xFF" then
+    Error (Unsupported_bom "UTF-32BE")
+  else if starts_of input "\xFF\xFE" then
+    decode_utf16_bytes (strip_of input "\xFF\xFE") ~encoding:"UTF-16LE"
+      ~little_endian:true
+  else if starts_of input "\xFE\xFF" then
+    decode_utf16_bytes (strip_of input "\xFE\xFF") ~encoding:"UTF-16BE"
+      ~little_endian:false
+  else
+    match utf8_valid_up_to input with
+    | None -> Ok input
+    | Some valid_up_to -> Error (Invalid_utf8 valid_up_to)
+
+(* load_output_schema: read + JSON-parse, fatal wording upstream. *)
+let load_output_schema = function
+  | None -> Ok None
+  | Some path -> (
+      match
+        let ic = open_in path in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr ic)
+          (fun () -> really_input_string ic (in_channel_length ic))
+      with
+      | exception Sys_error err ->
+          Error
+            (Printf.sprintf "Failed to read output schema file %s: %s" path err)
+      | contents -> (
+          match Codex_exec_events.json_value_of_string contents with
+          | Ok value -> Ok (Some value)
+          | Error err ->
+              Error
+                (Printf.sprintf "Output schema file %s is not valid JSON: %s"
+                   path err)))
+
+(* ---- remote.rs / cloud validation + prepare ---- *)
+
+let remote_unsupported_error =
+  "--remote supports prompt, resume by UUID, model, reasoning effort, and \
+   output options; configure other agent settings on the server"
+
+type remote_flags = {
+  trust : bool;
+  ignore_user_config : bool;
+  ignore_rules : bool;
+  strict_config : bool;
+  ephemeral : bool;
+  has_thread_source : bool;
+  has_cyber_access_program : bool;
+  has_output_schema : bool;
+  has_images : bool;
+  oss : bool;
+  has_oss_provider : bool;
+  has_profile_v2 : bool;
+  has_sandbox_mode : bool;
+  auto_review : bool;
+  dangerously_bypass : bool;
+  bypass_hook_trust : bool;
+  has_cwd : bool;
+  worktree : bool;
+  has_add_dir : bool;
+}
+
+let validate_remote_flags f =
+  if
+    f.trust || f.ignore_user_config || f.ignore_rules || f.strict_config
+    || f.ephemeral || f.has_thread_source || f.has_cyber_access_program
+    || f.has_output_schema || f.has_images || f.oss || f.has_oss_provider
+    || f.has_profile_v2 || f.has_sandbox_mode || f.auto_review
+    || f.dangerously_bypass || f.bypass_hook_trust || f.has_cwd || f.worktree
+    || f.has_add_dir
+  then Error remote_unsupported_error
+  else Ok ()
+
+(* remote -c overrides: only model / model_reasoning_effort;
+   --model wins over -c model=... *)
+let remote_model_effort ~cli_model overrides =
+  let rec go model effort = function
+    | [] ->
+        Ok ((match cli_model with Some _ as m -> m | None -> model), effort)
+    | ("model", value) :: rest -> go (Some value) effort rest
+    | ("model_reasoning_effort", value) :: rest -> go model (Some value) rest
+    | (key, _) :: _ ->
+        Error
+          (Printf.sprintf
+             "--remote does not support config override `%s`; configure it on \
+              the server"
+             key)
+  in
+  go None None overrides
+
+let remote_invalid_model_override = "invalid model override: expected a string"
+let remote_invalid_effort_override = "invalid model_reasoning_effort override"
+
+let validate_cloud ~cloud_enabled ~has_remote ~trust ~ephemeral ~ignore_rules
+    ~has_thread_source ~has_cyber_access_program ~has_output_schema ~command =
+  if not cloud_enabled then Ok ()
+  else if has_remote then Error "--cloud cannot be combined with --remote"
+  else if
+    trust || ephemeral || ignore_rules || has_thread_source
+    || has_cyber_access_program || has_output_schema
+  then
+    Error
+      "--cloud does not support --trust, --ephemeral, --ignore-rules, \
+       --thread-source, --cyber-access-program or --output-schema"
+  else if command = `Fork || command = `Review then
+    Error "Cloud does not support exec fork or review"
+  else Ok ()
+
+let is_uuid s =
+  let n = String.length s in
+  n = 36
+  && List.for_all (fun i -> s.[i] = '-') [ 8; 13; 18; 23 ]
+  &&
+  let hex c =
+    (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+  in
+  let rec go i = i >= n || ((s.[i] = '-' || hex s.[i]) && go (i + 1)) in
+  go 0
+
+type remote_resume = {
+  remote_session_id : string option;
+  remote_last : bool;
+  remote_all : bool;
+  remote_resume_prompt : string option;
+}
+
+(* remote prepare: session id + prompt selection. *)
+let remote_prepare ~command ~prompt =
+  match command with
+  | `Plain -> Ok (None, prompt)
+  | `Resume
+      ({ remote_session_id; remote_last; remote_all; remote_resume_prompt } :
+        remote_resume) ->
+      if remote_last || remote_all then
+        Error "remote resume requires a thread UUID"
+      else
+        (match remote_session_id with
+        | Some id when is_uuid id ->
+            Ok
+              ( Some id,
+                match remote_resume_prompt with
+                | Some _ as p -> p
+                | None -> prompt )
+        | _ -> Error "remote resume requires a thread UUID")
+  | `Fork | `Review -> Error "--remote supports exec and exec resume"
+
+let cloud_image_limit_bytes = 4 * 1024 * 1024
+let cloud_images_too_large_error = "Cloud image attachments exceed 4 MiB"
+let remote_active_turn_error = "remote thread already has an active turn"
+
+let cloud_check_before_retry ~thread_id ~message_id =
+  Printf.sprintf "Check Cloud thread %s (message %s) before retrying submission"
+    thread_id message_id
+
+let exec_client_name = "codex_exec"
+let remote_turn_trigger = "exec"
+
+(* ---- worktree.rs fork_source: resolve name/ID through a temporary
+   client that never starts a thread; returns source cwd and the
+   canonical thread id.  Lookup/read/shutdown are integrator
+   callbacks against the appserver track. ---- *)
+
+let fork_source ~session_id ~resolve_thread_id ~read_latest_cwd ~shutdown =
+  let result =
+    match resolve_thread_id session_id with
+    | Error e -> Error e
+    | Ok None -> Error (fork_session_not_found session_id)
+    | Ok (Some thread_id) -> (
+        match read_latest_cwd thread_id with
+        | Ok cwd -> Ok (thread_id, cwd)
+        | Error e -> Error e)
+  in
+  let shutdown_result = shutdown () in
+  match (result, shutdown_result) with
+  | Ok value, Ok () -> Ok value
+  | Error e, _ -> Error e
+  | Ok _, Error e -> Error e

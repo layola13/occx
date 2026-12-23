@@ -21,9 +21,11 @@
    flock) belong to the integrator/bin wiring; this module returns the
    dispatch decision and the path/env computations verbatim.
 
-   STUB: actually executing the dispatched helper mains and the
-   in-place environ scrub (linux_startup_env.rs, needs C environ
-   access); decision + scrub byte rule transcribed below. *)
+   Execution layer at the bottom of this module: run_dispatch drives
+   the helper mains supplied by the integrator (sandbox/tools/
+   appserver tracks own those bodies), the in-place environ scrub is
+   codex_arg0_stubs.c (linux_startup_env.rs byte rule), dotenv
+   loading, alias preparation and janitor cleanup are real. *)
 
 let terminal_resume_token_env = "OSC7577_TOKEN"
 let legacy_resume_token_env = "PROGRAM_RESUME_TOKEN"
@@ -125,8 +127,8 @@ let dotenv_key_allowed key =
 
 (* linux_startup_env::scrub_value byte rule: overwrite the value bytes
    of every "KEY=..." environ entry with '*', preserving delimiters.
-   Pure form over entry strings; the in-place C version is the STUB
-   noted in the header. *)
+   Pure form over entry strings; the in-place version is
+   scrub_and_unset (codex_arg0_stubs.c) at the bottom. *)
 let scrub_entry ~key entry =
   let prefix = key ^ "=" in
   if
@@ -193,3 +195,277 @@ let linux_sandbox_exe_path paths ~current_exe =
   match paths.codex_linux_sandbox_exe with
   | Some p -> Some p
   | None -> current_exe
+
+(* ---- execution layer: helper-main dispatch, environ scrub,
+   dotenv, alias preparation, janitor (arg0/src/lib.rs +
+   linux_startup_env.rs).  Helper mains themselves live in the
+   sandbox/tools/appserver tracks; the integrator supplies them as
+   [handlers], this module owns the dispatch order, exit codes and
+   filesystem/env effects transcribed from upstream. ---- *)
+
+external scrub_and_unset : string -> unit = "codex_arg0_scrub_and_unset"
+
+(* arg0_dispatch prologue: scrub + remove both resume-token vars
+   before any helper starts (single-threaded startup invariant). *)
+let scrub_resume_tokens () = List.iter scrub_and_unset scrub_keys
+
+type helper_handlers = {
+  linux_sandbox_main : unit -> int; (* never returns upstream *)
+  apply_patch_main : unit -> int; (* argv0 form *)
+  windows_mxc_main : unit -> int;
+  arg0_exec_helper_main : unit -> int;
+  fs_helper_main : unit -> int;
+  windows_sandbox_wrapper_main : unit -> int;
+  (* --codex-run-as-apply-patch PATCH: Ok () -> 0, Error _ -> 1;
+     missing PATCH prints apply_patch_arg1_missing_error, exit 1. *)
+  apply_patch_arg : string -> (unit, string) result;
+}
+
+type dispatch_outcome =
+  | Helper_exited of int
+  | Main_continue (* fall through to the real CLI *)
+
+(* arg0_dispatch decision + execution, upstream order.  [os] gates the
+   cfg'd arms: arg0 exec helper is unix-only, the windows sandbox
+   wrapper windows-only; on other platforms those argv1 markers fall
+   through to Main exactly as upstream cfg removal does. *)
+let run_dispatch ~os ~argv0 ~args handlers =
+  scrub_resume_tokens ();
+  match decide ~argv0 ~args with
+  | Linux_sandbox -> Helper_exited (handlers.linux_sandbox_main ())
+  | Apply_patch_main -> Helper_exited (handlers.apply_patch_main ())
+  | Windows_mxc -> Helper_exited (handlers.windows_mxc_main ())
+  | Arg0_exec_helper ->
+      if os = "windows" then Main_continue
+      else Helper_exited (handlers.arg0_exec_helper_main ())
+  | Fs_helper -> Helper_exited (handlers.fs_helper_main ())
+  | Windows_sandbox_wrapper ->
+      if os = "windows" then
+        Helper_exited (handlers.windows_sandbox_wrapper_main ())
+      else Main_continue
+  | Apply_patch_arg1 (Some patch) -> (
+      match handlers.apply_patch_arg patch with
+      | Ok () -> Helper_exited 0
+      | Error _ -> Helper_exited 1)
+  | Apply_patch_arg1 None ->
+      prerr_endline apply_patch_arg1_missing_error;
+      Helper_exited 1
+  | Main -> Main_continue
+
+(* load_dotenv / set_filtered: parse $CODEX_HOME/.env (dotenvy line
+   shape: KEY=VALUE, optional export prefix, quotes, # comments) and
+   set only allowed keys.  Missing file / unreadable lines are
+   skipped, as upstream. *)
+let parse_dotenv_line line =
+  let line = String.trim line in
+  if line = "" || line.[0] = '#' then None
+  else
+    let line =
+      if
+        String.length line > 7 && String.sub line 0 7 = "export "
+      then String.trim (String.sub line 7 (String.length line - 7))
+      else line
+    in
+    match String.index_opt line '=' with
+    | None -> None
+    | Some i ->
+        let key = String.trim (String.sub line 0 i) in
+        let raw =
+          String.trim
+            (String.sub line (i + 1) (String.length line - i - 1))
+        in
+        let value =
+          let n = String.length raw in
+          if
+            n >= 2
+            && ((raw.[0] = '"' && raw.[n - 1] = '"')
+               || (raw.[0] = '\'' && raw.[n - 1] = '\''))
+          then String.sub raw 1 (n - 2)
+          else
+            (* unquoted: trailing comment starts at " #" *)
+            let rec cut j =
+              if j + 1 >= n then raw
+              else if raw.[j] = ' ' && raw.[j + 1] = '#' then
+                String.trim (String.sub raw 0 j)
+              else cut (j + 1)
+            in
+            cut 0
+        in
+        if key = "" then None else Some (key, value)
+
+let load_dotenv ~codex_home =
+  let path = codex_home ^ "/.env" in
+  if Sys.file_exists path && not (Sys.is_directory path) then
+    try
+      let ic = open_in path in
+      Fun.protect
+        ~finally:(fun () -> close_in_noerr ic)
+        (fun () ->
+          let rec loop () =
+            match input_line ic with
+            | line ->
+                (match parse_dotenv_line line with
+                | Some (key, value) when dotenv_key_allowed key ->
+                    Unix.putenv key value
+                | _ -> ());
+                loop ()
+            | exception End_of_file -> ()
+          in
+          loop ())
+    with Sys_error _ -> ()
+
+(* ---- alias preparation / janitor (prepare_aliases_in_home,
+   janitor_cleanup, try_lock_dir) ---- *)
+
+type alias_guard = {
+  alias_dir : string;
+  lock_fd : Unix.file_descr;
+  guard_paths : dispatch_paths;
+  updated_path_env : string;
+}
+
+let mkdir_all dir =
+  let rec go path =
+    if path = "" || path = "/" || Sys.file_exists path then ()
+    else (
+      go (dirname_of path);
+      try Unix.mkdir path 0o777 with Unix.Unix_error (Unix.EEXIST, _, _) -> ())
+  in
+  go dir
+
+let remove_tree path =
+  let rec go p =
+    match Unix.lstat p with
+    | { Unix.st_kind = Unix.S_DIR; _ } ->
+        Array.iter
+          (fun name -> go (p ^ "/" ^ name))
+          (Sys.readdir p);
+        Unix.rmdir p
+    | _ -> Unix.unlink p
+    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
+  in
+  go path
+
+(* try_lock_dir: open .lock read/write (no create); missing lock file
+   means the dir is not a live session dir -> keep.  Returns the fd
+   holding the exclusive lock when acquired. *)
+let try_lock_dir dir =
+  let lock_path = dir ^ "/" ^ lock_filename in
+  match Unix.openfile lock_path [ Unix.O_RDWR ] 0 with
+  | fd -> (
+      try
+        Unix.lockf fd Unix.F_TLOCK 0;
+        Some fd
+      with Unix.Unix_error _ ->
+        Unix.close fd;
+        None)
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> None
+
+(* janitor_cleanup: remove stale per-session dirs under temp_root.
+   Unix arm renames while locked, then closes and deletes, so
+   initializers cannot publish at the old path.  First error wins;
+   NotFound races are ignored. *)
+let janitor_cleanup ~temp_root =
+  match Sys.readdir temp_root with
+  | exception Sys_error _ -> Ok ()
+  | entries ->
+      let first_error = ref None in
+      Array.iter
+        (fun name ->
+          let path = temp_root ^ "/" ^ name in
+          try
+            if Sys.is_directory path then
+              match try_lock_dir path with
+              | None -> ()
+              | Some fd ->
+                  let retired =
+                    temp_root ^ "/.retired-" ^ string_of_int (Unix.getpid ())
+                    ^ "-" ^ name
+                  in
+                  Unix.rename path retired;
+                  Unix.close fd;
+                  remove_tree retired
+          with
+          | Unix.Unix_error (Unix.ENOENT, _, _) -> ()
+          | Unix.Unix_error (err, _, _) ->
+              if !first_error = None then
+                first_error := Some (Unix.error_message err)
+          | Sys_error msg ->
+              if !first_error = None then first_error := Some msg)
+        entries;
+      (match !first_error with None -> Ok () | Some e -> Error e)
+
+(* prepare_aliases_in_home: $CODEX_HOME/tmp/arg0-<os>/codex-arg0*
+   (0700 root), janitor first (warning on failure), .lock held for
+   the guard's lifetime, alias symlinks to the current exe. *)
+let prepare_aliases_in_home ~codex_home ~os ~current_exe ~existing_path =
+  try
+    mkdir_all codex_home;
+    let temp_root = alias_temp_root ~codex_home ~os in
+    mkdir_all temp_root;
+    Unix.chmod temp_root 0o700;
+    (match janitor_cleanup ~temp_root with
+    | Ok () -> ()
+    | Error err -> prerr_endline (janitor_warning err));
+    let rec fresh_dir attempt =
+      let dir =
+        Printf.sprintf "%s/codex-arg0%d-%d" temp_root (Unix.getpid ()) attempt
+      in
+      try
+        Unix.mkdir dir 0o700;
+        dir
+      with Unix.Unix_error (Unix.EEXIST, _, _) -> fresh_dir (attempt + 1)
+    in
+    let alias_dir = fresh_dir 0 in
+    let lock_fd =
+      Unix.openfile
+        (alias_dir ^ "/" ^ lock_filename)
+        [ Unix.O_RDWR; Unix.O_CREAT ] 0o600
+    in
+    Unix.lockf lock_fd Unix.F_TLOCK 0;
+    List.iter
+      (fun name -> Unix.symlink current_exe (alias_dir ^ "/" ^ name))
+      (alias_names ~os);
+    let guard_paths =
+      {
+        codex_self_exe = Some current_exe;
+        codex_linux_sandbox_exe =
+          (if os = "linux" then
+             Some (alias_dir ^ "/" ^ codex_linux_sandbox_arg0)
+           else None);
+        main_execve_wrapper_exe = None;
+      }
+    in
+    Ok
+      {
+        alias_dir;
+        lock_fd;
+        guard_paths;
+        updated_path_env =
+          path_env_with_entry ~entry:alias_dir existing_path;
+      }
+  with
+  | Unix.Unix_error (err, fn, _) ->
+      Error (Printf.sprintf "%s: %s" fn (Unix.error_message err))
+  | Sys_error msg -> Error msg
+
+(* Arg0PathEntryGuard drop: release the lock, remove the session dir. *)
+let release_alias_guard guard =
+  (try Unix.close guard.lock_fd with Unix.Unix_error _ -> ());
+  try remove_tree guard.alias_dir with Unix.Unix_error _ | Sys_error _ -> ()
+
+(* prepare_path_env_var_with_aliases: on alias failure warn and
+   proceed with the package PATH (here: existing PATH unchanged). *)
+let prepare_path_env ~codex_home ~os ~current_exe ~existing_path =
+  match prepare_aliases_in_home ~codex_home ~os ~current_exe ~existing_path with
+  | Ok guard -> (Some guard, Some guard.updated_path_env)
+  | Error err ->
+      prerr_endline (aliases_warning err);
+      (None, existing_path)
+
+(* windows_batch_executable_path / batch alias body (windows arm of
+   prepare_aliases_in_home), transcribed for completeness. *)
+let windows_batch_alias_body ~exe =
+  Printf.sprintf "@echo off\n\"%s\" %s %%*\n" exe codex_core_apply_patch_arg1
+
+let thread_stack_size_bytes = 16 * 1024 * 1024 (* async-utils THREAD_STACK_SIZE_BYTES *)

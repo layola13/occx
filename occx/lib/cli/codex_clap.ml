@@ -31,6 +31,10 @@ type arg_kind =
   | Value (* single value, ArgAction::Set *)
   | Append (* repeatable single value, ArgAction::Append *)
   | Multi (* num_args = 1.., value_delimiter = ',' *)
+  | Fixed_values of int
+      (* num_args = N (N >= 2), ArgAction::Append over Vec<OsString>:
+         exactly N values per occurrence, repeatable.  Upstream use:
+         app-server/src/plugin_mcp_launch.rs num_args = 3. *)
 
 (* clap ValueHint (completion generation only).  PathBuf-typed fields
    get Any_path from clap derive; explicit value_hint = DirPath /
@@ -50,6 +54,7 @@ type arg = {
   visible_aliases : string list;
   kind : arg_kind;
   value_name : string option;
+  value_names : string list; (* num_args = N value_names, in order *)
   help : string;
   long_help : string option;
   possible_values : string list;
@@ -68,6 +73,7 @@ type arg = {
 }
 
 let arg ?long ?short ?(aliases = []) ?(visible_aliases = []) ?value_name
+    ?(value_names = [])
     ?long_help ?(possible_values = []) ?(possible_value_help = [])
     ?(value_hint = Hint_unknown) ?default_value ?default_missing_value
     ?(hidden = false) ?(global_ = false) ?(conflicts_with = [])
@@ -82,6 +88,7 @@ let arg ?long ?short ?(aliases = []) ?(visible_aliases = []) ?value_name
     visible_aliases;
     kind;
     value_name;
+    value_names;
     help;
     long_help;
     possible_values;
@@ -316,10 +323,12 @@ let arg_term a =
   let value_part =
     match a.kind with
     | Flag -> ""
-    | Value | Append | Multi ->
+    | Value | Append | Multi | Fixed_values _ ->
         let vn = Option.value a.value_name ~default:"VALUE" in
         if a.default_missing_value <> None then " [<" ^ vn ^ ">]"
         else if a.kind = Multi then " <" ^ vn ^ ">..."
+        else if a.value_names <> [] then
+          String.concat "" (List.map (fun n -> " <" ^ n ^ ">") a.value_names)
         else " <" ^ vn ^ ">"
   in
   match (a.short, a.long) with
@@ -334,8 +343,10 @@ let arg_display a =
   let value_part =
     match a.kind with
     | Flag -> ""
-    | Value | Append | Multi ->
-        " <" ^ Option.value a.value_name ~default:"VALUE" ^ ">"
+    | Value | Append | Multi | Fixed_values _ ->
+        if a.value_names <> [] then
+          String.concat "" (List.map (fun n -> " <" ^ n ^ ">") a.value_names)
+        else " <" ^ Option.value a.value_name ~default:"VALUE" ^ ">"
   in
   match a.long with
   | Some l -> "--" ^ l ^ value_part
@@ -610,6 +621,16 @@ let err_multiple cmd a =
         used multiple times%s"
        (arg_display a) (error_footer cmd))
 
+(* clap num_args = N shortfall: values are consumed greedily, so a
+   following flag (or end of argv) leaves the occurrence short. *)
+let err_wrong_number_of_values cmd a ~expected ~provided =
+  Error
+    (Printf.sprintf
+       "error: %d values required for '%s' but %d %s provided%s" expected
+       (arg_display a) provided
+       (if provided = 1 then "was" else "were")
+       (error_footer cmd))
+
 (* ---------- parser ---------- *)
 
 exception Clap_error of outcome
@@ -648,7 +669,7 @@ let parse root argv =
       | Value ->
           if List.exists (fun o -> o.arg_id = a.id) !occurrences then
             raise_err (err_multiple cmd a)
-      | Flag | Append | Multi -> ());
+      | Flag | Append | Multi | Fixed_values _ -> ());
       occurrences := !occurrences @ [ { arg_id = a.id; values } ]
     in
     let check_value a v =
@@ -865,6 +886,31 @@ let parse root argv =
                             record_values a [ d ];
                             loop rest false
                         | None -> raise_err (err_missing_value a))))
+            | Fixed_values n -> (
+                (* num_args = N: inline =value is the first value, the
+                   remaining N-1 come from following non-flag tokens
+                   (clap allow_hyphen_values is off upstream). *)
+                let first, rest =
+                  match inline_val with
+                  | Some v -> ([ v ], rest)
+                  | None -> ([], rest)
+                in
+                let rec take acc k = function
+                  | v :: tl
+                    when k > 0
+                         && (v = "-" || v = "" || v.[0] <> '-'
+                             || String.length v = 1) ->
+                      take (acc @ [ v ]) (k - 1) tl
+                  | tl -> (acc, tl)
+                in
+                let values, rest = take first (n - List.length first) rest in
+                if List.length values < n then
+                  raise_err
+                    (err_wrong_number_of_values cmd a ~expected:n
+                       ~provided:(List.length values))
+                else (
+                  record_values a values;
+                  loop rest false))
             | Multi -> (
                 (* num_args = 1.. with comma delimiter *)
                 let first, rest =
@@ -917,7 +963,7 @@ let parse root argv =
                 | Flag ->
                     record a [];
                     go (i + 1) rest
-                | Value | Append | Multi ->
+                | Value | Append | Multi | Fixed_values _ ->
                     let attached =
                       String.sub chars (i + 1) (String.length chars - i - 1)
                     in
@@ -927,13 +973,32 @@ let parse root argv =
                       else attached
                     in
                     if attached <> "" then (
-                      let vs =
-                        if a.kind = Multi || a.delimiter then
-                          split_delimiter attached
-                        else [ attached ]
-                      in
-                      record_values a vs;
-                      loop rest false)
+                      match a.kind with
+                      | Fixed_values n ->
+                          let rec take acc k = function
+                            | v :: tl
+                              when k > 0
+                                   && (v = "-" || v = "" || v.[0] <> '-'
+                                       || String.length v = 1) ->
+                                take (acc @ [ v ]) (k - 1) tl
+                            | tl -> (acc, tl)
+                          in
+                          let values, rest' = take [ attached ] (n - 1) rest in
+                          if List.length values < n then
+                            raise_err
+                              (err_wrong_number_of_values cmd a ~expected:n
+                                 ~provided:(List.length values))
+                          else (
+                            record_values a values;
+                            loop rest' false)
+                      | _ ->
+                          let vs =
+                            if a.kind = Multi || a.delimiter then
+                              split_delimiter attached
+                            else [ attached ]
+                          in
+                          record_values a vs;
+                          loop rest false)
                     else
                       match rest with
                       | v :: rest'
@@ -953,6 +1018,30 @@ let parse root argv =
                             let values, rest'' = take first rest' in
                             record_values a values;
                             loop rest'' false)
+                          else if
+                            match a.kind with Fixed_values _ -> true | _ -> false
+                          then (
+                            let n =
+                              match a.kind with
+                              | Fixed_values n -> n
+                              | _ -> assert false
+                            in
+                            let rec take acc k = function
+                              | w :: tl
+                                when k > 0
+                                     && (w = "-" || w = "" || w.[0] <> '-'
+                                         || String.length w = 1) ->
+                                  take (acc @ [ w ]) (k - 1) tl
+                              | tl -> (acc, tl)
+                            in
+                            let values, rest'' = take first (n - 1) rest' in
+                            if List.length values < n then
+                              raise_err
+                                (err_wrong_number_of_values cmd a ~expected:n
+                                   ~provided:(List.length values))
+                            else (
+                              record_values a values;
+                              loop rest'' false))
                           else (
                             record_values a first;
                             loop rest' false)
@@ -992,8 +1081,17 @@ let parse root argv =
                 | Some b -> raise_err (err_conflict cmd a b)
                 | None -> ())
             a.conflicts_with;
+          let requirement_met r =
+            is_present r
+            ||
+            match
+              List.find_opt (fun (name, _, _, _) -> name = r) cmd.arg_groups
+            with
+            | Some (_, members, _, _) -> List.exists is_present members
+            | None -> false
+          in
           let missing =
-            List.filter (fun r -> not (is_present r)) a.requires
+            List.filter (fun r -> not (requirement_met r)) a.requires
           in
           if missing <> [] then
             raise_err

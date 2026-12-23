@@ -979,9 +979,11 @@ let server_startup_args =
   ]
 
 (* codex-rs/app-server/src/startup_config.rs StartupConfigArgs.
-   Upstream group = "startup_mode" + conflicts_with_all listen/stdio/
-   remote_control/managed_daemon; group itself approximated by the
-   conflicts list (see COVERAGE.md). *)
+   group = "startup_mode" (startup_oauth | print_startup_config,
+   non-multiple ArgGroup on app_server_command below) +
+   conflicts_with_all listen/stdio/remote_control/managed_daemon;
+   startup_client_info requires the group, startup_sign_out requires
+   print_startup_config and conflicts startup_oauth. *)
 let startup_config_args =
   [
     flag ~id:"startup_sign_out" ~long:"startup-sign-out"
@@ -1006,6 +1008,7 @@ let startup_config_args =
          starting the app server."
       ();
     value ~id:"startup_client_info" ~long:"startup-client-info"
+      ~requires:[ "startup_mode" ]
       ~value_name:"STARTUP_CLIENT_INFO"
       ~help:"ClientInfo JSON used for configuration/auth request identity." ();
   ]
@@ -1034,17 +1037,27 @@ let websocket_auth_args =
   ]
 
 (* codex-rs/app-server/src/plugin_mcp_launch.rs PluginMcpLaunchArgs:
-   hidden, num_args = 3 each; engine records one value per occurrence
-   (repeat the flag), see COVERAGE.md. *)
+   hidden, num_args = 3 each (Fixed_values 3, repeatable), value_names
+   verbatim.  into_settings validation is in codex_cli_logic
+   (plugin_mcp_launch_settings). *)
 let plugin_mcp_launch_args =
   List.map
-    (fun (id, long, vn) ->
-      arg ~id ~kind:Append ~long ~value_name:vn ~hidden:true ~help:"" ())
+    (fun (id, long, vns) ->
+      arg ~id ~kind:(Fixed_values 3) ~long
+        ~value_name:(List.hd vns) ~value_names:vns ~hidden:true ~help:"" ())
     [
-      ("plugin_cwds", "plugin-mcp-launch-cwd", "PLUGIN_ID");
-      ("plugin_commands", "plugin-mcp-launch-command", "PLUGIN_ID");
-      ("plugin_envs", "plugin-mcp-launch-env", "PLUGIN_ID");
-      ("configured_entries", "mcp-launch-cwd", "SERVER");
+      ( "plugin_cwds",
+        "plugin-mcp-launch-cwd",
+        [ "PLUGIN_ID"; "SERVER"; "DIRECTORY" ] );
+      ( "plugin_commands",
+        "plugin-mcp-launch-command",
+        [ "PLUGIN_ID"; "SERVER"; "EXECUTABLE" ] );
+      ( "plugin_envs",
+        "plugin-mcp-launch-env",
+        [ "PLUGIN_ID"; "SERVER"; "NON_SECRET_ENV_JSON" ] );
+      ( "configured_entries",
+        "mcp-launch-cwd",
+        [ "SERVER"; "EXECUTABLE"; "DIRECTORY" ] );
     ]
 
 let app_server_command =
@@ -1105,6 +1118,8 @@ let app_server_command =
           ();
         ]
       @ plugin_mcp_launch_args @ websocket_auth_args)
+    ~arg_groups:
+      [ ("startup_mode", [ "startup_oauth"; "print_startup_config" ], false, false) ]
     ~subcommands:
       [
         command ~name:"daemon" ~bin_path:"codex app-server daemon"
