@@ -1134,8 +1134,67 @@ differential traces against the oracle, upstream test bodies
 beyond counts -- all deferred past the hard rule.
 
 
+## Semantic round 16 (codex_round16.ml, 1,873 lines)
+
+COVERAGE long tail item by item, executable pure folds / decision
+functions, nothing run: Thread_live (thread_state.rs: listener
+commands, set/clear listener incl. retention rule + generation,
+turn-summary tracking arm order, finish_prompt biased select +
+resolve wordings, subscription manager owners/inherit/install
+gate/never-downgrade, remove-unowned guard, attestation min,
+goal-lock retry, raw-event attribution); Status_live
+(thread_status.rs: RuntimeFacts fold, loaded-status precedence,
+resolve upgrade, saturating guard counters with async release,
+running-count deltas, change-only notification, watcher removal);
+Command_live (command_exec.rs: start validation order incl.
+windows-sandbox cap/streaming/duplicate, write/resize validation
+before lookup, send_control wordings, connection_closed,
+run-loop select + 124 timeout override + 2s drain, output
+coalesce/cap/stream-drop fold); Config_live
+(config_manager_service.rs: error taxonomy, read shaping/origins/
+otel redaction, parse_key_path exact, apply-edits guard order,
+per-edit persist order, legacy profile/network-proxy/hooks-split,
+merge/clear/sparse-overlay, override messages/decision/layer
+search, provider prepare/commit); Workers_live
+(turn_cost_worker spawn/observe/record/probe/poll/retry/process
+caps and classification, thread_sample admission/guard order/
+collect_response fold + snapshot note verbatim, fs_watch
+debounce/duplicate/unwatch, fuzzy limits/threads/sort/stale
+snapshot); Root_wiring16 (cli AppServerCommand 13 fields + daemon
+9 subcommands + arm guard order + remote-mode match + feature-
+override extraction vs occx bin/main run_app_server at e3ab8830:
+17 wiring rows, 15 deltas, integrator checklist; bin/main not
+edited); Crate_goldens16 (9 crates re-measured rs/lines/snap/
+tokio+unit: totals 734 rs / 378,005 lines / 6 snap / 2,106 tokio /
+834 unit, complete 6-snapshot inventory, insta header parser);
+Precision16 (24 constants, embedded constants/endpoints/env names
+copied verbatim into code per copy-first rule -- no credential
+value exists in this surface, auth read from config/env at
+runtime -- 29 ordering corners, pure self-check values).  Reuse:
+Codex_json/Codex_rpc (ococ json/mcp framing ancestry),
+Codex_server entry_options field names; thread-state/status,
+command/exec, config-write, workers, golden registry are new
+writes (ococ has no app-server equivalents).
+
+Uncopied long tail after round 16: live execution behind every
+fold above (threads/sockets/process spawn, core turn submission
+replacing the mock hook, config persistence to disk, turn-cost
+backend query, sample fork/model call, fs watcher, fuzzy walker),
+bin/main subcommand arms + guard plumbing (integrator-owned),
+suite/golden execution + differential traces against the oracle,
+upstream test bodies beyond counts -- all deferred past the hard
+rule.
+
+
 ## Verification
 
+Semantic round 16 per user direction (12h hard rule to
+2026-12-24 07:36 CST): transcription only, no network/login/
+dialogue testing, no debugging, server not run; minimal build
+sanity only (`dune build -j 2 --build-dir
+~/.cache/occx-appserver-r16-build occx/lib/appserver` passes, no
+warnings; selftest not run).  Crate counts measured locally from
+the upstream tree during transcription.
 Semantic round 15 per user direction (12h hard rule to
 2026-12-24 07:36 CST): transcription only, no network/login/
 dialogue testing, no debugging, server not run; minimal build
