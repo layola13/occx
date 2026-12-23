@@ -27,7 +27,7 @@
 
    Reuse note: ococ lib/runner_provider / provider_openai carry
    opencode provider semantics (lion criterion: rewrite surface); the
-   only reused shape is the first-pass Codex_config_types core record,
+   only reused shape is the first-pass Codex_config_toml_types core record,
    which this module supersedes with the full field set while keeping
    [raw] for lossless round-trip.  Header-map construction and API
    provider assembly (build_header_map / to_api_provider) belong to the

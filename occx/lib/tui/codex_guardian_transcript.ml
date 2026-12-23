@@ -9,15 +9,15 @@
    denied/timed-out cells, review status line),
    auto_review_denials.rs (recent denials ring, action
    summary). Supersedes the approximate guardian lines
-   in codex_history_cells.ml (wording there predates
+   in codex_history_cell_variants.ml (wording there predates
    this transcription; this module is exact).
    ococ reuse: transcript cells ride mini/mini_live
    scrollback + tui_message cell shape; the approval
    gate interaction is permission.ml hybrid
    Once/Always/Reject (header-named, no dune dep per
    CONTRACT section 6); grapheme truncation via
-   Codex_buffer_depth (ococ tui_util UAX #29 engine);
-   shlex via Codex_slash_corners. *)
+   Codex_buffer_grapheme_diff (ococ tui_util UAX #29 engine);
+   shlex via Codex_slash_prompt_args. *)
 
 (* ---- assessment types (codex-protocol approvals,
    as consumed by the TUI) ---- *)
@@ -72,7 +72,7 @@ let debug_string s =
 (* text_formatting::truncate_text: over the limit,
    keep max-3 graphemes + "..." (max >= 3). *)
 let truncate_graphemes s max_graphemes =
-  let gs = Codex_buffer_depth.graphemes s in
+  let gs = Codex_buffer_grapheme_diff.graphemes s in
   if List.length gs <= max_graphemes then s
   else
     let rec take n = function
@@ -83,13 +83,13 @@ let truncate_graphemes s max_graphemes =
     String.concat "" (take (max 0 (max_graphemes - 3)) gs) ^ "..."
 
 (* shlex::try_join fallback: plain space join. Quote
-   each word only when needed (Codex_slash_corners
+   each word only when needed (Codex_slash_prompt_args
    try_quote); NUL anywhere fails the whole join. *)
 let shlex_try_join words =
   let rec go acc = function
     | [] -> Some (String.concat " " (List.rev acc))
     | w :: rest -> (
-        match Codex_slash_corners.shlex_try_quote w with
+        match Codex_slash_prompt_args.shlex_try_quote w with
         | Ok q -> go (q :: acc) rest
         | Error _ -> None)
   in
@@ -250,7 +250,7 @@ let guardian_action_summary = function
    [program], empty filtered out; others None. *)
 let guardian_command = function
   | Command command -> (
-      match Codex_slash_corners.shlex_split command with
+      match Codex_slash_prompt_args.shlex_split command with
       | Some (_ :: _ as words) -> Some words
       | _ -> Some [ command ])
   | Execve { program; argv } ->
@@ -298,7 +298,7 @@ let truncate_exec_snippet full_cmd =
   truncate_graphemes snippet 80
 
 let exec_snippet command =
-  truncate_exec_snippet (Codex_top_misc.strip_bash_lc command)
+  truncate_exec_snippet (Codex_app_info_backend_cli.strip_bash_lc command)
 
 let non_empty_exec_snippet command =
   let snippet = exec_snippet command in

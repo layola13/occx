@@ -534,7 +534,7 @@ let field_prompt_text f =
    trailing newline; value whitespace-collapsed / compact
    JSON, truncated to 60 graphemes *)
 let truncate_graphemes s limit =
-  let gs = Codex_buffer_depth.graphemes s in
+  let gs = Codex_buffer_grapheme_diff.graphemes s in
   if List.length gs <= limit then s
   else begin
     let rec take n = function

@@ -2,58 +2,62 @@
    Run: dune runtest occx/lib/config *)
 
 module T = Codex_config.Codex_toml
-module Ty = Codex_config.Codex_config_types
+module Ty = Codex_config.Codex_config_toml_types
 module M = Codex_config.Codex_config_merge
 module L = Codex_config.Codex_config_loader
 module S = Codex_config.Codex_config_schema
-module F = Codex_config.Codex_config_fields
-module Surf = Codex_config.Codex_config_surface
+module F = Codex_config.Codex_config_toml_field_tables
+module Surf = Codex_config.Codex_config_upstream_surface_inventory
 module Edit = Codex_config.Codex_toml_edit
 module Prov = Codex_config.Codex_config_model_provider
 module Req = Codex_config.Codex_config_requirements
-module Cloud = Codex_config.Codex_config_cloud
+module Cloud = Codex_config.Codex_config_cloud_bundle_delivery
 module Mcp = Codex_config.Codex_config_mcp
 module Perm = Codex_config.Codex_config_permissions
 module Tui = Codex_config.Codex_config_tui
 module Ext = Codex_config.Codex_config_extensions
-module State = Codex_config.Codex_config_state
-module Thread = Codex_config.Codex_config_thread
-module LT = Codex_config.Codex_config_longtail
-module Bundle = Codex_config.Codex_config_bundle
+module State = Codex_config.Codex_config_layer_stack_state
+module Thread = Codex_config.Codex_config_thread_scoped_config
+module LT = Codex_config.Codex_config_path_and_shell_env
+module Bundle = Codex_config.Codex_config_plugin_archive_download
 module CB = Codex_config.Codex_config_cloud_backend
-module Live = Codex_config.Codex_config_live
-module Body = Codex_config.Codex_config_body
-module Eff = Codex_config.Codex_config_effects
-module Interp = Codex_config.Codex_config_interp
-module Exec = Codex_config.Codex_config_exec
-module Crypto14 = Codex_config.Codex_config_r14_crypto
-module Ec14 = Codex_config.Codex_config_r14_ec
-module Zstd14 = Codex_config.Codex_config_r14_zstd
-module Rgi14 = Codex_config.Codex_config_r14_rgi
-module Live14 = Codex_config.Codex_config_r14_live
-module Ec448 = Codex_config.Codex_config_r15_ec448
-module Dict15 = Codex_config.Codex_config_r15_zstd_dict
-module Ct15 = Codex_config.Codex_config_r15_ct
-module Gold15 = Codex_config.Codex_config_r15_goldens
-module Ed16 = Codex_config.Codex_config_r16_ed448
-module Cover16 = Codex_config.Codex_config_r16_zstd_cover
-module Ct16 = Codex_config.Codex_config_r16_ct
-module Live16 = Codex_config.Codex_config_r16_live
-module Live17 = Codex_config.Codex_config_r17_live
-module Prec17 = Codex_config.Codex_config_r17_precision
-module Gold17 = Codex_config.Codex_config_r17_goldens
-module Live18 = Codex_config.Codex_config_r18_live
-module Prec18 = Codex_config.Codex_config_r18_precision
-module Gold18 = Codex_config.Codex_config_r18_goldens
-module Dt19 = Codex_config.Codex_config_r19_datetime
-module Live19 = Codex_config.Codex_config_r19_live
-module Gold19 = Codex_config.Codex_config_r19_goldens
-module Prec20 = Codex_config.Codex_config_r20_precision
-module Live20 = Codex_config.Codex_config_r20_live
-module Gold20 = Codex_config.Codex_config_r20_goldens
-module Live21 = Codex_config.Codex_config_r21_live
-module Prec21 = Codex_config.Codex_config_r21_precision
-module Gold21 = Codex_config.Codex_config_r21_goldens
+module Live = Codex_config.Codex_config_auth_claims_proxy_routing
+module Body = Codex_config.Codex_config_http_transport_decisions
+module Eff = Codex_config.Codex_config_ecma_regexp_json_rendering
+module Interp = Codex_config.Codex_config_pac_javascript_interpreter
+module Exec = Codex_config.Codex_config_execution_backend
+module TlsCrypto = Codex_config.Codex_config_tls_crypto
+module TlsPublicKey = Codex_config.Codex_config_tls_public_key
+module ZstdEncoder = Codex_config.Codex_config_zstd_encoder
+module EmojiRgi = Codex_config.Codex_config_emoji_rgi
+module HttpRequestBuilder = Codex_config.Codex_config_http_request_builder
+module Ec448 = Codex_config.Codex_config_secp521_x448_ed448
+module ZstdDictionary = Codex_config.Codex_config_zstd_dictionary
+module ConstantTime = Codex_config.Codex_config_constant_time
+module CrateGoldenPins = Codex_config.Codex_config_crate_golden_pins
+module Ed448Variants = Codex_config.Codex_config_ed448_variants
+module ZstdCoverTrainer = Codex_config.Codex_config_zstd_cover_trainer
+module CompleteFormulaCt = Codex_config.Codex_config_complete_formula_ct
+module ExecutionFold = Codex_config.Codex_config_execution_fold
+module SocketDecisions = Codex_config.Codex_config_socket_decisions
+module NumericPrecision = Codex_config.Codex_config_numeric_precision
+module DifferentialScan = Codex_config.Codex_config_differential_scan
+module WindowsProxyAuth = Codex_config.Codex_config_windows_proxy_auth
+module FingerprintPrecision = Codex_config.Codex_config_fingerprint_precision
+module ScanProxyFingerprint = Codex_config.Codex_config_scan_proxy_fingerprint
+module TomlDatetime = Codex_config.Codex_config_toml_datetime
+module CustomCaNativeRoots = Codex_config.Codex_config_custom_ca_native_roots
+module ScanDatetimeCa = Codex_config.Codex_config_scan_datetime_ca
+module DiagnosticsGauges = Codex_config.Codex_config_diagnostics_gauges
+module HeadersHelperKeyring = Codex_config.Codex_config_headers_helper_keyring
+module ScanHelperKeyring = Codex_config.Codex_config_scan_helper_keyring
+module FeaturesRegistry = Codex_config.Codex_config_features_registry
+module FeatureConfigs = Codex_config.Codex_config_feature_configs
+module ScanFeatures = Codex_config.Codex_config_scan_features
+module HomeDirectory = Codex_config.Codex_config_home_directory
+module JsonValues = Codex_config.Codex_config_json_value_conversion
+module ApprovalPresets = Codex_config.Codex_config_approval_presets
+module ScanHomeJson = Codex_config.Codex_config_scan_home_json_values
 
 let failures = ref 0
 let checks = ref 0
@@ -1294,14 +1298,14 @@ code_mode = { enabled = true }
   check "bounded body + execute error classification"
     (Body.bounded_response_bytes ~content_length:(Some 10) ~max_bytes:4
        [ Ok "ab"; Ok "cde" ]
-     = Error (Codex_config.Codex_config_injection.Transport_response_too_large { max_bytes = 4 })
+     = Error (Codex_config.Codex_config_callback_boundaries.Transport_response_too_large { max_bytes = 4 })
      && (match Body.transport_execute ~url:"https://x" ~now:0.0
                  ~limit:(Some 4)
                  { Body.tr_status = 401; tr_headers = [];
                    tr_content_length = None }
-                 (Error Codex_config.Codex_config_injection.Transport_timeout) with
+                 (Error Codex_config.Codex_config_callback_boundaries.Transport_timeout) with
          | Ok (Body.Execute_error
-                 (Codex_config.Codex_config_injection.Transport_http
+                 (Codex_config.Codex_config_callback_boundaries.Transport_http
                     { status = 401; body = None; _ })) -> true
          | _ -> false));
   check "request prepare private/compression guards"
@@ -1675,45 +1679,45 @@ code_mode = { enabled = true }
          && List.length report.Interp.pr_pending = 4));
 
   check "r14 crypto vectors + tls13 schedule/record"
-    (Crypto14.hex_of_string (Crypto14.sha384 "abc")
+    (TlsCrypto.hex_of_string (TlsCrypto.sha384 "abc")
      = "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7"
-     && Crypto14.hex_of_string
-          (Crypto14.x25519_public_key
-             (Crypto14.bytes_of_hex
+     && TlsCrypto.hex_of_string
+          (TlsCrypto.x25519_public_key
+             (TlsCrypto.bytes_of_hex
                 "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"))
         = "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"
-     && (let suite = Crypto14.suite_tls_aes_128_gcm_sha256 in
+     && (let suite = TlsCrypto.suite_tls_aes_128_gcm_sha256 in
          let schedule =
-           Crypto14.tls13_schedule suite ~psk:None
+           TlsCrypto.tls13_schedule suite ~psk:None
              ~shared_secret:(String.init 32 Char.chr)
              ~transcript_hash_ch_sh:
-               (Crypto14.sha256 "ClientHello..ServerHello")
+               (TlsCrypto.sha256 "ClientHello..ServerHello")
          in
          let keys =
-           Crypto14.record_keys_of_secret suite
-             schedule.Crypto14.sched_client_handshake_traffic_secret
+           TlsCrypto.record_keys_of_secret suite
+             schedule.TlsCrypto.sched_client_handshake_traffic_secret
          in
          let record =
-           Crypto14.tls13_seal keys ~content_type:22 "finished-bytes"
+           TlsCrypto.tls13_seal keys ~content_type:22 "finished-bytes"
          in
          let opener =
-           Crypto14.record_keys_of_secret suite
-             schedule.Crypto14.sched_client_handshake_traffic_secret
+           TlsCrypto.record_keys_of_secret suite
+             schedule.TlsCrypto.sched_client_handshake_traffic_secret
          in
-         Crypto14.tls13_open opener record
-         = Crypto14.Open_ok (22, "finished-bytes")));
+         TlsCrypto.tls13_open opener record
+         = TlsCrypto.Open_ok (22, "finished-bytes")));
   check "r14 ecdh p256 + scheme dispatch shape"
     (let private_a = String.make 32 '\x01' in
      let private_b = String.make 32 '\x02' in
      match
-       ( Ec14.ecdh_public_share Ec14.group_secp256r1 private_a,
-         Ec14.ecdh_public_share Ec14.group_secp256r1 private_b )
+       ( TlsPublicKey.ecdh_public_share TlsPublicKey.group_secp256r1 private_a,
+         TlsPublicKey.ecdh_public_share TlsPublicKey.group_secp256r1 private_b )
      with
      | Some share_a, Some share_b ->
          (match
-            ( Ec14.ecdh_shared_secret Ec14.group_secp256r1
+            ( TlsPublicKey.ecdh_shared_secret TlsPublicKey.group_secp256r1
                 ~private_scalar:private_a ~peer_share:share_b,
-              Ec14.ecdh_shared_secret Ec14.group_secp256r1
+              TlsPublicKey.ecdh_shared_secret TlsPublicKey.group_secp256r1
                 ~private_scalar:private_b ~peer_share:share_a )
           with
           | Ok secret_a, Ok secret_b -> secret_a = secret_b
@@ -1724,40 +1728,40 @@ code_mode = { enabled = true }
        String.concat ""
          (List.init 200 (fun _ -> "the quick brown fox jumps "))
      in
-     let frame = Zstd14.zstd_encode_all text in
+     let frame = ZstdEncoder.zstd_encode_all text in
      String.length frame < String.length text
      && Exec.zstd_decode_all frame = Ok text
      && List.exists
           (fun (block_type, _) -> block_type = 2)
-          (Zstd14.zstd_frame_block_census frame));
+          (ZstdEncoder.zstd_frame_block_census frame));
   check "r14 rgi exact membership"
-    (Rgi14.rgi_sequence_count = 3782
-     && Rgi14.rgi_is_member_text "\240\159\135\186\240\159\135\184"
-     && not (Rgi14.rgi_is_member_text "\240\159\135\186"));
+    (EmojiRgi.rgi_sequence_count = 3782
+     && EmojiRgi.rgi_is_member_text "\240\159\135\186\240\159\135\184"
+     && not (EmojiRgi.rgi_is_member_text "\240\159\135\186"));
   check "r14 request builder + date parse + goldens"
     (let builder =
-       Live14.http_client_get
-         (Live14.http_client_direct ~default_headers:Exec.hm_empty)
+       HttpRequestBuilder.http_client_get
+         (HttpRequestBuilder.http_client_direct ~default_headers:Exec.hm_empty)
          "https://api.openai.com/v1/models"
      in
      let builder =
-       Live14.builder_query builder
-         (Live14.Q_map [ ("q", Live14.Q_string "two words") ])
+       HttpRequestBuilder.builder_query builder
+         (HttpRequestBuilder.Q_map [ ("q", HttpRequestBuilder.Q_string "two words") ])
      in
-     (match builder.Live14.rb_request with
+     (match builder.HttpRequestBuilder.rb_request with
       | Ok draft ->
-          Live14.url_query_of draft.Exec.rd_url = Some "q=two+words"
+          HttpRequestBuilder.url_query_of draft.Exec.rd_url = Some "q=two+words"
       | Error _ -> false)
-     && Live14.date_parse_extended ~local_offset_minutes:480
+     && HttpRequestBuilder.date_parse_extended ~local_offset_minutes:480
           "12/23/2026 07:36:00"
-        = Live14.date_parse_extended ~local_offset_minutes:0
+        = HttpRequestBuilder.date_parse_extended ~local_offset_minutes:0
             "Wed, 23 Dec 2026 07:36:00 GMT+0800"
-     && (let report = Live14.precomputed_verify_r14 () in
+     && (let report = HttpRequestBuilder.precomputed_verify_r14 () in
          report.Interp.pr_mismatch = []
          && List.length report.Interp.pr_pending = 6));
 
   check "r15 shake256 + p521 ecdh shape"
-    (Crypto14.hex_of_string (Ec448.shake256 ~out_len:32 "")
+    (TlsCrypto.hex_of_string (Ec448.shake256 ~out_len:32 "")
      = "46b9dd2b0ba88d13233b3feb743eeb243fcd52ea62b81b82b50c27646ed5762f"
      && (let scalar_a = String.make 65 '\000' ^ "\x01" in
          let scalar_b = String.make 65 '\000' ^ "\x02" in
@@ -1800,178 +1804,215 @@ code_mode = { enabled = true }
              (String.make 114 '\000')));
   check "r15 zstd dictionary + ldm shape"
     (let dictionary =
-       Dict15.dictionary_of_raw_content
+       ZstdDictionary.dictionary_of_raw_content
          "the quick brown fox jumps over the lazy dog. "
      in
-     dictionary.Dict15.dict_id <> 0L
-     && Dict15.dictionary_accepts_frame dictionary
-          ~frame_dict_id:dictionary.Dict15.dict_id
+     dictionary.ZstdDictionary.dict_id <> 0L
+     && ZstdDictionary.dictionary_accepts_frame dictionary
+          ~frame_dict_id:dictionary.ZstdDictionary.dict_id
      && not
-          (Dict15.dictionary_accepts_frame dictionary
+          (ZstdDictionary.dictionary_accepts_frame dictionary
              ~frame_dict_id:1L)
-     && Dict15.ldm_validate Dict15.ldm_params_default = Ok ()
-     && Dict15.window_size_of_descriptor
-          (Dict15.window_descriptor_for_size (1 lsl 27))
+     && ZstdDictionary.ldm_validate ZstdDictionary.ldm_params_default = Ok ()
+     && ZstdDictionary.window_size_of_descriptor
+          (ZstdDictionary.window_descriptor_for_size (1 lsl 27))
         >= 1 lsl 27
      && (match
-           Dict15.parse_dictionary
-             (Dict15.dictionary_magic ^ "\x01\000\000\000")
+           ZstdDictionary.parse_dictionary
+             (ZstdDictionary.dictionary_magic ^ "\x01\000\000\000")
          with
          | Error _ -> true
          | Ok _ -> false));
   check "r15 constant-time shapes"
-    (Ct15.ct_select_bytes ~bit:1 "aaaa" "bbbb" = "aaaa"
-     && Ct15.ct_select_bytes ~bit:0 "aaaa" "bbbb" = "bbbb"
-     && Ct15.ct_leq_be "\x01\x00" "\x01\x00"
-     && not (Ct15.ct_leq_be "\x02\x00" "\x01\xff")
-     && Ct15.ct_is_zero_bytes (String.make 32 '\000')
-     && List.length Ct15.timing_registry >= 15);
+    (ConstantTime.ct_select_bytes ~bit:1 "aaaa" "bbbb" = "aaaa"
+     && ConstantTime.ct_select_bytes ~bit:0 "aaaa" "bbbb" = "bbbb"
+     && ConstantTime.ct_leq_be "\x01\x00" "\x01\x00"
+     && not (ConstantTime.ct_leq_be "\x02\x00" "\x01\xff")
+     && ConstantTime.ct_is_zero_bytes (String.make 32 '\000')
+     && List.length ConstantTime.timing_registry >= 15);
   check "r15 goldens registry"
-    (let report = Gold15.precomputed_verify_r15 () in
-     report.Codex_config.Codex_config_interp.pr_mismatch = []
+    (let report = CrateGoldenPins.precomputed_verify_r15 () in
+     report.Codex_config.Codex_config_pac_javascript_interpreter.pr_mismatch = []
      && List.length
-          report.Codex_config.Codex_config_interp.pr_pending
+          report.Codex_config.Codex_config_pac_javascript_interpreter.pr_pending
         = 10
-     && List.length Gold15.pending_differentials = 10
-     && List.length Gold15.crate_pins >= 10);
+     && List.length CrateGoldenPins.pending_differentials = 10
+     && List.length CrateGoldenPins.crate_pins >= 10);
 
 
   check "r16 ed448 variants + exact L shape"
-    (Ed16.ed448_dom4 Ed16.Ed448_pure = Ok "SigEd448\000\000"
-     && (match Ed16.ed448_dom4 (Ed16.Ed448_ctx (String.make 256 'x')) with
+    (Ed448Variants.ed448_dom4 Ed448Variants.Ed448_pure = Ok "SigEd448\000\000"
+     && (match Ed448Variants.ed448_dom4 (Ed448Variants.Ed448_ctx (String.make 256 'x')) with
          | Error _ -> true
          | Ok _ -> false)
-     && not (Ed16.scalar_lt_l (String.make 57 '\xff')));
+     && not (Ed448Variants.scalar_lt_l (String.make 57 '\xff')));
   check "r16 cover + repeat-mode shape"
-    (Cover16.cdict_adjust_params (Zstd14.zstd_params_of_level 3)
+    (ZstdCoverTrainer.cdict_adjust_params (ZstdEncoder.zstd_params_of_level 3)
        ~dictionary_size:(1 lsl 24)
-     |> fun params -> params.Zstd14.zp_window_log >= 24);
+     |> fun params -> params.ZstdEncoder.zp_window_log >= 24);
   check "r16 ct complete + tablefree shape"
-    (Ct16.aes_sbox_arithmetic 0 = 0x63
-     && Ct16.aes_sbox_arithmetic 0x53 = 0xed
-     && List.length Ct16.timing_registry_v2
-        > List.length Ct15.timing_registry);
+    (CompleteFormulaCt.aes_sbox_arithmetic 0 = 0x63
+     && CompleteFormulaCt.aes_sbox_arithmetic 0x53 = 0xed
+     && List.length CompleteFormulaCt.timing_registry_v2
+        > List.length ConstantTime.timing_registry);
   check "r16 live + goldens registry"
-    (Live16.statsig_bootstrap_path CB.Codex_api
+    (ExecutionFold.statsig_bootstrap_path CB.Codex_api
      = "/api/codex/statsig/bootstrap"
-     && Live16.entropy_consumer_length
-          (Live16.Entropy_key_share_private "x448") = 56
-     && (let report = Live16.precomputed_verify_r16 () in
+     && ExecutionFold.entropy_consumer_length
+          (ExecutionFold.Entropy_key_share_private "x448") = 56
+     && (let report = ExecutionFold.precomputed_verify_r16 () in
          report.Interp.pr_mismatch = []
          && List.length report.Interp.pr_pending = 8)
-     && List.length Live16.pending_differentials_r16 = 10);
+     && List.length ExecutionFold.pending_differentials_r16 = 10);
 
   check "r17 live syscall + executor shape"
-    (Live17.errno_number Live17.Econnrefused = 111
-     && Live17.errno_of_number 11 = Live17.Eagain
-     && Live17.max_redirects = 10
-     && Live17.tls_alert_of_code 51
-        = Live17.Alert_decrypt_error
-     && Live17.proxy_resolver_for_platform
-          Live17.Platform_linux
-        = Live17.Resolver_env_only);
+    (SocketDecisions.errno_number SocketDecisions.Econnrefused = 111
+     && SocketDecisions.errno_of_number 11 = SocketDecisions.Eagain
+     && SocketDecisions.max_redirects = 10
+     && SocketDecisions.tls_alert_of_code 51
+        = SocketDecisions.Alert_decrypt_error
+     && SocketDecisions.proxy_resolver_for_platform
+          SocketDecisions.Platform_linux
+        = SocketDecisions.Resolver_env_only);
   check "r17 precision exact decimal shape"
-    (Prec17.exact_decimal_string 0.5 = "0.5"
-     && Prec17.format_fixed_half_even 2.5 ~digits:0 = "2"
-     && Prec17.format_fixed_half_even 3.5 ~digits:0 = "4"
-     && Prec17.float_next_up 1.0 > 1.0
-     && Prec17.float_steps_between 1.0
-          (Prec17.float_next_up 1.0)
+    (NumericPrecision.exact_decimal_string 0.5 = "0.5"
+     && NumericPrecision.format_fixed_half_even 2.5 ~digits:0 = "2"
+     && NumericPrecision.format_fixed_half_even 3.5 ~digits:0 = "4"
+     && NumericPrecision.float_next_up 1.0 > 1.0
+     && NumericPrecision.float_steps_between 1.0
+          (NumericPrecision.float_next_up 1.0)
         = Some 1L);
   check "r17 goldens + scan registry"
-    (Gold17.scan_registry_count = 48
-     && Gold17.scan_registry_validate
-          Gold17.differential_scan_registry
+    (DifferentialScan.scan_registry_count = 48
+     && DifferentialScan.scan_registry_validate
+          DifferentialScan.differential_scan_registry
         = Ok ()
-     && List.length Gold17.pending_differentials_r17 = 8
-     && (let report = Gold17.precomputed_verify_r17 () in
+     && List.length DifferentialScan.pending_differentials_r17 = 8
+     && (let report = DifferentialScan.precomputed_verify_r17 () in
          report.Interp.pr_mismatch = []
          && List.length report.Interp.pr_pending = 8));
 
   check "r18 live proxy-auth + probe shape"
-    (Live18.invalid_proxy_message
+    (WindowsProxyAuth.invalid_proxy_message
      = "invalid Windows authentication proxy route"
-     && Live18.prefix_buffer_size = 8192
-     && Live18.pipe_path ~pid:1 ~id:0L
+     && WindowsProxyAuth.prefix_buffer_size = 8192
+     && WindowsProxyAuth.pipe_path ~pid:1 ~id:0L
         = "\\\\.\\pipe\\codex-proxy-auth-1-0"
-     && (Live18.probe_plan ~proxy_env:Live18.Env_absent
-           ~url_env:(Live18.Env_utf8 "https://example.com/")
-           ~tls13_env:Live18.Env_absent)
-          .Live18.pp_timeout_seconds
+     && (WindowsProxyAuth.probe_plan ~proxy_env:WindowsProxyAuth.Env_absent
+           ~url_env:(WindowsProxyAuth.Env_utf8 "https://example.com/")
+           ~tls13_env:WindowsProxyAuth.Env_absent)
+          .WindowsProxyAuth.pp_timeout_seconds
         = Some 5);
   check "r18 precision fingerprint + hostname shape"
-    (Prec18.canonical_json_precise
+    (FingerprintPrecision.canonical_json_precise
        (Codex_config.Codex_toml.Table
           [ ("a", Codex_config.Codex_toml.Float infinity) ])
      = "{\"a\":null}"
-     && Prec18.normalize_fqdn_candidate "RUNNER-01.CI.EXAMPLE.COM."
+     && FingerprintPrecision.normalize_fqdn_candidate "RUNNER-01.CI.EXAMPLE.COM."
         = Some "runner-01.ci.example.com");
   check "r18 goldens + scan expansion"
-    (Gold18.scan_expansion_count = 24
-     && Gold18.scan_registry_r18_count = 72
-     && Gold18.scan_registry_r18_validate () = Ok ()
-     && List.length Gold18.pending_differentials_r18 = 8
-     && (let report = Gold18.precomputed_verify_r18 () in
+    (ScanProxyFingerprint.scan_expansion_count = 24
+     && ScanProxyFingerprint.scan_registry_r18_count = 72
+     && ScanProxyFingerprint.scan_registry_r18_validate () = Ok ()
+     && List.length ScanProxyFingerprint.pending_differentials_r18 = 8
+     && (let report = ScanProxyFingerprint.precomputed_verify_r18 () in
          report.Interp.pr_mismatch = []
          && List.length report.Interp.pr_pending = 8));
 
   check "r19 datetime parse + display shape"
-    (Dt19.normalize_token "1979-05-27t07:32:00.120z"
-     = Dt19.Normalized_to "1979-05-27T07:32:00.12Z"
-     && Dt19.parse_datetime_opt "2023-02-29" = None
-     && Dt19.parse_datetime_opt "2024-02-29" <> None);
+    (TomlDatetime.normalize_token "1979-05-27t07:32:00.120z"
+     = TomlDatetime.Normalized_to "1979-05-27T07:32:00.12Z"
+     && TomlDatetime.parse_datetime_opt "2023-02-29" = None
+     && TomlDatetime.parse_datetime_opt "2024-02-29" <> None);
   check "r19 custom CA + native roots shape"
-    (Live19.der_item_length "\x30\x03\x02\x01\x05" = Some 5
-     && Live19.der_item_length "\x30\x80\x02\x01\x05" = None
-     && Live19.native_roots_fresh_read
+    (CustomCaNativeRoots.der_item_length "\x30\x03\x02\x01\x05" = Some 5
+     && CustomCaNativeRoots.der_item_length "\x30\x80\x02\x01\x05" = None
+     && CustomCaNativeRoots.native_roots_fresh_read
           [ (Eff.ssl_cert_file_env, "") ]);
   check "r19 goldens + scan expansion"
-    (Gold19.scan_expansion_r19_count = 24
-     && Gold19.scan_registry_r19_count = 96
-     && Gold19.scan_registry_r19_validate () = Ok ()
-     && List.length Gold19.pending_differentials_r19 = 8
-     && (let report = Gold19.precomputed_verify_r19 () in
+    (ScanDatetimeCa.scan_expansion_r19_count = 24
+     && ScanDatetimeCa.scan_registry_r19_count = 96
+     && ScanDatetimeCa.scan_registry_r19_validate () = Ok ()
+     && List.length ScanDatetimeCa.pending_differentials_r19 = 8
+     && (let report = ScanDatetimeCa.precomputed_verify_r19 () in
          report.Interp.pr_mismatch = []
          && List.length report.Interp.pr_pending = 8));
 
   check "r20 headers helper parse shape"
-    (Live20.parse_headers20 "{\"Authorization\":\"s\",\"authorization\":\"t\"}"
-     = Error Live20.err_duplicate20
-     && (match Live20.parse_headers20 "{\"X-A\":\"1\"}" with
-         | Ok [ h ] -> h.Live20.he20_name = "x-a"
+    (HeadersHelperKeyring.parse_headers20 "{\"Authorization\":\"s\",\"authorization\":\"t\"}"
+     = Error HeadersHelperKeyring.err_duplicate20
+     && (match HeadersHelperKeyring.parse_headers20 "{\"X-A\":\"1\"}" with
+         | Ok [ h ] -> h.HeadersHelperKeyring.he20_name = "x-a"
          | _ -> false));
   check "r20 codex-home + diagnostics shape"
-    (Prec20.parse_string_map20 "{\"a\":\"1\",\"a\":\"2\"}"
+    (DiagnosticsGauges.parse_string_map20 "{\"a\":\"1\",\"a\":\"2\"}"
      = Ok [ ("a", "1"); ("a", "2") ]
-     && Prec20.exit_status_display20 (Prec20.Exit_signal (9, false))
+     && DiagnosticsGauges.exit_status_display20 (DiagnosticsGauges.Exit_signal (9, false))
         = "exit status: signal: 9 (SIGKILL)");
   check "r20 goldens + scan expansion"
-    (Gold20.scan_expansion_r20_count = 24
-     && Gold20.scan_registry_r20_count = 120
-     && Gold20.scan_registry_r20_validate () = Ok ()
-     && Gold20.scan_detail_r20_complete ()
-     && List.length Gold20.pending_differentials_r20 = 8
-     && (let report = Gold20.precomputed_verify_r20 () in
+    (ScanHelperKeyring.scan_expansion_r20_count = 24
+     && ScanHelperKeyring.scan_registry_r20_count = 120
+     && ScanHelperKeyring.scan_registry_r20_validate () = Ok ()
+     && ScanHelperKeyring.scan_detail_r20_complete ()
+     && List.length ScanHelperKeyring.pending_differentials_r20 = 8
+     && (let report = ScanHelperKeyring.precomputed_verify_r20 () in
          report.Interp.pr_mismatch = []
          && List.length report.Interp.pr_pending = 8));
 
   check "r21 features registry + apply_map shape"
-    (Live21.features21_registry_count = 265
-     && Live21.feature21_for_key "connectors"
+    (FeaturesRegistry.features21_registry_count = 265
+     && FeaturesRegistry.feature21_for_key "connectors"
         |> Option.map fst = Some "Apps"
-     && Live21.is_known21_feature_key "tool_registry");
+     && FeaturesRegistry.is_known21_feature_key "tool_registry");
   check "r21 precision census + sanitizer shape"
-    (List.length Prec21.feature_config_structs21 = 24
-     && Prec21.redact_secrets21 ("Bearer " ^ String.make 16 'a')
+    (List.length FeatureConfigs.feature_config_structs21 = 24
+     && FeatureConfigs.redact_secrets21 ("Bearer " ^ String.make 16 'a')
         = "Bearer [REDACTED_SECRET]"
-     && Prec21.model_environment_id21_parse "env731" = Ok 731L);
+     && FeatureConfigs.model_environment_id21_parse "env731" = Ok 731L);
   check "r21 goldens + scan expansion"
-    (Gold21.scan_expansion_r21_count = 24
-     && Gold21.scan_registry_r21_count = 144
-     && Gold21.scan_registry_r21_validate () = Ok ()
-     && Gold21.scan_detail_r21_complete ()
-     && List.length Gold21.pending_differentials_r21 = 8
-     && (let report = Gold21.precomputed_verify_r21 () in
+    (ScanFeatures.scan_expansion_r21_count = 24
+     && ScanFeatures.scan_registry_r21_count = 144
+     && ScanFeatures.scan_registry_r21_validate () = Ok ()
+     && ScanFeatures.scan_detail_r21_complete ()
+     && List.length ScanFeatures.pending_differentials_r21 = 8
+     && (let report = ScanFeatures.precomputed_verify_r21 () in
+         report.Interp.pr_mismatch = []
+         && List.length report.Interp.pr_pending = 8));
+
+  check "home directory + system alias shape"
+    (HomeDirectory.find_codex_home_from_env
+       { HomeDirectory.metadata = (fun _ -> Ok true);
+         HomeDirectory.canonicalize = (fun _ -> Ok "/real/home");
+         HomeDirectory.home_dir = (fun () -> Some "/home/u");
+         HomeDirectory.from_absolute_path =
+           HomeDirectory.default_from_absolute_path }
+       (Some "/link")
+     = Ok "/real/home"
+     && HomeDirectory.top_level_component "/tmp/x" = Some "/tmp");
+  check "json value conversion + equality shape"
+    (JsonValues.json_to_toml JsonValues.Json_null
+     = T.String ""
+     && JsonValues.json_equivalent "{\"a\":1,\"b\":2}"
+          "{\"b\":2,\"a\":1}"
+     && not (JsonValues.json_equivalent "-0" "0")
+     && JsonValues.serde_redacted_serialize
+          (JsonValues.serde_redacted_of_redacted
+             (JsonValues.redacted_of_string "x"))
+        = "[redacted]");
+  check "approval presets + filename norm + scan expansion"
+    (List.length ApprovalPresets.builtin_approval_presets = 3
+     && ScanHomeJson.filename_norm_violations
+          [ "codex_config_r14_crypto.ml"; "codex_config_live.ml" ]
+        <> []
+     && ScanHomeJson.filename_norm_violations
+          [ "codex_config_home_directory.ml" ]
+        = []
+     && ScanHomeJson.scan_expansion_home_json_count = 25
+     && ScanHomeJson.scan_registry_home_json_count = 169
+     && ScanHomeJson.scan_registry_home_json_validate () = Ok ()
+     && ScanHomeJson.scan_detail_home_json_complete ()
+     && List.length ScanHomeJson.pending_differentials_home_json = 8
+     && (let report = ScanHomeJson.precomputed_verify_home_json () in
          report.Interp.pr_mismatch = []
          && List.length report.Interp.pr_pending = 8));
 

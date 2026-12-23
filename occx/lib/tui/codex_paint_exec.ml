@@ -24,7 +24,7 @@
    scrollback+footer live loop) and lib/tui_notty.ml
    (vendored notty cell painting) are the paint engine
    at wiring, lib/tui_util.ml the grapheme/width engine
-   under Codex_buffer_depth; this module is the
+   under Codex_buffer_grapheme_diff; this module is the
    codex-surface execution semantics over
    Codex_buffer cells/draw_commands and
    Codex_terminal escape constants, per CONTRACT

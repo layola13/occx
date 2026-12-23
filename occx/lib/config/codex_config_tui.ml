@@ -5,7 +5,7 @@
      normalize_keybinding_spec (aliases, modifier canonical order,
      chord limit, leader rule, error wording verbatim):
      config/src/tui_keymap.rs.  Action lists per context are read from
-     Codex_config_surface (extracted from the same file) so they cannot
+     Codex_config_upstream_surface_inventory (extracted from the same file) so they cannot
      drift from the inventory.
    - TuiEffects: config/src/tui_effects.rs (all default true)
    - TuiRendering: config/src/tui_rendering.rs (all default true)
@@ -252,7 +252,7 @@ let keymap_contexts =
 
 let keymap_actions context =
   match List.assoc_opt context keymap_contexts with
-  | Some struct_name -> Codex_config_surface.struct_field_names struct_name
+  | Some struct_name -> Codex_config_upstream_surface_inventory.struct_field_names struct_name
   | None -> []
 
 let total_keymap_actions =
@@ -424,4 +424,4 @@ let validate_workspace_announcements announcements =
   in
   go 0 [] announcements
 
-let tui_field_names = Codex_config_surface.struct_field_names "Tui"
+let tui_field_names = Codex_config_upstream_surface_inventory.struct_field_names "Tui"

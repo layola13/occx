@@ -18,7 +18,7 @@
    byte levels and L1-in-paragraph, as checkable
    functions with their alternatives named.
    ococ reuse: grapheme/width engine is ococ
-   lib/tui_util.ml carried in Codex_buffer_depth;
+   lib/tui_util.ml carried in Codex_buffer_grapheme_diff;
    mini/notty/permission are paint/popup at wiring and
    carry no Unicode tables.  Reused: Codex_unicode_
    context (classes, missing defaults, levels),
@@ -95,7 +95,7 @@ let table_pins =
       source_files = "EastAsianWidth + general category (Python unicodedata)";
       data_version = "15.0.0";
       observable = "per-codepoint width, ambiguous set" };
-    { module_name = "codex_buffer_depth";
+    { module_name = "codex_buffer_grapheme_diff";
       source_files = "GraphemeBreakProperty (ococ tui_util carried)";
       data_version = pinned_ucd;
       observable = "grapheme clusters, sequence width" };
@@ -105,7 +105,7 @@ let table_pins =
          Scripts, UnicodeData ccc";
       data_version = pinned_ucd;
       observable = "joining forms, bidi classes, mirroring, CONTEXTJ/O" };
-    { module_name = "codex_grapheme_emoji_corners";
+    { module_name = "codex_grapheme_emoji_sequence";
       source_files =
         "GraphemeBreakProperty, Indic_Conjunct_Break, emoji-data, \
          StandardizedVariants";

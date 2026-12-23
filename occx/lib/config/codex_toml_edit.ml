@@ -1684,7 +1684,7 @@ let ensure_no_inline_bearer_tokens servers_value =
   | _ -> Ok ()
 
 (* Raw mcp_servers table from $CODEX_HOME/config.toml; typed decode is
-   Codex_config_mcp / Codex_config_types.decode_mcp_server.  Missing
+   Codex_config_mcp / Codex_config_toml_types.decode_mcp_server.  Missing
    file or missing table => empty (upstream). *)
 let load_global_mcp_servers_raw ~codex_home =
   let config_path = Filename.concat codex_home config_toml_file in
@@ -2352,7 +2352,7 @@ let apply_config_edit text edit =
       if get_value text [ "features"; key; "subagents" ] <> None then
         Ok
           (set_value text
-             [ "features"; key; Codex_config_fields.feature_toggle_field key ]
+             [ "features"; key; Codex_config_toml_field_tables.feature_toggle_field key ]
              (T.Boolean false))
       else Ok (remove_key text [ "features"; key ])
   | Clear_path { segments } ->
@@ -2541,7 +2541,7 @@ let builder_set_feature_enabled builder ~key ~enabled =
     (* unknown keys persist disabled (shared config with a build that
        knows the key); statsig_gates always persists *)
     let persist_disabled =
-      (not (Codex_config_fields.is_known_feature_key key))
+      (not (Codex_config_toml_field_tables.is_known_feature_key key))
       || List.mem key default_enabled_feature_keys
       || key = "statsig_gates"
     in

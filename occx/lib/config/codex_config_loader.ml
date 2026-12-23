@@ -8,7 +8,7 @@
      packaged defaults, system, user, profile-v2, project, session
      flags, with project discovery up the parent chain.  MDM is
      macOS-only; enterprise cloud + requirements composition are in
-     Codex_config_cloud / Codex_config_requirements.
+     Codex_config_cloud_bundle_delivery / Codex_config_requirements.
    - Packaged defaults content: codex-rs/config/defaults.toml (verbatim).
    - System path: loader/mod.rs SYSTEM_CONFIG_TOML_FILE_UNIX.
    - Profile-v2 path + legacy-profile conflict error: loader/mod.rs and
@@ -17,7 +17,7 @@
      core/src/config/mod.rs validate_client_config (wording verbatim).
    - Project layer gating: loader/mod.rs (project .codex/config.toml
      layers are loaded but disabled when the directory is untrusted;
-     PROJECT_LOCAL_CONFIG_DENYLIST stripping in Codex_config_layer).
+     PROJECT_LOCAL_CONFIG_DENYLIST stripping in Codex_config_layer_source).
    - Requirements wiring (depth pass): load_requirements_from_sources
      order (system requirements.toml -> bundle layers -> legacy
      managed_config.toml -> MDM), compose_requirements, then
@@ -32,7 +32,7 @@
    precedent (sourced entries + diagnostics); no ococ code is linked. *)
 
 module T = Codex_toml
-module L = Codex_config_layer
+module L = Codex_config_layer_source
 module D = Codex_config_diagnostics
 module Req = Codex_config_requirements
 
@@ -76,7 +76,7 @@ type load_options = {
   strict_config : bool;
   (* trust decision for [cwd]'s project, from the merged user/system
      config's [projects] table; None = no decision (untrusted) *)
-  project_trust : Codex_config_types.trust_level option;
+  project_trust : Codex_config_toml_types.trust_level option;
   system_config_path : string;
   packaged_defaults_path : string option;
   (* requirements (loader/managed_requirements.rs): system
@@ -115,7 +115,7 @@ let default_options ~codex_home =
 type load_result = {
   layers : L.config_layer list;
   effective : T.value;
-  config : Codex_config_types.config_toml;
+  config : Codex_config_toml_types.config_toml;
   warnings : string list;
   requirements : Req.requirements_toml option;
   constrained : Req.constrained_requirements option;
@@ -154,7 +154,7 @@ let resolve_profile_v2_config_path codex_home profile_name =
   Filename.concat codex_home (profile_name ^ config_profile_v2_suffix)
 
 (* validate_client_config (core/src/config/mod.rs), config-file subset *)
-let validate_client_config (cfg : Codex_config_types.config_toml) =
+let validate_client_config (cfg : Codex_config_toml_types.config_toml) =
   match T.get "experimental_thread_store_endpoint" cfg.raw with
   | Some _ ->
       Error
@@ -193,7 +193,7 @@ let load options =
   in
   (* MDM managed preferences are macOS-only upstream (loader/macos.rs,
      inert on Linux); enterprise cloud bundle layers are transcribed in
-     Codex_config_cloud and inserted by the caller at precedence 15. *)
+     Codex_config_cloud_bundle_delivery and inserted by the caller at precedence 15. *)
   (* system *)
   let* () =
     match
@@ -249,7 +249,7 @@ let load options =
     | None -> Ok ()
     | Some profile -> (
         match
-          Codex_config_types.validate_profile_v2_name profile
+          Codex_config_toml_types.validate_profile_v2_name profile
         with
         | Error e -> Error e
         | Ok _ ->
@@ -294,7 +294,7 @@ let load options =
               | Ok (Some layer) ->
                   let trusted =
                     options.project_trust
-                    = Some Codex_config_types.Trusted
+                    = Some Codex_config_toml_types.Trusted
                   in
                   let layer =
                     if trusted then
@@ -466,7 +466,7 @@ let load options =
     | None -> [])
     @ requirement_warnings
   in
-  match Codex_config_types.decode effective with
+  match Codex_config_toml_types.decode effective with
   | Error e ->
       Error
         (Printf.sprintf "%s: %s"

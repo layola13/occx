@@ -28,55 +28,55 @@
   codex_statusline
   codex_streaming
   codex_style
-  codex_surfaces
+  codex_onboarding_resume_pager
   codex_terminal
   codex_text
   codex_textarea
   codex_theme
-  codex_history_cells
-  codex_streaming_depth
-  codex_exec_depth
+  codex_history_cell_variants
+  codex_streaming_chunking_holdback
+  codex_exec_cell_render
   codex_notifications
   codex_status_card
-  codex_keymap_depth
-  codex_onboarding_depth
-  codex_bottom_views
+  codex_keymap_chords_leader
+  codex_onboarding_auth_trust
+  codex_bottom_pane_small_views
   codex_chatwidget_state
-  codex_top_misc
+  codex_app_info_backend_cli
   codex_app_state
-  codex_misc_areas
-  codex_medium_areas
+  codex_analytics_backtrack_panels
+  codex_analytics_agent_panels
   codex_vim
-  codex_app_longtail
-  codex_chatwidget_longtail
-  codex_bottom_longtail
-  codex_top_longtail
-  codex_misc_longtail
+  codex_app_event_thread_session
+  codex_chatwidget_realtime_plugins
+  codex_bottom_pane_request_input
+  codex_app_server_session_startup
+  codex_transcript_pets_recap
   codex_fuzzy_match
   codex_unicode_width
   codex_buffer
-  codex_app_event_typed
-  codex_chatwidget_flow
+  codex_app_event_payload
+  codex_chatwidget_event_flow
   codex_history_display
   codex_elicitation_form
   codex_realtime_voice
-  codex_dispatch_bodies
+  codex_app_event_dispatch
   codex_history_paint
-  codex_buffer_depth
+  codex_buffer_grapheme_diff
   codex_nucleo_fold
   codex_elicitation_exec
   codex_realtime_transport
-  codex_width_corners
-  codex_markdown_diff_corners
-  codex_picker_theme_status_corners
-  codex_composer_corners
-  codex_slash_corners
-  codex_keymap_conflict_corners
+  codex_width_line_truncation
+  codex_markdown_table_diff_render
+  codex_picker_scroll_theme_status
+  codex_composer_completion_paste
+  codex_slash_prompt_args
+  codex_keymap_conflict_validation
   codex_feedback_archive
   codex_guardian_transcript
-  codex_tui_longtail6
+  codex_slash_argument_walk
   codex_unicode_context
-  codex_grapheme_emoji_corners
+  codex_grapheme_emoji_sequence
   codex_bidi_paragraph
   codex_emoji_rgi
   codex_bidi_masking
@@ -88,62 +88,68 @@
   codex_bidi_conventions
   codex_golden_registry
   codex_emoji_registration
-  codex_idna_wiring
-  codex_root_wiring
+  codex_idna_domain_ascii
+  codex_root_engine_pipeline
   codex_precomputed_compare
   codex_crate_goldens
   codex_golden_interpreter
-  codex_integrator_steps
-  codex_precision_corners
-  codex_paint_live
-  codex_daemon_present
+  codex_integrator_followups
+  codex_precision_numeric_edges
+  codex_custom_terminal_paint
+  codex_daemon_menu_presentation
   codex_remote_control
   codex_backend_banner
-  codex_precision13
-  codex_tui_live
+  codex_precision_width_emoji_bidi
+  codex_tui_event_loop
   codex_clipboard_editor
-  codex_git_diff_live
-  codex_precision14
+  codex_git_diff_command
+  codex_precision_clock_color_goal
   codex_clipboard_backend
-  codex_clipboard_paste_body
+  codex_clipboard_paste_image
   codex_emoji_data
   codex_fsmonitor_probe
-  codex_integrator_root15
-  codex_live_body16
-  codex_precision16
-  codex_crate_goldens16
-  codex_integrator_root16
-  codex_live_body17
-  codex_precision17
-  codex_crate_goldens17
-  codex_diff_scan17
-  codex_integrator_root17
-  codex_live_body18
-  codex_clipboard_editor18
-  codex_daemon_remote18
-  codex_precision18
-  codex_diff_scan18
-  codex_crate_goldens18
-  codex_integrator_root18
-  codex_live_body19
-  codex_clipboard_editor19
-  codex_precision19
-  codex_crate_goldens19
-  codex_diff_scan19
-  codex_integrator_root19
-  codex_live_body20
-  codex_sidebar20
-  codex_precision20
-  codex_crate_goldens20
-  codex_diff_scan20
-  codex_integrator_root20
-  codex_tui_r21_sidebar
-  codex_tui_r21_document
-  codex_tui_r21_subagents
-  codex_tui_r21_input
-  codex_diff_scan21
-  codex_tui_r21_goldens
-  codex_tui_r21_integrator))
+  codex_integrator_alias_registry
+  codex_transcript_reflow_motion
+  codex_precision_palette_motion
+  codex_goldens_reflow_motion
+  codex_integrator_reflow_stage
+  codex_terminal_title_status
+  codex_precision_table_text
+  codex_goldens_title_table
+  codex_diff_scan_registry
+  codex_integrator_title_stage
+  codex_sleep_blossom_tooltip
+  codex_markdown_copy_selection
+  codex_daemon_remote_presentation
+  codex_precision_hyperlink_diff
+  codex_diff_scan_sleep_daemon
+  codex_goldens_sleep_tooltip
+  codex_integrator_sleep_stage
+  codex_blossom_geometry
+  codex_clipboard_copy_grid
+  codex_precision_hyperlink_daybreak
+  codex_goldens_blossom_daybreak
+  codex_diff_scan_blossom_clipboard
+  codex_integrator_blossom_stage
+  codex_braille_device_login
+  codex_sidebar_chooser_tabstrip
+  codex_precision_sidebar_file_image
+  codex_goldens_braille_sidebar
+  codex_diff_scan_braille_sidebar
+  codex_integrator_braille_stage
+  codex_sidebar_orchestration
+  codex_sidebar_document
+  codex_sidebar_subagents
+  codex_sidebar_input_files
+  codex_diff_scan_sidebar_document
+  codex_goldens_sidebar_document
+  codex_integrator_sidebar_stage
+  codex_app_account_activity
+  codex_app_config_feedback
+  codex_app_agent_status_message
+  codex_goldens_app_orchestration
+  codex_diff_scan_app_orchestration
+  codex_integrator_app_stage))
 
 (executable
  (name codex_tui_selftest)

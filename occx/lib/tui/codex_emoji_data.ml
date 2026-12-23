@@ -27,12 +27,12 @@
    get/iter/skin_tone_variants/qualification,
    Codex_emoji_registry choices/known_shortcodes,
    Codex_emoji_registration evidence gates,
-   Codex_grapheme_emoji_corners modifier-base
+   Codex_grapheme_emoji_sequence modifier-base
    predicate.  Estimate: 0 lines moved. *)
 
 module ER = Codex_emoji_rgi
 module REG = Codex_emoji_registry
-module GE = Codex_grapheme_emoji_corners
+module GE = Codex_grapheme_emoji_sequence
 
 (* ---- crate pin ---- *)
 

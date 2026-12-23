@@ -2,7 +2,7 @@
 
    Deepens the round-11 registration
    (Codex_golden_registry, Codex_emoji_registration,
-   Codex_idna_wiring) from one probe per convention to
+   Codex_idna_domain_ascii) from one probe per convention to
    the full deciding matrix each convention needs, and
    proves coverage mechanically: every X9 alternative,
    every L1 sub-rule scan question, every UCD delta
@@ -403,7 +403,7 @@ let coverage_complete =
    ids unique -- the interpreter's input surface. *)
 let all_deciding_cases =
   GR.registry @ ER.deciding_cases
-  @ Codex_idna_wiring.deciding_cases
+  @ Codex_idna_domain_ascii.deciding_cases
 
 let all_case_ids_unique =
   let ids = List.map (fun (c : GR.deciding_case) -> c.GR.id)

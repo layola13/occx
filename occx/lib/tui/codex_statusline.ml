@@ -5,7 +5,7 @@
    kebab-case ids + aliases below), statusline_metrics.rs,
    statusline_provider/, terminal_title.rs
    (MAX_TERMINAL_TITLE_CHARS=240, sanitize).
-   ococ reuse: lib/tui_live.ml / lib/mini_live.ml footer
+   ococ reuse: lib/tui_event_loop.ml / lib/mini_live.ml footer
    fields are opencode surface; item ids/rendering here are
    codex config surface, transcribed.
    Depth pass: git branch/dirty providers + rate-limit

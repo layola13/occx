@@ -1207,10 +1207,10 @@ let parse_with ~domain_to_ascii input =
     end
   end
 
-(* Round 12 integrator step 1 (Codex_idna_wiring): the
+(* Round 12 integrator step 1 (Codex_idna_domain_ascii): the
    parser is parameterised over domain_to_ascii so the
    root can inject config's full UTS #46 implementation
-   through Codex_idna_wiring.adapt.  The unparameterised
+   through Codex_idna_domain_ascii.adapt.  The unparameterised
    names keep the round-10 subset semantics exactly:
    parse = parse_with the subset, by construction, so
    every existing consumer and golden is unchanged.

@@ -45,7 +45,7 @@
    plane itself stays with the network/sandbox tracks. *)
 
 module T = Codex_toml
-module Ty = Codex_config_types
+module Ty = Codex_config_toml_types
 
 (* ---------- RequirementSource ---------- *)
 
@@ -2358,7 +2358,7 @@ type gateway_configured_server = {
    discovery ran for, plus the explicit OAuth it resolved to
    ([None] for anonymous configuration).  The proxy-policy fields
    of the upstream record live with the cloud-config resolution
-   in Codex_config_cloud, which converts into this shape. *)
+   in Codex_config_cloud_bundle_delivery, which converts into this shape. *)
 type gateway_discovery_resolution = {
   configured : gateway_configured_server;
   resolved_oauth : Prov.oauth_session_config option;
@@ -3960,7 +3960,7 @@ let apply_requirements_to_config req effective =
                   match List.assoc_opt key features with
                   | Some (T.Table sub) ->
                       let toggle =
-                        Codex_config_fields.feature_toggle_field key
+                        Codex_config_toml_field_tables.feature_toggle_field key
                       in
                       set_table_key features key
                         (T.Table

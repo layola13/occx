@@ -28,9 +28,9 @@
    (bidi_class, contains_rtl_or_arabic_number,
    has_disguising_zero_width, raise_level -- over the ococ
    tui_util grapheme engine carried in
-   Codex_buffer_depth), Codex_bidi_paragraph (levels),
+   Codex_buffer_grapheme_diff), Codex_bidi_paragraph (levels),
    Codex_fuzzy_match.codepoints/encode_cp and
-   Codex_buffer_depth.in_ranges, per CONTRACT section 6
+   Codex_buffer_grapheme_diff.in_ranges, per CONTRACT section 6
    (no dune dependency on the ococ main library).
    New-written: grouping, masking, colour-prose checks,
    web-link range scan.  Round 10: the WHATWG Url::parse
@@ -334,9 +334,9 @@ let numeric_ranges : (int * int) array = [|
   (0x1FBF0, 0x1FBF9);
 |]
 
-let is_alphabetic cp = Codex_buffer_depth.in_ranges cp alphabetic_ranges
+let is_alphabetic cp = Codex_buffer_grapheme_diff.in_ranges cp alphabetic_ranges
 
-let is_numeric cp = Codex_buffer_depth.in_ranges cp numeric_ranges
+let is_numeric cp = Codex_buffer_grapheme_diff.in_ranges cp numeric_ranges
 
 let is_alphanumeric cp = is_alphabetic cp || is_numeric cp
 

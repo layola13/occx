@@ -6,7 +6,7 @@
    set_line into ratatui Buffer) with verbatim wording.
    Cell display order/strings: codex_history_display;
    span/line model: codex_style; cell substrate + diff:
-   codex_buffer / codex_buffer_depth (grapheme set_stringn).
+   codex_buffer / codex_buffer_grapheme_diff (grapheme set_stringn).
    ococ reuse: tui_message markdown/diff kernel + mini
    scrollback model at wiring; codex cell painting wording/
    styles are codex surface, transcribed new (lion

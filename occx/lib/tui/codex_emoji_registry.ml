@@ -25,7 +25,7 @@
    permission/tui_util are paint/editor/grapheme);
    Codex_emoji_rgi get/iter/skin_tone_variants and
    Codex_ucd_delta picker_search_value are reused, per
-   CONTRACT section 6.  Note Codex_misc_areas carries an
+   CONTRACT section 6.  Note Codex_analytics_backtrack_panels carries an
    older CHOICES transcription; the list below is the
    52baeae one and supersedes it. *)
 

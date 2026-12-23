@@ -28,7 +28,7 @@
    section 6): mini/mini_live + tui_notty produce the
    frames being compared at wiring; permission.ml the
    hybrid popup; tui_util the grapheme engine under
-   Codex_buffer_depth.  Reused in code:
+   Codex_buffer_grapheme_diff.  Reused in code:
    Codex_golden_registry verdicts/normalisation rules,
    Codex_bidi_conventions x-level projection,
    Codex_frame_sync markers. *)

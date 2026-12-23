@@ -11,9 +11,9 @@
    - codex-rs/config-schema/src/main.rs: CLI that writes the schema.
 
    Here the schema is generated from the extracted field table
-   (Codex_config_fields, 109 ConfigToml fields), the enum definitions
-   transcribed in Codex_config_types, and -- second pass -- every
-   nested struct/enum definition extracted into Codex_config_surface
+   (Codex_config_toml_field_tables, 109 ConfigToml fields), the enum definitions
+   transcribed in Codex_config_toml_types, and -- second pass -- every
+   nested struct/enum definition extracted into Codex_config_upstream_surface_inventory
    (field names + Rust types verbatim), so definitions carry real
    properties instead of open objects.  Depth pass: schemars
    annotation rules transcribed (integer format/minimum incl.
@@ -33,7 +33,7 @@
    matches upstream's shape; write_config_schema mirrors
    config-schema/src/main.rs (codex-write-config-schema --out). *)
 
-module F = Codex_config_fields
+module F = Codex_config_toml_field_tables
 
 (* minimal JSON value + pretty printer (2-space indent, serde_json style) *)
 type json =
@@ -116,7 +116,7 @@ let enum_schema values =
       ("enum", Arr (List.map (fun v -> Str v) values));
     ]
 
-(* enum spellings transcribed from the same sources as Codex_config_types *)
+(* enum spellings transcribed from the same sources as Codex_config_toml_types *)
 let enum_definitions =
   [
     ("SandboxMode", [ "read-only"; "workspace-write"; "danger-full-access" ]);
@@ -625,7 +625,7 @@ let rec schema_of_rust_type rust_type =
                       Option.get (numeric_schema t)
                   | "Duration" -> type_schema "number"
                   | name -> (
-                      match Codex_config_surface.find_type name with
+                      match Codex_config_upstream_surface_inventory.find_type name with
                       | Some _ -> ref_schema name
                       | None -> Obj [])))))
 
@@ -4106,12 +4106,12 @@ let apply_property_annotation definition property schema =
         (with_description annotation.annotation_description schema)
 
 
-let definition_of_item (item : Codex_config_surface.item) =
+let definition_of_item (item : Codex_config_upstream_surface_inventory.item) =
   match item.kind with
   | "struct" ->
       let properties =
         List.map
-          (fun (f : Codex_config_surface.field) ->
+          (fun (f : Codex_config_upstream_surface_inventory.field) ->
             let property =
               if f.serde_rename <> "" then f.serde_rename else f.fname
             in
@@ -4122,7 +4122,7 @@ let definition_of_item (item : Codex_config_surface.item) =
       in
       let required =
         List.filter_map
-          (fun (f : Codex_config_surface.field) ->
+          (fun (f : Codex_config_upstream_surface_inventory.field) ->
             let t = String.trim f.rust_type in
             if
               String.length t > 7
@@ -4199,7 +4199,7 @@ let definition_of_item (item : Codex_config_surface.item) =
       in
       let values =
         List.map
-          (fun (v : Codex_config_surface.variant) ->
+          (fun (v : Codex_config_upstream_surface_inventory.variant) ->
             if v.serde_rename <> "" then v.serde_rename
             else rename_all_apply rule v.vname)
           item.variants
@@ -4387,12 +4387,12 @@ let union_definitions =
 
 let nested_definitions =
   let seen = Hashtbl.create 128 in
-  Codex_config_surface.modules
-  |> List.filter (fun m -> not m.Codex_config_surface.is_test)
-  |> List.concat_map (fun m -> m.Codex_config_surface.items)
+  Codex_config_upstream_surface_inventory.modules
+  |> List.filter (fun m -> not m.Codex_config_upstream_surface_inventory.is_test)
+  |> List.concat_map (fun m -> m.Codex_config_upstream_surface_inventory.items)
   |> List.filter_map (fun item ->
          if
-           (item.Codex_config_surface.kind = "struct"
+           (item.Codex_config_upstream_surface_inventory.kind = "struct"
            || item.kind = "enum")
            && (item.fields <> [] || item.variants <> [])
            && not (Hashtbl.mem seen item.name)

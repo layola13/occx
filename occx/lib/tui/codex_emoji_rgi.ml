@@ -6,7 +6,7 @@
    variants feeding the reaction picker search list) and
    dot/typing.rs (emojis::get as the validity gate for a
    payload emoji, Emoji::as_str).  Round 7
-   (codex_grapheme_emoji_corners) transcribed the
+   (codex_grapheme_emoji_sequence) transcribed the
    structural classification (keycap/RI/tag/modifier/ZWJ/
    VS) and sequence widths, with RGI validity explicitly
    left as long tail; this module transcribes that list:
@@ -33,12 +33,12 @@
    ococ reuse: ococ lib has no emoji table (tui_util
    carries grapheme/width only); grapheme clustering,
    emoji properties and sequence width are
-   Codex_grapheme_emoji_corners / Codex_buffer_depth
+   Codex_grapheme_emoji_sequence / Codex_buffer_grapheme_diff
    (ococ lib/tui_util.ml UAX #29 engine carried
    verbatim), codepoints/encode_cp Codex_fuzzy_match,
    per CONTRACT section 6 (no dune dependency). *)
 
-module GE = Codex_grapheme_emoji_corners
+module GE = Codex_grapheme_emoji_sequence
 
 (* ---- generated tables (UCD 15.1.0, see header) ---- *)
 let emoji_groups : string array = [|

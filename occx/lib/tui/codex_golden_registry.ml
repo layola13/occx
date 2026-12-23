@@ -19,7 +19,7 @@
    classifier -- awaiting a post-hard-rule capture.
    ococ reuse: mini/mini_live + tui_notty are the paint
    engine at wiring, permission the popup, tui_util
-   the grapheme engine under Codex_buffer_depth; none
+   the grapheme engine under Codex_buffer_grapheme_diff; none
    carries golden data.  Reused: Codex_bidi_paragraph
    levels/removed, Codex_bidi_conventions x_levels /
    flip alternatives / L1 decomposition,

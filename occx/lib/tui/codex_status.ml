@@ -5,7 +5,7 @@
    + status_line.rs (StatusLine) + status_line_setup.rs
    items (codex_status_items).
    ococ reuse: lib/mini.ml / mini_live.ml footer repaint;
-   lib/tui_live.ml status fields.
+   lib/tui_event_loop.ml status fields.
    Status-line/title rendering: Codex_statusline.
    Depth pass: styled footer spans + shortcut overlay
    rows (footer.rs, shortcut_overlay.rs). *)

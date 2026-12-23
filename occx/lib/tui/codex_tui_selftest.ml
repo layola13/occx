@@ -387,17 +387,17 @@ let () =
          "1\n2\n3\n4\n5\n6\n7") = 6);
 
   (* --- surfaces / inventory / app events --- *)
-  let ob = Codex_surfaces.onboarding_create
-      [ Codex_surfaces.Welcome; Codex_surfaces.Auth;
-        Codex_surfaces.Trust_directory ] in
-  let ob = Codex_surfaces.onboarding_advance ob in
-  check "onboarding advance" (ob.current = Codex_surfaces.Auth);
-  check "resume page size" (Codex_surfaces.resume_page_size = 25);
-  let pager = Codex_surfaces.pager_create
-      Codex_surfaces.Transcript_overlay ~height:13
+  let ob = Codex_onboarding_resume_pager.onboarding_create
+      [ Codex_onboarding_resume_pager.Welcome; Codex_onboarding_resume_pager.Auth;
+        Codex_onboarding_resume_pager.Trust_directory ] in
+  let ob = Codex_onboarding_resume_pager.onboarding_advance ob in
+  check "onboarding advance" (ob.current = Codex_onboarding_resume_pager.Auth);
+  check "resume page size" (Codex_onboarding_resume_pager.resume_page_size = 25);
+  let pager = Codex_onboarding_resume_pager.pager_create
+      Codex_onboarding_resume_pager.Transcript_overlay ~height:13
       (List.init 30 (fun i -> string_of_int i)) in
   check "pager bottom"
-    ((Codex_surfaces.pager_jump_bottom pager).scroll = 20);
+    ((Codex_onboarding_resume_pager.pager_jump_bottom pager).scroll = 20);
   check "app events" (Codex_app_event.variant_count = 391
                       && Codex_app_event.is_variant "OpenDiff");
   check "inventory total" (Codex_inventory.total = 1529);

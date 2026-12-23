@@ -11,8 +11,8 @@
    ctrl-c & esc semantics, popup/history-search Esc
    routing, backtrack.
    ococ reuse: lib/mini_live.ml + mini_service.ml session
-   loop shapes; lib/tui_live.ml footer/status.
-   Pickers: Codex_picker/Codex_theme/Codex_surfaces;
+   loop shapes; lib/tui_event_loop.ml footer/status.
+   Pickers: Codex_picker/Codex_theme/Codex_onboarding_resume_pager;
    slash dispatch: Codex_slash_dispatch (second pass).
    Remaining: plan mode mask details, multi-agent,
    voice, pets, realtime — chatwidget/*.rs. *)

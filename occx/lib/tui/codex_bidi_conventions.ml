@@ -19,7 +19,7 @@
    and the deciding golden named.
    ococ reuse: no bidi engine in ococ lib (mini/notty/
    permission paint/popup, tui_util grapheme engine
-   under Codex_buffer_depth); Codex_bidi_paragraph,
+   under Codex_buffer_grapheme_diff); Codex_bidi_paragraph,
    Codex_unicode_context and Codex_ucd_delta reused, per
    CONTRACT section 6. *)
 
@@ -272,7 +272,7 @@ let crate_consumers =
     { crate_name = "unicode-segmentation 1.12.0";
       api = "graphemes(true) / GraphemeCursor";
       consumers = "bottom_pane/textarea, wrapping, bidi project, render";
-      pinned_table = "codex_buffer_depth tui_util engine (15.1)" };
+      pinned_table = "codex_buffer_grapheme_diff tui_util engine (15.1)" };
     { crate_name = "unicode-linebreak 0.1.5";
       api = "linebreaks / opportunities";
       consumers = "live_wrap / markdown line breaking";

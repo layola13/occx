@@ -7,7 +7,7 @@
    reflow effects.
    ococ reuse: lib/mini.ml run loop + lib/tui_notty.ml
    terminal probe/render at wiring time.
-   Surfaces: Codex_surfaces (onboarding/resume/pager),
+   Surfaces: Codex_onboarding_resume_pager (onboarding/resume/pager),
    events: Codex_app_event (second pass).
    Remaining: thread switching wiring — app.rs, app/. *)
 

@@ -14,11 +14,11 @@
    ococ reuse (header-named, no dune dep per CONTRACT
    section 6): ococ tui_notty carries OSC emission at
    wiring, tui_input paste folding, mini/mini_live the
-   handoff loop (Codex_tui_live run_with_paused_input).
+   handoff loop (Codex_tui_event_loop run_with_paused_input).
    ococ has no clipboard routing, OSC 52 caps, or editor
    directory policy; those are codex surface.  Base64 and
    shlex are reimplemented pure (shlex via
-   Codex_slash_corners at wiring).  Estimate: 0 moved. *)
+   Codex_slash_prompt_args at wiring).  Estimate: 0 moved. *)
 
 (* ---- copy vocabulary ---- *)
 
@@ -510,7 +510,7 @@ let max_pasted_image_bytes = 1024 * 1024 * 1024
 (* PasteImageError text fallback: only the no-image
    class allows falling back to text paste; IO and
    oversized errors surface.  (Variant wording pinned in
-   codex_misc_areas; the gate is transcribed here.) *)
+   codex_analytics_backtrack_panels; the gate is transcribed here.) *)
 type paste_image_error = No_image | Paste_io of string | Too_large
 
 let allows_text_fallback = function No_image -> true | _ -> false

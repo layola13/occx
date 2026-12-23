@@ -13,7 +13,7 @@
    cursor / bidi behaviour above observable (ZWJ/ZWNJ
    are Join_Control, bidi BN, width 0, grapheme Extend;
    Arabic letters join cursively and can measure
-   narrower joined than summed, cf. codex_width_corners
+   narrower joined than summed, cf. codex_width_line_truncation
    lam-alef note), so the tables and their evaluation
    are transcribed here from the Unicode data itself:
    UCD 15.1.0 local (DerivedJoiningType, DerivedBidi
@@ -25,7 +25,7 @@
    0.2.1 / unicode-segmentation 1.12 may carry a newer
    UCD than 15.1; re-diff tables at oracle round.
    ococ reuse: grapheme engine + display_width are
-   Codex_buffer_depth (ococ lib/tui_util.ml UAX #29
+   Codex_buffer_grapheme_diff (ococ lib/tui_util.ml UAX #29
    carried verbatim, CONTRACT section 6 no dune dep;
    tui_input.ml is the editor consumer, mini/notty the
    paint engine at wiring); per-codepoint width is
@@ -62,7 +62,7 @@ let lookup_valued table cp =
   done;
   !found
 
-let in_plain table cp = Codex_buffer_depth.in_ranges cp table
+let in_plain table cp = Codex_buffer_grapheme_diff.in_ranges cp table
 
 let joining_type_ranges : (int * int * _) array = [|
   (0xAD, 0xAD, Join_transparent); (0x300, 0x36F, Join_transparent); (0x483, 0x489, Join_transparent);
@@ -1185,11 +1185,11 @@ let deletion_changes_joining cps idx =
    string can differ from the sum over clusters for
    joining text (lam-alef). Expose both measures. *)
 let joined_run_widths text =
-  let whole = Codex_buffer_depth.display_width text in
+  let whole = Codex_buffer_grapheme_diff.display_width text in
   let per_grapheme =
     List.fold_left
-      (fun acc g -> acc + Codex_buffer_depth.display_width g)
-      0 (Codex_buffer_depth.graphemes text)
+      (fun acc g -> acc + Codex_buffer_grapheme_diff.display_width g)
+      0 (Codex_buffer_grapheme_diff.graphemes text)
   in
   (whole, per_grapheme)
 
@@ -1356,7 +1356,7 @@ type visual_cell = {
    [levels] is per grapheme (upstream: level of the
    grapheme's first byte). *)
 let project_visual text levels =
-  let graphemes = Codex_buffer_depth.graphemes text in
+  let graphemes = Codex_buffer_grapheme_diff.graphemes text in
   let offsets =
     let rec go acc pos = function
       | [] -> List.rev acc
@@ -1370,7 +1370,7 @@ let project_visual text levels =
         ( i,
           List.nth offsets i,
           g,
-          Codex_buffer_depth.display_width g,
+          Codex_buffer_grapheme_diff.display_width g,
           if i < Array.length levels then levels.(i) else level_ltr ))
       graphemes
   in
@@ -1442,7 +1442,7 @@ let grapheme_boundaries text =
     | [] -> List.rev (pos :: acc)
     | g :: rest -> go (pos :: acc) (pos + String.length g) rest
   in
-  go [] 0 (Codex_buffer_depth.graphemes text)
+  go [] 0 (Codex_buffer_grapheme_diff.graphemes text)
 
 let next_grapheme_boundary text pos =
   grapheme_boundaries text |> List.find_opt (fun b -> b > pos)
@@ -1462,12 +1462,12 @@ let position_at_display_col mode line target_col =
   let rec go pos width = function
     | [] -> String.length line
     | g :: rest ->
-        let width = width + Codex_width_corners.measure mode g in
+        let width = width + Codex_width_line_truncation.measure mode g in
         if width > target_col then pos
         else go (pos + String.length g) width rest
   in
-  go 0 0 (Codex_buffer_depth.graphemes line)
+  go 0 0 (Codex_buffer_grapheme_diff.graphemes line)
 
 let display_col_of_pos mode line pos =
   let prefix = String.sub line 0 (min pos (String.length line)) in
-  Codex_width_corners.measure mode prefix
+  Codex_width_line_truncation.measure mode prefix

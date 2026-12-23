@@ -19,7 +19,7 @@
 
    Reuse note: ococ has MCP client code with opencode config semantics
    (lion criterion: surface rewritten); first-pass
-   Codex_config_types.mcp_server_config core decode is superseded here
+   Codex_config_toml_types.mcp_server_config core decode is superseded here
    with transport validation.  Regex value matchers: regex_lite
    syntax is translated to OCaml Str below (classes \d\w\s and
    negations, (?:..) and named groups, (?i)/(?s) scoped flags,
@@ -30,7 +30,7 @@
    error Display). *)
 
 module T = Codex_toml
-module Ty = Codex_config_types
+module Ty = Codex_config_toml_types
 
 let default_mcp_server_environment_id = "local"
 

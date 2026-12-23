@@ -22,7 +22,7 @@
    ococ reuse (header-named, no dune dep per
    CONTRACT section 6): ococ has no git fsmonitor
    policy (mini/notty/permission are paint/popup).
-   Reused in code: Codex_git_diff_live argv/env
+   Reused in code: Codex_git_diff_command argv/env
    pinning vocabulary for the /diff consumer.
    Estimate: 0 lines moved. *)
 

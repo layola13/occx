@@ -15,7 +15,7 @@
    back to the table header span. *)
 
 module T = Codex_toml
-module F = Codex_config_fields
+module F = Codex_config_toml_field_tables
 
 type text_position = { line : int; column : int }
 type text_range = { start : text_position; end_ : text_position }
@@ -69,7 +69,7 @@ let format_config_error error contents =
 (* Paths of fields serde would ignore for ConfigToml: unknown top-level
    keys, unknown [features] keys (also under profiles), unknown legacy
    profile keys, and -- second pass -- unknown keys inside nested
-   tables whose struct shape is in Codex_config_surface (serde_ignored
+   tables whose struct shape is in Codex_config_upstream_surface_inventory (serde_ignored
    equivalent for the deny-unknown / fixed-field structs below;
    flattened maps like [permissions.*], [hooks] events and
    [features] structured tables are intentionally not descended). *)
@@ -106,7 +106,7 @@ let unknown_field_paths value =
                         (fun (k, _) ->
                           if
                             List.mem k
-                              Codex_config_types.config_profile_field_names
+                              Codex_config_toml_types.config_profile_field_names
                           then None
                           else Some [ "profiles"; name; k ])
                         pfields
@@ -141,7 +141,7 @@ let unknown_field_paths value =
         in
         let check_table prefix struct_name value =
           let known =
-            Codex_config_surface.struct_field_names struct_name
+            Codex_config_upstream_surface_inventory.struct_field_names struct_name
           in
           if known = [] then []
           else

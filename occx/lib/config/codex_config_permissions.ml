@@ -20,7 +20,7 @@
    the sandbox track -- this module is the config-side transcription. *)
 
 module T = Codex_toml
-module Ty = Codex_config_types
+module Ty = Codex_config_toml_types
 
 type filesystem_access_mode = Read | Write | Deny
 (* FileSystemAccessMode serde spellings *)

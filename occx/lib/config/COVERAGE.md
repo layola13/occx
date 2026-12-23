@@ -2,7 +2,7 @@
 
 Upstream baseline 52baeae: codex-rs/config + cloud-config + config-schema + model-provider-info.
 Files: 149 total (94 non-test, 55 test), 50580 lines upstream.
-Every file is inventoried with its public surface in codex_config_surface.ml
+Every file is inventoried with its public surface in codex_config_upstream_surface_inventory.ml
 (917 items: struct fields / enum variants / consts / fns) and carried
 semantically by the occx module named below. Test files are checklist
 references for the differential pass; occx self-checks live in
@@ -10,66 +10,66 @@ codex_config_test.ml (89 checks).
 
 | Upstream file | Lines | Kind | occx module |
 |---|---:|---|---|
-| config/examples/generate-proto.rs | 20 | src | Codex_config_types |
+| config/examples/generate-proto.rs | 20 | src | Codex_config_toml_types |
 | config/src/application_requirements.rs | 74 | src | Codex_config_requirements |
 | config/src/application_requirements_tests.rs | 348 | test | Codex_config_requirements |
 | config/src/application_storage_requirements.rs | 75 | src | Codex_config_requirements |
 | config/src/application_storage_requirements_tests.rs | 171 | test | Codex_config_requirements |
 | config/src/auth_policy.rs | 62 | src | Codex_config_extensions |
-| config/src/bedrock_runtime_tests.rs | 49 | test | Codex_config_types |
+| config/src/bedrock_runtime_tests.rs | 49 | test | Codex_config_toml_types |
 | config/src/browser_computer_use_requirements.rs | 144 | src | Codex_config_requirements |
 | config/src/browser_computer_use_requirements_tests.rs | 137 | test | Codex_config_requirements |
 | config/src/browser_use.rs | 27 | src | Codex_config_extensions |
 | config/src/browser_use_tests.rs | 53 | test | Codex_config_extensions |
-| config/src/cloud_config_bundle.rs | 595 | src | Codex_config_cloud |
-| config/src/cloud_config_bundle_tests.rs | 331 | test | Codex_config_cloud |
-| config/src/cloud_config_layers.rs | 129 | src | Codex_config_cloud |
-| config/src/cloud_config_layers_tests.rs | 252 | test | Codex_config_cloud |
-| config/src/codex_home_symlink.rs | 29 | src | Codex_config_state |
+| config/src/cloud_config_bundle.rs | 595 | src | Codex_config_cloud_bundle_delivery |
+| config/src/cloud_config_bundle_tests.rs | 331 | test | Codex_config_cloud_bundle_delivery |
+| config/src/cloud_config_layers.rs | 129 | src | Codex_config_cloud_bundle_delivery |
+| config/src/cloud_config_layers_tests.rs | 252 | test | Codex_config_cloud_bundle_delivery |
+| config/src/codex_home_symlink.rs | 29 | src | Codex_config_layer_stack_state |
 | config/src/computer_use.rs | 40 | src | Codex_config_extensions |
 | config/src/computer_use_tests.rs | 55 | test | Codex_config_extensions |
-| config/src/config_layer_source.rs | 162 | src | Codex_config_layer |
+| config/src/config_layer_source.rs | 162 | src | Codex_config_layer_source |
 | config/src/config_requirements.rs | 2986 | src | Codex_config_requirements |
 | config/src/config_requirements_tests.rs | 1879 | test | Codex_config_requirements |
-| config/src/config_server.rs | 127 | src | Codex_config_cloud |
-| config/src/config_toml.rs | 1280 | src | Codex_config_types |
-| config/src/config_toml_tests.rs | 332 | test | Codex_config_types |
+| config/src/config_server.rs | 127 | src | Codex_config_cloud_bundle_delivery |
+| config/src/config_toml.rs | 1280 | src | Codex_config_toml_types |
+| config/src/config_toml_tests.rs | 332 | test | Codex_config_toml_types |
 | config/src/constraint.rs | 348 | src | Codex_config_requirements |
 | config/src/diagnostics.rs | 538 | src | Codex_config_diagnostics |
 | config/src/feature_policy.rs | 96 | src | Codex_config_extensions |
 | config/src/filesystem_constraints.rs | 63 | src | Codex_config_requirements |
-| config/src/fingerprint.rs | 73 | src | Codex_config_state |
-| config/src/fingerprint_tests.rs | 27 | test | Codex_config_state |
+| config/src/fingerprint.rs | 73 | src | Codex_config_layer_stack_state |
+| config/src/fingerprint_tests.rs | 27 | test | Codex_config_layer_stack_state |
 | config/src/guardian.rs | 113 | src | Codex_config_extensions |
 | config/src/guardian_policy.rs | 102 | src | Codex_config_extensions |
 | config/src/guardian_tests.rs | 154 | test | Codex_config_extensions |
 | config/src/hook_config.rs | 79 | src | Codex_config_extensions |
 | config/src/hooks_tests.rs | 394 | test | Codex_config_extensions |
-| config/src/host_name.rs | 120 | src | Codex_config_state |
+| config/src/host_name.rs | 120 | src | Codex_config_layer_stack_state |
 | config/src/in_app_browser_requirements.rs | 15 | src | Codex_config_requirements |
 | config/src/in_app_browser_requirements_tests.rs | 145 | test | Codex_config_requirements |
-| config/src/key_aliases.rs | 127 | src | Codex_config_state |
-| config/src/lib.rs | 276 | src | Codex_config_types |
-| config/src/loader/application.rs | 99 | src | Codex_config_state |
-| config/src/loader/cloud_layers_tests.rs | 452 | test | Codex_config_cloud |
-| config/src/loader/diagnostics_tests.rs | 191 | test | Codex_config_state |
-| config/src/loader/layer_io.rs | 219 | src | Codex_config_state |
-| config/src/loader/layer_precedence_tests.rs | 808 | test | Codex_config_state |
-| config/src/loader/layer_selection_tests.rs | 344 | test | Codex_config_state |
-| config/src/loader/local.rs | 457 | src | Codex_config_state |
-| config/src/loader/macos.rs | 280 | src | Codex_config_state |
-| config/src/loader/macos_tests.rs | 140 | test | Codex_config_state |
-| config/src/loader/managed_preferences_tests.rs | 273 | test | Codex_config_state |
-| config/src/loader/managed_project_discovery_tests.rs | 715 | test | Codex_config_state |
+| config/src/key_aliases.rs | 127 | src | Codex_config_layer_stack_state |
+| config/src/lib.rs | 276 | src | Codex_config_toml_types |
+| config/src/loader/application.rs | 99 | src | Codex_config_layer_stack_state |
+| config/src/loader/cloud_layers_tests.rs | 452 | test | Codex_config_cloud_bundle_delivery |
+| config/src/loader/diagnostics_tests.rs | 191 | test | Codex_config_layer_stack_state |
+| config/src/loader/layer_io.rs | 219 | src | Codex_config_layer_stack_state |
+| config/src/loader/layer_precedence_tests.rs | 808 | test | Codex_config_layer_stack_state |
+| config/src/loader/layer_selection_tests.rs | 344 | test | Codex_config_layer_stack_state |
+| config/src/loader/local.rs | 457 | src | Codex_config_layer_stack_state |
+| config/src/loader/macos.rs | 280 | src | Codex_config_layer_stack_state |
+| config/src/loader/macos_tests.rs | 140 | test | Codex_config_layer_stack_state |
+| config/src/loader/managed_preferences_tests.rs | 273 | test | Codex_config_layer_stack_state |
+| config/src/loader/managed_project_discovery_tests.rs | 715 | test | Codex_config_layer_stack_state |
 | config/src/loader/managed_requirements.rs | 297 | src | Codex_config_requirements |
-| config/src/loader/mod.rs | 2231 | src | Codex_config_state |
-| config/src/loader/project_discovery.rs | 43 | src | Codex_config_state |
-| config/src/loader/project_layers_tests.rs | 217 | test | Codex_config_state |
-| config/src/loader/project_trust_tests.rs | 996 | test | Codex_config_state |
-| config/src/loader/projectless_directory_tests.rs | 176 | test | Codex_config_state |
+| config/src/loader/mod.rs | 2231 | src | Codex_config_layer_stack_state |
+| config/src/loader/project_discovery.rs | 43 | src | Codex_config_layer_stack_state |
+| config/src/loader/project_layers_tests.rs | 217 | test | Codex_config_layer_stack_state |
+| config/src/loader/project_trust_tests.rs | 996 | test | Codex_config_layer_stack_state |
+| config/src/loader/projectless_directory_tests.rs | 176 | test | Codex_config_layer_stack_state |
 | config/src/loader/requirements_tests.rs | 477 | test | Codex_config_requirements |
-| config/src/loader/test_support.rs | 188 | src | Codex_config_state |
-| config/src/loader/windows.rs | 69 | src | Codex_config_state |
+| config/src/loader/test_support.rs | 188 | src | Codex_config_layer_stack_state |
+| config/src/loader/windows.rs | 69 | src | Codex_config_layer_stack_state |
 | config/src/loader/worktree_hooks_tests.rs | 386 | test | Codex_config_extensions |
 | config/src/marketplace_edit.rs | 385 | src | Codex_toml_edit |
 | config/src/mcp_edit.rs | 57 | src | Codex_toml_edit |
@@ -82,23 +82,23 @@ codex_config_test.ml (89 checks).
 | config/src/mcp_requirements_tests.rs | 259 | test | Codex_config_requirements |
 | config/src/mcp_types.rs | 762 | src | Codex_config_mcp |
 | config/src/mcp_types_tests.rs | 819 | test | Codex_config_mcp |
-| config/src/merge.rs | 257 | src | Codex_config_state |
-| config/src/merge_tests.rs | 759 | test | Codex_config_state |
+| config/src/merge.rs | 257 | src | Codex_config_layer_stack_state |
+| config/src/merge_tests.rs | 759 | test | Codex_config_layer_stack_state |
 | config/src/model_provider_defaults.rs | 28 | src | Codex_config_model_provider |
 | config/src/model_provider_requirements.rs | 113 | src | Codex_config_model_provider |
 | config/src/model_provider_requirements_tests.rs | 100 | test | Codex_config_model_provider |
-| config/src/overrides.rs | 101 | src | Codex_config_state |
-| config/src/path_context.rs | 116 | src | Codex_config_state |
-| config/src/path_context_tests.rs | 256 | test | Codex_config_state |
+| config/src/overrides.rs | 101 | src | Codex_config_layer_stack_state |
+| config/src/path_context.rs | 116 | src | Codex_config_layer_stack_state |
+| config/src/path_context_tests.rs | 256 | test | Codex_config_layer_stack_state |
 | config/src/permission_config.rs | 108 | src | Codex_config_permissions |
 | config/src/permission_config_tests.rs | 168 | test | Codex_config_permissions |
 | config/src/permissions_toml.rs | 740 | src | Codex_config_permissions |
 | config/src/permissions_toml_tests.rs | 322 | test | Codex_config_permissions |
 | config/src/plugin_edit.rs | 308 | src | Codex_toml_edit |
-| config/src/profile_toml.rs | 84 | src | Codex_config_types |
-| config/src/project_root_markers.rs | 51 | src | Codex_config_state |
-| config/src/project_trust.rs | 109 | src | Codex_config_state |
-| config/src/project_trust_tests.rs | 92 | test | Codex_config_state |
+| config/src/profile_toml.rs | 84 | src | Codex_config_toml_types |
+| config/src/project_root_markers.rs | 51 | src | Codex_config_layer_stack_state |
+| config/src/project_trust.rs | 109 | src | Codex_config_layer_stack_state |
+| config/src/project_trust_tests.rs | 92 | test | Codex_config_layer_stack_state |
 | config/src/requirements_exec_policy.rs | 211 | src | Codex_config_requirements |
 | config/src/requirements_exec_policy_tests.rs | 209 | test | Codex_config_requirements |
 | config/src/requirements_layers/gateway.rs | 222 | src | Codex_config_requirements |
@@ -114,44 +114,44 @@ codex_config_test.ml (89 checks).
 | config/src/requirements_layers/stack_tests.rs | 1575 | test | Codex_config_requirements |
 | config/src/requirements_merge_tests.rs | 943 | test | Codex_config_requirements |
 | config/src/schema.rs | 333 | src | Codex_config_schema |
-| config/src/shell_environment_policy.rs | 174 | src | Codex_config_types |
-| config/src/shell_environment_policy_tests.rs | 110 | test | Codex_config_types |
+| config/src/shell_environment_policy.rs | 174 | src | Codex_config_toml_types |
+| config/src/shell_environment_policy_tests.rs | 110 | test | Codex_config_toml_types |
 | config/src/skills_config.rs | 230 | src | Codex_config_extensions |
 | config/src/skills_config_tests.rs | 281 | test | Codex_config_extensions |
-| config/src/state.rs | 1200 | src | Codex_config_state |
-| config/src/state_tests.rs | 499 | test | Codex_config_state |
+| config/src/state.rs | 1200 | src | Codex_config_layer_stack_state |
+| config/src/state_tests.rs | 499 | test | Codex_config_layer_stack_state |
 | config/src/strict_config.rs | 408 | src | Codex_config_diagnostics |
 | config/src/strict_config_tests.rs | 371 | test | Codex_config_diagnostics |
-| config/src/test_support.rs | 94 | src | Codex_config_state |
-| config/src/test_support_tests.rs | 26 | test | Codex_config_state |
-| config/src/thread_config.rs | 328 | src | Codex_config_thread |
-| config/src/thread_config/proto/codex.thread_config.v1.rs | 420 | src | Codex_config_thread |
-| config/src/thread_config/remote.rs | 651 | src | Codex_config_thread |
+| config/src/test_support.rs | 94 | src | Codex_config_layer_stack_state |
+| config/src/test_support_tests.rs | 26 | test | Codex_config_layer_stack_state |
+| config/src/thread_config.rs | 328 | src | Codex_config_thread_scoped_config |
+| config/src/thread_config/proto/codex.thread_config.v1.rs | 420 | src | Codex_config_thread_scoped_config |
+| config/src/thread_config/remote.rs | 651 | src | Codex_config_thread_scoped_config |
 | config/src/tui_config_tests.rs | 244 | test | Codex_config_tui |
 | config/src/tui_effects.rs | 38 | src | Codex_config_tui |
 | config/src/tui_keymap.rs | 971 | src | Codex_config_tui |
 | config/src/tui_keymap_chord_tests.rs | 94 | test | Codex_config_tui |
 | config/src/tui_mouse_scroll.rs | 27 | src | Codex_config_tui |
 | config/src/tui_rendering.rs | 32 | src | Codex_config_tui |
-| config/src/types.rs | 1419 | src | Codex_config_types |
-| config/src/types_tests.rs | 223 | test | Codex_config_types |
+| config/src/types.rs | 1419 | src | Codex_config_toml_types |
+| config/src/types_tests.rs | 223 | test | Codex_config_toml_types |
 | config/src/workspace_announcements.rs | 81 | src | Codex_config_tui |
-| cloud-config/src/backend.rs | 208 | src | Codex_config_cloud |
-| cloud-config/src/bundle_loader.rs | 345 | src | Codex_config_cloud |
-| cloud-config/src/cache.rs | 293 | src | Codex_config_cloud |
-| cloud-config/src/cache_tests.rs | 213 | test | Codex_config_cloud |
-| cloud-config/src/chatgpt.rs | 110 | src | Codex_config_cloud |
-| cloud-config/src/config_server.rs | 518 | src | Codex_config_cloud |
-| cloud-config/src/config_server_tests.rs | 561 | test | Codex_config_cloud |
-| cloud-config/src/config_source.rs | 44 | src | Codex_config_cloud |
-| cloud-config/src/discovery.rs | 115 | src | Codex_config_cloud |
-| cloud-config/src/discovery_tests.rs | 287 | test | Codex_config_cloud |
-| cloud-config/src/lib.rs | 36 | src | Codex_config_cloud |
-| cloud-config/src/metrics.rs | 96 | src | Codex_config_cloud |
-| cloud-config/src/service.rs | 561 | src | Codex_config_cloud |
-| cloud-config/src/service_tests.rs | 1877 | test | Codex_config_cloud |
-| cloud-config/src/validation.rs | 43 | src | Codex_config_cloud |
-| cloud-config/src/validation_tests.rs | 112 | test | Codex_config_cloud |
+| cloud-config/src/backend.rs | 208 | src | Codex_config_cloud_bundle_delivery |
+| cloud-config/src/bundle_loader.rs | 345 | src | Codex_config_cloud_bundle_delivery |
+| cloud-config/src/cache.rs | 293 | src | Codex_config_cloud_bundle_delivery |
+| cloud-config/src/cache_tests.rs | 213 | test | Codex_config_cloud_bundle_delivery |
+| cloud-config/src/chatgpt.rs | 110 | src | Codex_config_cloud_bundle_delivery |
+| cloud-config/src/config_server.rs | 518 | src | Codex_config_cloud_bundle_delivery |
+| cloud-config/src/config_server_tests.rs | 561 | test | Codex_config_cloud_bundle_delivery |
+| cloud-config/src/config_source.rs | 44 | src | Codex_config_cloud_bundle_delivery |
+| cloud-config/src/discovery.rs | 115 | src | Codex_config_cloud_bundle_delivery |
+| cloud-config/src/discovery_tests.rs | 287 | test | Codex_config_cloud_bundle_delivery |
+| cloud-config/src/lib.rs | 36 | src | Codex_config_cloud_bundle_delivery |
+| cloud-config/src/metrics.rs | 96 | src | Codex_config_cloud_bundle_delivery |
+| cloud-config/src/service.rs | 561 | src | Codex_config_cloud_bundle_delivery |
+| cloud-config/src/service_tests.rs | 1877 | test | Codex_config_cloud_bundle_delivery |
+| cloud-config/src/validation.rs | 43 | src | Codex_config_cloud_bundle_delivery |
+| cloud-config/src/validation_tests.rs | 112 | test | Codex_config_cloud_bundle_delivery |
 | config-schema/src/main.rs | 44 | src | Codex_config_schema |
 | model-provider-info/src/capabilities.rs | 37 | src | Codex_config_model_provider |
 | model-provider-info/src/gateway_oauth.rs | 327 | src | Codex_config_model_provider |
@@ -417,7 +417,7 @@ Long-tail precision transcribed as real logic:
   (sources/session/providers/auth/capabilities/string maps/
   map entries/features/user) with paths, and *_preserved
   variants whose re-encode is byte-identical to the input.
-- Injection-point semantics (new codex_config_injection.ml):
+- Injection-point semantics (new codex_config_callback_boundaries.ml):
   NetworkPolicyDenied + DestinationPolicy::allows,
   TransportError shapes/wording, Retry-After delay-seconds and
   IMF-fixdate parsing, backend RequestError status/unauthorized
@@ -449,7 +449,7 @@ sqrequest's transport carries opencode gateway semantics and
 stays the provider track's to inject behind the callback
 shapes; ococ platform/auth code has no CoreFoundation, Windows
 ACL or keyring probes.  Classification logic reuses
-Codex_config_cloud / Codex_config_state decision functions.
+Codex_config_cloud_bundle_delivery / Codex_config_layer_stack_state decision functions.
 
 STUB markers in semantic modules: 0.  Build sanity only (no
 tests run, per instruction): dune build -j 2 with a separate
@@ -494,7 +494,7 @@ normalization, error classification and schema corners:
   windows_managed_dir first-filled.  Composition errors also map
   to the redacted cloud-bundle message and InvalidData io kind
   (stack.rs).
-- New codex_config_longtail.ml: config-path resolution at the
+- New codex_config_path_and_shell_env.ml: config-path resolution at the
   native boundary (config_path.rs + api_path_string.rs error
   wording, home-relative suffix, Windows colon/mixed-separator/
   bare-drive rejection, UNC host validation + lowercasing, drive
@@ -513,7 +513,7 @@ normalization, error classification and schema corners:
   unknown-field rejection, selector/table removal with pruning)
   and full validate_client_config (thread-store endpoint, legacy
   profile, untrusted approval, tui presets) with io error kinds.
-- Shell-environment decode in Codex_config_types now enforces
+- Shell-environment decode in Codex_config_toml_types now enforces
   filters/legacy mixing, include/exclude values and
   case-insensitive duplicate filter patterns; get_active_project
   gained the Windows convention variant (exact key, then smallest
@@ -528,7 +528,7 @@ normalization, error classification and schema corners:
 Reuse: no ococ module linked (unix/str only); gateway validation
 reuses Codex_config_model_provider validate/validate_endpoint_url/
 uses_builtin_auth, composition reuses Codex_config_merge, profile
-migration reuses Codex_config_types field set + name validation.
+migration reuses Codex_config_toml_types field set + name validation.
 ococ has no gateway enrollment, config-path resolver, shell-env
 policy, trust lookup or profile migration to reuse.
 
@@ -658,7 +658,7 @@ were added to codex_config_test.ml (compile-checked only).
 
 ## Semantic round 7 (T1 config): bundle download + signature verification
 
-New module codex_config_bundle.ml (2765 lines), executable
+New module codex_config_plugin_archive_download.ml (2765 lines), executable
 semantics over injected transport/clock/auth/filesystem facts:
 
 - plugin-archive-verification/src/archive_verification.rs:
@@ -678,8 +678,8 @@ semantics over injected transport/clock/auth/filesystem facts:
   BIT STRING, RSAPublicKey, 2048-8192-bit modulus, odd modulus,
   3 <= e < 2^33) over a Montgomery bignum carried from ococ
   sqrequest/bear_tls_server.ml; SHA-256/base64 from
-  Codex_config_state, JSON from Codex_config_cloud, trim from
-  Codex_config_longtail.
+  Codex_config_layer_stack_state, JSON from Codex_config_cloud_bundle_delivery, trim from
+  Codex_config_path_and_shell_env.
 - archive_signing_keys.rs: credential-scoped cache (endpoint +
   sorted-header SHA-256 fingerprint, missing/empty Authorization
   always fetches, 8-scope LRU), scoped single-flight state
@@ -736,7 +736,7 @@ Per-module checklist also lives in-code as `cloud_backend_coverage`.
 
 - [x] cloud-config crate (lib/backend/bundle_loader/cache/chatgpt/
   config_server/config_source/discovery/metrics/service/validation,
-  2,322 non-test lines): already in Codex_config_cloud; this round
+  2,322 non-test lines): already in Codex_config_cloud_bundle_delivery; this round
   adds the upstream-named fragment converters
   (config_fragment_from_delivered / requirements_fragment_from_delivered)
   and pins the managed_layers drop. Test files (3,081 lines) remain
@@ -760,7 +760,7 @@ Per-module checklist also lives in-code as `cloud_backend_coverage`.
   "codex-cli", auth, chatgpt-account-id, X-OpenAI-Fedramp: true),
   with_bearer_token fedramp-claim decision + verbatim bail wording,
   RequestError/DeleteRequestError + Display + status/is_unauthorized
-  (runtime-auth-denial via Codex_config_injection), From conversions,
+  (runtime-auth-denial via Codex_config_callback_boundaries), From conversions,
   exec_bootstrap_get 5s + system-proxy fallback decision, decode_json
   wording, get_config_bundle/get_user_settings/get_accounts_check
   wiring order over injected transport (cache-control headers
@@ -788,9 +788,9 @@ Per-module checklist also lives in-code as `cloud_backend_coverage`.
   environment/config variants; lib.rs timeout/size constants.
 
 Reuse: JSON value/parser/printer + bundle model from
-Codex_config_cloud (ococ lib/json.ml value shape), trim from
-Codex_config_longtail, is_runtime_auth_denial from
-Codex_config_injection, "chatgpt-account-id" spelling from ococ
+Codex_config_cloud_bundle_delivery (ococ lib/json.ml value shape), trim from
+Codex_config_path_and_shell_env, is_runtime_auth_denial from
+Codex_config_callback_boundaries, "chatgpt-account-id" spelling from ococ
 lib/runner_provider.ml. New code only where ococ has no counterpart
 (double_option serde, accounts/check map inventory, catalog filter,
 prewarm wire mapping -- opencode has no cloud config bundle).
@@ -810,7 +810,7 @@ no login/dialogue testing, per hard instruction.
 
 ## Round 9 T1: live wiring / JWT / proxy / serde_json / pins / schema keywords
 
-New module `codex_config_live.ml` (registered last in dune),
+New module `codex_config_auth_claims_proxy_routing.ml` (registered last in dune),
 closing the round-8 remaining long tail on the config side.
 Per-module checklist also lives in-code as `live_coverage`.
 
@@ -873,9 +873,9 @@ Per-module checklist also lives in-code as `live_coverage`.
   draft-07 semantics + schemars 0.8.22 source per keyword, and a
   validator-lite for the emitted subset (annotations never fail).
 
-Reuse: JSON value/parser from Codex_config_cloud (ococ
+Reuse: JSON value/parser from Codex_config_cloud_bundle_delivery (ococ
 lib/json.ml shape), backend client/RequestError/URL builders
-from Codex_config_cloud_backend, trim from Codex_config_longtail,
+from Codex_config_cloud_backend, trim from Codex_config_path_and_shell_env,
 schema JSON type from Codex_config_schema. New code where ococ
 has no counterpart: JWT claims (ococ auth is the opencode OAuth
 surface, rewritten per lion criterion), system/PAC/env proxy
@@ -899,7 +899,7 @@ instruction.
 
 ## Round 10 T1: injected-body本体 / PAC / WinHTTP / serde corners / full schema / ICU registry v2
 
-New module `codex_config_body.ml` (registered last in dune),
+New module `codex_config_http_transport_decisions.ml` (registered last in dune),
 closing the round-9 remaining long tail on the config side.
 Per-module checklist also lives in-code as `body_coverage`.
 
@@ -989,11 +989,11 @@ Per-module checklist also lives in-code as `body_coverage`.
   post-15.1 assignments fabricated.
 
 Reuse: proxy-list/origin/route-failure from
-Codex_config_live, TransportError/Retry-After from
-Codex_config_injection, regex_lite engine from
+Codex_config_auth_claims_proxy_routing, TransportError/Retry-After from
+Codex_config_callback_boundaries, regex_lite engine from
 Codex_config_mcp, JSON values from Codex_config_schema/
-Codex_config_cloud (ococ lib/json.ml shape), trim from
-Codex_config_longtail.  ococ has no PAC/WinHTTP resolver,
+Codex_config_cloud_bundle_delivery (ococ lib/json.ml shape), trim from
+Codex_config_path_and_shell_env.  ococ has no PAC/WinHTTP resolver,
 route-aware redirect policy, serde_json scanner or JSON
 Schema validator to reuse (sqrequest fixed egress, opencode
 config unvalidated); those bodies are new, surface rewritten.
@@ -1015,7 +1015,7 @@ testing, no login/dialogue testing, per hard instruction.
 
 ## Round 11 T1: ECMA regex / ryu-zmij / preserve_order / ICU v3 / live effects / crate goldens
 
-New module `codex_config_effects.ml` (registered last in dune),
+New module `codex_config_ecma_regexp_json_rendering.ml` (registered last in dune),
 closing the round-10 remaining long tail on the semantic side.
 Per-module checklist also lives in-code as `effects_coverage`.
 
@@ -1101,12 +1101,12 @@ Per-module checklist also lives in-code as `effects_coverage`.
 
 Reuse: regex_lite engine + Unicode property tables + case
 folding from Codex_config_mcp; JSON values from
-Codex_config_cloud (ococ lib/json.ml shape); shortest-digit
+Codex_config_cloud_bundle_delivery (ococ lib/json.ml shape); shortest-digit
 search shape from ococ lib/json.ml / lib/config_load.ml;
-SHA-256 from Codex_config_state; transport/route/PAC/WinHTTP
-decisions from Codex_config_body / Codex_config_live;
-TransportError from Codex_config_injection; trim from
-Codex_config_longtail.  ococ has no ECMA lookaround engine,
+SHA-256 from Codex_config_layer_stack_state; transport/route/PAC/WinHTTP
+decisions from Codex_config_http_transport_decisions / Codex_config_auth_claims_proxy_routing;
+TransportError from Codex_config_callback_boundaries; trim from
+Codex_config_path_and_shell_env.  ococ has no ECMA lookaround engine,
 IndexMap, custom-CA or TLS-fallback policy (sqrequest fixed
 egress, opencode surface rewritten); those bodies are new.
 
@@ -1128,7 +1128,7 @@ login/dialogue testing, per hard instruction.
 
 ## Round 12 T1: live interpreter本体 / precomputed比对 / crate goldens语义
 
-New module `codex_config_interp.ml` (4,043 lines, registered last
+New module `codex_config_pac_javascript_interpreter.ml` (4,043 lines, registered last
 in dune), closing the round-11 remaining long tail on the semantic
 side. Per-module checklist also lives in-code as `interp_coverage`.
 
@@ -1194,11 +1194,11 @@ carried for the PAC interpreter (not linked; its value type
 is opencode Message.json, no function declarations/loops/PAC
 helpers -- those bodies new, surface rewritten); ococ
 lib/json.ml js_number_text shortest-digit shape via
-Codex_config_effects.ryu_*; ECMA flags/property names/class
+Codex_config_ecma_regexp_json_rendering.ryu_*; ECMA flags/property names/class
 items + regex_lite engine/Unicode tables from
-Codex_config_effects/Codex_config_mcp; proxy-list parsing
-from Codex_config_live; SHA-256 from Codex_config_state;
-trim from Codex_config_longtail.
+Codex_config_ecma_regexp_json_rendering/Codex_config_mcp; proxy-list parsing
+from Codex_config_auth_claims_proxy_routing; SHA-256 from Codex_config_layer_stack_state;
+trim from Codex_config_path_and_shell_env.
 
 Remaining long tail: real socket/TLS/zstd/CFNetwork/WinHTTP
 execution (provider/http tracks, online pass; PAC evaluation
@@ -1219,7 +1219,7 @@ instruction.
 
 ## Round 13 T1: live execution backend本体 / cloud backend / generated schema / PAC host / goldens
 
-New module `codex_config_exec.ml` (5,790 lines, registered last
+New module `codex_config_execution_backend.ml` (5,790 lines, registered last
 in dune), closing the round-12 remaining long tail on the
 semantic side. Per-module checklist also lives in-code as
 `exec_coverage`.
@@ -1339,10 +1339,10 @@ instruction. No git commit/push.
 ## Round 14 T1: live crypto本体 / zstd压缩编码 / RGI精确表 / request_builder / goldens
 
 New modules (each <=2000 lines, registered last in dune in
-order): codex_config_r14_crypto.ml (1620),
-codex_config_r14_ec.ml (1270), codex_config_r14_zstd.ml
-(1306), codex_config_r14_rgi.ml (720),
-codex_config_r14_live.ml (1055).  Closing the round-13
+order): codex_config_tls_crypto.ml (1620),
+codex_config_tls_public_key.ml (1270), codex_config_zstd_encoder.ml
+(1306), codex_config_emoji_rgi.ml (720),
+codex_config_http_request_builder.ml (1055).  Closing the round-13
 remaining long tail on the semantic side; per-module
 checklists live in-code (crypto_coverage, ec_coverage,
 zstd_encoder_coverage, live14_coverage).
@@ -1438,9 +1438,9 @@ matching; constant-time hardening of carried crypto bodies.
 ## Round 15 T1: secp521r1/x448/ed448 verify / zstd字典+LDM / constant-time形状 / goldens登记
 
 New modules (each <=2000 lines, registered last in dune in
-order): codex_config_r15_ec448.ml (487),
-codex_config_r15_zstd_dict.ml (483), codex_config_r15_ct.ml
-(260), codex_config_r15_goldens.ml (304).  Closing the
+order): codex_config_secp521_x448_ed448.ml (487),
+codex_config_zstd_dictionary.ml (483), codex_config_constant_time.ml
+(260), codex_config_crate_golden_pins.ml (304).  Closing the
 round-14 remaining long tail on the semantic side;
 per-module checklists live in-code (ec448_coverage,
 zstd_dict_coverage, ct_coverage, goldens15_coverage).
@@ -1509,10 +1509,10 @@ zstd_dict_coverage, ct_coverage, goldens15_coverage).
 
 Reuse (copy-style, not linked; config links only unix/str):
 Montgomery bignum/field/Jacobian bodies from
-Codex_config_r14_ec.Bear_ec (carried from ococ
+Codex_config_tls_public_key.Bear_ec (carried from ococ
 sqrequest/bear_tls_server.ml), X25519 ladder shape and
 ct_equal from the same carried bodies, decoder entropy
-primitives + xxh64 from Codex_config_exec, round-14
+primitives + xxh64 from Codex_config_execution_backend, round-14
 compressor/encode_block/frame machinery, round-12
 precomputed registry/gate.  New where ococ has no
 counterpart: P-521 parameters, X448/Ed448, Keccak/SHAKE,
@@ -1539,9 +1539,9 @@ here, differential pass); Ed448ph/ctx variants.
 ## Round 16 T1: Ed448ph/ctx+exact L / COVER trainer+repeat-mode / complete-formula+table-free / live fold+entropy+statsig / goldens
 
 New modules (each <=2000 lines, registered last in dune in
-order): codex_config_r16_ed448.ml (372),
-codex_config_r16_zstd_cover.ml (494),
-codex_config_r16_ct.ml (455), codex_config_r16_live.ml
+order): codex_config_ed448_variants.ml (372),
+codex_config_zstd_cover_trainer.ml (494),
+codex_config_complete_formula_ct.ml (455), codex_config_execution_fold.ml
 (659).  Closing the round-15 remaining long tail on the
 semantic side; per-module checklists live in-code
 (ed448_16_coverage, cover16_coverage, ct16_coverage,
@@ -1631,18 +1631,18 @@ live16_coverage).
 
 Reuse (copy-style, not linked; config links only
 unix/str): SHAKE256/point ops/field from
-Codex_config_r15_ec448 over Bear_ec carried from ococ
+Codex_config_secp521_x448_ed448 over Bear_ec carried from ococ
 sqrequest/bear_tls_server.ml, scalar mod-L via Bear_ec
 bn_reduce/bn_mul_plain; dictionary parse/frame/COVER
-shape from Codex_config_r15_zstd_dict, encoder/Huffman/
-FSE machinery from Codex_config_r14_zstd, entropy
-primitives from Codex_config_exec; masked select/cswap
-from Codex_config_r15_ct, AES round layout from
-Codex_config_r14_crypto with the table replaced;
+shape from Codex_config_zstd_dictionary, encoder/Huffman/
+FSE machinery from Codex_config_zstd_encoder, entropy
+primitives from Codex_config_execution_backend; masked select/cswap
+from Codex_config_constant_time, AES round layout from
+Codex_config_tls_crypto with the table replaced;
 backend client/path style from
 Codex_config_cloud_backend, JSON from
-Codex_config_cloud (ococ lib/json.ml shape), registry
-from Codex_config_interp.  New where ococ has no
+Codex_config_cloud_bundle_delivery (ococ lib/json.ml shape), registry
+from Codex_config_pac_javascript_interpreter.  New where ococ has no
 counterpart: dom4 variants/signing, COVER trainer,
 RCB formulas, arithmetic S-box, live fold, Statsig.
 
@@ -1668,9 +1668,9 @@ pass).
 ## Round 17 T1: live syscall层 / 精度边角 / goldens + differential扫描清单
 
 New modules (each <=2000 lines, registered last in dune in
-order): codex_config_r17_live.ml (994),
-codex_config_r17_precision.ml (679),
-codex_config_r17_goldens.ml (749).  Closing the round-16
+order): codex_config_socket_decisions.ml (994),
+codex_config_numeric_precision.ml (679),
+codex_config_differential_scan.ml (749).  Closing the round-16
 remaining long tail on the semantic side; per-module
 checklists live in-code (live17_coverage,
 precision17_coverage, goldens17_coverage).
@@ -1723,7 +1723,7 @@ precision17_coverage, goldens17_coverage).
   machine CT), each pending mapped to a scan-registry id;
   pending never passes.
 - [x] Differential scan registry (code mirror in
-  codex_config_r17_goldens.ml): 48 surfaces with upstream
+  codex_config_differential_scan.ml): 48 surfaces with upstream
   source, occx module, comparison method and known version
   deviation; validation (unique ids, non-empty fields),
   method census, TSV serialize/parse round-trip, later-wins
@@ -1733,8 +1733,8 @@ Reuse (copy-style, not linked; config links only unix/str):
 ococ sqrequest errno/EINTR/EAGAIN + connect-timeout
 discipline re-expressed (not linked); Unicode tables from
 Codex_config_unicode, shortest-digit shape from
-Codex_config_effects (ococ lib/json.ml lineage),
-precomputed registry/gate from Codex_config_interp.
+Codex_config_ecma_regexp_json_rendering (ococ lib/json.ml lineage),
+precomputed registry/gate from Codex_config_pac_javascript_interpreter.
 ococ has no redirect/retry executor, getaddrinfo ordering,
 TLS alert/epoch machine, exact decimal expansion,
 half-even fixed formatting, regex_lite renderer, ICU probe
@@ -1775,74 +1775,74 @@ Responses/backend replay; 状态对比 = filesystem/state
 tree compare; crate golden = capture pinned crate
 output; 平台捕获 = capture on macOS/Windows.
 Code mirror: differential_scan_registry in
-codex_config_r17_goldens.ml (48 entries).
+codex_config_differential_scan.ml (48 entries).
 
 | ID | 差异面 | 上游来源文件 | occx 对应模块 | 对拍方法 | 已知版本偏差 |
 |---|---|---|---|---|---|
-| cfg-01 | config discovery order + layer precedence | config/src/loader/mod.rs, config_layer_source.rs | Codex_config_state/Codex_config_loader | 状态对比 | oracle 0.164.0-alpha.9 < source 52baeae |
-| cfg-02 | config.toml decode (all fields, defaults) | config/src/config_toml.rs, types.rs, lib.rs | Codex_config_types/Codex_config_fields | oracle 字节 | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-01 | config discovery order + layer precedence | config/src/loader/mod.rs, config_layer_source.rs | Codex_config_layer_stack_state/Codex_config_loader | 状态对比 | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-02 | config.toml decode (all fields, defaults) | config/src/config_toml.rs, types.rs, lib.rs | Codex_config_toml_types/Codex_config_toml_field_tables | oracle 字节 | oracle 0.164.0-alpha.9 < source 52baeae |
 | cfg-03 | strict config unknown-field diagnostics | config/src/strict_config.rs, diagnostics.rs | Codex_config_diagnostics | oracle 字节 | oracle 0.164.0-alpha.9 < source 52baeae |
 | cfg-04 | TOML parse errors (span, wording) | config/src/diagnostics.rs (toml crate) | Codex_toml/Codex_config_diagnostics | oracle 字节 | crate pin @52baeae Cargo.lock |
 | cfg-05 | config write-back edits (comment preserving) | core/src/config/edit.rs, config/src/marketplace_edit.rs, plugin_edit.rs, mcp_edit.rs | Codex_toml_edit | 状态对比 | oracle 0.164.0-alpha.9 < source 52baeae |
 | cfg-06 | requirements composition + constraints | config/src/config_requirements.rs, constraint.rs, requirements_layers/* | Codex_config_requirements | 状态对比 | oracle 0.164.0-alpha.9 < source 52baeae |
-| cfg-07 | gateway enrollment + discovery resolution | config/src/requirements_layers/gateway.rs, config_server.rs, cloud-config/src/discovery.rs | Codex_config_requirements/Codex_config_cloud | mock SSE | oracle 0.164.0-alpha.9 < source 52baeae |
-| cfg-08 | cloud config bundle fetch/cache/refresh | cloud-config/src/{service,cache,backend,bundle_loader}.rs | Codex_config_cloud/Codex_config_cloud_backend | mock SSE | oracle 0.164.0-alpha.9 < source 52baeae |
-| cfg-09 | cloud bundle signature + key cache | plugin-archive-verification/src/*.rs | Codex_config_bundle | crate golden | crate pin @52baeae Cargo.lock |
+| cfg-07 | gateway enrollment + discovery resolution | config/src/requirements_layers/gateway.rs, config_server.rs, cloud-config/src/discovery.rs | Codex_config_requirements/Codex_config_cloud_bundle_delivery | mock SSE | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-08 | cloud config bundle fetch/cache/refresh | cloud-config/src/{service,cache,backend,bundle_loader}.rs | Codex_config_cloud_bundle_delivery/Codex_config_cloud_backend | mock SSE | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-09 | cloud bundle signature + key cache | plugin-archive-verification/src/*.rs | Codex_config_plugin_archive_download | crate golden | crate pin @52baeae Cargo.lock |
 | cfg-10 | model provider info + gateway OAuth | model-provider-info/src/{lib,gateway_oauth,capabilities}.rs | Codex_config_model_provider | mock SSE | oracle 0.164.0-alpha.9 < source 52baeae |
 | cfg-11 | endpoint URL validation (WHATWG/IDNA) | codex-http-client validate_endpoint_url (url/idna crates) | Codex_config_model_provider/Codex_config_idna | crate golden | crate pin @52baeae Cargo.lock |
-| cfg-12 | ICU Unicode version vs 15.1 tables | idna_adapter 1.2.1 / icu_*_data 2.2.0 (Cargo.lock) | Codex_config_unicode/Codex_config_r17_precision | crate golden | crate pin @52baeae Cargo.lock |
+| cfg-12 | ICU Unicode version vs 15.1 tables | idna_adapter 1.2.1 / icu_*_data 2.2.0 (Cargo.lock) | Codex_config_unicode/Codex_config_numeric_precision | crate golden | crate pin @52baeae Cargo.lock |
 | cfg-13 | MCP server config + requirements regex | config/src/{mcp_types,mcp_requirements,mcp_ema}.rs | Codex_config_mcp | oracle 字节 | oracle 0.164.0-alpha.9 < source 52baeae |
-| cfg-14 | regex_lite error Display spans | regex-lite 0.1.8 (Cargo.lock) | Codex_config_mcp/Codex_config_r17_precision | crate golden | crate pin @52baeae Cargo.lock |
+| cfg-14 | regex_lite error Display spans | regex-lite 0.1.8 (Cargo.lock) | Codex_config_mcp/Codex_config_numeric_precision | crate golden | crate pin @52baeae Cargo.lock |
 | cfg-15 | permissions TOML + approval wording | config/src/{permissions_toml,permission_config}.rs | Codex_config_permissions | PTY | oracle 0.164.0-alpha.9 < source 52baeae |
-| cfg-16 | project trust discovery + denylist strip | config/src/{project_trust,loader/project_discovery}.rs | Codex_config_state/Codex_config_longtail | 状态对比 | oracle 0.164.0-alpha.9 < source 52baeae |
-| cfg-17 | profile-v2 migration + selector | config/src/profile_toml.rs, loader/mod.rs | Codex_config_longtail/Codex_config_types | 状态对比 | oracle 0.164.0-alpha.9 < source 52baeae |
-| cfg-18 | shell environment policy expansion | config/src/shell_environment_policy.rs | Codex_config_types/Codex_config_longtail | 状态对比 | none known |
-| cfg-19 | thread config proto + remote (gRPC framing) | config/src/thread_config/{remote.rs,proto/*} | Codex_config_thread | mock SSE | oracle 0.164.0-alpha.9 < source 52baeae |
-| cfg-20 | config JSON schema generation | config/src/schema.rs, config-schema/src/main.rs, core/config.schema.json | Codex_config_schema/Codex_config_exec_schema | oracle 字节 | oracle 0.164.0-alpha.9 < source 52baeae |
-| cfg-21 | JSON Schema validation (pattern/format) | core/config.schema.json (draft-07 subset) | Codex_config_body/Codex_config_effects | crate golden | crate pin @52baeae Cargo.lock |
-| cfg-22 | serde_json decode errors + float digits | serde_json 1.0.157 / zmij 1.0.19 (Cargo.lock) | Codex_config_live/Codex_config_effects/Codex_config_r17_precision | crate golden | crate pin @52baeae Cargo.lock |
-| cfg-23 | IndexMap preserve_order object order | serde_json preserve_order + indexmap 2.14.0 | Codex_config_effects | crate golden | crate pin @52baeae Cargo.lock |
+| cfg-16 | project trust discovery + denylist strip | config/src/{project_trust,loader/project_discovery}.rs | Codex_config_layer_stack_state/Codex_config_path_and_shell_env | 状态对比 | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-17 | profile-v2 migration + selector | config/src/profile_toml.rs, loader/mod.rs | Codex_config_path_and_shell_env/Codex_config_toml_types | 状态对比 | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-18 | shell environment policy expansion | config/src/shell_environment_policy.rs | Codex_config_toml_types/Codex_config_path_and_shell_env | 状态对比 | none known |
+| cfg-19 | thread config proto + remote (gRPC framing) | config/src/thread_config/{remote.rs,proto/*} | Codex_config_thread_scoped_config | mock SSE | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-20 | config JSON schema generation | config/src/schema.rs, config-schema/src/main.rs, core/config.schema.json | Codex_config_schema/Codex_config_schemars_generator | oracle 字节 | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-21 | JSON Schema validation (pattern/format) | core/config.schema.json (draft-07 subset) | Codex_config_http_transport_decisions/Codex_config_ecma_regexp_json_rendering | crate golden | crate pin @52baeae Cargo.lock |
+| cfg-22 | serde_json decode errors + float digits | serde_json 1.0.157 / zmij 1.0.19 (Cargo.lock) | Codex_config_auth_claims_proxy_routing/Codex_config_ecma_regexp_json_rendering/Codex_config_numeric_precision | crate golden | crate pin @52baeae Cargo.lock |
+| cfg-23 | IndexMap preserve_order object order | serde_json preserve_order + indexmap 2.14.0 | Codex_config_ecma_regexp_json_rendering | crate golden | crate pin @52baeae Cargo.lock |
 | cfg-24 | TUI config: keymap/theme/pet/status line | config/src/{tui_keymap,tui_effects,tui_rendering,workspace_announcements}.rs | Codex_config_tui | PTY | oracle 0.164.0-alpha.9 < source 52baeae |
 | cfg-25 | extensions config (hooks/skills/guardian) | config/src/{hook_config,skills_config,guardian*,browser_use,computer_use,feature_policy}.rs | Codex_config_extensions | oracle 字节 | oracle 0.164.0-alpha.9 < source 52baeae |
 | cfg-26 | auth policy + login method constraints | config/src/auth_policy.rs | Codex_config_extensions/Codex_config_requirements | mock SSE | oracle 0.164.0-alpha.9 < source 52baeae |
-| cfg-27 | JWT claims parsing (ChatGPT token) | login/src/token_data.rs, protocol/src/auth.rs | Codex_config_live | crate golden | none known |
-| cfg-28 | proxy routing env/NO_PROXY/PAC list | http-client/src/outbound_proxy.rs | Codex_config_live/Codex_config_body | 状态对比 | none known |
-| cfg-29 | PAC interpreter + helpers | http-client/src/outbound_proxy/{macos,windows}.rs | Codex_config_interp/Codex_config_exec_pac | 平台捕获 | 平台行为, Linux oracle 不可定 |
-| cfg-30 | CFNetwork / WinHTTP resolver behaviour | http-client/src/outbound_proxy/{macos,windows}.rs | Codex_config_body/Codex_config_exec_platform | 平台捕获 | 平台行为, Linux oracle 不可定 |
-| cfg-31 | HTTP transport errors/redirects/Retry-After | http-client/src/{transport,route_aware_redirect,retry_after,error}.rs | Codex_config_body/Codex_config_r17_live | mock SSE | oracle 0.164.0-alpha.9 < source 52baeae |
-| cfg-32 | route-aware pool + network policy permits | http-client/src/{route_aware_client_pool,network_policy,request_draft}.rs | Codex_config_exec_pool | mock SSE | oracle 0.164.0-alpha.9 < source 52baeae |
-| cfg-33 | TLS handshake/record/alerts + fallback | http-client/src/{client_tls,tls_backend_fallback,custom_ca,native_roots}.rs (rustls 0.23.46) | Codex_config_r14_crypto/Codex_config_r14_ec/Codex_config_r17_live | mock SSE | crate pin @52baeae Cargo.lock |
-| cfg-34 | zstd frame encode bytes (level 3/dict/COVER) | zstd 0.13.3 / zstd-sys 2.2.0+zstd.1.6.0 (Cargo.lock) | Codex_config_r14_zstd/Codex_config_r16_zstd_cover | crate golden | crate pin @52baeae Cargo.lock |
-| cfg-35 | zstd decode (dictionary/LDM/checksum) | zstd 0.13.3 (Cargo.lock) | Codex_config_exec_zstd/Codex_config_r15_zstd_dict | crate golden | crate pin @52baeae Cargo.lock |
-| cfg-36 | Ed448/X448/P-521 verify + RFC 8032 vectors | ring 0.17.14 / aws-lc-rs 1.18.1 (Cargo.lock) | Codex_config_r15_ec448/Codex_config_r16_ed448 | crate golden | crate pin @52baeae Cargo.lock |
-| cfg-37 | Statsig bootstrap request/outcome | backend-client/src/client/statsig.rs | Codex_config_r16_live | mock SSE | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-27 | JWT claims parsing (ChatGPT token) | login/src/token_data.rs, protocol/src/auth.rs | Codex_config_auth_claims_proxy_routing | crate golden | none known |
+| cfg-28 | proxy routing env/NO_PROXY/PAC list | http-client/src/outbound_proxy.rs | Codex_config_auth_claims_proxy_routing/Codex_config_http_transport_decisions | 状态对比 | none known |
+| cfg-29 | PAC interpreter + helpers | http-client/src/outbound_proxy/{macos,windows}.rs | Codex_config_pac_javascript_interpreter/Codex_config_pac_host_objects | 平台捕获 | 平台行为, Linux oracle 不可定 |
+| cfg-30 | CFNetwork / WinHTTP resolver behaviour | http-client/src/outbound_proxy/{macos,windows}.rs | Codex_config_http_transport_decisions/Codex_config_platform_proxy_execution | 平台捕获 | 平台行为, Linux oracle 不可定 |
+| cfg-31 | HTTP transport errors/redirects/Retry-After | http-client/src/{transport,route_aware_redirect,retry_after,error}.rs | Codex_config_http_transport_decisions/Codex_config_socket_decisions | mock SSE | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-32 | route-aware pool + network policy permits | http-client/src/{route_aware_client_pool,network_policy,request_draft}.rs | Codex_config_route_aware_client_pool | mock SSE | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-33 | TLS handshake/record/alerts + fallback | http-client/src/{client_tls,tls_backend_fallback,custom_ca,native_roots}.rs (rustls 0.23.46) | Codex_config_tls_crypto/Codex_config_tls_public_key/Codex_config_socket_decisions | mock SSE | crate pin @52baeae Cargo.lock |
+| cfg-34 | zstd frame encode bytes (level 3/dict/COVER) | zstd 0.13.3 / zstd-sys 2.2.0+zstd.1.6.0 (Cargo.lock) | Codex_config_zstd_encoder/Codex_config_zstd_cover_trainer | crate golden | crate pin @52baeae Cargo.lock |
+| cfg-35 | zstd decode (dictionary/LDM/checksum) | zstd 0.13.3 (Cargo.lock) | Codex_config_zstd_frame_codec/Codex_config_zstd_dictionary | crate golden | crate pin @52baeae Cargo.lock |
+| cfg-36 | Ed448/X448/P-521 verify + RFC 8032 vectors | ring 0.17.14 / aws-lc-rs 1.18.1 (Cargo.lock) | Codex_config_secp521_x448_ed448/Codex_config_ed448_variants | crate golden | crate pin @52baeae Cargo.lock |
+| cfg-37 | Statsig bootstrap request/outcome | backend-client/src/client/statsig.rs | Codex_config_execution_fold | mock SSE | oracle 0.164.0-alpha.9 < source 52baeae |
 | cfg-38 | backend config bundle/accounts/settings | backend-client/src/{client,types}.rs, codex-backend-openapi-models | Codex_config_cloud_backend | mock SSE | oracle 0.164.0-alpha.9 < source 52baeae |
 | cfg-39 | cloud-client environments/prewarm | cloud-client/src/{environments,prewarm,types}.rs | Codex_config_cloud_backend | mock SSE | oracle 0.164.0-alpha.9 < source 52baeae |
-| cfg-40 | config path resolution (native boundary) | config/src/path_context.rs, utils/absolute-path | Codex_config_longtail | 状态对比 | none known |
-| cfg-41 | macOS managed preferences (MDM layer) | config/src/loader/macos.rs | Codex_config_state/Codex_config_exec_platform | 平台捕获 | 平台行为, Linux oracle 不可定 |
-| cfg-42 | Windows registry/ACL/owner probes | config/src/loader/windows.rs | Codex_config_state/Codex_config_injection | 平台捕获 | 平台行为, Linux oracle 不可定 |
-| cfg-43 | keyring/credential store error mapping | config/src/mcp_header_helper.rs + credential store | Codex_config_injection/Codex_config_mcp | 平台捕获 | 平台行为, Linux oracle 不可定 |
-| cfg-44 | ECMA-262 pattern (schema pattern keyword) | draft-07 pattern via ECMA-262 RegExp | Codex_config_effects/Codex_config_interp | crate golden | crate pin @52baeae Cargo.lock |
-| cfg-45 | RGI_Emoji membership (v-flag classes) | UTS #51 Unicode 15.1 sequence list | Codex_config_r14_rgi | crate golden | crate pin @52baeae Cargo.lock |
-| cfg-46 | live syscall layer (errno/connect/DNS) | http-client transport over std::net (Linux) | Codex_config_r17_live | 状态对比 | none known |
-| cfg-47 | entropy consumers + getrandom failure | getrandom 0.2.17/0.3.4/0.4.2, ring 0.17.14 | Codex_config_r16_live/Codex_config_r17_live | 状态对比 | crate pin @52baeae Cargo.lock |
-| cfg-48 | machine constant-time structure | ring 0.17.14 / aws-lc-rs 1.18.1 bodies | Codex_config_r15_ct/Codex_config_r16_ct | crate golden | crate pin @52baeae Cargo.lock |
+| cfg-40 | config path resolution (native boundary) | config/src/path_context.rs, utils/absolute-path | Codex_config_path_and_shell_env | 状态对比 | none known |
+| cfg-41 | macOS managed preferences (MDM layer) | config/src/loader/macos.rs | Codex_config_layer_stack_state/Codex_config_platform_proxy_execution | 平台捕获 | 平台行为, Linux oracle 不可定 |
+| cfg-42 | Windows registry/ACL/owner probes | config/src/loader/windows.rs | Codex_config_layer_stack_state/Codex_config_callback_boundaries | 平台捕获 | 平台行为, Linux oracle 不可定 |
+| cfg-43 | keyring/credential store error mapping | config/src/mcp_header_helper.rs + credential store | Codex_config_callback_boundaries/Codex_config_mcp | 平台捕获 | 平台行为, Linux oracle 不可定 |
+| cfg-44 | ECMA-262 pattern (schema pattern keyword) | draft-07 pattern via ECMA-262 RegExp | Codex_config_ecma_regexp_json_rendering/Codex_config_pac_javascript_interpreter | crate golden | crate pin @52baeae Cargo.lock |
+| cfg-45 | RGI_Emoji membership (v-flag classes) | UTS #51 Unicode 15.1 sequence list | Codex_config_emoji_rgi | crate golden | crate pin @52baeae Cargo.lock |
+| cfg-46 | live syscall layer (errno/connect/DNS) | http-client transport over std::net (Linux) | Codex_config_socket_decisions | 状态对比 | none known |
+| cfg-47 | entropy consumers + getrandom failure | getrandom 0.2.17/0.3.4/0.4.2, ring 0.17.14 | Codex_config_execution_fold/Codex_config_socket_decisions | 状态对比 | crate pin @52baeae Cargo.lock |
+| cfg-48 | machine constant-time structure | ring 0.17.14 / aws-lc-rs 1.18.1 bodies | Codex_config_constant_time/Codex_config_complete_formula_ct | crate golden | crate pin @52baeae Cargo.lock |
 
 Method census (48 total): PTY 2, crate golden 14, mock SSE 11, oracle 字节 6, 平台捕获 5, 状态对比 10.
 
 ## Round 18 T1: windows proxy auth本体 / CA probe / fingerprint精度 / goldens + 扫描扩充
 
 New modules (each <=2000 lines, registered last in dune in
-order): codex_config_r18_live.ml (798),
-codex_config_r18_precision.ml (692),
-codex_config_r18_goldens.ml (551).  Closing the round-17
+order): codex_config_windows_proxy_auth.ml (798),
+codex_config_fingerprint_precision.ml (692),
+codex_config_scan_proxy_fingerprint.ml (551).  Closing the round-17
 remaining long tail on the semantic side where upstream
 source exists locally; per-module checklists live in-code
 (live18_coverage, precision18_coverage, goldens18_coverage).
 
 - [x] Live execution本体 (http-client/src/windows_proxy_auth.rs
   282 + windows_proxy_auth/pipe.rs 121, previously only a
-  plan note in Codex_config_effects): can_authenticate_route
+  plan note in Codex_config_ecma_regexp_json_rendering): can_authenticate_route
   gate (Proxy route + https target + parseable proxy),
   parse_proxy_url guards (http/https scheme, empty username,
   no password incl. empty), invalid_proxy InvalidInput
@@ -1882,10 +1882,10 @@ source exists locally; per-module checklists live in-code
   host_name.rs): precise canonical JSON for
   version_for_toml (toml->serde_json conversion: datetime
   private-key map, non-finite float = null, zmij/ryu
-  shortest float via Codex_config_effects, serde_json
+  shortest float via Codex_config_ecma_regexp_json_rendering, serde_json
   escape table incl. b/f, sort_all_objects byte order,
   last-wins dedup) + divergence classifier vs the earlier
-  Codex_config_state body (float/datetime/escape);
+  Codex_config_layer_stack_state body (float/datetime/escape);
   record_origins exact (include gate, array index paths,
   structured-toggle double recording only for guardianv2 /
   network_proxy / send_message_to_user_async);
@@ -1910,18 +1910,18 @@ source exists locally; per-module checklists live in-code
 - [x] Differential scan registry expansion: cfg-49..cfg-72
   (24 new surfaces, table below; code mirror
   differential_scan_expansion_r18 in
-  codex_config_r18_goldens.ml, merged registry 72 entries
+  codex_config_scan_proxy_fingerprint.ml, merged registry 72 entries
   validated unique/non-empty).  Registration only, no
   comparison executed.
 
 Reuse (copy-style, not linked; config links only unix/str):
-route/407 decision shape from Codex_config_effects, SHA-256
-from Codex_config_state, ryu/zmij digits from
-Codex_config_effects (ococ lib/json.ml lineage), structured
+route/407 decision shape from Codex_config_ecma_regexp_json_rendering, SHA-256
+from Codex_config_layer_stack_state, ryu/zmij digits from
+Codex_config_ecma_regexp_json_rendering (ococ lib/json.ml lineage), structured
 toggle field + alias table from Codex_config_merge, Unicode
 White_Space from Codex_config_unicode, registry types from
-Codex_config_r17_goldens, precomputed gate from
-Codex_config_interp.  ococ has no Windows proxy
+Codex_config_differential_scan, precomputed gate from
+Codex_config_pac_javascript_interpreter.  ococ has no Windows proxy
 Negotiate/NTLM auth, named-pipe adapter, custom-CA probe,
 config fingerprint/origins/key-alias/FQDN bodies; those are
 new, transcribed from upstream.  照抄登记: curl Auth flags,
@@ -1944,7 +1944,7 @@ behaviour and getaddrinfo/computer-name platform calls
 behind the injected surfaces (Windows/macOS capture);
 toml Datetime Display normalization spellings and
 fingerprint byte identity (crate/oracle capture);
-integrator swap of Codex_config_state canonical_json /
+integrator swap of Codex_config_layer_stack_state canonical_json /
 origins / host_name call sites to the precise r18 bodies;
 pending goldens r18-*; differential scan execution itself
 (72 surfaces: cfg-01..cfg-48 above + cfg-49..cfg-72 below).
@@ -1953,14 +1953,14 @@ pending goldens r18-*; differential scan execution itself
 
 | ID | 差异面 | 上游来源文件 | occx 对应模块 | 对拍方法 | 已知版本偏差 |
 |---|---|---|---|---|---|
-| cfg-49 | windows proxy CONNECT 407 auth (Negotiate/NTLM) | http-client/src/windows_proxy_auth.rs | Codex_config_r18_live | 平台捕获 | 平台行为, Linux oracle 不可定 |
-| cfg-50 | custom CA probe binary env/exit behaviour | http-client/src/bin/custom_ca_probe.rs, custom_ca.rs | Codex_config_r18_live | 状态对比 | oracle 0.164.0-alpha.9 < source 52baeae |
-| cfg-51 | toml Datetime Display normalization in fingerprint | config/src/fingerprint.rs (toml crate Datetime) | Codex_config_r18_precision | crate golden | crate pin @52baeae Cargo.lock |
-| cfg-52 | config version fingerprint canonical JSON bytes | config/src/fingerprint.rs, state.rs | Codex_config_r18_precision/Codex_config_state | 状态对比 | oracle 0.164.0-alpha.9 < source 52baeae |
-| cfg-53 | host name FQDN resolution + normalization | config/src/host_name.rs | Codex_config_r18_precision/Codex_config_state | 平台捕获 | 平台行为, Linux oracle 不可定 |
-| cfg-54 | config origins map incl. structured toggles | config/src/fingerprint.rs record_origins, merge.rs | Codex_config_r18_precision/Codex_config_merge | 状态对比 | oracle 0.164.0-alpha.9 < source 52baeae |
-| cfg-55 | key alias normalization + base-only variant | config/src/key_aliases.rs | Codex_config_r18_precision/Codex_config_merge | 状态对比 | oracle 0.164.0-alpha.9 < source 52baeae |
-| cfg-56 | windows proxy named-pipe adapter lifecycle | http-client/src/windows_proxy_auth/pipe.rs | Codex_config_r18_live | 平台捕获 | 平台行为, Linux oracle 不可定 |
+| cfg-49 | windows proxy CONNECT 407 auth (Negotiate/NTLM) | http-client/src/windows_proxy_auth.rs | Codex_config_windows_proxy_auth | 平台捕获 | 平台行为, Linux oracle 不可定 |
+| cfg-50 | custom CA probe binary env/exit behaviour | http-client/src/bin/custom_ca_probe.rs, custom_ca.rs | Codex_config_windows_proxy_auth | 状态对比 | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-51 | toml Datetime Display normalization in fingerprint | config/src/fingerprint.rs (toml crate Datetime) | Codex_config_fingerprint_precision | crate golden | crate pin @52baeae Cargo.lock |
+| cfg-52 | config version fingerprint canonical JSON bytes | config/src/fingerprint.rs, state.rs | Codex_config_fingerprint_precision/Codex_config_layer_stack_state | 状态对比 | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-53 | host name FQDN resolution + normalization | config/src/host_name.rs | Codex_config_fingerprint_precision/Codex_config_layer_stack_state | 平台捕获 | 平台行为, Linux oracle 不可定 |
+| cfg-54 | config origins map incl. structured toggles | config/src/fingerprint.rs record_origins, merge.rs | Codex_config_fingerprint_precision/Codex_config_merge | 状态对比 | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-55 | key alias normalization + base-only variant | config/src/key_aliases.rs | Codex_config_fingerprint_precision/Codex_config_merge | 状态对比 | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-56 | windows proxy named-pipe adapter lifecycle | http-client/src/windows_proxy_auth/pipe.rs | Codex_config_windows_proxy_auth | 平台捕获 | 平台行为, Linux oracle 不可定 |
 | cfg-57 | application + storage requirements | config/src/application_requirements.rs, application_storage_requirements.rs | Codex_config_requirements | 状态对比 | oracle 0.164.0-alpha.9 < source 52baeae |
 | cfg-58 | browser/computer-use + in-app browser requirements | config/src/browser_computer_use_requirements.rs, in_app_browser_requirements.rs, browser_use.rs, computer_use.rs | Codex_config_requirements/Codex_config_extensions | oracle 字节 | oracle 0.164.0-alpha.9 < source 52baeae |
 | cfg-59 | filesystem constraints + permission profiles | config/src/filesystem_constraints.rs, permission_config.rs | Codex_config_requirements/Codex_config_permissions | PTY | oracle 0.164.0-alpha.9 < source 52baeae |
@@ -1971,21 +1971,21 @@ pending goldens r18-*; differential scan execution itself
 | cfg-64 | TUI keymap chords + mouse scroll + announcements | config/src/tui_keymap.rs, tui_mouse_scroll.rs, workspace_announcements.rs | Codex_config_tui | PTY | oracle 0.164.0-alpha.9 < source 52baeae |
 | cfg-65 | guardian policy + feature policy constraints | config/src/guardian.rs, guardian_policy.rs, feature_policy.rs | Codex_config_extensions | oracle 字节 | oracle 0.164.0-alpha.9 < source 52baeae |
 | cfg-66 | skills config + hooks composition conflicts | config/src/skills_config.rs, hook_config.rs, requirements_layers/hooks.rs | Codex_config_extensions/Codex_config_requirements | 状态对比 | oracle 0.164.0-alpha.9 < source 52baeae |
-| cfg-67 | cloud config metrics tags + validation errors | cloud-config/src/metrics.rs, validation.rs | Codex_config_cloud | mock SSE | oracle 0.164.0-alpha.9 < source 52baeae |
-| cfg-68 | config-server source identity + cache namespace | config/src/config_server.rs, cloud-config/src/config_server.rs, config_source.rs | Codex_config_cloud | mock SSE | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-67 | cloud config metrics tags + validation errors | cloud-config/src/metrics.rs, validation.rs | Codex_config_cloud_bundle_delivery | mock SSE | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-68 | config-server source identity + cache namespace | config/src/config_server.rs, cloud-config/src/config_server.rs, config_source.rs | Codex_config_cloud_bundle_delivery | mock SSE | oracle 0.164.0-alpha.9 < source 52baeae |
 | cfg-69 | MCP header helper + EMA cancellation | config/src/mcp_header_helper.rs, mcp_ema.rs, mcp_ema_cancellation.rs | Codex_config_mcp | mock SSE | oracle 0.164.0-alpha.9 < source 52baeae |
 | cfg-70 | model provider defaults + requirements fallback | config/src/model_provider_defaults.rs, model_provider_requirements.rs | Codex_config_model_provider | oracle 字节 | oracle 0.164.0-alpha.9 < source 52baeae |
 | cfg-71 | exec policy requirements rules composition | config/src/requirements_exec_policy.rs, requirements_layers/rules.rs | Codex_config_requirements | 状态对比 | oracle 0.164.0-alpha.9 < source 52baeae |
-| cfg-72 | codex-home symlink + project root markers | config/src/codex_home_symlink.rs, project_root_markers.rs, loader/project_discovery.rs | Codex_config_state | 状态对比 | none known |
+| cfg-72 | codex-home symlink + project root markers | config/src/codex_home_symlink.rs, project_root_markers.rs, loader/project_discovery.rs | Codex_config_layer_stack_state | 状态对比 | none known |
 
 Method census (72 total): PTY 4, crate golden 15, mock SSE 14, oracle 字节 9, 平台捕获 8, 状态对比 22.
 
 ## Round 19 T1: toml Datetime本体 / custom_ca+native_roots本体 / goldens + 扫描扩充
 
 New modules (each <=2000 lines, registered last in dune in
-order): codex_config_r19_datetime.ml (701),
-codex_config_r19_live.ml (881),
-codex_config_r19_goldens.ml (566).  Closing the round-18
+order): codex_config_toml_datetime.ml (701),
+codex_config_custom_ca_native_roots.ml (881),
+codex_config_scan_datetime_ca.ml (566).  Closing the round-18
 remaining long tail on the semantic side where upstream
 source exists locally; per-module checklists live in-code
 (datetime19_coverage, live19_coverage, goldens19_coverage).
@@ -2051,20 +2051,20 @@ source exists locally; per-module checklists live in-code
 - [x] Differential scan registry expansion: cfg-73..cfg-96
   (24 new surfaces, table below; code mirror
   differential_scan_expansion_r19 in
-  codex_config_r19_goldens.ml, merged registry 96 entries
+  codex_config_scan_datetime_ca.ml, merged registry 96 entries
   validated unique/non-empty).  Registration only, no
   comparison executed.
 
 Reuse (copy-style, not linked; config links only unix/str):
 canonical escape/sort/dedup + private datetime key +
-lossy UTF-8 from Codex_config_r18_precision, SHA-256 from
-Codex_config_state, ryu/zmij digits from
-Codex_config_effects (ococ lib/json.ml lineage), env
+lossy UTF-8 from Codex_config_fingerprint_precision, SHA-256 from
+Codex_config_layer_stack_state, ryu/zmij digits from
+Codex_config_ecma_regexp_json_rendering (ococ lib/json.ml lineage), env
 names/hint/bundle selection/error Display from
-Codex_config_effects, registry types from
-Codex_config_r17_goldens + merged registry from
-Codex_config_r18_goldens, precomputed gate from
-Codex_config_interp.  ococ has no toml Datetime
+Codex_config_ecma_regexp_json_rendering, registry types from
+Codex_config_differential_scan + merged registry from
+Codex_config_scan_proxy_fingerprint, precomputed gate from
+Codex_config_pac_javascript_interpreter.  ococ has no toml Datetime
 parse/Display, PEM section iterator, DER trim, custom-CA
 registration fold or native-roots coalescing loader;
 those are new, transcribed from upstream.  照抄登记:
@@ -2082,8 +2082,8 @@ verdicts + native root contents + SecTrustSettings
 bytes (platform capture); pinned-crate Datetime
 fraction grouping / Offset Ord / pem::Error Display
 (crate goldens); integrator swap of
-Codex_config_r18_precision canonical and
-Codex_config_effects pem_blocks/der_first_item_length
+Codex_config_fingerprint_precision canonical and
+Codex_config_ecma_regexp_json_rendering pem_blocks/der_first_item_length
 call sites to the r19 bodies; pending goldens r19-*;
 differential scan execution itself (96 surfaces:
 cfg-01..cfg-72 above + cfg-73..cfg-96 below).
@@ -2092,11 +2092,11 @@ cfg-01..cfg-72 above + cfg-73..cfg-96 below).
 
 | ID | 差异面 | 上游来源文件 | occx 对应模块 | 对拍方法 | 已知版本偏差 |
 |---|---|---|---|---|---|
-| cfg-73 | toml Datetime fractional Display grouping | config/src/fingerprint.rs (toml crate Datetime) | Codex_config_r19_datetime | crate golden | crate pin @52baeae Cargo.lock |
-| cfg-74 | toml Datetime Offset Ord + equality | config/src/fingerprint.rs (toml crate Datetime) | Codex_config_r19_datetime | crate golden | crate pin @52baeae Cargo.lock |
-| cfg-75 | rustls-pki-types pem::Error Display | http-client/src/custom_ca.rs (rustls-pki-types pem) | Codex_config_r19_live | crate golden | crate pin @52baeae Cargo.lock |
-| cfg-76 | custom CA certificate registration verdicts | http-client/src/custom_ca.rs | Codex_config_r19_live | 平台捕获 | 平台行为, Linux oracle 不可定 |
-| cfg-77 | native roots store + macOS PlatformTrust bytes | http-client/src/native_roots.rs | Codex_config_r19_live | 平台捕获 | 平台行为, Linux oracle 不可定 |
+| cfg-73 | toml Datetime fractional Display grouping | config/src/fingerprint.rs (toml crate Datetime) | Codex_config_toml_datetime | crate golden | crate pin @52baeae Cargo.lock |
+| cfg-74 | toml Datetime Offset Ord + equality | config/src/fingerprint.rs (toml crate Datetime) | Codex_config_toml_datetime | crate golden | crate pin @52baeae Cargo.lock |
+| cfg-75 | rustls-pki-types pem::Error Display | http-client/src/custom_ca.rs (rustls-pki-types pem) | Codex_config_custom_ca_native_roots | crate golden | crate pin @52baeae Cargo.lock |
+| cfg-76 | custom CA certificate registration verdicts | http-client/src/custom_ca.rs | Codex_config_custom_ca_native_roots | 平台捕获 | 平台行为, Linux oracle 不可定 |
+| cfg-77 | native roots store + macOS PlatformTrust bytes | http-client/src/native_roots.rs | Codex_config_custom_ca_native_roots | 平台捕获 | 平台行为, Linux oracle 不可定 |
 | cfg-78 | config diagnostics rendering + spans | config/src/diagnostics.rs, loader/diagnostics_tests.rs | Codex_config_diagnostics | oracle 字节 | oracle 0.164.0-alpha.9 < source 52baeae |
 | cfg-79 | strict config unknown-field errors | config/src/strict_config.rs | Codex_config_loader | oracle 字节 | oracle 0.164.0-alpha.9 < source 52baeae |
 | cfg-80 | config constraint checking + messages | config/src/constraint.rs | Codex_config_requirements | 状态对比 | oracle 0.164.0-alpha.9 < source 52baeae |
@@ -2105,26 +2105,26 @@ cfg-01..cfg-72 above + cfg-73..cfg-96 below).
 | cfg-83 | loader macOS/Windows platform layers | config/src/loader/macos.rs, loader/windows.rs | Codex_config_loader | 平台捕获 | 平台行为, Linux oracle 不可定 |
 | cfg-84 | requirements gateway layer composition | config/src/requirements_layers/gateway.rs | Codex_config_requirements | 状态对比 | oracle 0.164.0-alpha.9 < source 52baeae |
 | cfg-85 | requirements layer stack merge order | config/src/requirements_layers/stack.rs, layer.rs, models.rs | Codex_config_requirements | 状态对比 | oracle 0.164.0-alpha.9 < source 52baeae |
-| cfg-86 | cloud config discovery + source choice | cloud-config/src/discovery.rs, config_source.rs | Codex_config_cloud | mock SSE | oracle 0.164.0-alpha.9 < source 52baeae |
-| cfg-87 | cloud config cache read/write shape | cloud-config/src/cache.rs | Codex_config_cloud | 状态对比 | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-86 | cloud config discovery + source choice | cloud-config/src/discovery.rs, config_source.rs | Codex_config_cloud_bundle_delivery | mock SSE | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-87 | cloud config cache read/write shape | cloud-config/src/cache.rs | Codex_config_cloud_bundle_delivery | 状态对比 | oracle 0.164.0-alpha.9 < source 52baeae |
 | cfg-88 | cloud bundle loader fetch + fallback | cloud-config/src/bundle_loader.rs, backend.rs, service.rs | Codex_config_cloud_backend | mock SSE | oracle 0.164.0-alpha.9 < source 52baeae |
 | cfg-89 | config-schema generator output | config-schema/src/main.rs, config/src/schema.rs | Codex_config_schema | crate golden | crate pin @52baeae Cargo.lock |
-| cfg-90 | chatgpt hosts + routing affinity | http-client/src/chatgpt_hosts.rs, chatgpt_routing_affinity.rs, chatgpt_cloudflare_cookies.rs | Codex_config_live | mock SSE | oracle 0.164.0-alpha.9 < source 52baeae |
-| cfg-91 | openai endpoints + default headers | http-client/src/openai_endpoints.rs, openai_headers.rs | Codex_config_live | mock SSE | oracle 0.164.0-alpha.9 < source 52baeae |
-| cfg-92 | header map construction + casing | http-client/src/header_map.rs | Codex_config_body | crate golden | crate pin @52baeae Cargo.lock |
-| cfg-93 | transport error taxonomy + Display | http-client/src/error.rs, transport.rs | Codex_config_body | oracle 字节 | oracle 0.164.0-alpha.9 < source 52baeae |
-| cfg-94 | client builder defaults + TLS config | http-client/src/client_builder.rs, client.rs, client_tls.rs | Codex_config_effects | 状态对比 | oracle 0.164.0-alpha.9 < source 52baeae |
-| cfg-95 | TLS backend fallback decision | http-client/src/tls_backend_fallback.rs, windows_tls.rs | Codex_config_effects | 平台捕获 | 平台行为, Linux oracle 不可定 |
-| cfg-96 | route-aware client pool reuse keys | http-client/src/route_aware_client_pool.rs | Codex_config_exec_pool | 平台捕获 | 平台行为, Linux oracle 不可定 |
+| cfg-90 | chatgpt hosts + routing affinity | http-client/src/chatgpt_hosts.rs, chatgpt_routing_affinity.rs, chatgpt_cloudflare_cookies.rs | Codex_config_auth_claims_proxy_routing | mock SSE | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-91 | openai endpoints + default headers | http-client/src/openai_endpoints.rs, openai_headers.rs | Codex_config_auth_claims_proxy_routing | mock SSE | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-92 | header map construction + casing | http-client/src/header_map.rs | Codex_config_http_transport_decisions | crate golden | crate pin @52baeae Cargo.lock |
+| cfg-93 | transport error taxonomy + Display | http-client/src/error.rs, transport.rs | Codex_config_http_transport_decisions | oracle 字节 | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-94 | client builder defaults + TLS config | http-client/src/client_builder.rs, client.rs, client_tls.rs | Codex_config_ecma_regexp_json_rendering | 状态对比 | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-95 | TLS backend fallback decision | http-client/src/tls_backend_fallback.rs, windows_tls.rs | Codex_config_ecma_regexp_json_rendering | 平台捕获 | 平台行为, Linux oracle 不可定 |
+| cfg-96 | route-aware client pool reuse keys | http-client/src/route_aware_client_pool.rs | Codex_config_route_aware_client_pool | 平台捕获 | 平台行为, Linux oracle 不可定 |
 
 Method census (96 total): PTY 4, crate golden 20, mock SSE 18, oracle 字节 12, 平台捕获 13, 状态对比 29.
 
 ## Round 20 T1: headers-helper/codex-home/keyring本体 + diagnostics + goldens + 扫描扩充
 
 New modules (each <=2000 lines, registered last in dune in
-order): codex_config_r20_precision.ml (602),
-codex_config_r20_live.ml (758),
-codex_config_r20_goldens.ml (793).  Closing config-adjacent
+order): codex_config_diagnostics_gauges.ml (602),
+codex_config_headers_helper_keyring.ml (758),
+codex_config_scan_helper_keyring.ml (793).  Closing config-adjacent
 crates earlier rounds only touched through injected shapes
 or scan rows; per-module checklists live in-code
 (precision20_coverage, live20_coverage, goldens20_coverage).
@@ -2188,19 +2188,19 @@ or scan rows; per-module checklists live in-code
   (24 new surfaces, table below with concrete command/
   input/expected per entry; code mirror
   differential_scan_expansion_r20 +
-  differential_scan_detail_r20 in codex_config_r20_goldens.ml,
+  differential_scan_detail_r20 in codex_config_scan_helper_keyring.ml,
   merged registry 120 entries validated unique/non-empty,
   detail completeness checked).  Registration only, no
   comparison executed.
 
 Reuse (copy-style, not linked; config links only unix/str):
-header validation from Codex_config_exec_http, rust_trim +
-maximal-subpart lossy UTF-8 from Codex_config_r18_precision,
-strict UTF-8 from Codex_config_body, keyring error type/
-failure_reason/io-kind from Codex_config_injection,
-registry types from Codex_config_r17_goldens + merged
-registry from Codex_config_r19_goldens, precomputed gate
-from Codex_config_interp.  ococ has no headers helper,
+header validation from Codex_config_http_client_surface, rust_trim +
+maximal-subpart lossy UTF-8 from Codex_config_fingerprint_precision,
+strict UTF-8 from Codex_config_http_transport_decisions, keyring error type/
+failure_reason/io-kind from Codex_config_callback_boundaries,
+registry types from Codex_config_differential_scan + merged
+registry from Codex_config_scan_datetime_ca, precomputed gate
+from Codex_config_pac_javascript_interpreter.  ococ has no headers helper,
 AGENTS.md home provider, keyring store or diagnostics
 gauge registry; those bodies are new, transcribed from
 upstream.  照抄登记: env/file names, timeout/size constants,
@@ -2229,39 +2229,39 @@ cfg-97..cfg-120 below).
 
 | ID | 差异面 | 上游来源文件 | occx 对应模块 | 对拍方法 | 命令/输入 | 预期表面 |
 |---|---|---|---|---|---|---|
-| cfg-97 | headers helper shell command (unix) | http-headers-helper/src/lib.rs, utils/process/src/lib.rs | Codex_config_r20_live | 状态对比 | strace execve; command=printf JSON | sh -c argv; x-test sensitive |
-| cfg-98 | headers helper shell command (windows COMSPEC) | http-headers-helper/src/lib.rs, utils/process/src/lib.rs | Codex_config_r20_live | 平台捕获 | COMSPEC absent/empty/custom | /Q /D /C quoted raw arg; CREATE_NO_WINDOW; empty kept |
-| cfg-99 | headers helper run timeout + output bound | http-headers-helper/src/lib.rs | Codex_config_r20_live | 状态对比 | sleep 11; 65536/65537 bytes; exit 3 | timeout/exceeds/accepted/status wordings |
-| cfg-100 | headers helper parse + duplicate/sensitive | http-headers-helper/src/lib.rs, headers_helper_tests.rs | Codex_config_r20_live | crate golden | dup case variants, bad name, CRLF value, [] | fixed wordings; no secret substring |
-| cfg-101 | codex-home AGENTS.md candidate precedence | codex-home/src/instructions/mod.rs | Codex_config_r20_live | 状态对比 | temp home override/default variants, invalid UTF-8 | first non-empty wins; lossy; source path |
-| cfg-102 | codex-home warning retention + last-good | codex-home/src/instructions/mod.rs, tests.rs | Codex_config_r20_live | 状态对比 | symlink loop load sequence loop/loop/removed/loop | warn once/suppress/silent/again; retention rule |
-| cfg-103 | keyring default store trace + NoEntry | keyring-store/src/lib.rs | Codex_config_r20_live | 状态对比 | tracing capture load/save/delete, Entry failure | trace sequence; Entry failure start only |
-| cfg-104 | keyring secret-service headless gate | keyring-store/src/secret_service_read.rs | Codex_config_r20_live | 平台捕获 | 0/1/2 items, DISPLAY set/unset/empty | direct vs fallback; legacy pop; Ambiguous count |
-| cfg-105 | keyring mock store account keying | keyring-store/src/lib.rs (pub mod tests) | Codex_config_r20_live | 状态对比 | save svc A, load svc B, delete, error arm | service ignored; removal/keep rules |
-| cfg-106 | diagnostics gauge registry + snapshot sort | diagnostics/src/lib.rs, tests.rs | Codex_config_r20_precision | 状态对比 | dup names, decrement-fresh, guard drop | register once; saturate; sorted names |
-| cfg-107 | diagnostics linux statm resident | diagnostics/src/lib.rs | Codex_config_r20_precision | 平台捕获 | snapshot vs statm field 2 + PAGESIZE | resident=pages*size; footprint None |
-| cfg-108 | diagnostics macOS/Windows snapshot | diagnostics/src/lib.rs | Codex_config_r20_precision | 平台捕获 | macOS/Windows live snapshot | resident/footprint Some/None per platform |
-| cfg-109 | serde_json string-map visitor | http-headers-helper/src/lib.rs (HeaderEntries) | Codex_config_r20_precision | crate golden | dup keys, trailing comma, lone surrogates, NBSP, BOM | wire-order entries or collapsed error |
-| cfg-110 | ExitStatus Display in helper wording | http-headers-helper/src/lib.rs (std) | Codex_config_r20_precision | crate golden | exit 3; kill -9 self | exit code: 3 / signal: 9 (SIGKILL) |
-| cfg-111 | HeaderMap Debug sensitive redaction | headers_helper_tests.rs (http crate) | Codex_config_r20_precision | crate golden | sensitive + plain header map | Sensitive redaction bytes |
-| cfg-112 | config layer source display + ordering | config/src/config_layer_source.rs | Codex_config_layer | oracle 字节 | layered sources config dump | source labels + precedence |
-| cfg-113 | profile TOML decode + selector errors | config/src/profile_toml.rs | Codex_config_types | oracle 字节 | partial profile; absent selector | defaults + error wording |
+| cfg-97 | headers helper shell command (unix) | http-headers-helper/src/lib.rs, utils/process/src/lib.rs | Codex_config_headers_helper_keyring | 状态对比 | strace execve; command=printf JSON | sh -c argv; x-test sensitive |
+| cfg-98 | headers helper shell command (windows COMSPEC) | http-headers-helper/src/lib.rs, utils/process/src/lib.rs | Codex_config_headers_helper_keyring | 平台捕获 | COMSPEC absent/empty/custom | /Q /D /C quoted raw arg; CREATE_NO_WINDOW; empty kept |
+| cfg-99 | headers helper run timeout + output bound | http-headers-helper/src/lib.rs | Codex_config_headers_helper_keyring | 状态对比 | sleep 11; 65536/65537 bytes; exit 3 | timeout/exceeds/accepted/status wordings |
+| cfg-100 | headers helper parse + duplicate/sensitive | http-headers-helper/src/lib.rs, headers_helper_tests.rs | Codex_config_headers_helper_keyring | crate golden | dup case variants, bad name, CRLF value, [] | fixed wordings; no secret substring |
+| cfg-101 | codex-home AGENTS.md candidate precedence | codex-home/src/instructions/mod.rs | Codex_config_headers_helper_keyring | 状态对比 | temp home override/default variants, invalid UTF-8 | first non-empty wins; lossy; source path |
+| cfg-102 | codex-home warning retention + last-good | codex-home/src/instructions/mod.rs, tests.rs | Codex_config_headers_helper_keyring | 状态对比 | symlink loop load sequence loop/loop/removed/loop | warn once/suppress/silent/again; retention rule |
+| cfg-103 | keyring default store trace + NoEntry | keyring-store/src/lib.rs | Codex_config_headers_helper_keyring | 状态对比 | tracing capture load/save/delete, Entry failure | trace sequence; Entry failure start only |
+| cfg-104 | keyring secret-service headless gate | keyring-store/src/secret_service_read.rs | Codex_config_headers_helper_keyring | 平台捕获 | 0/1/2 items, DISPLAY set/unset/empty | direct vs fallback; legacy pop; Ambiguous count |
+| cfg-105 | keyring mock store account keying | keyring-store/src/lib.rs (pub mod tests) | Codex_config_headers_helper_keyring | 状态对比 | save svc A, load svc B, delete, error arm | service ignored; removal/keep rules |
+| cfg-106 | diagnostics gauge registry + snapshot sort | diagnostics/src/lib.rs, tests.rs | Codex_config_diagnostics_gauges | 状态对比 | dup names, decrement-fresh, guard drop | register once; saturate; sorted names |
+| cfg-107 | diagnostics linux statm resident | diagnostics/src/lib.rs | Codex_config_diagnostics_gauges | 平台捕获 | snapshot vs statm field 2 + PAGESIZE | resident=pages*size; footprint None |
+| cfg-108 | diagnostics macOS/Windows snapshot | diagnostics/src/lib.rs | Codex_config_diagnostics_gauges | 平台捕获 | macOS/Windows live snapshot | resident/footprint Some/None per platform |
+| cfg-109 | serde_json string-map visitor | http-headers-helper/src/lib.rs (HeaderEntries) | Codex_config_diagnostics_gauges | crate golden | dup keys, trailing comma, lone surrogates, NBSP, BOM | wire-order entries or collapsed error |
+| cfg-110 | ExitStatus Display in helper wording | http-headers-helper/src/lib.rs (std) | Codex_config_diagnostics_gauges | crate golden | exit 3; kill -9 self | exit code: 3 / signal: 9 (SIGKILL) |
+| cfg-111 | HeaderMap Debug sensitive redaction | headers_helper_tests.rs (http crate) | Codex_config_diagnostics_gauges | crate golden | sensitive + plain header map | Sensitive redaction bytes |
+| cfg-112 | config layer source display + ordering | config/src/config_layer_source.rs | Codex_config_layer_source | oracle 字节 | layered sources config dump | source labels + precedence |
+| cfg-113 | profile TOML decode + selector errors | config/src/profile_toml.rs | Codex_config_toml_types | oracle 字节 | partial profile; absent selector | defaults + error wording |
 | cfg-114 | workspace announcements rendering | config/src/workspace_announcements.rs | Codex_config_tui | PTY | TUI with announcements fixture | rendered text + dismissal |
 | cfg-115 | tui effects/rendering/mouse-scroll gates | config/src/tui_effects.rs, tui_rendering.rs, tui_mouse_scroll.rs | Codex_config_tui | PTY | toggle values, scroll extremes | frame diffs + accepted ranges |
 | cfg-116 | hook config decode + managed hooks | config/src/hook_config.rs, hooks_tests.rs | Codex_config_extensions | 状态对比 | hook fixtures, managed_dir twice | decoded hooks + conflict wording |
 | cfg-117 | MCP EMA config + cancellation | config/src/mcp_ema.rs, mcp_ema_cancellation.rs | Codex_config_mcp | mock SSE | EMA endpoint cancel mid-stream | cancellation wording + terminal state |
-| cfg-118 | cloud config validation wording | cloud-config/src/validation.rs, validation_tests.rs | Codex_config_cloud | mock SSE | malformed delivered fragments | validation error per rule |
+| cfg-118 | cloud config validation wording | cloud-config/src/validation.rs, validation_tests.rs | Codex_config_cloud_bundle_delivery | mock SSE | malformed delivered fragments | validation error per rule |
 | cfg-119 | gateway OAuth session store | model-provider-info/src/oauth_session.rs, gateway_oauth.rs | Codex_config_model_provider | mock SSE | store file/keyring, expired session | path, refresh decision, wording |
-| cfg-120 | thread config remote auth + capabilities | config/src/thread_config/remote.rs | Codex_config_thread | mock SSE | capability/auth variants | wire fields + domain mapping |
+| cfg-120 | thread config remote auth + capabilities | config/src/thread_config/remote.rs | Codex_config_thread_scoped_config | mock SSE | capability/auth variants | wire fields + domain mapping |
 
 Method census (120 total): PTY 6, crate golden 24, mock SSE 22, oracle 字节 14, 平台捕获 17, 状态对比 37.
 
 ## Round 21 T1: features本体 / feature_configs census / network-policy / sanitizer / install-context / model-facing-id + 扫描扩充
 
 New modules (each <=2000 lines, registered last in dune in
-order): codex_config_r21_live.ml (1092),
-codex_config_r21_precision.ml (1787),
-codex_config_r21_goldens.ml (805).  Closing
+order): codex_config_features_registry.ml (1092),
+codex_config_feature_configs.ml (1787),
+codex_config_scan_features.ml (805).  Closing
 config-adjacent crates earlier rounds only touched
 through schema generation, injected shapes or scan
 rows; per-module checklists live in-code
@@ -2345,7 +2345,7 @@ goldens21_coverage).
   concrete command/input/expected per entry; code
   mirror differential_scan_expansion_r21 +
   differential_scan_detail_r21 in
-  codex_config_r21_goldens.ml, merged registry 144
+  codex_config_scan_features.ml, merged registry 144
   entries validated unique/non-empty, detail
   completeness checked).  Registration only, no
   comparison executed.
@@ -2353,12 +2353,12 @@ goldens21_coverage).
 Reuse (copy-style, not linked; config links only
 unix/str): sorted-map/set ordering style from
 Codex_config_merge, [features] census style from
-Codex_config_fields, redaction shape from
-Codex_config_r20_live, path algebra from
-Codex_config_longtail, registry types/validation from
-Codex_config_r17_goldens, merged registry from
-Codex_config_r20_goldens, precomputed gate from
-Codex_config_interp.  ococ has no feature registry,
+Codex_config_toml_field_tables, redaction shape from
+Codex_config_headers_helper_keyring, path algebra from
+Codex_config_path_and_shell_env, registry types/validation from
+Codex_config_differential_scan, merged registry from
+Codex_config_scan_helper_keyring, precomputed gate from
+Codex_config_pac_javascript_interpreter.  ococ has no feature registry,
 typed feature-config census, network policy types,
 secret sanitizer, install-context classifier,
 model-facing ID generator or BLAKE3; those bodies are
@@ -2395,29 +2395,236 @@ above + cfg-121..cfg-144 below).
 
 | ID | 差异面 | 上游来源文件 | occx 对应模块 | 对拍方法 | 命令/输入 | 预期表面 |
 |---|---|---|---|---|---|---|
-| cfg-121 | features registry census + defaults | features/src/lib.rs (FEATURES) | Codex_config_r21_live | oracle 字节 | oracle config dump with empty [features]; default config; --enable/--disable probes per key | 265 keys, stage/default per registry, enum order |
-| cfg-122 | features apply_map special-key arms | features/src/lib.rs (apply_map) | Codex_config_r21_live | 状态对比 | oracle with [features] special keys; silent, record-continue, record-toggle, unknown keys | toggle state + legacy usage records per arm |
-| cfg-123 | legacy feature aliases + notices | features/src/legacy.rs, lib.rs (legacy_usage_notice) | Codex_config_r21_live | oracle 字节 | oracle with legacy alias keys; each of 10 aliases true/false | canonical toggle + deprecation summary/details |
-| cfg-124 | FeaturesToml entries + from_sources order | features/src/lib.rs (entries, from_sources) | Codex_config_r21_live | 状态对比 | oracle base+profile feature tables; typed tables over flatten entries, daemon_updates key | entries merge order, profile wins, normalize |
-| cfg-125 | experimental menu stage strings | features/src/lib.rs (Stage) | Codex_config_r21_live | PTY | PTY /experimental menu; experimental-stage features present | menu name/description, announcement or none |
-| cfg-126 | platform-conditional stage + windows default | features/src/lib.rs (cfg arms) | Codex_config_r21_live | 平台捕获 | windows/macos/linux oracle feature dump; prevent-idle-sleep stage, secret-auth-storage default | stage/default flip exactly on cfg arms |
-| cfg-127 | feature_configs typed table decode | features/src/feature_configs.rs | Codex_config_r21_precision | crate golden | pinned serde/toml decode of typed tables; each struct: valid, unknown field, missing required | decode or unknown/missing field wording |
-| cfg-128 | guardian v2/v3 custom deserializer errors | features/src/feature_configs.rs | Codex_config_r21_precision | crate golden | pinned decode guardianv2/guardianv3 tables; threshold, token bounds, entry>total, split sums | custom error wording in validation order |
-| cfg-129 | network policy types serde shape | network-policy-types/src/lib.rs | Codex_config_r21_precision | crate golden | pinned serde_json round-trip policy; all fields, false/empty skip arms, null options | camelCase keys, skip rules, required keys |
-| cfg-130 | network domain effective entries precedence | network-policy-types/src/lib.rs | Codex_config_r21_precision | 状态对比 | harness effective_entries duplicates; allow/deny/none duplicates in mixed order | first-seen order, deny wins, map-sorted wire |
-| cfg-131 | secrets redact_secrets patterns | secrets/src/sanitizer.rs | Codex_config_r21_precision | crate golden | pinned regex crate redact_secrets; bearer/key/aws/assignment positives and near-misses | redacted text byte-exact, order of passes |
-| cfg-132 | secrets redact_command_history gate + matcher | secrets/src/sanitizer.rs | Codex_config_r21_precision | crate golden | pinned regex crate redact_command_history; gate triggers, url userinfo, token prefixes, env lines | whole-text vs per-match redaction bytes |
-| cfg-133 | install-context package layout arms | install-context/src/lib.rs | Codex_config_r21_precision | 状态对比 | temp package trees + oracle rg/host lookup; bin/resources/MacOS layouts, missing metadata | layout recognized or none per arm |
-| cfg-134 | install-context method + env override precedence | install-context/src/lib.rs | Codex_config_r21_precision | 状态对比 | env override matrix launch; managed-by env combos, standalone release tree, brew path | method precedence vite>pnpm>npm>bun, standalone, brew |
-| cfg-135 | install-context rg/host fallback chains | install-context/src/lib.rs | Codex_config_r21_precision | 状态对比 | temp trees with/without bundled helpers; path dir, resources dir, exe dir helper presence | rg/host program path fallback order |
-| cfg-136 | install-context WinGet + macOS bundle arms | install-context/src/lib.rs | Codex_config_r21_precision | 平台捕获 | windows WinGet + macOS bundle capture; metadata layoutVersion/entrypoint variants, .app tree | layout recognition per platform arm |
-| cfg-137 | model-facing id generator sequence | utils/model-facing-id/src/lib.rs | Codex_config_r21_precision | crate golden | pinned generator sequence capture; fixed seed/salt, ordinals across pool boundary 999/1000 | shuffled ids byte-exact, padding groups of three |
-| cfg-138 | model environment id parse/display | environment-id/src/lib.rs, utils/model-facing-id/src/environment.rs | Codex_config_r21_precision | crate golden | pinned parse/display env ids; env731, ENV731, env0731, env0, overflow digits | accept/reject + error wording |
-| cfg-139 | model id map assignment + restore | utils/model-facing-id/src/bindings.rs | Codex_config_r21_precision | 状态对比 | harness map assign/lookup/restore; two namespaces, repeat keys, bad version/salt state | stable assignment order, RestoreError wording |
-| cfg-140 | feature policy audience gate | features/src/feature_policy.rs | Codex_config_r21_live | 状态对比 | harness policy check over enabled set; production policy, all-general registry | allows all, first_disallowed none |
-| cfg-141 | runtime auth mode + instances table | features/src/runtime_auth.rs | Codex_config_r21_live | mock SSE | mock backend runtime-auth headers; dual_header vs assertion_only, instances table | header shape per mode, enabled resolution |
-| cfg-142 | service tier / apps / plugin derived gates | features/src/lib.rs (derived gates) | Codex_config_r21_live | mock SSE | mock backend tier/apps/plugin surfaces; flex/ultrafast/other tiers, apps+auth combos | derived gate truth table |
-| cfg-143 | unknown feature key warning surface | features/src/lib.rs (apply_map warn) | Codex_config_r21_live | oracle 字节 | oracle stderr with unknown feature key; unknown key true and false | warning wording once per key, no toggle |
-| cfg-144 | credential provider config shape | network-policy-types/src/lib.rs (CredentialProviderConfig) | Codex_config_r21_precision | mock SSE | mock proxy credential provider config; env/patterns/url prefixes/auth methods/header/prefix | config decode, deny-unknown, injection shape |
+| cfg-121 | features registry census + defaults | features/src/lib.rs (FEATURES) | Codex_config_features_registry | oracle 字节 | oracle config dump with empty [features]; default config; --enable/--disable probes per key | 265 keys, stage/default per registry, enum order |
+| cfg-122 | features apply_map special-key arms | features/src/lib.rs (apply_map) | Codex_config_features_registry | 状态对比 | oracle with [features] special keys; silent, record-continue, record-toggle, unknown keys | toggle state + legacy usage records per arm |
+| cfg-123 | legacy feature aliases + notices | features/src/legacy.rs, lib.rs (legacy_usage_notice) | Codex_config_features_registry | oracle 字节 | oracle with legacy alias keys; each of 10 aliases true/false | canonical toggle + deprecation summary/details |
+| cfg-124 | FeaturesToml entries + from_sources order | features/src/lib.rs (entries, from_sources) | Codex_config_features_registry | 状态对比 | oracle base+profile feature tables; typed tables over flatten entries, daemon_updates key | entries merge order, profile wins, normalize |
+| cfg-125 | experimental menu stage strings | features/src/lib.rs (Stage) | Codex_config_features_registry | PTY | PTY /experimental menu; experimental-stage features present | menu name/description, announcement or none |
+| cfg-126 | platform-conditional stage + windows default | features/src/lib.rs (cfg arms) | Codex_config_features_registry | 平台捕获 | windows/macos/linux oracle feature dump; prevent-idle-sleep stage, secret-auth-storage default | stage/default flip exactly on cfg arms |
+| cfg-127 | feature_configs typed table decode | features/src/feature_configs.rs | Codex_config_feature_configs | crate golden | pinned serde/toml decode of typed tables; each struct: valid, unknown field, missing required | decode or unknown/missing field wording |
+| cfg-128 | guardian v2/v3 custom deserializer errors | features/src/feature_configs.rs | Codex_config_feature_configs | crate golden | pinned decode guardianv2/guardianv3 tables; threshold, token bounds, entry>total, split sums | custom error wording in validation order |
+| cfg-129 | network policy types serde shape | network-policy-types/src/lib.rs | Codex_config_feature_configs | crate golden | pinned serde_json round-trip policy; all fields, false/empty skip arms, null options | camelCase keys, skip rules, required keys |
+| cfg-130 | network domain effective entries precedence | network-policy-types/src/lib.rs | Codex_config_feature_configs | 状态对比 | harness effective_entries duplicates; allow/deny/none duplicates in mixed order | first-seen order, deny wins, map-sorted wire |
+| cfg-131 | secrets redact_secrets patterns | secrets/src/sanitizer.rs | Codex_config_feature_configs | crate golden | pinned regex crate redact_secrets; bearer/key/aws/assignment positives and near-misses | redacted text byte-exact, order of passes |
+| cfg-132 | secrets redact_command_history gate + matcher | secrets/src/sanitizer.rs | Codex_config_feature_configs | crate golden | pinned regex crate redact_command_history; gate triggers, url userinfo, token prefixes, env lines | whole-text vs per-match redaction bytes |
+| cfg-133 | install-context package layout arms | install-context/src/lib.rs | Codex_config_feature_configs | 状态对比 | temp package trees + oracle rg/host lookup; bin/resources/MacOS layouts, missing metadata | layout recognized or none per arm |
+| cfg-134 | install-context method + env override precedence | install-context/src/lib.rs | Codex_config_feature_configs | 状态对比 | env override matrix launch; managed-by env combos, standalone release tree, brew path | method precedence vite>pnpm>npm>bun, standalone, brew |
+| cfg-135 | install-context rg/host fallback chains | install-context/src/lib.rs | Codex_config_feature_configs | 状态对比 | temp trees with/without bundled helpers; path dir, resources dir, exe dir helper presence | rg/host program path fallback order |
+| cfg-136 | install-context WinGet + macOS bundle arms | install-context/src/lib.rs | Codex_config_feature_configs | 平台捕获 | windows WinGet + macOS bundle capture; metadata layoutVersion/entrypoint variants, .app tree | layout recognition per platform arm |
+| cfg-137 | model-facing id generator sequence | utils/model-facing-id/src/lib.rs | Codex_config_feature_configs | crate golden | pinned generator sequence capture; fixed seed/salt, ordinals across pool boundary 999/1000 | shuffled ids byte-exact, padding groups of three |
+| cfg-138 | model environment id parse/display | environment-id/src/lib.rs, utils/model-facing-id/src/environment.rs | Codex_config_feature_configs | crate golden | pinned parse/display env ids; env731, ENV731, env0731, env0, overflow digits | accept/reject + error wording |
+| cfg-139 | model id map assignment + restore | utils/model-facing-id/src/bindings.rs | Codex_config_feature_configs | 状态对比 | harness map assign/lookup/restore; two namespaces, repeat keys, bad version/salt state | stable assignment order, RestoreError wording |
+| cfg-140 | feature policy audience gate | features/src/feature_policy.rs | Codex_config_features_registry | 状态对比 | harness policy check over enabled set; production policy, all-general registry | allows all, first_disallowed none |
+| cfg-141 | runtime auth mode + instances table | features/src/runtime_auth.rs | Codex_config_features_registry | mock SSE | mock backend runtime-auth headers; dual_header vs assertion_only, instances table | header shape per mode, enabled resolution |
+| cfg-142 | service tier / apps / plugin derived gates | features/src/lib.rs (derived gates) | Codex_config_features_registry | mock SSE | mock backend tier/apps/plugin surfaces; flex/ultrafast/other tiers, apps+auth combos | derived gate truth table |
+| cfg-143 | unknown feature key warning surface | features/src/lib.rs (apply_map warn) | Codex_config_features_registry | oracle 字节 | oracle stderr with unknown feature key; unknown key true and false | warning wording once per key, no toggle |
+| cfg-144 | credential provider config shape | network-policy-types/src/lib.rs (CredentialProviderConfig) | Codex_config_feature_configs | mock SSE | mock proxy credential provider config; env/patterns/url prefixes/auth methods/header/prefix | config decode, deny-unknown, injection shape |
 
 Method census (144 total): PTY 7, crate golden 31, mock SSE 25, oracle 字节 17, 平台捕获 19, 状态对比 45.
+
+## Semantic rename + home-directory/json-value/approval-presets + scan expansion
+
+User instruction (strict): no serial-number filenames
+(roundNN, _rNN, precisionNN, liveNN), and expanded: every
+non-normative, indexed or vague-suffix filename (_2, part1,
+v2, tail, longtail, deep, misc, extra, live/body/effects/
+interp-style filler) is renamed to a true semantic class /
+module name.  Rename first, semantics unchanged: 49 files
+git-mv'd (history preserved), dune modules list, every
+in-directory Module reference (incl. scan-registry module
+strings and local module aliases) and COVERAGE.md references
+updated.  No other directory touched; cross-line references
+to the old module names are the coordinator's to fix from
+the mapping table below (old module -> new module is the
+capitalized form of old file -> new file).
+
+RESIDENT SCAN ITEM (cfg-145, every round): filename norm
+scan -- re-scan this directory's filenames for serial /
+index / non-semantic names and rename any residue to a
+semantic class/module name before other work.  Executable
+checker: filename_norm_violations in
+codex_config_scan_home_json_values.ml.  Algorithm names
+carrying digits as identity (ed448, x448, secp521, zstd)
+are semantic and pass.
+
+### Rename mapping (old file -> new file; module = capitalized stem)
+
+| Old file | New file | Old module | New module |
+|---|---|---|---|
+| codex_config_r14_crypto.ml | codex_config_tls_crypto.ml | Codex_config_r14_crypto | Codex_config_tls_crypto |
+| codex_config_r14_ec.ml | codex_config_tls_public_key.ml | Codex_config_r14_ec | Codex_config_tls_public_key |
+| codex_config_r14_zstd.ml | codex_config_zstd_encoder.ml | Codex_config_r14_zstd | Codex_config_zstd_encoder |
+| codex_config_r14_rgi.ml | codex_config_emoji_rgi.ml | Codex_config_r14_rgi | Codex_config_emoji_rgi |
+| codex_config_r14_live.ml | codex_config_http_request_builder.ml | Codex_config_r14_live | Codex_config_http_request_builder |
+| codex_config_r15_ec448.ml | codex_config_secp521_x448_ed448.ml | Codex_config_r15_ec448 | Codex_config_secp521_x448_ed448 |
+| codex_config_r15_zstd_dict.ml | codex_config_zstd_dictionary.ml | Codex_config_r15_zstd_dict | Codex_config_zstd_dictionary |
+| codex_config_r15_ct.ml | codex_config_constant_time.ml | Codex_config_r15_ct | Codex_config_constant_time |
+| codex_config_r15_goldens.ml | codex_config_crate_golden_pins.ml | Codex_config_r15_goldens | Codex_config_crate_golden_pins |
+| codex_config_r16_ed448.ml | codex_config_ed448_variants.ml | Codex_config_r16_ed448 | Codex_config_ed448_variants |
+| codex_config_r16_zstd_cover.ml | codex_config_zstd_cover_trainer.ml | Codex_config_r16_zstd_cover | Codex_config_zstd_cover_trainer |
+| codex_config_r16_ct.ml | codex_config_complete_formula_ct.ml | Codex_config_r16_ct | Codex_config_complete_formula_ct |
+| codex_config_r16_live.ml | codex_config_execution_fold.ml | Codex_config_r16_live | Codex_config_execution_fold |
+| codex_config_r17_live.ml | codex_config_socket_decisions.ml | Codex_config_r17_live | Codex_config_socket_decisions |
+| codex_config_r17_precision.ml | codex_config_numeric_precision.ml | Codex_config_r17_precision | Codex_config_numeric_precision |
+| codex_config_r17_goldens.ml | codex_config_differential_scan.ml | Codex_config_r17_goldens | Codex_config_differential_scan |
+| codex_config_r18_live.ml | codex_config_windows_proxy_auth.ml | Codex_config_r18_live | Codex_config_windows_proxy_auth |
+| codex_config_r18_precision.ml | codex_config_fingerprint_precision.ml | Codex_config_r18_precision | Codex_config_fingerprint_precision |
+| codex_config_r18_goldens.ml | codex_config_scan_proxy_fingerprint.ml | Codex_config_r18_goldens | Codex_config_scan_proxy_fingerprint |
+| codex_config_r19_datetime.ml | codex_config_toml_datetime.ml | Codex_config_r19_datetime | Codex_config_toml_datetime |
+| codex_config_r19_live.ml | codex_config_custom_ca_native_roots.ml | Codex_config_r19_live | Codex_config_custom_ca_native_roots |
+| codex_config_r19_goldens.ml | codex_config_scan_datetime_ca.ml | Codex_config_r19_goldens | Codex_config_scan_datetime_ca |
+| codex_config_r20_precision.ml | codex_config_diagnostics_gauges.ml | Codex_config_r20_precision | Codex_config_diagnostics_gauges |
+| codex_config_r20_live.ml | codex_config_headers_helper_keyring.ml | Codex_config_r20_live | Codex_config_headers_helper_keyring |
+| codex_config_r20_goldens.ml | codex_config_scan_helper_keyring.ml | Codex_config_r20_goldens | Codex_config_scan_helper_keyring |
+| codex_config_r21_live.ml | codex_config_features_registry.ml | Codex_config_r21_live | Codex_config_features_registry |
+| codex_config_r21_precision.ml | codex_config_feature_configs.ml | Codex_config_r21_precision | Codex_config_feature_configs |
+| codex_config_r21_goldens.ml | codex_config_scan_features.ml | Codex_config_r21_goldens | Codex_config_scan_features |
+| codex_config_fields.ml | codex_config_toml_field_tables.ml | Codex_config_fields | Codex_config_toml_field_tables |
+| codex_config_surface.ml | codex_config_upstream_surface_inventory.ml | Codex_config_surface | Codex_config_upstream_surface_inventory |
+| codex_config_types.ml | codex_config_toml_types.ml | Codex_config_types | Codex_config_toml_types |
+| codex_config_layer.ml | codex_config_layer_source.ml | Codex_config_layer | Codex_config_layer_source |
+| codex_config_state.ml | codex_config_layer_stack_state.ml | Codex_config_state | Codex_config_layer_stack_state |
+| codex_config_cloud.ml | codex_config_cloud_bundle_delivery.ml | Codex_config_cloud | Codex_config_cloud_bundle_delivery |
+| codex_config_thread.ml | codex_config_thread_scoped_config.ml | Codex_config_thread | Codex_config_thread_scoped_config |
+| codex_config_injection.ml | codex_config_callback_boundaries.ml | Codex_config_injection | Codex_config_callback_boundaries |
+| codex_config_longtail.ml | codex_config_path_and_shell_env.ml | Codex_config_longtail | Codex_config_path_and_shell_env |
+| codex_config_bundle.ml | codex_config_plugin_archive_download.ml | Codex_config_bundle | Codex_config_plugin_archive_download |
+| codex_config_live.ml | codex_config_auth_claims_proxy_routing.ml | Codex_config_live | Codex_config_auth_claims_proxy_routing |
+| codex_config_body.ml | codex_config_http_transport_decisions.ml | Codex_config_body | Codex_config_http_transport_decisions |
+| codex_config_effects.ml | codex_config_ecma_regexp_json_rendering.ml | Codex_config_effects | Codex_config_ecma_regexp_json_rendering |
+| codex_config_interp.ml | codex_config_pac_javascript_interpreter.ml | Codex_config_interp | Codex_config_pac_javascript_interpreter |
+| codex_config_exec_http.ml | codex_config_http_client_surface.ml | Codex_config_exec_http | Codex_config_http_client_surface |
+| codex_config_exec_pool.ml | codex_config_route_aware_client_pool.ml | Codex_config_exec_pool | Codex_config_route_aware_client_pool |
+| codex_config_exec_zstd.ml | codex_config_zstd_frame_codec.ml | Codex_config_exec_zstd | Codex_config_zstd_frame_codec |
+| codex_config_exec_platform.ml | codex_config_platform_proxy_execution.ml | Codex_config_exec_platform | Codex_config_platform_proxy_execution |
+| codex_config_exec_schema.ml | codex_config_schemars_generator.ml | Codex_config_exec_schema | Codex_config_schemars_generator |
+| codex_config_exec_pac.ml | codex_config_pac_host_objects.ml | Codex_config_exec_pac | Codex_config_pac_host_objects |
+| codex_config_exec.ml | codex_config_execution_backend.ml | Codex_config_exec | Codex_config_execution_backend |
+
+New modules (each <=2000 lines, registered last in dune in
+order): codex_config_home_directory.ml (248),
+codex_config_json_value_conversion.ml (505),
+codex_config_approval_presets.ml (140),
+codex_config_scan_home_json_values.ml (790).  Closing
+config-adjacent utility crates earlier rounds only met
+through injected facts or serde shapes; per-module
+checklists live in-code (home_directory_coverage,
+json_value_conversion_coverage, approval_presets_coverage,
+scan_home_json_values_coverage).
+
+- [x] home-dir本体 (lib.rs 134): find_codex_home env gate
+  (set non-empty wins, empty = unset), missing /
+  not-a-directory / metadata / canonicalize error arms with
+  verbatim wording + io kinds, default home_dir + .codex
+  without existence check, no-home NotFound; filesystem
+  facts injected.
+- [x] absolute-path system_aliases本体 (35):
+  normalize_system_aliases resolves only a top-level symlink
+  component, missing/non-symlink unchanged, other metadata
+  errors propagate, suffix spelling preserved.
+- [x] json-to-toml本体 (83): Null -> empty string, number
+  i64 -> f64 -> Display-string arms, array/object recursion
+  in wire order over Codex_toml.value.
+- [x] json-equality本体 (248): equivalent() ignores
+  formatting/key order, exact decimal number comparison
+  (sign of zero kept, huge exponents decline), repeated-key
+  ambiguity declines after the in-order prefix, depth cap
+  64 with byte-identical fast path.
+- [x] redacted-string本体 (71): RedactedString transparent
+  serde + "<redacted>" Debug; SerdeRedactedString serialize
+  always "[redacted]".
+- [x] cached-str本体 (116): interned sharing for long
+  strings (physical equality), inline short strings,
+  transparent wire, plain Debug/Display, TS name = string.
+- [x] approval-presets本体 (77): read-only / auto /
+  full-access presets verbatim (ids, labels, descriptions,
+  approval + active profile + profile kind), active-profile
+  lookup (extends declines, built-in ids map, unknown
+  declines).
+- [x] Crate goldens语义 home/json/presets: 13 computed
+  (filename norm, codex-home env/default, system aliases,
+  json-to-toml scalars/nested, json equality
+  order/decimal/repeated-keys, redacted, cached sharing,
+  approval presets, scan expansion) + 8 pending
+  differentials (home-dir platform arms, Debug escapes,
+  macOS alias, number fallback spelling, depth boundary,
+  inline capacity, preset rendering, cross-line filename
+  residue), each pending mapped to a scan-registry id;
+  pending never passes.
+- [x] Differential scan registry expansion: cfg-145..cfg-169
+  (25 new surfaces incl. resident cfg-145 filename norm
+  scan, table below with concrete command/input/expected
+  per entry; code mirror
+  differential_scan_expansion_home_json +
+  differential_scan_detail_home_json in
+  codex_config_scan_home_json_values.ml, merged registry
+  169 entries validated unique/non-empty, detail
+  completeness checked).  Registration only, no comparison
+  executed.
+
+Reuse (copy-style, not linked; config links only unix/str):
+TOML value model from Codex_toml, path spelling from
+Codex_config_path_and_shell_env, io-kind naming from
+Codex_config_callback_boundaries, registry types/validation
+from Codex_config_differential_scan, merged registry from
+Codex_config_scan_features, precomputed gate from
+Codex_config_pac_javascript_interpreter.  ococ has no
+find_codex_home, system-alias, json-to-toml, exact-decimal
+JSON equality, redacted/cached string or approval-preset
+body; those are new, transcribed from upstream.  照抄登记:
+env/dir names, error wordings, placeholder/debug spellings,
+depth cap, preset ids/labels/descriptions/profile ids;
+values live in code only.
+
+Self-checks: +3 in codex_config_test.ml (compile-checked
+only).  Build sanity only: dune build -j 2 (separate
+--build-dir ~/.cache/occx-config-rename, TMPDIR=~/.cache/tmp)
+codex_config.cma + codex_config_test.exe OK, after the
+rename and again with the new modules.  No network testing,
+no login/dialogue testing, no debugging, per hard
+instruction.  No git commit/push.
+
+Remaining long tail: dirs::home_dir platform arms + dunce
+canonicalize Windows spelling, Rust Debug escape table,
+macOS /tmp alias bytes, serde_json Number fallback
+spelling, json-equality depth-64 boundary, string_cache
+inline capacity/static atoms, approval-preset PTY
+rendering (all platform/crate/PTY capture, pending
+home/json/presets); internal serial identifiers inside
+renamed files (live20_coverage-style names) are not
+filenames and were left untouched this round; differential
+scan execution itself (169 surfaces: cfg-01..cfg-144 above
++ cfg-145..cfg-169 below); resident cfg-145 filename norm
+scan re-runs every round.
+
+### Differential scan registry expansion (home/json/presets, registration only)
+
+| ID | 差异面 | 上游来源文件 | occx 对应模块 | 对拍方法 | 命令/输入 | 预期表面 |
+|---|---|---|---|---|---|---|
+| cfg-145 | filename norm scan (resident, every round) | occx/lib/config directory listing | Codex_config_scan_home_json_values | 状态对比 | ls occx/lib/config/*.ml; serial/index/vague probe | zero violations; residue renamed first |
+| cfg-146 | find_codex_home CODEX_HOME missing/file errors | utils/home-dir/src/lib.rs | Codex_config_home_directory | 状态对比 | CODEX_HOME missing; regular file | NotFound/InvalidInput wording byte-exact |
+| cfg-147 | find_codex_home canonicalize + default .codex | utils/home-dir/src/lib.rs | Codex_config_home_directory | 状态对比 | symlinked dir; empty/unset CODEX_HOME | canonical path; ~/.codex, no creation |
+| cfg-148 | dirs::home_dir platform arms | utils/home-dir/src/lib.rs (dirs) | Codex_config_home_directory | 平台捕获 | no HOME, passwd-only, Windows profile env | home result per platform arm |
+| cfg-149 | CODEX_HOME Debug quoting | utils/home-dir/src/lib.rs (std) | Codex_config_home_directory | crate golden | quote/backslash/control/non-UTF8 values | Debug escape bytes in wording |
+| cfg-150 | normalize_system_aliases top-level symlink | utils/absolute-path/src/system_aliases.rs | Codex_config_home_directory | 平台捕获 | macOS /tmp/x, missing descendant | only top-level resolved, suffix kept |
+| cfg-151 | normalize_system_aliases missing/non-symlink | utils/absolute-path/src/system_aliases.rs | Codex_config_home_directory | 状态对比 | missing/regular top, metadata errors | unchanged vs propagated error |
+| cfg-152 | json_to_toml null/bool/number arms | utils/json-to-toml/src/lib.rs | Codex_config_json_value_conversion | crate golden | null, true, 123, 1.25, -0, 1e2 | empty-string/bool/int/float arms |
+| cfg-153 | json_to_toml nested wire order | utils/json-to-toml/src/lib.rs | Codex_config_json_value_conversion | crate golden | nested object/array, empty containers | shape + order preserved |
+| cfg-154 | json number u64/f64 fallback | utils/json-to-toml/src/lib.rs (serde_json) | Codex_config_json_value_conversion | crate golden | u64 max, i64 min-1, 1e400 | float or Display-string arm |
+| cfg-155 | json equality key order + formatting | utils/json-equality/src/lib.rs | Codex_config_json_value_conversion | crate golden | reordered keys, whitespace, escaped keys | equivalent true/false per value |
+| cfg-156 | json equality exact decimal + sign zero | utils/json-equality/src/lib.rs | Codex_config_json_value_conversion | crate golden | 0.0120 vs 12e-3, -0 vs 0, huge exponent | exact equal, sign-zero unequal, decline |
+| cfg-157 | json equality repeated-key ambiguity | utils/json-equality/src/lib.rs | Codex_config_json_value_conversion | crate golden | in-order vs diverged repeats | prefix equal, ambiguous unequal |
+| cfg-158 | json equality depth cap boundary | utils/json-equality/src/lib.rs | Codex_config_json_value_conversion | crate golden | nesting 63/64/65, identical deep text | cap behaviour per depth |
+| cfg-159 | redacted string Debug + transparent serde | utils/redacted-string/src/lib.rs | Codex_config_json_value_conversion | crate golden | serialize/deserialize/Debug | transparent wire, redacted debug |
+| cfg-160 | serde redacted placeholder serialize | utils/redacted-string/src/lib.rs | Codex_config_json_value_conversion | crate golden | any inner incl. empty | always placeholder on wire |
+| cfg-161 | cached string interning sharing | utils/cached-str/src/lib.rs (string_cache) | Codex_config_json_value_conversion | crate golden | long decode twice + clone ptr eq | shared storage, plain wire |
+| cfg-162 | cached string inline capacity | utils/cached-str/src/lib.rs (string_cache) | Codex_config_json_value_conversion | crate golden | lengths around capacity, multibyte | is_inline flip byte-exact |
+| cfg-163 | approval presets list + wording | utils/approval-presets/src/lib.rs | Codex_config_approval_presets | oracle 字节 | preset surface dump | ids/labels/descriptions/order verbatim |
+| cfg-164 | approval preset active-profile lookup | utils/approval-presets/src/lib.rs | Codex_config_approval_presets | 状态对比 | built-in ids, extends, unknown | profile kind or None per arm |
+| cfg-165 | approval preset TUI/MCP rendering | utils/approval-presets/src/lib.rs (consumers) | Codex_config_approval_presets | PTY | open preset picker, cycle | rendered labels + applied policy |
+| cfg-166 | config path home expansion vs CODEX_HOME | utils/path-uri/src/config_path.rs, utils/home-dir | Codex_config_path_and_shell_env/Codex_config_home_directory | oracle 字节 | ~/, env spelling, relative path | tilde expands, env rejected |
+| cfg-167 | shell environment policy conversion | config/src/shell_environment_policy.rs | Codex_config_path_and_shell_env | 状态对比 | inherit/all/none, patterns | converted env per arm |
+| cfg-168 | project trust lookup | config/src/project_trust.rs | Codex_config_path_and_shell_env | 状态对比 | nested dirs, trust levels | active project selection |
+| cfg-169 | profile migration + validate_client_config | config/src/loader/mod.rs, profile_toml.rs | Codex_config_path_and_shell_env | oracle 字节 | profile conflict, invalid config | migration + validation wording |
+
+Method census (169 total): PTY 8, crate golden 43, mock SSE 25, oracle 字节 20, 平台捕获 21, 状态对比 52.

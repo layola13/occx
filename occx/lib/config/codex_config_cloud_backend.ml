@@ -36,9 +36,9 @@
      history/realtime stay with their owning tracks.
 
    Reuse (iron rule): JSON value/parser/printer and the bundle model
-   from Codex_config_cloud (itself following ococ lib/json.ml value
-   shape); trim from Codex_config_longtail; is_runtime_auth_denial
-   from Codex_config_injection; "chatgpt-account-id" spelling as in
+   from Codex_config_cloud_bundle_delivery (itself following ococ lib/json.ml value
+   shape); trim from Codex_config_path_and_shell_env; is_runtime_auth_denial
+   from Codex_config_callback_boundaries; "chatgpt-account-id" spelling as in
    ococ lib/runner_provider.ml / Codex_config_model_provider.
    New code only where upstream semantics have no ococ counterpart:
    double_option serde, accounts/check map-form inventory logic,
@@ -48,9 +48,9 @@
    application and proxy routing are injected callbacks, and only
    the wiring order / decision logic is transcribed. *)
 
-module C = Codex_config_cloud
-module LT = Codex_config_longtail
-module Inj = Codex_config_injection
+module C = Codex_config_cloud_bundle_delivery
+module LT = Codex_config_path_and_shell_env
+module Inj = Codex_config_callback_boundaries
 
 (* ---------- per-module checklist (打勾清单) ---------- *)
 
@@ -64,32 +64,32 @@ type coverage_entry = {
 let cloud_backend_coverage =
   [
     { upstream_path = "cloud-config/src/lib.rs"; upstream_lines = 35;
-      occx_symbol = "Codex_config_cloud (exports) + this module";
+      occx_symbol = "Codex_config_cloud_bundle_delivery (exports) + this module";
       status = "done" };
     { upstream_path = "cloud-config/src/backend.rs"; upstream_lines = 207;
-      occx_symbol = "Codex_config_cloud + config_fragment_from_delivered";
+      occx_symbol = "Codex_config_cloud_bundle_delivery + config_fragment_from_delivered";
       status = "done" };
     { upstream_path = "cloud-config/src/bundle_loader.rs";
-      upstream_lines = 344; occx_symbol = "Codex_config_cloud";
+      upstream_lines = 344; occx_symbol = "Codex_config_cloud_bundle_delivery";
       status = "done" };
     { upstream_path = "cloud-config/src/cache.rs"; upstream_lines = 292;
-      occx_symbol = "Codex_config_cloud"; status = "done" };
+      occx_symbol = "Codex_config_cloud_bundle_delivery"; status = "done" };
     { upstream_path = "cloud-config/src/chatgpt.rs"; upstream_lines = 109;
-      occx_symbol = "Codex_config_cloud"; status = "done" };
+      occx_symbol = "Codex_config_cloud_bundle_delivery"; status = "done" };
     { upstream_path = "cloud-config/src/config_server.rs";
-      upstream_lines = 517; occx_symbol = "Codex_config_cloud";
+      upstream_lines = 517; occx_symbol = "Codex_config_cloud_bundle_delivery";
       status = "done" };
     { upstream_path = "cloud-config/src/config_source.rs";
-      upstream_lines = 43; occx_symbol = "Codex_config_cloud";
+      upstream_lines = 43; occx_symbol = "Codex_config_cloud_bundle_delivery";
       status = "done" };
     { upstream_path = "cloud-config/src/discovery.rs"; upstream_lines = 114;
-      occx_symbol = "Codex_config_cloud"; status = "done" };
+      occx_symbol = "Codex_config_cloud_bundle_delivery"; status = "done" };
     { upstream_path = "cloud-config/src/metrics.rs"; upstream_lines = 95;
-      occx_symbol = "Codex_config_cloud"; status = "done" };
+      occx_symbol = "Codex_config_cloud_bundle_delivery"; status = "done" };
     { upstream_path = "cloud-config/src/service.rs"; upstream_lines = 560;
-      occx_symbol = "Codex_config_cloud"; status = "done" };
+      occx_symbol = "Codex_config_cloud_bundle_delivery"; status = "done" };
     { upstream_path = "cloud-config/src/validation.rs"; upstream_lines = 42;
-      occx_symbol = "Codex_config_cloud"; status = "done" };
+      occx_symbol = "Codex_config_cloud_bundle_delivery"; status = "done" };
     { upstream_path = "cloud-config/src/*_tests.rs"; upstream_lines = 3081;
       occx_symbol = "codex_config_test checks (reference)";
       status = "decision-only" };
@@ -245,7 +245,7 @@ let config_file_response_new contents sha256 updated_at updated_by_user_id =
     file_updated_by_user_id = updated_by_user_id;
   }
 
-(* serde decode over Codex_config_cloud.json_value; errors keep the
+(* serde decode over Codex_config_cloud_bundle_delivery.json_value; errors keep the
    serde_json flavour ("missing field `id`", "invalid type: ...")
    closely enough for the differential pass to pin down. *)
 type 'a decode_result = ('a, string) result

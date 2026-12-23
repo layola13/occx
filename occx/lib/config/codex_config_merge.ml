@@ -22,7 +22,7 @@
    belongs to the network-proxy transcription. *)
 
 module T = Codex_toml
-module F = Codex_config_fields
+module F = Codex_config_toml_field_tables
 
 (* ---------- key_aliases.rs ---------- *)
 

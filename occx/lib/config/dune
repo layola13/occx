@@ -4,67 +4,71 @@
   codex_toml
   codex_config_unicode
   codex_config_idna
-  codex_config_fields
-  codex_config_surface
-  codex_config_types
+  codex_config_toml_field_tables
+  codex_config_upstream_surface_inventory
+  codex_config_toml_types
   codex_config_merge
-  codex_config_layer
+  codex_config_layer_source
   codex_config_diagnostics
   codex_config_requirements
   codex_config_loader
   codex_toml_edit
   codex_config_model_provider
-  codex_config_cloud
+  codex_config_cloud_bundle_delivery
   codex_config_mcp
   codex_config_permissions
   codex_config_tui
   codex_config_extensions
-  codex_config_state
-  codex_config_thread
-  codex_config_injection
+  codex_config_layer_stack_state
+  codex_config_thread_scoped_config
+  codex_config_callback_boundaries
   codex_config_schema
-  codex_config_longtail
-  codex_config_bundle
+  codex_config_path_and_shell_env
+  codex_config_plugin_archive_download
   codex_config_cloud_backend
-  codex_config_live
-  codex_config_body
-  codex_config_effects
-  codex_config_interp
-  codex_config_exec_http
-  codex_config_exec_pool
-  codex_config_exec_zstd
-  codex_config_exec_platform
-  codex_config_exec_schema
-  codex_config_exec_pac
-  codex_config_exec
-  codex_config_r14_crypto
-  codex_config_r14_ec
-  codex_config_r14_zstd
-  codex_config_r14_rgi
-  codex_config_r14_live
-  codex_config_r15_ec448
-  codex_config_r15_zstd_dict
-  codex_config_r15_ct
-  codex_config_r15_goldens
-  codex_config_r16_ed448
-  codex_config_r16_zstd_cover
-  codex_config_r16_ct
-  codex_config_r16_live
-  codex_config_r17_live
-  codex_config_r17_precision
-  codex_config_r17_goldens
-  codex_config_r18_live
-  codex_config_r18_precision
-  codex_config_r18_goldens
-  codex_config_r19_datetime
-  codex_config_r19_live
-  codex_config_r19_goldens
-  codex_config_r20_precision
-  codex_config_r20_live
-  codex_config_r20_goldens
-  codex_config_r21_live
-  codex_config_r21_precision
-  codex_config_r21_goldens)
+  codex_config_auth_claims_proxy_routing
+  codex_config_http_transport_decisions
+  codex_config_ecma_regexp_json_rendering
+  codex_config_pac_javascript_interpreter
+  codex_config_http_client_surface
+  codex_config_route_aware_client_pool
+  codex_config_zstd_frame_codec
+  codex_config_platform_proxy_execution
+  codex_config_schemars_generator
+  codex_config_pac_host_objects
+  codex_config_execution_backend
+  codex_config_tls_crypto
+  codex_config_tls_public_key
+  codex_config_zstd_encoder
+  codex_config_emoji_rgi
+  codex_config_http_request_builder
+  codex_config_secp521_x448_ed448
+  codex_config_zstd_dictionary
+  codex_config_constant_time
+  codex_config_crate_golden_pins
+  codex_config_ed448_variants
+  codex_config_zstd_cover_trainer
+  codex_config_complete_formula_ct
+  codex_config_execution_fold
+  codex_config_socket_decisions
+  codex_config_numeric_precision
+  codex_config_differential_scan
+  codex_config_windows_proxy_auth
+  codex_config_fingerprint_precision
+  codex_config_scan_proxy_fingerprint
+  codex_config_toml_datetime
+  codex_config_custom_ca_native_roots
+  codex_config_scan_datetime_ca
+  codex_config_diagnostics_gauges
+  codex_config_headers_helper_keyring
+  codex_config_scan_helper_keyring
+  codex_config_features_registry
+  codex_config_feature_configs
+  codex_config_scan_features
+  codex_config_home_directory
+  codex_config_json_value_conversion
+  codex_config_approval_presets
+  codex_config_scan_home_json_values)
  (libraries unix str))
 
 (test
