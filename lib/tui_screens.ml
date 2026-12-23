@@ -2774,14 +2774,29 @@ let media_mentioned_videos ~directory ?home text =
              | None ->
                  Option.map
                    (fun target ->
-                     (* a quoted title may follow the target *)
+                     (* a quoted title may follow the target:
+                        the title strip's separator is the full JS
+                        whitespace set, so a NBSP or ideographic
+                        space before the title also separates it,
+                        and the cut is before that codepoint,
+                        not its last byte *)
                      let n = String.length target in
                      if n >= 2 && target.[n - 1] = '"' then
                        match String.rindex_from_opt target (n - 2) '"' with
-                       | Some open_quote
-                         when open_quote > 0
-                              && is_space (Char.code target.[open_quote - 1]) ->
-                           String.sub target 0 (open_quote - 1)
+                       | Some open_quote when open_quote > 0 -> (
+                           let points = decode_utf8 target in
+                           let before =
+                             Array.fold_left
+                               (fun acc (cp, start, len) ->
+                                 if start + len = open_quote then
+                                   Some (cp, start)
+                                 else acc)
+                               None points
+                           in
+                           match before with
+                           | Some (cp, start) when is_space cp ->
+                               String.sub target 0 start
+                           | _ -> target)
                        | _ -> target
                      else target)
                    groups.(5)
