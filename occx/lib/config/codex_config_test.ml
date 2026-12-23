@@ -66,6 +66,14 @@ module PathUtils = Codex_config.Codex_config_path_utilities
 module BlockingCache = Codex_config.Codex_config_blocking_lru_cache
 module CappedBuffer = Codex_config.Codex_config_capped_output_buffer
 module ScanPathCache = Codex_config.Codex_config_scan_path_cache_buffer
+module PluginNamespace = Codex_config.Codex_config_plugin_namespace
+module SandboxSummary = Codex_config.Codex_config_sandbox_summary
+module FuzzyMatching = Codex_config.Codex_config_fuzzy_matching
+module GitDiscovery = Codex_config.Codex_config_git_root_discovery
+module SleepInhibition = Codex_config.Codex_config_sleep_inhibition
+module RustlsProvider = Codex_config.Codex_config_rustls_provider
+module ScanPluginSandbox =
+  Codex_config.Codex_config_scan_plugin_sandbox_discovery
 
 let failures = ref 0
 let checks = ref 0
@@ -2085,6 +2093,59 @@ code_mode = { enabled = true }
         = 8
      && (let report =
            ScanPathCache.precomputed_verify_path_cache_buffer ()
+         in
+         report.Interp.pr_mismatch = []
+         && List.length report.Interp.pr_pending = 8));
+
+  check "plugin namespace priority + slug shape"
+    (PluginNamespace.plugin_priority_for_local_id "x@openai-bundled"
+     = PluginNamespace.Priority_bundled
+     && PluginNamespace.sanitize_slug "Hello, World!"
+        = "hello--world"
+     && PluginNamespace.sanitize_name "My App" = "my_app"
+     && PluginNamespace.agent_plugin_schema_status
+          "{\"$schema\":\"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json\"}"
+        = PluginNamespace.Schema_supported);
+  check "sandbox summary + fuzzy matching shape"
+    (SandboxSummary.summarize_permission_profile
+       { SandboxSummary.has_full_disk_write_access = false;
+         SandboxSummary.can_write_path = (fun _ -> true);
+         SandboxSummary.cwd_is_opaque = false;
+         SandboxSummary.cwd_convention =
+           Some SandboxSummary.Convention_posix;
+         SandboxSummary.inferred_native_path_string =
+           (fun path -> path) }
+       (SandboxSummary.read_only_profile
+          SandboxSummary.Network_enabled)
+       "/repo" [ "/repo" ]
+     = "read-only (network access enabled)"
+     && FuzzyMatching.fuzzy_match "hello" "hl"
+        = Some ([ 0; 2 ], -99)
+     && FuzzyMatching.fuzzy_match "anything" ""
+        = Some ([], FuzzyMatching.i32_max));
+  check "git discovery + sleep + rustls + scan expansion"
+    (GitDiscovery.max_concurrent_root_probes = 8
+     && (let inhibitor = SleepInhibition.sleep_inhibitor_new true in
+         SleepInhibition.set_turn_running inhibitor true
+         = SleepInhibition.Effect_acquire
+         && SleepInhibition.is_turn_running inhibitor)
+     && RustlsProvider.provider_supports_required_signature_scheme
+          RustlsProvider.aws_lc_rs_default_provider
+     && ScanPluginSandbox.scan_expansion_plugin_sandbox_discovery_count
+        = 24
+     && ScanPluginSandbox.scan_registry_plugin_sandbox_discovery_count
+        = 241
+     && ScanPluginSandbox.scan_registry_plugin_sandbox_discovery_validate
+          ()
+        = Ok ()
+     && ScanPluginSandbox.scan_detail_plugin_sandbox_discovery_complete
+          ()
+     && List.length
+          ScanPluginSandbox.pending_differentials_plugin_sandbox_discovery
+        = 8
+     && (let report =
+           ScanPluginSandbox.precomputed_verify_plugin_sandbox_discovery
+             ()
          in
          report.Interp.pr_mismatch = []
          && List.length report.Interp.pr_pending = 8));

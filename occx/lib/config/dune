@@ -76,7 +76,14 @@
   codex_config_path_utilities
   codex_config_blocking_lru_cache
   codex_config_capped_output_buffer
-  codex_config_scan_path_cache_buffer)
+  codex_config_scan_path_cache_buffer
+  codex_config_plugin_namespace
+  codex_config_sandbox_summary
+  codex_config_fuzzy_matching
+  codex_config_git_root_discovery
+  codex_config_sleep_inhibition
+  codex_config_rustls_provider
+  codex_config_scan_plugin_sandbox_discovery)
  (libraries unix str))
 
 (test

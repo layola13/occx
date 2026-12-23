@@ -2993,3 +2993,146 @@ cfg-145 filename norm scan re-runs every round.
 | cfg-217 | background command console flag | utils/process/src/lib.rs (background_command) | Codex_config_capped_output_buffer | 平台捕获 | platform background_command capture; windows and non-windows command construction | CREATE_NO_WINDOW set only on Windows |
 
 Method census (217 total): PTY 9, crate golden 56, mock SSE 25, oracle 字节 27, 平台捕获 28, 状态对比 72.
+
+## Plugin namespace / sandbox summary / fuzzy matching / git discovery / sleep inhibition / rustls provider + scan expansion
+
+Census first: config/cloud-config/config-schema/model-provider-info
+files are all inventoried above; the remaining config-adjacent
+semantic surface in this line was the utility crates earlier
+rounds only met through injected facts.  New modules (each
+<=2000 lines, registered last in dune in order):
+codex_config_plugin_namespace.ml (419),
+codex_config_sandbox_summary.ml (262),
+codex_config_fuzzy_matching.ml (241),
+codex_config_git_root_discovery.ml (242),
+codex_config_sleep_inhibition.ml (528),
+codex_config_rustls_provider.ml (147),
+codex_config_scan_plugin_sandbox_discovery.ml (786).
+Resident cfg-145 filename norm scan re-run first: zero
+violations in this directory.  Per-module checklists live
+in-code (*_coverage lists).
+
+- [x] utils/plugins本体 (lib.rs 95 + mcp_connector.rs 21 +
+  mention_syntax.rs 7 + plugin_namespace.rs 249 incl. tests):
+  marketplace names, SkillDiscoveryMode, PluginIdentity,
+  PluginIndex (BTreeMap order, replace on insert),
+  PluginMetadata, PluginPriority::for_local_id (last-@
+  bundled arms), PluginSkillRoot, migrated command skills
+  root, sanitize_slug/sanitize_name (per-scalar hyphen,
+  trim, fallback), mention sigils, Agent Plugins schema
+  status (supported/unsupported-prefix/unrelated over
+  serde_json shape, duplicate key last wins),
+  find_plugin_manifest_path guard order (root schema
+  manifest, legacy codex/claude/cursor precedence,
+  symlink/nonregular fail-closed at root, parent and
+  manifest, NotFound fall-through) over injected fs facts.
+- [x] utils/sandbox-summary本体 (330 incl. tests):
+  summarize_permission_profile and category variant;
+  disabled/external/managed arms, full-disk network
+  asymmetry, entry scan flags (project roots, root, tmpdir,
+  slash-tmp, ignored minimal/metadata/unknown/glob),
+  workspace-write listing (workdir, /tmp, $TMPDIR, extra
+  writable roots in order), custom vs read-only with the
+  POSIX slash-tmp condition, opaque-cwd arm, network suffix
+  only off the early-return arms; policy evaluation and
+  PathUri spelling injected.
+- [x] utils/fuzzy-match本体 (177 incl. tests): fuzzy_match
+  subsequence over folded haystack with original-index
+  mapping, sorted/deduped indices, window score over lowered
+  positions, prefix bonus, empty-needle i32::MAX,
+  fold_for_match, fold_char (ASCII lower, simple case fold
+  via Codex_config_mcp.rl_fold, lowercase expansion incl.
+  dotted capital I; sharp S never expands to ss).
+- [x] utils/git-discovery本体 (120 + 185 tests) +
+  git-utils get_git_repo_root/find_ancestor_git_entry:
+  capacity 8, join/start/wait state transitions, join at
+  full capacity, entry inserted before spawn with waiter
+  notification, cancellation retains entry and slot,
+  guard-drop-before-send completion, no completed cache,
+  spawn-failure frees entry and resolves waiters to None
+  with the warning wording, uncanonicalized keys; ancestor
+  walk with gitfile/HEAD rule and file-base parent arm.
+- [x] utils/sleep-inhibitor本体 (lib 113 + linux 230 +
+  macos 107 + iokit bindings 27 + windows 119 + dummy 12):
+  enabled/turn-running effects, Linux backend order and
+  preferred fallback, live/dead/unqueryable child arms,
+  immediate-exit and probe-error kill/reap arms, spawn
+  NotFound silence, missing-backend log-once latch,
+  release/drop kill-then-wait with exited-error silence,
+  backend command args/null stdio/PDEATHSIG pre-exec guard,
+  macOS assertion create/release lifecycle and warnings,
+  Windows power request create/set/clear/close order,
+  wide-reason encoding and error wordings, dummy backend.
+- [x] utils/rustls-provider本体 (39 + 42 tests):
+  Once-guarded aws-lc-rs installation, preinstalled-provider
+  preservation without the scheme assert, installed-default
+  panic and required-scheme assert wordings,
+  provider_supports_required_signature_scheme membership.
+
+Reuse: no ococ module linked (unix/str only); JSON shape
+from Codex_config_cloud_bundle_delivery, io kinds from
+Codex_config_home_directory, simple case fold from
+Codex_config_mcp, registry/gate/filename-norm from the
+existing scan modules.  ococ has no plugin manifest
+discovery, sandbox summary, fuzzy matcher, bounded git
+probe registry, sleep inhibition or rustls provider body.
+照抄登记: marketplace/schema/manifest spellings, sigils,
+summary category and listing spellings, scoring constants,
+probe capacity/thread name/warning, assertion reason/type,
+backend programs/args, blocker duration, required scheme
+and panic/assert wordings; values live in code only.
+
+Self-checks: +3 in codex_config_test.ml (compile-checked
+only).  Syntax sanity only per instruction: ocamlc
+-stop-after parsing on each new file and the test file,
+all OK; no dune build, no network testing, no
+login/dialogue testing, no differential execution.  No git
+commit/push.
+
+Remaining long tail, classified: semantic surface for the
+six crates above is transcribed (清零 for this bundle);
+what remains is only live execution / differential
+capture, registered below with verdict not-run -- real
+filesystem metadata/reads, sandbox policy evaluation and
+PathUri native spelling, nucleo/serde_json crate byte
+shape, detached threads and Tokio shutdown, helper
+processes and PDEATHSIG delivery, IOKit/power-request
+syscalls, real rustls registration; differential scan
+execution itself (241 surfaces: cfg-01..cfg-217 above +
+cfg-218..cfg-241 below); resident cfg-145 filename norm
+scan re-runs every round.  Other config-adjacent utility
+crates not yet in this line (audio, cargo-bin,
+critical-path, image, output-truncation, pty, stream-parser)
+belong to their owning tracks or a later config bundle;
+they are not silently claimed here.
+
+### Differential scan registry expansion (plugin/sandbox/discovery, registration only, verdict not-run)
+
+| ID | 差异面 | 上游来源文件 | occx 对应模块 | 对拍方法 | 命令/输入 | 预期表面 |
+|---|---|---|---|---|---|---|
+| cfg-218 | plugin priority marketplace arms | utils/plugins/src/lib.rs (PluginPriority::for_local_id) | Codex_config_plugin_namespace | 状态对比 | harness plugin priority; bundled, alpha, primary-runtime, other, no-at ids | Bundled only on bundled marketplace last segment |
+| cfg-219 | plugin slug and name sanitizing | utils/plugins/src/mcp_connector.rs | Codex_config_plugin_namespace | 状态对比 | harness sanitize slug; mixed case, punctuation runs, unicode, empty, dashes | lowercase hyphen slug, app fallback, underscore name |
+| cfg-220 | mention sigils and migrated skills root | utils/plugins/src/mention_syntax.rs, lib.rs | Codex_config_plugin_namespace | 状态对比 | harness mention sigils; tool and plugin sigils, migrated skills root join | dollar and at-sign, metadata path verbatim |
+| cfg-221 | agent plugin schema status arms | utils/plugins/src/plugin_namespace.rs (serde_json) | Codex_config_plugin_namespace | crate golden | pinned serde_json schema probe; supported, unsupported prefix, unrelated, malformed | status per arm, duplicate schema key last wins |
+| cfg-222 | plugin manifest precedence order | utils/plugins/src/plugin_namespace.rs | Codex_config_plugin_namespace | 状态对比 | harness manifest precedence; root related, root unrelated, legacy triple present | root wins, else codex then claude then cursor |
+| cfg-223 | plugin manifest symlink fail-closed | utils/plugins/src/plugin_namespace.rs | Codex_config_plugin_namespace | 状态对比 | harness manifest rejection; symlinked root, parent, manifest; nonregular entries | fail closed with no lower-precedence fallback |
+| cfg-224 | sandbox summary disabled external arms | utils/sandbox-summary/src/sandbox_summary.rs | Codex_config_sandbox_summary | 状态对比 | harness sandbox summary arms; disabled, external, managed full-disk with/without net | danger-full-access early return, suffix asymmetry |
+| cfg-225 | sandbox summary workspace-write roots | utils/sandbox-summary/src/sandbox_summary.rs | Codex_config_sandbox_summary | 状态对比 | harness workspace-write summary; tmp entries, extra roots, category-only variant | workdir listing order, category without roots |
+| cfg-226 | sandbox summary custom read-only network | utils/sandbox-summary/src/sandbox_summary.rs | Codex_config_sandbox_summary | 状态对比 | harness custom and read-only summary; other writes, subpath writes, slash-tmp posix/windows | custom permissions vs read-only, network suffix |
+| cfg-227 | sandbox summary opaque executor roots | utils/sandbox-summary/src/sandbox_summary.rs (PathUri) | Codex_config_sandbox_summary | 平台捕获 | platform executor root spelling; opaque cwd, windows and UNC workspace roots | native spelling preserved, opaque subpath custom |
+| cfg-228 | fuzzy match indices and score | utils/fuzzy-match/src/lib.rs | Codex_config_fuzzy_matching | crate golden | pinned fuzzy match; subsequence hits, spread vs contiguous, case mix | original indices and window score byte-exact |
+| cfg-229 | fuzzy match unicode folding | utils/fuzzy-match/src/lib.rs (nucleo fold) | Codex_config_fuzzy_matching | crate golden | pinned nucleo folding; dotted I, sharp S, final sigma, long S | folded match or none per upstream tests |
+| cfg-230 | fuzzy match empty and prefix arms | utils/fuzzy-match/src/lib.rs | Codex_config_fuzzy_matching | crate golden | pinned fuzzy empty prefix; empty needle, prefix hit, non-prefix contiguous | max score empty, prefix bonus only at zero |
+| cfg-231 | git repo root ancestor walk | git-utils/src/info.rs (get_git_repo_root) | Codex_config_git_root_discovery | 状态对比 | harness git root walk; nested dir, file base, gitfile, HEAD-less .git dir | nearest qualifying ancestor or none |
+| cfg-232 | git discovery sharing and capacity | utils/git-discovery/src/lib.rs | Codex_config_git_root_discovery | 状态对比 | harness git discovery capacity; duplicate cwd at full capacity, queued third cwd | join never consumes capacity, queue starts on free |
+| cfg-233 | git discovery cancellation no cache | utils/git-discovery/src/lib.rs | Codex_config_git_root_discovery | 状态对比 | harness git discovery lifecycle; cancel all waiters, complete, rediscover same cwd | entry retained, result shared, never cached |
+| cfg-234 | git discovery spawn failure arm | utils/git-discovery/src/lib.rs | Codex_config_git_root_discovery | 状态对比 | harness git spawn failure; thread spawn error with waiters attached | entry freed, waiters resolve none, warning wording |
+| cfg-235 | sleep inhibitor turn toggle arms | utils/sleep-inhibitor/src/lib.rs | Codex_config_sleep_inhibition | 状态对比 | harness sleep toggle; enabled and disabled, repeated true, toggle cycle | acquire/release effects per arm, state retained |
+| cfg-236 | linux sleep backend fallback order | utils/sleep-inhibitor/src/linux_inhibitor.rs | Codex_config_sleep_inhibition | 状态对比 | harness linux sleep fallback; dead child, immediate exit, missing programs, retry | preferred order, log-once latch, silent NotFound |
+| cfg-237 | linux sleep command and pre-exec guard | utils/sleep-inhibitor/src/linux_inhibitor.rs | Codex_config_sleep_inhibition | 平台捕获 | platform linux sleep command; both backends, parent death race, prctl failure | args and null stdio verbatim, SIGTERM guard arms |
+| cfg-238 | macos sleep assertion lifecycle | utils/sleep-inhibitor/src/macos.rs | Codex_config_sleep_inhibition | 平台捕获 | platform macos assertion; create, repeat acquire, release, failure codes | single assertion, warning wording per failure |
+| cfg-239 | windows sleep power request lifecycle | utils/sleep-inhibitor/src/windows_inhibitor.rs | Codex_config_sleep_inhibition | 平台捕获 | platform windows power request; create failure, set failure, clear/close failure | error wording and close-on-set-failure order |
+| cfg-240 | rustls provider install and preserve | utils/rustls-provider/src/lib.rs | Codex_config_rustls_provider | 状态对比 | harness rustls provider; fresh global, preinstalled global, repeat ensure | aws-lc-rs installed once, preinstalled preserved |
+| cfg-241 | rustls required scheme assert | utils/rustls-provider/src/lib.rs | Codex_config_rustls_provider | 状态对比 | harness rustls scheme assert; provider without required scheme on install arm | assert wording, preinstalled arm never asserts |
+
+Method census (241 total): PTY 9, crate golden 60, mock SSE 25, oracle 字节 27, 平台捕获 32, 状态对比 88.  Verdict: all not-run.
