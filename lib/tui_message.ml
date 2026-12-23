@@ -7469,13 +7469,17 @@ let execute_view_of_part (part : Message.assistant_content) =
             | "" -> None
             | text -> Some text)
         | Message.Completed { content; _ } -> (
+            (* dialogs/execute.rs Shown::new: ANSI stripped first,
+               then Rust trim -- whitespace the codes wrapped
+               ("\x1b[31m  hi  \x1b[0m") goes too, U+0085 trims
+               and U+FEFF stays; the TS dialog trimmed first *)
             let text =
               content
               |> filter_map_tail (function
                    | Message.ToolText { text } -> Some text
                    | Message.ToolFile _ -> None)
-              |> String.concat "\n" |> js_trim
-              |> Tui_util.strip_ansi
+              |> String.concat "\n" |> Tui_util.strip_ansi
+              |> Fuzzy.trim_rust
             in
             match text with "" -> None | text -> Some text)
         | _ -> None
