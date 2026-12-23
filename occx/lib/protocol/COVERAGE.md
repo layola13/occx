@@ -2559,3 +2559,157 @@ Remaining long tail (honest list):
   Unicode trim/url/chrono modelled deltas above.
 None verified beyond manual review (hard rule until
 2026-12-24 07:36 CST; no build per task instruction).
+
+## Round 20 (T2 protocol): auth/account 谓词 + legacy_events 本体 + rollout policy + heartbeat/checkpoint + 扫描清单扩充
+
+New modules codex_protocol_r20_auth_account (475 lines) +
+codex_protocol_r20_legacy_events (970) +
+codex_protocol_r20_rollout_policy (434) +
+codex_protocol_r20_history_heartbeat (270) +
+codex_protocol_r20_scan_registry (181) = 2,330 new lines,
+dune module list +5; each new file <= 2,000 lines
+(reviewed, max 970). `dune build -j 2 --build-dir
+~/.cache/occx-protocol-r20/build occx/lib/protocol` OK
+(compile sanity only; hard rule until 2026-12-24 07:36
+CST, no network/login/dialogue testing, no debugging,
+no compare/golden execution; TMPDIR/build-dir under
+~/.cache). Only occx/lib/protocol/ touched by this
+track; no commit/push. STUB markers in new modules: 0.
+照抄登记 (copy 1:1 first, masking later; values in code
+only, not in reports): upstream embedded constants,
+plan/mode wire names, display names, truncation
+markers/budgets, envelope wording, and parameter tables
+in these modules are transcribed verbatim (categories
+only).
+
+Gap census this round: filename census again showed
+protocol/history/rollout/state/app-server-protocol
+sources all named in earlier rounds, so census moved to
+pub-fn level -- 643 upstream pub fns in those crates are
+unnamed in this track's modules (many covered under
+other names); round 20 clears four coherent clusters
+whose bodies were genuinely absent:
+- [x] auth.rs + account.rs live bodies: AuthMode wire/
+  Display + has_chatgpt_account/uses_codex_backend,
+  KnownPlan raw/display/workspace, PlanType
+  from_raw_value (ASCII-lowercase + aliases, unknown
+  keeps original) vs serde untagged decode
+  (case-sensitive), account PlanType (serde other, no
+  aliases, default free) + family predicates
+  (native-USD/thread-usage/team/business/education/
+  workspace), KnownPlan/AuthPlanType conversions,
+  ProviderAccount, RefreshTokenFailedError display.
+- [x] legacy_events.rs HasLegacyEvent bodies over wire
+  JSON: user-message flatten (message/text_elements
+  rebasing with placeholder fallback, image/file/local/
+  audio order + trailing-detail trim), agent message
+  parts vs moderation single-event, reasoning raw gate,
+  command/dynamic/collab begin/end (private-tool
+  silence, receiver declines, not_found status,
+  ReasoningEffort default medium), file-change/MCP
+  declines (result wins, duration required, null
+  arguments omitted), TurnItem/item-started/
+  item-completed/EventMsg dispatch.
+- [x] rollout policy.rs: persisted_rollout_item(s)/
+  into_*, should_persist_response_item(_for_memories),
+  persisted_event_msg three-set membership (durable/
+  legacy-only/transient, guardian + sub-agent gates,
+  MCP auth-challenge strip), item-completed legacy
+  keep set vs paginated command/MCP truncation,
+  truncate_mcp_tool_call (256KiB arguments projection,
+  ambiguous-account selector/connector-drop, 64KiB
+  result/error), has_ambiguous_account.
+- [x] history heartbeat.rs + compaction_checkpoint.rs:
+  UserInputOrigin (trigger + exact-single-kind metadata
+  gate), Heartbeat envelope parse (3600-byte size gate
+  with per-line reserve, id/timestamp charset+length
+  bounds, whitespace preservation), checkpoint
+  latest/from_item/is_usable/is_compatible_with
+  (malformed newest stays visible).
+- [x] differential 扫描清单扩充: +28 surfaces in
+  codex_protocol_r20_scan_registry (126 total with
+  r17+r18+r19), mirrored below; verdicts all not-run,
+  each entry names concrete drive input + expected
+  surface. Registration only.
+
+Reuse (iron rule): Codex_json (ococ lib/json.ml shape),
+round-18 truncate_middle_with_marker/serialized_json_
+bytes/truncate_mcp_tool_result/auth-challenge strip,
+Codex_event_payloads call_tool_result shape, scan
+entry/verdict shapes from rounds 17-19. ococ has no
+auth-plan/legacy-fanout/rollout-policy/heartbeat code
+with codex semantics; no dune dependency on the ococ
+library. Module headers note sources. Modelled deltas:
+Duration wire rendering ("0s" default), ExtensionItem
+sleep shape in legacy keep set, Rust Unicode trim vs
+ASCII trim in has_ambiguous_account, JSON-level (not
+typed-record) item/event representation.
+
+### Differential 差异面扫描清单 (round 20 新增 28 条, 只登记不执行)
+
+| 差异面 | 上游来源 | occx 对应模块 | 对拍方法 | 已知版本偏差 |
+|---|---|---|---|---|
+| auth mode wire + backend predicates | protocol/src/auth.rs AuthMode | r20_auth_account | oracle 字节 | none known |
+| auth plan from_raw_value aliases/case | auth.rs PlanType::from_raw_value | r20_auth_account | oracle 字节 | none known |
+| auth plan serde untagged case sensitivity | auth.rs PlanType/KnownPlan | r20_auth_account | oracle 字节 | none known |
+| known plan display names | auth.rs display_name | r20_auth_account | oracle 字节 | none known |
+| account plan family predicates | protocol/src/account.rs | r20_auth_account | oracle 字节 | none known |
+| account plan serde other, no aliases | account.rs PlanType | r20_auth_account | oracle 字节 | none known |
+| auth-to-account plan conversion | account.rs From impls | r20_auth_account | oracle 字节 | none known |
+| refresh token failed display | auth.rs RefreshTokenFailedError | r20_auth_account | oracle 字节 | none known |
+| legacy user message flatten/rebasing | legacy_events.rs + items.rs | r20_legacy_events | golden 文件 | none known |
+| legacy agent message vs moderation | legacy_events.rs | r20_legacy_events | golden 文件 | none known |
+| legacy reasoning raw gate | legacy_events.rs | r20_legacy_events | golden 文件 | none known |
+| legacy command begin/end declines | legacy_events.rs | r20_legacy_events | golden 文件 | duration wire modelled |
+| legacy dynamic tool request/response | legacy_events.rs | r20_legacy_events | golden 文件 | duration wire modelled |
+| legacy collab begin/end matrix | legacy_events.rs | r20_legacy_events | golden 文件 | none known |
+| legacy file-change/MCP declines | legacy_events.rs | r20_legacy_events | golden 文件 | none known |
+| legacy TurnItem/lifecycle dispatch | legacy_events.rs HasLegacyEvent | r20_legacy_events | golden 文件 | none known |
+| legacy web/image/review items | legacy_events.rs | r20_legacy_events | golden 文件 | none known |
+| rollout policy response-item gates | rollout/src/policy.rs | r20_rollout_policy | oracle 字节 | none known |
+| rollout policy event three sets | policy.rs persisted_event_msg | r20_rollout_policy | 状态对比 | none known |
+| rollout policy legacy keep set | policy.rs item-completed | r20_rollout_policy | 状态对比 | sleep shape modelled |
+| rollout policy command truncation | policy.rs | r20_rollout_policy | oracle 字节 | none known |
+| rollout policy MCP arguments projection | policy.rs truncate_mcp_tool_call | r20_rollout_policy | oracle 字节 | none known |
+| rollout policy MCP result/error truncation | policy.rs | r20_rollout_policy | oracle 字节 | none known |
+| rollout policy envelope filter | policy.rs persisted_rollout_item | r20_rollout_policy | 状态对比 | none known |
+| history heartbeat origin | history/src/heartbeat.rs | r20_history_heartbeat | oracle 字节 | none known |
+| history heartbeat envelope bounds | heartbeat.rs parse | r20_history_heartbeat | oracle 字节 | none known |
+| history compaction checkpoint | history/src/compaction_checkpoint.rs | r20_history_heartbeat | 状态对比 | none known |
+| round20 golden suites | auth/account/policy/heartbeat tests | r20 modules | golden 文件 | execution deferred |
+
+Remaining long tail (honest list):
+- Actual execution of the 1,513 registered tests,
+  extractor/round-20 golden suites, goldens/
+  precomputed/SDK/scan registry (126 surfaces) against
+  fixtures, oracle and spawn still deferred (hard
+  rule); bodies + accounting transcribed, verdicts
+  not-run.
+- Pub-fn census remainder: ~600 upstream pub fns in
+  protocol/history/rollout/state/app-server-protocol
+  still unnamed in this track (incl. protocol error.rs
+  helpers, permissions materialize_*, history retained-
+  context method cluster, rollout list/image-fields,
+  state sqlite/telemetry, app-server item_builders/
+  event_mapping/live_thread_projection/thread_history);
+  many are covered under other names -- next rounds
+  should audit cluster by cluster like this one.
+- IDNA table version delta: bidi/Mc 15.0.0 derived,
+  mapping/NFC/joining 15.1.0, pinned idna_adapter 1.2.1 /
+  icu_normalizer 2.2.0 possibly newer.
+- Ryu literals audit vs crate constants, serde error
+  columns, pydantic truncation: modelled/registered,
+  not core-verified.
+- COVER trainer / zstd encoder byte-identity with
+  libzstd still not claimed (candidate order/price
+  cadence modelled).
+- ts_number retype transform not applied to
+  Codex_generated_schema (integrator-owned);
+  bwrap/seatbelt rendering stays sandbox track's;
+  realtime projection + metadata paging bodies stay
+  app-server/state tracks'.
+- Saturating-arithmetic width (63-bit vs 64-bit),
+  Unicode trim/url/chrono, Duration wire, sleep-item
+  shape: modelled deltas noted per round.
+None verified beyond compile sanity (hard rule until
+2026-12-24 07:36 CST).

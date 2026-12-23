@@ -63,7 +63,12 @@
   codex_protocol_r19_turn_metadata
   codex_protocol_r19_extractors_mcp
   codex_protocol_r19_thread_data
-  codex_protocol_r19_scan_registry))
+  codex_protocol_r19_scan_registry
+  codex_protocol_r20_auth_account
+  codex_protocol_r20_legacy_events
+  codex_protocol_r20_rollout_policy
+  codex_protocol_r20_history_heartbeat
+  codex_protocol_r20_scan_registry))
 
 (executable
  (name codex_protocol_selfcheck)
