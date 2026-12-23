@@ -199,13 +199,78 @@ STUBs eliminated this pass: toml_edit multiline/inline/symlink,
 requirements into_toml/try_into, diagnostics span, merge
 normalize_host (4 registered groups).
 
-## Remaining STUBs (registered in module headers)
+## Depth pass 2 (2026-12-23, T1 config, transcription window)
 
-- cloud transport/login/HMAC cache signing: cloud-config/src/{service,bundle_loader,config_server,discovery,cache,chatgpt,backend}.rs (provider+auth wiring; login flows not to be tested in transcription window)
-- gateway_oauth full cross-field validate + endpoint URL validation: model-provider-info/src/gateway_oauth.rs, http-client
-- schema doc descriptions / untagged anyOf: config/src/schema.rs schemars output
-- macOS MDM / Windows namespace / codex_home_symlink: platform-gated, inert on Linux
-- remote thread config gRPC: config/src/thread_config/remote.rs
-- MCP regex matcher syntax: regex_lite vs OCaml Str (config/src/mcp_requirements.rs)
-- network requirements header injections / credential file rules: raw [network] table retained (network track)
-- replaced-table decor recursion in toml_edit preserve_decor: trailing comment only
+All 8 previously registered STUB groups transcribed as decision
+logic / pure engines over injected transport, auth and platform
+callbacks (the sockets, OAuth session manager, keyring and OS FFI
+belong to provider/auth/exec-server tracks upstream too):
+
+- cloud: HMAC-SHA256 signed disk cache (sign/verify, load check
+  order + status wording, staged prepare, publish-if-current),
+  bundle policy revisions/bindings, service retry (5 attempts,
+  backoff, auth-recovery loop) / cache / refresh state machine,
+  backend response + error mapping, ChatGPT eligibility and
+  recovery mapping, OAuth discovery resolution, config-server
+  source identity/cache-namespace/recovery, loader-after-failure,
+  bundle-loader choices, metrics tags; validated_base_url now uses
+  validate_endpoint_url semantics with normalized return.
+- gateway_oauth: full validate() cross-field order/wording,
+  delivery header() encoding, reserved/custom header rules, and
+  codex_http_client validate_endpoint_url /
+  validate_https_endpoint_url over a local endpoint URL parser
+  (origin computation, loopback, userinfo/fragment rejection).
+- schema: schemars annotation rules (integer format/minimum,
+  NonZero, float/double, allOf-$ref + description, unit enums as
+  oneOf, deny_unknown_fields, required), root/definition/variant
+  doc descriptions from upstream core/config.schema.json, union
+  shapes (AskForApproval, GatewayOAuth*, OpenAiDelivery,
+  McpServerEnvVar, FeatureToml anyOf, apps_mcp_path_override),
+  shell-environment-policy allOf-not constraints.
+- platform: macOS managed-preferences forced-only read protocol +
+  base64 TOML parsing, Windows namespace probe decision order +
+  system-dir/registry constants, allowed_symlinked_codex_home.
+- thread remote: protobuf wire codec for
+  codex.thread_config.v1 (all messages, ModelProvider tags 1-24),
+  proto<->domain conversion with parse-error wording, gRPC framing,
+  status-code mapping, 5s grpc-timeout; HTTP/2 call injected.
+- MCP regex: regex_lite -> OCaml Str translator (classes, groups,
+  scoped (?i)/(?s), {m,n}, lazy/possessive, anchors, escapes,
+  backreferences; lookaround rejected as upstream).
+- network/credentials requirements: typed NetworkRequirementsToml
+  incl. header_injections (names-only Debug), legacy/keyed domain
+  composition per requirements_layers/network.rs, canonical domain
+  patterns from network-proxy, credential file rules
+  (constrain_with, credential_files_for_profile, shared-table
+  rename errors), wired into compose_requirements.
+- toml_edit: preserve_decor recursion for table-vs-table
+  replacement (inline entries and section lines).
+
+STUB markers in semantic modules: 0 (surface inventory header
+mention only).  Build sanity only (no tests run, per instruction):
+dune build -j 2 occx/lib/config/codex_config.cma OK
+(OCaml 4.14.1, dune 3.14.0).  Minimal compile fixes registered:
+rec set_value, unused-variable renames, record-type annotations
+for fragment records, exhaustive match in regex flag parsing.
+
+## Remaining long tail (not STUB-registered in code)
+
+- Actual HTTP/OAuth/keyring/HTTP-2 sockets behind the injected
+  callbacks (provider/auth/exec-server tracks); CoreFoundation FFI
+  and Windows owner/ACL checks behind injected probes (platform
+  modules are inert on Linux upstream as well).
+- schema: nested property descriptions, default values,
+  #[schemars(range(..))] validations.
+- regex_lite exact error Display wording; \B and negated class
+  escapes inside [...] rejected by the Str translation;
+  multiline/verbose flag semantics approximated.
+- Full WHATWG URL parsing (IDNA, percent-encode sets) beyond
+  endpoint shapes.
+- Cache timestamps: fractional-second RFC3339 emission; payload
+  reserialization follows serde struct field order.
+- compose_network non-table error source attribution (first
+  layer); domain-field table equality is order-sensitive.
+- toml_edit: dotted assignments inside a replaced section table
+  are dropped; array-of-tables decor not recursed.
+- thread proto: unknown fields dropped on decode; compressed
+  gRPC frames rejected.

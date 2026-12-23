@@ -42,9 +42,10 @@
    preserving sibling decor byte-for-byte, [[skills.config]] /
    [[tool_suggest.disabled_tools]] array-of-tables are edited in place,
    and resolve_symlink_write_paths follows the full symlink chain with
-   cycle detection (utils/path-utils).  Remaining known limit: decor
-   inside a *replaced* table value (upstream preserve_decor recursion
-   for table-vs-table replacement) keeps only the trailing comment. *)
+   cycle detection (utils/path-utils).  preserve_decor recursion
+   (core edit.rs) is transcribed: table-vs-table replacement keeps
+   surviving keys' decor recursively, for inline tables entry by
+   entry and for section tables line by line. *)
 
 module T = Codex_toml
 
@@ -595,6 +596,175 @@ let try_ancestor_remove text path =
                       true ))))
     (proper_prefixes path)
 
+(* ---------- preserve_decor recursion (core edit.rs) ----------
+   Table-vs-table replacement keeps each surviving key's decor
+   (leaf/dotted spacing, key spelling, trailing comment) and
+   recurses into nested tables; value-vs-value keeps the value
+   decor.  Here: inline tables recurse entry by entry, section
+   tables recurse line by line. *)
+
+let rec preserve_decor_value existing_text value =
+  let t = trim existing_text in
+  match value with
+  | T.Table entries
+    when String.length t >= 2 && t.[0] = '{'
+         && t.[String.length t - 1] = '}' ->
+      let inner = String.sub t 1 (String.length t - 2) in
+      let existing_entries =
+        List.filter_map
+          (fun (a, b) ->
+            let entry = String.sub inner a (b - a) in
+            match split_assignment (trim entry) with
+            | Some ([ key ], _, _) -> Some (key, entry)
+            | _ -> None)
+          (top_level_spans inner)
+      in
+      if entries = [] then "{}"
+      else
+        let rendered =
+          List.map
+            (fun (key, new_value) ->
+              match List.assoc_opt key existing_entries with
+              | None -> key_to_string key ^ " = " ^ T.value_to_string new_value
+              | Some entry -> (
+                  match String.index_opt entry '=' with
+                  | None ->
+                      key_to_string key ^ " = "
+                      ^ T.value_to_string new_value
+                  | Some eq ->
+                      let prefix = String.sub entry 0 (eq + 1) in
+                      let rest =
+                        String.sub entry (eq + 1)
+                          (String.length entry - eq - 1)
+                      in
+                      let lead_len =
+                        let rec count i =
+                          if i < String.length rest && rest.[i] = ' '
+                          then count (i + 1)
+                          else i
+                        in
+                        count 0
+                      in
+                      let old_value_text =
+                        trim
+                          (String.sub rest lead_len
+                             (String.length rest - lead_len))
+                      in
+                      trim prefix ^ " "
+                      ^ preserve_decor_value old_value_text new_value))
+            entries
+        in
+        "{ " ^ String.concat ", " rendered ^ " }"
+  | T.Array values when String.length t >= 2 && t.[0] = '[' ->
+      (* array decor: elementwise recursion when lengths match *)
+      let inner = String.sub t 1 (String.length t - 2) in
+      let existing =
+        List.map
+          (fun (a, b) -> trim (String.sub inner a (b - a)))
+          (top_level_spans inner)
+      in
+      if List.length existing = List.length values && values <> [] then
+        "[ "
+        ^ String.concat ", "
+            (List.map2 preserve_decor_value existing values)
+        ^ " ]"
+      else T.value_to_string value
+  | _ -> T.value_to_string value
+
+(* Replace the [path] section table with [entries], preserving
+   surviving keys' line decor and comments (preserve_decor for
+   TomlItem::Table).  Returns None when no such section. *)
+let rec replace_section_table text path entries =
+  let lines = split_lines text in
+  let secs = sections lines in
+  match find_section secs path with
+  | None -> None
+  | Some sec ->
+      let arr = Array.of_list lines in
+      let kept = ref [] in
+      let seen = ref [] in
+      let i = ref sec.start_idx in
+      while !i < sec.end_idx do
+        let line = arr.(!i) in
+        match split_assignment line with
+        | Some ([ key ], _value_text, comment) -> (
+            let last = assignment_end_line lines !i in
+            match List.assoc_opt key entries with
+            | Some (T.Table _sub_entries)
+              when find_section secs (path @ [ key ]) <> None ->
+                (* nested section handled below; drop inline line *)
+                seen := key :: !seen;
+                i := last + 1
+            | Some new_value ->
+                seen := key :: !seen;
+                let span_text =
+                  List.filteri (fun j _ -> j >= !i && j <= last) lines
+                  |> String.concat "\n"
+                in
+                let old_value_text =
+                  match String.index_opt span_text '=' with
+                  | Some eq ->
+                      trim
+                        (String.sub span_text (eq + 1)
+                           (String.length span_text - eq - 1))
+                  | None -> ""
+                in
+                let key_prefix =
+                  match String.index_opt line '=' with
+                  | Some eq -> String.sub line 0 (eq + 1)
+                  | None -> key_to_string key ^ " ="
+                in
+                kept :=
+                  (key_prefix ^ " "
+                  ^ preserve_decor_value old_value_text new_value
+                  ^ comment)
+                  :: !kept;
+                i := last + 1
+            | None ->
+                (* key removed by replacement: drop its span *)
+                i := last + 1)
+        | Some _ ->
+            (* dotted assignment: keep only if its head key survives
+               as a table entry rendered elsewhere; upstream table
+               replacement drops it *)
+            i := assignment_end_line lines !i + 1
+        | None ->
+            kept := line :: !kept;
+            incr i
+      done;
+      let additions =
+        List.filter_map
+          (fun (key, value) ->
+            if List.mem key !seen then None
+            else
+              match value with
+              | T.Table _sub_entries
+                when find_section secs (path @ [ key ]) <> None ->
+                  None (* recursed below *)
+              | _ -> Some (assignment_line key value ""))
+          entries
+      in
+      let body = List.rev !kept @ additions in
+      let new_lines =
+        List.filteri (fun j _ -> j < sec.start_idx) lines
+        @ body
+        @ List.filteri (fun j _ -> j >= sec.end_idx) lines
+      in
+      let text = join_lines new_lines in
+      (* recurse into surviving nested sections *)
+      let text =
+        List.fold_left
+          (fun text (key, value) ->
+            match value with
+            | T.Table sub_entries -> (
+                match replace_section_table text (path @ [ key ]) sub_entries with
+                | Some replaced -> replaced
+                | None -> text)
+            | _ -> text)
+          text entries
+      in
+      Some text
+
 (* ---------- core edit operations (pure, on document text) ---------- *)
 
 (* Set [path] (full key path, length >= 1) to [value].  Returns
@@ -603,7 +773,18 @@ let try_ancestor_remove text path =
    (upstream decor preservation).  Missing key in an existing section:
    append at the section end.  Missing section: append header + key at
    document end (implicit parents, as toml_edit). *)
-let set_value text path value =
+let rec set_value text path value =
+  match path with
+  | [] -> (text, false)
+  | _ -> (
+      match value with
+      | T.Table entries -> (
+          match replace_section_table text path entries with
+          | Some replaced -> (replaced, replaced <> text)
+          | None -> set_value_assignment text path value)
+      | _ -> set_value_assignment text path value)
+
+and set_value_assignment text path value =
   match path with
   | [] -> (text, false)
   | _ ->
@@ -651,8 +832,23 @@ let set_value text path value =
           let key_text =
             String.concat "." (List.map key_to_string kp)
           in
+          let last0 = assignment_end_line lines idx in
+          let span_text =
+            List.filteri (fun j _ -> j >= idx && j <= last0) lines
+            |> String.concat "\n"
+          in
+          let old_value_text =
+            match String.index_opt span_text '=' with
+            | Some eq ->
+                trim
+                  (String.sub span_text (eq + 1)
+                     (String.length span_text - eq - 1))
+            | None -> ""
+          in
           let new_line =
-            key_text ^ " = " ^ T.value_to_string value ^ comment
+            key_text ^ " = "
+            ^ preserve_decor_value old_value_text value
+            ^ comment
           in
           let last = assignment_end_line lines idx in
           if last = idx && new_line = arr.(idx) then (text, false)

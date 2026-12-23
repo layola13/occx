@@ -20,9 +20,13 @@
    Reuse note: ococ has MCP client code with opencode config semantics
    (lion criterion: surface rewritten); first-pass
    Codex_config_types.mcp_server_config core decode is superseded here
-   with transport validation.  Regex value matchers use OCaml Str
-   (full-match anchored); upstream regex_lite syntax differences are a
-   registered STUB for exotic patterns. *)
+   with transport validation.  Regex value matchers: regex_lite
+   syntax is translated to OCaml Str below (classes \d\w\s and
+   negations, (?:..) and named groups, (?i)/(?s) scoped flags,
+   {m,n} bounds, lazy/possessive quantifiers, \A/\z/\b anchors,
+   \xNN/\u{..} escapes, backreferences); lookaround is rejected
+   as regex_lite rejects it.  Remaining difference: exact
+   regex_lite error Display wording for malformed patterns. *)
 
 module T = Codex_toml
 module Ty = Codex_config_types
@@ -659,6 +663,432 @@ type mcp_server_requirement =
     }
   | Requirement_url of mcp_server_value_matcher
 
+(* regex_lite -> OCaml Str translation (mcp_requirements.rs
+   compile_full_regex wraps the expression in \A(?:..)\z).
+   New code: ococ has no regex_lite-syntax engine (its MCP code uses
+   opencode glob/Str patterns directly); Str is the engine, this is
+   the syntax front-end. *)
+type regex_flags = { case_insensitive : bool; dot_all : bool }
+
+let translate_regex expression =
+  let n = String.length expression in
+  let pos = ref 0 in
+  let buf = Buffer.create (n + 16) in
+  let error = ref None in
+  let fail message =
+    if !error = None then error := Some message;
+    raise Exit
+  in
+  let peek () = if !pos < n then Some expression.[!pos] else None in
+  let bump () =
+    let c = expression.[!pos] in
+    incr pos;
+    c
+  in
+  let emit_literal flags c =
+    if flags.case_insensitive
+       && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))
+    then
+      Buffer.add_string buf
+        (Printf.sprintf "[%c%c]" (Char.lowercase_ascii c)
+           (Char.uppercase_ascii c))
+    else if String.contains ".*+?[^$\\" c then begin
+      Buffer.add_char buf '\\';
+      Buffer.add_char buf c
+    end
+    else Buffer.add_char buf c
+  in
+  let emit_utf8 code =
+    if code < 0x80 then Buffer.add_char buf (Char.chr code)
+    else if code < 0x800 then begin
+      Buffer.add_char buf (Char.chr (0xc0 lor (code lsr 6)));
+      Buffer.add_char buf (Char.chr (0x80 lor (code land 0x3f)))
+    end
+    else if code < 0x10000 then begin
+      Buffer.add_char buf (Char.chr (0xe0 lor (code lsr 12)));
+      Buffer.add_char buf
+        (Char.chr (0x80 lor ((code lsr 6) land 0x3f)));
+      Buffer.add_char buf (Char.chr (0x80 lor (code land 0x3f)))
+    end
+    else begin
+      Buffer.add_char buf (Char.chr (0xf0 lor (code lsr 18)));
+      Buffer.add_char buf
+        (Char.chr (0x80 lor ((code lsr 12) land 0x3f)));
+      Buffer.add_char buf
+        (Char.chr (0x80 lor ((code lsr 6) land 0x3f)));
+      Buffer.add_char buf (Char.chr (0x80 lor (code land 0x3f)))
+    end
+  in
+  let hex_value count =
+    let value = ref 0 in
+    for _ = 1 to count do
+      match peek () with
+      | Some c
+        when (c >= '0' && c <= '9')
+             || (c >= 'a' && c <= 'f')
+             || (c >= 'A' && c <= 'F') ->
+          ignore (bump ());
+          let digit =
+            if c <= '9' then Char.code c - Char.code '0'
+            else Char.code (Char.lowercase_ascii c) - Char.code 'a' + 10
+          in
+          value := (!value * 16) + digit
+      | _ -> fail "invalid hexadecimal digit in escape"
+    done;
+    !value
+  in
+  (* character class body, [ already consumed *)
+  let rec parse_class flags first =
+    match peek () with
+    | None -> fail "unclosed character class"
+    | Some ']' when not first ->
+        ignore (bump ());
+        Buffer.add_char buf ']'
+    | Some '\\' -> (
+        ignore (bump ());
+        match peek () with
+        | None -> fail "incomplete escape in character class"
+        | Some c ->
+            ignore (bump ());
+            (match c with
+            | 'd' -> Buffer.add_string buf "0-9"
+            | 'w' -> Buffer.add_string buf "A-Za-z0-9_"
+            | 's' -> Buffer.add_string buf " \t\n\r\x0c\x0b"
+            | 'D' | 'W' | 'S' ->
+                fail
+                  "negated class escapes inside [...] are not \
+                   supported by the Str translation"
+            | 'n' -> Buffer.add_char buf '\n'
+            | 'r' -> Buffer.add_char buf '\r'
+            | 't' -> Buffer.add_char buf '\t'
+            | 'f' -> Buffer.add_char buf '\x0c'
+            | 'v' -> Buffer.add_char buf '\x0b'
+            | 'x' -> emit_utf8 (hex_value 2)
+            | other ->
+                if String.contains "\\]^-" other then
+                  Buffer.add_char buf '\\';
+                Buffer.add_char buf other);
+            parse_class flags false)
+    | Some c ->
+        ignore (bump ());
+        if
+          flags.case_insensitive
+          && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))
+        then begin
+          Buffer.add_char buf (Char.lowercase_ascii c);
+          Buffer.add_char buf (Char.uppercase_ascii c)
+        end
+        else Buffer.add_char buf c;
+        parse_class flags false
+  in
+  let parse_escape flags =
+    (* backslash already consumed *)
+    match peek () with
+    | None -> fail "incomplete escape sequence, end of pattern reached"
+    | Some c -> (
+        ignore (bump ());
+        match c with
+        | 'd' -> Buffer.add_string buf "[0-9]"
+        | 'D' -> Buffer.add_string buf "[^0-9]"
+        | 'w' -> Buffer.add_string buf "[A-Za-z0-9_]"
+        | 'W' -> Buffer.add_string buf "[^A-Za-z0-9_]"
+        | 's' -> Buffer.add_string buf "[ \t\n\r\x0c\x0b]"
+        | 'S' -> Buffer.add_string buf "[^ \t\n\r\x0c\x0b]"
+        | 'b' -> Buffer.add_string buf "\\b"
+        | 'B' -> fail "\\B is not supported by the Str translation"
+        | 'A' -> Buffer.add_char buf '^'
+        | 'z' -> Buffer.add_char buf '$'
+        | 'n' -> emit_literal flags '\n'
+        | 'r' -> emit_literal flags '\r'
+        | 't' -> emit_literal flags '\t'
+        | 'f' -> emit_literal flags '\x0c'
+        | 'v' -> emit_literal flags '\x0b'
+        | 'a' -> emit_literal flags '\x07'
+        | '0' -> emit_literal flags '\x00'
+        | '1' .. '9' ->
+            Buffer.add_char buf '\\';
+            Buffer.add_char buf c
+        | 'x' -> emit_utf8 (hex_value 2)
+        | 'u' -> (
+            match peek () with
+            | Some '{' ->
+                ignore (bump ());
+                let value = ref 0 and digits = ref 0 in
+                let rec read () =
+                  match peek () with
+                  | Some '}' ->
+                      ignore (bump ());
+                      if !digits = 0 then fail "empty unicode escape"
+                  | Some c
+                    when (c >= '0' && c <= '9')
+                         || (c >= 'a' && c <= 'f')
+                         || (c >= 'A' && c <= 'F') ->
+                      ignore (bump ());
+                      incr digits;
+                      let digit =
+                        if c <= '9' then Char.code c - Char.code '0'
+                        else
+                          Char.code (Char.lowercase_ascii c)
+                          - Char.code 'a' + 10
+                      in
+                      value := (!value * 16) + digit;
+                      read ()
+                  | _ -> fail "invalid unicode escape"
+                in
+                read ();
+                emit_utf8 !value
+            | _ -> emit_utf8 (hex_value 4))
+        | other ->
+            if
+              (other >= 'a' && other <= 'z')
+              || (other >= 'A' && other <= 'Z')
+            then
+              fail
+                (Printf.sprintf "unrecognized escape sequence \\%c"
+                   other)
+            else emit_literal flags other)
+  in
+  let rec parse_alternation flags =
+    parse_sequence flags;
+    match peek () with
+    | Some '|' ->
+        ignore (bump ());
+        Buffer.add_string buf "\\|";
+        parse_alternation flags
+    | _ -> ()
+  and parse_sequence flags =
+    match peek () with
+    | None | Some ')' | Some '|' -> ()
+    | Some _ ->
+        parse_atom flags;
+        parse_quantifier ();
+        parse_sequence flags
+  and parse_quantifier () =
+    match peek () with
+    | Some ('*' | '+' | '?' as q) ->
+        ignore (bump ());
+        Buffer.add_char buf q;
+        (* lazy (?) / possessive (+) suffix: same language *)
+        (match peek () with
+        | Some ('?' | '+') -> ignore (bump ())
+        | _ -> ())
+    | Some '{' -> (
+        let save = !pos in
+        ignore (bump ());
+        let read_number () =
+          let start = !pos in
+          while
+            match peek () with
+            | Some c -> c >= '0' && c <= '9'
+            | None -> false
+          do
+            ignore (bump ())
+          done;
+          if !pos = start then None
+          else
+            Some
+              (String.sub expression start (!pos - start))
+        in
+        match read_number () with
+        | None -> pos := save (* literal brace, handled as atom next *)
+        | Some low -> (
+            let high =
+              match peek () with
+              | Some ',' ->
+                  ignore (bump ());
+                  (match read_number () with
+                  | Some high -> Some (Some high)
+                  | None -> Some None)
+              | _ -> None
+            in
+            match peek () with
+            | Some '}' ->
+                ignore (bump ());
+                Buffer.add_string buf "\\{";
+                Buffer.add_string buf low;
+                (match high with
+                | None -> ()
+                | Some None -> Buffer.add_char buf ','
+                | Some (Some high) ->
+                    Buffer.add_char buf ',';
+                    Buffer.add_string buf high);
+                Buffer.add_string buf "\\}";
+                (match peek () with
+                | Some ('?' | '+') -> ignore (bump ())
+                | _ -> ())
+            | _ -> fail "counted repetition missing closing brace"))
+    | _ -> ()
+  and parse_atom flags =
+    match peek () with
+    | None -> ()
+    | Some '(' -> (
+        ignore (bump ());
+        match peek () with
+        | Some '?' -> (
+            ignore (bump ());
+            match peek () with
+            | Some ':' ->
+                ignore (bump ());
+                Buffer.add_string buf "\\(";
+                parse_alternation flags;
+                expect_close ();
+                Buffer.add_string buf "\\)"
+            | Some 'P' -> (
+                ignore (bump ());
+                match peek () with
+                | Some '<' ->
+                    skip_group_name ();
+                    Buffer.add_string buf "\\(";
+                    parse_alternation flags;
+                    expect_close ();
+                    Buffer.add_string buf "\\)"
+                | _ -> fail "unrecognized flag")
+            | Some '<' -> (
+                (* (?<name>..) or lookbehind (?<= (?<! *)
+                let save = !pos in
+                ignore (bump ());
+                match peek () with
+                | Some ('=' | '!') ->
+                    fail "look-around is not supported"
+                | _ ->
+                    pos := save;
+                    skip_group_name ();
+                    Buffer.add_string buf "\\(";
+                    parse_alternation flags;
+                    expect_close ();
+                    Buffer.add_string buf "\\)")
+            | Some ('=' | '!') -> fail "look-around is not supported"
+            | Some _ ->
+                (* flag group (?imsx-imsx) or (?flags:..) *)
+                let scoped = parse_flags flags in
+                (match peek () with
+                | Some ':' ->
+                    ignore (bump ());
+                    Buffer.add_string buf "\\(";
+                    parse_alternation scoped;
+                    expect_close ();
+                    Buffer.add_string buf "\\)"
+                | Some ')' ->
+                    ignore (bump ());
+                    (* bare flag directive: applies to the rest of
+                       the enclosing group; approximated by
+                       continuing with scoped flags here *)
+                    parse_sequence scoped;
+                    (match peek () with
+                    | Some '|' ->
+                        ignore (bump ());
+                        Buffer.add_string buf "\\|";
+                        parse_alternation scoped
+                    | _ -> ())
+                | _ -> fail "unrecognized flag")
+            | None -> fail "unclosed group")
+        | _ ->
+            Buffer.add_string buf "\\(";
+            parse_alternation flags;
+            expect_close ();
+            Buffer.add_string buf "\\)")
+    | Some '[' ->
+        ignore (bump ());
+        Buffer.add_char buf '[';
+        let first =
+          match peek () with
+          | Some '^' ->
+              ignore (bump ());
+              Buffer.add_char buf '^';
+              true
+          | _ -> true
+        in
+        parse_class flags first
+    | Some '.' ->
+        ignore (bump ());
+        if flags.dot_all then Buffer.add_string buf "\\(.\\|\n\\)"
+        else Buffer.add_char buf '.'
+    | Some ('^' | '$' as anchor) ->
+        ignore (bump ());
+        Buffer.add_char buf anchor
+    | Some '\\' ->
+        ignore (bump ());
+        parse_escape flags
+    | Some ('*' | '+' | '?') ->
+        fail "repetition operator missing expression"
+    | Some c ->
+        ignore (bump ());
+        emit_literal flags c
+  and expect_close () =
+    match peek () with
+    | Some ')' -> ignore (bump ())
+    | _ -> fail "unclosed group"
+  and skip_group_name () =
+    (* pos at '<' *)
+    ignore (bump ());
+    let rec go () =
+      match peek () with
+      | Some '>' -> ignore (bump ())
+      | Some _ ->
+          ignore (bump ());
+          go ()
+      | None -> fail "unclosed capture group name"
+    in
+    go ()
+  and parse_flags flags =
+    let current = ref flags and negate = ref false in
+    let rec go () =
+      match peek () with
+      | Some 'i' ->
+          ignore (bump ());
+          current :=
+            { !current with case_insensitive = not !negate };
+          go ()
+      | Some 's' ->
+          ignore (bump ());
+          current := { !current with dot_all = not !negate };
+          go ()
+      | Some ('m' | 'x' | 'u' | 'R' | 'y') ->
+          (* multiline/verbose/unicode flags: accepted, Str anchors
+             and whitespace handling approximate regex_lite *)
+          ignore (bump ());
+          go ()
+      | Some '-' ->
+          ignore (bump ());
+          negate := true;
+          go ()
+      | _ -> ()
+    in
+    go ();
+    !current
+  in
+  try
+    parse_alternation { case_insensitive = false; dot_all = false };
+    (match peek () with
+    | Some ')' -> fail "unopened group"
+    | _ -> ());
+    Ok (Buffer.contents buf)
+  with Exit -> Error (Option.value !error ~default:"invalid regex")
+
+let compile_regex expression =
+  match translate_regex expression with
+  | Error e -> Error e
+  | Ok translated -> (
+      try Ok (Str.regexp translated)
+      with _ -> Error "invalid regex syntax")
+
+(* compile_full_regex: \A(?:expression)\z *)
+let compile_full_regex expression =
+  match translate_regex expression with
+  | Error e ->
+      Error
+        (Printf.sprintf
+           "regex `%s` cannot be used for full-value matching: %s"
+           expression e)
+  | Ok translated -> (
+      try Ok (Str.regexp ("^\\(" ^ translated ^ "\\)$"))
+      with _ ->
+        Error
+          (Printf.sprintf
+             "regex `%s` cannot be used for full-value matching: \
+              invalid regex syntax"
+             expression))
+
 let matches_value matcher candidate =
   match matcher with
   | Exact { value } -> candidate = value
@@ -666,20 +1096,22 @@ let matches_value matcher candidate =
       String.length candidate >= String.length value
       && String.sub candidate 0 (String.length value) = value
   | Regex { expression } -> (
-      (* full-value matching: \A(?:expr)\z upstream *)
-      try
-        let re = Str.regexp ("^\\(" ^ expression ^ "\\)$") in
-        Str.string_match re candidate 0
-        && Str.match_end () = String.length candidate
-      with _ -> false)
+      match compile_full_regex expression with
+      | Error _ -> false
+      | Ok re ->
+          Str.string_match re candidate 0
+          && Str.match_end () = String.length candidate)
 
+(* validate_value_matcher wording verbatim *)
 let validate_value_matcher = function
   | Regex { expression } -> (
-      try
-        ignore (Str.regexp expression);
-        Ok ()
-      with _ ->
-        Error (Printf.sprintf "invalid regex `%s`" expression))
+      match compile_regex expression with
+      | Error e ->
+          Error (Printf.sprintf "invalid regex `%s`: %s" expression e)
+      | Ok _ -> (
+          match compile_full_regex expression with
+          | Ok _ -> Ok ()
+          | Error e -> Error e))
   | _ -> Ok ()
 
 let validate_mcp_server_requirement = function

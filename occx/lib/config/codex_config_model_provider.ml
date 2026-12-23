@@ -34,11 +34,21 @@
    provider track; the pure inputs (header pairs, retry config,
    residency header) are transcribed here.
 
-   STUB: gateway_oauth full validate() cross-field wording beyond the
-   conflict/reserved-header rules below, and endpoint-URL validation
-   (codex_http_client::validate_endpoint_url, http-client crate) --
-   approximated by scheme/host presence; both registered for the
-   provider-track depth pass. *)
+   Depth pass: gateway_oauth validate() transcribed in full
+   (gateway_oauth.rs: AWS combination, base_url requirement, endpoint
+   validation of every OAuth URL, client_id/redirect_port, same-origin
+   rule for model_catalog_url/usage_url, openai_delivery preconditions,
+   Authorization conflict, GCP conflict, duplicate http/env headers),
+   delivery header() encoding, and
+   codex_http_client::validate_endpoint_url /
+   validate_https_endpoint_url (http-client/src/lib.rs) over a local
+   URL parser with url-crate normalization for the endpoint shapes
+   config accepts (scheme/host lowercasing, default-port elision,
+   origin computation, userinfo/fragment rejection).  Full WHATWG
+   URL parsing (IDNA, percent-encode sets) stays with the provider
+   track's transport; no ococ URL parser is reusable here -- ococ
+   lib/mcp_remote.ml et al. parse opencode MCP endpoints with
+   different acceptance rules. *)
 
 module T = Codex_toml
 
@@ -741,6 +751,303 @@ let supports_cyber_access_programs p ~provider_id =
   | Some { cyber_access_programs = Some v; _ } -> v
   | _ -> provider_id = openai_provider_id
 
+
+(* ---------- endpoint URL validation (http-client/src/lib.rs) ---------- *)
+
+type endpoint_url = {
+  scheme : string;
+  host : string; (* lowercased; IPv6 without brackets *)
+  is_ipv6 : bool;
+  port : int option; (* explicit non-default port only, as url::Url *)
+  username : string;
+  password : string option;
+  path : string;
+  query : string option;
+  fragment : string option;
+}
+
+let endpoint_default_port = function
+  | "http" | "ws" -> Some 80
+  | "https" | "wss" -> Some 443
+  | "ftp" -> Some 21
+  | _ -> None
+
+let parse_ipv4 host =
+  match String.split_on_char '.' host with
+  | [ a; b; c; d ] ->
+      let part s =
+        s <> ""
+        && String.for_all (fun ch -> ch >= '0' && ch <= '9') s
+        && (match int_of_string_opt s with
+           | Some n -> n <= 255
+           | None -> false)
+      in
+      if List.for_all part [ a; b; c; d ] then
+        Some
+          (String.concat "."
+             (List.map
+                (fun s -> string_of_int (int_of_string s))
+                [ a; b; c; d ]))
+      else None
+  | _ -> None
+
+let is_ipv6_text host =
+  String.contains host ':'
+  && String.for_all
+       (fun ch ->
+         (ch >= '0' && ch <= '9')
+         || (ch >= 'a' && ch <= 'f')
+         || (ch >= 'A' && ch <= 'F')
+         || ch = ':' || ch = '.' || ch = '%')
+       host
+
+(* url::Url::parse subset for endpoint URLs.  Errors collapse to the
+   upstream "invalid {field} URL" at the validate layer. *)
+let parse_endpoint_url value =
+  let n = String.length value in
+  let has_bad_char =
+    String.exists (fun c -> c <= ' ' || c = '\x7f') value
+  in
+  if has_bad_char || n = 0 then Error ()
+  else
+    match String.index_opt value ':' with
+    | None -> Error ()
+    | Some colon -> (
+        let scheme_raw = String.sub value 0 colon in
+        let scheme_ok =
+          scheme_raw <> ""
+          && scheme_raw.[0] >= 'a'
+          && ((scheme_raw.[0] >= 'a' && scheme_raw.[0] <= 'z')
+              || (scheme_raw.[0] >= 'A' && scheme_raw.[0] <= 'Z'))
+          && String.for_all
+               (fun c ->
+                 (c >= 'a' && c <= 'z')
+                 || (c >= 'A' && c <= 'Z')
+                 || (c >= '0' && c <= '9')
+                 || c = '+' || c = '-' || c = '.')
+               scheme_raw
+        in
+        if not scheme_ok then Error ()
+        else
+          let scheme = String.lowercase_ascii scheme_raw in
+          let rest = String.sub value (colon + 1) (n - colon - 1) in
+          if
+            not
+              (String.length rest >= 2
+              && String.sub rest 0 2 = "//")
+          then Error ()
+          else
+            let after = String.sub rest 2 (String.length rest - 2) in
+            let authority_end =
+              let rec find i =
+                if i >= String.length after then String.length after
+                else
+                  match after.[i] with
+                  | '/' | '?' | '#' -> i
+                  | _ -> find (i + 1)
+              in
+              find 0
+            in
+            let authority = String.sub after 0 authority_end in
+            let tail =
+              String.sub after authority_end
+                (String.length after - authority_end)
+            in
+            let userinfo, host_port =
+              match String.rindex_opt authority '@' with
+              | None -> (None, authority)
+              | Some at ->
+                  ( Some (String.sub authority 0 at),
+                    String.sub authority (at + 1)
+                      (String.length authority - at - 1) )
+            in
+            let username, password =
+              match userinfo with
+              | None -> ("", None)
+              | Some ui -> (
+                  match String.index_opt ui ':' with
+                  | None -> (ui, None)
+                  | Some i ->
+                      ( String.sub ui 0 i,
+                        Some
+                          (String.sub ui (i + 1)
+                             (String.length ui - i - 1)) ))
+            in
+            let host_port_result =
+              if host_port <> "" && host_port.[0] = '[' then
+                match String.index_opt host_port ']' with
+                | None -> Error ()
+                | Some close ->
+                    let host = String.sub host_port 1 (close - 1) in
+                    let rest =
+                      String.sub host_port (close + 1)
+                        (String.length host_port - close - 1)
+                    in
+                    if not (is_ipv6_text host) then Error ()
+                    else if rest = "" then
+                      Ok (String.lowercase_ascii host, true, None)
+                    else if rest.[0] = ':' then
+                      let port_text =
+                        String.sub rest 1 (String.length rest - 1)
+                      in
+                      if port_text = "" then
+                        Ok (String.lowercase_ascii host, true, None)
+                      else
+                        match int_of_string_opt port_text with
+                        | Some port when port <= 65535 ->
+                            Ok
+                              ( String.lowercase_ascii host,
+                                true,
+                                Some port )
+                        | _ -> Error ()
+                    else Error ()
+              else
+                let host, port =
+                  match String.rindex_opt host_port ':' with
+                  | None -> (host_port, None)
+                  | Some i ->
+                      let port_text =
+                        String.sub host_port (i + 1)
+                          (String.length host_port - i - 1)
+                      in
+                      if port_text = "" then
+                        (String.sub host_port 0 i, None)
+                      else
+                        ( String.sub host_port 0 i,
+                          int_of_string_opt port_text )
+                in
+                if
+                  host = ""
+                  || String.exists
+                       (fun c ->
+                         c = '[' || c = ']' || c = '\\' || c = '^'
+                         || c = '|' || c = '<' || c = '>' || c = '"')
+                       host
+                then Error ()
+                else
+                  match
+                    ( String.rindex_opt host_port ':',
+                      port )
+                  with
+                  | Some _, None
+                    when String.length host_port > 0
+                         && host_port.[String.length host_port - 1] <> ':'
+                    ->
+                      Error ()
+                  | _, Some port when port > 65535 -> Error ()
+                  | _ ->
+                      let host =
+                        match parse_ipv4 host with
+                        | Some ipv4 -> ipv4
+                        | None -> String.lowercase_ascii host
+                      in
+                      Ok (host, false, port)
+            in
+            match host_port_result with
+            | Error () -> Error ()
+            | Ok (host, is_ipv6, port) ->
+                let port =
+                  match (port, endpoint_default_port scheme) with
+                  | Some p, Some d when p = d -> None
+                  | p, _ -> p
+                in
+                let path, query, fragment =
+                  let fragment, before_fragment =
+                    match String.index_opt tail '#' with
+                    | None -> (None, tail)
+                    | Some i ->
+                        ( Some
+                            (String.sub tail (i + 1)
+                               (String.length tail - i - 1)),
+                          String.sub tail 0 i )
+                  in
+                  match String.index_opt before_fragment '?' with
+                  | None ->
+                      ( (if before_fragment = "" then "/"
+                         else before_fragment),
+                        None,
+                        fragment )
+                  | Some i ->
+                      ( (let p = String.sub before_fragment 0 i in
+                         if p = "" then "/" else p),
+                        Some
+                          (String.sub before_fragment (i + 1)
+                             (String.length before_fragment - i - 1)),
+                        fragment )
+                in
+                Ok
+                  {
+                    scheme;
+                    host;
+                    is_ipv6;
+                    port;
+                    username;
+                    password;
+                    path;
+                    query;
+                    fragment;
+                  })
+
+let endpoint_url_to_string url =
+  let authority =
+    (if url.username = "" && url.password = None then ""
+     else
+       url.username
+       ^ (match url.password with
+         | None -> ""
+         | Some password -> ":" ^ password)
+       ^ "@")
+    ^ (if url.is_ipv6 then "[" ^ url.host ^ "]" else url.host)
+    ^ match url.port with None -> "" | Some port -> ":" ^ string_of_int port
+  in
+  url.scheme ^ "://" ^ authority ^ url.path
+  ^ (match url.query with None -> "" | Some q -> "?" ^ q)
+  ^ match url.fragment with None -> "" | Some f -> "#" ^ f
+
+(* url::Url::origin serialization for tuple origins *)
+let endpoint_origin url =
+  url.scheme ^ "://"
+  ^ (if url.is_ipv6 then "[" ^ url.host ^ "]" else url.host)
+  ^ match url.port with None -> "" | Some port -> ":" ^ string_of_int port
+
+let endpoint_is_loopback url =
+  if url.is_ipv6 then
+    url.host = "::1" || url.host = "0:0:0:0:0:0:0:1"
+  else
+    String.lowercase_ascii url.host = "localhost"
+    ||
+    match parse_ipv4 url.host with
+    | Some ipv4 -> String.sub ipv4 0 4 = "127."
+    | None -> false
+
+(* validate_endpoint_url (http-client/src/lib.rs), wording verbatim;
+   errors never include the URL. *)
+let validate_endpoint_url value field =
+  match parse_endpoint_url value with
+  | Error () -> Error (Printf.sprintf "invalid %s URL" field)
+  | Ok url ->
+      if
+        url.host = "" || url.username <> "" || url.password <> None
+        || url.fragment <> None
+        || not
+             (url.scheme = "https"
+             || (url.scheme = "http" && endpoint_is_loopback url))
+      then
+        Error
+          (Printf.sprintf
+             "%s must use HTTPS (or loopback HTTP), without userinfo or \
+              a fragment"
+             field)
+      else Ok url
+
+let validate_https_endpoint_url value field =
+  match validate_endpoint_url value field with
+  | Ok url when url.scheme = "https" -> Ok url
+  | _ ->
+      Error
+        (Printf.sprintf
+           "%s URLs must use HTTPS without userinfo or fragments" field)
+
 (* ---------- validation (wording verbatim) ---------- *)
 
 let validate_credential_export (c : credential_export_config) field =
@@ -781,41 +1088,266 @@ let reserved_gateway_oauth_headers =
 let reserved_gateway_oauth_header_prefixes =
   [ "x-codex-"; "x-openai-"; "sec-websocket-" ]
 
-let validate_gateway_delivery = function
-  | Header { name; _ } ->
-      let lower = String.lowercase_ascii name in
-      if
-        List.mem lower reserved_gateway_oauth_headers
-        || List.exists
-             (fun prefix ->
-               String.length lower >= String.length prefix
-               && String.sub lower 0 (String.length prefix) = prefix)
-             reserved_gateway_oauth_header_prefixes
-      then
-        Error
-          "gateway_oauth.delivery uses a reserved header. Choose a custom \
-           header accepted by your gateway"
-      else Ok ()
-  | Cookie _ -> Ok ()
+(* gateway_oauth.rs delivery/header rules *)
+let is_token value =
+  value <> ""
+  && String.for_all
+       (fun c ->
+         (c >= 'a' && c <= 'z')
+         || (c >= 'A' && c <= 'Z')
+         || (c >= '0' && c <= '9')
+         || String.contains "!#$%&'*+-.^_`|~" c)
+       value
+
+(* http::header::HeaderName: token, stored lowercase *)
+let custom_header name =
+  if not (is_token name) then
+    Error "needs a valid HTTP header name, such as X-Gateway-Auth"
+  else
+    let lower = String.lowercase_ascii name in
+    if
+      List.mem lower reserved_gateway_oauth_headers
+      || List.exists
+           (fun prefix ->
+             String.length lower >= String.length prefix
+             && String.sub lower 0 (String.length prefix) = prefix)
+           reserved_gateway_oauth_header_prefixes
+    then
+      Error
+        "uses a reserved header. Choose a custom header accepted by \
+         your gateway"
+    else Ok lower
+
+let gateway_delivery_of = function
+  | Oauth settings -> settings.delivery
+  | Export { delivery; _ } -> delivery
+
+let gateway_openai_delivery_of = function
+  | Oauth settings -> settings.openai_delivery
+  | Export { openai_delivery; _ } -> openai_delivery
+
+let gateway_uses_credential_export = function
+  | Export _ -> true
+  | Oauth _ -> false
+
+let gateway_rejects_redirects config =
+  gateway_uses_credential_export config
+  || gateway_openai_delivery_of config <> None
+
+let delivery_is_authorization_bearer = function
+  | Header { name; scheme } ->
+      String.lowercase_ascii name = "authorization"
+      && String.lowercase_ascii scheme = "bearer"
+  | Cookie _ -> false
+
+let gateway_requires_gateway_origin config =
+  delivery_is_authorization_bearer (gateway_delivery_of config)
+  || gateway_uses_credential_export config
+
+let openai_delivery_header_name (Openai_header { name }) = custom_header name
+
+let delivery_secondary_header = function
+  | Header { name; scheme } -> (
+      match custom_header name with
+      | Error e -> Error e
+      | Ok header ->
+          if is_token scheme then Ok header
+          else
+            Error "needs an HTTP authentication scheme such as Bearer")
+  | Cookie { name } ->
+      if is_token name then Ok "cookie"
+      else Error "needs a valid cookie name, such as gateway_session"
+
+(* GatewayOAuthDelivery::header -- encodes only the gateway
+   credential; caller owns destination and other headers. *)
+let gateway_delivery_header delivery token =
+  if token = "" then Error "gateway access token is empty"
+  else
+    let name_value =
+      match delivery with
+      | Header { name; scheme } ->
+          if is_token name then
+            Ok (String.lowercase_ascii name, scheme ^ " " ^ token)
+          else Error "invalid gateway header"
+      | Cookie { name } -> Ok ("cookie", name ^ "=" ^ token)
+    in
+    match name_value with
+    | Error e -> Error e
+    | Ok (name, value) ->
+        (* http::header::HeaderValue acceptance *)
+        if
+          String.for_all
+            (fun c ->
+              let code = Char.code c in
+              c = '\t' || (code >= 32 && code <= 126) || code >= 128)
+            value
+        then Ok (name, value)
+        else Error "invalid gateway OAuth token header"
+
+(* GatewayOAuthConfig::validate (gateway_oauth.rs), order and
+   wording verbatim. *)
+let validate_gateway_oauth p config =
+  if p.aws <> None || is_amazon_bedrock p then
+    Error "provider gateway_oauth cannot be combined with AWS authentication"
+  else
+    match p.base_url with
+    | None -> Error "gateway_oauth requires base_url"
+    | Some base_url -> (
+        match validate_endpoint_url base_url "base_url" with
+        | Error e -> Error e
+        | Ok gateway -> (
+            let* () =
+              match config with
+              | Export { credential_export; _ } ->
+                  validate_credential_export credential_export
+                    "gateway_oauth.credential_export"
+              | Oauth settings ->
+                  let* _ =
+                    validate_endpoint_url settings.authorization_url
+                      "gateway_oauth.authorization_url"
+                  in
+                  let* () =
+                    match settings.device_authorization_url with
+                    | None -> Ok ()
+                    | Some url ->
+                        Result.map ignore
+                          (validate_endpoint_url url
+                             "gateway_oauth.device_authorization_url")
+                  in
+                  let* _ =
+                    validate_endpoint_url settings.token_url
+                      "gateway_oauth.token_url"
+                  in
+                  if
+                    String.trim settings.client_id = ""
+                    || settings.redirect_port = Some 0
+                  then
+                    Error
+                      "gateway_oauth requires a nonempty client_id and \
+                       a nonzero redirect_port"
+                  else Ok ()
+            in
+            let* () =
+              if gateway_requires_gateway_origin config then
+                let rec check = function
+                  | [] -> Ok ()
+                  | (_field, None) :: rest -> check rest
+                  | (field, Some target) :: rest -> (
+                      match validate_endpoint_url target field with
+                      | Error e -> Error e
+                      | Ok url ->
+                          if endpoint_origin url <> endpoint_origin gateway
+                          then
+                            Error
+                              (Printf.sprintf
+                                 "Codex would send gateway credentials \
+                                  to another origin. Set %s to a URL \
+                                  with the same scheme, host, and port \
+                                  as base_url, or remove %s."
+                                 field field)
+                          else check rest)
+                in
+                check
+                  [
+                    ("model_catalog_url", p.model_catalog_url);
+                    ("usage_url", p.usage_url);
+                  ]
+              else Ok ()
+            in
+            let* openai_header =
+              match gateway_openai_delivery_of config with
+              | None -> Ok None
+              | Some delivery -> (
+                  match openai_delivery_header_name delivery with
+                  | Ok name -> Ok (Some name)
+                  | Error reason ->
+                      Error
+                        (Printf.sprintf
+                           "gateway_oauth.openai_delivery %s" reason))
+            in
+            let delivery = gateway_delivery_of config in
+            if
+              openai_header <> None
+              && not
+                   (p.requires_openai_auth
+                   && delivery_is_authorization_bearer delivery)
+            then
+              Error
+                "gateway_oauth.openai_delivery requires \
+                 requires_openai_auth = true and gateway delivery in \
+                 Authorization."
+            else
+              let* gateway_header =
+                if delivery_is_authorization_bearer delivery then
+                  if is_gcp p then
+                    Error
+                      "Google Cloud uses the Authorization header for \
+                       its own token. Remove gateway_oauth to use the \
+                       built-in Google Cloud provider"
+                  else if
+                    openai_header = None
+                    && (p.requires_openai_auth || p.env_key <> None
+                       || p.experimental_bearer_token <> None
+                       || has_command_auth p)
+                  then
+                    Error
+                      "Header conflict. Codex is configured to send \
+                       both the model provider credential and the \
+                       gateway token in the Authorization header. Set \
+                       gateway_oauth.delivery to a different header \
+                       or cookie that your gateway accepts for its \
+                       token."
+                  else Ok "authorization"
+                else
+                  match delivery_secondary_header delivery with
+                  | Ok header -> Ok header
+                  | Error reason ->
+                      Error
+                        (Printf.sprintf "gateway_oauth.delivery %s"
+                           reason)
+              in
+              let header_names =
+                (match p.http_headers with
+                | None -> []
+                | Some headers -> List.map fst headers)
+                @ match p.env_http_headers with
+                  | None -> []
+                  | Some headers -> List.map fst headers
+              in
+              match
+                List.find_opt
+                  (fun name ->
+                    gateway_header = String.lowercase_ascii name
+                    || openai_header
+                       = Some (String.lowercase_ascii name))
+                  header_names
+              with
+              | Some name ->
+                  Error
+                    (Printf.sprintf
+                       "The %s header is also set in http_headers or \
+                        env_http_headers. Remove the duplicate header \
+                        or choose a different gateway delivery."
+                       name)
+              | None -> Ok ()))
 
 let validate p =
   let* () = if is_gcp p then validate_gcp_credential_file p else Ok () in
   let* () =
     match p.usage_url with
-    | Some _ when uses_builtin_auth p.name ->
-        Error "usage_url requires a custom provider"
-    | _ -> Ok ()
+    | Some url -> (
+        match validate_endpoint_url url "usage_url" with
+        | Error e -> Error e
+        | Ok _ ->
+            if uses_builtin_auth p.name then
+              Error "usage_url requires a custom provider"
+            else Ok ())
+    | None -> Ok ()
   in
   let* () =
     match p.gateway_oauth with
     | None -> Ok ()
-    | Some (Oauth s) -> validate_gateway_delivery s.delivery
-    | Some (Export e) ->
-        let* () =
-          validate_credential_export e.credential_export
-            "gateway_oauth.credential_export"
-        in
-        validate_gateway_delivery e.delivery
+    | Some config -> validate_gateway_oauth p config
   in
   let* () =
     match p.aws with

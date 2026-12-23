@@ -33,8 +33,16 @@
    feature pins, otel exact merge, exact_requirement_for_config_path,
    into_toml normalization and legacy managed-config conversion are
    transcribed below and wired into Codex_config_loader.load.
-   Remaining: network header injections / credential file rules inside
-   [network] requirements stay as the raw table (network track). *)
+   Depth pass (cont.): [network] requirements are typed and composed
+   per requirements_layers/network.rs (legacy network_proxy /
+   experimental_network vs permissions.network mirrors, domain list
+   replacement vs keyed updates, header_injections typed with
+   names-only Debug), canonical domain patterns transcribed from
+   network-proxy domain_matcher.rs/policy.rs, and credential file
+   rules (CredentialPermissionsToml constrain_with,
+   credential_files_for_profile, shared-table rename errors)
+   transcribed; compose_requirements wires both.  The proxy data
+   plane itself stays with the network/sandbox tracks. *)
 
 module T = Codex_toml
 module Ty = Codex_config_types
@@ -674,6 +682,1613 @@ let composition_error_to_string = function
         (requirement_source_to_string incoming_source)
         message
 
+(* ---------- network requirements (config_requirements.rs
+   NetworkRequirementsToml + requirements_layers/network.rs) ---------- *)
+
+type network_domain_permission = Domain_allow | Domain_deny
+
+let network_domain_permission_to_string = function
+  | Domain_allow -> "allow"
+  | Domain_deny -> "deny"
+
+type network_header_injection = {
+  host : string;
+  methods : string list;
+  path_prefixes : string list;
+  headers : (string * string) list; (* BTreeMap: sorted by name *)
+}
+
+(* Debug impl upstream prints header names only, never values. *)
+let network_header_injection_debug injection =
+  Printf.sprintf
+    "NetworkHeaderInjectionToml { host: %S, methods: [%s], \
+     path_prefixes: [%s], header_names: [%s] }"
+    injection.host
+    (String.concat ", "
+       (List.map (Printf.sprintf "%S") injection.methods))
+    (String.concat ", "
+       (List.map (Printf.sprintf "%S") injection.path_prefixes))
+    (String.concat ", "
+       (List.map (fun (name, _) -> Printf.sprintf "%S" name)
+          injection.headers))
+
+type network_requirements = {
+  enabled : bool option;
+  http_port : int option;
+  socks_port : int option;
+  allow_upstream_proxy : bool option;
+  transparent_tcp : bool option;
+  dangerously_allow_non_loopback_proxy : bool option;
+  dangerously_allow_all_unix_sockets : bool option;
+  domains : (string * network_domain_permission) list option;
+  review_domains : string list option;
+  managed_allowed_domains_only : bool option;
+  unix_sockets : (string * network_domain_permission) list option;
+  allow_local_binding : bool option;
+  header_injections : network_header_injection list option;
+}
+
+let empty_network_requirements =
+  {
+    enabled = None;
+    http_port = None;
+    socks_port = None;
+    allow_upstream_proxy = None;
+    transparent_tcp = None;
+    dangerously_allow_non_loopback_proxy = None;
+    dangerously_allow_all_unix_sockets = None;
+    domains = None;
+    review_domains = None;
+    managed_allowed_domains_only = None;
+    unix_sockets = None;
+    allow_local_binding = None;
+    header_injections = None;
+  }
+
+let sort_entries entries =
+  List.sort (fun (a, _) (b, _) -> String.compare a b) entries
+
+let network_allowed_domains domains =
+  let allowed =
+    List.filter_map
+      (fun (pattern, rule) ->
+        if rule = Domain_allow then Some pattern else None)
+      domains
+  in
+  if allowed = [] then None else Some allowed
+
+let network_denied_domains domains =
+  let denied =
+    List.filter_map
+      (fun (pattern, rule) ->
+        if rule = Domain_deny then Some pattern else None)
+      domains
+  in
+  if denied = [] then None else Some denied
+
+let network_allow_unix_sockets sockets =
+  List.filter_map
+    (fun (path, rule) -> if rule = Domain_allow then Some path else None)
+    sockets
+
+(* ---- IP literal helpers (network-proxy policy.rs/domain_matcher.rs;
+   normalize_host itself lives in Codex_config_merge) ---- *)
+
+let parse_ipv4_octets host =
+  match String.split_on_char '.' host with
+  | [ a; b; c; d ] ->
+      let part s =
+        if
+          s <> ""
+          && String.for_all (fun ch -> ch >= '0' && ch <= '9') s
+          && not (String.length s > 1 && s.[0] = '0')
+        then
+          match int_of_string_opt s with
+          | Some n when n <= 255 -> Some n
+          | _ -> None
+        else None
+      in
+      (match (part a, part b, part c, part d) with
+      | Some a, Some b, Some c, Some d -> Some (a, b, c, d)
+      | _ -> None)
+  | _ -> None
+
+let parse_ipv6_groups host =
+  let parse_group s =
+    if
+      s <> "" && String.length s <= 4
+      && String.for_all
+           (fun ch ->
+             (ch >= '0' && ch <= '9')
+             || (ch >= 'a' && ch <= 'f')
+             || (ch >= 'A' && ch <= 'F'))
+           s
+    then Some (int_of_string ("0x" ^ s))
+    else None
+  in
+  let split_groups text =
+    if text = "" then Some []
+    else
+      let parts = String.split_on_char ':' text in
+      (* trailing IPv4 tail counts as two groups *)
+      let rec go acc = function
+        | [] -> Some (List.rev acc)
+        | [ last ] when String.contains last '.' -> (
+            match parse_ipv4_octets last with
+            | Some (a, b, c, d) ->
+                Some (List.rev (((c lsl 8) lor d) :: ((a lsl 8) lor b) :: acc))
+            | None -> None)
+        | part :: rest -> (
+            match parse_group part with
+            | Some g -> go (g :: acc) rest
+            | None -> None)
+      in
+      go [] parts
+  in
+  let find_double_colon () =
+    let n = String.length host in
+    let rec go i =
+      if i + 1 >= n then None
+      else if host.[i] = ':' && host.[i + 1] = ':' then Some i
+      else go (i + 1)
+    in
+    go 0
+  in
+  match find_double_colon () with
+  | None -> (
+      match split_groups host with
+      | Some groups when List.length groups = 8 -> Some groups
+      | _ -> None)
+  | Some i -> (
+      let left = String.sub host 0 i in
+      let right =
+        String.sub host (i + 2) (String.length host - i - 2)
+      in
+      if String.contains right ':' && String.length right >= 2
+         && (let rec has_dc j =
+               j + 1 < String.length right
+               && ((right.[j] = ':' && right.[j + 1] = ':')
+                   || has_dc (j + 1))
+             in
+             has_dc 0)
+      then None
+      else
+        match (split_groups left, split_groups right) with
+        | Some l, Some r when List.length l + List.length r < 8 ->
+            Some
+              (l
+              @ List.init (8 - List.length l - List.length r)
+                  (fun _ -> 0)
+              @ r)
+        | _ -> None)
+
+(* Rust Ipv6Addr Display *)
+let format_ipv6_groups groups =
+  match groups with
+  | [ 0; 0; 0; 0; 0; 0xFFFF; hi; lo ] ->
+      Printf.sprintf "::ffff:%d.%d.%d.%d" (hi lsr 8) (hi land 0xff)
+        (lo lsr 8) (lo land 0xff)
+  | [ 0; 0; 0; 0; 0; 0; hi; lo ] when not (hi = 0 && lo <= 1) ->
+      Printf.sprintf "::%d.%d.%d.%d" (hi lsr 8) (hi land 0xff)
+        (lo lsr 8) (lo land 0xff)
+  | _ ->
+      let arr = Array.of_list groups in
+      let best_start = ref (-1) and best_len = ref 0 in
+      let i = ref 0 in
+      while !i < 8 do
+        if arr.(!i) = 0 then begin
+          let j = ref !i in
+          while !j < 8 && arr.(!j) = 0 do
+            incr j
+          done;
+          if !j - !i > !best_len then begin
+            best_start := !i;
+            best_len := !j - !i
+          end;
+          i := !j
+        end
+        else incr i
+      done;
+      if !best_len < 2 then
+        String.concat ":"
+          (List.map (Printf.sprintf "%x") groups)
+      else
+        let buf = Buffer.create 32 in
+        let i = ref 0 in
+        while !i < 8 do
+          if !i = !best_start then begin
+            Buffer.add_string buf "::";
+            i := !i + !best_len;
+            if !i >= 8 then ()
+            else begin
+              Buffer.add_string buf (Printf.sprintf "%x" arr.(!i));
+              incr i
+            end
+          end
+          else begin
+            if !i > 0 && Buffer.length buf > 0
+               && Buffer.nth buf (Buffer.length buf - 1) <> ':'
+            then Buffer.add_char buf ':';
+            Buffer.add_string buf (Printf.sprintf "%x" arr.(!i));
+            incr i
+          end
+        done;
+        Buffer.contents buf
+
+let ipv4_in_cidr (a, b, c, d) (ba, bb, bc, bd) prefix =
+  let to_int (w, x, y, z) =
+    (w lsl 24) lor (x lsl 16) lor (y lsl 8) lor z
+  in
+  let mask =
+    if prefix = 0 then 0 else (0xFFFFFFFF lsl (32 - prefix)) land 0xFFFFFFFF
+  in
+  to_int (a, b, c, d) land mask = to_int (ba, bb, bc, bd) land mask
+
+let is_non_public_ipv4 ((a, b, _, _) as ip) =
+  a = 127 (* loopback *)
+  || a = 10 || (a = 172 && b >= 16 && b <= 31) || (a = 192 && b = 168)
+  || (a = 169 && b = 254) (* link-local *)
+  || ip = (0, 0, 0, 0) || a >= 224 && a <= 239 (* multicast *)
+  || ip = (255, 255, 255, 255)
+  || ipv4_in_cidr ip (0, 0, 0, 0) 8
+  || ipv4_in_cidr ip (100, 64, 0, 0) 10
+  || ipv4_in_cidr ip (192, 0, 0, 0) 24
+  || ipv4_in_cidr ip (192, 0, 2, 0) 24
+  || ipv4_in_cidr ip (198, 18, 0, 0) 15
+  || ipv4_in_cidr ip (198, 51, 100, 0) 24
+  || ipv4_in_cidr ip (203, 0, 113, 0) 24
+  || ipv4_in_cidr ip (240, 0, 0, 0) 4
+
+let is_non_public_ip_text host =
+  match parse_ipv4_octets host with
+  | Some ip -> is_non_public_ipv4 ip
+  | None -> (
+      match parse_ipv6_groups host with
+      | None -> false
+      | Some groups -> (
+          (* canonical_ip_for_restrictions: NAT64 well-known prefix *)
+          match groups with
+          | [ 0x64; 0xFF9B; 0; 0; 0; 0; hi; lo ] ->
+              is_non_public_ipv4
+                (hi lsr 8, hi land 0xff, lo lsr 8, lo land 0xff)
+          | [ 0; 0; 0; 0; 0; 0xFFFF; hi; lo ]
+          | [ 0; 0; 0; 0; 0; 0; hi; lo ] ->
+              is_non_public_ipv4
+                (hi lsr 8, hi land 0xff, lo lsr 8, lo land 0xff)
+              || groups = [ 0; 0; 0; 0; 0; 0; 0; 1 ]
+          | [ 0x64; 0xFF9B; 1; _; _; _; _; _ ] -> true
+          | first :: _ ->
+              groups = [ 0; 0; 0; 0; 0; 0; 0; 1 ]
+              || List.for_all (fun g -> g = 0) groups
+              || first land 0xFF00 = 0xFF00 (* multicast *)
+              || first land 0xFE00 = 0xFC00 (* unique-local *)
+              || first land 0xFFC0 = 0xFE80 (* link-local *)
+          | [] -> false))
+
+let unscoped_ip_literal host =
+  match String.index_opt host '%' with
+  | None -> None
+  | Some i ->
+      let ip = String.sub host 0 i in
+      if parse_ipv4_octets ip <> None || parse_ipv6_groups ip <> None
+      then Some ip
+      else None
+
+let is_local_literal host =
+  let unscoped = Option.value (unscoped_ip_literal host) ~default:host in
+  host = "localhost"
+  || ((parse_ipv4_octets unscoped <> None
+       || parse_ipv6_groups unscoped <> None)
+      && is_non_public_ip_text unscoped)
+
+(* ---- canonical domain patterns (domain_matcher.rs) ---- *)
+
+let expand_domain_pattern pattern =
+  let pattern = String.trim pattern in
+  let strip prefix =
+    if
+      String.length pattern > String.length prefix
+      && String.sub pattern 0 (String.length prefix) = prefix
+    then
+      Some
+        (String.sub pattern (String.length prefix)
+           (String.length pattern - String.length prefix))
+    else None
+  in
+  match strip "**." with
+  | Some domain ->
+      let domain = String.trim domain in
+      if domain = "" then [ "" ] else [ domain; "?*." ^ domain ]
+  | None -> (
+      match strip "*." with
+      | Some domain ->
+          let domain = String.trim domain in
+          if domain = "" then [ "" ] else [ "?*." ^ domain ]
+      | None -> [ pattern ])
+
+let normalize_domain_pattern pattern =
+  let pattern = String.trim pattern in
+  if pattern = "*" then "*"
+  else
+    let strip prefix =
+      if
+        String.length pattern >= String.length prefix
+        && String.sub pattern 0 (String.length prefix) = prefix
+      then
+        Some
+          (String.sub pattern (String.length prefix)
+             (String.length pattern - String.length prefix))
+      else None
+    in
+    match strip "**." with
+    | Some domain -> "**." ^ Codex_config_merge.normalize_host domain
+    | None -> (
+        match strip "*." with
+        | Some domain -> "*." ^ Codex_config_merge.normalize_host domain
+        | None -> Codex_config_merge.normalize_host pattern)
+
+let is_global_wildcard_domain_pattern pattern =
+  List.mem "*" (expand_domain_pattern (normalize_domain_pattern pattern))
+
+type global_wildcard = Wildcard_allow | Wildcard_reject
+
+let validated_domain_pattern pattern global_wildcard =
+  if
+    global_wildcard = Wildcard_reject
+    && is_global_wildcard_domain_pattern pattern
+  then
+    Error
+      "unsupported global wildcard domain pattern \"*\"; use exact \
+       hosts or scoped wildcards like *.example.com or **.example.com"
+  else
+    let raw = String.trim pattern in
+    if
+      String.exists
+        (fun c ->
+          c = '{' || c = '}' || c = '\\' || c = '/'
+          || c = ' ' || c = '\t' || c = '\n' || c = '\r')
+        raw
+    then Error (Printf.sprintf "unsupported domain pattern syntax: %s" pattern)
+    else
+      let host =
+        let strip prefix =
+          if
+            String.length raw >= String.length prefix
+            && String.sub raw 0 (String.length prefix) = prefix
+          then
+            String.sub raw (String.length prefix)
+              (String.length raw - String.length prefix)
+          else raw
+        in
+        if String.length raw >= 3 && String.sub raw 0 3 = "**." then
+          strip "**."
+        else strip "*."
+      in
+      let contains_double_star =
+        let rec go i =
+          i + 1 < String.length host
+          && ((host.[i] = '*' && host.[i + 1] = '*') || go (i + 1))
+        in
+        go 0
+      in
+      if contains_double_star then
+        Error (Printf.sprintf "unsupported repeated wildcard: %s" pattern)
+      else if String.contains host '[' || String.contains host ']' then
+        let literal_ok =
+          if host <> "" && host.[0] = '[' then
+            match String.index_opt host ']' with
+            | Some close ->
+                let ip = String.sub host 1 (close - 1) in
+                let suffix =
+                  String.sub host (close + 1)
+                    (String.length host - close - 1)
+                in
+                let normalized =
+                  Codex_config_merge.normalize_dns_host_or_ip_literal ip
+                in
+                let unscoped =
+                  match String.index_opt normalized '%' with
+                  | Some i -> String.sub normalized 0 i
+                  | None -> normalized
+                in
+                (not (String.contains ip '[' || String.contains ip ']'))
+                && (normalized = "*" || parse_ipv6_groups unscoped <> None)
+                && (not
+                      (String.contains suffix '['
+                      || String.contains suffix ']'))
+                && (String.for_all (fun c -> c = '.') suffix
+                   || (suffix <> "" && suffix.[0] = ':'))
+            | None -> false
+          else false
+        in
+        if not literal_ok then
+          Error
+            (Printf.sprintf
+               "brackets are only supported for IPv6 literals or [*]: %s"
+               pattern)
+        else
+          let normalized = normalize_domain_pattern pattern in
+          if List.mem normalized [ ""; "*."; "**." ] then
+            Error "domain pattern is empty"
+          else Ok normalized
+      else
+        let normalized = normalize_domain_pattern pattern in
+        if List.mem normalized [ ""; "*."; "**." ] then
+          Error "domain pattern is empty"
+        else Ok normalized
+
+let canonical_domain_pattern pattern global_wildcard =
+  match validated_domain_pattern pattern global_wildcard with
+  | Error e -> Error e
+  | Ok normalized ->
+      if
+        String.length normalized >= 3
+        && String.sub normalized 0 3 = "?*."
+      then
+        Ok
+          ("*."
+          ^ String.sub normalized 3 (String.length normalized - 3))
+      else Ok normalized
+
+let restrictive_pattern_identity pattern =
+  match parse_ipv6_groups pattern with
+  | Some groups -> format_ipv6_groups groups
+  | None -> pattern
+
+let canonical_allow_pattern pattern =
+  match canonical_domain_pattern pattern Wildcard_allow with
+  | Error e -> Error e
+  | Ok host ->
+      if
+        (String.contains pattern '*' || String.contains pattern '?')
+        && (not (String.contains host '*' || String.contains host '?'))
+        && is_local_literal host
+      then
+        Ok
+          (if String.contains host ':' then "[" ^ host ^ "]:*"
+           else host ^ ":*")
+      else Ok host
+
+let canonical_deny_pattern pattern =
+  Result.map restrictive_pattern_identity
+    (canonical_domain_pattern pattern Wildcard_reject)
+
+let canonical_review_pattern pattern =
+  Result.map restrictive_pattern_identity
+    (canonical_domain_pattern pattern Wildcard_allow)
+
+let domain_pattern_identity rule pattern =
+  let canonical =
+    match rule with
+    | Domain_allow -> canonical_allow_pattern pattern
+    | Domain_deny -> canonical_deny_pattern pattern
+  in
+  match canonical with Ok identity -> identity | Error _ -> pattern
+
+let validate_network_domain_patterns network =
+  let rec go = function
+    | [] -> Ok ()
+    | (pattern, rule) :: rest -> (
+        let result =
+          match rule with
+          | Domain_allow -> canonical_allow_pattern pattern
+          | Domain_deny -> canonical_deny_pattern pattern
+        in
+        match result with Ok _ -> go rest | Error e -> Error e)
+  in
+  match go (Option.value network.domains ~default:[]) with
+  | Error e -> Error e
+  | Ok () ->
+      let rec go_review = function
+        | [] -> Ok ()
+        | pattern :: rest -> (
+            match canonical_review_pattern pattern with
+            | Ok _ -> go_review rest
+            | Error e -> Error e)
+      in
+      go_review (Option.value network.review_domains ~default:[])
+
+(* describes_same_policy *)
+let network_describes_same_policy a b =
+  if a = b then true
+  else
+    let domain_rules network =
+      Option.map
+        (fun domains ->
+          List.sort_uniq compare
+            (List.map
+               (fun (pattern, rule) ->
+                 (rule, domain_pattern_identity rule pattern))
+               domains))
+        network.domains
+    in
+    let review_patterns network =
+      Option.map
+        (fun patterns ->
+          List.sort_uniq String.compare
+            (List.map
+               (fun pattern ->
+                 match canonical_review_pattern pattern with
+                 | Ok identity -> identity
+                 | Error _ -> pattern)
+               patterns))
+        network.review_domains
+    in
+    domain_rules a = domain_rules b
+    && review_patterns a = review_patterns b
+    && { b with domains = a.domains; review_domains = a.review_domains } = a
+
+(* ---- decode / encode NetworkRequirementsToml ---- *)
+
+let bool_field table key =
+  match T.get key table with Some (T.Boolean b) -> Some b | _ -> None
+
+let port_field table key =
+  match T.get key table with
+  | Some (T.Integer i) when i >= 0L && i <= 65535L ->
+      Some (Int64.to_int i)
+  | _ -> None
+
+let string_list_field table key = string_list_of (T.get key table)
+
+let permission_entries_of_table table =
+  match table with
+  | T.Table entries ->
+      Some
+        (sort_entries
+           (List.filter_map
+              (fun (pattern, value) ->
+                match value with
+                | T.String "allow" -> Some (pattern, Domain_allow)
+                | T.String "deny" -> Some (pattern, Domain_deny)
+                | _ -> None)
+              entries))
+  | _ -> None
+
+let legacy_domain_permissions allowed denied =
+  let entries =
+    List.map (fun p -> (p, Domain_allow)) (Option.value allowed ~default:[])
+    @ List.map (fun p -> (p, Domain_deny)) (Option.value denied ~default:[])
+  in
+  (* BTreeMap insert: later (deny) wins on duplicate keys *)
+  let deduped =
+    List.fold_left
+      (fun acc (pattern, rule) ->
+        (pattern, rule)
+        :: List.filter (fun (p, _) -> p <> pattern) acc)
+      [] entries
+  in
+  if deduped = [] then None else Some (sort_entries deduped)
+
+let decode_header_injections table =
+  match T.get "header_injections" table with
+  | Some (T.Array items) ->
+      Some
+        (List.filter_map
+           (fun item ->
+             match
+               ( T.get "host" item,
+                 string_list_field item "methods",
+                 string_list_field item "path_prefixes",
+                 T.get "headers" item )
+             with
+             | Some (T.String host), Some methods, Some path_prefixes,
+               Some (T.Table headers) ->
+                 Some
+                   {
+                     host;
+                     methods;
+                     path_prefixes;
+                     headers =
+                       sort_entries
+                         (List.filter_map
+                            (fun (name, value) ->
+                              match value with
+                              | T.String v -> Some (name, v)
+                              | _ -> None)
+                            headers);
+                   }
+             | _ -> None)
+           items)
+  | _ -> None
+
+(* RawNetworkRequirementsToml deserialize: legacy list spellings fold
+   into keyed domains; combining spellings is an error (wording
+   verbatim). *)
+let decode_network_requirements table =
+  match table with
+  | T.Table _ ->
+      let domains =
+        Option.bind (T.get "domains" table) permission_entries_of_table
+      in
+      let allowed = string_list_field table "allowed_domains" in
+      let denied = string_list_field table "denied_domains" in
+      let unix_sockets =
+        Option.bind (T.get "unix_sockets" table)
+          permission_entries_of_table
+      in
+      let allow_unix = string_list_field table "allow_unix_sockets" in
+      if domains <> None && (allowed <> None || denied <> None) then
+        Error
+          "`domains` cannot be combined with legacy `allowed_domains` \
+           or `denied_domains` in managed network requirements"
+      else if unix_sockets <> None && allow_unix <> None then
+        Error
+          "`unix_sockets` cannot be combined with legacy \
+           `allow_unix_sockets` in managed network requirements"
+      else
+        Ok
+          {
+            enabled = bool_field table "enabled";
+            http_port = port_field table "http_port";
+            socks_port = port_field table "socks_port";
+            allow_upstream_proxy = bool_field table "allow_upstream_proxy";
+            transparent_tcp = bool_field table "transparent_tcp";
+            dangerously_allow_non_loopback_proxy =
+              bool_field table "dangerously_allow_non_loopback_proxy";
+            dangerously_allow_all_unix_sockets =
+              bool_field table "dangerously_allow_all_unix_sockets";
+            domains =
+              (match domains with
+              | Some _ -> domains
+              | None -> legacy_domain_permissions allowed denied);
+            review_domains = string_list_field table "review_domains";
+            managed_allowed_domains_only =
+              bool_field table "managed_allowed_domains_only";
+            unix_sockets =
+              (match unix_sockets with
+              | Some _ -> unix_sockets
+              | None ->
+                  let entries =
+                    List.map
+                      (fun path -> (path, Domain_allow))
+                      (Option.value allow_unix ~default:[])
+                  in
+                  if entries = [] then None
+                  else Some (sort_entries entries));
+            allow_local_binding = bool_field table "allow_local_binding";
+            header_injections = decode_header_injections table;
+          }
+  | value ->
+      Error
+        (Printf.sprintf "invalid type: %s, expected struct \
+                         NetworkRequirementsToml"
+           (T.type_name value))
+
+let network_requirements_to_toml network =
+  let entries = ref [] in
+  let add key value = entries := (key, value) :: !entries in
+  let add_bool key = function
+    | Some b -> add key (T.Boolean b)
+    | None -> ()
+  in
+  let add_port key = function
+    | Some p -> add key (T.Integer (Int64.of_int p))
+    | None -> ()
+  in
+  add_bool "enabled" network.enabled;
+  add_port "http_port" network.http_port;
+  add_port "socks_port" network.socks_port;
+  add_bool "allow_upstream_proxy" network.allow_upstream_proxy;
+  add_bool "transparent_tcp" network.transparent_tcp;
+  add_bool "dangerously_allow_non_loopback_proxy"
+    network.dangerously_allow_non_loopback_proxy;
+  add_bool "dangerously_allow_all_unix_sockets"
+    network.dangerously_allow_all_unix_sockets;
+  (match network.domains with
+  | Some domains ->
+      add "domains"
+        (T.Table
+           (List.map
+              (fun (pattern, rule) ->
+                (pattern, T.String (network_domain_permission_to_string rule)))
+              domains))
+  | None -> ());
+  (match network.review_domains with
+  | Some patterns ->
+      add "review_domains"
+        (T.Array (List.map (fun p -> T.String p) patterns))
+  | None -> ());
+  add_bool "managed_allowed_domains_only"
+    network.managed_allowed_domains_only;
+  (match network.unix_sockets with
+  | Some sockets ->
+      add "unix_sockets"
+        (T.Table
+           (List.map
+              (fun (path, rule) ->
+                (path, T.String (network_domain_permission_to_string rule)))
+              sockets))
+  | None -> ());
+  add_bool "allow_local_binding" network.allow_local_binding;
+  (match network.header_injections with
+  | Some injections ->
+      add "header_injections"
+        (T.Array
+           (List.map
+              (fun injection ->
+                T.Table
+                  [
+                    ("host", T.String injection.host);
+                    ( "methods",
+                      T.Array
+                        (List.map (fun m -> T.String m) injection.methods)
+                    );
+                    ( "path_prefixes",
+                      T.Array
+                        (List.map
+                           (fun p -> T.String p)
+                           injection.path_prefixes) );
+                    ( "headers",
+                      T.Table
+                        (List.map
+                           (fun (name, value) -> (name, T.String value))
+                           injection.headers) );
+                  ])
+              injections))
+  | None -> ());
+  T.Table (List.rev !entries)
+
+(* ---- requirements_layers/network.rs compose ---- *)
+
+let network_domain_fields = [ "allowed_domains"; "denied_domains"; "domains" ]
+
+let take_domain_fields entries =
+  let fields =
+    List.filter (fun (k, _) -> List.mem k network_domain_fields) entries
+  in
+  let rest =
+    List.filter (fun (k, _) -> not (List.mem k network_domain_fields)) entries
+  in
+  (fields, rest)
+
+let table_is_empty_list entries key =
+  match List.assoc_opt key entries with
+  | Some (T.Array []) -> true
+  | _ -> false
+
+let same_domain_operation left right =
+  let table_equal a b =
+    List.length a = List.length b
+    && List.for_all
+         (fun (k, v) ->
+           match List.assoc_opt k b with
+           | Some v' -> T.equal v v'
+           | None -> false)
+         a
+  in
+  if table_equal left right then true
+  else if List.mem_assoc "domains" left && List.mem_assoc "domains" right
+  then true
+  else if List.mem_assoc "domains" left || List.mem_assoc "domains" right
+  then false
+  else
+    List.for_all
+      (fun (key, rule) ->
+        let identities fields =
+          match List.assoc_opt key fields with
+          | Some (T.Array items) ->
+              Some
+                (List.sort_uniq String.compare
+                   (List.filter_map
+                      (function
+                        | T.String pattern ->
+                            Some (domain_pattern_identity rule pattern)
+                        | _ -> None)
+                      items))
+          | _ -> None
+        in
+        identities left = identities right)
+      [ ("allowed_domains", Domain_allow); ("denied_domains", Domain_deny) ]
+
+(* compose_domains: only the last list of each kind participates;
+   keyed sources retain position relative to those replacements. *)
+let compose_network_domains inputs has_empty_map source =
+  let rposition key =
+    let rec go i = function
+      | [] -> None
+      | (_, fields) :: rest ->
+          if List.mem_assoc key fields then
+            match go (i + 1) rest with
+            | Some _ as found -> found
+            | None -> Some i
+          else go (i + 1) rest
+    in
+    go 0 inputs
+  in
+  let last_allow = rposition "allowed_domains" in
+  let last_deny = rposition "denied_domains" in
+  let clear =
+    match last_allow with
+    | Some i when table_is_empty_list (snd (List.nth inputs i)) "allowed_domains" ->
+        Some i
+    | _ -> None
+  in
+  let parse_fields fields layer_source =
+    match decode_network_requirements (T.Table fields) with
+    | Ok network -> Ok network.domains
+    | Error message ->
+        Error (Parse_error { layer_source; message })
+  in
+  let effective_result =
+    if
+      List.length inputs < 2
+      || not
+           (List.exists
+              (fun (_, fields) -> List.mem_assoc "domains" fields)
+              inputs)
+    then
+      let fields =
+        List.fold_left
+          (fun acc (_, input) ->
+            List.fold_left
+              (fun acc (k, v) ->
+                (k, v) :: List.filter (fun (ek, _) -> ek <> k) acc)
+              acc input)
+          [] inputs
+      in
+      parse_fields fields source
+    else
+      (* selector -> (pattern -> rule), list_denials, keyed_denials,
+         published spellings; association lists as BTreeMaps *)
+      let domains = ref [] in
+      let list_denials = ref [] in
+      let keyed_denials = ref [] in
+      let published = ref [] in
+      let assoc_update table key value =
+        (key, value) :: List.filter (fun (k, _) -> k <> key) table
+      in
+      let rec process i = function
+        | [] -> Ok ()
+        | (layer_source, fields) :: rest -> (
+            let fields =
+              if Some i <> last_allow then
+                List.filter (fun (k, _) -> k <> "allowed_domains") fields
+              else fields
+            in
+            let fields =
+              if Some i <> last_deny then
+                List.filter (fun (k, _) -> k <> "denied_domains") fields
+              else fields
+            in
+            let lists = not (List.mem_assoc "domains" fields) in
+            match parse_fields fields layer_source with
+            | Error e -> Error e
+            | Ok parsed ->
+                let rules = Option.value parsed ~default:[] in
+                let updates = ref [] in
+                let rec apply_rules = function
+                  | [] -> Ok ()
+                  | (pattern, rule) :: rules_rest -> (
+                      let selector_result =
+                        match rule with
+                        | Domain_allow -> canonical_review_pattern pattern
+                        | Domain_deny -> canonical_deny_pattern pattern
+                      in
+                      match selector_result with
+                      | Error message ->
+                          Error
+                            (Parse_error { layer_source; message })
+                      | Ok selector ->
+                          if
+                            rule = Domain_allow
+                            && (match clear with
+                               | Some c -> i < c
+                               | None -> false)
+                          then apply_rules rules_rest
+                          else begin
+                            if lists then begin
+                              keyed_denials :=
+                                List.filter
+                                  (fun (k, _) -> k <> selector)
+                                  !keyed_denials;
+                              if rule = Domain_deny then
+                                let existing =
+                                  Option.value
+                                    (List.assoc_opt selector
+                                       !list_denials)
+                                    ~default:[]
+                                in
+                                list_denials :=
+                                  assoc_update !list_denials selector
+                                    (existing @ [ pattern ])
+                            end
+                            else if rule = Domain_deny then begin
+                              let existing =
+                                Option.value
+                                  (List.assoc_opt selector !keyed_denials)
+                                  ~default:[]
+                              in
+                              keyed_denials :=
+                                assoc_update !keyed_denials selector
+                                  (List.sort_uniq String.compare
+                                     (pattern :: existing))
+                            end
+                            else
+                              (match
+                                 List.assoc_opt selector !keyed_denials
+                               with
+                              | Some denials ->
+                                  keyed_denials :=
+                                    assoc_update !keyed_denials selector
+                                      (List.filter
+                                         (fun p -> p <> pattern)
+                                         denials)
+                              | None -> ());
+                            let entries =
+                              Option.value
+                                (List.assoc_opt selector !updates)
+                                ~default:[]
+                            in
+                            updates :=
+                              assoc_update !updates selector
+                                (assoc_update entries pattern rule);
+                            apply_rules rules_rest
+                          end)
+                in
+                match apply_rules rules with
+                | Error e -> Error e
+                | Ok () ->
+                    List.iter
+                      (fun (selector, entries) ->
+                        let entries =
+                          if lists then
+                            match List.assoc_opt selector !list_denials with
+                            | Some denials ->
+                                List.fold_left
+                                  (fun acc pattern ->
+                                    assoc_update acc pattern Domain_deny)
+                                  entries denials
+                            | None -> entries
+                          else entries
+                        in
+                        let spellings =
+                          List.fold_left
+                            (fun acc (pattern, rule) ->
+                              assoc_update acc pattern rule)
+                            (Option.value
+                               (List.assoc_opt selector !published)
+                               ~default:[])
+                            entries
+                        in
+                        published :=
+                          assoc_update !published selector spellings;
+                        let entries =
+                          if
+                            List.exists
+                              (fun (_, rule) -> rule = Domain_deny)
+                              entries
+                          then spellings
+                          else
+                            match parse_ipv6_groups selector with
+                            | Some groups -> (
+                                match List.assoc_opt selector !domains with
+                                | Some inherited
+                                  when List.for_all
+                                         (fun (_, rule) ->
+                                           rule = Domain_allow)
+                                         inherited ->
+                                    domains :=
+                                      List.filter
+                                        (fun (k, _) -> k <> selector)
+                                        !domains;
+                                    let wildcard_port =
+                                      is_non_public_ip_text selector
+                                      && List.exists
+                                           (fun (pattern, _) ->
+                                             String.contains pattern '*'
+                                             || String.contains pattern '?')
+                                           entries
+                                    in
+                                    ignore groups;
+                                    List.fold_left
+                                      (fun acc (pattern, _) ->
+                                        let pattern =
+                                          if wildcard_port then
+                                            "["
+                                            ^ Codex_config_merge
+                                              .normalize_host pattern
+                                            ^ "]:*"
+                                          else pattern
+                                        in
+                                        assoc_update acc pattern
+                                          Domain_allow)
+                                      entries inherited
+                                | _ -> entries)
+                            | None -> entries
+                        in
+                        domains := assoc_update !domains selector entries)
+                      !updates;
+                    process (i + 1) rest)
+      in
+      match process 0 inputs with
+      | Error e -> Error e
+      | Ok () ->
+          let entries =
+            List.fold_left
+              (fun acc (_, selector_entries) ->
+                List.fold_left
+                  (fun acc (pattern, rule) ->
+                    (pattern, rule)
+                    :: List.filter (fun (p, _) -> p <> pattern) acc)
+                  acc selector_entries)
+              [] !domains
+          in
+          let entries =
+            List.fold_left
+              (fun acc (_, patterns) ->
+                List.fold_left
+                  (fun acc pattern ->
+                    (pattern, Domain_deny)
+                    :: List.filter (fun (p, _) -> p <> pattern) acc)
+                  acc patterns)
+              entries !keyed_denials
+          in
+          Ok (Some (sort_entries entries))
+  in
+  match effective_result with
+  | Error e -> Error e
+  | Ok effective ->
+      Ok
+        (match effective with
+        | Some _ -> effective
+        | None ->
+            if clear <> None || has_empty_map then Some [] else None)
+
+(* compose (requirements_layers/network.rs) over parsed layers in
+   low-to-high order.  Returns the sourced network requirements. *)
+let compose_network_requirements layers =
+  let merged = ref (T.Table []) in
+  let sources = ref [] in
+  let inputs = ref [] in
+  let nested_inputs = ref None in
+  let ambiguous_mirror = ref None in
+  let has_empty_map = ref false in
+  let has_legacy = ref false in
+  let has_nested = ref false in
+  let has_socket_paths = ref false in
+  let rec process = function
+    | [] -> Ok ()
+    | (layer, value) :: rest -> (
+        let legacy =
+          match T.get "network_proxy" value with
+          | Some _ as v -> v
+          | None -> T.get "experimental_network" value
+        in
+        let nested = T.get_path [ "permissions"; "network" ] value in
+        has_legacy := !has_legacy || legacy <> None;
+        has_nested := !has_nested || nested <> None;
+        let table_mirror =
+          match (legacy, nested) with
+          | Some (T.Table table), Some (T.Table mirror) ->
+              Some (table, Some mirror)
+          | Some (T.Table table), None -> Some (table, None)
+          | None, Some (T.Table table) -> Some (table, None)
+          | None, None -> None
+          | _ -> raise Exit
+        in
+        match table_mirror with
+        | None -> process rest
+        | Some (table, mirror) ->
+            has_socket_paths :=
+              !has_socket_paths
+              || List.exists
+                   (fun entries ->
+                     List.mem_assoc "unix_sockets" entries
+                     || List.mem_assoc "allow_unix_sockets" entries)
+                   (table
+                   :: (match mirror with
+                      | Some m -> [ m ]
+                      | None -> []));
+            let fields, table = take_domain_fields table in
+            let fields = ref fields in
+            let alternative = ref None in
+            let mirror_error = ref None in
+            (match mirror with
+            | None -> ()
+            | Some mirror ->
+                let other, _mirror_rest = take_domain_fields mirror in
+                if
+                  List.mem_assoc "allowed_domains" !fields
+                  && List.mem_assoc "allowed_domains" other
+                  && table_is_empty_list !fields "allowed_domains"
+                     <> table_is_empty_list other "allowed_domains"
+                then
+                  mirror_error :=
+                    Some
+                      "legacy and permissions.network requirements \
+                       specify different allowed_domains replacements"
+                else begin
+                  if
+                    table_is_empty_list !fields "allowed_domains"
+                    <> table_is_empty_list other "allowed_domains"
+                    || table_is_empty_list !fields "denied_domains"
+                       <> table_is_empty_list other "denied_domains"
+                    || (!fields <> [] && other <> []
+                        && not (same_domain_operation !fields other))
+                  then ambiguous_mirror := Some layer.source;
+                  if !fields = [] then fields := other
+                  else if other <> [] && !fields <> other then begin
+                    if !nested_inputs = None then
+                      nested_inputs := Some !inputs;
+                    alternative := Some other
+                  end
+                end);
+            (match !mirror_error with
+            | Some message ->
+                Error (Parse_error { layer_source = layer.source; message })
+            | None ->
+                if
+                  match List.assoc_opt "domains" !fields with
+                  | Some (T.Table []) -> true
+                  | _ -> false
+                then has_empty_map := true
+                else if !fields <> [] then begin
+                  (match !nested_inputs with
+                  | Some nested ->
+                      nested_inputs :=
+                        Some
+                          (nested
+                          @ [
+                              ( layer.source,
+                                Option.value !alternative
+                                  ~default:!fields );
+                            ])
+                  | None -> ());
+                  inputs := !inputs @ [ (layer.source, !fields) ]
+                end;
+                sources := !sources @ [ layer.source ];
+                merged :=
+                  Codex_config_merge.merge_toml_values !merged
+                    (T.Table table);
+                process rest))
+  in
+  try
+    match process layers with
+    | Error e -> Error e
+    | Ok () ->
+        if !sources = [] then Ok None
+        else
+          let mixed =
+            List.length !sources > 1 && !has_legacy && !has_nested
+          in
+          let source = composite_source (List.rev !sources) in
+          if mixed && !has_socket_paths then
+            Error
+              (Parse_error
+                 {
+                   layer_source = source;
+                   message =
+                     "Unix socket path rules across sources require a \
+                      single network table spelling";
+                 })
+          else if List.length !inputs > 1 && !ambiguous_mirror <> None
+          then
+            Error
+              (Parse_error
+                 {
+                   layer_source = Option.get !ambiguous_mirror;
+                   message =
+                     "mirrored network domain rules must use the same \
+                      list replacements or per-host updates when \
+                      composed with another domain source";
+                 })
+          else
+            match decode_network_requirements !merged with
+            | Error message ->
+                Error (Parse_error { layer_source = source; message })
+            | Ok value -> (
+                match
+                  compose_network_domains !inputs !has_empty_map source
+                with
+                | Error e -> Error e
+                | Ok domains ->
+                    let value = { value with domains } in
+                    let nested_check =
+                      match !nested_inputs with
+                      | Some nested when List.length nested > 1 -> (
+                          match
+                            compose_network_domains nested !has_empty_map
+                              source
+                          with
+                          | Error e -> Error e
+                          | Ok nested_domains ->
+                              let restrictions domains =
+                                let entries =
+                                  Option.value domains ~default:[]
+                                in
+                                let has_allowlist =
+                                  List.exists
+                                    (fun (_, rule) ->
+                                      rule = Domain_allow)
+                                    entries
+                                in
+                                let denials =
+                                  List.sort_uniq String.compare
+                                    (List.filter_map
+                                       (fun (pattern, rule) ->
+                                         if rule = Domain_deny then
+                                           Some
+                                             (domain_pattern_identity
+                                                rule pattern)
+                                         else None)
+                                       entries)
+                                in
+                                (has_allowlist, denials)
+                              in
+                              if
+                                restrictions nested_domains
+                                <> restrictions value.domains
+                              then
+                                Error
+                                  (Parse_error
+                                     {
+                                       layer_source = source;
+                                       message =
+                                         "mirrored network domain rules \
+                                          disagree after layer \
+                                          composition";
+                                     })
+                              else Ok ())
+                      | _ -> Ok ()
+                    in
+                    match nested_check with
+                    | Error e -> Error e
+                    | Ok () ->
+                        if mixed then
+                          match validate_network_domain_patterns value with
+                          | Error message ->
+                              Error
+                                (Parse_error
+                                   { layer_source = source; message })
+                          | Ok () -> Ok (Some (value, source))
+                        else Ok (Some (value, source)))
+  with Exit ->
+    (* non-table network spelling in some layer *)
+    let layer_source =
+      match layers with
+      | (layer, _) :: _ -> layer.source
+      | [] -> Unknown
+    in
+    Error
+      (Parse_error
+         {
+           layer_source;
+           message = "network requirements must be tables";
+         })
+
+(* ---------- credential file rules (permissions_toml.rs
+   CredentialPermissionsToml + config_requirements.rs
+   PermissionsRequirementsToml::credential_files_for_profile) ---------- *)
+
+type credential_file_rule = {
+  path : string;
+  extract : string option;
+  url_prefixes : string list;
+}
+
+type credential_permissions = {
+  mask_files : bool option;
+  files : credential_file_rule list option;
+}
+
+let empty_credential_permissions = { mask_files = None; files = None }
+
+let decode_credential_permissions table =
+  let files =
+    match T.get "files" table with
+    | Some (T.Array items) ->
+        Some
+          (List.filter_map
+             (fun item ->
+               match T.get "path" item with
+               | Some (T.String path) ->
+                   Some
+                     {
+                       path;
+                       extract =
+                         (match T.get "extract" item with
+                         | Some (T.String e) -> Some e
+                         | _ -> None);
+                       url_prefixes =
+                         Option.value
+                           (string_list_field item "url_prefixes")
+                           ~default:[];
+                     }
+               | _ -> None)
+             items)
+    | _ -> None
+  in
+  { mask_files = bool_field table "mask_files"; files }
+
+let credential_permissions_to_toml credentials =
+  let entries = ref [] in
+  (match credentials.mask_files with
+  | Some b -> entries := ("mask_files", T.Boolean b) :: !entries
+  | None -> ());
+  (match credentials.files with
+  | Some files ->
+      entries :=
+        ( "files",
+          T.Array
+            (List.map
+               (fun file ->
+                 T.Table
+                   ([
+                      ("path", T.String file.path);
+                      ( "url_prefixes",
+                        T.Array
+                          (List.map (fun u -> T.String u)
+                             file.url_prefixes) );
+                    ]
+                   @
+                   match file.extract with
+                   | Some e -> [ ("extract", T.String e) ]
+                   | None -> []))
+               files) )
+        :: !entries
+  | None -> ());
+  T.Table (List.rev !entries)
+
+(* constrain_with: a managed false pins masking off; otherwise the
+   incoming choice wins; file rules accumulate. *)
+let constrain_credentials_with credentials other =
+  let mask_files =
+    if credentials.mask_files = Some false then credentials.mask_files
+    else
+      match other.mask_files with
+      | Some _ -> other.mask_files
+      | None -> credentials.mask_files
+  in
+  let files =
+    match other.files with
+    | None -> credentials.files
+    | Some incoming ->
+        Some (Option.value credentials.files ~default:[] @ incoming)
+  in
+  { mask_files; files }
+
+(* deserialize_shared_permission_table rename errors, verbatim *)
+let permissions_network_rename_error =
+  "`permissions.network` in requirements.toml is reserved for shared \
+   network constraints; rename the managed profile (for example, to \
+   `network-access`) and update `default_permissions`, \
+   `allowed_permission_profiles`, and `extends`; check saved session \
+   profile references. Profiles named `network` in config.toml remain \
+   valid"
+
+let permissions_credentials_rename_error =
+  "`permissions.credentials` in requirements.toml is reserved for \
+   shared credential policy; rename the managed profile (for \
+   example, to `credential-access`) and update `default_permissions`, \
+   `allowed_permission_profiles`, and `extends`; check saved session \
+   profile references. Profiles named `credentials` in config.toml \
+   remain valid"
+
+let shared_permission_table_error rename_error table =
+  match table with
+  | T.Table entries ->
+      if
+        entries = []
+        || List.exists
+             (fun key -> List.mem_assoc key entries)
+             [
+               "description";
+               "extends";
+               "workspace_roots";
+               "filesystem";
+               "network";
+               "credentials";
+             ]
+      then Some rename_error
+      else None
+  | _ -> Some rename_error
+
+(* PermissionsRequirementsToml shape validation for one requirements
+   table: shared network/credentials tables and the filesystem
+   profile reservation. *)
+let validate_permissions_requirements raw =
+  match T.get "permissions" raw with
+  | Some (T.Table _ as permissions) -> (
+      let network_error =
+        match T.get "network" permissions with
+        | Some table ->
+            shared_permission_table_error
+              permissions_network_rename_error table
+        | None -> None
+      in
+      let credentials_error =
+        match T.get "credentials" permissions with
+        | Some table ->
+            shared_permission_table_error
+              permissions_credentials_rename_error table
+        | None -> None
+      in
+      let filesystem_error =
+        match T.get "filesystem" permissions with
+        | Some (T.Table entries) ->
+            if
+              List.exists
+                (fun key -> List.mem_assoc key entries)
+                [
+                  "description";
+                  "extends";
+                  "workspace_roots";
+                  "filesystem";
+                  "network";
+                  "credentials";
+                ]
+            then
+              Some
+                "`permissions.filesystem` is reserved for \
+                 requirements-level filesystem constraints and cannot \
+                 define a profile"
+            else None
+        | _ -> None
+      in
+      match (network_error, credentials_error, filesystem_error) with
+      | Some e, _, _ | _, Some e, _ | _, _, Some e -> Error e
+      | None, None, None -> Ok ())
+  | _ -> Ok ()
+
+(* profile_ancestry (permissions_toml.rs): selected profile to root,
+   cycle wording verbatim. *)
+let profile_ancestry profile_name parent =
+  let rec go names next =
+    match next with
+    | None -> Ok names
+    | Some name -> (
+        let rec position i = function
+          | [] -> None
+          | seen :: rest ->
+              if seen = name then Some i else position (i + 1) rest
+        in
+        match position 0 names with
+        | Some start ->
+            let cycle =
+              List.filteri (fun i _ -> i >= start) names @ [ name ]
+            in
+            Error
+              (Printf.sprintf
+                 "permissions profile inheritance cycle detected: %s"
+                 (String.concat " -> " cycle))
+        | None -> (
+            match
+              parent name
+                (match List.rev names with
+                | last :: _ -> Some last
+                | [] -> None)
+            with
+            | Error e -> Error e
+            | Ok next -> go (names @ [ name ]) next))
+  in
+  go [] profile_name
+
+(* credential_files_for_profile: managed policy first; a personal
+   profile opts in only when managed makes no choice, with its own
+   file rules.  [managed] is the requirements [permissions] table,
+   [profiles] the config [permissions] table (extends chain),
+   [user] the raw user [permissions] table for personal rules. *)
+let credential_files_for_profile ~managed ~profiles ~user profile_id =
+  let managed_credentials table =
+    match T.get "credentials" table with
+    | Some (T.Table _ as t) -> Some (decode_credential_permissions t)
+    | _ -> None
+  in
+  match
+    profile_ancestry profile_id (fun id _ ->
+        Ok
+          (match T.get id profiles with
+          | Some (T.Table _ as profile) -> (
+              match T.get "extends" profile with
+              | Some (T.String parent) -> Some parent
+              | _ -> None)
+          | _ -> None))
+  with
+  | Error e -> Error e
+  | Ok ancestry ->
+      let managed_policy =
+        ref
+          (Option.value (managed_credentials managed)
+             ~default:empty_credential_permissions)
+      in
+      let personal = ref empty_credential_permissions in
+      List.iter
+        (fun id ->
+          (match T.get id managed with
+          | Some (T.Table _ as profile) -> (
+              match managed_credentials profile with
+              | Some policy ->
+                  managed_policy :=
+                    constrain_credentials_with !managed_policy policy
+              | None -> ())
+          | _ -> ());
+          match user with
+          | Some user_table -> (
+              match T.get_path [ id; "credentials" ] user_table with
+              | Some (T.Table _ as entry) ->
+                  let local = decode_credential_permissions entry in
+                  personal :=
+                    {
+                      mask_files =
+                        (match !personal.mask_files with
+                        | Some _ -> !personal.mask_files
+                        | None -> local.mask_files);
+                      files =
+                        (match local.files with
+                        | Some files ->
+                            Some
+                              (Option.value !personal.files ~default:[]
+                              @ files)
+                        | None -> !personal.files);
+                    }
+              | _ -> ())
+          | None -> ())
+        ancestry;
+      let settings =
+        if !managed_policy.mask_files <> None then !managed_policy
+        else !personal
+      in
+      if settings.mask_files <> Some true then Ok []
+      else
+        let rules = Option.value settings.files ~default:[] in
+        if rules = [] then
+          Error "file masking requires at least one credential file rule"
+        else
+          let normalized =
+            List.map
+              (fun file ->
+                {
+                  file with
+                  url_prefixes =
+                    List.sort_uniq String.compare file.url_prefixes;
+                })
+              rules
+          in
+          Ok (List.sort_uniq compare normalized)
+
+(* constrain_credentials across requirements layers (stack.rs):
+   fold each layer's shared + per-profile credential policy into the
+   accumulated [permissions] table. *)
+let constrain_credentials_layers layers =
+  let shared = ref empty_credential_permissions in
+  let shared_seen = ref false in
+  let profiles = ref [] in
+  List.iter
+    (fun (_layer, value) ->
+      match T.get "permissions" value with
+      | Some (T.Table entries as permissions) ->
+          (match T.get "credentials" permissions with
+          | Some (T.Table _ as table) ->
+              shared :=
+                constrain_credentials_with !shared
+                  (decode_credential_permissions table);
+              shared_seen := true
+          | _ -> ());
+          List.iter
+            (fun (name, profile) ->
+              if
+                not
+                  (List.mem name
+                     [ "filesystem"; "network"; "credentials" ])
+              then
+                match T.get "credentials" profile with
+                | Some (T.Table _ as table) ->
+                    let existing =
+                      Option.value (List.assoc_opt name !profiles)
+                        ~default:empty_credential_permissions
+                    in
+                    profiles :=
+                      ( name,
+                        constrain_credentials_with existing
+                          (decode_credential_permissions table) )
+                      :: List.filter (fun (n, _) -> n <> name) !profiles
+                | _ -> ())
+            entries
+      | _ -> ())
+    layers;
+  (!shared_seen, !shared, !profiles)
+
 (* Layers compose lowest precedence first, highest last; TOML merge
    policy matches config (scalar/list replace, tables recursive) via
    Codex_config_merge.  Domain exceptions transcribed: rules.prefix_rules
@@ -760,12 +2375,62 @@ let compose_requirements ~hostname layers =
             [ "permissions"; "filesystem"; "deny_read" ]
             (T.Array deny)
       in
-      let source =
-        composite_source (List.rev (List.map (fun (l, _) -> l.source) layers))
+      (* network composition + credential constraints + shared-table
+         validation (requirements_layers/{network,permissions,stack}.rs) *)
+      let layer_validation =
+        List.fold_left
+          (fun acc (layer, value) ->
+            match acc with
+            | Error _ as e -> e
+            | Ok () -> (
+                match validate_permissions_requirements value with
+                | Ok () -> Ok ()
+                | Error message ->
+                    Error
+                      (Parse_error
+                         { layer_source = layer.source; message })))
+          (Ok ()) layers
       in
-      (match decode_requirements ~source merged with
-      | Ok req -> Ok (Some (apply_remote_sandbox_config req hostname))
-      | Error message -> Error (Composed_parse_error { message }))
+      (match layer_validation with
+      | Error e -> Error e
+      | Ok () -> (
+          match compose_network_requirements layers with
+          | Error e -> Error e
+          | Ok network ->
+              let merged =
+                match network with
+                | None -> merged
+                | Some (network, _source) ->
+                    set_path merged [ "network" ]
+                      (network_requirements_to_toml network)
+              in
+              let shared_seen, shared, profile_credentials =
+                constrain_credentials_layers layers
+              in
+              let merged =
+                if shared_seen then
+                  set_path merged
+                    [ "permissions"; "credentials" ]
+                    (credential_permissions_to_toml shared)
+                else merged
+              in
+              let merged =
+                List.fold_left
+                  (fun merged (name, credentials) ->
+                    set_path merged
+                      [ "permissions"; name; "credentials" ]
+                      (credential_permissions_to_toml credentials))
+                  merged profile_credentials
+              in
+              let source =
+                composite_source
+                  (List.rev (List.map (fun (l, _) -> l.source) layers))
+              in
+              match decode_requirements ~source merged with
+              | Ok req ->
+                  Ok (Some (apply_remote_sandbox_config req hostname))
+              | Error message ->
+                  Error (Composed_parse_error { message })))
 
 (* ---------- exec policy requirements shape ---------- *)
 
@@ -1298,3 +2963,19 @@ let legacy_requirements_value legacy =
       entries := ("allowed_sandbox_modes", T.Array allowed) :: !entries
   | _ -> ());
   T.Table (List.rev !entries)
+
+
+(* Typed [network] view of composed requirements (the composed raw
+   table carries the normalized network table at top level). *)
+let network_requirements_of req =
+  match T.get "network" req.raw with
+  | None -> Ok None
+  | Some table -> (
+      match decode_network_requirements table with
+      | Ok network -> Ok (Some network)
+      | Error e -> Error e)
+
+let credential_permissions_of req =
+  match T.get_path [ "permissions"; "credentials" ] req.raw with
+  | Some (T.Table _ as table) -> Some (decode_credential_permissions table)
+  | _ -> None

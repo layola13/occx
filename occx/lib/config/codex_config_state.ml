@@ -13,11 +13,18 @@
    - loader order, SYSTEM_CONFIG_TOML_FILE_UNIX,
      PROJECT_LOCAL_CONFIG_DENYLIST, ProjectTrustDecision +
      disabled_reason wording: config/src/loader/mod.rs;
-     loader/{local,layer_io,project_discovery,application,macos,
-     windows,managed_requirements,test_support}.rs shapes in surface
-     inventory; macOS MDM / Windows namespace probing are platform
-     STUBs on Linux (registered below).
-   - codex_home_symlink (macOS only upstream): config/src/codex_home_symlink.rs
+     loader/{local,layer_io,project_discovery,application,
+     managed_requirements,test_support}.rs shapes in surface
+     inventory.
+   - loader/macos.rs managed preferences: forced-only read protocol
+     (is_forced checked before and after copy, string-only, base64
+     TOML), constants and error wording; the CoreFoundation FFI
+     itself is injected as callbacks (inert on Linux, where upstream
+     does not compile this module either).
+   - loader/windows.rs namespace probe + loader/mod.rs
+     windows_codex_system_dir / registry path constants; owner/ACL
+     checks injected (windows-sandbox crate, inert on Linux).
+   - codex_home_symlink.rs allowed_symlinked_codex_home.
 
    Reuse note: ococ lib/platform.ml hostname/path helpers carry
    opencode XDG semantics; only the gethostname approach is followed.
@@ -29,7 +36,7 @@ module L = Codex_config_layer
 
 (* ---------- SHA-256 (FIPS 180-4) ---------- *)
 
-let sha256_hex input =
+let sha256_bytes input =
   let k =
     [|
       0x428a2f98l; 0x71374491l; 0xb5c0fbcfl; 0xe9b5dba5l; 0x3956c25bl;
@@ -134,9 +141,137 @@ let sha256_hex input =
     h.(6) <- Int32.add h.(6) !g;
     h.(7) <- Int32.add h.(7) !hh
   done;
-  Array.to_list h
-  |> List.map (Printf.sprintf "%08lx")
-  |> String.concat ""
+  let out = Bytes.create 32 in
+  Array.iteri
+    (fun i word ->
+      for j = 0 to 3 do
+        Bytes.set out (i * 4 + j)
+          (Char.chr
+             (Int32.to_int
+                (Int32.logand
+                   (Int32.shift_right_logical word (24 - 8 * j))
+                   0xffl)))
+      done)
+    h;
+  Bytes.to_string out
+
+let sha256_hex input =
+  let digest = sha256_bytes input in
+  let buf = Buffer.create 64 in
+  String.iter
+    (fun c -> Buffer.add_string buf (Printf.sprintf "%02x" (Char.code c)))
+    digest;
+  Buffer.contents buf
+
+(* HMAC-SHA256 (RFC 2104).  Shape follows ococ
+   lib/provider_bedrock.ml hmac_sha256 (used by lib/push_crypto.ml);
+   reimplemented over the local SHA-256 because CONTRACT.md section 6
+   forbids a dune dependency on the ococ main library. *)
+let hmac_sha256 ~key message =
+  let key =
+    if String.length key > 64 then sha256_bytes key else key
+  in
+  let block pad =
+    String.init 64 (fun i ->
+        Char.chr
+          ((if i < String.length key then Char.code key.[i] else 0)
+           lxor pad))
+  in
+  sha256_bytes (block 0x5c ^ sha256_bytes (block 0x36 ^ message))
+
+(* Base64 STANDARD alphabet with padding (Rust base64 crate
+   general_purpose::STANDARD, as used by loader/macos.rs and
+   cloud-config cache.rs).  ococ has scattered base64 helpers tied to
+   opencode surfaces; none is a standalone engine module, so this is
+   new code with the upstream error classes. *)
+let base64_alphabet =
+  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+let base64_encode input =
+  let n = String.length input in
+  let buf = Buffer.create (((n + 2) / 3) * 4) in
+  let rec go i =
+    if i < n then begin
+      let remaining = n - i in
+      let b0 = Char.code input.[i] in
+      let b1 = if remaining > 1 then Char.code input.[i + 1] else 0 in
+      let b2 = if remaining > 2 then Char.code input.[i + 2] else 0 in
+      Buffer.add_char buf base64_alphabet.[b0 lsr 2];
+      Buffer.add_char buf base64_alphabet.[((b0 land 3) lsl 4) lor (b1 lsr 4)];
+      Buffer.add_char buf
+        (if remaining > 1 then
+           base64_alphabet.[((b1 land 15) lsl 2) lor (b2 lsr 6)]
+         else '=');
+      Buffer.add_char buf
+        (if remaining > 2 then base64_alphabet.[b2 land 63] else '=');
+      go (i + 3)
+    end
+  in
+  go 0;
+  Buffer.contents buf
+
+(* Rust base64 DecodeError Display wording. *)
+let base64_decode input =
+  let n = String.length input in
+  let value_of i c =
+    match String.index_opt base64_alphabet c with
+    | Some v -> Ok v
+    | None ->
+        Error (Printf.sprintf "Invalid symbol %d, offset %d." (Char.code c) i)
+  in
+  if n mod 4 = 1 then Error "Encoded text cannot have a 6-bit remainder."
+  else
+    let padding =
+      if n >= 2 && input.[n - 1] = '=' && input.[n - 2] = '=' then 2
+      else if n >= 1 && input.[n - 1] = '=' then 1
+      else 0
+    in
+    if padding > 0 && n mod 4 <> 0 then Error "Invalid padding"
+    else
+      let body_len = n - padding in
+      let rec collect i acc =
+        if i >= body_len then Ok (List.rev acc)
+        else
+          match value_of i input.[i] with
+          | Error e -> Error e
+          | Ok v -> collect (i + 1) (v :: acc)
+      in
+      match collect 0 [] with
+      | Error e -> Error e
+      | Ok values ->
+          let arr = Array.of_list values in
+          let out_len = (body_len * 6) / 8 in
+          let out = Bytes.create out_len in
+          let acc = ref 0 and bits = ref 0 and pos = ref 0 in
+          Array.iter
+            (fun v ->
+              acc := (!acc lsl 6) lor v;
+              bits := !bits + 6;
+              if !bits >= 8 then begin
+                bits := !bits - 8;
+                Bytes.set out !pos
+                  (Char.chr ((!acc lsr !bits) land 0xff));
+                incr pos
+              end)
+            arr;
+          Ok (Bytes.to_string out)
+
+let utf8_valid s =
+  let n = String.length s in
+  let rec go i =
+    if i >= n then true
+    else
+      let c = Char.code s.[i] in
+      let cont j = j < n && Char.code s.[j] land 0xc0 = 0x80 in
+      if c < 0x80 then go (i + 1)
+      else if c >= 0xc2 && c <= 0xdf then cont (i + 1) && go (i + 2)
+      else if c >= 0xe0 && c <= 0xef then
+        cont (i + 1) && cont (i + 2) && go (i + 3)
+      else if c >= 0xf0 && c <= 0xf4 then
+        cont (i + 1) && cont (i + 2) && cont (i + 3) && go (i + 4)
+      else false
+  in
+  go 0
 
 (* canonical JSON of a TOML value (keys sorted recursively), matching
    serde_json::to_value + sort_all_objects for fingerprinting *)
@@ -420,10 +555,223 @@ let resolve_config_path context input =
     | Some base -> Ok (base ^ "/" ^ input)
     | None -> Error "relative config path requires a base directory"
 
-(* STUB: macOS managed preferences (loader/macos.rs), Windows system
-   config namespace probe (loader/windows.rs) and macOS
-   codex_home_symlink.rs are platform-gated upstream and inert on
-   Linux; registered here so the checklist accounts for them. *)
-let platform_stub_reason =
-  "STUB: loader/macos.rs + loader/windows.rs + codex_home_symlink.rs \
-   platform-gated, inert on Linux"
+(* ---------- macOS managed preferences (loader/macos.rs) ---------- *)
+
+let managed_preferences_application_id = "com.openai.codex"
+let managed_preferences_config_key = "config_toml_base64"
+let managed_preferences_requirements_key = "requirements_toml_base64"
+
+let managed_preferences_requirements_source () =
+  Codex_config_requirements.Mdm_managed_preferences
+    {
+      domain = managed_preferences_application_id;
+      key = managed_preferences_requirements_key;
+    }
+
+(* CFType value classes relevant to the forced-string check. *)
+type managed_preference_value = Preference_string of string | Preference_other
+
+(* load_managed_preference_with: ordinary user defaults must never
+   become trusted layers -- only forced values, re-checked after the
+   copy because the two CoreFoundation calls are not atomic.  The FFI
+   calls are injected; on Linux upstream does not compile macos.rs. *)
+let load_managed_preference_with ~key_name ~is_forced ~copy_value =
+  if not (is_forced ()) then Ok None
+  else
+    match copy_value () with
+    | None -> Ok None
+    | Some value ->
+        if not (is_forced ()) then Ok None
+        else
+          match value with
+          | Preference_string s -> Ok (Some s)
+          | Preference_other ->
+              Error
+                (Printf.sprintf
+                   "Managed preference %s:%s must be a string"
+                   managed_preferences_application_id key_name)
+
+let decode_managed_preferences_base64 encoded =
+  match base64_decode encoded with
+  | Error e -> Error e
+  | Ok bytes ->
+      if utf8_valid bytes then Ok bytes
+      else Error "invalid utf-8 sequence"
+
+(* parse_managed_requirements_base64 *)
+let parse_managed_requirements_base64 encoded =
+  decode_managed_preferences_base64 encoded
+
+type managed_admin_config_layer = { config : T.value; raw_toml : string }
+
+(* parse_managed_config_base64 minus the strict/named-source
+   diagnostic hook, which the loader supplies via [named_source_error]
+   (LayerOptions::named_source_error upstream). *)
+let parse_managed_config_base64 ?(named_source_error = fun _ _ _ -> None)
+    encoded =
+  match decode_managed_preferences_base64 encoded with
+  | Error e -> Error e
+  | Ok raw_toml -> (
+      let source_name =
+        managed_preferences_application_id ^ ":"
+        ^ managed_preferences_config_key
+      in
+      match T.parse raw_toml with
+      | Error e -> Error e.message
+      | Ok (T.Table _ as parsed) -> (
+          match named_source_error source_name raw_toml parsed with
+          | Some error -> Error error
+          | None -> Ok { config = parsed; raw_toml })
+      | Ok _ -> Error "managed config root must be a table")
+
+(* load_managed_admin_config_layer / _requirements_layer override arm:
+   an explicit base64 override (tests / MDM shim) trims, empty means
+   no layer.  The spawn_blocking arm upstream only moves the FFI read
+   off the async runtime; wording for its failures: *)
+let managed_config_load_task_cancelled = "Managed config load task was cancelled"
+let managed_requirements_load_task_cancelled =
+  "Managed requirements load task was cancelled"
+
+let failed_to_load_managed_config = "Failed to load managed config"
+let failed_to_load_managed_requirements = "Failed to load managed requirements"
+let failed_to_synchronize_managed_preferences =
+  "Failed to synchronize managed preferences"
+
+let load_managed_admin_config_layer_override ?named_source_error override =
+  match override with
+  | None -> Ok None
+  | Some encoded ->
+      let trimmed = String.trim encoded in
+      if trimmed = "" then Ok None
+      else
+        match
+          parse_managed_config_base64 ?named_source_error trimmed
+        with
+        | Ok layer -> Ok (Some layer)
+        | Error e -> Error e
+
+let load_managed_admin_requirements_layer_override override =
+  match override with
+  | None -> Ok None
+  | Some encoded ->
+      let trimmed = String.trim encoded in
+      if trimmed = "" then Ok None
+      else
+        match parse_managed_requirements_base64 trimmed with
+        | Ok contents ->
+            Ok
+              (Some
+                 {
+                   Codex_config_requirements.source =
+                     managed_preferences_requirements_source ();
+                   contents;
+                   base_dir = None;
+                 })
+        | Error e -> Error e
+
+(* has_managed_preferences over injected preference reads *)
+let has_managed_preferences ~load_preference =
+  match load_preference managed_preferences_config_key with
+  | Error e -> Error e
+  | Ok (Some _) -> Ok true
+  | Ok None -> (
+      match load_preference managed_preferences_requirements_key with
+      | Error e -> Error e
+      | Ok value -> Ok (value <> None))
+
+(* ---------- Windows system namespace (loader/windows.rs) ---------- *)
+
+let default_program_data_dir_windows = "C:\\ProgramData"
+let windows_policies_registry_key = "SOFTWARE\\Policies\\OpenAI\\Codex"
+let windows_requirements_path_value_name = "RequirementsPath"
+
+(* windows_codex_system_dir: ProgramData known folder, default on
+   failure, then OpenAI\Codex. *)
+let windows_codex_system_dir program_data =
+  let program_data =
+    match program_data with
+    | Some dir -> dir
+    | None -> default_program_data_dir_windows
+  in
+  program_data ^ "\\OpenAI\\Codex"
+
+type windows_system_config_namespace_probe =
+  | Probe_missing
+  | Probe_expected
+  | Probe_unexpected_type
+  | Probe_unexpected_owner
+  | Probe_standard_user_mutation_acl
+  | Probe_check_error
+
+(* probe_directory with the windows-sandbox owner/ACL checks injected
+   as (is_dir, trusted_owner, mutation_allow) results. *)
+let probe_windows_directory ~is_dir ~trusted_owner ~mutation_allow =
+  if not is_dir then Probe_unexpected_type
+  else
+    match trusted_owner with
+    | Error () -> Probe_check_error
+    | Ok false -> Probe_unexpected_owner
+    | Ok true -> (
+        match mutation_allow with
+        | Error () -> Probe_check_error
+        | Ok false -> Probe_expected
+        | Ok true -> Probe_standard_user_mutation_acl)
+
+(* probe_windows_system_config_namespace decision order: system file
+   presence, then parent (OpenAI) directory, then Codex directory.
+   [try_exists] results mirror Rust io::Result<bool> per file. *)
+let probe_windows_system_config_namespace ~config_toml_exists
+    ~requirements_toml_exists ~parent_probe ~codex_probe =
+  let has_system_file =
+    match (config_toml_exists, requirements_toml_exists) with
+    | Ok true, _ | _, Ok true -> Some true
+    | Ok false, Ok false -> Some false
+    | _ -> None
+  in
+  match has_system_file with
+  | None -> Probe_check_error
+  | Some false -> Probe_missing
+  | Some true -> (
+      match parent_probe with
+      | None -> Probe_check_error
+      | Some result when result <> Probe_expected -> result
+      | Some _ -> codex_probe)
+
+(* ---------- codex_home_symlink.rs ---------- *)
+
+(* allowed_symlinked_codex_home: opt-in comes only from the plain
+   user layer (profile = None); the CODEX_HOME alias is preserved
+   only when it is absolute, non-empty and canonicalizes to the
+   already-resolved home.  Env/canonicalize injected for testability;
+   [from_env] reads the real environment like upstream. *)
+let allowed_symlinked_codex_home_with ~stack ~codex_home ~env_codex_home
+    ~canonicalize =
+  let user_layer =
+    List.find_opt
+      (fun entry ->
+        match entry.name with
+        | L.User { profile = None; _ } -> true
+        | _ -> false)
+      (layers_low_to_high stack)
+  in
+  match user_layer with
+  | None -> None
+  | Some entry -> (
+      match T.get "allow_symlinked_codex_home" entry.config with
+      | Some (T.Boolean true) ->
+          let alias =
+            match env_codex_home with
+            | Some path
+              when path <> "" && String.length path > 0 && path.[0] = '/'
+                   && canonicalize path = Some codex_home ->
+                Some path
+            | _ -> None
+          in
+          Some (Option.value alias ~default:codex_home)
+      | _ -> None)
+
+let allowed_symlinked_codex_home ~stack ~codex_home =
+  allowed_symlinked_codex_home_with ~stack ~codex_home
+    ~env_codex_home:(Sys.getenv_opt "CODEX_HOME")
+    ~canonicalize:(fun path ->
+      try Some (Unix.realpath path) with _ -> None)
