@@ -1,0 +1,28 @@
+agents	-	visible	Open the agent command center to browse and switch sessions.
+tcp-tunnel	-	hidden	Internal: forward SSH stdio or a local TCP socket through an HTTP/3 CONNECT proxy.
+exec	e	visible	Run Codex non-interactively.
+review	-	visible	Run a code review non-interactively.
+login	-	visible	Manage login.
+git-credential	-	hidden	Supply the existing Codex login to Git's credential-helper protocol.
+logout	-	visible	Remove stored authentication credentials.
+mcp	-	visible	Manage external MCP servers for Codex.
+plugin	-	visible	Manage Codex plugins.
+app-server	-	visible	[experimental] Run the app server or related tooling.
+remote-control	-	visible	[experimental] Manage the app-server daemon with remote control enabled.
+completion	-	visible	Generate shell completion scripts.
+update	-	visible	Update Codex to the latest version.
+doctor	-	visible	Diagnose local Codex installation, config, auth, and runtime health.
+sandbox	-	visible	Run commands within a Codex-provided sandbox.
+debug	-	visible	Debugging tools.
+execpolicy	-	hidden	Execpolicy tooling.
+resume	-	visible	Resume a previous interactive session (picker by default; use --last to continue the most recent).
+queue	-	visible	Queue a message for an existing session.
+archive	-	visible	Archive a saved session by id or session name.
+delete	-	visible	Permanently delete a saved session by id or session name.
+migrate-rollouts	-	visible	Inspect or migrate legacy local sessions to paginated thread history.
+migrate-nfs-db	-	visible	[experimental] Migrate configured SQLite databases to DELETE mode in place.
+unarchive	-	visible	Unarchive a saved session by id or session name.
+fork	-	visible	Fork a previous interactive session (picker by default; use --last to fork the most recent).
+responses-api-proxy	-	hidden	Internal: run the responses API proxy.
+exec-server	-	visible	[EXPERIMENTAL] Run the standalone exec-server service.
+features	-	visible	Inspect feature flags.
