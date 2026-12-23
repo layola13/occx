@@ -429,3 +429,123 @@ Windows update-command resolution transcribed, not executable on
 Linux x64; completion byte identity vs older oracle remains the
 registered version-skew known diff.  STUB markers in lib/cli code:
 0.  Nothing was run live (hard rule to 2026-12-24 07:36 CST).
+
+## Round-4 effectful-body semantics (2026-12-23, no-network/no-debug)
+
+New module codex_cli_effects.ml (2,885 lines) + dune module entry;
+minimum compile sanity only (dune build -j 2
+occx/lib/cli/codex_cli_parse.cma, ok after waiting out a sibling
+track's build lock), no tests run, no network, login/dialogue or
+oracle differential work.  Live execution backends stay with the
+integrator/owning tracks as classified inputs; this pass
+transcribes their decision/classification/wording layer:
+
+- [x] TUI launch/picker (tui/src/lib.rs): AppServerTarget
+  (preserve_selected_backend, uses_remote_workspace,
+  uses_embedded_network_policy, auth_config_for_cloud_loader,
+  thread_params_mode, connect search-MCP plan), remote connect
+  args, 50ms daemon-socket probe classification,
+  start_app_server/connect_or_fallback (fallback demotion,
+  FAILURE_HINT), app_server_target_for_launch guard order,
+  config-cwd/backend-preference/environment-loading/latest-cwd
+  decisions, resolve_startup_resume_or_fork_cwd plan,
+  loader_overrides_are_default, alt-screen mode, login status +
+  onboarding/provider-wizard gates, run_main outcome plan
+  (StartupCancelled/fatal restore/migration hint), picker
+  loading affordances, shutdown order, legacy log path,
+  config-load exit wording.
+- [x] App-server RPC + named-session lookup (tui/src/lib.rs,
+  tui/src/named_session_lookup.rs): thread/read + thread/list
+  method names, resume_source_kinds, full ThreadListParams shape
+  + JSON, latest_session_lookup_params (StateDbOnly ->
+  ScanAndRepair fallthrough + candidate acceptance), cloud
+  UUID/name startup plan, UUID thread/read outcome classification
+  (-32600 thread-not-loaded, data stripping, unexpected-id
+  error), named lookup params (limit 100, created_at,
+  state-db-only), display_label, needs-index/stored-matches/
+  index-candidate rules, unverified-cursor detection, local path
+  root guard, candidate pre-filter, verification choice,
+  skippable verify-error message table, post-verify acceptance
+  incl. rename-index recheck and paginated mismatch bail,
+  ambiguity (multiple/paginated) wording, final pagination guard.
+- [x] Updater spawn (cli/src/main.rs, tui/src/update_action.rs):
+  UpdateAction/DaemonUpdateSource tables, install-method mapping,
+  command_args + shlex command_str, handle_app_exit plan,
+  spawn plan (daemon handoff env CODEX_DAEMON_TELEMETRY_HANDOFF,
+  Unix cwd "/", Windows tempdir + absolute-PATH resolution +
+  powershell.exe forcing, before/success/failure wording),
+  Windows PATH filtering + error wording, debug-build /
+  unknown-install gates, daemon-update skip priority
+  (workload-identity > access-token > exec-server-url) +
+  messages + failure context, updater factory steps.
+- [x] Debug prompt construction (cli/src/main.rs,
+  core/src/prompt_debug.rs): extension-registry assembly
+  decisions, overrides (ephemeral forced, oss raw reasoning,
+  hook-trust, api-key env off), web_search override,
+  build_prompt_input + from-session step order, fatal-message
+  classification, pretty-JSON output.
+- [x] Model catalog fetch (cli/src/main.rs,
+  models-manager/src/manager.rs): RefreshStrategy wire names +
+  per-strategy fetch decision, debug-models plan (bundled vs
+  OnlineIfUncached, api-key env on, runtime-auth condition),
+  endpoint-response identity invariant, build_available_models
+  pipeline (priority sort, injected auth filter/default marking),
+  raw-catalog projection, static-manager defaults.
+- [x] Trace replay (cli/src/main.rs, rollout-trace bundle/
+  reducer): layout constants + schema versions (manifest 3,
+  reduced 4), default state.json output, replay step order,
+  manifest schema gate wording, read/open/line error contexts,
+  blank-line classification, Unclosed-prefix semantics, ordinal
+  starts.
+- [x] Feedback/upload (feedback/src/upload.rs,
+  report_upload.rs): size limits (200MiB/1MiB), gzip-magic
+  envelope headers, parse_retry_after, X-Sentry-Rate-Limits
+  quota parsing, send_envelope retry classification (event never
+  replayed, attachment 250/500ms retries, 429/rate-limit stops,
+  deadline rules), envelope gzip-vs-raw choice, attachment size
+  gates, FeedbackDelivery classification (300s part timeout,
+  Retry-After max/default-60s, bare-429 default, Unconfirmed),
+  auth-tag retention rule.  The Sentry DSN value is deliberately
+  not transcribed (credential-shaped constant).
+- [x] Remote control (cli/src/remote_control_cmd.rs): run
+  dispatch plan, daemon-start fallback classification,
+  daemon_eligible gate table, progress-line suppression +
+  wording, foreground socket layout/timeouts/runtime options,
+  startup race plan (ready/stopped/ready-failed/exited, abort
+  rules), start JSON (foreground/daemon) + ensure-startable +
+  human lines + daemon identity lines, stop wording per
+  lifecycle status, pairing JSON/human + missing-code error.
+- [x] Plugin catalog/marketplace (cli/src/plugin_cmd.rs,
+  marketplace_cmd.rs): remote-catalog context gate,
+  fetch_remote_marketplaces gate order + failure resolution
+  (warn-empty vs propagate, uses_global_catalog), add refetch
+  rule, resolve_remote_plugin / find_marketplace_for_plugin
+  exactly-one errors, list source selection + curated-fallback
+  need, remove gates, policy labels, JsonPluginSource shapes +
+  JSON + human SOURCE rendering, entry version/enabled rules,
+  list JSON split + human table renderer + BrokenPipe success,
+  add/remove JSON + human lines, configured-source filtering,
+  snapshot-issue classification/rendering + load-error attach +
+  implicit-system roots, marketplace add/list (issue merge,
+  root dedupe, table/JSON) / upgrade steps / remove outputs.
+
+Reuse this pass: checked ococ lib/catalog_fetch.ml (models.dev
+opencode catalog semantics), lib/cli.ml, lib/json.ml,
+auth_login.ml, sqrequest/ (Bun-shaped gateway transport),
+mini/permission/platform/C stubs -- none carried verbatim per
+lion criterion; table padding technique reimplemented to
+plugin_cmd.rs widths.  New-write share: 100% of the 2,885 lines
+(fresh transcription, sources named in the module header).
+
+Remaining long tail: live backends themselves (TUI rendering/
+picker UI, app-server transport + thread/read/list execution,
+config load, updater process spawn execution, prompt-input
+thread execution, catalog HTTP fetch + cache store, trace
+reducer graph construction, Sentry HTTP upload, daemon
+lifecycle, plugin fetch/install/uninstall and marketplace
+git/local mutation) enter as classified inputs for the
+integrator/owning tracks; Windows/macOS arms transcribed, not
+executable on Linux x64; completion byte identity vs the older
+oracle remains version-skew registered.  STUB markers in lib/cli
+code: 0.  Nothing was run live (hard rule to 2026-12-24 07:36
+CST).
