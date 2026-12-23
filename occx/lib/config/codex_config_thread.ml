@@ -669,6 +669,375 @@ let decode_load_thread_config_response payload =
       in
       go [] (proto_all_bytes fields 1)
 
+
+(* ---- unknown-field preservation ----
+   prost drops unknown fields on decode; for round-trip fidelity
+   (forward-compatible peers) these variants retain the raw
+   unknown fields per message and re-emit them after the known
+   fields on encode.  Known field numbers per
+   codex.thread_config.v1.proto. *)
+let proto_unknown_fields known_numbers payload =
+  match proto_decode_fields payload with
+  | Error e -> Error (thread_config_parse_error e)
+  | Ok fields ->
+      Ok
+        (List.filter
+           (fun f -> not (List.mem f.number known_numbers))
+           fields)
+
+let proto_encode_field field =
+  match (field.wire_type, field.varint, field.bytes) with
+  | 0, Some value, _ -> proto_tag field.number 0 ^ proto_encode_varint value
+  | (1 | 2 | 5), _, Some bytes ->
+      if field.wire_type = 2 then
+        proto_length_delimited field.number bytes
+      else proto_tag field.number field.wire_type ^ bytes
+  | _ -> ""
+
+let proto_encode_unknown_fields fields =
+  String.concat "" (List.map proto_encode_field fields)
+
+let decode_load_thread_config_request_with_unknown payload =
+  match decode_load_thread_config_request payload with
+  | Error e -> Error e
+  | Ok context -> (
+      match proto_unknown_fields [ 1; 2 ] payload with
+      | Error e -> Error e
+      | Ok unknown -> Ok (context, unknown))
+
+let encode_load_thread_config_request_with_unknown context unknown =
+  encode_load_thread_config_request context
+  ^ proto_encode_unknown_fields unknown
+
+let decode_session_thread_config_with_unknown payload =
+  match decode_session_thread_config payload with
+  | Error e -> Error e
+  | Ok session -> (
+      match proto_unknown_fields [ 1; 2; 3 ] payload with
+      | Error e -> Error e
+      | Ok unknown -> Ok (session, unknown))
+
+let encode_session_thread_config_with_unknown session unknown =
+  encode_session_thread_config session
+  ^ proto_encode_unknown_fields unknown
+
+let decode_model_provider_with_unknown payload =
+  match decode_model_provider payload with
+  | Error e -> Error e
+  | Ok provider -> (
+      match
+        proto_unknown_fields
+          (List.init 24 (fun i -> i + 1))
+          payload
+      with
+      | Error e -> Error e
+      | Ok unknown -> Ok (provider, unknown))
+
+let encode_model_provider_with_unknown (id, provider) unknown =
+  encode_model_provider id provider
+  ^ proto_encode_unknown_fields unknown
+
+let decode_load_thread_config_response_with_unknown payload =
+  match decode_load_thread_config_response payload with
+  | Error e -> Error e
+  | Ok sources -> (
+      match proto_unknown_fields [ 1 ] payload with
+      | Error e -> Error e
+      | Ok unknown -> Ok (sources, unknown))
+
+let encode_load_thread_config_response_with_unknown sources unknown =
+  encode_load_thread_config_response sources
+  ^ proto_encode_unknown_fields unknown
+
+(* ---- gzip decompression for compressed gRPC frames ----
+   Engine tables (Huffman construction, length/distance bases)
+   carried from sqrequest's pure-OCaml streaming inflate
+   (sqrequest/sqrequest.ml, no opencode semantics); adapted here
+   to a whole-buffer decoder with gzip header/trailer parsing,
+   CRC32 and ISIZE verification, and multi-member support. *)
+let gzip_crc_table =
+  Array.init 256 (fun i ->
+      let c = ref i in
+      for _ = 1 to 8 do
+        c :=
+          if !c land 1 <> 0 then 0xEDB88320 lxor (!c lsr 1)
+          else !c lsr 1
+      done;
+      !c)
+
+let gzip_crc32 text =
+  let crc = ref 0xFFFFFFFF in
+  String.iter
+    (fun ch ->
+      crc :=
+        gzip_crc_table.((!crc lxor Char.code ch) land 0xff)
+        lxor (!crc lsr 8))
+    text;
+  !crc lxor 0xFFFFFFFF
+
+type gzip_huff = { gz_counts : int array; gz_symbols : int array }
+
+let gzip_build_huff lengths =
+  let counts = Array.make 16 0 in
+  Array.iter (fun l -> counts.(l) <- counts.(l) + 1) lengths;
+  counts.(0) <- 0;
+  let offsets = Array.make 16 0 in
+  for len = 1 to 14 do
+    offsets.(len + 1) <- offsets.(len) + counts.(len)
+  done;
+  let total = Array.fold_left ( + ) 0 counts in
+  let symbols = Array.make total 0 in
+  Array.iteri
+    (fun sym l ->
+      if l <> 0 then begin
+        symbols.(offsets.(l)) <- sym;
+        offsets.(l) <- offsets.(l) + 1
+      end)
+    lengths;
+  { gz_counts = counts; gz_symbols = symbols }
+
+let gzip_fixed_lit =
+  gzip_build_huff
+    (Array.init 288 (fun i ->
+         if i < 144 then 8
+         else if i < 256 then 9
+         else if i < 280 then 7
+         else 8))
+
+let gzip_fixed_dist = gzip_build_huff (Array.make 30 5)
+
+let gzip_length_bases =
+  [|
+    3; 4; 5; 6; 7; 8; 9; 10; 11; 13; 15; 17; 19; 23; 27; 31; 35;
+    43; 51; 59; 67; 83; 99; 115; 131; 163; 195; 227; 258;
+  |]
+
+let gzip_length_extra =
+  [|
+    0; 0; 0; 0; 0; 0; 0; 0; 1; 1; 1; 1; 2; 2; 2; 2; 3; 3; 3; 3;
+    4; 4; 4; 4; 5; 5; 5; 5; 0;
+  |]
+
+let gzip_dist_bases =
+  [|
+    1; 2; 3; 4; 5; 7; 9; 13; 17; 25; 33; 49; 65; 97; 129; 193;
+    257; 385; 513; 769; 1025; 1537; 2049; 3073; 4097; 6145; 8193;
+    12289; 16385; 24577;
+  |]
+
+let gzip_dist_extra =
+  [|
+    0; 0; 0; 0; 1; 1; 2; 2; 3; 3; 4; 4; 5; 5; 6; 6; 7; 7; 8; 8;
+    9; 9; 10; 10; 11; 11; 12; 12; 13; 13;
+  |]
+
+exception Gzip_error of string
+
+(* Inflate one raw DEFLATE stream starting at byte [start];
+   returns (output, first byte after the stream, byte-aligned). *)
+let gzip_inflate_raw data start =
+  let n = String.length data in
+  let byte_pos = ref start in
+  let bit_buf = ref 0 in
+  let bit_cnt = ref 0 in
+  let out = Buffer.create 4096 in
+  let fail message = raise (Gzip_error message) in
+  let bits count =
+    while !bit_cnt < count do
+      if !byte_pos >= n then fail "truncated compressed stream";
+      bit_buf :=
+        !bit_buf lor (Char.code data.[!byte_pos] lsl !bit_cnt);
+      incr byte_pos;
+      bit_cnt := !bit_cnt + 8
+    done;
+    let value = !bit_buf land ((1 lsl count) - 1) in
+    bit_buf := !bit_buf lsr count;
+    bit_cnt := !bit_cnt - count;
+    value
+  in
+  let decode huff =
+    let code = ref 0 in
+    let first = ref 0 in
+    let index = ref 0 in
+    let rec go len =
+      if len > 15 then fail "invalid huffman code";
+      code := (!code lsl 1) lor bits 1;
+      let count = huff.gz_counts.(len) in
+      if !code - !first < count then
+        huff.gz_symbols.(!index + (!code - !first))
+      else begin
+        index := !index + count;
+        first := (!first + count) lsl 1;
+        go (len + 1)
+      end
+    in
+    go 1
+  in
+  let rec blocks () =
+    let final = bits 1 = 1 in
+    let block_type = bits 2 in
+    (match block_type with
+    | 0 ->
+        (* stored: align to byte boundary *)
+        bit_buf := 0;
+        bit_cnt := 0;
+        if !byte_pos + 4 > n then fail "truncated stored block";
+        let length =
+          Char.code data.[!byte_pos]
+          lor (Char.code data.[!byte_pos + 1] lsl 8)
+        in
+        let complement =
+          Char.code data.[!byte_pos + 2]
+          lor (Char.code data.[!byte_pos + 3] lsl 8)
+        in
+        if length lxor 0xffff <> complement then
+          fail "invalid stored block length";
+        byte_pos := !byte_pos + 4;
+        if !byte_pos + length > n then fail "truncated stored block";
+        Buffer.add_substring out data !byte_pos length;
+        byte_pos := !byte_pos + length
+    | 1 -> compressed gzip_fixed_lit gzip_fixed_dist
+    | 2 ->
+        let hlit = bits 5 + 257 in
+        let hdist = bits 5 + 1 in
+        let hclen = bits 4 + 4 in
+        let order =
+          [| 16; 17; 18; 0; 8; 7; 9; 6; 10; 5; 11; 4; 12; 3; 13; 2; 14; 1; 15 |]
+        in
+        let code_lengths = Array.make 19 0 in
+        for i = 0 to hclen - 1 do
+          code_lengths.(order.(i)) <- bits 3
+        done;
+        let code_huff = gzip_build_huff code_lengths in
+        let lengths = Array.make (hlit + hdist) 0 in
+        let i = ref 0 in
+        while !i < hlit + hdist do
+          let symbol = decode code_huff in
+          if symbol < 16 then begin
+            lengths.(!i) <- symbol;
+            incr i
+          end
+          else if symbol = 16 then begin
+            if !i = 0 then fail "repeat with no previous length";
+            let previous = lengths.(!i - 1) in
+            let repeat = 3 + bits 2 in
+            for _ = 1 to repeat do
+              if !i >= hlit + hdist then fail "code lengths overrun";
+              lengths.(!i) <- previous;
+              incr i
+            done
+          end
+          else if symbol = 17 then begin
+            let repeat = 3 + bits 3 in
+            i := !i + repeat;
+            if !i > hlit + hdist then fail "code lengths overrun"
+          end
+          else begin
+            let repeat = 11 + bits 7 in
+            i := !i + repeat;
+            if !i > hlit + hdist then fail "code lengths overrun"
+          end
+        done;
+        let lit =
+          gzip_build_huff (Array.sub lengths 0 hlit)
+        in
+        let dist =
+          gzip_build_huff (Array.sub lengths hlit hdist)
+        in
+        compressed lit dist
+    | _ -> fail "invalid deflate block type");
+    if not final then blocks ()
+  and compressed lit dist =
+    let rec go () =
+      let symbol = decode lit in
+      if symbol < 256 then begin
+        Buffer.add_char out (Char.chr symbol);
+        go ()
+      end
+      else if symbol = 256 then ()
+      else if symbol <= 285 then begin
+        let index = symbol - 257 in
+        let length =
+          gzip_length_bases.(index)
+          + bits gzip_length_extra.(index)
+        in
+        let dist_symbol = decode dist in
+        if dist_symbol > 29 then fail "invalid distance code";
+        let distance =
+          gzip_dist_bases.(dist_symbol)
+          + bits gzip_dist_extra.(dist_symbol)
+        in
+        let produced = Buffer.length out in
+        if distance > produced then fail "distance too far back";
+        for j = 0 to length - 1 do
+          Buffer.add_char out
+            (Buffer.nth out (produced - distance + j))
+        done;
+        go ()
+      end
+      else fail "invalid literal/length code"
+    in
+    go ()
+  in
+  blocks ();
+  (* stream ends mid-byte: next member/trailer is byte-aligned *)
+  let consumed = !byte_pos - (!bit_cnt / 8) in
+  (Buffer.contents out, consumed)
+
+let gzip_decompress data =
+  let n = String.length data in
+  let out = Buffer.create 4096 in
+  let pos = ref 0 in
+  try
+    while !pos < n do
+      if
+        !pos + 18 > n
+        || Char.code data.[!pos] <> 0x1f
+        || Char.code data.[!pos + 1] <> 0x8b
+      then raise (Gzip_error "invalid gzip header");
+      if Char.code data.[!pos + 2] <> 8 then
+        raise (Gzip_error "unsupported gzip compression method");
+      let flags = Char.code data.[!pos + 3] in
+      if flags land 0xe0 <> 0 then
+        raise (Gzip_error "invalid gzip flags");
+      let p = ref (!pos + 10) in
+      if flags land 0x04 <> 0 then begin
+        if !p + 2 > n then raise (Gzip_error "truncated gzip header");
+        let extra =
+          Char.code data.[!p] lor (Char.code data.[!p + 1] lsl 8)
+        in
+        p := !p + 2 + extra
+      end;
+      let skip_zero_terminated () =
+        while !p < n && data.[!p] <> '\x00' do
+          incr p
+        done;
+        incr p
+      in
+      if flags land 0x08 <> 0 then skip_zero_terminated ();
+      if flags land 0x10 <> 0 then skip_zero_terminated ();
+      if flags land 0x02 <> 0 then p := !p + 2;
+      if !p > n then raise (Gzip_error "truncated gzip header");
+      let member, consumed = gzip_inflate_raw data !p in
+      if consumed + 8 > n then
+        raise (Gzip_error "truncated gzip trailer");
+      let read_u32 offset =
+        Char.code data.[offset]
+        lor (Char.code data.[offset + 1] lsl 8)
+        lor (Char.code data.[offset + 2] lsl 16)
+        lor (Char.code data.[offset + 3] lsl 24)
+      in
+      if read_u32 consumed <> gzip_crc32 member then
+        raise (Gzip_error "gzip CRC32 mismatch");
+      if read_u32 (consumed + 4) <> String.length member land 0xffffffff
+      then raise (Gzip_error "gzip size mismatch");
+      Buffer.add_string out member;
+      pos := consumed + 8
+    done;
+    Ok (Buffer.contents out)
+  with Gzip_error message -> Error message
+
+
 (* gRPC framing: 1 compression-flag byte + 4-byte big-endian length.
    The HTTP/2 transport itself is injected ([call] performs the unary
    RPC to thread_config_loader_load_path with the grpc-timeout
@@ -686,8 +1055,6 @@ let grpc_frame payload =
 let grpc_unframe framed =
   if String.length framed < 5 then
     Error (thread_config_parse_error "truncated gRPC frame")
-  else if framed.[0] <> '\x00' then
-    Error (thread_config_parse_error "compressed gRPC frame not supported")
   else
     let length =
       (Char.code framed.[1] lsl 24)
@@ -697,7 +1064,23 @@ let grpc_unframe framed =
     in
     if String.length framed < 5 + length then
       Error (thread_config_parse_error "truncated gRPC frame")
-    else Ok (String.sub framed 5 length)
+    else
+      let payload = String.sub framed 5 length in
+      match framed.[0] with
+      | '\x00' -> Ok payload
+      | '\x01' -> (
+          (* compressed-flag: gzip is the encoding tonic negotiates
+             when compression is enabled *)
+          match gzip_decompress payload with
+          | Ok decompressed -> Ok decompressed
+          | Error message ->
+              Error
+                (thread_config_parse_error
+                   ("failed to decompress gRPC frame: " ^ message)))
+      | _ ->
+          Error
+            (thread_config_parse_error
+               "invalid gRPC compression flag")
 
 type grpc_unary_call =
   endpoint:string ->

@@ -663,11 +663,11 @@ type mcp_server_requirement =
     }
   | Requirement_url of mcp_server_value_matcher
 
-(* regex_lite -> OCaml Str translation (mcp_requirements.rs
-   compile_full_regex wraps the expression in \A(?:..)\z).
-   New code: ococ has no regex_lite-syntax engine (its MCP code uses
-   opencode glob/Str patterns directly); Str is the engine, this is
-   the syntax front-end. *)
+(* regex_lite -> OCaml Str translation, retained for consumers that
+   need an Str.regexp.  Validation/matching use the regex_lite
+   engine below (\B, negated class escapes, (?m)/(?x) have no Str
+   equivalent).  New code: ococ has no regex_lite-syntax engine
+   (its MCP code uses opencode glob/Str patterns directly). *)
 type regex_flags = { case_insensitive : bool; dot_all : bool }
 
 let translate_regex expression =
@@ -1072,22 +1072,824 @@ let compile_regex expression =
       try Ok (Str.regexp translated)
       with _ -> Error "invalid regex syntax")
 
-(* compile_full_regex: \A(?:expression)\z *)
+(* ---------- regex_lite engine (mcp_requirements.rs) ----------
+   A backtracking matcher over Unicode scalar values for the
+   regex_lite syntax surface, replacing the Str translation for
+   validation and matching: \B (non-word-boundary), negated class
+   escapes inside [...] ([\D], [a\W] set union), (?m) multiline
+   ^/$ anchors, (?x) verbose mode (whitespace and #-comments
+   ignored outside classes), scoped/bare flag groups, POSIX
+   classes [[:alpha:]], lazy and possessive quantifiers,
+   backreferences.  Look-around is rejected, as regex_lite does.
+   \d/\w/\s are Unicode-aware in regex_lite; here \w covers ASCII
+   word characters plus non-ASCII letters (general punctuation and
+   symbol blocks excluded), \d ASCII plus Unicode decimal-digit
+   blocks, \s the Unicode White_Space set. *)
+
+type regex_lite_flags = {
+  rl_case_insensitive : bool;
+  rl_dot_all : bool;
+  rl_multi_line : bool;
+  rl_verbose : bool;
+}
+
+type regex_lite_class_item =
+  | Rl_range of int * int
+  | Rl_digit of bool (* negated *)
+  | Rl_word of bool
+  | Rl_space of bool
+  | Rl_posix of string * bool
+
+type regex_lite_node =
+  | Rl_empty
+  | Rl_char of int * bool (* codepoint, case-insensitive *)
+  | Rl_any of bool (* dot-all *)
+  | Rl_class of bool * bool * regex_lite_class_item list
+      (* negated, case-insensitive, items *)
+  | Rl_start_text
+  | Rl_end_text
+  | Rl_start_line of bool (* multiline *)
+  | Rl_end_line of bool
+  | Rl_word_boundary of bool (* true = \b, false = \B *)
+  | Rl_group of int option * regex_lite_node
+  | Rl_alt of regex_lite_node list
+  | Rl_seq of regex_lite_node list
+  | Rl_repeat of regex_lite_node * int * int option * bool * bool
+      (* node, min, max, greedy, possessive *)
+  | Rl_backref of int * bool
+
+type regex_lite = { rl_root : regex_lite_node; rl_groups : int }
+
+let rl_is_digit cp =
+  (cp >= 0x30 && cp <= 0x39)
+  || (cp >= 0x660 && cp <= 0x669)
+  || (cp >= 0x6f0 && cp <= 0x6f9)
+  || (cp >= 0x966 && cp <= 0x96f)
+  || (cp >= 0x9e6 && cp <= 0x9ef)
+  || (cp >= 0xa66 && cp <= 0xa6f)
+  || (cp >= 0xae6 && cp <= 0xaef)
+  || (cp >= 0xb66 && cp <= 0xb6f)
+  || (cp >= 0xbe6 && cp <= 0xbef)
+  || (cp >= 0xc66 && cp <= 0xc6f)
+  || (cp >= 0xce6 && cp <= 0xcef)
+  || (cp >= 0xd66 && cp <= 0xd6f)
+  || (cp >= 0xde6 && cp <= 0xdef)
+  || (cp >= 0xe50 && cp <= 0xe59)
+  || (cp >= 0xed0 && cp <= 0xed9)
+  || (cp >= 0xf20 && cp <= 0xf29)
+  || (cp >= 0xff10 && cp <= 0xff19)
+
+let rl_is_space cp =
+  match cp with
+  | 0x09 | 0x0a | 0x0b | 0x0c | 0x0d | 0x20 | 0x85 | 0xa0 | 0x1680
+  | 0x2000 | 0x2001 | 0x2002 | 0x2003 | 0x2004 | 0x2005 | 0x2006
+  | 0x2007 | 0x2008 | 0x2009 | 0x200a | 0x2028 | 0x2029 | 0x202f
+  | 0x205f | 0x3000 ->
+      true
+  | _ -> false
+
+let rl_is_word cp =
+  (cp >= 0x30 && cp <= 0x39)
+  || (cp >= 0x41 && cp <= 0x5a)
+  || (cp >= 0x61 && cp <= 0x7a)
+  || cp = 0x5f
+  || (cp >= 0xc0
+     && not
+          ((cp >= 0x2000 && cp <= 0x2bff)
+          || (cp >= 0x3000 && cp <= 0x303f)
+          || (cp >= 0xfe30 && cp <= 0xfe6f)
+          || (cp >= 0xff01 && cp <= 0xff0f)
+          || (cp >= 0xff1a && cp <= 0xff20)
+          || (cp >= 0xff3b && cp <= 0xff40)
+          || (cp >= 0xff5b && cp <= 0xff65)))
+
+let rl_posix_matches name cp =
+  match name with
+  | "alnum" ->
+      (cp >= 0x30 && cp <= 0x39)
+      || (cp >= 0x41 && cp <= 0x5a)
+      || (cp >= 0x61 && cp <= 0x7a)
+  | "alpha" ->
+      (cp >= 0x41 && cp <= 0x5a) || (cp >= 0x61 && cp <= 0x7a)
+  | "ascii" -> cp < 0x80
+  | "blank" -> cp = 0x20 || cp = 0x09
+  | "cntrl" -> cp < 0x20 || cp = 0x7f
+  | "digit" -> cp >= 0x30 && cp <= 0x39
+  | "graph" -> cp > 0x20 && cp < 0x7f
+  | "lower" -> cp >= 0x61 && cp <= 0x7a
+  | "print" -> cp >= 0x20 && cp < 0x7f
+  | "punct" ->
+      (cp >= 0x21 && cp <= 0x2f)
+      || (cp >= 0x3a && cp <= 0x40)
+      || (cp >= 0x5b && cp <= 0x5e)
+      || cp = 0x60
+      || (cp >= 0x7b && cp <= 0x7e)
+  | "space" -> rl_is_space cp
+  | "upper" -> cp >= 0x41 && cp <= 0x5a
+  | "word" -> rl_is_word cp
+  | "xdigit" ->
+      (cp >= 0x30 && cp <= 0x39)
+      || (cp >= 0x41 && cp <= 0x46)
+      || (cp >= 0x61 && cp <= 0x66)
+  | _ -> false
+
+let rl_fold cp =
+  if cp >= 0x41 && cp <= 0x5a then cp + 32
+  else if cp >= 0xc0 && cp <= 0xde && cp <> 0xd7 then cp + 32
+  else cp
+
+let rl_class_matches negated case_insensitive items cp =
+  let item_matches = function
+    | Rl_range (lo, hi) ->
+        (cp >= lo && cp <= hi)
+        || (case_insensitive
+           && ((rl_fold cp >= lo && rl_fold cp <= hi)
+              || (cp >= rl_fold lo && cp <= rl_fold hi)
+              || (cp >= lo - 32 && cp <= hi - 32 && lo >= 0x61
+                 && hi <= 0x7a)))
+    | Rl_digit neg -> rl_is_digit cp <> neg
+    | Rl_word neg -> rl_is_word cp <> neg
+    | Rl_space neg -> rl_is_space cp <> neg
+    | Rl_posix (name, neg) -> rl_posix_matches name cp <> neg
+  in
+  List.exists item_matches items <> negated
+
+(* UTF-8 decode to codepoints; invalid bytes become their byte
+   value (lossy, never matches a literal multibyte char) *)
+let rl_decode_utf8 text =
+  let n = String.length text in
+  let out = ref [] in
+  let i = ref 0 in
+  while !i < n do
+    let b = Char.code text.[!i] in
+    let cont j =
+      j < n && Char.code text.[j] land 0xc0 = 0x80
+    in
+    let cp, len =
+      if b < 0x80 then (b, 1)
+      else if b land 0xe0 = 0xc0 && cont (!i + 1) then
+        ( ((b land 0x1f) lsl 6)
+          lor (Char.code text.[!i + 1] land 0x3f),
+          2 )
+      else if b land 0xf0 = 0xe0 && cont (!i + 1) && cont (!i + 2)
+      then
+        ( ((b land 0x0f) lsl 12)
+          lor ((Char.code text.[!i + 1] land 0x3f) lsl 6)
+          lor (Char.code text.[!i + 2] land 0x3f),
+          3 )
+      else if
+        b land 0xf8 = 0xf0 && cont (!i + 1) && cont (!i + 2)
+        && cont (!i + 3)
+      then
+        ( ((b land 0x07) lsl 18)
+          lor ((Char.code text.[!i + 1] land 0x3f) lsl 12)
+          lor ((Char.code text.[!i + 2] land 0x3f) lsl 6)
+          lor (Char.code text.[!i + 3] land 0x3f),
+          4 )
+      else (b, 1)
+    in
+    out := cp :: !out;
+    i := !i + len
+  done;
+  Array.of_list (List.rev !out)
+
+let rl_parse expression =
+  let cps = rl_decode_utf8 expression in
+  let n = Array.length cps in
+  let pos = ref 0 in
+  let groups = ref 0 in
+  let error = ref None in
+  let fail message =
+    if !error = None then error := Some message;
+    raise Exit
+  in
+  let peek () = if !pos < n then Some cps.(!pos) else None in
+  let peek_at offset =
+    if !pos + offset < n then Some cps.(!pos + offset) else None
+  in
+  let bump () =
+    let cp = cps.(!pos) in
+    incr pos;
+    cp
+  in
+  let is_alpha cp =
+    (cp >= 0x41 && cp <= 0x5a) || (cp >= 0x61 && cp <= 0x7a)
+  in
+  let is_digit_cp cp = cp >= 0x30 && cp <= 0x39 in
+  (* (?x): skip whitespace and #-to-end-of-line comments *)
+  let rec skip_verbose flags =
+    if flags.rl_verbose then
+      match peek () with
+      | Some cp when rl_is_space cp ->
+          ignore (bump ());
+          skip_verbose flags
+      | Some 0x23 ->
+          while
+            match peek () with
+            | Some cp -> cp <> 0x0a
+            | None -> false
+          do
+            ignore (bump ())
+          done;
+          skip_verbose flags
+      | _ -> ()
+  in
+  let hex_value count =
+    let value = ref 0 in
+    for _ = 1 to count do
+      match peek () with
+      | Some cp
+        when is_digit_cp cp
+             || (cp >= 0x61 && cp <= 0x66)
+             || (cp >= 0x41 && cp <= 0x46) ->
+          ignore (bump ());
+          let digit =
+            if cp <= 0x39 then cp - 0x30
+            else rl_fold cp - 0x61 + 10
+          in
+          value := (!value * 16) + digit
+      | _ -> fail "invalid hexadecimal digit in escape"
+    done;
+    !value
+  in
+  let braced_hex () =
+    (* { already consumed *)
+    let value = ref 0 and digits = ref 0 in
+    let rec read () =
+      match peek () with
+      | Some 0x7d ->
+          ignore (bump ());
+          if !digits = 0 then fail "empty unicode escape"
+      | Some cp
+        when is_digit_cp cp
+             || (cp >= 0x61 && cp <= 0x66)
+             || (cp >= 0x41 && cp <= 0x46) ->
+          ignore (bump ());
+          incr digits;
+          let digit =
+            if cp <= 0x39 then cp - 0x30
+            else rl_fold cp - 0x61 + 10
+          in
+          value := (!value * 16) + digit;
+          if !value > 0x10ffff then
+            fail "unicode escape out of range";
+          read ()
+      | _ -> fail "invalid unicode escape"
+    in
+    read ();
+    !value
+  in
+  (* escape after backslash: returns a node, or a class item when
+     [in_class] (signalled via the variant) *)
+  let parse_escape flags =
+    match peek () with
+    | None -> fail "incomplete escape sequence, end of pattern reached"
+    | Some cp -> (
+        ignore (bump ());
+        match cp with
+        | 0x64 -> `Class (Rl_digit false)
+        | 0x44 -> `Class (Rl_digit true)
+        | 0x77 -> `Class (Rl_word false)
+        | 0x57 -> `Class (Rl_word true)
+        | 0x73 -> `Class (Rl_space false)
+        | 0x53 -> `Class (Rl_space true)
+        | 0x62 -> `Node (Rl_word_boundary true)
+        | 0x42 -> `Node (Rl_word_boundary false)
+        | 0x41 -> `Node Rl_start_text
+        | 0x7a -> `Node Rl_end_text
+        | 0x6e -> `Char 0x0a
+        | 0x72 -> `Char 0x0d
+        | 0x74 -> `Char 0x09
+        | 0x66 -> `Char 0x0c
+        | 0x76 -> `Char 0x0b
+        | 0x61 -> `Char 0x07
+        | 0x30 -> `Char 0
+        | cp when cp >= 0x31 && cp <= 0x39 ->
+            `Node (Rl_backref (cp - 0x30, flags.rl_case_insensitive))
+        | 0x78 -> (
+            match peek () with
+            | Some 0x7b ->
+                ignore (bump ());
+                `Char (braced_hex ())
+            | _ -> `Char (hex_value 2))
+        | 0x75 -> (
+            match peek () with
+            | Some 0x7b ->
+                ignore (bump ());
+                `Char (braced_hex ())
+            | _ -> `Char (hex_value 4))
+        | 0x55 -> `Char (hex_value 8)
+        | cp when is_alpha cp ->
+            fail
+              (Printf.sprintf "unrecognized escape sequence \\%c"
+                 (Char.chr cp))
+        | cp -> `Char cp)
+  in
+  let parse_class flags =
+    (* [ already consumed *)
+    let negated =
+      match peek () with
+      | Some 0x5e ->
+          ignore (bump ());
+          true
+      | _ -> false
+    in
+    let items = ref [] in
+    let first = ref true in
+    (* one class atom: `Char cp | `Item item *)
+    let class_atom () =
+      match peek () with
+      | None -> fail "unclosed character class"
+      | Some 0x5c -> (
+          ignore (bump ());
+          match peek () with
+          | Some 0x62 ->
+              ignore (bump ());
+              `Char 0x08 (* [\b] is backspace *)
+          | _ -> (
+              match parse_escape flags with
+              | `Class item -> `Item item
+              | `Char cp -> `Char cp
+              | `Node _ ->
+                  fail "unsupported escape in character class"))
+      | Some 0x5b when peek_at 1 = Some 0x3a ->
+          (* POSIX class [:name:] / [:^name:] *)
+          let save = !pos in
+          ignore (bump ());
+          ignore (bump ());
+          let posix_negated =
+            match peek () with
+            | Some 0x5e ->
+                ignore (bump ());
+                true
+            | _ -> false
+          in
+          let name = Buffer.create 8 in
+          while
+            match peek () with
+            | Some cp -> is_alpha cp
+            | None -> false
+          do
+            Buffer.add_char name (Char.chr (bump ()))
+          done;
+          if peek () = Some 0x3a && peek_at 1 = Some 0x5d then begin
+            ignore (bump ());
+            ignore (bump ());
+            let name = Buffer.contents name in
+            if
+              List.mem name
+                [
+                  "alnum"; "alpha"; "ascii"; "blank"; "cntrl";
+                  "digit"; "graph"; "lower"; "print"; "punct";
+                  "space"; "upper"; "word"; "xdigit";
+                ]
+            then `Item (Rl_posix (name, posix_negated))
+            else fail ("invalid POSIX character class " ^ name)
+          end
+          else begin
+            pos := save;
+            `Char (bump ())
+          end
+      | Some _cp -> `Char (bump ())
+    in
+    let rec loop () =
+      match peek () with
+      | None -> fail "unclosed character class"
+      | Some 0x5d when not !first ->
+          ignore (bump ());
+          Rl_class (negated, flags.rl_case_insensitive, List.rev !items)
+      | Some 0x26 when peek_at 1 = Some 0x26 ->
+          fail "set operations are not supported"
+      | _ -> (
+          first := false;
+          match class_atom () with
+          | `Item item ->
+              items := item :: !items;
+              loop ()
+          | `Char lo -> (
+              match (peek (), peek_at 1) with
+              | Some 0x2d, Some next when next <> 0x5d ->
+                  ignore (bump ());
+                  (match class_atom () with
+                  | `Char hi ->
+                      if hi < lo then
+                        fail "invalid character class range";
+                      items := Rl_range (lo, hi) :: !items
+                  | `Item _ ->
+                      fail "invalid character class range");
+                  loop ()
+              | _ ->
+                  items := Rl_range (lo, lo) :: !items;
+                  loop ()))
+    in
+    loop ()
+  in
+  let parse_flags flags =
+    let current = ref flags and negate = ref false in
+    let rec go () =
+      match peek () with
+      | Some 0x69 ->
+          ignore (bump ());
+          current :=
+            { !current with rl_case_insensitive = not !negate };
+          go ()
+      | Some 0x73 ->
+          ignore (bump ());
+          current := { !current with rl_dot_all = not !negate };
+          go ()
+      | Some 0x6d ->
+          ignore (bump ());
+          current := { !current with rl_multi_line = not !negate };
+          go ()
+      | Some 0x78 ->
+          ignore (bump ());
+          current := { !current with rl_verbose = not !negate };
+          go ()
+      | Some (0x75 | 0x52 | 0x79) ->
+          ignore (bump ());
+          go ()
+      | Some 0x2d ->
+          ignore (bump ());
+          negate := true;
+          go ()
+      | _ -> ()
+    in
+    go ();
+    !current
+  in
+  let rec parse_alternation flags =
+    let first = parse_sequence flags in
+    skip_verbose flags;
+    match peek () with
+    | Some 0x7c ->
+        ignore (bump ());
+        let rest = parse_alternation flags in
+        (match rest with
+        | Rl_alt branches -> Rl_alt (first :: branches)
+        | _ -> Rl_alt [ first; rest ])
+    | _ -> first
+  and parse_sequence flags =
+    let nodes = ref [] in
+    let flags = ref flags in
+    let rec loop () =
+      skip_verbose !flags;
+      match peek () with
+      | None | Some 0x29 | Some 0x7c -> ()
+      | Some _ -> (
+          match parse_atom !flags with
+          | `Flags scoped ->
+              (* bare (?flags): applies to the rest of the group *)
+              flags := scoped;
+              loop ()
+          | `Node node ->
+              let node = parse_quantifier !flags node in
+              nodes := node :: !nodes;
+              loop ())
+    in
+    loop ();
+    match List.rev !nodes with
+    | [] -> Rl_empty
+    | [ single ] -> single
+    | many -> Rl_seq many
+  and parse_quantifier flags node =
+    skip_verbose flags;
+    let bounds =
+      match peek () with
+      | Some 0x2a ->
+          ignore (bump ());
+          Some (0, None)
+      | Some 0x2b ->
+          ignore (bump ());
+          Some (1, None)
+      | Some 0x3f ->
+          ignore (bump ());
+          Some (0, Some 1)
+      | Some 0x7b -> (
+          let save = !pos in
+          ignore (bump ());
+          let read_number () =
+            let start = !pos in
+            while
+              match peek () with
+              | Some cp -> is_digit_cp cp
+              | None -> false
+            do
+              ignore (bump ())
+            done;
+            if !pos = start then None
+            else
+              Some
+                (int_of_string
+                   (String.init (!pos - start) (fun i ->
+                        Char.chr cps.(start + i))))
+          in
+          match read_number () with
+          | None ->
+              pos := save;
+              None
+          | Some low -> (
+              let high =
+                match peek () with
+                | Some 0x2c ->
+                    ignore (bump ());
+                    (match read_number () with
+                    | Some high -> Some (Some high)
+                    | None -> Some None)
+                | _ -> None
+              in
+              match peek () with
+              | Some 0x7d ->
+                  ignore (bump ());
+                  let max =
+                    match high with
+                    | None -> Some low
+                    | Some max -> max
+                  in
+                  (match max with
+                  | Some max when max < low ->
+                      fail "repetition quantifier expects a valid decimal"
+                  | _ -> ());
+                  Some (low, max)
+              | _ ->
+                  pos := save;
+                  None))
+      | _ -> None
+    in
+    match bounds with
+    | None -> node
+    | Some (min, max) ->
+        let greedy, possessive =
+          match peek () with
+          | Some 0x3f ->
+              ignore (bump ());
+              (false, false)
+          | Some 0x2b ->
+              ignore (bump ());
+              (true, true)
+          | _ -> (true, false)
+        in
+        Rl_repeat (node, min, max, greedy, possessive)
+  and parse_atom flags =
+    match peek () with
+    | None -> `Node Rl_empty
+    | Some 0x28 -> (
+        ignore (bump ());
+        match peek () with
+        | Some 0x3f -> (
+            ignore (bump ());
+            match peek () with
+            | Some 0x3a ->
+                ignore (bump ());
+                let inner = parse_alternation flags in
+                expect_close ();
+                `Node (Rl_group (None, inner))
+            | Some 0x50 -> (
+                ignore (bump ());
+                match peek () with
+                | Some 0x3c ->
+                    skip_group_name ();
+                    incr groups;
+                    let index = !groups in
+                    let inner = parse_alternation flags in
+                    expect_close ();
+                    `Node (Rl_group (Some index, inner))
+                | _ -> fail "unrecognized flag")
+            | Some 0x3c -> (
+                let save = !pos in
+                ignore (bump ());
+                match peek () with
+                | Some (0x3d | 0x21) -> fail "look-around is not supported"
+                | _ ->
+                    pos := save;
+                    skip_group_name ();
+                    incr groups;
+                    let index = !groups in
+                    let inner = parse_alternation flags in
+                    expect_close ();
+                    `Node (Rl_group (Some index, inner)))
+            | Some (0x3d | 0x21) -> fail "look-around is not supported"
+            | Some _ ->
+                let scoped = parse_flags flags in
+                (match peek () with
+                | Some 0x3a ->
+                    ignore (bump ());
+                    let inner = parse_alternation scoped in
+                    expect_close ();
+                    `Node (Rl_group (None, inner))
+                | Some 0x29 ->
+                    ignore (bump ());
+                    `Flags scoped
+                | _ -> fail "unrecognized flag")
+            | None -> fail "unclosed group")
+        | _ ->
+            incr groups;
+            let index = !groups in
+            let inner = parse_alternation flags in
+            expect_close ();
+            `Node (Rl_group (Some index, inner)))
+    | Some 0x5b ->
+        ignore (bump ());
+        `Node (parse_class flags)
+    | Some 0x2e ->
+        ignore (bump ());
+        `Node (Rl_any flags.rl_dot_all)
+    | Some 0x5e ->
+        ignore (bump ());
+        `Node (Rl_start_line flags.rl_multi_line)
+    | Some 0x24 ->
+        ignore (bump ());
+        `Node (Rl_end_line flags.rl_multi_line)
+    | Some 0x5c -> (
+        ignore (bump ());
+        match parse_escape flags with
+        | `Class item ->
+            `Node (Rl_class (false, flags.rl_case_insensitive, [ item ]))
+        | `Char cp -> `Node (Rl_char (cp, flags.rl_case_insensitive))
+        | `Node node -> `Node node)
+    | Some (0x2a | 0x2b | 0x3f) ->
+        fail "repetition operator missing expression"
+    | Some cp ->
+        ignore (bump ());
+        `Node (Rl_char (cp, flags.rl_case_insensitive))
+  and expect_close () =
+    match peek () with
+    | Some 0x29 -> ignore (bump ())
+    | _ -> fail "unclosed group"
+  and skip_group_name () =
+    ignore (bump ());
+    let rec go () =
+      match peek () with
+      | Some 0x3e -> ignore (bump ())
+      | Some _ ->
+          ignore (bump ());
+          go ()
+      | None -> fail "unclosed capture group name"
+    in
+    go ()
+  in
+  try
+    let root =
+      parse_alternation
+        {
+          rl_case_insensitive = false;
+          rl_dot_all = false;
+          rl_multi_line = false;
+          rl_verbose = false;
+        }
+    in
+    (match peek () with
+    | Some 0x29 -> fail "unopened group"
+    | Some _ -> fail "unexpected trailing characters"
+    | None -> ());
+    Ok { rl_root = root; rl_groups = !groups }
+  with Exit -> Error (Option.value !error ~default:"invalid regex")
+
+(* Backtracking match: [match_node node pos k] tries to match
+   [node] at [pos], calling continuation [k] with the end
+   position; captures are restored on backtrack. *)
+let rl_is_match regex candidate =
+  let text = rl_decode_utf8 candidate in
+  let n = Array.length text in
+  let captures = Array.make (regex.rl_groups + 1) None in
+  let rec match_node node pos k =
+    match node with
+    | Rl_empty -> k pos
+    | Rl_char (cp, case_insensitive) ->
+        pos < n
+        && (text.(pos) = cp
+           || (case_insensitive && rl_fold text.(pos) = rl_fold cp))
+        && k (pos + 1)
+    | Rl_any dot_all ->
+        pos < n && (dot_all || text.(pos) <> 0x0a) && k (pos + 1)
+    | Rl_class (negated, case_insensitive, items) ->
+        pos < n
+        && rl_class_matches negated case_insensitive items text.(pos)
+        && k (pos + 1)
+    | Rl_start_text -> pos = 0 && k pos
+    | Rl_end_text -> pos = n && k pos
+    | Rl_start_line multiline ->
+        (pos = 0 || (multiline && text.(pos - 1) = 0x0a)) && k pos
+    | Rl_end_line multiline ->
+        (* regex_lite $: end of haystack; with (?m) also before a
+           line feed *)
+        (pos = n || (multiline && pos < n && text.(pos) = 0x0a))
+        && k pos
+    | Rl_word_boundary want_boundary ->
+        let before = pos > 0 && rl_is_word text.(pos - 1) in
+        let after = pos < n && rl_is_word text.(pos) in
+        (before <> after) = want_boundary && k pos
+    | Rl_group (None, inner) -> match_node inner pos k
+    | Rl_group (Some index, inner) ->
+        let saved = captures.(index) in
+        let matched =
+          match_node inner pos (fun end_pos ->
+              captures.(index) <- Some (pos, end_pos);
+              if k end_pos then true
+              else begin
+                captures.(index) <- saved;
+                false
+              end)
+        in
+        if not matched then captures.(index) <- saved;
+        matched
+    | Rl_alt branches ->
+        List.exists (fun branch -> match_node branch pos k) branches
+    | Rl_seq nodes ->
+        let rec go nodes pos =
+          match nodes with
+          | [] -> k pos
+          | node :: rest ->
+              match_node node pos (fun next -> go rest next)
+        in
+        go nodes pos
+    | Rl_repeat (inner, min, max, greedy, possessive) ->
+        let rec repeat count pos =
+          let can_more =
+            match max with
+            | None -> true
+            | Some max -> count < max
+          in
+          let try_more () =
+            can_more
+            && match_node inner pos (fun next ->
+                   (* empty iteration cannot make progress *)
+                   if next = pos then
+                     count + 1 >= min && k next
+                   else repeat (count + 1) next)
+          in
+          let try_done () = count >= min && k pos in
+          if possessive then
+            (* consume as much as possible, then commit *)
+            let rec consume count pos =
+              if
+                (match max with
+                | None -> true
+                | Some max -> count < max)
+              then
+                let advanced = ref None in
+                let matched =
+                  match_node inner pos (fun next ->
+                      if next <> pos then advanced := Some next;
+                      next <> pos)
+                in
+                match (!advanced, matched) with
+                | Some next, true -> consume (count + 1) next
+                | _ -> (count, pos)
+              else (count, pos)
+            in
+            let count, pos = consume count pos in
+            count >= min && k pos
+          else if greedy then try_more () || try_done ()
+          else try_done () || try_more ()
+        in
+        repeat 0 pos
+    | Rl_backref (index, case_insensitive) -> (
+        if index > regex.rl_groups then false
+        else
+          match captures.(index) with
+          | None -> false (* unset group never matches *)
+          | Some (start, stop) ->
+              let length = stop - start in
+              pos + length <= n
+              &&
+              let rec equal i =
+                i = length
+                || ((text.(pos + i) = text.(start + i)
+                    || (case_insensitive
+                       && rl_fold text.(pos + i)
+                          = rl_fold text.(start + i)))
+                   && equal (i + 1))
+              in
+              equal 0 && k (pos + length))
+  in
+  (* Regex::is_match: unanchored search *)
+  let rec search start =
+    start <= n
+    && (match_node regex.rl_root start (fun _ -> true)
+       || search (start + 1))
+  in
+  search 0
+
+(* compile_full_regex: \A(?:expression)\z (mcp_requirements.rs) *)
 let compile_full_regex expression =
-  match translate_regex expression with
+  match rl_parse expression with
   | Error e ->
       Error
         (Printf.sprintf
            "regex `%s` cannot be used for full-value matching: %s"
            expression e)
-  | Ok translated -> (
-      try Ok (Str.regexp ("^\\(" ^ translated ^ "\\)$"))
-      with _ ->
-        Error
-          (Printf.sprintf
-             "regex `%s` cannot be used for full-value matching: \
-              invalid regex syntax"
-             expression))
+  | Ok regex ->
+      Ok
+        {
+          regex with
+          rl_root =
+            Rl_seq
+              [
+                Rl_start_text;
+                Rl_group (None, regex.rl_root);
+                Rl_end_text;
+              ];
+        }
 
 let matches_value matcher candidate =
   match matcher with
@@ -1098,14 +1900,12 @@ let matches_value matcher candidate =
   | Regex { expression } -> (
       match compile_full_regex expression with
       | Error _ -> false
-      | Ok re ->
-          Str.string_match re candidate 0
-          && Str.match_end () = String.length candidate)
+      | Ok regex -> rl_is_match regex candidate)
 
 (* validate_value_matcher wording verbatim *)
 let validate_value_matcher = function
   | Regex { expression } -> (
-      match compile_regex expression with
+      match rl_parse expression with
       | Error e ->
           Error (Printf.sprintf "invalid regex `%s`: %s" expression e)
       | Ok _ -> (

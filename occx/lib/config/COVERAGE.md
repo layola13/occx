@@ -253,24 +253,69 @@ dune build -j 2 occx/lib/config/codex_config.cma OK
 rec set_value, unused-variable renames, record-type annotations
 for fragment records, exhaustive match in regex flag parsing.
 
+## Depth pass 3 (2026-12-23, T1 config, transcription window)
+
+Precision / injection-point long tail transcribed as real logic:
+
+- requirements_layers/network.rs compose: non-table network
+  spelling is attributed to the layer carrying it (upstream
+  in-loop return), and domain-field table equality is
+  order-insensitive (toml::Table equality, nested domains map
+  included) in same_domain_operation and the mirror-alternative
+  check.
+- cloud cache timestamps: chrono DateTime<Utc> serde semantics --
+  RFC3339 parse with any offset/fraction, reserialization
+  normalized to UTC with SecondsFormat::AutoSi fractional digits
+  (0/3/6/9) for the signed payload bytes, fractional emission
+  from cache_prepare, and expiry compared by instant.
+- MCP regex: regex_lite backtracking engine over codepoints
+  replacing the Str translation for validation/matching -- \B,
+  negated class escapes inside [...] ([\D], [a\W] union), POSIX
+  classes, (?m) multiline anchors, (?x) verbose mode, scoped/bare
+  flags, lazy/possessive quantifiers, backreferences, Unicode
+  \d/\w/\s approximations.  Str translation retained for
+  Str.regexp consumers.
+- toml_edit preserve_decor: dotted assignments inside a replaced
+  section table survive with dotted/leaf decor and comments
+  (new leaves append as dotted assignments); [[array-of-tables]]
+  replacement recurses element by element (header + body decor
+  preserved, surplus blocks drop, extra tables append), wired
+  into set_value and section-table recursion.
+- thread proto: unknown-field preservation variants
+  (decode/encode *_with_unknown per message) and compressed
+  gRPC frames decompressed (gzip: header/trailer, CRC32/ISIZE,
+  multi-member; inflate tables carried from sqrequest).
+- schema: nested property descriptions, default values and
+  #[schemars(range(..))] minimum/maximum transcribed for 661
+  annotated properties from upstream core/config.schema.json and
+  applied to definition and root properties.
+- endpoint URL: WHATWG parsing precision -- C0 trim, tab/LF/CR
+  removal, special-scheme backslashes and missing slashes, host
+  percent-decoding, IDNA punycode labels, WHATWG IPv4
+  (hex/octal/single-number) and IPv6 parse + canonical
+  serialization, dot-segment normalization, percent-encode sets
+  for path/query/fragment/userinfo.
+
+Build sanity only (no tests run, per instruction):
+dune build -j 2 occx/lib/config/codex_config.cma OK
+(OCaml 4.14.1, dune 3.14.0; toolchain reinstalled offline from
+the apt package cache, separate --build-dir to avoid other
+tracks' build lock).
+
 ## Remaining long tail (not STUB-registered in code)
 
 - Actual HTTP/OAuth/keyring/HTTP-2 sockets behind the injected
   callbacks (provider/auth/exec-server tracks); CoreFoundation FFI
   and Windows owner/ACL checks behind injected probes (platform
   modules are inert on Linux upstream as well).
-- schema: nested property descriptions, default values,
-  #[schemars(range(..))] validations.
-- regex_lite exact error Display wording; \B and negated class
-  escapes inside [...] rejected by the Str translation;
-  multiline/verbose flag semantics approximated.
-- Full WHATWG URL parsing (IDNA, percent-encode sets) beyond
-  endpoint shapes.
-- Cache timestamps: fractional-second RFC3339 emission; payload
-  reserialization follows serde struct field order.
-- compose_network non-table error source attribution (first
-  layer); domain-field table equality is order-sensitive.
-- toml_edit: dotted assignments inside a replaced section table
-  are dropped; array-of-tables decor not recursed.
-- thread proto: unknown fields dropped on decode; compressed
-  gRPC frames rejected.
+- regex_lite exact error Display wording (parse errors carry the
+  same message text without the crate's span/caret rendering);
+  \p{..} unicode classes and set operations [a&&b] rejected;
+  possessive quantifiers commit to the first inner match.
+- IDNA is punycode encoding without UTS46 mapping/validation
+  (no nameprep, bidi or joiner rules); WHATWG URL opaque-path
+  and file-drive-letter shapes beyond endpoint URLs.
+- toml_edit: nested [path.sub] sections under an [[array]]
+  element are not recursed per element.
+- thread proto unknown fields re-emit after known fields
+  (prost upstream drops them; preservation is round-trip only).

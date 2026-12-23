@@ -596,6 +596,66 @@ let try_ancestor_remove text path =
                       true ))))
     (proper_prefixes path)
 
+(* ----- array-of-tables blocks ([[path]]) ----- *)
+
+type aot_block = {
+  aot_path : string list;
+  aot_header_idx : int;
+  aot_end_idx : int; (* exclusive *)
+}
+
+let aot_header_path line =
+  let t = trim line in
+  if starts_with t "[[" then
+    match String.index_opt t ']' with
+    | Some close when close >= 2 ->
+        let inner = String.sub t 2 (close - 2) in
+        let probe = "[" ^ inner ^ "]\n__occx_probe__ = 1\n" in
+        (match T.parse probe with
+        | Ok (T.Table entries) ->
+            let rec walk acc = function
+              | [ ("__occx_probe__", _) ] -> Some (List.rev acc)
+              | [ (k, T.Table sub) ] -> walk (k :: acc) sub
+              | _ -> None
+            in
+            walk [] entries
+        | _ -> None)
+    | _ -> None
+  else None
+
+let aot_blocks lines =
+  let arr = Array.of_list lines in
+  let n = Array.length arr in
+  let starts =
+    List.filter_map
+      (fun i ->
+        match aot_header_path arr.(i) with
+        | Some path -> Some (i, path)
+        | None -> if is_header arr.(i) then Some (i, []) else None)
+      (List.init n (fun i -> i))
+  in
+  List.filter_map
+    (fun (i, path) ->
+      if path = [] then None
+      else
+        let end_idx =
+          match List.find_opt (fun (j, _) -> j > i) starts with
+          | Some (j, _) -> j
+          | None -> n
+        in
+        Some { aot_path = path; aot_header_idx = i; aot_end_idx = end_idx })
+    starts
+
+let aot_block_value lines block =
+  let body =
+    List.filteri
+      (fun i _ -> i > block.aot_header_idx && i < block.aot_end_idx)
+      lines
+    |> String.concat "\n"
+  in
+  match T.parse (body ^ "\n") with Ok v -> v | Error _ -> T.Table []
+
+
 (* ---------- preserve_decor recursion (core edit.rs) ----------
    Table-vs-table replacement keeps each surviving key's decor
    (leaf/dotted spacing, key spelling, trailing comment) and
@@ -671,93 +731,240 @@ let rec preserve_decor_value existing_text value =
       else T.value_to_string value
   | _ -> T.value_to_string value
 
+(* Lookup [key_path] in replacement [entries] (nested tables). *)
+let lookup_entries entries key_path =
+  let rec go entries = function
+    | [] -> None
+    | [ key ] -> List.assoc_opt key entries
+    | key :: rest -> (
+        match List.assoc_opt key entries with
+        | Some (T.Table sub) -> go sub rest
+        | _ -> None)
+  in
+  go entries key_path
+
+(* Flatten a replacement table to dotted leaf assignments, skipping
+   leaves already rendered from existing dotted lines ([seen] holds
+   full relative paths).  Empty tables render as {} leaves. *)
+let dotted_additions seen prefix entries =
+  let rec go prefix entries =
+    List.concat_map
+      (fun (key, value) ->
+        let path = prefix @ [ key ] in
+        match value with
+        | T.Table (_ :: _ as sub) -> go path sub
+        | _ ->
+            if List.mem path seen then []
+            else
+              [
+                String.concat "." (List.map key_to_string path)
+                ^ " = " ^ T.value_to_string value;
+              ])
+      entries
+  in
+  go prefix entries
+
+(* Rewrite one table body (section or [[array]] element) against
+   replacement [entries]: surviving single and dotted assignments
+   keep their key spelling/spacing (dotted_decor/leaf_decor) and
+   trailing comment, removed keys drop, new keys append (as dotted
+   leaves when the head key already renders dotted).  [has_nested]
+   reports whether a nested [section]/[[array]] exists for a key,
+   in which case that key renders there, not in this body.
+   Returns (body_lines, keys_rendered_in_nested). *)
+let rewrite_table_body lines start_idx end_idx entries has_nested =
+  let arr = Array.of_list lines in
+  let kept = ref [] in
+  let seen = ref [] in
+  let dotted_seen = ref [] in
+  let dotted_heads = ref [] in
+  let nested_keys = ref [] in
+  let i = ref start_idx in
+  while !i < end_idx do
+    let line = arr.(!i) in
+    match split_assignment line with
+    | Some (key_path, _value_text, comment) -> (
+        let last = assignment_end_line lines !i in
+        let rewrite new_value =
+          let span_text =
+            List.filteri (fun j _ -> j >= !i && j <= last) lines
+            |> String.concat "\n"
+          in
+          let old_value_text =
+            match String.index_opt span_text '=' with
+            | Some eq ->
+                trim
+                  (String.sub span_text (eq + 1)
+                     (String.length span_text - eq - 1))
+            | None -> ""
+          in
+          let key_prefix =
+            match String.index_opt line '=' with
+            | Some eq -> String.sub line 0 (eq + 1)
+            | None ->
+                String.concat "." (List.map key_to_string key_path)
+                ^ " ="
+          in
+          kept :=
+            (key_prefix ^ " "
+            ^ preserve_decor_value old_value_text new_value
+            ^ comment)
+            :: !kept
+        in
+        (match key_path with
+        | [ key ] -> (
+            match List.assoc_opt key entries with
+            | Some ((T.Table _ | T.Array _) as _value)
+              when has_nested key ->
+                nested_keys := key :: !nested_keys;
+                seen := key :: !seen
+            | Some new_value ->
+                seen := key :: !seen;
+                rewrite new_value
+            | None -> ())
+        | head :: _ -> (
+            (* dotted assignment: preserve_decor keeps the dotted
+               key decor; the leaf survives iff it exists in the
+               replacement table *)
+            match lookup_entries entries key_path with
+            | Some new_value
+              when (match List.assoc_opt head entries with
+                   | Some (T.Table _) -> true
+                   | _ -> false) ->
+                dotted_seen := key_path :: !dotted_seen;
+                if not (List.mem head !dotted_heads) then
+                  dotted_heads := head :: !dotted_heads;
+                rewrite new_value
+            | _ -> ())
+        | [] -> ());
+        i := last + 1)
+    | None ->
+        kept := line :: !kept;
+        incr i
+  done;
+  let additions =
+    List.concat_map
+      (fun (key, value) ->
+        if List.mem key !seen then []
+        else if has_nested key then begin
+          nested_keys := key :: !nested_keys;
+          []
+        end
+        else
+          match value with
+          | T.Table sub when List.mem key !dotted_heads ->
+              dotted_additions !dotted_seen [ key ] sub
+          | _ -> [ assignment_line key value "" ])
+      entries
+  in
+  (List.rev !kept @ additions, !nested_keys)
+
+(* Replace [[path]] array-of-tables blocks with [tables],
+   preserving each surviving element's header line and body decor
+   (preserve_decor recursion into TomlItem::ArrayOfTables).
+   Surplus blocks drop; extra tables append new blocks after the
+   last existing one.  None when no such blocks. *)
+let replace_array_of_tables text path tables =
+  let lines = split_lines text in
+  let blocks =
+    List.filter (fun b -> b.aot_path = path) (aot_blocks lines)
+  in
+  match blocks with
+  | [] -> None
+  | _ ->
+      let tables_arr = Array.of_list tables in
+      let block_index = ref 0 in
+      let out = ref [] in
+      let i = ref 0 in
+      let n = List.length lines in
+      let arr = Array.of_list lines in
+      let last_block_end = (List.hd (List.rev blocks)).aot_end_idx in
+      while !i < n do
+        match
+          List.find_opt (fun b -> b.aot_header_idx = !i) blocks
+        with
+        | Some block ->
+            let index = !block_index in
+            incr block_index;
+            if index < Array.length tables_arr then begin
+              out := arr.(block.aot_header_idx) :: !out;
+              let body, _nested =
+                rewrite_table_body lines (block.aot_header_idx + 1)
+                  block.aot_end_idx tables_arr.(index) (fun _ -> false)
+              in
+              List.iter (fun line -> out := line :: !out) body
+            end;
+            i := block.aot_end_idx;
+            if !i = last_block_end then
+              (* append tables beyond the existing block count *)
+              for index = List.length blocks
+                  to Array.length tables_arr - 1 do
+                out :=
+                  ("[["
+                  ^ String.concat "." (List.map key_to_string path)
+                  ^ "]]")
+                  :: !out;
+                List.iter
+                  (fun (key, value) ->
+                    out := assignment_line key value "" :: !out)
+                  tables_arr.(index)
+              done
+        | None ->
+            out := arr.(!i) :: !out;
+            incr i
+      done;
+      Some (join_lines (List.rev !out))
+
 (* Replace the [path] section table with [entries], preserving
    surviving keys' line decor and comments (preserve_decor for
-   TomlItem::Table).  Returns None when no such section. *)
+   TomlItem::Table), including dotted assignments.  Returns None
+   when no such section. *)
 let rec replace_section_table text path entries =
   let lines = split_lines text in
   let secs = sections lines in
   match find_section secs path with
   | None -> None
   | Some sec ->
-      let arr = Array.of_list lines in
-      let kept = ref [] in
-      let seen = ref [] in
-      let i = ref sec.start_idx in
-      while !i < sec.end_idx do
-        let line = arr.(!i) in
-        match split_assignment line with
-        | Some ([ key ], _value_text, comment) -> (
-            let last = assignment_end_line lines !i in
-            match List.assoc_opt key entries with
-            | Some (T.Table _sub_entries)
-              when find_section secs (path @ [ key ]) <> None ->
-                (* nested section handled below; drop inline line *)
-                seen := key :: !seen;
-                i := last + 1
-            | Some new_value ->
-                seen := key :: !seen;
-                let span_text =
-                  List.filteri (fun j _ -> j >= !i && j <= last) lines
-                  |> String.concat "\n"
-                in
-                let old_value_text =
-                  match String.index_opt span_text '=' with
-                  | Some eq ->
-                      trim
-                        (String.sub span_text (eq + 1)
-                           (String.length span_text - eq - 1))
-                  | None -> ""
-                in
-                let key_prefix =
-                  match String.index_opt line '=' with
-                  | Some eq -> String.sub line 0 (eq + 1)
-                  | None -> key_to_string key ^ " ="
-                in
-                kept :=
-                  (key_prefix ^ " "
-                  ^ preserve_decor_value old_value_text new_value
-                  ^ comment)
-                  :: !kept;
-                i := last + 1
-            | None ->
-                (* key removed by replacement: drop its span *)
-                i := last + 1)
-        | Some _ ->
-            (* dotted assignment: keep only if its head key survives
-               as a table entry rendered elsewhere; upstream table
-               replacement drops it *)
-            i := assignment_end_line lines !i + 1
-        | None ->
-            kept := line :: !kept;
-            incr i
-      done;
-      let additions =
-        List.filter_map
-          (fun (key, value) ->
-            if List.mem key !seen then None
-            else
-              match value with
-              | T.Table _sub_entries
-                when find_section secs (path @ [ key ]) <> None ->
-                  None (* recursed below *)
-              | _ -> Some (assignment_line key value ""))
-          entries
+      let has_nested key =
+        find_section secs (path @ [ key ]) <> None
+        || List.exists
+             (fun b -> b.aot_path = path @ [ key ])
+             (aot_blocks lines)
       in
-      let body = List.rev !kept @ additions in
+      let body, _nested_keys =
+        rewrite_table_body lines sec.start_idx sec.end_idx entries
+          has_nested
+      in
       let new_lines =
         List.filteri (fun j _ -> j < sec.start_idx) lines
         @ body
         @ List.filteri (fun j _ -> j >= sec.end_idx) lines
       in
       let text = join_lines new_lines in
-      (* recurse into surviving nested sections *)
+      (* recurse into surviving nested sections and [[arrays]] *)
       let text =
         List.fold_left
           (fun text (key, value) ->
             match value with
             | T.Table sub_entries -> (
-                match replace_section_table text (path @ [ key ]) sub_entries with
+                match
+                  replace_section_table text (path @ [ key ])
+                    sub_entries
+                with
+                | Some replaced -> replaced
+                | None -> text)
+            | T.Array values
+              when List.for_all
+                     (function T.Table _ -> true | _ -> false)
+                     values -> (
+                let tables =
+                  List.filter_map
+                    (function T.Table e -> Some e | _ -> None)
+                    values
+                in
+                match
+                  replace_array_of_tables text (path @ [ key ]) tables
+                with
                 | Some replaced -> replaced
                 | None -> text)
             | _ -> text)
@@ -780,6 +987,19 @@ let rec set_value text path value =
       match value with
       | T.Table entries -> (
           match replace_section_table text path entries with
+          | Some replaced -> (replaced, replaced <> text)
+          | None -> set_value_assignment text path value)
+      | T.Array values
+        when values <> []
+             && List.for_all
+                  (function T.Table _ -> true | _ -> false)
+                  values -> (
+          let tables =
+            List.filter_map
+              (function T.Table e -> Some e | _ -> None)
+              values
+          in
+          match replace_array_of_tables text path tables with
           | Some replaced -> (replaced, replaced <> text)
           | None -> set_value_assignment text path value)
       | _ -> set_value_assignment text path value)
@@ -1504,65 +1724,6 @@ let set_mcp_server_entry_text text name entry =
           | _ -> (text, false))
       | None -> (set_table_section text [ "mcp_servers"; name ] entry, true))
 
-(* ----- array-of-tables blocks ([[path]]) ----- *)
-
-type aot_block = {
-  aot_path : string list;
-  header_idx : int;
-  end_idx : int; (* exclusive *)
-}
-
-let aot_header_path line =
-  let t = trim line in
-  if starts_with t "[[" then
-    match String.index_opt t ']' with
-    | Some close when close >= 2 ->
-        let inner = String.sub t 2 (close - 2) in
-        let probe = "[" ^ inner ^ "]\n__occx_probe__ = 1\n" in
-        (match T.parse probe with
-        | Ok (T.Table entries) ->
-            let rec walk acc = function
-              | [ ("__occx_probe__", _) ] -> Some (List.rev acc)
-              | [ (k, T.Table sub) ] -> walk (k :: acc) sub
-              | _ -> None
-            in
-            walk [] entries
-        | _ -> None)
-    | _ -> None
-  else None
-
-let aot_blocks lines =
-  let arr = Array.of_list lines in
-  let n = Array.length arr in
-  let starts =
-    List.filter_map
-      (fun i ->
-        match aot_header_path arr.(i) with
-        | Some path -> Some (i, path)
-        | None -> if is_header arr.(i) then Some (i, []) else None)
-      (List.init n (fun i -> i))
-  in
-  List.filter_map
-    (fun (i, path) ->
-      if path = [] then None
-      else
-        let end_idx =
-          match List.find_opt (fun (j, _) -> j > i) starts with
-          | Some (j, _) -> j
-          | None -> n
-        in
-        Some { aot_path = path; header_idx = i; end_idx })
-    starts
-
-let aot_block_value lines block =
-  let body =
-    List.filteri
-      (fun i _ -> i > block.header_idx && i < block.end_idx)
-      lines
-    |> String.concat "\n"
-  in
-  match T.parse (body ^ "\n") with Ok v -> v | Error _ -> T.Table []
-
 (* ----- tool_suggest / skills ----- *)
 
 let parse_tool_suggest_disabled_tool value =
@@ -1613,7 +1774,7 @@ let add_tool_suggest_disabled_tool_text text tool =
   List.iter
     (fun b ->
       if b.aot_path = [ "tool_suggest"; "disabled_tools" ] then
-        for i = b.header_idx to b.end_idx - 1 do
+        for i = b.aot_header_idx to b.aot_end_idx - 1 do
           drop.(i) <- true
         done)
     (aot_blocks lines);
@@ -1667,7 +1828,7 @@ let set_skill_config_text text selector enabled =
       | None -> (text, false)
       | Some block ->
           let lines =
-            remove_range lines block.header_idx block.end_idx
+            remove_range lines block.aot_header_idx block.aot_end_idx
           in
           let text = join_lines lines in
           (* prune now-empty [skills] section *)
@@ -1683,7 +1844,7 @@ let set_skill_config_text text selector enabled =
           (* rewrite selector + enabled=false inside the block *)
           let body =
             List.filteri
-              (fun i _ -> i > block.header_idx && i < block.end_idx)
+              (fun i _ -> i > block.aot_header_idx && i < block.aot_end_idx)
               lines
           in
           let body_text = String.concat "\n" body ^ "\n" in
@@ -1700,8 +1861,8 @@ let set_skill_config_text text selector enabled =
           let new_body = split_lines body_text in
           let lines =
             insert_at
-              (remove_range lines (block.header_idx + 1) block.end_idx)
-              (block.header_idx + 1) new_body
+              (remove_range lines (block.aot_header_idx + 1) block.aot_end_idx)
+              (block.aot_header_idx + 1) new_body
           in
           (join_lines lines, true)
       | None ->

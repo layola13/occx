@@ -907,6 +907,197 @@ let verify_cache_signature payload_bytes signature =
           !diff = 0)
         cloud_config_bundle_cache_read_hmac_keys
 
+(* RFC3339 formatting/parsing for cache timestamps, chrono
+   DateTime<Utc> serde semantics: serialization is
+   to_rfc3339_opts(SecondsFormat::AutoSi, use_z=true) -- fractional
+   seconds emitted in groups of three digits (0/3/6/9) only as far
+   as the nanosecond value requires; deserialization accepts any
+   RFC3339 offset/fraction and the value reserializes normalized to
+   UTC, so cache_payload_bytes (the signed bytes) are computed over
+   the normalized text exactly as upstream cache_payload_bytes
+   reserializes the parsed struct.  Expiry compares instants, not
+   text (lexicographic order breaks on fractional seconds). *)
+
+(* days from civil date (Howard Hinnant's algorithm), proleptic
+   Gregorian, as chrono's NaiveDate arithmetic *)
+let days_from_civil y m d =
+  let y = if m <= 2 then y - 1 else y in
+  let era = (if y >= 0 then y else y - 399) / 400 in
+  let yoe = y - (era * 400) in
+  let mp = (m + 9) mod 12 in
+  let doy = ((153 * mp) + 2) / 5 + d - 1 in
+  let doe = (yoe * 365) + (yoe / 4) - (yoe / 100) + doy in
+  (era * 146097) + doe - 719468
+
+let civil_from_days z =
+  let z = z + 719468 in
+  let era = (if z >= 0 then z else z - 146096) / 146097 in
+  let doe = z - (era * 146097) in
+  let yoe =
+    (doe - (doe / 1460) + (doe / 36524) - (doe / 146096)) / 365
+  in
+  let y = yoe + (era * 400) in
+  let doy = doe - ((365 * yoe) + (yoe / 4) - (yoe / 100)) in
+  let mp = ((5 * doy) + 2) / 153 in
+  let d = doy - (((153 * mp) + 2) / 5) + 1 in
+  let m = if mp < 10 then mp + 3 else mp - 9 in
+  ((if m <= 2 then y + 1 else y), m, d)
+
+(* instant as (unix seconds, nanoseconds 0..999_999_999) *)
+type rfc3339_instant = int64 * int
+
+let rfc3339_format (seconds, nanos) =
+  let days = Int64.div seconds 86400L in
+  let secs_of_day = Int64.to_int (Int64.rem seconds 86400L) in
+  let days, secs_of_day =
+    if secs_of_day < 0 then (Int64.pred days, secs_of_day + 86400)
+    else (days, secs_of_day)
+  in
+  let year, month, day = civil_from_days (Int64.to_int days) in
+  let fraction =
+    if nanos = 0 then ""
+    else if nanos mod 1_000_000 = 0 then
+      Printf.sprintf ".%03d" (nanos / 1_000_000)
+    else if nanos mod 1_000 = 0 then
+      Printf.sprintf ".%06d" (nanos / 1_000)
+    else Printf.sprintf ".%09d" nanos
+  in
+  Printf.sprintf "%04d-%02d-%02dT%02d:%02d:%02d%sZ" year month day
+    (secs_of_day / 3600)
+    (secs_of_day mod 3600 / 60)
+    (secs_of_day mod 60) fraction
+
+let rfc3339_parse text : rfc3339_instant option =
+  let n = String.length text in
+  let digit i = text.[i] >= '0' && text.[i] <= '9' in
+  let num i len =
+    if i + len > n then None
+    else
+      let rec go j acc =
+        if j = i + len then Some acc
+        else if digit j then
+          go (j + 1) ((acc * 10) + Char.code text.[j] - Char.code '0')
+        else None
+      in
+      go i 0
+  in
+  (* YYYY-MM-DD[Tt ]HH:MM:SS[.frac](Z|z|+HH:MM|-HH:MM|+HHMM|+HH) *)
+  if n < 20 then None
+  else
+    match
+      ( num 0 4, num 5 2, num 8 2, num 11 2, num 14 2, num 17 2 )
+    with
+    | Some year, Some month, Some day, Some hour, Some minute, Some second
+      when text.[4] = '-' && text.[7] = '-'
+           && (text.[10] = 'T' || text.[10] = 't' || text.[10] = ' ')
+           && text.[13] = ':' && text.[16] = ':'
+           && month >= 1 && month <= 12 && day >= 1 && day <= 31
+           && hour <= 23 && minute <= 59 && second <= 60 ->
+        let pos = ref 19 in
+        let nanos = ref 0 in
+        let fraction_ok =
+          if !pos < n && text.[!pos] = '.' then begin
+            incr pos;
+            let start = !pos in
+            while !pos < n && digit !pos do
+              incr pos
+            done;
+            let digits = !pos - start in
+            if digits = 0 then false
+            else begin
+              (* chrono keeps nanosecond precision; extra digits
+                 beyond 9 are truncated on parse *)
+              let kept = min digits 9 in
+              let value =
+                int_of_string (String.sub text start kept)
+              in
+              let scale = ref 1 in
+              for _ = kept + 1 to 9 do
+                scale := !scale * 10
+              done;
+              nanos := value * !scale;
+              true
+            end
+          end
+          else true
+        in
+        if not fraction_ok then None
+        else
+          let offset_seconds =
+            if !pos >= n then None
+            else
+              match text.[!pos] with
+              | 'Z' | 'z' ->
+                  incr pos;
+                  Some 0
+              | ('+' | '-') as sign -> (
+                  let sign = if sign = '-' then -1 else 1 in
+                  incr pos;
+                  match num !pos 2 with
+                  | None -> None
+                  | Some offset_hour ->
+                      pos := !pos + 2;
+                      let offset_minute =
+                        if !pos < n && text.[!pos] = ':' then begin
+                          incr pos;
+                          match num !pos 2 with
+                          | Some m ->
+                              pos := !pos + 2;
+                              Some m
+                          | None -> None
+                        end
+                        else if !pos + 1 < n && digit !pos then
+                          match num !pos 2 with
+                          | Some m ->
+                              pos := !pos + 2;
+                              Some m
+                          | None -> None
+                        else Some 0
+                      in
+                      (match offset_minute with
+                      | Some m when offset_hour <= 23 && m <= 59 ->
+                          Some (sign * ((offset_hour * 3600) + (m * 60)))
+                      | _ -> None))
+              | _ -> None
+          in
+          (match offset_seconds with
+          | Some offset when !pos = n ->
+              let days = days_from_civil year month day in
+              (* leap second 60 folds into the following second,
+                 as chrono's timestamp arithmetic *)
+              let seconds =
+                Int64.of_int
+                  ((days * 86400) + (hour * 3600) + (minute * 60)
+                  + second - offset)
+              in
+              Some (seconds, !nanos)
+          | _ -> None)
+    | _ -> None
+
+let rfc3339_normalize text =
+  match rfc3339_parse text with
+  | Some instant -> rfc3339_format instant
+  | None -> text
+
+let rfc3339_compare a b =
+  match (rfc3339_parse a, rfc3339_parse b) with
+  | Some (sa, na), Some (sb, nb) ->
+      let by_seconds = Int64.compare sa sb in
+      if by_seconds <> 0 then by_seconds else Int.compare na nb
+  | _ -> String.compare a b
+
+let rfc3339_of_unix_time time =
+  let seconds = floor time in
+  let nanos =
+    int_of_float (Float.round ((time -. seconds) *. 1_000_000_000.0))
+  in
+  let seconds, nanos =
+    if nanos >= 1_000_000_000 then
+      (seconds +. 1.0, nanos - 1_000_000_000)
+    else (seconds, nanos)
+  in
+  rfc3339_format (Int64.of_float seconds, nanos)
+
 let cache_payload_of_json value =
   let int_field key =
     match json_get key value with
@@ -932,22 +1123,15 @@ let cache_payload_of_json value =
       Some
         {
           version;
-          cached_at;
-          expires_at;
+          (* DateTime<Utc> fields: parsed, then reserialized
+             normalized for the signature check *)
+          cached_at = rfc3339_normalize cached_at;
+          expires_at = rfc3339_normalize expires_at;
           chatgpt_user_id = opt_string_field "chatgpt_user_id";
           account_id = opt_string_field "account_id";
           bundle = bundle_of_json bundle;
         }
   | _ -> None
-
-(* RFC3339 UTC formatting/parsing for cache timestamps.  Chrono serde
-   emits e.g. 2026-12-23T11:38:00Z (fractional when nonzero); expiry
-   comparison is lexicographic on normalized UTC text here. *)
-let rfc3339_of_unix_time time =
-  let tm = Unix.gmtime time in
-  Printf.sprintf "%04d-%02d-%02dT%02d:%02d:%02dZ" (tm.Unix.tm_year + 1900)
-    (tm.Unix.tm_mon + 1) tm.Unix.tm_mday tm.Unix.tm_hour tm.Unix.tm_min
-    tm.Unix.tm_sec
 
 let read_file_bytes path =
   try
@@ -1009,7 +1193,7 @@ let cache_load cache ~chatgpt_user_id ~account_id ~now =
                             cached_user <> chatgpt_user_id
                             || cached_account <> account_id
                           then Error Cache_identity_mismatch
-                          else if payload.expires_at <= now then
+                          else if rfc3339_compare payload.expires_at now <= 0 then
                             Error Cache_expired
                           else Ok payload)))
 

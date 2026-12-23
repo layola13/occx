@@ -1447,17 +1447,13 @@ let table_is_empty_list entries key =
   | Some (T.Array []) -> true
   | _ -> false
 
+(* toml::Table equality (IndexMap/BTreeMap): key order does not
+   participate; values compare recursively (T.equal is likewise
+   order-insensitive for nested tables, e.g. the domains map). *)
+let domain_fields_equal a b = T.equal (T.Table a) (T.Table b)
+
 let same_domain_operation left right =
-  let table_equal a b =
-    List.length a = List.length b
-    && List.for_all
-         (fun (k, v) ->
-           match List.assoc_opt k b with
-           | Some v' -> T.equal v v'
-           | None -> false)
-         a
-  in
-  if table_equal left right then true
+  if domain_fields_equal left right then true
   else if List.mem_assoc "domains" left && List.mem_assoc "domains" right
   then true
   else if List.mem_assoc "domains" left || List.mem_assoc "domains" right
@@ -1735,6 +1731,8 @@ let compose_network_domains inputs has_empty_map source =
         | None ->
             if clear <> None || has_empty_map then Some [] else None)
 
+exception Non_table_network of requirement_source
+
 (* compose (requirements_layers/network.rs) over parsed layers in
    low-to-high order.  Returns the sourced network requirements. *)
 let compose_network_requirements layers =
@@ -1765,7 +1763,7 @@ let compose_network_requirements layers =
           | Some (T.Table table), None -> Some (table, None)
           | None, Some (T.Table table) -> Some (table, None)
           | None, None -> None
-          | _ -> raise Exit
+          | _ -> raise (Non_table_network layer.source)
         in
         match table_mirror with
         | None -> process rest
@@ -1808,7 +1806,7 @@ let compose_network_requirements layers =
                         && not (same_domain_operation !fields other))
                   then ambiguous_mirror := Some layer.source;
                   if !fields = [] then fields := other
-                  else if other <> [] && !fields <> other then begin
+                  else if other <> [] && not (domain_fields_equal !fields other) then begin
                     if !nested_inputs = None then
                       nested_inputs := Some !inputs;
                     alternative := Some other
@@ -1943,13 +1941,10 @@ let compose_network_requirements layers =
                                    { layer_source = source; message })
                           | Ok () -> Ok (Some (value, source))
                         else Ok (Some (value, source)))
-  with Exit ->
-    (* non-table network spelling in some layer *)
-    let layer_source =
-      match layers with
-      | (layer, _) :: _ -> layer.source
-      | [] -> Unknown
-    in
+  with Non_table_network layer_source ->
+    (* non-table network spelling: attributed to the layer that
+       carries it, as upstream's in-loop return (not the first
+       layer of the stack) *)
     Error
       (Parse_error
          {
