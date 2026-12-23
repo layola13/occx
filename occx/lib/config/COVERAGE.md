@@ -3529,3 +3529,62 @@ at round start; +3 fix-round checks).
   flag; --profile gate missing; CODEX_HOME nonexistent
   ignored on features list; mcp list/add/remove, plugin list,
   doctor stub; login status/logout auth store not wired.
+
+## Fix round 3 / fourth-pass acceptance (2026-12-24)
+
+Verdict ledger: 262 -> 265 rows; consistent 207 -> 211,
+version-drift 9 -> 11, true-diff 15 -> 12 (4 flipped:
+cfg-05/255 consistent, cfg-17/121 drift; 1 new true-diff
+cfg-263; net -3), blocked-live 31 unchanged.
+Self-check: 217 checks, 0 failures (+8 fix-round checks).
+
+### Root-wiring acceptance flips (binary probes vs oracle)
+
+- cfg-05 write-back: features enable/disable and mcp
+  add/remove wired; config.toml bytes match oracle including
+  comment preservation. cfg-255 exec config errors byte-exact
+  (located block + `Error loading config.toml:` cause).
+- cfg-17 `--profile` gate present, source wording with
+  migrate-nfs-db (oracle older = drift). cfg-121 features
+  list populated: 265 keys, exactly the source registry key
+  set and stages (oracle 182 = drift).
+- cfg-259 origins: config/read origins, user layer and
+  version digest byte-exact; empty-home layers exposed the
+  required-layer gap below. Remaining: features expansion
+  (appserver), 109 vs 106 config keys (source-newer).
+- Still true-diff narrowed: cfg-26 forced_login_method not
+  applied in login status; cfg-63 marketplace add/remove
+  stub + plugin list --json shape; cfg-146/147 CODEX_HOME
+  bare message on features list, ignored on mcp list
+  (library renderer ready); cfg-181 doctor 44 vs 151 lines;
+  cfg-13 root drops mcp add --env / rejects --url (library
+  entries below); cfg-10/14/15/165 unchanged.
+
+### Library fixes
+
+- Loader required layers (cfg-264): system, base user and
+  profile-v2 layers always in the stack as empty tables when
+  the file is missing or ignore_user_config is set
+  (load_config_toml_for_required_layer /
+  load_user_config_layer), so config/read lists user+system
+  for an empty CODEX_HOME like oracle.
+- toml_edit decor (cfg-265): remove_table drops the table's
+  decor prefix (blank/comment block above the header, incl.
+  document-leading comments), keeps the following section's
+  decor (sibling first-child normalization drops it, later
+  sibling drops only its comment lines, EOF trailing decor
+  kept), emptied document renders "", and mcp remove prunes
+  the empty [mcp_servers] parent. All oracle-probed.
+- MCP add entries: add_mcp_server_full (--env sub-table in
+  flag order) and add_mcp_server_url (--url,
+  --bearer-token-env-var) returning mcp_add_outcome with the
+  login-hint decision (stdio/bearer Unsupported = no hint,
+  plain HTTP Unknown = hint; discovery/disabled-store arms
+  stay caller/provider).
+
+### New finding
+
+- cfg-263 mcp text rendering (cli/root): stdio add prints
+  the OAuth login hint, list Auth column lowercase/unpadded
+  vs `Unsupported`, get missing `remove:` line. JSON forms
+  byte-consistent.

@@ -2520,5 +2520,153 @@ code_mode = { enabled = true }
                  config
          | Ok _ -> false));
 
+  (* Fix round 3: required layers always in the stack (empty
+     CODEX_HOME still lists user + system layers, as oracle
+     config/read does), toml_edit decor-prefix removal on table
+     delete, mcp parent-table prune, and the mcp add --env/--url
+     write-back entries with login-hint decision. *)
+  (let base =
+       Filename.concat (Filename.get_temp_dir_name ())
+         ("occx-config-fix3-" ^ string_of_int (Unix.getpid ()))
+     in
+     let home = Filename.concat base "home" in
+     let rec mkdir_p dir =
+       if dir <> "/" && dir <> "." && not (Sys.file_exists dir) then begin
+         mkdir_p (Filename.dirname dir);
+         Unix.mkdir dir 0o755
+       end
+     in
+     mkdir_p home;
+     let read path =
+       let ic = open_in_bin path in
+       let s = really_input_string ic (in_channel_length ic) in
+       close_in ic;
+       s
+     in
+     let write path contents =
+       let oc = open_out_bin path in
+       output_string oc contents;
+       close_out oc
+     in
+     let options =
+       {
+         (L.default_options ~codex_home:home) with
+         system_config_path = Filename.concat base "no-system.toml";
+         system_requirements_path =
+           Filename.concat base "no-requirements.toml";
+         legacy_managed_config_path =
+           Filename.concat base "no-managed.toml";
+       }
+     in
+     let layer_names result =
+       List.map
+         (fun (layer : LayerSource.config_layer) ->
+           match layer.name with
+           | LayerSource.System _ -> "system"
+           | LayerSource.User _ -> "user"
+           | LayerSource.Packaged_defaults _ -> "packaged"
+           | _ -> "other")
+         result.L.layers
+     in
+     check "required system and user layers present"
+       (match L.load options with
+      | Ok result ->
+          List.mem "system" (layer_names result)
+          && List.mem "user" (layer_names result)
+      | Error _ -> false);
+     check "required profile layer under ignore_user_config"
+       (match
+           L.load
+             {
+               options with
+               ignore_user_config = true;
+               profile = Some "work";
+             }
+         with
+         | Ok result ->
+             List.length
+               (List.filter
+                  (fun n -> n = "user")
+                  (layer_names result))
+             = 2
+         | Error _ -> false);
+     check "table decor prefix removed with table"
+       (fst
+          (Edit.remove_table
+             "model = \"x\"\n\n# server comment\n[mcp_servers.t1]\n\
+              command = \"c\"\n\n[features]\napps = true\n"
+             [ "mcp_servers"; "t1" ])
+        = "model = \"x\"\n\n[features]\napps = true\n"
+        && fst
+          (Edit.remove_table "# hi\n[mcp_servers.t1]\ncommand = \"c\"\n"
+             [ "mcp_servers"; "t1" ])
+        = "");
+     check "table removal sibling decor rules"
+       (fst
+          (Edit.remove_table
+             "[mcp_servers.a]\ncommand = \"a\"\n\n# about b\n\
+              [mcp_servers.b]\ncommand = \"b\"\n"
+             [ "mcp_servers"; "a" ])
+        = "[mcp_servers.b]\ncommand = \"b\"\n"
+        && fst
+             (Edit.remove_table
+                "[mcp_servers.a]\ncommand = \"a\"\n\n[mcp_servers.b]\n\
+                 command = \"b\"\n\n# about c\n[mcp_servers.c]\n\
+                 command = \"c\"\n"
+                [ "mcp_servers"; "b" ])
+           = "[mcp_servers.a]\ncommand = \"a\"\n\n[mcp_servers.c]\n\
+              command = \"c\"\n"
+        && fst
+             (Edit.remove_table
+                "[features]\napps = true\n\n[mcp_servers.t1]\n\
+                 command = \"c\"\n\n# trailing\n"
+                [ "mcp_servers"; "t1" ])
+           = "[features]\napps = true\n\n# trailing\n");
+     check "mcp remove prunes empty parent table"
+       (write (Filename.concat home "config.toml")
+           "[mcp_servers]\n\n[mcp_servers.t1]\ncommand = \"c\"\n";
+         match Edit.remove_mcp_server ~codex_home:home ~name:"t1" with
+         | Ok _ -> read (Filename.concat home "config.toml") = ""
+         | Error _ -> false);
+     check "mcp add --env write-back"
+       (write (Filename.concat home "config.toml") "";
+         match
+           Edit.add_mcp_server_full ~codex_home:home ~name:"t1"
+             ~command:"cmd1" ~args:[] ~env:[ ("A", "1"); ("B", "2") ]
+         with
+         | Ok outcome ->
+             outcome.Edit.login_hint = None
+             && read (Filename.concat home "config.toml")
+                = "[mcp_servers.t1]\ncommand = \"cmd1\"\n\n\
+                   [mcp_servers.t1.env]\nA = \"1\"\nB = \"2\"\n"
+         | Error _ -> false);
+     check "mcp add --url bearer write-back"
+       (match
+           Edit.add_mcp_server_url ~codex_home:home ~name:"r1"
+             ~url:"https://example.invalid/mcp"
+             ~bearer_token_env_var:(Some "MY_TOKEN")
+         with
+         | Ok outcome ->
+             outcome.Edit.login_hint = None
+             && read (Filename.concat home "config.toml")
+                = "[mcp_servers.t1]\ncommand = \"cmd1\"\n\n\
+                   [mcp_servers.t1.env]\nA = \"1\"\nB = \"2\"\n\n\
+                   [mcp_servers.r1]\n\
+                   url = \"https://example.invalid/mcp\"\n\
+                   bearer_token_env_var = \"MY_TOKEN\"\n"
+         | Error _ -> false);
+     check "mcp add --url login hint"
+       (match
+           Edit.add_mcp_server_url ~codex_home:home ~name:"r2"
+             ~url:"https://example.invalid/mcp"
+             ~bearer_token_env_var:None
+         with
+         | Ok outcome ->
+             outcome.Edit.login_hint
+             = Some
+                 "MCP server may or may not require login. Run `codex \
+                  mcp login r2` to login."
+         | Error _ -> false));
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

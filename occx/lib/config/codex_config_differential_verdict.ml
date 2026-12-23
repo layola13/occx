@@ -52,7 +52,22 @@
    appserver config origins/read/write (library in
    codex_config_origins_read_write, binary origins/layers
    still empty), cfg-260..262 consistent-fixed.
-   Counts now: 207 / 9 / 15 / 31 = 262. *)
+   Counts now: 207 / 9 / 15 / 31 = 262.
+   Fix round 3 / fourth-pass acceptance (2026-12-24, HEAD
+   55f03edb root wiring e68162df): binary probes flip cfg-05
+   true-diff -> consistent (write-back file bytes, toml_edit
+   decor-prefix removal fixed), cfg-17/121 true-diff ->
+   version-drift (--profile gate present with source
+   migrate-nfs-db wording; features list 265 keys = source
+   registry exact, oracle 182), cfg-255 true-diff -> consistent
+   (exec rendering byte-exact vs oracle).  Library fixes:
+   required system/user/profile layers always in stack
+   (cfg-264), toml_edit decor + mcp parent prune (cfg-265),
+   mcp add --env/--url write-back entries with login-hint
+   decision.  New cfg-263 true-diff (mcp add/list/get text
+   rendering, cli/root).  Still true-diff narrowed: cfg-10/13/
+   14/15/26/63/146/147/165/181/259/263.
+   Counts now: 211 / 11 / 12 / 31 = 265. *)
 
 type verdict = Consistent | Version_drift | True_diff | Blocked_live
 
@@ -69,7 +84,7 @@ let first_pass_verdicts : (string * string * verdict * string) list =
     ("cfg-02", "config.toml decode (all fields, defaults)", Version_drift, "fix round: bootstrap anyhow chain, integer/string Unexpected, full nested path, features bool + wire_api load validation fixed; remaining approval variant list follows source alias (oracle lists on-failure)");
     ("cfg-03", "strict config unknown-field diagnostics", Version_drift, "unknown-field warning in source strict_config.rs, absent in oracle; label user(path)/session-flags matches source (G1+G5)");
     ("cfg-04", "TOML parse errors (span, wording)", Consistent, "fix round: unclosed array/inline table, empty key, duplicate key span, invalid boolean/string, leading zero wordings+spans match oracle probes; self-checks added");
-    ("cfg-05", "config write-back edits (comment preserving)", True_diff, "narrowed: library entry points ready; third-pass binary probe: features enable <unknown> byte-consistent (root flip), enable unified_exec still Unknown feature flag, features list empty, mcp add/remove stub (cli/root registry wiring)");
+    ("cfg-05", "config write-back edits (comment preserving)", Consistent, "fix round 3: features enable/disable + mcp add/remove wired at binary, config.toml bytes match oracle incl. comments; toml_edit decor-prefix removal + empty-parent prune fixed (cfg-265); mcp stdout login-hint line is cfg-263");
     ("cfg-06", "requirements composition + constraints", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
     ("cfg-07", "gateway enrollment + discovery resolution", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
     ("cfg-08", "cloud config bundle fetch/cache/refresh", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
@@ -77,11 +92,11 @@ let first_pass_verdicts : (string * string * verdict * string) list =
     ("cfg-10", "model provider info + gateway OAuth", True_diff, "narrowed: wire_api bogus/chat rejected at load with upstream wording+path; mock request body/metadata item still provider/cli surface");
     ("cfg-11", "endpoint URL validation (WHATWG/IDNA)", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
     ("cfg-12", "ICU Unicode version vs 15.1 tables", Version_drift, "occx Unicode 15.1 tables vs icu 2.2 pin; post-15.1 codepoints read disallowed (G5)");
-    ("cfg-13", "MCP server config + requirements regex", True_diff, "narrowed: mcp add/remove library entry points ready (missing remove rc0 message); binary mcp dispatch still stub (cli track)");
-    ("cfg-14", "regex_lite error Display spans", True_diff, "narrowed: crate goldens now pass (209/209); regex_lite span widths still single-caret, pending r14-regex-lite-span crate golden");
+    ("cfg-13", "MCP server config + requirements regex", True_diff, "narrowed: stdio mcp add/list/get/remove + list/get --json byte-consistent; library add_mcp_server_full (--env) and add_mcp_server_url (--url/--bearer-token-env-var) with login-hint decision ready, root still drops --env and rejects --url; text rendering cfg-263");
+    ("cfg-14", "regex_lite error Display spans", True_diff, "narrowed: crate goldens pass (217/217); regex_lite span widths still single-caret, no binary surface to probe (requirements regex only via managed requirements), pending r14-regex-lite-span crate golden");
     ("cfg-15", "permissions TOML + approval wording", True_diff, "hybrid approval popup is registered stage-1 deviation CONTRACT s9, not 1:1 (G5)");
     ("cfg-16", "project trust discovery + denylist strip", Version_drift, "fix round: explicit-untrusted derived and disabled with upstream reason, denylist stripped when trusted; trusted unknown-field warning follows source, absent in oracle");
-    ("cfg-17", "profile-v2 migration + selector", True_diff, "--profile applicability gate missing: features list accepts --profile, oracle rejects (G2)");
+    ("cfg-17", "profile-v2 migration + selector", Version_drift, "fix round 3: --profile applicability gate present at binary, wording follows source incl. migrate-nfs-db (oracle older, lacks it); features list --profile clap rejection byte-consistent");
     ("cfg-18", "shell environment policy expansion", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
     ("cfg-19", "thread config proto + remote (gRPC framing)", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
     ("cfg-20", "config JSON schema generation", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
@@ -90,7 +105,7 @@ let first_pass_verdicts : (string * string * verdict * string) list =
     ("cfg-23", "IndexMap preserve_order object order", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
     ("cfg-24", "TUI config: keymap/theme/pet/status line", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
     ("cfg-25", "extensions config (hooks/skills/guardian)", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
-    ("cfg-26", "auth policy + login method constraints", True_diff, "login status/logout not wired (stub) vs oracle Not logged in (G2)");
+    ("cfg-26", "auth policy + login method constraints", True_diff, "narrowed: login status/logout wired, byte-consistent incl. dummy api-key status/masking and logout; forced_login_method=chatgpt not applied in login status (occx shows API key, oracle Not logged in; exec restriction message matches)");
     ("cfg-27", "JWT claims parsing (ChatGPT token)", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
     ("cfg-28", "proxy routing env/NO_PROXY/PAC list", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
     ("cfg-29", "PAC interpreter + helpers", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
@@ -127,7 +142,7 @@ let first_pass_verdicts : (string * string * verdict * string) list =
     ("cfg-60", "OTel requirements exact merge + headers helper", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
     ("cfg-61", "network requirements domains + header injections", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
     ("cfg-62", "credential file requirements + profile rename", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
-    ("cfg-63", "marketplace/plugin/mcp edit write-back details", True_diff, "narrowed: mcp edit write-back library entry points ready; marketplace/plugin/mcp binary dispatch still stub (cli track)");
+    ("cfg-63", "marketplace/plugin/mcp edit write-back details", True_diff, "narrowed: mcp edit write-back wired; plugin/marketplace list empty-state consistent, but marketplace add/remove still stub rc1 at binary (library marketplace_edit ready, cli/root dispatch) and plugin list --json returns [] vs oracle {installed,available} object");
     ("cfg-64", "TUI keymap chords + mouse scroll + announcements", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
     ("cfg-65", "guardian policy + feature policy constraints", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
     ("cfg-66", "skills config + hooks composition conflicts", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
@@ -185,7 +200,7 @@ let first_pass_verdicts : (string * string * verdict * string) list =
     ("cfg-118", "cloud config validation wording", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
     ("cfg-119", "gateway OAuth session store", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
     ("cfg-120", "thread config remote auth + capabilities", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
-    ("cfg-121", "features registry census + defaults", True_diff, "narrowed: features enable/disable library entry point with unknown-flag error ready; binary features dispatch still stub (cli track)");
+    ("cfg-121", "features registry census + defaults", Version_drift, "fix round 3: features list populated, 265 keys exactly the source registry key set with matching stages (oracle 182, older); enable/disable/unknown-flag byte-consistent");
     ("cfg-122", "features apply_map special-key arms", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
     ("cfg-123", "legacy feature aliases + notices", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
     ("cfg-124", "FeaturesToml entries + from_sources order", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
@@ -210,7 +225,7 @@ let first_pass_verdicts : (string * string * verdict * string) list =
     ("cfg-143", "unknown feature key warning surface", Version_drift, "unknown feature key warning follows source, absent in oracle (G1+G5)");
     ("cfg-144", "credential provider config shape", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
     ("cfg-145", "filename norm scan (resident, every round)", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
-    ("cfg-146", "find_codex_home CODEX_HOME missing/file errors", True_diff, "narrowed: render_codex_home_error (alias WARNING + failed to resolve CODEX_HOME chain) in config library; root codex_home/bin wiring pending (integrator)");
+    ("cfg-146", "find_codex_home CODEX_HOME missing/file errors", True_diff, "narrowed: features list now errors on nonexistent CODEX_HOME but bare message only (no alias WARNING + failed to resolve CODEX_HOME chain); mcp list still ignores it rc0; library render_codex_home_error ready, root codex_home must call it on every arm");
     ("cfg-147", "find_codex_home canonicalize + default .codex", True_diff, "narrowed: same renderer as cfg-146; symlink canonicalize already consistent, root wiring pending");
     ("cfg-148", "dirs::home_dir platform arms", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
     ("cfg-149", "CODEX_HOME Debug quoting", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
@@ -245,7 +260,7 @@ let first_pass_verdicts : (string * string * verdict * string) list =
     ("cfg-178", "cloud options validation arms", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
     ("cfg-179", "shared options inherit/apply merging", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
     ("cfg-180", "auto-review override expansion order", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
-    ("cfg-181", "server startup apply order and warnings", True_diff, "server startup surfaces stubbed (doctor/features/mcp/plugin vertical-slice rc1) (G1+G2)");
+    ("cfg-181", "server startup apply order and warnings", True_diff, "narrowed: features/mcp/plugin dispatch wired; doctor runs but 44 lines vs oracle 151 (header platform suffix, system/disk/runtime/install/DB sections missing, cli-owned)");
     ("cfg-182", "credential stores dev arm + startup path", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
     ("cfg-183", "tui migration hint + server option warnings", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
     ("cfg-184", "approval/sandbox CLI arg kebab values", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
@@ -319,14 +334,17 @@ let first_pass_verdicts : (string * string * verdict * string) list =
     ("cfg-252", "path-uri ownership verdict", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
     ("cfg-253", "filename norm and dune sync re-scan", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
     ("cfg-254", "projects trust_level error location wrapper", Consistent, "fixed: loader validates projects in merged-so-far, relocates to first file layer; binary bootstrap 0:/1: chain byte-exact vs oracle probe (exec rendering is cfg-255)");
-    ("cfg-255", "exec-path config error context", True_diff, "narrowed: load_detailed carries bootstrap + exec renderings (located block for ConfigLoadError, Error loading config.toml: cause otherwise, byte-checked); root must select exec_rendered for exec/tui");
+    ("cfg-255", "exec-path config error context", Consistent, "fix round 3: root selects exec_rendered; exec config errors byte-exact vs oracle (located trust_level block and Error loading config.toml: cause; approval variant list difference is cfg-02 drift)");
     ("cfg-256", "unsigned field expected/range (u16/u64/usize)", Consistent, "new+fixed: mcp_oauth_callback_port u16 range, provider retries u64, history max_bytes usize wording/range match oracle probes");
     ("cfg-257", "datetime value in string field", Consistent, "new+fixed: toml Datetime deserializes into String fields upstream; opt_string accepts it");
     ("cfg-258", "inline table trailing comma", Consistent, "new+fixed: oracle accepts {a=1,} (TOML 1.1); parser now accepts");
-    ("cfg-259", "appserver config origins/read/write", True_diff, "new: library origins_with_path_filter + config/read shaping + write decision (expected_version digest, merge/upsert, credential edits, override metadata) in codex_config_origins_read_write, digest byte-checked vs oracle config/read; binary still returns origins={} layers=[] and partial config keys pending appserver/root wiring");
+    ("cfg-259", "appserver config origins/read/write", True_diff, "narrowed: binary config/read origins + user layer + version digest byte-exact vs oracle; loader required system/user layers fixed (cfg-264, binary rebuild pending); remaining: features object not expanded with experimental-enablement defaults (appserver), config keys 109 vs oracle 106 (source-newer extras)");
     ("cfg-260", "project_root_markers validation location", Consistent, "new+fixed: markers validated in merged-so-far, located single-cause ConfigLoadError (element span) or io message from session flags, byte-checked vs oracle");
     ("cfg-261", "ed448 curve + scalar reduction", Consistent, "new+fixed: Ed448 a=1 decode/add (was a=-1), scalar_mod_l limb truncation on 114-byte hashes; pk/sig match independent python RFC 8032 computation, sign/verify roundtrip all variants");
     ("cfg-262", "self-check composite root causes", Consistent, "new+fixed: zstd magic, fwd_write bit order, blake3 IV 1F83D9AB, ct_leq_be borrow, ladder cswap x1 aliasing, Date.parse GMT gate, AES-GCM NIST tag golden; 209 checks 0 failures");
+    ("cfg-263", "mcp add/list/get text rendering", True_diff, "new: stdio mcp add prints OAuth login hint (oracle: Unsupported, no line; library login_hint decision ready), mcp list Auth column lowercase unpadded vs oracle Unsupported padded, mcp get missing remove: line; list/get --json byte-consistent; cli/root rendering");
+    ("cfg-264", "required system/user/profile layers", Consistent, "new+fixed: loader always pushes system, base user and profile-v2 layers as empty tables when file missing or ignore_user_config (load_config_toml_for_required_layer/load_user_config_layer), matching oracle config/read layers for empty CODEX_HOME");
+    ("cfg-265", "toml_edit table-removal decor", Consistent, "new+fixed: remove_table drops decor prefix (blank/comment block above header), keeps following section decor (sibling first-child normalization, later-sibling comment drop), emptied document renders empty, mcp remove prunes empty [mcp_servers] parent; oracle-probed byte cases in self-checks");
   ]
 
 let count v =

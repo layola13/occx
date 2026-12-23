@@ -392,17 +392,29 @@ let load options =
   (* MDM managed preferences are macOS-only upstream (loader/macos.rs,
      inert on Linux); enterprise cloud bundle layers are transcribed in
      Codex_config_cloud_bundle_delivery and inserted by the caller at precedence 15. *)
+  (* Required layers (loader/mod.rs load_config_toml_for_required_layer
+     + load_user_config_layer): the system layer, the base user layer
+     and the selected profile-v2 layer are always present in the
+     stack, as an empty table when the file is missing (or, for the
+     user layers, when ignore_user_config is set).  config/read
+     therefore lists user + system layers with the empty-table
+     version digest even for an empty CODEX_HOME. *)
+  let load_required_layer source path =
+    match load_file_layer source path with
+    | Ok (Some layer) -> Ok layer
+    | Ok None -> Ok (L.make_layer source (T.Table []))
+    | Error e -> Error e
+  in
   (* system *)
   let* () =
     match
-      load_file_layer
+      load_required_layer
         (L.System { file = options.system_config_path })
         options.system_config_path
     with
-    | Ok (Some layer) ->
+    | Ok layer ->
         add layer;
         Ok ()
-    | Ok None -> Ok ()
     | Error e -> Error e
   in
   (* user + profile-v2 *)
@@ -410,15 +422,19 @@ let load options =
     Filename.concat options.codex_home L.config_toml_file
   in
   let* base_user_layer =
-    if options.ignore_user_config then Ok None
+    if options.ignore_user_config then
+      Ok
+        (L.make_layer
+           (L.User { file = base_user_file; profile = None })
+           (T.Table []))
     else
-      load_file_layer
+      load_required_layer
         (L.User { file = base_user_file; profile = None })
         base_user_file
   in
   let* () =
     match (options.profile, base_user_layer) with
-    | Some profile, Some layer ->
+    | Some profile, layer ->
         let legacy_selected =
           T.get "profile" layer.config = Some (T.String profile)
         in
@@ -439,9 +455,9 @@ let load options =
                profile base_user_file profile profile
                (resolve_profile_v2_config_path options.codex_home profile))
         else Ok ()
-    | _ -> Ok ()
+    | None, _ -> Ok ()
   in
-  (match base_user_layer with Some layer -> add layer | None -> ());
+  add base_user_layer;
   let* () =
     match options.profile with
     | None -> Ok ()
@@ -451,21 +467,26 @@ let load options =
         with
         | Error e -> Error e
         | Ok _ ->
-            if options.ignore_user_config then Ok ()
-            else
-              let file =
-                resolve_profile_v2_config_path options.codex_home profile
-              in
-              (match
-                 load_file_layer
+            let file =
+              resolve_profile_v2_config_path options.codex_home profile
+            in
+            if options.ignore_user_config then begin
+              add
+                (L.make_layer
                    (L.User { file; profile = Some profile })
-                   file
-               with
-               | Ok (Some layer) ->
-                   add layer;
-                   Ok ()
-               | Ok None -> Ok ()
-               | Error e -> Error e))
+                   (T.Table []));
+              Ok ()
+            end
+            else
+              match
+                load_required_layer
+                  (L.User { file; profile = Some profile })
+                  file
+              with
+              | Ok layer ->
+                  add layer;
+                  Ok ()
+              | Error e -> Error e)
   in
   (* session flags are parsed before project discovery: upstream
      merges the CLI overrides layer into merged_so_far when choosing

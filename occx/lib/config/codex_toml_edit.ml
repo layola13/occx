@@ -58,7 +58,11 @@ let split_lines s =
   | "" :: rest -> List.rev rest
   | _ -> lines
 
-let join_lines lines = String.concat "\n" lines ^ "\n"
+(* An emptied document is the empty string (toml_edit renders a
+   document with no items as ""), not a lone newline. *)
+let join_lines = function
+  | [] -> ""
+  | lines -> String.concat "\n" lines ^ "\n"
 
 let trim = String.trim
 
@@ -1348,6 +1352,95 @@ and set_value_assignment text path value =
                   @ [ header_line parent_path; assignment_line key value "" ]),
                 true ))))
 
+(* toml_edit decor (oracle-probed via `mcp remove`): the
+   blank/comment block immediately above a [table] header is that
+   table's decor prefix and is removed with the table (the
+   separator blank its own `mcp add` inserted, an attached comment
+   block, a document-leading comment above the first table).  The
+   blank/comment block at the end of the removed section's body is
+   the following section's decor prefix (or the document trailing
+   decor at EOF) and survives -- except when the following section
+   is a sibling under the same parent table: removing the first
+   sibling drops that block entirely (the new first child's decor
+   is normalized away), and removing a later sibling drops its
+   comment lines but keeps its blank lines. *)
+let is_decor_line line =
+  let t = trim line in
+  t = "" || starts_with t "#"
+
+let table_decor_prefix_start lines header_idx =
+  let arr = Array.of_list lines in
+  let rec go i =
+    if i <= 0 then 0
+    else if is_decor_line arr.(i - 1) then go (i - 1)
+    else i
+  in
+  go header_idx
+
+(* Line indices to drop when removing section [sec] from [lines]
+   (whose section list is [secs]): decor prefix + header + body,
+   with the trailing decor block handled as above. *)
+let table_removal_drop_lines lines secs sec =
+  let arr = Array.of_list lines in
+  let start =
+    match sec.header_idx with
+    | Some h -> table_decor_prefix_start lines h
+    | None -> sec.start_idx
+  in
+  let rec trailing_start i =
+    if i > sec.start_idx && is_decor_line arr.(i - 1) then
+      trailing_start (i - 1)
+    else i
+  in
+  let trailing = trailing_start sec.end_idx in
+  let parent_path path =
+    match List.rev path with _ :: rest -> List.rev rest | [] -> []
+  in
+  let next_section =
+    List.find_opt
+      (fun s ->
+        match s.header_idx with
+        | Some h -> h >= sec.end_idx
+        | None -> false)
+      secs
+  in
+  let sibling_next =
+    match next_section with
+    | Some next ->
+        parent_path next.path = parent_path sec.path
+        && next.path <> sec.path
+    | None -> false
+  in
+  let first_sibling =
+    not
+      (List.exists
+         (fun s ->
+           s.path <> sec.path
+           && parent_path s.path = parent_path sec.path
+           && (match s.header_idx with
+               | Some h -> h < sec.start_idx
+               | None -> false))
+         secs)
+  in
+  let stop, drop_trailing_comments =
+    if sibling_next && first_sibling then (sec.end_idx, false)
+    else if sibling_next then (trailing, true)
+    else (trailing, false)
+  in
+  let rec range i acc =
+    if i >= stop then acc else range (i + 1) (i :: acc)
+  in
+  let dropped = range start [] in
+  if drop_trailing_comments then
+    let rec comments i acc =
+      if i >= sec.end_idx then acc
+      else
+        comments (i + 1)
+          (if starts_with (trim arr.(i)) "#" then i :: acc else acc)
+    in
+    comments trailing dropped
+  else dropped
+
 (* Remove the assignment at [path]; also removes the section header if
    the section becomes empty and [prune_empty_section].  Returns
    (new_text, removed). *)
@@ -1402,10 +1495,12 @@ let remove_key_unstyled ?(prune_empty_section = false) text path =
                     has_assignment := true
                 done;
                 if not !has_assignment then
-                  let start =
-                    match sec2.header_idx with Some h -> h | None -> sec2.start_idx
-                  in
-                  (join_lines (remove_range lines start sec2.end_idx), true)
+                  let drop = table_removal_drop_lines lines secs2 sec2 in
+                  ( join_lines
+                      (List.filteri
+                         (fun i _ -> not (List.mem i drop))
+                         lines),
+                    true )
                 else (join_lines lines, true)
             | None -> (join_lines lines, true)
           else (join_lines lines, true))
@@ -1431,12 +1526,9 @@ let remove_table_unstyled text path =
       let drop = Array.make (List.length lines) false in
       List.iter
         (fun s ->
-          let start =
-            match s.header_idx with Some h -> h | None -> s.start_idx
-          in
-          for i = start to s.end_idx - 1 do
-            drop.(i) <- true
-          done)
+          List.iter
+            (fun i -> drop.(i) <- true)
+            (table_removal_drop_lines lines secs s))
         targets;
       ( join_lines (List.filteri (fun i _ -> not drop.(i)) lines),
         true )
@@ -2288,8 +2380,21 @@ let apply_config_edit text edit =
       | Some entry -> Ok (set_mcp_server_entry_text text name entry)
       | None ->
           let text, removed = remove_table text [ "mcp_servers"; name ] in
-          if removed then Ok (text, true)
-          else Ok (remove_key text [ "mcp_servers"; name ]))
+          let text, removed =
+            if removed then (text, true)
+            else remove_key text [ "mcp_servers"; name ]
+          in
+          (* Removing the last server drops the now-empty
+             [mcp_servers] table itself (oracle-probed: an explicit
+             parent header does not survive). *)
+          if not removed then Ok (text, false)
+          else
+            match get_value text [ "mcp_servers" ] with
+            | Some (T.Table []) ->
+                let text, _ = remove_table text [ "mcp_servers" ] in
+                let text, _ = remove_key text [ "mcp_servers" ] in
+                Ok (text, true)
+            | _ -> Ok (text, true))
   | Replace_mcp_servers servers ->
       if servers = [] then Ok (remove_table text [ "mcp_servers" ])
       else
@@ -2657,23 +2762,77 @@ let set_feature_enabled ~codex_home ~key ~enabled =
              key)
     | Error e -> Error e
 
-let add_mcp_server ~codex_home ~name ~command ~args =
-  let entry =
-    T.Table
-      (("command", T.String command)
-      :: (if args = [] then []
-          else
-            [
-              ( "args",
-                T.Array (List.map (fun arg -> T.String arg) args) );
-            ]))
-  in
+(* `codex mcp add` outcome (cli/src/mcp_cmd.rs run_add): the Added
+   line plus the OAuth login hint, printed only when login support
+   is Unknown.  Stdio servers and bearer-token HTTP servers are
+   Unsupported (no hint); a plain streamable-HTTP server is Unknown
+   until OAuth discovery runs (Supported discovery and the
+   mcp_oauth_credentials_store = "disabled" suppression are the
+   caller's/provider's arms). *)
+type mcp_add_outcome = { message : string; login_hint : string option }
+
+let mcp_login_hint name =
+  Printf.sprintf
+    "MCP server may or may not require login. Run `codex mcp login %s` \
+     to login."
+    name
+
+let add_mcp_server_entry ~codex_home ~name ~entry ~login_hint =
   let builder =
     builder_set_mcp_server (builder_new ~codex_home) ~name ~entry
   in
   match builder_apply_blocking builder with
-  | Ok () -> Ok (Printf.sprintf "Added global MCP server '%s'." name)
+  | Ok () ->
+      Ok
+        {
+          message = Printf.sprintf "Added global MCP server '%s'." name;
+          login_hint;
+        }
   | Error e -> Error e
+
+(* Stdio add, including `--env KEY=VALUE` pairs (written as the
+   [mcp_servers.<name>.env] sub-table, in flag order). *)
+let add_mcp_server_full ~codex_home ~name ~command ~args ~env =
+  let entry =
+    T.Table
+      ((("command", T.String command)
+       :: (if args = [] then []
+           else
+             [
+               ( "args",
+                 T.Array (List.map (fun arg -> T.String arg) args) );
+             ]))
+      @
+      if env = [] then []
+      else
+        [
+          ( "env",
+            T.Table
+              (List.map (fun (k, v) -> (k, T.String v)) env) );
+        ])
+  in
+  add_mcp_server_entry ~codex_home ~name ~entry ~login_hint:None
+
+let add_mcp_server ~codex_home ~name ~command ~args =
+  match add_mcp_server_full ~codex_home ~name ~command ~args ~env:[] with
+  | Ok outcome -> Ok outcome.message
+  | Error e -> Error e
+
+(* Streamable-HTTP add (`--url`, optional `--bearer-token-env-var`). *)
+let add_mcp_server_url ~codex_home ~name ~url ~bearer_token_env_var =
+  let entry =
+    T.Table
+      ((("url", T.String url)
+       ::
+       (match bearer_token_env_var with
+        | Some env_var -> [ ("bearer_token_env_var", T.String env_var) ]
+        | None -> [])))
+  in
+  add_mcp_server_entry ~codex_home ~name ~entry
+    ~login_hint:
+      (match bearer_token_env_var with
+       | Some _ -> None
+       | None -> Some (mcp_login_hint name))
 
 (* Removing a missing server is not an error upstream: it prints
    the not-found line and exits 0. *)
