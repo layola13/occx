@@ -2,7 +2,7 @@
  (name codex_appserver)
  (modules codex_json codex_rpc codex_methods codex_protocol codex_mcp
   codex_inventory codex_protocol_surface codex_thread_store
-  codex_mcp_client codex_transport codex_longtail codex_deep codex_backends codex_processors codex_live codex_semantics5 codex_params_table codex_params codex_feedback_archive codex_responses_table codex_responses codex_client_sdk codex_test_client codex_server codex_host codex_exec_body codex_live_effects codex_interpreter codex_bodies codex_round14 codex_round15 codex_round16 codex_round17 codex_round18 codex_round18b)
+  codex_mcp_client codex_transport codex_longtail codex_deep codex_backends codex_processors codex_live codex_semantics5 codex_params_table codex_params codex_feedback_archive codex_responses_table codex_responses codex_client_sdk codex_test_client codex_server codex_host codex_exec_body codex_live_effects codex_interpreter codex_bodies codex_round14 codex_round15 codex_round16 codex_round17 codex_round18 codex_round18b codex_round19)
  (libraries unix))
 
 (executable

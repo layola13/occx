@@ -1336,6 +1336,73 @@ execution against the oracle (registered below, deferred past
 the hard rule), upstream test bodies beyond counts/snapshot
 registry.
 
+## Semantic round 19 (codex_round19.ml, 1,870 lines)
+
+COVERAGE long tail item by item, executable pure folds / decision
+functions / ordered plans, nothing run: Bespoke19
+(bespoke_event_handling arms: late-terminal preservation,
+turn-started abort order, pending-interrupt extraction, guardian
+strict-review five reasons + completion status map, command item
+first-start/observed-start dedupe, canonical side effects +
+watch removal, token-count independent notifications, error/
+stream-error/permission-reply arms, swallowed + delta +
+canonical-only event sets, realtime payload map, user-input
+degrade-to-empty vs turn-transition no-reply, elicitation
+interrupted rule, strict-auto-review turn-scope gate, file-change
+decision map, pinned approval wordings); Message19
+(message_processor permissionProfile rejection on four entry
+methods, Not-initialized/drain wordings, guard wordings,
+connection open/close plans; connection_rpc_gate
+accepting/tasks-closed/auth-current fold; request_serialization
+scope->key/access table, enqueue spawn rule, drain batching of
+maximal consecutive shared reads with late-read join,
+discard_closed retention); Mcp_catalog19 (tool_catalog
+ui.visibility model-visibility, search-tool connector key,
+cached revision, optional startup deadline pinning, tool-list
+change tracking excl. codex_apps, search model-switch relist
+2s cap + route-only replacement, startup-readiness recording
+gates, stable-revision blocked conditions, wait outcomes/spans/
+wordings, prepare-call and apps-refresh wordings);
+Remote_client19 (remote endpoint timeouts/sizes, auth-token URL
+gate wss-or-loopback, initialize metadata + error wordings,
+duplicate-id/unsupported wordings; websocket_compression
+negotiation, persistent-stream rules, decode bound, stats
+saved-percent/report kinds; event_queue progress coalescing
+capacity/replace/drop; websocket-auth flag matrix in upstream
+order, bearer header parse, JWT exp/nbf/issuer/audience order,
+secret-file and sha256-hex rules); Cloud19 (account-plugins
+-32603 collapse + installed mapping none-fields, model-defaults
+layer merge/Ultra filter/catalog confirmation 2s/10 pages/
+cyber/gpt-reserve rejection, github project origin rules,
+preview chronological/login-check/file-containment/24x4 paging,
+realtime closes state machine); Feedback19 (diagnostics proxy
+order + attachment text, upload gzip-magic/retry 250-500ms/
+event-never-replayed/429 rate-limit marking, Sentry quota
+parsing, retry-after, gzip-worth rule, plugin-analytics smoke/
+mutation constants and plans); Goldens19 (11 crates re-measured
+incl. remote-client + noop-macros: 751 rs / 382,315 lines / 6
+snap / 2,118 tokio / 868 unit, complete 6-snapshot inventory,
+insta header split); Differential_scan19 (36-entry extension,
+below); Precision19 (26 constants, embedded constants copied
+verbatim into code per copy-first rule -- no credential value
+exists in this surface, upstream example proxy credentials in
+feedback tests deliberately not transcribed -- 27 ordering
+corners, pure self-check values). Reuse: Codex_json/Codex_rpc
+(ococ json/mcp framing ancestry), Codex_round18 string helpers;
+bespoke/message/catalog/remote/cloud/feedback bodies are new
+writes (ococ has no equivalents).
+
+Uncopied long tail after round 19: live execution behind every
+fold above (core event fan-out + server-request round trips,
+message dispatch + queue drain tasks, MCP catalog capture/call,
+remote dial/initialize/compression codec, websocket-auth secret
+loading + JWT signature verification, cloud fetch/preview/
+realtime streams, feedback upload POST, plugin-analytics smoke
+execution), bin/main subcommand arms + mock-hook replacement
+(integrator-owned), differential execution against the oracle
+(registered below, deferred past the hard rule), upstream test
+bodies beyond counts/snapshot registry.
+
 ## Differential scan registry (round 17, registration only)
 
 For the post-transcription differential loop.  Methods:
@@ -1440,8 +1507,60 @@ Differential_scan18.  No comparison was executed this round.
 | 77 | schema variant title collision | `app-server-protocol/src/export.rs` | `codex_round18b Schema18` | file-compare | collision key part order pinned |
 | 78 | schema index entries | `app-server-protocol/src/export.rs` | `codex_round18b Schema18` | file-compare | EventMsg and index excluded, v2 last |
 
+## Differential scan registry extension (round 19, registration only)
+
+36 further entries (79-114), same methods and normalization rules
+as the round-17 registry above; mirrored in codex_round19.ml
+Differential_scan19.  No comparison was executed this round.
+
+| # | Surface | Upstream source | occx module | Method | Known version deviation |
+|---|---|---|---|---|---|
+| 79 | bespoke late terminal event | `app-server/src/bespoke_event_handling.rs` | `codex_round19 Bespoke19` | notification-order | late terminal preserves newer turn requests |
+| 80 | bespoke turn started abort | `app-server/src/bespoke_event_handling.rs` | `codex_round19 Bespoke19` | notification-order | abort pending before note_turn_started |
+| 81 | bespoke guardian strict review | `app-server/src/bespoke_event_handling.rs` | `codex_round19 Bespoke19` | notification-order | five review reasons while InProgress only |
+| 82 | bespoke guardian completion | `app-server/src/bespoke_event_handling.rs` | `codex_round19 Bespoke19` | notification-order | denied/aborted declined, timed out failed |
+| 83 | bespoke command item dedupe | `app-server/src/bespoke_event_handling.rs` | `codex_round19 Bespoke19` | notification-order | first start only, completion needs observed start |
+| 84 | bespoke error arms | `app-server/src/bespoke_event_handling.rs` | `codex_round19 Bespoke19` | notification-order | stream error will_retry, summary untouched |
+| 85 | bespoke user input degrade | `app-server/src/bespoke_event_handling.rs` | `codex_round19 Bespoke19` | jsonrpc-bytes | turn-transition error gets no reply |
+| 86 | bespoke elicitation interrupted | `app-server/src/bespoke_event_handling.rs` | `codex_round19 Bespoke19` | jsonrpc-bytes | interrupted is anything but ok-ok |
+| 87 | message permission profile reject | `app-server/src/message_processor.rs` | `codex_round19 Message19` | jsonrpc-bytes | four entry methods only |
+| 88 | message not initialized | `app-server/src/message_processor.rs` | `codex_round19 Message19` | jsonrpc-bytes | wording pinned |
+| 89 | connection rpc gate close | `app-server/src/connection_rpc_gate.rs` | `codex_round19 Message19` | state-compare | queued dropped unpolled, started finish |
+| 90 | connection rpc gate auth stale | `app-server/src/connection_rpc_gate.rs` | `codex_round19 Message19` | state-compare | non-current auth closes gate |
+| 91 | request serialization fifo | `app-server/src/request_serialization.rs` | `codex_round19 Message19` | notification-order | same key fifo, different keys concurrent |
+| 92 | request serialization shared read | `app-server/src/request_serialization.rs` | `codex_round19 Message19` | notification-order | consecutive reads batch, late reads join |
+| 93 | request serialization discard closed | `app-server/src/request_serialization.rs` | `codex_round19 Message19` | state-compare | background requests retained |
+| 94 | mcp tool model visibility | `codex-mcp/src/connection_manager/tool_catalog.rs` | `codex_round19 Mcp_catalog19` | jsonrpc-bytes | no metadata visible, model entry required |
+| 95 | mcp search model switch | `codex-mcp/src/connection_manager/tool_catalog.rs` | `codex_round19 Mcp_catalog19` | state-compare | 2s cap, shared inventory untouched |
+| 96 | mcp stable catalog revisions | `codex-mcp/src/connection_manager/tool_catalog.rs` | `codex_round19 Mcp_catalog19` | state-compare | explicit requirement blocks cached fallback |
+| 97 | mcp startup readiness record | `codex-mcp/src/connection_manager/tool_catalog.rs` | `codex_round19 Mcp_catalog19` | state-compare | catalog readiness servers only |
+| 98 | remote auth token url gate | `app-server-remote-client/src/remote.rs` | `codex_round19 Remote_client19` | jsonrpc-bytes | wss or loopback ws only |
+| 99 | remote initialize metadata | `app-server-remote-client/src/remote.rs` | `codex_round19 Remote_client19` | jsonrpc-bytes | unknown server request rejected during initialize |
+| 100 | remote duplicate request id | `app-server-remote-client/src/remote.rs` | `codex_round19 Remote_client19` | jsonrpc-bytes | wording pinned |
+| 101 | remote compression negotiation | `app-server-remote-client/src/websocket_compression.rs` | `codex_round19 Remote_client19` | state-compare | missing echo plain, unknown invalid data |
+| 102 | remote compression stats | `app-server-remote-client/src/websocket_compression.rs` | `codex_round19 Remote_client19` | state-compare | tx counts failed writes, final on drop |
+| 103 | remote progress coalescing | `app-server-remote-client/src/event_queue.rs` | `codex_round19 Remote_client19` | notification-order | first reserves position, later replace in place |
+| 104 | websocket auth settings matrix | `websocket-auth/src/lib.rs` | `codex_round19 Remote_client19` | state-compare | flag exclusivity order pinned |
+| 105 | websocket auth bearer header | `websocket-auth/src/lib.rs` | `codex_round19 Remote_client19` | jsonrpc-bytes | scheme case-insensitive, empty token invalid |
+| 106 | websocket auth jwt claims | `websocket-auth/src/lib.rs` | `codex_round19 Remote_client19` | jsonrpc-bytes | exp then nbf then issuer then audience |
+| 107 | websocket auth secret files | `websocket-auth/src/lib.rs` | `codex_round19 Remote_client19` | state-compare | trimmed non-empty, 32 byte signed minimum |
+| 108 | cloud account plugins map | `app-server-client/src/cloud_backend/account_plugins.rs` | `codex_round19 Cloud19` | jsonrpc-bytes | fetch failure collapses to -32603 |
+| 109 | cloud model defaults confirm | `app-server-client/src/cloud_backend/model_defaults.rs` | `codex_round19 Cloud19` | jsonrpc-bytes | ultra filtered, 10 pages, 2s |
+| 110 | cloud github project origin | `app-server-client/src/cloud_backend/cloud_project.rs` | `codex_round19 Cloud19` | jsonrpc-bytes | relative path is not an origin |
+| 111 | cloud preview paging | `app-server-client/src/cloud_backend/preview.rs` | `codex_round19 Cloud19` | jsonrpc-bytes | 24 items, 4 pages, repeated cursor errors |
+| 112 | cloud realtime closes | `app-server-client/src/cloud_backend/realtime_closes.rs` | `codex_round19 Cloud19` | notification-order | close once, captions drain, no reopen |
+| 113 | feedback diagnostics attachment | `feedback/src/feedback_diagnostics.rs` | `codex_round19 Feedback19` | file-compare | proxy order fixed, values verbatim |
+| 114 | feedback upload retry | `feedback/src/upload.rs` | `codex_round19 Feedback19` | state-compare | event never replayed, 250/500ms |
+
 ## Verification
 
+Semantic round 19 per user direction (12h hard rule to
+2026-12-24 07:36 CST): transcription only, no network/login/
+dialogue testing, no debugging, server not run, differential
+registry extended but not executed; no build this round per
+dispatch instruction (syntax reviewed by hand only).  Crate
+counts measured locally from the upstream tree during
+transcription.
 Semantic round 18 per user direction (12h hard rule to
 2026-12-24 07:36 CST): transcription only, no network/login/
 dialogue testing, no debugging, server not run, differential
