@@ -302,6 +302,11 @@ type state = {
   exit_armed : bool;
   entries : entry list; (* scrollback, chronological *)
   history : string list; (* prompt history, chronological *)
+  (* promptSame keys parallel to [history]: shell flag + the
+     normalized part list, so push dedup compares the whole
+     RunPrompt (prompt.shared.ts promptSame / parts.rs same),
+     not the text alone. The ring still restores text only. *)
+  history_keys : string list;
   history_index : int option;
   history_draft : string;
   (* Pasted file attachments (footer.prompt.tsx draftParts file
@@ -613,7 +618,8 @@ let replay_entries options session =
 
 (* session.shared.ts sessionHistory: user prompts with text or a
    file part, adjacent duplicates (text+parts) dropped, newest 200.
-   The ring stores text here; attachment chips do not restore.
+   The ring restores text only; attachment chips do not restore,
+   but each entry keeps its promptSame key for push dedup.
    promptSame / RunPrompt::same compare the whole part list, so
    the dedup key is the normalized parts (prompt/parts.rs
    from_message: file uri from source.uri, else uri, else a
@@ -622,7 +628,7 @@ let replay_entries options session =
    their mention) -- two prompts with the same text and file uri
    but a different filename, mime, mention, agent or skill are
    distinct history entries, not adjacent duplicates. *)
-let prompt_history_of_session session =
+let history_parts_key files agents skills =
   let field json key =
     match json with
     | Message.Object fields -> List.assoc_opt key fields
@@ -648,50 +654,70 @@ let prompt_history_of_session session =
     | Some value -> Json.String value
     | None -> Json.Null
   in
-  let parts_key files agents skills =
-    let file_part file =
-      let uri =
-        let source = Option.value (field file "source") ~default:Message.Null in
-        match
-          (if file_json_string source "type" = Some "uri" then
-             file_json_string source "uri"
-           else None)
-        with
-        | Some uri -> uri
-        | None -> (
-            match file_json_string file "uri" with
-            | Some uri -> uri
-            | None ->
-                Printf.sprintf "data:%s;base64,%s"
-                  (Option.value (file_json_string file "mime") ~default:"")
-                  (Option.value (file_json_string file "data") ~default:""))
-      in
-      Json.Array
-        [
-          Json.String "file";
-          Json.String uri;
-          opt_string (file_json_string file "mime");
-          opt_string (file_json_string file "name");
-          opt_string (file_json_string file "description");
-          mention (Option.value (field file "mention") ~default:Message.Null);
-        ]
+  let file_part file =
+    let uri =
+      let source = Option.value (field file "source") ~default:Message.Null in
+      match
+        (if file_json_string source "type" = Some "uri" then
+           file_json_string source "uri"
+         else None)
+      with
+      | Some uri -> uri
+      | None -> (
+          match file_json_string file "uri" with
+          | Some uri -> uri
+          | None ->
+              Printf.sprintf "data:%s;base64,%s"
+                (Option.value (file_json_string file "mime") ~default:"")
+                (Option.value (file_json_string file "data") ~default:""))
     in
-    let named_part kind key item =
-      Json.Array
-        [
-          Json.String kind;
-          Json.String
-            (Option.value (file_json_string item key) ~default:"");
-          mention (Option.value (field item "mention") ~default:Message.Null);
-        ]
+    (* a pushed chip carries no mime field; its data: uri names
+       it, as the loaded message's mime does *)
+    let mime =
+      match file_json_string file "mime" with
+      | Some _ as mime -> mime
+      | None ->
+          if String.length uri > 5 && String.sub uri 0 5 = "data:" then
+            match String.index_opt uri ';' with
+            | Some stop when stop > 5 -> Some (String.sub uri 5 (stop - 5))
+            | _ -> None
+          else None
     in
     Json.Array
-      (List.map file_part (Option.value files ~default:[])
-      @ List.map (named_part "agent" "name")
-          (Option.value agents ~default:[])
-      @ List.map (named_part "skill" "id")
-          (Option.value skills ~default:[]))
+      [
+        Json.String "file";
+        Json.String uri;
+        opt_string mime;
+        opt_string (file_json_string file "name");
+        opt_string (file_json_string file "description");
+        mention (Option.value (field file "mention") ~default:Message.Null);
+      ]
   in
+  let named_part kind key item =
+    Json.Array
+      [
+        Json.String kind;
+        Json.String
+          (Option.value (file_json_string item key) ~default:"");
+        mention (Option.value (field item "mention") ~default:Message.Null);
+      ]
+  in
+  Json.Array
+    (List.map file_part (Option.value files ~default:[])
+    @ List.map (named_part "agent" "name")
+        (Option.value agents ~default:[])
+    @ List.map (named_part "skill" "id")
+        (Option.value skills ~default:[]))
+
+(* The promptSame key of one history entry: mode plus parts.
+   Loaded session prompts are normal-mode with no command
+   (session.shared.ts messagePrompt); a pushed shell prompt
+   differs from a normal one with the same text. *)
+let history_key ~shell files agents skills =
+  (if shell then "shell\n" else "normal\n")
+  ^ Json.to_string (history_parts_key files agents skills)
+
+let prompt_history_entries_of_session session =
   Session.history session
   |> List.filter_map (function
        | Message.User { text; files; agents; skills; _ } ->
@@ -699,7 +725,8 @@ let prompt_history_of_session session =
              match files with Some (_ :: _) -> true | _ -> false
            in
            if trim_rust text = "" && not has_file then None
-           else Some (text, parts_key files agents skills)
+           else
+             Some (text, history_key ~shell:false files agents skills)
        | _ -> None)
   |> List.fold_left
        (fun acc item ->
@@ -708,7 +735,9 @@ let prompt_history_of_session session =
          | _ -> acc @ [ item ])
        []
   |> take_last history_limit
-  |> List.map fst
+
+let prompt_history_of_session session =
+  List.map fst (prompt_history_entries_of_session session)
 
 let create ?(options = default_options) session =
   let model, provider, variant =
@@ -719,6 +748,7 @@ let create ?(options = default_options) session =
         | Error _ -> ("", "", None))
     | None -> ("", "", None)
   in
+  let history_entries = prompt_history_entries_of_session session in
   {
     session;
     options;
@@ -736,7 +766,8 @@ let create ?(options = default_options) session =
     interrupt_armed = false;
     exit_armed = false;
     entries = replay_entries options session;
-    history = prompt_history_of_session session;
+    history = List.map fst history_entries;
+    history_keys = List.map snd history_entries;
     history_index = None;
     history_draft = "";
     attachments = [];
@@ -1969,16 +2000,33 @@ let insert_at_cursor state text =
     interrupt_armed = false;
   }
 
-let push_history state text =
-  if trim_rust text = "" then state
+(* prompt.shared.ts pushPromptHistory / history.rs push: a
+   prompt with no content (blank text and no file part) leaves
+   the ring untouched, index and draft included; an adjacent
+   repeat under promptSame (mode + text + parts + command)
+   only resets the browse position. [key] is that mode+parts
+   key; the default is a plain normal prompt. A ring built by
+   hand without keys reads as plain normal prompts. *)
+let push_history ?(has_file = false)
+    ?(key = history_key ~shell:false None None None) state text =
+  if trim_rust text = "" && not has_file then state
   else
-    match List.rev state.history with
-    | last :: _ when last = text ->
+    let keys =
+      if List.length state.history_keys = List.length state.history
+      then state.history_keys
+      else
+        List.map
+          (fun _ -> history_key ~shell:false None None None)
+          state.history
+    in
+    match (List.rev state.history, List.rev keys) with
+    | last :: _, last_key :: _ when last = text && last_key = key ->
         { state with history_index = None; history_draft = "" }
     | _ ->
         {
           state with
           history = take_last history_limit (state.history @ [ text ]);
+          history_keys = take_last history_limit (keys @ [ key ]);
           history_index = None;
           history_draft = "";
         }
@@ -2094,6 +2142,38 @@ let paste_clipboard state =
 
 let submit ?message_id ?admitted_at ?(mentions = []) state =
   let text = state.input in
+  (* the draft's promptSame key (mode + synced parts), for the
+     history push on every submit path *)
+  let draft_mentions =
+    List.filter
+      (fun (mention : Tui_input.mention) ->
+        let n = String.length text and m = String.length mention.text in
+        let rec go i =
+          i + m <= n && (String.sub text i m = mention.text || go (i + 1))
+        in
+        m > 0 && go 0)
+      mentions
+  in
+  let draft_key shell =
+    let mention_files = Prompt_attach.mention_files_json draft_mentions in
+    let files =
+      match
+        ( Prompt_attach.files_json (sync_attachments text state.attachments),
+          mention_files )
+      with
+      | None, [] -> None
+      | Some files, [] -> Some files
+      | None, mention_files -> Some mention_files
+      | Some files, mention_files -> Some (files @ mention_files)
+    in
+    history_key ~shell files
+      (Some (Prompt_attach.agents_json draft_mentions))
+      (Some (Prompt_attach.skills_json draft_mentions))
+  in
+  let draft_has_file =
+    sync_attachments text state.attachments <> []
+    || Prompt_attach.mention_files_json draft_mentions <> []
+  in
   if trim_rust text = "" then
     let message =
       if state.phase = Running then "waiting for current response"
@@ -2136,6 +2216,7 @@ let submit ?message_id ?admitted_at ?(mentions = []) state =
               };
             ];
         history = [];
+        history_keys = [];
         history_index = None;
         history_draft = "";
         notice = "";
@@ -2144,13 +2225,15 @@ let submit ?message_id ?admitted_at ?(mentions = []) state =
       New_session )
   end
   else if state.mode <> Shell && is_compact_command text then
-    ( push_history { state with input = ""; cursor = 0; attachments = [] } text,
+    ( push_history ~has_file:draft_has_file ~key:(draft_key false)
+        { state with input = ""; cursor = 0; attachments = [] }
+        text,
       Compact )
   else if state.mode <> Shell && is_goal_command text then
     (* server command: no user message; transport executes the
        goal command, kickoff synthetic drives the turn *)
     let state =
-      push_history
+      push_history ~has_file:draft_has_file ~key:(draft_key false)
         {
           state with
           input = "";
@@ -2168,7 +2251,7 @@ let submit ?message_id ?admitted_at ?(mentions = []) state =
        "$ cmd" (tool.ts shell start body), output stays in the
        Shell message (shell_output defaults to hide). *)
     let state =
-      push_history
+      push_history ~has_file:draft_has_file ~key:(draft_key true)
         {
           state with
           input = "";
@@ -2215,7 +2298,7 @@ let submit ?message_id ?admitted_at ?(mentions = []) state =
               (if agents_json = [] then None else Some agents_json)
             text));
     let state =
-      push_history
+      push_history ~has_file:draft_has_file ~key:(draft_key false)
         {
           state with
           input = "";
