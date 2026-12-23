@@ -1944,7 +1944,197 @@ No comparison was executed this round.
 | 257 | thread unload submit failure | `app-server/src/request_processors/thread_lifecycle.rs` | `codex_appserver_thread_listener_lifecycle Thread_unload` | state-compare | pending entry dropped warn only |
 | 258 | thread evicted stored turn match | `app-server/src/request_processors/thread_lifecycle.rs` | `codex_appserver_thread_listener_lifecycle Evicted_restore` | state-compare | stored turns filtered by turn id |
 
+## Semantic round 23 (daemon machinery 1,757 + schema/goldens 1,539 + cloud/remote/thread 744 lines)
+
+COVERAGE long tail item by item (thread/daemon/remote/cloud body
+remainder, schema generation body, goldens semantics), executable
+pure folds / decision functions / ordered plans, nothing run:
+codex_appserver_daemon_install_update_machinery.ml (Managed_install
+package-root/binary/stable-release/identity, Prepare_install
+staging/tree-digest/WinGet/naming/marker, Update_loop CliUpdate/
+background-check/scheduled loop/installer env+stderr-tail+cancel,
+Manual_update socket/replacement/frame handling, Migration
+cutover, Release_pruning history/mount/retirement, Install_lock
+lockf/flock/directory-steal, Background_command env preservation,
+Stderr_log bounds + windows elevation/job wordings);
+codex_appserver_schema_generation_goldens.ml (Constants verbatim,
+Scan_primitives top-level splitter/brace spans/import pruning,
+Ts_generation export order/header workers/prettier/index/shape
+rules, Experimental_filter TS arms/fields + JSON pruning +
+user-verification filter, Json_generation envelope order/fixups/
+reachability/numbered-collision/pretty sort, Bundle_assembly
+lift/forced-refs/collision/flat-v2, Title_annotation variant
+names/annotate order, Precomputed_exports archive/path/header
+rules + measured counts, Goldens 6 committed snapshots with exact
+small bodies + context-snapshot grammar, Filename_scan standing
+item); codex_appserver_cloud_remote_thread_execution.ml
+(Cloud_replies set_active/forward_next/reserved-frames/stream-end/
+replace/install/detach/admit, Cloud_worker start/command_thread/
+prepared-resume wordings, Cloud_visible preload/commit,
+Cloud_events turn/transcript/item conversion, Cloud_realtime
+voice guards/stop-retry/exchange, Remote_control_client
+initialize/legacy-fallback/pairing/status-wait, Thread_surface).
+Reuse: Codex_json/Codex_rpc (ococ json/mcp framing ancestry),
+Codex_appserver_thread_daemon_remote string helpers; daemon
+machinery, schema exporter, goldens and cloud bodies are new
+writes (ococ has no equivalents).  Embedded constants and error
+wordings copied verbatim per copy-first rule; no credential value
+exists in this surface, none registered.
+
+Uncopied long tail after round 23: live execution behind every
+fold above (installer download/spawn, daemon/updater processes,
+locks and socket syscalls, schema tree writes + prettier +
+archive decompression, golden/suite execution, cloud stream /
+voice transport, remote-control socket RPC), bin/main subcommand
+arms + mock-hook replacement (integrator-owned), differential
+execution against the oracle (registered below, deferred past
+the hard rule), upstream test bodies beyond counts/snapshot
+registry.
+
+## Differential scan registry extension (daemon install/update machinery, registration only)
+
+36 further entries (259-294), same methods and normalization rules
+as the earlier registry; mirrored in codex_appserver_daemon_install_update_machinery.ml
+Differential_scan.  No comparison was executed this round.
+
+| # | Surface | Upstream source | occx module | Method | Known version deviation |
+|---|---|---|---|---|---|
+| 259 | daemon package root layout | `app-server-daemon/src/managed_install.rs` | `codex_appserver_daemon_install_update_machinery Managed_install` | state-compare | dedicated wins legacy logs gate standalone |
+| 260 | daemon managed bin layout | `app-server-daemon/src/managed_install.rs` | `codex_appserver_daemon_install_update_machinery Managed_install` | state-compare | packaged file wins legacy fallback pinned |
+| 261 | daemon stable release name | `app-server-daemon/src/managed_install.rs` | `codex_appserver_daemon_install_update_machinery Managed_install` | state-compare | target suffix three digit components marker exact |
+| 262 | daemon support probe | `app-server-daemon/src/managed_install.rs` | `codex_appserver_daemon_install_update_machinery Managed_install` | state-compare | five second timeout null stdio success only |
+| 263 | daemon executable identity | `app-server-daemon/src/managed_install.rs` | `codex_appserver_daemon_install_update_machinery Managed_install` | file-compare | digest contents path digest generation split |
+| 264 | daemon prepare missing short circuit | `app-server-daemon/src/prepare_install.rs` | `codex_appserver_daemon_install_update_machinery Prepare_install` | state-compare | legacy root running probe preserve selection |
+| 265 | daemon prepare confirm replace | `app-server-daemon/src/prepare_install.rs` | `codex_appserver_daemon_install_update_machinery Prepare_install` | state-compare | cancel leaves installation unchanged |
+| 266 | daemon package tree digest | `app-server-daemon/src/prepare_install.rs` | `codex_appserver_daemon_install_update_machinery Prepare_install` | file-compare | alias skipped escaping link rejected mode hashed |
+| 267 | daemon package validation | `app-server-daemon/src/prepare_install.rs` | `codex_appserver_daemon_install_update_machinery Prepare_install` | state-compare | required files order executable bit unix |
+| 268 | daemon release naming pin | `app-server-daemon/src/prepare_install.rs` | `codex_appserver_daemon_install_update_machinery Prepare_install` | state-compare | stable missing latest else local digest |
+| 269 | daemon winget rewrite | `app-server-daemon/src/prepare_install.rs` | `codex_appserver_daemon_install_update_machinery Prepare_install` | file-compare | exe host voice checksum manifest entrypoint |
+| 270 | daemon follows latest marker | `app-server-daemon/src/prepare_install.rs` | `codex_appserver_daemon_install_update_machinery Prepare_install` | state-compare | missing stable source marker decision |
+| 271 | daemon cli update allowed | `app-server-daemon/src/update_loop.rs` | `codex_appserver_daemon_install_update_machinery Update_loop` | state-compare | reason order pinned managed silent false |
+| 272 | daemon background update check | `app-server-daemon/src/update_loop.rs` | `codex_appserver_daemon_install_update_machinery Update_loop` | state-compare | launch at most once check frame seven bytes |
+| 273 | daemon updater initial delay | `app-server-daemon/src/update_loop.rs` | `codex_appserver_daemon_install_update_machinery Update_loop` | state-compare | five minutes only no restore no handoff auto |
+| 274 | daemon scheduled policy retry | `app-server-daemon/src/update_loop.rs` | `codex_appserver_daemon_install_update_machinery Update_loop` | state-compare | policy error sixty seconds false exits |
+| 275 | daemon adopt managed updater | `app-server-daemon/src/update_loop.rs` | `codex_appserver_daemon_install_update_machinery Update_loop` | state-compare | identity support reexec windows replace split |
+| 276 | daemon update once guards | `app-server-daemon/src/update_loop.rs` | `codex_appserver_daemon_install_update_machinery Update_loop` | state-compare | guard env substring daemon only substring |
+| 277 | daemon installer environment | `app-server-daemon/src/update_loop.rs` | `codex_appserver_daemon_install_update_machinery Update_loop` | state-compare | eight env vars mode matrix pinned |
+| 278 | daemon installer stderr tail | `app-server-daemon/src/update_loop.rs` | `codex_appserver_daemon_install_update_machinery Update_loop` | state-compare | two kib ring drain one second detail trim |
+| 279 | daemon installer cancel | `app-server-daemon/src/update_loop.rs` | `codex_appserver_daemon_install_update_machinery Update_loop` | state-compare | group term two seconds kill lock owner check |
+| 280 | daemon manual update socket | `app-server-daemon/src/manual_update.rs` | `codex_appserver_daemon_install_update_machinery Manual_update` | state-compare | sixteen kib cap replacement deadline retry |
+| 281 | daemon manual request frame | `app-server-daemon/src/manual_update.rs` | `codex_appserver_daemon_install_update_machinery Manual_update` | state-compare | seven bytes five seconds check update unchanged |
+| 282 | daemon manual unsupported replace | `app-server-daemon/src/manual_update.rs` | `codex_appserver_daemon_install_update_machinery Manual_update` | state-compare | older updater replaced only when pinned |
+| 283 | daemon migration cutover | `app-server-daemon/src/migration.rs` | `codex_appserver_daemon_install_update_machinery Migration` | state-compare | prepare leaves legacy publish current cutover |
+| 284 | daemon migration prepared validation | `app-server-daemon/src/migration.rs` | `codex_appserver_daemon_install_update_machinery Migration` | state-compare | marker name version prefix ownership probe |
+| 285 | daemon selection history | `app-server-daemon/src/release_pruning.rs` | `codex_appserver_daemon_install_update_machinery Release_pruning` | file-compare | name previous identity three lines exact |
+| 286 | daemon release pruning gates | `app-server-daemon/src/release_pruning.rs` | `codex_appserver_daemon_install_update_machinery Release_pruning` | state-compare | dedicated root same mount history exact |
+| 287 | daemon release retirement | `app-server-daemon/src/release_pruning.rs` | `codex_appserver_daemon_install_update_machinery Release_pruning` | state-compare | managed name tree mount retired rename |
+| 288 | daemon install lock tools | `app-server-daemon/src/install_lock.rs` | `codex_appserver_daemon_install_update_machinery Install_lock` | state-compare | lockf flock directory exit code matrix |
+| 289 | daemon install lock directory steal | `app-server-daemon/src/install_lock.rs` | `codex_appserver_daemon_install_update_machinery Install_lock` | state-compare | dead owner six hundred second grace |
+| 290 | daemon background env preserve | `app-server-daemon/src/background_command.rs` | `codex_appserver_daemon_install_update_machinery Background_command` | state-compare | absolutize skip empty home expanding trimmed |
+| 291 | daemon stderr log bounds | `app-server-daemon/src/backend/stderr_log.rs` | `codex_appserver_daemon_install_update_machinery Stderr_log` | file-compare | one mib current two five six kib previous |
+| 292 | daemon stderr record queue | `app-server-daemon/src/backend/stderr_log.rs` | `codex_appserver_daemon_install_update_machinery Stderr_log` | state-compare | sixty four lossy sixteen kib discard full |
+| 293 | daemon windows elevation job | `app-server-daemon/src/backend/windows.rs` | `codex_appserver_daemon_install_update_machinery Stderr_log` | state-compare | non elevated wording detached restriction |
+| 294 | filename norm scan daemon machinery | `occx/lib/appserver` | `codex_appserver_daemon_install_update_machinery Differential_scan` | file-compare | standing item zero residue |
+
+## Differential scan registry extension (schema generation + goldens, registration only)
+
+36 further entries (295-330), same methods and normalization rules
+as the earlier registry; mirrored in codex_appserver_schema_generation_goldens.ml
+Differential_scan.  No comparison was executed this round.
+
+| # | Surface | Upstream source | occx module | Method | Known version deviation |
+|---|---|---|---|---|---|
+| 295 | schema ts export order | `app-server-protocol/src/export.rs` | `codex_appserver_schema_generation_goldens Ts_generation` | file-compare | gateway client server envelope order pinned |
+| 296 | schema ts experimental thread item | `app-server-protocol/src/export.rs` | `codex_appserver_schema_generation_goldens Ts_generation` | file-compare | narrower inline image type experimental only |
+| 297 | schema ts header workers | `app-server-protocol/src/export.rs` | `codex_appserver_schema_generation_goldens Ts_generation` | file-compare | chunk ceil parallelism file count cap |
+| 298 | schema ts prettier gate | `app-server-protocol/src/export.rs` | `codex_appserver_schema_generation_goldens Ts_generation` | file-compare | enabled binary present files nonempty |
+| 299 | schema ts index entries | `app-server-protocol/src/export.rs` | `codex_appserver_schema_generation_goldens Ts_generation` | file-compare | index eventmsg excluded v2 last |
+| 300 | schema ts trailing whitespace | `app-server-protocol/src/export.rs` | `codex_appserver_schema_generation_goldens Ts_generation` | file-compare | spaces tabs only newline preserved |
+| 301 | schema optional nullable params | `app-server-protocol/src/export.rs` | `codex_appserver_schema_generation_goldens Ts_generation` | file-compare | params collab exceptions legacy undefined four |
+| 302 | schema filter request arms | `app-server-protocol/src/export.rs` | `codex_appserver_schema_generation_goldens Experimental_filter` | file-compare | method discriminator empty ignored imports pruned |
+| 303 | schema filter type fields | `app-server-protocol/src/export.rs` | `codex_appserver_schema_generation_goldens Experimental_filter` | file-compare | brace span block comments name parse |
+| 304 | schema scan split top level | `app-server-protocol/src/export.rs` | `codex_appserver_schema_generation_goldens Scan_primitives` | file-compare | strings comments angle depth delimiters |
+| 305 | schema scan import prune | `app-server-protocol/src/export.rs` | `codex_appserver_schema_generation_goldens Scan_primitives` | file-compare | single type only aliased multi kept |
+| 306 | schema experimental type names | `app-server-protocol/src/export.rs` | `codex_appserver_schema_generation_goldens Experimental_filter` | file-compare | trim last namespace segment dependency list |
+| 307 | schema remove property required | `app-server-protocol/src/export.rs` | `codex_appserver_schema_generation_goldens Experimental_filter` | file-compare | properties required schema recursion |
+| 308 | schema prune experimental methods | `app-server-protocol/src/export.rs` | `codex_appserver_schema_generation_goldens Experimental_filter` | file-compare | const single enum variant arrays recurse |
+| 309 | schema user verification filter | `app-server-protocol/src/export_user_verification.rs` | `codex_appserver_schema_generation_goldens Experimental_filter` | file-compare | mode arm ts enum singleton json |
+| 310 | schema json export order | `app-server-protocol/src/export.rs` | `codex_appserver_schema_generation_goldens Json_generation` | file-compare | eleven envelopes families v1 allowlist |
+| 311 | schema json internal rollout | `app-server-protocol/src/export.rs` | `codex_appserver_schema_generation_goldens Json_generation` | file-compare | rollout line only stable set |
+| 312 | schema json namespace split | `app-server-protocol/src/export.rs` | `codex_appserver_schema_generation_goldens Json_generation` | file-compare | first double colon v1 collapses none |
+| 313 | schema dynamic tool oneof | `app-server-protocol/src/export.rs` | `codex_appserver_schema_generation_goldens Json_generation` | file-compare | exactly one required key presence |
+| 314 | schema emitted at property | `app-server-protocol/src/export.rs` | `codex_appserver_schema_generation_goldens Json_generation` | file-compare | int64 description verbatim object required |
+| 315 | schema codex error open ended | `app-server-protocol/src/export.rs` | `codex_appserver_schema_generation_goldens Json_generation` | file-compare | oneof anyof string object catch all |
+| 316 | schema strip method variants | `app-server-protocol/src/export.rs` | `codex_appserver_schema_generation_goldens Json_generation` | file-compare | v1 methods excluded notifications reachable defs |
+| 317 | schema numbered collision panic | `app-server-protocol/src/export.rs` | `codex_appserver_schema_generation_goldens Json_generation` | file-compare | payload schema container generated base |
+| 318 | schema pretty json sort | `app-server-protocol/src/export.rs` | `codex_appserver_schema_generation_goldens Json_generation` | file-compare | sort all objects no trailing newline |
+| 319 | schema bundle assembly | `app-server-protocol/src/export.rs` | `codex_appserver_schema_generation_goldens Bundle_assembly` | file-compare | lift definitions forced foreign refs root keys |
+| 320 | schema bundle collision | `app-server-protocol/src/export.rs` | `codex_appserver_schema_generation_goldens Bundle_assembly` | file-compare | identical silent titles rename hint |
+| 321 | schema flat v2 bundle | `app-server-protocol/src/export.rs` | `codex_appserver_schema_generation_goldens Bundle_assembly` | file-compare | shared unions intact transitive deps title v2 |
+| 322 | schema flat v2 missing refs | `app-server-protocol/src/export.rs` | `codex_appserver_schema_generation_goldens Bundle_assembly` | file-compare | namespaced leftover missing sorted names |
+| 323 | schema variant title names | `app-server-protocol/src/export.rs` | `codex_appserver_schema_generation_goldens Title_annotation` | file-compare | method type single property required precedence |
+| 324 | schema annotate order | `app-server-protocol/src/export.rs` | `codex_appserver_schema_generation_goldens Title_annotation` | file-compare | discriminator oneof anyof defs properties |
+| 325 | schema precomputed archives | `app-server-protocol/src/precomputed_exports.rs` | `codex_appserver_schema_generation_goldens Precomputed_exports` | file-compare | stable experimental counts not superset |
+| 326 | schema precomputed path validation | `app-server-protocol/src/precomputed_exports.rs` | `codex_appserver_schema_generation_goldens Precomputed_exports` | file-compare | normal components only invalid wording |
+| 327 | schema precomputed header strip | `app-server-protocol/src/precomputed_exports.rs` | `codex_appserver_schema_generation_goldens Precomputed_exports` | file-compare | index keeps header ensure off strips |
+| 328 | goldens committed snapshots | `app-server/tests/suite/v2/snapshots` | `codex_appserver_schema_generation_goldens Goldens` | file-compare | six snapshots header excluded bodies pinned |
+| 329 | goldens context snapshot grammar | `app-server/tests/suite/v2/thread_sample.rs` | `codex_appserver_schema_generation_goldens Goldens` | file-compare | windows settings hash redactions markers |
+| 330 | filename norm scan schema goldens | `occx/lib/appserver` | `codex_appserver_schema_generation_goldens Filename_scan` | file-compare | standing item zero residue |
+
+## Differential scan registry extension (cloud/remote/thread execution, registration only)
+
+36 further entries (331-366), same methods and normalization rules
+as the earlier registry; mirrored in codex_appserver_cloud_remote_thread_execution.ml
+Differential_scan.  No comparison was executed this round.
+
+| # | Surface | Upstream source | occx module | Method | Known version deviation |
+|---|---|---|---|---|---|
+| 331 | cloud check reply stream | `app-server-client/src/cloud_backend/mod.rs` | `codex_appserver_cloud_remote_thread_execution Cloud_replies` | notification-order | immediate eof quiet attach split |
+| 332 | cloud set active resets | `app-server-client/src/cloud_backend/mod.rs` | `codex_appserver_cloud_remote_thread_execution Cloud_replies` | state-compare | generation only on install attached mirror |
+| 333 | cloud next event fairness | `app-server-client/src/cloud_backend/mod.rs` | `codex_appserver_cloud_remote_thread_execution Cloud_replies` | notification-order | parked foreground alternate flip |
+| 334 | cloud held recovery commit | `app-server-client/src/cloud_backend/mod.rs` | `codex_appserver_cloud_remote_thread_execution Cloud_replies` | notification-order | ack is commit closed ack drops |
+| 335 | cloud pending recovery notify | `app-server-client/src/cloud_backend/mod.rs` | `codex_appserver_cloud_remote_thread_execution Cloud_replies` | notification-order | observed idle false suppresses connected |
+| 336 | cloud reserved frames inventory | `app-server-client/src/cloud_backend/mod.rs` | `codex_appserver_cloud_remote_thread_execution Cloud_replies` | notification-order | inventory forwards cap two five six drops |
+| 337 | cloud catching up poll | `app-server-client/src/cloud_backend/mod.rs` | `codex_appserver_cloud_remote_thread_execution Cloud_replies` | notification-order | one ready event caught up notify |
+| 338 | cloud stream end recovery offer | `app-server-client/src/cloud_backend/mod.rs` | `codex_appserver_cloud_remote_thread_execution Cloud_replies` | notification-order | stable fifteen idle transient gates |
+| 339 | cloud report loss will retry | `app-server-client/src/cloud_backend/mod.rs` | `codex_appserver_cloud_remote_thread_execution Cloud_replies` | jsonrpc-bytes | reason none retry unsupported reopen |
+| 340 | cloud replace parked promote | `app-server-client/src/cloud_backend/mod.rs` | `codex_appserver_cloud_remote_thread_execution Cloud_replies` | notification-order | check connected before promotion |
+| 341 | cloud prepare replacement | `app-server-client/src/cloud_backend/mod.rs` | `codex_appserver_cloud_remote_thread_execution Cloud_replies` | state-compare | park outgoing notify released different |
+| 342 | cloud install voice close | `app-server-client/src/cloud_backend/mod.rs` | `codex_appserver_cloud_remote_thread_execution Cloud_replies` | notification-order | transport closed before first event |
+| 343 | cloud detach scoping | `app-server-client/src/cloud_backend/mod.rs` | `codex_appserver_cloud_remote_thread_execution Cloud_replies` | state-compare | idle status active parked scoped clear |
+| 344 | cloud admit turn disconnect | `app-server-client/src/cloud_backend/mod.rs` | `codex_appserver_cloud_remote_thread_execution Cloud_replies` | jsonrpc-bytes | one poll notice missing attachment wording |
+| 345 | cloud worker start viewer | `app-server-client/src/cloud_backend/mod.rs` | `codex_appserver_cloud_remote_thread_execution Cloud_worker` | state-compare | blank user no viewer capacity thirty two |
+| 346 | cloud command thread archive | `app-server-client/src/cloud_backend/mod.rs` | `codex_appserver_cloud_remote_thread_execution Cloud_worker` | notification-order | scoped work passes archive own order kept |
+| 347 | cloud prepared resume handle | `app-server-client/src/cloud_backend/mod.rs` | `codex_appserver_cloud_remote_thread_execution Cloud_worker` | jsonrpc-bytes | scoped history commit attachment settings |
+| 348 | cloud request unsupported surfaces | `app-server-client/src/cloud_backend/mod.rs` | `codex_appserver_cloud_remote_thread_execution Cloud_worker` | jsonrpc-bytes | notifications approval skill wordings |
+| 349 | cloud archived error data | `app-server-client/src/cloud_backend/mod.rs` | `codex_appserver_cloud_remote_thread_execution Cloud_worker` | jsonrpc-bytes | thread archived type id missing marker |
+| 350 | cloud visible preload supersede | `app-server-client/src/cloud_backend/visible.rs` | `codex_appserver_cloud_remote_thread_execution Cloud_visible` | state-compare | superseded wording can preload gates |
+| 351 | cloud events turn status | `app-server-client/src/cloud_backend/events.rs` | `codex_appserver_cloud_remote_thread_execution Cloud_events` | jsonrpc-bytes | unknown bails completed unknown failed |
+| 352 | cloud events transcript drops | `app-server-client/src/cloud_backend/events.rs` | `codex_appserver_cloud_remote_thread_execution Cloud_events` | notification-order | voice output deltas dropped item none |
+| 353 | cloud events item summary | `app-server-client/src/cloud_backend/events.rs` | `codex_appserver_cloud_remote_thread_execution Cloud_events` | jsonrpc-bytes | user agent payloads reasoning none |
+| 354 | cloud realtime start guards | `app-server-client/src/cloud_backend/realtime.rs` | `codex_appserver_cloud_remote_thread_execution Cloud_realtime` | jsonrpc-bytes | existing call active call order |
+| 355 | cloud realtime stop retry | `app-server-client/src/cloud_backend/realtime.rs` | `codex_appserver_cloud_remote_thread_execution Cloud_realtime` | notification-order | requested error one retry shutdown id |
+| 356 | cloud realtime exchange split | `app-server-client/src/cloud_backend/realtime.rs` | `codex_appserver_cloud_remote_thread_execution Cloud_realtime` | jsonrpc-bytes | timeout rejected invalid thirty seconds |
+| 357 | remote client initialize | `app-server-daemon/src/remote_control_client.rs` | `codex_appserver_cloud_remote_thread_execution Remote_control_client` | jsonrpc-bytes | experimental true initialized params none |
+| 358 | remote client enable wait | `app-server-daemon/src/remote_control_client.rs` | `codex_appserver_cloud_remote_thread_execution Remote_control_client` | notification-order | connecting waits ten seconds timed out flag |
+| 359 | remote client legacy fallback | `app-server-daemon/src/remote_control_client.rs` | `codex_appserver_cloud_remote_thread_execution Remote_control_client` | jsonrpc-bytes | invalid params resend none second wording |
+| 360 | remote client pairing timeout | `app-server-daemon/src/remote_control_client.rs` | `codex_appserver_cloud_remote_thread_execution Remote_control_client` | jsonrpc-bytes | thirty five outer manual code rejected |
+| 361 | remote client read classify | `app-server-daemon/src/remote_control_client.rs` | `codex_appserver_cloud_remote_thread_execution Remote_control_client` | jsonrpc-bytes | status notifications skipped unrelated ignored |
+| 362 | remote client connect retry | `app-server-daemon/src/remote_control_client.rs` | `codex_appserver_cloud_remote_thread_execution Remote_control_client` | state-compare | deadline retry ready wording socket path |
+| 363 | remote client ready status shape | `app-server-daemon/src/remote_control_client.rs` | `codex_appserver_cloud_remote_thread_execution Remote_control_client` | jsonrpc-bytes | installation id dropped timed out false |
+| 364 | cloud thread loaded attachments | `app-server-client/src/cloud_backend/mod.rs` | `codex_appserver_cloud_remote_thread_execution Thread_surface` | state-compare | reply attachments not resume metadata |
+| 365 | cloud parked terminal release | `app-server-client/src/cloud_backend/parked.rs` | `codex_appserver_cloud_remote_thread_execution Thread_surface` | notification-order | known turn terminal inventory observed |
+| 366 | filename norm scan cloud remote | `occx/lib/appserver` | `codex_appserver_cloud_remote_thread_execution Differential_scan` | file-compare | standing item zero residue |
 ## Verification
+
+Semantic round 23 per user direction (12h hard rule to
+2026-12-24 07:36 CST): transcription only, no network/login/
+dialogue testing, no debugging, server not run, differential
+registry extended to 366 entries but not executed, filename-norm
+scan zero residue; minimal build sanity only
+(`dune build -j 2 --build-dir ~/.cache/occx-appserver-semantic23-build
+occx/lib/appserver` passes, no warnings, TMPDIR redirected to
+~/.cache/tmp; selftest not run).
 
 Filename-norm rename + plugin/listener transcription per user
 direction (12h hard rule to 2026-12-24 07:36 CST): rename only
