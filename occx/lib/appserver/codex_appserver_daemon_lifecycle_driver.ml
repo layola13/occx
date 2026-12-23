@@ -34,8 +34,8 @@
    or copying a release into packages/app-server-daemon) is
    the install track; start/restart here require the managed
    binary to exist and otherwise report the upstream-shaped
-   error naming the missing path.  Bootstrap/remote-control
-   enrollment stay registered blocked-live.
+   error naming the missing path.  Bootstrap/update/remote-control arms landed in fix round 4
+   (root dispatch still routes only the four lifecycle arms).
 
    Integrator wiring (root-owned, bin/main): dispatch
    app-server daemon {start,restart,stop,version} to
@@ -45,7 +45,15 @@
 module J = Codex_json
 module Daemon = Codex_appserver_daemon_transport_wiring.Daemon
 
-type command = Start | Restart | Stop | Version
+type command =
+  | Start
+  | Restart
+  | Stop
+  | Version
+  | Bootstrap
+  | Update
+  | Enable_remote_control
+  | Disable_remote_control
 
 type outcome = { stdout : string; stderr : string; exit_code : int }
 
@@ -528,6 +536,52 @@ let start_managed ~codex_home ~cli_version =
     wait_ready ()
   end
 
+(* settings.json (settings.rs DaemonSettings): merged on
+   enable/disable-remote-control, pretty JSON, unknown fields
+   preserved. *)
+let settings_path ~codex_home =
+  Filename.concat
+    (Filename.concat codex_home "app-server-daemon")
+    "settings.json"
+
+let read_settings ~codex_home =
+  try
+    let ic = open_in_bin (settings_path ~codex_home) in
+    let text = really_input_string ic (in_channel_length ic) in
+    close_in ic;
+    match J.parse text with
+    | Ok (J.Object fields) -> fields
+    | _ -> []
+  with _ -> []
+
+let write_settings ~codex_home fields =
+  let dir = Filename.concat codex_home "app-server-daemon" in
+  (try Unix.mkdir dir 0o755 with _ -> ());
+  let oc = open_out_bin (settings_path ~codex_home) in
+  output_string oc "{\n";
+  let rec emit = function
+    | [] -> ()
+    | [ (key, value) ] ->
+        output_string oc
+          (Printf.sprintf "  %s: %s\n" (J.to_string (J.String key))
+             (J.to_string value))
+    | (key, value) :: rest ->
+        output_string oc
+          (Printf.sprintf "  %s: %s,\n" (J.to_string (J.String key))
+             (J.to_string value));
+        emit rest
+  in
+  emit fields;
+  output_string oc "}";
+  close_out oc
+
+let json_outcome fields =
+  {
+    stdout = J.to_string (J.Object fields) ^ "\n";
+    stderr = "";
+    exit_code = 0;
+  }
+
 let run_command ~codex_home ~cli_version command : outcome =
   let socket = socket_path ~codex_home in
   match command with
@@ -580,6 +634,136 @@ let run_command ~codex_home ~cli_version command : outcome =
                 ~backend:(Some Daemon.Backend_pid)
                 ~app_server_version:(Some version)
           | Error message -> error_outcome message))
+  | Bootstrap -> (
+      (* bootstrap_locked: prepare_install first (missing package
+         wording verbatim), then start and report
+         BootstrapOutput; auto_update_enabled from settings
+         updater.autoUpdateEnabled (default true) *)
+      match probe ~cli_version socket with
+      | Ok version ->
+          let settings = read_settings ~codex_home in
+          let auto_update =
+            match List.assoc_opt "updater" settings with
+            | Some updater -> (
+                match J.bool_field "autoUpdateEnabled" updater with
+                | Some value -> value
+                | None -> true)
+            | None -> true
+          in
+          let remote_enabled =
+            match List.assoc_opt "remoteControlEnabled" settings with
+            | Some (J.Bool value) -> value
+            | _ -> false
+          in
+          json_outcome
+            [
+              ("status", J.String "bootstrapped");
+              ("backend", J.String "pid");
+              ("autoUpdateEnabled", J.Bool auto_update);
+              ("remoteControlEnabled", J.Bool remote_enabled);
+              ( "managedCodexPath",
+                J.String (managed_codex_path ~codex_home) );
+              ("managedCodexVersion", J.Null);
+              ("socketPath", J.String socket);
+              ("cliVersion", J.String cli_version);
+              ("appServerVersion", J.String version);
+            ]
+      | Error _ -> (
+          match start_managed ~codex_home ~cli_version with
+          | Ok _version ->
+              (* recurse once now that the daemon answers *)
+              let settings = read_settings ~codex_home in
+              let remote_enabled =
+                match
+                  List.assoc_opt "remoteControlEnabled" settings
+                with
+                | Some (J.Bool value) -> value
+                | _ -> false
+              in
+              json_outcome
+                [
+                  ("status", J.String "bootstrapped");
+                  ("backend", J.String "pid");
+                  ("autoUpdateEnabled", J.Bool true);
+                  ("remoteControlEnabled", J.Bool remote_enabled);
+                  ( "managedCodexPath",
+                    J.String (managed_codex_path ~codex_home) );
+                  ("managedCodexVersion", J.Null);
+                  ("socketPath", J.String socket);
+                  ("cliVersion", J.String cli_version);
+                  ("appServerVersion", J.String _version);
+                ]
+          | Error message -> error_outcome message))
+  | Update ->
+      (* manual_update::unsupported when no daemon package is
+         selected from the managed releases directory; the
+         download/install machinery itself is blocked-live *)
+      let running_version =
+        match probe ~cli_version socket with
+        | Ok version -> Some version
+        | Error _ -> None
+      in
+      json_outcome
+        [
+          ("status", J.String "unsupported");
+          ( "managedCodexPath",
+            J.String (managed_codex_path ~codex_home) );
+          ("installedVersion", J.Null);
+          ( "runningVersion",
+            match running_version with
+            | Some version -> J.String version
+            | None -> J.Null );
+          ( "message",
+            J.String
+              "This command requires a daemon package selected \
+               from its managed releases directory." );
+        ]
+  | Enable_remote_control | Disable_remote_control ->
+      let enable = command = Enable_remote_control in
+      let settings = read_settings ~codex_home in
+      let previous =
+        match List.assoc_opt "remoteControlEnabled" settings with
+        | Some (J.Bool value) -> Some value
+        | _ -> None
+      in
+      let fields =
+        if List.mem_assoc "remoteControlEnabled" settings then
+          List.map
+            (fun (key, value) ->
+              if key = "remoteControlEnabled" then
+                (key, J.Bool enable)
+              else (key, value))
+            settings
+        else settings @ [ ("remoteControlEnabled", J.Bool enable) ]
+      in
+      write_settings ~codex_home fields;
+      let status =
+        match (enable, previous) with
+        | true, Some true -> "alreadyEnabled"
+        | true, _ -> "enabled"
+        | false, Some false -> "alreadyDisabled"
+        | false, _ -> "disabled"
+      in
+      let app_server_version =
+        match probe ~cli_version socket with
+        | Ok version -> Some version
+        | Error _ -> None
+      in
+      json_outcome
+        ([
+           ("status", J.String status);
+         ]
+        @ (match app_server_version with
+           | Some _ -> [ ("backend", J.String "pid") ]
+           | None -> [])
+        @ [
+            ("remoteControlEnabled", J.Bool enable);
+            ("socketPath", J.String socket);
+            ("cliVersion", J.String cli_version);
+          ]
+        @ (match app_server_version with
+           | Some version -> [ ("appServerVersion", J.String version) ]
+           | None -> []))
   | Restart ->
       let was_running = managed_running ~codex_home in
       if was_running then stop_managed ~codex_home;

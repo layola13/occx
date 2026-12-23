@@ -979,10 +979,112 @@ let apply_edits ~codex_home ~file_path ~expected_version edits :
                  latest version and retry.";
             }
       | _ -> (
+          (* ConfigToml typed validation (config_manager_service
+             apply_edits re-parses the merged document): a typed
+             key with a wrong-typed value is rejected with the
+             serde wording and the key path, configValidationError *)
+          let typed_string_keys =
+            [
+              "model"; "review_model"; "model_provider";
+              "approval_policy"; "approvals_reviewer";
+              "sandbox_mode"; "forced_chatgpt_workspace_id";
+              "forced_login_method"; "web_search"; "instructions";
+              "developer_instructions"; "compact_prompt";
+              "model_reasoning_effort"; "model_reasoning_summary";
+              "model_verbosity"; "service_tier";
+              "model_auto_compact_token_limit_scope";
+              "default_permissions"; "model_instructions_file";
+              "cli_auth_credentials_store"; "mcp_oauth_callback_url";
+              "sqlite_home"; "log_dir"; "file_opener"; "personality";
+              "chatgpt_base_url"; "openai_base_url";
+              "plan_mode_reasoning_effort"; "model_catalog_json";
+            ]
+          in
+          let typed_bool_keys =
+            [
+              "allow_login_shell"; "allow_symlinked_codex_home";
+              "include_permissions_instructions";
+              "include_apps_instructions";
+              "include_collaboration_mode_instructions";
+              "include_environment_context";
+              "include_environment_context_time";
+              "hide_agent_reasoning"; "show_raw_agent_reasoning";
+            ]
+          in
+          let typed_int_keys =
+            [
+              "model_context_window";
+              "model_auto_compact_token_limit";
+              "mcp_oauth_callback_port"; "mcp_optional_startup_grace_ms";
+              "project_doc_max_bytes"; "tool_output_token_limit";
+              "background_terminal_max_timeout";
+              "thread_unload_delay_secs";
+              "model_post_turn_compact_threshold_percent";
+            ]
+          in
+          let serde_type_name = function
+            | J.String value -> Printf.sprintf "string %S" value
+            | J.Bool value ->
+                Printf.sprintf "boolean `%s`" (string_of_bool value)
+            | J.Number n ->
+                if String.contains n '.' || String.contains n 'e'
+                   || String.contains n 'E'
+                then Printf.sprintf "floating point `%s`" n
+                else Printf.sprintf "integer `%s`" n
+            | J.Array _ -> "sequence"
+            | J.Object _ -> "map"
+            | J.Null -> "null"
+          in
+          let validate_typed edit segments =
+            match segments with
+            | [ key ] when List.mem key typed_string_keys -> (
+                match edit.value with
+                | J.String _ | J.Null -> Ok segments
+                | value ->
+                    Error
+                      {
+                        code = "configValidationError";
+                        message =
+                          Printf.sprintf
+                            "Invalid configuration: invalid type: \
+                             %s, expected a string\nin `%s`\n"
+                            (serde_type_name value) key;
+                      })
+            | [ key ] when List.mem key typed_bool_keys -> (
+                match edit.value with
+                | J.Bool _ | J.Null -> Ok segments
+                | value ->
+                    Error
+                      {
+                        code = "configValidationError";
+                        message =
+                          Printf.sprintf
+                            "Invalid configuration: invalid type: \
+                             %s, expected a boolean\nin `%s`\n"
+                            (serde_type_name value) key;
+                      })
+            | [ key ] when List.mem key typed_int_keys -> (
+                match edit.value with
+                | J.Number _ | J.Null -> Ok segments
+                | value ->
+                    Error
+                      {
+                        code = "configValidationError";
+                        message =
+                          Printf.sprintf
+                            "Invalid configuration: invalid type: \
+                             %s, expected i64\nin `%s`\n"
+                            (serde_type_name value) key;
+                      })
+            | _ -> Ok segments
+          in
           let validate edit =
             let segments = split_key_path edit.key_path in
             if edit.value = J.Null then Ok segments
             else
+              match validate_typed edit segments with
+              | Error _ as e -> e
+              | Ok segments -> (
               match segments with
               | [ "profile" ] ->
                   Error
@@ -1003,7 +1105,7 @@ let apply_edits ~codex_home ~file_path ~expected_version edits :
                          `--profile <name>` with \
                          `<name>.config.toml` instead";
                     }
-              | _ -> Ok segments
+              | _ -> Ok segments)
           in
           let rec apply value = function
             | [] -> Ok value

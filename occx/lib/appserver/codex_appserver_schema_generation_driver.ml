@@ -161,14 +161,37 @@ let rec schema_of_responses_ty (ty : Responses_table.ty) : J.t =
         [ ("format", J.String kind); ("type", J.String "number") ]
   | T_unit -> J.Object [ ("type", J.String "null") ]
   | T_any | T_map_any | T_number | T_param _ -> J.Object []
-  | T_option inner ->
-      J.Object
-        [
-          ( "anyOf",
-            J.Array
-              [ schema_of_responses_ty inner;
-                J.Object [ ("type", J.String "null") ] ] );
-        ]
+  | T_option inner -> (
+      match schema_of_responses_ty inner with
+      | J.Object fields -> (
+          match List.assoc_opt "type" fields with
+          | Some (J.String simple) ->
+              J.Object
+                (List.map
+                   (fun (key, value) ->
+                     if key = "type" then
+                       ( key,
+                         J.Array
+                           [ J.String simple; J.String "null" ] )
+                     else (key, value))
+                   fields)
+          | _ ->
+              J.Object
+                [
+                  ( "anyOf",
+                    J.Array
+                      [
+                        J.Object fields;
+                        J.Object [ ("type", J.String "null") ];
+                      ] );
+                ])
+      | other ->
+          J.Object
+            [
+              ( "anyOf",
+                J.Array
+                  [ other; J.Object [ ("type", J.String "null") ] ] );
+            ])
   | T_vec inner | T_set inner ->
       J.Object
         [
@@ -220,14 +243,37 @@ let rec schema_of_params_ty (ty : Params_table.ty) : J.t =
         [ ("format", J.String kind); ("type", J.String "number") ]
   | T_unit -> J.Object [ ("type", J.String "null") ]
   | T_any | T_map_any | T_number -> J.Object []
-  | T_option inner ->
-      J.Object
-        [
-          ( "anyOf",
-            J.Array
-              [ schema_of_params_ty inner;
-                J.Object [ ("type", J.String "null") ] ] );
-        ]
+  | T_option inner -> (
+      match schema_of_params_ty inner with
+      | J.Object fields -> (
+          match List.assoc_opt "type" fields with
+          | Some (J.String simple) ->
+              J.Object
+                (List.map
+                   (fun (key, value) ->
+                     if key = "type" then
+                       ( key,
+                         J.Array
+                           [ J.String simple; J.String "null" ] )
+                     else (key, value))
+                   fields)
+          | _ ->
+              J.Object
+                [
+                  ( "anyOf",
+                    J.Array
+                      [
+                        J.Object fields;
+                        J.Object [ ("type", J.String "null") ];
+                      ] );
+                ])
+      | other ->
+          J.Object
+            [
+              ( "anyOf",
+                J.Array
+                  [ other; J.Object [ ("type", J.String "null") ] ] );
+            ])
   | T_vec inner | T_set inner ->
       J.Object
         [
@@ -293,6 +339,45 @@ let struct_schema ~title fields required =
         ( "required",
           J.Array (List.map (fun r -> J.String r) required) );
       ])
+
+(* schemars groups unit variants of a mixed enum into one
+   {enum: [...], type: string} arm (no title) at the position
+   of the first unit variant *)
+let group_unit_arms arms =
+  let unit_wire = function
+    | J.Object fields -> (
+        match
+          ( List.assoc_opt "enum" fields,
+            List.assoc_opt "type" fields,
+            List.assoc_opt "properties" fields )
+        with
+        | Some (J.Array [ J.String wire ]), Some (J.String "string"), None
+          ->
+            Some wire
+        | _ -> None)
+    | _ -> None
+  in
+  let wires = List.filter_map unit_wire arms in
+  if List.length wires < 2 then arms
+  else
+    let emitted = ref false in
+    List.filter_map
+      (fun arm ->
+        match unit_wire arm with
+        | Some _ ->
+            if !emitted then None
+            else begin
+              emitted := true;
+              Some
+                (J.Object
+                   [
+                     ( "enum",
+                       J.Array (List.map (fun w -> J.String w) wires) );
+                     ("type", J.String "string");
+                   ])
+            end
+        | None -> Some arm)
+      arms
 
 let schema_of_responses_def (def : Responses_table.type_def) : J.t =
   let open Responses_table in
@@ -452,7 +537,7 @@ let schema_of_responses_def (def : Responses_table.type_def) : J.t =
         J.Object
           [
             ("$schema", J.String schema_uri);
-            ("oneOf", J.Array arms);
+            ("oneOf", J.Array (group_unit_arms arms));
             ("title", J.String d.name);
           ]
   | Alias_def d ->
@@ -553,7 +638,7 @@ let schema_of_params_def (def : Params_table.type_def) : J.t =
       J.Object
         [
           ("$schema", J.String schema_uri);
-          ("oneOf", J.Array arms);
+          ("oneOf", J.Array (group_unit_arms arms));
           ("title", J.String d.name);
         ]
   | Alias_def d ->
@@ -662,8 +747,9 @@ let schema_for_name name =
                     | J.Object fields ->
                         J.Object
                           (List.filter
-                             (fun (k, _) -> k <> "$schema")
-                             fields)
+                           (fun (k, _) ->
+                             k <> "$schema" && k <> "title")
+                           fields)
                     | other -> other
                   in
                   definitions := (ref_name, stripped) :: !definitions;
@@ -777,52 +863,99 @@ let envelope_schemas () =
 (* ClientRequest / ServerRequest / ServerNotification /
    ClientNotification: oneOf over method arms, each arm pinning
    the method literal and referencing the params type *)
-let method_union_schema ~title arms =
+let method_union_schema ~title ?description ?properties
+    ?(with_id = false) arms =
+  let capitalize wire =
+    if wire = "" then wire
+    else
+      String.make 1 (Char.uppercase_ascii wire.[0])
+      ^ String.sub wire 1 (String.length wire - 1)
+  in
+  let suffix =
+    if with_id then "Request" else "Notification"
+  in
   J.Object
-    [
-      ("$schema", J.String schema_uri);
-      ( "oneOf",
-        J.Array
-          (List.map
-             (fun (wire, params_type) ->
-               J.Object
-                 [
-                   ( "properties",
-                     J.Object
-                       ([
-                          ( "method",
-                            J.Object
-                              [
-                                ( "enum",
-                                  J.Array [ J.String wire ] );
-                                ("type", J.String "string");
-                              ] );
-                        ]
-                       @
-                       if params_type = "" then []
-                       else
-                         [
-                           ( "params",
-                             J.Object
-                               [
-                                 ( "$ref",
-                                   J.String
-                                     ("#/definitions/"
-                                     ^ bare_name params_type) );
-                               ] );
-                         ]) );
-                   ( "required",
-                     J.Array
-                       (J.String "method"
-                       ::
-                       (if params_type = "" then []
-                        else [ J.String "params" ])) );
-                   ("title", J.String wire);
-                   ("type", J.String "object");
-                 ])
-             arms) );
-      ("title", J.String title);
-    ]
+    ([
+       ("$schema", J.String schema_uri);
+     ]
+    @ (match description with
+       | Some text -> [ ("description", J.String text) ]
+       | None -> [])
+    @ [
+        ( "oneOf",
+          J.Array
+            (List.map
+               (fun (wire, params_type) ->
+                 let unit_params =
+                   params_type = "" || params_type = "()"
+                   || params_type = "Option<()>"
+                 in
+                 J.Object
+                   [
+                     ( "properties",
+                       J.Object
+                         ((if with_id then
+                             [
+                               ( "id",
+                                 J.Object
+                                   [
+                                     ( "$ref",
+                                       J.String
+                                         "#/definitions/RequestId" );
+                                   ] );
+                             ]
+                           else [])
+                         @ [
+                             ( "method",
+                               J.Object
+                                 [
+                                   ( "enum",
+                                     J.Array [ J.String wire ] );
+                                   ( "title",
+                                     J.String
+                                       (capitalize wire ^ suffix
+                                      ^ "Method") );
+                                   ("type", J.String "string");
+                                 ] );
+                           ]
+                         @
+                         if params_type = "" then []
+                         else if unit_params then
+                           [
+                             ( "params",
+                               J.Object
+                                 [ ("type", J.String "null") ] );
+                           ]
+                         else
+                           [
+                             ( "params",
+                               J.Object
+                                 [
+                                   ( "$ref",
+                                     J.String
+                                       ("#/definitions/"
+                                       ^ bare_name params_type) );
+                                 ] );
+                           ]) );
+                     ( "required",
+                       J.Array
+                         ((if with_id then [ J.String "id" ]
+                           else [])
+                         @ [ J.String "method" ]
+                         @
+                         if unit_params then []
+                         else [ J.String "params" ]) );
+                     ( "title",
+                       J.String (capitalize wire ^ suffix) );
+                     ("type", J.String "object");
+                   ])
+               arms) );
+        ("title", J.String title);
+      ]
+    @
+    match properties with
+    | Some props -> [ ("properties", props) ]
+    | None -> [])
 
 (* ---------- generation ---------- *)
 
@@ -876,34 +1009,137 @@ let json_schema_files ~experimental : generated_file list =
     files :=
       { relative_path; contents = pretty_json schema } :: !files
   in
+  (* envelope files inline their referenced envelope definitions
+     (RequestId / JSONRPCErrorError / the JSONRPC* family),
+     stripped of $schema/title like table definitions *)
+  let envelopes = envelope_schemas () in
+  let with_envelope_definitions name schema =
+    let rec closure seen = function
+      | [] -> seen
+      | ref_name :: rest ->
+          if ref_name = name || List.mem ref_name seen then
+            closure seen rest
+          else
+            let nested =
+              match List.assoc_opt ref_name envelopes with
+              | Some nested_schema -> collect_refs [] nested_schema
+              | None -> []
+            in
+            closure (ref_name :: seen) (nested @ rest)
+    in
+    let definitions =
+      closure [] (collect_refs [] schema)
+      |> List.sort_uniq String.compare
+      |> List.filter_map (fun ref_name ->
+             match List.assoc_opt ref_name envelopes with
+             | Some (J.Object fields) ->
+                 Some
+                   ( ref_name,
+                     J.Object
+                       (List.filter
+                          (fun (k, _) ->
+                            k <> "$schema" && k <> "title")
+                          fields) )
+             | _ -> None)
+    in
+    match (definitions, schema) with
+    | [], _ -> schema
+    | _, J.Object fields ->
+        J.Object (("definitions", J.Object definitions) :: fields)
+    | _, other -> other
+  in
   List.iter
-    (fun (name, schema) -> push (name ^ ".json") schema)
-    (envelope_schemas ());
+    (fun (name, schema) ->
+      push (name ^ ".json") (with_envelope_definitions name schema))
+    envelopes;
+  (* union files inline every referenced payload definition
+     (schemars root schema), flattened with each payload's own
+     reachable definitions *)
+  let with_union_definitions schema =
+    let definitions = ref [] in
+    let seen = Hashtbl.create 256 in
+    let add_definition name entry =
+      if not (Hashtbl.mem seen name) then begin
+        Hashtbl.add seen name ();
+        definitions := (name, entry) :: !definitions
+      end
+    in
+    List.iter
+      (fun ref_name ->
+        match schema_for_name ref_name with
+        | Some (J.Object fields) ->
+            List.iter
+              (fun (key, value) ->
+                if key = "definitions" then
+                  match value with
+                  | J.Object nested ->
+                      List.iter
+                        (fun (nested_name, nested_schema) ->
+                          add_definition nested_name nested_schema)
+                        nested
+                  | _ -> ())
+              fields;
+            add_definition ref_name
+              (J.Object
+                 (List.filter
+                    (fun (k, _) ->
+                      k <> "$schema" && k <> "title"
+                      && k <> "definitions")
+                    fields))
+        | _ -> ())
+      (collect_refs [] schema);
+    match (!definitions, schema) with
+    | [], _ -> schema
+    | definitions, J.Object fields ->
+        J.Object (("definitions", J.Object definitions) :: fields)
+    | _, other -> other
+  in
   push "ClientRequest.json"
-    (method_union_schema ~title:"ClientRequest"
+    (with_union_definitions
+       (method_union_schema ~title:"ClientRequest" ~with_id:true
+          ~description:"Request from the client to the server."
        (List.filter_map
           (fun (r : Methods.client_request) ->
             if experimental || r.experimental = None then
               Some (r.wire, r.params_type)
             else None)
-          Methods.client_requests));
+          Methods.client_requests)));
   push "ServerRequest.json"
-    (method_union_schema ~title:"ServerRequest"
+    (with_union_definitions
+       (method_union_schema ~title:"ServerRequest" ~with_id:true
+          ~description:
+            "Request initiated from the server and sent to the client."
        (List.map
           (fun (r : Methods.server_request) ->
             (r.wire, r.params_type))
-          Methods.server_requests));
+          Methods.server_requests)));
   push "ClientNotification.json"
     (method_union_schema ~title:"ClientNotification"
        (List.map (fun wire -> (wire, "")) Methods.client_notifications));
   push "ServerNotification.json"
-    (method_union_schema ~title:"ServerNotification"
+    (with_union_definitions
+       (method_union_schema ~title:"ServerNotification"
+          ~description:"Notification sent from the server to the client."
+          ~properties:
+            (J.Object
+               [
+                 ( "emittedAtMs",
+                   J.Object
+                     [
+                       ( "description",
+                         J.String
+                           "Unix timestamp (in milliseconds) when \
+                            app-server emitted this notification." );
+                       ("format", J.String "int64");
+                       ("type", J.String "integer");
+                     ] );
+               ])
        (List.filter_map
           (fun (n : Methods.server_notification) ->
             if experimental || n.experimental = None then
               Some (n.wire, n.payload_type)
             else None)
-          Methods.server_notifications));
+          Methods.server_notifications)));
   let definitions = ref [] in
   List.iter
     (fun (namespace, name) ->

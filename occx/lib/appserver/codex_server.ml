@@ -481,11 +481,66 @@ let handle_thread_resume session id params =
                ]
               @ thread_response_tail session thread
               @ [
-                  ("collaborationMode", J.Null);
+                  ( "collaborationMode",
+                    J.Object
+                      [
+                        ("mode", J.String "default");
+                        ( "settings",
+                          J.Object
+                            [
+                              ( "model",
+                                J.String
+                                  (Option.value thread.Store.model
+                                     ~default:"") );
+                              ("reasoning_effort", J.Null);
+                              ("developer_instructions", J.Null);
+                            ] );
+                      ] );
                   ("multiAgentMode", J.String "explicitRequestOnly");
                   ("initialTurnsPage", J.Null);
-                  ("turnsBackwardsCursor", J.Null);
-                  ("itemsBackwardsCursor", J.Null);
+                  ( "turnsBackwardsCursor",
+                    match List.rev thread.Store.turns with
+                    | last :: _ when last.Store.ordinal >= 0 ->
+                        J.String
+                          (J.to_string
+                             (J.Object
+                                [
+                                  ( "requestedThreadId",
+                                    J.String thread.Store.id );
+                                  ( "rolloutOrdinal",
+                                    J.int last.Store.ordinal );
+                                  ("includeAnchor", J.Bool true);
+                                  ( "scope",
+                                    J.Object
+                                      [
+                                        ( "kind",
+                                          J.String "turns" );
+                                      ] );
+                                ]))
+                    | _ -> J.Null );
+                  ( "itemsBackwardsCursor",
+                    match List.rev thread.Store.turns with
+                    | last :: _ when last.Store.ordinal >= 0 ->
+                        J.String
+                          (J.to_string
+                             (J.Object
+                                [
+                                  ( "requestedThreadId",
+                                    J.String thread.Store.id );
+                                  ( "rolloutOrdinal",
+                                    J.int
+                                      (last.Store.ordinal
+                                      + List.length last.Store.items) );
+                                  ("includeAnchor", J.Bool true);
+                                  ( "scope",
+                                    J.Object
+                                      [
+                                        ( "kind",
+                                          J.String
+                                            "itemsByCreatedAtOrdinal" );
+                                      ] );
+                                ]))
+                    | _ -> J.Null );
                   ("itemsRevision", J.Null);
                 ])
           in
@@ -687,6 +742,24 @@ let handle_turn_start session id params =
               result.Store.trailing_notifications
           in
           let finish_and_persist () =
+            (* thread/tokenUsage/updated total feeds the
+               state_5.threads.tokens_used projection *)
+            List.iter
+              (fun (wire, payload) ->
+                if wire = "thread/tokenUsage/updated" then
+                  match J.find "tokenUsage" payload with
+                  | Some usage -> (
+                      match J.find "total" usage with
+                      | Some total -> (
+                          match J.find "totalTokens" total with
+                          | Some (J.Number n) ->
+                              thread.Store.tokens_used <-
+                                Option.value (int_of_string_opt n)
+                                  ~default:thread.Store.tokens_used
+                          | _ -> ())
+                      | None -> ())
+                  | None -> ())
+              result.Store.trailing_notifications;
             ignore
               (Store.persist_thread
                  ~codex_home:session.config.codex_home
@@ -774,6 +847,12 @@ let handle_turn_start session id params =
                 @ item_event session p.P.thread_id turn.Store.id
                     "item/completed" item
                 @ trailing_messages
+                @ server_notification session "thread/readState/changed"
+                    (J.Object
+                       [
+                         ("threadId", J.String p.P.thread_id);
+                         ("readState", Store.read_state_json thread);
+                       ])
                 @ thread_status_changed session thread
                 @ server_notification session "turn/completed"
                     (J.Object

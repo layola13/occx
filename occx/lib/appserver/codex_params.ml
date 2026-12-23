@@ -970,6 +970,18 @@ and decode_enum (d : T.type_def) (json : J.t) : (J.t, string) result =
                                    ((tag, J.String v.v_wire) :: normalized))
                           | Ok other -> Ok other
                           | Error _ as err -> err)
+                      | T.V_tuple [ one ] -> (
+                          (* internally-tagged tuple variant wrapping
+                             a struct (DynamicToolSpec::Function):
+                             the remaining fields are the struct *)
+                          match decode one (J.Object rest) with
+                          | Ok (J.Object normalized) ->
+                              Ok
+                                (J.Object
+                                   ((tag, J.String v.v_wire)
+                                   :: normalized))
+                          | Ok other -> Ok other
+                          | Error _ as err -> err)
                       | T.V_tuple _ ->
                           Error
                             (Printf.sprintf

@@ -501,7 +501,8 @@ let () =
   check_eq "core turn notification order"
     "thread/status/changed,turn/started,item/started,item/completed,\
      item/started,item/agentMessage/delta,item/completed,\
-     thread/status/changed,turn/completed"
+     thread/readState/changed,thread/status/changed,\
+     turn/completed"
     (String.concat "," methods);
   (* rollout persisted under the isolated home *)
   check "rollout persisted"
@@ -585,7 +586,8 @@ let () =
     "thread/status/changed,turn/started,item/started,item/completed,\
      item/started,item/agentMessage/delta,item/agentMessage/delta,\
      item/completed,thread/tokenUsage/updated,\
-     account/rateLimits/updated,thread/status/changed,\
+     account/rateLimits/updated,thread/readState/changed,\
+     thread/status/changed,\
      turn/completed"
     (String.concat "," adapter_methods);
   (* Option<()> params accept {} *)
@@ -961,6 +963,69 @@ for line in sys.stdin:
         = "Error: this CLI has no complete local package; \
            install a packaged Codex CLI or use the standalone \
            installer\n");
+
+  (* differential fix round 4: daemon bootstrap/update/remote
+     arms, system skills install *)
+  check "daemon bootstrap no local package wording"
+    (let outcome =
+       Daemon_driver.run_command ~codex_home:test_home
+         ~cli_version:"0.0.0-p0" Daemon_driver.Bootstrap
+     in
+     outcome.exit_code = 1
+     && outcome.stderr
+        = "Error: this CLI has no complete local package; \
+           install a packaged Codex CLI or use the standalone \
+           installer\n");
+  check "daemon update unsupported shape"
+    (let outcome =
+       Daemon_driver.run_command ~codex_home:test_home
+         ~cli_version:"0.0.0-p0" Daemon_driver.Update
+     in
+     outcome.exit_code = 0
+     && outcome.stdout
+        = "{\"status\":\"unsupported\",\"managedCodexPath\":\""
+          ^ test_home
+          ^ "/packages/app-server-daemon/current/bin/codex\",\
+             \"installedVersion\":null,\"runningVersion\":null,\
+             \"message\":\"This command requires a daemon package \
+             selected from its managed releases directory.\"}\n");
+  check "daemon enable/disable remote control settings"
+    (let enable =
+       Daemon_driver.run_command ~codex_home:test_home
+         ~cli_version:"0.0.0-p0" Daemon_driver.Enable_remote_control
+     in
+     let enable_again =
+       Daemon_driver.run_command ~codex_home:test_home
+         ~cli_version:"0.0.0-p0" Daemon_driver.Enable_remote_control
+     in
+     let disable =
+       Daemon_driver.run_command ~codex_home:test_home
+         ~cli_version:"0.0.0-p0" Daemon_driver.Disable_remote_control
+     in
+     enable.exit_code = 0 && enable_again.exit_code = 0
+     && disable.exit_code = 0
+     && String.length enable.stdout > 0
+     && (let rec contains haystack needle i =
+           i + String.length needle <= String.length haystack
+           && (String.sub haystack i (String.length needle) = needle
+              || contains haystack needle (i + 1))
+         in
+         contains enable.stdout "\"status\":\"enabled\"" 0
+         && contains enable_again.stdout
+              "\"status\":\"alreadyEnabled\"" 0
+         && contains disable.stdout "\"status\":\"disabled\"" 0));
+  check "system skills install writes marker and samples"
+    (Codex_appserver.Codex_appserver_system_skills_installer
+     .install_system_skills ~codex_home:test_home;
+     Sys.file_exists
+       (Filename.concat test_home
+          "skills/.system/.codex-system-skills.marker")
+     && Sys.file_exists
+          (Filename.concat test_home
+             "skills/.system/skill-creator/SKILL.md")
+     && Sys.file_exists
+          (Filename.concat test_home
+             "skills/.system/imagegen/SKILL.md"));
 
   Printf.printf "%d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1

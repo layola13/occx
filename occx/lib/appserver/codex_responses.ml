@@ -908,6 +908,18 @@ and convert_enum direction (e : T.type_def) (variants : T.variant list)
                               | Error _ as err -> err)
                           | Ok other -> Ok other
                           | Error _ as err -> err)
+                      | T.V_tuple [ one ] -> (
+                          (* internally-tagged tuple variant wrapping
+                             a struct (DynamicToolSpec::Function):
+                             the remaining fields are the struct *)
+                          match convert Decode one (J.Object rest) with
+                          | Ok (J.Object normalized) ->
+                              Ok
+                                (J.Object
+                                   ((tag, J.String v.v_wire)
+                                   :: normalized))
+                          | Ok other -> Ok other
+                          | Error _ as err -> err)
                       | T.V_tuple _ ->
                           Error
                             (Printf.sprintf

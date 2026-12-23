@@ -2964,3 +2964,85 @@ notification payload descriptors 589), thread resume/fork/
 revert/archive inner bodies (525-571 passim, mostly
 mock-core-era evidence now stale), config batch/reload
 scopes, system skills install, rollout core lines.
+
+## Differential fix round 4 (T8)
+
+Pass-5 acceptance with an expanded live script (thread start
+variants incl. dynamicTools/ephemeral/legacy/instructions,
+turn interrupt/steer wordings, resume-running, list filters
+archived/sort/search/provider/source/limit, fork ephemeral/
+missing, metadata update, archive/unarchive/delete, config
+batchWrite/reload, skills/list) plus daemon subcommands and
+generate-json-schema, oracle alpha.9 vs occx, fresh
+CODEX_HOMEs, mock Responses SSE.  Remaining script diffs are
+source-new drift fields/keys/catalog contents and rollout
+core lines (entry 595, incl. items cursor ordinal).
+
+- Thread list (thread_list_response_inner + state query):
+  stored-only rows (preview <> '' unless archived/relation/
+  section), modelProviders/sourceKinds/searchTerm/cwd/
+  included/excluded/parent/section filters, originators
+  unsupported wording, sortKey/sortDirection (created_at desc
+  default).  Fork/archive/unarchive/delete missing wordings
+  per method (no rollout / no archived rollout), fork guards
+  (boundary exclusivity, deferGoalContinuation vs ephemeral,
+  ephemeral paginated requires excludeTurns, attachToSource),
+  fork ephemeral honored, delete guards (ephemeral not
+  persisted, forked-history reference) + sqlite projection
+  removal, archive thread/status/changed before response.
+  Metadata update: gitInfo patch with trim/empty guards,
+  stored projection response.  Ephemeral historyMode
+  paginated default.  Resume: collaborationMode object,
+  turns/items backwards cursors.  Turn completion emits
+  thread/readState/changed before status idle; readState
+  revision starts "initial:{id}".
+- Params: internally-tagged tuple variants wrapping a struct
+  decode (DynamicToolSpec::Function/Namespace) in both params
+  and responses decoders.
+- Config: batchWrite/value/write typed validation for known
+  string/bool/int keys with serde wording + configValidation
+  Error data (byte-identical for model integer).
+- SQLite projection residuals closed: tokens_used from
+  thread/tokenUsage/updated total, sandbox_policy stored as
+  tagged PermissionProfile (managed restricted entries with
+  protected subpaths), fork preview/title/first_user empty,
+  fork copied turns neither re-persisted (rollout is
+  session_meta only, ordinals continue from source) nor
+  history-projected.  Pass 5: threads 2 = oracle, preview/
+  tokens/sandbox match.
+- System skills: embedded samples (7 skills, 55 files, 1:1
+  base64 per-skill asset modules, each <=2000 lines) installed
+  to CODEX_HOME/skills/.system on skills/list with marker
+  fingerprint skip/rewrite (sha256 fingerprint; upstream
+  SipHash marker value differs).  Oracle alpha.9 ships 5;
+  create-statusline + match-settings-to-the-task are
+  source-new drift (entry 599).
+- Daemon: bootstrap/update/enable-remote-control/
+  disable-remote-control arms in the lifecycle driver
+  (prepare wording, update unsupported shape, settings.json
+  merge + alreadyEnabled/alreadyDisabled).  Root dispatch
+  still routes only start/restart/stop/version (entry 598).
+- Schema JSON byte precision: definitions entries strip
+  title, envelope files inline referenced definitions
+  (transitive), union files (ClientRequest/ServerRequest/
+  ServerNotification) inline flattened payload definitions
+  and carry arm id/RequestId, method/arm titles,
+  descriptions, ServerNotification emittedAtMs property,
+  Option<()> params as {type:null} not required; Option<T>
+  collapses to type [t,null] for simple inner types;
+  unit variants group into one enum arm.  Missing $refs
+  213 -> 0, oracle-identical files 20 -> 30/318.
+  Descriptions/doc comments, bundle assembly (83-definition
+  oracle bundle), TS overshoot remain (36/37/319/321/329/
+  589/593).
+
+Verdicts: 一致 364 -> 393, 真不同 75 -> 53 (22 flips: 12, 53,
+54, 180, 408, 410, 412, 413, 415, 429, 528, 529, 530, 544,
+552, 553, 557, 558, 559, 570, 571, 590, 591; new entries
+598-605), 版本漂移 9 -> 10, blocked-live 149, total 605.
+Selftest 110 checks pass.  Remaining true clusters: daemon
+install/update machinery + bootstrap/remote root dispatch,
+schema descriptions/bundle/TS byte precision, thread
+resume/fork/revert inner bodies (525-568 passim), config
+reload scopes, rollout core lines, archive trailing async
+notifications.

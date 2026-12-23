@@ -1098,11 +1098,50 @@ let dispatch ctx id wire raw_params =
   match wire with
   (* --- thread lifecycle (thread_processor/thread_lifecycle) --- *)
   | "thread/fork" ->
-      with_thread ctx id params (fun thread ->
+      with_thread_missing ctx id params
+        (fun thread_id ->
+          Printf.sprintf "no rollout found for thread id %s" thread_id)
+        (fun thread ->
+          (* thread_fork guards (thread_processor fork inner):
+             boundary exclusivity, deferGoalContinuation vs
+             ephemeral, ephemeral paginated fork needs
+             excludeTurns, attachToSource needs paginated parent *)
+          let fork_ephemeral =
+            bool_field params "ephemeral" = Some true
+          in
+          let exclude_turns =
+            bool_field params "excludeTurns" = Some true
+          in
+          if
+            str_field params "lastTurnId" <> None
+            && str_field params "beforeTurnId" <> None
+          then
+            invalid id
+              "`beforeTurnId` cannot be combined with `lastTurnId`"
+          else if
+            fork_ephemeral
+            && bool_field params "deferGoalContinuation" = Some true
+          then
+            invalid id
+              "`deferGoalContinuation` cannot be combined with \
+               `ephemeral`"
+          else if
+            fork_ephemeral && not exclude_turns
+            && thread.Store.history_mode = "paginated"
+          then
+            invalid id
+              "ephemeral paginated thread/fork requires \
+               `excludeTurns: true`"
+          else if
+            bool_field params "attachToSource" = Some true
+            && thread.Store.history_mode <> "paginated"
+          then
+            invalid id "attachToSource requires a paginated parent"
+          else
           let fork =
             Store.create_thread ctx.store ~model:thread.Store.model
               ~model_provider:thread.Store.model_provider
-              ~cwd:thread.Store.cwd ~ephemeral:thread.Store.ephemeral
+              ~cwd:thread.Store.cwd ~ephemeral:fork_ephemeral
               ~forked_from_id:thread.Store.id
               ~approval_policy:thread.Store.approval_policy
               ~approvals_reviewer:thread.Store.approvals_reviewer
@@ -1114,7 +1153,10 @@ let dispatch ctx id wire raw_params =
             List.map
               (fun (turn : Store.turn) -> { turn with items = turn.Store.items })
               thread.Store.turns;
-          fork.Store.persisted_turns <- 0;
+          fork.Store.inherited_turns <- List.length fork.Store.turns;
+          fork.Store.persisted_turns <- List.length fork.Store.turns;
+          fork.Store.next_rollout_ordinal <-
+            thread.Store.next_rollout_ordinal;
           (* fork preview starts empty (new thread summary);
              name carries over *)
           fork.Store.name <- thread.Store.name;
@@ -1126,9 +1168,6 @@ let dispatch ctx id wire raw_params =
                ~originator:
                  (Option.value ctx.originator ~default:"codex_cli_rs")
                fork);
-          let exclude_turns =
-            bool_field params "excludeTurns" = Some true
-          in
           (* paginated full-history deprecation precedes the
              response; response precedes thread/started *)
           (if
@@ -1174,7 +1213,10 @@ let dispatch ctx id wire raw_params =
           @ ctx.notify "thread/started"
               (J.Object [ ("thread", thread_json ctx fork) ]))
   | "thread/archive" ->
-      with_thread ctx id params (fun thread ->
+      with_thread_missing ctx id params
+        (fun thread_id ->
+          Printf.sprintf "no rollout found for thread id %s" thread_id)
+        (fun thread ->
           (* materialize before archiving, then move the rollout
              under archived_sessions/; response precedes the
              thread/archived notification *)
@@ -1188,11 +1230,24 @@ let dispatch ctx id wire raw_params =
           thread.Store.loaded <- false;
           Store.move_rollout ~codex_home:ctx.codex_home thread
             ~archived:true;
-          empty id
+          (* prepare_thread_for_archive unloads the thread:
+             thread/status/changed (notLoaded) precedes the
+             response, thread/archived follows it *)
+          ctx.notify "thread/status/changed"
+            (J.Object
+               [
+                 ("threadId", J.String thread.Store.id);
+                 ("status", Store.thread_status_json thread);
+               ])
+          @ empty id
           @ ctx.notify "thread/archived"
               (J.Object [ ("threadId", J.String thread.Store.id) ]))
   | "thread/unarchive" ->
-      with_thread ctx id params (fun thread ->
+      with_thread_missing ctx id params
+        (fun thread_id ->
+          Printf.sprintf "no archived rollout found for thread id %s"
+            thread_id)
+        (fun thread ->
           thread.Store.archived <- false;
           thread.Store.loaded <- false;
           Store.move_rollout ~codex_home:ctx.codex_home thread
@@ -1209,11 +1264,38 @@ let dispatch ctx id wire raw_params =
           @ ctx.notify "thread/unarchived"
               (J.Object [ ("threadId", J.String thread.Store.id) ]))
   | "thread/delete" ->
-      with_thread ctx id params (fun thread ->
-          ignore (Store.remove ctx.store thread.Store.id);
-          empty id
-          @ ctx.notify "thread/deleted"
-              (J.Object [ ("threadId", J.String thread.Store.id) ]))
+      with_thread_missing ctx id params
+        (fun thread_id ->
+          Printf.sprintf "no rollout found for thread id %s" thread_id)
+        (fun thread ->
+          (* validate_root_thread_delete + preflight_delete_threads
+             (thread_delete.rs): ephemeral threads are not
+             persisted; a fork whose history references the
+             thread blocks deletion *)
+          if thread.Store.ephemeral then
+            invalid id
+              (Printf.sprintf
+                 "thread is not persisted and cannot be deleted: %s"
+                 thread.Store.id)
+          else if
+            Store.list_threads ctx.store ~archived:false
+            @ Store.list_threads ctx.store ~archived:true
+            |> List.exists (fun other ->
+                   other.Store.forked_from_id = Some thread.Store.id)
+          then
+            invalid id
+              (Printf.sprintf
+                 "cannot delete thread %s: forked history still \
+                  references it"
+                 thread.Store.id)
+          else begin
+            Store.delete_thread_projection ~codex_home:ctx.codex_home
+              thread;
+            ignore (Store.remove ctx.store thread.Store.id);
+            empty id
+            @ ctx.notify "thread/deleted"
+                (J.Object [ ("threadId", J.String thread.Store.id) ])
+          end)
   | "thread/unsubscribe" ->
       with_thread ctx id params (fun thread ->
           thread.Store.subscribed <- false;
@@ -1360,10 +1442,86 @@ let dispatch ctx id wire raw_params =
                      ]))
   | "thread/metadata/update" ->
       with_thread ctx id params (fun thread ->
-          (match J.find "metadata" params with
-          | Some (J.Object fields) -> thread.Store.metadata <- fields
-          | _ -> ());
-          ok id (J.Object [ ("thread", thread_json ctx thread) ]))
+          (* thread_metadata_update_response_inner: at least one
+             of gitInfo/projectId/daybreakEnabled; gitInfo patch
+             fields trim, empty rejected, originUrl must parse as
+             a git remote; response is the stored projection
+             (turns not hydrated, canAcceptDirectInput null) *)
+          let git_info = J.find "gitInfo" params in
+          let project_id = J.find "projectId" params in
+          let daybreak = J.find "daybreakEnabled" params in
+          if git_info = None && project_id = None && daybreak = None
+          then
+            invalid id
+              "thread metadata update must include at least one field"
+          else
+            let git_field name =
+              match git_info with
+              | Some (J.Object fields) -> List.assoc_opt name fields
+              | _ -> None
+            in
+            let normalize name =
+              match git_field name with
+              | None -> Ok None
+              | Some J.Null -> Ok (Some J.Null)
+              | Some (J.String value) ->
+                  let value = String.trim value in
+                  if value = "" then
+                    Error
+                      (Printf.sprintf "gitInfo.%s must not be empty"
+                         name)
+                  else Ok (Some (J.String value))
+              | Some _ -> Ok None
+            in
+            match
+              ( normalize "sha", normalize "branch",
+                normalize "originUrl" )
+            with
+            | Error message, _, _ | _, Error message, _
+            | _, _, Error message ->
+                invalid id message
+            | Ok sha, Ok branch, Ok origin_url ->
+                if
+                  git_info <> None && sha = None && branch = None
+                  && origin_url = None
+                then
+                  invalid id "gitInfo must include at least one field"
+                else begin
+                  (match git_info with
+                  | Some _ ->
+                      let current =
+                        match thread.Store.git_info with
+                        | J.Object fields -> fields
+                        | _ ->
+                            [
+                              ("sha", J.Null); ("branch", J.Null);
+                              ("originUrl", J.Null);
+                            ]
+                      in
+                      let set fields key = function
+                        | None -> fields
+                        | Some value ->
+                            List.map
+                              (fun (k, v) ->
+                                if k = key then (k, value) else (k, v))
+                              fields
+                      in
+                      thread.Store.git_info <-
+                        J.Object
+                          (set
+                             (set (set current "sha" sha) "branch"
+                                branch)
+                             "originUrl" origin_url)
+                  | None -> ());
+                  ok id
+                    (J.Object
+                       [
+                         ( "thread",
+                           Store.thread_json
+                             ~cli_version:ctx.cli_version
+                             ~include_turns:false ~stored:true thread );
+                       ])
+                end)
   | "thread/metadata/list" ->
       let items =
         Store.list_threads ctx.store ~archived:false
@@ -1436,8 +1594,126 @@ let dispatch ctx id wire raw_params =
           | None -> ());
           empty id)
   | "thread/list" ->
+      (* thread_list_response_inner: stored threads only (a
+         fresh thread has no rollout until its first turn;
+         ephemeral threads are never stored), then the
+         modelProviders/sourceKinds/searchTerm/cwd/section/
+         included/excluded/relation filters and the
+         sortKey/sortDirection ordering (created_at desc
+         default).  originators filtering is unsupported
+         locally, verbatim. *)
+      let originators =
+        match J.find "originators" params with
+        | Some (J.Array (_ :: _)) -> true
+        | _ -> false
+      in
+      if originators then
+        invalid id
+          "originator filtering is not supported by the local \
+           app-server"
+      else
       let archived = bool_field params "archived" = Some true in
-      let threads = Store.list_threads ctx.store ~archived in
+      let string_list key =
+        match J.find key params with
+        | Some (J.Array items) ->
+            Some
+              (List.filter_map
+                 (function J.String v -> Some v | _ -> None)
+                 items)
+        | _ -> None
+      in
+      let contains haystack needle =
+        let h = String.lowercase_ascii haystack
+        and n = String.lowercase_ascii needle in
+        let lh = String.length h and ln = String.length n in
+        let rec loop i =
+          i + ln <= lh && (String.sub h i ln = n || loop (i + 1))
+        in
+        ln = 0 || loop 0
+      in
+      let threads =
+        Store.list_threads ctx.store ~archived
+        |> List.filter (fun thread ->
+               (not thread.Store.ephemeral)
+               && (archived
+                  || str_field params "parentThreadId" <> None
+                  || str_field params "ancestorThreadId" <> None
+                  || str_field params "sectionId" <> None
+                  || thread.Store.preview <> ""))
+        |> List.filter (fun thread ->
+               match string_list "modelProviders" with
+               | None | Some [] -> true
+               | Some providers ->
+                   List.mem thread.Store.model_provider providers)
+        |> List.filter (fun _thread ->
+               (* stored source is vscode for app-server threads
+                  (thread_from_stored_thread); sourceKinds cli
+                  therefore matches nothing here *)
+               match string_list "sourceKinds" with
+               | None | Some [] -> true
+               | Some kinds -> List.mem "vscode" kinds)
+        |> List.filter (fun thread ->
+               match str_field params "searchTerm" with
+               | None -> true
+               | Some term ->
+                   let term = String.trim term in
+                   term = ""
+                   || contains thread.Store.preview term
+                   || (match thread.Store.name with
+                      | Some name -> contains name term
+                      | None -> false))
+        |> List.filter (fun thread ->
+               match J.find "cwd" params with
+               | Some (J.String cwd) -> thread.Store.cwd = cwd
+               | Some (J.Array items) ->
+                   List.exists
+                     (function
+                       | J.String cwd -> thread.Store.cwd = cwd
+                       | _ -> false)
+                     items
+               | _ -> true)
+        |> List.filter (fun thread ->
+               match string_list "includedThreadIds" with
+               | None -> true
+               | Some ids -> List.mem thread.Store.id ids)
+        |> List.filter (fun thread ->
+               match string_list "excludedThreadIds" with
+               | None -> true
+               | Some ids -> not (List.mem thread.Store.id ids))
+        |> List.filter (fun thread ->
+               match str_field params "parentThreadId" with
+               | None -> true
+               | Some parent ->
+                   thread.Store.parent_thread_id = Some parent
+                   || thread.Store.forked_from_id = Some parent)
+        |> List.filter (fun (thread : Store.thread) ->
+               match str_field params "sectionId" with
+               | None -> true
+               | Some section ->
+                   thread.Store.section_id = Some section)
+      in
+      let sort_key =
+        Option.value (str_field params "sortKey") ~default:"created_at"
+      in
+      let ascending =
+        match str_field params "sortDirection" with
+        | Some "asc" -> true
+        | Some "desc" -> false
+        | _ -> sort_key = "section_position"
+      in
+      let key_of (thread : Store.thread) =
+        match sort_key with
+        | "updated_at" -> thread.Store.updated_at
+        | "recency_at" -> thread.Store.recency_at
+        | _ -> thread.Store.created_at
+      in
+      let threads =
+        List.stable_sort
+          (fun a b ->
+            let cmp = compare (key_of a) (key_of b) in
+            if ascending then cmp else -cmp)
+          threads
+      in
       let threads, next = page threads (int_field params "limit") in
       (* backwardsCursor anchors the first row: RFC3339 millis
          of its recency timestamp offset by 1ms against the sort
@@ -1868,6 +2144,8 @@ let dispatch ctx id wire raw_params =
         | _ -> [ ctx.cwd ]
       in
       let home_skills = Filename.concat ctx.codex_home "skills" in
+      Codex_appserver_system_skills_installer.install_system_skills
+        ~codex_home:ctx.codex_home;
       ok id
         (J.Object
            [

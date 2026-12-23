@@ -102,6 +102,17 @@ type thread = {
      on every change. *)
   mutable read_first_unread : J.t option;
   mutable read_revision : string;
+  (* thread/metadata/update gitInfo patch, stored projection
+     (thread_from_stored_thread git_info); Null until set. *)
+  mutable git_info : J.t;
+  (* state_5.threads.tokens_used projection: total tokens from
+     thread/tokenUsage/updated (state runtime upsert). *)
+  mutable tokens_used : int;
+  (* turns inherited by fork: present in memory, never
+     re-persisted or projected into this thread's rollout/
+     history (fork rollout is session_meta + settings only,
+     ordinals continuing from the source) *)
+  mutable inherited_turns : int;
 }
 
 type section = { section_id : string; mutable section_name : string }
@@ -337,7 +348,7 @@ let create_thread store ~model ~model_provider ~cwd ~ephemeral
       history_mode =
         (match history_mode with
         | Some mode -> mode
-        | None -> if ephemeral then "legacy" else "paginated");
+        | None -> "paginated");
       originator;
       loaded = true;
       rollout_path = None;
@@ -345,7 +356,10 @@ let create_thread store ~model ~model_provider ~cwd ~ephemeral
       persisted_turns = 0;
       recency_at = now;
       read_first_unread = None;
-      read_revision = uuid_v7 ();
+      read_revision = "initial:" ^ id;
+      git_info = J.Null;
+      tokens_used = 0;
+      inherited_turns = 0;
     }
 
 let find store id = Hashtbl.find_opt store.threads id
@@ -521,7 +535,7 @@ let thread_json ~cli_version ?(include_turns = true)
       ("threadSource", J.Null);
       ("agentNickname", J.Null);
       ("agentRole", J.Null);
-      ("gitInfo", J.Null);
+      ("gitInfo", thread.git_info);
       ("name", J.opt_string thread.name);
       ("daybreakEnabled", J.Null);
       ("daybreakProgramPropagationEnrolled", J.Null);
@@ -879,11 +893,98 @@ let approval_mode_of thread =
       Option.value (J.string_field "type" policy) ~default:"on-request"
   | _ -> "on-request"
 
-let project_thread_sql ~cli_version thread =
-  let first_user = Option.value (first_user_text thread) ~default:"" in
-  let preview =
-    if thread.preview <> "" then thread.preview else first_user
+(* state_5.threads.sandbox_policy stores the tagged
+   PermissionProfile (protocol/src/models.rs), not the legacy
+   SandboxPolicy wire shape: workspace-write materializes
+   :workspace_roots against cwd plus the protected subpaths
+   (.git/.agents/.codex/.aws read, missing_path_behavior skip). *)
+let managed_sandbox_policy_json thread =
+  let special kind access =
+    J.Object
+      [
+        ( "path",
+          J.Object
+            [
+              ("type", J.String "special");
+              ("value", J.Object [ ("kind", J.String kind) ]);
+            ] );
+        ("access", J.String access);
+      ]
   in
+  let path_entry path access skip =
+    J.Object
+      ([
+         ( "path",
+           J.Object
+             [ ("type", J.String "path"); ("path", J.String path) ] );
+         ("access", J.String access);
+       ]
+      @
+      if skip then
+        [ ("missing_path_behavior", J.String "skip") ]
+      else [])
+  in
+  let managed entries network =
+    J.Object
+      [
+        ("type", J.String "managed");
+        ( "file_system",
+          J.Object
+            [
+              ("type", J.String "restricted");
+              ("entries", J.Array entries);
+            ] );
+        ("network", J.String network);
+      ]
+  in
+  let network =
+    if J.bool_field "networkAccess" thread.sandbox_policy = Some true
+    then "enabled"
+    else "restricted"
+  in
+  match J.string_field "type" thread.sandbox_policy with
+  | Some "dangerFullAccess" ->
+      J.Object [ ("type", J.String "disabled") ]
+  | Some "externalSandbox" ->
+      J.Object
+        [ ("type", J.String "external"); ("network", J.String network) ]
+  | Some "readOnly" -> managed [ special "root" "read" ] network
+  | _ ->
+      let exclude_tmpdir =
+        J.bool_field "excludeTmpdirEnvVar" thread.sandbox_policy
+        = Some true
+      in
+      let exclude_slash_tmp =
+        J.bool_field "excludeSlashTmp" thread.sandbox_policy = Some true
+      in
+      let writable_roots =
+        match J.find "writableRoots" thread.sandbox_policy with
+        | Some (J.Array items) ->
+            List.filter_map
+              (function J.String root -> Some root | _ -> None)
+              items
+        | _ -> []
+      in
+      let entries =
+        [ special "root" "read"; path_entry thread.cwd "write" false ]
+        @ List.map (fun root -> path_entry root "write" false)
+            writable_roots
+        @ (if exclude_slash_tmp then []
+           else [ special "slash_tmp" "write" ])
+        @ (if exclude_tmpdir then [] else [ special "tmpdir" "write" ])
+        @ List.map
+            (fun sub ->
+              path_entry (Filename.concat thread.cwd sub) "read" true)
+            [ ".git"; ".agents"; ".codex"; ".aws" ]
+      in
+      managed entries network
+
+let project_thread_sql ~cli_version thread =
+  (* fork rows project empty preview/title/first_user_message
+     until the fork's own first turn (thread summary is not
+     inherited from copied history) *)
+  let preview = thread.preview in
+  let first_user = preview in
   let title = preview in
   let now = now_seconds () in
   Printf.sprintf
@@ -893,12 +994,13 @@ let project_thread_sql ~cli_version thread =
      archived_at, cli_version, first_user_message, memory_mode, \
      model, preview, recency_at, recency_at_ms, history_mode, \
      name, originator) VALUES (%s, %s, %d, %d, 'vscode', %s, %s, \
-     %s, %s, %s, 0, 0, %d, %s, %s, %s, %s, %s, %s, %d, %d, %s, \
+     %s, %s, %s, %d, 0, %d, %s, %s, %s, %s, %s, %s, %d, %d, %s, \
      %s, %s) ON CONFLICT(id) DO UPDATE SET rollout_path = \
      excluded.rollout_path, updated_at = excluded.updated_at, \
      title = excluded.title, sandbox_policy = \
      excluded.sandbox_policy, approval_mode = \
-     excluded.approval_mode, archived = excluded.archived, \
+     excluded.approval_mode, tokens_used = excluded.tokens_used,
+     archived = excluded.archived, \
      archived_at = excluded.archived_at, cli_version = \
      excluded.cli_version, first_user_message = \
      excluded.first_user_message, memory_mode = \
@@ -912,8 +1014,8 @@ let project_thread_sql ~cli_version thread =
     thread.created_at thread.updated_at
     (sql_quote thread.model_provider) (sql_quote thread.cwd)
     (sql_quote title)
-    (sql_quote (J.to_string thread.sandbox_policy))
-    (sql_quote (approval_mode_of thread))
+    (sql_quote (J.to_string (managed_sandbox_policy_json thread)))
+    (sql_quote (approval_mode_of thread)) thread.tokens_used
     (if thread.archived then 1 else 0)
     (if thread.archived then string_of_int now else "NULL")
     (sql_quote cli_version) (sql_quote first_user)
@@ -925,6 +1027,16 @@ let project_thread_sql ~cli_version thread =
 
 let project_history_sql thread =
   let buf = Buffer.create 1024 in
+  (* only turns persisted to this thread's own rollout project;
+     a fork's copied history stays unprojected until its own
+     turns persist *)
+  let persisted =
+    List.filteri
+      (fun index _ ->
+        index >= thread.inherited_turns
+        && index < thread.persisted_turns)
+      thread.turns
+  in
   List.iter
     (fun (turn : turn) ->
       if turn.status <> In_progress then begin
@@ -1012,7 +1124,7 @@ let project_history_sql thread =
                      ordinal ms ms))
           turn.items
       end)
-    thread.turns;
+    persisted;
   Buffer.contents buf
 
 let project_thread_to_sqlite ~codex_home ~cli_version thread =
@@ -1023,6 +1135,22 @@ let project_thread_to_sqlite ~codex_home ~cli_version thread =
     run_sqlite_projection
       (Filename.concat codex_home "thread_history_1.sqlite")
       ("BEGIN;\n" ^ project_history_sql thread ^ "COMMIT;\n")
+  end
+
+(* thread/delete projection: remove the state/history rows
+   (local thread store delete_threads). *)
+let delete_thread_projection ~codex_home thread =
+  if not thread.ephemeral then begin
+    run_sqlite_projection
+      (Filename.concat codex_home "state_5.sqlite")
+      (Printf.sprintf "DELETE FROM threads WHERE id = %s;\n"
+         (sql_quote thread.id));
+    run_sqlite_projection
+      (Filename.concat codex_home "thread_history_1.sqlite")
+      (Printf.sprintf
+         "DELETE FROM thread_items WHERE thread_id = %s;\n\
+          DELETE FROM thread_turns WHERE thread_id = %s;\n"
+         (sql_quote thread.id) (sql_quote thread.id))
   end
 
 (* Persist finished turns incrementally: session_meta first
@@ -1061,6 +1189,8 @@ let persist_thread ~codex_home ~cli_version ~originator thread =
       | [] -> ()
       | (turn : turn) :: rest ->
           if index < thread.persisted_turns then
+            persist_from (index + 1) rest
+          else if index < thread.inherited_turns then
             persist_from (index + 1) rest
           else if turn.status = In_progress then ()
           else begin
@@ -1228,7 +1358,10 @@ let thread_of_rollout_lines lines : (thread, string) result =
               persisted_turns = 0;
               recency_at = now_seconds ();
               read_first_unread = None;
-              read_revision = uuid_v7 ();
+              read_revision = "initial:" ^ id;
+              git_info = J.Null;
+              tokens_used = 0;
+              inherited_turns = 0;
             }
           in
           let current = ref None in
