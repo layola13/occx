@@ -83,6 +83,17 @@ type item = {
       (* ui/select.rs SelectOption.title_width: shown_title cut *)
   truncate_left : bool;
       (* ui/select.rs Truncate::Left (worktree paths keep the tail) *)
+  title_spans : (string * Tui_theme.color option) list option;
+      (* ui/select.rs SelectOption.title_spans: when present they
+         replace the shown title wholesale -- no title_width cut
+         (the row clips overflow instead), their own breaks count
+         for the row height, and a span's own color stays on the
+         highlighted row (worktrees deleting/removing rows and the
+         muted subdirectory suffix) *)
+  choice_footer : bool;
+      (* ui/select.rs SelectOption.choice: the footer is a choice
+         value, whose line breaks never count for the row height
+         (settings/export rows) *)
 }
 
 let make_item ?description ?description_spans ?(no_truncate = false)
@@ -97,6 +108,7 @@ let make_item ?description ?description_spans ?(no_truncate = false)
     ?(model_variants = []) ?picked_variant ?model_hidden ?model_more
     ?(model_pinned = false) ?model_identity
     ?(title_muted = false) ?title_width ?(truncate_left = false)
+    ?title_spans ?(choice_footer = false)
     ~value ~title () =
   {
     value;
@@ -139,6 +151,8 @@ let make_item ?description ?description_spans ?(no_truncate = false)
     title_muted;
     title_width;
     truncate_left;
+    title_spans;
+    choice_footer;
   }
 
 type size = Medium | Large | Xlarge
@@ -2984,13 +2998,44 @@ let option_footer (state : state) (item : item) =
   match footer with Some text when text <> "" -> Some text | _ -> None
 
 (* ui/select.rs shown_title: the title cut to its title_width
-   (61 by default), from the left when the option asks. *)
+   (61 by default), from the left when the option asks. Title
+   spans replace it wholesale in option_row, uncut. *)
 let shown_title (item : item) =
-  if item.no_truncate then item.title
-  else
-    let limit = Option.value item.title_width ~default:61 in
-    if item.truncate_left then truncate_left_chars limit item.title
-    else truncate_chars limit item.title
+  match item.title_spans with
+  | Some spans -> String.concat "" (List.map fst spans)
+  | None ->
+      if item.no_truncate then item.title
+      else
+        let limit = Option.value item.title_width ~default:61 in
+        if item.truncate_left then truncate_left_chars limit item.title
+        else truncate_chars limit item.title
+
+(* ui/select.rs option_row: the title spans of one drawn line,
+   colors kept; a span may itself carry line breaks, so the
+   spans are split into lines before the line is picked. *)
+let title_span_line_segments (item : item) line =
+  match item.title_spans with
+  | None -> None
+  | Some spans ->
+      let lines =
+        List.fold_left
+          (fun lines (part, color) ->
+            match String.split_on_char '\n' part with
+            | [] -> lines
+            | first :: rest ->
+                let lines =
+                  match lines with
+                  | [] -> [ [ (first, color) ] ]
+                  | current :: done_lines ->
+                      (current @ [ (first, color) ]) :: done_lines
+                in
+                List.fold_left
+                  (fun lines segment -> [ (segment, color) ] :: lines)
+                  lines rest)
+          [] spans
+        |> List.rev
+      in
+      List.nth_opt lines line
 
 let breaks text =
   let count = ref 0 in
@@ -3012,8 +3057,19 @@ let option_row_height (state : state) (item : item) =
     | None ->
         breaks (Option.value (option_description state item) ~default:"")
   in
-  let footer = Option.value (option_footer state item) ~default:"" in
-  1 + max (breaks (shown_title item) + description_breaks) (breaks footer)
+  (* ui/select.rs option_rows: title spans count their own
+     breaks, and a choice footer's breaks never count *)
+  let title_breaks =
+    match item.title_spans with
+    | Some spans ->
+        List.fold_left (fun total (part, _) -> total + breaks part) 0 spans
+    | None -> breaks (shown_title item)
+  in
+  let footer_breaks =
+    if item.choice_footer then 0
+    else breaks (Option.value (option_footer state item) ~default:"")
+  in
+  1 + max (title_breaks + description_breaks) footer_breaks
 
 let footer_visible ~active (item : item) =
   (not item.footer_selected_only) || active
@@ -4005,9 +4061,38 @@ let render_lines ?color ?(frame = 0) ?(animations = true) ~width ~height
                 styled ?color state ~fg:secondary_fg ~bg:row_bg
                   description_visible )
         in
-        let used =
-          title_col + text_width title_visible + fst description_segment
+        (* ui/select.rs option_row: title spans keep their own
+           colors, clipped to the row budget like the plain title *)
+        let title_segment =
+          match title_span_line_segments item i with
+          | Some segments ->
+              let rec render budget = function
+                | [] -> ("", 0)
+                | (part, span_color) :: rest ->
+                    let shown = truncate budget part in
+                    let rendered, rendered_width =
+                      render
+                        (max 0 (budget - text_width shown))
+                        rest
+                    in
+                    ( styled ?color state
+                        ~fg:
+                          (match span_color with
+                           | Some span_color -> span_color
+                           | None -> title_fg)
+                        ~bg:row_bg
+                        ~bold:(active && not state.new_designs)
+                        shown
+                      ^ rendered,
+                      text_width shown + rendered_width )
+              in
+              render (max 0 title_budget) segments
+          | None ->
+              ( styled ?color state ~fg:title_fg ~bg:row_bg
+                  ~bold:(active && not state.new_designs) title_visible,
+                text_width title_visible )
         in
+        let used = title_col + snd title_segment + fst description_segment in
         (* the footer cell is as wide as its widest line; shorter
            lines sit at its left, not right-aligned *)
         let gap =
@@ -4027,9 +4112,7 @@ let render_lines ?color ?(frame = 0) ?(animations = true) ~width ~height
                 ~bold:(marker_bold && i = 0)
                 (if i = 0 then marker else " ") );
             (1, styled ?color state ~bg:row_bg " ");
-            ( text_width title_visible,
-              styled ?color state ~fg:title_fg ~bg:row_bg
-                ~bold:(active && not state.new_designs) title_visible );
+            (snd title_segment, fst title_segment);
             description_segment;
             (gap, styled ?color state ~bg:row_bg (String.make gap ' '));
             ( text_width footer_text,

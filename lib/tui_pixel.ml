@@ -3686,9 +3686,31 @@ let select_image ?base ?(new_designs = true) ?(frame = 0)
               text ~fg:secondary_fg ~bg:row_bg
                 ~width:(Tui.text_width description_shown) description_shown
         in
-        let used =
-          list_inset + Tui.text_width title_shown + I.width description_img
+        (* ui/select.rs option_row: title spans keep their own
+           colors, clipped to the row budget like the plain title *)
+        let title_img =
+          match Tui_dialog.title_span_line_segments item i with
+          | Some segments ->
+              let rec render budget = function
+                | [] -> []
+                | (part, span_color) :: rest ->
+                    let shown = Tui.truncate budget part in
+                    text
+                      ~fg:
+                        (match span_color with
+                         | Some span_color -> span_color
+                         | None -> title_fg)
+                      ~bg:row_bg ~bold:(active && not new_designs)
+                      ~width:(Tui.text_width shown) shown
+                    :: render (max 0 (budget - Tui.text_width shown)) rest
+              in
+              I.hcat (render (max 0 budget) segments)
+          | None ->
+              text ~fg:title_fg ~bg:row_bg
+                ~bold:(active && not new_designs)
+                ~width:(Tui.text_width title_shown) title_shown
         in
+        let used = list_inset + I.width title_img + I.width description_img in
         let gap =
           max 0
             (bw - list_inset + item.footer_overhang - footer_width - used)
@@ -3707,9 +3729,7 @@ let select_image ?base ?(new_designs = true) ?(frame = 0)
                text ~fg:marker_fg ~bg:row_bg ~width:1
                  (if i = 0 then marker else " ");
                fill ~width:1 ~height:1 row_bg;
-               text ~fg:title_fg ~bg:row_bg
-                 ~bold:(active && not new_designs)
-                 ~width:(Tui.text_width title_shown) title_shown;
+               title_img;
                description_img;
                fill ~width:gap ~height:1 row_bg;
                text ~fg:footer_fg ~bg:row_bg ~bold:item.footer_bold
