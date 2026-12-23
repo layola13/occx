@@ -275,6 +275,431 @@ let trim_js s =
   codepoints s |> drop |> List.rev |> drop |> List.rev
   |> List.map snd |> String.concat ""
 
+(* WHATWG URL.parse for an http(s) URL, shared by the execute
+   summary shortening (tui_message) and the click-side urlRanges
+   (tui_notty ui/link.tsx): both gate on URL.canParse, so both
+   must accept exactly the same hrefs.  The lax decoder and the
+   byte-preserving trim keep the semantics the parser had in
+   tui_message (malformed bytes decode as themselves; trim_js
+   above would rewrite invalid bytes to U+FFFD). *)
+let lax_decode_cp s i =
+  let n = String.length s in
+  let b0 = Char.code s.[i] in
+  let cont j = j < n && Char.code s.[j] land 0xc0 = 0x80 in
+  if b0 < 0x80 then (b0, 1)
+  else if b0 land 0xe0 = 0xc0 && cont (i + 1) then
+    ((b0 land 0x1f) lsl 6 lor (Char.code s.[i + 1] land 0x3f), 2)
+  else if b0 land 0xf0 = 0xe0 && cont (i + 1) && cont (i + 2) then
+    ( (b0 land 0x0f) lsl 12
+      lor ((Char.code s.[i + 1] land 0x3f) lsl 6)
+      lor (Char.code s.[i + 2] land 0x3f),
+      3 )
+  else if
+    b0 land 0xf8 = 0xf0 && cont (i + 1) && cont (i + 2) && cont (i + 3)
+  then
+    ( (b0 land 0x07) lsl 18
+      lor ((Char.code s.[i + 1] land 0x3f) lsl 12)
+      lor ((Char.code s.[i + 2] land 0x3f) lsl 6)
+      lor (Char.code s.[i + 3] land 0x3f),
+      4 )
+  else (b0, 1)
+
+let js_trim_preserving s =
+  let n = String.length s in
+  let lo = ref 0 in
+  let continue = ref true in
+  while !continue && !lo < n do
+    let cp, len = lax_decode_cp s !lo in
+    if is_js_whitespace cp then lo := !lo + len else continue := false
+  done;
+  let hi = ref n in
+  continue := true;
+  while !continue && !hi > !lo do
+    let start = ref (!hi - 1) in
+    while !start > !lo && Char.code s.[!start] land 0xc0 = 0x80 do
+      decr start
+    done;
+    let cp, len = lax_decode_cp s !start in
+    if !start + len = !hi && is_js_whitespace cp then hi := !start
+    else continue := false
+  done;
+  if !lo = 0 && !hi = n then s else String.sub s !lo (!hi - !lo)
+
+type http_url = { url_head : string; url_rest : string }
+
+let parse_http_url value =
+  let trimmed = js_trim_preserving value in
+  let lower = String.lowercase_ascii trimmed in
+  let scheme_len =
+    if String.length lower >= 8 && String.sub lower 0 8 = "https://"
+    then Some 8
+    else if String.length lower >= 7 && String.sub lower 0 7 = "http://"
+    then Some 7
+    else None
+  in
+  match scheme_len with
+  | None -> None
+  | Some scheme_len ->
+      let rest_all =
+        String.sub trimmed scheme_len (String.length trimmed - scheme_len)
+      in
+      let authority_len =
+        let rec go i =
+          if i >= String.length rest_all then i
+          else
+            match rest_all.[i] with
+            | '/' | '?' | '#' | '\\' -> i
+            | _ -> go (i + 1)
+        in
+        go 0
+      in
+      if authority_len = 0 then None
+      else
+        let authority = String.sub rest_all 0 authority_len in
+        let host =
+          match String.rindex_opt authority '@' with
+          | Some at ->
+              String.sub authority (at + 1)
+                (String.length authority - at - 1)
+          | None -> authority
+        in
+        (* URL.parse rejects a non-numeric or >65535 port (and an
+           empty host); such a value is not shortened at all *)
+        let port_ok =
+          let check_port port =
+            port = ""
+            || (String.for_all (fun c -> c >= '0' && c <= '9') port
+               &&
+               let rec strip i =
+                 if i < String.length port && port.[i] = '0' then
+                   strip (i + 1)
+                 else String.sub port i (String.length port - i)
+               in
+               let digits = strip 0 in
+               digits = ""
+               || (String.length digits < 6
+                  && int_of_string digits <= 65535))
+          in
+          if String.length host > 0 && host.[String.length host - 1] = ']'
+          then true (* bracketed IPv6, no port *)
+          else
+            match String.rindex_opt host ':' with
+            | None -> true
+            | Some colon ->
+                (* a bare IPv6 literal has several colons and no
+                   brackets: URL.parse rejects it as a host *)
+                (match String.index_opt host ':' with
+                 | Some first when first <> colon ->
+                     String.length host > 0 && host.[0] = '['
+                     && check_port
+                          (String.sub host (colon + 1)
+                             (String.length host - colon - 1))
+                 | _ ->
+                     check_port
+                       (String.sub host (colon + 1)
+                          (String.length host - colon - 1)))
+        in
+        (* URL.parse also rejects an empty hostname before the
+           port (https://:8080/), forbidden host code points
+           (caret, bar, angle brackets, braces, quote,
+           backtick and controls), a malformed percent
+           escape in the host, and a bracketed host that is not
+           an IPv6 literal ([foo], []); such a value is not
+           shortened at all *)
+        let hostname =
+          if String.length host > 0 && host.[0] = '[' then
+            match String.index_opt host ']' with
+            | Some close -> String.sub host 0 (close + 1)
+            | None -> host
+          else
+            match String.index_opt host ':' with
+            | Some colon -> String.sub host 0 colon
+            | None -> host
+        in
+        (* URL.parse host parsing for a domain: percent-decode
+           first, so a decoded forbidden code point (%2f, %25,
+           %20, a control) rejects the host, and a host that
+           ends in a number is parsed as IPv4 -- 999.1.1.1,
+           example.123, 1.2.65536, 4294967296, 0x100000000 and
+           1..2.3 all reject, while 0x7f.1, 0177.0.0.1 and a
+           trailing dot stay valid.  Fullwidth digits/letters
+           and the ideographic/fullwidth dots IDNA maps count
+           for the number check. *)
+        let domain_ok =
+          if hostname = "" || hostname.[0] = '[' then true
+          else
+            let decoded =
+              let buf = Buffer.create (String.length hostname) in
+              let hex c =
+                if c >= '0' && c <= '9' then Char.code c - 48
+                else if c >= 'a' && c <= 'f' then Char.code c - 87
+                else Char.code c - 55
+              in
+              let rec go i =
+                if i < String.length hostname then
+                  if
+                    hostname.[i] = '%'
+                    && i + 2 < String.length hostname
+                    && (let is_hex c =
+                          (c >= '0' && c <= '9')
+                          || (c >= 'a' && c <= 'f')
+                          || (c >= 'A' && c <= 'F')
+                        in
+                        is_hex hostname.[i + 1]
+                        && is_hex hostname.[i + 2])
+                  then begin
+                    Buffer.add_char buf
+                      (Char.chr
+                         ((hex hostname.[i + 1] * 16)
+                         + hex hostname.[i + 2]));
+                    go (i + 3)
+                  end
+                  else begin
+                    Buffer.add_char buf hostname.[i];
+                    go (i + 1)
+                  end
+              in
+              go 0;
+              Buffer.contents buf
+            in
+            let normalized = Buffer.create (String.length decoded) in
+            let forbidden = ref false in
+            let rec scan i =
+              if i < String.length decoded then begin
+                let cp, len = lax_decode_cp decoded i in
+                if
+                  cp <= 0x20 || cp = 0x7f || cp = 0xfffd
+                  || (cp >= 0xd800 && cp <= 0xdfff) || cp > 0x10ffff
+                  || (len = 1 && cp >= 0x80)
+                  || (cp < 0x80
+                     && String.contains "#%/:<>?@[\\]^|{} \"`" (Char.chr cp))
+                then forbidden := true;
+                (if cp >= 0xff10 && cp <= 0xff19 then
+                   Buffer.add_char normalized
+                     (Char.chr (48 + cp - 0xff10))
+                 else if cp >= 0xff21 && cp <= 0xff3a then
+                   Buffer.add_char normalized
+                     (Char.chr (65 + cp - 0xff21))
+                 else if cp >= 0xff41 && cp <= 0xff5a then
+                   Buffer.add_char normalized
+                     (Char.chr (97 + cp - 0xff41))
+                 else if cp = 0x3002 || cp = 0xff0e || cp = 0xff61
+                 then Buffer.add_char normalized '.'
+                 else
+                   Buffer.add_substring normalized decoded i len);
+                scan (i + len)
+              end
+            in
+            scan 0;
+            if !forbidden then false
+            else
+              let parts =
+                String.split_on_char '.' (Buffer.contents normalized)
+              in
+              let drop_trailing parts =
+                match List.rev parts with
+                | "" :: (_ :: _ as rest) -> List.rev rest
+                | _ -> parts
+              in
+              (* WHATWG IPv4 number: 0x hex, a leading 0 octal,
+                 else decimal; a bare prefix is zero, and a
+                 value past 2^32-1 caps above every limit *)
+              let ipv4_number part =
+                if part = "" then None
+                else
+                  let radix, rest =
+                    if
+                      String.length part >= 2
+                      && part.[0] = '0'
+                      && (part.[1] = 'x' || part.[1] = 'X')
+                    then
+                      ( 16,
+                        String.sub part 2 (String.length part - 2) )
+                    else if part.[0] = '0' then
+                      (8, String.sub part 1 (String.length part - 1))
+                    else (10, part)
+                  in
+                  if rest = "" then Some 0L
+                  else
+                    let digit c =
+                      if c >= '0' && c <= '9' then Char.code c - 48
+                      else if c >= 'a' && c <= 'f' then
+                        Char.code c - 87
+                      else if c >= 'A' && c <= 'F' then
+                        Char.code c - 55
+                      else -1
+                    in
+                    let rec go i acc =
+                      if i >= String.length rest then Some acc
+                      else
+                        let value = digit rest.[i] in
+                        if value < 0 || value >= radix then None
+                        else
+                          go (i + 1)
+                            (min 4294967296L
+                               (Int64.add
+                                  (Int64.mul acc (Int64.of_int radix))
+                                  (Int64.of_int value)))
+                    in
+                    go 0 0L
+              in
+              let checked = drop_trailing parts in
+              let last =
+                match List.rev checked with
+                | last :: _ -> last
+                | [] -> ""
+              in
+              let ends_in_number =
+                (last <> ""
+                && String.for_all
+                     (fun c -> c >= '0' && c <= '9')
+                     last)
+                || ipv4_number last <> None
+              in
+              if not ends_in_number then true
+              else if List.length checked > 4 then false
+              else
+                let numbers = List.map ipv4_number checked in
+                if List.exists (fun value -> value = None) numbers
+                then false
+                else
+                  let values =
+                    List.map (Option.value ~default:0L) numbers
+                  in
+                  let limit =
+                    match List.length values with
+                    | 1 -> 4294967296L
+                    | 2 -> 16777216L
+                    | 3 -> 65536L
+                    | _ -> 256L
+                  in
+                  let rec within = function
+                    | [] -> true
+                    | [ last ] -> last < limit
+                    | value :: rest -> value <= 255L && within rest
+                  in
+                  within values
+        in
+        (* WHATWG IPv6 parser: eight 1-4 hex pieces, one "::"
+           compression standing for at least one piece, and an
+           optional dotted-quad tail (four decimal parts, each
+           0-255 with no leading zero) counting as two pieces.
+           A charset check alone accepted [::ffff:256.0.0.1],
+           [1:2:3:4:5:6:7:8:9], [12345::], [1::2::3] and zone
+           ids, all of which URL.parse rejects. *)
+        let ipv6_ok text =
+          let n = String.length text in
+          let is_hex c =
+            (c >= '0' && c <= '9')
+            || (c >= 'a' && c <= 'f')
+            || (c >= 'A' && c <= 'F')
+          in
+          let ipv4_tail start =
+            let parts = String.split_on_char '.' (String.sub text start (n - start)) in
+            List.length parts = 4
+            && List.for_all
+                 (fun part ->
+                   part <> ""
+                   && String.length part <= 3
+                   && String.for_all (fun c -> c >= '0' && c <= '9') part
+                   && (String.length part = 1 || part.[0] <> '0')
+                   && int_of_string part <= 255)
+                 parts
+          in
+          let rec pieces pos count compress =
+            if pos >= n then
+              if compress then count <= 7 else count = 8
+            else
+              let start = pos in
+              let rec hex_run i =
+                if i < n && is_hex text.[i] then hex_run (i + 1) else i
+              in
+              let stop = hex_run pos in
+              if stop = start || stop - start > 4 then false
+              else if stop < n && text.[stop] = '.' then
+                ipv4_tail start
+                && (if compress then count + 2 <= 7 else count + 2 = 8)
+              else if stop = n then
+                if compress then count + 1 <= 7 else count + 1 = 8
+              else if text.[stop] <> ':' then false
+              else if stop + 1 < n && text.[stop + 1] = ':' then
+                (not compress)
+                && (if stop + 2 = n then count + 1 <= 7
+                    else pieces (stop + 2) (count + 1) true)
+              else if stop + 1 = n then false
+              else pieces (stop + 1) (count + 1) compress
+          in
+          if n = 0 then false
+          else if text.[0] = ':' then
+            n >= 2 && text.[1] = ':'
+            && (n = 2 || pieces 2 0 true)
+          else pieces 0 0 false
+        in
+        let host_ok =
+          hostname <> ""
+          && hostname <> "[]"
+          && (if hostname.[0] = '[' then
+                (* nothing but an optional :port may follow the
+                   closing bracket ([::1]junk:80 is no host) *)
+                let close = String.length hostname - 1 in
+                String.length hostname >= 3
+                && hostname.[close] = ']'
+                && ipv6_ok (String.sub hostname 1 (close - 1))
+                &&
+                let rest =
+                  String.sub host (close + 1)
+                    (String.length host - close - 1)
+                in
+                rest = ""
+                || (rest.[0] = ':'
+                   && String.for_all
+                        (fun c -> c >= '0' && c <= '9')
+                        (String.sub rest 1 (String.length rest - 1)))
+              else
+                (not
+                   (String.exists
+                      (fun c ->
+                        Char.code c <= 0x20 || Char.code c = 0x7f
+                        || String.contains "^|<> {} \"`[]\\" c)
+                      hostname))
+                &&
+                let rec percent i =
+                  if i >= String.length hostname then true
+                  else if hostname.[i] = '%' then
+                    i + 2 < String.length hostname
+                    && (let hex c =
+                          (c >= '0' && c <= '9')
+                          || (c >= 'a' && c <= 'f')
+                          || (c >= 'A' && c <= 'F')
+                        in
+                        hex hostname.[i + 1] && hex hostname.[i + 2])
+                    && percent (i + 3)
+                  else percent (i + 1)
+                in
+                percent 0 && domain_ok)
+        in
+        (* a space in the userinfo is fine (URL.parse
+           percent-encodes it, and the summary collapse turns a
+           tab there into a space before this runs); a space in
+           the host or port already fails host_ok/port_ok *)
+        if host = "" || not port_ok || not host_ok then None
+        else
+          let head =
+            match String.rindex_opt authority '@' with
+            | Some at ->
+                String.sub trimmed 0 scheme_len ^ "\u{2026}@"
+                ^ String.sub authority (at + 1)
+                    (String.length authority - at - 1)
+            | None -> String.sub trimmed 0 (scheme_len + authority_len)
+          in
+          Some
+            {
+              url_head = head;
+              url_rest =
+                String.sub rest_all authority_len
+                  (String.length rest_all - authority_len);
+            }
+
 (* Grapheme cluster segmentation: UAX #29 as Intl.Segmenter
    (granularity "grapheme") applies it, for the property ranges
    terminal text carries: GB1-GB5 (CR/LF/control), GB6-GB8 (Hangul

@@ -404,11 +404,17 @@ let url_ranges text =
       in
       let stop = trim raw_end in
       let href = String.sub text i (stop - i) in
-      (* URL.canParse: a host must follow the scheme *)
-      let host_start =
-        if starts_with i "https://" then i + 8 else i + 7
-      in
-      if stop > host_start then
+      (* URL.canParse (ui/link.tsx): the whole href must parse,
+         not just carry a non-empty host -- a bad port
+         (https://a:99999, https://a:80x), an empty host
+         (https://#frag, https://@/), a malformed bracket host
+         (https://[::1, https://[foo]/), a forbidden host code
+         point (https://a|b) or an IPv4-overflow host
+         (https://999.1.1.1/) is dropped whole, exactly as the
+         painted user-prompt link drops it (tui_message
+         user_text_rendered gates on the same parse_http_url).
+         Scanning still resumes after the raw match. *)
+      if Tui_util.parse_http_url href <> None then
         scan raw_end ((i, stop, href) :: acc)
       else scan raw_end acc
     else scan (i + 1) acc
