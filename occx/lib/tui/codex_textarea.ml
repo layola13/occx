@@ -460,7 +460,10 @@ let visual_lines t ~width =
   let rec logical acc offset = function
     | [] -> List.rev acc
     | line :: rest ->
-        let rec wrap acc pos col cur_start =
+        (* word wrap (oracle resize frame): break at the
+           last space when one exists in the segment, else
+           hard-break (paste burst) *)
+        let rec wrap acc pos col cur_start last_space =
           if pos >= String.length line then
             ((offset + cur_start,
               String.sub line cur_start (pos - cur_start))
@@ -470,14 +473,29 @@ let visual_lines t ~width =
             let g = String.sub line pos (nxt - pos) in
             let w = max 1 (Codex_text.display_width g) in
             if col > 0 && col + w > width then
-              wrap
-                ((offset + cur_start,
-                  String.sub line cur_start (pos - cur_start))
-                 :: acc)
-                pos 0 pos
-            else wrap acc nxt (col + w) cur_start
+              if last_space > cur_start then
+                let seg =
+                  String.sub line (last_space + 1)
+                    (pos - last_space - 1)
+                in
+                wrap
+                  ((offset + cur_start,
+                    String.sub line cur_start
+                      (last_space - cur_start))
+                   :: acc)
+                  pos (Codex_text.display_width seg)
+                  (last_space + 1) (-1)
+              else
+                wrap
+                  ((offset + cur_start,
+                    String.sub line cur_start (pos - cur_start))
+                   :: acc)
+                  pos 0 pos (-1)
+            else
+              wrap acc nxt (col + w) cur_start
+                (if g = " " then pos else last_space)
         in
-        let acc, next_offset = wrap acc 0 0 0 in
+        let acc, next_offset = wrap acc 0 0 0 (-1) in
         logical acc next_offset rest
   in
   logical [] 0 lines

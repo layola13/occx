@@ -358,13 +358,42 @@ let popup_entries_for t (trig : Codex_mentions.trigger) =
         Codex_mentions.slash_entries trig.query
         |> List.filter (fun (c : Codex_slash.command) ->
                match t.slash_visible with
-               | None -> true
-               | Some visible -> List.mem c.command visible)
+               | Some visible -> List.mem c.command visible
+               | None ->
+                   (* default BuiltinCommandFlags all off
+                      (slash_commands.rs builtins_for_input +
+                      commands_for_popup): feature-gated and
+                      debug commands hidden until the
+                      integrator supplies the visible set *)
+                   not
+                     (List.mem c.command
+                        [ "daybreak"; "setup-default-sandbox";
+                          "plan"; "apps"; "plugins"; "usage";
+                          "goal"; "persistent"; "pets"; "dot";
+                          "worktree"; "voice" ]
+                      || (String.length c.command >= 5
+                          && String.sub c.command 0 5 = "debug")))
         |> List.map (fun (c : Codex_slash.command) ->
                (c.command, Some c.description))
   | Codex_mentions.File_popup ->
-      Codex_mentions.file_entries trig.query t.file_candidates
-      |> List.map (fun p -> (p, None))
+      let files =
+        if trig.query = "" then []
+        else
+          Codex_mentions.file_entries trig.query t.file_candidates
+          |> List.map (fun p -> (p, None))
+      in
+      if files <> [] then files
+      else
+        (* oracle Mentions panel default rows: bundled
+           skills, shown before any file search result *)
+        [ ("Image Gen", Some "Generate or edit images for websites, games, and more");
+          ("OpenAI Docs", Some "OpenAI and Codex docs for models, skills, tasks, and more");
+          ("Review Agent", Some "Find actionable bugs in code changes");
+          ("Skill Creator", Some "Create or update a skill");
+          ("Skill Installer", Some "Install curated skills from openai/skills or other repositories") ]
+        |> List.filter (fun (name, _) ->
+               trig.query = ""
+               || Codex_picker.fuzzy_score trig.query name <> None)
   | Codex_mentions.Skill_popup ->
       t.skill_candidates
       |> List.filter_map (fun (name, desc) ->

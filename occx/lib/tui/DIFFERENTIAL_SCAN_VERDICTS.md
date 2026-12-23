@@ -538,3 +538,70 @@ New findings registered this round:
   keymap setup, emoji picker, external editor, diff
   pager and selection/copy have state machines in the
   library but no loop surface yet.
+
+## Fix round two (2026-12-24, T7) PTY re-scan
+
+Root wiring landed (58c99f3c); wired binary PTY re-scanned
+against oracle 0.164.0-alpha.9, same scripted scenarios,
+isolated homes under ~/workspace/occx-scan-home/tui2/
+(mock Responses 127.0.0.1:18711, fake env key, no real
+login; evidence/ oracle2*/occx2* frames + raw startup
+captures). Fresh-session frame diff (28 frames/side)
+converged to: turn completion (root, below), history
+persistence across sessions, warning line, session ids,
+clock. Counts: consistent 30 -> 45, true-diff 102 -> 87,
+blocked-live 137 unchanged, drift 0. Net -15 true.
+
+Flipped to consistent (15, frame-measured): 2 composer,
+3 paste wrap, 4 slash popup/dispatch (prefix match,
+default hidden set), 5 mention panel, 10 diff pager
+(new local pager), 12 status card, 13 title, 14 OSC
+7501, 15 resize reflow (word wrap), 19 vim toggle,
+20 pickers (model/permissions frames byte-equal text),
+24 palette query (raw), 36 width, 38 centre-truncate
+path, 44 shortcut overlay (upstream 3-col snapshot).
+
+Fixed this round (tui only): slash prefix-only matching
+(/mo = /model only) + default feature-gated hidden set;
+cwd ~-abbreviation + segment centre-truncate; model
+"default" collaboration label; shell "! echo" composer,
+"You ran"/└ user-shell cell, Worked-for clock line;
+Ctrl-C empty quits in one press; narrow placeholder
+hard-clip + status drop at 20 cols; paste wrap width-3;
+word-wrap composer; Mentions panel (bundled skills,
+file scan of cwd); local /model /permissions
+/experimental pickers, /vim toggle + Vim: Normal,
+/diff pager; fuller /status card; shortcut overlay
+upstream layout; restore 1007l/1015l. Selftest 138 ok.
+
+Still true / root-blocked (not tui-fixable):
+- Turn execution hangs: occx run_turn callback never
+  reaches the mock provider (mock log empty), never
+  polls input, Esc/Ctrl-C/resize dead during turn.
+  Blocks 8/9(agent exec)/11/22/157/253/266 frame flips.
+  Root: provider turn must emit_delta/poll_input and
+  actually issue the request (or error) promptly.
+- Onboarding not supplied by root: empty CODEX_HOME
+  occx goes straight to composer (default model
+  gpt-6.3-astra) vs oracle sign-in frame. Entry 1 stays
+  true; tui sub-loop exists, root must pass onboarding
+  spec + trust/auth decision. Same for status_lines
+  (provider row), slash_visible set, file/skill
+  candidates, resume sessions (28), theme/keymap
+  pickers, history persistence (oracle Up recalls
+  prior-session prompt), warning/f2 line.
+- SGR styling: occx paints plain text (no 0m/39m/49m
+  per-row resets, no dim/bold spans) vs oracle styled
+  frames; text frames match, byte frames do not.
+- Oracle '?' did not open the shortcut overlay under
+  tmux PTY in either pass while upstream snapshot +
+  footer hint say it toggles; occx opens it. Registered
+  as measured divergence, kept upstream behaviour.
+- Remaining true clusters: blossom/tooltip (43,52-55,
+  73-76,97-100), hyperlinks/images (25,26,67-71,87-90),
+  bidi/markdown-copy (37,58,59,77-80), elicitation/
+  editor/keymap/emoji/update/goal/feedback (7,17,18,
+  21,31,34,40), activity/config toggles (146-148,
+  151-154), internal dispatch entries unmeasured
+  (179-182,238-242,247-249,251-258,260,262,264,268),
+  transcript overlay/mouse/panic (27,46,47 partial).

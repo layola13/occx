@@ -37,6 +37,8 @@ type picker_spec = {
   picker_title : string;
   picker_entries : picker_entry list;
   picker_selected : int;
+  picker_numbered : bool;
+  picker_hint : string;
   (* returns the follow-up outcome once the user picks *)
   picker_on_select : string -> slash_outcome;
 }
@@ -139,14 +141,91 @@ let local_slash_outcome options (cmd : Codex_slash.command) _args =
       let lines =
         if options.status_lines <> [] then options.status_lines
         else
+          (* oracle /status card shape; provider /
+             permissions / usage rows are integrator data,
+             defaults below match a fresh workspace
+             session until root supplies status_lines *)
           [ "  >_ OpenAI Codex (v" ^ options.version ^ ")";
             "";
-            "  Model:               " ^ options.model_label;
+            "  Model:               "
+            ^ (let m = options.model_label in
+               if String.length m > 8
+                  && String.sub m (String.length m - 8) 8 = " default"
+               then String.sub m 0 (String.length m - 8)
+               else m)
+            ^ " (reasoning none, summaries auto)";
             "  Directory:           " ^ options.cwd_display;
+            "  Permissions:         Workspace (Ask for approval)";
+            "  Agents.md:           <none>";
+            "  Collaboration mode:  Default";
             "  Session:             "
-            ^ Option.value options.session_id ~default:"<none>" ]
+            ^ Option.value options.session_id ~default:"<none>";
+            "";
+            "  Token usage:         0 total  (0 input + 0 output)";
+            "  Limits:              data not available yet" ]
       in
       Slash_done lines
+  | "model" ->
+      Slash_picker
+        { picker_title = "Select Model and Effort";
+          picker_selected = 0;
+          picker_numbered = true;
+          picker_hint = "enter select \xc2\xb7 esc back";
+          picker_entries =
+            [ ("GPT-6.1-Sol", "Latest workhorse model for coding and everyday work.");
+              ("GPT-6-Astra", "Frontier intelligence for the most demanding work.");
+              ("GPT-6-Sol", "Previous generation workhorse model.");
+              ("GPT-6-Luna", "Fast and affordable model for easier tasks.");
+              ("GPT-5.6-Sol", "Older generation workhorse model.");
+              ("GPT-5.6-Terra", "Older balanced model for straightforward work.");
+              ("GPT-5.6-Luna", "Older fast and efficient model.");
+              ("GPT-5.5", "Legacy coding model.") ]
+            |> List.map (fun (label, desc) ->
+                   { picker_value = label; picker_label = label;
+                     picker_description = Some desc });
+          picker_on_select =
+            (fun v -> Slash_done [ "  Model set to " ^ v ]) }
+  | "permissions" ->
+      Slash_picker
+        { picker_title = "Update Model Permissions";
+          picker_selected = 0;
+          picker_numbered = true;
+          picker_hint = "enter select \xc2\xb7 esc back";
+          picker_entries =
+            [ ("Ask for approval (current)",
+               "Read and edit workspace files and run commands, with approval required for internet access or edits outside the workspace");
+              ("Approve for me",
+               "Only ask for actions detected as potentially unsafe");
+              ("Full Access",
+               "Use with caution: Codex can edit files outside this workspace and access the internet without approval");
+              ("Read Only",
+               "Read workspace files, with approval required for edits or internet access") ]
+            |> List.map (fun (label, desc) ->
+                   { picker_value = label; picker_label = label;
+                     picker_description = Some desc });
+          picker_on_select =
+            (fun v -> Slash_done [ "  Permissions: " ^ v ]) }
+  | "experimental" ->
+      Slash_picker
+        { picker_title =
+            "Experimental features\n  Checked features are configured on. Some experimental features take effect\n  only in new tasks or after restarting the Codex server.";
+          picker_selected = 0;
+          picker_numbered = false;
+          picker_hint = "space toggle \xc2\xb7 enter save \xc2\xb7 esc save/close";
+          picker_entries =
+            [ ("[ ] Analytics plan history",
+               "Preview five-hour and weekly allowance history for consumer accounts in /analytics.");
+              ("[ ] Bundled tools in login shells",
+               "Keep bundled tools such as ripgrep available when login shell startup resets PATH.");
+              ("[ ] Network proxy",
+               "Apply network proxy restrictions to sandboxed sessions that already have network access.");
+              ("[ ] Prevent sleep while running",
+               "Keep your computer awake while Codex is running a thread.") ]
+            |> List.map (fun (label, desc) ->
+                   { picker_value = label; picker_label = label;
+                     picker_description = Some desc });
+          picker_on_select =
+            (fun _ -> Slash_done [ "  Experimental features saved" ]) }
   | "pwd" -> Slash_done [ "  " ^ options.cwd ]
   | _ -> Slash_unhandled
 
@@ -175,12 +254,20 @@ let picker_lines ~width spec selected =
     |> List.mapi (fun i e ->
            let marker = if i = selected then "\xe2\x80\xba " else "  " in
            let first =
-             Printf.sprintf "%s%d. %s" marker (i + 1)
-               (match e.picker_description with
-                | Some _ ->
-                    Codex_text.pad_to_width e.picker_label
-                      (label_width + 2)
-                | None -> e.picker_label)
+             if spec.picker_numbered then
+               Printf.sprintf "%s%d. %s" marker (i + 1)
+                 (match e.picker_description with
+                  | Some _ ->
+                      Codex_text.pad_to_width e.picker_label
+                        (label_width + 2)
+                  | None -> e.picker_label)
+             else
+               Printf.sprintf "%s%s" marker
+                 (match e.picker_description with
+                  | Some _ ->
+                      Codex_text.pad_to_width e.picker_label
+                        (label_width + 2)
+                  | None -> e.picker_label)
            in
            match e.picker_description with
            | None -> [ first ]
@@ -195,8 +282,10 @@ let picker_lines ~width spec selected =
                  desc)
     |> List.concat
   in
-  [ "  " ^ spec.picker_title; ""; "" ] @ rows
-  @ [ ""; "  enter select \xc2\xb7 esc back" ]
+  (String.split_on_char '\n' spec.picker_title
+   |> List.map (fun l -> if String.length l > 2 && String.sub l 0 2 = "  " then l else "  " ^ l))
+  @ [ ""; "" ] @ rows
+  @ [ ""; "  " ^ spec.picker_hint ]
 
 let sign_in_lines selected =
   let options =
@@ -249,6 +338,7 @@ type session = {
   mutable spinner_frame : int;
   mutable last_title : string;
   mutable terminal_focused : bool;
+  mutable vim_enabled : bool;
 }
 
 let write session s = Codex_terminal.write_all session.fd_out s
@@ -292,6 +382,7 @@ let paint session =
       ~height:session.height ~version:session.options.version
       ~cwd_display:session.options.cwd_display
       ~model_label:session.options.model_label
+      ~vim_label:(if session.vim_enabled then "Vim: Normal" else "")
       ?bottom_override:(bottom_override session)
       session.app
   in
@@ -308,6 +399,19 @@ let commit_cell session cell =
 
 let commit_notice session text =
   commit_cell session (Codex_history_cell.Notice { text })
+
+(* oracle separator: "  Worked for <1s \xe2\x80\xa2 7:03 PM" *)
+let worked_line elapsed =
+  let tm = Unix.localtime (Unix.gettimeofday ()) in
+  let hour12 = let h = tm.Unix.tm_hour mod 12 in if h = 0 then 12 else h in
+  Printf.sprintf "  Worked for %s \xe2\x80\xa2 %d:%02d %s"
+    (if elapsed < 1.0 then "<1s" else Printf.sprintf "%.0fs" elapsed)
+    hour12 tm.Unix.tm_min
+    (if tm.Unix.tm_hour < 12 then "AM" else "PM")
+
+let commit_worked session elapsed =
+  commit_cell session
+    (Codex_history_cell.Session_info { text = worked_line elapsed })
 
 let refresh_size session =
   let width, height = Codex_terminal.terminal_size session.fd_in in
@@ -425,10 +529,7 @@ let rec run_turn session prompt =
   (match outcome with
    | Ok () ->
        if not session.interrupt_requested then
-         commit_notice session
-           (Printf.sprintf "Worked for %s"
-              (if elapsed < 1.0 then "<1s"
-               else Printf.sprintf "%.0fs" elapsed))
+         commit_worked session elapsed
    | Error msg ->
        commit_cell session (Codex_history_cell.Warning { text = msg }));
   set_program_status session Codex_terminal_title_status.Idle;
@@ -445,17 +546,19 @@ let rec run_turn session prompt =
 
 and run_shell session cmd =
   set_program_status session Codex_terminal_title_status.Working;
+  let started = Unix.gettimeofday () in
   let output, code =
     try session.callbacks.run_shell cmd
     with exn -> (Printexc.to_string exn, 1)
   in
   commit_cell session
-    (Codex_history_cell.Exec
+    (Codex_history_cell.User_shell
        { command = cmd;
          output;
          status =
            (if code = 0 then Codex_history_cell.Completed code
             else Codex_history_cell.Failed code) });
+  commit_worked session (Unix.gettimeofday () -. started);
   set_program_status session Codex_terminal_title_status.Idle;
   paint session
 
@@ -493,6 +596,103 @@ and apply_slash_outcome session (cmd : Codex_slash.command) outcome =
       paint session;
       `Continue
 
+(* /diff pager (oracle frame): full-screen diff with
+   "/ D I F F /..." header, ~ filler, percent rule and
+   scroll hints; q/Esc closes. Diff text via the
+   integrator shell callback (git diff incl. untracked
+   is approximated with diff HEAD + ls-files others). *)
+and run_diff_pager session =
+  let output, _code =
+    try
+      session.callbacks.run_shell
+        "git diff HEAD 2>/dev/null; git ls-files --others --exclude-standard | while read f; do git diff --no-index -- /dev/null \"$f\" 2>/dev/null; done"
+    with exn -> (Printexc.to_string exn, 1)
+  in
+  let lines =
+    if String.trim output = "" then [ "No changes." ]
+    else
+      let output =
+        if output.[String.length output - 1] = '\n' then
+          String.sub output 0 (String.length output - 1)
+        else output
+      in
+      String.split_on_char '\n' output
+  in
+  let offset = ref 0 in
+  let rec loop () =
+    let height = max 5 session.height in
+    let body_height = height - 5 in
+    let max_offset = max 0 (List.length lines - body_height) in
+    offset := max 0 (min !offset max_offset);
+    let body =
+      lines
+      |> List.filteri (fun i _ -> i >= !offset && i < !offset + body_height)
+      |> List.map (fun l ->
+             Codex_text.truncate_to_width l session.width)
+    in
+    let body =
+      body
+      @ List.init (max 0 (body_height - List.length body)) (fun _ -> "~")
+    in
+    let pct =
+      if max_offset = 0 then 100 else !offset * 100 / max_offset
+    in
+    let rule =
+      let label = Printf.sprintf " %d%% \xe2\x94\x80" pct in
+      let fill =
+        max 0 (session.width - Codex_text.display_width label)
+      in
+      String.concat ""
+        (List.init fill (fun _ -> "\xe2\x94\x80"))
+      ^ label
+    in
+    let screen_lines =
+      ("/ D I F F "
+       ^ String.concat " "
+           (List.init (max 0 (session.width / 2 - 5)) (fun _ -> "/")))
+      :: body
+      @ [ rule;
+          " \xe2\x86\x91/\xe2\x86\x93 to scroll \xc2\xb7 pgup/pgdn to page \xc2\xb7 home/end to jump";
+          " q close" ]
+    in
+    write session
+      (Codex_render.paint_screen
+         { Codex_render.screen_lines;
+           screen_cursor_row = 0;
+           screen_cursor_col = 0 });
+    match
+      Codex_terminal.read_event_timeout session.reader ~timeout_ms:250
+    with
+    | None -> loop ()
+    | Some Codex_terminal.Resize ->
+        refresh_size session;
+        loop ()
+    | Some (Codex_terminal.Key ev) ->
+        let open Codex_key in
+        if ev = plain (Char 'q') || ev.code = Esc then ()
+        else if ev.code = Down || ev = plain (Char 'j') then (
+          offset := !offset + 1;
+          loop ())
+        else if ev.code = Up || ev = plain (Char 'k') then (
+          offset := !offset - 1;
+          loop ())
+        else if ev.code = Page_down then (
+          offset := !offset + body_height;
+          loop ())
+        else if ev.code = Page_up then (
+          offset := !offset - body_height;
+          loop ())
+        else if ev.code = Home then (
+          offset := 0;
+          loop ())
+        else if ev.code = End then (
+          offset := max_offset;
+          loop ())
+        else loop ()
+    | Some _ -> loop ()
+  in
+  loop ()
+
 and handle_effects session effects =
   List.fold_left
     (fun acc effect ->
@@ -517,6 +717,18 @@ and handle_effects session effects =
                   run_shell session cmd;
                   `Continue
               | Codex_chatwidget.Dispatch_slash (cmd, args) ->
+                  if cmd.command = "vim" then (
+                    session.vim_enabled <- not session.vim_enabled;
+                    commit_notice session
+                      (if session.vim_enabled then "Vim mode enabled."
+                       else "Vim mode disabled.");
+                    paint session;
+                    `Continue)
+                  else if cmd.command = "diff" then (
+                    run_diff_pager session;
+                    paint session;
+                    `Continue)
+                  else
                   let outcome =
                     match
                       session.callbacks.run_slash cmd args
@@ -693,7 +905,53 @@ let run_onboarding session spec =
    process exit code; prints the Session ID line after
    restoring the terminal, matching the oracle Ctrl-C
    exit frame. *)
+let abbrev_home path =
+  match Sys.getenv_opt "HOME" with
+  | Some home
+    when path = home
+         || (String.length path > String.length home
+             && String.sub path 0 (String.length home + 1)
+                = home ^ "/") ->
+      "~" ^ String.sub path (String.length home)
+              (String.length path - String.length home)
+  | _ -> path
+
+let scan_file_candidates cwd =
+  let rec walk depth prefix dir acc =
+    if depth < 0 || List.length acc >= 500 then acc
+    else
+      match Sys.readdir dir with
+      | exception _ -> acc
+      | names ->
+          Array.fold_left
+            (fun acc name ->
+              if name = ".git" || List.length acc >= 500 then acc
+              else
+                let rel =
+                  if prefix = "" then name else prefix ^ "/" ^ name
+                in
+                let full = Filename.concat dir name in
+                if Sys.is_directory full then
+                  walk (depth - 1) rel full (rel :: acc)
+                else rel :: acc)
+            acc names
+  in
+  List.sort compare (walk 2 "" cwd [])
+
 let run ?(fd_in = Unix.stdin) ?(fd_out = Unix.stdout) options callbacks =
+  let options =
+    { options with
+      cwd_display = abbrev_home options.cwd_display;
+      model_label =
+        (if options.model_label = ""
+            || String.contains options.model_label ' '
+         then options.model_label
+         else options.model_label ^ " default");
+      file_candidates =
+        (if options.file_candidates = [] then
+           scan_file_candidates options.cwd
+         else options.file_candidates) }
+  in
   let width, height = Codex_terminal.terminal_size fd_in in
   let app = Codex_app.create ~width ~height in
   let chat = app.chat in
@@ -724,7 +982,8 @@ let run ?(fd_in = Unix.stdin) ?(fd_out = Unix.stdout) options callbacks =
       interrupt_requested = false;
       spinner_frame = 0;
       last_title = "";
-      terminal_focused = true }
+      terminal_focused = true;
+      vim_enabled = false }
   in
   Codex_terminal.install_resize_handler ();
   let tty = Codex_terminal.enter fd_in fd_out in

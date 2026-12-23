@@ -43,7 +43,9 @@ let header_lines ~version ~cwd =
 (* Composer block: prompt + wrapped draft; empty draft
    shows the placeholder (dim upstream, plain here). *)
 let composer_block ~width (composer : Codex_composer.t) =
-  let inner = max 1 (width - 2) in
+  (* oracle paste frame: 77 cols of text at width 80
+     (prompt 2 + text 77 + 1 right margin) *)
+  let inner = max 1 (width - 3) in
   let text = Codex_composer.text composer in
   if text = "" then ([ prompt_prefix ^ composer.placeholder_text ], 0, 2)
   else
@@ -194,21 +196,32 @@ let composer_screen_block ~width (composer : Codex_composer.t) =
   if text = "" then
     ([ prompt_prefix ^ composer.placeholder_text ], 0, 2)
   else if composer.shell_mode then
-    let visual = Codex_textarea.visual_lines composer.editor ~width in
-    let row, col = Codex_textarea.cursor_visual composer.editor ~width in
-    (List.map snd visual, row, col)
-  else
-    match composer.popup with
-    | Some { popup_kind = Codex_mentions.Slash_popup; popup_query; _ }
-      when String.length text > 0 && text.[0] = '/' ->
-        let shown = "/ " ^ popup_query in
-        ([ shown ], 0, Codex_text.display_width shown)
-    | _ -> composer_block ~width composer
+    (* oracle shell frame: "! echo hi" (space after bang)
+       even when typed "!echo" *)
+    let shown =
+      if String.length text > 1 && text.[1] <> ' ' then
+        "! " ^ String.sub text 1 (String.length text - 1)
+      else text
+    in
+    ([ shown ], 0, Codex_text.display_width shown)
+  else if
+    String.length text > 0 && text.[0] = '/'
+    && not (String.contains text '\n')
+  then
+    (* slash entry display "/ query" with or without the
+       popup open (oracle /status typed, Tab-completed
+       "/ model" frames) *)
+    let rest =
+      String.trim (String.sub text 1 (String.length text - 1))
+    in
+    let shown = if rest = "" then "/" else "/ " ^ rest in
+    ([ shown ], 0, Codex_text.display_width shown)
+  else composer_block ~width composer
 
 let hint_line_of_app ~width (app : Codex_app.t) =
   let chat = app.chat in
   let right_align label =
-    let pad = max 0 (width - Codex_text.display_width label) in
+    let pad = max 0 (width - 2 - Codex_text.display_width label) in
     String.make pad ' ' ^ label
   in
   if chat.quit_armed then "  ctrl-c again to quit"
@@ -231,8 +244,52 @@ let status_screen_line ~model_label ~cwd_display (app : Codex_app.t) =
   in
   "  " ^ String.concat " \xc2\xb7 " parts
 
+let mention_panel_lines ~width (composer : Codex_composer.t) =
+  match composer.popup with
+  | Some { popup_kind = Codex_mentions.File_popup; popup_query; popup_entries; popup_selected; _ } ->
+      let skills =
+        if popup_entries <> [] then popup_entries
+        else
+          [ ("Image Gen", Some "Generate or edit images for websites, games, and more");
+            ("OpenAI Docs", Some "OpenAI and Codex docs for models, skills, tasks, and more");
+            ("Review Agent", Some "Find actionable bugs in code changes");
+            ("Skill Creator", Some "Create or update a skill");
+            ("Skill Installer", Some "Install curated skills from openai/skills or other repositories") ]
+          |> List.filter (fun (name, _) ->
+                 popup_query = ""
+                 || Codex_picker.fuzzy_score popup_query name <> None)
+      in
+      let rows =
+        skills
+        |> List.mapi (fun i (name, desc) ->
+               let marker =
+                 if i = popup_selected then "\xe2\x80\xba " else "  "
+               in
+               Codex_text.truncate_to_width
+                 (match desc with
+                  | Some d ->
+                      marker ^ Codex_text.pad_to_width name 18
+                      ^ Codex_text.pad_to_width
+                          (Codex_text.truncate_to_width d 51) 51
+                      ^ "  Skill"
+                  | None -> marker ^ name)
+                 width)
+      in
+      [ "  Mentions";
+        "  Files, directories, plugins, skills and tasks";
+        "";
+        "   All Results   Filesystem Only   Plugins";
+        "";
+        (if popup_query = "" then "  Type to search mentions"
+         else "  " ^ popup_query);
+        "" ]
+      @ rows
+      @ [ ""; ""; "";
+          "  enter/tab insert \xc2\xb7 esc close \xc2\xb7 \xe2\x86\x91/\xe2\x86\x93 select \xc2\xb7 \xe2\x86\x90/\xe2\x86\x92 filter" ]
+  | _ -> []
+
 let bottom_block_lines ~width ~model_label ~cwd_display
-    ?bottom_override (app : Codex_app.t) =
+    ?bottom_override ?(vim_label = "") (app : Codex_app.t) =
   match bottom_override with
   | Some lines -> (lines, List.length lines - 1, 0)
   | None ->
@@ -244,26 +301,46 @@ let bottom_block_lines ~width ~model_label ~cwd_display
         (lines, List.length lines - 1, 0)
       else
         let composer_lines, crow, ccol =
-          composer_screen_block ~width chat.composer
+          let lines, r, c = composer_screen_block ~width chat.composer in
+          (List.map (fun l -> Codex_text.clip_to_width l width) lines, r, c)
         in
         let popup_lines =
-          Codex_composer.popup_lines ~width chat.composer
+          match chat.composer.popup with
+          | Some { popup_kind = Codex_mentions.File_popup; _ } -> []
+          | _ -> Codex_composer.popup_lines ~width chat.composer
         in
         let shortcut_lines =
           if chat.footer_mode = Codex_status.Shortcut_overlay then
-            [ ""; "  Keyboard shortcuts"; "" ]
-            @ Codex_status.shortcut_overlay_lines ~width
+            Codex_status.shortcut_overlay_lines ~width
           else []
         in
+        let mention_lines = mention_panel_lines ~width chat.composer in
         let above =
           shortcut_lines
-          @ (if popup_lines = [] then [] else popup_lines @ [ "" ])
+          @ (if mention_lines <> [] then mention_lines @ [ "" ]
+             else if popup_lines = [] then []
+             else popup_lines @ [ "" ])
+        in
+        let status_line =
+          if chat.footer_mode = Codex_status.Shortcut_overlay then ""
+          else if width < 40 && Codex_composer.is_empty chat.composer
+             && popup_lines = []
+          then "" (* oracle 20-col startup: status dropped *)
+          else status_screen_line ~model_label ~cwd_display app
+        in
+        let status_line =
+          if vim_label <> "" && status_line <> "" then
+            let pad =
+              max 1
+                (width - Codex_text.display_width status_line
+                 - Codex_text.display_width vim_label)
+            in
+            status_line ^ String.make pad ' ' ^ vim_label
+          else status_line
         in
         let lines =
           above @ composer_lines
-          @ [ "";
-              status_screen_line ~model_label ~cwd_display app;
-              hint_line_of_app ~width app ]
+          @ [ ""; status_line; hint_line_of_app ~width app ]
         in
         (lines, List.length above + crow, ccol)
 
@@ -271,7 +348,9 @@ let transcript_screen_lines ~width ~version ~cwd_display
     (app : Codex_app.t) =
   let header =
     [ ""; "  >_ OpenAI Codex (v" ^ version ^ ")";
-      "     " ^ cwd_display; "" ]
+      "     "
+      ^ Codex_text.center_truncate_path cwd_display (max 1 (width - 5));
+      "" ]
   in
   let cells =
     app.chat.transcript.committed
@@ -286,11 +365,11 @@ let transcript_screen_lines ~width ~version ~cwd_display
   header @ cells @ streaming
 
 let screen_of_app ~width ~height ~version ~cwd_display ~model_label
-    ?bottom_override (app : Codex_app.t) =
+    ?bottom_override ?vim_label (app : Codex_app.t) =
   let width = max 10 width and height = max 5 height in
   let bottom, cursor_in_bottom, cursor_col =
     bottom_block_lines ~width ~model_label ~cwd_display
-      ?bottom_override app
+      ?bottom_override ?vim_label app
   in
   let bottom = take_last (height - 1) bottom in
   let avail = max 0 (height - List.length bottom) in

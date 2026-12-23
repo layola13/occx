@@ -261,7 +261,8 @@ let restore ?(alternate_screen = true) tty =
   Buffer.add_string buf show_cursor;
   if alternate_screen then Buffer.add_string buf leave_alternate_screen;
   Buffer.add_string buf disable_mouse_capture;
-  Buffer.add_string buf enable_alternate_scroll;
+  Buffer.add_string buf disable_alternate_scroll;
+  Buffer.add_string buf "\x1b[?1015l";
   Buffer.add_string buf pop_kitty_keyboard;
   Buffer.add_string buf disable_focus_tracking;
   Buffer.add_string buf disable_bracketed_paste;

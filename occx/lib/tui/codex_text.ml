@@ -268,3 +268,46 @@ let percent_context_remaining u ~context_window =
 
 let percent_context_used u ~context_window =
   100 - percent_context_remaining u ~context_window
+
+(* center_truncate_path: drop middle path segments to a
+   single ellipsis, keeping balanced head/tail segments
+   (oracle narrow header: "~/\xe2\x80\xa6/workdir" at 20 cols,
+   "~/workspace/\xe2\x80\xa6/tui/workdir" at 40). *)
+let center_truncate_path path max_width =
+  if max_width <= 0 then ""
+  else if display_width path <= max_width then path
+  else
+    let segs = String.split_on_char '/' path in
+    let n = List.length segs in
+    let join parts = String.concat "/" parts in
+    let candidate head tail =
+      let head_parts = List.filteri (fun i _ -> i < head) segs in
+      let tail_parts =
+        List.filteri (fun i _ -> i >= n - tail) segs
+      in
+      join (head_parts @ [ "\xe2\x80\xa6" ] @ tail_parts)
+    in
+    let rec search kept =
+      if kept < 2 then
+        truncate_middle path max_width
+      else
+        let head = (kept + 1) / 2 and tail = kept / 2 in
+        let c = candidate head tail in
+        if display_width c <= max_width then c
+        else search (kept - 1)
+    in
+    search (n - 1)
+
+(* hard clip without ellipsis (composer placeholder at
+   narrow width: oracle "Ask Codex to do a", no \xe2\x80\xa6) *)
+let clip_to_width s w =
+  if display_width s <= w then s
+  else
+    let rec go acc used = function
+      | [] -> String.concat "" (List.rev acc)
+      | (cp, g) :: rest ->
+          let cw = codepoint_width cp in
+          if used + cw > w then String.concat "" (List.rev acc)
+          else go (g :: acc) (used + cw) rest
+    in
+    go [] 0 (codepoints s)

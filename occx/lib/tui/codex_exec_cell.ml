@@ -25,6 +25,12 @@ let status_label = function
 (* Truncate output to max_lines keeping head+tail with an
    elision marker (exec_cell render shape). *)
 let truncate_output ?(max_lines = tool_call_max_lines) output =
+  let output =
+    if String.length output > 0
+       && output.[String.length output - 1] = '\n'
+    then String.sub output 0 (String.length output - 1)
+    else output
+  in
   let lines = String.split_on_char '\n' output in
   let n = List.length lines in
   if n <= max_lines then lines
@@ -59,7 +65,8 @@ let render ~command ~output ~status ~user_shell =
     else tool_call_max_lines
   in
   let header =
-    "\xe2\x80\xa2 $ " ^ command
+    (if user_shell then "\xe2\x80\xa2 You ran " else "\xe2\x80\xa2 $ ")
+    ^ command
     ^ (match status with
        | Running -> ""
        | Completed 0 -> ""
@@ -69,4 +76,7 @@ let render ~command ~output ~status ~user_shell =
   :: (if output = "" then []
       else
         truncate_output ~max_lines output
-        |> List.map (fun l -> "  " ^ l))
+        |> List.mapi (fun i l ->
+               if user_shell && i = 0 then "  \xe2\x94\x94 " ^ l
+               else if user_shell then "    " ^ l
+               else "  " ^ l))

@@ -3511,3 +3511,16 @@ wording, masking later per user rule; no credentials).
 6. After wiring: PTY re-scan registry 1-269 against the
    oracle captures in ~/workspace/occx-scan-home/tui/
    evidence/ and re-verdict the 44 loop-wired entries.
+
+## Differential fix round two (2026-12-24, T7)
+
+PTY re-scan of root-wired binary vs oracle (evidence
+~/workspace/occx-scan-home/tui2/evidence/): consistent
+30->45, true-diff 102->87, blocked-live 137. Flips:
+2,3,4,5,10,12,13,14,15,19,20,24,36,38,44. Turn hang
+(root callback never reaches provider / never polls),
+onboarding/status_lines/slash_visible/resume/history
+root supply, and SGR styling remain; full record in
+DIFFERENTIAL_SCAN_VERDICTS.md fix round two. Selftest
+138 checks ok; dune build occx/bin/main.exe passes
+(toolchain restored from cached debs after VM restart).

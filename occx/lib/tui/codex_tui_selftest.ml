@@ -189,8 +189,8 @@ let () =
   check "compact queued while running" (List.length w.input_queue = 1);
   (* ctrl-c double press quit when idle+empty *)
   let w = Codex_chatwidget.create () in
-  let w, _ = Codex_chatwidget.handle_ctrl_c w in
-  check "ctrl-c arms quit" w.quit_armed;
+  let _, eff = Codex_chatwidget.handle_ctrl_c w in
+  check "ctrl-c empty quits" (eff = [ Codex_chatwidget.Quit ]);
   let _, eff = Codex_chatwidget.handle_ctrl_c w in
   check "ctrl-c again quits" (eff = [ Codex_chatwidget.Quit ]);
 
@@ -550,5 +550,26 @@ let () =
   check "onboarding welcome"
     (List.hd lines
      = "  Welcome to Codex, OpenAI's command-line coding agent");
+
+  (* fix round two: slash prefix match + centre path +
+     user-shell cell + shortcut layout *)
+  check "slash prefix only"
+    (List.map (fun (c : Codex_slash.command) -> c.command)
+       (Codex_mentions.slash_entries "mo")
+     = [ "model" ]);
+  check "centre truncate path 20"
+    (Codex_text.center_truncate_path "~/workspace/occx/tui/workdir" 15
+     = "~/\xe2\x80\xa6/workdir");
+  check "user shell cell"
+    (Codex_history_render.render_plain
+       (Codex_history_cell.User_shell
+          { command = "echo hi"; output = "hi\n";
+            status = Codex_history_cell.Completed 0 })
+     = [ "\xe2\x80\xa2 You ran echo hi"; "  \xe2\x94\x94 hi" ]);
+  check "shortcut overlay upstream head"
+    (List.hd (Codex_status.shortcut_overlay_lines ~width:100)
+     = "  Keyboard shortcuts  \xc2\xb7  Tab: Keyboard");
+  check "worked line shape"
+    (String.length (Codex_interactive_session.worked_line 0.1) > 20);
 
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks

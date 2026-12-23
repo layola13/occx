@@ -119,12 +119,31 @@ let shortcut_rows =
     ("?", "toggle shortcuts");
   ]
 
+(* Upstream footer_mode_shortcut_overlay snapshot layout:
+   three columns above the composer. *)
 let shortcut_overlay_lines ~width =
-  shortcut_rows
-  |> List.map (fun (key, desc) ->
-         Codex_text.truncate_to_width
-           (Printf.sprintf "  %-18s %s" key desc)
-           width)
+  if width < 60 then
+    shortcut_rows
+    |> List.map (fun (key, desc) ->
+           Codex_text.truncate_to_width
+             (Printf.sprintf "  %-18s %s" key desc)
+             width)
+  else
+    [ "  Keyboard shortcuts  \xc2\xb7  Tab: Keyboard";
+      "";
+      "  Compose                      Session                              Transcript (open first)";
+      "  /       Commands             tab      Send message                \xe2\x8c\x83t            Open transcript";
+      "  @       Mention files        \xe2\x8c\xa5,       Less reasoning              f3            Find text";
+      "  !       Shell command        \xe2\x8c\xa5.       More reasoning              pgup / pgdn   Scroll";
+      "  \xe2\x87\xa7enter  New line             \xe2\x8c\xa5\xe2\x86\x90 / \xe2\x8c\xa5\xe2\x86\x92  Subagents (empty prompt)    \xe2\x8c\x83space        Start selection";
+      "  \xe2\x8c\x83v      Paste image          f4       Inspect activity            \xe2\x8c\x83home / \xe2\x8c\x83end  Top / latest";
+      "  \xe2\x8c\x83g      External editor      \xe2\x8c\x83c       Quit                        \xe2\x87\xa7\xe2\x8c\xa5, / \xe2\x87\xa7\xe2\x8c\xa5.     Top / latest";
+      "  \xe2\x8c\x83r      Search history";
+      "  esc     Edit last message";
+      "";
+      "  /keymap customize";
+      "" ]
+    |> List.map (fun l -> Codex_text.truncate_to_width l width)
 
 (* Styled footer: hint key bold, rest dim (footer.rs
    left_side_line spans). *)

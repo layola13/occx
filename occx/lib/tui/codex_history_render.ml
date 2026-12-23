@@ -58,6 +58,15 @@ let render_cell ?(width = 80) cell =
       in
       Codex_exec_cell.render ~command ~output ~status:st ~user_shell:false
       |> List.map (fun l -> [ span l ])
+  | User_shell { command; output; status } ->
+      let st =
+        match status with
+        | Running -> Codex_exec_cell.Running
+        | Completed c -> Codex_exec_cell.Completed c
+        | Failed c -> Codex_exec_cell.Failed c
+      in
+      Codex_exec_cell.render ~command ~output ~status:st ~user_shell:true
+      |> List.map (fun l -> [ span l ])
   | Patch { summary } -> wrap_plain ~width agent_prefix summary
   | Patch_failure { message } ->
       wrap_plain ~width agent_prefix message

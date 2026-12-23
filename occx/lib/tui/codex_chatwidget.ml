@@ -239,14 +239,11 @@ let handle_ctrl_c t =
   else if not (Codex_composer.is_empty t.composer) then
     let composer, _ = Codex_composer.clear_for_ctrl_c t.composer in
     ({ t with composer; quit_armed = false }, [ Redraw ])
-  else if t.quit_armed then (t, [ Quit ])
   else
-    ( {
-        t with
-        quit_armed = true;
-        footer_mode = Codex_status.Quit_shortcut_reminder;
-      },
-      [ Redraw ] )
+    (* oracle PTY: one Ctrl-C on an empty composer quits
+       (Session ID line); arming is for Ctrl-D / draft
+       paths, not this one *)
+    (t, [ Quit ])
 
 (* Backtrack (app_backtrack.rs): restore the last user
    message into the composer for editing and drop it (and

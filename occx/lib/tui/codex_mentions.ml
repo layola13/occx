@@ -67,16 +67,25 @@ let is_shell_mode text =
 (* Slash popup entries: built-in commands filtered/ranked by
    query (fuzzy), presentation order preserved on ties. *)
 let slash_entries ?debug query =
-  (* enum order is presentation order: equal fuzzy scores
-     (notably the empty query) must not reorder the popup *)
+  (* upstream match_command_name: exact, else prefix, else
+     no match (no fuzzy); enum order within each class, so
+     "/mo" shows only /model (oracle frame) *)
+  let q = String.lowercase_ascii query in
+  let rank (c : Codex_slash.command) =
+    let name = String.lowercase_ascii c.command in
+    if name = q then Some 0
+    else if
+      String.length name >= String.length q
+      && String.sub name 0 (String.length q) = q
+    then Some 1
+    else None
+  in
   Codex_slash.built_in ?debug ()
   |> List.mapi (fun i c -> (i, c))
-  |> List.filter_map (fun (i, (c : Codex_slash.command)) ->
-         match Codex_picker.fuzzy_score query c.command with
-         | Some s -> Some (s, i, c)
-         | None -> None)
+  |> List.filter_map (fun (i, c) ->
+         match rank c with Some r -> Some (r, i, c) | None -> None)
   |> List.sort (fun (a, i, _) (b, j, _) ->
-         if a <> b then compare b a else compare i j)
+         if a <> b then compare a b else compare i j)
   |> List.map (fun (_, _, c) -> c)
 
 let slash_picker_items ?debug query =
