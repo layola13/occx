@@ -38,7 +38,11 @@
   codex_protocol_r13_python_sdk
   codex_protocol_r13_codecs_precomputed
   codex_protocol_r13_goldens_precision
-  codex_protocol_r13))
+  codex_protocol_r13
+  codex_protocol_r14_live
+  codex_protocol_r14_permissions
+  codex_protocol_r14_precision
+  codex_protocol_r14_goldens))
 
 (executable
  (name codex_protocol_selfcheck)

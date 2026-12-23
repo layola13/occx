@@ -1777,3 +1777,109 @@ Remaining long tail (honest list):
   Decimal context rounding, input_value truncation cap.
 None verified beyond compile sanity (hard rule until
 2026-12-24 07:36 CST).
+
+## Round 14 (T2 protocol): live body + permissions Windows/enforcement + precision + crate goldens
+
+New modules codex_protocol_r14_live (811 lines) +
+codex_protocol_r14_permissions (930) +
+codex_protocol_r14_precision (949) +
+codex_protocol_r14_goldens (1,387) = 4,077 new lines, dune
+module list +4; each new file <= 2,000 lines (reviewed).
+`dune build -j 2 --build-dir ~/.cache/occx-protocol-r14/build
+occx/lib/protocol` OK incl. selfcheck executable (compile
+sanity only; hard rule until 2026-12-24 07:36 CST, no
+network/login/dialogue testing, no debugging, no compare/
+golden execution; TMPDIR/build-dir under ~/.cache because
+/tmp tmpfs was 100% full). Only occx/lib/protocol/ touched;
+no commit/push. STUB markers in new modules: 0.
+
+Task areas cleared (逐 COVERAGE 长尾登记项):
+- [x] live 本体语义: zstd sequence FSE bitstream closed --
+  match-length base/extra-bits table (codes 0..52, max match
+  131074), offset code inverse, sequences bitstream decode
+  (initial states LL/OF/ML, extra bits OF/ML/LL, state
+  updates LL/OF/ML, last sequence no transition, tail
+  padding check) and encode as exact inverse (backward
+  predecessor-cell walk per table), sequences section
+  decode/encode with RLE/predefined/FSE-described table
+  choice, compressed-block decode (literals + sequences +
+  execution, carried Huffman/tables), whole-frame live
+  decode (raw/RLE/compressed blocks, block-max bound,
+  skippable + concatenated frames, dictionary seeding with
+  ID check, window prefix, FCS exactness, XXH64 checksum
+  verify), spec-valid frame encode (raw blocks / one
+  compressed block, FCS forms, optional checksum).
+  Production bulk decompress stays on the CLI child;
+  the live body is the semantic reference.
+- [x] permissions Windows/glob + enforcement projection +
+  symlink depth: PathConvention inference/segments, Windows
+  normalize/identity (ASCII case-insensitive)/starts-with/
+  depth/filesystem-root, windows_deny_read_glob_scan
+  verbatim, Windows glob match over both separators,
+  FileSystemPolicyProjection/RootResolution/
+  ResolvedFileSystemPermissions with resolve_for_enforcement
+  (PreSandboxExecutable optional-read flip verbatim) and
+  resolve_for_linux_mounts (unassigned reads), target.rs
+  (for_approved_command, unreadable roots/globs with
+  context, validate_context_paths wording verbatim),
+  deny_read_validator.rs (first readable path beats missing
+  required deny), local_aliases metadata case-alias as pure
+  function with case-sensitivity probe injected,
+  normalize_effective_absolute_path ancestor walk,
+  normalize_system_aliases top-level-only rule,
+  componentwise canonicalize, dedup/sorted roots.
+- [x] 精度边角: httpdate three formats strict (IMF-fixdate/
+  RFC 850 two-digit-year/asctime, civil epoch arithmetic,
+  leap-second clamp, weekday not cross-checked) wired into
+  Retry-After; Decimal context rounding (quantize with
+  precision check, apply-context, rust_decimal round_dp,
+  eight rounding modes incl. 05UP, normalize, render);
+  IDNA UTS46 mapping (deviation ß/ς/ZWJ/ZWNJ transitional
+  vs nontransitional, fullwidth, ideographic stops,
+  ignored default-ignorables) + label validity + punycode
+  decode + domain_to_ascii; tar pax sparse 0.0/0.1 forms +
+  SCHILY.xattr/acl records; gzip FEXTRA subfield walk +
+  BGZF BC block size; SQLite execution_time typed
+  nanosecond stamp; Op CodexResult typed wrapper +
+  string conversions for integrator rewire.
+- [x] crate goldens 语义: full unit-test registry for the
+  four owned crates at 52baeae (protocol 399, history 44,
+  rollout 199, app-server-protocol 394 = 1,036 tests over
+  90 files, name by name), assert_eq/assert panic wording,
+  golden compare classification with first-differing-line,
+  env-gated fixture writer contract, verdict-coverage audit
+  table against rounds 12/13. Not executed.
+
+Reuse (iron rule): entropy primitives from
+Codex_zstd_entropy (r6/r7), frame header from
+Codex_rollout_fs, POSIX policy engine/glob from
+Codex_protocol_extra, entry types from Codex_models,
+punycode encode/UTF-8/CodexErr from
+Codex_protocol_semantics, decimal tuple from
+Codex_protocol_r12. ococ has no zstd/permissions-profile/
+httpdate/decimal/IDNA code with codex semantics; no dune
+dependency on the ococ library.
+
+Remaining long tail (honest list):
+- Precomputed compare/goldens and the 1,036 registered
+  crate tests still NOT executed (hard rule); internal
+  RolloutLine payload definition schemas referenced by name.
+- Generator per-type attribute surface beyond descriptors;
+  prettier/ruff formatting external. Ryu table algorithm
+  vs printf search; serde error columns not core-verified.
+- ts_number field types float pending integrator retype;
+  SDK behaviour unexecuted; compression true async
+  concurrency (sequential batches, same outcomes).
+- Full IdnaMappingTable ranges beyond deviation/common
+  surface; redact Unicode word table range-approximated;
+  emoji-data per-code-point tables; smart-union named-branch
+  heuristics; input_value truncation cap modelled.
+- SQLite quick-check interrupt (CLI child), macOS ACL /
+  Windows private-directory guards predicate-only on Linux;
+  bwrap/seatbelt argv/profile rendering is the sandbox
+  track's, projection record here is its input.
+- zstd dictionary training (COVER) not transcribed
+  (libzstd surface codex never calls); encoder choices
+  spec-valid, not byte-identical to libzstd level 3.
+None verified beyond compile sanity (hard rule until
+2026-12-24 07:36 CST).
