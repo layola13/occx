@@ -253,9 +253,16 @@ let save_variant ?path model value =
   let pref = load ?path () in
   let stored = Option.value (normalize_variant value) ~default:"default" in
   (* saveVariant spreads {...current.variant, [key]: next}: an
-     existing key keeps its position, a new one appends. *)
+     existing key keeps its position, a new one appends. The
+     write then goes through patch(), whose variants() drops an
+     empty value (model-preference.ts patch/variants; cli-rs
+     model_pref.rs update re-sanitizes the staged patch, with a
+     test that saving "" leaves variant {}), so saving an empty
+     variant removes the model's entry instead of writing "". *)
   let variant =
-    if List.mem_assoc (key model) pref.variant then
+    if stored = "" then
+      List.filter (fun (name, _) -> name <> key model) pref.variant
+    else if List.mem_assoc (key model) pref.variant then
       List.map
         (fun (name, value) ->
           if name = key model then (name, stored) else (name, value))
@@ -276,9 +283,19 @@ let recent_models model recent =
          end)
   |> List.filteri (fun i _ -> i < 10)
 
+(* patch() also re-sanitizes recent/favorite through models():
+   an entry with an empty provider or model id is dropped on
+   write, however it got into the list (addRecent/setFavorite
+   of such a model write nothing for it). *)
+let sanitized_models models =
+  List.filter
+    (fun model -> model.provider_id <> "" && model.model_id <> "")
+    models
+
 let add_recent ?path model =
   let pref = load ?path () in
-  save ?path { pref with recent = recent_models model pref.recent }
+  save ?path
+    { pref with recent = sanitized_models (recent_models model pref.recent) }
 
 let favorite_models model favorite enabled =
   let current = List.filter (fun item -> key item <> key model) favorite in
@@ -287,7 +304,10 @@ let favorite_models model favorite enabled =
 let set_favorite ?path model enabled =
   let pref = load ?path () in
   save ?path
-    { pref with favorite = favorite_models model pref.favorite enabled }
+    {
+      pref with
+      favorite = sanitized_models (favorite_models model pref.favorite enabled);
+    }
 
 (* local.model.toggleFavorite *)
 let toggle_favorite ?path model =
@@ -296,5 +316,8 @@ let toggle_favorite ?path model =
     not (List.exists (fun item -> key item = key model) pref.favorite)
   in
   save ?path
-    { pref with favorite = favorite_models model pref.favorite enabled };
+    {
+      pref with
+      favorite = sanitized_models (favorite_models model pref.favorite enabled);
+    };
   enabled
