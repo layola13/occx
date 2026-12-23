@@ -1388,3 +1388,125 @@ Remaining long tail (honest list):
   integrator retype; SDK test/sample behaviour unexecuted.
 None verified beyond compile sanity (hard rule until
 2026-12-24 07:36 CST).
+
+## Round 11 (T2 protocol): long-tail clearing
+
+New module codex_protocol_longtail (1,689 lines), dune
+module list +1. `dune build -j 2 occx/lib/protocol` OK
+(compile sanity only; hard rule until 2026-12-24 07:36
+CST, no network/login/dialogue testing, no debugging, no
+compare execution; TMPDIR was a protocol-local temp dir,
+removed after, because /tmp tmpfs was again 100% full).
+Only occx/lib/protocol/ touched; no commit/push.
+
+- [x] Precomputed decompress-compare plan semantics
+  deepened (plan only, compare NOT executed): ordered
+  9-step stable/experimental plan (select archive ->
+  decode_all -> from_slice -> validated_relative_path ->
+  write typescript/json/internal -> collect == map ->
+  fixture compare) with upstream contexts verbatim,
+  cs_executes=false on every step; frame registry summary
+  derived from round-10 header parse (block-kind census,
+  last-block offset, single-frame flag); digest-first
+  compare classifier over registry tf_sha256_export
+  (identical / only-in-archive / only-in-tree / differs,
+  triage sort structural-drift-first, pass = no drift,
+  mirroring assert_eq! BTreeMap equality).
+- [x] internal_json_schema shape registry: stable =
+  exactly one entry RolloutLine.json (export.rs
+  write_json_schema::<RolloutLine>, no namespace,
+  sort_all_objects + pretty), required [timestamp],
+  ordinal uint64 optional/skip-if-none, flattened
+  RolloutItem with its 13 variants registered;
+  experimental = empty map. Shape verdict function
+  (ok / unexpected keys / missing keys). Contents still
+  unregistered (no on-disk tree; archive not opened).
+- [x] Record codec encode nested validation + union
+  smart-mode: smart_union_choose (exact-kind branch beats
+  coercion regardless of order, left-to-right among exact,
+  first coercion otherwise, all-branch errors when none
+  match; Any never exact) over RC.validate_type;
+  validate_type_smart; encode_typed with model_dump
+  semantics (by_alias/exclude_none upstream client.py
+  defaults, plain dump does not re-validate,
+  eo_revalidate walks nested typed fields recursively,
+  eo_strict rejects coercion-only scalar kinds);
+  decode_typed = round-10 decode + smart union + bounds.
+- [x] Field bounds per-field wiring: registry of all 83
+  v2_all Annotated Field-bound fields (ge=0 x80, ge=1 x2,
+  RootModel str min/max_length=4; no le/gt/lt/
+  multiple_of/pattern upstream), keyed (owner, wire) with
+  python-field fallback; check_field_bounds applied in
+  decode_typed and encode_typed revalidation, pydantic
+  error types (greater_than_equal, string_too_short...)
+  with ctx; null/absent skipped.
+- [x] Pydantic absent-type wording made executable:
+  validators for AnyUrl/UUID/date/datetime/time/Decimal/
+  complex/bytes/Callable (+ frozen registered) with
+  catalog wording (url_parsing, uuid_parsing,
+  date_parsing, datetime_from_date_parsing, time_parsing,
+  decimal_parsing, complex_str_parsing...), spec registry
+  noting none occur in v2_all. input_value truncation
+  modelled: display repr capped at 50 chars with "..."
+  (errors() keeps full input), render_validation_error_
+  truncated; exact pydantic-core cap not re-verified
+  (no execution allowed).
+- [x] ECMA v-flag class set notation: flags_v_of_string
+  (u+v SyntaxError wording, duplicate v, v implies
+  unicode), recursive-descent class-set parser (union
+  juxtaposition, && intersection, -- subtraction, no
+  mixing/doubling, nested [^...] classes, \q{...} string
+  literals with | alternatives, property-of-strings names
+  registered, reserved punctuators must be escaped,
+  single-code-point range endpoints, \d\w\s\p operands
+  reusing round-10 property tables), code-point evaluator
+  + string-alternative extraction. Upstream pattern
+  count remains 0.
+- [x] ts_number retype registry (status登记): 11 sites
+  with current ts_number(float) type, target type,
+  per-precision integrator action, lossy-today flag
+  (8 of 11; 3 double keep float), conversion refusal
+  matrix. Field types in codex_generated_schema remain
+  float pending integrator (contract).
+- [x] SDK test/sample behaviour surface: 84 files with
+  describe names, env vars read/set (CODEX_HOME,
+  CODEX_EXECUTABLE, CODEX_EXEC_PATH, CODEX_PYTHON_SDK_DIR,
+  RUN_REAL_CODEX_TESTS, GH_TOKEN, RUNNER_TEMP, PATH),
+  assertion counts (782 total expect/assert/raises),
+  capability markers (temp_home 25, login_auth 22, mock
+  21, timeout 14, sse_stream 14, network 13, fs_write 9,
+  http_server 8, spawn_child 8, skip_guard 2), join-gap
+  check against round-10 surface registry. Behaviour
+  unexecuted (appserver/cli tracks + hard rule).
+
+Reuse (iron rule): Codex_json.t (ococ lib/json.ml shape),
+round-10 precomputed registry/compare, record-codec
+validate_type/plans/catalog/ts_number migrations,
+schema-semantics codec plans + encode/decode_record,
+pattern-ecma property tables, sdk_surface registry. ococ
+has no codex precomputed/pydantic/ECMA-v/SDK semantics;
+no dune dependency on the ococ library.
+
+Remaining long tail (honest list):
+- Precomputed payloads still not decompressed/compared
+  (plan + digest classifier ready; execution is
+  verification, deferred by hard rule). Internal schema
+  contents unregistered beyond shape (single
+  RolloutLine.json entry expected).
+- Smart-union exactness is a kind-level heuristic for
+  named model/enum branches (validation decides; exact
+  preference among two model branches is left-to-right).
+  Encode revalidation is opt-in mirroring model_dump;
+  plain dump intentionally does not re-validate.
+- Pydantic absent-type validators are lax-shape checks
+  (url/date/time grammars simplified); input_value
+  truncation cap (50) modelled, not core-verified.
+- ECMA property tables remain range approximations;
+  property-of-strings (\p{RGI_Emoji}...) registered by
+  name only, no string-set contents; v-class matching is
+  code-point + \q alternatives, not full string matching
+  in the pattern engine.
+- ts_number OCaml field types remain float pending
+  integrator retype; SDK behaviour unexecuted.
+None verified beyond compile sanity (hard rule until
+2026-12-24 07:36 CST).

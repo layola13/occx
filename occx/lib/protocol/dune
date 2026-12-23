@@ -30,7 +30,8 @@
   codex_precomputed_payload
   codex_pattern_ecma
   codex_record_codecs
-  codex_sdk_surface))
+  codex_sdk_surface
+  codex_protocol_longtail))
 
 (executable
  (name codex_protocol_selfcheck)
