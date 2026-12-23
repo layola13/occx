@@ -654,9 +654,11 @@ let parse_http_url value =
                 in
                 percent 0 && domain_ok)
         in
-        if host = "" || contains authority " " || not port_ok
-           || not host_ok
-        then None
+        (* a space in the userinfo is fine (URL.parse
+           percent-encodes it, and the summary collapse turns a
+           tab there into a space before this runs); a space in
+           the host or port already fails host_ok/port_ok *)
+        if host = "" || not port_ok || not host_ok then None
         else
           let head =
             match String.rindex_opt authority '@' with

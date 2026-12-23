@@ -2270,7 +2270,7 @@ let refresh_completion state =
           String.sub mini.input at (cursor - at)
         else ""
       in
-      if cursor <= at || String.exists (fun c -> c = ' ' || c = '\t' || c = '\n' || c = '\r') span
+      if cursor <= at || Tui_input.has_whitespace span
       then { state with completion = None }
       else
         let query = String.sub span 1 (String.length span - 1) in
