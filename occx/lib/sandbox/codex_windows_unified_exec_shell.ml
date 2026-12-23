@@ -31,7 +31,7 @@
    ocaml_opencode_lib): Codex_platform_host.host_platform /
    first_failure shape for ordered decisions,
    Codex_shell_lowering wording for opaque classification,
-   Codex_sandbox_longtail windows-dangerous vocabulary. ococ
+   Codex_mount_projection_policy windows-dangerous vocabulary. ococ
    checked: no seatbelt/windows/MXC/ACL/token/shell-detect code
    exists to carry over (pty.ml/tool_bash.ml carry opencode
    semantics, CONTRACT section 6), noted here. Embedded

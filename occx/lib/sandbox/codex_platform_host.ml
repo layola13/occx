@@ -63,7 +63,7 @@
 
    Reuse (iron rule): host_platform + spawn plan from
    Codex_platform_spawn, helper_arm + bin_main_wiring_table +
-   classify order from Codex_live_spawn_wiring, seatbelt
+   classify order from Codex_platform_spawn_pipeline, seatbelt
    profile/policy text from Codex_seatbelt_windows, shell
    lowering reject wording from Codex_shell_lowering. ococ
    check: ococ has no seatbelt/windows/MXC/arg0-alias/tree-
@@ -73,7 +73,7 @@
    follows, and no ococ body is carried over here. *)
 
 module P = Codex_platform_spawn
-module L = Codex_live_spawn_wiring
+module L = Codex_platform_spawn_pipeline
 
 type host_platform = P.host_platform =
   | Host_linux

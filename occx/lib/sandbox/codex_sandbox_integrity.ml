@@ -15,10 +15,10 @@
    the entry/root projection this track consumes (entries for glob
    denials, writable roots as resolve_for_enforcement produces).
    ReadDenyMatcher symbolic-root expansion + fail-closed
-   prepared matcher: Codex_sandbox_longtail; glob matching here
+   prepared matcher: Codex_mount_projection_policy; glob matching here
    is the local-path subset (double-star / star / question over
    path components). spawn.rs PTY/pipe spawn:
-   Codex_sandbox_longtail (ococ pty_stubs/spawn_stubs engine
+   Codex_mount_projection_policy (ococ pty_stubs/spawn_stubs engine
    shape); backend selection, request types and error wording
    are transcribed here.
    ococ reuse: none applicable -- ococ has no sandbox integrity

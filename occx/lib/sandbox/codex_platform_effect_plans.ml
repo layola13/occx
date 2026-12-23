@@ -42,7 +42,7 @@
 
    Reuse (iron rule): host_platform + first_failure from
    Codex_platform_host, helper_arm from
-   Codex_live_spawn_wiring, arg0 precedence decision +
+   Codex_platform_spawn_pipeline, arg0 precedence decision +
    seatbelt argv + MXC exit codes + wording catalog from
    Codex_platform_exec, allowed named kinds from
    Codex_shell_lowering. ococ check: ococ has no seatbelt/
@@ -51,7 +51,7 @@
    6); no ococ body is carried over. *)
 
 module H = Codex_platform_host
-module L = Codex_live_spawn_wiring
+module L = Codex_platform_spawn_pipeline
 module E = Codex_platform_exec
 module S = Codex_shell_lowering
 

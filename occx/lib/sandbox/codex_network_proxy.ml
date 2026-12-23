@@ -27,7 +27,7 @@
    integrator's listener tasks consume. Reuse: domain decision from
    Codex_domain_matcher, attribution/blocked wording from
    Codex_proxy_attribution, env-key extraction on the sandbox side
-   from Codex_linux_proxy_extra. ococ has no network proxy; sqrequest
+   from Codex_linux_managed_proxy_routing. ococ has no network proxy; sqrequest
    TLS shape is the provider line's, not reused for MITM
    termination (different semantics: per-host leaf issuance). *)
 

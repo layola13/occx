@@ -1179,13 +1179,13 @@ let credential_projection_apply mounts ~credential_files =
 let helper_mounts_prepare ~mountinfo ~synthetic_mount_targets mounts
     command =
   match
-    Codex_linux_mounts_extra.mount_snapshot_from_plan ~mountinfo
+    Codex_linux_helper_mounts.mount_snapshot_from_plan ~mountinfo
       ~synthetic_mount_targets mounts
   with
   | None -> Error "helper mounts cannot be reused with synthetic targets"
   | Some snapshot ->
       let command, checks_json =
-        Codex_linux_mounts_extra.helper_configure_launch snapshot command
+        Codex_linux_helper_mounts.helper_configure_launch snapshot command
       in
       Ok (snapshot, command, checks_json)
 
@@ -1197,7 +1197,7 @@ let helper_mounts_prepare ~mountinfo ~synthetic_mount_targets mounts
 let credential_files_prepare ~sandbox_is_linux_seccomp ~arg0_present
     ~has_managed_network ~files ~extract_replacements =
   match
-    Codex_linux_mounts_extra.credential_prepare_args
+    Codex_linux_helper_mounts.credential_prepare_args
       ~sandbox_is_linux_seccomp ~arg0_present ~has_managed_network files
   with
   | Error e -> Error e
@@ -1206,7 +1206,7 @@ let credential_files_prepare ~sandbox_is_linux_seccomp ~arg0_present
       match extract_replacements paths with
       | Error e -> Error e
       | Ok (sources, replacements) ->
-          Codex_linux_mounts_extra
+          Codex_linux_helper_mounts
           .credential_projection_validate_shape ~paths ~sources
             ~replacements)
 
@@ -1218,7 +1218,7 @@ let credential_files_prepare ~sandbox_is_linux_seccomp ~arg0_present
    sealed executable. Restores the previous limit. *)
 let seal_bundled_bwrap_bounded ~contents ~expected ~path =
   match
-    Codex_linux_mounts_extra.verify_bundled_digest ~expected:(Some expected)
+    Codex_linux_helper_mounts.verify_bundled_digest ~expected:(Some expected)
       ~path contents
   with
   | Error e -> Error e
@@ -1226,7 +1226,7 @@ let seal_bundled_bwrap_bounded ~contents ~expected ~path =
       try
         let previous =
           set_rlimit_fsize
-            Codex_linux_mounts_extra.bundled_bwrap_max_bytes
+            Codex_linux_helper_mounts.bundled_bwrap_max_bytes
         in
         let result =
           try Ok (sealed_memfd_exec "codex-bwrap" contents)

@@ -13,7 +13,7 @@
    credential_file.rs Projection::apply (private tmpfs tree
    splice over the planner mount list), helper_mounts.rs
    HelperMounts::prepare, and the linux_credential_files.rs
-   prepare sequence are in Codex_sandbox_longtail; validation,
+   prepare sequence are in Codex_mount_projection_policy; validation,
    refusal wording, procfs verification, descriptor restriction,
    snapshot/digest/expected-mount JSON and verification are
    transcribed here. Async proxy extraction stays network-proxy
@@ -1337,7 +1337,7 @@ let credential_env_claim fd =
 
 (* read() entry validation: no empty/=//NUL keys, no NUL values, no
    proxy env keys smuggled through the carrier. [proxy_env_keys]
-   is network-proxy's PROXY_ENV_KEYS (codex_linux_proxy_extra). *)
+   is network-proxy's PROXY_ENV_KEYS (codex_linux_managed_proxy_routing). *)
 let credential_env_validate_entries ~proxy_env_keys entries =
   if
     List.exists
@@ -1459,7 +1459,7 @@ let bundled_source_validate path =
    seal the copy, and verify its digest. The source may grow after
    the size check; reads are bounded to the inspected size.
    RLIMIT_FSIZE bound + MFD_EXEC variant:
-   Codex_sandbox_longtail.seal_bundled_bwrap_bounded. *)
+   Codex_mount_projection_policy.seal_bundled_bwrap_bounded. *)
 let seal_bundled_bwrap ~source_fd ~path ~expected =
   match expected with
   | None -> Error "unsupported"

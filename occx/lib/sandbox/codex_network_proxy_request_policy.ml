@@ -1,4 +1,4 @@
-(* Round 21 network-proxy pure long tail + test goldens
+(* Network-proxy pure long tail + test goldens
    registry + differential scan extension 200-239 (sandbox
    side). Transcription only: no socket, DNS lookup, proxy
    listener, or differential check runs here. 12h hard rule to
@@ -24,8 +24,8 @@
    ocaml_opencode_lib): normalize_host from
    Codex_domain_matcher, is_non_public_ip /
    is_private_network_ip / numeric_host_address from
-   Codex_sandbox_edges, sha256_hex from
-   Codex_linux_mounts_extra. ococ checked: no network-proxy,
+   Codex_seccomp_domain_policy, sha256_hex from
+   Codex_linux_helper_mounts. ococ checked: no network-proxy,
    body-budget, or secret-substitution equivalent (sqrequest
    carries opencode transport semantics, CONTRACT section 6).
    New-written: everything else. Verbatim-copy registration:
@@ -860,11 +860,11 @@ let capture_transaction ~protocol ~request_host ~request_port ~scheme
             {
               method_;
               target_sha256 =
-                Codex_linux_mounts_extra.sha256_hex target;
+                Codex_linux_helper_mounts.sha256_hex target;
               headers_sha256 =
-                Codex_linux_mounts_extra.sha256_hex
+                Codex_linux_helper_mounts.sha256_hex
                   (Buffer.contents header_buf);
-              body_sha256 = Codex_linux_mounts_extra.sha256_hex body;
+              body_sha256 = Codex_linux_helper_mounts.sha256_hex body;
               body_bytes = String.length body;
             }
 
@@ -902,7 +902,7 @@ let tcp_upstream_decide ~allow_upstream_proxy ~proxy_host ~proxy_port
     Tcp_upstream_error "upstream proxies are disabled by network policy"
   else
     let host = Codex_domain_matcher.normalize_host target_host in
-    let target_ip = Codex_sandbox_edges.numeric_host_address host in
+    let target_ip = Codex_seccomp_domain_policy.numeric_host_address host in
     let same_port = target_port = proxy_port in
     if
       same_port
@@ -913,10 +913,10 @@ let tcp_upstream_decide ~allow_upstream_proxy ~proxy_host ~proxy_port
       | Some ip ->
           if
             resolved_target_blocked
-            || (Codex_sandbox_edges.is_non_public_ip ip
+            || (Codex_seccomp_domain_policy.is_non_public_ip ip
                 && not
                      (proxy_private_ips_via_upstream
-                      && Codex_sandbox_edges.is_private_network_ip ip))
+                      && Codex_seccomp_domain_policy.is_private_network_ip ip))
           then
             Tcp_upstream_error
               "IP destination cannot use the TCP upstream proxy"
@@ -1178,72 +1178,72 @@ type scan_entry = {
   scan_module : string;
 }
 
-let differential_surfaces_round21 : scan_entry list =
+let differential_surfaces_network_proxy : scan_entry list =
   [
-    { scan_id = 200; scan_surface = "shell snapshot capture script bash/zsh/sh"; scan_upstream = "shell-command/src/shell_snapshot_capture.rs"; scan_module = "codex_sandbox_r21_shell_snapshot" };
-    { scan_id = 201; scan_surface = "shell snapshot source replay group markers"; scan_upstream = "shell-command/src/shell_snapshot_capture.rs"; scan_module = "codex_sandbox_r21_shell_snapshot" };
-    { scan_id = 202; scan_surface = "posix ENV path expansion helper forms"; scan_upstream = "shell-command/src/shell_snapshot.rs"; scan_module = "codex_sandbox_r21_shell_snapshot" };
-    { scan_id = 203; scan_surface = "export declaration capture bash/zsh/sh"; scan_upstream = "shell-command/src/shell_snapshot_exports.rs"; scan_module = "codex_sandbox_r21_shell_snapshot" };
-    { scan_id = 204; scan_surface = "captured snapshot parse complete records"; scan_upstream = "shell-command/src/shell_snapshot_capture.rs"; scan_module = "codex_sandbox_r21_shell_snapshot" };
-    { scan_id = 205; scan_surface = "sh declaration environment synthesis quoting"; scan_upstream = "shell-command/src/shell_snapshot_capture.rs"; scan_module = "codex_sandbox_r21_shell_snapshot" };
-    { scan_id = 206; scan_surface = "zsh tied array decode + separator"; scan_upstream = "shell-command/src/shell_snapshot_capture.rs"; scan_module = "codex_sandbox_r21_shell_snapshot" };
-    { scan_id = 207; scan_surface = "snapshot render policy admitted exports"; scan_upstream = "shell-command/src/shell_snapshot_render.rs"; scan_module = "codex_sandbox_r21_shell_snapshot" };
-    { scan_id = 208; scan_surface = "credential alias splice allowed key"; scan_upstream = "shell-command/src/shell_snapshot_credentials.rs"; scan_module = "codex_sandbox_r21_shell_snapshot" };
-    { scan_id = 209; scan_surface = "credential alias short dummy confirmation"; scan_upstream = "shell-command/src/shell_snapshot_credentials.rs"; scan_module = "codex_sandbox_r21_shell_snapshot" };
-    { scan_id = 210; scan_surface = "tied array credential crossing element reject"; scan_upstream = "shell-command/src/shell_snapshot_credentials.rs"; scan_module = "codex_sandbox_r21_shell_snapshot" };
-    { scan_id = 211; scan_surface = "brokered credential restore exports xtrace"; scan_upstream = "shell-command/src/shell_snapshot_restore.rs"; scan_module = "codex_sandbox_r21_shell_snapshot" };
-    { scan_id = 212; scan_surface = "guardian tool descriptions fragment markers"; scan_upstream = "guardian-context/src/guardian_tool_descriptions.rs"; scan_module = "codex_sandbox_r21_shell_snapshot" };
-    { scan_id = 213; scan_surface = "sender user messages shared section notice"; scan_upstream = "guardian-context/src/sender_user_messages.rs"; scan_module = "codex_sandbox_r21_shell_snapshot" };
-    { scan_id = 214; scan_surface = "shell snapshot test suite 28 goldens"; scan_upstream = "shell-command/src/shell_snapshot_tests.rs"; scan_module = "codex_sandbox_r21_shell_snapshot" };
-    { scan_id = 215; scan_surface = "authorization path unambiguous segments"; scan_upstream = "network-proxy/src/authorization_path.rs"; scan_module = "codex_sandbox_r21_proxy_goldens" };
-    { scan_id = 216; scan_surface = "body budget lease slots + framing predicates"; scan_upstream = "network-proxy/src/body_budget.rs"; scan_module = "codex_sandbox_r21_proxy_goldens" };
-    { scan_id = 217; scan_surface = "body collect limit trailers capacity growth"; scan_upstream = "network-proxy/src/body_budget.rs"; scan_module = "codex_sandbox_r21_proxy_goldens" };
-    { scan_id = 218; scan_surface = "environment policy compose denials sockets"; scan_upstream = "network-proxy/src/environment_policy.rs"; scan_module = "codex_sandbox_r21_proxy_goldens" };
-    { scan_id = 219; scan_surface = "socket path absolute windows syntax"; scan_upstream = "network-proxy/src/socket_path.rs"; scan_module = "codex_sandbox_r21_proxy_goldens" };
-    { scan_id = 220; scan_surface = "request cancellation first reason wins"; scan_upstream = "network-proxy/src/request_cancellation.rs"; scan_module = "codex_sandbox_r21_proxy_goldens" };
-    { scan_id = 221; scan_surface = "request disconnect publish before cleanup"; scan_upstream = "network-proxy/src/request_disconnect.rs"; scan_module = "codex_sandbox_r21_proxy_goldens" };
-    { scan_id = 222; scan_surface = "system dns lookup name + txt refusal"; scan_upstream = "network-proxy/src/system_dns.rs"; scan_module = "codex_sandbox_r21_proxy_goldens" };
-    { scan_id = 223; scan_surface = "secret substitution config validate bounds"; scan_upstream = "network-proxy/src/secret_substitution.rs"; scan_module = "codex_sandbox_r21_proxy_goldens" };
-    { scan_id = 224; scan_surface = "secret substitution apply search work limit"; scan_upstream = "network-proxy/src/secret_substitution.rs"; scan_module = "codex_sandbox_r21_proxy_goldens" };
-    { scan_id = 225; scan_surface = "http transaction fingerprint validity"; scan_upstream = "network-proxy/src/transaction.rs"; scan_module = "codex_sandbox_r21_proxy_goldens" };
-    { scan_id = 226; scan_surface = "http transaction capture origin + framing"; scan_upstream = "network-proxy/src/transaction.rs"; scan_module = "codex_sandbox_r21_proxy_goldens" };
-    { scan_id = 227; scan_surface = "tcp upstream connect decision order"; scan_upstream = "network-proxy/src/tcp_upstream.rs"; scan_module = "codex_sandbox_r21_proxy_goldens" };
-    { scan_id = 228; scan_surface = "guardian-context test goldens registry 87"; scan_upstream = "guardian-context/src/*_tests.rs"; scan_module = "codex_sandbox_r21_proxy_goldens" };
-    { scan_id = 229; scan_surface = "pty test goldens registry 67"; scan_upstream = "utils/pty/src/*_tests.rs"; scan_module = "codex_sandbox_r21_proxy_goldens" };
-    { scan_id = 230; scan_surface = "uds test goldens registry 12"; scan_upstream = "uds/src/lib_tests.rs"; scan_module = "codex_sandbox_r21_proxy_goldens" };
-    { scan_id = 231; scan_surface = "network-proxy small test goldens 18"; scan_upstream = "network-proxy/src/*_tests.rs"; scan_module = "codex_sandbox_r21_proxy_goldens" };
+    { scan_id = 200; scan_surface = "shell snapshot capture script bash/zsh/sh"; scan_upstream = "shell-command/src/shell_snapshot_capture.rs"; scan_module = "codex_shell_snapshot" };
+    { scan_id = 201; scan_surface = "shell snapshot source replay group markers"; scan_upstream = "shell-command/src/shell_snapshot_capture.rs"; scan_module = "codex_shell_snapshot" };
+    { scan_id = 202; scan_surface = "posix ENV path expansion helper forms"; scan_upstream = "shell-command/src/shell_snapshot.rs"; scan_module = "codex_shell_snapshot" };
+    { scan_id = 203; scan_surface = "export declaration capture bash/zsh/sh"; scan_upstream = "shell-command/src/shell_snapshot_exports.rs"; scan_module = "codex_shell_snapshot" };
+    { scan_id = 204; scan_surface = "captured snapshot parse complete records"; scan_upstream = "shell-command/src/shell_snapshot_capture.rs"; scan_module = "codex_shell_snapshot" };
+    { scan_id = 205; scan_surface = "sh declaration environment synthesis quoting"; scan_upstream = "shell-command/src/shell_snapshot_capture.rs"; scan_module = "codex_shell_snapshot" };
+    { scan_id = 206; scan_surface = "zsh tied array decode + separator"; scan_upstream = "shell-command/src/shell_snapshot_capture.rs"; scan_module = "codex_shell_snapshot" };
+    { scan_id = 207; scan_surface = "snapshot render policy admitted exports"; scan_upstream = "shell-command/src/shell_snapshot_render.rs"; scan_module = "codex_shell_snapshot" };
+    { scan_id = 208; scan_surface = "credential alias splice allowed key"; scan_upstream = "shell-command/src/shell_snapshot_credentials.rs"; scan_module = "codex_shell_snapshot" };
+    { scan_id = 209; scan_surface = "credential alias short dummy confirmation"; scan_upstream = "shell-command/src/shell_snapshot_credentials.rs"; scan_module = "codex_shell_snapshot" };
+    { scan_id = 210; scan_surface = "tied array credential crossing element reject"; scan_upstream = "shell-command/src/shell_snapshot_credentials.rs"; scan_module = "codex_shell_snapshot" };
+    { scan_id = 211; scan_surface = "brokered credential restore exports xtrace"; scan_upstream = "shell-command/src/shell_snapshot_restore.rs"; scan_module = "codex_shell_snapshot" };
+    { scan_id = 212; scan_surface = "guardian tool descriptions fragment markers"; scan_upstream = "guardian-context/src/guardian_tool_descriptions.rs"; scan_module = "codex_shell_snapshot" };
+    { scan_id = 213; scan_surface = "sender user messages shared section notice"; scan_upstream = "guardian-context/src/sender_user_messages.rs"; scan_module = "codex_shell_snapshot" };
+    { scan_id = 214; scan_surface = "shell snapshot test suite 28 goldens"; scan_upstream = "shell-command/src/shell_snapshot_tests.rs"; scan_module = "codex_shell_snapshot" };
+    { scan_id = 215; scan_surface = "authorization path unambiguous segments"; scan_upstream = "network-proxy/src/authorization_path.rs"; scan_module = "codex_network_proxy_request_policy" };
+    { scan_id = 216; scan_surface = "body budget lease slots + framing predicates"; scan_upstream = "network-proxy/src/body_budget.rs"; scan_module = "codex_network_proxy_request_policy" };
+    { scan_id = 217; scan_surface = "body collect limit trailers capacity growth"; scan_upstream = "network-proxy/src/body_budget.rs"; scan_module = "codex_network_proxy_request_policy" };
+    { scan_id = 218; scan_surface = "environment policy compose denials sockets"; scan_upstream = "network-proxy/src/environment_policy.rs"; scan_module = "codex_network_proxy_request_policy" };
+    { scan_id = 219; scan_surface = "socket path absolute windows syntax"; scan_upstream = "network-proxy/src/socket_path.rs"; scan_module = "codex_network_proxy_request_policy" };
+    { scan_id = 220; scan_surface = "request cancellation first reason wins"; scan_upstream = "network-proxy/src/request_cancellation.rs"; scan_module = "codex_network_proxy_request_policy" };
+    { scan_id = 221; scan_surface = "request disconnect publish before cleanup"; scan_upstream = "network-proxy/src/request_disconnect.rs"; scan_module = "codex_network_proxy_request_policy" };
+    { scan_id = 222; scan_surface = "system dns lookup name + txt refusal"; scan_upstream = "network-proxy/src/system_dns.rs"; scan_module = "codex_network_proxy_request_policy" };
+    { scan_id = 223; scan_surface = "secret substitution config validate bounds"; scan_upstream = "network-proxy/src/secret_substitution.rs"; scan_module = "codex_network_proxy_request_policy" };
+    { scan_id = 224; scan_surface = "secret substitution apply search work limit"; scan_upstream = "network-proxy/src/secret_substitution.rs"; scan_module = "codex_network_proxy_request_policy" };
+    { scan_id = 225; scan_surface = "http transaction fingerprint validity"; scan_upstream = "network-proxy/src/transaction.rs"; scan_module = "codex_network_proxy_request_policy" };
+    { scan_id = 226; scan_surface = "http transaction capture origin + framing"; scan_upstream = "network-proxy/src/transaction.rs"; scan_module = "codex_network_proxy_request_policy" };
+    { scan_id = 227; scan_surface = "tcp upstream connect decision order"; scan_upstream = "network-proxy/src/tcp_upstream.rs"; scan_module = "codex_network_proxy_request_policy" };
+    { scan_id = 228; scan_surface = "guardian-context test goldens registry 87"; scan_upstream = "guardian-context/src/*_tests.rs"; scan_module = "codex_network_proxy_request_policy" };
+    { scan_id = 229; scan_surface = "pty test goldens registry 67"; scan_upstream = "utils/pty/src/*_tests.rs"; scan_module = "codex_network_proxy_request_policy" };
+    { scan_id = 230; scan_surface = "uds test goldens registry 12"; scan_upstream = "uds/src/lib_tests.rs"; scan_module = "codex_network_proxy_request_policy" };
+    { scan_id = 231; scan_surface = "network-proxy small test goldens 18"; scan_upstream = "network-proxy/src/*_tests.rs"; scan_module = "codex_network_proxy_request_policy" };
     { scan_id = 232; scan_surface = "seatbelt profile bytes precision recheck"; scan_upstream = "sandboxing/src/seatbelt.rs"; scan_module = "codex_seatbelt_windows" };
     { scan_id = 233; scan_surface = "windows overrides resolve precision recheck"; scan_upstream = "sandboxing/src/windows.rs"; scan_module = "codex_seatbelt_windows" };
-    { scan_id = 234; scan_surface = "mxc prepare exit taxonomy precision recheck"; scan_upstream = "mxc-sandbox/src/lib.rs"; scan_module = "codex_platform_live_effect" };
+    { scan_id = 234; scan_surface = "mxc prepare exit taxonomy precision recheck"; scan_upstream = "mxc-sandbox/src/lib.rs"; scan_module = "codex_platform_effect_plans" };
     { scan_id = 235; scan_surface = "linux helper stage order precision recheck"; scan_upstream = "linux-sandbox/src/linux_run_main.rs"; scan_module = "codex_helper_stage_order" };
-    { scan_id = 236; scan_surface = "execpolicy starlark corners precision recheck"; scan_upstream = "execpolicy/src/parser.rs"; scan_module = "codex_starlark_corners" };
+    { scan_id = 236; scan_surface = "execpolicy starlark corners precision recheck"; scan_upstream = "execpolicy/src/parser.rs"; scan_module = "codex_starlark_value_semantics" };
     { scan_id = 237; scan_surface = "guardian transcript composition recheck"; scan_upstream = "guardian-context/src/transcript.rs"; scan_module = "codex_guardian_transcript" };
-    { scan_id = 238; scan_surface = "windows service ipc validate precision recheck"; scan_upstream = "windows-sandbox-service/src/ipc.rs"; scan_module = "codex_live_backend_service" };
-    { scan_id = 239; scan_surface = "scan registry 200-239 uniqueness"; scan_upstream = "occx/lib/sandbox/codex_sandbox_r21_proxy_goldens.ml"; scan_module = "codex_sandbox_r21_proxy_goldens" };
+    { scan_id = 238; scan_surface = "windows service ipc validate precision recheck"; scan_upstream = "windows-sandbox-service/src/ipc.rs"; scan_module = "codex_sandbox_summary_debug_service" };
+    { scan_id = 239; scan_surface = "scan registry 200-239 uniqueness"; scan_upstream = "occx/lib/sandbox/codex_network_proxy_request_policy.ml"; scan_module = "codex_network_proxy_request_policy" };
   ]
 
-let differential_round21_count =
-  List.length differential_surfaces_round21
+let differential_network_proxy_count =
+  List.length differential_surfaces_network_proxy
 
-let differential_round21_ids_unique =
+let differential_network_proxy_ids_unique =
   goldens_unique
     (List.map
        (fun entry -> (string_of_int entry.scan_id, entry.scan_surface))
-       differential_surfaces_round21)
+       differential_surfaces_network_proxy)
 
-let differential_round21_nonempty =
+let differential_network_proxy_nonempty =
   List.for_all
     (fun entry ->
       entry.scan_surface <> "" && entry.scan_upstream <> ""
       && entry.scan_module <> "")
-    differential_surfaces_round21
+    differential_surfaces_network_proxy
 
-(* ---- 12. round-21 pure hold checks (compile-checked) ---- *)
+(* ---- 12. network proxy pure hold checks (compile-checked) ---- *)
 
-let round21_proxy_hold =
-  differential_round21_count = 40
-  && differential_round21_ids_unique
-  && differential_round21_nonempty
+let proxy_pure_surfaces_hold =
+  differential_network_proxy_count = 40
+  && differential_network_proxy_ids_unique
+  && differential_network_proxy_nonempty
   && List.length guardian_context_goldens = 87
   && List.length pty_goldens = 67
   && List.length uds_goldens = 12

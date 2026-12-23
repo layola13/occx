@@ -24,8 +24,8 @@
 
    Reuse (iron rule, copy-style; occx does not link
    ocaml_opencode_lib): registry shape of
-   Codex_differential_goldens + Codex_crate_goldens_tail,
-   classification vocabulary of Codex_crate_goldens_live.
+   Codex_differential_goldens + Codex_policy_proxy_test_fixtures,
+   classification vocabulary of Codex_sandbox_golden_expectations.
    ococ checked: no sandbox test harness to carry over
    (pty.ml/tool_bash.ml carry opencode semantics, CONTRACT
    section 6), noted here. *)
@@ -896,49 +896,49 @@ let differential_surfaces_round19 =
     scan 137 "execpolicy README CLI + response contract"
       "execpolicy/README.md" "codex_embedded_assets" "golden-bytes";
     scan 138 "test-fn registry linux unit suites"
-      "linux-sandbox/src/*_tests.rs" "codex_testfn_registry" "golden-bytes";
+      "linux-sandbox/src/*_tests.rs" "codex_test_function_registry" "golden-bytes";
     scan 139 "test-fn registry linux suite sandbox.rs"
-      "linux-sandbox/tests/suite/sandbox.rs" "codex_testfn_registry" "bwrap-behavior";
+      "linux-sandbox/tests/suite/sandbox.rs" "codex_test_function_registry" "bwrap-behavior";
     scan 140 "test-fn registry sandboxing manager/policy"
-      "sandboxing/src/{manager,policy_transforms}_tests.rs" "codex_testfn_registry" "golden-bytes";
+      "sandboxing/src/{manager,policy_transforms}_tests.rs" "codex_test_function_registry" "golden-bytes";
     scan 141 "test-fn registry seatbelt suites"
-      "sandboxing/src/seatbelt*_tests.rs" "codex_testfn_registry" "platform-state";
+      "sandboxing/src/seatbelt*_tests.rs" "codex_test_function_registry" "platform-state";
     scan 142 "test-fn registry windows unit suites"
-      "windows-sandbox-rs/src/**/*_tests.rs" "codex_testfn_registry" "platform-state";
+      "windows-sandbox-rs/src/**/*_tests.rs" "codex_test_function_registry" "platform-state";
     scan 143 "test-fn registry windows service suites"
-      "windows-sandbox-service/src/**/*_tests.rs" "codex_testfn_registry" "platform-state";
+      "windows-sandbox-service/src/**/*_tests.rs" "codex_test_function_registry" "platform-state";
     scan 144 "test-fn registry mxc policy/transport"
-      "mxc-sandbox/src/{policy,transport}_tests.rs" "codex_testfn_registry" "platform-state";
+      "mxc-sandbox/src/{policy,transport}_tests.rs" "codex_test_function_registry" "platform-state";
     scan 145 "test-fn registry execpolicy/shell remainder"
-      "execpolicy/tests/basic.rs" "codex_testfn_registry" "golden-bytes";
+      "execpolicy/tests/basic.rs" "codex_test_function_registry" "golden-bytes";
     scan 146 "managed tcp bwrap bazel fixture pin"
-      "linux-sandbox/managed_tcp_test_bwrap.bzl" "codex_testfn_registry" "golden-bytes";
+      "linux-sandbox/managed_tcp_test_bwrap.bzl" "codex_test_function_registry" "golden-bytes";
     scan 147 "bwrap suite signal forwarder + pid namespace"
-      "linux-sandbox/tests/suite/sandbox.rs" "codex_testfn_registry" "bwrap-behavior";
+      "linux-sandbox/tests/suite/sandbox.rs" "codex_test_function_registry" "bwrap-behavior";
     scan 148 "seatbelt args unix-socket matrix"
-      "sandboxing/src/seatbelt_tests.rs" "codex_testfn_registry" "policy-bytes";
+      "sandboxing/src/seatbelt_tests.rs" "codex_test_function_registry" "policy-bytes";
     scan 149 "windows runtime ownership suite"
-      "windows-sandbox-rs/src/runtime_ownership_tests.rs" "codex_testfn_registry" "platform-state";
+      "windows-sandbox-rs/src/runtime_ownership_tests.rs" "codex_test_function_registry" "platform-state";
     scan 150 "windows no-reparse-dir suite"
-      "windows-sandbox-rs/src/no_reparse_dir_tests.rs" "codex_testfn_registry" "platform-state";
+      "windows-sandbox-rs/src/no_reparse_dir_tests.rs" "codex_test_function_registry" "platform-state";
     scan 151 "service ipc + machine policy suites"
-      "windows-sandbox-service/src/{ipc,machine_policy}_tests.rs" "codex_testfn_registry" "platform-state";
+      "windows-sandbox-service/src/{ipc,machine_policy}_tests.rs" "codex_test_function_registry" "platform-state";
     scan 152 "linux run-main unit suite"
-      "linux-sandbox/src/linux_run_main_tests.rs" "codex_testfn_registry" "state-compare";
+      "linux-sandbox/src/linux_run_main_tests.rs" "codex_test_function_registry" "state-compare";
     scan 153 "bwrap unit suite mount masking"
-      "linux-sandbox/src/bwrap_tests.rs" "codex_testfn_registry" "policy-bytes";
+      "linux-sandbox/src/bwrap_tests.rs" "codex_test_function_registry" "policy-bytes";
     scan 154 "daemon mounts + fd mount suites"
-      "linux-sandbox/src/{daemon_mounts,fd_mount}_tests.rs" "codex_testfn_registry" "state-compare";
+      "linux-sandbox/src/{daemon_mounts,fd_mount}_tests.rs" "codex_test_function_registry" "state-compare";
     scan 155 "violation + terminal queries suites"
-      "sandboxing/src/{violation,terminal_queries}_tests.rs" "codex_testfn_registry" "golden-bytes";
+      "sandboxing/src/{violation,terminal_queries}_tests.rs" "codex_test_function_registry" "golden-bytes";
     scan 156 "windows token/desktop/acl suites"
-      "windows-sandbox-rs/src/{token,desktop,acl}_tests.rs" "codex_testfn_registry" "platform-state";
+      "windows-sandbox-rs/src/{token,desktop,acl}_tests.rs" "codex_test_function_registry" "platform-state";
     scan 157 "helper manifest + support harness"
-      "windows-sandbox-rs/tests/helper_manifest.rs" "codex_testfn_registry" "platform-state";
+      "windows-sandbox-rs/tests/helper_manifest.rs" "codex_test_function_registry" "platform-state";
     scan 158 "asset byte-length registry self-check"
       "occx/lib/sandbox/codex_embedded_assets.ml" "codex_embedded_assets" "golden-bytes";
     scan 159 "scan registry 120-159 uniqueness"
-      "occx/lib/sandbox/codex_testfn_registry.ml" "codex_testfn_registry" "golden-bytes";
+      "occx/lib/sandbox/codex_test_function_registry.ml" "codex_test_function_registry" "golden-bytes";
   ]
 
 let differential_round19_count =

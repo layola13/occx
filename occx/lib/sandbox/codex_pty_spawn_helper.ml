@@ -20,7 +20,7 @@
    ocaml_opencode_lib): spawn/pty vocabulary re-expressed from
    ococ lib/pty.ml + lib/pty_protocol.ml (opencode pty semantics,
    CONTRACT section 6); registry shape carried from
-   Codex_testfn_registry. ococ checked: no spawn-helper, pidfd
+   Codex_test_function_registry. ococ checked: no spawn-helper, pidfd
    group, or ConPTY attribute-list equivalent. *)
 
 (* ---- 1. utils/pty spawn_helper.rs ---- *)
@@ -561,214 +561,214 @@ let se id surface upstream module_ method_ command input expected =
 
 let differential_surfaces_round20 =
   [ se 160 "guardian root message role labeling"
-      "guardian-context/src/authorization.rs" "codex_guardian_context_tail"
+      "guardian-context/src/authorization.rs" "codex_guardian_context_preparation"
       "golden-bytes" "render_root_message(User \"a\\n\\nb\")"
       "user text with blank line" "\"user: a\\n\\nuser: b\\n\"";
     se 161 "guardian host notice fixed texts"
-      "guardian-context/src/authorization.rs" "codex_guardian_context_tail"
+      "guardian-context/src/authorization.rs" "codex_guardian_context_preparation"
       "golden-bytes" "render each Incomplete*/Scope variant" "9 variants"
       "byte-exact notice strings, scope outermost";
     se 162 "planned action sync/async/network framing"
-      "guardian-context/src/action.rs" "codex_guardian_context_tail"
+      "guardian-context/src/action.rs" "codex_guardian_context_preparation"
       "golden-bytes" "render_planned_action per kind x presentation"
       "command/network-trigger/network-bare/terminal + retry reason"
       "protected framing order, reason required, END marker";
     se 163 "mcp action admission ladder + preview search"
-      "guardian-context/src/action.rs" "codex_guardian_context_tail"
+      "guardian-context/src/action.rs" "codex_guardian_context_preparation"
       "golden-bytes" "for_mcp with shrinking max_entry_tokens"
       "oversized arguments, missing arguments field"
       "pretty->compact->preview retained bytes monotonic, else \
        EvidenceLimitExceeded planned_action";
     se 164 "trusted skills path budget skip-continue"
-      "guardian-context/src/trusted_skills.rs" "codex_guardian_context_tail"
+      "guardian-context/src/trusted_skills.rs" "codex_guardian_context_preparation"
       "golden-bytes" "render_paths with one oversized middle path"
       "paths around 768-token byte budget"
       "oversized skipped, later short path admitted, count exact";
     se 165 "trusted tool attestation JSON + truncation"
-      "guardian-context/src/trusted_tool.rs" "codex_guardian_context_tail"
+      "guardian-context/src/trusted_tool.rs" "codex_guardian_context_preparation"
       "golden-bytes" "attestation both sources, connector null/set"
       "user-config path vs plugin orchestrator"
       "prefix+scope+compact JSON, body capped 512 tokens";
     se 166 "verified answers completeness + order labels"
       "guardian-context/src/verified_answers.rs"
-      "codex_guardian_context_tail" "golden-bytes"
+      "codex_guardian_context_preparation" "golden-bytes"
       "render_verified_answers with one >3600-byte answer"
       "complete and incomplete contexts"
       "incomplete notice first, complete=false, labels outside budget";
     se 167 "retained instructions legacy vs modern labels"
       "guardian-context/src/retained_instructions.rs"
-      "codex_guardian_context_tail" "golden-bytes"
+      "codex_guardian_context_preparation" "golden-bytes"
       "scoped_order_labels legacy duplicate orders, board scope"
       "inherited/local/assistant mix"
       "legacy enumeration indices, inherited prefix, board keeps local \
        assistant only";
     se 168 "retained omission prune + availability notice"
       "guardian-context/src/retained_instructions.rs"
-      "codex_guardian_context_tail" "state-compare"
+      "codex_guardian_context_preparation" "state-compare"
       "prune_omission_notices across omission-state transitions"
       "previous vs current notice pairs, empty section"
       "drop only all-notice/framing, AVAILABILITY_CHANGED at index 1";
     se 169 "delivered instruction removal fixed vs elastic"
       "guardian-context/src/retained_instructions.rs"
-      "codex_guardian_context_tail" "state-compare"
+      "codex_guardian_context_preparation" "state-compare"
       "remove_delivered_instructions same id/revision, capped copy"
       "complete delivered source, incomplete candidate"
       "elastic removes, fixed keeps; truncation credit refunded";
     se 170 "native call framing + evidence output"
       "guardian-context/src/native_tool_call.rs"
-      "codex_guardian_context_tail" "golden-bytes"
+      "codex_guardian_context_preparation" "golden-bytes"
       "frame_native_agent_action send_message vs other"
       "planned_action FunctionCall section"
       "header text, inserted END section, evidence output fields";
     se 171 "encrypted subagent reply conversion"
-      "guardian-context/src/subagent_reply.rs" "codex_guardian_context_tail"
+      "guardian-context/src/subagent_reply.rs" "codex_guardian_context_preparation"
       "golden-bytes" "subagent_reply_output child/non-child authors"
       "amsg_ id, text+encrypted parts"
       "fco_ id, guardian/subagent_reply, first-part prefix, boundaries kept";
     se 172 "allocation section id table"
-      "guardian-context/src/allocation.rs" "codex_guardian_context_tail"
+      "guardian-context/src/allocation.rs" "codex_guardian_context_preparation"
       "golden-bytes" "allocation_section every id x retention"
       "transcript priorities + unknown id"
       "exact ElasticSection mapping, UnsupportedDelivery on unknown";
     se 173 "elastic quota growth + packing-gap refill"
-      "guardian-context/src/allocation.rs" "codex_guardian_context_tail"
+      "guardian-context/src/allocation.rs" "codex_guardian_context_preparation"
       "state-compare" "enforce_budget two sections, tight allowance"
       "minimums above/below remaining, pinned transcript proof"
       "headroom scaling, least-used refill, minimums_fit gate";
     se 174 "reserved elastic item ids"
-      "guardian-context/src/allocation.rs" "codex_guardian_context_tail"
+      "guardian-context/src/allocation.rs" "codex_guardian_context_preparation"
       "state-compare" "reserve+assign mixed delivery sections"
       "user/developer/message sequence, id-less items"
       "msg flush order, final msg, response_item_ids on exhaustion";
     se 175 "root handoff window selection"
       "guardian-context/src/preparation/root.rs"
-      "codex_guardian_context_tail" "golden-bytes"
+      "codex_guardian_context_preparation" "golden-bytes"
       "select_root_handoff_indices two boundaries"
       "ordered user/assistant/user-input mix"
       "newest 3 per boundary + latest 3 + all user/unordered";
     se 176 "root candidate preparation fixed vs elastic"
       "guardian-context/src/preparation/root.rs"
-      "codex_guardian_context_tail" "golden-bytes"
+      "codex_guardian_context_preparation" "golden-bytes"
       "prepare_root_candidates + select_root_context"
       "oversized user/answer, legacy duplicates, >16 messages"
       "900-token truncations, notice insertion order, legacy block first";
     se 177 "node repl suffix selection + markers"
       "guardian-context/src/preparation/repl.rs"
-      "codex_guardian_context_tail" "golden-bytes"
+      "codex_guardian_context_preparation" "golden-bytes"
       "render_inputs text and multimodal, duplicate image URLs"
       "responses over 32000 bytes, empty response"
       "newest suffix, omission marker variants, image dedup";
     se 178 "transcript image collect eviction"
-      "guardian-context/src/images.rs" "codex_guardian_context_tail"
+      "guardian-context/src/images.rs" "codex_guardian_context_preparation"
       "golden-bytes" "collect 6 images incl. one >8MiB, tool outputs off/on"
       "message/tool/repl sources" "oldest evicted, omitted_bytes exact, cap 4";
     se 179 "audio transcript collection gates"
       "guardian-context/src/audio_transcripts.rs"
-      "codex_guardian_context_tail" "golden-bytes"
+      "codex_guardian_context_preparation" "golden-bytes"
       "collect_audio_transcript all four variants"
       "missing tool text, whitespace text, tool outputs disabled"
       "kind labels with quoted ids, omission sentence, silence dropped";
     se 180 "async entry caps trusted tool/skills/reviews"
       "guardian-context/src/preparation/async_entries.rs"
-      "codex_guardian_context_tail" "state-compare"
+      "codex_guardian_context_preparation" "state-compare"
       "apply with caps below attestation/path/review sizes"
       "one oversized entry each" "omission records component/bytes, empty \
        skills section dropped";
     se 181 "elastic entry caps + verified answer replacement"
       "guardian-context/src/preparation/elastic.rs"
-      "codex_guardian_context_tail" "state-compare"
+      "codex_guardian_context_preparation" "state-compare"
       "prepare_elastic_entries sender/permissions/oversized answer"
       "protected, image, verified-answer items"
       "sender framing added, answer replaced by notice, source incomplete";
     se 182 "spawn helper init dispatch + registration"
-      "utils/pty/src/spawn_helper.rs" "codex_platform_spawn_tail"
+      "utils/pty/src/spawn_helper.rs" "codex_pty_spawn_helper"
       "state-compare" "init_spawn_helper arg vectors, empty argv + cmdline"
       "--codex-run-as-process-setup as arg1, missing trailing NUL"
       "dispatch vs register vs noop, HELPER_READY gate";
     se 183 "spawn helper env encoding + argv order"
-      "utils/pty/src/spawn_helper.rs" "codex_platform_spawn_tail"
+      "utils/pty/src/spawn_helper.rs" "codex_pty_spawn_helper"
       "policy-bytes" "spawn pipe/pty target with inherited fds"
       "env removals, embedded NUL, >8MiB env"
       "key=value NUL stream, argv order, E2BIG before resources";
     se 184 "spawn helper report protocol"
-      "utils/pty/src/spawn_helper.rs" "codex_platform_spawn_tail"
+      "utils/pty/src/spawn_helper.rs" "codex_pty_spawn_helper"
       "state-compare" "helper exits empty/1-byte/5-byte/garbage report"
       "loader failure, setup errno, exec ack"
       "empty falls back after kill+reap, errno preferred, invalid wording";
     se 185 "spawn helper main validation + exit 127"
-      "utils/pty/src/spawn_helper_main.rs" "codex_platform_spawn_tail"
+      "utils/pty/src/spawn_helper_main.rs" "codex_pty_spawn_helper"
       "state-compare" "dispatch with bad fd/pid/setup/fd-list/env entry"
       "fd<=2, pid 0, unknown setup, env without ="
       "silent 127, prefix+errno report, no diagnostics";
     se 186 "spawn helper setup order pipe vs pty"
-      "utils/pty/src/spawn_helper_main.rs" "codex_platform_spawn_tail"
+      "utils/pty/src/spawn_helper_main.rs" "codex_pty_spawn_helper"
       "state-compare" "dispatch pipe and pty targets"
       "control fd cloexec, preserved fds"
       "detach+pdeath vs terminal configure, env applied before prefix";
     se 187 "linux fd close_range gap walk"
-      "utils/pty/src/linux_fds.rs" "codex_platform_spawn_tail"
+      "utils/pty/src/linux_fds.rs" "codex_pty_spawn_helper"
       "seccomp-behavior" "close_inherited_fds_except unsorted keep-list"
       "preserved [9,4,4], stdio only"
       "gap ranges exact, kept flags untouched, CLOEXEC not close";
     se 188 "linux fd proc fallback getdents parse"
-      "utils/pty/src/linux_fds.rs" "codex_platform_spawn_tail"
+      "utils/pty/src/linux_fds.rs" "codex_pty_spawn_helper"
       "state-compare" "close_range rejected by seccomp, /proc/self/fd scan"
       "EINTR, short record, non-numeric names"
       "mark_cloexec per fd, abort on bad length, launch proceeds";
     se 189 "pidfd process-group termination"
-      "utils/pty/src/linux_process_group.rs" "codex_platform_spawn_tail"
+      "utils/pty/src/linux_process_group.rs" "codex_pty_spawn_helper"
       "state-compare" "try_terminate_process_group_via_pidfd grace expiry"
       "old kernel probe failure, ESRCH races, missing leader"
       "Ok(false) only fallback, SIGTERM->grace->SIGKILL->1s";
     se 190 "pty unix io reader/writer + VEOF close"
-      "utils/pty/src/unix_io.rs" "codex_platform_spawn_tail"
+      "utils/pty/src/unix_io.rs" "codex_pty_spawn_helper"
       "state-compare" "PtyIo spawn, close stdin both behaviors"
       "slave close EIO, VEOF 0 and ^D, no IO driver"
       "reader ends, newline+VEOF written, runtime wording";
     se 191 "conpty attribute list job/pseudoconsole"
-      "utils/pty/src/win/procthreadattr.rs" "codex_platform_spawn_tail"
+      "utils/pty/src/win/procthreadattr.rs" "codex_pty_spawn_helper"
       "platform-state" "with_capacity + set_pty + set_job on Windows"
       "job nesting forbidden by parent job"
       "attribute values 0x2000D/0x20016, spawn fails uncontained never runs";
     se 192 "windows daemon peer authentication"
-      "uds/src/windows_peer.rs" "codex_platform_spawn_tail"
+      "uds/src/windows_peer.rs" "codex_pty_spawn_helper"
       "platform-state" "ensure_non_elevated_peer elevated/other-user peer"
       "pid 0, ioctl failure" "PermissionDenied wordings, same-user+elevation \
        both required";
     se 193 "windows private socket path validation"
-      "uds/src/windows_socket_validation.rs" "codex_platform_spawn_tail"
+      "uds/src/windows_socket_validation.rs" "codex_pty_spawn_helper"
       "platform-state" "validate_private_socket_path reparse-point dir"
       "relative path, missing parent/name"
       "InvalidInput, guard handle retained, ACL never repaired";
     se 194 "bazel sandboxing/linux compile data"
       "sandboxing/BUILD.bazel + linux-sandbox/BUILD.bazel"
-      "codex_platform_spawn_tail" "policy-bytes"
+      "codex_pty_spawn_helper" "policy-bytes"
       "bazel build sandboxing linux-sandbox targets"
       "sbpl compile_data, bwrap sha256 env select"
       "no-sandbox test tag, managed-tcp test data linux-x86_64 only";
     se 195 "bazel windows manifest link contract"
-      "windows-sandbox-rs/BUILD.bazel" "codex_platform_spawn_tail"
+      "windows-sandbox-rs/BUILD.bazel" "codex_pty_spawn_helper"
       "policy-bytes" "bazel build setup helper gnullvm and msvc"
       "manifest resource genrule" "asInvoker only on setup helper, \
        build.rs disabled, release binaries windows-only";
     se 196 "bazel bwrap ffi + sha256 env"
-      "bwrap/BUILD.bazel" "codex_platform_spawn_tail" "policy-bytes"
+      "bwrap/BUILD.bazel" "codex_pty_spawn_helper" "policy-bytes"
       "bazel build bwrap optimized and default"
       "vendored sources, libcap" "-Dmain=bwrap_main, strip symbols, \
        CODEX_BWRAP_SHA256 visibility linux-sandbox only";
     se 197 "bazel remaining crate targets"
       "execpolicy/mxc-sandbox/shell-command/arg0/windows-sandbox-service \
-       BUILD.bazel" "codex_platform_spawn_tail" "policy-bytes"
+       BUILD.bazel" "codex_pty_spawn_helper" "policy-bytes"
       "bazel query crate names + compile_data"
       "powershell assets, removal.ps1, support manual tag"
       "crate_name table exact, windows-only binary tests";
     se 198 "guardian tail constants registry"
-      "guardian-context/src (round-20 files)" "codex_guardian_context_tail"
+      "guardian-context/src (round-20 files)" "codex_guardian_context_preparation"
       "golden-bytes" "round20_guardian_tail_hold"
       "768/512/900/16/3/4/8MiB/32000 caps" "all caps byte-exact";
     se 199 "scan registry 160-199 uniqueness"
-      "occx/lib/sandbox/codex_platform_spawn_tail.ml"
-      "codex_platform_spawn_tail" "golden-bytes"
+      "occx/lib/sandbox/codex_pty_spawn_helper.ml"
+      "codex_pty_spawn_helper" "golden-bytes"
       "differential_round20_ids_unique" "40 entries"
       "ids 160..199 contiguous, command/input/expected nonempty" ]
 

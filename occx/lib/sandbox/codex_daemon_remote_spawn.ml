@@ -33,7 +33,7 @@
    - codex-rs/linux-sandbox/src/daemon_mounts.rs (DaemonMasks::
      inspect cache, MountInputs::read fdinfo->statx mount-id
      fallback, has_single_mount_path; check_mounts itself is
-     transcribed in Codex_linux_mounts_extra)
+     transcribed in Codex_linux_helper_mounts)
    - codex-rs/sandboxing/src/seatbelt_daemon.rs +
      seatbelt_daemon_socket_tests.rs (protection policy emitted
      after all grants incl. extra_allow_unix_sockets)
@@ -49,10 +49,10 @@
 
    Reuse (iron rule, copy-style; occx does not link
    ocaml_opencode_lib): daemon_check_mounts / mount_path /
-   socket_filesystem from Codex_linux_mounts_extra unchanged,
+   socket_filesystem from Codex_linux_helper_mounts unchanged,
    host_platform / first_failure from Codex_platform_host,
-   helper_arm from Codex_live_spawn_wiring, golden_compare /
-   arg0_temp_home_golden from Codex_live_interpreter,
+   helper_arm from Codex_platform_spawn_pipeline, golden_compare /
+   arg0_temp_home_golden from Codex_sandbox_effect_interpreter,
    managed_proxy_routing_for_windows_sandbox /
    executor_managed_proxy_routing from Codex_seatbelt_windows,
    hash_path (FNV-1a 64) from Codex_synthetic_registry.
@@ -62,10 +62,10 @@
    section 6); no ococ body is carried over, and no physical
    ococ equivalent exists for these surfaces. *)
 
-module M = Codex_linux_mounts_extra
+module M = Codex_linux_helper_mounts
 module H = Codex_platform_host
-module L = Codex_live_spawn_wiring
-module I = Codex_live_interpreter
+module L = Codex_platform_spawn_pipeline
+module I = Codex_sandbox_effect_interpreter
 module W = Codex_seatbelt_windows
 module R = Codex_synthetic_registry
 
@@ -193,7 +193,7 @@ let daemon_consumers =
 (* ================================================================= *)
 
 (* Complete inputs to alias discovery. Only the pure mount-table
-   walk can be reused (check_mounts, Codex_linux_mounts_extra).
+   walk can be reused (check_mounts, Codex_linux_helper_mounts).
    MountInputs derives PartialEq over ALL fields, mountinfo raw
    bytes included: any mount anywhere on the host changes the
    bytes and therefore busts the cache, even if the alias set
@@ -440,7 +440,7 @@ let has_single_mount_path_decision ~inputs =
       | Error msg -> Error msg)
 
 (* check_mounts error taxonomy recap (body in
-   Codex_linux_mounts_extra): the generic invalid wording is
+   Codex_linux_helper_mounts): the generic invalid wording is
    io::Error::other (kind Other); the unsupported-alias wording
    is PermissionDenied and names the destination. Both are
    fail-closed: no mask set is returned on either. *)
@@ -1473,7 +1473,7 @@ let pretty_assertions_semantics =
 
 (* Golden wordings pinned by the daemon/remote test suites
    (expectation literals, transcribed for byte comparison via
-   Codex_live_interpreter.golden_compare): *)
+   Codex_sandbox_effect_interpreter.golden_compare): *)
 let daemon_remote_golden_wordings =
   [ daemon_unsafe_wording;
     M.daemon_mounts_invalid;

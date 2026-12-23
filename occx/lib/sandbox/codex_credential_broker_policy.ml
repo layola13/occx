@@ -1,0 +1,1521 @@
+(* Credential broker destination, provider, replacement and JWT
+   grant policy (sandbox side). Transcription only: no credential
+   is read, no header is sent, no refresh runs. 12h hard rule to
+   2026-12-24 07:36 CST.
+
+   Upstream files (codex 52baeae) no earlier sandbox module
+   named: network-proxy/src/credential_broker/destination.rs
+   (195), providers.rs (215), providers/github.rs (171),
+   providers/openai.rs (95), replacement.rs (155),
+   file_routes.rs (192), context_text.rs (330),
+   context_text/process_output.rs (178), configured.rs (611,
+   bounds + environment-key + auth-method surfaces),
+   registry.rs (473, builtin-shape + selection order surfaces),
+   matching.rs (548, operational-path surface), jwt_grant.rs
+   (241), jwt_presentation.rs (235). The live broker table,
+   regex engine and refresh executor stay with the network-proxy
+   track (OCCX-054/067); every pure decision they consult is
+   pinned here. Credential values never enter this module:
+   callers pass already-resolved strings exactly as upstream's
+   trust boundary does, and dummy shaping takes its random
+   filler from the caller (upstream draws it from rand).
+
+   Reuse (copy-style; occx does not link ocaml_opencode_lib):
+   normalize_host from Codex_domain_matcher,
+   is_safe_for_authorization from
+   Codex_network_proxy_request_policy, is_loopback_host /
+   is_default_proxy_bypass_host from Codex_seccomp_domain_policy,
+   sha256_hex from Codex_linux_helper_mounts. ococ checked: no
+   credential-broker equivalent (sqrequest carries opencode
+   transport semantics, CONTRACT section 6).
+   Verbatim-copy registration: provider prefixes, env var names,
+   host lists, bounds and error wordings below are copied 1:1
+   from upstream; no secret value is copied. *)
+
+(* ---- 0. shared helpers ---- *)
+
+let starts_with ~prefix s =
+  String.length s >= String.length prefix
+  && String.sub s 0 (String.length prefix) = prefix
+
+let ends_with ~suffix s =
+  String.length s >= String.length suffix
+  && String.sub s (String.length s - String.length suffix)
+       (String.length suffix)
+     = suffix
+
+let contains_sub s sub =
+  let n = String.length s and m = String.length sub in
+  if m = 0 then true
+  else
+    let rec go i =
+      i + m <= n && (String.sub s i m = sub || go (i + 1))
+    in
+    go 0
+
+let contains_char s c =
+  let rec go i = i < String.length s && (s.[i] = c || go (i + 1)) in
+  go 0
+
+let trim s =
+  let n = String.length s in
+  let rec lo i =
+    if i < n && (s.[i] = ' ' || s.[i] = '\t' || s.[i] = '\n'
+                 || s.[i] = '\r')
+    then lo (i + 1) else i
+  in
+  let rec hi i =
+    if i > 0 && (s.[i - 1] = ' ' || s.[i - 1] = '\t'
+                 || s.[i - 1] = '\n' || s.[i - 1] = '\r')
+    then hi (i - 1) else i
+  in
+  let a = lo 0 and b = hi n in
+  if b <= a then "" else String.sub s a (b - a)
+
+let lower = String.lowercase_ascii
+
+let split_once s sep =
+  let n = String.length s and m = String.length sep in
+  let rec go i =
+    if i + m > n then None
+    else if String.sub s i m = sep then
+      Some (String.sub s 0 i, String.sub s (i + m) (n - i - m))
+    else go (i + 1)
+  in
+  if m = 0 then None else go 0
+
+let is_ascii_graphic c = c >= '!' && c <= '~'
+
+(* base64 STANDARD + URL_SAFE_NO_PAD (base64 crate engines used
+   by github.rs Basic translation and jwt_presentation.rs). *)
+let b64_alphabet_std =
+  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+let b64_alphabet_url =
+  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+
+let b64_encode_with alphabet ~pad s =
+  let n = String.length s in
+  let buf = Buffer.create ((n + 2) / 3 * 4) in
+  let rec go i =
+    if i < n then begin
+      let b0 = Char.code s.[i] in
+      let b1 = if i + 1 < n then Char.code s.[i + 1] else 0 in
+      let b2 = if i + 2 < n then Char.code s.[i + 2] else 0 in
+      Buffer.add_char buf alphabet.[b0 lsr 2];
+      Buffer.add_char buf alphabet.[((b0 land 3) lsl 4) lor (b1 lsr 4)];
+      if i + 1 < n then
+        Buffer.add_char buf
+          alphabet.[((b1 land 15) lsl 2) lor (b2 lsr 6)]
+      else if pad then Buffer.add_char buf '=';
+      if i + 2 < n then Buffer.add_char buf alphabet.[b2 land 63]
+      else if pad then Buffer.add_char buf '=';
+      go (i + 3)
+    end
+  in
+  go 0;
+  Buffer.contents buf
+
+let b64_encode_standard s = b64_encode_with b64_alphabet_std ~pad:true s
+let b64_encode_url_no_pad s = b64_encode_with b64_alphabet_url ~pad:false s
+
+let b64_decode_with alphabet ~pad_required s =
+  let value_of c =
+    let rec go i =
+      if i >= 64 then None
+      else if alphabet.[i] = c then Some i
+      else go (i + 1)
+    in
+    go 0
+  in
+  let n = String.length s in
+  let body =
+    if pad_required then s
+    else s
+  in
+  let stripped =
+    let rec hi i = if i > 0 && body.[i - 1] = '=' then hi (i - 1) else i in
+    String.sub body 0 (hi n)
+  in
+  let m = String.length stripped in
+  if m mod 4 = 1 then None
+  else if pad_required && n mod 4 <> 0 then None
+  else begin
+    let buf = Buffer.create (m * 3 / 4 + 3) in
+    let rec go i acc bits =
+      if i >= m then Some (Buffer.contents buf)
+      else
+        match value_of stripped.[i] with
+        | None -> None
+        | Some v ->
+            let acc = (acc lsl 6) lor v and bits = bits + 6 in
+            if bits >= 8 then begin
+              let bits = bits - 8 in
+              Buffer.add_char buf (Char.chr ((acc lsr bits) land 255));
+              go (i + 1) (acc land ((1 lsl bits) - 1)) bits
+            end else go (i + 1) acc bits
+    in
+    go 0 0 0
+  end
+
+let b64_decode_standard s =
+  b64_decode_with b64_alphabet_std ~pad_required:true s
+
+let b64_decode_url_no_pad s =
+  if contains_char s '=' then None
+  else b64_decode_with b64_alphabet_url ~pad_required:false s
+
+(* ---- 1. credential_broker/destination.rs ---- *)
+
+type destination_scheme = Destination_http | Destination_https
+
+let destination_scheme_as_str = function
+  | Destination_http -> "http"
+  | Destination_https -> "https"
+
+let destination_scheme_default_port = function
+  | Destination_http -> 80
+  | Destination_https -> 443
+
+type credential_destination = {
+  dest_scheme : destination_scheme;
+  dest_host : string;
+  dest_wildcard : bool;
+  dest_port : int;
+  dest_path_prefix : string;
+}
+
+(* Authority split mirroring the Url::parse surface upstream
+   relies on: userinfo/query/fragment refusal, host extraction,
+   explicit port, path defaulting to "/". *)
+let parse_authority authority =
+  if contains_char authority '@' then
+    Error
+      "credential destination cannot include user information, a \
+       query, or a fragment"
+  else if contains_char authority '?' || contains_char authority '#'
+  then
+    Error
+      "credential destination cannot include user information, a \
+       query, or a fragment"
+  else
+    let hostport, path =
+      match String.index_opt authority '/' with
+      | None -> (authority, "/")
+      | Some i ->
+          ( String.sub authority 0 i,
+            String.sub authority i (String.length authority - i) )
+    in
+    let host, port =
+      if starts_with ~prefix:"[" hostport then
+        match String.index_opt hostport ']' with
+        | None -> (hostport, None)
+        | Some j ->
+            let rest =
+              String.sub hostport (j + 1)
+                (String.length hostport - j - 1)
+            in
+            if rest = "" then (String.sub hostport 0 (j + 1), None)
+            else if starts_with ~prefix:":" rest then
+              ( String.sub hostport 0 (j + 1),
+                int_of_string_opt
+                  (String.sub rest 1 (String.length rest - 1)) )
+            else (hostport, None)
+      else
+        match split_once hostport ":" with
+        | Some (h, p) -> (h, int_of_string_opt p)
+        | None -> (hostport, None)
+    in
+    Ok (host, port, path)
+
+let parse_credential_destination value =
+  let value = trim value in
+  let explicit_scheme, authority =
+    match split_once value "://" with
+    | Some (scheme, rest) -> (Some scheme, rest)
+    | None -> (None, value)
+  in
+  let wildcard, authority =
+    if starts_with ~prefix:"*." authority then
+      (true, String.sub authority 2 (String.length authority - 2))
+    else (false, authority)
+  in
+  match parse_authority authority with
+  | Error _ as e -> e
+  | Ok (raw_host, explicit_port, path) ->
+      if raw_host = "" then
+        Error "credential destination has no hostname"
+      else
+        let host = Codex_domain_matcher.normalize_host raw_host in
+        if host = "" || contains_char host '*' || contains_char host '/'
+        then
+          Error
+            "credential destination must have an exact hostname or \
+             scoped wildcard"
+        else
+          let loopback =
+            (not wildcard)
+            && Codex_seccomp_domain_policy.is_loopback_host host
+          in
+          let scheme_result =
+            match explicit_scheme with
+            | None ->
+                Ok
+                  (if loopback then Destination_http
+                   else Destination_https)
+            | Some scheme when lower scheme = "https" ->
+                Ok Destination_https
+            | Some scheme when lower scheme = "http" && loopback ->
+                Ok Destination_http
+            | Some _ ->
+                Error
+                  "credential destination must use HTTPS unless it \
+                   targets loopback over HTTP"
+          in
+          (match scheme_result with
+           | Error _ as e -> e
+           | Ok scheme ->
+               Ok
+                 {
+                   dest_scheme = scheme;
+                   dest_host = host;
+                   dest_wildcard = wildcard;
+                   dest_port =
+                     (match explicit_port with
+                      | Some p -> p
+                      | None -> destination_scheme_default_port scheme);
+                   dest_path_prefix = path;
+                 })
+
+(* parse_file_route: exact HTTPS origins + optional path prefix,
+   2048-byte bound, no wildcard/percent/userinfo/query/fragment/
+   backslash/control/whitespace, raw path must equal the parsed
+   path prefix and be authorization-safe. *)
+let parse_credential_file_route value =
+  if String.length value > 2048 then
+    Error "credential file route exceeds size limit"
+  else if not (starts_with ~prefix:"https://" value) then
+    Error "credential file routes require HTTPS"
+  else
+    let authority_and_path =
+      String.sub value 8 (String.length value - 8)
+    in
+    let authority =
+      match String.index_opt authority_and_path '/' with
+      | None -> authority_and_path
+      | Some i -> String.sub authority_and_path 0 i
+    in
+    let bad_char c =
+      c = '*' || c = '%' || c = '@'
+    in
+    let any_bad s =
+      let rec go i =
+        i < String.length s
+        && (bad_char s.[i] || go (i + 1))
+      in
+      go 0
+    in
+    let any_control_or_space s =
+      let rec go i =
+        i < String.length s
+        && ((s.[i] <= ' ' || s.[i] = '\127') || go (i + 1))
+      in
+      go 0
+    in
+    if
+      authority = "" || any_bad authority
+      || contains_char authority_and_path '?'
+      || contains_char authority_and_path '#'
+      || contains_char authority_and_path '\\'
+      || any_control_or_space authority_and_path
+    then Error "invalid credential file route"
+    else
+      match parse_credential_destination value with
+      | Error _ -> Error "invalid credential file route"
+      | Ok route ->
+          let raw_path =
+            if starts_with ~prefix:authority authority_and_path then
+              String.sub authority_and_path (String.length authority)
+                (String.length authority_and_path
+                 - String.length authority)
+            else ""
+          in
+          if
+            (raw_path = "" || raw_path = route.dest_path_prefix)
+            && Codex_network_proxy_request_policy
+                 .is_safe_for_authorization raw_path
+          then Ok route
+          else Error "ambiguous credential file route path"
+
+let destination_is_wildcard dest = dest.dest_wildcard
+
+let destination_bypasses_proxy_with_local_binding dest =
+  ((not dest.dest_wildcard)
+   || Codex_seccomp_domain_policy.numeric_host_address dest.dest_host
+      = None)
+  && Codex_seccomp_domain_policy.is_default_proxy_bypass_host
+       dest.dest_host
+
+let destination_matches_hostname dest host =
+  if dest.dest_wildcard then
+    ends_with ~suffix:dest.dest_host host
+    && String.length host > String.length dest.dest_host
+    && host.[String.length host - String.length dest.dest_host - 1]
+       = '.'
+  else host = dest.dest_host
+
+let destination_matches_host dest host port =
+  dest.dest_port = port && destination_matches_hostname dest host
+
+let destination_requires_mitm dest host port =
+  dest.dest_scheme = Destination_https
+  && destination_matches_host dest host port
+
+let destination_requires_http_interception dest host port =
+  dest.dest_scheme = Destination_http
+  && destination_matches_host dest host port
+
+type request_url = {
+  req_scheme : string;
+  req_port : int option;
+  req_path : string;
+}
+
+let destination_matches_request dest host request =
+  match request with
+  | None -> false
+  | Some req ->
+      req.req_scheme = destination_scheme_as_str dest.dest_scheme
+      && destination_matches_host dest host
+           (match req.req_port with
+            | Some p -> p
+            | None ->
+                destination_scheme_default_port dest.dest_scheme)
+      && Codex_network_proxy_request_policy.is_safe_for_authorization
+           req.req_path
+      && (dest.dest_path_prefix = "/"
+          || req.req_path = dest.dest_path_prefix
+          || (starts_with ~prefix:dest.dest_path_prefix req.req_path
+              && (ends_with ~suffix:"/" dest.dest_path_prefix
+                  || (String.length req.req_path
+                      > String.length dest.dest_path_prefix
+                      && req.req_path
+                           .[String.length dest.dest_path_prefix]
+                         = '/'))))
+
+(* ---- 2. credential_broker/providers.rs ---- *)
+
+type credential_host_binding =
+  | Exact_host of string
+  | Exact_hosts of string list
+  | Host_pattern of string list * string list
+  | Configured_hosts of credential_destination list
+
+let binding_bypasses_proxy_with_local_binding = function
+  | Exact_host host ->
+      Codex_seccomp_domain_policy.is_default_proxy_bypass_host host
+  | Exact_hosts hosts | Host_pattern (hosts, _) ->
+      List.exists
+        Codex_seccomp_domain_policy.is_default_proxy_bypass_host hosts
+  | Configured_hosts destinations ->
+      List.exists destination_bypasses_proxy_with_local_binding
+        destinations
+
+let binding_matches_host binding host port =
+  match binding with
+  | Exact_host expected -> host = expected
+  | Exact_hosts expected -> List.mem host expected
+  | Host_pattern (exact_hosts, suffixes) ->
+      List.mem host exact_hosts
+      || List.exists (fun suffix -> ends_with ~suffix host) suffixes
+  | Configured_hosts destinations ->
+      List.exists
+        (fun dest -> destination_matches_host dest host port)
+        destinations
+
+(* Hooks apply regardless of destination port/path. *)
+let binding_matches_hostname binding host =
+  match binding with
+  | Configured_hosts destinations ->
+      List.exists
+        (fun dest -> destination_matches_hostname dest host)
+        destinations
+  | Exact_host _ | Exact_hosts _ | Host_pattern _ ->
+      binding_matches_host binding host 443
+
+let binding_requires_mitm binding host port =
+  match binding with
+  | Configured_hosts destinations ->
+      List.exists
+        (fun dest -> destination_requires_mitm dest host port)
+        destinations
+  | Exact_host _ | Exact_hosts _ | Host_pattern _ ->
+      binding_matches_host binding host port
+
+let binding_matches_request binding host request =
+  match binding with
+  | Configured_hosts destinations ->
+      List.exists
+        (fun dest -> destination_matches_request dest host request)
+        destinations
+  | Exact_host _ | Exact_hosts _ | Host_pattern _ ->
+      (match request with
+       | None -> true
+       | Some req -> req.req_scheme = "https")
+      && binding_matches_host binding host
+           (match request with
+            | Some { req_port = Some p; _ } -> p
+            | _ -> 443)
+
+type credential_provider = {
+  provider_name : string;
+  context_env_vars : string list;
+  credential_prefixes : string list;
+  ignored_credential_prefixes : string list;
+  credential_watermark : string option;
+  minimum_credential_len : int;
+  source_env_vars : string list list;
+  source_binding_env_vars : string list list;
+  reset_on_configuration_change : bool;
+}
+
+(* providers/github.rs PROVIDER table, verbatim. *)
+let github_provider =
+  {
+    provider_name = "github";
+    context_env_vars = [ "GH_HOST" ];
+    credential_prefixes =
+      [ "github_pat_"; "ghp_"; "gho_"; "ghu_"; "ghs_"; "ghr_" ];
+    ignored_credential_prefixes = [];
+    credential_watermark = None;
+    minimum_credential_len = 40;
+    source_env_vars =
+      [
+        [ "GH_TOKEN"; "GITHUB_TOKEN" ];
+        [ "GH_ENTERPRISE_TOKEN"; "GITHUB_ENTERPRISE_TOKEN" ];
+      ];
+    source_binding_env_vars = [ []; [ "GH_HOST" ] ];
+    reset_on_configuration_change = false;
+  }
+
+let github_cloud_hosts =
+  [ "api.github.com"; "github.com"; "uploads.github.com" ]
+
+let github_cloud_host_suffixes = [ ".ghe.com" ]
+
+let github_cloud_host host =
+  List.mem host github_cloud_hosts
+  || List.exists
+       (fun suffix -> ends_with ~suffix host)
+       github_cloud_host_suffixes
+
+let github_cloud_binding =
+  Host_pattern (github_cloud_hosts, github_cloud_host_suffixes)
+
+(* providers/openai.rs PROVIDER table, verbatim. *)
+let openai_provider =
+  {
+    provider_name = "openai";
+    context_env_vars = [ "OPENAI_BASE_URL" ];
+    credential_prefixes =
+      [ "sk-proj-"; "sk-svcacct-"; "sk-admin-"; "sk-" ];
+    ignored_credential_prefixes = [ "sk-ant-"; "sk-or-" ];
+    credential_watermark = Some "T3BlbkFJ";
+    minimum_credential_len = 51;
+    source_env_vars = [ [ "OPENAI_API_KEY" ] ];
+    source_binding_env_vars = [ [ "OPENAI_BASE_URL" ] ];
+    reset_on_configuration_change = true;
+  }
+
+let openai_api_host = "api.openai.com"
+
+(* CREDENTIAL_PROVIDERS order: github, then openai. *)
+let credential_providers = [ github_provider; openai_provider ]
+
+let credential_env_keys =
+  List.concat_map
+    (fun provider -> List.concat provider.source_env_vars)
+    credential_providers
+
+let env_key_matches brokered key =
+  brokered = key || lower brokered = lower key
+
+let credential_context_env_keys brokered_keys =
+  credential_providers
+  |> List.filter (fun provider ->
+         List.exists
+           (fun env_vars ->
+             List.exists
+               (fun key ->
+                 List.exists
+                   (fun brokered -> env_key_matches brokered key)
+                   brokered_keys)
+               env_vars)
+           provider.source_env_vars)
+  |> List.concat_map (fun provider -> provider.context_env_vars)
+
+let credential_binding_env_keys brokered_keys =
+  credential_providers
+  |> List.concat_map (fun provider ->
+         List.combine provider.source_env_vars
+           provider.source_binding_env_vars)
+  |> List.filter (fun (env_vars, _) ->
+         List.exists
+           (fun key ->
+             List.exists
+               (fun brokered -> env_key_matches brokered key)
+               brokered_keys)
+           env_vars)
+  |> List.concat_map snd
+
+(* shaped_dummy_value: "{prefix}masked" + alphanumerics, target
+   max(real, minimum, marker+22) -- over 128 bits after marker.
+   Filler is caller-supplied (upstream: rand over
+   DUMMY_ALPHANUMERIC); shape is pinned, randomness is not. *)
+let dummy_alphanumeric =
+  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+
+let shaped_dummy_target_len ~real_len ~prefix ~minimum_len =
+  max real_len (max minimum_len (String.length prefix + 6 + 22))
+
+let shaped_dummy_value ~real_value ~prefix ~minimum_len ~filler =
+  let marker = prefix ^ "masked" in
+  let target =
+    shaped_dummy_target_len ~real_len:(String.length real_value)
+      ~prefix ~minimum_len
+  in
+  let need = target - String.length marker in
+  let rec take i acc =
+    if i >= need then acc
+    else
+      let c =
+        if String.length filler = 0 then 'A'
+        else filler.[i mod String.length filler]
+      in
+      take (i + 1) (acc ^ String.make 1 c)
+  in
+  marker ^ take 0 ""
+
+let github_token_prefix value =
+  match
+    List.find_opt
+      (fun prefix -> starts_with ~prefix value)
+      github_provider.credential_prefixes
+  with
+  | Some prefix -> prefix
+  | None -> "ghp_"
+
+let openai_api_key_prefix value =
+  match
+    List.find_opt
+      (fun prefix -> starts_with ~prefix value)
+      openai_provider.credential_prefixes
+  with
+  | Some prefix -> prefix
+  | None -> "sk-"
+
+(* github_host_hint: GH_HOST must be a bare authority; optional
+   :port must parse as u16; result normalized. *)
+let github_host_hint value =
+  let value = trim value in
+  if
+    value = ""
+    || List.exists (contains_char value) [ '/'; '\\'; '@'; '?'; '#'; '*' ]
+  then None
+  else
+    let host_part, port_part =
+      if starts_with ~prefix:"[" value then
+        match String.index_opt value ']' with
+        | Some j ->
+            ( String.sub value 1 (j - 1),
+              String.sub value (j + 1) (String.length value - j - 1) )
+        | None -> (value, "")
+      else
+        match split_once value ":" with
+        | Some (h, p) -> (h, ":" ^ p)
+        | None -> (value, "")
+    in
+    let port_ok =
+      port_part = ""
+      || (starts_with ~prefix:":" port_part
+          &&
+          match
+            int_of_string_opt
+              (String.sub port_part 1 (String.length port_part - 1))
+          with
+          | Some p -> p >= 0 && p <= 65535
+          | None -> false)
+    in
+    if not port_ok then None
+    else
+      let host = Codex_domain_matcher.normalize_host host_part in
+      if host = "" then None else Some host
+
+let github_enterprise_binding env_host =
+  match env_host with
+  | Some value ->
+      (match github_host_hint value with
+       | Some host when not (github_cloud_host host) ->
+           Some (Exact_host host)
+       | _ -> None)
+  | None -> None
+
+let github_enterprise_invalidates env_host =
+  match env_host with
+  | None -> false
+  | Some value ->
+      (match github_host_hint value with
+       | None -> true
+       | Some host -> github_cloud_host host)
+
+(* openai host_binding: api.openai.com first, then configured /
+   trusted OPENAI_BASE_URL hosts, deduplicated in order. *)
+let openai_host_binding ~configured_host ~trusted_base_url_host =
+  let hosts = ref [ openai_api_host ] in
+  List.iter
+    (fun host ->
+      if not (List.mem host !hosts) then hosts := !hosts @ [ host ])
+    (List.filter_map
+       (fun x -> x)
+       [ configured_host; trusted_base_url_host ]);
+  match !hosts with
+  | [ host ] -> Exact_host host
+  | hosts -> Exact_hosts hosts
+
+(* Header translation. Header values must be visible ASCII
+   (HeaderValue::from_str); invalid replacement yields None. *)
+let header_value_valid value =
+  let rec go i =
+    i >= String.length value
+    || ((value.[i] = '\t' || (value.[i] >= ' ' && value.[i] <= '~'))
+        && go (i + 1))
+  in
+  go 0
+
+let bearer_header_value value =
+  let header = "Bearer " ^ value in
+  if header_value_valid header then Some header else None
+
+let openai_translate_request_header ~authorization ~expected ~replacement =
+  match authorization with
+  | Some header when contains_sub header expected ->
+      bearer_header_value replacement
+  | _ -> None
+
+(* github translate_request_header: Basic (whole value, or
+   username/password field), Bearer and Token schemes; scheme
+   spelling is preserved. *)
+let github_translate_request_header ~authorization ~expected ~replacement =
+  match authorization with
+  | None -> None
+  | Some header ->
+      (match split_once header " " with
+       | None -> None
+       | Some (scheme, raw_value) ->
+           let value = trim raw_value in
+           if lower scheme = "basic" then
+             match b64_decode_standard value with
+             | None -> None
+             | Some decoded ->
+                 let translated =
+                   if decoded = expected then Some replacement
+                   else
+                     match String.index_opt decoded ':' with
+                     | None -> None
+                     | Some sep ->
+                         let username = String.sub decoded 0 sep in
+                         let password =
+                           String.sub decoded (sep + 1)
+                             (String.length decoded - sep - 1)
+                         in
+                         if username <> expected && password <> expected
+                         then None
+                         else
+                           Some
+                             ((if username = expected then replacement
+                               else username)
+                              ^ ":"
+                              ^ if password = expected then replacement
+                                else password)
+                 in
+                 (match translated with
+                  | None -> None
+                  | Some text ->
+                      let header =
+                        scheme ^ " " ^ b64_encode_standard text
+                      in
+                      if header_value_valid header then Some header
+                      else None)
+           else if
+             (lower scheme = "bearer" || lower scheme = "token")
+             && value = expected
+           then
+             let header = scheme ^ " " ^ replacement in
+             if header_value_valid header then Some header else None
+           else None)
+
+(* translate_standard_request_header delegates to github. *)
+let translate_standard_request_header = github_translate_request_header
+
+(* ---- 3. credential_broker/replacement.rs ---- *)
+
+type replacement_span = {
+  span_start : int;
+  span_end : int;
+  span_value : string;
+  span_dummy : string option;
+}
+
+let replacements_masked text spans =
+  let masked = Bytes.of_string text in
+  List.iter
+    (fun span ->
+      for i = span.span_start to span.span_end - 1 do
+        if i >= 0 && i < Bytes.length masked then
+          Bytes.set masked i '\000'
+      done)
+    spans;
+  Bytes.to_string masked
+
+(* render: longest spans win overlaps, then left-to-right
+   splice; returns output plus (dummy, new range) pairs whose
+   range is not a natural value-match range (generated aliases
+   upstream records by digest). *)
+let replacements_render text spans ~natural_ranges =
+  if spans = [] then (text, false, [])
+  else
+    let by_length =
+      List.sort
+        (fun a b ->
+          compare (b.span_end - b.span_start)
+            (a.span_end - a.span_start))
+        spans
+    in
+    let selected =
+      List.fold_left
+        (fun acc span ->
+          if
+            List.exists
+              (fun kept ->
+                kept.span_start < span.span_end
+                && span.span_start < kept.span_end)
+              acc
+          then acc
+          else span :: acc)
+        [] by_length
+    in
+    let selected =
+      List.sort (fun a b -> compare a.span_start b.span_start) selected
+    in
+    let buf = Buffer.create (String.length text) in
+    let previous = ref 0 in
+    let dummies = ref [] in
+    List.iter
+      (fun span ->
+        Buffer.add_string buf
+          (String.sub text !previous (span.span_start - !previous));
+        let start = Buffer.length buf in
+        Buffer.add_string buf span.span_value;
+        (match span.span_dummy with
+         | Some dummy ->
+             dummies := (dummy, start, Buffer.length buf) :: !dummies
+         | None -> ());
+        previous := span.span_end)
+      selected;
+    Buffer.add_string buf
+      (String.sub text !previous (String.length text - !previous));
+    let output = Buffer.contents buf in
+    let generated =
+      List.filter
+        (fun (dummy, start, stop) ->
+          not (List.mem (start, stop) (natural_ranges output dummy)))
+        (List.rev !dummies)
+    in
+    (output, true, generated)
+
+type generated_alias = {
+  alias_digest_hex : string;
+  alias_len : int;
+  alias_range_start : int;
+  alias_range_end : int;
+}
+
+let generated_alias_of_output output range_start range_end =
+  {
+    alias_digest_hex = Codex_linux_helper_mounts.sha256_hex output;
+    alias_len = String.length output;
+    alias_range_start = range_start;
+    alias_range_end = range_end;
+  }
+
+(* generated_dummy_ranges: a dummy occurrence counts only when
+   some recorded alias context hashes to its digest. *)
+let generated_dummy_ranges ~dummy_value ~aliases text =
+  let n = String.length text and m = String.length dummy_value in
+  let rec occurrences i acc =
+    if i + m > n then List.rev acc
+    else if String.sub text i m = dummy_value then
+      occurrences (i + 1) (i :: acc)
+    else occurrences (i + 1) acc
+  in
+  List.filter_map
+    (fun start ->
+      let confirmed =
+        List.exists
+          (fun alias ->
+            let offset = start - alias.alias_range_start in
+            offset >= 0
+            && offset + alias.alias_len <= n
+            && Codex_linux_helper_mounts.sha256_hex
+                 (String.sub text offset alias.alias_len)
+               = alias.alias_digest_hex)
+          aliases
+      in
+      if confirmed then Some (start, start + m) else None)
+    (occurrences 0 [])
+
+(* replace_child_env_dummies decision: each credential's dummy
+   maps to its replacement; the replacement's own record (if
+   any) becomes the generated-alias owner. *)
+let child_env_replacement_plan ~credentials ~replacements =
+  List.map
+    (fun dummy ->
+      let replacement =
+        match List.assoc_opt dummy replacements with
+        | Some value -> value
+        | None -> dummy
+      in
+      let target =
+        if List.mem replacement credentials then Some replacement
+        else None
+      in
+      (dummy, replacement, target))
+    credentials
+
+(* ---- 4. credential_broker/file_routes.rs bounds ---- *)
+
+let max_credential_file_routes = 64
+let max_credential_file_route_bytes = 16 * 1024
+let max_credential_files_per_command = 64
+
+let credential_file_routes_admissible routes ~allow_local_binding =
+  if List.length routes > max_credential_file_routes then
+    Error "too many credential file routes"
+  else if
+    List.fold_left (fun acc route -> acc + String.length route) 0 routes
+    > max_credential_file_route_bytes
+  then Error "credential file routes exceed size limit"
+  else
+    let parsed =
+      List.fold_left
+        (fun acc route ->
+          match acc with
+          | Error _ as e -> e
+          | Ok list ->
+              (match parse_credential_file_route route with
+               | Ok dest -> Ok (dest :: list)
+               | Error _ as e -> e))
+        (Ok []) routes
+    in
+    (match parsed with
+     | Error _ as e -> e
+     | Ok destinations ->
+         if
+           allow_local_binding
+           && List.exists
+                destination_bypasses_proxy_with_local_binding
+                destinations
+         then Error "credential file destination bypasses the proxy"
+         else Ok (List.rev destinations))
+
+let credential_file_registration_admissible ~existing_files
+    ~existing_placeholders ~placeholders ~masked_present ~route_count =
+  if (not masked_present) || route_count = 0 then Ok false
+  else if existing_files >= max_credential_files_per_command then
+    Error "too many credential files for this command"
+  else if
+    List.exists
+      (fun placeholder -> List.mem placeholder existing_placeholders)
+      placeholders
+  then Error "duplicate credential file placeholder"
+  else Ok true
+
+(* ---- 5. context_text.rs / process_output.rs bounds ---- *)
+
+let max_context_field_bytes = 1 lsl 20
+let max_context_identities = 1024
+let max_context_matches = 1024
+let context_scan_budget_bytes = 64 lsl 20
+let captured_output_limit = max_context_field_bytes + 128
+
+type substitution = Redact_unmatched | Registered_values
+
+let free_of_registered_values_admissible ~credentials ~owners ~text_len =
+  let identities = (credentials * 2) + owners in
+  identities <= max_context_identities
+  && text_len <= max_context_field_bytes
+  && identities * text_len <= context_scan_budget_bytes
+
+let redact_blocks_admissible ~enabled ~block_lengths =
+  if (not enabled) || List.length block_lengths > max_context_matches
+  then None
+  else
+    let rec go len ends = function
+      | [] -> Some (List.rev ends)
+      | block :: rest ->
+          let len = len + block in
+          if len > max_context_field_bytes then None
+          else go len (len :: ends) rest
+    in
+    go 0 [] block_lengths
+
+type process_output_chunk =
+  | Stdout_chunk of string
+  | Stderr_chunk of string
+  | Omission_chunk of string
+
+type unmatched_credential = Redact | Withhold_output
+
+let unmatched_substitution = function
+  | Redact -> Redact_unmatched
+  | Withhold_output -> Registered_values
+
+(* CapturedOutput::from_iter: display is read order; adjacent
+   same-pipe ranges merge; omission belongs to neither pipe. *)
+let captured_output_of_chunks chunks =
+  let display = Buffer.create 256 in
+  let pipes = [| []; [] |] in
+  List.iter
+    (fun chunk ->
+      let pipe_index, bytes =
+        match chunk with
+        | Stdout_chunk bytes -> (Some 0, bytes)
+        | Stderr_chunk bytes -> (Some 1, bytes)
+        | Omission_chunk bytes -> (None, bytes)
+      in
+      let start = Buffer.length display in
+      Buffer.add_string display bytes;
+      match pipe_index with
+      | None -> ()
+      | Some index ->
+          let stop = Buffer.length display in
+          (match pipes.(index) with
+           | (_, last_end) :: rest when last_end = start ->
+               let last_start =
+                 match pipes.(index) with
+                 | (s, _) :: _ -> s
+                 | [] -> start
+               in
+               pipes.(index) <- (last_start, stop) :: rest
+           | _ ->
+               if bytes <> "" then
+                 pipes.(index) <- (start, stop) :: pipes.(index)))
+    chunks;
+  ( Buffer.contents display,
+    List.rev pipes.(0),
+    List.rev pipes.(1) )
+
+let captured_output_mask_admissible ~enabled ~display ~credentials
+    ~owners =
+  enabled
+  && String.length display <= captured_output_limit
+  && not (contains_char display '\000')
+  && credentials + owners <= max_context_identities
+
+(* ---- 6. configured.rs / registry.rs / matching.rs surfaces ---- *)
+
+let max_configured_regex_bytes = 2048
+let max_configured_regex_repeat = 64
+let max_dummy_attempts = 64
+let min_distinctive_credential_prefix_length = 4
+let max_dummy_value_bytes = 2048
+
+let valid_environment_key key =
+  String.length key > 0
+  && (key.[0] = '_'
+      || (key.[0] >= 'A' && key.[0] <= 'Z')
+      || (key.[0] >= 'a' && key.[0] <= 'z'))
+  &&
+  let rec go i =
+    i >= String.length key
+    || ((key.[i] = '_'
+         || (key.[i] >= 'A' && key.[i] <= 'Z')
+         || (key.[i] >= 'a' && key.[i] <= 'z')
+         || (key.[i] >= '0' && key.[i] <= '9'))
+        && go (i + 1))
+  in
+  go 1
+
+type credential_auth_method = Bearer_auth | Basic_auth | Header_auth
+
+(* auth_methods: empty config defaults to [Bearer]. *)
+let configured_auth_methods methods =
+  if methods = [] then [ Bearer_auth ] else methods
+
+(* is_builtin_shaped_credential shape gate (recognized-match
+   body stays with matching.rs owner; prefix+length pinned). *)
+let builtin_shaped_credential_shape value =
+  List.exists
+    (fun provider ->
+      String.length value >= provider.minimum_credential_len
+      && List.exists
+           (fun prefix -> starts_with ~prefix value)
+           provider.credential_prefixes
+      && not
+           (List.exists
+              (fun prefix -> starts_with ~prefix value)
+              provider.ignored_credential_prefixes))
+    credential_providers
+
+(* ---- 7. jwt_presentation.rs ---- *)
+
+let max_source_jwt_bytes = 16 * 1024
+let max_disclosed_claims = 8
+let max_claim_name_bytes = 128
+let max_claim_text_bytes = 256
+
+(* Minimal JSON object member scan: top-level "name": raw-value
+   pairs, duplicate keys rejected, private serde keys rejected.
+   Raw values keep upstream's duplicate/rounding discipline. *)
+let json_object_members text =
+  let n = String.length text in
+  let skip_ws i =
+    let rec go i =
+      if i < n && (text.[i] = ' ' || text.[i] = '\t'
+                   || text.[i] = '\n' || text.[i] = '\r')
+      then go (i + 1) else i
+    in
+    go i
+  in
+  let scan_string i =
+    if i >= n || text.[i] <> '"' then None
+    else
+      let buf = Buffer.create 32 in
+      let rec go i =
+        if i >= n then None
+        else if text.[i] = '"' then Some (Buffer.contents buf, i + 1)
+        else if text.[i] = '\\' && i + 1 < n then begin
+          (match text.[i + 1] with
+           | '"' -> Buffer.add_char buf '"'
+           | '\\' -> Buffer.add_char buf '\\'
+           | '/' -> Buffer.add_char buf '/'
+           | 'n' -> Buffer.add_char buf '\n'
+           | 't' -> Buffer.add_char buf '\t'
+           | 'r' -> Buffer.add_char buf '\r'
+           | 'b' -> Buffer.add_char buf '\b'
+           | 'f' -> Buffer.add_char buf '\012'
+           | c -> Buffer.add_char buf c);
+          go (i + 2)
+        end else begin
+          Buffer.add_char buf text.[i];
+          go (i + 1)
+        end
+      in
+      go (i + 1)
+  in
+  let scan_value i =
+    let rec go i depth in_string escaped =
+      if i >= n then None
+      else if in_string then
+        if escaped then go (i + 1) depth true false
+        else if text.[i] = '\\' then go (i + 1) depth true true
+        else if text.[i] = '"' then go (i + 1) depth false false
+        else go (i + 1) depth true false
+      else if text.[i] = '"' then go (i + 1) depth true false
+      else if text.[i] = '{' || text.[i] = '[' then
+        go (i + 1) (depth + 1) false false
+      else if text.[i] = '}' || text.[i] = ']' then
+        if depth = 0 then Some i else go (i + 1) (depth - 1) false false
+      else if text.[i] = ',' && depth = 0 then Some i
+      else go (i + 1) depth false false
+    in
+    go i 0 false false
+  in
+  let start = skip_ws 0 in
+  if start >= n || text.[start] <> '{' then None
+  else
+    let rec members i acc =
+      let i = skip_ws i in
+      if i < n && text.[i] = '}' then Some (List.rev acc)
+      else
+        match scan_string i with
+        | None -> None
+        | Some (name, after_name) ->
+            let colon = skip_ws after_name in
+            if colon >= n || text.[colon] <> ':' then None
+            else
+              let value_start = skip_ws (colon + 1) in
+              (match scan_value value_start with
+               | None -> None
+               | Some value_end ->
+                   let raw =
+                     trim
+                       (String.sub text value_start
+                          (value_end - value_start))
+                   in
+                   if
+                     starts_with ~prefix:"$serde_json::private::" name
+                     || List.mem_assoc name acc
+                   then None
+                   else
+                     let next = skip_ws value_end in
+                     if next < n && text.[next] = ',' then
+                       members (next + 1) ((name, raw) :: acc)
+                     else if next < n && text.[next] = '}' then
+                       Some (List.rev ((name, raw) :: acc))
+                     else None)
+    in
+    members (start + 1) []
+
+let jwt_segment_members segment =
+  match b64_decode_url_no_pad segment with
+  | None -> None
+  | Some bytes -> json_object_members bytes
+
+(* numeric_date: integral Unix seconds only. *)
+let jwt_numeric_date raw =
+  match int_of_string_opt (trim raw) with
+  | Some seconds when string_of_int seconds = trim raw -> Some seconds
+  | _ -> None
+
+type jwt_projection = {
+  encoded_payload : string;
+  authority_digest_hex : string;
+}
+
+let disclosed_claim_name_valid name =
+  name <> ""
+  && String.length name <= max_claim_name_bytes
+  && (let rec go i =
+        i >= String.length name
+        || (is_ascii_graphic name.[i] && go (i + 1))
+      in
+      go 0)
+  && not
+       (List.mem name
+          [ "access_token"; "refresh_token"; "id_token";
+            "client_secret" ])
+
+(* Scalar disclosed values: bounded graphic string, bool, or
+   integer number; null/array/object rejected. *)
+let disclosed_claim_value_valid raw =
+  let raw = trim raw in
+  if raw = "true" || raw = "false" then true
+  else if String.length raw >= 2 && raw.[0] = '"' then
+    let inner = String.sub raw 1 (String.length raw - 2) in
+    String.length inner <= max_claim_text_bytes
+    && String.length raw <= max_claim_text_bytes + 2
+    &&
+    let rec go i =
+      i >= String.length inner
+      || ((inner.[i] = ' ' || is_ascii_graphic inner.[i])
+          && go (i + 1))
+    in
+    go 0
+  else
+    match int_of_string_opt raw with
+    | Some value -> string_of_int value = raw && raw <> "-0"
+    | None -> false
+
+(* parse_source_jwt: expiry may be past (identity for refresh);
+   nbf must be <= now and < exp; volatile claims removed from
+   the stable set; disclosed set re-encoded sorted by name. *)
+let parse_source_jwt token ~disclose ~now_unix_seconds =
+  if
+    String.length token > max_source_jwt_bytes
+    || List.length disclose > max_disclosed_claims
+  then None
+  else
+    match split_once token "." with
+    | None -> None
+    | Some (header_segment, rest) ->
+        (match split_once rest "." with
+         | None -> None
+         | Some (payload_segment, signature) ->
+             if
+               signature = ""
+               || b64_decode_url_no_pad signature = None
+               || contains_char signature '.'
+             then None
+             else
+               (match
+                  ( jwt_segment_members header_segment,
+                    jwt_segment_members payload_segment )
+                with
+                | Some header, Some claims ->
+                    let alg =
+                      match List.assoc_opt "alg" header with
+                      | Some raw ->
+                          let raw = trim raw in
+                          if
+                            String.length raw >= 2 && raw.[0] = '"'
+                            && raw.[String.length raw - 1] = '"'
+                          then
+                            Some
+                              (String.sub raw 1
+                                 (String.length raw - 2))
+                          else None
+                      | None -> None
+                    in
+                    let header_ok =
+                      match alg with
+                      | Some alg ->
+                          alg <> ""
+                          && lower alg <> "none"
+                          && (let rec go i =
+                                i >= String.length alg
+                                || (is_ascii_graphic alg.[i]
+                                    && go (i + 1))
+                              in
+                              go 0)
+                          && not (List.mem_assoc "crit" header)
+                          && (match List.assoc_opt "b64" header with
+                              | None -> true
+                              | Some raw -> trim raw = "true")
+                      | None -> false
+                    in
+                    if not header_ok then None
+                    else
+                      (match List.assoc_opt "exp" claims with
+                       | None -> None
+                       | Some exp_raw ->
+                           (match jwt_numeric_date exp_raw with
+                            | None -> None
+                            | Some expires_at ->
+                                let nbf_ok =
+                                  match List.assoc_opt "nbf" claims with
+                                  | None -> true
+                                  | Some raw ->
+                                      (match jwt_numeric_date raw with
+                                       | Some nbf ->
+                                           nbf <= now_unix_seconds
+                                           && nbf < expires_at
+                                       | None -> false)
+                                in
+                                let iat_ok =
+                                  match List.assoc_opt "iat" claims with
+                                  | None -> true
+                                  | Some raw ->
+                                      jwt_numeric_date raw <> None
+                                in
+                                let jti_ok =
+                                  match List.assoc_opt "jti" claims with
+                                  | None -> true
+                                  | Some raw ->
+                                      let raw = trim raw in
+                                      String.length raw >= 2
+                                      && raw.[0] = '"'
+                                in
+                                if not (nbf_ok && iat_ok && jti_ok)
+                                then None
+                                else
+                                  let stable =
+                                    List.filter
+                                      (fun (name, _) ->
+                                        not
+                                          (List.mem name
+                                             [ "exp"; "nbf"; "iat";
+                                               "jti" ]))
+                                      claims
+                                  in
+                                  let rec collect seen acc = function
+                                    | [] -> Some (List.rev acc)
+                                    | name :: rest ->
+                                        if
+                                          (not
+                                             (disclosed_claim_name_valid
+                                                name))
+                                          || List.mem name seen
+                                        then None
+                                        else
+                                          (match
+                                             List.assoc_opt name stable
+                                           with
+                                           | None -> None
+                                           | Some raw ->
+                                               if
+                                                 disclosed_claim_value_valid
+                                                   raw
+                                               then
+                                                 collect (name :: seen)
+                                                   ((name, trim raw)
+                                                    :: acc)
+                                                   rest
+                                               else None)
+                                  in
+                                  (match collect [] [] disclose with
+                                   | None -> None
+                                   | Some disclosed ->
+                                       let sorted =
+                                         List.sort
+                                           (fun (a, _) (b, _) ->
+                                             compare a b)
+                                           disclosed
+                                       in
+                                       let payload_json =
+                                         "{"
+                                         ^ String.concat ","
+                                             (List.map
+                                                (fun (name, raw) ->
+                                                  "\"" ^ name ^ "\":"
+                                                  ^ raw)
+                                                sorted)
+                                         ^ "}"
+                                       in
+                                       let stable_json =
+                                         "{"
+                                         ^ String.concat ","
+                                             (List.map
+                                                (fun (name, raw) ->
+                                                  "\"" ^ name ^ "\":"
+                                                  ^ trim raw)
+                                                (List.sort
+                                                   (fun (a, _) (b, _) ->
+                                                     compare a b)
+                                                   stable))
+                                         ^ "}"
+                                       in
+                                       Some
+                                         ( expires_at,
+                                           {
+                                             encoded_payload =
+                                               b64_encode_url_no_pad
+                                                 payload_json;
+                                             authority_digest_hex =
+                                               Codex_linux_helper_mounts
+                                               .sha256_hex stable_json;
+                                           } ))))
+                | _ -> None))
+
+(* new_alias: ES256 header, disclosed payload, 32-byte random
+   sentinel supplied by caller (upstream: rand). *)
+let jwt_alias_header_json = "{\"alg\":\"ES256\",\"typ\":\"JWT\"}"
+
+let jwt_new_alias projection ~sentinel_bytes =
+  if String.length sentinel_bytes <> 32 then None
+  else
+    Some
+      (b64_encode_url_no_pad jwt_alias_header_json
+       ^ "." ^ projection.encoded_payload ^ "."
+       ^ b64_encode_url_no_pad sentinel_bytes)
+
+(* ---- 8. jwt_grant.rs lifecycle ---- *)
+
+let jwt_refresh_timeout_seconds = 30
+
+type jwt_grant_state = {
+  grant_generation : int;
+  grant_cached_expires_at : int option;
+  grant_pending : bool;
+}
+
+(* Zero generation is permanently revoked; initial generation
+   is 1; an expired initial token establishes identity but is
+   not cached. *)
+let jwt_grant_new ~expires_at ~now =
+  {
+    grant_generation = 1;
+    grant_cached_expires_at =
+      (if expires_at > now then Some expires_at else None);
+    grant_pending = false;
+  }
+
+let jwt_grant_is_active state = state.grant_generation <> 0
+
+let jwt_grant_invalidate state =
+  if state.grant_generation = 0 then state
+  else
+    {
+      state with
+      grant_generation =
+        (if state.grant_generation = max_int then 0
+         else state.grant_generation + 1);
+    }
+
+let jwt_grant_revoke state = { state with grant_generation = 0 }
+
+let resolved_jwt_is_current ~generation ~lifecycle_generation
+    ~expires_at ~now =
+  generation = lifecycle_generation && expires_at > now
+
+type jwt_resolve_decision =
+  | Resolve_revoked
+  | Resolve_cached
+  | Resolve_refresh
+  | Resolve_wait_pending
+
+let jwt_resolve_decision state ~now =
+  if state.grant_generation = 0 then Resolve_revoked
+  else
+    match state.grant_cached_expires_at with
+    | Some expires_at when expires_at > now -> Resolve_cached
+    | _ ->
+        if state.grant_pending then Resolve_wait_pending
+        else Resolve_refresh
+
+(* Refresh result admission: projection must equal the expected
+   one and expiry must be future; any failure revokes. *)
+let jwt_refresh_admission ~projection_matches ~expires_at ~now
+    ~generation ~lifecycle_generation =
+  projection_matches && expires_at > now
+  && generation = lifecycle_generation
+  && lifecycle_generation <> 0
+
+let jwt_grant_new_error = "invalid host JWT or claim disclosure policy"
+let jwt_grant_bearer_error = "invalid host JWT bearer"
+
+(* ---- 9. pure hold checks (compile-checked) ---- *)
+
+let credential_broker_policy_hold =
+  (match parse_credential_destination "api.example.com/v1" with
+   | Ok dest ->
+       dest.dest_scheme = Destination_https && dest.dest_port = 443
+       && destination_matches_request dest "api.example.com"
+            (Some
+               { req_scheme = "https"; req_port = None;
+                 req_path = "/v1/models" })
+       && not
+            (destination_matches_request dest "api.example.com"
+               (Some
+                  { req_scheme = "https"; req_port = None;
+                    req_path = "/v10/models" }))
+   | Error _ -> false)
+  && (match parse_credential_destination "*.example.com" with
+      | Ok dest ->
+          destination_matches_hostname dest "a.example.com"
+          && not (destination_matches_hostname dest "example.com")
+      | Error _ -> false)
+  && (match parse_credential_destination "http://example.com" with
+      | Error _ -> true
+      | Ok _ -> false)
+  && (match
+        parse_credential_file_route "https://api.example.com/v1"
+      with
+      | Ok _ -> true
+      | Error _ -> false)
+  && (match parse_credential_file_route "https://*.example.com" with
+      | Error _ -> true
+      | Ok _ -> false)
+  && github_cloud_host "uploads.github.com"
+  && github_cloud_host "tenant.ghe.com"
+  && not (github_cloud_host "example.com")
+  && binding_matches_hostname github_cloud_binding "api.github.com"
+  && shaped_dummy_target_len ~real_len:10 ~prefix:"ghp_"
+       ~minimum_len:40
+     = 40
+  && github_translate_request_header
+       ~authorization:(Some "token OLD") ~expected:"OLD"
+       ~replacement:"NEW"
+     = Some "token NEW"
+  && openai_translate_request_header
+       ~authorization:(Some "Bearer OLD") ~expected:"OLD"
+       ~replacement:"NEW"
+     = Some "Bearer NEW"
+  && valid_environment_key "OPENAI_API_KEY"
+  && not (valid_environment_key "1KEY")
+  && jwt_grant_is_active (jwt_grant_new ~expires_at:100 ~now:50)
+  && not
+       (jwt_grant_is_active
+          (jwt_grant_revoke (jwt_grant_new ~expires_at:100 ~now:50)))
+  && b64_decode_standard (b64_encode_standard "user:pass")
+     = Some "user:pass"

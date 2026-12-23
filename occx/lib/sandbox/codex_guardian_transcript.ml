@@ -26,7 +26,7 @@
    metrics emission) stay with the core/provider/appserver lines;
    every decision around them is transcribed here as pure values.
    Reuse: JSON string escaping shape from
-   Codex_execpolicy_extra.json_escape (ococ lib/json.ml shape
+   Codex_execpolicy_check_migration.json_escape (ococ lib/json.ml shape
    reference, per CONTRACT section 6); assessment/verdict types
    from Codex_guardian_review. ococ has no guardian code. *)
 

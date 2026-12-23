@@ -9,7 +9,7 @@
      lowering, verbatim failure reasons)
    - codex-rs/shell-command/src/command_safety/
      windows_dangerous_commands.rs (classification over lowered
-     words; surface in Codex_sandbox_longtail)
+     words; surface in Codex_mount_projection_policy)
 
    Error recovery upstream is fail-closed: a tree with ERROR or
    missing nodes (root.has_error) lowers to None/opaque, never to a

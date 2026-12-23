@@ -431,7 +431,7 @@ type spawn_options = {
   stderr_pipe : bool;
 }
 
-(* spawn.rs PTY/pipe spawn: Codex_sandbox_longtail (ococ
+(* spawn.rs PTY/pipe spawn: Codex_mount_projection_policy (ococ
    pty_stubs engine shape); this module transforms argv. *)
 
 (* ---- seatbelt.rs / windows.rs surface (P2, PLAN 8-7) ---- *)

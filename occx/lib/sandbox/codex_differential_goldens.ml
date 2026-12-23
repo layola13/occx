@@ -38,8 +38,8 @@
    Reuse (iron rule, copy-style; occx does not link
    ocaml_opencode_lib): Codex_platform_host.host_platform /
    first_failure shape for ordered decisions,
-   Codex_live_service_lifecycle refresh/ipc vocabulary,
-   Codex_crate_goldens_live classification shape. ococ checked:
+   Codex_windows_sandbox_service_lifecycle refresh/ipc vocabulary,
+   Codex_sandbox_golden_expectations classification shape. ococ checked:
    no seatbelt/windows/MXC/ACL/token/junction code exists to
    carry over (pty.ml/tool_bash.ml carry opencode semantics,
    CONTRACT section 6), noted here. Embedded constants copied
@@ -131,7 +131,7 @@ let differential_surfaces =
       "linux-sandbox/src/seccomp.rs" "codex_seccomp"
       Seccomp_behavior dev_kernel;
     ds "seccomp x32 denied pairs + arch table"
-      "linux-sandbox/src/seccomp.rs" "codex_sandbox_edges"
+      "linux-sandbox/src/seccomp.rs" "codex_seccomp_domain_policy"
       Seccomp_behavior dev_kernel;
     ds "bwrap full-read planner argv"
       "linux-sandbox/src/bwrap.rs" "codex_bwrap" Policy_bytes
@@ -161,17 +161,17 @@ let differential_surfaces =
       "linux-sandbox/src/bwrap.rs" "codex_synthetic_registry"
       State_compare dev_bwrap;
     ds "fd-pinned verify_pin TOCTOU + restriction case-fold"
-      "linux-sandbox/src/fd_mount.rs" "codex_sandbox_longtail"
+      "linux-sandbox/src/fd_mount.rs" "codex_mount_projection_policy"
       State_compare dev_none;
     ds "launcher selection + capability probe"
-      "linux-sandbox/src/launcher.rs" "codex_linux_mounts_extra"
+      "linux-sandbox/src/launcher.rs" "codex_linux_helper_mounts"
       Policy_bytes dev_bwrap;
     ds "bundled bwrap candidates + digest refusal (exit 8)"
       "linux-sandbox/src/bundled_bwrap.rs"
-      "codex_linux_mounts_extra" State_compare dev_none;
+      "codex_linux_helper_mounts" State_compare dev_none;
     ds "bwrap crate wrapper main + build script"
       "bwrap/src/main.rs + bwrap/build.rs"
-      "codex_live_service_lifecycle" Golden_bytes dev_bwrap;
+      "codex_windows_sandbox_service_lifecycle" Golden_bytes dev_bwrap;
     ds "bwrap PATH probe must not launch writable candidate"
       "linux-sandbox/tests/suite/bwrap_path.rs"
       "codex_differential_goldens" State_compare dev_bwrap;
@@ -179,32 +179,32 @@ let differential_surfaces =
       "linux-sandbox/src/linux_run_main.rs" "codex_linux_sandbox"
       State_compare dev_oracle;
     ds "helper arg0 dispatch (alias + inner-exe-fd)"
-      "arg0/src/lib.rs" "codex_live_interpreter" State_compare
+      "arg0/src/lib.rs" "codex_sandbox_effect_interpreter" State_compare
       dev_oracle;
     ds "arg0 PATH aliases + janitor stale-entry rules"
       "arg0/src/lib.rs + arg0/src/janitor_tests.rs"
       "codex_platform_host" State_compare dev_none;
     ds "credential file projection + rotation masking"
       "linux-sandbox/src/credential_file.rs"
-      "codex_linux_mounts_extra" Bwrap_behavior dev_bwrap;
+      "codex_linux_helper_mounts" Bwrap_behavior dev_bwrap;
     ds "credential env claim/seal + exec-env merge"
       "linux-sandbox/src/credential_file_env.rs"
-      "codex_linux_mounts_extra" Policy_bytes dev_none;
+      "codex_linux_helper_mounts" Policy_bytes dev_none;
     ds "daemon socket masks + mount-table identity"
       "linux-sandbox/src/daemon_mounts.rs"
-      "codex_linux_mounts_extra" State_compare dev_bwrap;
+      "codex_linux_helper_mounts" State_compare dev_bwrap;
     ds "helper mounts snapshot digest + verify/recheck"
       "linux-sandbox/src/helper_mounts.rs"
-      "codex_linux_mounts_extra" Policy_bytes dev_none;
+      "codex_linux_helper_mounts" Policy_bytes dev_none;
     ds "wslg distro-root rejection + mountinfo identity"
-      "linux-sandbox/src/wslg.rs" "codex_linux_mounts_extra"
+      "linux-sandbox/src/wslg.rs" "codex_linux_helper_mounts"
       Golden_bytes dev_none;
     ds "proxy routing env keys + rewrite + route-spec JSON"
       "linux-sandbox/src/proxy_routing.rs"
-      "codex_linux_proxy_extra" Policy_bytes dev_none;
+      "codex_linux_managed_proxy_routing" Policy_bytes dev_none;
     ds "proxy lifecycle listener handoff (SCM_RIGHTS)"
       "linux-sandbox/src/proxy_lifecycle.rs"
-      "codex_linux_proxy_extra" State_compare dev_none;
+      "codex_linux_managed_proxy_routing" State_compare dev_none;
     ds "managed proxy bridge lifecycle + fd pressure"
       "linux-sandbox/tests/suite/managed_proxy_bridge_lifecycle_tests.rs"
       "codex_differential_goldens" State_compare dev_bwrap;
@@ -216,7 +216,7 @@ let differential_surfaces =
       "codex_managed_tcp_stack" State_compare dev_kernel;
     ds "SOCKS5 greeting/CONNECT + reply validation"
       "linux-sandbox/src/managed_tcp.rs"
-      "codex_linux_proxy_extra" Golden_bytes dev_none;
+      "codex_linux_managed_proxy_routing" Golden_bytes dev_none;
     ds "domain matcher + connect decision (deny wins)"
       "network-proxy/src/domain_matcher.rs" "codex_domain_matcher"
       Golden_bytes dev_none;
@@ -227,7 +227,7 @@ let differential_surfaces =
       "network-proxy/src/attribution.rs" "codex_proxy_attribution"
       Golden_bytes dev_none;
     ds "sandbox manager selection + transform order"
-      "sandboxing/src/manager.rs" "codex_live_spawn_wiring"
+      "sandboxing/src/manager.rs" "codex_platform_spawn_pipeline"
       Policy_bytes dev_oracle;
     ds "policy transforms merge/intersect/effective"
       "sandboxing/src/policy_transforms.rs" "codex_sandbox_launch"
@@ -258,7 +258,7 @@ let differential_surfaces =
       dev_none;
     ds "execpolicy sandbox migration one-shot marker"
       "execpolicy/src/sandbox_migration.rs"
-      "codex_crate_goldens_live" State_compare dev_none;
+      "codex_sandbox_golden_expectations" State_compare dev_none;
     ds "dangerous command classification (bash/PowerShell)"
       "shell-command/src/command_safety.rs"
       "codex_dangerous_command" Golden_bytes dev_none;
@@ -277,9 +277,9 @@ let differential_surfaces =
       dev_oracle;
     ds "sandbox summary labels + writable-roots order"
       "utils/sandbox-summary/src/lib.rs"
-      "codex_live_backend_service" Golden_bytes dev_none;
+      "codex_sandbox_summary_debug_service" Golden_bytes dev_none;
     ds "debug-sandbox CLI arms + denial report format"
-      "cli/src/debug_sandbox.rs" "codex_live_backend_service"
+      "cli/src/debug_sandbox.rs" "codex_sandbox_summary_debug_service"
       State_compare dev_oracle;
     ds "exec-server local_process start/read/write/exit"
       "exec-server/src/local_process.rs" "codex_local_process"
@@ -300,10 +300,10 @@ let differential_surfaces =
       "sandboxing/src/seatbelt_credential_files.rs"
       "codex_platform_exec" Platform_state dev_p2;
     ds "seatbelt spawn via /usr/bin/sandbox-exec"
-      "sandboxing/src/spawn.rs" "codex_platform_live_effect"
+      "sandboxing/src/spawn.rs" "codex_platform_effect_plans"
       Platform_state dev_p2;
     ds "seatbelt denial logger parse + dedup"
-      "sandboxing/src/seatbelt.rs" "codex_live_backend_service"
+      "sandboxing/src/seatbelt.rs" "codex_sandbox_summary_debug_service"
       Golden_bytes dev_p2;
     ds "windows overrides resolve (token vs elevated refusals)"
       "sandboxing/src/windows.rs" "codex_seatbelt_windows"
@@ -346,25 +346,25 @@ let differential_surfaces =
       "codex_differential_goldens" Platform_state dev_p2;
     ds "windows service IPC validate + machine policy"
       "windows-sandbox-service/src/ipc.rs"
-      "codex_live_backend_service" Golden_bytes dev_p2;
+      "codex_sandbox_summary_debug_service" Golden_bytes dev_p2;
     ds "windows service package lifecycle + removal fence"
       "windows-sandbox-service/src/package_lifecycle.rs"
-      "codex_live_service_lifecycle" Platform_state dev_p2;
+      "codex_windows_sandbox_service_lifecycle" Platform_state dev_p2;
     ds "MXC prepare order + first-report bits + exit taxonomy"
-      "mxc-sandbox/src/lib.rs" "codex_platform_live_effect"
+      "mxc-sandbox/src/lib.rs" "codex_platform_effect_plans"
       Platform_state dev_p2;
     ds "MXC managed-network validation + create-args order"
       "mxc-sandbox/src/lib.rs" "codex_platform_exec" Policy_bytes
       dev_p2;
     ds "crate goldens: linux/sandboxing/execpolicy suites"
       "linux-sandbox/tests + sandboxing/src/*_tests.rs"
-      "codex_crate_goldens_live" Golden_bytes dev_bwrap;
+      "codex_sandbox_golden_expectations" Golden_bytes dev_bwrap;
     ds "crate goldens: windows test suites (38 files)"
       "windows-sandbox-rs/src/**/*_tests.rs"
       "codex_differential_goldens" Platform_state dev_p2;
     ds "host error wording goldens registry"
       "sandboxing + linux-sandbox error sites"
-      "codex_platform_live_effect" Golden_bytes dev_oracle ]
+      "codex_platform_effect_plans" Golden_bytes dev_oracle ]
 
 let differential_surface_count = List.length differential_surfaces
 
@@ -1145,7 +1145,7 @@ let runtime_tree_ancestor_gate ancestors =
 
 (* ---- 10. crate goldens: linux suite + contents + janitor ----
    Host goldens (bwrap/seccomp real-run) registered, never run
-   this round. Classification follows codex_crate_goldens_live:
+   this round. Classification follows codex_sandbox_golden_expectations:
    Host_bwrap needs a bubblewrap child, Host_fs needs a real
    fixture tree, Pure is decidable from tables alone. *)
 

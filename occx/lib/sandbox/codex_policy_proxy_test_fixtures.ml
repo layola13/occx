@@ -17,13 +17,13 @@
      oracle tests, shell_detect.rs tests,
      windows-sandbox-rs deny_read_resolver tests
    - differential surfaces for the round-18 modules
-     (codex_windows_shell_tail) appended to the round-17
+     (codex_windows_unified_exec_shell) appended to the round-17
      registry as entries 80+; execution stays post-hard-rule.
 
    Reuse (iron rule, copy-style; occx does not link
-   ocaml_opencode_lib): Codex_crate_goldens_live classification
+   ocaml_opencode_lib): Codex_sandbox_golden_expectations classification
    shape, Codex_differential_goldens registry shape,
-   Codex_windows_shell_tail lowering/detect decisions the
+   Codex_windows_unified_exec_shell lowering/detect decisions the
    goldens pin. ococ checked: no execpolicy/linux-sandbox/
    seatbelt/windows golden harness exists to carry over
    (pty.ml/tool_bash.ml carry opencode semantics, CONTRACT
@@ -684,127 +684,127 @@ let differential_surfaces_extension =
   [
     surface 80 "windows deny-read glob scan plan + merge"
       "windows-sandbox-rs/src/deny_read_resolver.rs"
-      "codex_windows_shell_tail" Golden_bytes platform_deviation;
+      "codex_windows_unified_exec_shell" Golden_bytes platform_deviation;
     surface 81 "windows deny-read expansion snapshot"
       "windows-sandbox-rs/src/deny_read_resolver.rs"
-      "codex_windows_shell_tail" Platform_state_method platform_deviation;
+      "codex_windows_unified_exec_shell" Platform_state_method platform_deviation;
     surface 82 "sandbox users provision + secrets JSON"
       "windows-sandbox-rs/src/setup_provisioning/sandbox_users.rs"
-      "codex_windows_shell_tail" Platform_state_method platform_deviation;
+      "codex_windows_unified_exec_shell" Platform_state_method platform_deviation;
     surface 83 "setup marker SDDL + commit JSON"
       "windows-sandbox-rs/src/setup_provisioning/sandbox_users.rs"
-      "codex_windows_shell_tail" Golden_bytes platform_deviation;
+      "codex_windows_unified_exec_shell" Golden_bytes platform_deviation;
     surface 84 "legacy backend spawn/wait/terminate"
       "windows-sandbox-rs/src/unified_exec/backends/legacy.rs"
-      "codex_windows_shell_tail" Platform_state_method platform_deviation;
+      "codex_windows_unified_exec_shell" Platform_state_method platform_deviation;
     surface 85 "elevated backend runner transport retry"
       "windows-sandbox-rs/src/unified_exec/backends/elevated.rs"
-      "codex_windows_shell_tail" Platform_state_method platform_deviation;
+      "codex_windows_unified_exec_shell" Platform_state_method platform_deviation;
     surface 86 "runner frame reader/writer semantics"
       "windows-sandbox-rs/src/unified_exec/backends/windows_common.rs"
-      "codex_windows_shell_tail" Golden_bytes platform_deviation;
+      "codex_windows_unified_exec_shell" Golden_bytes platform_deviation;
     surface 87 "uninstall stop processes + logon drain"
       "windows-sandbox-rs/src/uninstall_windows/processes.rs"
-      "codex_windows_shell_tail" Platform_state_method platform_deviation;
+      "codex_windows_unified_exec_shell" Platform_state_method platform_deviation;
     surface 88 "uninstall principals disable/restore/remove"
       "windows-sandbox-rs/src/uninstall_windows/principals.rs"
-      "codex_windows_shell_tail" Platform_state_method platform_deviation;
+      "codex_windows_unified_exec_shell" Platform_state_method platform_deviation;
     surface 89 "ssh desktop access grant"
-      "windows-sandbox-rs/src/desktop/ssh.rs" "codex_windows_shell_tail"
+      "windows-sandbox-rs/src/desktop/ssh.rs" "codex_windows_unified_exec_shell"
       Platform_state_method platform_deviation;
     surface 90 "helper copy freshness + rename race"
       "windows-sandbox-rs/src/helper_materialization/copy.rs"
-      "codex_windows_shell_tail" State_compare platform_deviation;
+      "codex_windows_unified_exec_shell" State_compare platform_deviation;
     surface 91 "setup launch retained handles"
-      "windows-sandbox-rs/src/setup_launch.rs" "codex_windows_shell_tail"
+      "windows-sandbox-rs/src/setup_launch.rs" "codex_windows_unified_exec_shell"
       Platform_state_method platform_deviation;
     surface 92 "token user bounded SID copy"
-      "windows-sandbox-rs/src/token_user.rs" "codex_windows_shell_tail"
+      "windows-sandbox-rs/src/token_user.rs" "codex_windows_unified_exec_shell"
       Golden_bytes platform_deviation;
     surface 93 "group change retry deadline"
       "windows-sandbox-rs/src/provisioning_client/group_change.rs"
-      "codex_windows_shell_tail" Platform_state_method platform_deviation;
+      "codex_windows_unified_exec_shell" Platform_state_method platform_deviation;
     surface 94 "shell detect type + fallback order"
-      "shell-command/src/shell_detect.rs" "codex_windows_shell_tail"
+      "shell-command/src/shell_detect.rs" "codex_windows_unified_exec_shell"
       Golden_bytes "passwd/which results are host state; inject both";
     surface 95 "windowsapps powershell compatibility filter"
-      "shell-command/src/shell_detect.rs" "codex_windows_shell_tail"
+      "shell-command/src/shell_detect.rs" "codex_windows_unified_exec_shell"
       Golden_bytes platform_deviation;
     surface 96 "shell startup scripts zsh/bash"
-      "shell-command/src/startup.rs" "codex_windows_shell_tail"
+      "shell-command/src/startup.rs" "codex_windows_unified_exec_shell"
       Golden_bytes "byte-exact script text";
     surface 97 "brokered credential restore exports"
       "shell-command/src/shell_snapshot_restore.rs"
-      "codex_windows_shell_tail" Golden_bytes
+      "codex_windows_unified_exec_shell" Golden_bytes
       "env key set injected; no credential values in fixtures";
     surface 98 "powershell AST oracle cache/retry"
       "shell-command/src/command_safety/powershell_parser.rs"
-      "codex_windows_shell_tail" Platform_state_method platform_deviation;
+      "codex_windows_unified_exec_shell" Platform_state_method platform_deviation;
     surface 99 "powershell parser request/response framing"
       "shell-command/src/command_safety/powershell_parser.rs"
-      "codex_windows_shell_tail" Golden_bytes platform_deviation;
+      "codex_windows_unified_exec_shell" Golden_bytes platform_deviation;
     surface 100 "bash tree-sitter allowlist walk"
-      "shell-command/src/bash.rs" "codex_windows_shell_tail" Golden_bytes
+      "shell-command/src/bash.rs" "codex_windows_unified_exec_shell" Golden_bytes
       "grammar binding is tools track; node kinds injected";
     surface 101 "powershell tree-sitter allowlist + lowering order"
       "shell-command/src/command_safety/powershell_tree_sitter.rs"
-      "codex_windows_shell_tail" Golden_bytes
+      "codex_windows_unified_exec_shell" Golden_bytes
       "grammar binding is tools track; node kinds injected";
     surface 102 "powershell lowering fixture 68 cases"
       "shell-command/src/command_safety/fixtures/powershell_lowering.json"
-      "codex_crate_goldens_tail" Golden_bytes
+      "codex_policy_proxy_test_fixtures" Golden_bytes
       "expected null = opaque; compare lowered argv or refusal";
     surface 103 "execpolicy basic goldens 32 tests"
-      "execpolicy/tests/basic.rs" "codex_crate_goldens_tail" Golden_bytes
+      "execpolicy/tests/basic.rs" "codex_policy_proxy_test_fixtures" Golden_bytes
       "host executable name gains .exe on Windows";
     surface 104 "managed proxy skip probe decision"
       "linux-sandbox/tests/suite/managed_proxy.rs"
-      "codex_crate_goldens_tail" Golden_bytes bwrap_deviation;
+      "codex_policy_proxy_test_fixtures" Golden_bytes bwrap_deviation;
     surface 105 "managed proxy reaper + bridges behaviour"
       "linux-sandbox/tests/suite/managed_proxy.rs"
-      "codex_crate_goldens_tail" Bwrap_behavior bwrap_deviation;
+      "codex_policy_proxy_test_fixtures" Bwrap_behavior bwrap_deviation;
     surface 106 "managed proxy fail-closed + egress routing"
       "linux-sandbox/tests/suite/managed_proxy.rs"
-      "codex_crate_goldens_tail" Bwrap_behavior
+      "codex_policy_proxy_test_fixtures" Bwrap_behavior
       "needs loopback bridge; post-hard-rule only";
     surface 107 "daemon socket isolation private tmp"
       "linux-sandbox/tests/suite/daemon_sockets_tests.rs"
-      "codex_crate_goldens_tail" Bwrap_behavior bwrap_deviation;
+      "codex_policy_proxy_test_fixtures" Bwrap_behavior bwrap_deviation;
     surface 108 "daemon socket alias startup rejection"
       "linux-sandbox/tests/suite/daemon_sockets_tests.rs"
-      "codex_crate_goldens_tail" Bwrap_behavior bwrap_deviation;
+      "codex_policy_proxy_test_fixtures" Bwrap_behavior bwrap_deviation;
     surface 109 "legacy landlock read-only rejection"
       "linux-sandbox/tests/suite/daemon_sockets_tests.rs"
-      "codex_crate_goldens_tail" Bwrap_behavior bwrap_deviation;
+      "codex_policy_proxy_test_fixtures" Bwrap_behavior bwrap_deviation;
     surface 110 "deny resolver test suite 22 cases"
       "windows-sandbox-rs/src/deny_read_resolver.rs"
-      "codex_crate_goldens_tail" Platform_state_method platform_deviation;
+      "codex_policy_proxy_test_fixtures" Platform_state_method platform_deviation;
     surface 111 "shell detect test suite"
-      "shell-command/src/shell_detect.rs" "codex_crate_goldens_tail"
+      "shell-command/src/shell_detect.rs" "codex_policy_proxy_test_fixtures"
       Golden_bytes platform_deviation;
     surface 112 "powershell parser oracle test suite"
       "shell-command/src/command_safety/powershell_parser.rs"
-      "codex_crate_goldens_tail" Platform_state_method platform_deviation;
+      "codex_policy_proxy_test_fixtures" Platform_state_method platform_deviation;
     surface 113 "seatbelt daemon/scratch precision recheck"
       "sandboxing/src/seatbelt_daemon.rs" "codex_seatbelt_windows"
       Policy_bytes platform_deviation;
     surface 114 "windows MXC report/metric precision recheck"
-      "mxc-sandbox/src/lib.rs" "codex_platform_live_effect"
+      "mxc-sandbox/src/lib.rs" "codex_platform_effect_plans"
       Platform_state_method platform_deviation;
     surface 115 "live backend service IPC precision recheck"
-      "windows-sandbox-service/src/ipc.rs" "codex_live_backend_service"
+      "windows-sandbox-service/src/ipc.rs" "codex_sandbox_summary_debug_service"
       Golden_bytes platform_deviation;
     surface 116 "daemon remote spawn precision recheck"
       "exec-server/src/remote_process.rs" "codex_daemon_remote_spawn"
       State_compare "exec-server wiring is appserver line";
     surface 117 "crate goldens linux suite recheck"
-      "linux-sandbox/tests" "codex_crate_goldens_live" Golden_bytes
+      "linux-sandbox/tests" "codex_sandbox_golden_expectations" Golden_bytes
       bwrap_deviation;
     surface 118 "crate goldens windows suite recheck"
       "windows-sandbox-rs/src" "codex_differential_goldens"
       Platform_state_method platform_deviation;
     surface 119 "tree-sitter grammar version pins"
-      "shell-command/Cargo.toml" "codex_windows_shell_tail" Golden_bytes
+      "shell-command/Cargo.toml" "codex_windows_unified_exec_shell" Golden_bytes
       "tree-sitter 0.25.10 / bash 0.25 / powershell =0.26.4";
   ]
 

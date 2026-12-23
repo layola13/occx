@@ -16,7 +16,7 @@
    loop + TCP state machine), tcp_namespace.rs create
    (unshare/TUN ioctl C batch), and proxy_routing.rs bridge
    spawn + bidirectional copy are transcribed in
-   Codex_managed_tcp_stack / Codex_sandbox_longtail; planning,
+   Codex_managed_tcp_stack / Codex_mount_projection_policy; planning,
    spec codec, handoff validation and slot policy are here.
    No network testing this round (user hard rule 2026-12-23).
    ococ reuse: C stub shape from ococ lib/spawn_stubs.c; ococ

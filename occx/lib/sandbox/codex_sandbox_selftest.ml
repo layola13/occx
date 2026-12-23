@@ -361,7 +361,7 @@ let () =
    | Error e -> check ("helper parse: " ^ e) false);
   (* --- execpolicy check json + migration --- *)
   let check_json =
-    Codex_execpolicy_extra.format_matches_json [] ~pretty:false
+    Codex_execpolicy_check_migration.format_matches_json [] ~pretty:false
   in
   check "check json empty" (check_json = "{\"matchedRules\":[]}");
   let mig_home = Filename.concat ws "mig-home" in
@@ -373,7 +373,7 @@ let () =
      prefix_rule(pattern=[\"git\"], decision=\"allow\")\n";
   close_out oc;
   (match
-     Codex_execpolicy_extra.prefix_rule_migration ~codex_home:mig_home
+     Codex_execpolicy_check_migration.prefix_rule_migration ~codex_home:mig_home
        ~policy_path:mig_rules ~banned_prefixes:[ [ "rm"; "-rf" ] ]
    with
    | Ok () ->
@@ -445,7 +445,7 @@ let () =
         | Error e -> check ("danger: " ^ e) false));
 
   (* --- round 5 edges: pure semantics, no bwrap/network run --- *)
-  let module Ed = Codex_sandbox_edges in
+  let module Ed = Codex_seccomp_domain_policy in
   let module Mp = Codex_mount_planner in
   check "seccomp aarch64 socket nr"
     (Ed.aarch64_syscall_number "socket" = Some 198);
@@ -550,7 +550,7 @@ let () =
 
   (* --- round 7: helper stage order + starlark corners, pure --- *)
   let module Hs = Codex_helper_stage_order in
-  let module Sc = Codex_starlark_corners in
+  let module Sc = Codex_starlark_value_semantics in
   check "preamble transparent before empty command"
     (match
        Hs.first_preamble_failure
@@ -641,53 +641,53 @@ let () =
      | Error _ -> false);
   (* --- round 8 live spawn wiring (compile-checked only) --- *)
   check "arg0 argv0 arm beats argv1"
-    (Codex_live_spawn_wiring.classify_invocation
-       ~platform:Codex_live_spawn_wiring.Host_linux
+    (Codex_platform_spawn_pipeline.classify_invocation
+       ~platform:Codex_platform_spawn_pipeline.Host_linux
        ~argv0_parent:(Some "/usr/bin") ~exe_name:"codex-linux-sandbox"
        ~argv1:(Some "--__codex-windows-mxc") ~args_before_separator:[]
-     = Codex_live_spawn_wiring.Arm_linux_sandbox);
+     = Codex_platform_spawn_pipeline.Arm_linux_sandbox);
   check "arg0 windows wrapper falls through on linux"
-    (Codex_live_spawn_wiring.classify_invocation
-       ~platform:Codex_live_spawn_wiring.Host_linux
+    (Codex_platform_spawn_pipeline.classify_invocation
+       ~platform:Codex_platform_spawn_pipeline.Host_linux
        ~argv0_parent:(Some "/usr/bin") ~exe_name:"codex"
        ~argv1:(Some "--run-as-windows-sandbox") ~args_before_separator:[]
-     = Codex_live_spawn_wiring.Arm_regular_cli);
+     = Codex_platform_spawn_pipeline.Arm_regular_cli);
   check "arg0 inner-exe-fd marker"
-    (Codex_live_spawn_wiring.classify_invocation
-       ~platform:Codex_live_spawn_wiring.Host_linux
+    (Codex_platform_spawn_pipeline.classify_invocation
+       ~platform:Codex_platform_spawn_pipeline.Host_linux
        ~argv0_parent:(Some "/proc/self/fd") ~exe_name:"7"
        ~argv1:(Some "--inner-exe-fd=7")
        ~args_before_separator:[ "--inner-exe-fd=7" ]
-     = Codex_live_spawn_wiring.Arm_inner_exe_fd);
+     = Codex_platform_spawn_pipeline.Arm_inner_exe_fd);
   check "transform fs-helper managed network first"
     (match
-       Codex_live_spawn_wiring.transform_decision
-         { Codex_live_spawn_wiring.platform =
-             Codex_live_spawn_wiring.Host_linux;
-           operation = Codex_live_spawn_wiring.Op_file_system_helper;
+       Codex_platform_spawn_pipeline.transform_decision
+         { Codex_platform_spawn_pipeline.platform =
+             Codex_platform_spawn_pipeline.Host_linux;
+           operation = Codex_platform_spawn_pipeline.Op_file_system_helper;
            has_proxy = true; enforce_managed_network = true;
            has_prepared_route = false; proxy_prepare_error = None;
            policy_resolve_error = None; selection_is_explicit = true;
            explicit_backend = Codex_sandbox_manager.Linux_seccomp;
-           preference = Codex_live_spawn_wiring.Pref_auto;
+           preference = Codex_platform_spawn_pipeline.Pref_auto;
            auto_requires = true;
            windows_sandbox_type = Codex_sandbox_manager.None_type;
            has_inherited_metadata = false; use_legacy_landlock = false;
            windows_level_is_elevated = false; mxc_available = false }
      with
-     | Codex_live_spawn_wiring.Transform_error
-         (Codex_live_spawn_wiring.Invalid_policy _) -> true
+     | Codex_platform_spawn_pipeline.Transform_error
+         (Codex_platform_spawn_pipeline.Invalid_policy _) -> true
      | _ -> false);
   check "mxc spawn exit codes"
-    (Codex_live_spawn_wiring.mxc_spawn_exit_code
-       (Codex_live_spawn_wiring.Mxc_err_psec_create_win32 5)
+    (Codex_platform_spawn_pipeline.mxc_spawn_exit_code
+       (Codex_platform_spawn_pipeline.Mxc_err_psec_create_win32 5)
      = 1_100_005
-     && Codex_live_spawn_wiring.mxc_psec_win32_of_native_code "0x80070005"
+     && Codex_platform_spawn_pipeline.mxc_psec_win32_of_native_code "0x80070005"
         = Some 5);
   check "wrapper argv head order"
     (match
-       Codex_live_spawn_wiring.wrapper_command_args
-         { Codex_live_spawn_wiring.codex_home = "C:\\home";
+       Codex_platform_spawn_pipeline.wrapper_command_args
+         { Codex_platform_spawn_pipeline.codex_home = "C:\\home";
            command_cwd = "C:\\work"; permission_profile_json = "{}";
            env_json = "{}"; sandbox_level = "elevated";
            workspace_roots = []; private_desktop_name = "desk";
@@ -700,10 +700,10 @@ let () =
      | "--run-as-windows-sandbox" :: "--codex-home" :: _ -> true
      | _ -> false);
   check "unified exec legacy proxy bail"
-    (Codex_live_spawn_wiring.unified_exec_arm ~level_is_elevated:false
+    (Codex_platform_spawn_pipeline.unified_exec_arm ~level_is_elevated:false
        ~proxy_enforced:true ~has_restricting_sid:true
-     = Codex_live_spawn_wiring.Unified_bail
-         Codex_live_spawn_wiring.windows_managed_network_elevated_error);
+     = Codex_platform_spawn_pipeline.Unified_bail
+         Codex_platform_spawn_pipeline.windows_managed_network_elevated_error);
   check "seatbelt off-platform wording"
     (Codex_platform_host.seatbelt_host_decision
        ~platform:Codex_platform_host.Host_linux
@@ -786,7 +786,7 @@ let () =
          probe_inner_exe_fd_marker = false;
          probe_argv0_basename = "codex";
          probe_argv1 = "--__codex-windows-mxc" }
-     = Codex_live_spawn_wiring.Arm_windows_mxc);
+     = Codex_platform_spawn_pipeline.Arm_windows_mxc);
   check "cmd script line"
     (Codex_platform_exec.cmd_script_command_line
        [ "cmd.exe"; "/c"; "echo hi" ]
@@ -800,196 +800,196 @@ let () =
      | Ok _ -> false);
   check "live effect plan cleanup reverse"
     (match
-       Codex_platform_live_effect.run_effect_plan
-         Codex_platform_live_effect.wfp_install_effect_plan
+       Codex_platform_effect_plans.run_effect_plan
+         Codex_platform_effect_plans.wfp_install_effect_plan
          [ ("add base filters (provider-keyed)", Error "boom") ]
      with
-     | Codex_platform_live_effect.Effect_failed f ->
+     | Codex_platform_effect_plans.Effect_failed f ->
          f.cleanup
          = [ "LocalFree security descriptor";
              "FwpmTransactionAbort0 unless committed";
              "FwpmEngineClose0" ]
      | _ -> false);
   check "spawn arm windows first"
-    (Codex_platform_live_effect.spawn_arm
+    (Codex_platform_effect_plans.spawn_arm
        ~sandbox_is_windows_restricted_token:true ~tty:true
        ~stdin_open:true
-     = Codex_platform_live_effect.Spawn_windows_session);
+     = Codex_platform_effect_plans.Spawn_windows_session);
   check "terminal query responder"
-    (let st = Codex_platform_live_effect.terminal_responder_new () in
+    (let st = Codex_platform_effect_plans.terminal_responder_new () in
      let out, resp =
-       Codex_platform_live_effect.terminal_responder_process st
+       Codex_platform_effect_plans.terminal_responder_process st
          "hi\x1b[6nbye\x1b[?25$p"
      in
      out = "hibye" && resp = "\x1b[1;1R\x1b[?25;0$y");
   check "denial keyword order"
     (match
-       Codex_platform_live_effect.detect_denial
-         Codex_platform_live_effect.Deny_seatbelt ~exit_code:1
+       Codex_platform_effect_plans.detect_denial
+         Codex_platform_effect_plans.Deny_seatbelt ~exit_code:1
          ~stderr:"sandbox: permission denied" ~stdout:"" ~aggregated:""
      with
      | Some d -> d.denial_reason = "permission_denied"
      | None -> false);
   check "denial path extract"
-    (Codex_platform_live_effect.extract_denied_path
+    (Codex_platform_effect_plans.extract_denied_path
        "cat: /etc/shadow: permission denied"
      = Some "/etc/shadow");
   check "snapshot index windows none"
-    (Codex_platform_live_effect.shell_script_index
-       ~backend:Codex_platform_live_effect.Snap_windows_mxc
+    (Codex_platform_effect_plans.shell_script_index
+       ~backend:Codex_platform_effect_plans.Snap_windows_mxc
        ~command:[ "bash"; "-lc"; "ls" ] ~inner_arg_count:3
        ~expected:[ "bash"; "-lc"; "ls" ] ~cwd_convertible:true
      = None);
   check "snapshot index seatbelt prefix"
-    (Codex_platform_live_effect.shell_script_index
-       ~backend:Codex_platform_live_effect.Snap_seatbelt
+    (Codex_platform_effect_plans.shell_script_index
+       ~backend:Codex_platform_effect_plans.Snap_seatbelt
        ~command:[ "/usr/bin/sandbox-exec"; "-p"; "x"; "bash"; "-lc"; "ls" ]
        ~inner_arg_count:3 ~expected:[ "bash"; "-lc"; "ls" ]
        ~cwd_convertible:true
      = Some 5);
   check "unified exec refusal order"
-    (Codex_platform_live_effect.unified_exec_dispatch
-       ~level:Codex_platform_live_effect.Level_restricted_token
+    (Codex_platform_effect_plans.unified_exec_dispatch
+       ~level:Codex_platform_effect_plans.Level_restricted_token
        ~proxy_enforced:true ~has_restricting_sid:true
      = Error
          "managed networking requires the elevated Windows sandbox backend");
   check "mxc first report bits"
     (let first, recorded =
-       Codex_platform_live_effect.mxc_first_report ~recorded:0
-         Codex_platform_live_effect.Report_used
+       Codex_platform_effect_plans.mxc_first_report ~recorded:0
+         Codex_platform_effect_plans.Report_used
      in
      first
      && fst
-          (Codex_platform_live_effect.mxc_first_report ~recorded
-             Codex_platform_live_effect.Report_used)
+          (Codex_platform_effect_plans.mxc_first_report ~recorded
+             Codex_platform_effect_plans.Report_used)
         = false);
   check "mxc validate order"
-    (Codex_platform_live_effect.mxc_validate_managed_network ~ports:[]
+    (Codex_platform_effect_plans.mxc_validate_managed_network ~ports:[]
        ~allow_local_binding:false
      = Error "MXC managed networking requires dedicated proxy ports");
   check "bin wiring plan count"
-    (Codex_platform_live_effect.bin_main_wiring_count = 13);
+    (Codex_platform_effect_plans.bin_main_wiring_count = 13);
   check "bash punct gate"
-    (Codex_platform_live_effect.bash_anonymous_token_allowed "&&"
-     && not (Codex_platform_live_effect.bash_anonymous_token_allowed ">>"));
+    (Codex_platform_effect_plans.bash_anonymous_token_allowed "&&"
+     && not (Codex_platform_effect_plans.bash_anonymous_token_allowed ">>"));
   check "powershell extract"
-    (Codex_platform_live_effect.powershell_extract
+    (Codex_platform_effect_plans.powershell_extract
        ~is_powershell_shell:true
        [ "pwsh"; "-NoProfile"; "-Command"; "Get-ChildItem" ]
      = Some "Get-ChildItem");
   check "goldens render"
-    (Codex_platform_live_effect.all_goldens_render_ok
-     && Codex_platform_live_effect.golden_ids_unique
-     && Codex_platform_live_effect.host_wording_golden_count >= 40);
+    (Codex_platform_effect_plans.all_goldens_render_ok
+     && Codex_platform_effect_plans.golden_ids_unique
+     && Codex_platform_effect_plans.host_wording_golden_count >= 40);
   check "acl refresh decision"
-    (Codex_platform_live_effect.acl_needs_refresh
+    (Codex_platform_effect_plans.acl_needs_refresh
        ~allow_all_bits_present:true ~explicit_disallow_present:true
      && not
-          (Codex_platform_live_effect.acl_needs_refresh
+          (Codex_platform_effect_plans.acl_needs_refresh
              ~allow_all_bits_present:true ~explicit_disallow_present:false));
   (* --- round 12: live interpreter + section-1 + extraction --- *)
   check "interp agrees with effect plan (seatbelt, spawn fails)"
-    (Codex_live_interpreter.interp_agrees_with_effect_plan
-       Codex_platform_live_effect.seatbelt_live_effect_plan
+    (Codex_sandbox_effect_interpreter.interp_agrees_with_effect_plan
+       Codex_platform_effect_plans.seatbelt_live_effect_plan
        [ "spawn_process plain arm: /usr/bin/sandbox-exec argv" ]);
   check "interp warn-and-proceed continues"
     (let warnings = ref [] in
      match
-       Codex_live_interpreter.run_interpreter
-         ~platform:Codex_live_interpreter.Host_linux
-         (Codex_live_interpreter.rehearsal_host
+       Codex_sandbox_effect_interpreter.run_interpreter
+         ~platform:Codex_sandbox_effect_interpreter.Host_linux
+         (Codex_sandbox_effect_interpreter.rehearsal_host
             ~failing:[ "aliases" ] warnings)
-         [ Codex_live_interpreter.istep
+         [ Codex_sandbox_effect_interpreter.istep
              ~disposition:
-               Codex_live_interpreter.Warn_and_proceed
+               Codex_sandbox_effect_interpreter.Warn_and_proceed
              ~warning:"WARNING: aliases" ~wording:"io" "aliases";
-           Codex_live_interpreter.istep ~wording:"io" "main" ]
+           Codex_sandbox_effect_interpreter.istep ~wording:"io" "main" ]
      with
-     | Codex_live_interpreter.Interp_committed _ ->
+     | Codex_sandbox_effect_interpreter.Interp_committed _ ->
          !warnings = [ "WARNING: aliases" ]
      | _ -> false);
   check "interp terminal skips cleanup"
     (match
-       Codex_live_interpreter.run_interpreter
-         ~platform:Codex_live_interpreter.Host_linux
-         (Codex_live_interpreter.rehearsal_host ~failing:[]
+       Codex_sandbox_effect_interpreter.run_interpreter
+         ~platform:Codex_sandbox_effect_interpreter.Host_linux
+         (Codex_sandbox_effect_interpreter.rehearsal_host ~failing:[]
             (ref []))
-         [ Codex_live_interpreter.istep ~cleanup:"drop guard"
+         [ Codex_sandbox_effect_interpreter.istep ~cleanup:"drop guard"
              ~wording:"io" "setup";
-           Codex_live_interpreter.istep
+           Codex_sandbox_effect_interpreter.istep
              ~disposition:
-               Codex_live_interpreter.Terminal_never_returns
+               Codex_sandbox_effect_interpreter.Terminal_never_returns
              ~wording:"never" "run_main";
-           Codex_live_interpreter.istep ~wording:"io" "cli" ]
+           Codex_sandbox_effect_interpreter.istep ~wording:"io" "cli" ]
      with
-     | Codex_live_interpreter.Interp_terminal ("run_main", trace) ->
+     | Codex_sandbox_effect_interpreter.Interp_terminal ("run_main", trace) ->
          not
            (List.exists
               (function
-                | Codex_live_interpreter.Trace_cleanup _ -> true
+                | Codex_sandbox_effect_interpreter.Trace_cleanup _ -> true
                 | _ -> false)
               trace)
      | _ -> false);
   check "section1 classify inner-exe-fd before separator"
-    (Codex_live_interpreter.classify_section1
-       ~platform:Codex_live_interpreter.Host_linux
+    (Codex_sandbox_effect_interpreter.classify_section1
+       ~platform:Codex_sandbox_effect_interpreter.Host_linux
        [ "/proc/self/fd/7"; "--verify"; "--inner-exe-fd=7"; "--" ]
-     = Codex_live_spawn_wiring.Arm_inner_exe_fd
-     && Codex_live_interpreter.classify_section1
-          ~platform:Codex_live_interpreter.Host_linux
+     = Codex_platform_spawn_pipeline.Arm_inner_exe_fd
+     && Codex_sandbox_effect_interpreter.classify_section1
+          ~platform:Codex_sandbox_effect_interpreter.Host_linux
           [ "/proc/self/fd/7"; "--"; "--inner-exe-fd=7" ]
-        = Codex_live_spawn_wiring.Arm_regular_cli);
+        = Codex_platform_spawn_pipeline.Arm_regular_cli);
   check "section1 argv0 beats argv1"
-    (Codex_live_interpreter.classify_section1
-       ~platform:Codex_live_interpreter.Host_windows
+    (Codex_sandbox_effect_interpreter.classify_section1
+       ~platform:Codex_sandbox_effect_interpreter.Host_windows
        [ "codex-linux-sandbox"; "--__codex-windows-mxc" ]
-     = Codex_live_spawn_wiring.Arm_linux_sandbox);
+     = Codex_platform_spawn_pipeline.Arm_linux_sandbox);
   check "scrub duplicate environ entries"
-    (Codex_live_interpreter.scrub_and_remove
+    (Codex_sandbox_effect_interpreter.scrub_and_remove
        [ "OSC7577_TOKEN=abc"; "PATH=/bin"; "OSC7577_TOKEN=de";
          "PROGRAM_RESUME_TOKEN=x"; "OSC7577_TOKENX=keep" ]
      = [ "PATH=/bin"; "OSC7577_TOKENX=keep" ]);
   check "dotenv filter + invalid-data continue + io break"
-    (Codex_live_interpreter.dotenv_set_filtered
-       [ Codex_live_interpreter.Dotenv_kv ("CODEX_HOME", "/x");
-         Codex_live_interpreter.Dotenv_kv ("codex_foo", "1");
-         Codex_live_interpreter.Dotenv_kv ("osc7577_token", "t");
-         Codex_live_interpreter.Dotenv_invalid_data;
-         Codex_live_interpreter.Dotenv_kv ("EDITOR", "vi");
-         Codex_live_interpreter.Dotenv_io_error;
-         Codex_live_interpreter.Dotenv_kv ("LATE", "no") ]
+    (Codex_sandbox_effect_interpreter.dotenv_set_filtered
+       [ Codex_sandbox_effect_interpreter.Dotenv_kv ("CODEX_HOME", "/x");
+         Codex_sandbox_effect_interpreter.Dotenv_kv ("codex_foo", "1");
+         Codex_sandbox_effect_interpreter.Dotenv_kv ("osc7577_token", "t");
+         Codex_sandbox_effect_interpreter.Dotenv_invalid_data;
+         Codex_sandbox_effect_interpreter.Dotenv_kv ("EDITOR", "vi");
+         Codex_sandbox_effect_interpreter.Dotenv_io_error;
+         Codex_sandbox_effect_interpreter.Dotenv_kv ("LATE", "no") ]
      = [ ("EDITOR", "vi") ]);
   check "alias failure keeps package path"
-    (Codex_live_interpreter.prepare_path_env_var_with_aliases
-       ~platform:Codex_live_interpreter.Host_linux
+    (Codex_sandbox_effect_interpreter.prepare_path_env_var_with_aliases
+       ~platform:Codex_sandbox_effect_interpreter.Host_linux
        ~package_dir:(Some "/pkg/codex-path")
        ~existing:(Some "/usr/bin") ~alias_result:(Error "boom")
-     = Codex_live_interpreter.Aliases_failed
+     = Codex_sandbox_effect_interpreter.Aliases_failed
          (Some "/pkg/codex-path:/usr/bin"));
   check "temp codex home golden"
     (match
-       Codex_live_interpreter.validate_codex_home_for_aliases
+       Codex_sandbox_effect_interpreter.validate_codex_home_for_aliases
          ~debug:false ~codex_home:"/system-temp/codex"
          ~temp_root:"/system-temp"
      with
      | Error e ->
-         e = Codex_live_interpreter.arg0_temp_home_golden
+         e = Codex_sandbox_effect_interpreter.arg0_temp_home_golden
      | Ok () -> false);
   check "spawn windows arm first + off-windows bail"
     (let req =
-       { Codex_live_interpreter.sr_sandbox_is_windows_restricted_token =
+       { Codex_sandbox_effect_interpreter.sr_sandbox_is_windows_restricted_token =
            true;
          sr_tty = true; sr_stdin_open = true;
          sr_has_windows_request = true; sr_program_utf8 = true;
          sr_codex_home_ok = true }
      in
-     Codex_live_interpreter.spawn_process_execution
-       ~platform:Codex_live_interpreter.Host_linux req
-     = Codex_live_interpreter.Spawn_exec_error
-         Codex_platform_live_effect.spawn_off_windows_error
-     && Codex_live_interpreter.spawn_process_execution
-          ~platform:Codex_live_interpreter.Host_windows req
-        = Codex_live_interpreter.Spawn_exec_windows_session
+     Codex_sandbox_effect_interpreter.spawn_process_execution
+       ~platform:Codex_sandbox_effect_interpreter.Host_linux req
+     = Codex_sandbox_effect_interpreter.Spawn_exec_error
+         Codex_platform_effect_plans.spawn_off_windows_error
+     && Codex_sandbox_effect_interpreter.spawn_process_execution
+          ~platform:Codex_sandbox_effect_interpreter.Host_windows req
+        = Codex_sandbox_effect_interpreter.Spawn_exec_windows_session
             { tty_wrap = true });
   check "parser.c extraction + validation"
     (let text =
@@ -1012,40 +1012,40 @@ let () =
         const TSLanguage *tree_sitter_bash(void) { return 0; }\n"
      in
      let tx =
-       Codex_live_interpreter.extract_parser_c ~language:"bash"
+       Codex_sandbox_effect_interpreter.extract_parser_c ~language:"bash"
          text
      in
-     List.length tx.Codex_live_interpreter.tx_symbols = 4
-     && Codex_live_interpreter.validate_extraction
+     List.length tx.Codex_sandbox_effect_interpreter.tx_symbols = 4
+     && Codex_sandbox_effect_interpreter.validate_extraction
           ~allowed_named:[ "program"; "command" ]
           ~allowed_punct:[ "&&" ] tx
-        = Codex_live_interpreter.Ts_valid);
+        = Codex_sandbox_effect_interpreter.Ts_valid);
   check "precomputed reorder is a diff"
     (let pc =
-       Codex_live_interpreter.make_precomputed "t"
+       Codex_sandbox_effect_interpreter.make_precomputed "t"
          [ ("a", "1"); ("b", "2") ]
      in
-     Codex_live_interpreter.precomputed_matches pc
+     Codex_sandbox_effect_interpreter.precomputed_matches pc
        [ ("a", "1"); ("b", "2") ]
      && not
-          (Codex_live_interpreter.precomputed_matches pc
+          (Codex_sandbox_effect_interpreter.precomputed_matches pc
              [ ("b", "2"); ("a", "1") ]));
   check "golden compare modes + first diff"
-    (Codex_live_interpreter.golden_compare
-       ~mode:Codex_live_interpreter.Golden_no
+    (Codex_sandbox_effect_interpreter.golden_compare
+       ~mode:Codex_sandbox_effect_interpreter.Golden_no
        ~snapshot_exists:true ~expected:"a\nb" ~actual:"a\nc"
-     = Codex_live_interpreter.Golden_mismatch_fail
+     = Codex_sandbox_effect_interpreter.Golden_mismatch_fail
          "first diff at byte 2 (line 2, col 1)"
-     && Codex_live_interpreter.golden_update_mode
+     && Codex_sandbox_effect_interpreter.golden_update_mode
           ~insta_update:None ~ci:true
-        = Codex_live_interpreter.Golden_no);
+        = Codex_sandbox_effect_interpreter.Golden_no);
   check "precision corners"
-    (Codex_live_interpreter.exit_status_truncate 1_000_001
+    (Codex_sandbox_effect_interpreter.exit_status_truncate 1_000_001
      = 1_000_001 land 0xff
-     && Codex_live_interpreter.signal_exit_code 31 = 159
-     && Codex_live_interpreter.utf16_unit_count "\240\159\152\128"
+     && Codex_sandbox_effect_interpreter.signal_exit_code 31 = 159
+     && Codex_sandbox_effect_interpreter.utf16_unit_count "\240\159\152\128"
         = 2
-     && Codex_live_interpreter.backoff_ms ~attempt:3
+     && Codex_sandbox_effect_interpreter.backoff_ms ~attempt:3
           ~deadline_ms:1000
         = 1000);
   (* --- round 13: daemon / remote-control spawn semantics --- *)
@@ -1167,61 +1167,61 @@ let () =
          { route_present = false; env_stripped = true });
 
   check "crate goldens registry totals"
-    (Codex_crate_goldens_live.test_file_totals = (13258, 353)
-     && Codex_crate_goldens_live.sbpl_totals = (343, 12693)
-     && List.length Codex_crate_goldens_live.test_files = 30);
+    (Codex_sandbox_golden_expectations.test_file_totals = (13258, 353)
+     && Codex_sandbox_golden_expectations.sbpl_totals = (343, 12693)
+     && List.length Codex_sandbox_golden_expectations.test_files = 30);
   check "crate goldens all hold"
-    Codex_crate_goldens_live.all_goldens_hold;
+    Codex_sandbox_golden_expectations.all_goldens_hold;
   check "seccomp golden errno matrix"
-    (Codex_crate_goldens_live.request_key_errno
+    (Codex_sandbox_golden_expectations.request_key_errno
        Codex_seccomp.Vm_socket_restricted
      = 38
-     && Codex_crate_goldens_live.request_key_errno Codex_seccomp.Restricted
+     && Codex_sandbox_golden_expectations.request_key_errno Codex_seccomp.Restricted
         = 1
      && List.length
-          (Codex_crate_goldens_live.x32_denied_pairs Codex_seccomp.Restricted)
+          (Codex_sandbox_golden_expectations.x32_denied_pairs Codex_seccomp.Restricted)
         = 19);
   check "violation goldens"
-    (List.for_all Codex_crate_goldens_live.violation_keyword_holds
-       Codex_crate_goldens_live.legacy_denial_keywords
-     && Codex_crate_goldens_live.violation_sigsys_holds
-     && Codex_crate_goldens_live.violation_none_holds);
+    (List.for_all Codex_sandbox_golden_expectations.violation_keyword_holds
+       Codex_sandbox_golden_expectations.legacy_denial_keywords
+     && Codex_sandbox_golden_expectations.violation_sigsys_holds
+     && Codex_sandbox_golden_expectations.violation_none_holds);
   check "terminal driver golden"
-    Codex_crate_goldens_live.terminal_driver_holds;
+    Codex_sandbox_golden_expectations.terminal_driver_holds;
   check "proxy routing goldens"
-    (Codex_crate_goldens_live.proxy_plan_holds
-     && Codex_crate_goldens_live.proxy_attribution_holds);
-  check "wslg identity golden" Codex_crate_goldens_live.wslg_identity_holds;
-  check "migration golden" Codex_crate_goldens_live.migration_holds;
+    (Codex_sandbox_golden_expectations.proxy_plan_holds
+     && Codex_sandbox_golden_expectations.proxy_attribution_holds);
+  check "wslg identity golden" Codex_sandbox_golden_expectations.wslg_identity_holds;
+  check "migration golden" Codex_sandbox_golden_expectations.migration_holds;
   check "windows temp golden"
-    (Codex_crate_goldens_live.windows_temp_write_roots
-       Codex_crate_goldens_live.Access_deny
+    (Codex_sandbox_golden_expectations.windows_temp_write_roots
+       Codex_sandbox_golden_expectations.Access_deny
      = []);
   check "round15 live backend service goldens"
-    Codex_live_backend_service.round15_goldens_hold;
+    Codex_sandbox_summary_debug_service.round15_goldens_hold;
   check "round15 summary goldens"
-    Codex_live_backend_service.summary_goldens_hold;
+    Codex_sandbox_summary_debug_service.summary_goldens_hold;
   check "round15 debug backend matrix"
-    (Codex_live_backend_service.debug_backend_decision
+    (Codex_sandbox_summary_debug_service.debug_backend_decision
        ~platform:Codex_platform_host.Host_windows
-       ~kind:Codex_live_backend_service.Dbg_windows
-       ~enforcement:Codex_live_backend_service.De_managed
+       ~kind:Codex_sandbox_summary_debug_service.Dbg_windows
+       ~enforcement:Codex_sandbox_summary_debug_service.De_managed
        ~transparent_tcp:false ~windows_use_mxc:true
-     = Codex_live_backend_service.Dbo_backend
+     = Codex_sandbox_summary_debug_service.Dbo_backend
          Codex_sandbox_manager.Windows_mxc
-     && Codex_live_backend_service.debug_backend_decision
+     && Codex_sandbox_summary_debug_service.debug_backend_decision
           ~platform:Codex_platform_host.Host_linux
-          ~kind:Codex_live_backend_service.Dbg_windows
-          ~enforcement:Codex_live_backend_service.De_managed
+          ~kind:Codex_sandbox_summary_debug_service.Dbg_windows
+          ~enforcement:Codex_sandbox_summary_debug_service.De_managed
           ~transparent_tcp:false ~windows_use_mxc:false
-        = Codex_live_backend_service.Dbo_bail_windows_only);
+        = Codex_sandbox_summary_debug_service.Dbo_bail_windows_only);
   check "round15 service request validation"
     (match
-       Codex_live_backend_service.validate_service_request
+       Codex_sandbox_summary_debug_service.validate_service_request
          {
-           Codex_live_backend_service.sr_byte_len = 100;
+           Codex_sandbox_summary_debug_service.sr_byte_len = 100;
            sr_frame =
-             Some (1, Codex_live_backend_service.Req_provision_sandbox);
+             Some (1, Codex_sandbox_summary_debug_service.Req_provision_sandbox);
            sr_trailing_bytes = false;
            sr_protocol_version = 1;
            sr_codex_home = "C:\\Users\\test\\.codex";
@@ -1232,40 +1232,40 @@ let () =
            sr_socks_ports = [];
          }
      with
-     | Codex_live_backend_service.Sro_error _ -> true
+     | Codex_sandbox_summary_debug_service.Sro_error _ -> true
      | _ -> false);
   check "round15 denial parse"
-    (Codex_live_backend_service.parse_denial_message
+    (Codex_sandbox_summary_debug_service.parse_denial_message
        "Sandbox: my proc(42) deny(1) mach-lookup com.apple.x"
      = Some (42, "my proc", "mach-lookup com.apple.x"));
   check "round16 live service lifecycle goldens"
-    Codex_live_service_lifecycle.round16_goldens_hold;
+    Codex_windows_sandbox_service_lifecycle.round16_goldens_hold;
   check "round16 domain precedence"
-    (Codex_live_service_lifecycle.effective_domain_entries
-       [ { Codex_live_service_lifecycle.de_pattern = "x";
-           de_permission = Codex_live_service_lifecycle.Dp_allow };
-         { Codex_live_service_lifecycle.de_pattern = "x";
-           de_permission = Codex_live_service_lifecycle.Dp_deny } ]
-     = [ { Codex_live_service_lifecycle.de_pattern = "x";
-           de_permission = Codex_live_service_lifecycle.Dp_deny } ]);
+    (Codex_windows_sandbox_service_lifecycle.effective_domain_entries
+       [ { Codex_windows_sandbox_service_lifecycle.de_pattern = "x";
+           de_permission = Codex_windows_sandbox_service_lifecycle.Dp_allow };
+         { Codex_windows_sandbox_service_lifecycle.de_pattern = "x";
+           de_permission = Codex_windows_sandbox_service_lifecycle.Dp_deny } ]
+     = [ { Codex_windows_sandbox_service_lifecycle.de_pattern = "x";
+           de_permission = Codex_windows_sandbox_service_lifecycle.Dp_deny } ]);
   check "round16 bwrap arm + pipe sddl"
-    (Codex_live_service_lifecycle.bwrap_main_arm ~target_os:"linux"
+    (Codex_windows_sandbox_service_lifecycle.bwrap_main_arm ~target_os:"linux"
        ~bwrap_available:false
-     = Codex_live_service_lifecycle.Bw_panic_unavailable
-     && Codex_live_service_lifecycle.pipe_security_descriptor "S-1-5-18"
+     = Codex_windows_sandbox_service_lifecycle.Bw_panic_unavailable
+     && Codex_windows_sandbox_service_lifecycle.pipe_security_descriptor "S-1-5-18"
         = "D:P(D;;GA;;;S-1-5-18)(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x0012019b;;;IU)");
   check "round16 refresh + removal gates"
-    (Codex_live_service_lifecycle.refresh_admission_decision
+    (Codex_windows_sandbox_service_lifecycle.refresh_admission_decision
        ~previous_exists:false ~same_owner_home:true ~current_family:true
        ~can_resume:true ~setup_complete:true
      = Error "registration refresh requires completed setup"
-     && Codex_live_service_lifecycle.removal_ready_decision "READY\n"
+     && Codex_windows_sandbox_service_lifecycle.removal_ready_decision "READY\n"
         = Ok ());
   check "round16 bin main survey"
     (List.length
        (List.filter
-          (fun r -> r.Codex_live_service_lifecycle.bm_wired_today)
-          Codex_live_service_lifecycle.bin_main_rows)
+          (fun r -> r.Codex_windows_sandbox_service_lifecycle.bm_wired_today)
+          Codex_windows_sandbox_service_lifecycle.bin_main_rows)
      = 2);
   check "round17 differential goldens"
     Codex_differential_goldens.round17_goldens_hold;
@@ -1280,49 +1280,56 @@ let () =
         = [ "/c"; "mklink"; "/J"; "\"C:\\j\""; "\"C:\\t\"" ]);
   check "round18 deny glob scan"
     (let s =
-       Codex_windows_shell_tail.windows_deny_read_glob_scan
+       Codex_windows_unified_exec_shell.windows_deny_read_glob_scan
          ~configured_max_depth:None "C:\\work\\**\\*.env"
      in
-     s.Codex_windows_shell_tail.scan_root = "C:\\work"
-     && s.Codex_windows_shell_tail.scan_max_depth = None
-     && Codex_windows_shell_tail.file_filter_glob "*.env" = "**/*.env");
+     s.Codex_windows_unified_exec_shell.scan_root = "C:\\work"
+     && s.Codex_windows_unified_exec_shell.scan_max_depth = None
+     && Codex_windows_unified_exec_shell.file_filter_glob "*.env" = "**/*.env");
   check "round18 shell detect + startup"
-    (Codex_windows_shell_tail.detect_shell_type ~windows:true
+    (Codex_windows_unified_exec_shell.detect_shell_type ~windows:true
        "C:\\Program Files\\PowerShell\\7\\PwSh.EXE"
-     = Some Codex_windows_shell_tail.Power_shell
-     && Codex_windows_shell_tail.shell_startup_script
-          Codex_windows_shell_tail.Cmd
+     = Some Codex_windows_unified_exec_shell.Power_shell
+     && Codex_windows_unified_exec_shell.shell_startup_script
+          Codex_windows_unified_exec_shell.Cmd
         = "");
   check "round18 ps lowering + fixture"
-    (Codex_windows_shell_tail.lower_command_text "Get-Content 'foo bar'"
+    (Codex_windows_unified_exec_shell.lower_command_text "Get-Content 'foo bar'"
      = Ok [ "Get-Content"; "foo bar" ]
-     && Codex_crate_goldens_tail.powershell_lowering_case_count = 68);
+     && Codex_policy_proxy_test_fixtures.powershell_lowering_case_count = 68);
   check "round18 goldens + scan extension"
-    (Codex_crate_goldens_tail.golden_names_unique
-       Codex_crate_goldens_tail.all_tail_goldens
-     && Codex_crate_goldens_tail.differential_extension_count = 40
-     && Codex_crate_goldens_tail.differential_extension_ids_unique
-     && Codex_crate_goldens_tail.differential_extension_nonempty);
+    (Codex_policy_proxy_test_fixtures.golden_names_unique
+       Codex_policy_proxy_test_fixtures.all_tail_goldens
+     && Codex_policy_proxy_test_fixtures.differential_extension_count = 40
+     && Codex_policy_proxy_test_fixtures.differential_extension_ids_unique
+     && Codex_policy_proxy_test_fixtures.differential_extension_nonempty);
   check "round19 embedded assets"
     (Codex_embedded_assets.round19_assets_hold
      && Codex_embedded_assets.embedded_asset_count = 6
      && Codex_embedded_assets.asset_bodies_match_registry);
   check "round19 testfn registry + scan 120-159"
-    (Codex_testfn_registry.round19_registry_hold
-     && Codex_testfn_registry.differential_round19_count = 40
-     && Codex_testfn_registry.unmentioned_test_fn_count > 0);
+    (Codex_test_function_registry.round19_registry_hold
+     && Codex_test_function_registry.differential_round19_count = 40
+     && Codex_test_function_registry.unmentioned_test_fn_count > 0);
   check "round20 guardian context tail"
-    Codex_guardian_context_tail.round20_guardian_tail_hold;
+    Codex_guardian_context_preparation.round20_guardian_tail_hold;
   check "round20 platform spawn tail + scan 160-199"
-    (Codex_platform_spawn_tail.round20_spawn_tail_hold
-     && Codex_platform_spawn_tail.differential_round20_count = 40);
-  check "round21 shell snapshot + guardian tail"
-    (Codex_sandbox_r21_shell_snapshot.round21_snapshot_hold
-     && Codex_sandbox_r21_shell_snapshot.snapshot_golden_count = 28);
-  check "round21 proxy goldens + scan 200-239"
-    (Codex_sandbox_r21_proxy_goldens.round21_proxy_hold
-     && Codex_sandbox_r21_proxy_goldens.differential_round21_count
+    (Codex_pty_spawn_helper.round20_spawn_tail_hold
+     && Codex_pty_spawn_helper.differential_round20_count = 40);
+  check "shell snapshot + guardian tail"
+    (Codex_shell_snapshot.shell_snapshot_hold
+     && Codex_shell_snapshot.snapshot_golden_count = 28);
+  check "network proxy pure surfaces + scan 200-239"
+    (Codex_network_proxy_request_policy.proxy_pure_surfaces_hold
+     && Codex_network_proxy_request_policy.differential_network_proxy_count
         = 40);
+  check "credential broker policy + jwt grant"
+    Codex_credential_broker_policy.credential_broker_policy_hold;
+  check "proxy upstream policy + scan 240-279 + filename naming"
+    (Codex_proxy_upstream_policy.proxy_upstream_policy_hold
+     && Codex_proxy_upstream_policy.differential_proxy_upstream_count
+        = 40
+     && Codex_proxy_upstream_policy.filename_naming_scan_hold);
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

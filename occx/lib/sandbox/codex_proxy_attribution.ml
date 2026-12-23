@@ -17,7 +17,7 @@
    itself is a credential: it is only ever compared/registered
    here, never logged. No ococ code exists for this surface
    (ococ has no network proxy); env-key extraction on the sandbox
-   side is Codex_linux_proxy_extra. *)
+   side is Codex_linux_managed_proxy_routing. *)
 
 (* Internal handoff from the trusted Linux proxy bridge. *)
 let proxy_attribution_token_env_key = "CODEX_NETWORK_PROXY_ATTRIBUTION"

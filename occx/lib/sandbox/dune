@@ -1,29 +1,30 @@
 (library
  (name codex_sandbox)
  (modules codex_sandbox_policy codex_bwrap codex_seccomp
-  codex_dangerous_command codex_execpolicy codex_execpolicy_extra
+  codex_dangerous_command codex_execpolicy codex_execpolicy_check_migration
   codex_approval codex_sandbox_manager codex_domain_matcher
   codex_linux_sandbox codex_sandbox_integrity
-  codex_linux_mounts_extra codex_linux_proxy_extra
+  codex_linux_helper_mounts codex_linux_managed_proxy_routing
   codex_sandbox_launch codex_synthetic_registry
   codex_managed_tcp_stack codex_seatbelt_windows
-  codex_sandbox_longtail codex_guardian_review
+  codex_mount_projection_policy codex_guardian_review
   codex_proxy_attribution codex_session_spawn
   codex_permission_profile codex_platform_spawn codex_network_proxy
   codex_guardian_session codex_shell_lowering codex_local_process
-  codex_mount_planner codex_sandbox_edges codex_guardian_transcript
+  codex_mount_planner codex_seccomp_domain_policy codex_guardian_transcript
   codex_spawn_exec codex_helper_stage_order
-  codex_starlark_corners
-  codex_live_spawn_wiring codex_platform_host
-  codex_platform_exec codex_platform_live_effect
-  codex_live_interpreter codex_daemon_remote_spawn
-  codex_crate_goldens_live codex_live_backend_service
-  codex_live_service_lifecycle
-  codex_differential_goldens codex_windows_shell_tail
-  codex_crate_goldens_tail codex_embedded_assets
-  codex_testfn_registry
-  codex_guardian_context_tail codex_platform_spawn_tail
-  codex_sandbox_r21_shell_snapshot codex_sandbox_r21_proxy_goldens)
+  codex_starlark_value_semantics
+  codex_platform_spawn_pipeline codex_platform_host
+  codex_platform_exec codex_platform_effect_plans
+  codex_sandbox_effect_interpreter codex_daemon_remote_spawn
+  codex_sandbox_golden_expectations codex_sandbox_summary_debug_service
+  codex_windows_sandbox_service_lifecycle
+  codex_differential_goldens codex_windows_unified_exec_shell
+  codex_policy_proxy_test_fixtures codex_embedded_assets
+  codex_test_function_registry
+  codex_guardian_context_preparation codex_pty_spawn_helper
+  codex_shell_snapshot codex_network_proxy_request_policy
+  codex_credential_broker_policy codex_proxy_upstream_policy)
  (libraries unix)
  (foreign_stubs
   (language c)

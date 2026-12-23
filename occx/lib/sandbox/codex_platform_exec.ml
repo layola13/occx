@@ -67,7 +67,7 @@
 
    Reuse (iron rule): host_platform + first_failure +
    seatbelt profile/error shapes from Codex_platform_host,
-   helper_arm from Codex_live_spawn_wiring, seatbelt policy
+   helper_arm from Codex_platform_spawn_pipeline, seatbelt policy
    text constants from Codex_seatbelt_windows, bash/
    PowerShell allowed named kinds from Codex_shell_lowering.
    ococ check: ococ has no seatbelt/windows/MXC/WFP/
@@ -77,7 +77,7 @@
    sandbox_stubs.c already follows. *)
 
 module H = Codex_platform_host
-module L = Codex_live_spawn_wiring
+module L = Codex_platform_spawn_pipeline
 module S = Codex_shell_lowering
 
 type host_platform = H.host_platform =

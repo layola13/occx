@@ -12,7 +12,7 @@
    async_entries,elastic}.rs. Earlier rounds covered transcript,
    budget, composition, enforcement, preparation/mod.rs caps;
    this module is the remainder of the crate's non-test surface
-   (test files stay registered in Codex_testfn_registry).
+   (test files stay registered in Codex_test_function_registry).
    Host-owned storage, capture, delivery cursors and the actual
    reviewer request stay with their owners; what is pinned here
    is every constant, framing string, selection order, cap and

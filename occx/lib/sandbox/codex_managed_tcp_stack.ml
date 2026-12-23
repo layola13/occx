@@ -9,7 +9,7 @@
    SOCKS5 negotiation), tcp_namespace.rs create() (C stub
    caml_codex_tcp_namespace_create in sandbox_stubs.c),
    tcp_net_setup.rs dispatch/receive/resolver (pure decisions in
-   Codex_linux_proxy_extra). The TCP wire behaviour is smoltcp's
+   Codex_linux_managed_proxy_routing). The TCP wire behaviour is smoltcp's
    socket::tcp (State, listen/close/abort, retransmission and
    flow control, any_ip interface) as driven by that file.
    Baseline: openai/codex HEAD 52baeae.
@@ -1246,7 +1246,7 @@ let relay_prepare ~fds ~proxy =
   match proxy with
   | None -> Error "transparent TCP requires managed SOCKS5"
   | Some proxy -> (
-      match Codex_linux_proxy_extra.tcp_receive_validate fds with
+      match Codex_linux_managed_proxy_routing.tcp_receive_validate fds with
       | Error e -> Error e
       | Ok [ tun; udp; tcp ] ->
           let reader, writer = Unix.pipe () in
@@ -1262,17 +1262,17 @@ let relay_prepare ~fds ~proxy =
 
 (* accept_with_backoff: EINTR/ECONNABORTED retry immediately,
    EMFILE/ENFILE/ENOBUFS/ENOMEM sleep 100ms, anything else fails.
-   Decision table in Codex_linux_proxy_extra; loop here. *)
+   Decision table in Codex_linux_managed_proxy_routing; loop here. *)
 let accept_with_backoff listener =
   let rec go () =
     try Ok (Unix.accept listener)
     with Unix.Unix_error (e, _, _) -> (
-        match Codex_linux_proxy_extra.accept_decision_of_errno e with
-        | Codex_linux_proxy_extra.Accept_retry -> go ()
-        | Codex_linux_proxy_extra.Accept_backoff_100ms ->
+        match Codex_linux_managed_proxy_routing.accept_decision_of_errno e with
+        | Codex_linux_managed_proxy_routing.Accept_retry -> go ()
+        | Codex_linux_managed_proxy_routing.Accept_backoff_100ms ->
             Unix.sleepf 0.1;
             go ()
-        | Codex_linux_proxy_extra.Accept_fail ->
+        | Codex_linux_managed_proxy_routing.Accept_fail ->
             Error (Unix.error_message e))
   in
   go ()
@@ -1326,10 +1326,10 @@ let socks_connect ~source ~target ~proxy ~lookup_name ~capture_owner
               go 0;
               Bytes.to_string buf
             in
-            write_all Codex_linux_proxy_extra.socks5_greeting;
+            write_all Codex_linux_managed_proxy_routing.socks5_greeting;
             let selection = read_exact 2 in
             if selection
-               <> Codex_linux_proxy_extra.socks5_noauth_selection
+               <> Codex_linux_managed_proxy_routing.socks5_noauth_selection
             then begin
               Unix.close upstream;
               Error "managed SOCKS5 handshake failed"
@@ -1338,12 +1338,12 @@ let socks_connect ~source ~target ~proxy ~lookup_name ~capture_owner
               let request =
                 match host with
                 | Some host ->
-                    Codex_linux_proxy_extra.socks5_connect_request_domain
+                    Codex_linux_managed_proxy_routing.socks5_connect_request_domain
                       host target.port
                 | None -> (
                     match ipv4_bytes target.ip with
                     | Some bytes ->
-                        Codex_linux_proxy_extra
+                        Codex_linux_managed_proxy_routing
                         .socks5_connect_request_ipv4
                           ( Char.code bytes.[0],
                             Char.code bytes.[1],
@@ -1378,7 +1378,7 @@ let socks_connect ~source ~target ~proxy ~lookup_name ~capture_owner
                   let head = read_exact 5 in
                   let reply_len =
                     match
-                      Codex_linux_proxy_extra.socks5_validate_reply
+                      Codex_linux_managed_proxy_routing.socks5_validate_reply
                         (head ^ String.make 32 '\x00')
                     with
                     | Ok n -> n

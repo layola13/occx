@@ -9,10 +9,10 @@
    dynamic words and redirections are omitted, non-literal heads
    ($cmd) do not match, plain word-only sequences are validated
    separately. Heredoc bodies are stripped before the walk
-   (Codex_sandbox_longtail.strip_heredoc_bodies); tree-sitter
+   (Codex_mount_projection_policy.strip_heredoc_bodies); tree-sitter
    error recovery is registered in COVERAGE.md.
    windows_dangerous_commands.rs (PowerShell/CMD/GUI-launch
-   rules) is transcribed in Codex_sandbox_longtail; the platform
+   rules) is transcribed in Codex_mount_projection_policy; the platform
    type and entry points here keep upstream shape. *)
 
 type platform = Posix | Windows
@@ -360,7 +360,7 @@ let rec dangerous_command_match_with_depth command wrapper_depth platform =
                   platform)
               commands
         | None ->
-            (* Windows check: Codex_sandbox_longtail
+            (* Windows check: Codex_mount_projection_policy
                .is_dangerous_command_windows. *)
             None)
 

@@ -29,7 +29,7 @@
    and testable without running bwrap (12h hard rule: no bwrap
    real-run, no debugging). A host probe backed by lstat/stat/
    realpath/readlink is provided ([host_probe]); fd pinning itself
-   stays in Codex_sandbox_longtail / Codex_synthetic_registry --
+   stays in Codex_mount_projection_policy / Codex_synthetic_registry --
    here a pinned bind is represented by its canonical source path
    plus the identity the probe reports, and [verify_pin_decision]
    carries the dev/ino comparison wording. That is the one

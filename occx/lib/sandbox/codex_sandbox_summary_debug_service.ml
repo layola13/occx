@@ -35,10 +35,10 @@
    Codex_permission_profile enforcement/network shapes (projected),
    Codex_shell_lowering bash allowlists + load-grammar panic wording,
    Codex_platform_host.host_platform / first_failure shape,
-   Codex_live_spawn_wiring helper-arm registration (bin/main
+   Codex_platform_spawn_pipeline helper-arm registration (bin/main
    section-1 root wiring is the integrator's; section 8 registers
    the debug-sandbox entry arms against that table), and
-   Codex_crate_goldens_live golden-host classification. ococ
+   Codex_sandbox_golden_expectations golden-host classification. ococ
    checked: no sandbox-summary / debug-sandbox / windows-service /
    seatbelt-denial-logger code exists to carry over (pty/tool_bash
    carry opencode semantics, CONTRACT section 6), noted here. *)

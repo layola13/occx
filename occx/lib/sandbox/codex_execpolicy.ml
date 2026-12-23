@@ -19,7 +19,7 @@
    Validation wording is transcribed verbatim.
    canonical_key (rule.rs) is NFD + full case folding + NFD with
    Latin/Greek/Cyrillic tables; other scripts pass through.
-   Round 7 corners (see Codex_starlark_corners for the full
+   Round 7 corners (see Codex_starlark_value_semantics for the full
    specification): floor division/modulo, bitwise operators,
    not-in, slice step, hex/octal/binary literals, triple-quoted
    and raw strings, extra escapes, codepoint len, method corners
@@ -1602,7 +1602,7 @@ and call_function lx fn args =
 and call_function_kwargs lx fn args kwargs =
   (* Binding: positionals fill left to right, keywords match by
      name (duplicate/unknown are errors), defaults fill the rest
-     (see Codex_starlark_corners.bind_arguments). *)
+     (see Codex_starlark_value_semantics.bind_arguments). *)
   let rec fill bound params args =
     match (params, args) with
     | _, [] -> (bound, params)

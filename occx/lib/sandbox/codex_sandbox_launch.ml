@@ -14,7 +14,7 @@
    entry-level projection the transforms operate on.
    resolve_access precedence (deepest covering entry, most
    restrictive at equal depth, deny-glob override, symbolic
-   roots) is transcribed in Codex_sandbox_longtail; PathUri
+   roots) is transcribed in Codex_mount_projection_policy; PathUri
    convention inference beyond Posix/drive-letter stays
    protocol-side. Windows/macOS arms of launch.rs are in
    Codex_seatbelt_windows (P2), Linux arm transcribed here.
@@ -283,7 +283,7 @@ let glob_static_prefix_path pattern context =
         (if is_absolute pattern then pattern else join context.cwd pattern)
 
 (* resolve_access, deepest covering entry (full precedence in
-   Codex_sandbox_longtail.resolve_access). *)
+   Codex_mount_projection_policy.resolve_access). *)
 let resolve_access entries path context =
   let covering =
     List.filter_map

@@ -1,4 +1,4 @@
-(* Round 21 shell snapshot + guardian description/sender tail
+(* Shell snapshot + guardian description/sender tail
    (sandbox side). Transcription only: nothing here spawns a
    shell, sources a snapshot, or runs a differential check.
    12h hard rule to 2026-12-24 07:36 CST.
@@ -9,7 +9,7 @@
    (358), shell_snapshot_exports.rs (81), shell_snapshot_render.rs
    (119), plus guardian-context/src/guardian_tool_descriptions.rs
    (55) and sender_user_messages.rs (32). The restore surface was
-   registered in round 18 (Codex_windows_shell_tail section 12);
+   registered in round 18 (Codex_windows_unified_exec_shell section 12);
    the full build_brokered_credential_exports body is transcribed
    here and supersedes that surface. shell_snapshot_literals.rs
    (715) stays with its earlier registration: the literal-word
@@ -20,7 +20,7 @@
    Reuse (iron rule, copy-style; occx does not link
    ocaml_opencode_lib): shell_type vocabulary and the zsh/bash
    startup scripts are re-expressed from
-   Codex_windows_shell_tail (round 18, itself shell_detect.rs +
+   Codex_windows_unified_exec_shell (round 18, itself shell_detect.rs +
    startup.rs); shlex try_quote shape carried from
    Codex_execpolicy.shlex_join (safe-char set, '\'' escape, NUL
    refusal added per shlex::try_quote). ococ checked: no shell
@@ -37,18 +37,18 @@
 type shell_type = Zsh | Bash | Sh | Power_shell | Cmd
 
 let shell_type_of_tail = function
-  | Codex_windows_shell_tail.Zsh -> Zsh
-  | Codex_windows_shell_tail.Bash -> Bash
-  | Codex_windows_shell_tail.Sh -> Sh
-  | Codex_windows_shell_tail.Power_shell -> Power_shell
-  | Codex_windows_shell_tail.Cmd -> Cmd
+  | Codex_windows_unified_exec_shell.Zsh -> Zsh
+  | Codex_windows_unified_exec_shell.Bash -> Bash
+  | Codex_windows_unified_exec_shell.Sh -> Sh
+  | Codex_windows_unified_exec_shell.Power_shell -> Power_shell
+  | Codex_windows_unified_exec_shell.Cmd -> Cmd
 
 let tail_of_shell_type = function
-  | Zsh -> Codex_windows_shell_tail.Zsh
-  | Bash -> Codex_windows_shell_tail.Bash
-  | Sh -> Codex_windows_shell_tail.Sh
-  | Power_shell -> Codex_windows_shell_tail.Power_shell
-  | Cmd -> Codex_windows_shell_tail.Cmd
+  | Zsh -> Codex_windows_unified_exec_shell.Zsh
+  | Bash -> Codex_windows_unified_exec_shell.Bash
+  | Sh -> Codex_windows_unified_exec_shell.Sh
+  | Power_shell -> Codex_windows_unified_exec_shell.Power_shell
+  | Cmd -> Codex_windows_unified_exec_shell.Cmd
 
 let starts_with ~prefix s =
   String.length s >= String.length prefix
@@ -398,8 +398,8 @@ let capture_script shell_type options replay =
         let startup =
           match options.startup with
           | Interactive ->
-              Codex_windows_shell_tail.shell_startup_script
-                Codex_windows_shell_tail.Zsh
+              Codex_windows_unified_exec_shell.shell_startup_script
+                Codex_windows_unified_exec_shell.Zsh
           | Non_interactive -> ""
         in
         Some (startup ^ {rxx|print '# Snapshot file'
@@ -429,8 +429,8 @@ SNAPSHOT_ENVIRONMENT
         let startup =
           match options.startup with
           | Interactive ->
-              Codex_windows_shell_tail.shell_startup_script
-                Codex_windows_shell_tail.Bash
+              Codex_windows_unified_exec_shell.shell_startup_script
+                Codex_windows_unified_exec_shell.Bash
           | Non_interactive -> ""
         in
         Some (startup ^ {rxx|echo '# Snapshot file'
@@ -1731,9 +1731,9 @@ let snapshot_goldens : (string * string) list =
 
 let snapshot_golden_count = List.length snapshot_goldens
 
-(* ---- 10. round-21 pure hold checks (compile-checked) ---- *)
+(* ---- 10. shell snapshot pure hold checks (compile-checked) ---- *)
 
-let round21_snapshot_hold =
+let shell_snapshot_hold =
   snapshot_golden_count = 28
   && exports_script Power_shell = ""
   && snapshot_capture_script Cmd

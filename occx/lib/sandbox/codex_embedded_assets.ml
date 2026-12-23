@@ -23,12 +23,12 @@
      mxc-sandbox/README.md, execpolicy/README.md
    Seatbelt .sbpl bodies are already verbatim in
    Codex_seatbelt_windows; powershell_lowering.json is already
-   verbatim in Codex_crate_goldens_tail.
+   verbatim in Codex_policy_proxy_test_fixtures.
 
    Reuse (iron rule, copy-style; occx does not link
    ocaml_opencode_lib): registry/record shape of
-   Codex_crate_goldens_live + Codex_differential_goldens,
-   classification vocabulary of Codex_crate_goldens_tail.
+   Codex_sandbox_golden_expectations + Codex_differential_goldens,
+   classification vocabulary of Codex_policy_proxy_test_fixtures.
    ococ checked: no PowerShell/removal/manifest/smoketest
    asset exists to carry over (pty.ml/tool_bash.ml carry
    opencode semantics, CONTRACT section 6), noted here. *)

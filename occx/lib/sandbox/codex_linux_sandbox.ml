@@ -41,7 +41,7 @@
    Synthetic-mount registry + concurrent cleanup:
    Codex_synthetic_registry. Sealed bundled-bwrap exec,
    credential-file projection, daemon/helper socket mounts:
-   Codex_linux_mounts_extra + Codex_sandbox_longtail.
+   Codex_linux_helper_mounts + Codex_mount_projection_policy.
    Managed-proxy bridges and the transparent-TCP TUN stack:
    Codex_managed_tcp_stack (OCCX-054/067 wiring).
    Domain allow/deny matching itself is transcribed in

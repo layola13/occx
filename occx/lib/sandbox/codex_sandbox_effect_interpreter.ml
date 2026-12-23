@@ -43,8 +43,8 @@
 
    Reuse (iron rule): effect_step / run_effect_plan / plans /
    spawn_arm / wiring plan / goldens registry from
-   Codex_platform_live_effect, helper_arm / classify_invocation
-   from Codex_live_spawn_wiring, arg0 decision + wording from
+   Codex_platform_effect_plans, helper_arm / classify_invocation
+   from Codex_platform_spawn_pipeline, arg0 decision + wording from
    Codex_platform_exec, host_platform from Codex_platform_host,
    hash_path (FNV-1a 64) from Codex_synthetic_registry.
    ococ check: ococ has no arg0/seatbelt/windows/MXC/WFP/
@@ -52,8 +52,8 @@
    carry opencode semantics, CONTRACT section 6); no ococ body
    is carried over. *)
 
-module P = Codex_platform_live_effect
-module L = Codex_live_spawn_wiring
+module P = Codex_platform_effect_plans
+module L = Codex_platform_spawn_pipeline
 module E = Codex_platform_exec
 module H = Codex_platform_host
 module R = Codex_synthetic_registry

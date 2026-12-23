@@ -13,7 +13,7 @@
 
    ExecPolicyManager (config-layer loading, amendment
    persistence, approval-requirement decision) is transcribed in
-   Codex_sandbox_longtail; guardian review stays core-line
+   Codex_mount_projection_policy; guardian review stays core-line
    wiring. The pure decision logic is transcribed here. Windows sandbox level handling in the
    unmatched heuristics is Linux-first: treated as enabled. *)
 

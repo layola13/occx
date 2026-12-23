@@ -159,7 +159,7 @@ New modules in this directory only; dune module list extended.
   seatbelt/windows/bwrap-crate registration (P2, wording kept).
   STUB: ReadDenyMatcher symbolic expansion (protocol), async
   PTY/pipe spawn (tools line), seatbelt/windows backends.
-- codex_linux_mounts_extra.ml (new): fd_mount.rs verify/take
+- codex_linux_helper_mounts.ml (new): fd_mount.rs verify/take
   (verbatim errors, close-after-check), wslg.rs is_duplicate_root
   + mountinfo identity + ensure_supported_path verbatim (supersedes
   satellite approximation in codex_linux_sandbox), exec_util.rs,
@@ -181,7 +181,7 @@ New modules in this directory only; dune module list extended.
   prepare async proxy extraction (network-proxy), RLIMIT_FSIZE /
   MFD_EXEC seal variants, openat2 intermediate-symlink semantics
   (stub is O_PATH|O_NOFOLLOW).
-- codex_linux_proxy_extra.ml (new): proxy_routing.rs env-key
+- codex_linux_managed_proxy_routing.ml (new): proxy_routing.rs env-key
   spellings (PROXY_ENV_KEYS/PROXY_URL_ENV_KEYS; two broker key
   spellings not guessed, registered), is_proxy_env_key exact-case
   rule (supersedes satellite approximation), plan/extract/
@@ -315,7 +315,7 @@ module list extended.
   reopened-descendant check), MXC report bits/first-report,
   helper-metadata outcome, prepare shape. Platform session
   spawn stays P2 (OCCX-057/058).
-- codex_sandbox_longtail.ml (new): verify_pin + restriction
+- codex_mount_projection_policy.ml (new): verify_pin + restriction
   case-fold kernel check + MountSources pinning;
   windows_dangerous_commands (PowerShell opaque/literal
   classification, independence predicate, CMD segments,
@@ -558,9 +558,9 @@ modules + selftest checks); STUB mentions in sandbox .ml remain 0.
   addition, split_glob_pattern root refusal, override spelling).
   Representation note: pinned binds carry canonical source path +
   probe identity; fd registry/lifetime stays in
-  Codex_synthetic_registry/Codex_sandbox_longtail (no ococ mount
+  Codex_synthetic_registry/Codex_mount_projection_policy (no ococ mount
   planner exists to reuse).
-- codex_sandbox_edges.ml (new): seccomp architecture differences
+- codex_seccomp_domain_policy.ml (new): seccomp architecture differences
   (aarch64 syscall table + AUDIT_ARCH, no x32 there, unsupported
   arch wording, BTreeMap insert-replace/sorted rule map, filter
   decision simulation incl. arch-mismatch EPERM and Dword
@@ -733,7 +733,7 @@ corners, selftest checks); STUB mentions in sandbox .ml remain 0.
   matching); seatbelt/windows/MXC P2 registration table (stage
   order, enforcement timing analogue, off-platform wording,
   transcribed-in pointers; OCCX-057/058).
-- codex_starlark_corners.ml (new): execpolicy Starlark
+- codex_starlark_value_semantics.ml (new): execpolicy Starlark
   evaluation corners as pure semantics — floor div/mod, bitwise
   ops + precedence table, int literal forms/underscores,
   type-strict equality (True != 1), ordering comparability,
@@ -774,7 +774,7 @@ above (fork/exec/supervisors, proxy bridges, PTY/pipe tasks,
 seatbelt/windows/MXC session spawn on platform OCCX-057/058),
 tree-sitter grammar binding, Starlark dict comprehension +
 eager-branch evaluation in the interleaved parser (specified in
-codex_starlark_corners, parser restructure deferred).
+codex_starlark_value_semantics, parser restructure deferred).
 
 ## Round 8 (2026-12-23, transcription only, 12h hard rule)
 No network/login/dialogue testing, no debugging, no platform
@@ -786,7 +786,7 @@ pass; selftest not run). Net +1,770 lines .ml in this directory
 sandbox .ml remain 0. Only occx/lib/sandbox/ touched; bin/main
 not edited (wiring table only), no git commit/push.
 
-- codex_live_spawn_wiring.ml (new): live execution wiring
+- codex_platform_spawn_pipeline.ml (new): live execution wiring
   semantics, sandbox side. (1) Helper-stage dispatch order
   table for bin/main (arg0/src/lib.rs): token scrub
   (OSC7577_TOKEN/PROGRAM_RESUME_TOKEN) -> Linux spawn-helper
@@ -841,7 +841,7 @@ not edited (wiring table only), no git commit/push.
   carry over, noted in module header.
 - codex_sandbox_selftest.ml: pure round-8 checks appended
   (compile-checked only this round).
-- dune: codex_live_spawn_wiring added to codex_sandbox modules.
+- dune: codex_platform_spawn_pipeline added to codex_sandbox modules.
 
 Remaining registered wiring (not sandbox transcription):
 bin/main section-1 table wiring (integrator), host execution
@@ -997,7 +997,7 @@ edited (registration only), no git commit/push.
   arms > MXC > exec/fs-helper > wrapper > apply-patch),
   token scrub, guard drop order, alias warn-and-proceed.
   Reuse: Codex_platform_host host_platform/first_failure/
-  seatbelt shapes, Codex_live_spawn_wiring helper_arm,
+  seatbelt shapes, Codex_platform_spawn_pipeline helper_arm,
   Codex_shell_lowering allowed named kinds; ococ checked --
   no seatbelt/windows/MXC/WFP/tree-sitter code to carry over
   (pty/tool_bash opencode semantics, CONTRACT section 6),
@@ -1025,7 +1025,7 @@ not run). Net +1,944 lines .ml in this directory (1 new module
 0. Only occx/lib/sandbox/ touched by this track; bin/main not
 edited (wiring plan only), no git commit/push.
 
-- codex_platform_live_effect.ml (new): live-effect execution
+- codex_platform_effect_plans.ml (new): live-effect execution
   semantics behind the round-8/9/10 arms, modelled as ordered
   effect plans over named step outcomes (first failure wins,
   RAII reverse cleanup, committed transactions never roll back).
@@ -1078,7 +1078,7 @@ edited (wiring plan only), no git commit/push.
   samples/rendered) with exact-substitution renderer,
   render-ok + id-uniqueness checks, round-10 catalog cross-ref.
   Reuse: Codex_platform_host host_platform/first_failure,
-  Codex_live_spawn_wiring helper_arm, Codex_platform_exec
+  Codex_platform_spawn_pipeline helper_arm, Codex_platform_exec
   arg0 decision/wording catalog/env_transport_is_key,
   Codex_shell_lowering bash allowlists unchanged; ococ checked
   -- no seatbelt/windows/MXC/WFP/tree-sitter code to carry over
@@ -1086,13 +1086,13 @@ edited (wiring plan only), no git commit/push.
   noted in module header.
 - codex_sandbox_selftest.ml: pure round-11 checks appended
   (compile-checked only this round).
-- dune: codex_platform_live_effect added to codex_sandbox modules.
+- dune: codex_platform_effect_plans added to codex_sandbox modules.
 
 Remaining registered wiring (not sandbox transcription):
 real platform execution of the arms above (macOS seatbelt
 spawn OCCX-057; Windows setup helper/ACL/token/desktop/WFP/
 MXC SDK calls OCCX-058), bin/main section-1 wiring execution
-(integrator, plan in codex_platform_live_effect section 5),
+(integrator, plan in codex_platform_effect_plans section 5),
 tree-sitter C grammar compile + parser.c table extraction
 execution, host error wording goldens byte-verify on platform
 post-hard-rule.
@@ -1109,7 +1109,7 @@ selftest checks 161); STUB mentions in sandbox .ml remain 0.
 Only occx/lib/sandbox/ touched; bin/main not edited (executable
 dispatch for the integrator), no git commit/push.
 
-- codex_live_interpreter.ml (new): live interpreter body +
+- codex_sandbox_effect_interpreter.ml (new): live interpreter body +
   section-1 root wiring execution + platform spawn execution +
   parser.c table extraction + precomputed comparison + crate
   goldens + precision corners. (1) Interpreter本体:
@@ -1179,8 +1179,8 @@ dispatch for the integrator), no git commit/push.
   payload threshold (astral = 2), saturating backoff
   200ms*2^n capped by deadline, u16 port/symbol ceilings,
   approx-token ceiling division.
-  Reuse: Codex_platform_live_effect effect_step/plans/spawn
-  wording/wiring plan, Codex_live_spawn_wiring helper_arm/
+  Reuse: Codex_platform_effect_plans effect_step/plans/spawn
+  wording/wiring plan, Codex_platform_spawn_pipeline helper_arm/
   classify_invocation, Codex_platform_exec arg0 decision +
   wording, Codex_platform_host host_platform,
   Codex_synthetic_registry hash_path; ococ checked -- no
@@ -1189,11 +1189,11 @@ dispatch for the integrator), no git commit/push.
   section 6), noted in module header.
 - codex_sandbox_selftest.ml: pure round-12 checks appended
   (compile-checked only this round).
-- dune: codex_live_interpreter added to codex_sandbox modules.
+- dune: codex_sandbox_effect_interpreter added to codex_sandbox modules.
 
 Remaining registered wiring (not sandbox transcription):
 bin/main section-1 wiring execution (integrator; executable
-dispatch in codex_live_interpreter sections 1-2), real
+dispatch in codex_sandbox_effect_interpreter sections 1-2), real
 platform execution (macOS seatbelt OCCX-057; Windows setup/
 ACL/token/desktop/WFP/MXC SDK OCCX-058), tree-sitter C grammar
 compile + parser.c extraction from the real generated files
@@ -1280,10 +1280,10 @@ edited (arm order registered), no git commit/push.
   u64 mount-id spelling canonicalization, dev_t encoding
   ranges, mode/umask, euid decimal, splice capacity,
   file_stem/ancestors edges, lossy collapse.
-  Reuse: Codex_linux_mounts_extra daemon_check_mounts/
+  Reuse: Codex_linux_helper_mounts daemon_check_mounts/
   mount_path/socket_filesystem unchanged, Codex_platform_host
-  host_platform, Codex_live_spawn_wiring helper_arm (header),
-  Codex_live_interpreter golden_compare (registry),
+  host_platform, Codex_platform_spawn_pipeline helper_arm (header),
+  Codex_sandbox_effect_interpreter golden_compare (registry),
   Codex_seatbelt_windows executor_managed_proxy_routing,
   Codex_synthetic_registry hash_path; ococ checked -- no
   daemon-directory/mountinfo-alias/seatbelt/exec-server/
@@ -1316,7 +1316,7 @@ selftest exe compile, pass; selftest not run). Net +1,199 lines
 STUB mentions in sandbox .ml remain 0. Only occx/lib/sandbox/
 touched by this track; bin/main not edited, no git commit/push.
 
-- codex_crate_goldens_live.ml (new): upstream crate test suites
+- codex_sandbox_golden_expectations.ml (new): upstream crate test suites
   as executable golden tables. (1) Registry: all 30 *_tests.rs
   in linux-sandbox/sandboxing/execpolicy (13,258 lines, 353
   test/test_case attributes at 52baeae) classified pure/host/
@@ -1357,12 +1357,12 @@ touched by this track; bin/main not edited, no git commit/push.
   ports, DNS capacity arithmetic, registry totals.
   Reuse: Codex_seccomp, Codex_sandbox_manager violation
   classifier, Codex_sandbox_integrity terminal responder,
-  Codex_linux_proxy_extra, Codex_linux_mounts_extra
+  Codex_linux_managed_proxy_routing, Codex_linux_helper_mounts
   (mount_identity/parse_sha256_hex/capabilities); ococ checked
   -- no such goldens to carry over, noted in header.
 - codex_sandbox_selftest.ml: pure round-14 checks appended
   (compile-checked only this round).
-- dune: codex_crate_goldens_live added to codex_sandbox modules.
+- dune: codex_sandbox_golden_expectations added to codex_sandbox modules.
 
 Remaining registered wiring (not sandbox transcription):
 host execution of the golden suites themselves post-hard-rule
@@ -1381,7 +1381,7 @@ checks 41); STUB mentions in sandbox .ml remain 0. Only
 occx/lib/sandbox/ touched by this track; bin/main not edited
 (registration table only), no git commit/push.
 
-- codex_live_backend_service.ml (new): remaining sandbox-adjacent
+- codex_sandbox_summary_debug_service.ml (new): remaining sandbox-adjacent
   live-backend surfaces. (1) utils/sandbox-summary:
   summarize_permission_profile[_category] executable over projected
   entries (disabled/external early returns without network suffix,
@@ -1433,21 +1433,21 @@ occx/lib/sandbox/ touched by this track; bin/main not edited
   (9) crate goldens registry for round-15 test files + aggregate
   goldens_hold. Reuse: Codex_sandbox_manager sandbox_type,
   Codex_platform_host host_platform/first_failure,
-  Codex_shell_lowering allowlists, Codex_crate_goldens_live host
+  Codex_shell_lowering allowlists, Codex_sandbox_golden_expectations host
   classification; ococ checked -- no sandbox-summary/debug-
   sandbox/windows-service/denial-logger code to carry over
   (pty/tool_bash opencode semantics, CONTRACT section 6), noted
   in module header.
 - codex_sandbox_selftest.ml: pure round-15 checks appended
   (compile-checked only this round).
-- dune: codex_live_backend_service added to codex_sandbox modules.
+- dune: codex_sandbox_summary_debug_service added to codex_sandbox modules.
 
 Remaining registered wiring (not sandbox transcription):
 host execution of the arms above (debug-sandbox child spawn,
 seatbelt log stream/kqueue OCCX-057, Windows service SCM/pipe/
 impersonation + MXC OCCX-058), bin/main section-1 + `codex
 sandbox` CLI wiring (integrator; registration in
-codex_live_backend_service section 8), tree-sitter C grammar
+codex_sandbox_summary_debug_service section 8), tree-sitter C grammar
 compile + parser.c table extraction execution, windows-sandbox-
 service package_lifecycle/registered_runtime/provisioning bodies
 beyond the decision surfaces above, golden byte-verify on
@@ -1465,7 +1465,7 @@ Only occx/lib/sandbox/ touched by this track; bin/main not
 edited (root-wiring survey/registration only), no git
 commit/push.
 
-- codex_live_service_lifecycle.ml (new): remaining live-backend
+- codex_windows_sandbox_service_lifecycle.ml (new): remaining live-backend
   bodies. (1) network-policy-types: domain permission precedence
   None<Allow<Deny, effective_entries first-seen order vs sorted
   wire map, unix-socket/decision/source spellings,
@@ -1515,13 +1515,13 @@ commit/push.
   0x80073D73), SID/ACE bounds, u16 ACL capacity, strict
   command-line bound, timing budgets. Reuse:
   Codex_platform_host host_platform/first_failure,
-  Codex_live_backend_service ipc bounds/pipe access spelling;
+  Codex_sandbox_summary_debug_service ipc bounds/pipe access spelling;
   ococ checked -- no windows-service/package-lifecycle/bwrap-
   crate/network-policy-types code to carry over (pty/tool_bash
   opencode semantics, CONTRACT section 6), noted in header.
 - codex_sandbox_selftest.ml: pure round-16 checks appended
   (compile-checked only this round).
-- dune: codex_live_service_lifecycle added to codex_sandbox
+- dune: codex_windows_sandbox_service_lifecycle added to codex_sandbox
   modules.
 
 Remaining registered wiring (not sandbox transcription):
@@ -1529,7 +1529,7 @@ host execution of the arms above (Windows service SCM/pipe/
 impersonation/package deployment + MXC OCCX-058, seatbelt
 OCCX-057, bwrap binary run), bin/main section-1 + `codex
 sandbox` CLI wiring (integrator; survey in
-codex_live_service_lifecycle section 10), tree-sitter C grammar
+codex_windows_sandbox_service_lifecycle section 10), tree-sitter C grammar
 compile + parser.c table extraction execution, golden
 byte-verify on platform post-hard-rule.
 
@@ -1575,8 +1575,8 @@ commit/push.
   tests classified pure/host-fs/host-bwrap; windows 38 test
   files / 5,252 lines registered platform-state.
   Reuse: Codex_platform_host host_platform/first_failure,
-  Codex_live_service_lifecycle refresh/ipc vocabulary,
-  Codex_crate_goldens_live classification shape; ococ checked
+  Codex_windows_sandbox_service_lifecycle refresh/ipc vocabulary,
+  Codex_sandbox_golden_expectations classification shape; ococ checked
   -- no seatbelt/windows/MXC/ACL/token/junction code to carry
   over (pty/tool_bash opencode semantics, CONTRACT section 6),
   noted in header.
@@ -1607,7 +1607,7 @@ Executable copy: codex_differential_goldens.differential_surfaces.
 
 | 1 | seccomp rule table + BPF install (all modes) | linux-sandbox/src/seccomp.rs | codex_seccomp | seccomp-behavior | kernel-dependent (x32 alias pre-5.4, AF_VSOCK/landlock availability) |
 
-| 2 | seccomp x32 denied pairs + arch table | linux-sandbox/src/seccomp.rs | codex_sandbox_edges | seccomp-behavior | kernel-dependent (x32 alias pre-5.4, AF_VSOCK/landlock availability) |
+| 2 | seccomp x32 denied pairs + arch table | linux-sandbox/src/seccomp.rs | codex_seccomp_domain_policy | seccomp-behavior | kernel-dependent (x32 alias pre-5.4, AF_VSOCK/landlock availability) |
 
 | 3 | bwrap full-read planner argv | linux-sandbox/src/bwrap.rs | codex_bwrap | policy-bytes | host bwrap 0.9.0; fresh --proc denied in VM, proc-fallback path comparable |
 
@@ -1627,35 +1627,35 @@ Executable copy: codex_differential_goldens.differential_surfaces.
 
 | 11 | synthetic-mount registry lifecycle + peer cleanup | linux-sandbox/src/bwrap.rs | codex_synthetic_registry | state-compare | host bwrap 0.9.0; fresh --proc denied in VM, proc-fallback path comparable |
 
-| 12 | fd-pinned verify_pin TOCTOU + restriction case-fold | linux-sandbox/src/fd_mount.rs | codex_sandbox_longtail | state-compare | none known at 52baeae |
+| 12 | fd-pinned verify_pin TOCTOU + restriction case-fold | linux-sandbox/src/fd_mount.rs | codex_mount_projection_policy | state-compare | none known at 52baeae |
 
-| 13 | launcher selection + capability probe | linux-sandbox/src/launcher.rs | codex_linux_mounts_extra | policy-bytes | host bwrap 0.9.0; fresh --proc denied in VM, proc-fallback path comparable |
+| 13 | launcher selection + capability probe | linux-sandbox/src/launcher.rs | codex_linux_helper_mounts | policy-bytes | host bwrap 0.9.0; fresh --proc denied in VM, proc-fallback path comparable |
 
-| 14 | bundled bwrap candidates + digest refusal (exit 8) | linux-sandbox/src/bundled_bwrap.rs | codex_linux_mounts_extra | state-compare | none known at 52baeae |
+| 14 | bundled bwrap candidates + digest refusal (exit 8) | linux-sandbox/src/bundled_bwrap.rs | codex_linux_helper_mounts | state-compare | none known at 52baeae |
 
-| 15 | bwrap crate wrapper main + build script | bwrap/src/main.rs + bwrap/build.rs | codex_live_service_lifecycle | golden-bytes | host bwrap 0.9.0; fresh --proc denied in VM, proc-fallback path comparable |
+| 15 | bwrap crate wrapper main + build script | bwrap/src/main.rs + bwrap/build.rs | codex_windows_sandbox_service_lifecycle | golden-bytes | host bwrap 0.9.0; fresh --proc denied in VM, proc-fallback path comparable |
 
 | 16 | bwrap PATH probe must not launch writable candidate | linux-sandbox/tests/suite/bwrap_path.rs | codex_differential_goldens | state-compare | host bwrap 0.9.0; fresh --proc denied in VM, proc-fallback path comparable |
 
 | 17 | helper run_main stage order + clap/panic wording | linux-sandbox/src/linux_run_main.rs | codex_linux_sandbox | state-compare | oracle 0.164.0-alpha.9 vs tree 52baeae HEAD; diff vs tree first |
 
-| 18 | helper arg0 dispatch (alias + inner-exe-fd) | arg0/src/lib.rs | codex_live_interpreter | state-compare | oracle 0.164.0-alpha.9 vs tree 52baeae HEAD; diff vs tree first |
+| 18 | helper arg0 dispatch (alias + inner-exe-fd) | arg0/src/lib.rs | codex_sandbox_effect_interpreter | state-compare | oracle 0.164.0-alpha.9 vs tree 52baeae HEAD; diff vs tree first |
 
 | 19 | arg0 PATH aliases + janitor stale-entry rules | arg0/src/lib.rs + arg0/src/janitor_tests.rs | codex_platform_host | state-compare | none known at 52baeae |
 
-| 20 | credential file projection + rotation masking | linux-sandbox/src/credential_file.rs | codex_linux_mounts_extra | bwrap-behavior | host bwrap 0.9.0; fresh --proc denied in VM, proc-fallback path comparable |
+| 20 | credential file projection + rotation masking | linux-sandbox/src/credential_file.rs | codex_linux_helper_mounts | bwrap-behavior | host bwrap 0.9.0; fresh --proc denied in VM, proc-fallback path comparable |
 
-| 21 | credential env claim/seal + exec-env merge | linux-sandbox/src/credential_file_env.rs | codex_linux_mounts_extra | policy-bytes | none known at 52baeae |
+| 21 | credential env claim/seal + exec-env merge | linux-sandbox/src/credential_file_env.rs | codex_linux_helper_mounts | policy-bytes | none known at 52baeae |
 
-| 22 | daemon socket masks + mount-table identity | linux-sandbox/src/daemon_mounts.rs | codex_linux_mounts_extra | state-compare | host bwrap 0.9.0; fresh --proc denied in VM, proc-fallback path comparable |
+| 22 | daemon socket masks + mount-table identity | linux-sandbox/src/daemon_mounts.rs | codex_linux_helper_mounts | state-compare | host bwrap 0.9.0; fresh --proc denied in VM, proc-fallback path comparable |
 
-| 23 | helper mounts snapshot digest + verify/recheck | linux-sandbox/src/helper_mounts.rs | codex_linux_mounts_extra | policy-bytes | none known at 52baeae |
+| 23 | helper mounts snapshot digest + verify/recheck | linux-sandbox/src/helper_mounts.rs | codex_linux_helper_mounts | policy-bytes | none known at 52baeae |
 
-| 24 | wslg distro-root rejection + mountinfo identity | linux-sandbox/src/wslg.rs | codex_linux_mounts_extra | golden-bytes | none known at 52baeae |
+| 24 | wslg distro-root rejection + mountinfo identity | linux-sandbox/src/wslg.rs | codex_linux_helper_mounts | golden-bytes | none known at 52baeae |
 
-| 25 | proxy routing env keys + rewrite + route-spec JSON | linux-sandbox/src/proxy_routing.rs | codex_linux_proxy_extra | policy-bytes | none known at 52baeae |
+| 25 | proxy routing env keys + rewrite + route-spec JSON | linux-sandbox/src/proxy_routing.rs | codex_linux_managed_proxy_routing | policy-bytes | none known at 52baeae |
 
-| 26 | proxy lifecycle listener handoff (SCM_RIGHTS) | linux-sandbox/src/proxy_lifecycle.rs | codex_linux_proxy_extra | state-compare | none known at 52baeae |
+| 26 | proxy lifecycle listener handoff (SCM_RIGHTS) | linux-sandbox/src/proxy_lifecycle.rs | codex_linux_managed_proxy_routing | state-compare | none known at 52baeae |
 
 | 27 | managed proxy bridge lifecycle + fd pressure | linux-sandbox/tests/suite/managed_proxy_bridge_lifecycle_tests.rs | codex_differential_goldens | state-compare | host bwrap 0.9.0; fresh --proc denied in VM, proc-fallback path comparable |
 
@@ -1663,7 +1663,7 @@ Executable copy: codex_differential_goldens.differential_surfaces.
 
 | 29 | transparent TCP TUN stack + synthetic DNS answers | linux-sandbox/src/managed_tcp*.rs | codex_managed_tcp_stack | state-compare | kernel-dependent (x32 alias pre-5.4, AF_VSOCK/landlock availability) |
 
-| 30 | SOCKS5 greeting/CONNECT + reply validation | linux-sandbox/src/managed_tcp.rs | codex_linux_proxy_extra | golden-bytes | none known at 52baeae |
+| 30 | SOCKS5 greeting/CONNECT + reply validation | linux-sandbox/src/managed_tcp.rs | codex_linux_managed_proxy_routing | golden-bytes | none known at 52baeae |
 
 | 31 | domain matcher + connect decision (deny wins) | network-proxy/src/domain_matcher.rs | codex_domain_matcher | golden-bytes | none known at 52baeae |
 
@@ -1671,7 +1671,7 @@ Executable copy: codex_differential_goldens.differential_surfaces.
 
 | 33 | proxy attribution frame codec + registry | network-proxy/src/attribution.rs | codex_proxy_attribution | golden-bytes | none known at 52baeae |
 
-| 34 | sandbox manager selection + transform order | sandboxing/src/manager.rs | codex_live_spawn_wiring | policy-bytes | oracle 0.164.0-alpha.9 vs tree 52baeae HEAD; diff vs tree first |
+| 34 | sandbox manager selection + transform order | sandboxing/src/manager.rs | codex_platform_spawn_pipeline | policy-bytes | oracle 0.164.0-alpha.9 vs tree 52baeae HEAD; diff vs tree first |
 
 | 35 | policy transforms merge/intersect/effective | sandboxing/src/policy_transforms.rs | codex_sandbox_launch | golden-bytes | none known at 52baeae |
 
@@ -1691,7 +1691,7 @@ Executable copy: codex_differential_goldens.differential_surfaces.
 
 | 43 | execpolicy amend + advisory lock + idempotence | execpolicy/src/amend.rs | codex_execpolicy | state-compare | none known at 52baeae |
 
-| 44 | execpolicy sandbox migration one-shot marker | execpolicy/src/sandbox_migration.rs | codex_crate_goldens_live | state-compare | none known at 52baeae |
+| 44 | execpolicy sandbox migration one-shot marker | execpolicy/src/sandbox_migration.rs | codex_sandbox_golden_expectations | state-compare | none known at 52baeae |
 
 | 45 | dangerous command classification (bash/PowerShell) | shell-command/src/command_safety.rs | codex_dangerous_command | golden-bytes | none known at 52baeae |
 
@@ -1704,9 +1704,9 @@ Executable copy: codex_differential_goldens.differential_surfaces.
 
 | 49 | approval requirement decision + /approve retry | core/src/exec_policy.rs | codex_approval | state-compare | oracle 0.164.0-alpha.9 vs tree 52baeae HEAD; diff vs tree first |
 
-| 50 | sandbox summary labels + writable-roots order | utils/sandbox-summary/src/lib.rs | codex_live_backend_service | golden-bytes | none known at 52baeae |
+| 50 | sandbox summary labels + writable-roots order | utils/sandbox-summary/src/lib.rs | codex_sandbox_summary_debug_service | golden-bytes | none known at 52baeae |
 
-| 51 | debug-sandbox CLI arms + denial report format | cli/src/debug_sandbox.rs | codex_live_backend_service | state-compare | oracle 0.164.0-alpha.9 vs tree 52baeae HEAD; diff vs tree first |
+| 51 | debug-sandbox CLI arms + denial report format | cli/src/debug_sandbox.rs | codex_sandbox_summary_debug_service | state-compare | oracle 0.164.0-alpha.9 vs tree 52baeae HEAD; diff vs tree first |
 
 | 52 | exec-server local_process start/read/write/exit | exec-server/src/local_process.rs | codex_local_process | state-compare | oracle 0.164.0-alpha.9 vs tree 52baeae HEAD; diff vs tree first |
 
@@ -1720,9 +1720,9 @@ Executable copy: codex_differential_goldens.differential_surfaces.
 
 | 57 | seatbelt credential files (16-cap, hardlink rule) | sandboxing/src/seatbelt_credential_files.rs | codex_platform_exec | platform-state | P2 platform (OCCX-057/058), not runnable on Linux |
 
-| 58 | seatbelt spawn via /usr/bin/sandbox-exec | sandboxing/src/spawn.rs | codex_platform_live_effect | platform-state | P2 platform (OCCX-057/058), not runnable on Linux |
+| 58 | seatbelt spawn via /usr/bin/sandbox-exec | sandboxing/src/spawn.rs | codex_platform_effect_plans | platform-state | P2 platform (OCCX-057/058), not runnable on Linux |
 
-| 59 | seatbelt denial logger parse + dedup | sandboxing/src/seatbelt.rs | codex_live_backend_service | golden-bytes | P2 platform (OCCX-057/058), not runnable on Linux |
+| 59 | seatbelt denial logger parse + dedup | sandboxing/src/seatbelt.rs | codex_sandbox_summary_debug_service | golden-bytes | P2 platform (OCCX-057/058), not runnable on Linux |
 
 | 60 | windows overrides resolve (token vs elevated refusals) | sandboxing/src/windows.rs | codex_seatbelt_windows | golden-bytes | P2 platform (OCCX-057/058), not runnable on Linux |
 
@@ -1750,19 +1750,19 @@ Executable copy: codex_differential_goldens.differential_surfaces.
 
 | 72 | windows cwd junction create/reuse via mklink /J | windows-sandbox-rs/src/bin/command_runner/win/cwd_junction.rs | codex_differential_goldens | platform-state | P2 platform (OCCX-057/058), not runnable on Linux |
 
-| 73 | windows service IPC validate + machine policy | windows-sandbox-service/src/ipc.rs | codex_live_backend_service | golden-bytes | P2 platform (OCCX-057/058), not runnable on Linux |
+| 73 | windows service IPC validate + machine policy | windows-sandbox-service/src/ipc.rs | codex_sandbox_summary_debug_service | golden-bytes | P2 platform (OCCX-057/058), not runnable on Linux |
 
-| 74 | windows service package lifecycle + removal fence | windows-sandbox-service/src/package_lifecycle.rs | codex_live_service_lifecycle | platform-state | P2 platform (OCCX-057/058), not runnable on Linux |
+| 74 | windows service package lifecycle + removal fence | windows-sandbox-service/src/package_lifecycle.rs | codex_windows_sandbox_service_lifecycle | platform-state | P2 platform (OCCX-057/058), not runnable on Linux |
 
-| 75 | MXC prepare order + first-report bits + exit taxonomy | mxc-sandbox/src/lib.rs | codex_platform_live_effect | platform-state | P2 platform (OCCX-057/058), not runnable on Linux |
+| 75 | MXC prepare order + first-report bits + exit taxonomy | mxc-sandbox/src/lib.rs | codex_platform_effect_plans | platform-state | P2 platform (OCCX-057/058), not runnable on Linux |
 
 | 76 | MXC managed-network validation + create-args order | mxc-sandbox/src/lib.rs | codex_platform_exec | policy-bytes | P2 platform (OCCX-057/058), not runnable on Linux |
 
-| 77 | crate goldens: linux/sandboxing/execpolicy suites | linux-sandbox/tests + sandboxing/src/*_tests.rs | codex_crate_goldens_live | golden-bytes | host bwrap 0.9.0; fresh --proc denied in VM, proc-fallback path comparable |
+| 77 | crate goldens: linux/sandboxing/execpolicy suites | linux-sandbox/tests + sandboxing/src/*_tests.rs | codex_sandbox_golden_expectations | golden-bytes | host bwrap 0.9.0; fresh --proc denied in VM, proc-fallback path comparable |
 
 | 78 | crate goldens: windows test suites (38 files) | windows-sandbox-rs/src/**/*_tests.rs | codex_differential_goldens | platform-state | P2 platform (OCCX-057/058), not runnable on Linux |
 
-| 79 | host error wording goldens registry | sandboxing + linux-sandbox error sites | codex_platform_live_effect | golden-bytes | oracle 0.164.0-alpha.9 vs tree 52baeae HEAD; diff vs tree first |
+| 79 | host error wording goldens registry | sandboxing + linux-sandbox error sites | codex_platform_effect_plans | golden-bytes | oracle 0.164.0-alpha.9 vs tree 52baeae HEAD; diff vs tree first |
 
 ## Round 18 (2026-12-23, transcription only, 12h hard rule)
 No network/login/dialogue testing, no debugging, no platform
@@ -1776,7 +1776,7 @@ selftest checks 25); STUB mentions in sandbox .ml remain 0.
 Only occx/lib/sandbox/ touched by this track; bin/main not
 edited, no git commit/push.
 
-- codex_windows_shell_tail.ml (new): every windows-sandbox-rs
+- codex_windows_unified_exec_shell.ml (new): every windows-sandbox-rs
   non-test file not named by earlier rounds — deny_read_resolver
   (+ protocol windows_glob scan plan/merge/root refusal/expand
   decision), setup_provisioning/sandbox_users (provision order,
@@ -1797,7 +1797,7 @@ edited, no git commit/push.
   pins, inline --flag=value masking, #requires, backtick table,
   bare-word refusals, literal command lowering). Snapshot
   capture/render/literals + grammar tables stay tools track.
-- codex_crate_goldens_tail.ml (new): execpolicy/tests/basic.rs
+- codex_policy_proxy_test_fixtures.ml (new): execpolicy/tests/basic.rs
   32 goldens, linux managed_proxy.rs helpers/skip decisions +
   13 goldens, daemon_sockets_tests.rs 5 goldens, powershell
   parser oracle 6 + shell_detect 4 + deny-resolver 22 goldens,
@@ -1806,7 +1806,7 @@ edited, no git commit/push.
   executable copy in differential_surfaces_extension).
 - codex_sandbox_selftest.ml: pure round-18 checks appended
   (compile-checked only this round).
-- dune: codex_windows_shell_tail + codex_crate_goldens_tail
+- dune: codex_windows_unified_exec_shell + codex_policy_proxy_test_fixtures
   added to codex_sandbox modules.
 
 Remaining registered wiring (not sandbox transcription):
@@ -1822,51 +1822,51 @@ executor bodies (network-proxy track, OCCX-054/067).
 ## Differential-loop scan registry extension (round 18)
 Entries 80-119 extend the round-17 registry (1-79 above).
 Methods and deviation rules as in the round-17 registry;
-executable copy: codex_crate_goldens_tail.
+executable copy: codex_policy_proxy_test_fixtures.
 differential_surfaces_extension. Registration only.
 
 | # | surface | upstream | occx module |
 |---|---|---|---|
-| 80 | windows deny-read glob scan plan + merge | windows-sandbox-rs/src/deny_read_resolver.rs | codex_windows_shell_tail |
-| 81 | windows deny-read expansion snapshot | windows-sandbox-rs/src/deny_read_resolver.rs | codex_windows_shell_tail |
-| 82 | sandbox users provision + secrets JSON | windows-sandbox-rs/src/setup_provisioning/sandbox_users.rs | codex_windows_shell_tail |
-| 83 | setup marker SDDL + commit JSON | windows-sandbox-rs/src/setup_provisioning/sandbox_users.rs | codex_windows_shell_tail |
-| 84 | legacy backend spawn/wait/terminate | windows-sandbox-rs/src/unified_exec/backends/legacy.rs | codex_windows_shell_tail |
-| 85 | elevated backend runner transport retry | windows-sandbox-rs/src/unified_exec/backends/elevated.rs | codex_windows_shell_tail |
-| 86 | runner frame reader/writer semantics | windows-sandbox-rs/src/unified_exec/backends/windows_common.rs | codex_windows_shell_tail |
-| 87 | uninstall stop processes + logon drain | windows-sandbox-rs/src/uninstall_windows/processes.rs | codex_windows_shell_tail |
-| 88 | uninstall principals disable/restore/remove | windows-sandbox-rs/src/uninstall_windows/principals.rs | codex_windows_shell_tail |
-| 89 | ssh desktop access grant | windows-sandbox-rs/src/desktop/ssh.rs | codex_windows_shell_tail |
-| 90 | helper copy freshness + rename race | windows-sandbox-rs/src/helper_materialization/copy.rs | codex_windows_shell_tail |
-| 91 | setup launch retained handles | windows-sandbox-rs/src/setup_launch.rs | codex_windows_shell_tail |
-| 92 | token user bounded SID copy | windows-sandbox-rs/src/token_user.rs | codex_windows_shell_tail |
-| 93 | group change retry deadline | windows-sandbox-rs/src/provisioning_client/group_change.rs | codex_windows_shell_tail |
-| 94 | shell detect type + fallback order | shell-command/src/shell_detect.rs | codex_windows_shell_tail |
-| 95 | windowsapps powershell compatibility filter | shell-command/src/shell_detect.rs | codex_windows_shell_tail |
-| 96 | shell startup scripts zsh/bash | shell-command/src/startup.rs | codex_windows_shell_tail |
-| 97 | brokered credential restore exports | shell-command/src/shell_snapshot_restore.rs | codex_windows_shell_tail |
-| 98 | powershell AST oracle cache/retry | shell-command/src/command_safety/powershell_parser.rs | codex_windows_shell_tail |
-| 99 | powershell parser request/response framing | shell-command/src/command_safety/powershell_parser.rs | codex_windows_shell_tail |
-| 100 | bash tree-sitter allowlist walk | shell-command/src/bash.rs | codex_windows_shell_tail |
-| 101 | powershell tree-sitter allowlist + lowering order | shell-command/src/command_safety/powershell_tree_sitter.rs | codex_windows_shell_tail |
-| 102 | powershell lowering fixture 68 cases | shell-command/src/command_safety/fixtures/powershell_lowering.json | codex_crate_goldens_tail |
-| 103 | execpolicy basic goldens 32 tests | execpolicy/tests/basic.rs | codex_crate_goldens_tail |
-| 104 | managed proxy skip probe decision | linux-sandbox/tests/suite/managed_proxy.rs | codex_crate_goldens_tail |
-| 105 | managed proxy reaper + bridges behaviour | linux-sandbox/tests/suite/managed_proxy.rs | codex_crate_goldens_tail |
-| 106 | managed proxy fail-closed + egress routing | linux-sandbox/tests/suite/managed_proxy.rs | codex_crate_goldens_tail |
-| 107 | daemon socket isolation private tmp | linux-sandbox/tests/suite/daemon_sockets_tests.rs | codex_crate_goldens_tail |
-| 108 | daemon socket alias startup rejection | linux-sandbox/tests/suite/daemon_sockets_tests.rs | codex_crate_goldens_tail |
-| 109 | legacy landlock read-only rejection | linux-sandbox/tests/suite/daemon_sockets_tests.rs | codex_crate_goldens_tail |
-| 110 | deny resolver test suite 22 cases | windows-sandbox-rs/src/deny_read_resolver.rs | codex_crate_goldens_tail |
-| 111 | shell detect test suite | shell-command/src/shell_detect.rs | codex_crate_goldens_tail |
-| 112 | powershell parser oracle test suite | shell-command/src/command_safety/powershell_parser.rs | codex_crate_goldens_tail |
+| 80 | windows deny-read glob scan plan + merge | windows-sandbox-rs/src/deny_read_resolver.rs | codex_windows_unified_exec_shell |
+| 81 | windows deny-read expansion snapshot | windows-sandbox-rs/src/deny_read_resolver.rs | codex_windows_unified_exec_shell |
+| 82 | sandbox users provision + secrets JSON | windows-sandbox-rs/src/setup_provisioning/sandbox_users.rs | codex_windows_unified_exec_shell |
+| 83 | setup marker SDDL + commit JSON | windows-sandbox-rs/src/setup_provisioning/sandbox_users.rs | codex_windows_unified_exec_shell |
+| 84 | legacy backend spawn/wait/terminate | windows-sandbox-rs/src/unified_exec/backends/legacy.rs | codex_windows_unified_exec_shell |
+| 85 | elevated backend runner transport retry | windows-sandbox-rs/src/unified_exec/backends/elevated.rs | codex_windows_unified_exec_shell |
+| 86 | runner frame reader/writer semantics | windows-sandbox-rs/src/unified_exec/backends/windows_common.rs | codex_windows_unified_exec_shell |
+| 87 | uninstall stop processes + logon drain | windows-sandbox-rs/src/uninstall_windows/processes.rs | codex_windows_unified_exec_shell |
+| 88 | uninstall principals disable/restore/remove | windows-sandbox-rs/src/uninstall_windows/principals.rs | codex_windows_unified_exec_shell |
+| 89 | ssh desktop access grant | windows-sandbox-rs/src/desktop/ssh.rs | codex_windows_unified_exec_shell |
+| 90 | helper copy freshness + rename race | windows-sandbox-rs/src/helper_materialization/copy.rs | codex_windows_unified_exec_shell |
+| 91 | setup launch retained handles | windows-sandbox-rs/src/setup_launch.rs | codex_windows_unified_exec_shell |
+| 92 | token user bounded SID copy | windows-sandbox-rs/src/token_user.rs | codex_windows_unified_exec_shell |
+| 93 | group change retry deadline | windows-sandbox-rs/src/provisioning_client/group_change.rs | codex_windows_unified_exec_shell |
+| 94 | shell detect type + fallback order | shell-command/src/shell_detect.rs | codex_windows_unified_exec_shell |
+| 95 | windowsapps powershell compatibility filter | shell-command/src/shell_detect.rs | codex_windows_unified_exec_shell |
+| 96 | shell startup scripts zsh/bash | shell-command/src/startup.rs | codex_windows_unified_exec_shell |
+| 97 | brokered credential restore exports | shell-command/src/shell_snapshot_restore.rs | codex_windows_unified_exec_shell |
+| 98 | powershell AST oracle cache/retry | shell-command/src/command_safety/powershell_parser.rs | codex_windows_unified_exec_shell |
+| 99 | powershell parser request/response framing | shell-command/src/command_safety/powershell_parser.rs | codex_windows_unified_exec_shell |
+| 100 | bash tree-sitter allowlist walk | shell-command/src/bash.rs | codex_windows_unified_exec_shell |
+| 101 | powershell tree-sitter allowlist + lowering order | shell-command/src/command_safety/powershell_tree_sitter.rs | codex_windows_unified_exec_shell |
+| 102 | powershell lowering fixture 68 cases | shell-command/src/command_safety/fixtures/powershell_lowering.json | codex_policy_proxy_test_fixtures |
+| 103 | execpolicy basic goldens 32 tests | execpolicy/tests/basic.rs | codex_policy_proxy_test_fixtures |
+| 104 | managed proxy skip probe decision | linux-sandbox/tests/suite/managed_proxy.rs | codex_policy_proxy_test_fixtures |
+| 105 | managed proxy reaper + bridges behaviour | linux-sandbox/tests/suite/managed_proxy.rs | codex_policy_proxy_test_fixtures |
+| 106 | managed proxy fail-closed + egress routing | linux-sandbox/tests/suite/managed_proxy.rs | codex_policy_proxy_test_fixtures |
+| 107 | daemon socket isolation private tmp | linux-sandbox/tests/suite/daemon_sockets_tests.rs | codex_policy_proxy_test_fixtures |
+| 108 | daemon socket alias startup rejection | linux-sandbox/tests/suite/daemon_sockets_tests.rs | codex_policy_proxy_test_fixtures |
+| 109 | legacy landlock read-only rejection | linux-sandbox/tests/suite/daemon_sockets_tests.rs | codex_policy_proxy_test_fixtures |
+| 110 | deny resolver test suite 22 cases | windows-sandbox-rs/src/deny_read_resolver.rs | codex_policy_proxy_test_fixtures |
+| 111 | shell detect test suite | shell-command/src/shell_detect.rs | codex_policy_proxy_test_fixtures |
+| 112 | powershell parser oracle test suite | shell-command/src/command_safety/powershell_parser.rs | codex_policy_proxy_test_fixtures |
 | 113 | seatbelt daemon/scratch precision recheck | sandboxing/src/seatbelt_daemon.rs | codex_seatbelt_windows |
-| 114 | windows MXC report/metric precision recheck | mxc-sandbox/src/lib.rs | codex_platform_live_effect |
-| 115 | live backend service IPC precision recheck | windows-sandbox-service/src/ipc.rs | codex_live_backend_service |
+| 114 | windows MXC report/metric precision recheck | mxc-sandbox/src/lib.rs | codex_platform_effect_plans |
+| 115 | live backend service IPC precision recheck | windows-sandbox-service/src/ipc.rs | codex_sandbox_summary_debug_service |
 | 116 | daemon remote spawn precision recheck | exec-server/src/remote_process.rs | codex_daemon_remote_spawn |
-| 117 | crate goldens linux suite recheck | linux-sandbox/tests | codex_crate_goldens_live |
+| 117 | crate goldens linux suite recheck | linux-sandbox/tests | codex_sandbox_golden_expectations |
 | 118 | crate goldens windows suite recheck | windows-sandbox-rs/src | codex_differential_goldens |
-| 119 | tree-sitter grammar version pins | shell-command/Cargo.toml | codex_windows_shell_tail |
+| 119 | tree-sitter grammar version pins | shell-command/Cargo.toml | codex_windows_unified_exec_shell |
 
 ## Round 19 (2026-12-23, transcription only, 12h hard rule)
 No network/login/dialogue testing, no debugging, no platform
@@ -1900,7 +1900,7 @@ touched; bin/main not edited, no git commit/push.
   rollout, exit-code taxonomy, reserved env, limits) and
   execpolicy/README.md (shapes, host-executable fallback, CLI,
   response, canonical matching) as 62 (topic, contract) pairs.
-- codex_testfn_registry.ml (new): all 639 functions in 91
+- codex_test_function_registry.ml (new): all 639 functions in 91
   upstream sandbox test files (linux-sandbox, sandboxing,
   windows-sandbox-rs, windows-sandbox-service, execpolicy,
   shell-command, arg0, bwrap, mxc-sandbox) whose names no
@@ -1915,7 +1915,7 @@ touched; bin/main not edited, no git commit/push.
   differential_surfaces_round19).
 - codex_sandbox_selftest.ml: pure round-19 checks appended
   (not run this round).
-- dune: codex_embedded_assets + codex_testfn_registry added
+- dune: codex_embedded_assets + codex_test_function_registry added
   to codex_sandbox modules.
 
 Remaining registered wiring (not sandbox transcription):
@@ -1933,7 +1933,7 @@ OCCX-054/067).
 Entries 120-159 extend the round-17 registry (1-79) and
 round-18 extension (80-119). Methods and deviation rules as
 in the round-17 registry; executable copy:
-codex_testfn_registry.differential_surfaces_round19.
+codex_test_function_registry.differential_surfaces_round19.
 Registration only.
 
 | # | surface | upstream | occx module |
@@ -1956,28 +1956,28 @@ Registration only.
 | 135 | mxc README limits contract | mxc-sandbox/README.md | codex_embedded_assets |
 | 136 | execpolicy README shapes + host-executable contract | execpolicy/README.md | codex_embedded_assets |
 | 137 | execpolicy README CLI + response contract | execpolicy/README.md | codex_embedded_assets |
-| 138 | test-fn registry linux unit suites | linux-sandbox/src/*_tests.rs | codex_testfn_registry |
-| 139 | test-fn registry linux suite sandbox.rs | linux-sandbox/tests/suite/sandbox.rs | codex_testfn_registry |
-| 140 | test-fn registry sandboxing manager/policy | sandboxing/src/{manager,policy_transforms}_tests.rs | codex_testfn_registry |
-| 141 | test-fn registry seatbelt suites | sandboxing/src/seatbelt*_tests.rs | codex_testfn_registry |
-| 142 | test-fn registry windows unit suites | windows-sandbox-rs/src/**/*_tests.rs | codex_testfn_registry |
-| 143 | test-fn registry windows service suites | windows-sandbox-service/src/**/*_tests.rs | codex_testfn_registry |
-| 144 | test-fn registry mxc policy/transport | mxc-sandbox/src/{policy,transport}_tests.rs | codex_testfn_registry |
-| 145 | test-fn registry execpolicy/shell remainder | execpolicy/tests/basic.rs | codex_testfn_registry |
-| 146 | managed tcp bwrap bazel fixture pin | linux-sandbox/managed_tcp_test_bwrap.bzl | codex_testfn_registry |
-| 147 | bwrap suite signal forwarder + pid namespace | linux-sandbox/tests/suite/sandbox.rs | codex_testfn_registry |
-| 148 | seatbelt args unix-socket matrix | sandboxing/src/seatbelt_tests.rs | codex_testfn_registry |
-| 149 | windows runtime ownership suite | windows-sandbox-rs/src/runtime_ownership_tests.rs | codex_testfn_registry |
-| 150 | windows no-reparse-dir suite | windows-sandbox-rs/src/no_reparse_dir_tests.rs | codex_testfn_registry |
-| 151 | service ipc + machine policy suites | windows-sandbox-service/src/{ipc,machine_policy}_tests.rs | codex_testfn_registry |
-| 152 | linux run-main unit suite | linux-sandbox/src/linux_run_main_tests.rs | codex_testfn_registry |
-| 153 | bwrap unit suite mount masking | linux-sandbox/src/bwrap_tests.rs | codex_testfn_registry |
-| 154 | daemon mounts + fd mount suites | linux-sandbox/src/{daemon_mounts,fd_mount}_tests.rs | codex_testfn_registry |
-| 155 | violation + terminal queries suites | sandboxing/src/{violation,terminal_queries}_tests.rs | codex_testfn_registry |
-| 156 | windows token/desktop/acl suites | windows-sandbox-rs/src/{token,desktop,acl}_tests.rs | codex_testfn_registry |
-| 157 | helper manifest + support harness | windows-sandbox-rs/tests/helper_manifest.rs | codex_testfn_registry |
+| 138 | test-fn registry linux unit suites | linux-sandbox/src/*_tests.rs | codex_test_function_registry |
+| 139 | test-fn registry linux suite sandbox.rs | linux-sandbox/tests/suite/sandbox.rs | codex_test_function_registry |
+| 140 | test-fn registry sandboxing manager/policy | sandboxing/src/{manager,policy_transforms}_tests.rs | codex_test_function_registry |
+| 141 | test-fn registry seatbelt suites | sandboxing/src/seatbelt*_tests.rs | codex_test_function_registry |
+| 142 | test-fn registry windows unit suites | windows-sandbox-rs/src/**/*_tests.rs | codex_test_function_registry |
+| 143 | test-fn registry windows service suites | windows-sandbox-service/src/**/*_tests.rs | codex_test_function_registry |
+| 144 | test-fn registry mxc policy/transport | mxc-sandbox/src/{policy,transport}_tests.rs | codex_test_function_registry |
+| 145 | test-fn registry execpolicy/shell remainder | execpolicy/tests/basic.rs | codex_test_function_registry |
+| 146 | managed tcp bwrap bazel fixture pin | linux-sandbox/managed_tcp_test_bwrap.bzl | codex_test_function_registry |
+| 147 | bwrap suite signal forwarder + pid namespace | linux-sandbox/tests/suite/sandbox.rs | codex_test_function_registry |
+| 148 | seatbelt args unix-socket matrix | sandboxing/src/seatbelt_tests.rs | codex_test_function_registry |
+| 149 | windows runtime ownership suite | windows-sandbox-rs/src/runtime_ownership_tests.rs | codex_test_function_registry |
+| 150 | windows no-reparse-dir suite | windows-sandbox-rs/src/no_reparse_dir_tests.rs | codex_test_function_registry |
+| 151 | service ipc + machine policy suites | windows-sandbox-service/src/{ipc,machine_policy}_tests.rs | codex_test_function_registry |
+| 152 | linux run-main unit suite | linux-sandbox/src/linux_run_main_tests.rs | codex_test_function_registry |
+| 153 | bwrap unit suite mount masking | linux-sandbox/src/bwrap_tests.rs | codex_test_function_registry |
+| 154 | daemon mounts + fd mount suites | linux-sandbox/src/{daemon_mounts,fd_mount}_tests.rs | codex_test_function_registry |
+| 155 | violation + terminal queries suites | sandboxing/src/{violation,terminal_queries}_tests.rs | codex_test_function_registry |
+| 156 | windows token/desktop/acl suites | windows-sandbox-rs/src/{token,desktop,acl}_tests.rs | codex_test_function_registry |
+| 157 | helper manifest + support harness | windows-sandbox-rs/tests/helper_manifest.rs | codex_test_function_registry |
 | 158 | asset byte-length registry self-check | occx/lib/sandbox/codex_embedded_assets.ml | codex_embedded_assets |
-| 159 | scan registry 120-159 uniqueness | occx/lib/sandbox/codex_testfn_registry.ml | codex_testfn_registry |
+| 159 | scan registry 120-159 uniqueness | occx/lib/sandbox/codex_test_function_registry.ml | codex_test_function_registry |
 
 ## Round 20 (2026-12-23, transcription only, 12h hard rule)
 No network/login/dialogue testing, no debugging, no platform
@@ -1992,7 +1992,7 @@ dune modules list +2/-1, COVERAGE +116); STUB mentions in sandbox .ml remain 0. 
 occx/lib/sandbox/ touched; bin/main not edited, no git
 commit/push.
 
-- codex_guardian_context_tail.ml (new): every guardian-context
+- codex_guardian_context_preparation.ml (new): every guardian-context
   non-test file no earlier sandbox module named -- action
   (mcp description strip, kind debug, sync/async/network/
   terminal/native/encrypted framing, for_mcp pretty/compact/
@@ -2012,7 +2012,7 @@ commit/push.
   8MiB eviction), audio transcripts, async_entries + elastic
   entry caps. Truncation-policy arithmetic (4 bytes/token)
   pinned at module head.
-- codex_platform_spawn_tail.ml (new): utils/pty spawn_helper +
+- codex_pty_spawn_helper.ml (new): utils/pty spawn_helper +
   spawn_helper_main (init dispatch, env encoding 8MiB, helper
   argv order, report prefix/errno protocol, fallback taxonomy,
   setup order, exit 127), linux_fds (close_range gap walk,
@@ -2028,7 +2028,7 @@ commit/push.
   differential_surfaces_round20).
 - codex_sandbox_selftest.ml: pure round-20 checks appended
   (compile-checked only this round).
-- dune: codex_guardian_context_tail + codex_platform_spawn_tail
+- dune: codex_guardian_context_preparation + codex_pty_spawn_helper
   added to codex_sandbox modules.
 
 Remaining registered wiring (not sandbox transcription):
@@ -2041,59 +2041,59 @@ execution (tools track owns grammar modules + shell_snapshot),
 golden byte-verify on platform, network-proxy
 credential-broker/MITM executor bodies (network-proxy track,
 OCCX-054/067), guardian-context test-file goldens (registered
-in Codex_testfn_registry; bodies execute post-hard-rule).
+in Codex_test_function_registry; bodies execute post-hard-rule).
 
 ## Differential-loop scan registry extension (round 20)
 Entries 160-199 extend the round-17 registry (1-79), round-18
 extension (80-119) and round-19 extension (120-159). Methods
 and deviation rules as in the round-17 registry; executable
-copy: codex_platform_spawn_tail.differential_surfaces_round20
+copy: codex_pty_spawn_helper.differential_surfaces_round20
 (each entry also pins command/input/expected surface).
 Registration only.
 
 | # | surface | upstream | occx module |
 |---|---|---|---|
-| 160 | guardian root message role labeling | guardian-context/src/authorization.rs | codex_guardian_context_tail |
-| 161 | guardian host notice fixed texts | guardian-context/src/authorization.rs | codex_guardian_context_tail |
-| 162 | planned action sync/async/network framing | guardian-context/src/action.rs | codex_guardian_context_tail |
-| 163 | mcp action admission ladder + preview search | guardian-context/src/action.rs | codex_guardian_context_tail |
-| 164 | trusted skills path budget skip-continue | guardian-context/src/trusted_skills.rs | codex_guardian_context_tail |
-| 165 | trusted tool attestation JSON + truncation | guardian-context/src/trusted_tool.rs | codex_guardian_context_tail |
-| 166 | verified answers completeness + order labels | guardian-context/src/verified_answers.rs | codex_guardian_context_tail |
-| 167 | retained instructions legacy vs modern labels | guardian-context/src/retained_instructions.rs | codex_guardian_context_tail |
-| 168 | retained omission prune + availability notice | guardian-context/src/retained_instructions.rs | codex_guardian_context_tail |
-| 169 | delivered instruction removal fixed vs elastic | guardian-context/src/retained_instructions.rs | codex_guardian_context_tail |
-| 170 | native call framing + evidence output | guardian-context/src/native_tool_call.rs | codex_guardian_context_tail |
-| 171 | encrypted subagent reply conversion | guardian-context/src/subagent_reply.rs | codex_guardian_context_tail |
-| 172 | allocation section id table | guardian-context/src/allocation.rs | codex_guardian_context_tail |
-| 173 | elastic quota growth + packing-gap refill | guardian-context/src/allocation.rs | codex_guardian_context_tail |
-| 174 | reserved elastic item ids | guardian-context/src/allocation.rs | codex_guardian_context_tail |
-| 175 | root handoff window selection | guardian-context/src/preparation/root.rs | codex_guardian_context_tail |
-| 176 | root candidate preparation fixed vs elastic | guardian-context/src/preparation/root.rs | codex_guardian_context_tail |
-| 177 | node repl suffix selection + markers | guardian-context/src/preparation/repl.rs | codex_guardian_context_tail |
-| 178 | transcript image collect eviction | guardian-context/src/images.rs | codex_guardian_context_tail |
-| 179 | audio transcript collection gates | guardian-context/src/audio_transcripts.rs | codex_guardian_context_tail |
-| 180 | async entry caps trusted tool/skills/reviews | guardian-context/src/preparation/async_entries.rs | codex_guardian_context_tail |
-| 181 | elastic entry caps + verified answer replacement | guardian-context/src/preparation/elastic.rs | codex_guardian_context_tail |
-| 182 | spawn helper init dispatch + registration | utils/pty/src/spawn_helper.rs | codex_platform_spawn_tail |
-| 183 | spawn helper env encoding + argv order | utils/pty/src/spawn_helper.rs | codex_platform_spawn_tail |
-| 184 | spawn helper report protocol | utils/pty/src/spawn_helper.rs | codex_platform_spawn_tail |
-| 185 | spawn helper main validation + exit 127 | utils/pty/src/spawn_helper_main.rs | codex_platform_spawn_tail |
-| 186 | spawn helper setup order pipe vs pty | utils/pty/src/spawn_helper_main.rs | codex_platform_spawn_tail |
-| 187 | linux fd close_range gap walk | utils/pty/src/linux_fds.rs | codex_platform_spawn_tail |
-| 188 | linux fd proc fallback getdents parse | utils/pty/src/linux_fds.rs | codex_platform_spawn_tail |
-| 189 | pidfd process-group termination | utils/pty/src/linux_process_group.rs | codex_platform_spawn_tail |
-| 190 | pty unix io reader/writer + VEOF close | utils/pty/src/unix_io.rs | codex_platform_spawn_tail |
-| 191 | conpty attribute list job/pseudoconsole | utils/pty/src/win/procthreadattr.rs | codex_platform_spawn_tail |
-| 192 | windows daemon peer authentication | uds/src/windows_peer.rs | codex_platform_spawn_tail |
-| 193 | windows private socket path validation | uds/src/windows_socket_validation.rs | codex_platform_spawn_tail |
-| 194 | bazel sandboxing/linux compile data | sandboxing/BUILD.bazel + linux-sandbox/BUILD.bazel | codex_platform_spawn_tail |
-| 195 | bazel windows manifest link contract | windows-sandbox-rs/BUILD.bazel | codex_platform_spawn_tail |
-| 196 | bazel bwrap ffi + sha256 env | bwrap/BUILD.bazel | codex_platform_spawn_tail |
+| 160 | guardian root message role labeling | guardian-context/src/authorization.rs | codex_guardian_context_preparation |
+| 161 | guardian host notice fixed texts | guardian-context/src/authorization.rs | codex_guardian_context_preparation |
+| 162 | planned action sync/async/network framing | guardian-context/src/action.rs | codex_guardian_context_preparation |
+| 163 | mcp action admission ladder + preview search | guardian-context/src/action.rs | codex_guardian_context_preparation |
+| 164 | trusted skills path budget skip-continue | guardian-context/src/trusted_skills.rs | codex_guardian_context_preparation |
+| 165 | trusted tool attestation JSON + truncation | guardian-context/src/trusted_tool.rs | codex_guardian_context_preparation |
+| 166 | verified answers completeness + order labels | guardian-context/src/verified_answers.rs | codex_guardian_context_preparation |
+| 167 | retained instructions legacy vs modern labels | guardian-context/src/retained_instructions.rs | codex_guardian_context_preparation |
+| 168 | retained omission prune + availability notice | guardian-context/src/retained_instructions.rs | codex_guardian_context_preparation |
+| 169 | delivered instruction removal fixed vs elastic | guardian-context/src/retained_instructions.rs | codex_guardian_context_preparation |
+| 170 | native call framing + evidence output | guardian-context/src/native_tool_call.rs | codex_guardian_context_preparation |
+| 171 | encrypted subagent reply conversion | guardian-context/src/subagent_reply.rs | codex_guardian_context_preparation |
+| 172 | allocation section id table | guardian-context/src/allocation.rs | codex_guardian_context_preparation |
+| 173 | elastic quota growth + packing-gap refill | guardian-context/src/allocation.rs | codex_guardian_context_preparation |
+| 174 | reserved elastic item ids | guardian-context/src/allocation.rs | codex_guardian_context_preparation |
+| 175 | root handoff window selection | guardian-context/src/preparation/root.rs | codex_guardian_context_preparation |
+| 176 | root candidate preparation fixed vs elastic | guardian-context/src/preparation/root.rs | codex_guardian_context_preparation |
+| 177 | node repl suffix selection + markers | guardian-context/src/preparation/repl.rs | codex_guardian_context_preparation |
+| 178 | transcript image collect eviction | guardian-context/src/images.rs | codex_guardian_context_preparation |
+| 179 | audio transcript collection gates | guardian-context/src/audio_transcripts.rs | codex_guardian_context_preparation |
+| 180 | async entry caps trusted tool/skills/reviews | guardian-context/src/preparation/async_entries.rs | codex_guardian_context_preparation |
+| 181 | elastic entry caps + verified answer replacement | guardian-context/src/preparation/elastic.rs | codex_guardian_context_preparation |
+| 182 | spawn helper init dispatch + registration | utils/pty/src/spawn_helper.rs | codex_pty_spawn_helper |
+| 183 | spawn helper env encoding + argv order | utils/pty/src/spawn_helper.rs | codex_pty_spawn_helper |
+| 184 | spawn helper report protocol | utils/pty/src/spawn_helper.rs | codex_pty_spawn_helper |
+| 185 | spawn helper main validation + exit 127 | utils/pty/src/spawn_helper_main.rs | codex_pty_spawn_helper |
+| 186 | spawn helper setup order pipe vs pty | utils/pty/src/spawn_helper_main.rs | codex_pty_spawn_helper |
+| 187 | linux fd close_range gap walk | utils/pty/src/linux_fds.rs | codex_pty_spawn_helper |
+| 188 | linux fd proc fallback getdents parse | utils/pty/src/linux_fds.rs | codex_pty_spawn_helper |
+| 189 | pidfd process-group termination | utils/pty/src/linux_process_group.rs | codex_pty_spawn_helper |
+| 190 | pty unix io reader/writer + VEOF close | utils/pty/src/unix_io.rs | codex_pty_spawn_helper |
+| 191 | conpty attribute list job/pseudoconsole | utils/pty/src/win/procthreadattr.rs | codex_pty_spawn_helper |
+| 192 | windows daemon peer authentication | uds/src/windows_peer.rs | codex_pty_spawn_helper |
+| 193 | windows private socket path validation | uds/src/windows_socket_validation.rs | codex_pty_spawn_helper |
+| 194 | bazel sandboxing/linux compile data | sandboxing/BUILD.bazel + linux-sandbox/BUILD.bazel | codex_pty_spawn_helper |
+| 195 | bazel windows manifest link contract | windows-sandbox-rs/BUILD.bazel | codex_pty_spawn_helper |
+| 196 | bazel bwrap ffi + sha256 env | bwrap/BUILD.bazel | codex_pty_spawn_helper |
 | 197 | bazel remaining crate targets | execpolicy/mxc-sandbox/shell-command/arg0/windows-sandbox-service \
-       BUILD.bazel | codex_platform_spawn_tail |
-| 198 | guardian tail constants registry | guardian-context/src (round-20 files) | codex_guardian_context_tail |
-| 199 | scan registry 160-199 uniqueness | occx/lib/sandbox/codex_platform_spawn_tail.ml | codex_platform_spawn_tail |
+       BUILD.bazel | codex_pty_spawn_helper |
+| 198 | guardian tail constants registry | guardian-context/src (round-20 files) | codex_guardian_context_preparation |
+| 199 | scan registry 160-199 uniqueness | occx/lib/sandbox/codex_pty_spawn_helper.ml | codex_pty_spawn_helper |
 
 ## Round 21 (2026-12-23, transcription only, 12h hard rule)
 No network/login/dialogue testing, no debugging, no platform
@@ -2108,7 +2108,7 @@ Net +3,035 lines .ml in this directory (2 new modules 1,767 +
 sandbox .ml remain 0. Only occx/lib/sandbox/ touched; bin/main
 not edited, no git commit/push.
 
-- codex_sandbox_r21_shell_snapshot.ml (new): every
+- codex_shell_snapshot.ml (new): every
   shell-command snapshot file no earlier sandbox module named
   -- shell_snapshot.rs (posix ENV expansion helper verbatim,
   SnapshotStartup), shell_snapshot_exports.rs (bash compgen/
@@ -2135,9 +2135,9 @@ not edited, no git commit/push.
   sender_user_messages.rs (Shared scope, no-evidence notice);
   shell_snapshot_tests.rs 28 goldens registered.
   Reuse: shell_type + startup scripts from
-  Codex_windows_shell_tail, shlex quote shape from
+  Codex_windows_unified_exec_shell, shlex quote shape from
   Codex_execpolicy; ococ has no snapshot equivalent.
-- codex_sandbox_r21_proxy_goldens.ml (new): network-proxy pure
+- codex_network_proxy_request_policy.ml (new): network-proxy pure
   long tail no earlier sandbox module named --
   authorization_path.rs (segment safety, encoded-dot rule),
   body_budget.rs (8 slots, 5s reserve, lease reuse, eventstream/
@@ -2162,15 +2162,15 @@ not edited, no git commit/push.
   utils/pty 67 (18 files), uds 12, network-proxy small suites
   18; differential scan extension entries 200-239 (40 surfaces,
   table below; executable copy in
-  differential_surfaces_round21).
+  differential_surfaces_network_proxy).
   Reuse: Codex_domain_matcher.normalize_host,
-  Codex_sandbox_edges IP predicates/numeric_host_address,
-  Codex_linux_mounts_extra.sha256_hex; ococ has no
+  Codex_seccomp_domain_policy IP predicates/numeric_host_address,
+  Codex_linux_helper_mounts.sha256_hex; ococ has no
   network-proxy equivalent.
 - codex_sandbox_selftest.ml: pure round-21 checks appended
   (compile-checked only this round).
-- dune: codex_sandbox_r21_shell_snapshot +
-  codex_sandbox_r21_proxy_goldens added to codex_sandbox modules.
+- dune: codex_shell_snapshot +
+  codex_network_proxy_request_policy added to codex_sandbox modules.
 
 Remaining registered wiring (not sandbox transcription):
 executing the differential registry (1-239) post-hard-rule
@@ -2188,48 +2188,209 @@ Entries 200-239 extend the round-17 registry (1-79), round-18
 extension (80-119), round-19 extension (120-159) and round-20
 extension (160-199). Methods and deviation rules as in the
 round-17 registry; executable copy:
-codex_sandbox_r21_proxy_goldens.differential_surfaces_round21.
+codex_network_proxy_request_policy.differential_surfaces_network_proxy.
 Registration only.
 
 | # | surface | upstream | occx module |
 |---|---|---|---|
-| 200 | shell snapshot capture script bash/zsh/sh | shell-command/src/shell_snapshot_capture.rs | codex_sandbox_r21_shell_snapshot |
-| 201 | shell snapshot source replay group markers | shell-command/src/shell_snapshot_capture.rs | codex_sandbox_r21_shell_snapshot |
-| 202 | posix ENV path expansion helper forms | shell-command/src/shell_snapshot.rs | codex_sandbox_r21_shell_snapshot |
-| 203 | export declaration capture bash/zsh/sh | shell-command/src/shell_snapshot_exports.rs | codex_sandbox_r21_shell_snapshot |
-| 204 | captured snapshot parse complete records | shell-command/src/shell_snapshot_capture.rs | codex_sandbox_r21_shell_snapshot |
-| 205 | sh declaration environment synthesis quoting | shell-command/src/shell_snapshot_capture.rs | codex_sandbox_r21_shell_snapshot |
-| 206 | zsh tied array decode + separator | shell-command/src/shell_snapshot_capture.rs | codex_sandbox_r21_shell_snapshot |
-| 207 | snapshot render policy admitted exports | shell-command/src/shell_snapshot_render.rs | codex_sandbox_r21_shell_snapshot |
-| 208 | credential alias splice allowed key | shell-command/src/shell_snapshot_credentials.rs | codex_sandbox_r21_shell_snapshot |
-| 209 | credential alias short dummy confirmation | shell-command/src/shell_snapshot_credentials.rs | codex_sandbox_r21_shell_snapshot |
-| 210 | tied array credential crossing element reject | shell-command/src/shell_snapshot_credentials.rs | codex_sandbox_r21_shell_snapshot |
-| 211 | brokered credential restore exports xtrace | shell-command/src/shell_snapshot_restore.rs | codex_sandbox_r21_shell_snapshot |
-| 212 | guardian tool descriptions fragment markers | guardian-context/src/guardian_tool_descriptions.rs | codex_sandbox_r21_shell_snapshot |
-| 213 | sender user messages shared section notice | guardian-context/src/sender_user_messages.rs | codex_sandbox_r21_shell_snapshot |
-| 214 | shell snapshot test suite 28 goldens | shell-command/src/shell_snapshot_tests.rs | codex_sandbox_r21_shell_snapshot |
-| 215 | authorization path unambiguous segments | network-proxy/src/authorization_path.rs | codex_sandbox_r21_proxy_goldens |
-| 216 | body budget lease slots + framing predicates | network-proxy/src/body_budget.rs | codex_sandbox_r21_proxy_goldens |
-| 217 | body collect limit trailers capacity growth | network-proxy/src/body_budget.rs | codex_sandbox_r21_proxy_goldens |
-| 218 | environment policy compose denials sockets | network-proxy/src/environment_policy.rs | codex_sandbox_r21_proxy_goldens |
-| 219 | socket path absolute windows syntax | network-proxy/src/socket_path.rs | codex_sandbox_r21_proxy_goldens |
-| 220 | request cancellation first reason wins | network-proxy/src/request_cancellation.rs | codex_sandbox_r21_proxy_goldens |
-| 221 | request disconnect publish before cleanup | network-proxy/src/request_disconnect.rs | codex_sandbox_r21_proxy_goldens |
-| 222 | system dns lookup name + txt refusal | network-proxy/src/system_dns.rs | codex_sandbox_r21_proxy_goldens |
-| 223 | secret substitution config validate bounds | network-proxy/src/secret_substitution.rs | codex_sandbox_r21_proxy_goldens |
-| 224 | secret substitution apply search work limit | network-proxy/src/secret_substitution.rs | codex_sandbox_r21_proxy_goldens |
-| 225 | http transaction fingerprint validity | network-proxy/src/transaction.rs | codex_sandbox_r21_proxy_goldens |
-| 226 | http transaction capture origin + framing | network-proxy/src/transaction.rs | codex_sandbox_r21_proxy_goldens |
-| 227 | tcp upstream connect decision order | network-proxy/src/tcp_upstream.rs | codex_sandbox_r21_proxy_goldens |
-| 228 | guardian-context test goldens registry 87 | guardian-context/src/*_tests.rs | codex_sandbox_r21_proxy_goldens |
-| 229 | pty test goldens registry 67 | utils/pty/src/*_tests.rs | codex_sandbox_r21_proxy_goldens |
-| 230 | uds test goldens registry 12 | uds/src/lib_tests.rs | codex_sandbox_r21_proxy_goldens |
-| 231 | network-proxy small test goldens 18 | network-proxy/src/*_tests.rs | codex_sandbox_r21_proxy_goldens |
+| 200 | shell snapshot capture script bash/zsh/sh | shell-command/src/shell_snapshot_capture.rs | codex_shell_snapshot |
+| 201 | shell snapshot source replay group markers | shell-command/src/shell_snapshot_capture.rs | codex_shell_snapshot |
+| 202 | posix ENV path expansion helper forms | shell-command/src/shell_snapshot.rs | codex_shell_snapshot |
+| 203 | export declaration capture bash/zsh/sh | shell-command/src/shell_snapshot_exports.rs | codex_shell_snapshot |
+| 204 | captured snapshot parse complete records | shell-command/src/shell_snapshot_capture.rs | codex_shell_snapshot |
+| 205 | sh declaration environment synthesis quoting | shell-command/src/shell_snapshot_capture.rs | codex_shell_snapshot |
+| 206 | zsh tied array decode + separator | shell-command/src/shell_snapshot_capture.rs | codex_shell_snapshot |
+| 207 | snapshot render policy admitted exports | shell-command/src/shell_snapshot_render.rs | codex_shell_snapshot |
+| 208 | credential alias splice allowed key | shell-command/src/shell_snapshot_credentials.rs | codex_shell_snapshot |
+| 209 | credential alias short dummy confirmation | shell-command/src/shell_snapshot_credentials.rs | codex_shell_snapshot |
+| 210 | tied array credential crossing element reject | shell-command/src/shell_snapshot_credentials.rs | codex_shell_snapshot |
+| 211 | brokered credential restore exports xtrace | shell-command/src/shell_snapshot_restore.rs | codex_shell_snapshot |
+| 212 | guardian tool descriptions fragment markers | guardian-context/src/guardian_tool_descriptions.rs | codex_shell_snapshot |
+| 213 | sender user messages shared section notice | guardian-context/src/sender_user_messages.rs | codex_shell_snapshot |
+| 214 | shell snapshot test suite 28 goldens | shell-command/src/shell_snapshot_tests.rs | codex_shell_snapshot |
+| 215 | authorization path unambiguous segments | network-proxy/src/authorization_path.rs | codex_network_proxy_request_policy |
+| 216 | body budget lease slots + framing predicates | network-proxy/src/body_budget.rs | codex_network_proxy_request_policy |
+| 217 | body collect limit trailers capacity growth | network-proxy/src/body_budget.rs | codex_network_proxy_request_policy |
+| 218 | environment policy compose denials sockets | network-proxy/src/environment_policy.rs | codex_network_proxy_request_policy |
+| 219 | socket path absolute windows syntax | network-proxy/src/socket_path.rs | codex_network_proxy_request_policy |
+| 220 | request cancellation first reason wins | network-proxy/src/request_cancellation.rs | codex_network_proxy_request_policy |
+| 221 | request disconnect publish before cleanup | network-proxy/src/request_disconnect.rs | codex_network_proxy_request_policy |
+| 222 | system dns lookup name + txt refusal | network-proxy/src/system_dns.rs | codex_network_proxy_request_policy |
+| 223 | secret substitution config validate bounds | network-proxy/src/secret_substitution.rs | codex_network_proxy_request_policy |
+| 224 | secret substitution apply search work limit | network-proxy/src/secret_substitution.rs | codex_network_proxy_request_policy |
+| 225 | http transaction fingerprint validity | network-proxy/src/transaction.rs | codex_network_proxy_request_policy |
+| 226 | http transaction capture origin + framing | network-proxy/src/transaction.rs | codex_network_proxy_request_policy |
+| 227 | tcp upstream connect decision order | network-proxy/src/tcp_upstream.rs | codex_network_proxy_request_policy |
+| 228 | guardian-context test goldens registry 87 | guardian-context/src/*_tests.rs | codex_network_proxy_request_policy |
+| 229 | pty test goldens registry 67 | utils/pty/src/*_tests.rs | codex_network_proxy_request_policy |
+| 230 | uds test goldens registry 12 | uds/src/lib_tests.rs | codex_network_proxy_request_policy |
+| 231 | network-proxy small test goldens 18 | network-proxy/src/*_tests.rs | codex_network_proxy_request_policy |
 | 232 | seatbelt profile bytes precision recheck | sandboxing/src/seatbelt.rs | codex_seatbelt_windows |
 | 233 | windows overrides resolve precision recheck | sandboxing/src/windows.rs | codex_seatbelt_windows |
-| 234 | mxc prepare exit taxonomy precision recheck | mxc-sandbox/src/lib.rs | codex_platform_live_effect |
+| 234 | mxc prepare exit taxonomy precision recheck | mxc-sandbox/src/lib.rs | codex_platform_effect_plans |
 | 235 | linux helper stage order precision recheck | linux-sandbox/src/linux_run_main.rs | codex_helper_stage_order |
-| 236 | execpolicy starlark corners precision recheck | execpolicy/src/parser.rs | codex_starlark_corners |
+| 236 | execpolicy starlark corners precision recheck | execpolicy/src/parser.rs | codex_starlark_value_semantics |
 | 237 | guardian transcript composition recheck | guardian-context/src/transcript.rs | codex_guardian_transcript |
-| 238 | windows service ipc validate precision recheck | windows-sandbox-service/src/ipc.rs | codex_live_backend_service |
-| 239 | scan registry 200-239 uniqueness | occx/lib/sandbox/codex_sandbox_r21_proxy_goldens.ml | codex_sandbox_r21_proxy_goldens |
+| 238 | windows service ipc validate precision recheck | windows-sandbox-service/src/ipc.rs | codex_sandbox_summary_debug_service |
+| 239 | scan registry 200-239 uniqueness | occx/lib/sandbox/codex_network_proxy_request_policy.ml | codex_network_proxy_request_policy |
+
+## Rename + credential-broker/upstream transcription (2026-12-23, transcription only, 12h hard rule)
+No network/login/dialogue testing, no debugging, no platform
+real-run, no differential check executed (registry extension
+below is registration only); minimum compile sanity only
+(`TMPDIR=~/.cache/tmp dune build -j 2 --build-dir
+~/.cache/occx-sandbox-rename occx/lib/sandbox`, pass; selftest
+compile-checked, not run). Only occx/lib/sandbox/ touched; no
+git commit/push. Net +3,084 lines .ml in this directory
+(2 new modules 1,521 + 1,563; selftest checks +2; dune modules
++2, 18 module names renamed in place); STUB mentions in sandbox
+.ml remain 0. New files are each <= 2000 lines; pre-existing
+files over 2000 lines unchanged in size by the rename.
+
+Filename rename (serial/index/non-semantic suffixes removed;
+git mv, dune + in-directory module references + this file
+synchronized; semantics unchanged). Old -> new module:
+codex_sandbox_r21_shell_snapshot -> codex_shell_snapshot;
+codex_sandbox_r21_proxy_goldens ->
+codex_network_proxy_request_policy;
+codex_crate_goldens_live -> codex_sandbox_golden_expectations;
+codex_crate_goldens_tail -> codex_policy_proxy_test_fixtures;
+codex_execpolicy_extra -> codex_execpolicy_check_migration;
+codex_guardian_context_tail -> codex_guardian_context_preparation;
+codex_linux_mounts_extra -> codex_linux_helper_mounts;
+codex_linux_proxy_extra -> codex_linux_managed_proxy_routing;
+codex_live_backend_service ->
+codex_sandbox_summary_debug_service;
+codex_live_interpreter -> codex_sandbox_effect_interpreter;
+codex_live_service_lifecycle ->
+codex_windows_sandbox_service_lifecycle;
+codex_live_spawn_wiring -> codex_platform_spawn_pipeline;
+codex_platform_live_effect -> codex_platform_effect_plans;
+codex_platform_spawn_tail -> codex_pty_spawn_helper;
+codex_sandbox_edges -> codex_seccomp_domain_policy;
+codex_sandbox_longtail -> codex_mount_projection_policy;
+codex_starlark_corners -> codex_starlark_value_semantics;
+codex_windows_shell_tail -> codex_windows_unified_exec_shell;
+codex_testfn_registry -> codex_test_function_registry.
+References outside this directory still naming
+Codex_sandbox_effect_interpreter's predecessor
+(Codex_live_interpreter in occx/lib/provider/*) and
+Codex_starlark_corners / Codex_live_spawn_wiring
+(occx/lib/codex_integration.ml) are integrator sync items;
+this line writes only occx/lib/sandbox/.
+
+Resident scan item (every round): filename naming scan --
+re-check that no sandbox filename carries a round/serial/
+index suffix or a non-semantic suffix (tail, longtail, extra,
+edges, corners, live, misc, deep, part, v-number, r-number);
+every filename must be a true semantic class/module name.
+Executable form: codex_proxy_upstream_policy
+.filename_naming_scan_hold over sandbox_module_filenames
+(54 names, matching the directory), registered as scan
+entry 279 below.
+
+- codex_credential_broker_policy.ml (new): network-proxy
+  credential-broker pure surfaces no earlier sandbox module
+  named -- destination.rs (scheme/wildcard/port/path parse,
+  file-route HTTPS bounds, matches_host/hostname/request,
+  requires_mitm/http interception, local-binding bypass),
+  providers.rs + providers/github.rs + providers/openai.rs
+  (provider tables verbatim, host bindings, shaped dummy
+  target length, github Basic/Bearer/Token and openai Bearer
+  header translation, GH_HOST hint, openai host dedup order),
+  replacement.rs (span masked/render longest-overlap order,
+  generated-alias digest ranges, child-env replacement plan),
+  file_routes.rs bounds, context_text.rs +
+  context_text/process_output.rs bounds and captured-output
+  pipe ranges, configured.rs/registry.rs/matching.rs bounds
+  and environment-key/auth-method/builtin-shape surfaces,
+  jwt_presentation.rs (16KiB/8-claim/128/256 bounds, alg/crit/
+  b64 header gates, exp/nbf/iat/jti handling, disclosed scalar
+  validation, alias shape), jwt_grant.rs (generation/revoke/
+  invalidate, resolve decision, refresh admission, 30s bound).
+  Reuse: Codex_domain_matcher.normalize_host,
+  Codex_network_proxy_request_policy.is_safe_for_authorization,
+  Codex_seccomp_domain_policy loopback/bypass predicates,
+  Codex_linux_helper_mounts.sha256_hex; ococ has no
+  credential-broker equivalent. Verbatim copy: prefixes, env
+  names, host lists, bounds, error wordings; no secret value.
+- codex_proxy_upstream_policy.ml (new): upstream.rs (proxy
+  env precedence/protocol filter, non-public bypass, tool-call
+  attribution match), state.rs (constraints validation field
+  order, mode rank, domain expansion arms, brokerage-created
+  default allowlist), remote_config.rs (masking normalize,
+  remote refusal wording, broker cache key), config/
+  standalone.rs (normalize, unknown-field rule, enabled
+  precondition), native_certs.rs platform file/dir tables +
+  dedupe + PKIX OID, brokered_tunnel.rs (TLS/HTTP/opaque
+  classification, upgrade/h2c admission), connection_lifecycle
+  scope/listeners state, windows_tcp_attribution.rs pure row
+  decisions, windows_proxy_ingress.rs route-SID registry,
+  mitm_hook.rs config validation + pattern/literal/glob
+  matcher + evaluation + JWT guest binding; 230 test goldens
+  registered (credential-broker, jwt, mitm, upstream, remote,
+  guardian history, windows unified-exec, pty suites);
+  differential scan extension entries 240-279 (table below;
+  executable copy differential_surfaces_proxy_upstream).
+  Reuse: Codex_domain_matcher.normalize_host,
+  Codex_credential_broker_policy provider tables; ococ has no
+  upstream-proxy/MITM-hook equivalent.
+
+Remaining registered wiring (not sandbox transcription):
+executing the differential registry (1-279) post-hard-rule,
+integrator sync of out-of-directory references to renamed
+modules (provider/*, codex_integration.ml), bin/main +
+`codex sandbox` CLI wiring (integrator), credential-broker
+live table / regex engine / MITM executor / AWS SigV4 signer
+bodies (network-proxy track, OCCX-054/067), shell_snapshot_
+literals decoder (tools track), seatbelt OCCX-057 and
+windows/MXC OCCX-058 platform goldens, apply-patch/file-system
+crates (tools track, not sandbox).
+
+## Differential-loop scan registry extension (credential broker + upstream)
+Entries 240-279 extend the registry (1-239). Registration
+only; entry 279 is the resident filename-naming scan,
+re-checked every round.
+
+| # | surface | upstream | occx module |
+|---|---|---|---|
+| 240 | credential destination parse scheme wildcard port path | network-proxy/src/credential_broker/destination.rs | codex_credential_broker_policy |
+| 241 | credential file route https exact origin bounds | network-proxy/src/credential_broker/destination.rs | codex_credential_broker_policy |
+| 242 | github provider hosts prefixes enterprise binding | network-proxy/src/credential_broker/providers/github.rs | codex_credential_broker_policy |
+| 243 | openai provider prefixes watermark host binding | network-proxy/src/credential_broker/providers/openai.rs | codex_credential_broker_policy |
+| 244 | shaped dummy marker target length | network-proxy/src/credential_broker/providers.rs | codex_credential_broker_policy |
+| 245 | github basic bearer token header translation | network-proxy/src/credential_broker/providers/github.rs | codex_credential_broker_policy |
+| 246 | replacement spans longest overlap render masked | network-proxy/src/credential_broker/replacement.rs | codex_credential_broker_policy |
+| 247 | generated alias digest dummy ranges | network-proxy/src/credential_broker/replacement.rs | codex_credential_broker_policy |
+| 248 | credential file routes count bytes duplicate placeholder | network-proxy/src/credential_broker/file_routes.rs | codex_credential_broker_policy |
+| 249 | context text field identity scan budget bounds | network-proxy/src/credential_broker/context_text.rs | codex_credential_broker_policy |
+| 250 | captured output pipe ranges omission merge | network-proxy/src/credential_broker/context_text/process_output.rs | codex_credential_broker_policy |
+| 251 | configured provider regex dummy environment key bounds | network-proxy/src/credential_broker/configured.rs | codex_credential_broker_policy |
+| 252 | jwt presentation disclosed scalar claims bounds | network-proxy/src/jwt_presentation.rs | codex_credential_broker_policy |
+| 253 | jwt grant generation revoke refresh admission | network-proxy/src/jwt_grant.rs | codex_credential_broker_policy |
+| 254 | upstream proxy env precedence protocol filter | network-proxy/src/upstream.rs | codex_proxy_upstream_policy |
+| 255 | upstream non-public target private ip bypass | network-proxy/src/upstream.rs | codex_proxy_upstream_policy |
+| 256 | tool call attribution endpoint protocol match | network-proxy/src/upstream.rs | codex_proxy_upstream_policy |
+| 257 | policy constraints enabled mode boolean ceilings | network-proxy/src/state.rs | codex_proxy_upstream_policy |
+| 258 | allowed denied domain expansion constraint arms | network-proxy/src/state.rs | codex_proxy_upstream_policy |
+| 259 | brokerage created proxy default allowlist | network-proxy/src/state.rs | codex_proxy_upstream_policy |
+| 260 | remote config mitm credential refusal masking normalize | network-proxy/src/remote_config.rs | codex_proxy_upstream_policy |
+| 261 | remote broker cache key environment conversation | network-proxy/src/remote_config.rs | codex_proxy_upstream_policy |
+| 262 | standalone config normalize unknown field strict | network-proxy/src/config/standalone.rs | codex_proxy_upstream_policy |
+| 263 | native certs platform file dir tables dedupe | network-proxy/src/native_certs.rs | codex_proxy_upstream_policy |
+| 264 | brokered tunnel tls http opaque classification | network-proxy/src/brokered_tunnel.rs | codex_proxy_upstream_policy |
+| 265 | brokered tunnel upgrade h2c response admission | network-proxy/src/brokered_tunnel.rs | codex_proxy_upstream_policy |
+| 266 | connection lifecycle cancel shutdown listener drain | network-proxy/src/connection_lifecycle/scope.rs | codex_proxy_upstream_policy |
+| 267 | windows tcp owner row unique client pid | network-proxy/src/windows_tcp_attribution.rs | codex_proxy_upstream_policy |
+| 268 | windows proxy ingress route sid uniqueness | network-proxy/src/windows_proxy_ingress.rs | codex_proxy_upstream_policy |
+| 269 | mitm hook config validate schemes methods paths body | network-proxy/src/mitm_hook.rs | codex_proxy_upstream_policy |
+| 270 | mitm hook pattern literal glob matcher evaluation | network-proxy/src/mitm_hook.rs | codex_proxy_upstream_policy |
+| 271 | mitm jwt binding guest alias single authorization | network-proxy/src/mitm_hook.rs | codex_proxy_upstream_policy |
+| 272 | credential broker test goldens registry | network-proxy/src/credential_broker_tests.rs | codex_proxy_upstream_policy |
+| 273 | jwt grant presentation test goldens registry | network-proxy/src/jwt_grant_tests.rs | codex_proxy_upstream_policy |
+| 274 | mitm forwarding test goldens registry | network-proxy/src/mitm_tests.rs | codex_proxy_upstream_policy |
+| 275 | upstream remote config test goldens registry | network-proxy/src/upstream_tests.rs | codex_proxy_upstream_policy |
+| 276 | guardian history test goldens registry | guardian-context/src/history.rs | codex_proxy_upstream_policy |
+| 277 | windows unified exec test goldens registry | windows-sandbox-rs/src/unified_exec/tests.rs | codex_proxy_upstream_policy |
+| 278 | pty test goldens registry | utils/pty/src/tests.rs | codex_proxy_upstream_policy |
+| 279 | filename naming scan resident no serial index non-semantic names | occx/lib/sandbox/COVERAGE.md | codex_proxy_upstream_policy |

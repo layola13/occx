@@ -33,9 +33,9 @@
 
    Reuse (iron rule, copy-style; occx does not link
    ocaml_opencode_lib): Codex_platform_host.host_platform /
-   first_failure, Codex_live_backend_service ipc bounds + pipe
-   user-access spelling (round 15), Codex_live_spawn_wiring /
-   Codex_live_interpreter section-1 registration shape (section
+   first_failure, Codex_sandbox_summary_debug_service ipc bounds + pipe
+   user-access spelling (round 15), Codex_platform_spawn_pipeline /
+   Codex_sandbox_effect_interpreter section-1 registration shape (section
    10 re-surveys occx/bin/main.ml, read-only). ococ checked: no
    windows-service / package-lifecycle / bwrap-crate /
    network-policy-types code exists to carry over (pty/tool_bash
@@ -562,7 +562,7 @@ let listener_refresh_decision ~current_group ~listener_sid =
    PIPE_USER_ACCESS to Interactive Users (IU). *)
 let pipe_security_descriptor sandbox_sid =
   Printf.sprintf "D:P(D;;GA;;;%s)(A;;GA;;;SY)(A;;GA;;;BA)(A;;%s;;;IU)"
-    sandbox_sid Codex_live_backend_service.ipc_pipe_user_access
+    sandbox_sid Codex_sandbox_summary_debug_service.ipc_pipe_user_access
 
 (* CreateNamedPipeW shape: duplex + first-instance, byte type /
    byte readmode / wait / reject-remote-clients, max instances 1,
@@ -573,7 +573,7 @@ let pipe_create_shape =
     ("pipe_mode",
      "PIPE_TYPE_BYTE|PIPE_READMODE_BYTE|PIPE_WAIT|PIPE_REJECT_REMOTE_CLIENTS");
     ("max_instances", "1"); ("out_buffer", "1024");
-    ("in_buffer", string_of_int Codex_live_backend_service.ipc_max_request_bytes);
+    ("in_buffer", string_of_int Codex_sandbox_summary_debug_service.ipc_max_request_bytes);
     ("default_timeout", "0"); ("inherit_handle", "0") ]
 
 let pipe_create_contexts =
@@ -1546,13 +1546,13 @@ let bin_main_rows =
       bm_owner = "Codex_linux_sandbox.dispatch_arg0";
       bm_never_returns = true; bm_wired_today = true };
     { bm_arm = "MXC helper"; bm_spelling = "argv1 MXC arm";
-      bm_owner = "Codex_live_spawn_wiring / Codex_platform_live_effect";
+      bm_owner = "Codex_platform_spawn_pipeline / Codex_platform_effect_plans";
       bm_never_returns = true; bm_wired_today = false };
     { bm_arm = "arg0 exec helper"; bm_spelling = "argv1 exec-helper (unix)";
       bm_owner = "Codex_daemon_remote_spawn";
       bm_never_returns = true; bm_wired_today = false };
     { bm_arm = "fs helper"; bm_spelling = "argv1 fs-helper";
-      bm_owner = "Codex_live_spawn_wiring";
+      bm_owner = "Codex_platform_spawn_pipeline";
       bm_never_returns = true; bm_wired_today = false };
     { bm_arm = "windows wrapper"; bm_spelling = "argv1 wrapper (windows)";
       bm_owner = "Codex_platform_host / Codex_platform_exec";
@@ -1561,7 +1561,7 @@ let bin_main_rows =
       bm_owner = "tools line (sandbox denial surface here)";
       bm_never_returns = true; bm_wired_today = false };
     { bm_arm = "codex sandbox debug"; bm_spelling = "CLI sandbox subcommand";
-      bm_owner = "Codex_live_backend_service section 3/8";
+      bm_owner = "Codex_sandbox_summary_debug_service section 3/8";
       bm_never_returns = false; bm_wired_today = false };
     { bm_arm = "windows sandbox service"; bm_spelling = "separate service \
         binary main";

@@ -31,8 +31,8 @@
    Reuse (iron rule, copy-style; occx does not link
    ocaml_opencode_lib): Codex_seccomp mode selection + rule table,
    Codex_sandbox_manager violation classifier, Codex_sandbox_
-   integrity terminal-query responder, Codex_linux_proxy_extra
-   proxy-route planning, Codex_linux_mounts_extra mount_identity /
+   integrity terminal-query responder, Codex_linux_managed_proxy_routing
+   proxy-route planning, Codex_linux_helper_mounts mount_identity /
    parse_sha256_hex / capabilities-of-help, Codex_synthetic_
    registry hash_path. ococ checked: it has no seccomp/violation/
    seatbelt/windows/proxy-route test goldens to carry over
@@ -556,11 +556,11 @@ let launcher_missing_path = "/definitely/not/a/bwrap"
 
 let launcher_help_holds =
   match
-    Codex_linux_mounts_extra.system_bwrap_capabilities_of_help
+    Codex_linux_helper_mounts.system_bwrap_capabilities_of_help
       ~stdout:launcher_help_fixture ~stderr:""
   with
   | Some caps ->
-      caps.Codex_linux_mounts_extra.supports_argv0
+      caps.Codex_linux_helper_mounts.supports_argv0
       && caps.supports_perms && caps.supports_fd_binds
   | None -> false
 
@@ -648,15 +648,15 @@ let bundled_hex_holds =
   let repeat s n =
     String.concat "" (List.init n (fun _ -> s))
   in
-  Codex_linux_mounts_extra.parse_sha256_hex (repeat "ab" 32)
+  Codex_linux_helper_mounts.parse_sha256_hex (repeat "ab" 32)
   = Ok (repeat "ab" 32)
-  && Codex_linux_mounts_extra.parse_sha256_hex (repeat "00" 32)
+  && Codex_linux_helper_mounts.parse_sha256_hex (repeat "00" 32)
      = Ok (repeat "00" 32)
-  && (match Codex_linux_mounts_extra.parse_sha256_hex "ab" with
+  && (match Codex_linux_helper_mounts.parse_sha256_hex "ab" with
       | Error _ -> true
       | Ok _ -> false)
   && (match
-        Codex_linux_mounts_extra.parse_sha256_hex (repeat "00" 31 ^ "xx")
+        Codex_linux_helper_mounts.parse_sha256_hex (repeat "00" 31 ^ "xx")
       with
       | Error _ -> true
       | Ok _ -> false)
@@ -684,14 +684,14 @@ let wslg_mountinfo_stacked =
 
 let wslg_identity_holds =
   let id path =
-    Codex_linux_mounts_extra.mount_identity wslg_mountinfo_fixture path
+    Codex_linux_helper_mounts.mount_identity wslg_mountinfo_fixture path
   in
   id "/" = id "/mnt/wslg/distro"
   && id "/" <> id "/unrelated"
   && id "/" <> id "/different-device"
   && id "/missing" = Ok None
   && (match
-        Codex_linux_mounts_extra.mount_identity wslg_mountinfo_stacked
+        Codex_linux_helper_mounts.mount_identity wslg_mountinfo_stacked
           "/mnt/wslg/distro"
       with
       | Error _ -> true
@@ -715,7 +715,7 @@ let proxy_key_cases =
     ("PATH", false) ]
 
 let proxy_key_holds (key, expected) =
-  Codex_linux_proxy_extra.is_proxy_env_key key = expected
+  Codex_linux_managed_proxy_routing.is_proxy_env_key key = expected
 
 let proxy_endpoint_cases =
   [ ("http://127.0.0.1:43128", Some ("127.0.0.1", 43128));
@@ -723,7 +723,7 @@ let proxy_endpoint_cases =
 
 let proxy_endpoint_holds (url, expected) =
   match
-    ( Codex_linux_proxy_extra.parse_loopback_proxy_endpoint url,
+    ( Codex_linux_managed_proxy_routing.parse_loopback_proxy_endpoint url,
       expected )
   with
   | None, None -> true
@@ -743,11 +743,11 @@ let proxy_plan_env =
 
 let proxy_plan_holds =
   match
-    ( Codex_linux_proxy_extra.plan_proxy_routes proxy_plan_env
+    ( Codex_linux_managed_proxy_routing.plan_proxy_routes proxy_plan_env
         ~loopback_ports:[],
-      Codex_linux_proxy_extra.plan_proxy_routes proxy_plan_env
+      Codex_linux_managed_proxy_routing.plan_proxy_routes proxy_plan_env
         ~loopback_ports:[ 43128 ],
-      Codex_linux_proxy_extra.plan_proxy_routes
+      Codex_linux_managed_proxy_routing.plan_proxy_routes
         (proxy_plan_env @ [ ("ALL_PROXY", "http://127.0.0.1:32102") ])
         ~loopback_ports:[ 43128 ] )
   with
@@ -764,9 +764,9 @@ let proxy_plan_holds =
    HTTP_PROXY route with has_proxy_config. *)
 let proxy_attribution_holds =
   match
-    Codex_linux_proxy_extra.extract_attribution_token_and_plan
+    Codex_linux_managed_proxy_routing.extract_attribution_token_and_plan
       [ ("HTTP_PROXY", "http://127.0.0.1:43128");
-        ( Codex_linux_proxy_extra.proxy_attribution_token_env_key,
+        ( Codex_linux_managed_proxy_routing.proxy_attribution_token_env_key,
           "exec-token" ) ]
       ~loopback_ports:[ 43128 ]
   with
@@ -847,10 +847,10 @@ let seal_flags_required = 0x0001 lor 0x0008 lor 0x0002 lor 0x0004
 
 let credential_env_cases =
   [ ("LD_PRELOAD", true);
-    (Codex_linux_proxy_extra.proxy_attribution_token_env_key, false) ]
+    (Codex_linux_managed_proxy_routing.proxy_attribution_token_env_key, false) ]
 
 let credential_env_accepted key =
-  key <> Codex_linux_proxy_extra.proxy_attribution_token_env_key
+  key <> Codex_linux_managed_proxy_routing.proxy_attribution_token_env_key
 
 (* helper_mounts_tests: ExpectedMount::Bind at "/" verifies and
    rechecks against its own (dev,ino); a different bind source
@@ -1125,14 +1125,14 @@ let all_goldens =
       proxy_attribution_holds;
     golden "proxy.rewrite_and_ports" "proxy_routing_tests.rs"
       (let url, port, expected = proxy_rewrite_case in
-       Codex_linux_proxy_extra.rewrite_proxy_env_value url port
+       Codex_linux_managed_proxy_routing.rewrite_proxy_env_value url port
        = Some expected
        && List.for_all
             (fun (scheme, port) ->
-              Codex_linux_proxy_extra.default_proxy_port scheme = port)
+              Codex_linux_managed_proxy_routing.default_proxy_port scheme = port)
             proxy_default_port_cases
-       && Codex_linux_proxy_extra.proxy_route_spec_to_json
-            [ { Codex_linux_proxy_extra.env_key = "HTTP_PROXY";
+       && Codex_linux_managed_proxy_routing.proxy_route_spec_to_json
+            [ { Codex_linux_managed_proxy_routing.env_key = "HTTP_PROXY";
                 control_fd = 3 } ]
           = proxy_route_spec_json);
     golden "dns.capacity" "managed_tcp_tests.rs" dns_precision_holds;
