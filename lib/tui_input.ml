@@ -749,11 +749,42 @@ let remove_restored_at state text at =
       else ""
     in
     let next_text = prefix ^ joiner ^ suffix in
-    let delta = String.length next_text - n in
+    (* removePrompt's move, not a plain delta shift: each offset
+       goes through promptOffsetIndex (the last grapheme boundary
+       at most the offset, so a stale offset past the text clamps
+       to its end and a negative one to 0), then the result is
+       measured over text.slice(0, start + joiner + oldIndex -
+       end) -- a negative slice end counts back from the new
+       text's end.  An empty range sitting exactly at [start]
+       (the separator's first byte) escapes the overlap drop and
+       lands there, never at a negative offset; a range after
+       the segment on a grapheme boundary shifts by the delta
+       exactly as before. *)
+    let boundaries =
+      let _, acc =
+        List.fold_left
+          (fun (at, acc) grapheme ->
+            let next = at + String.length grapheme in
+            (next, next :: acc))
+          (0, [ 0 ]) (Tui_util.graphemes state.text)
+      in
+      List.rev acc
+    in
+    let move offset =
+      let old_index =
+        List.fold_left
+          (fun best boundary ->
+            if boundary <= offset then boundary else best)
+          0 boundaries
+      in
+      let index = start + String.length joiner + (old_index - stop) in
+      let len = String.length next_text in
+      if index >= 0 then min index len else max (len + index) 0
+    in
     let shift_range range_start range_stop =
       if range_start < stop && range_stop > start then None
       else if range_start < start then Some (range_start, range_stop)
-      else Some (range_start + delta, range_stop + delta)
+      else Some (move range_start, move range_stop)
     in
     {
       state with
