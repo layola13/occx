@@ -16,9 +16,11 @@ Binary name: codex, fully 1:1. Linux x64 first.
 - Session/thread identity: ThreadId (UUIDv7); conversation_id is
   ThreadId (upstream removed ConversationId). SessionId distinct.
 - Turn/item: ResponseItem (17 variants, serde tags verbatim),
-  ContentItem, UserInput, Event/EventMsg, Op. Long-tail EventMsg
-  variants ride as Raw_event (lossless JSON) until a consumer
-  needs them typed; typing them is a contract change.
+  ContentItem, UserInput, Event/EventMsg, Op. All 88 EventMsg
+  variants are typed (ratified 2026-12-23 semantic round, T2);
+  nested payload structs ride as named JSON fields with lossless
+  extra-field replay; Raw_event remains only for unknown future
+  tags.
 - Tool call: function_call / custom_tool_call items and their
   outputs (string or array wire) as in protocol models.rs.
 - Approval: AskForApproval four states (untrusted / on-request
