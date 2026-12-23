@@ -51,7 +51,11 @@
   codex_protocol_r16_bidi_contextj
   codex_protocol_r16_ryu_pow10
   codex_protocol_r16_cover_zstd_live
-  codex_protocol_r16_goldens_live))
+  codex_protocol_r16_goldens_live
+  codex_protocol_r17_joining_full
+  codex_protocol_r17_ryu_literals
+  codex_protocol_r17_zstd_optimal
+  codex_protocol_r17_scan_registry))
 
 (executable
  (name codex_protocol_selfcheck)

@@ -2141,3 +2141,145 @@ Remaining long tail (honest list):
   bwrap/seatbelt rendering stays sandbox track's.
 None verified beyond compile sanity (hard rule until
 2026-12-24 07:36 CST).
+
+## Round 17 (T2 protocol): joining 全表 + Ryu 字面常量 + zstd optimal/entropy 选择 + differential 扫描清单登记
+
+New modules codex_protocol_r17_joining_full (287 lines) +
+codex_protocol_r17_ryu_literals (327) +
+codex_protocol_r17_zstd_optimal (576) +
+codex_protocol_r17_scan_registry (302) = 1,492 new lines,
+dune module list +4; each new file <= 2,000 lines
+(reviewed). `dune build -j 2 --build-dir
+~/.cache/occx-protocol-r17/build occx/lib/protocol` OK
+incl. selfcheck executable (compile sanity only; hard
+rule until 2026-12-24 07:36 CST, no network/login/
+dialogue testing, no debugging, no compare/golden
+execution; TMPDIR/build-dir under ~/.cache). Only
+occx/lib/protocol/ touched by this track; no
+commit/push. STUB markers in new modules: 0.
+照抄登记 (copy 1:1 first, masking later; values in code
+only, not in reports): upstream/dependency embedded
+constants, error-message wording, env-var names, and
+parameter tables in these modules are transcribed
+verbatim (categories only).
+
+Task areas cleared (逐 round-16 长尾登记项):
+- [x] Joining 全表: complete DerivedJoiningType (506
+  merged non-U intervals, every script) +
+  DerivedJoiningGroup (211 intervals, 103 groups),
+  Unicode 15.1.0 derived data -- same UCD version as
+  round-15 mapping/NFC, removing the 15.0.0 skew for
+  joining data. CONTEXTJ A.1/A.2 re-expressed over the
+  exact table (A.3-A.9 delegate to round 16); census +
+  delta-vs-r16 audit functions provided as code for the
+  differential loop (not executed).
+- [x] Ryu 字面常量: POW10_SPLIT/POW10_INV_SPLIT 601
+  entries (q -292..308) as literal hex constants in
+  source with per-entry bit lengths, mulShift64 on the
+  literal entry, constant-for-constant audit vs round-16
+  generation provided as code (not executed).
+- [x] zstd optimal/entropy 选择: strategy registry
+  (fast..btultra2), fixed-point bit-price model
+  (literal/ll/ml/of/repeat prices from frequencies,
+  static fallback), forward price-DP optimal parser
+  (hash-chain + repeat candidates, all lengths priced,
+  tie-break: lower price, then longer match/fewer
+  sequences), FSE mode selection by estimated cost incl.
+  repeat mode (round 14 chose by applicability, never
+  repeat; ties repeat > predefined > RLE > described),
+  literals-section selection (raw/RLE/Huffman new/
+  repeat, 1 vs 4 streams), block-type choice, COVER
+  tie-break contract. Byte-identity with libzstd still
+  NOT claimed (candidate enumeration order + price
+  refresh cadence modelled).
+- [x] differential 扫描清单登记: 44 surfaces in
+  codex_protocol_r17_scan_registry, mirrored in the
+  table below; verdict accounting shapes (pass/diff/
+  blocked/not-run). Registration only -- no comparison
+  executed (hard rule).
+
+Reuse (iron rule): joining_type variant + A.3-A.9 +
+virama from round 16, uint128/mulShift64/generated
+entries from round 16, cParams/hash4/match-length from
+round 16, sequence codes from round 14, FSE/Huffman
+tables from Codex_zstd_entropy, golden verdict shapes
+from rounds 14/16. ococ has no IDNA/joining/Ryu/zstd-
+optimal code with codex semantics; no dune dependency
+on the ococ library. Module headers note sources.
+
+### Differential 差异面扫描清单 (round 17 登记, 只登记不执行)
+
+Upstream = codex 52baeae. Methods: oracle 字节 =
+upstream binary/crate output byte-diff; mock SSE =
+recorded stream replayed into both; 状态对比 = same
+drive, persisted-state diff; golden 文件 = generated
+files vs upstream goldens/fixtures.
+
+| 差异面 | 上游来源 | occx 对应模块 | 对拍方法 | 已知版本偏差 |
+|---|---|---|---|---|
+| protocol serde wire types | codex-rs/protocol/src/protocol.rs | Codex_protocol_types + Codex_event_payloads | oracle 字节 | none known |
+| approvals wire types | codex-rs/protocol/src/approvals.rs | Codex_approvals | oracle 字节 | none known |
+| permission profiles + intersection | codex-rs/protocol/src/permissions.rs + permission_profile_intersection.rs | Codex_protocol_r14_permissions | 状态对比 | Windows/glob enforcement modelled |
+| config types | codex-rs/protocol/src/config_types.rs | Codex_config_types | oracle 字节 | none known |
+| models + openai models | codex-rs/protocol/src/models.rs + openai_models.rs | Codex_models + Codex_openai_models | mock SSE | none known |
+| items | codex-rs/protocol/src/items.rs + items/ | Codex_items | mock SSE | none known |
+| history compaction + retained context | codex-rs/history/src/lib.rs + retained_context.rs | Codex_history | 状态对比 | none known |
+| rollout JSONL envelope | codex-rs/rollout/src/lib.rs + recorder.rs | Codex_rollout + Codex_rollout_typed | golden 文件 | none known |
+| rollout listing/search/session index | codex-rs/rollout/src/list.rs + search.rs + session_index.rs | Codex_rollout_fs | 状态对比 | none known |
+| rollout compression (zstd frames) | codex-rs/rollout/src/compression.rs | Codex_protocol_r16_cover_zstd_live + Codex_protocol_r17_zstd_optimal | oracle 字节 | libzstd via zstd 0.13.3/zstd-safe 7.2.4; encoder byte-identity not claimed |
+| state sqlite schema + migrations | codex-rs/state/src/migrations.rs + runtime.rs | Codex_state_migrations + Codex_state_db | 状态对比 | sqlite version on oracle machine |
+| state log db + telemetry shape | codex-rs/state/src/log_db.rs + telemetry.rs | Codex_state_db | 状态对比 | none known |
+| app-server TS schema generation | codex-rs/app-server-protocol/schema/typescript/ | Codex_generated_schema | golden 文件 | ts_number retype not yet applied (integrator-owned) |
+| app-server JSON schema generation | codex-rs/app-server-protocol/schema/json/ | Codex_json_schema + Codex_schema_semantics | golden 文件 | none known |
+| precomputed exports | codex-rs/app-server-protocol/src/precomputed_exports.rs + schema/precomputed/ | Codex_precomputed_payload + Codex_protocol_r13_codecs_precomputed | golden 文件 | zstd payloads: see compression delta |
+| python SDK generated types | sdk/python/src/openai_codex/ | Codex_generated_python + Codex_sdk_types | golden 文件 | pydantic version on oracle machine |
+| pydantic error wording + truncation | sdk/python (pydantic runtime) | Codex_protocol_r15_smart_generator + Codex_protocol_r16_ryu_pow10 | oracle 字节 | pydantic truncation modelled, not core-verified |
+| record codecs (generated) | codex-rs/app-server-protocol/src/lib.rs | Codex_record_codecs | oracle 字节 | none known |
+| serde_json float rendering (Ryu) | Cargo.lock ryu 1.0.22 via serde_json 1.0.157 | Codex_protocol_r15_ryu_cover + Codex_protocol_r16_ryu_pow10 + Codex_protocol_r17_ryu_literals | oracle 字节 | literal table vs generated audit registered |
+| serde_json error positions | Cargo.lock serde_json 1.0.157 | Codex_protocol_r16_ryu_pow10 | oracle 字节 | error column model not core-verified |
+| IDNA UTS46 + bidi + CONTEXTJ | Cargo.lock idna_adapter 1.2.1 / icu_normalizer 2.2.0 | Codex_protocol_r15_idna + Codex_protocol_r16_bidi_contextj + Codex_protocol_r17_joining_full | oracle 字节 | mapping/NFC/joining 15.1.0, bidi/Mc 15.0.0-derived; pinned icu may be newer |
+| emoji data + RGI sequences | unicode emoji-data (UTS #51) | Codex_protocol_r15_unicode | oracle 字节 | table Unicode 17.0 |
+| redact word-boundary tables | Cargo.lock regex 1.12.3 unicode word class | Codex_protocol_r15_unicode | oracle 字节 | table Unicode 17.0 |
+| ECMA pattern semantics | codex-rs/protocol (pattern fields) | Codex_pattern_ecma | oracle 字节 | none known |
+| path URI / absolute path types | codex-rs/protocol/src/protocol.rs (AbsolutePathBuf) | Codex_path_uri | oracle 字节 | none known |
+| shell environment + sanitized git url | codex-rs/protocol/src/shell_environment.rs + sanitized_git_url.rs | Codex_protocol_extra | oracle 字节 | none known |
+| num format + budget units | codex-rs/protocol/src/num_format.rs + budget_units.rs | Codex_protocol_longtail | oracle 字节 | none known |
+| crate goldens (registered tests) | codex-rs/protocol + history + rollout + state test suites | Codex_protocol_r14_goldens + Codex_protocol_r16_goldens_live | golden 文件 | execution deferred by hard rule |
+| SDK sample runner | sdk/python + sdk/typescript samples | Codex_protocol_r16_goldens_live | 状态对比 | network/login gates; spawn injected |
+| COVER dictionary training | zstd dictBuilder (COVER/fastCover) | Codex_protocol_r15_ryu_cover + Codex_protocol_r16_cover_zstd_live | oracle 字节 | trainer byte-identity not claimed; tie-break contract in r17 optimal module |
+| zstd entropy table selection | libzstd FSE/HUF selection | Codex_protocol_r17_zstd_optimal + Codex_protocol_r14_live | oracle 字节 | cost model modelled; repeat mode added r17 |
+| zstd optimal parser (btopt/btultra) | libzstd optimal parsing | Codex_protocol_r17_zstd_optimal | oracle 字节 | candidate order + price refresh modelled |
+| generated-code formatting (prettier/ruff) | sdk + schema generation pipeline | Codex_protocol_r15_longtail | golden 文件 | formatter versions on oracle machine |
+| sqlite quick-check + interrupt | codex-rs/state/src/sqlite.rs | Codex_protocol_r15_longtail | 状态对比 | none known |
+| macOS ACL / Windows guard predicates | codex-rs/protocol/src/permissions/ | Codex_protocol_r15_longtail + Codex_protocol_r14_permissions | 状态对比 | platform guards modelled on Linux |
+| sandbox projection input contract | codex-rs/protocol/src/permissions.rs | Codex_protocol_r15_longtail | 状态对比 | bwrap/seatbelt rendering is sandbox track's |
+| experimental API surface | codex-rs/app-server-protocol (experimental exports) | Codex_protocol_r13_experimental | golden 文件 | none known |
+| archive codec | codex-rs/rollout + state archive paths | Codex_archive_codec | oracle 字节 | none known |
+| ids (thread/session/response-item) | codex-rs/protocol/src/thread_id.rs + session_id.rs + response_item_id.rs | Codex_ids | oracle 字节 | none known |
+| realtime + request user input/permissions | codex-rs/protocol/src/realtime.rs + request_user_input.rs + request_permissions.rs | Codex_protocol_types + Codex_protocol_extra | mock SSE | none known |
+| guardian transcript + review format | codex-rs/protocol/src/guardian_transcript.rs + review_format.rs | Codex_protocol_longtail | oracle 字节 | none known |
+| memory citation + version | codex-rs/protocol/src/memory_citation.rs + memory_version.rs | Codex_protocol_extra | oracle 字节 | none known |
+| dynamic tools + plan tool + tool name | codex-rs/protocol/src/dynamic_tools.rs + plan_tool.rs + tool_name.rs | Codex_protocol_extra | mock SSE | none known |
+| agent path / environment / capabilities | codex-rs/protocol/src/agent_path.rs + environment.rs + capabilities.rs | Codex_protocol_r12 | 状态对比 | none known |
+
+Remaining long tail (honest list):
+- Actual execution of goldens/precomputed/SDK/scan
+  registry against fixtures, oracle and spawn still
+  deferred (hard rule); bodies + accounting transcribed,
+  oracle/spawn injected, scan verdicts all not-run.
+- IDNA table version delta: bidi/Mc 15.0.0 derived,
+  mapping/NFC/joining 15.1.0, pinned idna_adapter 1.2.1 /
+  icu_normalizer 2.2.0 possibly newer.
+- Ryu literals derived by exact arithmetic under round
+  16 normalization; audit vs crate constants registered
+  in scan list, not executed. serde error columns +
+  pydantic truncation modelled, not core-verified.
+- COVER trainer / zstd encoder byte-identity with
+  libzstd still not claimed (optimal DP + cost selection
+  now transcribed; candidate order/price cadence
+  modelled).
+- ts_number retype transform not applied to
+  Codex_generated_schema (integrator-owned);
+  bwrap/seatbelt rendering stays sandbox track's.
+None verified beyond compile sanity (hard rule until
+2026-12-24 07:36 CST).
