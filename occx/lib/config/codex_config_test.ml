@@ -19,6 +19,7 @@ module Ext = Codex_config.Codex_config_extensions
 module State = Codex_config.Codex_config_state
 module Thread = Codex_config.Codex_config_thread
 module LT = Codex_config.Codex_config_longtail
+module Bundle = Codex_config.Codex_config_bundle
 
 let failures = ref 0
 let checks = ref 0
@@ -911,6 +912,151 @@ code_mode = { enabled = true }
      with
     | Error e -> e.Cloud.kind = Cloud.Discovery_invalid_input
     | Ok _ -> false);
+
+
+  (* ---- bundle download / archive verification (round 7) ---- *)
+  let bundle_archive =
+    match State.base64_decode "H4sIAAAAAAAC/+3Wy4rbMBQGYK/zFEbrxNHVivMGpbMbuipl0OUoVus4wXKGKUPevUo8hGHaLgqDocz5NjLy5YDRf6TKHTw8rY7daRf79TRU39OhL94PzWopr2P2dqSMidv1dZ7xmqqipMUMTmk0Qy5ffEzPpDd7IFvSxR7MQJbkEYYUD32eYhWvRJ7xkNwQj+M0ex93PfjSDK6Nj1CG+DSeBiDnRYH+P7EfYTfE8ed7h/4f8i8FfZN/WiuB+Z8n/yF2kMj26zM5mrHNAa/+tiXkVpBaw1WdH1LMq9oFwbWwxnLDBZeNdV4bYE2gXsh811lqNTPebpiTuhabRtmgN7rhnJyXt4LpR+y6tJ460Pr+86e7u2rvX1czxknHgXmtNHjlvFVAg3TGbhojLZOcMmFcCAChdpqxhjaWmsCcrymAIudvS9Ka1D6YbnfIy73dX+pOn891XAt783DrfOzjNLM///t5889+yz/TjGP+57BarRaXE8C2nJbA4tVmvy1f9vqpB5QjpLG8LpjF5bUvCcqxhTJND13vvpwGKjwMIIQQQgghhBBCCCGEEEIIIYTQzH4BZxmiTgAoAAA=" with Ok b -> b | Error _ -> ""
+  in
+  let bundle_download =
+    {
+      Bundle.empty_archive_download with
+      Bundle.signing =
+        Bundle.Signing_present
+          {
+            Bundle.sha256 = "3f0d376e6758f2379ed5696596b59e4fa3957f25d2015cffa44401fada829590";
+            signature = "P1LLi/22J5NqCDXKJPiARSfCLHmzkyWCdT065UxE3yiojn9U1bbO1BN6KU5bk3/5/xGttr1n0kFwxeH7gW7jak1UZ5r0vDkFgA78c8QJ5ErAIKa1w9pTZ7rSFV4pnl1+ZMlew4BYAdZnuEhZNccDDrMG9Bb6USAjTs4+TDs/dyLvl9gdEFT0Bo04M9yHbp1t64VwxXjKrbB6hMpqZma2kFoM6UEG1W6jGo7ZCbvM2IDsVZM/ZNrPX28kKgnLGDDO3xnIDonp+hhkudA+KfSjKMWsQI1fU9gClCTR7bTx1mKL5PCImTfpG0a0pS+PNyZGh1JzBkdUGB6ZsdB/RfgGbQ==";
+            key_id = "codex-test-rsa-2048-v1";
+            algorithm = "RSA_PKCS1_SHA256";
+          };
+    }
+  in
+  let bundle_key =
+    {
+      Bundle.key_id = "codex-test-rsa-2048-v1";
+      purpose = Bundle.marketplace_archive_purpose;
+      algorithm = "RSA_PKCS1_SHA256";
+      public_key_spki_der_base64 = "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzg1qvekIGyZ4p23hH9TmW/SkfkkKNxZZuhcbIbDz/TUa0NmrGGSZgVqEnzGAlX/x1gFTNwbM+jEgzyRrE/XSu7WdCuLKqAXz8PGKoIszJoaCjXj4EHLWG2w5YNdG+L+wo9/1Rw+gmg3rcQZR7V0SQw1i710CF9B5e8LpLEISSzZ9sMk3iUEj7XJbmWJyBrL4ZCePT9sYXKUU4OLKOWl2DPKyB1qzbrvN7cIG+hd+MFaqyeChPfLHWat9G7SoVYHkPQJPoay7IfWRe6OqJg8bBoobNefl0Exy4upT+0MQvRiinqV6dvjB1+YfUp31ThoDN2xqxWSIsYAUw10RCQ7G0QIDAQAB";
+    }
+  in
+  check "bundle archive verifies against upstream RSA vector"
+    (match
+       Bundle.verify_archive_download bundle_download
+         ~archive_bytes:bundle_archive ~plugin_scope:"marketplace"
+         ~compute_digest:Bundle.compute_archive_digest
+         ~lookup_key:(fun _ -> Ok bundle_key)
+     with
+    | Ok (_, Bundle.Verified), telemetry ->
+        telemetry.Bundle.archive_kind = "release"
+        && telemetry.Bundle.outcome = "verified"
+    | _ -> false);
+  check "bundle tampered archive is digest mismatch before key fetch"
+    (let tampered =
+       String.init (String.length bundle_archive) (fun i ->
+           if i = 0 then Char.chr (Char.code bundle_archive.[0] lxor 1)
+           else bundle_archive.[i])
+     in
+     match
+       Bundle.verify_archive_download bundle_download ~archive_bytes:tampered
+         ~plugin_scope:"marketplace"
+         ~compute_digest:Bundle.compute_archive_digest
+         ~lookup_key:(fun _ -> Error Bundle.Signing_keys_unavailable)
+     with
+    | Error Bundle.Digest_mismatch, _ -> true
+    | _ -> false);
+  check "bundle absent signing is not required, malformed deferred"
+    (match
+       ( Bundle.verify_archive_download Bundle.empty_archive_download
+           ~archive_bytes:"x" ~plugin_scope:"user"
+           ~compute_digest:Bundle.compute_archive_digest
+           ~lookup_key:(fun _ -> Error Bundle.Unknown_signing_key),
+         Bundle.archive_verification_of_json
+           (Cloud.Json_object []) )
+     with
+    | (Ok (_, Bundle.Not_required), _), Bundle.Signing_malformed -> true
+    | _ -> false);
+  check "bundle detached signature guard order"
+    (match
+       Bundle.detached_signature_of_metadata
+         {
+           Bundle.sha256 = String.make 64 'A';
+           signature = "AAAA";
+           key_id = "k";
+           algorithm = "RSA_PSS_SHA256";
+         }
+     with
+    | Error Bundle.Unsupported_archive_algorithm -> true
+    | _ -> false);
+  check "bundle validate guard order and scheme allowlist"
+    (match
+       Bundle.validate_remote_plugin_bundle ~remote_plugin_id:"rid"
+         ~remote_marketplace_name:"openai-curated-remote"
+         ~scope:Bundle.Scope_global ~plugin_name:"plug"
+         ~release_version:(Some " 1.0.0 ")
+         ~archive_download:
+           {
+             Bundle.empty_archive_download with
+             Bundle.bundle_download_url = Some "http://example.com/a.tgz";
+           }
+         ~app_manifest:None ~allow_loopback_http:false
+     with
+    | Error (Bundle.Unsupported_bundle_download_url_scheme { scheme; _ }) ->
+        scheme = "http"
+    | _ -> false);
+  check "bundle download final-url scheme precedes status"
+    (match
+       Bundle.download_bundle_of_facts ~allow_loopback_http:false
+         ~max_bytes:1024
+         {
+           Bundle.final_url = "http://example.com/a.tgz";
+           status = 500;
+           content_length = None;
+           body_chunks = [ Ok "err" ];
+         }
+     with
+    | Error (Bundle.Unsupported_bundle_download_final_url _) -> true
+    | _ -> false);
+  check "signing keys fetch purpose scoping"
+    (let body =
+       "{\"keys\":[{\"key_id\":\"k1\",\"purpose\":\"EVAL_PLUGIN_RELEASE_ARCHIVE_SIGNING\",\"algorithm\":\"RSA_PKCS1_SHA256\",\"public_key_spki_der_base64\":\"AAAA\"}],\"cache_ttl_seconds\":60}"
+     in
+     let outcome =
+       Bundle.signing_keys_fetch_of_facts ~now:1000.0
+         ~key_url:"https://example.com/ps/plugins/signing-keys"
+         {
+           Bundle.status_success = true;
+           final_url = "https://example.com/ps/plugins/signing-keys";
+           content_length = None;
+           chunks = [ Ok body ];
+         }
+     in
+     match outcome.Bundle.fetch_result with
+    | Ok cached ->
+        Bundle.cached_key cached "k1" = Error Bundle.Unsupported_key_purpose
+        && Bundle.cached_key cached "nope"
+           = Error Bundle.Unknown_signing_key
+    | Error _ -> false);
+  check "otel helper targets revoke on exporter replacement"
+    (let layer =
+       {
+         Bundle.otel_requirements_layer_empty with
+         Bundle.headers_helper = Some "/bin/helper";
+         exporter =
+           Some (Bundle.Otel_exporter_otlp_http { endpoint = "https://c" });
+       }
+     in
+     let granted =
+       Bundle.otel_targets_merge_layer Bundle.otel_targets_default layer
+     in
+     let revoked =
+       Bundle.otel_targets_merge_layer granted
+         {
+           Bundle.otel_requirements_layer_empty with
+           Bundle.exporter =
+             Some (Bundle.Otel_exporter_otlp_http { endpoint = "" });
+         }
+     in
+     granted.Bundle.logs && not revoked.Bundle.logs);
 
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

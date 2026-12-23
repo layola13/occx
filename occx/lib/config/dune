@@ -23,7 +23,8 @@
   codex_config_thread
   codex_config_injection
   codex_config_schema
-  codex_config_longtail)
+  codex_config_longtail
+  codex_config_bundle)
  (libraries unix str))
 
 (test

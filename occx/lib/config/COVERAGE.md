@@ -655,3 +655,75 @@ were added to codex_config_test.ml (compile-checked only).
   separators, non-UTF-8 segments, opaque fallback spellings in
   base/home facts) are not distinguishable there.
 
+
+## Semantic round 7 (T1 config): bundle download + signature verification
+
+New module codex_config_bundle.ml (2765 lines), executable
+semantics over injected transport/clock/auth/filesystem facts:
+
+- plugin-archive-verification/src/archive_verification.rs:
+  RemotePluginArchiveDownload serde shape (only
+  bundle_download_url serializes; size/release-id/diagnostic/
+  signing absorbed or deferred exactly as upstream),
+  BundleDownloadError, ArchiveVerification Absent/Present/
+  Malformed deferral, DetachedSignature guard order (algorithm,
+  lowercase-hex sha256, 2048-byte signature / 512-byte key-id
+  bounds, strict STANDARD base64), 12-variant failure taxonomy
+  (Display + slug), verify() order (absent -> not-required,
+  malformed, shape, digest, digest-compare before key fetch,
+  key lookup, key algorithm, SPKI parse, RSA PKCS#1 v1.5
+  signature over the digest), telemetry outcome/archive_kind/
+  scope/release-id records, install telemetry constructors.
+  RSA verification is real: SPKI DER parser (rsaEncryption OID,
+  BIT STRING, RSAPublicKey, 2048-8192-bit modulus, odd modulus,
+  3 <= e < 2^33) over a Montgomery bignum carried from ococ
+  sqrequest/bear_tls_server.ml; SHA-256/base64 from
+  Codex_config_state, JSON from Codex_config_cloud, trim from
+  Codex_config_longtail.
+- archive_signing_keys.rs: credential-scoped cache (endpoint +
+  sorted-header SHA-256 fingerprint, missing/empty Authorization
+  always fetches, 8-scope LRU), scoped single-flight state
+  transitions (fresh hit, clear-before-fetch, stored failure,
+  wrapping completed_fetches), fetch validation order (redirect/
+  status -> unavailable, content-length and cumulative 128 KiB
+  bounds, shape, 1..=64 keys, per-key purpose scoping with
+  eval_keys separation, duplicate/empty/oversize key rejection,
+  TTL expiry with overflow collapse).
+- plugin-materialization/src/remote_bundle.rs + remote.rs:
+  RemotePluginScope labels/names, ensure_chatgpt_auth +
+  same-origin guard collapsing to AuthenticationRequired,
+  validate_remote_plugin_bundle guard order, URL scheme
+  allowlist (https; loopback http only under debug test env),
+  download body handling (final-URL scheme before status, 8 KiB
+  lossy error-body capture with verbatim suffixes, content-length
+  and per-chunk 100 MiB limit), install-error Display /
+  download_failure_reason / sub_error_type, download->verify
+  binding, stage/checkout materialization preconditions,
+  manifest-overwrite decisions, workspace-hook detection,
+  replacement cleanup, cached-version reuse decision.
+- core-plugin-common plugin_id.rs/installed.rs: PluginId
+  new/parse (last '@'), segment and version-segment validation,
+  MAX_REMOTE_PLUGIN_ID_BYTES.
+- Requirements corner: OtelHeadersHelperTargets::merge_layer
+  grant/revoke semantics, headers_helper_targets,
+  is_empty/has_metadata, merge_otel_requirements contributed
+  flag + metadata/tracestate key-wise merge
+  (config/src/config_requirements.rs).
+
+Self-checks added to codex_config_test.ml (compile-checked only,
+per instruction), including the upstream RSA-2048 test vector
+(plugin-archive-verification/testdata/plugin_archive_signing_v1.json)
+as a verify check.  Build sanity only: dune build -j 2 with a
+separate --build-dir, codex_config.cma + codex_config_test.exe OK.
+
+Remaining bundle long tail: actual HTTP transport/redirect
+following and chunk streaming behind the injected facts
+(http-client track); tar.gz unpack + store replacement mechanics
+behind the precondition facts (tools track); concurrent
+single-flight interleavings (waiter sharing / cancelled refresh)
+modelled as state transitions, not threads; aws-lc SPKI parser
+edge spellings beyond the DER/parameter/key-constraint checks
+transcribed here are not byte-verified (no-network window);
+curated-marketplace git/zipball startup sync
+(core-plugins/src/startup_sync.rs) is not archive-signed
+upstream and stays with the marketplace track.
