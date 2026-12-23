@@ -118,7 +118,8 @@
   codex_differential_scan_oauth_ema_body
   codex_external_table_census_body
   codex_differential_scan_table_census_body
-  codex_mcp_stdio_client)
+  codex_mcp_stdio_client
+  codex_tool_registry_assembly)
  (libraries unix)
  (foreign_stubs
   (language c)

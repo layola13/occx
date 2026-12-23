@@ -1,5 +1,74 @@
 # T5 tools differential scan verdicts (pass 1, 2026-12-23)
 
+## Fix round 2 (2026-12-24, T5 tools partition only)
+
+Counts after this round: 一致 123 / 版本漂移 12 /
+真不同 216 / blocked-live 36 / total 387.  Net change 0,
+flips 0, blocked unchanged: the dominant true-diff class is
+"binary dispatch/effect wiring not landed", and the root
+runtime (occx/lib/codex_tools_runtime.ml + bin/main, outside
+this partition) still registers only exec_command, so no
+entry flips until the coordinator integrates the assembly
+below.  What changed is that the wiring is now a single
+root call instead of per-handler assembly.
+
+Fixed in occx/lib/tools only (no root/bin/CONTRACT change,
+no commit/push):
+- codex_tool_registry_assembly.ml (new, semantic name,
+  1,114 lines): default registry assembly in spec_plan
+  order -- exec_command + write_stdin (unified-exec/one-shot
+  gates), MCP stdio servers connected and catalogued across
+  servers (normalize_tools_for_model prefix/hash, enabled/
+  disabled filter, per-tool > server > Auto approval mode),
+  MCP resource tools, update_plan, request_user_input /
+  request_permissions (host-callback gated), apply_patch
+  freeform (Custom-payload matches_kind), view_image,
+  tool_search when MCP tools are deferred.  Host record
+  carries approval gates + observation callbacks;
+  default_host ~cwd is the zero-config entry.  Model
+  surface: tools_json_text (model-visible + tool_search-
+  activated specs, merge_into_namespaces), dispatch_model_
+  call (plain / namespace+name / flat mcp__server__tool /
+  bare-unambiguous name resolution, payload kind from spec:
+  freeform->Custom, tool_search->ToolSearch, else Function),
+  required_failures, close (terminates MCP clients).
+- MCP dispatch semantics completed at the assembly layer:
+  requires_mcp_tool_approval{,_for_mode} transcribed
+  (Auto/Prompt/Writes/Approve vs readOnly/destructive/
+  openWorld hints, upstream defaults), approval prompt only
+  when the mode requires it, no-prompt host denies with the
+  exec-mode abort wording, transport errors keep the RPC
+  code, startup/list failures recorded per server (required
+  servers surfaced, optional servers skipped).
+- codex_mcp_dispatch.ml: list_resource_templates_handle
+  was missing (only list/read existed); added mirroring
+  list_resources_handle with upstream wording
+  "resources/templates/list failed: ...".
+- Selftest 85 -> 124 checks, all passing (approval matrix,
+  default registry + dispatch exec/plan/apply_patch/unknown/
+  incompatible-payload, gate denial, mock MCP flat +
+  namespace dispatch, Writes-mode prompt/deny, resources
+  list/templates/read, deferred + tool_search activation,
+  namespace merge-once, enabled filter, required failure).
+
+Expected flips after root integration (not counted):
+MCP tool dispatch + result conversion, rmcp stdio framing
++ lifecycle, spec plan exposure + namespace merge, live
+effect wiring end to end, unified-exec output bytes
+(write_stdin now registered), request_user_input registry
+and request_permissions grant round-trip (once root passes
+the callbacks), tool search BM25 ranking (deferred MCP
+searchable).  HTTP MCP transport remains a recorded startup
+error in the assembly (rmcp HTTP effect not in partition).
+
+New findings registered this round:
+- merge_into_namespaces was absent from the model-visible
+  path: multiple tools of one MCP server emitted duplicate
+  namespace specs.  Implemented in the assembly.
+- Approval-mode gating existed nowhere on the dispatch
+  path (host.request_approval was unconditional); the
+  mode/annotation decision is now transcribed and tested.
+
 ## Fix round 1 (2026-12-24, T5 tools partition only)
 
 Counts after this round: 一致 123 / 版本漂移 12 /

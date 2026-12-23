@@ -1218,6 +1218,54 @@ let list_resources_handle host ~exposure ~registrations ~selected_environments
                             (Registry.Respond_to_model
                                ("resources/list failed: " ^ err)))))))
 
+(* list_mcp_resource_templates.rs handle_call: same shape as
+   list_resources, error wording resources/templates/list. *)
+let list_resource_templates_handle host ~exposure ~registrations
+    ~selected_environments ~orchestrator_mcp_enabled payload =
+  match resource_arguments payload with
+  | Error _ as e -> e
+  | Ok arguments -> (
+      match parse_list_resource_args arguments with
+      | Error _ as e -> e
+      | Ok args -> (
+          let target = list_resource_target ~exposure args in
+          let invocation =
+            {
+              server =
+                (match args.server with Some server -> server | None -> "codex");
+              environment_id = None;
+              tool = Mcp.list_resource_templates_tool_name;
+              arguments;
+            }
+          in
+          run_resource_operation host invocation (fun () ->
+              match target with
+              | Error _ as e -> e
+              | Ok None -> (
+                  match host.list_resource_templates None ~cursor:None with
+                  | Ok payload -> Ok payload
+                  | Error err ->
+                      Error
+                        (Registry.Respond_to_model
+                           ("resources/templates/list failed: " ^ err)))
+              | Ok (Some (server, cursor)) -> (
+                  match
+                    resolve_resource_server ~exposure ~registrations
+                      ~selected_environments ~orchestrator_mcp_enabled ~server
+                      ~environment_id:args.environment_id
+                  with
+                  | Error _ as e -> e
+                  | Ok registration -> (
+                      match
+                        host.list_resource_templates (Some registration)
+                          ~cursor
+                      with
+                      | Ok payload -> Ok payload
+                      | Error err ->
+                          Error
+                            (Registry.Respond_to_model
+                               ("resources/templates/list failed: " ^ err)))))))
+
 let read_resource_handle host ~exposure ~registrations ~selected_environments
     ~orchestrator_mcp_enabled ~include_origin_call_id payload =
   match resource_arguments payload with

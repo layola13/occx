@@ -1,5 +1,25 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Differential fix round 2 (2026-12-24, tools partition only,
+no commit/push): verdicts unchanged 387 = 一致 123 /
+漂移 12 / 真不同 216 / blocked-live 36 (0 flips: binary
+root still registers only exec_command; flips land when the
+coordinator integrates the assembly).  Changes:
+- codex_tool_registry_assembly.ml (new, semantic name,
+  1,114 lines): one-call default registry (exec/write_stdin,
+  MCP stdio catalogue + approval-mode gating + resource
+  tools, update_plan, request_user_input/permissions via
+  host callbacks, apply_patch freeform, view_image,
+  deferred tool_search), tools_json_text with
+  merge_into_namespaces, dispatch_model_call name/payload
+  resolution, required_failures, close.  Root wiring
+  requirements are in the round report; integrator-owned.
+- codex_mcp_dispatch.ml: list_resource_templates_handle
+  added (was missing).
+- codex_tools_selftest.ml: 85 -> 124 checks, all passing
+  (mock MCP end-to-end through the assembly).  dune
+  registers the new module.
+
 Differential fix round 1 (2026-12-24, tools partition only,
 no commit/push): verdicts 387 = 一致 123 / 漂移 12 /
 真不同 216 / blocked-live 36 (apply_patch flipped to 一致;
