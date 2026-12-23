@@ -81,7 +81,11 @@
   codex_agent_graph_goldens_adoption
   codex_string_truncation
   codex_unicode_case_folding
-  codex_string_utilities_goldens_adoption))
+  codex_string_utilities_goldens_adoption
+  codex_assistant_stream_parsing
+  codex_output_truncation_budget
+  codex_call_identity_cancellation_backoff
+  codex_stream_output_goldens_adoption))
 
 (executable
  (name codex_provider_selftest)

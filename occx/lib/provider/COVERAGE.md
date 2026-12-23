@@ -2678,6 +2678,99 @@ the external SDKs, statsig SDK internals (external crate,
 boundary transcribed), live registration and all online
 behaviour unverified per hard instruction.
 
+## Twenty-fourth pass (2026-12-23, stream-output dispatch)
+
+New modules codex_assistant_stream_parsing.ml (851 lines) +
+codex_output_truncation_budget.ml (725 lines) +
+codex_call_identity_cancellation_backoff.ml (196 lines) +
+codex_stream_output_goldens_adoption.ml (304 lines) + dune
+registration; all new files <= 2000 lines, pre-existing
+over-cap files untouched. No network/login/dialogue
+verification per hard instruction; build sanity
+`dune build -j 2 occx/lib/provider/` passed (TMPDIR
+redirected under ~/.cache); precision checks registered
+(11 + 9 + 7 in the bodies, 24 in
+codex_stream_output_goldens_adoption, not executed this
+round). STUB markers 0. Reuse: Codex_encoding_utilities
+UTF-8 decode executed for char walks/trimming,
+Codex_string_truncation plans/markers/approx counters
+executed, Codex_json wire shapes, naming scan executed from
+codex_string_utilities_goldens_adoption; copy-style, no
+ocaml_opencode_lib link; sqrequest engine unchanged behind
+the verdict records. Embedded upstream constants copied 1:1
+(tag literals, budgets, header/omission wording, stack
+budget, backoff parameters, auth-challenge key); no
+credential values in this round's sources.
+
+- Assistant stream parsing (utils/stream-parser lib/
+  stream_text/inline_hidden_tag/citation/tagged_line_parser/
+  proposed_plan/assistant_text/utf8_stream): chunk shape and
+  parser trait as closure record; generic inline hidden tags
+  (constructor panic wording, earliest-open with longest-open
+  then lowest-index tie break, suffix-prefix holdback at char
+  boundaries, literal non-nested matching, EOF auto-close);
+  citation wrapper over <oai-mem-citation> with
+  strip_citations; line-alone tagged blocks (buffer until
+  tag disproved, trimmed-slug exact match, open only while
+  inactive / close only for active tag, segment merging,
+  finish auto-close) under proposed_plan segments with
+  Normal ordering fidelity, strip/extract (last block wins);
+  assistant text one pass (citations strip first, plan sees
+  visible text only, plan finish tail merge); UTF-8 byte
+  wrapper (Rust from_utf8 valid_up_to/error_len verdicts
+  incl. overlong/surrogate/range rejection, whole-chunk
+  rollback on invalid, partial code point buffering,
+  incomplete-at-EOF error, into_inner / into_inner_lossy,
+  Display wording verbatim).
+- Output truncation budgets (utils/output-truncation lib +
+  protocol TruncationPolicy/CallToolResult/plain_output_text/
+  without_auth_challenge/FunctionCallOutputContentItem):
+  policy budgets and ceil Mul<f64> with 1.2 serialization
+  allowance; ErrorContextBudget 256/512 charging only the
+  returned prefix; formatted warning header (original token
+  count, total lines) and boundary remapping through token
+  plans (rendered_offset arms); boundary normalization
+  (clamp, floor char boundary, non-text zeroing, caller-order
+  monotonicity); mixed budgeting core (empty text dropped
+  uncharged, zero-budget omission, snippet truncation
+  zeroing budget, image/encrypted uncharged, audio charge
+  conversion, omission notices after end boundaries,
+  measured/metadata pairing); text-only whole-observation
+  merge with join offsets; payload truncation preserving
+  success metadata; MCP result truncation (auth-challenge
+  strip before preview, plain-output recognizability gate
+  incl. JSON/fenced rejection and BOM/whitespace trim,
+  resource-link half-budget admission at bytes+1, preview
+  rescale loop under JSON escaping); i64 token count floor/
+  saturation.
+- Call identity / cancellation / backoff (tool-call-id lib,
+  async-utils lib/backoff): ToolCallId transparent newtype
+  (as_str/Display/Deref/Borrow, Ord/Hash on inner string,
+  Debug shape, transparent serde over Codex_json);
+  THREAD_STACK_SIZE_BYTES 16MiB; watch pending_completion
+  gate (sender-dropped filtered); CancelErr and or_cancel
+  select verdicts (future-first / cancelled-first /
+  already-cancelled) with sticky token state; backoff
+  200ms doubling with attempts 0/1 sharing the initial delay,
+  jitter range 0.9..1.1 injected for exact truncation
+  arithmetic, saturation at the cast ceiling.
+- Crate goldens registry extension measured at 52baeae:
+  utils/stream-parser, utils/output-truncation,
+  tool-call-id, async-utils (13 .rs, 2,823 lines, 0 .snap);
+  differing goldens never auto-accepted.
+
+Remaining long tail: integrator adoption of the root plans
+in bin/main (checklists supplied; root files integrator-
+owned), tokio watch/select execution behind the cancellation
+verdicts, rand jitter draw behind the backoff arithmetic,
+serde genericity behind the CallToolResult JSON shape,
+sqrequest engine speaking the four capabilities, OTLP/cloud
+protobuf byte-exact differential vs the external SDKs,
+statsig SDK internals (external crate, boundary
+transcribed), native media/platform stacks in their
+helpers/OSes, live registration and all online behaviour
+unverified per hard instruction.
+
 ## Differential scan registry (provider; register only, do not execute)
 
 Prepared for the differential loop after the hard instruction
@@ -2886,6 +2979,21 @@ instruction.
 | 108 | Unicode simple case fold | nucleo fold + CaseFolding | codex_unicode_case_folding | golden diff (unicode fixtures) | Unicode version drift |
 | 109 | char lowercase expansion | Rust char::to_lowercase | codex_unicode_case_folding | golden diff | final-sigma context not in char API |
 | 110 | Crate goldens (string utilities) | utils/string, utils/fuzzy-match tests | codex_string_utilities_goldens_adoption registry | golden diff | 0 .snap; never auto-accept |
+
+### Differential scan registry additions, stream-output (register only)
+
+| # | Surface | Upstream source | occx module | Method | Known deviation |
+|---|---|---|---|---|---|
+| 111 | Inline hidden tag extraction | utils/stream-parser/src/inline_hidden_tag.rs | codex_assistant_stream_parsing | golden diff (chunk-boundary sweep) | none known |
+| 112 | Citation stripping | utils/stream-parser/src/citation.rs | codex_assistant_stream_parsing | golden diff | none known |
+| 113 | Proposed-plan segments | utils/stream-parser/src/proposed_plan.rs, tagged_line_parser.rs | codex_assistant_stream_parsing | golden diff | Unicode whitespace set pinned |
+| 114 | Assistant text one pass | utils/stream-parser/src/assistant_text.rs | codex_assistant_stream_parsing | golden diff | none known |
+| 115 | UTF-8 stream rollback/errors | utils/stream-parser/src/utf8_stream.rs | codex_assistant_stream_parsing | golden diff (invalid byte fixtures) | error_len arms hand-derived from core str |
+| 116 | Formatted truncation header/boundaries | utils/output-truncation/src/lib.rs | codex_output_truncation_budget | golden diff (truncate_tests) | none known |
+| 117 | Mixed item budgeting/omissions | utils/output-truncation/src/lib.rs | codex_output_truncation_budget | golden diff | audio estimate injected |
+| 118 | MCP result preview truncation | utils/output-truncation/src/lib.rs, protocol mcp.rs | codex_output_truncation_budget | golden diff (recorded payloads) | Value shape only, no generic Serialize |
+| 119 | ToolCallId wire/ordering | tool-call-id/src/lib.rs | codex_call_identity_cancellation_backoff | golden diff | Debug escaping via JSON |
+| 120 | Backoff/cancel verdicts | async-utils/src/backoff.rs, lib.rs | codex_call_identity_cancellation_backoff | golden diff (jitter injected) | rand draw in engine |
 
 ### Standing scan item: filename naming (every round)
 
