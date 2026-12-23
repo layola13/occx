@@ -126,13 +126,13 @@ let compactions = ref 0
 let requested = Atomic.make false
 
 let configure () =
-  let low = low_mem () in
+
   Gc.set
     {
       (Gc.get ()) with
-      (* 40 (upstream 7e2dc3b, both modes): collect sooner than
-         the 120 default *)
-      Gc.space_overhead = by_tier ~full:40 ~t128:40 ~t64:30 ~t32:12 ();
+      (* 15: idle-RSS target 16 MiB; heap free space is resident
+         memory, collect sooner (120 default, was 40) *)
+      Gc.space_overhead = by_tier ~full:15 ~t128:15 ~t64:12 ~t32:8 ();
       (* emergency brake only; idle compaction does the real work *)
       Gc.max_overhead = 1000;
       (* minor heap: 256k words (2 MB) by default; 1 MB at 64,
@@ -143,8 +143,9 @@ let configure () =
           ~t32:(32 * 1024) ();
     };
   (* own mmap per heap chunk (so a compaction really unmaps it);
-     2 arenas instead of 8 x cores *)
-  ignore (malloc_tune (128 * 1024) (if low then 1 else 2));
+     1 arena in every tier: a second arena held freed
+     chunks malloc_trim cannot return *)
+  ignore (malloc_tune (64 * 1024) 1);
   (* module initialisation faulted in ~18 MB of the binary's text
      (fault-around/readahead over 277 modules' init code); at 64
      and below hand the clean pages back right away. The trim
@@ -205,14 +206,14 @@ let compact_every () = by_tier ~full:10. ~t128:10. ~t64:5. ~t32:8. ()
 
 (* idle-compaction growth trigger: heap over baseline by
    1/[growth_div] + [slack_mb] *)
-let growth_div () = by_tier ~full:4 ~t128:8 ~t64:16 ~t32:16 ()
+let growth_div () = by_tier ~full:8 ~t128:8 ~t64:16 ~t32:16 ()
 
 (* 32 tier: 2 MB slack and 8 s between idle compactions (was 1 MB /
    4 s): right after a compaction the heap fits the live set, so one
    major-heap increment (15 %, >= 1 MB) alone crossed a 1 MB slack.
    The 32-tier idle CPU / first-key latency itself was the transcript
    re-rendering every frame (Tui_message.height_cache), not this. *)
-let slack_mb () = by_tier ~full:4 ~t128:4 ~t64:2 ~t32:2 ()
+let slack_mb () = by_tier ~full:1 ~t128:1 ~t64:1 ~t32:1 ()
 
 (* Called from the TUI loop on a quiet tick. [idle_for] is the
    time since the last input event or frame. Compacts when the
