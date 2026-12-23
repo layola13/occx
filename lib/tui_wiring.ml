@@ -1557,7 +1557,13 @@ let create_state ?width ?height ?agent ?model ?provider ?variant
           | Some e -> e.provider_name
           | None -> provider_id
         in
-        (Some (model_id ^ " (unavailable)"), Some provider_name)
+        (* empty model list = catalog not loaded yet (lazy
+           catalog): absence is not proof of unavailability, so
+           the bare id shows until the catalog lands *)
+        ( Some
+            (if data.models = [] then model_id
+             else model_id ^ " (unavailable)"),
+          Some provider_name )
     | _ -> (None, None)
   in
   (* context/local.tsx current(): no explicit choice falls back
@@ -2167,6 +2173,13 @@ type hooks = {
      command, and whenever a panel/dialog opens. None keeps the
      snapshot (tests, static data). *)
   on_refresh_data : unit -> data option;
+  (* lazy catalog (memory): the models.dev catalog decode is
+     deferred past startup until first use; opening the model or
+     connect dialog is such a use. The host marks the catalog
+     wanted and the refresh that follows the dialog open decodes
+     it off the render path. First prompt send ensures it in the
+     transport instead. *)
+  on_catalog_needed : unit -> unit;
   (* startup async loads (MCP connect, TUI plugin activation,
      update check) land after the first frame; idle tick polls *)
   on_startup_data : unit -> data option;
@@ -2270,6 +2283,7 @@ let default_hooks =
     on_diff_source = (fun _ _ -> ([], None));
     on_diff_base = (fun _ _ -> ([], None));
     on_refresh_data = (fun () -> None);
+    on_catalog_needed = (fun () -> ());
     on_startup_data = (fun () -> None);
     on_plugin_pending_dialogs = (fun _ -> (false, []));
     on_turn_settled = (fun _ -> ());
@@ -6751,6 +6765,10 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
          let surface = surface_of !state in
          if surface <> !prev_surface then begin
            prev_surface := surface;
+           (match surface with
+            | _, Some (Tui_app.Models | Tui_app.Connect) ->
+                hooks.on_catalog_needed ()
+            | _ -> ());
            match surface with
            | None, None -> ()
            | _ -> refresh ()

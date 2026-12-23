@@ -2434,6 +2434,11 @@ let simulation_enabled () = truthy_env "OPENCODE_SIMULATE"
 
 let integrations_activated = ref false
 
+(* Lazy catalog: subsystems that captured ctx.catalog at startup
+   (generate/media ops env) re-configure when the deferred catalog
+   lands; filled below once configure_generate_ops exists. *)
+let catalog_loaded_hook : (context -> unit) option ref = ref None
+
 (* mini-host.ts startup.showTiming: OPENCODE_SHOW_TTFD 1/true. *)
 let show_ttfd () = truthy_env "OPENCODE_SHOW_TTFD"
 
@@ -5149,6 +5154,7 @@ let load_context ?(defer_plugins = false) ?(defer_catalog = false)
             loop ())
           ())
    end);
+  let plugins_applied = ref false in
   let apply_server_plugins () =
     let agents, catalog, plugin_commands, plugin_default_model, plugin_wiring =
       load_server_plugins agents !catalog_base
@@ -5159,6 +5165,7 @@ let load_context ?(defer_plugins = false) ?(defer_catalog = false)
     ctx.plugin_commands <- plugin_commands;
     ctx.plugin_default_model <- plugin_default_model;
     ctx.plugin_wiring <- plugin_wiring;
+    plugins_applied := true;
     integrations_activated := true
   in
   if defer_catalog then
@@ -5167,9 +5174,20 @@ let load_context ?(defer_plugins = false) ?(defer_catalog = false)
         (fun () ->
           let base = compute_catalog () in
           catalog_base := base;
-          merged_base := base;
           ctx.config_entries <- insert_console_entry ctx.config_entries;
-          ctx.catalog <- finalize_catalog base);
+          (* lazy catalog: server plugins already loaded over the
+             empty pre-catalog base at startup; re-run their
+             transforms over the real base so plugin provider/model
+             merges are not lost (generation reuse in load_plugins
+             keeps unchanged hosts running) *)
+          if !plugins_applied then apply_server_plugins ()
+          else begin
+            merged_base := base;
+            ctx.catalog <- finalize_catalog base
+          end;
+          (match !catalog_loaded_hook with
+           | Some hook -> (try hook ctx with _ -> ())
+           | None -> ()));
   if defer_plugins then
     (* Server plugins (npm install + JS host setup) load off the
        first frame; the startup thread runs this and the startup
@@ -5343,10 +5361,11 @@ let start_video_recovery ctx =
     ignore
       (Thread.create
          (fun () ->
-           (* The catalog may still be deferred (root TUI);
-              track's video_get must not route against an empty
-              catalog and terminally fail a recoverable row. *)
-           ensure_catalog ctx;
+           (* Lazy catalog: do not decode the catalog just to sweep
+              for recoverable rows. The sweep's track callback
+              ensures it only when a video row actually needs
+              re-tracking (video_get must not route against an
+              empty catalog and terminally fail the row). *)
            Option.iter (fun start -> try start ctx with _ -> ())
              !video_recovery_hook)
          ())
@@ -9653,6 +9672,7 @@ let sweep_video_recovery ctx =
           && (try Sys.is_directory directory with _ -> false));
       track =
         (fun record ~agent ->
+          ensure_catalog ctx;
           (* The recovered agent (target.agent ?? session.agent ??
              default) feeds the track authorization context. *)
           ignore
@@ -20232,10 +20252,18 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
           | None -> ());
          push_startup_data ~light:true ())
        ());
+  (* Lazy catalog (memory, all tiers): the catalog decode no
+     longer runs on the startup thread. Idle TUI RSS stays at the
+     pre-catalog level until first use -- first prompt send
+     (transport ensure_catalog), opening the model/connect dialog
+     (on_catalog_needed -> refresh ensure), or a --prompt startup
+     (a send is already intended). Model selection before that
+     rides the config/recent/preferred-free fallback above. *)
+  let catalog_wanted = ref false in
   ignore
     (Thread.create
        (fun () ->
-         ensure_catalog ctx;
+         if prompt <> None then ensure_catalog ctx;
          run_deferred_plugins ctx;
          (match !tui_plugin_startup_hook with
           | Some start -> (try start ctx with _ -> ())
@@ -20257,13 +20285,14 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
          (* already settled before the wait: the push above
             already carries MCP/update state; a third full
             build_data was pure startup CPU/heap churn *)
-         if was_pending then push_startup_data ())
-         (* No Gc.compact here: it held the runtime lock for
-            100-200ms two seconds after startup, freezing typing
-            mid-keystroke to return catalog-parse heap pages.
-            The major GC reuses those pages for the session; RSS
-            staying at the catalog-parse high-water mark is the
-            cheaper trade on a desktop TUI. *)
+         if was_pending then push_startup_data ();
+         (* Startup churn (config/plugin/build_data) faulted in
+            init-only text and heap pages. The catalog burst used
+            to request the idle compaction that trims them; with
+            the catalog lazy, request it here instead. idle_tick
+            runs it only once the user has been quiet, so the
+            pause never lands mid-keystroke. *)
+         Gc_policy.request_compact ())
        ());
   Debug_log.log "root_tui: building light data";
   let light_data = build_data ~light:true () in
@@ -20424,7 +20453,11 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
               (match Session_store.get ctx.store session.Session.id with
                | Some recorded when recorded == session -> ()
                | _ -> ignore (Session_store.put ctx.store session)));
-          on_refresh_data = (fun () -> Some (build_data ()));
+          on_catalog_needed = (fun () -> catalog_wanted := true);
+          on_refresh_data =
+            (fun () ->
+              if !catalog_wanted then ensure_catalog ctx;
+              Some (build_data ()));
           on_startup_data =
             (fun () ->
               Mutex.lock startup_data_mutex;
@@ -25146,6 +25179,10 @@ let configure_generate_ops ?(sweep = true) ctx =
   end
 
 let () = video_recovery_hook := Some (configure_generate_ops)
+
+let () =
+  catalog_loaded_hook :=
+    Some (fun ctx -> configure_generate_ops ~sweep:false ctx)
 
 (* Seed the location list endpoints with real data (command /
    reference / skill / form / mcp / plugin / shell / pty /
