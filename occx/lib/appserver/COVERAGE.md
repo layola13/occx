@@ -1,4 +1,4 @@
-# T8 appserver — coverage (breadth pass + vertical-depth round)
+# T8 appserver — coverage (breadth + depth + backend round)
 
 Upstream baseline openai/codex 52baeae. Scope crates:
 `app-server`, `app-server-protocol`, `codex-mcp`,
@@ -10,13 +10,17 @@ Upstream baseline openai/codex 52baeae. Scope crates:
   122 (55,902 lines) counted, not transcribed.
 - Every module is listed exactly once in `codex_inventory.ml`
   (path, line count, public item names, status, reason):
-  **108 Partial** (hand-transcribed surface in this directory),
-  **192 Stub** (surface inventoried + method registered, deep
-  backend pending with reason: account/auth, plugin/marketplace/
-  apps, realtime/voice, remote-control/daemon, windows, analytics/
-  otel, feedback, guardian, external-agent migration,
-  user-verification, config/model-catalog service, code-mode,
-  schema export, thread-history projection, other core wiring).
+  **181 Partial** (hand-transcribed surface in this directory),
+  **119 Stub** (42,794 upstream lines; surface inventoried +
+  method registered, deep backend pending with reason:
+  deep core/config/provider wiring 36, account/auth 17,
+  turn-cost/metadata 16, remote-control/daemon 10,
+  plugin/marketplace/apps 8, config/model-catalog 7, feedback 6,
+  thread-history projection 5, analytics/otel 4, MCP auth/sandbox
+  3, user-verification 2, realtime/voice 2, schema export 2,
+  external-agent session importer 1).  Backend round flipped 73
+  Stub modules to Partial via `codex_backends.ml` (2,137 lines:
+  small-module pure logic + typed v2 shapes + 62 method arms).
 - `app-server-protocol` type surface: **985 pub struct/enum**
   (3,226 fields/variants) in `codex_protocol_surface.ml`; core
   types hand-typed in `codex_protocol.ml`, long tail rides as raw
@@ -24,9 +28,10 @@ Upstream baseline openai/codex 52baeae. Scope crates:
 
 ## Method dispatch (200 client / 90 notifications / 10 server req)
 
-- **136 real arms**: 8 core in `codex_server.ml` (initialize,
+- **198 real arms**: 8 core in `codex_server.ml` (initialize,
   thread/start|resume, turn/start|steer|interrupt, model/list,
-  config/read) + 128 in `codex_processors.ml` (thread lifecycle/
+  config/read) + 128 in `codex_processors.ml` + 62 in
+  `codex_backends.ml` (backend round, below) (thread lifecycle/
   goal/queue/attachments/sections/projects/search, fs/* real
   filesystem, command/exec + process/* real processes,
   fuzzyFileSearch, skills scan, catalog list shapes, config
@@ -37,13 +42,69 @@ Upstream baseline openai/codex 52baeae. Scope crates:
   (non-Windows NotConfigured, exact on Linux), feedback/save
   (absolute-path validation verbatim + stored-ZIP snapshot write),
   and config/mcpServer/reload now reconnects the registry).
-- **64 stub-registered**: return upstream `-32601 "{wire} is not
-  implemented yet"`, reason in `codex_processors.stub_reason`
-  (account/auth, plugin/marketplace/apps, realtime, remote
-  control, windows sandbox, feedback, external-agent, MCP OAuth,
-  accountSession, thread sample/prediction/guardian/plan).
+- **2 stub-registered**: `account/login/start` (interactive
+  ChatGPT/device-code OAuth, provider track) and
+  `feedback/upload` (network upload backend) return upstream
+  `-32601 "{wire} is not implemented yet"`, reason in
+  `codex_processors.stub_reason`.
 - Selftest asserts every one of the 200 wires is implemented or
   stub-registered (0 uncovered).
+
+
+## Backend round (codex_backends.ml)
+
+62 formerly stub-registered methods now have real arms.  Where
+upstream behaviour is local it is implemented for real:
+marketplace/add|remove|upgrade (local manifest install root),
+plugin/read|install|uninstall (local marketplace manifest),
+app/read (100-id cap + dedupe + missingAppIds),
+account/bedrock/discover (~/.aws/config profiles + env
+credential presence, names only), bedrock/setup + gcp/setup
+validation (supported-region table verbatim, profile/env
+credential checks), externalAgentConfig/detect (home/cwd root
+scan) + import/recordHistory/readHistories (history JSON under
+CODEX_HOME, completed notification), thread/realtime/list
+(coverage unsupported shape), windowsSandbox/setupStart
+(started:true + setupCompleted success:false off-Windows),
+account/securitySetup/read ({notice:null} non-ChatGPT path),
+accountSession/list, gatewayOAuth/read|cancel, login/cancel
+(notFound), sample/cancel registry.  Where upstream needs a
+network/account backend this host lacks, the arm returns the
+upstream validation/unavailable/auth error verbatim instead of
+-32601: userVerification/* (unavailable + error-details data),
+remoteControl/* (pairing validation, then internal
+"remote control is unavailable for this app-server"),
+plugin/share/* (sharing disabled/not enabled + share-target
+validation order), realtime start/append/stop, mcpServer/oauth/
+login (no-such-server / disabled / stdio-unsupported wording
+against the live MCP registry), ChatGPT-gated account reads
+(rateLimits/usage/voiceSettings/workspaceMessages/addCredits:
+"codex account authentication required to ..." vs "chatgpt
+authentication required to ..." by auth.json kind),
+thread/sample|prediction|guardianReview|prepareApprovedPlan
+validation.  Deep backends still STUB: OAuth login flows,
+remote-control enrollment/websocket, plugin remote catalog/
+share, realtime voice transport, feedback upload, guardian/
+sample core execution, account backend fetches.
+
+Small-module transcription in the same file (73 inventory
+flips): image_url, request_errors, diagnostics (real /proc
+RSS), startup_error/warnings, log_write_warning (once-only),
+analytics_utils disabled decision, managed_daemon nofile
+target, plugin_config_reload, config_layer conversions,
+notification_media stripping, account_notifications,
+external_auth error wording, gateway_oauth_notifications,
+user_verification adapter/response/auth, voice_backend
+endpoint validation + cli gateway, code_mode_host URL
+validation, daemon recovery/shutdown files, fs_watch manager,
+remote-control desired-state/protocol/segment pure logic,
+codex-mcp server_key/tool_request_meta/auth_changes/codex_apps/
+docs attribution/parent_socket/sandbox metadata/executor http/
+event_stream/connection status/required/oauth-login support,
+and typed v2 shapes (browser/computer-use config, application
+requirements, memory, collaboration mask, review target,
+experimental stage, bedrock/gcp/windows/user-verification/
+remote-control/feedback/apps/plugin/account/realtime).
 
 ## Thread/turn execution skeleton
 
@@ -174,9 +235,12 @@ options instead of constants.
 
 ## Verification
 
-Depth round per user direction: code first, minimal build
-sanity only (`dune build occx/lib/appserver/codex_selftest.exe`
-passes); no new tests, no live/login/dialogue verification —
+Backend round per user direction (12h hard rule): transcription
+only, minimal build sanity only
+(`dune build -j 2 occx/lib/appserver/codex_selftest.exe` passes);
+no new tests, no live/login/dialogue verification, no debugging.
+Depth round likewise: code first, minimal build sanity only; no
+live/login/dialogue verification —
 stdio handshake, mock turn round, MCP connect against a real
 config, and feedback/save archive contents are **unverified**
 and deferred to the post-transcription debugging phase.

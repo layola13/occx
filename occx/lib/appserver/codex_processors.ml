@@ -19,6 +19,7 @@ module R = Codex_rpc
 module Store = Codex_thread_store
 module Mcp = Codex_mcp
 module Mcp_client = Codex_mcp_client
+module Backends = Codex_backends
 
 type context = {
   store : Store.store;
@@ -35,6 +36,7 @@ type context = {
   experimental : (string, bool) Hashtbl.t;
   environments : (string, string) Hashtbl.t;
   mutable extra_skill_roots : string list;
+  backend_state : Backends.state;
 }
 
 let create_context ~store ~codex_home ~cwd ~cli_version
@@ -54,6 +56,7 @@ let create_context ~store ~codex_home ~cwd ~cli_version
     experimental = Hashtbl.create 8;
     environments = Hashtbl.create 4;
     extra_skill_roots = [];
+    backend_state = Backends.create_state ();
   }
 
 let respond id result = R.Response { id; result }
@@ -530,32 +533,16 @@ let write_zip_stored path entries =
   close_out oc
 
 let stub_reason wire =
-  let has prefix =
-    String.length wire >= String.length prefix
-    && String.sub wire 0 (String.length prefix) = prefix
-  in
-  if has "account/" || has "userVerification/" then
+  (* Remaining stub-registered methods after the backend round:
+     interactive ChatGPT/device-code login (provider track OAuth
+     callback server) and feedback upload (network upload to the
+     feedback backend).  Everything else in the 200-wire table has
+     a real arm here, in codex_server core, or in
+     codex_backends.dispatch (upstream validation / unavailable /
+     auth errors verbatim where the deep backend is network). *)
+  if wire = "account/login/start" then
     Some "account/auth backend (provider track)"
-  else if has "plugin/" || has "marketplace/" || has "app/" then
-    Some "plugin/marketplace/apps backend (core-plugins)"
-  else if has "thread/realtime" then Some "realtime/voice backend"
-  else if has "remoteControl/" then Some "remote-control service"
-  else if has "windowsSandbox/" then Some "windows-only surface"
-  else if has "feedback/" then Some "feedback upload backend"
-  else if has "externalAgentConfig/" then
-    Some "external-agent migration backend"
-  else if has "mcpServer/oauth" then Some "MCP OAuth flow (codex-mcp auth.rs)"
-  else if has "accountSession/" then Some "account session backend"
-  else if wire = "thread/sample" || wire = "thread/sample/cancel" then
-    Some "thread sampling backend (core)"
-  else if wire = "thread/prediction/request" then
-    Some "thread prediction backend (core)"
-  else if wire = "thread/guardianReview" then
-    Some "guardian review backend (core)"
-  else if wire = "thread/prepareApprovedPlan" then
-    Some "approved-plan preparation (core)"
-  else if wire = "thread/prepareApprovedPlan" then
-    Some "approved-plan preparation (core)"
+  else if wire = "feedback/upload" then Some "feedback upload backend"
   else None
 
 let stub id wire =
@@ -1553,6 +1540,37 @@ let dispatch ctx id wire raw_params =
                    ("promptHash", J.Null);
                  ])
           with exn -> invalid id (Printexc.to_string exn)))
+  | wire when Backends.handles wire -> (
+      let env : Backends.env =
+        {
+          codex_home = ctx.codex_home;
+          cwd = ctx.cwd;
+          cli_version = ctx.cli_version;
+          thread_exists =
+            (fun thread_id -> Option.is_some (Store.find ctx.store thread_id));
+          mcp_servers =
+            List.map
+              (fun (name, (config : Mcp.mcp_server_config)) ->
+                ( name,
+                  (match config.transport with
+                   | Mcp.Streamable_http _ -> true
+                   | Mcp.Stdio _ -> false),
+                  config.enabled ))
+              ctx.mcp_registry.Mcp_client.configs;
+        }
+      in
+      match Backends.dispatch env ctx.backend_state wire params with
+      | Some (Ok result, notifications) ->
+          List.concat_map
+            (fun (method_, payload) -> ctx.notify method_ payload)
+            notifications
+          @ ok id result
+      | Some (Error error, notifications) ->
+          List.concat_map
+            (fun (method_, payload) -> ctx.notify method_ payload)
+            notifications
+          @ [ respond_error id error ]
+      | None -> stub id wire)
   | _ -> stub id wire
 
 (* Implemented = has a real arm above (not the stub fallback).
@@ -1610,4 +1628,5 @@ let implemented_wires =
     "remoteControl/status/read"; "mock/experimentalMethod";
     "review/start"; "thread/realtime/listVoices";
     "windowsSandbox/readiness"; "feedback/save";
+    "userVerification/status"; "userVerification/enroll"; "userVerification/delete"; "userVerification/verify"; "userVerification/cancel"; "marketplace/add"; "marketplace/remove"; "marketplace/upgrade"; "plugin/reconcile"; "plugin/read"; "plugin/skill/read"; "plugin/share/save"; "plugin/share/updateTargets"; "plugin/share/list"; "plugin/share/checkout"; "plugin/share/delete"; "app/read"; "plugin/install"; "plugin/uninstall"; "thread/realtime/start"; "thread/realtime/appendAudio"; "thread/realtime/appendText"; "thread/realtime/appendSpeech"; "thread/realtime/stop"; "thread/realtime/list"; "account/gatewayOAuth/read"; "account/gatewayOAuth/login"; "account/gatewayOAuth/cancel"; "remoteControl/enable"; "remoteControl/disable"; "remoteControl/pairing/start"; "remoteControl/pairing/status"; "remoteControl/client/list"; "remoteControl/client/revoke"; "mcpServer/oauth/login"; "windowsSandbox/setupStart"; "account/bedrock/discover"; "account/bedrock/setup"; "account/gcp/setup"; "account/bedrock/checkGovCloudRequirements"; "account/login/cancel"; "accountSession/add"; "accountSession/list"; "accountSession/switch"; "account/securitySetup/read"; "account/rateLimits/read"; "account/rateLimitResetCredit/consume"; "account/usage/read"; "account/voiceSettings/read"; "account/voiceSettings/write"; "account/workspaceMessages/read"; "account/organizationMessages/dismiss"; "account/sendAddCreditsNudgeEmail"; "externalAgentConfig/detect"; "externalAgentConfig/import"; "externalAgentConfig/import/recordHistory"; "externalAgentConfig/import/readHistories"; "thread/sample"; "thread/sample/cancel"; "thread/prediction/request"; "thread/guardianReview"; "thread/prepareApprovedPlan";
   ]

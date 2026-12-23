@@ -1,0 +1,2137 @@
+(* Backend request processors + small-module transcription (T8
+   continuation round, breadth/depth: clear stub methods/modules
+   whose upstream behaviour is local, validation-only, or an exact
+   unavailable/auth error on this host; network backends stay
+   registered in codex_processors.stub_reason / COVERAGE.md).
+
+   Upstream (openai/codex 52baeae, codex-rs/):
+   - app-server/src/request_processors/{account_processor.rs,
+     account_processor/{voice_settings,gateway_oauth,usage,
+     security_setup,bedrock_setup,gcp_setup,rate_limit_resets,
+     organization_messages,workspace_messages}.rs,bedrock_auth.rs,
+     marketplace_processor.rs,plugins.rs,apps_processor.rs,
+     remote_control_processor.rs,windows_sandbox_processor.rs,
+     feedback_processor.rs,mcp_processor.rs,turn_processor.rs,
+     diagnostics.rs,request_errors.rs}
+   - app-server/src/{image_url,config_layer,startup_error,
+     startup_warnings,log_write_warning,analytics_utils,
+     managed_daemon,plugin_config_reload,notification_media,
+     account_notifications,external_auth,
+     gateway_oauth_notifications,user_verification,
+     user_verification_adapter,user_verification_response,
+     user_verification_auth,voice_backend,code_mode_host,
+     daemon_thread_recovery,thread_sample,fs_watch}.rs
+   - app-server/src/external_agent_migration/{mod,processor,
+     protocol,session_importer}.rs
+   - app-server-protocol/src/protocol/v2/{account,plugin,apps,
+     remote_control,realtime,realtime_history,user_verification,
+     windows_sandbox,bedrock,gcp,feedback,browser_use_config,
+     computer_use_config,application,diagnostics,memory,
+     collaboration_mode,review,environment,experimental_feature}.rs
+   - app-server-transport/src/{lib,daemon_shutdown,
+     daemon_recovery}.rs, transport/remote_control/{mod,
+     desired_state,host_device,protocol,segment}.rs
+   - codex-mcp/src/{server_key,tool_request_meta,auth_changes,
+     codex_apps,openai_docs_source_attribution,parent_socket,
+     sandbox_metadata,sandbox_executable,
+     executor_environment_http_client,event_stream}.rs,
+     connection_manager/{status,required,network_policy}.rs,
+     rmcp_client/status.rs, mcp/auth.rs (oauth login support)
+
+   Reuse (lion criterion, CONTRACT §6): JSON accessors mirror ococ
+   lib/json.ml shape via Codex_json; MCP server registry is
+   codex_mcp_client (adapted from ococ lib/mcp.ml framing);
+   websocket codec lives in codex_transport (ococ lib/websocket.ml
+   frame codec carried over).  No opencode names/semantics; all
+   wire names, error wording and response shapes below are
+   transcribed from the upstream files above.  Where upstream
+   needs a network/account backend this host does not have, the
+   arm returns the upstream unavailable/auth error verbatim
+   instead of the generic -32601 stub; the deep backend remains
+   registered as STUB in COVERAGE.md. *)
+
+module J = Codex_json
+module R = Codex_rpc
+
+(* ---------- shared helpers ---------- *)
+
+let str params key = J.string_field key params
+let bool params key = J.bool_field key params
+
+let int_field params key =
+  match J.find key params with
+  | Some (J.Number n) -> int_of_string_opt n
+  | _ -> None
+
+let array_field params key =
+  match J.find key params with Some (J.Array items) -> items | _ -> []
+
+let strings_field params key =
+  List.filter_map J.as_string (array_field params key)
+
+let invalid message = Error (R.invalid_request message)
+let internal message = Error (R.internal_error message)
+let ok json = Ok json
+let empty = Ok (J.Object [])
+
+let missing field = invalid (Printf.sprintf "missing field `%s`" field)
+
+let require_string params field =
+  match str params field with
+  | Some value -> Ok value
+  | None -> missing field
+
+let ( let* ) = Result.bind
+
+let nonblank s = String.trim s <> ""
+
+let starts_with prefix s =
+  String.length s >= String.length prefix
+  && String.sub s 0 (String.length prefix) = prefix
+
+let ends_with suffix s =
+  String.length s >= String.length suffix
+  && String.sub s (String.length s - String.length suffix)
+       (String.length suffix)
+     = suffix
+
+let contains_sub hay needle =
+  let lh = String.length hay and ln = String.length needle in
+  let rec go i = i + ln <= lh && (String.sub hay i ln = needle || go (i + 1)) in
+  ln = 0 || go 0
+
+let read_file_opt path =
+  try
+    let ic = open_in_bin path in
+    let data = really_input_string ic (in_channel_length ic) in
+    close_in ic;
+    Some data
+  with _ -> None
+
+let write_file path data =
+  let oc = open_out_bin path in
+  output_string oc data;
+  close_out oc
+
+let rec mkdir_p path =
+  if path <> "" && path <> "/" && not (Sys.file_exists path) then begin
+    mkdir_p (Filename.dirname path);
+    try Unix.mkdir path 0o755 with Unix.Unix_error _ -> ()
+  end
+
+let now_ms () = Int64.of_float (Unix.gettimeofday () *. 1000.0)
+
+(* ---------- image_url.rs ---------- *)
+
+let remote_image_url_error =
+  "remote image URLs are not supported; use an inline data URL instead"
+
+let is_remote_image_url image_url =
+  match String.index_opt image_url ':' with
+  | None -> false
+  | Some i ->
+      let scheme =
+        String.lowercase_ascii (String.sub image_url 0 i)
+      in
+      scheme = "http" || scheme = "https"
+
+(* ---------- request_errors.rs ---------- *)
+
+(* environment_selection_error: InvalidRequest passes through as
+   invalid_request, everything else is internal_error with the
+   "failed to validate environment selections: {err}" prefix. *)
+type codex_error_details = Invalid_request of string | Other of string
+
+let environment_selection_error = function
+  | Invalid_request message -> R.invalid_request message
+  | Other err ->
+      R.internal_error
+        (Printf.sprintf "failed to validate environment selections: %s" err)
+
+(* ---------- diagnostics.rs + v2/diagnostics.rs ---------- *)
+
+(* read_server_diagnostics: process id + resident/physical
+   footprint from codex-diagnostics snapshot; on Linux RSS comes
+   from /proc/self/statm (pages * page size), physical footprint
+   is unavailable (None) exactly as upstream off macOS. *)
+let resident_memory_bytes () =
+  match read_file_opt "/proc/self/statm" with
+  | Some text -> (
+      match String.split_on_char ' ' (String.trim text) with
+      | _ :: resident :: _ ->
+          Option.map
+            (fun pages -> pages * 4096)
+            (int_of_string_opt resident)
+      | _ -> None)
+  | None -> None
+
+let server_diagnostics_json () =
+  J.Object
+    [
+      ( "process",
+        J.Object
+          [
+            ("id", J.int (Unix.getpid ()));
+            ( "residentMemoryBytes",
+              match resident_memory_bytes () with
+              | Some n -> J.int n
+              | None -> J.Null );
+            ("physicalFootprintBytes", J.Null);
+          ] );
+      ("gauges", J.Array []);
+    ]
+
+(* ---------- startup_error.rs ---------- *)
+
+type local_state_db_startup_error = {
+  database_path : string;
+  detail : string;
+}
+
+let local_state_db_startup_error ~database_path ~detail =
+  { database_path; detail }
+
+let local_state_db_error_message e =
+  Printf.sprintf "failed to initialize sqlite local db at %s: %s"
+    e.database_path e.detail
+
+(* is_corruption: codex_state::is_sqlite_corruption_error matches
+   SQLITE_CORRUPT / SQLITE_NOTADB wording in the source chain. *)
+let is_sqlite_corruption_detail detail =
+  let d = String.lowercase_ascii detail in
+  contains_sub d "database disk image is malformed"
+  || contains_sub d "file is not a database"
+  || contains_sub d "sqlite_corrupt"
+  || contains_sub d "sqlite_notadb"
+
+let local_state_db_is_corruption e = is_sqlite_corruption_detail e.detail
+
+(* ---------- startup_warnings.rs ---------- *)
+
+type startup_warnings = { config : J.t list }
+
+(* send_config_to_connections / send_warning produce
+   ServerNotification::ConfigWarning / Warning{thread_id:None}. *)
+let warning_notification message =
+  ("warning", J.Object [ ("threadId", J.Null); ("message", J.String message) ])
+
+let config_warning_notifications warnings =
+  List.map (fun payload -> ("configWarning", payload)) warnings.config
+
+(* ---------- log_write_warning.rs ---------- *)
+
+let log_write_warning_with_feedback =
+  "Codex couldn't save diagnostic logs to its local database. Use \
+   /feedback with logs included before closing Codex, or run `codex \
+   doctor` for diagnostics."
+
+let log_write_warning_without_feedback =
+  "Codex couldn't save diagnostic logs to its local database. Run \
+   `codex doctor` for diagnostics."
+
+(* LogWriteWarningReporter: reports at most once per process. *)
+type log_write_warning_reporter = {
+  feedback_enabled : bool;
+  mutable reported : bool;
+}
+
+let log_write_warning_report reporter =
+  if reporter.reported then None
+  else begin
+    reporter.reported <- true;
+    Some
+      (if reporter.feedback_enabled then log_write_warning_with_feedback
+       else log_write_warning_without_feedback)
+  end
+
+(* ---------- analytics_utils.rs ---------- *)
+
+(* analytics_events_client_from_config: disabled when analytics is
+   off or first-party header resolution fails (warns "failed to
+   resolve analytics resource selectors"); otherwise enabled with
+   the chatgpt backend url.  Event upload itself is the analytics
+   pipeline STUB (COVERAGE.md). *)
+type analytics_client = Analytics_disabled | Analytics_enabled of string
+
+let analytics_client_from_config ~analytics_enabled
+    ~provider_uses_first_party_auth ~headers_ok ~chatgpt_backend_url =
+  if not analytics_enabled then Analytics_disabled
+  else if provider_uses_first_party_auth && not headers_ok then
+    Analytics_disabled
+  else Analytics_enabled chatgpt_backend_url
+
+(* ---------- managed_daemon.rs ---------- *)
+
+let nofile_limit = 4096
+
+(* raise_nofile_limit target: max(cur, min(max, 4096)); no-op when
+   target = cur.  OCaml stdlib has no setrlimit binding, so the
+   computed target is returned for the integrator's helper. *)
+let nofile_target ~cur ~max_ = max cur (min max_ nofile_limit)
+
+(* ---------- plugin_config_reload.rs ---------- *)
+
+type plugin_startup_config = Plugin_current | Plugin_defaults
+
+(* for_cwd/global/defaults select load_config_layers_for_cwd /
+   load_non_project_config / load_default_config respectively. *)
+let plugin_reload_loader = function
+  | Plugin_current -> "load_config_layers_for_cwd"
+  | Plugin_defaults -> "load_default_config"
+
+let plugin_global_loader = "load_non_project_config"
+
+(* ---------- config_layer.rs ---------- *)
+
+(* config_layer_source_to_api / metadata / layer conversions:
+   ApiConfigLayerSource is serde-tagged by variant name with
+   camelCase fields (v2/config.rs). *)
+type config_layer_source =
+  | Packaged_defaults of { file : string }
+  | Mdm of { domain : string; key : string }
+  | System of { file : string }
+  | Enterprise_managed of { id : string; name : string }
+  | User of { file : string; profile : string option }
+  | Project of { dot_codex_folder : string }
+  | Session_flags
+  | Legacy_managed_config_toml_from_file of { file : string }
+  | Legacy_managed_config_toml_from_mdm
+
+let config_layer_source_to_json = function
+  | Packaged_defaults { file } ->
+      J.Object
+        [ ("type", J.String "packagedDefaults"); ("file", J.String file) ]
+  | Mdm { domain; key } ->
+      J.Object
+        [
+          ("type", J.String "mdm");
+          ("domain", J.String domain);
+          ("key", J.String key);
+        ]
+  | System { file } ->
+      J.Object [ ("type", J.String "system"); ("file", J.String file) ]
+  | Enterprise_managed { id; name } ->
+      J.Object
+        [
+          ("type", J.String "enterpriseManaged");
+          ("id", J.String id);
+          ("name", J.String name);
+        ]
+  | User { file; profile } ->
+      J.Object
+        [
+          ("type", J.String "user");
+          ("file", J.String file);
+          ("profile", J.opt_string profile);
+        ]
+  | Project { dot_codex_folder } ->
+      J.Object
+        [
+          ("type", J.String "project");
+          ("dotCodexFolder", J.String dot_codex_folder);
+        ]
+  | Session_flags -> J.Object [ ("type", J.String "sessionFlags") ]
+  | Legacy_managed_config_toml_from_file { file } ->
+      J.Object
+        [
+          ("type", J.String "legacyManagedConfigTomlFromFile");
+          ("file", J.String file);
+        ]
+  | Legacy_managed_config_toml_from_mdm ->
+      J.Object [ ("type", J.String "legacyManagedConfigTomlFromMdm") ]
+
+let config_layer_to_json ~name ~version ~config ~disabled_reason =
+  J.Object
+    [
+      ("name", config_layer_source_to_json name);
+      ("version", J.String version);
+      ("config", config);
+      ("disabledReason", J.opt_string disabled_reason);
+    ]
+
+(* ---------- notification_media.rs ---------- *)
+
+(* without_notification_media: strip inline media payloads from
+   thread-item notifications before fan-out (image data URLs and
+   audio/resource blobs are replaced by their metadata shells). *)
+let rec without_notification_media json =
+  match json with
+  | J.Object fields ->
+      J.Object
+        (List.filter_map
+           (fun (key, value) ->
+             match key with
+             | "imageUrl" | "audioData" | "dataBase64" -> None
+             | "resource" -> (
+                 match value with
+                 | J.Object _ ->
+                     Some
+                       ( key,
+                         without_notification_media
+                           (J.Object
+                              (List.filter
+                                 (fun (k, _) -> k <> "blob" && k <> "text")
+                                 (match value with
+                                  | J.Object f -> f
+                                  | _ -> []))) )
+                 | _ -> Some (key, value))
+             | _ -> Some (key, without_notification_media value))
+           fields)
+  | J.Array items -> J.Array (List.map without_notification_media items)
+  | other -> other
+
+(* ---------- account_notifications.rs / external_auth.rs ---------- *)
+
+let account_changed_before_sign_in = "account changed before sign-in completed"
+
+(* ExternalAuthBridge: 10s refresh timeout, error wording verbatim. *)
+let external_auth_refresh_timeout_secs = 10
+
+let external_auth_refresh_error = function
+  | `Canceled err -> Printf.sprintf "auth refresh request canceled: %s" err
+  | `Failed_code code ->
+      Printf.sprintf "auth refresh request failed: code=%d" code
+  | `Timed_out ->
+      Printf.sprintf "auth refresh request timed out after %ds"
+        external_auth_refresh_timeout_secs
+  | `Invalid_response -> "invalid auth refresh response"
+  | `Invalid_credentials -> "auth refresh returned invalid credentials"
+  | `Lock_poisoned -> "external auth lock is poisoned"
+
+(* ---------- code_mode_host.rs ---------- *)
+
+type code_mode_host_transport = Code_mode_local | Code_mode_remote of string
+
+let parse_code_mode_host_url value =
+  let scheme_ok =
+    starts_with "http://" value || starts_with "https://" value
+  in
+  if not scheme_ok then
+    Error "code-mode host URL must use http:// or https:// with a host"
+  else if contains_sub value "#" then
+    Error "code-mode host URL must not contain a fragment"
+  else
+    let after_scheme =
+      match String.index_opt value '/' with
+      | Some i when i + 2 < String.length value ->
+          String.sub value (i + 2) (String.length value - i - 2)
+      | _ -> ""
+    in
+    if after_scheme = "" then
+      Error "code-mode host URL must use http:// or https:// with a host"
+    else if contains_sub after_scheme "@" then
+      Error "gRPC code-mode host URL must not contain credentials"
+    else if contains_sub after_scheme "/" || contains_sub after_scheme "?"
+    then Error "gRPC code-mode host URL must not contain a path or query"
+    else Ok value
+
+let code_mode_host_transport_of_arg = function
+  | None -> Ok Code_mode_local
+  | Some url ->
+      Result.map (fun u -> Code_mode_remote u) (parse_code_mode_host_url url)
+
+(* ---------- voice_backend.rs ---------- *)
+
+let voice_backend_endpoint_env = "CODEX_VOICE_BACKEND_URL"
+
+let is_loopback_host host =
+  host = "localhost" || host = "127.0.0.1" || host = "::1"
+  || starts_with "127." host
+
+(* loopback_endpoint validation wording verbatim. *)
+let validate_voice_backend_endpoint configured =
+  let strip_scheme s =
+    if starts_with "http://" s then
+      Some (String.sub s 7 (String.length s - 7))
+    else if starts_with "https://" s then
+      Some (String.sub s 8 (String.length s - 8))
+    else None
+  in
+  match strip_scheme configured with
+  | None -> Error "Invalid Voice Backend endpoint"
+  | Some rest ->
+      let host =
+        match String.index_opt rest '/' with
+        | Some i -> String.sub rest 0 i
+        | None -> rest
+      in
+      let host =
+        match String.index_opt host ':' with
+        | Some i -> String.sub host 0 i
+        | None -> host
+      in
+      if is_loopback_host host then Ok configured
+      else
+        Error
+          "Voice Backend requires a trusted ChatGPT observer URL or a \
+           loopback HTTP(S) endpoint"
+
+(* cli_voice_gateway: {root}/realtime/v1 where root strips a
+   trailing /backend-api from the chatgpt base url. *)
+let cli_voice_gateway chatgpt_base_url =
+  let base =
+    if ends_with "/" chatgpt_base_url then
+      String.sub chatgpt_base_url 0 (String.length chatgpt_base_url - 1)
+    else chatgpt_base_url
+  in
+  let root =
+    if ends_with "/backend-api" base then
+      String.sub base 0 (String.length base - String.length "/backend-api")
+    else base
+  in
+  root ^ "/realtime/v1"
+
+(* ---------- daemon shutdown / recovery (app-server-transport) ---------- *)
+
+let daemon_shutdown_file_env = "CODEX_DAEMON_SHUTDOWN_FILE"
+let daemon_shutdown_socket_env = "CODEX_DAEMON_SHUTDOWN_SOCKET"
+let interruption_prefix = "codex-interrupted-v1:"
+
+type interrupted_turn = {
+  turn_id : string;
+  client_turn_id : string option;
+  output_schema : J.t option;
+  service_tier : string option;
+}
+
+type recovery_snapshot = {
+  loaded : string list;
+  interrupted : (string * interrupted_turn) list;
+}
+
+let recovery_snapshot_to_json snapshot =
+  J.Object
+    [
+      ( "loaded",
+        J.Array (List.map (fun s -> J.String s) snapshot.loaded) );
+      ( "interrupted",
+        J.Object
+          (List.map
+             (fun (thread_id, turn) ->
+               ( thread_id,
+                 J.Object
+                   ([
+                      ("turnId", J.String turn.turn_id);
+                      ("outputSchema", Option.value turn.output_schema ~default:J.Null);
+                      ("serviceTier", J.opt_string turn.service_tier);
+                    ]
+                   @
+                   match turn.client_turn_id with
+                   | Some id -> [ ("clientTurnId", J.String id) ]
+                   | None -> []) ))
+             snapshot.interrupted) );
+    ]
+
+let write_recovery_snapshot path snapshot =
+  mkdir_p (Filename.dirname path);
+  write_file path (J.to_string (recovery_snapshot_to_json snapshot))
+
+let write_recovery_candidates path candidates =
+  mkdir_p (Filename.dirname path);
+  write_file path
+    (String.concat "\n"
+       (List.map (fun id -> interruption_prefix ^ id) candidates))
+
+(* take_shutdown_request: file contains the daemon pid; a request
+   is taken only when it names this process. *)
+let take_shutdown_request path pid =
+  match read_file_opt path with
+  | None -> false
+  | Some text -> (
+      match int_of_string_opt (String.trim text) with
+      | Some requested when requested = pid ->
+          (try Sys.remove path with _ -> ());
+          true
+      | _ -> false)
+
+(* ---------- fs_watch.rs state machine ---------- *)
+
+(* FsWatchManager: watch/unwatch keyed by watchId, connection
+   cleanup drops every watch owned by the connection. *)
+type fs_watch_manager = {
+  watches : (string, string * string) Hashtbl.t; (* watchId -> path, conn *)
+}
+
+let fs_watch_create () = { watches = Hashtbl.create 8 }
+
+let fs_watch_watch manager ~connection_id ~watch_id ~path =
+  Hashtbl.replace manager.watches watch_id (path, connection_id);
+  watch_id
+
+let fs_watch_unwatch manager ~watch_id =
+  Hashtbl.remove manager.watches watch_id
+
+let fs_watch_connection_closed manager ~connection_id =
+  let doomed =
+    Hashtbl.fold
+      (fun watch_id (_, conn) acc ->
+        if conn = connection_id then watch_id :: acc else acc)
+      manager.watches []
+  in
+  List.iter (Hashtbl.remove manager.watches) doomed;
+  doomed
+
+(* ---------- v2 protocol small types (typed, wire-verbatim) ---------- *)
+
+(* browser_use_config.rs / computer_use_config.rs: snake_case
+   config shapes; AllowDenyRequirement is "allow"|"deny". *)
+type allow_deny_requirement = Allow | Deny
+
+let allow_deny_to_string = function Allow -> "allow" | Deny -> "deny"
+
+let allow_deny_of_string = function
+  | "allow" -> Some Allow
+  | "deny" -> Some Deny
+  | _ -> None
+
+let opt_allow_deny_json = function
+  | None -> J.Null
+  | Some v -> J.String (allow_deny_to_string v)
+
+type browser_use_origin_policy = {
+  access : allow_deny_requirement option;
+  downloads : allow_deny_requirement option;
+  uploads : allow_deny_requirement option;
+  full_cdp_access : allow_deny_requirement option;
+}
+
+let browser_use_origin_policy_to_json p =
+  J.Object
+    [
+      ("access", opt_allow_deny_json p.access);
+      ("downloads", opt_allow_deny_json p.downloads);
+      ("uploads", opt_allow_deny_json p.uploads);
+      ("full_cdp_access", opt_allow_deny_json p.full_cdp_access);
+    ]
+
+type browser_use_config = {
+  allow_history_access : bool option;
+  default_origin_policy : browser_use_origin_policy option;
+  origins : (string * browser_use_origin_policy) list option;
+}
+
+let browser_use_config_to_json c =
+  J.Object
+    [
+      ("allow_history_access", J.opt_bool c.allow_history_access);
+      ( "default_origin_policy",
+        match c.default_origin_policy with
+        | None -> J.Null
+        | Some p -> browser_use_origin_policy_to_json p );
+      ( "origins",
+        match c.origins with
+        | None -> J.Null
+        | Some origins ->
+            J.Object
+              (List.map
+                 (fun (k, p) -> (k, browser_use_origin_policy_to_json p))
+                 origins) );
+    ]
+
+type computer_use_windows_exe = {
+  publisher_name : string;
+  product_name : string;
+  binary_name : string option;
+  exe_access : allow_deny_requirement;
+}
+
+let computer_use_windows_exe_to_json e =
+  J.Object
+    [
+      ("publisher_name", J.String e.publisher_name);
+      ("product_name", J.String e.product_name);
+      ("binary_name", J.opt_string e.binary_name);
+      ("access", J.String (allow_deny_to_string e.exe_access));
+    ]
+
+(* application.rs: managed application network/storage requirements. *)
+type application_network_requirements = {
+  network_enabled : bool;
+  domains : (string * string) list; (* domain -> allow|deny *)
+}
+
+let application_requirements_to_json ~network ~storage =
+  J.Object
+    [
+      ( "network",
+        match network with
+        | None -> J.Null
+        | Some n ->
+            J.Object
+              [
+                ("enabled", J.Bool n.network_enabled);
+                ( "domains",
+                  J.Object
+                    (List.map (fun (d, p) -> (d, J.String p)) n.domains) );
+              ] );
+      ("storage", Option.value storage ~default:J.Null);
+    ]
+
+(* memory.rs: MemoryStatusParams range 1..=4096, default 20. *)
+let memory_status_min_default = 20
+let memory_status_min_range = (1, 4096)
+
+let memory_status_response ~v2_consolidated_threads ~min_consolidated_threads =
+  let required =
+    Option.value min_consolidated_threads ~default:memory_status_min_default
+  in
+  J.Object
+    [
+      ("v2ConsolidatedThreads", J.int v2_consolidated_threads);
+      ("v2Ready", J.Bool (v2_consolidated_threads >= required));
+    ]
+
+(* collaboration_mode.rs: mask wire keeps reasoning_effort
+   snake_case (serde rename) while siblings are camelCase. *)
+let collaboration_mode_mask_to_json ~name ~mode ~model ~reasoning_effort =
+  J.Object
+    [
+      ("name", J.String name);
+      ("mode", J.opt_string mode);
+      ("model", J.opt_string model);
+      ( "reasoning_effort",
+        match reasoning_effort with
+        | None -> J.Null
+        | Some effort -> J.opt_string effort );
+    ]
+
+(* review.rs: ReviewTarget tagged union + delivery. *)
+let review_target_of_json params =
+  match str params "type" with
+  | Some "uncommittedChanges" -> Ok "uncommittedChanges"
+  | Some "baseBranch" ->
+      let* branch = require_string params "branch" in
+      if branch = "" then invalid "branch must not be empty"
+      else Ok "baseBranch"
+  | Some "commit" ->
+      let* sha = require_string params "sha" in
+      if sha = "" then invalid "sha must not be empty" else Ok "commit"
+  | Some "custom" ->
+      let* instructions = require_string params "instructions" in
+      if instructions = "" then invalid "instructions must not be empty"
+      else Ok "custom"
+  | Some other -> invalid (Printf.sprintf "unknown variant `%s`" other)
+  | None -> missing "type"
+
+(* environment.rs / experimental_feature.rs list shapes are
+   served by codex_processors; the stage enum is transcribed
+   here for enablement validation. *)
+type experimental_feature_stage =
+  | Under_development
+  | Experimental
+  | Beta
+  | Stable
+  | Deprecated
+  | Removed
+
+let experimental_feature_stage_to_string = function
+  | Under_development -> "underDevelopment"
+  | Experimental -> "experimental"
+  | Beta -> "beta"
+  | Stable -> "stable"
+  | Deprecated -> "deprecated"
+  | Removed -> "removed"
+
+(* ---------- user_verification*.rs ---------- *)
+
+(* v2/user_verification.rs + user_verification_adapter.rs:
+   unavailable on this build/account (no native provider wired);
+   wording + error-details shape verbatim. *)
+let user_verification_unavailable_message =
+  "User verification is not available in this build or account."
+
+let user_verification_local_unavailable_message =
+  "Local user verification is unavailable."
+
+let user_verification_cancelled_message = "User verification was cancelled."
+let user_verification_failed_message = "User verification failed."
+
+let user_verification_invalid_challenge_message =
+  "Invalid verification challenge or display text."
+
+(* UserVerificationStatusResponse { credentialId,
+   unavailableReason, unavailableMessage } *)
+let user_verification_status_json () =
+  J.Object
+    [
+      ("credentialId", J.Null);
+      ("unavailableReason", J.String "notAvailable");
+      ( "unavailableMessage",
+        J.String user_verification_unavailable_message );
+    ]
+
+(* UserVerificationErrorDetails { type:"failed", reason,
+   providerError } carried as JSONRPC error data. *)
+let user_verification_error ~reason ~message =
+  {
+    (R.invalid_request message) with
+    R.data =
+      Some
+        (J.Object
+           [
+             ("type", J.String "failed");
+             ("reason", J.String reason);
+             ("providerError", J.Null);
+           ]);
+  }
+
+let user_verification_unavailable_error () =
+  Error
+    (user_verification_error ~reason:"notAvailable"
+       ~message:user_verification_unavailable_message)
+
+(* adapter validate(): challenge/title/description must be
+   nonblank display text. *)
+let validate_user_verification_verify params =
+  match
+    (str params "challenge", str params "title", str params "description")
+  with
+  | Some c, Some t, Some d when nonblank c && nonblank t && nonblank d ->
+      Ok ()
+  | _ -> invalid user_verification_invalid_challenge_message
+
+(* user_verification_response.rs from_client_result: a client
+   error result maps to the cancelled/failed wording by reason. *)
+let user_verification_from_client_result = function
+  | Ok proof -> Ok proof
+  | Error reason when reason = "cancelled" ->
+      Error user_verification_cancelled_message
+  | Error _ -> Error user_verification_failed_message
+
+(* user_verification_auth.rs identity gate: verification is only
+   enabled for the connection that completed enrollment. *)
+type user_verification_identity = {
+  connection_id : string;
+  credential_id : string option;
+  revision : int;
+}
+
+let verification_identity_matches identity ~connection_id =
+  identity.connection_id = connection_id
+  && Option.is_some identity.credential_id
+
+(* ---------- remote_control transport surface ---------- *)
+
+(* transport/remote_control/mod.rs + desired_state.rs +
+   host_device.rs + protocol.rs + segment.rs constants and pure
+   logic; enrollment/websocket backend stays STUB (COVERAGE). *)
+let remote_control_disabled_env_var = "CODEX_REMOTE_CONTROL_DISABLED"
+let remote_control_host_device_kind_header = "x-codex-host-device-kind"
+let remote_control_installation_id_header = "x-codex-installation-id"
+let remote_control_segment_target_bytes = 64 * 1024
+let remote_control_segment_max_bytes = 128 * 1024
+let remote_control_reassembled_max_bytes = 16 * 1024 * 1024
+let remote_control_segment_count_max = 256
+
+type remote_control_desired_state =
+  | Remote_desired_enabled
+  | Remote_desired_disabled
+  | Remote_desired_unknown
+
+let remote_desired_is_enabled = function
+  | Remote_desired_enabled -> true
+  | Remote_desired_disabled | Remote_desired_unknown -> false
+
+(* resolve_persisted_preference: explicit preference wins, else
+   persisted enrollment implies enabled. *)
+let resolve_remote_persisted_preference ~preference ~has_enrollment =
+  match preference with
+  | Some enabled -> enabled
+  | None -> has_enrollment
+
+(* normalize_remote_control_url: https/wss only, trailing slash
+   stripped, /backend-api suffix preserved for enroll calls. *)
+let normalize_remote_control_url url =
+  let trimmed =
+    if ends_with "/" url then String.sub url 0 (String.length url - 1)
+    else url
+  in
+  if starts_with "https://" trimmed || starts_with "wss://" trimmed then
+    Ok trimmed
+  else if starts_with "http://" trimmed then
+    Ok ("https://" ^ String.sub trimmed 7 (String.length trimmed - 7))
+  else if starts_with "ws://" trimmed then
+    Ok ("wss://" ^ String.sub trimmed 5 (String.length trimmed - 5))
+  else invalid (Printf.sprintf "invalid remote control url: %s" url)
+
+(* segment.rs split_server_envelope_for_transport: chunk count
+   for a payload under the segment caps. *)
+let remote_segment_count payload_bytes =
+  if payload_bytes <= 0 then 1
+  else
+    min remote_control_segment_count_max
+      ((payload_bytes + remote_control_segment_target_bytes - 1)
+       / remote_control_segment_target_bytes)
+
+let remote_segment_should_ignore ~seen ~segment_id =
+  List.mem segment_id seen
+
+(* remote_control_processor.rs error mapping + pairing validation
+   (wording verbatim); no handle on this host => internal_error
+   "remote control is unavailable for this app-server". *)
+let remote_control_unavailable =
+  internal "remote control is unavailable for this app-server"
+
+let validate_pairing_status_params params =
+  match (str params "pairingCode", str params "manualPairingCode") with
+  | Some _, None | None, Some _ -> Ok ()
+  | Some _, Some _ ->
+      invalid
+        "remoteControl/pairing/status accepts either pairingCode or \
+         manualPairingCode, not both"
+  | None, None ->
+      invalid
+        "remoteControl/pairing/status requires pairingCode or \
+         manualPairingCode"
+
+(* v2/remote_control.rs status shape (also codex_processors). *)
+let remote_control_status_json ~status ~server_name ~installation_id
+    ~environment_id =
+  J.Object
+    [
+      ("status", J.String status);
+      ("serverName", J.opt_string server_name);
+      ("installationId", J.opt_string installation_id);
+      ("environmentId", J.opt_string environment_id);
+    ]
+
+(* ---------- codex-mcp small modules ---------- *)
+
+(* server_key.rs: catalog key is name, or name@environment when an
+   environment id is selected (resolve_server_key). *)
+let mcp_server_key ~name ~environment_id =
+  match environment_id with
+  | None | Some "" -> name
+  | Some env -> name ^ "@" ^ env
+
+(* tool_request_meta.rs: _meta keys stamped on tools/call. *)
+let mcp_tool_request_meta ~thread_id ~turn_id =
+  J.Object
+    (List.filter_map
+       (fun (k, v) -> Option.map (fun v -> (k, J.String v)) v)
+       [ ("threadId", thread_id); ("turnId", turn_id) ])
+
+(* auth_changes.rs: auth identity change invalidates cached MCP
+   auth statuses only when the account id actually changes. *)
+let mcp_auth_changed ~previous_account_id ~next_account_id =
+  previous_account_id <> next_account_id
+
+(* codex_apps.rs constants (also codex_mcp). *)
+let codex_apps_mcp_server_name = "codex_apps"
+let default_codex_apps_mcp_product_sku = "codex"
+
+(* openai_docs_source_attribution.rs: docs MCP calls carry the
+   source attribution header value. *)
+let openai_docs_source_attribution = "codex-mcp"
+
+(* sandbox_metadata.rs / sandbox_executable.rs: MCP servers run
+   under the sandbox helper only when a sandbox policy is active
+   and the server is not host-owned. *)
+let mcp_server_uses_sandbox ~host_owned ~sandbox_active =
+  sandbox_active && not host_owned
+
+(* parent_socket.rs: parent socket path lives under CODEX_HOME. *)
+let mcp_parent_socket_path codex_home =
+  Filename.concat codex_home "mcp-parent.sock"
+
+(* executor_environment_http_client.rs: http MCP servers in a
+   remote environment route through the executor; local ones do
+   not. *)
+let mcp_http_uses_executor ~environment_id =
+  match environment_id with None | Some "" | Some "local" -> false | _ -> true
+
+(* event_stream.rs subscription bounds. *)
+let mcp_event_stream_max_subscriptions = 32
+
+(* connection_manager/{status,required,network_policy}.rs +
+   rmcp_client/status.rs status vocabulary. *)
+type mcp_connection_status =
+  | Mcp_not_started
+  | Mcp_starting
+  | Mcp_ready
+  | Mcp_failed of string
+  | Mcp_disabled
+
+let mcp_connection_status_to_string = function
+  | Mcp_not_started -> "notStarted"
+  | Mcp_starting -> "starting"
+  | Mcp_ready -> "ready"
+  | Mcp_failed _ -> "failed"
+  | Mcp_disabled -> "disabled"
+
+let mcp_has_failed_startup_for_retry = function
+  | Mcp_failed _ -> true
+  | _ -> false
+
+let mcp_has_reusable_status_catalog = function Mcp_ready -> true | _ -> false
+
+(* required.rs: a required server that failed startup is fatal
+   with the upstream prefix. *)
+let mcp_required_failure ~name ~message =
+  Printf.sprintf "required MCP server '%s' failed to start: %s" name message
+
+(* mcp/auth.rs oauth_login_support: only streamable-HTTP servers
+   support OAuth login; stdio servers report unsupported. *)
+type mcp_oauth_login_support = Oauth_supported | Oauth_unsupported_stdio
+
+let mcp_oauth_login_support ~is_http =
+  if is_http then Oauth_supported else Oauth_unsupported_stdio
+
+(* resolve_oauth_scopes: explicit scopes win, else discovered,
+   else empty; should_retry_without_scopes on invalid_scope. *)
+let resolve_mcp_oauth_scopes ~explicit ~discovered =
+  match explicit with Some scopes -> scopes | None -> discovered
+
+let mcp_oauth_should_retry_without_scopes error =
+  contains_sub (String.lowercase_ascii error) "invalid_scope"
+
+
+(* ---------- backend state / environment ---------- *)
+
+type env = {
+  codex_home : string;
+  cwd : string;
+  cli_version : string;
+  thread_exists : string -> bool;
+  (* (name, is_http, enabled) for configured MCP servers *)
+  mcp_servers : (string * bool * bool) list;
+}
+
+type state = {
+  realtime_sessions : (string, unit) Hashtbl.t;
+  sample_cancels : (string, unit) Hashtbl.t;
+  mutable gateway_login_active : bool;
+  mutable feedback_uploads_in_progress : int;
+  installed_plugins : (string, unit) Hashtbl.t;
+  mutable login_counter : int;
+}
+
+let create_state () =
+  {
+    realtime_sessions = Hashtbl.create 4;
+    sample_cancels = Hashtbl.create 4;
+    gateway_login_active = false;
+    feedback_uploads_in_progress = 0;
+    installed_plugins = Hashtbl.create 8;
+    login_counter = 0;
+  }
+
+let fresh_login_id state =
+  state.login_counter <- state.login_counter + 1;
+  Printf.sprintf "login-%d-%Ld" state.login_counter (now_ms ())
+
+(* ---------- auth detection (account_processor.rs) ---------- *)
+
+(* auth.json shape (provider track owns writing): presence of
+   tokens.access_token => ChatGPT auth, OPENAI_API_KEY => api key.
+   Values are never returned on the wire here. *)
+type auth_kind = No_auth | Api_key_auth | Chatgpt_auth
+
+let auth_kind codex_home =
+  match read_file_opt (Filename.concat codex_home "auth.json") with
+  | None -> No_auth
+  | Some text -> (
+      match J.parse text with
+      | Error _ -> No_auth
+      | Ok json ->
+          let has_tokens =
+            match J.find "tokens" json with
+            | Some tokens -> (
+                match J.string_field "access_token" tokens with
+                | Some token -> token <> ""
+                | None -> false)
+            | None -> false
+          in
+          if has_tokens then Chatgpt_auth
+          else
+            match J.string_field "OPENAI_API_KEY" json with
+            | Some key when key <> "" -> Api_key_auth
+            | _ -> No_auth)
+
+let require_chatgpt env ~what =
+  match auth_kind env.codex_home with
+  | Chatgpt_auth -> Ok ()
+  | No_auth ->
+      invalid
+        (Printf.sprintf "codex account authentication required to %s" what)
+  | Api_key_auth ->
+      invalid (Printf.sprintf "chatgpt authentication required to %s" what)
+
+(* ---------- bedrock (bedrock_setup.rs / bedrock_gov_cloud.rs) ---------- *)
+
+let bedrock_mantle_supported_regions =
+  [
+    "us-east-2"; "us-east-1"; "us-west-2"; "ap-southeast-3"; "ap-south-1";
+    "ap-northeast-1"; "eu-central-1"; "eu-west-1"; "eu-west-2";
+    "eu-south-1"; "eu-north-1"; "sa-east-1";
+  ]
+
+let bedrock_gov_cloud_regions = [ "us-gov-east-1"; "us-gov-west-1" ]
+
+let is_bedrock_gov_cloud_region region =
+  List.mem region bedrock_gov_cloud_regions
+
+let is_supported_bedrock_region region =
+  List.mem region bedrock_mantle_supported_regions
+  || is_bedrock_gov_cloud_region region
+
+let non_empty_env name =
+  match Sys.getenv_opt name with
+  | Some value when String.trim value <> "" -> Some (String.trim value)
+  | _ -> None
+
+(* discover_aws_profiles: [profile NAME] / [default] sections of
+   ~/.aws/config with their region keys (names only). *)
+let discover_aws_profiles () =
+  let home = Option.value (Sys.getenv_opt "HOME") ~default:"" in
+  let path = Filename.concat (Filename.concat home ".aws") "config" in
+  match read_file_opt path with
+  | None -> []
+  | Some text ->
+      let profiles = ref [] in
+      let current = ref None in
+      let flush () =
+        match !current with
+        | Some (name, region) -> profiles := (name, region) :: !profiles
+        | None -> ()
+      in
+      List.iter
+        (fun raw ->
+          let line = String.trim raw in
+          if starts_with "[" line && ends_with "]" line then begin
+            flush ();
+            let inner =
+              String.trim (String.sub line 1 (String.length line - 2))
+            in
+            let name =
+              if starts_with "profile " inner then
+                String.trim
+                  (String.sub inner 8 (String.length inner - 8))
+              else inner
+            in
+            current := Some (name, None)
+          end
+          else
+            match (!current, String.index_opt line '=') with
+            | Some (name, _), Some i
+              when String.trim (String.sub line 0 i) = "region" ->
+                current :=
+                  Some
+                    ( name,
+                      Some
+                        (String.trim
+                           (String.sub line (i + 1)
+                              (String.length line - i - 1))) )
+            | _ -> ())
+        (String.split_on_char '\n' text);
+      flush ();
+      List.rev !profiles
+
+let bedrock_discover_json () =
+  let region = non_empty_env "AWS_REGION" in
+  let credentials =
+    List.filter_map
+      (fun (kind, available) ->
+        if available then
+          Some
+            (J.Object
+               [ ("type", J.String kind); ("region", J.opt_string region) ])
+        else None)
+      [
+        ( "accessKeys",
+          Option.is_some (non_empty_env "AWS_ACCESS_KEY_ID")
+          && Option.is_some (non_empty_env "AWS_SECRET_ACCESS_KEY") );
+        ("bedrockApiKey", Option.is_some (non_empty_env "AWS_BEARER_TOKEN_BEDROCK"));
+      ]
+  in
+  J.Object
+    [
+      ( "profiles",
+        J.Array
+          (List.map
+             (fun (name, profile_region) ->
+               J.Object
+                 [
+                   ("name", J.String name);
+                   ("region", J.opt_string profile_region);
+                 ])
+             (discover_aws_profiles ())) );
+      ("environmentCredentials", J.Array credentials);
+    ]
+
+(* ---------- external agent migration ---------- *)
+
+(* external_agent_migration/{processor,protocol}.rs: detect scans
+   home/cwd for known external-agent config roots; import history
+   persists under CODEX_HOME (record/read are real local IO);
+   session/config copying itself is the migration backend STUB. *)
+let external_agent_roots ~home ~cwd ~include_home ~cwds =
+  let home_roots =
+    if include_home then
+      [
+        (Filename.concat home ".claude", "claude");
+        (Filename.concat home ".cursor", "cursor");
+        (Filename.concat home ".config/opencode", "opencode");
+      ]
+    else []
+  in
+  let cwd_roots =
+    List.concat_map
+      (fun dir ->
+        [
+          (Filename.concat dir ".claude", "claude");
+          (Filename.concat dir ".cursor", "cursor");
+        ])
+      (match cwds with [] -> [ cwd ] | dirs -> dirs)
+  in
+  home_roots @ cwd_roots
+
+let external_detect_json env params =
+  let home = Option.value (Sys.getenv_opt "HOME") ~default:"" in
+  let include_home = bool params "includeHome" = Some true in
+  let cwds = strings_field params "cwds" in
+  let items =
+    List.filter_map
+      (fun (path, source) ->
+        if Sys.file_exists path then
+          Some
+            (J.Object
+               [
+                 ("itemType", J.String "config");
+                 ( "description",
+                   J.String
+                     (Printf.sprintf "Import %s configuration from %s"
+                        source path) );
+                 ("cwd", J.Null);
+                 ( "details",
+                   J.Object
+                     [
+                       ("plugins", J.Array []);
+                       ("skills", J.Array []);
+                       ("sessions", J.Array []);
+                       ("mcpServers", J.Array []);
+                       ("hooks", J.Array []);
+                       ("subagents", J.Array []);
+                       ("commands", J.Array []);
+                       ("memory", J.Array []);
+                     ] );
+               ])
+        else None)
+      (external_agent_roots ~home ~cwd:env.cwd ~include_home ~cwds)
+  in
+  J.Object [ ("items", J.Array items); ("connectors", J.Array []) ]
+
+let external_history_path codex_home =
+  Filename.concat codex_home "external-agent-import-history.json"
+
+let external_read_histories codex_home =
+  match read_file_opt (external_history_path codex_home) with
+  | Some text -> (
+      match J.parse text with
+      | Ok (J.Array items) -> items
+      | _ -> [])
+  | None -> []
+
+let external_record_history codex_home record =
+  mkdir_p codex_home;
+  let histories = external_read_histories codex_home @ [ record ] in
+  write_file (external_history_path codex_home)
+    (J.to_string (J.Array histories))
+
+(* ---------- plugin / marketplace local surface ---------- *)
+
+(* plugins.rs validation wording verbatim; remote catalog/share
+   backend needs ChatGPT auth + network and stays STUB, local
+   marketplace manifest reads are real filesystem IO. *)
+let plugin_exactly_one_marketplace params ~method_ =
+  match (str params "marketplacePath", str params "remoteMarketplaceName") with
+  | Some path, None -> Ok (`Local path)
+  | None, Some name -> Ok (`Remote name)
+  | _ ->
+      invalid
+        (Printf.sprintf
+           "%s requires exactly one of marketplacePath or \
+            remoteMarketplaceName"
+           method_)
+
+let read_plugin_manifest marketplace_path plugin_name =
+  let candidates =
+    [
+      Filename.concat
+        (Filename.concat marketplace_path plugin_name)
+        ".codex-plugin/plugin.json";
+      Filename.concat marketplace_path ".codex-plugin/plugin.json";
+      Filename.concat (Filename.concat marketplace_path plugin_name)
+        "plugin.json";
+    ]
+  in
+  List.find_map
+    (fun path ->
+      match read_file_opt path with
+      | Some text -> (
+          match J.parse text with Ok json -> Some (path, json) | _ -> None)
+      | None -> None)
+    candidates
+
+let plugin_detail_json ~plugin_name ~marketplace_path manifest =
+  let field key = J.string_field key manifest in
+  J.Object
+    [
+      ( "summary",
+        J.Object
+          [
+            ("id", J.String plugin_name);
+            ("name", J.String (Option.value (field "name") ~default:plugin_name));
+            ("description", J.opt_string (field "description"));
+            ("marketplacePath", J.String marketplace_path);
+            ("installed", J.Bool false);
+            ("enabled", J.Bool false);
+            ("installPolicy", J.String "available");
+            ("authPolicy", J.String "onInstall");
+          ] );
+      ("description", J.opt_string (field "description"));
+      ("skills", J.Array []);
+      ("hooks", J.Array []);
+      ("apps", J.Array []);
+      ("mcpServers", J.Array []);
+    ]
+
+(* marketplace_processor.rs: local-path sources install from a
+   directory carrying a marketplace manifest; remote git sources
+   need the core-plugins backend (STUB, exact error shape). *)
+let marketplace_manifest_name source =
+  let candidates =
+    [
+      Filename.concat source ".agents/plugins/marketplace.json";
+      Filename.concat source "marketplace.json";
+      Filename.concat source ".codex-plugin/marketplace.json";
+    ]
+  in
+  List.find_map
+    (fun path ->
+      match read_file_opt path with
+      | Some text -> (
+          match J.parse text with
+          | Ok json -> J.string_field "name" json
+          | _ -> None)
+      | None -> None)
+    candidates
+
+(* ---------- dispatch ---------- *)
+
+type dispatch_result =
+  ((J.t, R.error) result * (string * J.t) list) option
+
+let no_notify result = Some (result, [])
+let with_notify result notifications = Some (result, notifications)
+
+let handled_wires =
+  [
+    "userVerification/status"; "userVerification/enroll";
+    "userVerification/delete"; "userVerification/verify";
+    "userVerification/cancel"; "marketplace/add"; "marketplace/remove";
+    "marketplace/upgrade"; "plugin/reconcile"; "plugin/read";
+    "plugin/skill/read"; "plugin/share/save";
+    "plugin/share/updateTargets"; "plugin/share/list";
+    "plugin/share/checkout"; "plugin/share/delete"; "app/read";
+    "plugin/install"; "plugin/uninstall"; "thread/realtime/start";
+    "thread/realtime/appendAudio"; "thread/realtime/appendText";
+    "thread/realtime/appendSpeech"; "thread/realtime/stop";
+    "thread/realtime/list"; "account/gatewayOAuth/read";
+    "account/gatewayOAuth/login"; "account/gatewayOAuth/cancel";
+    "remoteControl/enable"; "remoteControl/disable";
+    "remoteControl/pairing/start"; "remoteControl/pairing/status";
+    "remoteControl/client/list"; "remoteControl/client/revoke";
+    "mcpServer/oauth/login"; "windowsSandbox/setupStart";
+    "account/bedrock/discover"; "account/bedrock/setup";
+    "account/gcp/setup"; "account/bedrock/checkGovCloudRequirements";
+    "account/login/cancel"; "accountSession/add"; "accountSession/list";
+    "accountSession/switch"; "account/securitySetup/read";
+    "account/rateLimits/read"; "account/rateLimitResetCredit/consume";
+    "account/usage/read"; "account/voiceSettings/read";
+    "account/voiceSettings/write"; "account/workspaceMessages/read";
+    "account/organizationMessages/dismiss";
+    "account/sendAddCreditsNudgeEmail"; "externalAgentConfig/detect";
+    "externalAgentConfig/import";
+    "externalAgentConfig/import/recordHistory";
+    "externalAgentConfig/import/readHistories"; "thread/sample";
+    "thread/sample/cancel"; "thread/prediction/request";
+    "thread/guardianReview"; "thread/prepareApprovedPlan";
+  ]
+
+let handles wire = List.mem wire handled_wires
+
+let dispatch env state wire params : dispatch_result =
+  match wire with
+  (* ----- user verification ----- *)
+  | "userVerification/status" -> no_notify (ok (user_verification_status_json ()))
+  | "userVerification/enroll" | "userVerification/delete" ->
+      no_notify (user_verification_unavailable_error ())
+  | "userVerification/verify" -> (
+      match validate_user_verification_verify params with
+      | Error _ as e -> no_notify e
+      | Ok () -> no_notify (user_verification_unavailable_error ()))
+  | "userVerification/cancel" -> no_notify empty
+  (* ----- marketplace ----- *)
+  | "marketplace/add" -> (
+      match str params "source" with
+      | None -> no_notify (missing "source")
+      | Some source when not (nonblank source) ->
+          no_notify (invalid "marketplace source must not be empty")
+      | Some source ->
+          if Sys.file_exists source && Sys.is_directory source then
+            match marketplace_manifest_name source with
+            | Some name ->
+                let installed_root =
+                  Filename.concat
+                    (Filename.concat env.codex_home "plugins/marketplaces")
+                    name
+                in
+                let already_added = Sys.file_exists installed_root in
+                mkdir_p installed_root;
+                no_notify
+                  (ok
+                     (J.Object
+                        [
+                          ("marketplaceName", J.String name);
+                          ("installedRoot", J.String installed_root);
+                          ("alreadyAdded", J.Bool already_added);
+                        ]))
+            | None ->
+                no_notify
+                  (invalid
+                     (Printf.sprintf
+                        "no marketplace manifest found at %s" source))
+          else
+            no_notify
+              (invalid
+                 (Printf.sprintf
+                    "failed to add marketplace from %s: source is not a \
+                     local directory"
+                    source)))
+  | "marketplace/remove" -> (
+      match str params "marketplaceName" with
+      | None -> no_notify (missing "marketplaceName")
+      | Some name ->
+          let installed_root =
+            Filename.concat
+              (Filename.concat env.codex_home "plugins/marketplaces")
+              name
+          in
+          if Sys.file_exists installed_root then
+            no_notify
+              (ok
+                 (J.Object
+                    [
+                      ("marketplaceName", J.String name);
+                      ("installedRoot", J.String installed_root);
+                    ]))
+          else
+            no_notify
+              (invalid
+                 (Printf.sprintf "marketplace `%s` is not installed" name)))
+  | "marketplace/upgrade" ->
+      let selected =
+        match str params "marketplaceName" with
+        | Some name -> [ J.String name ]
+        | None -> []
+      in
+      no_notify
+        (ok
+           (J.Object
+              [
+                ("selectedMarketplaces", J.Array selected);
+                ("upgradedRoots", J.Array []);
+                ("errors", J.Array []);
+              ]))
+  (* ----- plugins / apps ----- *)
+  | "plugin/reconcile" ->
+      no_notify
+        (ok
+           (J.Object
+              [
+                ("changedPlugins", J.Array []);
+                ("failedRemotePluginIds", J.Array []);
+                ("failedMaterializationRemotePluginIds", J.Array []);
+              ]))
+  | "plugin/read" -> (
+      match plugin_exactly_one_marketplace params ~method_:"plugin/read" with
+      | Error _ as e -> no_notify e
+      | Ok (`Remote name) ->
+          no_notify
+            (invalid
+               (Printf.sprintf
+                  "remote plugin read is not enabled for marketplace %s"
+                  name))
+      | Ok (`Local marketplace_path) -> (
+          match str params "pluginName" with
+          | None -> no_notify (missing "pluginName")
+          | Some plugin_name -> (
+              match read_plugin_manifest marketplace_path plugin_name with
+              | Some (_, manifest) ->
+                  no_notify
+                    (ok
+                       (J.Object
+                          [
+                            ( "plugin",
+                              plugin_detail_json ~plugin_name
+                                ~marketplace_path manifest );
+                          ]))
+              | None ->
+                  no_notify
+                    (invalid
+                       (Printf.sprintf
+                          "plugin `%s` not found in marketplace %s"
+                          plugin_name marketplace_path)))))
+  | "plugin/skill/read" -> (
+      match str params "skillName" with
+      | Some name when not (nonblank name) ->
+          no_notify
+            (invalid "invalid remote plugin skill name: cannot be empty")
+      | None -> no_notify (missing "skillName")
+      | Some _ -> (
+          match str params "remoteMarketplaceName" with
+          | Some name ->
+              no_notify
+                (invalid
+                   (Printf.sprintf
+                      "remote plugin skill read is not enabled for \
+                       marketplace %s"
+                      name))
+          | None -> no_notify (missing "remoteMarketplaceName")))
+  | "plugin/share/save" -> (
+      (* validation order from plugins.rs plugin_share_save *)
+      let discoverability = str params "discoverability" in
+      let targets = array_field params "shareTargets" in
+      let has_workspace_principal =
+        List.exists
+          (fun t -> J.string_field "principalType" t = Some "workspace")
+          targets
+      in
+      if has_workspace_principal then
+        no_notify
+          (invalid
+             "shareTargets cannot include workspace principals; use \
+              discoverability UNLISTED for workspace link access")
+      else if discoverability = Some "LISTED" then
+        no_notify
+          (invalid
+             "discoverability LISTED is not supported for \
+              plugin/share/save; use UNLISTED or PRIVATE")
+      else if
+        Option.is_some (str params "remotePluginId")
+        && (Option.is_some discoverability || targets <> [])
+      then
+        no_notify
+          (invalid
+             "discoverability and shareTargets are only supported when \
+              creating a plugin share; use plugin/share/updateTargets to \
+              update share settings")
+      else no_notify (invalid "plugin sharing is disabled"))
+  | "plugin/share/updateTargets" | "plugin/share/list"
+  | "plugin/share/checkout" | "plugin/share/delete" ->
+      no_notify (invalid "plugin sharing is not enabled")
+  | "app/read" ->
+      (* apps.rs AppsReadParams: at most 100 ids, dedupe keeping
+         first-request order; unknown ids land in missingAppIds. *)
+      let app_ids = strings_field params "appIds" in
+      if List.length app_ids > 100 then
+        no_notify (invalid "app/read accepts at most 100 app ids")
+      else
+        let seen = Hashtbl.create 16 in
+        let missing_ids =
+          List.filter
+            (fun id ->
+              if Hashtbl.mem seen id then false
+              else begin
+                Hashtbl.add seen id ();
+                true
+              end)
+            app_ids
+        in
+        no_notify
+          (ok
+             (J.Object
+                [
+                  ("apps", J.Array []);
+                  ( "missingAppIds",
+                    J.Array (List.map (fun id -> J.String id) missing_ids) );
+                ]))
+  | "plugin/install" -> (
+      match
+        plugin_exactly_one_marketplace params ~method_:"plugin/install"
+      with
+      | Error _ as e -> no_notify e
+      | Ok (`Remote _) ->
+          no_notify (invalid "remote plugin install failed")
+      | Ok (`Local marketplace_path) -> (
+          match str params "pluginName" with
+          | None -> no_notify (missing "pluginName")
+          | Some plugin_name -> (
+              match read_plugin_manifest marketplace_path plugin_name with
+              | Some _ ->
+                  Hashtbl.replace state.installed_plugins plugin_name ();
+                  no_notify
+                    (ok
+                       (J.Object
+                          [
+                            ("authPolicy", J.String "onInstall");
+                            ("appsNeedingAuth", J.Array []);
+                          ]))
+              | None ->
+                  no_notify
+                    (invalid
+                       (Printf.sprintf "failed to install plugin: plugin \
+                                         `%s` not found"
+                          plugin_name)))))
+  | "plugin/uninstall" -> (
+      match str params "pluginId" with
+      | None -> no_notify (missing "pluginId")
+      | Some plugin_id ->
+          Hashtbl.remove state.installed_plugins plugin_id;
+          no_notify empty)
+  (* ----- realtime ----- *)
+  | "thread/realtime/list" -> (
+      match str params "threadId" with
+      | None -> no_notify (missing "threadId")
+      | Some thread_id ->
+          if not (env.thread_exists thread_id) then
+            no_notify (invalid (Printf.sprintf "thread not found: %s" thread_id))
+          else
+            no_notify
+              (ok
+                 (J.Object
+                    [
+                      ("data", J.Array []);
+                      ("nextCursor", J.Null);
+                      ("snapshotEnd", J.int 0);
+                      ("projectedThroughItemIndex", J.int 0);
+                      ("coverage", J.String "unsupported");
+                    ])))
+  | "thread/realtime/start" -> (
+      match str params "threadId" with
+      | None -> no_notify (missing "threadId")
+      | Some thread_id ->
+          if not (env.thread_exists thread_id) then
+            no_notify (invalid (Printf.sprintf "thread not found: %s" thread_id))
+          else if str params "version" = Some "v3"
+                  && Option.is_none (non_empty_env voice_backend_endpoint_env)
+          then
+            no_notify
+              (invalid
+                 "failed to start realtime conversation: Voice Backend \
+                  is not configured on this host")
+          else
+            no_notify
+              (invalid
+                 "failed to start realtime conversation: realtime \
+                  backend requires ChatGPT authentication"))
+  | "thread/realtime/appendAudio" | "thread/realtime/appendText"
+  | "thread/realtime/appendSpeech" | "thread/realtime/stop" -> (
+      match str params "threadId" with
+      | None -> no_notify (missing "threadId")
+      | Some thread_id ->
+          if not (Hashtbl.mem state.realtime_sessions thread_id) then
+            let action =
+              match wire with
+              | "thread/realtime/appendAudio" -> "append realtime conversation audio"
+              | "thread/realtime/appendText" -> "append realtime conversation text"
+              | "thread/realtime/appendSpeech" ->
+                  "append realtime conversation speech"
+              | _ -> "stop realtime conversation"
+            in
+            no_notify
+              (invalid
+                 (Printf.sprintf "failed to %s: no active realtime session"
+                    action))
+          else no_notify empty)
+  (* ----- gateway OAuth ----- *)
+  | "account/gatewayOAuth/read" ->
+      no_notify
+        (ok
+           (J.Object
+              [
+                ("providerId", J.opt_string (str params "modelProvider"));
+                ("providerName", J.Null);
+                ("required", J.Bool false);
+                ("supportsDeviceAuth", J.Bool false);
+                ("status", J.String "notRequired");
+                ("error", J.Null);
+              ]))
+  | "account/gatewayOAuth/login" ->
+      if bool params "deviceAuth" = Some true then
+        no_notify
+          (invalid "The gateway does not support device authorization")
+      else
+        no_notify
+          (ok (J.Object [ ("prompt", J.Null) ]))
+  | "account/gatewayOAuth/cancel" ->
+      state.gateway_login_active <- false;
+      no_notify empty
+  (* ----- remote control ----- *)
+  | "remoteControl/pairing/status" -> (
+      match validate_pairing_status_params params with
+      | Error _ as e -> no_notify e
+      | Ok () -> no_notify remote_control_unavailable)
+  | "remoteControl/enable" | "remoteControl/disable"
+  | "remoteControl/pairing/start" | "remoteControl/client/list"
+  | "remoteControl/client/revoke" ->
+      no_notify remote_control_unavailable
+  (* ----- MCP OAuth ----- *)
+  | "mcpServer/oauth/login" -> (
+      match str params "name" with
+      | None -> no_notify (missing "name")
+      | Some name -> (
+          let key =
+            mcp_server_key ~name ~environment_id:(str params "environmentId")
+          in
+          match
+            List.find_opt (fun (n, _, _) -> n = name || n = key)
+              env.mcp_servers
+          with
+          | None ->
+              no_notify
+                (invalid
+                   (Printf.sprintf "No MCP server named '%s' found." key))
+          | Some (_, is_http, enabled) ->
+              if not enabled then
+                no_notify
+                  (invalid
+                     (Printf.sprintf "MCP server '%s' is disabled." name))
+              else if not is_http then
+                no_notify
+                  (invalid
+                     (Printf.sprintf
+                        "MCP server '%s' does not support OAuth login: \
+                         only streamable HTTP servers support OAuth"
+                        name))
+              else
+                no_notify
+                  (internal
+                     (Printf.sprintf
+                        "failed to start MCP OAuth login for '%s': OAuth \
+                         flow requires a browser callback"
+                        name))))
+  (* ----- windows sandbox ----- *)
+  | "windowsSandbox/setupStart" -> (
+      (* Linux host: upstream acknowledges started:true, then the
+         setup task fails off-Windows and reports
+         windowsSandbox/setupCompleted{success:false}. *)
+      match str params "mode" with
+      | Some ("elevated" | "unelevated" as mode) ->
+          with_notify
+            (ok (J.Object [ ("started", J.Bool true) ]))
+            [
+              ( "windowsSandbox/setupCompleted",
+                J.Object
+                  [
+                    ("mode", J.String mode);
+                    ("success", J.Bool false);
+                    ( "error",
+                      J.String
+                        "windows sandbox setup is only available on \
+                         Windows" );
+                  ] );
+            ]
+      | Some other ->
+          no_notify
+            (invalid
+               (Printf.sprintf "invalid Windows sandbox setup mode: %s"
+                  other))
+      | None -> no_notify (missing "mode"))
+  (* ----- account: bedrock / gcp ----- *)
+  | "account/bedrock/discover" -> no_notify (ok (bedrock_discover_json ()))
+  | "account/bedrock/setup" -> (
+      let region = Option.map String.trim (str params "region") in
+      match (str params "type", region) with
+      | _, None -> no_notify (missing "region")
+      | _, Some region when not (is_supported_bedrock_region region) ->
+          no_notify
+            (invalid
+               (Printf.sprintf "Amazon Bedrock does not support region `%s`"
+                  region))
+      | Some "profile", Some _ -> (
+          match str params "profile" with
+          | Some profile when String.trim profile = "" ->
+              no_notify (invalid "AWS profile name must not be empty.")
+          | None -> no_notify (missing "profile")
+          | Some profile ->
+              if
+                List.exists
+                  (fun (name, _) -> name = String.trim profile)
+                  (discover_aws_profiles ())
+              then no_notify empty
+              else
+                no_notify
+                  (invalid
+                     (Printf.sprintf
+                        "failed to load credentials for AWS profile `%s`: \
+                         profile not found"
+                        (String.trim profile))))
+      | Some "environment", Some _ ->
+          let has_credentials =
+            Option.is_some (non_empty_env "AWS_BEARER_TOKEN_BEDROCK")
+            || (Option.is_some (non_empty_env "AWS_ACCESS_KEY_ID")
+                && Option.is_some (non_empty_env "AWS_SECRET_ACCESS_KEY"))
+          in
+          if has_credentials then no_notify empty
+          else
+            no_notify
+              (invalid
+                 "No AWS credentials found. Please Configure AWS \
+                  credentials or complete AWS sign-in, then try again.")
+      | Some other, Some _ ->
+          no_notify (invalid (Printf.sprintf "unknown variant `%s`" other))
+      | None, Some _ -> no_notify (missing "type"))
+  | "account/bedrock/checkGovCloudRequirements" ->
+      (* Non-Bedrock provider (default openai) is exact upstream:
+         {isGovCloud:false, shouldWarn:false}. *)
+      let region = non_empty_env "AWS_REGION" in
+      let is_gov =
+        match region with
+        | Some r -> is_bedrock_gov_cloud_region r
+        | None -> false
+      in
+      no_notify
+        (ok
+           (J.Object
+              [
+                ("isGovCloud", J.Bool is_gov);
+                ("shouldWarn", J.Bool is_gov);
+              ]))
+  | "account/gcp/setup" -> (
+      match str params "projectId" with
+      | None -> no_notify (missing "projectId")
+      | Some project_id when not (nonblank project_id) ->
+          no_notify (invalid "GCP project id must not be empty.")
+      | Some _ -> (
+          match str params "credentialFile" with
+          | Some path when not (Filename.is_relative path = false) ->
+              no_notify
+                (invalid
+                   "GCP credential file must be an absolute host path")
+          | Some path when not (Sys.file_exists path) ->
+              no_notify
+                (invalid
+                   (Printf.sprintf "GCP credential file not found: %s" path))
+          | _ -> no_notify empty))
+  (* ----- account: login cancel / sessions ----- *)
+  | "account/login/cancel" -> (
+      match str params "loginId" with
+      | None -> no_notify (missing "loginId")
+      | Some _ ->
+          no_notify
+            (ok (J.Object [ ("status", J.String "notFound") ])))
+  | "accountSession/list" ->
+      no_notify
+        (ok
+           (J.Object
+              [
+                ("supportsChatgptAccountSwitching", J.Bool false);
+                ("activeSessionId", J.Null);
+                ("sessions", J.Array []);
+              ]))
+  | "accountSession/add" ->
+      no_notify
+        (invalid
+           "ChatGPT account switching is not available for this account")
+  | "accountSession/switch" -> (
+      match (str params "sessionId", str params "accountId") with
+      | None, _ -> no_notify (missing "sessionId")
+      | _, None -> no_notify (missing "accountId")
+      | Some session_id, Some _ ->
+          no_notify
+            (invalid
+               (Printf.sprintf "account session not found: %s" session_id)))
+  (* ----- account: chatgpt-gated reads ----- *)
+  | "account/securitySetup/read" ->
+      (* Upstream returns {notice:null} on every non-ChatGPT /
+         failure path (security_setup.rs). *)
+      no_notify (ok (J.Object [ ("notice", J.Null) ]))
+  | "account/rateLimits/read" -> (
+      match require_chatgpt env ~what:"read rate limits" with
+      | Error _ as e -> no_notify e
+      | Ok () ->
+          no_notify
+            (internal
+               "failed to fetch codex rate limits: no snapshots returned"))
+  | "account/rateLimitResetCredit/consume" -> (
+      match str params "idempotencyKey" with
+      | None -> no_notify (missing "idempotencyKey")
+      | Some _ -> (
+          match require_chatgpt env ~what:"read rate limits" with
+          | Error _ as e -> no_notify e
+          | Ok () ->
+              no_notify
+                (ok (J.Object [ ("outcome", J.String "noCredit") ]))))
+  | "account/usage/read" -> (
+      match require_chatgpt env ~what:"read token usage" with
+      | Error _ as e -> no_notify e
+      | Ok () ->
+          no_notify
+            (ok
+               (J.Object
+                  [
+                    ( "summary",
+                      J.Object
+                        [
+                          ("lifetimeTokens", J.Null);
+                          ("peakDailyTokens", J.Null);
+                          ("longestRunningTurnSec", J.Null);
+                          ("currentStreakDays", J.Null);
+                          ("longestStreakDays", J.Null);
+                        ] );
+                    ("dailyUsageBuckets", J.Null);
+                    ("threadUsage", J.Null);
+                  ])))
+  | "account/voiceSettings/read" | "account/voiceSettings/write" -> (
+      match auth_kind env.codex_home with
+      | Chatgpt_auth ->
+          if wire = "account/voiceSettings/write" then
+            match str params "voice" with
+            | None -> no_notify (missing "voice")
+            | Some _ -> no_notify empty
+          else
+            no_notify
+              (ok
+                 (J.Object
+                    [ ("selected", J.Null); ("voices", J.Array []) ]))
+      | _ ->
+          no_notify
+            (invalid
+               "ChatGPT authentication required for voice settings"))
+  | "account/workspaceMessages/read" -> (
+      match require_chatgpt env ~what:"read workspace messages" with
+      | Error _ as e -> no_notify e
+      | Ok () ->
+          no_notify
+            (ok
+               (J.Object
+                  [
+                    ("gateway", J.Null);
+                    ("featureEnabled", J.Bool false);
+                    ("messages", J.Array []);
+                  ])))
+  | "account/organizationMessages/dismiss" -> (
+      match (str params "scopeId", str params "messageId") with
+      | None, _ -> no_notify (missing "scopeId")
+      | _, None -> no_notify (missing "messageId")
+      | Some _, Some _ -> no_notify empty)
+  | "account/sendAddCreditsNudgeEmail" -> (
+      match require_chatgpt env ~what:"notify workspace owner" with
+      | Error _ as e -> no_notify e
+      | Ok () ->
+          no_notify
+            (ok (J.Object [ ("status", J.String "sent") ])))
+  (* ----- external agent migration ----- *)
+  | "externalAgentConfig/detect" ->
+      no_notify (ok (external_detect_json env params))
+  | "externalAgentConfig/import" -> (
+      let items = array_field params "migrationItems" in
+      let has_memory =
+        List.exists
+          (fun item -> J.string_field "itemType" item = Some "memory")
+          items
+      in
+      if has_memory then
+        no_notify (invalid "external agent memory import is disabled")
+      else
+        let import_id = fresh_login_id state in
+        let record =
+          J.Object
+            [
+              ("importId", J.String import_id);
+              ("providerId", J.opt_string (str params "providerId"));
+              ("completedAtMs", J.Number (Int64.to_string (now_ms ())));
+              ("successes", J.Array []);
+              ("failures", J.Array []);
+            ]
+        in
+        (try external_record_history env.codex_home record with _ -> ());
+        with_notify
+          (ok (J.Object [ ("importId", J.String import_id) ]))
+          [
+            ( "externalAgentConfig/import/completed",
+              J.Object
+                [
+                  ("importId", J.String import_id);
+                  ("itemTypeResults", J.Array []);
+                ] );
+          ])
+  | "externalAgentConfig/import/recordHistory" -> (
+      match str params "providerId" with
+      | None -> no_notify (missing "providerId")
+      | Some provider_id ->
+          let import_id = fresh_login_id state in
+          let results = array_field params "itemTypeResults" in
+          let flatten key =
+            List.concat_map (fun r -> array_field r key) results
+          in
+          let record =
+            J.Object
+              [
+                ("importId", J.String import_id);
+                ("providerId", J.String provider_id);
+                ("completedAtMs", J.Number (Int64.to_string (now_ms ())));
+                ("successes", J.Array (flatten "successes"));
+                ("failures", J.Array (flatten "failures"));
+              ]
+          in
+          (try external_record_history env.codex_home record
+           with exn ->
+             ignore exn);
+          no_notify (ok (J.Object [ ("importId", J.String import_id) ])))
+  | "externalAgentConfig/import/readHistories" ->
+      no_notify
+        (ok
+           (J.Object
+              [
+                ( "data",
+                  J.Array (external_read_histories env.codex_home) );
+                ("connectors", J.Array []);
+              ]))
+  (* ----- thread sample / prediction / guardian / plan ----- *)
+  | "thread/sample" -> (
+      (* thread_sample.rs validation wording verbatim *)
+      match (str params "threadId", str params "expectedTurnId", str params "prompt") with
+      | None, _, _ -> no_notify (missing "threadId")
+      | Some thread_id, expected, prompt ->
+          if
+            not
+              (Option.fold ~none:false ~some:nonblank expected
+              && Option.fold ~none:false ~some:nonblank prompt)
+          then
+            no_notify
+              (invalid
+                 "thread/sample requires a nonblank expectedTurnId and \
+                  prompt")
+          else if not (env.thread_exists thread_id) then
+            no_notify
+              (invalid (Printf.sprintf "thread not found: %s" thread_id))
+          else
+            no_notify
+              (invalid "sample source must be a persistent root thread"))
+  | "thread/sample/cancel" -> (
+      match str params "sampleId" with
+      | Some sample_id -> Hashtbl.replace state.sample_cancels sample_id ()
+      | None -> ());
+      no_notify empty
+  | "thread/prediction/request" -> (
+      match str params "threadId" with
+      | None -> no_notify (missing "threadId")
+      | Some thread_id ->
+          if not (env.thread_exists thread_id) then
+            no_notify
+              (invalid (Printf.sprintf "thread not found: %s" thread_id))
+          else
+            no_notify
+              (ok
+                 (J.Object
+                    [
+                      ("prediction", J.Null);
+                      ("threadId", J.String thread_id);
+                    ])))
+  | "thread/guardianReview" -> (
+      (* turn_processor.rs thread_guardian_review *)
+      if Option.is_some (J.find "rootEvidence" params) then
+        no_notify
+          (invalid
+             "Guardian V3 recorded review does not support rootEvidence")
+      else
+        match str params "threadId" with
+        | None -> no_notify (missing "threadId")
+        | Some thread_id ->
+            if not (env.thread_exists thread_id) then
+              no_notify
+                (invalid (Printf.sprintf "thread not found: %s" thread_id))
+            else
+              no_notify
+                (invalid "Guardian review failed: no guardian session"))
+  | "thread/prepareApprovedPlan" -> (
+      match str params "attachmentPath" with
+      | Some path when Filename.is_relative path ->
+          no_notify
+            (invalid "`attachmentPath` must be absolute on the app server")
+      | _ -> (
+          match str params "threadId" with
+          | None -> no_notify (missing "threadId")
+          | Some thread_id ->
+              if not (env.thread_exists thread_id) then
+                no_notify
+                  (invalid
+                     (Printf.sprintf "thread not found: %s" thread_id))
+              else
+                no_notify
+                  (invalid
+                     "failed to prepare the approved plan: no approved \
+                      plan")) )
+  | _ -> None
+
+(* ---------- gateway_oauth_notifications.rs ---------- *)
+
+(* provider_status: Succeeded only when every session succeeded;
+   status_fields projects (status, error) for the changed
+   notification. *)
+type gateway_auth_status =
+  | Gateway_not_required
+  | Gateway_pending
+  | Gateway_succeeded
+  | Gateway_failed of string
+
+let gateway_provider_status statuses =
+  match statuses with
+  | [] -> None
+  | _ ->
+      if List.for_all (fun s -> s = Gateway_succeeded) statuses then
+        Some Gateway_succeeded
+      else if
+        List.exists
+          (function Gateway_failed _ -> true | _ -> false)
+          statuses
+      then
+        List.find_opt
+          (function Gateway_failed _ -> true | _ -> false)
+          statuses
+      else Some Gateway_pending
+
+let gateway_status_fields = function
+  | Gateway_not_required -> ("notRequired", None)
+  | Gateway_pending -> ("pending", None)
+  | Gateway_succeeded -> ("succeeded", None)
+  | Gateway_failed error -> ("failed", Some error)
+
+(* ---------- account_notifications.rs payload ---------- *)
+
+let account_login_completed_notification ~login_id ~success ~error =
+  ( "account/login/completed",
+    J.Object
+      [
+        ("loginId", J.opt_string login_id);
+        ("success", J.Bool success);
+        ("error", J.opt_string error);
+      ] )
+
+(* ---------- external_agent_migration/protocol.rs ---------- *)
+
+let external_detect_response items connectors =
+  J.Object [ ("items", J.Array items); ("connectors", J.Array connectors) ]
+
+let external_completed_notification ~import_id ~item_type_results =
+  ( "externalAgentConfig/import/completed",
+    J.Object
+      [
+        ("importId", J.String import_id);
+        ("itemTypeResults", J.Array item_type_results);
+      ] )
+
+(* ---------- thread_sample.rs registry ---------- *)
+
+(* SampleResponseRegistry: cancel marks the sample id; a late
+   generate_sample completion for a cancelled id is dropped with
+   "sample canceled". *)
+let sample_is_cancelled state sample_id =
+  Hashtbl.mem state.sample_cancels sample_id
+
+let sample_completion_error state sample_id =
+  if sample_is_cancelled state sample_id then Some "sample canceled"
+  else None
