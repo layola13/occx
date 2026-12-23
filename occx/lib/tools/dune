@@ -41,7 +41,8 @@
   codex_mcp_name_approval
   codex_shell_spawn_env
   codex_plugin_bundle
-  codex_tree_sitter)
+  codex_tree_sitter
+  codex_tree_sitter_grammar)
  (libraries unix)
  (foreign_stubs
   (language c)

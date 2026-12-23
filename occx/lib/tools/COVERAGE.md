@@ -1,5 +1,59 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Tree-sitter grammar round 7 (2026-12-23, transcription only, no
+network/tests): library 31,256 -> 33,464 lines .ml (+2,208),
+STUB markers stay 0, `dune build -j 2 occx/lib/tools` OK.
+One new module; generated LR tables / running the C parser
+remain host injection, observable grammar semantics here:
+- codex_tree_sitter_grammar.ml (2,208): tree-sitter core
+  0.25.10 + bash 0.25 + powershell =0.26.4 grammar semantics --
+  ABI/language-error contract, symbol classes, full named
+  node-type tables with fields/required/multiple + anonymous
+  token tables for both grammars, node-types schema validation
+  of a CST, external-scanner protocol (valid symbols,
+  advance/skip/mark_end, serialized state + 1024-byte cap),
+  bash scanner simulation (heredoc queue, delimiter decoding/
+  quoted flag, <<- tab strip, body scan + missing-delimiter
+  shape, expansion segmentation, _file_descriptor/_empty_value/
+  _concat), PowerShell lexical classification + string/backtick
+  decoding, GLR version forking/condense/cap + error-cost model
+  (skipped tree/char, missing tree, recovery) + recovery
+  decision (insert MISSING vs ERROR skip vs EOF closers),
+  ERROR/MISSING node semantics (has_error bottom-up, zero-width
+  missing, shape classification, per-grammar recovered-shape
+  examples), Point byte-column + InputEdit contract (codex
+  always old_tree=None), Node::to_sexp, full query language
+  beyond round 6 (quantifiers ?*+ with backtracking, anchors,
+  negated fields, supertype patterns, token wildcard,
+  eq?/not-eq?/any-of?/match?/is?/set! predicates with a regex
+  engine for match?, cursor byte-range/match-limit/ordering),
+  precedence tables, kind classification, and the codex
+  consumer gate matrix (word-only/literal/plain/powershell/
+  apply-patch/snapshot/dangerous: has_error and no-tree both
+  fail closed with per-consumer wording; unknown future kinds
+  fail closed by allowlist/name/query-nonmatch).
+  Provenance caveat: grammar crates are Cargo deps, not
+  vendored in ~/workspace/codex, so node-type/field tables are
+  transcribed from the grammar definitions cross-checked
+  against every kind/field string codex references locally;
+  byte-verification against the crates' node-types.json +
+  scanner.c external-token order (powershell especially) is
+  registered for after the no-network hard rule lifts.
+  ococ reuse: lib/shell_analysis.ml heredoc queue/quoted-
+  delimiter/opaque discipline as semantic reference (opencode
+  shapes not carried); CST model reused from Codex_tree_sitter.
+
+Registered long tail after round 7: host execution of the
+generated LR tables (real C grammars), node-types.json
+byte-verification, powershell external-scanner token list
+verification, tar/gzip codec + FS effects, git/npm process
+execution, bundle HTTP + signature verification, manifest
+full parse/resolve, command_migration rendering, remote
+catalog fetch, reconcile async orchestration, windows
+dangerous RULE predicates (sandbox line), powershell_parser.ps1
+test oracle (test-only upstream), shell_snapshot literal walk
+body.
+
 Bundle/tree-sitter round 6 (2026-12-23, transcription only, no
 network/tests): library 27,913 -> 31,256 lines .ml (+3,343),
 STUB markers stay 0, `dune build -j 2 occx/lib/tools` OK.
