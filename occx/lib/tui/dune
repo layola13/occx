@@ -46,7 +46,12 @@
   codex_app_state
   codex_misc_areas
   codex_medium_areas
-  codex_vim))
+  codex_vim
+  codex_app_longtail
+  codex_chatwidget_longtail
+  codex_bottom_longtail
+  codex_top_longtail
+  codex_misc_longtail))
 
 (executable
  (name codex_tui_selftest)

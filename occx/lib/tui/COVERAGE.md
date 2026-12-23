@@ -9,8 +9,8 @@ files excluded).
 | total .rs | 1529 |
 | upstream test files (golden source) | 589 |
 | non-test | 940 |
-| surface transcribed (types/constants/pure logic in a named occx module) | 770 |
-| stub-registered in `codex_inventory.ml` | 170 |
+| surface transcribed (types/constants/pure logic in a named occx module) | 936 |
+| stub-registered in `codex_inventory.ml` | 0 |
 
 Every file is classified in `codex_inventory.ml`
 (machine-generated manifest: path -> occx module -> status
@@ -285,3 +285,87 @@ Not verified (deferred by instruction): pty screen
 capture vs upstream binary, byte-exact rendering
 goldens, selftest run, login/dialogue flows, network
 behavior of flipped areas.
+
+## Long-tail round (2026-12-23 night, T7 continuation 2)
+
+Transcription only per user hard rule (19:36 CST, 12h: no
+online/network testing, no login/dialogue testing, no
+debugging, no pty capture). Only `occx/lib/tui/` touched;
+no git commit/push by this round.
+
+Result: inventory stub 170 -> 0. 166 flipped to surface
+(surface 770 -> 936), 4 misclassified
+`chatwidget/realtime_tests/{lifecycle,transcripts,
+speech_recovery,handoff_privacy}.rs` flipped to test
+(test 589 -> 593). 5 new modules, 14,820 lines; lib/tui
+now 51 .ml files, 34,761 lines incl. generated
+inventory/app_event. All 170 were >450-line files
+(~162k upstream lines), priority app > chatwidget > rest.
+
+New modules (upstream files covered):
+- codex_app_longtail (4,895): app/* 55, incl.
+  event_dispatch(+legacy), thread_routing, startup,
+  session_lifecycle, config_persistence, agents_overview*,
+  owned_transcript, background_requests, thread_events,
+  sidebar*, side*, dots/*, input, reconnect, root_view.
+- codex_chatwidget_longtail (2,573): chatwidget/* 31,
+  incl. realtime, plugin_catalog, status_surfaces,
+  user_messages, input_restore, plugins, streaming,
+  interaction, protocol, settings, rate_limits.
+- codex_bottom_longtail (1,699): bottom_pane/* 18, incl.
+  request_user_input/mod+render, mcp_server_elicitation,
+  app_link_view, hooks_browser_view, chat_composer/*.
+- codex_top_longtail (2,713): top-level 25 +
+  app_server_session{,.rs,/history,/models,/fs} 4, incl.
+  lib.rs, dynamic_tools{,_mcp}, terminal_hyperlinks,
+  debug_config, app_backtrack, multi_agents.
+- codex_misc_longtail (2,940): transcript_view 10,
+  pets/recap/ui_tree 3 each, config_panel/dot/
+  keymap_setup/terminal_capabilities 2 each,
+  clipboard_copy, external_agent_config_migration,
+  ide_context, markdown_render/math, pager_overlay, tui.
+
+Method (same surface definition as prior rounds): per
+upstream file, module doc, constants (319), enum variants
+(222 enums; state machines), struct fields (367 structs),
+function order (4,443; event-handling order), match-arm
+order (3,337; dispatch order, uncapped for app/
+chatwidget), AppEvent/KeyCode first-use order, UI wording
+verbatim (3,029 strings, capped 56/file). Plus
+hand-transcribed core semantics: app dispatch prelude +
+offline gate + thread-queue ready/pop +
+ignore_same_thread_resume + session presentation +
+startup phases; chatwidget realtime phase machine +
+bounds, title blink, marketplace labels/tabs, protocol/
+streaming order; bottom request-user-input focus/submit
++ elicitation approval values; top JSON-RPC codes, fork
+enums, lib.rs targets/timeouts.
+
+Remaining long tail: no stub-registered files. Depth
+still pending inside flipped areas (per surface
+definition): async wiring/event-dispatch bodies,
+app-server calls, ratatui Buffer painting, realtime
+WebRTC, elicitation form execution. Named STUB markers
+unchanged (5): app_event payload types/dispatch, MCP
+elicitation required-fields form, history-cell
+activity-group details, fuzzy-matcher scoring, full
+unicode-width table.
+
+ococ reuse (header-named, no dune dep per CONTRACT
+section 6): mini/mini_live/mini_service scrollback+
+footer+loop, tui_notty paint/events/OSC, tui_input
+editor/grapheme kernel, tui_dialog picker, permission.ml
+hybrid Once/Always/Reject interaction. Codex-surface
+semantics/wording transcribed new per lion criterion.
+
+Build: `dune build -j 2 occx/lib/tui/` could NOT run
+this round: OCaml/dune toolchain absent from this
+machine (apt layer gone, ~/workspace/lion-relay/opam-root
+missing; installing would need network, barred by the
+hard rule). Substitute sanity: scripted bracket/string/
+comment balance + duplicate-module check over the 5 new
+files, all clean; generated code uses only string-list
+literals (escapes only \" and \\). Parent/integrator
+should run the dune build where the toolchain exists.
+Not verified (deferred by instruction): pty capture,
+byte-exact goldens, selftest run, login/dialogue flows.
