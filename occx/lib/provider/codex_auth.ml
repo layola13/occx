@@ -1,0 +1,964 @@
+(* OCCX-012 auth v1.
+   Upstream: protocol/src/auth.rs (AuthMode, PlanType),
+   login/src/token_data.rs (TokenData, IdTokenInfo, JWT claims),
+   login/src/auth/storage.rs (AuthDotJson, $CODEX_HOME/auth.json),
+   login/src/auth/storage_file.rs (atomic replacement),
+   login/src/auth/manager.rs (login_with_api_key, logout, refresh
+   classification/messages, env vars, CLIENT_ID),
+   login/src/server.rs + login/src/oauth/{authorization,pkce}.rs
+   (browser authorize URL, ports), login/src/device_code_auth.rs
+   (device flow payloads/prompt), cli/src/login.rs (status/logout
+   wording, safe_format_key, stdin secret wording).
+   Reuse: ococ oauth_exec.ml/oauth_refresh.ml/auth_login.ml are the
+   mechanism reference (plan OCCX-012); no dune dependency on the
+   ococ main library in this first pass, transport is stubbed in
+   codex_transport.ml. Credentials are never logged here. *)
+
+module J = Codex_json
+module U = Codex_util
+
+(* ---------- constants, verbatim from upstream ---------- *)
+
+(* login/src/auth/manager.rs *)
+let client_id = "app_EMoamEEZ73f0CkXaXp7hrann"
+let client_id_override_env_var = "CODEX_APP_SERVER_LOGIN_CLIENT_ID"
+let openai_api_key_env_var = "OPENAI_API_KEY"
+let codex_api_key_env_var = "CODEX_API_KEY"
+let codex_access_token_env_var = "CODEX_ACCESS_TOKEN"
+let refresh_token_url = "https://auth.openai.com/oauth/token"
+let revoke_token_url = "https://auth.openai.com/oauth/revoke"
+let refresh_token_url_override_env_var = "CODEX_REFRESH_TOKEN_URL_OVERRIDE"
+let revoke_token_url_override_env_var = "CODEX_REVOKE_TOKEN_URL_OVERRIDE"
+let token_refresh_interval_days = 8
+let chatgpt_access_token_refresh_window_minutes = 5
+
+(* login/src/server.rs *)
+let default_issuer = "https://auth.openai.com"
+let default_port = 1455
+let fallback_port = 1457
+let authorize_scope =
+  "openid profile email offline_access api.connectors.read \
+   api.connectors.invoke"
+
+(* login/src/auth/default_client.rs *)
+let default_originator = "codex_cli_rs"
+let internal_originator_override_env_var = "CODEX_INTERNAL_ORIGINATOR_OVERRIDE"
+
+(* cli/src/login.rs wording *)
+let login_success_message = "Successfully logged in"
+let api_key_authentication_notice =
+  "Authentication is checked when you send a request."
+
+let chatgpt_login_disabled_message =
+  "ChatGPT login is disabled. Use API key login instead."
+
+let api_key_login_disabled_message =
+  "API key login is disabled. Use ChatGPT login instead."
+
+let access_token_login_disabled_message =
+  "Access token login is disabled. Use API key login instead."
+
+let oauth_client_id () =
+  match Sys.getenv_opt client_id_override_env_var with
+  | Some v when U.trim v <> "" -> v
+  | _ -> client_id
+
+let originator () =
+  match Sys.getenv_opt internal_originator_override_env_var with
+  | Some v when U.trim v <> "" -> v
+  | _ -> default_originator
+
+(* ---------- AuthMode (protocol/src/auth.rs) ---------- *)
+
+type auth_mode =
+  | Api_key
+  | Chatgpt
+  | Chatgpt_auth_tokens
+  | Headers
+  | Agent_identity
+  | Personal_access_token
+  | Bedrock_api_key
+  | Bedrock_access_keys
+
+let auth_mode_to_string = function
+  | Api_key -> "apikey"
+  | Chatgpt -> "chatgpt"
+  | Chatgpt_auth_tokens -> "chatgptAuthTokens"
+  | Headers -> "headers"
+  | Agent_identity -> "agentIdentity"
+  | Personal_access_token -> "personalAccessToken"
+  | Bedrock_api_key -> "bedrockApiKey"
+  | Bedrock_access_keys -> "bedrockAccessKeys"
+
+let auth_mode_of_string = function
+  | "apikey" -> Some Api_key
+  | "chatgpt" -> Some Chatgpt
+  | "chatgptAuthTokens" -> Some Chatgpt_auth_tokens
+  | "headers" -> Some Headers
+  | "agentIdentity" -> Some Agent_identity
+  | "personalAccessToken" -> Some Personal_access_token
+  | "bedrockApiKey" -> Some Bedrock_api_key
+  | "bedrockAccessKeys" -> Some Bedrock_access_keys
+  | _ -> None
+
+let has_chatgpt_account = function
+  | Chatgpt | Chatgpt_auth_tokens | Personal_access_token -> true
+  | Api_key | Headers | Agent_identity | Bedrock_api_key
+  | Bedrock_access_keys ->
+      false
+
+let uses_codex_backend = function
+  | Chatgpt | Chatgpt_auth_tokens | Headers | Agent_identity
+  | Personal_access_token ->
+      true
+  | Api_key | Bedrock_api_key | Bedrock_access_keys -> false
+
+(* ---------- PlanType / KnownPlan (protocol/src/auth.rs) ---------- *)
+
+type known_plan =
+  | Free
+  | Go
+  | Plus
+  | Pro
+  | Pro_lite
+  | Pro_max
+  | Team
+  | Self_serve_business_pro_lite
+  | Self_serve_business_usage_based
+  | Business
+  | Ent26
+  | Hc_consumption
+  | Law
+  | Fin_serv
+  | Enterprise_cbp_automation
+  | Enterprise_cbp_usage_based
+  | Enterprise
+  | Edu
+  | Edu_plus
+  | Edu_pro
+  | Sci
+  | Sci_plus
+
+type plan_type = Known of known_plan | Unknown of string
+
+let plan_type_of_raw raw =
+  match String.lowercase_ascii raw with
+  | "free" -> Known Free
+  | "go" -> Known Go
+  | "plus" -> Known Plus
+  | "pro" -> Known Pro
+  | "prolite" -> Known Pro_lite
+  | "promax" -> Known Pro_max
+  | "team" -> Known Team
+  | "self_serve_business_prolite" -> Known Self_serve_business_pro_lite
+  | "self_serve_business_usage_based" ->
+      Known Self_serve_business_usage_based
+  | "business" -> Known Business
+  | "ent26" -> Known Ent26
+  | "hc_consumption" -> Known Hc_consumption
+  | "law" -> Known Law
+  | "finserv" -> Known Fin_serv
+  | "enterprise_cbp_automation" -> Known Enterprise_cbp_automation
+  | "enterprise_cbp_usage_based" -> Known Enterprise_cbp_usage_based
+  | "enterprise" | "hc" -> Known Enterprise
+  | "education" | "edu" -> Known Edu
+  | "edu_plus" -> Known Edu_plus
+  | "edu_pro" -> Known Edu_pro
+  | "sci" -> Known Sci
+  | "sci_plus" -> Known Sci_plus
+  | _ -> Unknown raw
+
+let known_plan_display_name = function
+  | Free -> "Free"
+  | Go -> "Go"
+  | Plus -> "Plus"
+  | Pro -> "Pro (More)"
+  | Pro_lite -> "Pro"
+  | Pro_max -> "Pro (Max)"
+  | Team -> "Team"
+  | Self_serve_business_pro_lite -> "Self Serve Business ProLite"
+  | Self_serve_business_usage_based -> "Self Serve Business Usage Based"
+  | Business -> "Business"
+  | Ent26 -> "Enterprise"
+  | Enterprise_cbp_automation -> "Enterprise (Automation)"
+  | Enterprise_cbp_usage_based -> "Enterprise CBP Usage Based"
+  | Enterprise | Hc_consumption | Law | Fin_serv -> "Enterprise"
+  | Edu -> "Edu"
+  | Edu_plus -> "Edu Plus"
+  | Edu_pro -> "Edu Pro"
+  | Sci -> "Academic Researchers"
+  | Sci_plus -> "Academic Researchers Plus"
+
+let known_plan_raw_value = function
+  | Free -> "free"
+  | Go -> "go"
+  | Plus -> "plus"
+  | Pro -> "pro"
+  | Pro_lite -> "prolite"
+  | Pro_max -> "promax"
+  | Team -> "team"
+  | Self_serve_business_pro_lite -> "self_serve_business_prolite"
+  | Self_serve_business_usage_based -> "self_serve_business_usage_based"
+  | Business -> "business"
+  | Ent26 -> "ent26"
+  | Hc_consumption -> "hc_consumption"
+  | Law -> "law"
+  | Fin_serv -> "finserv"
+  | Enterprise_cbp_automation -> "enterprise_cbp_automation"
+  | Enterprise_cbp_usage_based -> "enterprise_cbp_usage_based"
+  | Enterprise -> "enterprise"
+  | Edu -> "edu"
+  | Edu_plus -> "edu_plus"
+  | Edu_pro -> "edu_pro"
+  | Sci -> "sci"
+  | Sci_plus -> "sci_plus"
+
+let known_plan_is_workspace_account = function
+  | Team | Self_serve_business_pro_lite | Self_serve_business_usage_based
+  | Business | Ent26 | Hc_consumption | Law | Fin_serv
+  | Enterprise_cbp_automation | Enterprise_cbp_usage_based | Enterprise
+  | Edu | Edu_plus | Edu_pro | Sci | Sci_plus ->
+      true
+  | Free | Go | Plus | Pro | Pro_lite | Pro_max -> false
+
+(* ---------- JWT claims (login/src/token_data.rs) ---------- *)
+
+type id_token_info = {
+  email : string option;
+  chatgpt_plan_type : plan_type option;
+  chatgpt_user_id : string option;
+  chatgpt_account_id : string option;
+  chatgpt_account_is_fedramp : bool;
+  raw_jwt : string;
+}
+
+let empty_id_token_info raw_jwt =
+  {
+    email = None;
+    chatgpt_plan_type = None;
+    chatgpt_user_id = None;
+    chatgpt_account_id = None;
+    chatgpt_account_is_fedramp = false;
+    raw_jwt;
+  }
+
+let decode_jwt_payload jwt =
+  match String.split_on_char '.' jwt with
+  | [ h; p; s ] when h <> "" && p <> "" && s <> "" -> (
+      match U.base64url_decode p with
+      | Error e -> Error e
+      | Ok bytes -> J.of_string bytes)
+  | _ -> Error "invalid ID token format"
+
+let parse_chatgpt_jwt_claims jwt =
+  match decode_jwt_payload jwt with
+  | Error e -> Error e
+  | Ok claims ->
+      let email =
+        match J.get_string "email" claims with
+        | Some _ as e -> e
+        | None -> (
+            match J.get "https://api.openai.com/profile" claims with
+            | Some profile -> J.get_string "email" profile
+            | None -> None)
+      in
+      (match J.get "https://api.openai.com/auth" claims with
+      | Some auth ->
+          Ok
+            {
+              email;
+              raw_jwt = jwt;
+              chatgpt_plan_type =
+                Option.map plan_type_of_raw
+                  (J.get_string "chatgpt_plan_type" auth);
+              chatgpt_user_id =
+                (match J.get_string "chatgpt_user_id" auth with
+                | Some _ as u -> u
+                | None -> J.get_string "user_id" auth);
+              chatgpt_account_id = J.get_string "chatgpt_account_id" auth;
+              chatgpt_account_is_fedramp =
+                Option.value
+                  (J.get_bool "chatgpt_account_is_fedramp" auth)
+                  ~default:false;
+            }
+      | None -> Ok { (empty_id_token_info jwt) with email })
+
+let parse_jwt_expiration jwt =
+  match decode_jwt_payload jwt with
+  | Error e -> Error e
+  | Ok claims -> Ok (J.get_int64 "exp" claims)
+
+let id_token_plan_display info =
+  Option.map
+    (function
+      | Known plan -> known_plan_display_name plan | Unknown s -> s)
+    info.chatgpt_plan_type
+
+let id_token_plan_raw info =
+  Option.map
+    (function Known plan -> known_plan_raw_value plan | Unknown s -> s)
+    info.chatgpt_plan_type
+
+let id_token_is_workspace_account info =
+  match info.chatgpt_plan_type with
+  | Some (Known plan) -> known_plan_is_workspace_account plan
+  | _ -> false
+
+(* ---------- TokenData / AuthDotJson ---------- *)
+
+type account_oauth_provenance = { issuer : string; client_id : string }
+
+type token_data = {
+  id_token : id_token_info;
+  access_token : string;
+  refresh_token : string;
+  oauth_provenance : account_oauth_provenance option;
+  login_owner_id : string option;
+  account_id : string option;
+}
+
+type bedrock_api_key_auth = { api_key : string; region : string }
+
+type bedrock_access_keys_auth = {
+  access_key_id : string;
+  secret_access_key : string;
+  session_token : string option;
+}
+
+(* Expected structure for $CODEX_HOME/auth.json
+   (login/src/auth/storage.rs AuthDotJson). agent_identity is kept
+   as raw JSON: its two shapes (Jwt string / Record) belong to the
+   agent-identity surface, P2 per ALIGNMENT 8-6. *)
+type auth_dot_json = {
+  auth_mode : auth_mode option;
+  openai_api_key : string option;
+  tokens : token_data option;
+  last_refresh : float option; (* epoch seconds, RFC 3339 on disk *)
+  agent_identity : J.t option;
+  personal_access_token : string option;
+  bedrock_api_key : bedrock_api_key_auth option;
+  bedrock_access_keys : bedrock_access_keys_auth option;
+}
+
+let empty_auth =
+  {
+    auth_mode = None;
+    openai_api_key = None;
+    tokens = None;
+    last_refresh = None;
+    agent_identity = None;
+    personal_access_token = None;
+    bedrock_api_key = None;
+    bedrock_access_keys = None;
+  }
+
+let token_data_to_json t =
+  let fields =
+    [
+      ("id_token", J.str t.id_token.raw_jwt);
+      ("access_token", J.str t.access_token);
+      ("refresh_token", J.str t.refresh_token);
+    ]
+  in
+  let fields =
+    match t.oauth_provenance with
+    | Some p ->
+        fields
+        @ [
+            ( "oauth_provenance",
+              J.obj
+                [ ("issuer", J.str p.issuer); ("client_id", J.str p.client_id) ]
+            );
+          ]
+    | None -> fields
+  in
+  let fields =
+    match t.login_owner_id with
+    | Some id -> fields @ [ ("login_owner_id", J.str id) ]
+    | None -> fields
+  in
+  let fields =
+    fields
+    @ [
+        ( "account_id",
+          match t.account_id with Some id -> J.str id | None -> J.null );
+      ]
+  in
+  J.obj fields
+
+let token_data_of_json j =
+  match
+    ( J.get_string "id_token" j,
+      J.get_string "access_token" j,
+      J.get_string "refresh_token" j )
+  with
+  | Some id_jwt, Some access_token, Some refresh_token -> (
+      match parse_chatgpt_jwt_claims id_jwt with
+      | Error e -> Error e
+      | Ok id_token ->
+          Ok
+            {
+              id_token;
+              access_token;
+              refresh_token;
+              oauth_provenance =
+                (match J.get "oauth_provenance" j with
+                | Some p -> (
+                    match (J.get_string "issuer" p, J.get_string "client_id" p)
+                    with
+                    | Some issuer, Some client_id -> Some { issuer; client_id }
+                    | _ -> None)
+                | None -> None);
+              login_owner_id = J.get_string "login_owner_id" j;
+              account_id = J.get_string "account_id" j;
+            })
+  | _ -> Error "auth.json tokens missing id_token/access_token/refresh_token"
+
+let auth_dot_json_to_json a =
+  let fields = [] in
+  let fields =
+    match a.auth_mode with
+    | Some mode -> fields @ [ ("auth_mode", J.str (auth_mode_to_string mode)) ]
+    | None -> fields
+  in
+  let fields =
+    fields
+    @ [
+        ( "OPENAI_API_KEY",
+          match a.openai_api_key with Some k -> J.str k | None -> J.null );
+      ]
+  in
+  let fields =
+    match a.tokens with
+    | Some t -> fields @ [ ("tokens", token_data_to_json t) ]
+    | None -> fields
+  in
+  let fields =
+    match a.last_refresh with
+    | Some ts -> fields @ [ ("last_refresh", J.str (U.rfc3339_of_epoch ts)) ]
+    | None -> fields
+  in
+  let fields =
+    match a.agent_identity with
+    | Some v -> fields @ [ ("agent_identity", v) ]
+    | None -> fields
+  in
+  let fields =
+    match a.personal_access_token with
+    | Some v -> fields @ [ ("personal_access_token", J.str v) ]
+    | None -> fields
+  in
+  let fields =
+    match a.bedrock_api_key with
+    | Some b ->
+        fields
+        @ [
+            ( "bedrock_api_key",
+              J.obj
+                [ ("api_key", J.str b.api_key); ("region", J.str b.region) ]
+            );
+          ]
+    | None -> fields
+  in
+  let fields =
+    match a.bedrock_access_keys with
+    | Some b ->
+        let inner =
+          [
+            ("access_key_id", J.str b.access_key_id);
+            ("secret_access_key", J.str b.secret_access_key);
+          ]
+        in
+        let inner =
+          match b.session_token with
+          | Some t -> inner @ [ ("session_token", J.str t) ]
+          | None -> inner
+        in
+        fields @ [ ("bedrock_access_keys", J.obj inner) ]
+    | None -> fields
+  in
+  J.obj fields
+
+let auth_dot_json_of_json j =
+  let tokens =
+    match J.get "tokens" j with
+    | None | Some J.Null -> Ok None
+    | Some t -> (
+        match token_data_of_json t with
+        | Ok t -> Ok (Some t)
+        | Error e -> Error e)
+  in
+  match tokens with
+  | Error e -> Error e
+  | Ok tokens ->
+      Ok
+        {
+          auth_mode =
+            Option.bind (J.get_string "auth_mode" j) auth_mode_of_string;
+          openai_api_key = J.get_string "OPENAI_API_KEY" j;
+          tokens;
+          last_refresh =
+            Option.bind (J.get_string "last_refresh" j) U.epoch_of_rfc3339;
+          agent_identity =
+            (match J.get "agent_identity" j with
+            | Some J.Null -> None
+            | other -> other);
+          personal_access_token = J.get_string "personal_access_token" j;
+          bedrock_api_key =
+            (match J.get "bedrock_api_key" j with
+            | Some b -> (
+                match (J.get_string "api_key" b, J.get_string "region" b) with
+                | Some api_key, Some region -> Some { api_key; region }
+                | _ -> None)
+            | None -> None);
+          bedrock_access_keys =
+            (match J.get "bedrock_access_keys" j with
+            | Some b -> (
+                match
+                  ( J.get_string "access_key_id" b,
+                    J.get_string "secret_access_key" b )
+                with
+                | Some access_key_id, Some secret_access_key ->
+                    Some
+                      {
+                        access_key_id;
+                        secret_access_key;
+                        session_token = J.get_string "session_token" b;
+                      }
+                | _ -> None)
+            | None -> None);
+        }
+
+(* Effective mode when auth_mode is absent in an old auth.json:
+   upstream derives it from the material present (manager.rs
+   CodexAuth construction). API key wins only when no tokens. *)
+let effective_auth_mode a =
+  match a.auth_mode with
+  | Some _ as m -> m
+  | None ->
+      if a.tokens <> None then Some Chatgpt
+      else if a.openai_api_key <> None then Some Api_key
+      else if a.personal_access_token <> None then Some Personal_access_token
+      else if a.bedrock_api_key <> None then Some Bedrock_api_key
+      else if a.bedrock_access_keys <> None then Some Bedrock_access_keys
+      else if a.agent_identity <> None then Some Agent_identity
+      else None
+
+(* ---------- auth.json file storage ----------
+   File mode only in v1; keyring is P1 (ALIGNMENT 8-6,
+   OCCX-026). Atomic replace via temp file in the same directory,
+   0600, mirroring login/src/auth/storage_file.rs (prefix ".auth-")
+   and the 0600 plan requirement (OCCX-012). *)
+
+let auth_json_path codex_home = Filename.concat codex_home "auth.json"
+
+let ensure_dir path =
+  if not (Sys.file_exists path) then Unix.mkdir path 0o700
+
+let save_auth_file codex_home auth =
+  try
+    ensure_dir codex_home;
+    let path = auth_json_path codex_home in
+    let tmp =
+      Filename.concat codex_home
+        (Printf.sprintf ".auth-%d-%s" (Unix.getpid ())
+           (U.base64url_encode (U.random_bytes 6)))
+    in
+    let fd =
+      Unix.openfile tmp [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_EXCL ] 0o600
+    in
+    let body = J.to_string_pretty (auth_dot_json_to_json auth) ^ "\n" in
+    let written = Unix.write_substring fd body 0 (String.length body) in
+    Unix.close fd;
+    if written <> String.length body then begin
+      (try Unix.unlink tmp with _ -> ());
+      Error "short write to auth.json"
+    end
+    else begin
+      Unix.rename tmp path;
+      Unix.chmod path 0o600;
+      Ok ()
+    end
+  with Unix.Unix_error (e, _, _) -> Error (Unix.error_message e)
+
+let load_auth_file codex_home =
+  let path = auth_json_path codex_home in
+  if not (Sys.file_exists path) then Ok None
+  else
+    try
+      let ic = open_in_bin path in
+      let body = really_input_string ic (in_channel_length ic) in
+      close_in ic;
+      match J.of_string body with
+      | Error e -> Error e
+      | Ok j -> (
+          match auth_dot_json_of_json j with
+          | Ok a -> Ok (Some a)
+          | Error e -> Error e)
+    with Sys_error e -> Error e
+
+(* login_with_api_key (manager.rs): stores only the API key. *)
+let login_with_api_key codex_home api_key =
+  save_auth_file codex_home
+    { empty_auth with auth_mode = Some Api_key; openai_api_key = Some api_key }
+
+(* logout, file store (manager.rs logout/logout_store): returns
+   whether anything was removed. Token revocation over the network
+   is in codex_transport (STUB). *)
+let logout_file codex_home =
+  let path = auth_json_path codex_home in
+  if not (Sys.file_exists codex_home) then Ok false
+  else if Sys.file_exists path then begin
+    Unix.unlink path;
+    Ok true
+  end
+  else Ok false
+
+let read_openai_api_key_from_env () =
+  match Sys.getenv_opt openai_api_key_env_var with
+  | Some v when U.trim v <> "" -> Some (U.trim v)
+  | _ -> None
+
+let read_codex_access_token_from_env () =
+  match Sys.getenv_opt codex_access_token_env_var with
+  | Some v when U.trim v <> "" -> Some (U.trim v)
+  | _ -> None
+
+(* ---------- login status / logout wording (cli/src/login.rs) ---------- *)
+
+(* safe_format_key *)
+let safe_format_key key =
+  let is_ascii = String.for_all (fun c -> Char.code c < 128) key in
+  if String.length key <= 13 || not is_ascii then "***"
+  else
+    String.sub key 0 8 ^ "***"
+    ^ String.sub key (String.length key - 5) 5
+
+type login_status = { lines : string list; exit_code : int }
+
+(* Pure core of run_login_status for a loaded auth (or None).
+   Headers mode is unreachable from storage upstream. *)
+let login_status_of_auth = function
+  | None -> { lines = [ "Not logged in" ]; exit_code = 1 }
+  | Some auth -> (
+      match effective_auth_mode auth with
+      | Some Api_key -> (
+          match auth.openai_api_key with
+          | Some key ->
+              {
+                lines =
+                  [
+                    Printf.sprintf "API key configured - %s"
+                      (safe_format_key key);
+                    api_key_authentication_notice;
+                  ];
+                exit_code = 0;
+              }
+          | None ->
+              {
+                lines = [ "Unexpected error retrieving API key: no API key" ];
+                exit_code = 1;
+              })
+      | Some (Chatgpt | Chatgpt_auth_tokens) ->
+          { lines = [ "Logged in using ChatGPT" ]; exit_code = 0 }
+      | Some Agent_identity ->
+          { lines = [ "Logged in using access token" ]; exit_code = 0 }
+      | Some Personal_access_token ->
+          {
+            lines = [ "Logged in using personal access token" ];
+            exit_code = 0;
+          }
+      | Some Bedrock_api_key ->
+          {
+            lines = [ "Logged in using Amazon Bedrock API key" ];
+            exit_code = 0;
+          }
+      | Some Bedrock_access_keys ->
+          {
+            lines = [ "Logged in using Amazon Bedrock AWS access keys" ];
+            exit_code = 0;
+          }
+      | Some Headers | None -> { lines = [ "Not logged in" ]; exit_code = 1 })
+
+let logout_message removed =
+  if removed then "Successfully logged out" else "Not logged in"
+
+(* read_stdin_secret wording (cli/src/login.rs) *)
+let with_api_key_terminal_message =
+  "--with-api-key expects the API key on stdin. Try piping it, e.g. \
+   `printenv OPENAI_API_KEY | codex login --with-api-key`."
+
+let reading_api_key_message = "Reading API key from stdin..."
+let no_api_key_message = "No API key provided via stdin."
+
+let with_access_token_terminal_message =
+  "--with-access-token expects the access token on stdin. Try piping \
+   it, e.g. `printenv CODEX_ACCESS_TOKEN | codex login \
+   --with-access-token`."
+
+let reading_access_token_message = "Reading access token from stdin..."
+let no_access_token_message = "No access token provided via stdin."
+
+let api_key_saved_message =
+  "API key saved. " ^ api_key_authentication_notice
+
+(* print_login_server_start (cli/src/login.rs) *)
+let login_server_start_message ~port ~auth_url =
+  Printf.sprintf
+    "Starting local login server on http://localhost:%d.\n\
+     If your browser did not open, navigate to this URL to \
+     authenticate:\n\n\
+     %s\n\n\
+     On a remote or headless machine? Use `codex login --device-auth` \
+     instead."
+    port auth_url
+
+(* ---------- PKCE + authorize URL ----------
+   login/src/oauth/pkce.rs, authorization.rs, server.rs
+   build_authorize_url. The local callback server itself is a
+   STUB in codex_transport.ml. *)
+
+type pkce_codes = { code_verifier : string; code_challenge : string }
+
+let generate_pkce () =
+  (* Verifier: URL-safe base64 without padding of 64 random bytes;
+     challenge: BASE64URL(SHA256(verifier)) without padding. *)
+  let code_verifier = U.base64url_encode (U.random_bytes 64) in
+  let code_challenge =
+    U.base64url_encode (U.sha256 code_verifier)
+  in
+  { code_verifier; code_challenge }
+
+let pkce_of_verifier code_verifier =
+  {
+    code_verifier;
+    code_challenge = U.base64url_encode (U.sha256 code_verifier);
+  }
+
+(* generate_state: 32 random bytes, base64url no padding *)
+let generate_state () = U.base64url_encode (U.random_bytes 32)
+
+let build_authorize_url ~issuer ~client_id ~redirect_uri ~pkce ~state
+    ?forced_chatgpt_workspace_ids ?originator_value () =
+  let originator_value =
+    Option.value originator_value ~default:(originator ())
+  in
+  let extra =
+    [
+      ("id_token_add_organizations", "true");
+      ("codex_cli_simplified_flow", "true");
+      ("originator", originator_value);
+    ]
+  in
+  let extra =
+    match forced_chatgpt_workspace_ids with
+    | Some ids -> extra @ [ ("allowed_workspace_id", String.concat "," ids) ]
+    | None -> extra
+  in
+  let params =
+    [
+      ("response_type", "code");
+      ("client_id", client_id);
+      ("redirect_uri", redirect_uri);
+      ("code_challenge", pkce.code_challenge);
+      ("code_challenge_method", "S256");
+      ("state", state);
+      ("scope", authorize_scope);
+    ]
+    @ extra
+  in
+  Printf.sprintf "%s/oauth/authorize?%s"
+    (U.trim_end_matches '/' issuer)
+    (U.encode_query params)
+
+let redirect_uri_for_port port =
+  Printf.sprintf "http://127.0.0.1:%d/auth/callback" port
+
+(* Callback validation (authorization.rs CallbackParameters::validate):
+   state is checked before accepting a code or provider error. *)
+type callback_error =
+  | State_mismatch
+  | Provider_error of { code : string; description : string option }
+  | Missing_code
+
+let validate_callback ~expected_state params =
+  let get k = List.assoc_opt k params in
+  if get "state" <> Some expected_state then Error State_mismatch
+  else
+    match get "error" with
+    | Some code ->
+        Error (Provider_error { code; description = get "error_description" })
+    | None -> (
+        match get "code" with
+        | Some code when code <> "" -> Ok code
+        | _ -> Error Missing_code)
+
+(* ensure_workspace_allowed wording (login/src/server.rs) *)
+let workspace_not_allowed_message =
+  "This account is not currently authorized to use Codex in this \
+   workspace."
+
+let ensure_workspace_allowed forced_ids id_token =
+  match forced_ids with
+  | None | Some [] -> Ok ()
+  | Some ids -> (
+      match id_token.chatgpt_account_id with
+      | Some account when List.mem account ids -> Ok ()
+      | _ -> Error workspace_not_allowed_message)
+
+(* Token exchange / refresh request bodies. Exchange is form
+   encoded (TokenEncoding::Form, server.rs); refresh is JSON
+   (TokenEncoding::Json, manager.rs request_chatgpt_token_refresh,
+   45s timeout). Sending them is codex_transport (STUB). *)
+let token_exchange_form ~client_id ~redirect_uri ~pkce ~code =
+  U.encode_query
+    [
+      ("grant_type", "authorization_code");
+      ("code", code);
+      ("redirect_uri", redirect_uri);
+      ("client_id", client_id);
+      ("code_verifier", pkce.code_verifier);
+    ]
+
+let token_endpoint_of_issuer issuer =
+  U.trim_end_matches '/' issuer ^ "/oauth/token"
+
+let refresh_request_json ~client_id ~refresh_token =
+  J.obj
+    [
+      ("client_id", J.str client_id);
+      ("grant_type", J.str "refresh_token");
+      ("refresh_token", J.str refresh_token);
+    ]
+
+let refresh_token_endpoint provenance =
+  match Sys.getenv_opt refresh_token_url_override_env_var with
+  | Some url -> url
+  | None -> (
+      match provenance with
+      | Some p -> token_endpoint_of_issuer p.issuer
+      | None -> refresh_token_url)
+
+(* ---------- refresh classification (manager.rs) ---------- *)
+
+type refresh_failed_reason = Expired | Exhausted | Revoked | Other
+
+let refresh_expired_message =
+  "Your access token could not be refreshed because your refresh \
+   token has expired. Please log out and sign in again."
+
+let refresh_reused_message =
+  "Your access token could not be refreshed because your refresh \
+   token was already used. Please log out and sign in again."
+
+let refresh_invalidated_message =
+  "Your access token could not be refreshed because your refresh \
+   token was revoked. Please log out and sign in again."
+
+let refresh_unknown_message =
+  "Your access token could not be refreshed. Please log out and \
+   sign in again."
+
+let refresh_account_mismatch_message =
+  "Your access token could not be refreshed because you have since \
+   logged out or signed in to another account. Please sign in again."
+
+type refresh_failed = { reason : refresh_failed_reason; message : string }
+
+let classify_refresh_token_failure ~code ~is_invalid_grant_bad_request =
+  ignore is_invalid_grant_bad_request;
+  let reason =
+    match Option.map String.lowercase_ascii code with
+    | Some "refresh_token_expired" -> Expired
+    | Some "refresh_token_reused" -> Exhausted
+    | Some "refresh_token_invalidated" -> Revoked
+    | _ -> Other
+  in
+  let message =
+    match reason with
+    | Expired -> refresh_expired_message
+    | Exhausted -> refresh_reused_message
+    | Revoked -> refresh_invalidated_message
+    | Other -> refresh_unknown_message
+  in
+  { reason; message }
+
+type refresh_reason = Proactive_expiry | Scheduled | Unauthorized_401
+
+(* proactive_refresh_reason (manager.rs): refresh when the access
+   token expires within 5 minutes, else when last_refresh is older
+   than 8 days. *)
+let proactive_refresh_reason ~now auth =
+  match auth.tokens with
+  | None -> None
+  | Some tokens -> (
+      match parse_jwt_expiration tokens.access_token with
+      | Ok (Some exp) ->
+          if
+            Int64.to_float exp
+            <= now
+               +. float_of_int
+                    (chatgpt_access_token_refresh_window_minutes * 60)
+          then Some Proactive_expiry
+          else None
+      | _ -> (
+          match auth.last_refresh with
+          | Some last
+            when last
+                 < now
+                   -. float_of_int (token_refresh_interval_days * 86400) ->
+              Some Scheduled
+          | _ -> None))
+
+(* ---------- device code flow (login/src/device_code_auth.rs) ----------
+   Payloads, endpoints and prompt verbatim; polling transport is
+   codex_transport (STUB). *)
+
+type device_code = {
+  verification_url : string;
+  user_code : string;
+  device_auth_id : string;
+  interval : int;
+}
+
+let device_api_base_url issuer =
+  U.trim_end_matches '/' issuer ^ "/api/accounts"
+
+let device_usercode_url issuer = device_api_base_url issuer ^ "/deviceauth/usercode"
+let device_token_url issuer = device_api_base_url issuer ^ "/deviceauth/token"
+let device_verification_url issuer =
+  U.trim_end_matches '/' issuer ^ "/codex/device"
+
+let device_redirect_uri issuer =
+  U.trim_end_matches '/' issuer ^ "/deviceauth/callback"
+
+let device_usercode_request_json ~client_id =
+  J.obj [ ("client_id", J.str client_id) ]
+
+let device_token_poll_request_json ~device_auth_id ~user_code =
+  J.obj
+    [
+      ("device_auth_id", J.str device_auth_id);
+      ("user_code", J.str user_code);
+    ]
+
+let device_code_not_enabled_message =
+  "device code login is not enabled for this Codex server. Use the \
+   browser login or verify the server URL."
+
+let device_auth_timeout_message = "device auth timed out after 15 minutes"
+let device_auth_max_wait_seconds = 15 * 60
+
+let device_code_prompt ~version ~verification_url ~code =
+  let ansi_blue = "\x1b[94m" and ansi_gray = "\x1b[90m" and ansi_reset = "\x1b[0m" in
+  Printf.sprintf
+    "\nWelcome to Codex [v%s%s%s]\n%sOpenAI's command-line coding \
+     agent%s\n\nFollow these steps to sign in with ChatGPT using \
+     device code authorization:\n\n1. Open this link in your browser \
+     and sign in to your account\n   %s%s%s\n\n2. Enter this one-time \
+     code %s(expires in 15 minutes)%s\n   %s%s%s\n\n%sContinue only if \
+     you started this login in Codex. If a website or another person \
+     gave you this code, cancel.%s\n"
+    ansi_gray version ansi_reset ansi_gray ansi_reset ansi_blue
+    verification_url ansi_reset ansi_gray ansi_reset ansi_blue code
+    ansi_reset ansi_gray ansi_reset

@@ -11,3 +11,6 @@ module Config_loader = Codex_config.Codex_config_loader
 
 module Protocol_rollout = Codex_protocol.Codex_rollout
 module Protocol_types = Codex_protocol.Codex_protocol_types
+
+module Provider_responses = Codex_provider.Codex_responses
+module Provider_auth = Codex_provider.Codex_auth

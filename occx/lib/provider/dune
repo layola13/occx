@@ -1,0 +1,18 @@
+(library
+ (name codex_provider)
+ (libraries unix)
+ (modules
+  codex_json
+  codex_util
+  codex_auth
+  codex_models_data
+  codex_models
+  codex_api_error
+  codex_responses
+  codex_sse
+  codex_transport))
+
+(executable
+ (name codex_provider_selftest)
+ (libraries codex_provider)
+ (modules codex_provider_selftest))

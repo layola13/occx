@@ -1,0 +1,351 @@
+(* Minimal JSON value, parser and printer (stdlib only).
+   Upstream equivalent: serde_json::Value as used across codex-api,
+   login and models-manager. First pass carries its own copy instead
+   of depending on the ococ main library (lib/json.ml, 857 lines,
+   is the reuse candidate once occx links ococ modules; see
+   ALIGNMENT decision 8-10). Object field order is preserved,
+   which the Responses request body relies on (codex-api/src/
+   common.rs: "serde serializes struct fields in declaration
+   order"). Numbers keep their raw spelling. *)
+
+type t =
+  | Null
+  | Bool of bool
+  | Num of string
+  | Str of string
+  | Arr of t list
+  | Obj of (string * t) list
+
+let null = Null
+let bool b = Bool b
+let str s = Str s
+let int i = Num (string_of_int i)
+let int64 i = Num (Int64.to_string i)
+let float f =
+  if f = Float.floor f && Float.abs f < 9.007199254740992e15 then
+    Num (Printf.sprintf "%.0f" f)
+  else Num (Printf.sprintf "%.17g" f)
+
+let arr xs = Arr xs
+let obj fields = Obj fields
+
+let get key = function
+  | Obj fields -> List.assoc_opt key fields
+  | _ -> None
+
+let get_string key j =
+  match get key j with Some (Str s) -> Some s | _ -> None
+
+let get_bool key j =
+  match get key j with Some (Bool b) -> Some b | _ -> None
+
+let get_int key j =
+  match get key j with
+  | Some (Num n) -> int_of_string_opt n
+  | _ -> None
+
+let get_int64 key j =
+  match get key j with
+  | Some (Num n) -> Int64.of_string_opt n
+  | _ -> None
+
+let get_list key j =
+  match get key j with Some (Arr xs) -> Some xs | _ -> None
+
+let as_string = function Str s -> Some s | _ -> None
+let as_list = function Arr xs -> Some xs | _ -> None
+
+(* ---------- printer ---------- *)
+
+let escape_into buf s =
+  Buffer.add_char buf '"';
+  String.iter
+    (fun c ->
+      match c with
+      | '"' -> Buffer.add_string buf "\\\""
+      | '\\' -> Buffer.add_string buf "\\\\"
+      | '\n' -> Buffer.add_string buf "\\n"
+      | '\r' -> Buffer.add_string buf "\\r"
+      | '\t' -> Buffer.add_string buf "\\t"
+      | '\b' -> Buffer.add_string buf "\\b"
+      | '\012' -> Buffer.add_string buf "\\f"
+      | c when Char.code c < 0x20 ->
+          Buffer.add_string buf (Printf.sprintf "\\u%04x" (Char.code c))
+      | c -> Buffer.add_char buf c)
+    s;
+  Buffer.add_char buf '"'
+
+let rec print_into buf = function
+  | Null -> Buffer.add_string buf "null"
+  | Bool b -> Buffer.add_string buf (if b then "true" else "false")
+  | Num n -> Buffer.add_string buf n
+  | Str s -> escape_into buf s
+  | Arr xs ->
+      Buffer.add_char buf '[';
+      List.iteri
+        (fun i x ->
+          if i > 0 then Buffer.add_char buf ',';
+          print_into buf x)
+        xs;
+      Buffer.add_char buf ']'
+  | Obj fields ->
+      Buffer.add_char buf '{';
+      List.iteri
+        (fun i (k, v) ->
+          if i > 0 then Buffer.add_char buf ',';
+          escape_into buf k;
+          Buffer.add_char buf ':';
+          print_into buf v)
+        fields;
+      Buffer.add_char buf '}'
+
+let to_string j =
+  let buf = Buffer.create 256 in
+  print_into buf j;
+  Buffer.contents buf
+
+(* Pretty printer, 2-space indent, matching serde_json::to_string_pretty
+   closely enough for auth.json / models_cache.json on disk. *)
+let to_string_pretty j =
+  let buf = Buffer.create 1024 in
+  let indent n = Buffer.add_string buf (String.make (n * 2) ' ') in
+  let rec go depth = function
+    | Arr [] -> Buffer.add_string buf "[]"
+    | Obj [] -> Buffer.add_string buf "{}"
+    | Arr xs ->
+        Buffer.add_string buf "[\n";
+        List.iteri
+          (fun i x ->
+            if i > 0 then Buffer.add_string buf ",\n";
+            indent (depth + 1);
+            go (depth + 1) x)
+          xs;
+        Buffer.add_char buf '\n';
+        indent depth;
+        Buffer.add_char buf ']'
+    | Obj fields ->
+        Buffer.add_string buf "{\n";
+        List.iteri
+          (fun i (k, v) ->
+            if i > 0 then Buffer.add_string buf ",\n";
+            indent (depth + 1);
+            escape_into buf k;
+            Buffer.add_string buf ": ";
+            go (depth + 1) v)
+          fields;
+        Buffer.add_char buf '\n';
+        indent depth;
+        Buffer.add_char buf '}'
+    | scalar -> print_into buf scalar
+  in
+  go 0 j;
+  Buffer.contents buf
+
+(* ---------- parser ---------- *)
+
+exception Parse_error of string
+
+type parser = { s : string; mutable pos : int }
+
+let peek p =
+  if p.pos < String.length p.s then Some p.s.[p.pos] else None
+
+let skip_ws p =
+  while
+    p.pos < String.length p.s
+    &&
+    match p.s.[p.pos] with ' ' | '\t' | '\n' | '\r' -> true | _ -> false
+  do
+    p.pos <- p.pos + 1
+  done
+
+let expect p c =
+  skip_ws p;
+  match peek p with
+  | Some c' when c' = c -> p.pos <- p.pos + 1
+  | _ ->
+      raise
+        (Parse_error
+           (Printf.sprintf "expected %c at byte %d" c p.pos))
+
+let utf8_encode buf cp =
+  if cp < 0x80 then Buffer.add_char buf (Char.chr cp)
+  else if cp < 0x800 then begin
+    Buffer.add_char buf (Char.chr (0xC0 lor (cp lsr 6)));
+    Buffer.add_char buf (Char.chr (0x80 lor (cp land 0x3F)))
+  end
+  else if cp < 0x10000 then begin
+    Buffer.add_char buf (Char.chr (0xE0 lor (cp lsr 12)));
+    Buffer.add_char buf (Char.chr (0x80 lor ((cp lsr 6) land 0x3F)));
+    Buffer.add_char buf (Char.chr (0x80 lor (cp land 0x3F)))
+  end
+  else begin
+    Buffer.add_char buf (Char.chr (0xF0 lor (cp lsr 18)));
+    Buffer.add_char buf (Char.chr (0x80 lor ((cp lsr 12) land 0x3F)));
+    Buffer.add_char buf (Char.chr (0x80 lor ((cp lsr 6) land 0x3F)));
+    Buffer.add_char buf (Char.chr (0x80 lor (cp land 0x3F)))
+  end
+
+let parse_hex4 p =
+  if p.pos + 4 > String.length p.s then
+    raise (Parse_error "truncated \\u escape");
+  let v = int_of_string_opt ("0x" ^ String.sub p.s p.pos 4) in
+  match v with
+  | Some v ->
+      p.pos <- p.pos + 4;
+      v
+  | None -> raise (Parse_error "invalid \\u escape")
+
+let parse_string p =
+  expect p '"';
+  let buf = Buffer.create 64 in
+  let rec loop () =
+    if p.pos >= String.length p.s then
+      raise (Parse_error "unterminated string");
+    match p.s.[p.pos] with
+    | '"' -> p.pos <- p.pos + 1
+    | '\\' ->
+        p.pos <- p.pos + 1;
+        if p.pos >= String.length p.s then
+          raise (Parse_error "unterminated escape");
+        (match p.s.[p.pos] with
+        | '"' -> Buffer.add_char buf '"'
+        | '\\' -> Buffer.add_char buf '\\'
+        | '/' -> Buffer.add_char buf '/'
+        | 'b' -> Buffer.add_char buf '\b'
+        | 'f' -> Buffer.add_char buf '\012'
+        | 'n' -> Buffer.add_char buf '\n'
+        | 'r' -> Buffer.add_char buf '\r'
+        | 't' -> Buffer.add_char buf '\t'
+        | 'u' ->
+            p.pos <- p.pos + 1;
+            let cp = parse_hex4 p in
+            if cp >= 0xD800 && cp <= 0xDBFF then begin
+              (* surrogate pair *)
+              if
+                p.pos + 6 <= String.length p.s
+                && p.s.[p.pos] = '\\'
+                && p.s.[p.pos + 1] = 'u'
+              then begin
+                p.pos <- p.pos + 2;
+                let lo = parse_hex4 p in
+                if lo >= 0xDC00 && lo <= 0xDFFF then
+                  utf8_encode buf
+                    (0x10000 + ((cp - 0xD800) lsl 10) + (lo - 0xDC00))
+                else utf8_encode buf 0xFFFD
+              end
+              else utf8_encode buf 0xFFFD
+            end
+            else utf8_encode buf cp;
+            p.pos <- p.pos - 1
+        | c ->
+            raise (Parse_error (Printf.sprintf "invalid escape \\%c" c)));
+        p.pos <- p.pos + 1;
+        loop ()
+    | c ->
+        Buffer.add_char buf c;
+        p.pos <- p.pos + 1;
+        loop ()
+  in
+  loop ();
+  Buffer.contents buf
+
+let parse_literal p lit value =
+  let n = String.length lit in
+  if p.pos + n <= String.length p.s && String.sub p.s p.pos n = lit then begin
+    p.pos <- p.pos + n;
+    value
+  end
+  else raise (Parse_error (Printf.sprintf "invalid literal at byte %d" p.pos))
+
+let parse_number p =
+  let start = p.pos in
+  let is_digit c = c >= '0' && c <= '9' in
+  if peek p = Some '-' then p.pos <- p.pos + 1;
+  while p.pos < String.length p.s && is_digit p.s.[p.pos] do
+    p.pos <- p.pos + 1
+  done;
+  if peek p = Some '.' then begin
+    p.pos <- p.pos + 1;
+    while p.pos < String.length p.s && is_digit p.s.[p.pos] do
+      p.pos <- p.pos + 1
+    done
+  end;
+  (match peek p with
+  | Some ('e' | 'E') ->
+      p.pos <- p.pos + 1;
+      (match peek p with Some ('+' | '-') -> p.pos <- p.pos + 1 | _ -> ());
+      while p.pos < String.length p.s && is_digit p.s.[p.pos] do
+        p.pos <- p.pos + 1
+      done
+  | _ -> ());
+  if p.pos = start then
+    raise (Parse_error (Printf.sprintf "invalid value at byte %d" start));
+  Num (String.sub p.s start (p.pos - start))
+
+let rec parse_value p =
+  skip_ws p;
+  match peek p with
+  | Some '{' ->
+      p.pos <- p.pos + 1;
+      skip_ws p;
+      if peek p = Some '}' then begin
+        p.pos <- p.pos + 1;
+        Obj []
+      end
+      else begin
+        let rec fields acc =
+          skip_ws p;
+          let k = parse_string p in
+          expect p ':';
+          let v = parse_value p in
+          skip_ws p;
+          match peek p with
+          | Some ',' ->
+              p.pos <- p.pos + 1;
+              fields ((k, v) :: acc)
+          | Some '}' ->
+              p.pos <- p.pos + 1;
+              Obj (List.rev ((k, v) :: acc))
+          | _ -> raise (Parse_error "expected , or } in object")
+        in
+        fields []
+      end
+  | Some '[' ->
+      p.pos <- p.pos + 1;
+      skip_ws p;
+      if peek p = Some ']' then begin
+        p.pos <- p.pos + 1;
+        Arr []
+      end
+      else begin
+        let rec items acc =
+          let v = parse_value p in
+          skip_ws p;
+          match peek p with
+          | Some ',' ->
+              p.pos <- p.pos + 1;
+              items (v :: acc)
+          | Some ']' ->
+              p.pos <- p.pos + 1;
+              Arr (List.rev (v :: acc))
+          | _ -> raise (Parse_error "expected , or ] in array")
+        in
+        items []
+      end
+  | Some '"' -> Str (parse_string p)
+  | Some 't' -> parse_literal p "true" (Bool true)
+  | Some 'f' -> parse_literal p "false" (Bool false)
+  | Some 'n' -> parse_literal p "null" Null
+  | Some _ -> parse_number p
+  | None -> raise (Parse_error "unexpected end of input")
+
+let of_string s =
+  let p = { s; pos = 0 } in
+  try
+    let v = parse_value p in
+    skip_ws p;
+    if p.pos <> String.length s then
+      Error (Printf.sprintf "trailing characters at byte %d" p.pos)
+    else Ok v
+  with Parse_error msg -> Error msg
