@@ -87,7 +87,11 @@
   codex_cli_legacy_fields_data
   codex_utils_cli_audio_body
   codex_adjacent_timing_terminal_body
-  codex_differential_scan2_body)
+  codex_differential_scan2_body
+  codex_git_utils_body
+  codex_git_apply_baseline_body
+  codex_file_system_body
+  codex_differential_scan3_body)
  (libraries unix)
  (foreign_stubs
   (language c)

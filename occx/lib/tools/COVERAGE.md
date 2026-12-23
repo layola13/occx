@@ -1,5 +1,98 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Git-utils/file-system full-body round 19
+(2026-12-23, transcription only, no network/tests/
+build): library 71,216 -> 74,064 lines .ml
+(+2,848, four new modules, each <=2,000 lines),
+STUB markers stay 0. Clears the round-18 long-tail
+item "git-utils/file-system full bodies beyond
+decision layer":
+- codex_git_utils_body.ml (1,314): git-utils lib/
+  errors (wording verbatim)/platform symlink plans/
+  git_process (scrub, process-group, kill-tree
+  armed/disarmed, job preserve-descendants)/
+  operations (safe-bare+hooksPath argv, 128 mapping,
+  config-override env, decode-path gate)/branch
+  merge-base upstream-ahead/status (porcelain v2
+  parse exact, run sharing, 4-dir probe, pathspec)/
+  fsmonitor (raw->typed->daemon-feature probe
+  order)/worktree identity+linked cwds link
+  validation/trust (find/validate checkout, 64KiB
+  metadata, exact-URL identity, main-owner proof)/
+  info (repo-root walk, local git argv, collect
+  partial probes, head state, canonicalize remote
+  URL, recent commits, default branch/ancestry,
+  closest sha, diff+untracked) + info/remotes
+  (NUL config parse, publish-vs-pending, origin/
+  known/ambiguous order, reset probe). Sanitized
+  URLs presence/shape only.
+- codex_git_apply_baseline_body.ml (807): apply
+  (cfg env, preflight vs --3way argv, stage gate,
+  quote_shell/log render, extract paths, C-unescape,
+  parse output patterns verbatim + precedence +
+  largest-element quirk) and baseline (version
+  gate, lock/control dirs, discard order, reset
+  step order, index env pins, bounded reads,
+  diff entries, mode labels, render headers).
+  gix/similar/regex engines are injected oracles.
+- codex_file_system_body.ml (611): file-system lib
+  exact shapes (options defaults, metadata/walk
+  serde, Exec* tagging, windows selection superset,
+  sandbox context fields/skips, wire legacy-cwd vs
+  requires-cwd rule asymmetry, trait defaults +
+  chunk contracts), find_up lexical probe order/
+  policy, metadata_batch bounds, nfs linux magic/
+  macos "nfs\0" exact (supersedes round-18
+  approximation, stock module unchanged),
+  local_logs deferred init/lock verify,
+  environment_accessor key eq/hash/debug + watch
+  forwarding gate.
+- codex_differential_scan3_body.ml (116): scan
+  registry expansion, 36 new entries (combined
+  135 with rounds 17-18); registration only.
+  ococ reuse: Codex_utils_path_body/
+  Codex_shell_snapshot_body/Codex_adjacent_timing_
+  terminal_body constants/Codex_differential_scan
+  {,2}_body reused unchanged; no ocaml_opencode_lib
+  link. All 1:1 copied first, masking later; no
+  embedded credential values present in these
+  crates (remote userinfo handled redaction-only).
+
+Registered long tail after round 19: actual effect
+wiring by integrator/session lines (real git spawn/
+gix objects, fs effects, reqwest-equivalent HTTP,
+sqlx driver, image/symphonia codecs, rusty_v8
+isolate, clatter Noise crypto, notify backend,
+nucleo threads, QUIC/H3 tunnel, BLAKE3 round
+function) against the transcribed bodies;
+tree-sitter table data extraction + node-types
+byte-verify; nucleo score-table + unicode fold/
+grapheme precision; legacy_fields regeneration
+byte-verify; similar-crate line-diff + regex +
+gix ansi-c undo byte-identity differentials;
+byte-verify execution post-hard-rule (135-entry
+tools scan registry ready); miniz_oxide
+byte-identity differential.
+
+## Differential scan registry (round 19 expansion)
+
+36 surfaces added in codex_differential_scan3_body.ml
+(combined 135). New surfaces: git error wording,
+git process kill-tree, operations argv/128,
+decode-path, config-override env, merge-base
+upstream, porcelain v2 parse, status sharing/probe,
+fsmonitor detection, repository identity, linked
+worktrees, trust discovery/validation, collect
+info, head state, canonicalize remote, recent
+commits, default branch/ancestry, closest sha/diff,
+remote urls publish/pending, reset probe, apply
+argv/log, extract paths, parse apply output,
+baseline ensure/lock/diff, fs serde shapes, exec
+profile tagging, wire legacy cwd, trait defaults,
+find-up order, metadata batch, nfs, local logs,
+environment accessor. Known deviations per entry
+in code. No comparison executed (hard rule).
+
 Utils/adjacent-crates/scan round 18
 (2026-12-23, transcription only, no network/tests):
 library 66,791 -> 71,216 lines .ml (+4,425, six new
