@@ -2989,3 +2989,142 @@ context, resume; 192 aliases; 193 STANDING
 filename-norm scan; 194 goldens/disjointness.
 (Full upstream/occx/method/PTY-size+keys/deviation
 per entry in module.)
+
+## Backend/cloud registry threads switch (round 24)
+
+Transcription + registration only (hard rule until
+2026-12-24 07:36 CST; no network/login/debug/pty/
+differential; no dune build this round per task).
+Only `occx/lib/tui/`; no commit/push. Inventory:
+8 upstream app files remapped (backend_registry,
+backend_sessions, backend_threads, backend_events,
+cloud_environments, cloud_open, cloud_switch_wait,
+cloud_task_reads; status surface unchanged).
+Result: 6 new modules, 2,260 lines; lib/tui 161 .ml,
+99,224 lines incl selftest. Cap review:
+app_backend_threads_events 587 (max),
+app_backend_registry_sessions 583,
+app_cloud_open_switch_reads 556,
+diff_scan_backend_cloud 231, goldens_backend_cloud
+185, integrator_backend_cloud_stage 118 -- all
+<= 2000; stock over-cap untouched. Filename-norm
+standing scan rechecked: no digit/round/index/
+longtail/misc/depth/corners/live/areas/body/wiring/
+steps/tail/extra/part filename.
+
+New modules:
+- codex_app_backend_registry_sessions (583):
+  backend_registry.rs + backend_sessions.rs.
+  Ownership first-wins + warn, connect/disconnect
+  routing flag, label/path-convention gates, cloud
+  skills ready/lookup single-flight, login check
+  frame-interval fast path + 15s slow spawn, finish/
+  discard/bind/visible, retire order (docs, epoch +
+  search clear, skills publish), invalidate keeping
+  checking, finish stale/access/rows-changed, publish
+  editor gate, discovered-cloud replace vs register;
+  sessions initial/singleton, candidate + confirm
+  login, append-only slots, picker/displayed names
+  (Cloud/Local/Connection N), preference-key shape/
+  uniqueness, preferred/next listening, local slot,
+  accepts-requests, side-startup replay/defer, resume
+  rediscovery, fair poll queue/resolved-purge/clear,
+  reconnect-first update, shutdown first error.
+- codex_app_backend_threads_events (587):
+  backend_threads.rs + backend_events.rs. Retained
+  field inventory, parked subscription, side/live/
+  retains gates, prune/retire/forget, capture/restore
+  agents, unsubscribe idle cloud pending, detach
+  channel guard, release sweep exclusions + warm slot
+  + agent-after-root + outcomes, parked-root event
+  routing (inventory gap, lagged forget, untargeted
+  account/rate-limit, stream-affects, invalidate
+  kinds), parked observe truncated/retire/received,
+  disconnect steps, side invalidation, background
+  side store/gap/retire, polled pre-pass + selected/
+  foreign/background routing, lifecycle/inventory
+  gates, overview track + structured/voice plans,
+  tail refresh, cloud inventory invalidate/visible/
+  poll gates.
+- codex_app_cloud_open_switch_reads (556):
+  cloud_environments.rs + cloud_open.rs +
+  cloud_switch_wait.rs + cloud_task_reads.rs.
+  Loading view + picker (Default first, workspace/
+  personal, error subtitle, searchable), preview
+  reader gate, history noop/keep/rebuild, phase
+  footers, finish/begin open, event chord/cancel/
+  navigation plans, wait error committing rule;
+  switch mode/hint/clear, paste invalidation + CRLF
+  normalize, ctrl-c exit gate, vim escape, mouse
+  gate, draw/failed/drain deadlines, fork/switch/
+  handoff outcomes; task reads record/confirm/
+  observe/refresh, receipts root/save/retained gates
+  + page limits/cursor, receipts availability,
+  resolve order + route/reconnect wording.
+- codex_goldens_backend_cloud (185): 33 deciding
+  cases, 6 recomputed pins, upstream test fn counts
+  by grep (backend_sessions 5, cloud_environments 2,
+  cloud_open 3, cloud_task_reads 1). Verdict not-run.
+- codex_diff_scan_backend_cloud (231): 25 NEW scan
+  entries (195-219 cumulative, incl. standing
+  filename-norm entry 219), PTY size/keys named per
+  TUI entry, verdict not-run per entry, validators
+  disjoint from prior 194.
+- codex_integrator_backend_cloud_stage (118):
+  cumulative aliases (+6) validated as data, stage 24
+  Tui_backend_cloud_registry_threads_scan, effect
+  notes, scan/golden aggregation, checklist
+  (6 done tui-side / 2 awaiting integrator /
+  3 post-hard-rule).
+
+照抄登记 (copied 1:1, masking later per user rule):
+ownership/foreign-event/unsubscribe/receipt warn
+wording, preference key "cloud", Cloud/Local/
+Connection names, registered-slot unreachable text,
+15s login-check limit, environment picker titles/
+descriptions/error suffix/search placeholder/view
+id, Canceled + cloud-thread + phase footer wording,
+switch hints (forking/connecting/did-not-open/draft
+kept), size/render/committing warn wording,
+reconnect-to-read wording, receipts dir/prefix,
+upstream test counts. No credential values in this
+round's sources.
+
+ococ reuse (header-named, no dune dep per CONTRACT
+section 6): mini/mini_live loop+footer+scrollback,
+tui_notty paint/events/mouse/image, tui_input
+editor/draft/selection, tui_dialog picker,
+permission.ml hybrid Once/Always/Reject shape
+(unchanged), tui_util width/grapheme. ococ has no
+multi-backend registry/session collection, parked
+subscription stores, cloud skills/discovery/open/
+switch handoff, or mention receipts; new-written
+codex surface. Estimate: 0 lines moved. Registered
+approximations: BackendId/ThreadId/Uuid/ThreadKey
+strings/pairs, handles/notifications as tags, async
+app-server/cloud/fs/tokio polling as decision plans,
+catalog/cells/rows injected, SHA-256 hex injected,
+frame interval injected, error formatting injected.
+
+Remaining long tail: captures behind deciding cases/
+scan entries (post-hard-rule), integrator root edits
+(aliases/stage/grapheme retarget in
+integrator_backend_cloud_stage), agents_overview*,
+cloud_rows*, config_persistence, background_requests
+and peer app orchestration bodies (other tracks /
+later rounds), selftest, login/dialogue -- deferred.
+
+## Differential scan registry additions (round 24, registered not executed)
+
+Method/deviations as registry; verdict not-run for
+all 25. 25 new (195-219), in
+codex_diff_scan_backend_cloud: 195-203 registry/
+skills/login/retire/discovered, sessions names/
+preference/fair-poll/discovery; 204-211 capture/
+restore, unsubscribe, release warm slot, parked
+routing/observe, disconnect, polled routing, cloud
+inventory; 212-217 environment picker, cloud open
+phases/events, switch hint/drain/fork; 218-219 task
+reads/receipts + STANDING filename-norm scan.
+(Full upstream/occx/method/PTY-size+keys/deviation
+per entry in module.)

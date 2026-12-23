@@ -155,7 +155,13 @@
   codex_app_backend_selection_switch
   codex_goldens_navigation_backend_config
   codex_diff_scan_navigation_backend_config
-  codex_integrator_navigation_stage))
+  codex_integrator_navigation_stage
+  codex_app_backend_registry_sessions
+  codex_app_backend_threads_events
+  codex_app_cloud_open_switch_reads
+  codex_goldens_backend_cloud
+  codex_diff_scan_backend_cloud
+  codex_integrator_backend_cloud_stage))
 
 (executable
  (name codex_tui_selftest)
