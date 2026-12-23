@@ -1,5 +1,124 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Utils/adjacent-crates/scan round 18
+(2026-12-23, transcription only, no network/tests):
+library 66,791 -> 71,216 lines .ml (+4,425, six new
+modules, each <=2,000 lines), STUB markers stay 0,
+`dune build -j 2 --build-dir ~/.cache/occx-tools-r18
+occx/lib/tools` OK (TMPDIR redirected). Six new
+modules clear previously untranscribed tools-adjacent
+crates item by item:
+- codex_utils_path_body.ml (1,210): utils/absolute-path
+  (home expansion, guard base/home override incl.
+  drop-clears-base asymmetry, windows device path,
+  absolutize, canonicalize-preserving-symlinks
+  decision + system aliases, test_support), utils/
+  home-dir (CODEX_HOME wording/kinds), utils/path-uri
+  (parse/render, localhost drop, drive canonicalize,
+  windows case-insensitive identity/hash, opaque
+  bad-path fallback, parse_link_path validation order,
+  into_file_link guards, device/stream rejection,
+  LegacyAppPathString render, environment owner
+  split), utils/path-utils (symlink metadata,
+  WSL /mnt folding, replace+dedupe, symlink write
+  chain state machine, atomic write plan, is_wsl,
+  regular-file, system commands, windows_private
+  SDDL/share/validate plans).
+- codex_utils_misc_body.ml (916): approval-presets
+  (table verbatim, extends veto), json-to-toml
+  (null->""), oss readiness (LM Studio vs Ollama
+  error-wrap asymmetry), utils/process
+  CREATE_NO_WINDOW, async-utils backoff/pending/
+  or_cancel, tool-call-id transparent wire,
+  environment-id pair, network-policy-types
+  (effective entries precedence, camelCase wire with
+  skip rules, unix-socket allow validation,
+  credential provider shape presence-only),
+  process-hardening plans/exit codes, cargo-bin
+  (env keys, runfiles vs plain resolution, error
+  wording), git-discovery (capacity 8, join/start/
+  wait, probe guard release), json-equality
+  (decimal number equivalence, depth 64, bracket
+  scanner), sandbox-summary decision table.
+- codex_cli_legacy_fields_data.ml (315): mechanical
+  verbatim extraction of utils/cli legacy_fields
+  fields() match (295 path entries); regenerate +
+  byte-compare registered, do not hand-edit.
+- codex_utils_cli_audio_body.ml (897): utils/cli
+  config_override (validating drop vs error, TOML
+  fallback quote trim, legacy_field exact-over-*,
+  guardian positional naming), override_usage,
+  conversation_flag, cloud_options, shared_options
+  inheritance (worktree OR), server_startup,
+  resume_command quoting, format_env_display masking
+  (upstream test/code mismatch registered),
+  terminal_text sanitization; utils/audio (mime
+  canonicalization, decode_audio validation order +
+  caps 50MiB, placeholders verbatim, token math,
+  probed/recovered cache source, opus packet
+  samples, short PCM16 RIFF recovery, decoded
+  sample-count dispatch).
+- codex_adjacent_timing_terminal_body.ml (865):
+  critical-path (append clamp, depth 16384 collapse
+  to Unknown, join, durations gap=overhead, Unknown
+  poisons optionals), direct-tool-timing recorder
+  state machine, terminal-detection (TERM_PROGRAM
+  masking order, multiplexer, VTE backend, user
+  agent sanitize, color levels incl. ghostty/WT
+  rules), model-facing-id (pool growth, padded
+  digits, Feistel+cycle-walking structure with
+  BLAKE3 as injected oracle, restore errors),
+  user-input local media bounds, file-system walk
+  caps/find-up/nfs/sandbox-context decisions.
+- codex_differential_scan2_body.ml (222): scan
+  registry expansion, 48 new entries (combined
+  99 with round 17), method counts + compare
+  procedures in code; registration only.
+  ococ reuse: Codex_json/Codex_utils_path_body/
+  Codex_utils_misc_body/Codex_fs_image_body base64/
+  Codex_differential_scan_body reused unchanged;
+  ococ cli/config/permission/terminal opencode
+  shapes not carried. Credential handling is
+  presence/shape/redaction only.
+
+Registered long tail after round 18: actual effect
+wiring by integrator/session lines (real
+spawn/bind/connect/DNS, reqwest-equivalent HTTP,
+sqlx driver, image/symphonia codecs, rusty_v8
+isolate, clatter Noise crypto, notify backend,
+nucleo threads, QUIC/H3 tunnel, BLAKE3 round
+function) against the transcribed bodies;
+tree-sitter table data extraction + node-types
+byte-verify (grammar crates not vendored);
+nucleo score-table + unicode fold/grapheme table
+precision; legacy_fields table regeneration
+byte-verify; byte-verify execution post-hard-rule
+(99-entry scan registry ready); miniz_oxide
+byte-identity differential; git-utils/file-system
+full bodies beyond decision layer.
+
+## Differential scan registry (round 18 expansion)
+
+48 surfaces added in codex_differential_scan2_body.ml
+(combined 99). New surfaces: absolute-path guard,
+windows device path, canonicalize-preserving,
+path-uri identity, legacy path render, environment
+path uri, wsl folding, symlink write chain, atomic
+write, windows private DACL, codex-home errors,
+approval presets, json-to-toml, oss readiness,
+background command, async backoff, network domain
+entries, environment network policy wire, cargo-bin,
+git discovery, json-equality, sandbox summary,
+process hardening, cli override parse, legacy field
+table, guardian positions, override usage, shared
+options, resume quoting, env display, terminal
+text, audio validation/tokens/opus/riff, critical
+path, direct tool timing, terminal detection/color,
+model-facing id, local media, walk caps, find-up,
+nucleo tables, unicode tables, tree-sitter tables,
+miniz identity, live wiring. Known deviations per
+entry in code. No comparison executed (hard rule).
+
 File-search/watcher/utils/stream/tunnel round 17
 (2026-12-23, transcription only, no network/tests):
 library 62,336 -> 66,791 lines .ml (+4,455, five new

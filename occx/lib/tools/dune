@@ -81,7 +81,13 @@
   codex_utils_text_body
   codex_stream_parser_body
   codex_live_tunnel_uds_body
-  codex_differential_scan_body)
+  codex_differential_scan_body
+  codex_utils_path_body
+  codex_utils_misc_body
+  codex_cli_legacy_fields_data
+  codex_utils_cli_audio_body
+  codex_adjacent_timing_terminal_body
+  codex_differential_scan2_body)
  (libraries unix)
  (foreign_stubs
   (language c)
