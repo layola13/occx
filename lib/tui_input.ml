@@ -672,12 +672,17 @@ let append_entry ?(redoable = true) state (entry : history_entry) =
   let offset =
     if state.text = "" then 0 else String.length state.text + 2
   in
+  (* appendPrompt shifts every mention that is present, empty
+     text included; only an absent mention stays. Absent is the
+     empty text at (0, 0) here (entry_of_json's mentionless
+     shape), so an empty-text range elsewhere is a present
+     mention and shifts like any other. *)
   let shift_mention (m : mention) =
-    if m.text = "" then m
+    if m.text = "" && m.start = 0 && m.stop = 0 then m
     else { m with start = m.start + offset; stop = m.stop + offset }
   in
   let shift_file (f : file_chip) =
-    if f.label = "" then f
+    if f.label = "" && f.start = 0 && f.stop = 0 then f
     else { f with start = f.start + offset; stop = f.stop + offset }
   in
   let text =
@@ -762,10 +767,15 @@ let remove_restored_at state text at =
               (fun (start, stop) -> { p with start; stop })
               (shift_range p.start p.stop))
           state.pasted;
+      (* removePrompt likewise: a part with no mention stays, a
+         present empty-text mention overlapping the segment drops
+         with it and a later one shifts; absent is empty text at
+         (0, 0), as in append_entry *)
       mentions =
         List.filter_map
           (fun (mention : mention) ->
-            if mention.text = "" then Some mention
+            if mention.text = "" && mention.start = 0 && mention.stop = 0
+            then Some mention
             else
               Option.map
                 (fun (start, stop) -> { mention with start; stop })
@@ -774,7 +784,7 @@ let remove_restored_at state text at =
       files =
         List.filter_map
           (fun (f : file_chip) ->
-            if f.label = "" then Some f
+            if f.label = "" && f.start = 0 && f.stop = 0 then Some f
             else
               Option.map
                 (fun (start, stop) -> { f with start; stop })
