@@ -7,10 +7,10 @@ files excluded).
 | class | files |
 |---|---|
 | total .rs | 1529 |
-| upstream test files (golden source) | 587 |
-| non-test | 942 |
-| surface transcribed (types/constants/pure logic in a named occx module) | 76 |
-| stub-registered in `codex_inventory.ml` | 866 |
+| upstream test files (golden source) | 589 |
+| non-test | 940 |
+| surface transcribed (types/constants/pure logic in a named occx module) | 770 |
+| stub-registered in `codex_inventory.ml` | 170 |
 
 Every file is classified in `codex_inventory.ml`
 (machine-generated manifest: path -> occx module -> status
@@ -179,3 +179,109 @@ keymap, statusline, onboarding/trust) transcribed new.
 Not verified (deferred by instruction): pty screen
 capture vs upstream binary, byte-exact rendering
 goldens, selftest run, login/dialogue flows.
+
+## Stub-clearing round (2026-12-23 night, T7 continuation)
+
+Transcription only per user hard rule (19:36 CST, 12h: no
+online/network testing, no login/dialogue testing, no
+debugging, no pty capture). Build sanity only:
+`dune build -j 2 occx/lib/tui/` passes clean. No new
+tests written, selftest not run. Only `occx/lib/tui/`
+touched; no git commit/push by this round.
+
+Result: inventory stub 866 -> 170 (-696: 694 flipped to
+surface, 2 misclassified `chatwidget/realtime_tests/*`
+flipped to test; surface 76 -> 770, test 587 -> 589).
+13 new modules, 10,731 lines; lib/tui now 46 .ml files,
+19,941 lines incl. generated inventory/app_event.
+Method: per upstream file, types/state machines/constants/
+verbatim wording/pure logic transcribed; ratatui Buffer
+painting represented as plain string lines (styled spans
+stay in codex_style/codex_history_render). Deep wiring
+(event dispatch bodies, async providers, app-server calls)
+remains pending in the flipped areas — "surface" per the
+manifest definition above, not full behavioral parity.
+
+New modules (upstream area -> files covered):
+- codex_history_cells (1,232): history_cell/* all 29.
+- codex_streaming_depth (625): streaming/* 8.
+- codex_exec_depth (575): exec_cell/* 7.
+- codex_notifications (315): notifications/{mod,bel,osc}
+  + render/{mod,line_utils,renderable}.
+- codex_status_card (656): status/* 8.
+- codex_keymap_depth (671): keymap/{bindings (full
+  184-action table),chords,chords/leader_defaults (29
+  implicit chords),leader,navigation,vim_search}.
+- codex_onboarding_depth (539): onboarding/* 13.
+- codex_bottom_views (788): bottom_pane small files, 54.
+- codex_chatwidget_state (991): chatwidget small, 65.
+- codex_top_misc (967): top-level small files, 90.
+- codex_app_state (764): app small files, 85.
+- codex_misc_areas (1,246): other-area small files, 164
+  (analytics/app_backtrack/app_server_session/backend_
+  banners/clipboard/config_panel/dot/empty_state_animation/
+  keymap_setup/markdown_render/pets/recap/resume_picker/
+  session_lock/statusline_provider/terminal_capabilities/
+  terminal_hyperlinks/thread_transcript/transcript_image/
+  transcript_view/tui/ui_tree etc.).
+- codex_medium_areas (1,362): 261-450-line files, 158
+  (analytics 10, app ~44, bottom_pane ~23, chatwidget 15,
+  dot/external_*/ide_context/markdown_render/pets/recap/
+  style/transcript_view/tui/ui_tree etc.).
+
+STUB markers: 5 named STUBs remain (unchanged from depth
+pass; +1 header mention in codex_inventory.ml): app_event
+payload types/dispatch, MCP elicitation required-fields
+form, history-cell activity-group display details,
+fuzzy-matcher exact scoring weights, full unicode-width
+table.
+
+Remaining long tail: 170 stub files, ~162,459 upstream
+lines, all >450 lines. By area: app 55, chatwidget 35,
+top-level 25, bottom_pane 18, transcript_view 10,
+app_server_session 4, pets/recap/ui_tree 3 each, rest
+small. Largest: app_server_session.rs (6,677),
+bottom_pane/request_user_input/mod.rs (3,997),
+bottom_pane/mcp_server_elicitation.rs (3,039),
+app/event_dispatch.rs (2,981), lib.rs (2,851),
+app/thread_routing.rs (2,651), app/startup.rs (2,583),
+app/session_lifecycle.rs (2,520),
+app/event_dispatch/legacy.rs (2,445),
+app/config_persistence.rs (2,286), chatwidget/realtime.rs
+(2,283), dynamic_tools.rs (2,088),
+chatwidget/plugin_catalog.rs (2,078),
+app/agents_overview.rs (1,953), app/owned_transcript.rs
+(1,952), app/background_requests.rs (1,843),
+bottom_pane/app_link_view.rs (1,801),
+app/thread_events.rs (1,784), terminal_hyperlinks.rs
+(1,765), bottom_pane/hooks_browser_view.rs (1,696),
+app/sidebar_document.rs (1,604), debug_config.rs (1,495),
+transcript_view/text.rs (1,480),
+chatwidget/status_surfaces.rs (1,424), app_backtrack.rs
+(1,389). These are mostly wiring-heavy (event dispatch,
+session lifecycle, realtime, elicitation forms); next
+round should transcribe them by importance, app/ first.
+
+Compile fixes made this round (minimal, registered):
+unicode char literals -> string repeat helpers
+(history_cells/status_card/onboarding_depth);
+codex_notifications flex_allocate ref scope;
+codex_streaming_depth unused var; codex_onboarding_depth
+gateway_lines parenthesization. One incident: a regex
+fix script briefly touched 6 pre-existing tui files; all
+restored via `git checkout --` immediately, verified clean
+apart from this round's own files.
+
+ococ reuse (header-named, no dune dep per CONTRACT §6):
+mini/mini_live/mini_service scrollback+footer+loop,
+tui_notty paint/events/OSC, tui_message markdown/diff
+kernel, tui_dialog picker, tui_input editor/grapheme,
+permission.ml hybrid Once/Always/Reject interaction.
+Codex-surface semantics (slash, keymap, approval wording,
+statusline, onboarding/trust, analytics/recap/pets
+wording) transcribed new per lion criterion.
+
+Not verified (deferred by instruction): pty screen
+capture vs upstream binary, byte-exact rendering
+goldens, selftest run, login/dialogue flows, network
+behavior of flipped areas.

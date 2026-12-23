@@ -33,6 +33,19 @@
   codex_text
   codex_textarea
   codex_theme
+  codex_history_cells
+  codex_streaming_depth
+  codex_exec_depth
+  codex_notifications
+  codex_status_card
+  codex_keymap_depth
+  codex_onboarding_depth
+  codex_bottom_views
+  codex_chatwidget_state
+  codex_top_misc
+  codex_app_state
+  codex_misc_areas
+  codex_medium_areas
   codex_vim))
 
 (executable
