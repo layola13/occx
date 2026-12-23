@@ -1159,8 +1159,13 @@ let model_menu ~current providers =
       let rank (p : catalog_provider) = if p.id = "opencode" then 0 else 1 in
       match compare (rank a) (rank b) with
       | 0 -> (
-          match String.compare a.name b.name with
-          | 0 -> String.compare x.display y.display
+          (* footer.command.tsx RunModelSelectBody sort:
+             providerName.localeCompare, then
+             display.localeCompare -- ICU order, not byte
+             order, so "apple" precedes "Zebra" at both
+             levels (the slashOptions order par473 fixed) *)
+          match Fuzzy.locale_compare a.name b.name with
+          | 0 -> Fuzzy.locale_compare x.display y.display
           | other -> other)
       | other -> other)
     entries
@@ -1640,6 +1645,48 @@ let panel_entry ?description ?category ?footer ?footer_tone ?current
         ?keywords ~display ~value ();
     action;
   }
+
+(* RunModelSelectBody items override: while searching, or in a
+   compact panel (footerPanelLayout) whose filtered items span
+   more than one provider, every row's footer becomes the
+   provider name with no footer tone -- the grouped provider
+   headers are suppressed there, so the row itself must say
+   whose model it is. The query test is JS trim (query.trim()),
+   so a lone U+FEFF is no search. Provider identity is the
+   value's providerID prefix (model_menu encodes
+   "provider/model"); the category carries the display name
+   the footer shows. *)
+let model_panel_footer_entries ~query ~compact entries =
+  let provider_id (entry : panel_entry) =
+    match String.index_opt entry.item.value '/' with
+    | Some index -> String.sub entry.item.value 0 index
+    | None -> entry.item.value
+  in
+  let distinct =
+    List.fold_left
+      (fun acc entry ->
+        let id = provider_id entry in
+        if List.mem id acc then acc else id :: acc)
+      [] entries
+  in
+  if
+    Tui_util.trim_js query <> ""
+    || (compact && List.length distinct > 1)
+  then
+    List.map
+      (fun (entry : panel_entry) ->
+        {
+          entry with
+          item =
+            {
+              entry.item with
+              footer = Some entry.item.category;
+              footer_tone = None;
+            };
+        })
+      entries
+  else entries
+
 
 (* RunCommandMenuBody entries: Session, Agent, System groups; the
    subagent/queued rows appear only with live items, variant.list

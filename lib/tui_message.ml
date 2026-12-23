@@ -9254,11 +9254,32 @@ let error_message_text (e : Message.error) =
                      []))))
 
 let assistant_footer_lines ?(color = true) ?(theme = Tui_theme.default)
-    ?(agent_index = 0) ?model_name ?duration ?tokens_per_second
-    ?copy_icon ~width (message : Message.t) =
+    ?(agent_index = 0) ?model_name ?(model_names = []) ?duration
+    ?tokens_per_second ?copy_icon ~width (message : Message.t) =
   match message with
   | Message.Assistant
       { base = msg_base; agent; model; error; retry; time_completed; _ } ->
+      (* AssistantFooter (routes/session/index.tsx) and
+         useLimitNotice (component/usage.tsx) resolve the name
+         from the message's own model in the catalog, never the
+         currently selected model: switching models must not
+         relabel earlier footers.  [model_name] is only the
+         caller's label for when no catalog is loaded at all. *)
+      let catalog_name =
+        List.find_map
+          (fun (provider, id, name) ->
+            if provider = model.providerID && id = model.id then
+              Some name
+            else None)
+          model_names
+      in
+      let notice_model_name =
+        match catalog_name with
+        | Some name -> name
+        | None ->
+            if model_names <> [] then model.id
+            else Option.value model_name ~default:model.id
+      in
       let interrupted =
         match error with
         | Some e -> e.message = "Step interrupted"
@@ -9303,7 +9324,7 @@ let assistant_footer_lines ?(color = true) ?(theme = Tui_theme.default)
                   (model.providerID = "opencode"
                   || model.providerID = "opencode-go")
                 ~served:(model.providerID = "opencode")
-                ~model_name:(Option.value model_name ~default:model.id)
+                ~model_name:notice_model_name
                 ~base_ms:
                   (Int64.to_float
                      (Option.value time_completed
@@ -9378,8 +9399,13 @@ let assistant_footer_lines ?(color = true) ?(theme = Tui_theme.default)
         else agent_color theme agent_index
       in
       let model_label =
-        Option.value model_name
-          ~default:(model.providerID ^ "/" ^ model.id)
+        match catalog_name with
+        | Some name -> name
+        | None ->
+            if model_names <> [] then model.providerID ^ "/" ^ model.id
+            else
+              Option.value model_name
+                ~default:(model.providerID ^ "/" ^ model.id)
       in
       let muted = styled ~color theme.Tui_theme.text_muted in
       let footer =
@@ -9514,7 +9540,7 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
           (append_tail
              (if parts = [] then [] else [ "" ])
              (assistant_footer_lines ~color ~theme ~agent_index
-                ?model_name
+                ?model_name ~model_names
                 ?tokens_per_second:
                   (if tps then tokens_per_second else None)
                 ?duration ?copy_icon ~width message))
@@ -10653,7 +10679,8 @@ let render_entry ctx entry =
            else `Copy)
     in
     assistant_footer_lines ~color ~theme ~agent_index:ctx.rc_agent_index
-      ?model_name:ctx.rc_model_name ?duration
+      ?model_name:ctx.rc_model_name ~model_names:ctx.rc_model_names
+      ?duration
       ?tokens_per_second:(if ctx.rc_tps then tokens_per_second else None)
       ?copy_icon ~width message
   else
