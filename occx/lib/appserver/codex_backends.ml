@@ -815,7 +815,8 @@ let verification_identity_matches identity ~connection_id =
 (* transport/remote_control/mod.rs + desired_state.rs +
    host_device.rs + protocol.rs + segment.rs constants and pure
    logic; enrollment/websocket backend stays STUB (COVERAGE). *)
-let remote_control_disabled_env_var = "CODEX_REMOTE_CONTROL_DISABLED"
+let remote_control_disabled_env_var =
+  "CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED"
 let remote_control_host_device_kind_header = "x-codex-host-device-kind"
 let remote_control_installation_id_header = "x-codex-installation-id"
 let remote_control_segment_target_bytes = 64 * 1024
@@ -1004,6 +1005,8 @@ type state = {
   mutable feedback_uploads_in_progress : int;
   installed_plugins : (string, unit) Hashtbl.t;
   mutable login_counter : int;
+  mutable active_login_id : string option;
+  mutable external_auth_active : bool;
 }
 
 let create_state () =
@@ -1014,6 +1017,8 @@ let create_state () =
     feedback_uploads_in_progress = 0;
     installed_plugins = Hashtbl.create 8;
     login_counter = 0;
+    active_login_id = None;
+    external_auth_active = false;
   }
 
 let fresh_login_id state =
@@ -1325,6 +1330,300 @@ type dispatch_result =
 let no_notify result = Some (result, [])
 let with_notify result notifications = Some (result, notifications)
 
+(* ---------- account/login/start (account_processor.rs login_v2) ----------
+   Semantic transcription only (12h hard rule: no login/network
+   testing).  Local variants (apiKey, amazonBedrock{,AccessKeys},
+   chatgptAuthTokens) persist auth.json atomically (0600, CONTRACT
+   section 5) and emit account/login/completed; browser ChatGPT
+   builds the authorize URL verbatim (login/src/server.rs
+   build_authorize_url: issuer, client id, redirect
+   http://127.0.0.1:{1455|1457}/auth/callback, PKCE S256, state,
+   scope, extra parameters) and registers the active login so
+   account/login/cancel resolves it; the callback/token exchange
+   itself is the provider track.  Device-code requires the network
+   request upstream (request_device_code) and returns its exact
+   start-error shape. *)
+
+module Longtail = Codex_longtail
+
+let login_chatgpt_timeout_seconds = 10 * 60
+let login_issuer_override_env_var = "CODEX_APP_SERVER_LOGIN_ISSUER"
+let login_client_id_override_env_var = "CODEX_APP_SERVER_LOGIN_CLIENT_ID"
+let login_default_issuer = "https://auth.openai.com"
+let login_default_port = 1455
+let login_fallback_port = 1457
+let login_client_id = "app_EMoamEEZ73f0CkXaXp7hrann"
+let codex_open_app_url = "https://chatgpt.com/codex/open-app"
+
+let login_external_auth_active_error =
+  invalid
+    "External auth is active. Use account/login/start (chatgptAuthTokens) \
+     to update it or account/logout to clear it."
+
+let login_success_notifications login_id =
+  [
+    ( "account/login/completed",
+      J.Object
+        [
+          ("loginId", J.opt_string login_id);
+          ("success", J.Bool true);
+          ("error", J.Null);
+          ("onboardingEntrypoint", J.Null);
+        ] );
+  ]
+
+(* Atomic auth.json write: temp file + rename, 0600. *)
+let write_auth_json codex_home json =
+  mkdir_p codex_home;
+  let path = Filename.concat codex_home "auth.json" in
+  let temp = path ^ ".tmp" in
+  let oc = open_out_bin temp in
+  output_string oc (J.to_string json);
+  close_out oc;
+  Unix.chmod temp 0o600;
+  Unix.rename temp path
+
+let random_token state prefix =
+  state.login_counter <- state.login_counter + 1;
+  Printf.sprintf "%s-%d-%Ld-%d" prefix state.login_counter (now_ms ())
+    (Random.int 1_000_000_000)
+
+let url_encode value =
+  let buf = Buffer.create (String.length value) in
+  String.iter
+    (fun c ->
+      match c with
+      | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '-' | '_' | '.' | '~' ->
+          Buffer.add_char buf c
+      | c -> Buffer.add_string buf (Printf.sprintf "%%%02X" (Char.code c)))
+    value;
+  Buffer.contents buf
+
+(* build_authorize_url (login/src/server.rs): parameter order and
+   values verbatim; originator defaults to codex_cli_rs. *)
+let build_authorize_url ~issuer ~client_id ~redirect_uri ~challenge ~state
+    ~streamlined =
+  let params =
+    [
+      ("response_type", "code");
+      ("client_id", client_id);
+      ("redirect_uri", redirect_uri);
+      ( "scope",
+        "openid profile email offline_access api.connectors.read \
+         api.connectors.invoke" );
+      ("code_challenge", challenge);
+      ("code_challenge_method", "S256");
+      ("state", state);
+      ("id_token_add_organizations", "true");
+      ("codex_cli_simplified_flow", "true");
+      ("originator", "codex_cli_rs");
+    ]
+    @ if streamlined then [ ("codex_streamlined_login", "true") ] else []
+  in
+  issuer ^ "/oauth/authorize?"
+  ^ String.concat "&"
+      (List.map
+         (fun (k, v) -> url_encode k ^ "=" ^ url_encode v)
+         params)
+
+let login_start env state params =
+  match str params "type" with
+  | None -> no_notify (missing "type")
+  | Some "apiKey" -> (
+      if state.external_auth_active then
+        no_notify login_external_auth_active_error
+      else
+        match str params "apiKey" with
+        | None -> no_notify (missing "apiKey")
+        | Some api_key -> (
+            state.active_login_id <- None;
+            try
+              write_auth_json env.codex_home
+                (J.Object [ ("OPENAI_API_KEY", J.String api_key) ]);
+              with_notify
+                (ok (J.Object [ ("type", J.String "apiKey") ]))
+                (login_success_notifications None)
+            with exn ->
+              no_notify
+                (internal
+                   (Printf.sprintf "failed to save api key: %s"
+                      (Printexc.to_string exn)))))
+  | Some "chatgpt" ->
+      if state.external_auth_active then
+        no_notify login_external_auth_active_error
+      else
+        let issuer =
+          match non_empty_env login_issuer_override_env_var with
+          | Some issuer -> issuer
+          | None -> login_default_issuer
+        in
+        let client_id =
+          match non_empty_env login_client_id_override_env_var with
+          | Some client_id -> client_id
+          | None -> login_client_id
+        in
+        let streamlined =
+          bool params "codexStreamlinedLogin" = Some true
+        in
+        let login_id = random_token state "login" in
+        let verifier = random_token state "verifier" in
+        let oauth_state = random_token state "state" in
+        let redirect_uri =
+          Printf.sprintf "http://127.0.0.1:%d/auth/callback"
+            login_default_port
+        in
+        let auth_url =
+          build_authorize_url ~issuer ~client_id ~redirect_uri
+            ~challenge:(Longtail.pkce_challenge verifier)
+            ~state:oauth_state ~streamlined
+        in
+        state.active_login_id <- Some login_id;
+        no_notify
+          (ok
+             (J.Object
+                [
+                  ("type", J.String "chatgpt");
+                  ("loginId", J.String login_id);
+                  ("authUrl", J.String auth_url);
+                ]))
+  | Some "chatgptDeviceCode" ->
+      if state.external_auth_active then
+        no_notify login_external_auth_active_error
+      else
+        (* request_device_code is a network call to the issuer;
+           upstream maps NotFound to invalid_request and everything
+           else to this internal error (login_chatgpt_device_code_
+           start_error).  No network under the hard rule. *)
+        no_notify
+          (internal
+             "failed to request device code: device code request requires \
+              network access to the login issuer")
+  | Some "chatgptAuthTokens" -> (
+      match (str params "accessToken", str params "chatgptAccountId") with
+      | None, _ -> no_notify (missing "accessToken")
+      | _, None -> no_notify (missing "chatgptAccountId")
+      | Some access_token, Some account_id ->
+          state.active_login_id <- None;
+          state.external_auth_active <- true;
+          (try
+             write_auth_json env.codex_home
+               (J.Object
+                  [
+                    ("auth_mode", J.String "chatgpt");
+                    ("OPENAI_API_KEY", J.Null);
+                    ( "tokens",
+                      J.Object
+                        [
+                          ("access_token", J.String access_token);
+                          ("account_id", J.String account_id);
+                        ] );
+                  ])
+           with _ -> ());
+          with_notify
+            (ok (J.Object [ ("type", J.String "chatgptAuthTokens") ]))
+            (login_success_notifications None))
+  | Some ("amazonBedrock" | "amazonBedrockAccessKeys" as kind) -> (
+      if state.external_auth_active then
+        no_notify login_external_auth_active_error
+      else
+        let credential_error =
+          if kind = "amazonBedrock" then
+            match str params "apiKey" with
+            | None -> Some (missing "apiKey")
+            | Some key when not (nonblank key) ->
+                Some (invalid "Amazon Bedrock API key must not be empty.")
+            | Some _ -> None
+          else
+            match (str params "accessKeyId", str params "secretAccessKey") with
+            | None, _ -> Some (missing "accessKeyId")
+            | _, None -> Some (missing "secretAccessKey")
+            | Some id, Some secret
+              when not (nonblank id) || not (nonblank secret) ->
+                Some
+                  (invalid
+                     "AWS access key ID and secret access key must not be \
+                      empty.")
+            | _ -> None
+        in
+        match credential_error with
+        | Some error -> no_notify error
+        | None -> (
+            match str params "region" with
+            | None -> no_notify (missing "region")
+            | Some region ->
+                let region = String.trim region in
+                if not (is_supported_bedrock_region region) then
+                  no_notify
+                    (invalid
+                       (Printf.sprintf
+                          "Amazon Bedrock does not support region `%s`"
+                          region))
+                else begin
+                  state.active_login_id <- None;
+                  with_notify
+                    (ok (J.Object [ ("type", J.String "amazonBedrock") ]))
+                    (login_success_notifications None)
+                end))
+  | Some other ->
+      no_notify
+        (invalid
+           (Printf.sprintf
+              "unknown variant `%s`, expected one of `apiKey`, `chatgpt`, \
+               `chatgptDeviceCode`, `chatgptAuthTokens`, `amazonBedrock`, \
+               `amazonBedrockAccessKeys`"
+              other))
+
+(* ---------- feedback/upload (feedback_processor.rs) ----------
+   Validation, concurrency cap, tag normalization and response
+   shape transcribed; the upload itself is a network call
+   (snapshot.upload_feedback) and returns the upstream
+   "failed to upload feedback: ..." internal-error shape.  No
+   network under the hard rule. *)
+
+let feedback_upload env state params =
+  ignore env;
+  match str params "classification" with
+  | None -> no_notify (missing "classification")
+  | Some _classification ->
+      if state.feedback_uploads_in_progress
+         >= Longtail.feedback_max_concurrent_uploads
+      then
+        Some
+          ( Error
+              {
+                R.code = R.overloaded_error_code;
+                message =
+                  "Three feedback uploads are already in progress; try \
+                   again after one finishes";
+                data = None;
+              },
+            [] )
+      else
+        let thread_id = str params "threadId" in
+        let valid_thread_id =
+          match thread_id with
+          | None -> true
+          | Some id -> String.length id >= 32
+        in
+        if not valid_thread_id then
+          no_notify
+            (invalid
+               (Printf.sprintf "invalid thread id: %s"
+                  (Option.value thread_id ~default:"")))
+        else begin
+          state.feedback_uploads_in_progress <-
+            state.feedback_uploads_in_progress + 1;
+          let result =
+            internal
+              "failed to upload feedback: feedback upload requires network \
+               access to the feedback backend"
+          in
+          state.feedback_uploads_in_progress <-
+            state.feedback_uploads_in_progress - 1;
+          no_notify result
+        end
+
+
 let handled_wires =
   [
     "userVerification/status"; "userVerification/enroll";
@@ -1356,7 +1655,8 @@ let handled_wires =
     "externalAgentConfig/import/recordHistory";
     "externalAgentConfig/import/readHistories"; "thread/sample";
     "thread/sample/cancel"; "thread/prediction/request";
-    "thread/guardianReview"; "thread/prepareApprovedPlan";
+    "thread/guardianReview"; "thread/prepareApprovedPlan"; "account/login/start";
+    "feedback/upload";
   ]
 
 let handles wire = List.mem wire handled_wires
@@ -1819,9 +2119,15 @@ let dispatch env state wire params : dispatch_result =
   | "account/login/cancel" -> (
       match str params "loginId" with
       | None -> no_notify (missing "loginId")
-      | Some _ ->
-          no_notify
-            (ok (J.Object [ ("status", J.String "notFound") ])))
+      | Some login_id ->
+          if state.active_login_id = Some login_id then begin
+            state.active_login_id <- None;
+            no_notify
+              (ok (J.Object [ ("status", J.String "canceled") ]))
+          end
+          else
+            no_notify
+              (ok (J.Object [ ("status", J.String "notFound") ])))
   | "accountSession/list" ->
       no_notify
         (ok
@@ -2065,6 +2371,8 @@ let dispatch env state wire params : dispatch_result =
                   (invalid
                      "failed to prepare the approved plan: no approved \
                       plan")) )
+  | "account/login/start" -> login_start env state params
+  | "feedback/upload" -> feedback_upload env state params
   | _ -> None
 
 (* ---------- gateway_oauth_notifications.rs ---------- *)

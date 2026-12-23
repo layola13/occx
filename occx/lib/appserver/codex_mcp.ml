@@ -355,21 +355,40 @@ let mcp_tool_name_delimiter = "__"
 
 (* sanitize_responses_api_tool_name, transcribed verbatim: keep
    ASCII alphanumerics and '_', replace everything else with '_',
-   empty becomes "_".  (Upstream iterates Unicode chars; non-ASCII
-   becomes one '_' per char -- byte-wise here, so multi-byte chars
-   become one '_' per byte.  STUB: match char-wise in OCCX-027.) *)
+   empty becomes "_".  Upstream iterates Unicode chars, so a
+   multi-byte char becomes one '_' (UTF-8 decoded here; invalid
+   bytes become one '_' each).  UTF-8 walk shape mirrors ococ
+   lib/ai_core.ml sanitize_surrogates/add_utf8. *)
 let sanitize_responses_api_tool_name name =
   let buf = Buffer.create (String.length name) in
-  String.iter
-    (fun c ->
-      if
-        (c >= 'a' && c <= 'z')
-        || (c >= 'A' && c <= 'Z')
-        || (c >= '0' && c <= '9')
-        || c = '_'
-      then Buffer.add_char buf c
-      else Buffer.add_char buf '_')
-    name;
+  let len = String.length name in
+  let rec go i =
+    if i < len then begin
+      let byte = Char.code name.[i] in
+      if byte < 0x80 then begin
+        let c = name.[i] in
+        if
+          (c >= 'a' && c <= 'z')
+          || (c >= 'A' && c <= 'Z')
+          || (c >= '0' && c <= '9')
+          || c = '_'
+        then Buffer.add_char buf c
+        else Buffer.add_char buf '_';
+        go (i + 1)
+      end
+      else begin
+        Buffer.add_char buf '_';
+        let width =
+          if byte >= 0xf0 then 4
+          else if byte >= 0xe0 then 3
+          else if byte >= 0xc0 then 2
+          else 1
+        in
+        go (i + width)
+      end
+    end
+  in
+  go 0;
   let sanitized = Buffer.contents buf in
   if sanitized = "" then "_" else sanitized
 
@@ -400,20 +419,27 @@ let mcp_notification ~method_ ~params =
       ("params", params);
     ]
 
-(* initialize params shape (MCP spec 2025-06-18, as used by
-   codex-mcp rmcp client).  STUB: capability negotiation details
-   (elicitation/roots/sampling) land with the transport in
-   OCCX-027; upstream codex-mcp/src/rmcp_client.rs. *)
+(* initialize params shape (mcp_initialize_request_params,
+   rmcp_client.rs): protocol 2025-06-18, elicitation capability,
+   clientInfo codex-mcp-client with title Codex.  Experimental
+   network-policy meta capability and extensions ride when the
+   caller supplies them. *)
 let initialize_params ~client_name ~client_version ~protocol_version =
   J.Object
     [
       ("protocolVersion", J.String protocol_version);
-      ("capabilities", J.Object []);
+      ( "capabilities",
+        J.Object [ ("elicitation", J.Object [ ("form", J.Object []) ]) ] );
       ( "clientInfo",
         J.Object
-          [ ("name", J.String client_name); ("version", J.String client_version) ]
-      );
+          [
+            ("name", J.String client_name);
+            ("title", J.String "Codex");
+            ("version", J.String client_version);
+          ] );
     ]
+
+let mcp_network_policy_meta_capability = "codex/network-policy-meta"
 
 (* tools/list: params { cursor? }, result { tools: [Tool],
    nextCursor? }.  Pagination errors transcribed from

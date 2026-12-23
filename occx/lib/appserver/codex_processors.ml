@@ -532,18 +532,12 @@ let write_zip_stored path entries =
   put16 0;
   close_out oc
 
-let stub_reason wire =
-  (* Remaining stub-registered methods after the backend round:
-     interactive ChatGPT/device-code login (provider track OAuth
-     callback server) and feedback upload (network upload to the
-     feedback backend).  Everything else in the 200-wire table has
-     a real arm here, in codex_server core, or in
-     codex_backends.dispatch (upstream validation / unavailable /
-     auth errors verbatim where the deep backend is network). *)
-  if wire = "account/login/start" then
-    Some "account/auth backend (provider track)"
-  else if wire = "feedback/upload" then Some "feedback upload backend"
-  else None
+let stub_reason _wire =
+  (* No stub-registered methods remain: account/login/start and
+     feedback/upload landed in codex_backends (local variants real,
+     network steps return upstream error shapes).  Kept for the
+     selftest coverage assertion shape. *)
+  None
 
 let stub id wire =
   [ respond_error id (R.method_not_found (wire ^ " is not implemented yet")) ]
@@ -1628,5 +1622,6 @@ let implemented_wires =
     "remoteControl/status/read"; "mock/experimentalMethod";
     "review/start"; "thread/realtime/listVoices";
     "windowsSandbox/readiness"; "feedback/save";
-    "userVerification/status"; "userVerification/enroll"; "userVerification/delete"; "userVerification/verify"; "userVerification/cancel"; "marketplace/add"; "marketplace/remove"; "marketplace/upgrade"; "plugin/reconcile"; "plugin/read"; "plugin/skill/read"; "plugin/share/save"; "plugin/share/updateTargets"; "plugin/share/list"; "plugin/share/checkout"; "plugin/share/delete"; "app/read"; "plugin/install"; "plugin/uninstall"; "thread/realtime/start"; "thread/realtime/appendAudio"; "thread/realtime/appendText"; "thread/realtime/appendSpeech"; "thread/realtime/stop"; "thread/realtime/list"; "account/gatewayOAuth/read"; "account/gatewayOAuth/login"; "account/gatewayOAuth/cancel"; "remoteControl/enable"; "remoteControl/disable"; "remoteControl/pairing/start"; "remoteControl/pairing/status"; "remoteControl/client/list"; "remoteControl/client/revoke"; "mcpServer/oauth/login"; "windowsSandbox/setupStart"; "account/bedrock/discover"; "account/bedrock/setup"; "account/gcp/setup"; "account/bedrock/checkGovCloudRequirements"; "account/login/cancel"; "accountSession/add"; "accountSession/list"; "accountSession/switch"; "account/securitySetup/read"; "account/rateLimits/read"; "account/rateLimitResetCredit/consume"; "account/usage/read"; "account/voiceSettings/read"; "account/voiceSettings/write"; "account/workspaceMessages/read"; "account/organizationMessages/dismiss"; "account/sendAddCreditsNudgeEmail"; "externalAgentConfig/detect"; "externalAgentConfig/import"; "externalAgentConfig/import/recordHistory"; "externalAgentConfig/import/readHistories"; "thread/sample"; "thread/sample/cancel"; "thread/prediction/request"; "thread/guardianReview"; "thread/prepareApprovedPlan";
+    "userVerification/status"; "userVerification/enroll"; "userVerification/delete"; "userVerification/verify"; "userVerification/cancel"; "marketplace/add"; "marketplace/remove"; "marketplace/upgrade"; "plugin/reconcile"; "plugin/read"; "plugin/skill/read"; "plugin/share/save"; "plugin/share/updateTargets"; "plugin/share/list"; "plugin/share/checkout"; "plugin/share/delete"; "app/read"; "plugin/install"; "plugin/uninstall"; "thread/realtime/start"; "thread/realtime/appendAudio"; "thread/realtime/appendText"; "thread/realtime/appendSpeech"; "thread/realtime/stop"; "thread/realtime/list"; "account/gatewayOAuth/read"; "account/gatewayOAuth/login"; "account/gatewayOAuth/cancel"; "remoteControl/enable"; "remoteControl/disable"; "remoteControl/pairing/start"; "remoteControl/pairing/status"; "remoteControl/client/list"; "remoteControl/client/revoke"; "mcpServer/oauth/login"; "windowsSandbox/setupStart"; "account/bedrock/discover"; "account/bedrock/setup"; "account/gcp/setup"; "account/bedrock/checkGovCloudRequirements"; "account/login/cancel"; "accountSession/add"; "accountSession/list"; "accountSession/switch"; "account/securitySetup/read"; "account/rateLimits/read"; "account/rateLimitResetCredit/consume"; "account/usage/read"; "account/voiceSettings/read"; "account/voiceSettings/write"; "account/workspaceMessages/read"; "account/organizationMessages/dismiss"; "account/sendAddCreditsNudgeEmail"; "externalAgentConfig/detect"; "externalAgentConfig/import"; "externalAgentConfig/import/recordHistory"; "externalAgentConfig/import/readHistories"; "thread/sample"; "thread/sample/cancel"; "thread/prediction/request"; "thread/guardianReview"; "thread/prepareApprovedPlan"; "account/login/start";
+    "feedback/upload";
   ]

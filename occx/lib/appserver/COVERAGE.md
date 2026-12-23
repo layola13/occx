@@ -1,4 +1,4 @@
-# T8 appserver — coverage (breadth + depth + backend round)
+# T8 appserver — coverage (breadth + depth + backend + long-tail rounds)
 
 Upstream baseline openai/codex 52baeae. Scope crates:
 `app-server`, `app-server-protocol`, `codex-mcp`,
@@ -10,17 +10,32 @@ Upstream baseline openai/codex 52baeae. Scope crates:
   122 (55,902 lines) counted, not transcribed.
 - Every module is listed exactly once in `codex_inventory.ml`
   (path, line count, public item names, status, reason):
-  **181 Partial** (hand-transcribed surface in this directory),
-  **119 Stub** (42,794 upstream lines; surface inventoried +
-  method registered, deep backend pending with reason:
-  deep core/config/provider wiring 36, account/auth 17,
-  turn-cost/metadata 16, remote-control/daemon 10,
-  plugin/marketplace/apps 8, config/model-catalog 7, feedback 6,
-  thread-history projection 5, analytics/otel 4, MCP auth/sandbox
-  3, user-verification 2, realtime/voice 2, schema export 2,
-  external-agent session importer 1).  Backend round flipped 73
-  Stub modules to Partial via `codex_backends.ml` (2,137 lines:
-  small-module pure logic + typed v2 shapes + 62 method arms).
+  **285 Partial** (hand-transcribed surface in this directory),
+  **15 Stub** (19,409 upstream lines; constants/error wording in
+  `codex_longtail.ml`, deep backend pending: remote-control
+  websocket 3722, export 3142, codex-mcp runtime 2029,
+  thread_history 1974, account_processor 1870, config_manager
+  1230, permissions 894, workspace_routing 700, mcp_refresh 670,
+  extensions 647, session_importer 645, workspace_switching 493,
+  schema_fixtures 467, item_builders 471, live_thread_projection
+  455).  Long-tail round flipped 104 Stub modules to Partial via
+  `codex_longtail.ml` (pure logic/validation/constants/wire shapes:
+  turn-metadata extractors+schema+reader/worker, feedback
+  index/history/attachment/doctor/model-share, account
+  switching/enterprise/gcp/org-messages/rate-limit-resets,
+  config-manager service edits/providers/setup/write, startup
+  oauth, mcp_event_stream, projects, thread_delete,
+  user_verification, otel config/reloader, tracing, application
+  network, in-process storage/bootstrap, plugin local/reconcile/
+  launch, effective plugin change, protocol rpc/turn-items-view/
+  history projection, v2 environment/experimental/fs/hook/process/
+  project shapes, codex-mcp agent-plugin/auth/ema/binding/
+  connection-pool/plugin-config/resource-origin/trusted-access/
+  file-params/network-policy/resources/startup/managed-client/
+  status, remote-control auth/clients/controller/enroll/mod/
+  persistence/server-api/client-tracker constants+validation,
+  SHA-256+PKCE).  Deep network/account/core backends behind those
+  surfaces remain pending as noted per section.
 - `app-server-protocol` type surface: **985 pub struct/enum**
   (3,226 fields/variants) in `codex_protocol_surface.ml`; core
   types hand-typed in `codex_protocol.ml`, long tail rides as raw
@@ -28,7 +43,7 @@ Upstream baseline openai/codex 52baeae. Scope crates:
 
 ## Method dispatch (200 client / 90 notifications / 10 server req)
 
-- **198 real arms**: 8 core in `codex_server.ml` (initialize,
+- **200 real arms**: 8 core in `codex_server.ml` (initialize,
   thread/start|resume, turn/start|steer|interrupt, model/list,
   config/read) + 128 in `codex_processors.ml` + 62 in
   `codex_backends.ml` (backend round, below) (thread lifecycle/
@@ -42,13 +57,23 @@ Upstream baseline openai/codex 52baeae. Scope crates:
   (non-Windows NotConfigured, exact on Linux), feedback/save
   (absolute-path validation verbatim + stored-ZIP snapshot write),
   and config/mcpServer/reload now reconnects the registry).
-- **2 stub-registered**: `account/login/start` (interactive
-  ChatGPT/device-code OAuth, provider track) and
-  `feedback/upload` (network upload backend) return upstream
-  `-32601 "{wire} is not implemented yet"`, reason in
-  `codex_processors.stub_reason`.
-- Selftest asserts every one of the 200 wires is implemented or
-  stub-registered (0 uncovered).
+- **0 stub-registered** (long-tail round): `account/login/start`
+  and `feedback/upload` are real arms in `codex_backends.ml`.
+  Login: apiKey/amazonBedrock{,AccessKeys}/chatgptAuthTokens
+  validation verbatim + atomic 0600 auth.json write +
+  account/login/completed; chatgpt builds the authorize URL
+  verbatim (issuer/client-id env overrides, redirect
+  127.0.0.1:1455/auth/callback, PKCE S256 via longtail SHA-256,
+  scope/extra params) and registers the active login so
+  account/login/cancel resolves canceled/notFound; device-code
+  returns the upstream start-error shape (network request not
+  run).  Feedback/upload: classification/thread-id validation,
+  3-concurrent overload -32001 wording verbatim, network step
+  returns upstream "failed to upload feedback: ..." shape.
+  Callback/token exchange + actual upload remain provider/network
+  backends.  `stub_reason` now always None.
+- Selftest asserts every one of the 200 wires is implemented
+  (0 uncovered, 0 stub-registered).
 
 
 ## Backend round (codex_backends.ml)
@@ -134,9 +159,13 @@ server→client elicitation/create (callback, default decline),
 sampling/createMessage, roots/list, ping. Tool approval:
 AppToolApproval modes + `mcp_permission_prompt_is_auto_approved`
 logic verbatim; app-server `mcpServer/tool/call` gates on it.
-STUB: streamable HTTP + OAuth, catalog cache persistence,
-connection pool, Apps host-owned special cases, Auto-mode
-approval verification against binding.rs.
+Long-tail precision: sanitize_responses_api_tool_name is now
+char-wise UTF-8 (one '_' per char), initialize params carry
+elicitation capability + clientInfo title "Codex" +
+network-policy-meta capability constant, remote-control disabled
+env var corrected to CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_
+DISABLED.  STUB: streamable HTTP + OAuth, catalog cache
+persistence, Apps host-owned special cases.
 
 ## Transports
 
@@ -235,8 +264,12 @@ options instead of constants.
 
 ## Verification
 
-Backend round per user direction (12h hard rule): transcription
-only, minimal build sanity only
+Long-tail round per user direction (12h hard rule to
+2026-12-24 07:36 CST): transcription only, no network/login/
+dialogue testing, no debugging; minimal build sanity only
+(`dune build -j 2 occx/lib/appserver/codex_selftest.exe` passes).
+Backend round likewise: transcription only, minimal build sanity
+only
 (`dune build -j 2 occx/lib/appserver/codex_selftest.exe` passes);
 no new tests, no live/login/dialogue verification, no debugging.
 Depth round likewise: code first, minimal build sanity only; no

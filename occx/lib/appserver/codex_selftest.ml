@@ -140,13 +140,13 @@ let () =
         (Option.value (J.string_field "message" error) ~default:"?")
   | _ -> check "experimental single" false);
 
-  (* known but unimplemented -> -32601 stub *)
+  (* account/login/start implemented: missing type -> invalid *)
   (match feed session {|{"id":5,"method":"account/login/start","params":{}}|} with
   | [ line ] ->
       let error = Option.get (J.find "error" (parse_exn line)) in
-      check_eq "stub code" "-32601"
+      check_eq "login missing type code" "-32600"
         (match J.find "code" error with Some (J.Number n) -> n | _ -> "?");
-      check_eq "stub wording" "account/login/start is not implemented yet"
+      check_eq "login missing type wording" "missing field `type`"
         (Option.value (J.string_field "message" error) ~default:"?")
   | _ -> check "stub single" false);
 
