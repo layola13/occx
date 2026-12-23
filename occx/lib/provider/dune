@@ -94,7 +94,8 @@
   codex_otlp_wire_codec
   codex_statsig_wire_payloads
   codex_engine_capability_frames
-  codex_boundary_goldens_adoption))
+  codex_boundary_goldens_adoption
+  codex_provider_clearance_census))
 
 (executable
  (name codex_provider_selftest)

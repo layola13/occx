@@ -3247,3 +3247,96 @@ Verdict for every entry below: not-run.
 | 142 | WebSocket accept-head validation | websocket-client dialer head handling | codex_engine_capability_frames | golden diff (fixed heads) | none known |
 | 143 | Client identity presentation | client identity contract | codex_engine_capability_frames | state compare (scripted handshake) | TLS stack in engine |
 | 144 | HTTP/2 settings ping goaway codec | http2 frame surface | codex_engine_capability_frames | golden diff (frame bytes) | HPACK in root wiring |
+
+## Twenty-sixth pass recheck (2026-12-23, clearance census)
+
+Census re-measured at 52baeae, set-equal to the [x] list
+above: provider scope 19 crates, 231 non-test .rs files,
+63,407 non-test lines, 140 test files; transcribed 231/231,
+STUB-registered 0, platform-out 0, STUB markers 0. Adjacent
+crates swept by earlier provider rounds re-censused under the
+same counting rule: 14 crates (analytics, otel, statsig,
+feedback, cloud-client, cloud-config, connectors,
+realtime-webrtc, voice-host, runtime-agent-instance,
+plugin-materialization, codex-backend-openapi-models,
+http-headers-helper, install-context), 180 non-test files,
+44,422 lines, 116 test files, each classified by remaining
+execution site (in-process / external-sdk / engine-process /
+os-primitive). New module codex_provider_clearance_census.ml
+(592 lines) + dune registration; semantic class name, under
+the 2000-line cap, pre-existing over-cap files untouched. No
+network/login/dialogue verification and no dune build per
+hard instruction (parse-only syntax check); precision checks
+registered (20 in the body, not executed). Reuse:
+Codex_statsig_wire_payloads read/worker/tag bodies,
+Codex_engine_acceptance acceptance decisions,
+Codex_engine_capability_frames session admission,
+Codex_analytics_events_traces protobuf primitives,
+Codex_voice_host_install_context failure wording, naming
+scan and module registry from the boundary module;
+copy-style, no ocaml_opencode_lib link, sqrequest stays the
+subprocess engine. Embedded upstream constants copied 1:1
+(census counts, statsig intervals/wording/metric kinds,
+media file inventory, proto field numbers); the statsig SDK
+key and target-app values remain caller parameters, never
+constants.
+
+- Statsig evaluation (statsig/src/evaluations.rs +
+  telemetry.rs): Gate/DynamicConfig local reads with
+  false/empty defaults, metric kind gate/config on every
+  read, current_evaluations precedence (pre_setup incl.
+  disabled, watch Err reason, identity_changed), process
+  singleton reuse ignoring new identity/key/context,
+  bootstrap_in_progress initial watch value, finish only for
+  the sole strong owner (close + await + shutdown publish,
+  2s), biased worker select, round plan (generation snapshot,
+  is_current filter, refresh vs re-bootstrap with replaced
+  shutdown), outcome publication (bootstrap failure category,
+  waiting_auth publishes nothing and records no metric,
+  refresh failure keeps values, debug wording verbatim,
+  600s/60s sleep), wake predicate (owner generation always,
+  any generation only in retry wait, installation sleeps
+  full interval), start/refresh step order verbatim.
+- Native media classification (voice-host 17 + realtime-
+  webrtc 8 non-test files): every file classified
+  pure-decision / protocol-codec / native-engine /
+  os-primitive with provider admission (transcribed vs
+  helper-boundary vs refuse-unknown); devices-unavailable
+  and the five service-failure spellings executed from the
+  voice module. Media execution stays in the helper/OS as
+  upstream; no media stack reimplemented.
+- OTLP pairing: exact AnyValue/KeyValue encoder closing the
+  registered oneof asymmetry (Av_bool false, Av_int 0,
+  empty string/bytes, 0.0 now emit their member; plain
+  fields keep default omission), plus the encode/decode
+  pairing table with remaining deviations per surface.
+  Byte-exact differential vs the external SDK stays not-run.
+- sqrequest four capabilities: clearance composition over
+  the acceptance layer (timeout_ms parent-enforced without
+  an engine; ws_proxy_head, client_identity, h2_alpn per
+  acceptance_of_feature), session admission executed from
+  the frame module (probe once per generation, restart
+  reset). The engine process speaking the capabilities is
+  the remaining live surface, not semantic transcription.
+
+Clearance state: semantic transcription in provider scope
+and the adjacent census is cleared; remaining surfaces are
+live/differential only (sqrequest engine capabilities, OTLP
+byte-exact vs external SDK, statsig SDK-internal hashing and
+exposure flushing, native media/OS execution in helpers,
+online behaviour), all registered not-run below.
+
+### Differential scan registry additions, clearance census (register only)
+
+Verdict for every entry below: not-run.
+
+| # | Surface | Upstream source | occx module | Method | Known deviation |
+|---|---|---|---|---|---|
+| 145 | Provider scope census set equality | 19 scope crates at 52baeae | codex_provider_clearance_census | file-list diff (upstream tree) | none known |
+| 146 | Statsig evaluation runtime rounds | statsig/src/evaluations.rs | codex_provider_clearance_census | state compare (scripted watch/auth generations) | SDK flush timing external |
+| 147 | Statsig gate/config read reasons | statsig/src/evaluations.rs, telemetry.rs | codex_provider_clearance_census | state compare (fixed evaluation tables) | SDK-internal hashing external |
+| 148 | Native media file classification | voice-host/src, realtime-webrtc/src | codex_provider_clearance_census | file-list diff (upstream tree) | native device timing excluded |
+| 149 | OTLP anyvalue oneof exact encode | otel/src/otlp.rs, opentelemetry-proto | codex_provider_clearance_census | golden diff (fixed payloads) | none known |
+| 150 | OTLP encode/decode pairing | otel/src/otlp.rs, provider.rs | codex_provider_clearance_census | golden diff (fixed records) | enum numeric spelling |
+| 151 | sqrequest four-capability clearance | sqrequest frame contract, engine acceptance | codex_provider_clearance_census | golden diff (frame lines) | engine process absent |
+| 152 | Adjacent crate census totals | 14 adjacent crates at 52baeae | codex_provider_clearance_census | file-list diff (upstream tree) | none known |
