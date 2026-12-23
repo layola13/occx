@@ -87,7 +87,10 @@
   codex_permissions_policy_queries
   codex_response_item_content_projection
   codex_state_runtime_record_stores
-  codex_scan_registry_policy_records))
+  codex_scan_registry_policy_records
+  codex_thread_history_builder
+  codex_state_runtime_workers
+  codex_scan_registry_thread_workers))
 
 (executable
  (name codex_protocol_selfcheck)

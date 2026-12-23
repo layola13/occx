@@ -3159,3 +3159,110 @@ Remaining long tail (honest list):
 - IDNA/Ryu/COVER/zstd/ts_number deltas unchanged.
 None verified beyond parse sanity (hard rule until
 2026-12-24 07:36 CST); dune build left to the coordinator.
+
+## Thread history builder + state runtime workers (T2 protocol, 2026-12-23; transcription only)
+
+Census remainder from the round-24 honest list given bodies.
+New modules (2,993 lines, each <= 2,000):
+
+- codex_thread_history_builder (1,842):
+  app-server-protocol/src/protocol/thread_history.rs in full --
+  build_turns_from_rollout_items, ItemTimes legacy zero rules,
+  turn metadata/change set/accumulator (first-change order,
+  latest snapshot, rollback drops), builder snapshots/positions,
+  collect_changes time republishing, every event handler
+  (user/agent/reasoning, materialized lifecycle gating, web
+  search, exec, guardian, patch, dynamic/MCP tool calls, image
+  view/generation, collab spawn/interaction/wait/close/resume,
+  sub-agent activity, compaction, review mode, error gate, turn
+  aborted/started/complete matching, rollback renumbering),
+  build_user_inputs with has_complete_image/audio_order,
+  hook-prompt XML parsing, TurnItemIndex threshold/indexing,
+  PendingTurn conversions. UUID/new-item-id injected.
+- codex_state_runtime_workers (1,052): state/src/runtime/
+  goals.rs (snapshot/deferral/replace/insert/four-arm update/
+  pause/usage-limit/delete/four-mode accounting), logs.rs
+  (insert batch, three partition prunes at 10MiB/1000 rows,
+  query/max filters, feedback CTE + line format + byte cap),
+  threads.rs (get, paginated promotion, preview, spawn graph,
+  rollout path, insert-if-absent, upsert conflict arms, setters,
+  touch/recency/token guards, timestamp allocation, git CASE,
+  archive decisions, deletion-state, delete-strict ordering,
+  page folding), memories.rs (usage, source-needs-update,
+  startup claim scan bounds/cutoffs; claim/mark/selection live
+  bodies remain Codex_state_db). Exact SQL + ordered binds +
+  decision arithmetic in record-store plan shape.
+- codex_scan_registry_thread_workers (99): 39 new scan
+  entries (252 -> 291 registered surfaces), incl. the
+  standing filename-norm entry. Registration only, not-run.
+
+Reuse: item builders, event mapping payload/collab conversion,
+live projection turn error, protocol-types error gate, event
+payload review parsing, record-store plan rendering, state_db
+status/memory constants and guardian title, Codex_json shape
+(ococ lib/json.ml). No dune dependency on ocaml_opencode_lib.
+Copy-first: SQL, caps, filters, spellings, fallback/warn
+wording, id formats verbatim (values in code only). Parse
+sanity only (ocamlc -dparsetree); dune build left to the
+coordinator; no network/login/dialogue testing, no
+differential execution (transcription before loop scanning).
+
+### Differential 差异面扫描清单 (本轮新增 39 条, 只登记不执行)
+
+| 差异面 | 上游来源 | occx 对应模块 | 对拍方法 | 已知版本偏差 |
+|---|---|---|---|---|
+| filename-norm standing scan | occx/lib/protocol/*.ml filenames | Codex_scan_registry_thread_workers | golden 文件 | none known |
+| build turns from rollout items | app-server-protocol/src/protocol/thread_history.rs build_turns_from_rollout_items | Codex_thread_history_builder | golden 文件 | uuid injected |
+| builder snapshots positions | thread_history.rs active_turn_*/turn_snapshot | Codex_thread_history_builder | 状态对比 | none known |
+| change set accumulator | thread_history.rs ThreadHistoryChangeAccumulator | Codex_thread_history_builder | 状态对比 | none known |
+| collect changes item times | thread_history.rs collect_changes | Codex_thread_history_builder | 状态对比 | none known |
+| user message turn routing | thread_history.rs handle_user_message/build_user_inputs | Codex_thread_history_builder | golden 文件 | none known |
+| agent message moderation id | thread_history.rs handle_agent_message | Codex_thread_history_builder | oracle 字节 | none known |
+| reasoning append merging | thread_history.rs handle_agent_reasoning{,_raw_content} | Codex_thread_history_builder | 状态对比 | none known |
+| materialized lifecycle gating | thread_history.rs handle_materialized_item_lifecycle | Codex_thread_history_builder | golden 文件 | none known |
+| legacy item times idless | thread_history.rs record_item_times/has_idless_legacy_copy | Codex_thread_history_builder | 状态对比 | none known |
+| web search begin end | thread_history.rs handle_web_search_{begin,end} | Codex_thread_history_builder | oracle 字节 | none known |
+| exec command turn routing | thread_history.rs handle_exec_command_{begin,end} | Codex_thread_history_builder | 状态对比 | none known |
+| guardian assessment status | thread_history.rs handle_guardian_assessment | Codex_thread_history_builder | oracle 字节 | none known |
+| patch and approval routing | thread_history.rs patch/apply-patch handlers | Codex_thread_history_builder | 状态对比 | none known |
+| dynamic tool call lifecycle | thread_history.rs dynamic tool handlers | Codex_thread_history_builder | oracle 字节 | none known |
+| mcp tool call lifecycle | thread_history.rs mcp tool handlers | Codex_thread_history_builder | oracle 字节 | none known |
+| image generation lifecycle | thread_history.rs image generation handlers | Codex_thread_history_builder | golden 文件 | none known |
+| collab spawn interaction | thread_history.rs collab spawn/interaction | Codex_thread_history_builder | 状态对比 | none known |
+| collab wait terminal guard | thread_history.rs handle_collab_waiting_end | Codex_thread_history_builder | 状态对比 | none known |
+| collab close resume activity | thread_history.rs close/resume/sub-agent | Codex_thread_history_builder | oracle 字节 | none known |
+| review mode upsert | thread_history.rs entered/exited review mode | Codex_thread_history_builder | golden 文件 | none known |
+| error turn status gate | thread_history.rs handle_error | Codex_thread_history_builder | 状态对比 | none known |
+| turn aborted complete matching | thread_history.rs handle_turn_{aborted,complete} | Codex_thread_history_builder | 状态对比 | none known |
+| thread rollback renumber | thread_history.rs handle_thread_rollback | Codex_thread_history_builder | 状态对比 | none known |
+| hook prompt response item | protocol/src/items.rs parse_hook_prompt_message | Codex_thread_history_builder | golden 文件 | new id injected |
+| turn item index threshold | thread_history.rs TurnItemIndex | Codex_thread_history_builder | 状态对比 | none known |
+| goal replace insert budget | state/src/runtime/goals.rs replace/insert_thread_goal | Codex_state_runtime_workers | 状态对比 | uuid/clock injected |
+| goal update arms | state/src/runtime/goals.rs update_thread_goal | Codex_state_runtime_workers | 状态对比 | clock injected |
+| goal accounting modes | state/src/runtime/goals.rs account_thread_goal_usage | Codex_state_runtime_workers | 状态对比 | clock injected |
+| goal deferral snapshot | state/src/runtime/goals.rs snapshot/deferral | Codex_state_runtime_workers | 状态对比 | none known |
+| log insert prune partitions | state/src/runtime/logs.rs insert_logs/prune_logs_after_insert | Codex_state_runtime_workers | 状态对比 | none known |
+| log query filters | state/src/runtime/logs.rs query_logs/max_log_id | Codex_state_runtime_workers | oracle 字节 | none known |
+| feedback logs assembly | state/src/runtime/logs.rs query_feedback_logs | Codex_state_runtime_workers | golden 文件 | timestamp injected |
+| thread paginated promotion | state/src/runtime/threads.rs mark_thread_paginated | Codex_state_runtime_workers | 状态对比 | none known |
+| spawn edge graph queries | state/src/runtime/threads.rs spawn edges | Codex_state_runtime_workers | 状态对比 | none known |
+| thread upsert conflict arms | state/src/runtime/threads.rs upsert_thread_metadata | Codex_state_runtime_workers | 状态对比 | timestamps injected |
+| thread timestamp allocation | state/src/runtime/threads.rs allocate_thread_timestamp | Codex_state_runtime_workers | 状态对比 | none known |
+| thread delete strict order | state/src/runtime/threads.rs delete_threads_strict | Codex_state_runtime_workers | 状态对比 | none known |
+| memory startup claim scan | state/src/runtime/memories.rs claim_stage1_jobs_for_startup | Codex_state_runtime_workers | 状态对比 | clock injected |
+
+Remaining long tail (honest list):
+- Actual execution of registered tests/goldens/scan registry
+  (291 surfaces) still deferred; verdicts not-run.
+  This is live/differential work, not untranscribed semantics.
+- Semantic surface: thread_history builder and state runtime
+  worker bodies (threads/memories/logs/goals) now transcribed;
+  remaining named partials are permissions FS-policy fact
+  gathering behind injected probes and image decoding behind
+  the injected loader, plus prompts/models precision corners
+  already registered in earlier rounds.
+- Modelled deltas: UUID/clock/timestamp-render injection,
+  plan execution vs sqlx pools, hook-prompt XML entity shape,
+  source-JSON spawn-parent extraction, same-target/glob/
+  enforcement/temp-grant deltas from earlier rounds.
+- IDNA/Ryu/COVER/zstd/ts_number deltas unchanged.
