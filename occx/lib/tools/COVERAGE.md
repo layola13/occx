@@ -1,14 +1,172 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Semantic rename + regex/effect long-tail round
+(2026-12-23, transcription only, no network/tests;
+minimum build sanity only): 45 files renamed
+by git mv to true semantic class/module names (serial
+round/index names first, then non-semantic filler:
+misc/extra/ext/edges/precision/adjacent/small/live/
+sched/wiring/root/abbreviations), dune + in-directory
+module references + this file synchronized, semantics
+unchanged.  Library 82,180 -> 85,105 lines .ml
+(+2,928 lines in four new modules, each
+<=2,000 lines, max 1,090), STUB markers stay 0,
+`dune build -j 2 --build-dir
+~/.cache/occx-tools-semantic-names occx/lib/tools` OK
+(TMPDIR redirected to ~/.cache).  Stock files over
+2,000 lines left unchanged (apply_patch, tree-sitter
+grammar, exec).
+
+Rename map (old -> new):
+- codex_adjacent_timing_terminal_body.ml -> codex_timing_terminal_detection_body.ml
+- codex_apply_patch_edges.ml -> codex_apply_patch_fuzzy_context.ml
+- codex_bm25_precision.ml -> codex_bm25_scoring.ml
+- codex_codec_exec_body.ml -> codex_deflate_rsa_codec_body.ml
+- codex_differential_scan2_body.ml -> codex_differential_scan_utils_body.ml
+- codex_differential_scan3_body.ml -> codex_differential_scan_git_filesystem_body.ml
+- codex_differential_scan4_body.ml -> codex_differential_scan_diagnostics_policy_body.ml
+- codex_differential_scan5_body.ml -> codex_differential_scan_crypto_text_body.ml
+- codex_extra_tools.ml -> codex_plan_view_image_context_tools.ml
+- codex_fs_image_body.ml -> codex_fs_helper_image_codec_body.ml
+- codex_git_npm_ps_body.ml -> codex_git_npm_powershell_body.ml
+- codex_goldens_precision_body.ml -> codex_insta_goldens_settings_body.ml
+- codex_handler_ext.ml -> codex_settings_environment_handlers.ml
+- codex_host_wiring.ml -> codex_process_socket_host_body.ml
+- codex_interpreter_body.ml -> codex_code_mode_interpreter_body.ml
+- codex_live_agent_session.ml -> codex_agent_control_session.ml
+- codex_live_apply_patch_fs.ml -> codex_apply_patch_filesystem.ml
+- codex_live_approvals.ml -> codex_approval_policy_objects.ml
+- codex_live_code_mode_process.ml -> codex_code_mode_host_process.ml
+- codex_live_effect_exec.ml -> codex_effect_execution_machines.ml
+- codex_live_exec_client_body.ml -> codex_exec_server_client_body.ml
+- codex_live_exec_server.ml -> codex_exec_server_transport.ml
+- codex_live_goals_pool.ml -> codex_goals_sqlite_pool.ml
+- codex_live_http_client_body.ml -> codex_http_client_tls_body.ml
+- codex_live_http_sqlite_body.ml -> codex_http_proxy_sqlite_body.ml
+- codex_live_image_codec.ml -> codex_image_pixel_codec.ml
+- codex_live_image_v8_body.ml -> codex_image_resize_v8_conversion_body.ml
+- codex_live_mcp_process.ml -> codex_mcp_server_process.ml
+- codex_live_spawn_socket_body.ml -> codex_spawn_socket_dial_body.ml
+- codex_live_tunnel_uds_body.ml -> codex_tcp_tunnel_uds_body.ml
+- codex_parallel_sched.ml -> codex_parallel_call_scheduler.ml
+- codex_precomputed_compare.ml -> codex_precomputed_export_compare.ml
+- codex_pty_edges.ml -> codex_pty_spawn_contract.ml
+- codex_root_pipeline.ml -> codex_tool_router_turn_pipeline.ml
+- codex_ryu_precision_body.ml -> codex_ryu_float_rendering_body.ml
+- codex_shell_spawn_env.ml -> codex_shell_spawn_environment.ml
+- codex_small_crates_body.ml -> codex_ansi_ids_diagnostics_attachment_body.ml
+- codex_tool_search_rank.ml -> codex_tool_search_ranking.ml
+- codex_tool_surface_ext.ml -> codex_tool_lifecycle_analytics_surface.ml
+- codex_tools_r21_crypto_body.ml -> codex_crypto_hash_uuid_body.ml
+- codex_tools_r21_diff_regex_body.ml -> codex_diff_regex_quote_body.ml
+- codex_tools_r21_unicode_body.ml -> codex_unicode_nucleo_ansi_body.ml
+- codex_tree_sitter_table_exec.ml -> codex_tree_sitter_table_execution.ml
+- codex_unified_exec_ext.ml -> codex_unified_exec_process_state.ml
+- codex_utils_misc_body.ml -> codex_approval_network_process_utils_body.ml
+
+Filename naming norm (standing scan, user order):
+every round re-checks occx/lib/tools filenames -- no
+round/serial/index tokens, no _N/partN/vN suffixes, no
+misc/extra/tail/longtail/deep/edges/precision/
+adjacent/small/live/ext/sched filler.  Allowed
+proper-name digits: bm25, v8.  The _body suffix is the
+implementation-body convention; upstream-mirroring
+names (registry, spec_plan, exec, execpolicy) keep the
+upstream module name.  Registered as a standing
+detailed entry in
+codex_differential_scan_effects_regex_body.ml with the
+exact check command; residue is a defect, not a later
+rename candidate.
+
+New transcription (regex full syntax + effect wiring):
+- codex_unicode_property_ranges_body.ml (1,090):
+  regex-syntax 0.8.8 Unicode property classes (general
+  categories, Alphabetic/Uppercase/Lowercase/
+  White_Space/ASCII/Hex_Digit/Join_Control/
+  Noncharacter/Any/Assigned, script names, gc=/sc=
+  key forms), POSIX classes unicode + (?-u) ascii
+  forms, Perl \d/\s/\w unicode forms, range-set
+  algebra (union/intersect/complement/difference/
+  symmetric difference).  Major-block tables;
+  byte-identity vs generated tables registered.
+- codex_regex_unicode_syntax_body.ml (1,058): full
+  grammar + backtracking matcher -- nested classes
+  with &&/--/~~, scoped flags i/m/s/x/U/u/R incl
+  rest-of-group scoping, \b{start/end/half} variants,
+  \A/\z, \x/\u/\U escapes, duplicate capture names,
+  rejection surfaces (look-around wording verbatim,
+  backreferences, nested/possessive repetition,
+  bounds, unknown property/flag/POSIX), regex-lite
+  restrictions, and the upstream consumers transcribed
+  1:1: hooks HookMatcher classification, config
+  mcp_requirements full-value wrap + error wordings
+  verbatim, marketplace host_pattern compile.
+- codex_effect_wiring_plan_body.ml (423): the
+  registered effect long tail as an executable
+  registry -- 21 wirings (git spawn, gix objects, fs
+  effects, notify, HTTP, sqlx, image/symphonia codecs,
+  rusty_v8, Noise, nucleo threads, QUIC/H3, Starlark,
+  plugin/headers children, spawn/socket, tree-sitter
+  tables, legacy regen, miniz, unicode/regex table
+  verify), each with upstream source, occx body
+  module, owner line, ordered steps, error surface,
+  cancellation shape, readiness, dependencies;
+  registry validation (unique/complete/known-deps/
+  dependency order).  Registration only, no effect run.
+- codex_differential_scan_effects_regex_body.ml
+  (357): scan registry expansion, 35 new detailed
+  entries (combined 249); registration only.
+  ococ reuse: Codex_unicode_nucleo_ansi_body
+  decode/encode/fold, Codex_diff_regex_quote_body
+  git_apply_patterns inventory,
+  Codex_differential_scan{,_diagnostics_policy,
+  _crypto_text}_body entry/detailed/combined reused
+  unchanged; no ocaml_opencode_lib link; ococ has no
+  regex/effect-registry equivalent.  All 1:1 copied
+  first, masking later; no credential values anywhere
+  (presence/shape only); upstream error wordings copied
+  verbatim where known, rest registered for verify.
+
+Registered long tail after this round: actual effect
+execution by owner lines against the 21-entry wiring
+registry (bodies + steps + error/cancellation shapes
+now transcribed); tree-sitter table data extraction +
+node-types byte-verify; unicode/nucleo/regex table
+byte-verify; legacy_fields regeneration byte-verify;
+miniz_oxide byte-identity differential; regex error
+wording byte-verify beyond the verbatim look-around
+surface; byte-verify execution post-hard-rule
+(249-entry tools scan registry ready, filename-norm
+standing entry included).
+
+## Differential scan registry (effects/regex expansion)
+
+35 surfaces added in
+codex_differential_scan_effects_regex_body.ml
+(combined 249), each with concrete command, input and
+expected surface.  New surfaces: filename naming norm
+(standing), regex property categories/scripts/keys/
+negation, POSIX unicode/ascii, nested class set ops,
+scoped flags, U/R flags, unicode toggle, word-boundary
+variants, hex escapes, duplicate names, lookaround/
+backreference/bounds/unknown-name rejections, hook
+matcher, mcp full-value wrap, marketplace host
+pattern, git apply patterns under full grammar, effect
+wiring (git/fs-notify/http/sqlite/codecs/v8/noise-
+tunnel/starlark/children), tree-sitter tables, legacy
+regen, miniz differential, nucleo/unicode verify.
+Known deviations per entry in code.  No comparison
+executed (hard rule).
+
 Crypto/unicode/nucleo/similar/regex/gix round 21
 (2026-12-23, transcription only, no network/tests;
 minimum build sanity only): library 78,284 -> 81,759
 lines .ml (+3,475, four new modules, each <=2,000
 lines, max 1,208), STUB markers stay 0,
-`dune build -j 2 --build-dir ~/.cache/occx-tools-r21
+`dune build -j 2 --build-dir ~/.cache/occx-tools-crypto-text
 occx/lib/tools` OK (TMPDIR redirected). Clears
 oracle-injected long-tail engines from rounds 17-20:
-- codex_tools_r21_crypto_body.ml (792): BLAKE3 full
+- codex_crypto_hash_uuid_body.ml (792): BLAKE3 full
   body (compress 7 rounds/permutation, chunk state,
   CV-stack tree merge, parent/root XOF, keyed,
   derive-key context/material, incremental splits),
@@ -21,7 +179,7 @@ oracle-injected long-tail engines from rounds 17-20:
   registered, not executed. Note: round-20
   Small.uuid_namespace_oid constant passes through
   unchanged; namespace byte-compare registered.
-- codex_tools_r21_unicode_body.ml (1,208): case
+- codex_unicode_nucleo_ansi_body.ml (1,208): case
   folding widened (CaseFolding F expansions, Greek/
   Cyrillic/Armenian/Georgian/Cherokee/fullwidth/
   Deseret etc), canonical decomposition (Latin/
@@ -37,7 +195,7 @@ oracle-injected long-tail engines from rounds 17-20:
   merge). Nucleo score constants + unicode tables
   registered for byte-verify (matcher crate not
   vendored in reference clone).
-- codex_tools_r21_diff_regex_body.ml (1,179):
+- codex_diff_regex_quote_body.ml (1,179):
   similar 2.7.0 body (lines/words/chars split, Myers
   O(ND) + prefix/suffix trim, ops coalesce with
   Replace merge, grouped_ops context split, unified
@@ -49,15 +207,14 @@ oracle-injected long-tail engines from rounds 17-20:
   captures, leftmost-first), git-utils apply.rs 22
   regex_ci patterns verbatim + path capture, gix
   ansi_c undo/do + decode_git_path wiring.
-- codex_differential_scan5_body.ml (296): scan
+- codex_differential_scan_crypto_text_body.ml (296): scan
   registry expansion, 40 new detailed entries
   (command/input/expected per entry; combined 214
   with rounds 17-20); registration only.
   ococ reuse: Codex_utils_text_body sha1_digest,
-  Codex_plugin_bundle sha256_hex, Codex_small_crates
-  _body request_ids/build_id, Codex_file_search_
+  Codex_plugin_bundle sha256_hex, Codex_ansi_ids_diagnostics_attachment_body request_ids/build_id, Codex_file_search_
   watcher_body decode/encode/fold/strip/atom/
-  is_valid_utf8, Codex_differential_scan{,4}_body
+  is_valid_utf8, Codex_differential_scan_body + Codex_differential_scan_diagnostics_policy_body
   reused unchanged; no ocaml_opencode_lib link; ococ
   has no blake3/nucleo/similar/regex/gix equivalent.
   All 1:1 copied first, masking later; key material
@@ -83,7 +240,7 @@ rejection wording) beyond upstream-used subset.
 
 ## Differential scan registry (round 21 expansion)
 
-40 surfaces added in codex_differential_scan5_body.ml
+40 surfaces added in codex_differential_scan_crypto_text_body.ml
 (combined 214), each with concrete command, input and
 expected surface. New surfaces: blake3 vectors/xof/
 keyed/derive-key/splits/tree-merge, model-facing-id
@@ -102,10 +259,10 @@ Small-crates/context/plugin/execpolicy round 20
 minimum build sanity only): library 74,064 -> 78,282
 lines .ml (+4,218, four new modules, each <=2,000
 lines, max 1,783), STUB markers stay 0,
-`dune build -j 2 --build-dir ~/.cache/occx-tools-r20
+`dune build -j 2 --build-dir ~/.cache/occx-tools-small-crates-policy
 occx/lib/tools` OK (TMPDIR redirected). Clears
 previously untranscribed tools-adjacent crates:
-- codex_small_crates_body.ml (1,134): ansi-escape
+- codex_ansi_ids_diagnostics_attachment_body.ml (1,134): ansi-escape
   (tab->4 spaces, single-line warning counts-only,
   panic wordings, SGR oracle), thread-context-ids
   (UUID allocator policy, admission reuse, prefix
@@ -148,7 +305,7 @@ previously untranscribed tools-adjacent crates:
   amend line rendering/dedupe/lock steps, sandbox
   migration strip/marker, check CLI JSON + pretty).
   Starlark evaluation is an injected oracle.
-- codex_differential_scan4_body.ml (348): scan registry
+- codex_differential_scan_diagnostics_policy_body.ml (348): scan registry
   expansion, 39 new detailed entries (command/input/
   expected per entry; combined 174 with rounds 17-19);
   registration only.
@@ -181,7 +338,7 @@ differential.
 
 ## Differential scan registry (round 20 expansion)
 
-39 surfaces added in codex_differential_scan4_body.ml
+39 surfaces added in codex_differential_scan_diagnostics_policy_body.ml
 (combined 174), each with concrete command, input and
 expected surface. New surfaces: ansi line/warning/
 panic, thread/request id allocation, headers helper
@@ -243,13 +400,11 @@ decision layer":
   local_logs deferred init/lock verify,
   environment_accessor key eq/hash/debug + watch
   forwarding gate.
-- codex_differential_scan3_body.ml (116): scan
+- codex_differential_scan_git_filesystem_body.ml (116): scan
   registry expansion, 36 new entries (combined
   135 with rounds 17-18); registration only.
   ococ reuse: Codex_utils_path_body/
-  Codex_shell_snapshot_body/Codex_adjacent_timing_
-  terminal_body constants/Codex_differential_scan
-  {,2}_body reused unchanged; no ocaml_opencode_lib
+  Codex_shell_snapshot_body/Codex_timing_terminal_detection_body constants/Codex_differential_scan_body + Codex_differential_scan_utils_body reused unchanged; no ocaml_opencode_lib
   link. All 1:1 copied first, masking later; no
   embedded credential values present in these
   crates (remote userinfo handled redaction-only).
@@ -272,7 +427,7 @@ byte-identity differential.
 
 ## Differential scan registry (round 19 expansion)
 
-36 surfaces added in codex_differential_scan3_body.ml
+36 surfaces added in codex_differential_scan_git_filesystem_body.ml
 (combined 135). New surfaces: git error wording,
 git process kill-tree, operations argv/128,
 decode-path, config-override env, merge-base
@@ -293,7 +448,7 @@ Utils/adjacent-crates/scan round 18
 (2026-12-23, transcription only, no network/tests):
 library 66,791 -> 71,216 lines .ml (+4,425, six new
 modules, each <=2,000 lines), STUB markers stay 0,
-`dune build -j 2 --build-dir ~/.cache/occx-tools-r18
+`dune build -j 2 --build-dir ~/.cache/occx-tools-utils
 occx/lib/tools` OK (TMPDIR redirected). Six new
 modules clear previously untranscribed tools-adjacent
 crates item by item:
@@ -313,7 +468,7 @@ crates item by item:
   chain state machine, atomic write plan, is_wsl,
   regular-file, system commands, windows_private
   SDDL/share/validate plans).
-- codex_utils_misc_body.ml (916): approval-presets
+- codex_approval_network_process_utils_body.ml (916): approval-presets
   (table verbatim, extends veto), json-to-toml
   (null->""), oss readiness (LM Studio vs Ollama
   error-wrap asymmetry), utils/process
@@ -347,7 +502,7 @@ crates item by item:
   probed/recovered cache source, opus packet
   samples, short PCM16 RIFF recovery, decoded
   sample-count dispatch).
-- codex_adjacent_timing_terminal_body.ml (865):
+- codex_timing_terminal_detection_body.ml (865):
   critical-path (append clamp, depth 16384 collapse
   to Unknown, join, durations gap=overhead, Unknown
   poisons optionals), direct-tool-timing recorder
@@ -359,12 +514,12 @@ crates item by item:
   BLAKE3 as injected oracle, restore errors),
   user-input local media bounds, file-system walk
   caps/find-up/nfs/sandbox-context decisions.
-- codex_differential_scan2_body.ml (222): scan
+- codex_differential_scan_utils_body.ml (222): scan
   registry expansion, 48 new entries (combined
   99 with round 17), method counts + compare
   procedures in code; registration only.
   ococ reuse: Codex_json/Codex_utils_path_body/
-  Codex_utils_misc_body/Codex_fs_image_body base64/
+  Codex_approval_network_process_utils_body/Codex_fs_helper_image_codec_body base64/
   Codex_differential_scan_body reused unchanged;
   ococ cli/config/permission/terminal opencode
   shapes not carried. Credential handling is
@@ -388,7 +543,7 @@ full bodies beyond decision layer.
 
 ## Differential scan registry (round 18 expansion)
 
-48 surfaces added in codex_differential_scan2_body.ml
+48 surfaces added in codex_differential_scan_utils_body.ml
 (combined 99). New surfaces: absolute-path guard,
 windows device path, canonicalize-preserving,
 path-uri identity, legacy path render, environment
@@ -462,7 +617,7 @@ crates item by item:
   utils/template (escapes, placeholder parse errors
   with byte offsets, duplicate/missing/extra render
   order).
-- codex_live_tunnel_uds_body.ml (844): tcp-tunnel
+- codex_tcp_tunnel_uds_body.ml (844): tcp-tunnel
   bodies (setup-error classification incl. intermediary
   403 rule, ProxyTarget validation order, trusted-
   origin gate + gateway constants copied verbatim into
@@ -545,7 +700,7 @@ transcription only, no network/tests): library 57,957 ->
 --build-dir ~/.cache/occx-tools-r16 occx/lib/tools` OK
 (TMPDIR redirected, /tmp full). Five new modules clear
 the round-15 long tail item by item:
-- codex_live_http_client_body.ml (1,738): http-client
+- codex_http_client_tls_body.ml (1,738): http-client
   crate bodies not previously covered -- custom_ca
   (env precedence incl. has_custom_trust presence
   asymmetry, PEM section parse, TRUSTED CERTIFICATE
@@ -568,7 +723,7 @@ the round-15 long tail item by item:
   redirect/timeout/rustls/windows-proxy retry gates,
   request body/draft header preparation, windows proxy
   auth decisions.
-- codex_live_exec_client_body.ml (1,126): exec-server
+- codex_exec_server_client_body.ml (1,126): exec-server
   client/remote bodies -- client timeouts/caps +
   process-event reorder admission, connection_failure
   policy-denial extraction + retryability, HTTP body
@@ -602,7 +757,7 @@ the round-15 long tail item by item:
   miniz_oxide still not claimed (probe order/flush
   points internal; dictionary does not cross the 1MiB
   block boundary in this transcription).
-- codex_ryu_precision_body.ml (391): shortest round-
+- codex_ryu_float_rendering_body.ml (391): shortest round-
   trip digits f64/f32 executable, ryu pretty format,
   serde_json rendering (non-finite null, integer
   classification, out-of-range), arbitrary_precision
@@ -620,12 +775,12 @@ the round-15 long tail item by item:
   decision reused from round 15, pending accept/reject,
   body compare first-diff line, named normalizations,
   canonical-JSON assertion compare, verify sets.
-  ococ reuse: Codex_fs_image_body base64,
-  Codex_live_http_sqlite_body/Codex_live_effect_exec/
-  Codex_live_exec_server, Codex_codec_exec_body bit
+  ococ reuse: Codex_fs_helper_image_codec_body base64,
+  Codex_http_proxy_sqlite_body/Codex_effect_execution_machines/
+  Codex_exec_server_transport, Codex_deflate_rsa_codec_body bit
   writer/canonical codes/inflate, archive gzip trailer,
-  Codex_crate_goldens/Codex_goldens_precision_body/
-  Codex_precomputed_compare/Codex_json reused
+  Codex_crate_goldens/Codex_insta_goldens_settings_body/
+  Codex_precomputed_export_compare/Codex_json reused
   unchanged; ococ ai_http_runtime/http_engine/
   websocket/browser_rpc/mcp opencode shapes not reused;
   no credential values (cookie/env/key handling is
@@ -650,7 +805,7 @@ transcription only, no network/tests): library 54,153 ->
 stay 0, `dune build -j 2 --build-dir ~/.cache/occx-tools-r15
 occx/lib/tools` OK (TMPDIR redirected, /tmp full). Five new
 modules deepen the registered long tail item by item:
-- codex_live_spawn_socket_body.ml (979): spawn/socket live
+- codex_spawn_socket_dial_body.ml (979): spawn/socket live
   bodies -- websocket-client connector (TLS modes, nodelay,
   account binding, connect_with_route order: URL parse ->
   permit -> cookie-if-absent -> route -> dial -> cookie
@@ -669,7 +824,7 @@ modules deepen the registered long tail item by item:
   fd plan; tungstenite frame header encode/decode, masking,
   control-frame rules, fragmentation reassembly, close
   codes.
-- codex_live_http_sqlite_body.ml (936): HTTP/SQLite live
+- codex_http_proxy_sqlite_body.ml (936): HTTP/SQLite live
   bodies -- outbound_proxy full resolution (policy/route,
   per-scheme env order incl. wss HTTPS>HTTP>ALL, ws->http
   resolution rewrite, origin parse, system-decision cache
@@ -683,7 +838,7 @@ modules deepen the registered long tail item by item:
   complete-only insert/four update shapes + CASE transition
   executable/pause-usage-limit/delete/accounting filters +
   binds, rows_affected->None, busy-retry write paths).
-- codex_live_image_v8_body.ml (779): image/V8 live bodies --
+- codex_image_resize_v8_conversion_body.ml (779): image/V8 live bodies --
   Triangle resize executable (support scaling, span weights
   normalized after clip, separable H-then-V u8-rounded, no
   alpha premultiplication), fit dimensions, EXIF orientation
@@ -697,7 +852,7 @@ modules deepen the registered long tail item by item:
   (scheme gates, detail validation, MCP mimeType alias,
   25ms audio omission, encrypted refusal), promise/
   microtask/timer ordering.
-- codex_tree_sitter_table_exec.ml (671): tree-sitter table
+- codex_tree_sitter_table_execution.ml (671): tree-sitter table
   execution -- GLR version graph (fork per action, condense
   by state+position, error-cost/dynamic-precedence/node-
   count comparison, cap, reduce-chain driving over tokens),
@@ -709,7 +864,7 @@ modules deepen the registered long tail item by item:
   + tree cursor + byte<->point. Table DATA still not
   vendored/fetchable under hard rule; extractor + landing
   checklist from round 8 unchanged.
-- codex_goldens_precision_body.ml (439): crate goldens +
+- codex_insta_goldens_settings_body.ml (439): crate goldens +
   precision -- insta Settings as codex uses them
   (clone_current, snapshots path, prepend off, explicit
   names, bind stack), INSTA_UPDATE modes + CI/force-pass
@@ -722,12 +877,12 @@ modules deepen the registered long tail item by item:
   grammar, precision edges (serde_json escaping, float
   render classes, f64 exact-integer limit, saturating vs
   checked, Duration Debug, percent clamp).
-  ococ reuse: Codex_host_wiring/Codex_live_effect_exec/
-  Codex_pty_edges, Codex_plugin_bundle sha256, Codex_goals
-  store, Codex_live_goals_pool busy retry, Codex_image_
-  decision/Codex_live_image_codec/Codex_code_mode_v8,
+  ococ reuse: Codex_process_socket_host_body/Codex_effect_execution_machines/
+  Codex_pty_spawn_contract, Codex_plugin_bundle sha256, Codex_goals
+  store, Codex_goals_sqlite_pool busy retry, Codex_image_
+  decision/Codex_image_pixel_codec/Codex_code_mode_v8,
   Codex_tree_sitter{,_grammar,_lr}, Codex_crate_goldens/
-  Codex_codec_exec_body/Codex_precomputed_compare,
+  Codex_deflate_rsa_codec_body/Codex_precomputed_export_compare,
   Codex_json reused unchanged; ococ websocket/http_engine/
   ai_http_runtime/sqlite_store/image_resize/codemode_exec
   opencode shapes not reused; no credential-shaped
@@ -784,7 +939,7 @@ long tail item by item:
   chunking (60KiB char-boundary, protected :? chunks),
   flag/startup rewrite, materialize transport, capture
   process guard, core constants/cleanup decisions.
-- codex_codec_exec_body.ml (1,088): DEFLATE bitstream +
+- codex_deflate_rsa_codec_body.ml (1,088): DEFLATE bitstream +
   RSA verify host codecs made executable -- inflate
   (stored/fixed/dynamic, canonical Huffman with
   oversubscribed/incomplete rules, window copies, output
@@ -794,7 +949,7 @@ long tail item by item:
   parse, base-2^30 bignum modexp, PKCS#1 v1.5 SHA-256 EM
   compare (2048..8192-bit gate), insta snap render/
   compare/.snap.new decisions + codec precision edges.
-- codex_git_npm_ps_body.ml (1,050): git/npm process
+- codex_git_npm_powershell_body.ml (1,050): git/npm process
   execution bodies -- git policy (safe.bareRepository,
   automatic env stripping, trusted repository), staging
   ownership/cleanup batch rules, marketplace source parse
@@ -807,9 +962,9 @@ long tail item by item:
   powershell_parser process protocol (per-executable
   cache, retry-once, id desync) + .ps1 AST lowering
   oracle over injected AST shapes + upstream test cases.
-  ococ reuse: Codex_shell_spawn_env, Codex_tree_sitter CST,
+  ococ reuse: Codex_shell_spawn_environment, Codex_tree_sitter CST,
   Codex_archive_manifest_body gzip/CRC32/DigestInfo,
-  Codex_plugin_bundle sha256, Codex_fs_image_body base64,
+  Codex_plugin_bundle sha256, Codex_fs_helper_image_codec_body base64,
   Codex_json, Codex_crate_goldens reused unchanged; shlex
   copy-style from the tui line (digit safe-set corrected);
   windows dangerous RULE predicates stay sandbox-line.
@@ -880,7 +1035,7 @@ occx/lib/tools` OK. Three new modules:
   (per-crate .snap counts measured, tools-adjacent zero-snap
   crates, .snap.new pending, filename segments).
   ococ reuse: Codex_json, Codex_exec_server_surface,
-  Codex_fs_image_body base64, Codex_plugin_bundle sha256,
+  Codex_fs_helper_image_codec_body base64, Codex_plugin_bundle sha256,
   Codex_mcp_rmcp/Codex_agent_control/Codex_crate_goldens
   reused unchanged; ococ mcp/agent/browser_rpc/file_access
   opencode shapes not reused; no ococ tar/gzip/RSA codec
@@ -905,7 +1060,7 @@ fix: codex_image_decision sanitizer base64 cap was
 max*4/3+4, upstream is div_ceil(79MiB,3)*4; representations
 corrected to "base64 payload"/"decoded input". Three new
 modules:
-- codex_interpreter_body.ml (1,283): live interpreter body
+- codex_code_mode_interpreter_body.ml (1,283): live interpreter body
   -- cell_actor CellState linearization table (terminate/
   commit/deliver/route/finish/tombstone), run_cell biased
   select arm order + per-arm outcomes (cancel drain, observe
@@ -925,7 +1080,7 @@ modules:
   admission (checked revision, clear-before-ack), host entry
   + grpc validation/waits (64 filters, wait-id reuse, caps
   2048/4096/4).
-- codex_fs_image_body.ml (739): fs-helper body -- request/
+- codex_fs_helper_image_codec_body.ml (739): fs-helper body -- request/
   payload/response wire encode/decode, is_read_only set,
   expect_* + plugin-changed special case, map_fs_error,
   run_direct defaults (follow/recursive/force true, copy
@@ -941,7 +1096,7 @@ modules:
   swap, legacy prepare/encode order + ICC RGB gate,
   sanitizer stage order + output-format gate + ICC layout
   gate, error Display + decode_error split.
-- codex_precomputed_compare.ml (437): precomputed比对 --
+- codex_precomputed_export_compare.ml (437): precomputed比对 --
   export sets/archives, BTreeMap order, GENERATED header +
   index rules, path validation, prettier step, trailing-
   whitespace trim (CR kept), compare outcomes (diff/missing/
@@ -974,11 +1129,11 @@ transcription only, no network/tests): library 39,810 ->
 keepalive fix net +1), STUB markers stay 0, `dune build
 -j 2 occx/lib/tools` OK (TMPDIR redirected: /tmp full of
 other tracks' build dirs). Keepalive fix:
-codex_host_wiring ws_ping_interval was inverted vs
+codex_process_socket_host_body ws_ping_interval was inverted vs
 upstream connection.rs -- 30s ping belongs to the axum
 server socket (from_axum_websocket), client/direct get
 None. Three new modules:
-- codex_live_effect_exec.ml (1,452): live-effect execution
+- codex_effect_execution_machines.ml (1,452): live-effect execution
   state machines beneath round 10's plans (injected
   results; nothing spawned/connected/queried/decoded/run).
   (1) process IO pumps -- 8192 chunk readers (pipe/unix
@@ -1013,7 +1168,7 @@ None. Three new modules:
   evaluate (exec_main.mjs), completion state, command
   loop + Pending/control gating, resolve_tool_response,
   timers (normalize/clear/invoke wording).
-- codex_root_pipeline.ml (676): root-engine pipeline,
+- codex_tool_router_turn_pipeline.ml (676): root-engine pipeline,
   tools side -- router ToolCall/direct_source/log
   redaction, exposes_tool full order, build_tool_call
   (namespace alternates request/mcp-resource tables,
@@ -1064,7 +1219,7 @@ sources now re-encode to Png, closing the round-9 flag.
 One new module transcribes the host wiring bodies beneath
 round 9's live objects (plans/sequences/state machines over
 injected results; nothing spawned/opened/connected/run):
-- codex_host_wiring.ml (1,553): (1) process spawn body --
+- codex_process_socket_host_body.ml (1,553): (1) process spawn body --
   child_command defaults (env_clear/kill_on_drop/piped/
   CREATE_NO_WINDOW), saw_nul validation, preserve/inherit fd
   rules, native-vs-Tokio gate per platform, posix_spawn
@@ -1296,7 +1451,7 @@ the real C grammars are host injection, decision layer here:
   apply_patch heredoc query transcribed node-for-node and its
   capture evaluation, bash lowering (word-only allowlists,
   literal word/string/concatenation rules, plain vs literal
-  commands, extract_bash_command via Codex_shell_spawn_env),
+  commands, extract_bash_command via Codex_shell_spawn_environment),
   PowerShell lowering (unicode aliases, --flag=value masking,
   named-kind allowlist, #requires, command collection, source
   coverage, literal argv decoding + bare-word rejection, error
@@ -1335,16 +1490,16 @@ occx/lib/tools` OK. Six new modules:
   store/load), value serialization + reserved-key guard,
   MCP fallback omission, settled/content helper semantics,
   bounded-output media/text retention. No JS engine run.
-- codex_tool_search_rank.ml (494): BM25 ranking edges —
+- codex_tool_search_ranking.ml (494): BM25 ranking edges —
   args validation, limit-after-select, tie order, handler
   cache identity, lazy index errors, model-only gate,
   agent-plugin 64k budget charging, code-mode nested
   expansion, source-listing rendering + 512KiB budget.
-- codex_pty_edges.ml (458): ProcessHandle/terminator
+- codex_pty_spawn_contract.ml (458): ProcessHandle/terminator
   state machines, group signal semantics, spawn contract
   defaults, reader classification, Windows ConPTY input
   normalizer, child reaper, yield clamps.
-- codex_apply_patch_edges.ml (331): seek pass
+- codex_apply_patch_fuzzy_context.ml (331): seek pass
   classification (exact>rstrip>trim>normalise over whole
   range), EOF anchoring, gap replacements, line-ending
   matrix, streaming modes, delta exactness, diff grouping.
@@ -1352,7 +1507,7 @@ occx/lib/tools` OK. Six new modules:
   edges, description/schema caps, request-meta hook match,
   approval resolution ordering + decision mapping, MCP
   user-approval routing/question ids.
-- codex_shell_spawn_env.ml (584): shell detection order +
+- codex_shell_spawn_environment.ml (584): shell detection order +
   fallbacks, Store-PowerShell filter, pwsh extraction/
   UTF-8 prefix, startup scripts, shell_environment
   populate_env 7-step order, exec-env injections,
@@ -1369,7 +1524,7 @@ host-side semantics behind the previous injection points
   gate, apply_mcp_exposures table), finalize order, search
   exposure/promotion, strict-3p, hosted specs, core source
   order, code-mode tool collection, namespace merge.
-- codex_parallel_sched.ml: parallel-call scheduling —
+- codex_parallel_call_scheduler.ml: parallel-call scheduling —
   RwLock admission state machine, waves, cancellation points,
   abort classification/wording, failure items, timing guard,
   incomplete-reason table.
@@ -1400,7 +1555,7 @@ host-side semantics behind the previous injection points
   + recoverability, connection/environment state, request
   correlation, server dispatch gate, ordered process events,
   session recovery, reconnect backoff/jitter.
-- codex_bm25_precision.ml: sparse-vector embedding (doc tf
+- codex_bm25_scoring.ml: sparse-vector embedding (doc tf
   saturation, query idf), f32-rounded dot product in
   query-term order, matches ordering/limit.
 - codex_image_decision.ml: decode/resize decisions — patch
@@ -1499,8 +1654,8 @@ OK. No tests run/written this round (hard rule).
 
 Long-tail round (2026-12-23, transcription only): STUB marker
 lines in `*.ml` 18 -> 1. New modules
-codex_namespace_prefixes.ml, codex_tool_surface_ext.ml,
-codex_unified_exec_ext.ml, codex_handler_ext.ml;
+codex_namespace_prefixes.ml, codex_tool_lifecycle_analytics_surface.ml,
+codex_unified_exec_process_state.ml, codex_settings_environment_handlers.ml;
 codex_json_schema.ml rewritten to the full
 sanitize/prune/compaction pipeline; exec-server surface grown
 to rpc.rs + protocol/capabilities/network-policy/
@@ -1528,18 +1683,18 @@ provider), listed so nothing is silently missing.
 | tool_search.rs, tool_discovery.rs | done | codex_tool_search.ml, codex_mcp_tools.ml |
 | mcp_tool.rs, dynamic_tool.rs, tool_definition.rs | done | codex_mcp_tools.ml |
 | request_plugin_install.rs | surface (elicitation = session) | codex_mcp_tools.ml |
-| goal_spec.rs | surface (persistence OCCX-032) | codex_extra_tools.ml |
+| goal_spec.rs | surface (persistence OCCX-032) | codex_plan_view_image_context_tools.ml |
 | function_call_error.rs, tool_payload.rs, tool_executor.rs (exposure) | done | codex_registry.ml |
-| catalog_tool_message.rs, image_detail.rs, tool_config.rs | done | codex_extra_tools.ml |
+| catalog_tool_message.rs, image_detail.rs, tool_config.rs | done | codex_plan_view_image_context_tools.ml |
 | code_mode.rs (naming) | surface | codex_code_mode_tools.ml |
 | output_schema.rs | surface (raw JSON kept) | codex_tool_spec.ml |
 | indirect_namespace_prefixes.rs, functions_namespace_function_prefixes.rs | done (conflict detection, code-mode/exec-prompt/search application) | codex_namespace_prefixes.ml |
-| response_history.rs, tool_output.rs | done (tail retention, assistant budget, JsonToolOutput, code-mode conversion) | codex_tool_surface_ext.ml |
+| response_history.rs, tool_output.rs | done (tail retention, assistant budget, JsonToolOutput, code-mode conversion) | codex_tool_lifecycle_analytics_surface.ml |
 | tool_call.rs, lib.rs | other (protocol/session types) | — |
 
 ## core/src/tools/handlers (specs + handlers)
 
-Done/surface in codex_exec.ml, codex_extra_tools.ml,
+Done/surface in codex_exec.ml, codex_plan_view_image_context_tools.ml,
 codex_apply_patch.ml, codex_mcp_tools.ml, codex_multi_agents.ml,
 codex_tool_search.ml, codex_code_mode_tools.ml:
 
@@ -1587,7 +1742,7 @@ codex_tool_search.ml, codex_code_mode_tools.ml:
 - config.rs (codex_settings list/update spec, validate,
   confirmation elicitation), wait_for_environment.rs (spec +
   oversized-description fallback), list_agent_models.rs (spec)
-  — done in codex_handler_ext.ml; elicitation/readiness/model
+  — done in codex_settings_environment_handlers.ml; elicitation/readiness/model
   listing transports = session line.
 - dynamic.rs — definition + dispatch done
   (codex_mcp_dispatch.ml); extension_tools.rs definition
@@ -1604,10 +1759,10 @@ codex_tool_search.ml, codex_code_mode_tools.ml:
 - router.rs — surface (model-visible/deferred views done;
   spec_plan integration other).
 - spec_plan.rs — other/surface (tool planning; ordering subset
-  in codex_extra_tools core_specs).
+  in codex_plan_view_image_context_tools core_specs).
 - context.rs — surface (exec output header done in codex_exec).
 - hosted_spec.rs — done (web_search/image_generation specs in
-  codex_extra_tools; execution provider-side).
+  codex_plan_view_image_context_tools; execution provider-side).
 - hook_names.rs, lifecycle.rs (source mapping + input shapes),
   call_trace.rs, metadata_metrics.rs, control_tool_analytics.rs,
   tool_namespaces_info.rs, native_tool_review.rs (request gate
@@ -1615,10 +1770,10 @@ codex_tool_search.ml, codex_code_mode_tools.ml:
   predicates), multi_agent_tool.rs (catalog override merge +
   namespace wrapping), mod.rs (is_goal_tool, tool-mode
   resolution, format_exec_output_for_model/str) — done in
-  codex_tool_surface_ext.ml.
+  codex_tool_lifecycle_analytics_surface.ml.
 - code_mode/{execute_spec,wait_spec} — done;
   code_mode/{output,response_adapter,telemetry} — done
-  (codex_tool_surface_ext.ml); code_mode/{mod,delegate,
+  (codex_tool_lifecycle_analytics_surface.ml); code_mode/{mod,delegate,
   execute_handler,wait_handler,tool_definitions} — done
   tools-side (codex_code_mode_runtime.ml); JS engine/host
   process = host injection, not run here.
@@ -1636,7 +1791,7 @@ parser, streaming_parser, seek_sequence, text_file, file_update
 (literal/implicit/bash+pwsh+cmd heredoc, cd rules, verified
 action, checked cwd) — done (codex_apply_patch.ml).
 standalone_executable/main — argument shape/usage/exit codes
-done in codex_handler_ext.ml (arg0 dispatch = cli line).
+done in codex_settings_environment_handlers.ml (arg0 dispatch = cli line).
 follow_symlinks=false no-follow FS = exec-server line.
 
 ## core/src/unified_exec (11 modules)
@@ -1648,7 +1803,7 @@ shell_snapshot (prewarm/request gates), stdin_approval
 (review_requirement, approval_reason, preapproval rule),
 async_watcher (UTF-8 delta chunking, emitter quota, grace/
 caps), oneshot (outcome rules), command_sessions,
-process_state — done in codex_unified_exec_ext.ml; process
+process_state — done in codex_unified_exec_process_state.ml; process
 transports/round-trips = session line.
 output.rs CapturedStream render — done.
 
@@ -1670,7 +1825,7 @@ No STUB marker lines remain in the .ml sources.
 
 Registered long tail, by owner (after round 4):
 1. BM25: sparse embedding + f32 dot product transcribed
-   (codex_bm25_precision.ml); bit-exact parity with the crate
+   (codex_bm25_scoring.ml); bit-exact parity with the crate
    still needs differential verification once testing resumes.
 2. apply_patch sandbox FS + follow_symlinks=false (T6/exec-server);
    image pixel decode/resize/encode (host injection) —
@@ -1691,7 +1846,7 @@ Eight new modules transcribe the live objects behind the
 previously injected effects (state machines over injected
 effects; nothing is spawned, opened, or run):
 
-- codex_live_approvals.ml — approvals.rs (ApprovalContext/
+- codex_approval_policy_objects.ml — approvals.rs (ApprovalContext/
   Action/CacheKey/Resolution, hook -> guardian/user routing,
   managed human checkpoint gate, retry approval ids),
   network_approval.rs (NetworkApprovalService, pending host
@@ -1702,36 +1857,36 @@ effects; nothing is spawned, opened, or run):
   orchestrator.rs run/retry order. User prompt surface reuses
   the stage-1 hybrid gate over ococ permission.ml via
   codex_request_permissions review_decision.
-- codex_live_mcp_process.ml — rmcp stdio launcher (command,
+- codex_mcp_server_process.ml — rmcp stdio launcher (command,
   replacement slot/registration, cleanup claim, process-group
   termination plan, placement variants), streamable-HTTP retry
   + session expiry, OAuth storage/refresh-lock/issuer binding,
   discovery + login flow phases, connection-pool lease,
   connection-manager startup/required semantics.
-- codex_live_agent_session.ml — LocalAgentControl/Runtime
+- codex_agent_control_session.ml — LocalAgentControl/Runtime
   objects, tree membership/shutdown, thread object,
   start-or-steer submission outcomes, execution limiter,
   spawn/resume step order + rollback, interrupt/completion.
-- codex_live_code_mode_process.ml — host CLI/listen parsing,
+- codex_code_mode_host_process.ml — host CLI/listen parsing,
   HostLimits permits (2048 cells, 8192 in-flight), recent
   request-id ring, host process supervision/reopen, session
   table, deadline yield semantics, process metrics.
-- codex_live_goals_pool.ml — RuntimeDbSpec table (goals_1.
+- codex_goals_sqlite_pool.ml — RuntimeDbSpec table (goals_1.
   sqlite), journal-mode policy (WAL/DELETE/RequireDelete),
   pool sizing + busy/acquire timeouts, connection-init order,
   busy retry, runtime init order + corruption recovery,
   transactional migration.
-- codex_live_exec_server.ml — listen URL (ws/stdio/stdio-mux),
+- codex_exec_server_transport.ml — listen URL (ws/stdio/stdio-mux),
   websocket auth/origin/readiness, noise authorization timeout,
   session registry attach/resume/detach/expire (80s recovery
   retention), pong watchdog, inbound caps, registry retry
   budgets, fs-helper LRU pool, session process table.
-- codex_live_image_codec.ml — codec surface behind
+- codex_image_pixel_codec.ml — codec surface behind
   codex_image_decision: encoder params (legacy JPEG q85/WebP
   lossless/PNG RGBA8; sanitizer PNG fast+adaptive/JPEG q90),
   color types, ICC->sRGB gating, sanitizer + legacy pipeline
   stage order, decoded-pixel cap, malformed-decode mapping.
-- codex_live_apply_patch_fs.ml — follow_symlinks plumbing
+- codex_apply_patch_filesystem.ml — follow_symlinks plumbing
   (invocation false, forwarded Some(false)), no-follow access
   decisions, per-hunk FS step order, BoundOutput leaf/link/
   verify semantics, sandboxed-helper routing.

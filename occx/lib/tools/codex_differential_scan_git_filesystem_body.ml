@@ -7,15 +7,15 @@
    Classification per CONTRACT section 7.
 
    ococ reuse (copy-style): Codex_differential_scan
-   _body entry type and Codex_differential_scan2
+   _body entry type and Codex_differential_scan_utils
    _body counts reused unchanged. *)
 
 module Scan = Codex_differential_scan_body
-module Scan2 = Codex_differential_scan2_body
+module Scan_utils = Codex_differential_scan_utils_body
 
 let entry = Scan.entry
 
-let scan3_entries =
+let git_filesystem_scan_entries =
   [
     entry "git tooling error wording" "git-utils/src/errors.rs"
       "codex_git_utils_body" Scan.Error_wording "none-known";
@@ -91,13 +91,13 @@ let scan3_entries =
       "codex_file_system_body" Scan.State_compare "none-known";
   ]
 
-let scan3_entry_count = List.length scan3_entries
+let git_filesystem_scan_entry_count = List.length git_filesystem_scan_entries
 
-let scan3_method_counts =
+let git_filesystem_scan_method_counts =
   let count method_ =
     List.length
       (List.filter (fun e -> e.Scan.method_ = method_)
-         scan3_entries)
+         git_filesystem_scan_entries)
   in
   [ (Scan.Tool_round_bytes, count Scan.Tool_round_bytes);
     (Scan.State_compare, count Scan.State_compare);
@@ -108,9 +108,9 @@ let scan3_method_counts =
     (Scan.Error_wording, count Scan.Error_wording) ]
 
 let combined_scan_entry_count =
-  Scan2.combined_scan_entry_count + scan3_entry_count
+  Scan_utils.combined_scan_entry_count + git_filesystem_scan_entry_count
 
-let scan3_surfaces_unique =
-  let names = List.map (fun e -> e.Scan.surface) scan3_entries in
+let git_filesystem_scan_surfaces_unique =
+  let names = List.map (fun e -> e.Scan.surface) git_filesystem_scan_entries in
   List.length names
   = List.length (List.sort_uniq String.compare names)

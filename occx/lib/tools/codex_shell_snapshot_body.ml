@@ -30,7 +30,7 @@
       restore decision shapes (session wiring stays with
       the session line).
 
-   ococ reuse: Codex_shell_spawn_env shell_type + env-var
+   ococ reuse: Codex_shell_spawn_environment shell_type + env-var
    names + is_non_inheritable_env_var, Codex_tree_sitter
    CST node model, reused unchanged. shlex split/try_quote
    copy-style carried from the tui line's transcription of
@@ -38,7 +38,7 @@
    the crate's alphanumeric rule); ococ lib/ has no shell
    snapshot code to carry. *)
 
-module Spawn_env = Codex_shell_spawn_env
+module Spawn_env = Codex_shell_spawn_environment
 module Ts = Codex_tree_sitter
 
 type shell_type = Spawn_env.shell_type

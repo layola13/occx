@@ -17,7 +17,7 @@ module Scan = Codex_differential_scan_body
 
 let entry = Scan.entry
 
-let scan2_entries =
+let utils_scan_entries =
   [
     entry "absolute-path home expansion + guard base"
       "utils/absolute-path/src/lib.rs"
@@ -54,40 +54,40 @@ let scan2_entries =
       "codex_utils_path_body" Scan.Error_wording "none-known";
     entry "approval presets table"
       "utils/approval-presets/src/lib.rs"
-      "codex_utils_misc_body" Scan.Render_bytes "none-known";
+      "codex_approval_network_process_utils_body" Scan.Render_bytes "none-known";
     entry "json-to-toml conversion incl null"
       "utils/json-to-toml/src/lib.rs"
-      "codex_utils_misc_body" Scan.Wire_bytes "none-known";
+      "codex_approval_network_process_utils_body" Scan.Wire_bytes "none-known";
     entry "oss provider readiness error wrapping"
       "utils/oss/src/lib.rs"
-      "codex_utils_misc_body" Scan.Error_wording "oracle-skew";
+      "codex_approval_network_process_utils_body" Scan.Error_wording "oracle-skew";
     entry "background command console flag"
       "utils/process background_command"
-      "codex_utils_misc_body" Scan.State_compare "host-injection";
+      "codex_approval_network_process_utils_body" Scan.State_compare "host-injection";
     entry "async backoff jitter bounds"
       "async-utils/src/backoff.rs"
-      "codex_utils_misc_body" Scan.Score_order "none-known";
+      "codex_approval_network_process_utils_body" Scan.Score_order "none-known";
     entry "network domain effective entries"
       "network-policy-types effective_entries"
-      "codex_utils_misc_body" Scan.Wire_bytes "none-known";
+      "codex_approval_network_process_utils_body" Scan.Wire_bytes "none-known";
     entry "environment network policy wire shape"
       "network-policy-types EnvironmentNetworkPolicy"
-      "codex_utils_misc_body" Scan.Wire_bytes "oracle-skew";
+      "codex_approval_network_process_utils_body" Scan.Wire_bytes "oracle-skew";
     entry "cargo-bin env + runfiles resolution"
       "utils/cargo-bin/src/lib.rs"
-      "codex_utils_misc_body" Scan.Error_wording "host-injection";
+      "codex_approval_network_process_utils_body" Scan.Error_wording "host-injection";
     entry "git root discovery capacity + join"
       "utils/git-discovery/src/lib.rs"
-      "codex_utils_misc_body" Scan.State_compare "host-injection";
+      "codex_approval_network_process_utils_body" Scan.State_compare "host-injection";
     entry "json-equality structural compare"
       "utils/json-equality/src/lib.rs"
-      "codex_utils_misc_body" Scan.Wire_bytes "none-known";
+      "codex_approval_network_process_utils_body" Scan.Wire_bytes "none-known";
     entry "sandbox summary labels"
       "utils/sandbox-summary/src/sandbox_summary.rs"
-      "codex_utils_misc_body" Scan.Render_bytes "oracle-skew";
+      "codex_approval_network_process_utils_body" Scan.Render_bytes "oracle-skew";
     entry "process hardening plan + exit codes"
       "process-hardening/src/lib.rs"
-      "codex_utils_misc_body" Scan.State_compare "host-injection";
+      "codex_approval_network_process_utils_body" Scan.State_compare "host-injection";
     entry "cli config override parse + fallback"
       "utils/cli/src/config_override.rs"
       "codex_utils_cli_audio_body" Scan.Error_wording
@@ -135,35 +135,35 @@ let scan2_entries =
       "codex_utils_cli_audio_body" Scan.Score_order "none-known";
     entry "critical path duration attribution"
       "utils/critical-path/src/lib.rs"
-      "codex_adjacent_timing_terminal_body" Scan.State_compare
+      "codex_timing_terminal_detection_body" Scan.State_compare
       "oracle-skew";
     entry "direct tool timing recorder"
       "direct-tool-timing/src/recorder.rs"
-      "codex_adjacent_timing_terminal_body" Scan.State_compare
+      "codex_timing_terminal_detection_body" Scan.State_compare
       "oracle-skew";
     entry "terminal detection order"
       "terminal-detection/src/lib.rs"
-      "codex_adjacent_timing_terminal_body" Scan.Render_bytes
+      "codex_timing_terminal_detection_body" Scan.Render_bytes
       "oracle-skew";
     entry "terminal color level"
       "terminal-detection/src/color.rs"
-      "codex_adjacent_timing_terminal_body" Scan.State_compare
+      "codex_timing_terminal_detection_body" Scan.State_compare
       "host-injection";
     entry "model-facing id permutation"
       "utils/model-facing-id/src/lib.rs"
-      "codex_adjacent_timing_terminal_body" Scan.Wire_bytes
+      "codex_timing_terminal_detection_body" Scan.Wire_bytes
       "blake3-oracle";
     entry "user input local media snapshot"
       "user-input/src/local_media.rs"
-      "codex_adjacent_timing_terminal_body" Scan.State_compare
+      "codex_timing_terminal_detection_body" Scan.State_compare
       "host-injection";
     entry "file-system walk caps"
       "file-system/src/lib.rs walk"
-      "codex_adjacent_timing_terminal_body" Scan.State_compare
+      "codex_timing_terminal_detection_body" Scan.State_compare
       "oracle-skew";
     entry "find-up ancestor probe"
       "file-system/src/find_up.rs"
-      "codex_adjacent_timing_terminal_body" Scan.State_compare
+      "codex_timing_terminal_detection_body" Scan.State_compare
       "host-injection";
     entry "file-search nucleo score tables"
       "file-search + nucleo-matcher"
@@ -183,16 +183,16 @@ let scan2_entries =
       "byte-identity-not-claimed";
     entry "live effect wiring end to end"
       "exec-server/rmcp/http/sqlite/image/v8 hosts"
-      "codex_live_effect_exec" Scan.Tool_round_bytes
+      "codex_effect_execution_machines" Scan.Tool_round_bytes
       "integrator-owned";
   ]
 
-let scan2_entry_count = List.length scan2_entries
+let utils_scan_entry_count = List.length utils_scan_entries
 
-let scan2_method_counts =
+let utils_scan_method_counts =
   let count method_ =
     List.length
-      (List.filter (fun e -> e.Scan.method_ = method_) scan2_entries)
+      (List.filter (fun e -> e.Scan.method_ = method_) utils_scan_entries)
   in
   [
     (Scan.Tool_round_bytes, count Scan.Tool_round_bytes);
@@ -205,7 +205,7 @@ let scan2_method_counts =
   ]
 
 let combined_scan_entry_count =
-  List.length Scan.scan_entries + scan2_entry_count
+  List.length Scan.scan_entries + utils_scan_entry_count
 
 (* Expected compare procedure per method, for the
    post-hard-rule loop (registration only). *)

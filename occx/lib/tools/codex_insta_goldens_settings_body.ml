@@ -24,17 +24,17 @@
    serde_json number/string rendering, ryu float formatting
    as surfaced through tool outputs, std Duration Debug,
    and the saturating/checked arithmetic split already
-   registered in Codex_precomputed_compare.
+   registered in Codex_precomputed_export_compare.
 
    ococ reuse (copy-style, no ocaml_opencode_lib link):
-   Codex_crate_goldens registry, Codex_codec_exec_body
-   snap render/compare, Codex_precomputed_compare canonical
+   Codex_crate_goldens registry, Codex_deflate_rsa_codec_body
+   snap render/compare, Codex_precomputed_export_compare canonical
    JSON compare, Codex_json. ococ goldens pin opencode
    surfaces and are not reused. *)
 
 module Goldens = Codex_crate_goldens
-module Codec = Codex_codec_exec_body
-module Compare = Codex_precomputed_compare
+module Codec = Codex_deflate_rsa_codec_body
+module Compare = Codex_precomputed_export_compare
 module Json = Codex_json
 
 (* ============================================================ *)
@@ -397,7 +397,7 @@ let json_i64_min = "-9223372036854775808"
 let int_survives_js_number i = abs i <= f64_exact_integer_limit
 
 (* Saturating vs checked arithmetic at caps (registered in
-   Codex_precomputed_compare; the decision table here is
+   Codex_precomputed_export_compare; the decision table here is
    what the verify pass checks each surface against). *)
 type arithmetic_policy = Saturating | Checked_error | Wrapping
 

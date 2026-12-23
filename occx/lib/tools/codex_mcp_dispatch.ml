@@ -379,7 +379,7 @@ let output_budget_applied = true
 
 (* code_mode_result: full result JSON minus private _meta *)
 let code_mode_result_value result =
-  Codex_tool_surface_ext.mcp_result_code_mode_value
+  Codex_tool_lifecycle_analytics_surface.mcp_result_code_mode_value
     (call_tool_result_to_json result)
 
 (* ---- handler definition (handlers/mcp.rs) ---- *)

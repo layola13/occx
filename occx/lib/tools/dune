@@ -12,19 +12,19 @@
   codex_exec_server_surface
   codex_apply_patch
   codex_exec
-  codex_extra_tools
+  codex_plan_view_image_context_tools
   codex_registry
   codex_namespace_prefixes
-  codex_tool_surface_ext
-  codex_unified_exec_ext
-  codex_handler_ext
+  codex_tool_lifecycle_analytics_surface
+  codex_unified_exec_process_state
+  codex_settings_environment_handlers
   codex_request_user_input
   codex_request_permissions
   codex_mcp_dispatch
   codex_multi_agent_handlers
   codex_code_mode_runtime
   codex_spec_plan
-  codex_parallel_sched
+  codex_parallel_call_scheduler
   codex_session_trace
   codex_mcp_rmcp
   codex_guardian_elicitation
@@ -32,74 +32,78 @@
   codex_code_mode_host
   codex_goals
   codex_exec_server_rpc
-  codex_bm25_precision
+  codex_bm25_scoring
   codex_image_decision
   codex_code_mode_v8
-  codex_tool_search_rank
-  codex_pty_edges
-  codex_apply_patch_edges
+  codex_tool_search_ranking
+  codex_pty_spawn_contract
+  codex_apply_patch_fuzzy_context
   codex_mcp_name_approval
-  codex_shell_spawn_env
+  codex_shell_spawn_environment
   codex_plugin_bundle
   codex_tree_sitter
   codex_tree_sitter_grammar
   codex_tree_sitter_lr
-  codex_live_approvals
-  codex_live_mcp_process
-  codex_live_agent_session
-  codex_live_code_mode_process
-  codex_live_goals_pool
-  codex_live_exec_server
-  codex_live_image_codec
-  codex_live_apply_patch_fs
-  codex_host_wiring
-  codex_live_effect_exec
-  codex_root_pipeline
+  codex_approval_policy_objects
+  codex_mcp_server_process
+  codex_agent_control_session
+  codex_code_mode_host_process
+  codex_goals_sqlite_pool
+  codex_exec_server_transport
+  codex_image_pixel_codec
+  codex_apply_patch_filesystem
+  codex_process_socket_host_body
+  codex_effect_execution_machines
+  codex_tool_router_turn_pipeline
   codex_crate_goldens
-  codex_interpreter_body
-  codex_fs_image_body
-  codex_precomputed_compare
+  codex_code_mode_interpreter_body
+  codex_fs_helper_image_codec_body
+  codex_precomputed_export_compare
   codex_exec_server_body
   codex_mcp_agent_body
   codex_archive_manifest_body
   codex_shell_snapshot_body
   codex_shell_snapshot_literals
   codex_snapshot_replay_body
-  codex_codec_exec_body
-  codex_git_npm_ps_body
-  codex_live_spawn_socket_body
-  codex_live_http_sqlite_body
-  codex_live_image_v8_body
-  codex_tree_sitter_table_exec
-  codex_goldens_precision_body
-  codex_live_http_client_body
-  codex_live_exec_client_body
+  codex_deflate_rsa_codec_body
+  codex_git_npm_powershell_body
+  codex_spawn_socket_dial_body
+  codex_http_proxy_sqlite_body
+  codex_image_resize_v8_conversion_body
+  codex_tree_sitter_table_execution
+  codex_insta_goldens_settings_body
+  codex_http_client_tls_body
+  codex_exec_server_client_body
   codex_deflate_miniz_body
-  codex_ryu_precision_body
+  codex_ryu_float_rendering_body
   codex_crate_goldens_body
   codex_file_search_watcher_body
   codex_utils_text_body
   codex_stream_parser_body
-  codex_live_tunnel_uds_body
+  codex_tcp_tunnel_uds_body
   codex_differential_scan_body
   codex_utils_path_body
-  codex_utils_misc_body
+  codex_approval_network_process_utils_body
   codex_cli_legacy_fields_data
   codex_utils_cli_audio_body
-  codex_adjacent_timing_terminal_body
-  codex_differential_scan2_body
+  codex_timing_terminal_detection_body
+  codex_differential_scan_utils_body
   codex_git_utils_body
   codex_git_apply_baseline_body
   codex_file_system_body
-  codex_differential_scan3_body
-  codex_small_crates_body
+  codex_differential_scan_git_filesystem_body
+  codex_ansi_ids_diagnostics_attachment_body
   codex_context_plugin_body
   codex_execpolicy_body
-  codex_differential_scan4_body
-  codex_tools_r21_crypto_body
-  codex_tools_r21_unicode_body
-  codex_tools_r21_diff_regex_body
-  codex_differential_scan5_body)
+  codex_differential_scan_diagnostics_policy_body
+  codex_crypto_hash_uuid_body
+  codex_unicode_nucleo_ansi_body
+  codex_diff_regex_quote_body
+  codex_differential_scan_crypto_text_body
+  codex_unicode_property_ranges_body
+  codex_regex_unicode_syntax_body
+  codex_effect_wiring_plan_body
+  codex_differential_scan_effects_regex_body)
  (libraries unix)
  (foreign_stubs
   (language c)

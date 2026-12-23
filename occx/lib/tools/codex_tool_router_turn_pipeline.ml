@@ -3,7 +3,7 @@
    1:1 as plans and state machines over injected session
    effects. Planning itself stays in Codex_spec_plan,
    dispatch in Codex_registry, admission in
-   Codex_parallel_sched; this module is the wiring between
+   Codex_parallel_call_scheduler; this module is the wiring between
    them and the turn loop that earlier rounds left as
    "router.rs surface / spec_plan integration other".
 
@@ -25,14 +25,14 @@
 
    ococ reuse: registry/spec/naming types reused unchanged
    (Codex_registry, Codex_tool_spec, Codex_spec_plan tool
-   mode, Codex_code_mode_tools naming, Codex_parallel_sched
+   mode, Codex_code_mode_tools naming, Codex_parallel_call_scheduler
    call source). ococ lib/ai_loop.ml carries opencode loop
    semantics and is not reused. *)
 
 module Spec = Codex_tool_spec
 module Registry = Codex_registry
 module Plan = Codex_spec_plan
-module Parallel = Codex_parallel_sched
+module Parallel = Codex_parallel_call_scheduler
 module Code_mode_tools = Codex_code_mode_tools
 
 (* ============================================================ *)

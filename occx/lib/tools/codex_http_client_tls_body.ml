@@ -16,18 +16,18 @@
    the integrator drives with real sockets/TLS.
 
    ococ reuse (copy-style, no ocaml_opencode_lib link):
-   Codex_fs_image_body base64 STANDARD codec for PEM
-   section decoding, Codex_live_http_sqlite_body proxy
-   route vocabulary, Codex_live_effect_exec redirect/
+   Codex_fs_helper_image_codec_body base64 STANDARD codec for PEM
+   section decoding, Codex_http_proxy_sqlite_body proxy
+   route vocabulary, Codex_effect_execution_machines redirect/
    body-cap machines reused unchanged. ococ
    ai_http_runtime/http_engine/websocket carry opencode
    transport shapes and are not reused. Cookie and
    credential handling below is presence/allowlist/
    redaction only; no credential value is stored. *)
 
-module Fs_image = Codex_fs_image_body
-module Http_sqlite = Codex_live_http_sqlite_body
-module Effect = Codex_live_effect_exec
+module Fs_image = Codex_fs_helper_image_codec_body
+module Http_sqlite = Codex_http_proxy_sqlite_body
+module Effect = Codex_effect_execution_machines
 
 (* ============================================================ *)
 (* 1. chatgpt_hosts.rs + openai_headers.rs                      *)

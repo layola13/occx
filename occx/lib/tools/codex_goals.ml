@@ -7,7 +7,7 @@
    ext/goal/src/{tool,runtime,accounting,steering}.rs
    (get/create/update tools, budget validation, completion
    budget report), tools/src/goal_spec.rs (specs, already in
-   codex_extra_tools.ml).
+   codex_plan_view_image_context_tools.ml).
    SQLite is host injection (CONTRACT: projections must error
    explicitly, never silently drop); the store semantics,
    schema and accounting rules are transcribed over an

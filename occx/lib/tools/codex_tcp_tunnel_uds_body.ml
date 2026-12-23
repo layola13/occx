@@ -13,8 +13,8 @@
    value is stored or rendered.
 
    ococ reuse (copy-style, no ocaml_opencode_lib link):
-   Codex_live_spawn_socket_body Happy-Eyeballs/UDS
-   vocabulary and Codex_live_http_client_body proxy
+   Codex_spawn_socket_dial_body Happy-Eyeballs/UDS
+   vocabulary and Codex_http_client_tls_body proxy
    route shapes reused as the semantic frame; ococ
    websocket/http_engine opencode shapes not reused.
    No ococ tunnel/inhibitor equivalent exists. *)

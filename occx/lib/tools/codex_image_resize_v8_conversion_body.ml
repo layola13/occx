@@ -1,6 +1,6 @@
 (* Live image/V8 body semantics, round 15 (tools side).
    Deepens the host-wiring long tail: the pixel-level codec
-   body beneath Codex_image_decision / Codex_live_image_codec
+   body beneath Codex_image_decision / Codex_image_pixel_codec
    (the image crate's Triangle resize, PNG row filters and
    adaptive choice, EXIF orientation pixel transforms, JPEG
    quality scaling) and the V8 value-conversion body beneath
@@ -40,14 +40,14 @@
 
    ococ reuse (copy-style, no ocaml_opencode_lib link):
    Codex_image_decision (format/preserve/detail decisions),
-   Codex_live_image_codec (encoder parameters),
+   Codex_image_pixel_codec (encoder parameters),
    Codex_code_mode_v8 (globals/timers), Codex_json (JSON
    value). ococ lib/image_resize.ml (ffmpeg) and
    codemode_exec.ml (Bun host) are opencode shapes, not
    reused. *)
 
 module Decision = Codex_image_decision
-module Codec = Codex_live_image_codec
+module Codec = Codex_image_pixel_codec
 module V8 = Codex_code_mode_v8
 module Json = Codex_json
 
@@ -282,7 +282,7 @@ let png_adaptive_filter ~bpp ~prev row =
 
 (* Sanitizer PNG: Adaptive + Fast compression; legacy PNG:
    default filter selection, RGBA8. Encoder parameters are
-   Codex_live_image_codec; pinned here for drift. *)
+   Codex_image_pixel_codec; pinned here for drift. *)
 let sanitizer_png_filter = `Adaptive
 let sanitizer_png_compression = `Fast
 let legacy_jpeg_quality = 85
@@ -731,7 +731,7 @@ let normalize_output_content value =
 (* ============================================================ *)
 
 (* The isolate runs a microtask checkpoint after each
-   command (Codex_host_wiring); promise reactions queue in
+   command (Codex_process_socket_host_body); promise reactions queue in
    settlement order, a reaction queued during the checkpoint
    runs in the same checkpoint, and timers fire only from
    the command loop, never inside a checkpoint. *)

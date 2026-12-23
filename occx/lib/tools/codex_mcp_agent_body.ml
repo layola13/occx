@@ -31,7 +31,7 @@
       persistence, EMA non-veto, binding cache identity.
 
    ococ reuse: Codex_mcp_rmcp / Codex_agent_control /
-   Codex_live_agent_session decision types reused unchanged;
+   Codex_agent_control_session decision types reused unchanged;
    ococ lib/mcp*.ml, agent.ml, claude_agent*.ml carry
    opencode semantics and are not reused. *)
 

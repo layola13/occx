@@ -9,7 +9,7 @@
    core/src/session/prompts.rs + prompts/pending.rs (pending
    registry, bind-once reply handles, abandonment),
    core/src/session/retained_context.rs (verified answers).
-   Spec construction itself stays in codex_extra_tools.ml
+   Spec construction itself stays in codex_plan_view_image_context_tools.ml
    (create_request_user_input_tool); this module is the
    execution/channel half behind the session injection point:
    the host supplies emit/answer transport, everything else
@@ -25,7 +25,7 @@
 
 module Json = Codex_json
 module Spec = Codex_tool_spec
-module Extra = Codex_extra_tools
+module Extra = Codex_plan_view_image_context_tools
 module Registry = Codex_registry
 
 (* ---- protocol wire types (protocol/src/request_user_input.rs) ---- *)

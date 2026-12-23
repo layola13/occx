@@ -11,11 +11,11 @@
    Classification per CONTRACT section 7.
 
    ococ reuse (copy-style): Codex_differential_scan
-   _body entry type and Codex_differential_scan3
+   _body entry type and Codex_differential_scan_git_filesystem
    _body combined count reused unchanged. *)
 
 module Scan = Codex_differential_scan_body
-module Scan3 = Codex_differential_scan3_body
+module Scan_git_filesystem = Codex_differential_scan_git_filesystem_body
 
 type detailed_entry = {
   base : Scan.scan_entry;
@@ -33,51 +33,51 @@ let detailed surface upstream occx_module method_ deviation
     expected;
   }
 
-let scan4_entries =
+let diagnostics_policy_scan_entries =
   [
     detailed "ansi tab expansion + line warning"
       "ansi-escape/src/lib.rs ansi_escape_line"
-      "codex_small_crates_body" Scan.Render_bytes "none-known"
+      "codex_ansi_ids_diagnostics_attachment_body" Scan.Render_bytes "none-known"
       "harness: ansi_escape_line(input) capture tracing warn"
       "ESC[31mfirst ESC[0m LF x*8 LF last; and a tabbed line"
       "first line red span only; warn input_bytes/line_count=3, \
        no payload; tab -> 4 spaces";
     detailed "ansi parse error panic wording"
       "ansi-escape/src/lib.rs ansi_escape"
-      "codex_small_crates_body" Scan.Error_wording "oracle-injected"
+      "codex_ansi_ids_diagnostics_attachment_body" Scan.Error_wording "oracle-injected"
       "harness: ansi_escape with failing into_text"
       "NomError(msg) and Utf8Error(msg) cases"
       "error log wording verbatim then panic, both arms";
     detailed "thread context id allocation"
       "thread-context-ids/src/lib.rs"
-      "codex_small_crates_body" Scan.State_compare "uuid-oracle"
+      "codex_ansi_ids_diagnostics_attachment_body" Scan.State_compare "uuid-oracle"
       "harness: next_item/next_turn_item_id/user_input_response_id"
       "kind=message; admission uuid fixed vector"
       "with_suffix(kind, uuidv7); turn id fresh v7; admission \
        uuid reused; prefix ids unassigned";
     detailed "request ids content derivation"
       "thread-context-ids/src/lib.rs request_ids"
-      "codex_small_crates_body" Scan.Wire_bytes "uuid-v5-oracle"
+      "codex_ansi_ids_diagnostics_attachment_body" Scan.Wire_bytes "uuid-v5-oracle"
       "harness: request_ids(thread).id_by_content(kind, bytes)"
       "fixed thread id string, kind=message, content=b\"hello\""
       "namespace uuid5(OID, thread) then uuid5(ns, content) \
        suffix id, stable across calls";
     detailed "headers helper shell command shape"
       "http-headers-helper/src/lib.rs shell_command"
-      "codex_small_crates_body" Scan.State_compare "none-known"
+      "codex_ansi_ids_diagnostics_attachment_body" Scan.State_compare "none-known"
       "harness: shell_command(cmd) unix + windows COMSPEC set/unset"
       "cmd = \"get-headers --json\""
       "unix sh -c cmd; windows cmd.exe /Q /D /C raw \"cmd\"";
     detailed "headers helper bounds + error wording"
       "http-headers-helper/src/lib.rs run"
-      "codex_small_crates_body" Scan.Error_wording "host-injection"
+      "codex_ansi_ids_diagnostics_attachment_body" Scan.Error_wording "host-injection"
       "helper scripts: sleep 11; head -c 65537; exit 3; no stdout"
       "four helper programs via shell_command"
       "timeout 10s / exceeds 64 KiB / exited with status / \
        stdout unavailable wordings, no output leaked";
     detailed "headers parse duplicates + sensitivity"
       "http-headers-helper/src/lib.rs parse_headers"
-      "codex_small_crates_body" Scan.Wire_bytes "none-known"
+      "codex_ansi_ids_diagnostics_attachment_body" Scan.Wire_bytes "none-known"
       "harness: parse_headers(bytes)"
       "{\"X-A\":\"1\",\"x-a\":\"2\"}; bad name; bad value; \
        trailing junk; non-UTF8; {\"A\":\"b\"}"
@@ -85,60 +85,60 @@ let scan4_entries =
        lowercased name, sensitive=true";
     detailed "milestone watch one-shot claim"
       "turn-milestones/src/lib.rs Watch::try_claim"
-      "codex_small_crates_body" Scan.State_compare "none-known"
+      "codex_ansi_ids_diagnostics_attachment_body" Scan.State_compare "none-known"
       "harness: two threads match+claim one tool watch"
       "uris app://link-a/send and app://link-b/send, both match"
       "exactly one claim true; accessor then None; text watch \
        still pending";
     detailed "milestone registration take-once"
       "turn-milestones/src/lib.rs TurnMilestoneWatches::take"
-      "codex_small_crates_body" Scan.State_compare "none-known"
+      "codex_ansi_ids_diagnostics_attachment_body" Scan.State_compare "none-known"
       "harness: take() twice on one registration"
       "assistant_text watch only"
       "first take Some with text watch, second None";
     detailed "diagnostics gauge register-once + saturate"
       "diagnostics/src/lib.rs Gauge"
-      "codex_small_crates_body" Scan.State_compare "none-known"
+      "codex_ansi_ids_diagnostics_attachment_body" Scan.State_compare "none-known"
       "harness: increment x2, track/drop x2, decrement at 0"
       "gauge diagnostics.tests.registered / .guard"
       "one snapshot entry value 2; guard 2->1->0; decrement \
        floors at 0; gauges sorted by name";
     detailed "diagnostics linux process snapshot"
       "diagnostics/src/lib.rs process_snapshot linux"
-      "codex_small_crates_body" Scan.State_compare "host-injection"
+      "codex_ansi_ids_diagnostics_attachment_body" Scan.State_compare "host-injection"
       "harness: snapshot() on linux"
       "live /proc/self/statm + sysconf page size"
       "id = pid, resident = statm field1 * page_size > 0, \
        physical footprint None";
     detailed "build info from_version + display"
       "build-info/src/lib.rs from_version/display_version"
-      "codex_small_crates_body" Scan.Render_bytes "none-known"
+      "codex_ansi_ids_diagnostics_attachment_body" Scan.Render_bytes "none-known"
       "harness: from_version(s).display_version()/Display"
       "\"1.2.3\", 40-hex commit, \"0.0.0\", \"dev\", \"1.2.3-alpha.4\""
       "unknown commit for releases; raw string commit for \
        0.0.0/unparseable; dev wins display; target None";
     detailed "build id sha256 identity"
       "build-info/src/lib.rs build_id"
-      "codex_small_crates_body" Scan.Wire_bytes "sha256-oracle"
+      "codex_ansi_ids_diagnostics_attachment_body" Scan.Wire_bytes "sha256-oracle"
       "harness: build_id(commit, target)"
       "40-hex upper/lower, 39-hex, non-hex, empty target"
       "sha256:<hex of git:<lower>:<target>> or None per gate";
     detailed "build info resolve manifest fallthrough"
       "build-info/src/lib.rs resolve"
-      "codex_small_crates_body" Scan.State_compare "host-injection"
+      "codex_ansi_ids_diagnostics_attachment_body" Scan.State_compare "host-injection"
       "packaged exe with codex-package.json variants"
       "{\"version\":\"1.2.3-alpha.4\"}, {}, invalid version, none"
       "manifest version or 0.0.0; stamp commit; target Some";
     detailed "attachment inline store + redacted debug"
       "attachment-store/src/lib.rs InlineAttachmentStore"
-      "codex_small_crates_body" Scan.Tool_round_bytes "none-known"
+      "codex_ansi_ids_diagnostics_attachment_body" Scan.Tool_round_bytes "none-known"
       "harness: upload image/audio, resolve file_123, Debug"
       "PNG/JPEG/WAVE byte vectors, thread-1"
       "inline bytes identical; resolve NotFound wording; \
        is_resolvable true; Debug redacts data/file_url";
     detailed "attachment metadata serde skips"
       "attachment-store/src/lib.rs AttachmentMetadata"
-      "codex_small_crates_body" Scan.Wire_bytes "none-known"
+      "codex_ansi_ids_diagnostics_attachment_body" Scan.Wire_bytes "none-known"
       "harness: serde_json::to_string(metadata)"
       "default; image format_specific; audio duration_ms"
       "{} for default; kind-tagged format_specific; None \
@@ -318,13 +318,13 @@ let scan4_entries =
        pretty 2-space; trailing var arg verbatim";
   ]
 
-let scan4_entry_count = List.length scan4_entries
+let diagnostics_policy_scan_entry_count = List.length diagnostics_policy_scan_entries
 
-let scan4_method_counts =
+let diagnostics_policy_scan_method_counts =
   let count method_ =
     List.length
       (List.filter (fun e -> e.base.Scan.method_ = method_)
-         scan4_entries)
+         diagnostics_policy_scan_entries)
   in
   [ (Scan.Tool_round_bytes, count Scan.Tool_round_bytes);
     (Scan.State_compare, count Scan.State_compare);
@@ -335,14 +335,14 @@ let scan4_method_counts =
     (Scan.Error_wording, count Scan.Error_wording) ]
 
 let combined_scan_entry_count =
-  Scan3.combined_scan_entry_count + scan4_entry_count
+  Scan_git_filesystem.combined_scan_entry_count + diagnostics_policy_scan_entry_count
 
-let scan4_surfaces_unique =
-  let names = List.map (fun e -> e.base.Scan.surface) scan4_entries in
+let diagnostics_policy_scan_surfaces_unique =
+  let names = List.map (fun e -> e.base.Scan.surface) diagnostics_policy_scan_entries in
   List.length names
   = List.length (List.sort_uniq String.compare names)
 
-let scan4_all_detailed =
+let diagnostics_policy_scan_all_detailed =
   List.for_all
     (fun e -> e.command <> "" && e.input <> "" && e.expected <> "")
-    scan4_entries
+    diagnostics_policy_scan_entries

@@ -17,7 +17,7 @@
    ococ reuse (copy-style, no ocaml_opencode_lib
    link): Codex_utils_path_body lexical helpers and
    Codex_shell_snapshot_body trim/split helpers reused
-   unchanged; Codex_git_npm_ps_body process-plan shape
+   unchanged; Codex_git_npm_powershell_body process-plan shape
    is the semantic reference for argv plans (plugin
    git policy itself stays there, not duplicated).
    Credential-bearing remote URLs are handled

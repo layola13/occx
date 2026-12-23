@@ -25,13 +25,13 @@
       process protocol + AST lowering oracle).
 
    ococ reuse: Codex_shell_snapshot_body string helpers,
-   Codex_fs_image_body base64, Codex_json,
+   Codex_fs_helper_image_codec_body base64, Codex_json,
    Codex_plugin_bundle sha256_hex, reused unchanged.
    Windows dangerous-command RULE predicates stay with
    the sandbox line (codex_dangerous_command). *)
 
 module Body = Codex_shell_snapshot_body
-module Fs_image = Codex_fs_image_body
+module Fs_image = Codex_fs_helper_image_codec_body
 module Json = Codex_json
 module Bundle = Codex_plugin_bundle
 

@@ -18,7 +18,7 @@
 module Json = Codex_json
 module Spec = Codex_tool_spec
 module Registry = Codex_registry
-module Parallel = Codex_parallel_sched
+module Parallel = Codex_parallel_call_scheduler
 
 let rejection_message_max_tokens = 900
 

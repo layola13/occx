@@ -215,7 +215,7 @@ let metadata_is_symlink ~is_windows ~lstat_is_symlink =
 
 (* fs_sandbox.rs: when a sandbox context is present, FS
    operations route to the sandboxed helper process (pooled in
-   codex_live_exec_server.ml); without one they run against the
+   codex_exec_server_transport.ml); without one they run against the
    local filesystem directly. A helper failure is an operation
    error, never a silent local fallback. *)
 type fs_route = Route_local | Route_sandbox_helper

@@ -6,7 +6,7 @@
    shell-command/src/command_safety/{mod,is_dangerous_command,
    powershell_tree_sitter,windows_dangerous_commands}.rs,
    apply-patch/src/invocation.rs (the only Query user).
-   ococ reuse: Codex_shell_spawn_env.detect_shell_type (this
+   ococ reuse: Codex_shell_spawn_environment.detect_shell_type (this
    library) for extract_bash/powershell_command shell identity;
    ococ lib/shell_analysis.ml is opencode-shaped and not reused,
    and ococ has no tree-sitter binding. Dangerous-command RULES
@@ -518,17 +518,17 @@ let literal_commands_of_tree tree src =
               else None))
 
 (* extract_bash_command: exactly [shell; -lc|-c; script] with
-   zsh/bash/sh identity (Codex_shell_spawn_env reuse) *)
+   zsh/bash/sh identity (Codex_shell_spawn_environment reuse) *)
 let extract_bash_command command =
   match command with
   | [ shell; flag; script ] ->
       if
         (flag = "-lc" || flag = "-c")
         &&
-        match Codex_shell_spawn_env.detect_shell_type ~windows:false shell with
+        match Codex_shell_spawn_environment.detect_shell_type ~windows:false shell with
         | Some
-            ( Codex_shell_spawn_env.Shell_zsh | Codex_shell_spawn_env.Shell_bash
-            | Codex_shell_spawn_env.Shell_sh ) ->
+            ( Codex_shell_spawn_environment.Shell_zsh | Codex_shell_spawn_environment.Shell_bash
+            | Codex_shell_spawn_environment.Shell_sh ) ->
             true
         | _ -> false
       then Some (shell, script)
@@ -1062,8 +1062,8 @@ let powershell_utf8_output_prefix =
 let extract_powershell_command command =
   match command with
   | shell :: rest when List.length command >= 3 -> (
-      match Codex_shell_spawn_env.detect_shell_type ~windows:false shell with
-      | Some Codex_shell_spawn_env.Shell_powershell ->
+      match Codex_shell_spawn_environment.detect_shell_type ~windows:false shell with
+      | Some Codex_shell_spawn_environment.Shell_powershell ->
           let rec go = function
             | flag :: script :: _
               when String.lowercase_ascii flag = "-command"
@@ -1470,7 +1470,7 @@ let snapshot_literal_node_kinds =
 type snapshot_quoting = Quoting_posix | Quoting_legacy_bash | Quoting_zsh_rc
 
 let snapshot_deferred_modes = function
-  | Codex_shell_spawn_env.Shell_bash | Codex_shell_spawn_env.Shell_sh ->
+  | Codex_shell_spawn_environment.Shell_bash | Codex_shell_spawn_environment.Shell_sh ->
       [ Quoting_posix; Quoting_legacy_bash ]
   | _ -> [ Quoting_posix; Quoting_zsh_rc ]
 

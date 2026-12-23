@@ -13,14 +13,14 @@
    Codex_json string escaping for the answered-question
    JSON entry, Codex_truncation approx-bytes + UTF-8
    boundary helpers, Codex_utils_text_body
-   plan_token_truncation, Codex_small_crates_body
+   plan_token_truncation, Codex_ansi_ids_diagnostics_attachment_body
    replace_all/trim helpers reused unchanged.  ococ has
    no equivalent of these crates. *)
 
 module Json = Codex_json
 module Trunc = Codex_truncation
 module Text_body = Codex_utils_text_body
-module Small = Codex_small_crates_body
+module Small = Codex_ansi_ids_diagnostics_attachment_body
 
 let replace_all = Small.replace_all
 let trim = Small.trim

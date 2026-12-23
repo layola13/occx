@@ -109,7 +109,7 @@ let ansi_escape_panics_on_error = true
    CSI ... m sequences set/reset the running SGR code list,
    other CSI/OSC sequences are dropped, '\n' splits lines.
    Byte-exact span splitting vs ansi_to_tui is a registered
-   differential (scan4), not claimed here. *)
+   differential (small-crates-policy scan), not claimed here. *)
 let ansi_escape_oracle s =
   let lines = ref [] in
   let spans = ref [] in

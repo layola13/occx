@@ -16,7 +16,7 @@
      (consumed must equal line length, UTF-8 strict).
 
    ococ reuse (copy-style, no ocaml_opencode_lib link):
-   Codex_tools_r21_unicode_body fold for (?i),
+   Codex_unicode_nucleo_ansi_body fold for (?i),
    Codex_file_search_watcher_body is_valid_utf8,
    Codex_git_apply_baseline_body parse precedence
    shapes referenced.  ococ has no similar/regex/gix
@@ -25,7 +25,7 @@
    backtracking matcher with captures, ansi-c
    quote/undo. *)
 
-module Uni = Codex_tools_r21_unicode_body
+module Uni = Codex_unicode_nucleo_ansi_body
 module Fs = Codex_file_search_watcher_body
 
 (* ============================================================ *)

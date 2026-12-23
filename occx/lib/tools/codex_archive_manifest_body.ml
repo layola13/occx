@@ -23,17 +23,17 @@
       /render.rs,/plugin.rs}.
    5. plugin-materialization/src/{remote,reconcile}.rs.
    6. Crate goldens precision over Codex_crate_goldens /
-      Codex_precomputed_compare (measured at 52baeae).
+      Codex_precomputed_export_compare (measured at 52baeae).
 
    ococ reuse: Codex_plugin_bundle sha256_hex and
-   Codex_fs_image_body base64 STANDARD reused unchanged;
+   Codex_fs_helper_image_codec_body base64 STANDARD reused unchanged;
    Codex_json reused for manifest/download payloads. ococ
    has no tar/gzip/RSA codec (grep: no inflate/deflate/tar
    in lib/), so the format codec is transcribed here. *)
 
 module Json = Codex_json
 module Bundle = Codex_plugin_bundle
-module Fs_image = Codex_fs_image_body
+module Fs_image = Codex_fs_helper_image_codec_body
 module Goldens = Codex_crate_goldens
 
 (* ============================================================ *)

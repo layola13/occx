@@ -26,7 +26,7 @@
       ClientRouteClass / RouteFailureClass labels,
       BuildRouteAwareHttpClientError mapping.
    2. http-client retry/body edges beneath
-      Codex_live_effect_exec: Retry-After parsing (delta
+      Codex_effect_execution_machines: Retry-After parsing (delta
       seconds and HTTP-date against an injected clock),
       status retryability classification, declared-length
       and chunked body cap accounting.
@@ -42,8 +42,7 @@
 
    ococ reuse (copy-style, no ocaml_opencode_lib link):
    Codex_plugin_bundle.sha256_hex for the cache key,
-   Codex_goals store + status vocabulary, Codex_live_goals_
-   pool busy-retry classification, Codex_live_effect_exec
+   Codex_goals store + status vocabulary, Codex_goals_sqlite_pool busy-retry classification, Codex_effect_execution_machines
    HTTP execution machines. ococ lib/ai_http_runtime.ml /
    sqlite_store.ml are opencode shapes and not reused.
    Proxy URLs and NO_PROXY values are opaque: every
@@ -52,8 +51,8 @@
 
 module Bundle = Codex_plugin_bundle
 module Goals = Codex_goals
-module Pool = Codex_live_goals_pool
-module Effect = Codex_live_effect_exec
+module Pool = Codex_goals_sqlite_pool
+module Effect = Codex_effect_execution_machines
 
 (* ============================================================ *)
 (* 1. outbound proxy resolution                                 *)
@@ -196,12 +195,12 @@ type request_origin = { scheme : string; host : string; port : int }
    brackets trimmed from both ends, port explicit or the
    scheme default; unknown scheme without a port fails. *)
 let parse_request_origin url =
-  match Codex_live_spawn_socket_body.split_url url with
+  match Codex_spawn_socket_dial_body.split_url url with
   | None -> None
   | Some (scheme, host, port) ->
       let host =
         String.lowercase_ascii
-          (Codex_live_spawn_socket_body.strip_brackets host)
+          (Codex_spawn_socket_dial_body.strip_brackets host)
       in
       let port =
         match port with
@@ -473,7 +472,7 @@ let no_proxy_entry_matches entry origin =
         else s
       in
       entry |> strip "http://" |> strip "https://"
-      |> Codex_live_spawn_socket_body.strip_brackets
+      |> Codex_spawn_socket_dial_body.strip_brackets
       |> String.lowercase_ascii
     in
     let host_part, port =

@@ -13,17 +13,15 @@
    Upstream: insta 1.46.3 snapshot format as present in
    tree (1,991 .snap files measured), core guardian/
    session Settings usage. ococ reuse (copy-style):
-   Codex_crate_goldens registry, Codex_goldens_
-   precision_body settings/env modes, Codex_codec_exec_
-   body snap render/compare, Codex_precomputed_compare
-   canonical JSON, Codex_ryu_precision_body float
+   Codex_crate_goldens registry, Codex_insta_goldens_settings_body settings/env modes, Codex_deflate_rsa_codec_body snap render/compare, Codex_precomputed_export_compare
+   canonical JSON, Codex_ryu_float_rendering_body float
    rendering, reused unchanged. *)
 
 module Goldens = Codex_crate_goldens
-module Precision = Codex_goldens_precision_body
-module Codec = Codex_codec_exec_body
-module Compare = Codex_precomputed_compare
-module Ryu = Codex_ryu_precision_body
+module Precision = Codex_insta_goldens_settings_body
+module Codec = Codex_deflate_rsa_codec_body
+module Compare = Codex_precomputed_export_compare
+module Ryu = Codex_ryu_float_rendering_body
 module Json = Codex_json
 
 (* ============================================================ *)

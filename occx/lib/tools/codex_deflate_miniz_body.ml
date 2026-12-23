@@ -20,12 +20,12 @@
    Compression::default; miniz tdefl compressor
    parameters (probe table, hash, lazy search);
    RFC 1951 block formats. ococ reuse (copy-style):
-   Codex_codec_exec_body bit writer, canonical codes,
+   Codex_deflate_rsa_codec_body bit writer, canonical codes,
    length/distance code tables, inflate for round-trip
    classification, Codex_archive_manifest_body gzip
    trailer, reused unchanged. *)
 
-module Codec = Codex_codec_exec_body
+module Codec = Codex_deflate_rsa_codec_body
 module Archive = Codex_archive_manifest_body
 
 (* ============================================================ *)

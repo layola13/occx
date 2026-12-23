@@ -9,7 +9,7 @@
    - uuid crate via thread-context-ids/src/lib.rs
      (request_ids: UUIDv5(NAMESPACE_OID, thread),
      UUIDv5(namespace, content); v7 allocation shapes
-     transcribed round 20 in Codex_small_crates_body).
+     transcribed round 20 in Codex_ansi_ids_diagnostics_attachment_body).
    - build-info/src/lib.rs build_id (SHA-256 oracle).
    - sha1 via utils/cache + uuid v5 (SHA-1 body already
      in Codex_utils_text_body, reused unchanged).
@@ -19,8 +19,8 @@
    ococ reuse (copy-style, no ocaml_opencode_lib link):
    Codex_utils_text_body.sha1_digest,
    Codex_plugin_bundle.sha256_hex,
-   Codex_small_crates_body request_ids/build_id shapes,
-   Codex_adjacent_timing_terminal_body pool structure.
+   Codex_ansi_ids_diagnostics_attachment_body request_ids/build_id shapes,
+   Codex_timing_terminal_detection_body pool structure.
    New-written: BLAKE3 compress/chunk/tree/XOF/keyed/
    derive-key, UUID parse/format/v4/v5/v7 constructors,
    exact model-facing-id permute encoding.
@@ -31,7 +31,7 @@
 
 module Text = Codex_utils_text_body
 module Bundle = Codex_plugin_bundle
-module Small = Codex_small_crates_body
+module Small = Codex_ansi_ids_diagnostics_attachment_body
 
 (* ============================================================ *)
 (* 1. BLAKE3 (blake3 1.8.2 reference algorithm)                 *)

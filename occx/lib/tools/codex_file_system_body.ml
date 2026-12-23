@@ -4,7 +4,7 @@
    local_logs,metadata_batch,nfs,
    exec_permission_profile_serde}.rs -- full body
    beyond the round-18 decision layer in
-   Codex_adjacent_timing_terminal_body (walk caps /
+   Codex_timing_terminal_detection_body (walk caps /
    find-up / nfs / sandbox-context approximations
    there are superseded by the exact rules here;
    that module is left unchanged per stock rule).
@@ -19,7 +19,7 @@
    to the protocol line; here they are opaque tags
    with exact serde tagging/skip rules. *)
 module Path_body = Codex_utils_path_body
-module Adjacent = Codex_adjacent_timing_terminal_body
+module Adjacent = Codex_timing_terminal_detection_body
 let starts_with = Path_body.starts_with
 let ends_with = Path_body.ends_with
 

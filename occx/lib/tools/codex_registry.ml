@@ -901,7 +901,7 @@ let loadable_specs_to_json specs =
    spec) value, which rebuilds at least as often. *)
 type tool_search_cache = {
   mutable cached :
-    (Codex_extra_tools.tool_search_source_listing
+    (Codex_plan_view_image_context_tools.tool_search_source_listing
     * (Spec.tool_name * string * string) list
     * Search.handler)
     option;
@@ -996,7 +996,7 @@ let tool_search_handler registry ~source_listing =
            | Some entry ->
                Some
                  {
-                   Codex_extra_tools.name =
+                   Codex_plan_view_image_context_tools.name =
                      (match entry.Search.source_name with
                       | Some name -> name
                       | None -> Spec.spec_name (runtime_spec runtime));
@@ -1007,7 +1007,7 @@ let tool_search_handler registry ~source_listing =
   {
     tool_name = Spec.plain Search.tool_search_tool_name;
     spec =
-      Codex_extra_tools.create_tool_search_tool sources
+      Codex_plan_view_image_context_tools.create_tool_search_tool sources
         Search.tool_search_default_limit source_listing;
     supports_parallel_tool_calls = true;
     handle =

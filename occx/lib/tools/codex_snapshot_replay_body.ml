@@ -17,12 +17,12 @@
 
    ococ reuse: Codex_shell_snapshot_body capture/render/
    restore + Codex_shell_snapshot_literals literal walk +
-   Codex_shell_spawn_env env names/non-inheritable rule,
+   Codex_shell_spawn_environment env names/non-inheritable rule,
    reused unchanged. *)
 
 module Body = Codex_shell_snapshot_body
 module Literals = Codex_shell_snapshot_literals
-module Spawn_env = Codex_shell_spawn_env
+module Spawn_env = Codex_shell_spawn_environment
 
 open Body
 

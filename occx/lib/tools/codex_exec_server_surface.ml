@@ -5,7 +5,7 @@
    local_file_system,fs_helper}.rs.
    ococ reuse: none — ococ has no exec-server; PTY/pipe execution
    itself is codex_exec.ml (forkpty from ococ), base64 from
-   codex_extra_tools (ococ tool_read lineage). Wire surface:
+   codex_plan_view_image_context_tools (ococ tool_read lineage). Wire surface:
    method table, rpc.rs envelopes, protocol.rs / capabilities.rs
    / network_policy.rs / environment_config.rs types. The RPC
    server/client, sandbox contexts and environment registry
@@ -262,7 +262,7 @@ let discoverable_plugin_manifest_paths =
 
 (* ByteChunk: base64 string on the wire. *)
 let byte_chunk_to_json bytes =
-  Json.String (Codex_extra_tools.base64_encode bytes)
+  Json.String (Codex_plan_view_image_context_tools.base64_encode bytes)
 
 type shell_info = { name : string; path : string }
 

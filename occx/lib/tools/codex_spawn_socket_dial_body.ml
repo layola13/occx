@@ -30,8 +30,8 @@
       existence), connect InvalidInput canonicalize-and-retry
       for over-long sun_path, windows shutdown flush-then-
       Shutdown::Write, spawn_blocking error wording.
-   4. utils/pty spawn/wait edges beneath Codex_host_wiring /
-      Codex_pty_edges: wait-status decoding, process-group
+   4. utils/pty spawn/wait edges beneath Codex_process_socket_host_body /
+      Codex_pty_spawn_contract: wait-status decoding, process-group
       signal escalation timeline over injected liveness polls,
       PATH search over an injected filesystem predicate, fd
       inheritance plan, environment construction order.
@@ -41,9 +41,9 @@
       classification, fragmentation reassembly decisions.
 
    ococ reuse (copy-style, no ocaml_opencode_lib link):
-   Codex_host_wiring (spawn plans, listener steps),
-   Codex_live_effect_exec (socket task arms, keepalive),
-   Codex_pty_edges (caps/grace constants) and the ococ
+   Codex_process_socket_host_body (spawn plans, listener steps),
+   Codex_effect_execution_machines (socket task arms, keepalive),
+   Codex_pty_spawn_contract (caps/grace constants) and the ococ
    forkpty engine already carried by Codex_exec are reused
    unchanged; ococ lib/websocket.ml / http_engine.ml are
    opencode-shaped and not reused. No credential-shaped
@@ -51,9 +51,9 @@
    absence decisions only, proxy URLs are opaque strings
    redacted in every rendering below. *)
 
-module Wiring = Codex_host_wiring
-module Effect = Codex_live_effect_exec
-module Pty = Codex_pty_edges
+module Wiring = Codex_process_socket_host_body
+module Effect = Codex_effect_execution_machines
+module Pty = Codex_pty_spawn_contract
 
 (* ============================================================ *)
 (* 1. websocket-client connector                                *)
@@ -711,7 +711,7 @@ let escalation_plan ~group_alive ~exits_during_grace =
 let escalation_grace_ms = Pty.cancellation_termination_grace_ms
 
 (* PATH search over an injected predicate, mirroring the
-   manual search in Codex_host_wiring: a program containing
+   manual search in Codex_process_socket_host_body: a program containing
    a slash is used as-is; empty PATH entries mean the
    current directory; the first executable match wins;
    EACCES candidates are remembered and reported only when

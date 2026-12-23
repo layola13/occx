@@ -9,7 +9,7 @@
    ToolDefinition, helper surface), tools/src/code_mode.rs
    (collect_code_mode_tool_definitions). Specs stay in
    codex_code_mode_tools.ml; output header/response adapter/
-   telemetry shapes in codex_tool_surface_ext.ml.
+   telemetry shapes in codex_tool_lifecycle_analytics_surface.ml.
    The JS engine itself (V8 isolate / codex-code-mode-host)
    is NOT run here, per task instruction and AGENTS.md (no
    new JS hosts): the runtime surface is transcribed as
@@ -23,7 +23,7 @@
 module Json = Codex_json
 module Spec = Codex_tool_spec
 module Registry = Codex_registry
-module Surface = Codex_tool_surface_ext
+module Surface = Codex_tool_lifecycle_analytics_surface
 module Tools = Codex_code_mode_tools
 
 let public_tool_name = Tools.public_tool_name

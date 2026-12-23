@@ -19,16 +19,16 @@
    injection behind the transcribed state order.
 
    ococ reuse (copy-style, no ocaml_opencode_lib link):
-   Codex_live_http_client_body URL/policy vocabulary,
-   Codex_fs_image_body base64, Codex_live_exec_server
+   Codex_http_client_tls_body URL/policy vocabulary,
+   Codex_fs_helper_image_codec_body base64, Codex_exec_server_transport
    session constants, Codex_exec_server_surface method
    table reused unchanged. ococ browser_rpc/mcp shapes
    are opencode semantics and are not reused. Key
    material below is length/suite/redaction only. *)
 
-module Http_client = Codex_live_http_client_body
-module Fs_image = Codex_fs_image_body
-module Live_server = Codex_live_exec_server
+module Http_client = Codex_http_client_tls_body
+module Fs_image = Codex_fs_helper_image_codec_body
+module Live_server = Codex_exec_server_transport
 
 (* ============================================================ *)
 (* 1. client.rs constants + process-event reorder buffer        *)

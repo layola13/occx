@@ -11,13 +11,13 @@
    2026-12-24 07:36 CST).
    ococ reuse (copy-style, no ocaml_opencode_lib link):
    Codex_shell_snapshot_body shlex_split/shlex_try_quote,
-   Codex_json string encoding, Codex_small_crates_body
+   Codex_json string encoding, Codex_ansi_ids_diagnostics_attachment_body
    trim/replace_all, Codex_utils_path_body lexical
    helpers reused unchanged.  ococ permission shapes are
    opencode-shaped and not carried. *)
 
 module Json = Codex_json
-module Small = Codex_small_crates_body
+module Small = Codex_ansi_ids_diagnostics_attachment_body
 module Snapshot = Codex_shell_snapshot_body
 
 let trim = Small.trim
@@ -169,7 +169,7 @@ let executable_path_lookup_key ~windows path =
    with ASCII + Latin-1 folding and combining-mark
    stripping for the common precomposed range; full
    unicode tables are a registered precision differential
-   (scan4), equality structure is exact. *)
+   (small-crates-policy scan), equality structure is exact. *)
 let canonical_key token =
   let buf = Buffer.create (String.length token) in
   let len = String.length token in

@@ -758,7 +758,7 @@ let response_text output =
    in their own process group (utils/pty process_group.rs).
    Sandbox/approval is the T6 line; shell-snapshot eligibility,
    stdin-approval review and async-watcher chunking are
-   transcribed in codex_unified_exec_ext.ml, wired by the
+   transcribed in codex_unified_exec_process_state.ml, wired by the
    session line. *)
 
 external pty_spawn :

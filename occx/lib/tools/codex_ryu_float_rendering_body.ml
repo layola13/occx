@@ -15,13 +15,13 @@
    Upstream: ryu 1.x via serde_json 1.0.157 (workspace
    pin), tools/Cargo.toml arbitrary_precision/raw_value
    features, std f64 Display/Debug. ococ reuse
-   (copy-style): Codex_goldens_precision_body float
+   (copy-style): Codex_insta_goldens_settings_body float
    classification, Codex_json value model, reused
    unchanged; Codex_json's own float rendering is the
    opencode-shaped %.15g path and is superseded for
    codex surfaces by the renderers here. *)
 
-module Goldens_precision = Codex_goldens_precision_body
+module Goldens_precision = Codex_insta_goldens_settings_body
 module Json = Codex_json
 
 (* ============================================================ *)

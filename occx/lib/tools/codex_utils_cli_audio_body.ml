@@ -12,13 +12,13 @@
 
    ococ reuse (copy-style, no ocaml_opencode_lib
    link): Codex_json, Codex_utils_path_body,
-   Codex_utils_misc_body toml values and
-   Codex_fs_image_body base64 reused unchanged; ococ
+   Codex_approval_network_process_utils_body toml values and
+   Codex_fs_helper_image_codec_body base64 reused unchanged; ococ
    cli/config opencode shapes not carried. *)
 
 module Json = Codex_json
 module Path_body = Codex_utils_path_body
-module Misc = Codex_utils_misc_body
+module Misc = Codex_approval_network_process_utils_body
 module Legacy = Codex_cli_legacy_fields_data
 
 let starts_with = Path_body.starts_with
@@ -663,7 +663,7 @@ let audio_mime_for_extension ext =
    payload separator, media type, canonical mime,
    base64 marker, base64 length cap, decode,
    non-empty, decoded cap.  Base64 decode injected
-   via Codex_fs_image_body in the integrator; the
+   via Codex_fs_helper_image_codec_body in the integrator; the
    length/emptiness decisions are here. *)
 let decode_audio_decision ~payload_len ~decoded_len url =
   if not (is_data_url url) then

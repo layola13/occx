@@ -36,7 +36,7 @@
       boundaries, retained caps, handle/block caps.
 
    ococ reuse: Codex_json and Codex_exec_server_surface wire
-   names reused unchanged; Codex_fs_image_body base64 STANDARD
+   names reused unchanged; Codex_fs_helper_image_codec_body base64 STANDARD
    codec reused for fs/writeFile+readFile. ococ
    lib/browser_rpc.ml / file_access.ml carry opencode shapes
    and are not reused. Real PTY/pipe execution remains the
@@ -44,7 +44,7 @@
 
 module Json = Codex_json
 module Surface = Codex_exec_server_surface
-module Fs_image = Codex_fs_image_body
+module Fs_image = Codex_fs_helper_image_codec_body
 
 (* ============================================================ *)
 (* 1. handler.rs                                                *)

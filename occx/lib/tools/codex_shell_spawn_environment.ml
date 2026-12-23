@@ -5,7 +5,7 @@
    core/src/exec_env.rs, core/src/unified_exec/
    process_manager.rs (UNIFIED_EXEC_ENV, exec-server env
    overlay/policy), utils/pty/src/process_group.rs signal
-   numbers (see codex_pty_edges.ml for group mechanics).
+   numbers (see codex_pty_spawn_contract.ml for group mechanics).
    ococ reuse: ococ shell analysis (lib/shell*.ml) is
    opencode-shaped and not reused for codex detection
    order; the forkpty engine reuse is in codex_exec.ml.

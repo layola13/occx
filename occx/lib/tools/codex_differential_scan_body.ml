@@ -11,7 +11,7 @@
    ococ reuse (copy-style, no ocaml_opencode_lib link):
    Codex_crate_goldens diff classification + known-diff
    registration, Codex_crate_goldens_body body compare
-   and Codex_precomputed_compare canonical JSON reused
+   and Codex_precomputed_export_compare canonical JSON reused
    unchanged. *)
 
 module Goldens = Codex_crate_goldens
@@ -54,7 +54,7 @@ let scan_entries =
   [
     entry "unified-exec output bytes"
       "core/src/tools/handlers/unified_exec.rs + utils/pty"
-      "codex_exec/codex_unified_exec_ext" Tool_round_bytes
+      "codex_exec/codex_unified_exec_process_state" Tool_round_bytes
       "oracle-skew";
     entry "exec output truncation + omission marker"
       "utils/output-truncation + utils/head-tail-buffer"
@@ -68,7 +68,7 @@ let scan_entries =
       "oracle-skew";
     entry "tool search BM25 ranking"
       "core/src/tools/tool_search.rs + tools/src/tool_search.rs"
-      "codex_tool_search_rank/codex_bm25_precision" Score_order
+      "codex_tool_search_ranking/codex_bm25_scoring" Score_order
       "f32 dot rounding transcribed; verify tie order";
     entry "file-search nucleo scores + indices"
       "file-search/src/{lib,snapshot}.rs (nucleo crate)"
@@ -117,11 +117,11 @@ let scan_entries =
       Tool_round_bytes "oracle-skew";
     entry "code-mode cell lifecycle + output helpers"
       "code-mode{,-host,-runtime}/src"
-      "codex_code_mode_runtime/codex_interpreter_body"
+      "codex_code_mode_runtime/codex_code_mode_interpreter_body"
       Tool_round_bytes "V8 isolate is host injection";
     entry "V8 value serialization + error text"
       "code-mode-runtime/src (rusty_v8)"
-      "codex_live_image_v8_body/codex_code_mode_v8" Render_bytes
+      "codex_image_resize_v8_conversion_body/codex_code_mode_v8" Render_bytes
       "JS engine semantics beyond value model unverified";
     entry "request_permissions grant round-trip"
       "core/src/tools/handlers/request_permissions.rs"
@@ -135,30 +135,30 @@ let scan_entries =
       "codex_guardian_elicitation" State_compare "oracle-skew";
     entry "goals SQLite statements + accounting"
       "state/src + core/src/goals.rs"
-      "codex_goals/codex_live_http_sqlite_body" State_compare
+      "codex_goals/codex_http_proxy_sqlite_body" State_compare
       "sqlx driver is host injection";
     entry "exec-server RPC dispatch + fs handles"
       "exec-server/src" "codex_exec_server_body" Wire_bytes
       "oracle-skew";
     entry "exec-server client reconnect + noise relay"
       "exec-server/src/client + noise channel"
-      "codex_live_exec_client_body" Wire_bytes
+      "codex_exec_server_client_body" Wire_bytes
       "clatter Noise crypto is host injection";
     entry "http-client proxy/TLS/cookie decisions"
-      "http-client/src" "codex_live_http_client_body" State_compare
+      "http-client/src" "codex_http_client_tls_body" State_compare
       "reqwest transport is host injection";
     entry "outbound proxy resolution + NO_PROXY"
       "http-client/src/outbound_proxy.rs"
-      "codex_live_http_sqlite_body" State_compare "none-known";
+      "codex_http_proxy_sqlite_body" State_compare "none-known";
     entry "websocket frame codec + close codes"
       "websocket-client/src (tungstenite)"
-      "codex_live_spawn_socket_body" Wire_bytes "none-known";
+      "codex_spawn_socket_dial_body" Wire_bytes "none-known";
     entry "spawn env/PATH/wait-status"
-      "utils/pty + utils/process" "codex_host_wiring" State_compare
+      "utils/pty + utils/process" "codex_process_socket_host_body" State_compare
       "oracle-skew";
     entry "image resize/encode/sanitizer"
       "utils/image/src/lib.rs (image crate)"
-      "codex_live_image_v8_body/codex_image_decision"
+      "codex_image_resize_v8_conversion_body/codex_image_decision"
       Tool_round_bytes "codec byte-identity unverified";
     entry "plugin bundle pack/unpack + manifest"
       "plugin-materialization/src + core-plugins/src"
@@ -166,16 +166,16 @@ let scan_entries =
       State_compare "oracle-skew";
     entry "tar/gzip codec + signature verify"
       "plugin-archive-verification/src"
-      "codex_archive_manifest_body/codex_codec_exec_body"
+      "codex_archive_manifest_body/codex_deflate_rsa_codec_body"
       Wire_bytes "none-known";
     entry "deflate encoder vs miniz level 6"
       "miniz_oxide (flate2 backend)" "codex_deflate_miniz_body"
       Wire_bytes "byte-identity not claimed; profile registered";
     entry "inflate/gzip decode"
-      "flate2/miniz_oxide decode" "codex_codec_exec_body" Wire_bytes
+      "flate2/miniz_oxide decode" "codex_deflate_rsa_codec_body" Wire_bytes
       "none-known";
     entry "ryu shortest float + serde_json render"
-      "ryu + serde_json" "codex_ryu_precision_body" Render_bytes
+      "ryu + serde_json" "codex_ryu_float_rendering_body" Render_bytes
       "none-known";
     entry "crate goldens inventory + snap compare"
       "insta snapshots workspace-wide" "codex_crate_goldens_body"
@@ -187,11 +187,11 @@ let scan_entries =
       "core snapshots (unified_exec 4, guardian 3)"
       "codex_crate_goldens_body" Golden_snapshot "oracle-skew";
     entry "git/npm marketplace execution"
-      "core-plugins/src + git-utils/src" "codex_git_npm_ps_body"
+      "core-plugins/src + git-utils/src" "codex_git_npm_powershell_body"
       State_compare "process execution is host injection";
     entry "powershell parser oracle lowering"
       "shell-command powershell_parser.ps1"
-      "codex_git_npm_ps_body" State_compare "test-only upstream";
+      "codex_git_npm_powershell_body" State_compare "test-only upstream";
     entry "stream-parser hidden tags + plan blocks"
       "utils/stream-parser/src" "codex_stream_parser_body"
       Render_bytes "none-known";
@@ -206,20 +206,20 @@ let scan_entries =
       "codex_utils_text_body" State_compare "none-known";
     entry "tcp-tunnel admission race + relay"
       "tcp-tunnel/src/{transport,tcp,http2,websocket}.rs"
-      "codex_live_tunnel_uds_body" State_compare
+      "codex_tcp_tunnel_uds_body" State_compare
       "gateway/QUIC host injection; no live compare planned";
     entry "uds private dir + daemon directory"
       "uds/src/{lib,daemon_directory}.rs"
-      "codex_live_tunnel_uds_body" State_compare
+      "codex_tcp_tunnel_uds_body" State_compare
       "windows DACL path host injection";
     entry "sleep inhibitor backend selection"
-      "utils/sleep-inhibitor/src" "codex_live_tunnel_uds_body"
+      "utils/sleep-inhibitor/src" "codex_tcp_tunnel_uds_body"
       State_compare "platform backends host injection";
     entry "parallel tool-call scheduling + abort"
-      "core/src/tools/parallel.rs" "codex_parallel_sched"
+      "core/src/tools/parallel.rs" "codex_parallel_call_scheduler"
       State_compare "oracle-skew";
     entry "root pipeline tool exposure + mailbox"
-      "core/src/session + tools router" "codex_root_pipeline"
+      "core/src/session + tools router" "codex_tool_router_turn_pipeline"
       State_compare "oracle-skew";
     entry "spec plan exposure + namespace merge"
       "tools/src + core/src/tools/spec_plan.rs" "codex_spec_plan"

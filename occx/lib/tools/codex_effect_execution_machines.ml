@@ -1,6 +1,6 @@
 (* Live-effect execution semantics (tools side, round 11): the
    running state machines beneath round 10's host-wiring plans
-   (codex_host_wiring.ml). Each section is the upstream effect
+   (codex_process_socket_host_body.ml). Each section is the upstream effect
    loop transcribed 1:1 as a pure step function over injected
    effect results -- chunk sizes, channel capacities, select
    order, error classification and wording are the upstream
@@ -41,7 +41,7 @@
    and are not reused for codex effect semantics, per the
    reuse criterion. *)
 
-module Wiring = Codex_host_wiring
+module Wiring = Codex_process_socket_host_body
 module Decision = Codex_image_decision
 
 (* ============================================================ *)

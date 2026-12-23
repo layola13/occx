@@ -8,7 +8,7 @@
    bm25 crate 2.3.2 usage (EmbedderBuilder::
    with_fit_to_corpus(Language::English), Scorer::matches).
    Tokenizer/stemmer/stop-words live in codex_tool_search.ml
-   and sparse-vector arithmetic in codex_bm25_precision.ml;
+   and sparse-vector arithmetic in codex_bm25_scoring.ml;
    this module transcribes the ranking/selection semantics
    around them: tie-breaking, limit placement, cache
    identity, budget charging, and spec description bytes.
@@ -17,7 +17,7 @@
 
 module Json = Codex_json
 module Search = Codex_tool_search
-module Bm25 = Codex_bm25_precision
+module Bm25 = Codex_bm25_scoring
 module Spec = Codex_tool_spec
 
 let tool_search_tool_name = "tool_search"

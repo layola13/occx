@@ -22,16 +22,16 @@
       (plugin-archive-verification): SPKI DER parse,
       bignum modexp, PKCS#1 v1.5 EM comparison.
    3. insta 1.46.3 snapshot render/compare precision
-      over Codex_crate_goldens / Codex_precomputed_compare.
+      over Codex_crate_goldens / Codex_precomputed_export_compare.
 
    ococ reuse: Codex_archive_manifest_body gzip header
    parse + CRC32 + DigestInfo prefix, Codex_plugin_bundle
-   sha256_hex, Codex_fs_image_body base64, reused
+   sha256_hex, Codex_fs_helper_image_codec_body base64, reused
    unchanged. ococ has no inflate/deflate/RSA codec. *)
 
 module Archive = Codex_archive_manifest_body
 module Bundle = Codex_plugin_bundle
-module Fs_image = Codex_fs_image_body
+module Fs_image = Codex_fs_helper_image_codec_body
 module Goldens = Codex_crate_goldens
 
 (* ============================================================ *)

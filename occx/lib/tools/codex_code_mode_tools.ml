@@ -6,7 +6,7 @@
    ococ reuse: none for the surface (ococ code mode is a JS host,
    legacy per AGENTS.md); execution of JS cells belongs to the
    code-mode runtime line. Specs here; output header, response
-   adapter and telemetry shapes in codex_tool_surface_ext.ml. *)
+   adapter and telemetry shapes in codex_tool_lifecycle_analytics_surface.ml. *)
 
 module Spec = Codex_tool_spec
 
