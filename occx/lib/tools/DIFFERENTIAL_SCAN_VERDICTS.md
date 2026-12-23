@@ -1,0 +1,767 @@
+# T5 tools differential scan verdicts (pass 1, 2026-12-23)
+
+Head 34a5b8f7; scan total 2,758; this line 387 entries
+(51+48+36+39+40+35+42+37+44+15 across the ten
+codex_differential_scan*.ml registries; one duplicate surface
+name: "miniz deflate byte identity" x2, counted twice as
+registered). Registration only: no semantic code changed,
+no commit/push/relay. True diffs are density-sorted, not fixed.
+
+## Counts
+
+- 一致 (consistent): 122
+- 版本漂移 (version drift): 12
+- 真不同 (true diff): 217
+- blocked-live: 36
+- total: 387
+
+## Method / evidence actually run
+
+- Isolation: CODEX_HOME=~/workspace/occx-scan-home/tools;
+  MCP HTTP mock on 127.0.0.1:18501 (range 18501-18520);
+  no credentials read or emitted (presence/shape only).
+- Oracle: /opt/hatch-image/bin/codex = codex-cli
+  0.164.0-alpha.9 (predates source baseline 52baeae).
+- occx binary (no dune build):
+  ~/.cache/occx-build/default/occx/bin/main.exe
+  (2026-12-23 14:51 UTC, predates HEAD 15:21 UTC;
+  tools selftest ~/.cache/occx-tools-sqlite-v8-spawn/.../
+  codex_tools_selftest.exe 54/54 passed, also pre-HEAD:
+  mcp/oauth/table-census rounds are source-only evidence).
+- Binary probes: --version byte-identical (26B); --help/
+  mcp/exec/debug/execpolicy help and completion bash differ
+  and the occx side matches 52baeae source wording
+  (agents "agent command center", -c "Deprecated. Override
+  a legacy configuration key") = version drift, not defect;
+  oracle-only surfaces apply/cloud present in oracle,
+  absent in occx help (source-deleted, drift).
+- Execution probes: oracle execpolicy check returns
+  allow/forbidden JSON rc0, occx rc1 vertical-slice
+  not-implemented; oracle mcp list/add/get rc0, occx rc1;
+  oracle --codex-run-as-apply-patch creates hello.txt
+  ("Success. Updated... A hello.txt"), occx rc2 unexpected
+  argument; oracle debug prompt-input/models, plugin list,
+  features list rc0, occx rc1 not-implemented. This is the
+  dominant true-diff class: bodies transcribed, binary
+  dispatch/effect wiring not yet landed.
+- MCP local mocks: stdio mock initialize/tools/list/
+  tools/call echo round-trip OK; oracle mcp add mock
+  (stdio) + mockhttp (--url http://127.0.0.1:18501/mcp)
+  both rc0 and listed enabled/Auth Unsupported; HTTP mock
+  log shows oracle discovery GET sequence
+  (/.well-known/oauth-protected-resource[/mcp],
+  oauth-authorization-server, openid-configuration),
+  user-agent codex-mcp-client/0.164.0-alpha.9,
+  mcp-protocol-version 2024-11-05. occx side cannot
+  register/run either mock (mcp add rc1). No mcp-server
+  subcommand on either side (oracle: stdin-not-terminal;
+  occx: TUI not-implemented).
+- Byte-verify runs: legacy_fields regen upstream 295 =
+  occx 295, missing/extra/drift all empty; filename norm
+  118 files 0 violations; goldens recount .snap total
+  1991, core/tests/suite 241; Cargo.lock pins regex-syntax
+  0.8.8, regex-lite 0.1.8, unicode-segmentation 1.12.0,
+  unicode-width 0.1.14+0.2.1, nucleo-matcher 0.3.1,
+  miniz_oxide 0.8.9, flate2 1.1.8, similar 2.7.0,
+  tree-sitter-bash 0.25.1, tree-sitter-powershell 0.26.4,
+  blake3 1.8.2, ryu 1.0.22; tree-sitter parser.c/
+  node-types.json absent from both trees (find=0);
+  nucleo constants 16/-3/-1/8/9/10/7/4/x2 in source,
+  char-class/fold tables approximated; unicode tables
+  major-block/widened, not generated-table bytes; regex
+  look-around wording verbatim, other error wordings/
+  spans registered only; miniz byte-identity explicitly
+  not claimed (probe order/block flush internal).
+- Source audit: every entry occx module exists in
+  occx/lib/tools (118 .ml, 94,678 lines); upstream path
+  resolved for 267/387 directly, remainder are crate/
+  brace/external-crate references (6 first-token misses
+  are moved/brace paths, verified present nearby).
+- Verdict rules: 一致 = pure semantics transcribed and
+  source/byte/selftest-consistent, no known deviation;
+  版本漂移 = oracle-skew where occx follows 52baeae;
+  真不同 = known approximation/table/wording gap OR
+  end-to-end execution unwired in occx binary;
+  blocked-live = needs live/platform/external effect
+  (Windows/macOS/keyring/browser IdP/QUIC/V8 isolate/
+  PowerShell - no pwsh on this machine) beyond local mock.
+
+## True diffs, density-sorted (not fixed)
+
+### D1 MCP/OAuth/EMA/HTTP effect wiring: 54
+
+- tool spec JSON schema compaction (dev: oracle-skew)
+- MCP tool dispatch + result conversion (dev: oracle-skew)
+- rmcp stdio framing + lifecycle (dev: oracle-skew)
+- guardian elicitation + review decision (dev: oracle-skew)
+- atomic write rename semantics (dev: host-injection)
+- nucleo bonus char classes (dev: score-table-verify)
+- regex posix classes unicode (dev: table-verify)
+- effect wiring http tls proxy (dev: host-injection)
+- elicitation capability projection (dev: none-known)
+- elicitation dispatch order (dev: none-known)
+- elicitation early cancellation saturation (dev: none-known)
+- elicitation create race priority (dev: none-known)
+- elicitation restore context meta (dev: none-known)
+- elicitation form parsing (dev: none-known)
+- elicitation result modern vs legacy (dev: none-known)
+- http adapter error wordings (dev: none-known)
+- http post preparation and headers (dev: none-known)
+- http post early status gates (dev: none-known)
+- http transient retry and task poll (dev: none-known)
+- http discovery rejection matrix (dev: none-known)
+- http rejection classification (dev: none-known)
+- http body preview and collect cap (dev: none-known)
+- sse event size limit (dev: none-known)
+- http get stream and delete session (dev: none-known)
+- same origin redirect hops (dev: none-known)
+- www authenticate insufficient scope (dev: none-known)
+- www authenticate discovery pinning (dev: none-known)
+- client catalog notification refresh (dev: none-known)
+- client catalog hard refresh and admission (dev: none-known)
+- tool catalog cache identity vetoes (dev: fingerprint-verify)
+- oauth storage disabled gate (dev: none-known)
+- stored token usability and status (dev: none-known)
+- fallback file matching and removal (dev: none-known)
+- fallback file write plan (dev: none-known)
+- persistor guard and persist decision (dev: none-known)
+- coordinated credential store guard (dev: none-known)
+- legacy refresh transaction (dev: none-known)
+- aggregate and refresh locks (dev: none-known)
+- issuer binding endpoints and refresh (dev: none-known)
+- stored ema subject and pinning (dev: none-known)
+- refresh telemetry outcome (dev: none-known)
+- auth status determination (dev: none-known)
+- client credentials resolution (dev: none-known)
+- callback parse outcomes (dev: none-known)
+- redirect and bind resolution (dev: none-known)
+- callback input validation (dev: none-known)
+- ema failure taxonomy display (dev: none-known)
+- ema client auth resolution (dev: none-known)
+- ema endpoint and resource policy (dev: none-known)
+- oidc assertion binding (dev: none-known)
+- ema authorization server selection (dev: none-known)
+- ema idp identity resolution (dev: none-known)
+- ema authenticated http client (dev: none-known)
+- codex-mcp ema account and token source (dev: none-known)
+
+### D2 tool execution / spawn / exec-server wiring: 30
+
+- unified-exec output bytes (dev: oracle-skew)
+- apply_patch seek + delta (dev: oracle-skew)
+- tool search BM25 ranking (dev: f32 dot rounding transcribed; verify tie order)
+- multi-agent spawn/wait/close items (dev: oracle-skew)
+- code-mode cell lifecycle + output helpers (dev: V8 isolate is host injection)
+- request_permissions grant round-trip (dev: hybrid approval popup is a stage-1 deviation)
+- request_user_input registry (dev: oracle-skew)
+- exec-server RPC dispatch + fs handles (dev: oracle-skew)
+- websocket frame codec + close codes (dev: none-known)
+- spawn env/PATH/wait-status (dev: oracle-skew)
+- unified_exec + guardian goldens (dev: oracle-skew)
+- parallel tool-call scheduling + abort (dev: oracle-skew)
+- root pipeline tool exposure + mailbox (dev: oracle-skew)
+- spec plan exposure + namespace merge (dev: oracle-skew)
+- guardian positional array naming (dev: oracle-skew)
+- live effect wiring end to end (dev: integrator-owned)
+- git process spawn/kill-tree/timeout (dev: host-injection)
+- effect wiring git spawn (dev: host-injection)
+- effect wiring filesystem notify (dev: host-injection)
+- effect wiring sqlite goals (dev: host-injection)
+- effect wiring image audio codecs (dev: host-injection)
+- effect wiring starlark execpolicy (dev: host-injection)
+- effect wiring plugin headers children (dev: host-injection)
+- spawn event log replay bounds (dev: none-known)
+- spawn event seq and retained length (dev: none-known)
+- spawn receiver replay before live lagged (dev: none-known)
+- spawn backend start gate ordering (dev: none-known)
+- spawn trait defaults graceful abandon prewarm (dev: none-known)
+- socket private directory mode repair (dev: none-known)
+- socket connect canonicalize retry (dev: none-known)
+
+### D3 git/fs/sqlite/plugin effect wiring: 47
+
+- file-watcher routing + fallback watches (dev: backend event coalescing is OS-dependent)
+- shell snapshot capture + replay (dev: oracle-skew)
+- goals SQLite statements + accounting (dev: sqlx driver is host injection)
+- plugin bundle pack/unpack + manifest (dev: oracle-skew)
+- canonicalize preserving symlinks (dev: host-injection)
+- symlink write path chain resolution (dev: host-injection)
+- git root discovery capacity + join (dev: host-injection)
+- find-up ancestor probe (dev: host-injection)
+- git operations argv + 128 mapping (dev: none-known)
+- decode git path ansi-c gate (dev: gix-oracle)
+- git status run sharing + probe dirs (dev: host-injection)
+- git trust checkout discovery (dev: host-injection)
+- git trust worktree validation (dev: host-injection)
+- collect git info partial probes (dev: oracle-skew)
+- git head state missing vs unavailable (dev: none-known)
+- git apply argv + cfg env + log render (dev: host-injection)
+- parse git apply output precedence (dev: regex-shape-approx)
+- baseline ensure/reset/version gate (dev: gix-oracle)
+- baseline lock + discard order (dev: host-injection)
+- baseline diff entries + mode labels (dev: similar-diff-oracle)
+- find-up lexical probe order + policy (dev: host-injection)
+- local logs dir deferred init lock (dev: host-injection)
+- environment accessor key + watch gate (dev: none-known)
+- milestone watch one-shot claim (dev: none-known)
+- milestone registration take-once (dev: none-known)
+- diagnostics linux process snapshot (dev: host-injection)
+- plugin framing length-delimited codec (dev: none-known)
+- plugin close report + stderr tail (dev: host-injection)
+- execpolicy prefix match alts + canonical (dev: unicode-fold-approx)
+- execpolicy evaluation + heuristics fallback (dev: none-known)
+- execpolicy host executable resolution (dev: none-known)
+- execpolicy parser builtins validation order (dev: starlark-oracle)
+- execpolicy example validation deferred (dev: starlark-oracle)
+- execpolicy amend line rendering + dedupe (dev: host-injection)
+- execpolicy sandbox migration strip (dev: host-injection)
+- execpolicy check CLI JSON output (dev: none-known)
+- decode git path wired (dev: unquoted-passthrough-check)
+- sqlite nfs probe caching and error swallow (dev: none-known)
+- sqlite open runtime ordering and init error (dev: none-known)
+- sqlite corruption backup rebuild gate (dev: none-known)
+- sqlite nfs migration lock retry deadline (dev: none-known)
+- sqlite nfs migration path set and failure wording (dev: none-known)
+- sqlite private directory and file checks (dev: none-known)
+- sqlite private pool policy export nfs read (dev: none-known)
+- sqlite busy extended codes and retry delays (dev: none-known)
+- sqlite begin immediate and returning write (dev: none-known)
+- sqlite migration inventory verbatim (dev: table-verify)
+
+### D4 table/byte-identity precision: 43
+
+- file-search nucleo scores + indices (dev: nucleo score tables approximated; indices exact)
+- fuzzy-match subsequence score (dev: fold tables partial (Latin/Greek/Cyrillic))
+- tree-sitter bash CST + queries (dev: grammar table data not vendored; node-types unverified)
+- image resize/encode/sanitizer (dev: codec byte-identity unverified)
+- deflate encoder vs miniz level 6 (dev: byte-identity not claimed; profile registered)
+- path-utils wsl case folding (dev: host-injection)
+- model-facing id permutation (dev: blake3-oracle)
+- file-search nucleo score tables (dev: approximated-tables)
+- unicode fold + grapheme tables (dev: approximated-tables)
+- tree-sitter table data byte verify (dev: grammar-crates-not-vendored)
+- miniz deflate byte identity (dev: byte-identity-not-claimed)
+- ansi parse error panic wording (dev: oracle-injected)
+- build id sha256 identity (dev: sha256-oracle)
+- blake3 keyed hash (dev: key-presence-only)
+- uuid v5 namespace derivation (dev: namespace-constant-check)
+- uuid v7 layout (dev: clock-random-host)
+- case folding wide table (dev: table-precision)
+- canonical decomposition strip (dev: table-precision)
+- grapheme cluster segmentation (dev: table-precision)
+- nucleo fuzzy dp score (dev: score-table-verify)
+- nucleo atom kinds score (dev: score-table-verify)
+- regex case insensitive fold (dev: fold-table)
+- uuid v4 bits (dev: random-host)
+- grapheme indic gb9c (dev: table-precision)
+- ansi underline styles colon (dev: underline-style-collapse)
+- regex unicode property categories (dev: table-verify)
+- regex unicode property scripts and keys (dev: table-verify)
+- regex negated property and single letter (dev: table-verify)
+- regex class difference symmetric (dev: wording-verify)
+- regex backreference rejection (dev: wording-verify)
+- regex repetition bounds rejection (dev: wording-verify)
+- regex unknown property flag rejection (dev: wording-verify)
+- miniz byte identity differential (dev: none-known)
+- nucleo unicode table verify (dev: table-verify)
+- tree-sitter bash node-types byte diff (dev: table-data-not-vendored)
+- tree-sitter bash LR table extraction (dev: table-data-not-vendored)
+- tree-sitter consumer kind inventory (dev: none-known)
+- unicode property range tables (dev: major-block-transcription)
+- unicode fold and grapheme tables (dev: widened-table-transcription)
+- unicode width tables (dev: two-pins)
+- nucleo score constants and DP (dev: fzf-v2-shaped-constants)
+- regex-syntax error wordings (dev: wordings-registered)
+- miniz deflate byte identity (dev: probe-order-internal)
+
+### D5 wording/shape/other: 43
+
+- dangerous-command classification (dev: windows rule predicates are sandbox-line)
+- V8 value serialization + error text (dev: JS engine semantics beyond value model unverified)
+- http-client proxy/TLS/cookie decisions (dev: reqwest transport is host injection)
+- crate goldens inventory + snap compare (dev: oracle binary predates source baseline)
+- stream-parser hidden tags + plan blocks (dev: none-known)
+- background command console flag (dev: host-injection)
+- cargo-bin env + runfiles resolution (dev: host-injection)
+- process hardening plan + exit codes (dev: host-injection)
+- env display masking (dev: upstream-test-code-mismatch)
+- audio token estimation + cache source (dev: host-injection)
+- terminal color level (dev: host-injection)
+- user input local media snapshot (dev: host-injection)
+- file-system walk caps (dev: oracle-skew)
+- merge base upstream-ahead preference (dev: host-injection)
+- fsmonitor override detection (dev: host-injection)
+- repository identity link validation (dev: host-injection)
+- linked worktree cwd discovery (dev: host-injection)
+- recent commits log parse (dev: none-known)
+- default branch + branch ancestry (dev: host-injection)
+- closest remote sha + diff to remote (dev: host-injection)
+- remote urls config parse + publish (dev: sanitizer-oracle)
+- empty fetch url reset probe (dev: git-version-dependent)
+- nfs detection linux/macos (dev: host-injection)
+- thread context id allocation (dev: uuid-oracle)
+- request ids content derivation (dev: uuid-v5-oracle)
+- build info resolve manifest fallthrough (dev: host-injection)
+- file search ranking with dp scores (dev: score-table-verify)
+- tree sitter table extraction (dev: table-missing)
+- v8 value serialize paths and number precision (dev: wording-verify)
+- resource page and codex apps listing (dev: none-known)
+- event stream recv and cancel (dev: none-known)
+- event opener auth matching (dev: none-known)
+- legacy discovery fallback translation (dev: none-known)
+- expiry computation and normalization (dev: none-known)
+- store policy resolution fallback (dev: none-known)
+- snapshot contention and reload (dev: none-known)
+- save fallback and delete tolerance (dev: none-known)
+- runtime call with auth retry (dev: none-known)
+- enterprise generation file (dev: none-known)
+- provider error display (dev: none-known)
+- discovery error sanitization (dev: none-known)
+- login completion messages (dev: none-known)
+- apply-patch query capture parity (dev: none-known)
+
+## Version drift list
+
+- core suite goldens (241) (core/tests/suite snapshots)
+- absolute-path home expansion + guard base (utils/absolute-path/src/lib.rs)
+- legacy app path string render (utils/path-uri/src/api_path_string.rs)
+- oss provider readiness error wrapping (utils/oss/src/lib.rs)
+- environment network policy wire shape (network-policy-types EnvironmentNetworkPolicy)
+- sandbox summary labels (utils/sandbox-summary/src/sandbox_summary.rs)
+- cli config override parse + fallback (utils/cli/src/config_override.rs)
+- override usage redaction counts (utils/cli/src/override_usage.rs)
+- critical path duration attribution (utils/critical-path/src/lib.rs)
+- direct tool timing recorder (direct-tool-timing/src/recorder.rs)
+- terminal detection order (terminal-detection/src/lib.rs)
+- sandbox context wire legacy cwd rule (file-system/src/lib.rs WireFileSystemSandboxContext)
+
+## Blocked-live list
+
+- tree-sitter powershell CST + scanner order (dev: external-scanner token order unverified)
+- exec-server client reconnect + noise relay (dev: clatter Noise crypto is host injection)
+- git/npm marketplace execution (dev: process execution is host injection)
+- powershell parser oracle lowering (dev: test-only upstream)
+- tcp-tunnel admission race + relay (dev: gateway/QUIC host injection; no live compare planned)
+- uds private dir + daemon directory (dev: windows DACL path host injection)
+- sleep inhibitor backend selection (dev: platform backends host injection)
+- windows device path normalization (dev: none-known)
+- path-uri parse/render + windows equality (dev: oracle-skew)
+- windows private DACL validation (dev: host-injection)
+- headers helper bounds + error wording (dev: host-injection)
+- plugin process spawn + handshake (dev: host-injection)
+- effect wiring v8 isolate (dev: host-injection)
+- effect wiring noise tunnel (dev: host-injection)
+- sqlite quick check claim once and classify (dev: table-verify)
+- sqlite macos acl deny-only and no-entries (dev: oracle-injected)
+- v8 init once jit mode conflict (dev: none-known)
+- v8 init flags and icu order (dev: none-known)
+- v8 spawn runtime ordering and handle failure (dev: none-known)
+- v8 panic supervision handler and event (dev: none-known)
+- v8 isolate lifecycle started before evaluate (dev: none-known)
+- v8 command loop checkpoint and settled drop (dev: none-known)
+- v8 pending frontier pause resume terminate (dev: none-known)
+- v8 termination through try catch fallback (dev: none-known)
+- socket stale path unix windows split (dev: none-known)
+- keyring direct and secrets plans (dev: none-known)
+- callback mode and callback id (dev: none-known)
+- client registration cimd decision (dev: none-known)
+- metadata discovery scopes (dev: none-known)
+- login flow construction order (dev: none-known)
+- oauth http adapter policy (dev: none-known)
+- id-jag exchange order and scopes (dev: none-known)
+- ema resource discovery (dev: none-known)
+- enterprise login staged commit (dev: none-known)
+- tree-sitter powershell node-types byte diff (dev: table-data-not-vendored)
+- tree-sitter powershell LR table extraction (dev: table-data-not-vendored)
+
+## All 387 verdicts
+
+| # | surface | verdict | known deviation | evidence |
+|---|---|---|---|---|
+| 1 | unified-exec output bytes | 真不同 | oracle-skew | source+binary: known deviation "oracle-skew"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 2 | exec output truncation + omission marker | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 3 | apply_patch seek + delta | 真不同 | oracle-skew | source+binary: known deviation "oracle-skew"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 4 | tool spec JSON schema compaction | 真不同 | oracle-skew | source+binary: known deviation "oracle-skew"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 5 | tool search BM25 ranking | 真不同 | f32 dot rounding transcribed; verify tie order | source+binary: known deviation "f32 dot rounding transcribed; verify tie order"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 6 | file-search nucleo scores + indices | 真不同 | nucleo score tables approximated; indices exact | source: constants 16/-3/-1/8/9/10/7/4/x2 transcribed, char-class/fold tables approximated; pin nucleo-matcher 0.3.1, crate not vendored |
+| 7 | file-search name-bonus ranking | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 8 | file-watcher routing + fallback watches | 真不同 | backend event coalescing is OS-dependent | source+binary: known deviation "backend event coalescing is OS-dependent"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 9 | fuzzy-match subsequence score | 真不同 | fold tables partial (Latin/Greek/Cyrillic) | source+binary: known deviation "fold tables partial (Latin/Greek/Cyrillic)"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 10 | shell snapshot capture + replay | 真不同 | oracle-skew | source+binary: known deviation "oracle-skew"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 11 | shell literal extraction | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 12 | tree-sitter bash CST + queries | 真不同 | grammar table data not vendored; node-types unverified | source: no parser.c/node-types.json in codex or ococ tree (find=0); pins bash 0.25.1/powershell 0.26.4 |
+| 13 | tree-sitter powershell CST + scanner order | blocked-live | external-scanner token order unverified | source: no parser.c/node-types.json in codex or ococ tree (find=0); pins bash 0.25.1/powershell 0.26.4 |
+| 14 | dangerous-command classification | 真不同 | windows rule predicates are sandbox-line | source+binary: known deviation "windows rule predicates are sandbox-line"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 15 | MCP tool dispatch + result conversion | 真不同 | oracle-skew | source+binary: known deviation "oracle-skew"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 16 | MCP naming budget + approval routing | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 17 | rmcp stdio framing + lifecycle | 真不同 | oracle-skew | source+binary: known deviation "oracle-skew"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 18 | multi-agent spawn/wait/close items | 真不同 | oracle-skew | source+binary: known deviation "oracle-skew"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 19 | code-mode cell lifecycle + output helpers | 真不同 | V8 isolate is host injection | source+binary: known deviation "V8 isolate is host injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 20 | V8 value serialization + error text | 真不同 | JS engine semantics beyond value model unverified | source+binary: known deviation "JS engine semantics beyond value model unverified"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 21 | request_permissions grant round-trip | 真不同 | hybrid approval popup is a stage-1 deviation | source+binary: known deviation "hybrid approval popup is a stage-1 deviation"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 22 | request_user_input registry | 真不同 | oracle-skew | source+binary: known deviation "oracle-skew"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 23 | guardian elicitation + review decision | 真不同 | oracle-skew | source+binary: known deviation "oracle-skew"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 24 | goals SQLite statements + accounting | 真不同 | sqlx driver is host injection | source+binary: known deviation "sqlx driver is host injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 25 | exec-server RPC dispatch + fs handles | 真不同 | oracle-skew | source+binary: known deviation "oracle-skew"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 26 | exec-server client reconnect + noise relay | blocked-live | clatter Noise crypto is host injection | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
+| 27 | http-client proxy/TLS/cookie decisions | 真不同 | reqwest transport is host injection | source+binary: known deviation "reqwest transport is host injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 28 | outbound proxy resolution + NO_PROXY | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 29 | websocket frame codec + close codes | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 30 | spawn env/PATH/wait-status | 真不同 | oracle-skew | source+binary: known deviation "oracle-skew"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 31 | image resize/encode/sanitizer | 真不同 | codec byte-identity unverified | source+binary: known deviation "codec byte-identity unverified"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 32 | plugin bundle pack/unpack + manifest | 真不同 | oracle-skew | source+binary: known deviation "oracle-skew"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 33 | tar/gzip codec + signature verify | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 34 | deflate encoder vs miniz level 6 | 真不同 | byte-identity not claimed; profile registered | source: codex_deflate_miniz_body byte-identity not claimed, probe-order internal; pins flate2 1.1.8/miniz_oxide 0.8.9 |
+| 35 | inflate/gzip decode | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 36 | ryu shortest float + serde_json render | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 37 | crate goldens inventory + snap compare | 真不同 | oracle binary predates source baseline | golden: upstream .snap total 1991, core/tests/suite 241 (recount); oracle 0.164.0-alpha.9 predates 52baeae |
+| 38 | core suite goldens (241) | 版本漂移 | oracle-skew | golden: upstream .snap total 1991, core/tests/suite 241 (recount); oracle 0.164.0-alpha.9 predates 52baeae |
+| 39 | unified_exec + guardian goldens | 真不同 | oracle-skew | golden: upstream .snap total 1991, core/tests/suite 241 (recount); oracle 0.164.0-alpha.9 predates 52baeae |
+| 40 | git/npm marketplace execution | blocked-live | process execution is host injection | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
+| 41 | powershell parser oracle lowering | blocked-live | test-only upstream | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
+| 42 | stream-parser hidden tags + plan blocks | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 43 | template parse/render errors | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 44 | MCP result truncation preview | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 45 | mixed output boundaries + omission notices | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 46 | tcp-tunnel admission race + relay | blocked-live | gateway/QUIC host injection; no live compare planned | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
+| 47 | uds private dir + daemon directory | blocked-live | windows DACL path host injection | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
+| 48 | sleep inhibitor backend selection | blocked-live | platform backends host injection | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
+| 49 | parallel tool-call scheduling + abort | 真不同 | oracle-skew | source+binary: known deviation "oracle-skew"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 50 | root pipeline tool exposure + mailbox | 真不同 | oracle-skew | source+binary: known deviation "oracle-skew"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 51 | spec plan exposure + namespace merge | 真不同 | oracle-skew | source+binary: known deviation "oracle-skew"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 52 | absolute-path home expansion + guard base | 版本漂移 | oracle-skew | oracle 0.164.0-alpha.9 vs source 52baeae; occx follows source (help/completion byte diffs proven source-side, e.g. agents/-c wording) |
+| 53 | windows device path normalization | blocked-live | none-known | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
+| 54 | canonicalize preserving symlinks | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 55 | path-uri parse/render + windows equality | blocked-live | oracle-skew | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
+| 56 | legacy app path string render | 版本漂移 | oracle-skew | oracle 0.164.0-alpha.9 vs source 52baeae; occx follows source (help/completion byte diffs proven source-side, e.g. agents/-c wording) |
+| 57 | environment path uri owner split | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 58 | path-utils wsl case folding | 真不同 | host-injection | source: major-block/widened tables vs regex-syntax 0.8.8/unicode-segmentation 1.12.0/unicode-width 0.1.14+0.2.1, byte tables not vendored |
+| 59 | symlink write path chain resolution | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 60 | atomic write rename semantics | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 61 | windows private DACL validation | blocked-live | host-injection | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
+| 62 | codex home env resolution errors | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 63 | approval presets table | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 64 | json-to-toml conversion incl null | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 65 | oss provider readiness error wrapping | 版本漂移 | oracle-skew | oracle 0.164.0-alpha.9 vs source 52baeae; occx follows source (help/completion byte diffs proven source-side, e.g. agents/-c wording) |
+| 66 | background command console flag | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 67 | async backoff jitter bounds | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 68 | network domain effective entries | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 69 | environment network policy wire shape | 版本漂移 | oracle-skew | oracle 0.164.0-alpha.9 vs source 52baeae; occx follows source (help/completion byte diffs proven source-side, e.g. agents/-c wording) |
+| 70 | cargo-bin env + runfiles resolution | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 71 | git root discovery capacity + join | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 72 | json-equality structural compare | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 73 | sandbox summary labels | 版本漂移 | oracle-skew | oracle 0.164.0-alpha.9 vs source 52baeae; occx follows source (help/completion byte diffs proven source-side, e.g. agents/-c wording) |
+| 74 | process hardening plan + exit codes | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 75 | cli config override parse + fallback | 版本漂移 | oracle-skew | oracle 0.164.0-alpha.9 vs source 52baeae; occx follows source (help/completion byte diffs proven source-side, e.g. agents/-c wording) |
+| 76 | legacy field table byte compare | 一致 | generated-table | byte-verify: regen 295=295 missing/extra/drift empty (2026-12-23 run) |
+| 77 | guardian positional array naming | 真不同 | oracle-skew | source+binary: known deviation "oracle-skew"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 78 | override usage redaction counts | 版本漂移 | oracle-skew | oracle 0.164.0-alpha.9 vs source 52baeae; occx follows source (help/completion byte diffs proven source-side, e.g. agents/-c wording) |
+| 79 | shared options inheritance | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 80 | resume command quoting | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 81 | env display masking | 真不同 | upstream-test-code-mismatch | source+binary: known deviation "upstream-test-code-mismatch"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 82 | terminal text sanitization | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 83 | audio data url validation order | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 84 | audio token estimation + cache source | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 85 | opus packet sample count | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 86 | short pcm16 riff recovery | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 87 | critical path duration attribution | 版本漂移 | oracle-skew | oracle 0.164.0-alpha.9 vs source 52baeae; occx follows source (help/completion byte diffs proven source-side, e.g. agents/-c wording) |
+| 88 | direct tool timing recorder | 版本漂移 | oracle-skew | oracle 0.164.0-alpha.9 vs source 52baeae; occx follows source (help/completion byte diffs proven source-side, e.g. agents/-c wording) |
+| 89 | terminal detection order | 版本漂移 | oracle-skew | oracle 0.164.0-alpha.9 vs source 52baeae; occx follows source (help/completion byte diffs proven source-side, e.g. agents/-c wording) |
+| 90 | terminal color level | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 91 | model-facing id permutation | 真不同 | blake3-oracle | source+binary: known deviation "blake3-oracle"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 92 | user input local media snapshot | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 93 | file-system walk caps | 真不同 | oracle-skew | source+binary: known deviation "oracle-skew"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 94 | find-up ancestor probe | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 95 | file-search nucleo score tables | 真不同 | approximated-tables | source: constants 16/-3/-1/8/9/10/7/4/x2 transcribed, char-class/fold tables approximated; pin nucleo-matcher 0.3.1, crate not vendored |
+| 96 | unicode fold + grapheme tables | 真不同 | approximated-tables | source: major-block/widened tables vs regex-syntax 0.8.8/unicode-segmentation 1.12.0/unicode-width 0.1.14+0.2.1, byte tables not vendored |
+| 97 | tree-sitter table data byte verify | 真不同 | grammar-crates-not-vendored | source: no parser.c/node-types.json in codex or ococ tree (find=0); pins bash 0.25.1/powershell 0.26.4 |
+| 98 | miniz deflate byte identity | 真不同 | byte-identity-not-claimed | source: codex_deflate_miniz_body byte-identity not claimed, probe-order internal; pins flate2 1.1.8/miniz_oxide 0.8.9 |
+| 99 | live effect wiring end to end | 真不同 | integrator-owned | source+binary: known deviation "integrator-owned"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 100 | git tooling error wording | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 101 | git process spawn/kill-tree/timeout | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 102 | git operations argv + 128 mapping | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 103 | decode git path ansi-c gate | 真不同 | gix-oracle | source+binary: known deviation "gix-oracle"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 104 | git config override env encoding | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 105 | merge base upstream-ahead preference | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 106 | porcelain v2 worktree status parse | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 107 | git status run sharing + probe dirs | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 108 | fsmonitor override detection | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 109 | repository identity link validation | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 110 | linked worktree cwd discovery | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 111 | git trust checkout discovery | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 112 | git trust worktree validation | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 113 | collect git info partial probes | 真不同 | oracle-skew | source+binary: known deviation "oracle-skew"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 114 | git head state missing vs unavailable | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 115 | canonicalize git remote url | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 116 | recent commits log parse | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 117 | default branch + branch ancestry | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 118 | closest remote sha + diff to remote | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 119 | remote urls config parse + publish | 真不同 | sanitizer-oracle | source+binary: known deviation "sanitizer-oracle"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 120 | empty fetch url reset probe | 真不同 | git-version-dependent | source+binary: known deviation "git-version-dependent"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 121 | git apply argv + cfg env + log render | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 122 | extract paths from patch headers | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 123 | parse git apply output precedence | 真不同 | regex-shape-approx | source+binary: known deviation "regex-shape-approx"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 124 | baseline ensure/reset/version gate | 真不同 | gix-oracle | source+binary: known deviation "gix-oracle"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 125 | baseline lock + discard order | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 126 | baseline diff entries + mode labels | 真不同 | similar-diff-oracle | source+binary: known deviation "similar-diff-oracle"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 127 | file-system option/metadata serde shapes | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 128 | exec permission profile serde tagging | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 129 | sandbox context wire legacy cwd rule | 版本漂移 | oracle-skew | oracle 0.164.0-alpha.9 vs source 52baeae; occx follows source (help/completion byte diffs proven source-side, e.g. agents/-c wording) |
+| 130 | executor fs trait defaults | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 131 | find-up lexical probe order + policy | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 132 | metadata batch bounds + fallback order | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 133 | nfs detection linux/macos | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 134 | local logs dir deferred init lock | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 135 | environment accessor key + watch gate | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 136 | ansi tab expansion + line warning | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 137 | ansi parse error panic wording | 真不同 | oracle-injected | source+binary: known deviation "oracle-injected"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 138 | thread context id allocation | 真不同 | uuid-oracle | source+binary: known deviation "uuid-oracle"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 139 | request ids content derivation | 真不同 | uuid-v5-oracle | source+binary: known deviation "uuid-v5-oracle"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 140 | headers helper shell command shape | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 141 | headers helper bounds + error wording | blocked-live | host-injection | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
+| 142 | headers parse duplicates + sensitivity | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 143 | milestone watch one-shot claim | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 144 | milestone registration take-once | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 145 | diagnostics gauge register-once + saturate | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 146 | diagnostics linux process snapshot | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 147 | build info from_version + display | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 148 | build id sha256 identity | 真不同 | sha256-oracle | source+binary: known deviation "sha256-oracle"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 149 | build info resolve manifest fallthrough | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 150 | attachment inline store + redacted debug | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 151 | attachment metadata serde skips | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 152 | annotated content zip padding | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 153 | replace unavailable images | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 154 | truncate annotated text notice placement | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 155 | fragment render + marker matching | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 156 | answered question envelope + fallback | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 157 | recap prompt byte budget | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 158 | side conversation policy + boundary | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 159 | plugin framing length-delimited codec | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 160 | plugin protocol packet serde | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 161 | plugin process spawn + handshake | blocked-live | host-injection | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
+| 162 | plugin close report + stderr tail | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 163 | execpolicy decision parse + order | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 164 | execpolicy prefix match alts + canonical | 真不同 | unicode-fold-approx | source+binary: known deviation "unicode-fold-approx"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 165 | execpolicy network host normalization | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 166 | execpolicy evaluation + heuristics fallback | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 167 | execpolicy host executable resolution | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 168 | execpolicy allowed prefixes + domains compile | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 169 | execpolicy preserves managed requirements | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 170 | execpolicy parser builtins validation order | 真不同 | starlark-oracle | source+binary: known deviation "starlark-oracle"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 171 | execpolicy example validation deferred | 真不同 | starlark-oracle | source+binary: known deviation "starlark-oracle"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 172 | execpolicy amend line rendering + dedupe | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 173 | execpolicy sandbox migration strip | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 174 | execpolicy check CLI JSON output | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 175 | blake3 empty and abc vectors | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 176 | blake3 xof long output | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 177 | blake3 keyed hash | 真不同 | key-presence-only | source+binary: known deviation "key-presence-only"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 178 | blake3 derive key | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 179 | blake3 incremental update splits | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 180 | model facing id derived seed | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 181 | model facing id pool boundaries | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 182 | uuid v5 namespace derivation | 真不同 | namespace-constant-check | source+binary: known deviation "namespace-constant-check"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 183 | uuid parse forms and errors | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 184 | uuid v7 layout | 真不同 | clock-random-host | source+binary: known deviation "clock-random-host"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 185 | build id wired sha256 | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 186 | case folding wide table | 真不同 | table-precision | source: major-block/widened tables vs regex-syntax 0.8.8/unicode-segmentation 1.12.0/unicode-width 0.1.14+0.2.1, byte tables not vendored |
+| 187 | canonical decomposition strip | 真不同 | table-precision | source: major-block/widened tables vs regex-syntax 0.8.8/unicode-segmentation 1.12.0/unicode-width 0.1.14+0.2.1, byte tables not vendored |
+| 188 | grapheme cluster segmentation | 真不同 | table-precision | source: major-block/widened tables vs regex-syntax 0.8.8/unicode-segmentation 1.12.0/unicode-width 0.1.14+0.2.1, byte tables not vendored |
+| 189 | nucleo fuzzy dp score | 真不同 | score-table-verify | source: constants 16/-3/-1/8/9/10/7/4/x2 transcribed, char-class/fold tables approximated; pin nucleo-matcher 0.3.1, crate not vendored |
+| 190 | nucleo atom kinds score | 真不同 | score-table-verify | source: constants 16/-3/-1/8/9/10/7/4/x2 transcribed, char-class/fold tables approximated; pin nucleo-matcher 0.3.1, crate not vendored |
+| 191 | nucleo smart normalization | 一致 | none-known | source: constants 16/-3/-1/8/9/10/7/4/x2 transcribed, char-class/fold tables approximated; pin nucleo-matcher 0.3.1, crate not vendored |
+| 192 | ansi sgr span splitting | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 193 | similar myers ops | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 194 | similar unified diff context1 | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 195 | similar grouped ops splitting | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 196 | similar ratio | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 197 | regex captures lazy greedy | 一致 | none-known | source vs upstream consumers; regex-syntax 0.8.8/regex-lite 0.1.8 pins; look-around wording verbatim in codex_regex_unicode_syntax_body |
+| 198 | regex classes anchors boundary | 一致 | none-known | source vs upstream consumers; regex-syntax 0.8.8/regex-lite 0.1.8 pins; look-around wording verbatim in codex_regex_unicode_syntax_body |
+| 199 | regex case insensitive fold | 真不同 | fold-table | source vs upstream consumers; regex-syntax 0.8.8/regex-lite 0.1.8 pins; look-around wording verbatim in codex_regex_unicode_syntax_body |
+| 200 | git apply patterns path capture | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 201 | gix ansi-c undo | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 202 | gix ansi-c quote | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 203 | decode git path wired | 真不同 | unquoted-passthrough-check | source+binary: known deviation "unquoted-passthrough-check"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 204 | blake3 parent cv stack order | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 205 | uuid v4 bits | 真不同 | random-host | source+binary: known deviation "random-host"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 206 | constant time eq shape | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 207 | nucleo bonus char classes | 真不同 | score-table-verify | source: constants 16/-3/-1/8/9/10/7/4/x2 transcribed, char-class/fold tables approximated; pin nucleo-matcher 0.3.1, crate not vendored |
+| 208 | grapheme indic gb9c | 真不同 | table-precision | source: major-block/widened tables vs regex-syntax 0.8.8/unicode-segmentation 1.12.0/unicode-width 0.1.14+0.2.1, byte tables not vendored |
+| 209 | ansi underline styles colon | 真不同 | underline-style-collapse | source+binary: known deviation "underline-style-collapse"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 210 | similar words chars split | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 211 | regex repeat bounds | 一致 | none-known | source vs upstream consumers; regex-syntax 0.8.8/regex-lite 0.1.8 pins; look-around wording verbatim in codex_regex_unicode_syntax_body |
+| 212 | regex group name forms | 一致 | none-known | source vs upstream consumers; regex-syntax 0.8.8/regex-lite 0.1.8 pins; look-around wording verbatim in codex_regex_unicode_syntax_body |
+| 213 | model id wrap exhaustion | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 214 | file search ranking with dp scores | 真不同 | score-table-verify | source+binary: known deviation "score-table-verify"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 215 | filename naming norm scan (standing) | 一致 | codex_differential_scan_effects_regex_body | byte-verify: 118 .ml/.mli filenames, 0 norm violations |
+| 216 | regex unicode property categories | 真不同 | table-verify | source: major-block/widened tables vs regex-syntax 0.8.8/unicode-segmentation 1.12.0/unicode-width 0.1.14+0.2.1, byte tables not vendored |
+| 217 | regex unicode property scripts and keys | 真不同 | table-verify | source: major-block/widened tables vs regex-syntax 0.8.8/unicode-segmentation 1.12.0/unicode-width 0.1.14+0.2.1, byte tables not vendored |
+| 218 | regex negated property and single letter | 真不同 | table-verify | source vs upstream consumers; regex-syntax 0.8.8/regex-lite 0.1.8 pins; look-around wording verbatim in codex_regex_unicode_syntax_body |
+| 219 | regex posix classes unicode | 真不同 | table-verify | source: major-block/widened tables vs regex-syntax 0.8.8/unicode-segmentation 1.12.0/unicode-width 0.1.14+0.2.1, byte tables not vendored |
+| 220 | regex posix classes ascii mode | 一致 | none-known | source vs upstream consumers; regex-syntax 0.8.8/regex-lite 0.1.8 pins; look-around wording verbatim in codex_regex_unicode_syntax_body |
+| 221 | regex nested class intersection | 一致 | none-known | source vs upstream consumers; regex-syntax 0.8.8/regex-lite 0.1.8 pins; look-around wording verbatim in codex_regex_unicode_syntax_body |
+| 222 | regex class difference symmetric | 真不同 | wording-verify | source vs upstream consumers; regex-syntax 0.8.8/regex-lite 0.1.8 pins; look-around wording verbatim in codex_regex_unicode_syntax_body |
+| 223 | regex scoped flag groups | 一致 | none-known | source vs upstream consumers; regex-syntax 0.8.8/regex-lite 0.1.8 pins; look-around wording verbatim in codex_regex_unicode_syntax_body |
+| 224 | regex swap greed and crlf flags | 一致 | none-known | source vs upstream consumers; regex-syntax 0.8.8/regex-lite 0.1.8 pins; look-around wording verbatim in codex_regex_unicode_syntax_body |
+| 225 | regex unicode toggle perl classes | 一致 | none-known | source: major-block/widened tables vs regex-syntax 0.8.8/unicode-segmentation 1.12.0/unicode-width 0.1.14+0.2.1, byte tables not vendored |
+| 226 | regex word boundary variants | 一致 | none-known | source vs upstream consumers; regex-syntax 0.8.8/regex-lite 0.1.8 pins; look-around wording verbatim in codex_regex_unicode_syntax_body |
+| 227 | regex hex unicode escapes | 一致 | none-known | source: major-block/widened tables vs regex-syntax 0.8.8/unicode-segmentation 1.12.0/unicode-width 0.1.14+0.2.1, byte tables not vendored |
+| 228 | regex duplicate capture names | 一致 | none-known | source vs upstream consumers; regex-syntax 0.8.8/regex-lite 0.1.8 pins; look-around wording verbatim in codex_regex_unicode_syntax_body |
+| 229 | regex lookaround rejection | 一致 | none-known | source vs upstream consumers; regex-syntax 0.8.8/regex-lite 0.1.8 pins; look-around wording verbatim in codex_regex_unicode_syntax_body |
+| 230 | regex backreference rejection | 真不同 | wording-verify | source vs upstream consumers; regex-syntax 0.8.8/regex-lite 0.1.8 pins; look-around wording verbatim in codex_regex_unicode_syntax_body |
+| 231 | regex repetition bounds rejection | 真不同 | wording-verify | source vs upstream consumers; regex-syntax 0.8.8/regex-lite 0.1.8 pins; look-around wording verbatim in codex_regex_unicode_syntax_body |
+| 232 | regex unknown property flag rejection | 真不同 | wording-verify | source vs upstream consumers; regex-syntax 0.8.8/regex-lite 0.1.8 pins; look-around wording verbatim in codex_regex_unicode_syntax_body |
+| 233 | hook matcher classification | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 234 | mcp full value regex wrap | 一致 | none-known | source vs upstream consumers; regex-syntax 0.8.8/regex-lite 0.1.8 pins; look-around wording verbatim in codex_regex_unicode_syntax_body |
+| 235 | marketplace host pattern compile | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 236 | git apply patterns full grammar | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 237 | effect wiring git spawn | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 238 | effect wiring filesystem notify | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 239 | effect wiring http tls proxy | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 240 | effect wiring sqlite goals | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 241 | effect wiring image audio codecs | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 242 | effect wiring v8 isolate | blocked-live | host-injection | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
+| 243 | effect wiring noise tunnel | blocked-live | host-injection | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
+| 244 | effect wiring starlark execpolicy | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 245 | effect wiring plugin headers children | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 246 | tree sitter table extraction | 真不同 | table-missing | source+binary: known deviation "table-missing"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 247 | legacy fields regeneration | 一致 | oracle-skew | byte-verify: regen 295=295 missing/extra/drift empty (2026-12-23 run) |
+| 248 | miniz byte identity differential | 真不同 | none-known | source: codex_deflate_miniz_body byte-identity not claimed, probe-order internal; pins flate2 1.1.8/miniz_oxide 0.8.9 |
+| 249 | nucleo unicode table verify | 真不同 | table-verify | source: constants 16/-3/-1/8/9/10/7/4/x2 transcribed, char-class/fold tables approximated; pin nucleo-matcher 0.3.1, crate not vendored |
+| 250 | sqlite config equality ignores operational state | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 251 | sqlite validate log dir sidecar conflict | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 252 | sqlite nfs probe caching and error swallow | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 253 | sqlite runtime and reclamation paths | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 254 | sqlite open runtime ordering and init error | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 255 | sqlite in-memory pool shape | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 256 | sqlite read-only and legacy cleanup pools | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 257 | sqlite quick check claim once and classify | blocked-live | table-verify | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
+| 258 | sqlite corruption backup rebuild gate | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 259 | sqlite nfs migration lock retry deadline | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 260 | sqlite nfs migration path set and failure wording | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 261 | sqlite private directory and file checks | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 262 | sqlite private pool policy export nfs read | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 263 | sqlite macos acl deny-only and no-entries | blocked-live | oracle-injected | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
+| 264 | sqlite busy extended codes and retry delays | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 265 | sqlite begin immediate and returning write | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 266 | sqlite migrations ignore missing and checksum | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 267 | sqlite migration line ending checksum | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 268 | sqlite recency version repair | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 269 | sqlite migration inventory verbatim | 真不同 | table-verify | source+binary: known deviation "table-verify"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 270 | sqlite connection pragmas and require delete | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 271 | v8 init once jit mode conflict | blocked-live | none-known | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
+| 272 | v8 init flags and icu order | blocked-live | none-known | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
+| 273 | v8 ensure initialized accepts winner | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 274 | v8 spawn runtime ordering and handle failure | blocked-live | none-known | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
+| 275 | v8 panic supervision handler and event | blocked-live | none-known | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
+| 276 | v8 isolate lifecycle started before evaluate | blocked-live | none-known | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
+| 277 | v8 command loop checkpoint and settled drop | blocked-live | none-known | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
+| 278 | v8 pending frontier pause resume terminate | blocked-live | none-known | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
+| 279 | v8 result capture exit suppression | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 280 | v8 termination through try catch fallback | blocked-live | none-known | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
+| 281 | v8 value serialize paths and number precision | 真不同 | wording-verify | source+binary: known deviation "wording-verify"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 282 | v8 utf16 lossy surrogate handling | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 283 | v8 image scheme gate and detail precedence | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 284 | spawn event log replay bounds | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 285 | spawn event seq and retained length | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 286 | spawn receiver replay before live lagged | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 287 | spawn backend start gate ordering | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 288 | spawn trait defaults graceful abandon prewarm | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 289 | socket private directory mode repair | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 290 | socket stale path unix windows split | blocked-live | none-known | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
+| 291 | socket connect canonicalize retry | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 292 | elicitation capability projection | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 293 | elicitation dispatch order | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 294 | elicitation early cancellation saturation | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 295 | elicitation create race priority | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 296 | elicitation restore context meta | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 297 | elicitation form parsing | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 298 | elicitation result modern vs legacy | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 299 | logging handler notifications | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 300 | resource page and codex apps listing | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 301 | event stream recv and cancel | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 302 | resource origin bounds and checkpoint | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 303 | resource origin remember and annotate | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 304 | resource origin observe and rollback | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 305 | origin read gates and meta | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 306 | event opener auth matching | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 307 | http adapter error wordings | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 308 | http post preparation and headers | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 309 | http post early status gates | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 310 | http transient retry and task poll | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 311 | http discovery rejection matrix | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 312 | http rejection classification | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 313 | legacy discovery fallback translation | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 314 | http body preview and collect cap | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 315 | sse event size limit | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 316 | http get stream and delete session | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 317 | same origin redirect hops | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 318 | www authenticate insufficient scope | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 319 | www authenticate discovery pinning | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 320 | client capability projection | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 321 | tool request meta hook gates | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 322 | client catalog notification refresh | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 323 | client catalog hard refresh and admission | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 324 | catalog equality ordering | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 325 | tool catalog cache acceptance and ttl | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 326 | tool catalog cache generations | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 327 | tool catalog cache identity vetoes | 真不同 | fingerprint-verify | source+binary: known deviation "fingerprint-verify"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 328 | mcp server key identity | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 329 | oauth storage disabled gate | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 330 | stored token usability and status | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 331 | expiry computation and normalization | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 332 | store policy resolution fallback | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 333 | snapshot contention and reload | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 334 | keyring direct and secrets plans | blocked-live | none-known | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
+| 335 | save fallback and delete tolerance | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 336 | fallback file matching and removal | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 337 | fallback file write plan | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 338 | store key and secret name derivation | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 339 | persistor guard and persist decision | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 340 | coordinated credential store guard | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 341 | legacy refresh transaction | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 342 | runtime call with auth retry | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 343 | aggregate and refresh locks | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 344 | issuer binding endpoints and refresh | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 345 | enterprise generation file | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 346 | stored ema subject and pinning | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 347 | refresh telemetry outcome | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 348 | auth status determination | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 349 | provider error display | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 350 | discovery error sanitization | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 351 | callback mode and callback id | blocked-live | none-known | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
+| 352 | client credentials resolution | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 353 | client registration cimd decision | blocked-live | none-known | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
+| 354 | metadata discovery scopes | blocked-live | none-known | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
+| 355 | callback parse outcomes | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 356 | redirect and bind resolution | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 357 | login flow construction order | blocked-live | none-known | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
+| 358 | login completion messages | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 359 | callback input validation | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 360 | oauth http adapter policy | blocked-live | none-known | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
+| 361 | ema failure taxonomy display | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 362 | ema client auth resolution | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 363 | ema endpoint and resource policy | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 364 | oidc assertion binding | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 365 | id-jag exchange order and scopes | blocked-live | none-known | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
+| 366 | ema resource discovery | blocked-live | none-known | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
+| 367 | ema authorization server selection | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 368 | ema idp identity resolution | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 369 | ema authenticated http client | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 370 | enterprise login staged commit | blocked-live | none-known | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
+| 371 | enterprise url and body stripping | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
+| 372 | codex-mcp ema account and token source | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 373 | tree-sitter bash node-types byte diff | 真不同 | table-data-not-vendored | source: no parser.c/node-types.json in codex or ococ tree (find=0); pins bash 0.25.1/powershell 0.26.4 |
+| 374 | tree-sitter powershell node-types byte diff | blocked-live | table-data-not-vendored | source: no parser.c/node-types.json in codex or ococ tree (find=0); pins bash 0.25.1/powershell 0.26.4 |
+| 375 | tree-sitter bash LR table extraction | 真不同 | table-data-not-vendored | source: no parser.c/node-types.json in codex or ococ tree (find=0); pins bash 0.25.1/powershell 0.26.4 |
+| 376 | tree-sitter powershell LR table extraction | blocked-live | table-data-not-vendored | source: no parser.c/node-types.json in codex or ococ tree (find=0); pins bash 0.25.1/powershell 0.26.4 |
+| 377 | tree-sitter consumer kind inventory | 真不同 | none-known | source: no parser.c/node-types.json in codex or ococ tree (find=0); pins bash 0.25.1/powershell 0.26.4 |
+| 378 | apply-patch query capture parity | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 379 | unicode property range tables | 真不同 | major-block-transcription | source: major-block/widened tables vs regex-syntax 0.8.8/unicode-segmentation 1.12.0/unicode-width 0.1.14+0.2.1, byte tables not vendored |
+| 380 | unicode fold and grapheme tables | 真不同 | widened-table-transcription | source: major-block/widened tables vs regex-syntax 0.8.8/unicode-segmentation 1.12.0/unicode-width 0.1.14+0.2.1, byte tables not vendored |
+| 381 | unicode width tables | 真不同 | two-pins | source: major-block/widened tables vs regex-syntax 0.8.8/unicode-segmentation 1.12.0/unicode-width 0.1.14+0.2.1, byte tables not vendored |
+| 382 | nucleo score constants and DP | 真不同 | fzf-v2-shaped-constants | source: constants 16/-3/-1/8/9/10/7/4/x2 transcribed, char-class/fold tables approximated; pin nucleo-matcher 0.3.1, crate not vendored |
+| 383 | regex-syntax error wordings | 真不同 | wordings-registered | source vs upstream consumers; regex-syntax 0.8.8/regex-lite 0.1.8 pins; look-around wording verbatim in codex_regex_unicode_syntax_body |
+| 384 | regex-lite full-value wrap | 一致 | none-known | source vs upstream consumers; regex-syntax 0.8.8/regex-lite 0.1.8 pins; look-around wording verbatim in codex_regex_unicode_syntax_body |
+| 385 | miniz deflate byte identity | 真不同 | probe-order-internal | source: codex_deflate_miniz_body byte-identity not claimed, probe-order internal; pins flate2 1.1.8/miniz_oxide 0.8.9 |
+| 386 | legacy fields regeneration diff | 一致 | none-known | byte-verify: regen 295=295 missing/extra/drift empty (2026-12-23 run) |
+| 387 | owning crate census recount | 一致 | none-known | source recount vs COVERAGE census (14 crate rows); pins verified in Cargo.lock |
