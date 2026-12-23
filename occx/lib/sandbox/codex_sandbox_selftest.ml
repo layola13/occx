@@ -798,6 +798,95 @@ let () =
      with
      | Error _ -> true
      | Ok _ -> false);
+  check "live effect plan cleanup reverse"
+    (match
+       Codex_platform_live_effect.run_effect_plan
+         Codex_platform_live_effect.wfp_install_effect_plan
+         [ ("add base filters (provider-keyed)", Error "boom") ]
+     with
+     | Codex_platform_live_effect.Effect_failed f ->
+         f.cleanup
+         = [ "LocalFree security descriptor";
+             "FwpmTransactionAbort0 unless committed";
+             "FwpmEngineClose0" ]
+     | _ -> false);
+  check "spawn arm windows first"
+    (Codex_platform_live_effect.spawn_arm
+       ~sandbox_is_windows_restricted_token:true ~tty:true
+       ~stdin_open:true
+     = Codex_platform_live_effect.Spawn_windows_session);
+  check "terminal query responder"
+    (let st = Codex_platform_live_effect.terminal_responder_new () in
+     let out, resp =
+       Codex_platform_live_effect.terminal_responder_process st
+         "hi\x1b[6nbye\x1b[?25$p"
+     in
+     out = "hibye" && resp = "\x1b[1;1R\x1b[?25;0$y");
+  check "denial keyword order"
+    (match
+       Codex_platform_live_effect.detect_denial
+         Codex_platform_live_effect.Deny_seatbelt ~exit_code:1
+         ~stderr:"sandbox: permission denied" ~stdout:"" ~aggregated:""
+     with
+     | Some d -> d.denial_reason = "permission_denied"
+     | None -> false);
+  check "denial path extract"
+    (Codex_platform_live_effect.extract_denied_path
+       "cat: /etc/shadow: permission denied"
+     = Some "/etc/shadow");
+  check "snapshot index windows none"
+    (Codex_platform_live_effect.shell_script_index
+       ~backend:Codex_platform_live_effect.Snap_windows_mxc
+       ~command:[ "bash"; "-lc"; "ls" ] ~inner_arg_count:3
+       ~expected:[ "bash"; "-lc"; "ls" ] ~cwd_convertible:true
+     = None);
+  check "snapshot index seatbelt prefix"
+    (Codex_platform_live_effect.shell_script_index
+       ~backend:Codex_platform_live_effect.Snap_seatbelt
+       ~command:[ "/usr/bin/sandbox-exec"; "-p"; "x"; "bash"; "-lc"; "ls" ]
+       ~inner_arg_count:3 ~expected:[ "bash"; "-lc"; "ls" ]
+       ~cwd_convertible:true
+     = Some 5);
+  check "unified exec refusal order"
+    (Codex_platform_live_effect.unified_exec_dispatch
+       ~level:Codex_platform_live_effect.Level_restricted_token
+       ~proxy_enforced:true ~has_restricting_sid:true
+     = Error
+         "managed networking requires the elevated Windows sandbox backend");
+  check "mxc first report bits"
+    (let first, recorded =
+       Codex_platform_live_effect.mxc_first_report ~recorded:0
+         Codex_platform_live_effect.Report_used
+     in
+     first
+     && fst
+          (Codex_platform_live_effect.mxc_first_report ~recorded
+             Codex_platform_live_effect.Report_used)
+        = false);
+  check "mxc validate order"
+    (Codex_platform_live_effect.mxc_validate_managed_network ~ports:[]
+       ~allow_local_binding:false
+     = Error "MXC managed networking requires dedicated proxy ports");
+  check "bin wiring plan count"
+    (Codex_platform_live_effect.bin_main_wiring_count = 13);
+  check "bash punct gate"
+    (Codex_platform_live_effect.bash_anonymous_token_allowed "&&"
+     && not (Codex_platform_live_effect.bash_anonymous_token_allowed ">>"));
+  check "powershell extract"
+    (Codex_platform_live_effect.powershell_extract
+       ~is_powershell_shell:true
+       [ "pwsh"; "-NoProfile"; "-Command"; "Get-ChildItem" ]
+     = Some "Get-ChildItem");
+  check "goldens render"
+    (Codex_platform_live_effect.all_goldens_render_ok
+     && Codex_platform_live_effect.golden_ids_unique
+     && Codex_platform_live_effect.host_wording_golden_count >= 40);
+  check "acl refresh decision"
+    (Codex_platform_live_effect.acl_needs_refresh
+       ~allow_all_bits_present:true ~explicit_disallow_present:true
+     && not
+          (Codex_platform_live_effect.acl_needs_refresh
+             ~allow_all_bits_present:true ~explicit_disallow_present:false));
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

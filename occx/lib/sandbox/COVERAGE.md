@@ -1013,3 +1013,86 @@ MXC SDK calls OCCX-058), bin/main section-1 wiring
 (integrator), tree-sitter C grammar binding + table
 extraction from parser.c, host error wording byte-verify
 on platform post-hard-rule.
+
+## Round 11 (2026-12-23, transcription only, 12h hard rule)
+No network/login/dialogue testing, no debugging, no platform
+real-run (seatbelt/windows/MXC P2 semantics only, OCCX-057/058);
+minimum compile sanity only (`dune build -j 2 occx/lib/sandbox`,
+pass, build dir under ~/workspace because /tmp tmpfs was full
+from concurrent tracks, removed after; selftest compile-checked,
+not run). Net +1,944 lines .ml in this directory (1 new module
+1,855 + selftest checks 89); STUB mentions in sandbox .ml remain
+0. Only occx/lib/sandbox/ touched by this track; bin/main not
+edited (wiring plan only), no git commit/push.
+
+- codex_platform_live_effect.ml (new): live-effect execution
+  semantics behind the round-8/9/10 arms, modelled as ordered
+  effect plans over named step outcomes (first failure wins,
+  RAII reverse cleanup, committed transactions never roll back).
+  (1) Seatbelt spawn live effect (OCCX-057): no session object,
+  transform argv -> plain pty/pipe spawn, spawn.rs arm matrix
+  (windows-token first, tty/stdin_open), windows-arm wording
+  order, inherited-fd merge, terminal_queries byte machine
+  transcribed executable (3 query/response pairs, DEC private
+  mode, pending flush, 128 channel), violation denial heuristic
+  executable (keyword table/order, SIGSYS 128+31, path
+  extraction, record lines), launch.rs native/snapshot-index/
+  into_* decisions, PreparedLaunchPolicy resolve order,
+  HelperPolicyKey spelling-sensitive eq/hash, windows deny-glob
+  binding goldens, alias normalization. (2) Windows setup helper
+  live effect (OCCX-058): setup version/usernames, helper-bin
+  off-windows panics, singleflight shared-error, is_elevated
+  wording, setup effect plan (mutex/UAC-1223/verify-after-exit),
+  offline proxy env parsing, command_runner main order +
+  pipe parse + error stages, managed_deny_probe oracle
+  (exit 20/21, output lines), unified_exec dispatch refusals +
+  legacy dropped overrides, capture wait loop (50ms slices,
+  WAIT_TIMEOUT 0x102), stdio pipe setup order + leak fact,
+  cancellation/provisioning shapes, spawn_prep wording.
+  (3) ACL/token/desktop/WFP live effect: acl constants +
+  acl_api_result funnel + mutation/write masks + refresh
+  decision + handle-based edit plan, token flags/constructors/
+  effect plan, desktop prefix/access exclusions/policy fields/
+  elevated construction order/effect plan, WFP install/remove
+  transaction plans (abort-on-drop, 1000ms remove wait, count
+  rule) + wfp_setup metrics. (4) MXC SDK live effect: validate
+  order, create-args order, transport host-key pinning
+  (SystemDrive/LOCALAPPDATA/SystemRoot) + decode scrub/clear,
+  availability probe decision, first-report bit machine
+  (1/2/4) + helper-metadata outcomes + metric names,
+  prepare_file_system_policy order, native launch effect plan
+  + exit codes 1000001/1/child. (5) bin/main section-1 wiring
+  plan: current-state survey (only linux-sandbox argv0 arm
+  wired in occx/bin/main.ml), 13-row integrator table
+  (arm/decision source/owner/status/invariant), landing
+  sequence, wiring invariants. (6) tree-sitter C grammar
+  binding + parser.c table extraction: pins, grammar crate
+  artifacts (parser.c/scanner.c/grammar.json/node-types.json/
+  parser.h/bindings), 10-stage fail-closed extraction pipeline,
+  symbol classification, per-consumer load-failure wording,
+  bash consumption gates over reused allowlists, bash extract
+  decision, literal-command facts, PowerShell flags/extract/
+  UTF-8 prefix executable, apply-patch query captures/
+  predicates/error taxonomy/cd-path rules. (7) Host error
+  wording goldens registry: 43 goldens (id/site/template/
+  samples/rendered) with exact-substitution renderer,
+  render-ok + id-uniqueness checks, round-10 catalog cross-ref.
+  Reuse: Codex_platform_host host_platform/first_failure,
+  Codex_live_spawn_wiring helper_arm, Codex_platform_exec
+  arg0 decision/wording catalog/env_transport_is_key,
+  Codex_shell_lowering bash allowlists unchanged; ococ checked
+  -- no seatbelt/windows/MXC/WFP/tree-sitter code to carry over
+  (pty/tool_bash opencode semantics, CONTRACT section 6),
+  noted in module header.
+- codex_sandbox_selftest.ml: pure round-11 checks appended
+  (compile-checked only this round).
+- dune: codex_platform_live_effect added to codex_sandbox modules.
+
+Remaining registered wiring (not sandbox transcription):
+real platform execution of the arms above (macOS seatbelt
+spawn OCCX-057; Windows setup helper/ACL/token/desktop/WFP/
+MXC SDK calls OCCX-058), bin/main section-1 wiring execution
+(integrator, plan in codex_platform_live_effect section 5),
+tree-sitter C grammar compile + parser.c table extraction
+execution, host error wording goldens byte-verify on platform
+post-hard-rule.
