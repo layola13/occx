@@ -37,6 +37,16 @@ type config = {
   cwd : string;
   default_model : string option;
   default_model_provider : string;
+  (* Depth pass: integrator-supplied resolved-config JSON object
+     (v2/config.rs Config shape, camelCase fields) served by
+     config/read over the all-null base, and model catalog entries
+     (v2/model.rs Model JSON) served by model/list.  None/[] keep
+     the previous empty shapes. *)
+  resolved_config : J.t option;
+  model_catalog : J.t list;
+  approval_policy : string;
+  approvals_reviewer : string;
+  sandbox_policy : J.t;
 }
 
 let default_config =
@@ -58,6 +68,11 @@ let default_config =
     cwd = Sys.getcwd ();
     default_model = None;
     default_model_provider = "openai";
+    resolved_config = None;
+    model_catalog = [];
+    approval_policy = "on-request";
+    approvals_reviewer = "user";
+    sandbox_policy = J.Object [ ("type", J.String "workspace-write") ];
   }
 
 type thread_state = Store.thread
@@ -70,7 +85,7 @@ type session = {
   mutable processors : Processors.context option;
   pending_server_responses : (string, (J.t, R.error) result) Hashtbl.t;
   mutable next_server_request_id : int;
-  mcp_registry : Codex_mcp_client.registry;
+  mutable mcp_registry : Codex_mcp_client.registry;
 }
 
 let create_session config =
@@ -183,15 +198,13 @@ let thread_response_tail session (thread : thread_state) =
     ("cwd", J.String thread.Store.cwd);
     ("runtimeWorkspaceRoots", J.Array [ J.String thread.Store.cwd ]);
     ("instructionSources", J.Array []);
-    ("approvalPolicy", J.String "on-request");
-    ("approvalsReviewer", J.String "user");
-    ("sandbox", J.Object [ ("type", J.String "workspace-write") ]);
+    ("approvalPolicy", J.String session.config.approval_policy);
+    ("approvalsReviewer", J.String session.config.approvals_reviewer);
+    ("sandbox", session.config.sandbox_policy);
     ("activePermissionProfile", J.Null);
     ("reasoningEffort", J.Null);
   ]
-  |> fun fields ->
-  ignore session;
-  fields
+  |> fun fields -> fields
 
 let handle_thread_start session id params =
   let p = P.thread_start_params_of_json params in
@@ -251,11 +264,22 @@ let handle_thread_resume session id params =
           in
           [ respond id result ])
 
-(* turn/start: creates the turn, emits turn/started, then runs the
-   core hook.  With a wired core (integrator: codex_turn) the hook
-   returns agent text and the item/turn completion notifications
-   follow the response in upstream order; without one the turn
-   stays inProgress until turn/interrupt (STUB: core wiring). *)
+(* turn/start (depth pass, real core path): creates the turn,
+   emits turn/started, the userMessage item (item/started +
+   item/completed, v2/item.rs UserMessage { id, clientId,
+   content }), the response, then runs the core hook
+   synchronously (integrator wires codex_turn provider+tools;
+   see run_entry / COVERAGE.md wiring).  Hook result mapping:
+   notifications -> server notifications in order; items ->
+   item/started+item/completed each, appended to turn.items;
+   final_text -> agentMessage item/started ->
+   item/agentMessage/delta -> item/completed -> turn/completed
+   (completed); error -> "error" notification
+   (ErrorNotification { error: TurnError { message,
+   codexErrorInfo, additionalDetails }, willRetry, threadId,
+   turnId }) + turn/completed (failed).  All-empty hook result
+   (no core wired) leaves the turn inProgress for
+   turn/steer|interrupt. *)
 let handle_turn_start session id params =
   match P.turn_start_params_of_json params with
   | Error err ->
@@ -280,6 +304,25 @@ let handle_turn_start session id params =
           if thread.Store.preview = "" then
             thread.Store.preview <- Store.preview_of_input input_json;
           let turn = Store.start_turn session.store thread input_json in
+          let item_event wire item =
+            server_notification session wire
+              (J.Object
+                 [
+                   ("threadId", J.String p.P.thread_id);
+                   ("turnId", J.String turn.Store.id);
+                   ("item", item);
+                 ])
+          in
+          let user_item =
+            J.Object
+              [
+                ("type", J.String "userMessage");
+                ("id", J.String (fresh_id session "item"));
+                ("clientId", J.Null);
+                ("content", input_json);
+              ]
+          in
+          turn.Store.items <- turn.Store.items @ [ user_item ];
           let started =
             server_notification session "turn/started"
               (J.Object
@@ -287,23 +330,61 @@ let handle_turn_start session id params =
                    ("threadId", J.String p.P.thread_id);
                    ("turn", Store.turn_json turn);
                  ])
+            @ item_event "item/started" user_item
+            @ item_event "item/completed" user_item
           in
           let response =
             respond id (J.Object [ ("turn", Store.turn_json turn) ])
           in
-          let hook_notifications, final_text =
-            session.store.Store.core.Store.run_turn thread turn
+          let result =
+            try session.store.Store.core.Store.run_turn thread turn
+            with exn -> Store.core_error (Printexc.to_string exn)
           in
           let hook_messages =
             List.concat_map
               (fun (wire, payload) ->
                 server_notification session wire payload)
-              hook_notifications
+              result.Store.notifications
+          in
+          let item_messages =
+            List.concat_map
+              (fun item ->
+                turn.Store.items <- turn.Store.items @ [ item ];
+                item_event "item/started" item
+                @ item_event "item/completed" item)
+              result.Store.items
+          in
+          let turn_completed () =
+            server_notification session "turn/completed"
+              (J.Object
+                 [
+                   ("threadId", J.String p.P.thread_id);
+                   ("turn", Store.turn_json turn);
+                 ])
           in
           let completion =
-            match final_text with
-            | None -> []
-            | Some text ->
+            match (result.Store.error, result.Store.final_text) with
+            | Some message, _ ->
+                let turn_error =
+                  J.Object
+                    [
+                      ("message", J.String message);
+                      ("codexErrorInfo", J.Null);
+                      ("additionalDetails", J.Null);
+                    ]
+                in
+                turn.Store.error <- Some turn_error;
+                Store.finish_turn thread turn Store.Failed;
+                server_notification session "error"
+                  (J.Object
+                     [
+                       ("error", turn_error);
+                       ("willRetry", J.Bool false);
+                       ("threadId", J.String p.P.thread_id);
+                       ("turnId", J.String turn.Store.id);
+                     ])
+                @ turn_completed ()
+            | None, Some text ->
                 let item_id = fresh_id session "item" in
                 let item =
                   J.Object
@@ -317,13 +398,7 @@ let handle_turn_start session id params =
                 in
                 turn.Store.items <- turn.Store.items @ [ item ];
                 Store.finish_turn thread turn Store.Completed;
-                server_notification session "item/started"
-                  (J.Object
-                     [
-                       ("threadId", J.String p.P.thread_id);
-                       ("turnId", J.String turn.Store.id);
-                       ("item", item);
-                     ])
+                item_event "item/started" item
                 @ server_notification session "item/agentMessage/delta"
                     (J.Object
                        [
@@ -332,21 +407,11 @@ let handle_turn_start session id params =
                          ("itemId", J.String item_id);
                          ("delta", J.String text);
                        ])
-                @ server_notification session "item/completed"
-                    (J.Object
-                       [
-                         ("threadId", J.String p.P.thread_id);
-                         ("turnId", J.String turn.Store.id);
-                         ("item", item);
-                       ])
-                @ server_notification session "turn/completed"
-                    (J.Object
-                       [
-                         ("threadId", J.String p.P.thread_id);
-                         ("turn", Store.turn_json turn);
-                       ])
+                @ item_event "item/completed" item @ turn_completed ()
+            | None, None -> []
           in
-          started @ [ response ] @ hook_messages @ completion)
+          started @ [ response ] @ hook_messages @ item_messages
+          @ completion)
 
 let handle_turn_steer session id params =
   match P.turn_steer_params_of_json params with
@@ -384,23 +449,39 @@ let handle_turn_interrupt session id params =
 
 let handle_model_list session id params =
   let _p = P.model_list_params_of_json params in
-  ignore session;
-  (* STUB: model catalog (models.json + remote refresh) is
-     OCCX-013/025; empty page keeps the wire shape
-     ModelListResponse { data, nextCursor }. *)
+  (* Model catalog entries are integrator-supplied
+     (config.model_catalog, v2/model.rs Model JSON from the
+     provider track's models.json); pagination cursor is not
+     honoured yet (single page, nextCursor null). *)
   [
     respond id
-      (J.Object [ ("data", J.Array []); ("nextCursor", J.Null) ]);
+      (J.Object
+         [
+           ("data", J.Array session.config.model_catalog);
+           ("nextCursor", J.Null);
+         ]);
   ]
 
 let handle_config_read session id params =
   let p = P.config_read_params_of_json params in
-  ignore session;
-  (* STUB: resolved config is OCCX-006/023.  Shape:
-     ConfigReadResponse { config, origins, layers } with every
-     Config field null (v2/config.rs). *)
+  (* ConfigReadResponse { config, origins, layers }: every
+     Config field null (v2/config.rs) overlaid with the
+     integrator-supplied resolved config (config.resolved_config,
+     built by bin/main from the config track's loader result).
+     origins/layers stay empty until the config track exposes
+     layer metadata in wire shape. *)
+  let base =
+    List.map (fun field -> (field, J.Null)) P.config_fields
+  in
   let config =
-    J.Object (List.map (fun field -> (field, J.Null)) P.config_fields)
+    match session.config.resolved_config with
+    | Some (J.Object fields) ->
+        J.Object
+          (List.fold_left
+             (fun acc (key, value) ->
+               (key, value) :: List.remove_assoc key acc)
+             base fields)
+    | _ -> J.Object base
   in
   [
     respond id
@@ -552,3 +633,141 @@ let run_transport session transport =
   Transport.run
     (fun message -> (handle_message session message).messages)
     transport
+
+(* ---------- depth pass: integrator entry point ---------- *)
+
+(* Install the real core execution hook (codex_turn provider +
+   tools round).  See Store.core_turn_result for the contract. *)
+let install_core_hook session hook = session.store.Store.core <- hook
+
+(* Populate the MCP registry from decoded config [mcp_servers]
+   inputs; invalidates the cached processors context so
+   mcpServerStatus/list, mcpServer/tool/call and
+   mcpServer/resource/read see the new registry.  Returns
+   per-entry validation errors (empty = clean). *)
+let set_mcp_servers session inputs =
+  let registry, errors = Codex_mcp_client.registry_of_inputs inputs in
+  session.mcp_registry <- registry;
+  session.processors <- None;
+  errors
+
+(* Connect enabled stdio MCP servers now (initialize + tools/list
+   cache).  Returns (connected, failures, required_failures);
+   required failures are the integrator's to treat as fatal. *)
+let connect_mcp_servers ?handlers session =
+  Codex_mcp_client.connect_all ?handlers session.mcp_registry
+
+(* Mock provider hook for smoke/integration bring-up: echoes the
+   first user text input back as the agent message, prefixed.
+   Not upstream behaviour -- integrator replaces with the real
+   codex_turn adapter; kept here so bin/main can prove the
+   thread/turn path before provider wiring lands. *)
+let mock_core_hook ?(prefix = "mock: ") () : Store.core_hook =
+  {
+    Store.run_turn =
+      (fun _thread turn ->
+        Store.core_text
+          (prefix ^ Store.preview_of_input turn.Store.input));
+  }
+
+(* Everything bin/main needs to run `codex app-server` in one
+   call.  Field sources (see COVERAGE.md for the exact snippet):
+   listen_url <- --listen/--stdio CLI args (default "stdio://");
+   codex_home/cwd/default_model/default_model_provider/
+   resolved_config/mcp_servers <- config loader result;
+   cli_version/user_agent <- version track; core_hook <-
+   codex_turn adapter (None = turns stay inProgress);
+   connect_mcp <- connect stdio MCP servers at startup. *)
+type entry_options = {
+  listen_url : string;
+  codex_home : string;
+  cwd : string;
+  cli_version : string;
+  user_agent : string;
+  default_model : string option;
+  default_model_provider : string;
+  resolved_config : J.t option;
+  model_catalog : J.t list;
+  approval_policy : string;
+  approvals_reviewer : string;
+  sandbox_policy : J.t;
+  mcp_servers : Codex_mcp.mcp_server_input list;
+  core_hook : Store.core_hook option;
+  connect_mcp : bool;
+}
+
+let default_entry_options =
+  {
+    listen_url = "stdio://";
+    codex_home = default_config.codex_home;
+    cwd = default_config.cwd;
+    cli_version = default_config.cli_version;
+    user_agent = default_config.user_agent;
+    default_model = None;
+    default_model_provider = "openai";
+    resolved_config = None;
+    model_catalog = [];
+    approval_policy = "on-request";
+    approvals_reviewer = "user";
+    sandbox_policy = J.Object [ ("type", J.String "workspace-write") ];
+    mcp_servers = [];
+    core_hook = None;
+    connect_mcp = true;
+  }
+
+(* Build a ready-to-run session from entry options without
+   starting a transport (tests / embedding).  MCP validation
+   errors are fatal here, matching upstream config-load
+   semantics; required-server connect failures likewise. *)
+let make_session (options : entry_options) : (session, string) result =
+  let session =
+    create_session
+      {
+        codex_home = options.codex_home;
+        user_agent = options.user_agent;
+        cli_version = options.cli_version;
+        cwd = options.cwd;
+        default_model = options.default_model;
+        default_model_provider = options.default_model_provider;
+        resolved_config = options.resolved_config;
+        model_catalog = options.model_catalog;
+        approval_policy = options.approval_policy;
+        approvals_reviewer = options.approvals_reviewer;
+        sandbox_policy = options.sandbox_policy;
+      }
+  in
+  match set_mcp_servers session options.mcp_servers with
+  | _ :: _ as errors -> Error (String.concat "\n" errors)
+  | [] -> (
+      (match options.core_hook with
+      | Some hook -> install_core_hook session hook
+      | None -> ());
+      if options.connect_mcp then
+        let _connected, _failures, required_failures =
+          connect_mcp_servers session
+        in
+        match required_failures with
+        | _ :: _ -> Error (String.concat "\n" required_failures)
+        | [] -> Ok session
+      else Ok session)
+
+(* `codex app-server` entry: parse --listen, build session,
+   serve until the transport ends (stdio EOF / off).  [ic]/[oc]
+   override stdio channels for embedding; other transports
+   ignore them.  Errors are upstream-worded strings for
+   bin/main to print to stderr with exit 1. *)
+let run_entry ?ic ?oc (options : entry_options) : (unit, string) result =
+  match
+    Transport.transport_of_listen_url
+      ~codex_home:(Some options.codex_home) options.listen_url
+  with
+  | Error _ as e -> e
+  | Ok transport -> (
+      match make_session options with
+      | Error _ as e -> e
+      | Ok session -> (
+          match (transport, ic, oc) with
+          | Stdio, Some ic, Some oc ->
+              run_stdio session ic oc;
+              Ok ()
+          | _ -> run_transport session transport))

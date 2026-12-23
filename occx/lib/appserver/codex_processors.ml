@@ -437,6 +437,98 @@ let scan_skills roots =
 
 (* ---------- stub register ---------- *)
 
+
+(* ---------- feedback/save (feedback_processor.rs) ---------- *)
+
+(* Stored (uncompressed) ZIP writer: local headers + central
+   directory, CRC-32 (IEEE).  Upstream save_feedback writes the
+   feedback snapshot archive (codex-feedback); attachment set
+   fidelity (logs/rollout/sqlite) is the feedback backend STUB,
+   the archive container + validation + response are real. *)
+let crc32 data =
+  let table =
+    Array.init 256 (fun n ->
+        let c = ref n in
+        for _ = 1 to 8 do
+          c :=
+            if !c land 1 <> 0 then 0xEDB88320 lxor (!c lsr 1)
+            else !c lsr 1
+        done;
+        !c)
+  in
+  let crc = ref 0xFFFFFFFF in
+  String.iter
+    (fun ch ->
+      crc :=
+        table.((!crc lxor Char.code ch) land 0xFF) lxor (!crc lsr 8))
+    data;
+  !crc lxor 0xFFFFFFFF
+
+let write_zip_stored path entries =
+  let oc = open_out_bin path in
+  let put16 n =
+    output_byte oc (n land 0xFF);
+    output_byte oc ((n lsr 8) land 0xFF)
+  in
+  let put32 n =
+    put16 (n land 0xFFFF);
+    put16 ((n lsr 16) land 0xFFFF)
+  in
+  let offset = ref 0 in
+  let central = ref [] in
+  List.iter
+    (fun (name, data) ->
+      let crc = crc32 data in
+      let size = String.length data in
+      central := (name, crc, size, !offset) :: !central;
+      put32 0x04034b50;
+      put16 20;
+      put16 0;
+      put16 0;
+      put16 0;
+      put16 0x21;
+      put32 crc;
+      put32 size;
+      put32 size;
+      put16 (String.length name);
+      put16 0;
+      output_string oc name;
+      output_string oc data;
+      offset := !offset + 30 + String.length name + size)
+    entries;
+  let central_start = !offset in
+  List.iter
+    (fun (name, crc, size, local_offset) ->
+      put32 0x02014b50;
+      put16 20;
+      put16 20;
+      put16 0;
+      put16 0;
+      put16 0;
+      put16 0x21;
+      put32 crc;
+      put32 size;
+      put32 size;
+      put16 (String.length name);
+      put16 0;
+      put16 0;
+      put16 0;
+      put16 0;
+      put32 0;
+      put32 local_offset;
+      output_string oc name;
+      offset := !offset + 46 + String.length name)
+    (List.rev !central);
+  put32 0x06054b50;
+  put16 0;
+  put16 0;
+  put16 (List.length entries);
+  put16 (List.length entries);
+  put32 (!offset - central_start);
+  put32 central_start;
+  put16 0;
+  close_out oc
+
 let stub_reason wire =
   let has prefix =
     String.length wire >= String.length prefix
@@ -1118,7 +1210,14 @@ let dispatch ctx id wire raw_params =
              ("supportsIndependentSpeedModes", J.Null);
              ("requirements", J.Null);
            ])
-  | "config/mcpServer/reload" -> empty id
+  | "config/mcpServer/reload" ->
+      (* mcp_processor.rs reload: drop live clients and reconnect
+         enabled servers from the registry populated at entry
+         (config re-read itself is the integrator's; registry
+         contents are refreshed via Codex_server.set_mcp_servers). *)
+      Mcp_client.close_all ctx.mcp_registry;
+      ignore (Mcp_client.connect_all ctx.mcp_registry);
+      empty id
   (* --- MCP methods (mcp_processor.rs) --- *)
   | "mcpServerStatus/list" ->
       let data =
@@ -1363,6 +1462,97 @@ let dispatch ctx id wire raw_params =
                    ("turn", Store.turn_json turn);
                    ("reviewThreadId", J.String thread.Store.id);
                  ]))
+  | "thread/realtime/listVoices" ->
+      (* turn_processor.rs thread_realtime_list_voices:
+         RealtimeVoicesList::builtin() verbatim (protocol.rs;
+         RealtimeVoice serde snake_case). *)
+      let voices names =
+        J.Array (List.map (fun name -> J.String name) names)
+      in
+      ok id
+        (J.Object
+           [
+             ( "voices",
+               J.Object
+                 [
+                   ( "v1",
+                     voices
+                       [
+                         "juniper"; "maple"; "spruce"; "ember"; "vale";
+                         "breeze"; "arbor"; "sol"; "cove";
+                       ] );
+                   ( "v2",
+                     voices
+                       [
+                         "alloy"; "ash"; "ballad"; "coral"; "echo";
+                         "sage"; "shimmer"; "verse"; "marin"; "cedar";
+                       ] );
+                   ( "v3",
+                     voices
+                       [
+                         "juniper"; "maple"; "spruce"; "ember"; "vale";
+                         "breeze"; "arbor"; "sol"; "cove"; "marin";
+                         "aube"; "bubbie"; "haetsal"; "hanul"; "himari";
+                         "leher"; "miko"; "neer"; "porto"; "rindo";
+                         "rio"; "rivage"; "selva"; "sonna"; "tinta";
+                         "viola";
+                       ] );
+                   ("defaultV1", J.String "cove");
+                   ("defaultV2", J.String "marin");
+                 ] );
+           ])
+  | "windowsSandbox/readiness" ->
+      (* windows_sandbox_processor.rs
+         determine_windows_sandbox_readiness: non-Windows is
+         always NotConfigured ("notConfigured", camelCase enum).
+         Linux-first build, so this is the exact upstream
+         behaviour on this platform; setupStart stays stubbed. *)
+      ok id (J.Object [ ("status", J.String "notConfigured") ])
+  | "feedback/save" -> (
+      (* feedback_processor.rs feedback_save: savePath must be
+         absolute (wording verbatim); writes the snapshot ZIP to
+         the caller-owned path; response FeedbackSaveResponse
+         { savedPath, threadId, promptHash }. *)
+      match str_field params "savePath" with
+      | None -> invalid id "missing field `savePath`"
+      | Some save_path
+        when not (Filename.is_relative save_path = false) ->
+          invalid id "feedback savePath must be an absolute host path"
+      | Some save_path -> (
+          let thread_id =
+            Option.value (str_field params "threadId") ~default:""
+          in
+          let feedback_json =
+            J.Object
+              [
+                ( "classification",
+                  J.String
+                    (Option.value
+                       (str_field params "classification")
+                       ~default:"") );
+                ("reason", J.opt_string (str_field params "reason"));
+                ("threadId", J.opt_string (str_field params "threadId"));
+                ( "includeLogs",
+                  J.Bool
+                    (Option.value (bool_field params "includeLogs")
+                       ~default:false) );
+                ( "tags",
+                  Option.value (J.find "tags" params)
+                    ~default:(J.Object []) );
+                ("cliVersion", J.String ctx.cli_version);
+              ]
+          in
+          try
+            write_zip_stored save_path
+              [ ("feedback.json", J.to_string feedback_json) ];
+            ok id
+              (J.Object
+                 [
+                   ("savedPath", J.String save_path);
+                   ("threadId", J.String thread_id);
+                   ("promptHash", J.Null);
+                 ])
+          with exn -> invalid id (Printexc.to_string exn)))
   | _ -> stub id wire
 
 (* Implemented = has a real arm above (not the stub fallback).
@@ -1418,5 +1608,6 @@ let implemented_wires =
     "fuzzyFileSearch"; "fuzzyFileSearch/sessionStart";
     "fuzzyFileSearch/sessionUpdate"; "fuzzyFileSearch/sessionStop";
     "remoteControl/status/read"; "mock/experimentalMethod";
-    "review/start";
+    "review/start"; "thread/realtime/listVoices";
+    "windowsSandbox/readiness"; "feedback/save";
   ]

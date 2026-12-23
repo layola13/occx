@@ -87,15 +87,47 @@ type project = {
   mutable updated_at : int;
 }
 
-(* Core execution hook: given thread+turn+raw input, return
-   (notifications to emit before turn/completed, final text option).
-   Returning [None] keeps the turn inProgress (no core wired). *)
-type core_hook = {
-  run_turn :
-    thread -> turn -> (string * J.t) list * string option;
+(* Core execution hook (depth pass): given thread+turn (raw input
+   on [turn.input]), run one real core turn -- provider round(s) +
+   tool execution, wired by the integrator to codex_turn /
+   codex_tools_runtime -- and report everything app-server must
+   surface, in upstream order:
+   - [notifications]: extra server notifications (wire, params)
+     emitted after the turn/start response, before item events
+     (e.g. thread/tokenUsage/updated, warning).
+   - [items]: completed ThreadItem JSON objects produced by the
+     turn (commandExecution, fileChange, mcpToolCall, reasoning,
+     ...); each is emitted as item/started + item/completed and
+     appended to [turn.items] in order.
+   - [final_text]: agent message text; [Some] completes the turn
+     (item/started -> item/agentMessage/delta -> item/completed ->
+     turn/completed).  Streaming deltas during the round are the
+     integrator's to emit via [notifications] only in this
+     synchronous shape; a streaming hook is a contract change.
+   - [error]: [Some message] fails the turn: "error" notification
+     (ErrorNotification { error: TurnError, willRetry: false,
+     threadId, turnId }) then turn/completed with status failed.
+   All-empty result keeps the turn inProgress (no core wired);
+   turn/interrupt then finishes it. *)
+type core_turn_result = {
+  notifications : (string * J.t) list;
+  items : J.t list;
+  final_text : string option;
+  error : string option;
 }
 
-let no_core_hook = { run_turn = (fun _ _ -> ([], None)) }
+let core_pending =
+  { notifications = []; items = []; final_text = None; error = None }
+
+let core_text ?(notifications = []) ?(items = []) text =
+  { notifications; items; final_text = Some text; error = None }
+
+let core_error ?(notifications = []) ?(items = []) message =
+  { notifications; items; final_text = None; error = Some message }
+
+type core_hook = { run_turn : thread -> turn -> core_turn_result }
+
+let no_core_hook = { run_turn = (fun _ _ -> core_pending) }
 
 type store = {
   threads : (string, thread) Hashtbl.t;

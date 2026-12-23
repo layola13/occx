@@ -418,6 +418,143 @@ let create_registry configs =
     tools_cache = Hashtbl.create 4;
   }
 
+(* Depth pass: populate the registry from decoded config
+   [mcp_servers] inputs (codex_mcp.mcp_server_input, mirroring the
+   config track's record).  Returns the registry plus per-entry
+   validation errors (see Codex_mcp.configs_of_inputs).  Disabled
+   servers stay registered (status lists them notStarted) but are
+   never connected, matching connection_manager.rs enabled
+   filtering. *)
+let registry_of_inputs inputs =
+  let configs, errors = Mcp.configs_of_inputs inputs in
+  (create_registry configs, errors)
+
+let registry_names registry = List.map fst registry.configs
+
+(* Environment for a stdio child: inherited environment, then
+   env_vars pass-through (already inherited), then explicit env
+   overrides win (rmcp_client.rs stdio spawn). *)
+let child_env overrides =
+  let inherited =
+    Array.to_list (Unix.environment ())
+    |> List.filter_map (fun entry ->
+           match String.index_opt entry '=' with
+           | Some i ->
+               Some
+                 ( String.sub entry 0 i,
+                   String.sub entry (i + 1)
+                     (String.length entry - i - 1) )
+           | None -> None)
+  in
+  let merged =
+    List.fold_left
+      (fun acc (key, value) -> (key, value) :: List.remove_assoc key acc)
+      inherited overrides
+  in
+  List.map (fun (key, value) -> key ^ "=" ^ value) merged
+
+(* Connect one registered server (stdio only; streamable HTTP is
+   the registered STUB above).  On success the client is stored
+   and its tool catalog cached (enabled_tools/disabled_tools
+   filtered), so mcpServerStatus/list and mcpServer/tool/call go
+   live.  Startup timeout from config bounds initialize. *)
+let connect_server ?(handlers = default_handlers) registry name =
+  match List.assoc_opt name registry.configs with
+  | None -> Error (Printf.sprintf "mcp server `%s` is not configured" name)
+  | Some config when not config.Mcp.enabled ->
+      Error (Printf.sprintf "mcp server `%s` is disabled" name)
+  | Some config -> (
+      match config.Mcp.transport with
+      | Mcp.Streamable_http _ ->
+          Error
+            (Printf.sprintf
+               "mcp server `%s`: streamable HTTP transport is not \
+                implemented yet"
+               name)
+      | Mcp.Stdio { command; args; env; env_vars = _; cwd } -> (
+          try
+            let client =
+              spawn_stdio ~name ~command ~args
+                ~env:(child_env (Option.value env ~default:[]))
+                ~cwd ~handlers
+            in
+            let timeout =
+              Option.value config.Mcp.startup_timeout_sec ~default:30.0
+            in
+            let init =
+              let params =
+                J.Object
+                  [
+                    ("protocolVersion", J.String protocol_version);
+                    ("capabilities", client_capabilities);
+                    ( "clientInfo",
+                      J.Object
+                        [
+                          ("name", J.String "codex");
+                          ("version", J.String "0.0.0-p0");
+                        ] );
+                  ]
+              in
+              match
+                request ~timeout_seconds:timeout client "initialize"
+                  params
+              with
+              | Error _ as e -> e
+              | Ok result ->
+                  client.server_info <- J.find "serverInfo" result;
+                  client.server_capabilities <-
+                    J.find "capabilities" result;
+                  client.negotiated_protocol <-
+                    J.string_field "protocolVersion" result;
+                  notify client "notifications/initialized" (J.Object []);
+                  Ok result
+            in
+            match init with
+            | Error e ->
+                close client;
+                Error
+                  (Printf.sprintf "mcp server `%s`: %s" name
+                     (error_string e))
+            | Ok _ ->
+                Hashtbl.replace registry.clients name client;
+                (match list_tools client with
+                | Ok tools ->
+                    Hashtbl.replace registry.tools_cache name
+                      (List.filter
+                         (fun (tool : Mcp.mcp_tool) ->
+                           Mcp.tool_is_enabled config tool.Mcp.name)
+                         tools)
+                | Error _ -> ());
+                Ok client
+          with exn ->
+            Error
+              (Printf.sprintf "mcp server `%s`: %s" name
+                 (Printexc.to_string exn))))
+
+(* Connect every enabled stdio server; failures are collected,
+   not fatal, unless the server is [required] -- required
+   failures are returned separately for the integrator to treat
+   as fatal (connection_manager.rs required-server semantics). *)
+let connect_all ?handlers registry =
+  List.fold_left
+    (fun (connected, failures, required_failures) (name, (config : Mcp.mcp_server_config)) ->
+      if not config.Mcp.enabled then
+        (connected, failures, required_failures)
+      else
+        match connect_server ?handlers registry name with
+        | Ok _ -> (name :: connected, failures, required_failures)
+        | Error message ->
+            if config.Mcp.required then
+              (connected, failures, message :: required_failures)
+            else (connected, message :: failures, required_failures))
+    ([], [], []) registry.configs
+  |> fun (connected, failures, required_failures) ->
+  (List.rev connected, List.rev failures, List.rev required_failures)
+
+let close_all registry =
+  Hashtbl.iter (fun _ client -> close client) registry.clients;
+  Hashtbl.clear registry.clients
+
 let status_json registry (name, (config : Mcp.mcp_server_config)) =
   let client = Hashtbl.find_opt registry.clients name in
   let tools =
@@ -437,17 +574,21 @@ let status_json registry (name, (config : Mcp.mcp_server_config)) =
              tools)
     | None -> J.Object []
   in
-  ignore config;
+  let http_url =
+    match config.Mcp.transport with
+    | Mcp.Streamable_http { url; _ } -> J.String url
+    | Mcp.Stdio _ -> J.Null
+  in
   J.Object
     [
       ("name", J.String name);
-      ("environmentId", J.Null);
+      ("environmentId", J.String config.Mcp.environment_id);
       ( "runtimeStatus",
         (* McpServerConnectionStatus camelCase (v2/mcp.rs) *)
         J.String (if client = None then "notStarted" else "connected") );
       ("pluginId", J.Null);
       ("httpOrigin", J.Null);
-      ("httpUrl", J.Null);
+      ("httpUrl", http_url);
       ( "serverInfo",
         match client with
         | Some c -> Option.value c.server_info ~default:J.Null

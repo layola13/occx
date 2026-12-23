@@ -441,7 +441,7 @@ let () =
   (* ---- core hook turn completion ---- *)
   let session2 = S.create_session S.default_config in
   session2.S.store.Store.core <-
-    { Store.run_turn = (fun _ _ -> ([], Some "hello from core")) };
+    { Store.run_turn = (fun _ _ -> Store.core_text "hello from core") };
   ignore
     (feed session2
        {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"t","version":"1"}}}|});

@@ -162,6 +162,166 @@ let raw_mcp_server_config_fields =
 (* [mcp_servers.*] table: name -> config, order preserved. *)
 type mcp_servers = (string * mcp_server_config) list
 
+(* Depth pass: integrator-facing input shape mirroring the config
+   track's decoded [mcp_servers] entries field-for-field
+   (occx/lib/config/codex_config_types.ml [mcp_server_config]:
+   name/command/args/env/env_vars/cwd/url/http_headers/
+   env_http_headers/bearer_token_env_var/enabled/required/
+   startup_timeout_sec/tool_timeout_sec/enabled_tools/
+   disabled_tools/default_tools_approval_mode/environment_id).
+   appserver keeps no dune dependency on the config library
+   (CONTRACT section 6); bin/main maps the config record onto this
+   one (approval mode variant -> its snake_case spelling).
+   List fields arrive defaulted ([] = unset) from the config
+   decoder, so transport cross-field validation below treats
+   non-empty as set -- the one place option-ness is approximated. *)
+type mcp_server_input = {
+  name : string;
+  command : string option;
+  args : string list;
+  env : (string * string) list;
+  env_vars : string list;
+  cwd : string option;
+  url : string option;
+  http_headers : (string * string) list;
+  env_http_headers : (string * string) list;
+  bearer_token_env_var : string option;
+  enabled : bool;
+  required : bool;
+  startup_timeout_sec : float option;
+  tool_timeout_sec : float option;
+  enabled_tools : string list option;
+  disabled_tools : string list option;
+  default_tools_approval_mode : string option;
+  environment_id : string;
+}
+
+(* RawMcpServerConfig -> McpServerConfig validation, transcribed
+   from config/src/mcp_types.rs TryFrom (throw_if_set wording
+   verbatim: "{field} is not supported for {transport}"; neither
+   command nor url: "invalid transport").  Fields the config
+   track does not decode yet (auth/scopes/oauth/tools/...) take
+   upstream defaults. *)
+let config_of_input (input : mcp_server_input) :
+    (string * mcp_server_config, string) result =
+  let throw_if_set transport field is_set =
+    if is_set then
+      Error (Printf.sprintf "%s is not supported for %s" field transport)
+    else Ok ()
+  in
+  let ( let* ) = Result.bind in
+  let* transport =
+    match (input.command, input.url) with
+    | Some command, _ ->
+        let* () = throw_if_set "stdio" "url" (input.url <> None) in
+        let* () =
+          throw_if_set "stdio" "bearer_token_env_var"
+            (input.bearer_token_env_var <> None)
+        in
+        let* () =
+          throw_if_set "stdio" "http_headers" (input.http_headers <> [])
+        in
+        let* () =
+          throw_if_set "stdio" "env_http_headers"
+            (input.env_http_headers <> [])
+        in
+        Ok
+          (Stdio
+             {
+               command;
+               args = input.args;
+               env = (if input.env = [] then None else Some input.env);
+               env_vars =
+                 List.map (fun name -> Env_name name) input.env_vars;
+               cwd = input.cwd;
+             })
+    | None, Some url ->
+        let* () =
+          throw_if_set "streamable_http" "args" (input.args <> [])
+        in
+        let* () =
+          throw_if_set "streamable_http" "env" (input.env <> [])
+        in
+        let* () =
+          throw_if_set "streamable_http" "env_vars" (input.env_vars <> [])
+        in
+        let* () =
+          throw_if_set "streamable_http" "cwd" (input.cwd <> None)
+        in
+        Ok
+          (Streamable_http
+             {
+               url;
+               bearer_token_env_var = input.bearer_token_env_var;
+               http_headers =
+                 (if input.http_headers = [] then None
+                  else Some input.http_headers);
+               env_http_headers =
+                 (if input.env_http_headers = [] then None
+                  else Some input.env_http_headers);
+               http_headers_helper = None;
+               http_headers_helper_env_vars = None;
+             })
+    | None, None -> Error "invalid transport"
+  in
+  let* approval_mode =
+    match input.default_tools_approval_mode with
+    | None -> Ok None
+    | Some spelling -> (
+        match app_tool_approval_of_string spelling with
+        | Some mode -> Ok (Some mode)
+        | None ->
+            Error
+              (Printf.sprintf
+                 "unknown variant `%s`, expected one of `auto`, `prompt`, \
+                  `writes`, `approve`"
+                 spelling))
+  in
+  Ok
+    ( input.name,
+      {
+        transport;
+        auth = OAuth;
+        environment_id =
+          (if input.environment_id = "" then
+             default_mcp_server_environment_id
+           else input.environment_id);
+        enabled = input.enabled;
+        required = input.required;
+        startup_readiness = Connection;
+        supports_parallel_tool_calls = false;
+        tool_input_schema_max_bytes = None;
+        omit_tools_from = None;
+        startup_timeout_sec = input.startup_timeout_sec;
+        tool_timeout_sec = input.tool_timeout_sec;
+        default_tools_approval_mode = approval_mode;
+        enabled_tools = input.enabled_tools;
+        disabled_tools = input.disabled_tools;
+        scopes = None;
+        oauth = None;
+        oauth_resource = None;
+        tools = [];
+      } )
+
+(* Convert a whole [mcp_servers] table; invalid entries are
+   reported as "mcp_servers.{name}: {error}" and skipped (config
+   load upstream fails the whole load; the integrator decides
+   whether a non-empty error list is fatal -- run_entry treats it
+   as fatal, matching config-load semantics). *)
+let configs_of_inputs inputs =
+  let configs, errors =
+    List.fold_left
+      (fun (configs, errors) input ->
+        match config_of_input input with
+        | Ok entry -> (entry :: configs, errors)
+        | Error message ->
+            ( configs,
+              Printf.sprintf "mcp_servers.%s: %s" input.name message
+              :: errors ))
+      ([], []) inputs
+  in
+  (List.rev configs, List.rev errors)
+
 (* Tool exposure filter: enabled_tools allow-list first, then
    disabled_tools deny-list (upstream doc comments on
    McpServerConfig::enabled_tools / disabled_tools). *)
