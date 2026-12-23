@@ -137,16 +137,26 @@ let set_locale code =
       current := Some code;
       true
 
-let catalog_table : (string * string, string) Hashtbl.t =
-  let table = Hashtbl.create 2048 in
-  List.iter
-    (fun (source, translations) ->
+(* Lazy, current-locale only: building the all-locale table at
+   module init kept every translation resident even for the
+   default English UI (identity). Build on first non-en [tr],
+   for that locale only; a locale switch rebuilds. *)
+let catalog_table : (string * (string, string) Hashtbl.t) option ref =
+  ref None
+
+let table_for code =
+  match !catalog_table with
+  | Some (cached, table) when cached = code -> table
+  | _ ->
+      let table = Hashtbl.create 512 in
       List.iter
-        (fun (code, text) ->
-          Hashtbl.replace table (code, source) text)
-        translations)
-    I18n_catalog.entries;
-  table
+        (fun (source, translations) ->
+          match List.assoc_opt code translations with
+          | Some text -> Hashtbl.replace table source text
+          | None -> ())
+        I18n_catalog.entries;
+      catalog_table := Some (code, table);
+      table
 
 (* Translate an English UI source string. Identity for en
    and for strings with no catalog entry (fallback chain:
@@ -156,7 +166,7 @@ let tr source =
   if code = "en" then source
   else
     Option.value
-      (Hashtbl.find_opt catalog_table (code, source))
+      (Hashtbl.find_opt (table_for code) source)
       ~default:source
 
 let replace_all text needle replacement =

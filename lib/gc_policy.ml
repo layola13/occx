@@ -138,8 +138,8 @@ let configure () =
       (* minor heap: 256k words (2 MB) by default; 1 MB at 64,
          256 KB at 32 and below *)
       Gc.minor_heap_size =
-        by_tier ~full:(Gc.get ()).Gc.minor_heap_size
-          ~t128:(Gc.get ()).Gc.minor_heap_size ~t64:(128 * 1024)
+        by_tier ~full:(64 * 1024)
+          ~t128:(64 * 1024) ~t64:(128 * 1024)
           ~t32:(32 * 1024) ();
     };
   (* own mmap per heap chunk (so a compaction really unmaps it);
@@ -155,7 +155,7 @@ let configure () =
      part of the working set. Measured on Termux/aarch64:
      --version peak drops by ~15-20 MiB RSS. *)
   ignore (trim_file_text ());
-  if tight () || low_mem () then ignore (trim_file_data ());
+  ignore (trim_file_data ());
   baseline_heap_words := (Gc.quick_stat ()).Gc.heap_words
 
 (* Ask the next idle window for a compaction (a background thread
@@ -191,7 +191,7 @@ let compact_now () =
      this is safe in every tier and keeps idle RSS down after
      a burst that faulted in init-only text. *)
   ignore (trim_file_text ());
-  if low_mem () || tight () then ignore (trim_file_data ());
+  ignore (trim_file_data ());
   baseline_heap_words := (Gc.quick_stat ()).Gc.heap_words;
   last_compact_at := Unix.gettimeofday ();
   incr compactions;
