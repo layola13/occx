@@ -1076,8 +1076,73 @@ TS/Python schema bodies beyond descriptor tables -- all deferred
 past the hard rule.
 
 
+## Semantic round 15 (codex_round15.ml, 1,689 lines)
+
+Live execution backend bodies deepened as executable pure folds /
+decision functions, semantics only, nothing run: Stdio_live
+(transport mod/stdio: listen-URL parse order + verbatim errors,
+SocketAddr shape, connection-id counter, parse-drop, enqueue
+decision table full+request overload vs full+notification await,
+serialize-failure recovery only for responses, FsReadFileBytes
+stdout bypass + 64KiB buffer, initialize client-name oneshot,
+reader fold EOF/error/watchdog ordering, 45s Once watchdog,
+SIGTERM-vs-join select, start sequence); Initialize_live (guard
+order Already-initialized before header validation, user-
+verification gate, non-originating names, mobile opt-out,
+gateway-login OnceLock, effect list, response shape); Mock_turn
+(turn_processor validation order: image URLs before load_thread,
+toolOutput guards before 1<<20 char limit with input_too_large
+data, annotated-vs-plain tool output, submission mapping incl.
+draining error, TurnStartResponse shape, review-target trims,
+collaboration normalization, workspace-kind gate, occx mock hook
+echo semantics + 7 pinned deltas vs upstream, canonical trace
+subsequence check); Mcp_connect (load_thread guard re-check,
+status_page executable sort/dedup/cursor/limit>=1, status branch
+selection, http_origin, connector tool filter, oauth login guard
+order enterprise vs legacy with verbatim wordings, scope
+resolution, resource-read reserved-meta/target guards, threadId
+meta injection, operation-error mapping, detached-handler set);
+Feedback_body (upload/save guard asymmetry, 3-permit semaphore
+with overloaded -32001, tags fold cot_removed/prompt_hash/version
+removal/model/effort Debug/doctor or_insert, normalized prompt
+SHA-256, rollout metadata scan incl. FileTooLarge partial-scan
+rule, rollout-path/cwd resolution, collect-logs decision,
+attachment order/dedup/filenames, save-vs-upload error wordings,
+model-request-share gates/allows_direct_share/share_turn_ids
+rposition+UUID+truncate+reverse, silent publish failure);
+Root_wiring15 (cli AppServerCommand 13 fields + daemon
+subcommands + arm guard order + remote-control mode vs occx
+bin/main run_app_server at e3f4dd17: 13 wiring rows, stdio/listen
+conflict delta, mock hook, 13 unwired arms, integrator checklist;
+bin/main not edited); Crate_goldens15 (9 crates re-measured
+rs/snap/tokio counts, totals, CONTRACT s7 class mapping, insta
+update modes); Precision15 (13 constants, 12 ordering corners,
+pure self-check values).  Reuse: Codex_json/Codex_rpc (ococ
+json/mcp ancestry), Codex_longtail.sha256_hex (ococ bedrock
+SHA-256 shape) for prompt hash, Codex_thread_store preview/core
+shape for mock hook, Codex_server entry_options field names;
+stdio/initialize/turn/mcp/feedback bodies are new writes (ococ
+has no app-server processors or insta suite).  Credential-shaped
+constants not transcribed.
+
+Uncopied long tail after round 15: live execution behind every
+fold above (threads/sockets/process spawn, rmcp dial + oauth
+browser flow, feedback POST/save to disk, core turn submission
+replacing the mock hook), bin/main subcommand arms + guard
+plumbing (integrator-owned), suite/golden execution +
+differential traces against the oracle, upstream test bodies
+beyond counts -- all deferred past the hard rule.
+
+
 ## Verification
 
+Semantic round 15 per user direction (12h hard rule to
+2026-12-24 07:36 CST): transcription only, no network/login/
+dialogue testing, no debugging, server not run; minimal build
+sanity only (`dune build -j 2 --build-dir
+~/.cache/occx-appserver-r15-build occx/lib/appserver` passes, no
+warnings; selftest not run).  Crate counts measured locally from
+the upstream tree during transcription.
 Semantic round 14 per user direction (12h hard rule to
 2026-12-24 07:36 CST): transcription only, no network/login/
 dialogue testing, no debugging, server not run; minimal build
