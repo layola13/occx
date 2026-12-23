@@ -7,7 +7,8 @@
   codex_linux_mounts_extra codex_linux_proxy_extra
   codex_sandbox_launch codex_synthetic_registry
   codex_managed_tcp_stack codex_seatbelt_windows
-  codex_sandbox_longtail)
+  codex_sandbox_longtail codex_guardian_review
+  codex_proxy_attribution codex_session_spawn)
  (libraries unix)
  (foreign_stubs
   (language c)

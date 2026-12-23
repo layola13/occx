@@ -355,3 +355,88 @@ tree-sitter error recovery + PowerShell tree-sitter lowering
 seatbelt/windows/MXC session spawn on platform (P2
 OCCX-057/058), PROXY_ENV_KEYS broker key spellings
 (network-proxy track).
+
+## Round 3 (2026-12-23, transcription only, 12h hard rule)
+No network/login/dialogue testing, no debugging, no bwrap real-run;
+minimum compile sanity only
+(`dune build -j 2 occx/lib/sandbox/codex_sandbox.cma`, passes).
+Net +2,136 lines .ml in this directory; STUB mentions in sandbox
+.ml remain 0. Guardian-review, network-proxy attribution and
+platform session-spawn registrations from the list above are
+transcribed below; what remains is host/platform execution.
+
+- codex_guardian_review.ml (new): guardian automatic-review
+  semantics — ApprovalsReviewer (auto_review/guardian_subagent
+  alias), GuardianScope coverage mapping, assessment JSON parse
+  (strict + prose-wrapper recovery, scored p_deny threshold arm,
+  outcome defaults, verbatim errors), output schema + contract
+  prompts, outcome/error taxonomy + failure reasons, session
+  outcome into_assessment, ReviewDeadline, routing approval
+  matrix (routes_approval_policy_to_guardian, require_fresh_review,
+  contributor Reviewed/Allow/AskUser/None matrix, full-access and
+  missing-action fail-closed arms, cached-approval gates,
+  cancellation-forces-Abort), core host-constraint derivation
+  (require_guardian, encrypted-MCP full-access carve-out,
+  synchronous-review seed + serving-assessment freshness, timing
+  call-id), validate wording, completion conversion with denial
+  wording verbatim (render_guardian_rejection, review-failure /
+  stale-authorization instructions, timeout / input-budget /
+  failed-closed arms, warning line, analytics/terminal status),
+  retry eligibility matrix (error-info + HTTP status family),
+  backoff 200ms*2^n jitter + deadline cap + stale-auth yield,
+  run_with_retry accumulation, denial reconsideration
+  (provisional denial, recovered denial, disposition rollback),
+  rejection circuit breaker (3/10 standard, 1/1 cyber, window 50),
+  failed-review feedback status selection + 4MiB bound, blocking
+  interval accounting, RecentAutoReviewDenials (denied-only,
+  dedup, cap 10) + action_summary, /approve one-retry flow
+  (popup wording, one-shot take, approve_guardian_denied_action
+  injection shape; retry still goes through auto-review).
+  Registered host execution: reviewer session inference/prompt
+  assembly/evidence (core+provider lines), GuardianScope MCP
+  connector resolution + CodexErrorInfo typed form (protocol).
+- codex_proxy_attribution.ml (new): network-proxy attribution
+  remaining — frame codec (magic \0CDXPXY1, u16 BE length
+  1..=128, 3s timeout, peek-commit read semantics, verbatim
+  errors + io kinds, UTF-8 validation), execution registry
+  (register-once, unregister revokes file credentials,
+  for_execution_token / for_environment_id bound state),
+  BindConnectionAttribution decision (unknown token / environment
+  mismatch PermissionDenied), for_execution decisions
+  (already-scoped refusal, fallback decider fill,
+  managed_allowed_domains_only drops decider), credential-file
+  scope errors, process log metadata, reasons.rs constants,
+  responses.rs blocked header/message wording + 403 shape.
+  Registered: proxy listeners/TLS/MITM executor (OCCX-054/067).
+- codex_session_spawn.ml (new): platform session spawn —
+  spawn.rs completion (Windows session request construction from
+  SpawnRequest, missing-request/codex_home/UTF-8 wording,
+  unified_exec elevated-vs-legacy selection with managed-network
+  / restricting-SID refusals), seatbelt session command surface
+  (/usr/bin/sandbox-exec, P2 OCCX-057), MXC first-report bits +
+  metric names/outcomes (P2 OCCX-058), linux helper session
+  contract (outer/inner/full-write stages, supervisor signal set,
+  seccomp-in-process rule), exec-server local_process semantics
+  (retention/channel constants, start validation order + wording,
+  telemetry tool-call-id filter, spawn-failure classification,
+  already-exists/start-cancelled/unknown/starting wording,
+  stdin_open rule, output-stream naming, accepted stdin write-id
+  dedup bound 4096, write status matrix, retained-output read
+  seq/byte-cap rule, watch_exit -1 default + metrics outcome +
+  20ms drain + sandbox-denial classification gate, closed-once
+  rule, method names process/exited|closed, network/policyDecision).
+  Registered platform execution: seatbelt/windows/MXC session
+  spawn on platform (P2), PTY/pipe spawn executor (tools line),
+  exec-server RPC/session wiring (appserver/exec-server lines).
+
+Remaining registered wiring (not sandbox transcription):
+bin/main dispatch + helper_program wiring (integrator),
+network-proxy listener/TLS/MITM executor + credential proxy
+extraction callbacks (OCCX-054/067), protocol PermissionProfile
+typed form + PathUri convention inference beyond Posix/drive
+-letter + GuardianScope MCP resolution (protocol line), guardian
+reviewer session inference/evidence (core+provider lines),
+tree-sitter error recovery + PowerShell tree-sitter lowering,
+seatbelt/windows/MXC session spawn on platform (P2
+OCCX-057/058), PROXY_ENV_KEYS broker key spellings
+(network-proxy track).
