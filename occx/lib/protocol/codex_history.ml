@@ -82,8 +82,19 @@ let resume_multi_agent_version j =
 type retained_source = { revision : string; role : string option; raw : J.t }
 
 let retained_source_of_json j =
-  { revision = Option.value (J.opt_string j "revision") ~default:"";
-    role = J.opt_string j "role"; raw = j }
+  (* wire shape {id:{message_id,turn_id,role}, revision, complete};
+     revision may be a Generated object -- keep its id string here,
+     typed form at retained_source_typed_of_json below. *)
+  { revision =
+      (match J.find "revision" j with
+       | Some (J.String s) -> s
+       | Some rev -> Option.value (J.opt_string rev "id") ~default:""
+       | None -> "");
+    role =
+      (match J.find "id" j with
+       | Some id -> J.opt_string id "role"
+       | None -> J.opt_string j "role");
+    raw = j }
 
 (* retained_context.rs RetainedContextEvent: internally tagged by kind
    spellings accepted_file_audio / verified_answer /
@@ -1293,3 +1304,1278 @@ let retained_context_of_json j =
                sender_text =
                  Option.value (J.opt_string m "text") ~default:"" }))
         (J.array_or j "sender_deliveries") }
+
+(* ---- Precision round (T2 long tail, 2026-12-23): history/rollout/state
+   registered precision items transcribed as real semantics.
+   Upstream: protocol/src/{response_item_id,context_window_id}.rs,
+   utils/model-facing-id/src/lib.rs, thread-context-ids/src/lib.rs,
+   history/src/{compaction_checkpoint,compaction_resume_metadata,
+   guardian_history,initial_context_ids,model_id_ordinals,
+   reconciled_retained_context,retained_assistant_messages,
+   retained_source,sender_user_messages,rollout_payload}.rs,
+   history/src/lib.rs (latest_dynamic_tools/latest_disabled_plugin_ids/
+   multi_agent_version_from_items).
+   Reuse: UUIDv7 engine from Codex_ids (ococ-pattern random_bytes);
+   no ococ surface fits (opencode ids carry opencode semantics). ---- *)
+
+module Proto = Codex_protocol_types
+module Models = Codex_models
+
+(* model-facing-id: {salt, ordinal, value}; Display = salt + value
+   zero-padded to a multiple-of-3 decimal width. *)
+type model_facing_id = { mfi_salt : string; mfi_ordinal : int64; mfi_value : int64 }
+
+let model_facing_id_to_json id =
+  J.obj
+    [ ("salt", J.some (J.String id.mfi_salt));
+      ("ordinal", J.some (J.int64 id.mfi_ordinal));
+      ("value", J.some (J.int64 id.mfi_value)) ]
+
+let model_facing_id_of_json j =
+  match (J.opt_string j "salt", J.opt_int64 j "ordinal", J.opt_int64 j "value") with
+  | Some salt, Some ordinal, Some value ->
+      Some { mfi_salt = salt; mfi_ordinal = ordinal; mfi_value = value }
+  | _ -> None
+
+let model_facing_id_digits id =
+  let s = Int64.to_string id.mfi_value in
+  let width = ((String.length s + 2) / 3) * 3 in
+  String.make (width - String.length s) '0' ^ s
+
+let model_facing_id_to_string id = id.mfi_salt ^ model_facing_id_digits id
+
+(* ResponseItemId (untagged): Text string | Generated {id, id_allocation}.
+   On the rollout wire the allocation rides as a sibling "id_allocation"
+   field of the flattened item (rollout_payload ItemPayload), NOT inside
+   the id value; the untagged object form is the in-process/serde shape. *)
+type response_item_id_allocation = {
+  alloc_prefix : string option;
+  alloc_model_id : model_facing_id;
+  alloc_suffix : string option;
+}
+
+type response_item_id =
+  | Item_id_text of string
+  | Item_id_generated of { gen_id : string; gen_allocation : response_item_id_allocation }
+
+let allocation_to_json a =
+  J.obj
+    [ ("prefix", J.opt (fun s -> J.String s) a.alloc_prefix);
+      ("salt", J.some (J.String a.alloc_model_id.mfi_salt));
+      ("ordinal", J.some (J.int64 a.alloc_model_id.mfi_ordinal));
+      ("value", J.some (J.int64 a.alloc_model_id.mfi_value));
+      ("suffix", J.opt (fun s -> J.String s) a.alloc_suffix) ]
+
+let allocation_of_json j =
+  match model_facing_id_of_json j with
+  | None -> None
+  | Some model_id ->
+      Some
+        { alloc_prefix = J.opt_string j "prefix";
+          alloc_model_id = model_id;
+          alloc_suffix = J.opt_string j "suffix" }
+
+let response_item_id_to_json = function
+  | Item_id_text s -> J.String s
+  | Item_id_generated { gen_id; gen_allocation } ->
+      J.obj
+        [ ("id", J.some (J.String gen_id));
+          ("id_allocation", J.some (allocation_to_json gen_allocation)) ]
+
+let response_item_id_of_json = function
+  | J.String s -> Some (Item_id_text s)
+  | J.Object _ as j -> (
+      match (J.opt_string j "id", J.find "id_allocation" j) with
+      | Some id, Some alloc -> (
+          match allocation_of_json alloc with
+          | Some a -> Some (Item_id_generated { gen_id = id; gen_allocation = a })
+          | None -> None)
+      | _ -> None)
+  | _ -> None
+
+let response_item_id_as_str = function
+  | Item_id_text s -> s
+  | Item_id_generated { gen_id; _ } -> gen_id
+
+let response_item_id_allocation = function
+  | Item_id_text _ -> None
+  | Item_id_generated { gen_allocation; _ } -> Some gen_allocation
+
+(* item_ordinal (model_id_ordinals.rs): allocation provenance only;
+   legacy/plain strings have none (trailing digits mean nothing). *)
+let item_ordinal id =
+  Option.map
+    (fun a -> a.alloc_model_id.mfi_ordinal)
+    (response_item_id_allocation id)
+
+let response_item_id_with_suffix prefix suffix =
+  Item_id_text (prefix ^ "_" ^ suffix)
+
+let response_item_id_generated kind model_id =
+  let prefix, id =
+    if kind = model_id.mfi_salt then (None, model_facing_id_to_string model_id)
+    else (Some kind, kind ^ "_" ^ model_facing_id_to_string model_id)
+  in
+  Item_id_generated
+    { gen_id = id;
+      gen_allocation =
+        { alloc_prefix = prefix; alloc_model_id = model_id; alloc_suffix = None } }
+
+let response_item_id_with_allocation id allocation =
+  Item_id_generated { gen_id = response_item_id_as_str id; gen_allocation = allocation }
+
+(* with_generation_prefix: provider may prepend a kind ("msg_item042_0"). *)
+let response_item_id_with_generation_prefix id reservation =
+  match response_item_id_allocation reservation with
+  | None -> id
+  | Some allocation ->
+      let self_str = response_item_id_as_str id in
+      let kind, handle =
+        match String.index_opt self_str '_' with
+        | Some i ->
+            let k = String.sub self_str 0 i in
+            if k <> "" && k <> response_item_id_as_str reservation then
+              (Some k, String.sub self_str (i + 1) (String.length self_str - i - 1))
+            else (None, self_str)
+        | None -> (None, self_str)
+      in
+      let reservation_str = response_item_id_as_str reservation in
+      let allocation =
+        if
+          String.length handle > String.length reservation_str
+          && String.sub handle 0 (String.length reservation_str) = reservation_str
+          && handle.[String.length reservation_str] = '_'
+        then
+          { allocation with
+            alloc_prefix = kind;
+            alloc_suffix =
+              Some
+                (String.sub handle (String.length reservation_str)
+                   (String.length handle - String.length reservation_str)) }
+        else allocation
+      in
+      response_item_id_with_allocation id allocation
+
+let response_item_id_for_admitted_user_input uuid =
+  response_item_id_with_suffix "msg_input" uuid
+
+let response_item_id_user_message_item_id id =
+  let s = response_item_id_as_str id in
+  if String.length s > 10 && String.sub s 0 10 = "msg_input_" then
+    String.sub s 10 (String.length s - 10)
+  else s
+
+let response_item_id_is_admitted_user_input id =
+  let s = response_item_id_as_str id in
+  String.length s >= 10 && String.sub s 0 10 = "msg_input_"
+
+let response_item_id_is_prefixed id =
+  let s = response_item_id_as_str id in
+  match String.index_opt s '_' with
+  | Some i -> i > 0 && i < String.length s - 1
+  | None -> false
+
+(* ContextWindowId (untagged): Text UUIDv7 string | Generated ModelFacingId.
+   allocation() only when salt = "window"; validated() re-parses Text as
+   UUIDv7 and drops Generated with a foreign salt. *)
+type context_window_id =
+  | Window_text of string
+  | Window_generated of model_facing_id
+
+let context_window_id_to_json = function
+  | Window_text s -> J.String s
+  | Window_generated id -> model_facing_id_to_json id
+
+let context_window_id_of_json = function
+  | J.String s -> Some (Window_text s)
+  | J.Object _ as j -> Option.map (fun id -> Window_generated id) (model_facing_id_of_json j)
+  | _ -> None
+
+let context_window_id_allocation = function
+  | Window_text _ -> None
+  | Window_generated id -> if id.mfi_salt = "window" then Some id else None
+
+let context_window_id_parse value =
+  match Codex_ids.normalize_uuid value with
+  | Ok uuid when String.length uuid = 36 && uuid.[14] = '7' -> Some (Window_text uuid)
+  | _ -> None
+
+let context_window_id_validated = function
+  | Window_text text -> context_window_id_parse text
+  | Window_generated _ as id ->
+      Option.map (fun _ -> id) (context_window_id_allocation id)
+
+let context_window_id_to_string = function
+  | Window_text s -> s
+  | Window_generated id -> model_facing_id_to_string id
+
+let context_window_id_new_uuid_v7 () = Window_text (Codex_ids.new_uuid_v7 ())
+
+(* thread-context-ids Allocator::Uuid: next_item = kind_uuidv7,
+   next_window = UUIDv7, user_input_response_id = msg_input_uuid.
+   request_ids (UUIDv5) needs SHA-1; see uuid_v5 below. *)
+let thread_context_ids_next_item kind =
+  response_item_id_with_suffix kind (Codex_ids.new_uuid_v7 ())
+
+let thread_context_ids_next_window () = context_window_id_new_uuid_v7 ()
+let thread_context_ids_next_turn_item_id () = Codex_ids.new_uuid_v7 ()
+
+let thread_context_ids_user_input_response_id uuid =
+  Some (response_item_id_for_admitted_user_input uuid)
+
+(* SHA-1 engine carried from ococ lib/project_id.ml sha1_hex (no
+   opencode semantics; CONTRACT 6 forbids a dune dep on ococ lib).
+   Needed for Uuid::new_v5 in thread-context-ids request_ids. *)
+let sha1_bytes text =
+  let module I = Int32 in
+  let ( +: ) = I.add in
+  let ( ^: ) = I.logxor in
+  let ( &: ) = I.logand in
+  let ( |: ) = I.logor in
+  let ( ~: ) = I.lognot in
+  let rol x n = I.logor (I.shift_left x n) (I.shift_right_logical x (32 - n)) in
+  let len = String.length text in
+  let bitlen = Int64.mul (Int64.of_int len) 8L in
+  let pad_len = (56 - ((len + 1) mod 64) + 64) mod 64 in
+  let total = len + 1 + pad_len + 8 in
+  let msg = Bytes.make total '\x00' in
+  Bytes.blit_string text 0 msg 0 len;
+  Bytes.set msg len '\x80';
+  for i = 0 to 7 do
+    Bytes.set msg (total - 1 - i)
+      (Char.chr
+         (Int64.to_int (Int64.logand (Int64.shift_right_logical bitlen (8 * i)) 0xffL)))
+  done;
+  let h = [| 0x67452301l; 0xefcdab89l; 0x98badcfel; 0x10325476l; 0xc3d2e1f0l |] in
+  let w = Array.make 80 0l in
+  for block = 0 to total / 64 - 1 do
+    for i = 0 to 15 do
+      let o = block * 64 + i * 4 in
+      w.(i) <-
+        I.logor
+          (I.shift_left (I.of_int (Char.code (Bytes.get msg o))) 24)
+          (I.logor
+             (I.shift_left (I.of_int (Char.code (Bytes.get msg (o + 1)))) 16)
+             (I.logor
+                (I.shift_left (I.of_int (Char.code (Bytes.get msg (o + 2)))) 8)
+                (I.of_int (Char.code (Bytes.get msg (o + 3))))))
+    done;
+    for i = 16 to 79 do
+      w.(i) <- rol (w.(i - 3) ^: w.(i - 8) ^: w.(i - 14) ^: w.(i - 16)) 1
+    done;
+    let a = ref h.(0) and b = ref h.(1) and c = ref h.(2) in
+    let d = ref h.(3) and e = ref h.(4) in
+    for i = 0 to 79 do
+      let f, k =
+        if i < 20 then ((!b &: !c) |: (~: !b &: !d), 0x5a827999l)
+        else if i < 40 then (!b ^: !c ^: !d, 0x6ed9eba1l)
+        else if i < 60 then ((!b &: !c) |: (!b &: !d) |: (!c &: !d), 0x8f1bbcdcl)
+        else (!b ^: !c ^: !d, 0xca62c1d6l)
+      in
+      let tmp = rol !a 5 +: f +: !e +: k +: w.(i) in
+      e := !d;
+      d := !c;
+      c := rol !b 30;
+      b := !a;
+      a := tmp
+    done;
+    h.(0) <- h.(0) +: !a;
+    h.(1) <- h.(1) +: !b;
+    h.(2) <- h.(2) +: !c;
+    h.(3) <- h.(3) +: !d;
+    h.(4) <- h.(4) +: !e
+  done;
+  let out = Bytes.create 20 in
+  Array.iteri
+    (fun i v ->
+      for j = 0 to 3 do
+        Bytes.set out (i * 4 + j)
+          (Char.chr
+             (Int32.to_int
+                (I.logand (I.shift_right_logical v (24 - 8 * j)) 0xffl)))
+      done)
+    h;
+  Bytes.to_string out
+
+let uuid_bytes_of_string s =
+  match Codex_ids.normalize_uuid s with
+  | Error _ -> None
+  | Ok uuid ->
+      let hex = String.concat "" (String.split_on_char '-' uuid) in
+      let digit c =
+        if c >= '0' && c <= '9' then Char.code c - Char.code '0'
+        else Char.code c - Char.code 'a' + 10
+      in
+      Some
+        (String.init 16 (fun i ->
+             Char.chr ((digit hex.[2 * i] * 16) + digit hex.[2 * i + 1])))
+
+(* Uuid::new_v5(namespace, name): SHA-1, version 5, variant 10xx. *)
+let uuid_v5 namespace_uuid name =
+  match uuid_bytes_of_string namespace_uuid with
+  | None -> None
+  | Some ns ->
+      let digest = sha1_bytes (ns ^ name) in
+      let b = Bytes.of_string (String.sub digest 0 16) in
+      Bytes.set b 6 (Char.chr ((Char.code (Bytes.get b 6) land 0x0f) lor 0x50));
+      Bytes.set b 8 (Char.chr ((Char.code (Bytes.get b 8) land 0x3f) lor 0x80));
+      let hex =
+        String.concat ""
+          (List.init 16 (fun i -> Printf.sprintf "%02x" (Char.code (Bytes.get b i))))
+      in
+      Some
+        (Printf.sprintf "%s-%s-%s-%s-%s" (String.sub hex 0 8) (String.sub hex 8 4)
+           (String.sub hex 12 4) (String.sub hex 16 4) (String.sub hex 20 12))
+
+let uuid_namespace_oid = "6ba7b810-9dad-11d1-80b4-00c04fd430c8"
+
+(* request_ids(thread): namespace = v5(OID, thread string);
+   id_by_content(kind, content) = kind_v5(namespace, content). *)
+let thread_context_ids_request_namespace thread_id =
+  uuid_v5 uuid_namespace_oid thread_id
+
+let request_id_by_content namespace kind content =
+  Option.map
+    (fun uuid -> response_item_id_with_suffix kind uuid)
+    (Option.bind namespace (fun ns -> uuid_v5 ns content))
+
+(* compaction_resume_metadata.rs full typed shape. Skip rules:
+   next_item_ordinal/rejected_audio_file_ids(empty)/spawn_environment_grant/
+   dynamic_tools/observation_clock_floor_ms/turn_attribution skip when
+   absent; multi_agent_version/last_started_turn_id/previous_turn_settings
+   always serialize (null when None). Field order = declaration. *)
+type spawn_environment_grant = {
+  grant_thread_id : string;
+  grant_environment_ids : string list;
+}
+
+type dynamic_tools_snapshot = {
+  snapshot_thread_id : string;
+  snapshot_tools : Proto.dynamic_tool_spec list;
+}
+
+type previous_turn_settings = {
+  prev_model : string;
+  prev_cyber_access_program : Proto.cyber_access_program option;
+  prev_comp_hash : string option;
+  prev_realtime_active : bool option;
+}
+
+type compaction_resume_metadata_full = {
+  crm_next_item_ordinal : int64 option;
+  crm_rejected_audio_file_ids : string list; (* BTreeSet: sorted, deduped *)
+  crm_spawn_environment_grant : spawn_environment_grant option;
+  crm_dynamic_tools : dynamic_tools_snapshot option;
+  crm_observation_clock_floor_ms : int64 option;
+  crm_multi_agent_version : Proto.multi_agent_version option;
+  crm_last_started_turn_id : string option;
+  crm_turn_attribution : Proto.turn_attribution option;
+  crm_previous_turn_settings : previous_turn_settings option;
+}
+
+let compaction_resume_metadata_full_of_json j =
+  { crm_next_item_ordinal = J.opt_int64 j "next_item_ordinal";
+    crm_rejected_audio_file_ids =
+      List.sort_uniq String.compare (J.string_list j "rejected_audio_file_ids");
+    crm_spawn_environment_grant =
+      (match J.find "spawn_environment_grant" j with
+       | Some (J.Object _ as g) ->
+           Some
+             { grant_thread_id = Option.value (J.opt_string g "thread_id") ~default:"";
+               grant_environment_ids = J.string_list g "environment_ids" }
+       | _ -> None);
+    crm_dynamic_tools =
+      (match J.find "dynamic_tools" j with
+       | Some (J.Object _ as d) ->
+           Some
+             { snapshot_thread_id =
+                 Option.value (J.opt_string d "thread_id") ~default:"";
+               snapshot_tools =
+                 List.filter_map
+                   (fun x ->
+                     match Proto.dynamic_tool_spec_of_json x with
+                     | Ok v -> Some v
+                     | Error _ -> None)
+                   (J.array_or d "tools") }
+       | _ -> None);
+    crm_observation_clock_floor_ms = J.opt_int64 j "observation_clock_floor_ms";
+    crm_multi_agent_version =
+      Option.bind (J.opt_string j "multi_agent_version")
+        Proto.multi_agent_version_of_string;
+    crm_last_started_turn_id = J.opt_string j "last_started_turn_id";
+    crm_turn_attribution =
+      (match J.find "turn_attribution" j with
+       | Some (J.Object _ as a) -> Some (Proto.turn_attribution_of_json a)
+       | _ -> None);
+    crm_previous_turn_settings =
+      (match J.find "previous_turn_settings" j with
+       | Some (J.Object _ as p) ->
+           Some
+             { prev_model = Option.value (J.opt_string p "model") ~default:"";
+               prev_cyber_access_program =
+                 Option.bind (J.opt_string p "cyber_access_program") (fun s ->
+                     match Proto.cyber_access_program_of_string s with
+                     | Ok v -> Some v
+                     | Error _ -> None);
+               prev_comp_hash = J.opt_string p "comp_hash";
+               prev_realtime_active = J.opt_bool p "realtime_active" }
+       | _ -> None) }
+
+let compaction_resume_metadata_full_to_json m =
+  J.obj
+    [ ("next_item_ordinal", J.opt J.int64 m.crm_next_item_ordinal);
+      ( "rejected_audio_file_ids",
+        if m.crm_rejected_audio_file_ids = [] then None
+        else
+          J.some
+            (J.Array
+               (List.map (fun s -> J.String s)
+                  (List.sort_uniq String.compare m.crm_rejected_audio_file_ids))) );
+      ( "spawn_environment_grant",
+        J.opt
+          (fun g ->
+            J.obj
+              [ ("thread_id", J.some (J.String g.grant_thread_id));
+                ( "environment_ids",
+                  J.some (J.Array (List.map (fun s -> J.String s) g.grant_environment_ids)) )
+              ])
+          m.crm_spawn_environment_grant );
+      ( "dynamic_tools",
+        J.opt
+          (fun d ->
+            J.obj
+              [ ("thread_id", J.some (J.String d.snapshot_thread_id));
+                ( "tools",
+                  J.some (J.Array (List.map Proto.dynamic_tool_spec_to_json d.snapshot_tools)) )
+              ])
+          m.crm_dynamic_tools );
+      ("observation_clock_floor_ms", J.opt J.int64 m.crm_observation_clock_floor_ms);
+      ( "multi_agent_version",
+        J.some
+          (Proto.opt_or_null
+             (fun v -> J.String (Proto.multi_agent_version_to_string v))
+             m.crm_multi_agent_version) );
+      ( "last_started_turn_id",
+        J.some (Proto.opt_or_null (fun s -> J.String s) m.crm_last_started_turn_id) );
+      ( "turn_attribution",
+        J.opt Proto.turn_attribution_to_json m.crm_turn_attribution );
+      ( "previous_turn_settings",
+        J.some
+          (Proto.opt_or_null
+             (fun p ->
+               J.obj
+                 [ ("model", J.some (J.String p.prev_model));
+                   ( "cyber_access_program",
+                     J.opt
+                       (fun c -> J.String (Proto.cyber_access_program_to_string c))
+                       p.prev_cyber_access_program );
+                   ( "comp_hash",
+                     J.some (Proto.opt_or_null (fun s -> J.String s) p.prev_comp_hash) );
+                   ( "realtime_active",
+                     J.some
+                       (Proto.opt_or_null (fun b -> J.Bool b) p.prev_realtime_active) ) ])
+             m.crm_previous_turn_settings) ) ]
+
+(* resume_multi_agent_version over a rollout item (turn_context or
+   compacted resume_metadata; everything else None). *)
+let resume_multi_agent_version_of_item = function
+  | R.Item_turn_context t -> t.multi_agent_version
+  | R.Item_compacted c ->
+      Option.bind c.resume_metadata (fun m ->
+          (compaction_resume_metadata_full_of_json m).crm_multi_agent_version)
+  | _ -> None
+
+(* multi_agent_version_from_items: latest matching session_meta wins,
+   else latest resume_multi_agent_version scanning backwards. *)
+let multi_agent_version_from_items items thread_id =
+  let rec find_meta = function
+    | [] -> None
+    | R.Item_session_meta line :: rest
+      when (match thread_id with None -> true | Some id -> line.meta.id = id) -> (
+        match line.meta.multi_agent_version with
+        | Some _ as v -> v
+        | None -> find_meta rest)
+    | _ :: rest -> find_meta rest
+  in
+  match find_meta (List.rev items) with
+  | Some _ as v -> v
+  | None ->
+      let rec find_resume = function
+        | [] -> None
+        | item :: rest -> (
+            match resume_multi_agent_version_of_item item with
+            | Some _ as v -> v
+            | None -> find_resume rest)
+      in
+      find_resume (List.rev items)
+
+(* latest_dynamic_tools: first session_meta owns the thread; scan
+   backwards for DynamicToolsUpdated / compacted snapshot belonging to
+   it (no meta = any); fallback meta.dynamic_tools. *)
+let latest_dynamic_tools_full items =
+  let metadata =
+    List.find_map
+      (function R.Item_session_meta line -> Some line.meta | _ -> None)
+      items
+  in
+  let rec scan = function
+    | [] -> None
+    | item :: rest -> (
+        let candidate =
+          match item with
+          | R.Item_dynamic_tools_updated { thread_id; tools } -> Some (thread_id, tools)
+          | R.Item_compacted c ->
+              Option.bind c.resume_metadata (fun m ->
+                  Option.map
+                    (fun d -> (d.snapshot_thread_id, d.snapshot_tools))
+                    (compaction_resume_metadata_full_of_json m).crm_dynamic_tools)
+          | _ -> None
+        in
+        match candidate with
+        | Some (thread_id, tools)
+          when (match metadata with None -> true | Some meta -> meta.id = thread_id) ->
+            Some tools
+        | _ -> scan rest)
+  in
+  match scan (List.rev items) with
+  | Some _ as v -> v
+  | None -> Option.bind metadata (fun meta -> meta.dynamic_tools)
+
+(* latest_disabled_plugin_ids: owned ThreadSettingsApplied snapshot
+   wins; else only the LATEST turn_context (missing field = None, no
+   resurrection from older turns). *)
+let latest_disabled_plugin_ids_full items thread_id =
+  let rec scan_settings = function
+    | [] -> None
+    | R.Item_event_msg { event = Proto.ThreadSettingsApplied_event e; _ } :: _
+      when e.thread_id = Some thread_id ->
+        Some (J.string_list e.thread_settings "disabled_plugin_ids")
+    | _ :: rest -> scan_settings rest
+  in
+  match scan_settings (List.rev items) with
+  | Some _ as v -> v
+  | None ->
+      let rec scan_turn = function
+        | [] -> None
+        | R.Item_turn_context t :: _ -> t.disabled_plugin_ids
+        | _ :: rest -> scan_turn rest
+      in
+      scan_turn (List.rev items)
+
+(* retained_source.rs typed codecs: {id:{message_id,turn_id,role},
+   revision: ResponseItemId, complete}. The early raw [retained_source]
+   view above predates this shape; use these for wire work. *)
+type retained_source_typed = {
+  rst_message_id : string;
+  rst_turn_id : string;
+  rst_role : retained_source_role;
+  rst_revision : response_item_id;
+  rst_complete : bool;
+}
+
+let retained_source_role_of_string = function
+  | "user" -> Some Role_user
+  | "assistant" -> Some Role_assistant
+  | _ -> None
+
+let retained_source_typed_to_json s =
+  J.obj
+    [ ( "id",
+        J.some
+          (J.obj
+             [ ("message_id", J.some (J.String s.rst_message_id));
+               ("turn_id", J.some (J.String s.rst_turn_id));
+               ("role", J.some (J.String (retained_source_role_to_string s.rst_role))) ]) );
+      ("revision", J.some (response_item_id_to_json s.rst_revision));
+      ("complete", J.some (J.Bool s.rst_complete)) ]
+
+let retained_source_typed_of_json j =
+  match J.find "id" j with
+  | Some (J.Object _ as id) -> (
+      match
+        ( J.opt_string id "message_id",
+          J.opt_string id "turn_id",
+          Option.bind (J.opt_string id "role") retained_source_role_of_string,
+          Option.bind (J.find "revision" j) response_item_id_of_json )
+      with
+      | Some message_id, Some turn_id, Some role, Some revision ->
+          Some
+            { rst_message_id = message_id;
+              rst_turn_id = turn_id;
+              rst_role = role;
+              rst_revision = revision;
+              rst_complete = J.bool_or j "complete" false }
+      | _ -> None)
+  | _ -> None
+
+let retained_source_full_of_typed s =
+  { source_message_id = s.rst_message_id;
+    source_turn_id = s.rst_turn_id;
+    source_role = s.rst_role;
+    source_revision = response_item_id_as_str s.rst_revision;
+    source_complete = s.rst_complete }
+
+(* sender_user_messages.rs codecs (bound = sender_messages_bound,
+   MAX_ID_BYTES 128 floor-char-boundary on both receiver ids). *)
+let sender_user_messages_max_id_bytes = 128
+
+let sender_user_messages_of_json j =
+  { receiver_turn_id = Option.value (J.opt_string j "receiver_turn_id") ~default:"";
+    receiver_message_id =
+      Option.value (J.opt_string j "receiver_message_id") ~default:"";
+    sender_text = Option.value (J.opt_string j "text") ~default:"" }
+
+(* guardian_history.rs: GuardianRetainedOmissions {user_instructions,
+   assistant_context} (both default false, always serialized);
+   GuardianHistoryCheckpoint = seq of Entry {flattened ItemPayload,
+   guardian_metadata?} where ItemPayload = item fields + id_allocation?. *)
+type guardian_retained_omissions = {
+  omissions_user_instructions : bool;
+  omissions_assistant_context : bool;
+}
+
+let guardian_retained_omissions_default =
+  { omissions_user_instructions = false; omissions_assistant_context = false }
+
+let guardian_retained_omissions_to_json o =
+  J.obj
+    [ ("user_instructions", J.some (J.Bool o.omissions_user_instructions));
+      ("assistant_context", J.some (J.Bool o.omissions_assistant_context)) ]
+
+let guardian_retained_omissions_of_json j =
+  { omissions_user_instructions = J.bool_or j "user_instructions" false;
+    omissions_assistant_context = J.bool_or j "assistant_context" false }
+
+type guardian_history_entry = {
+  gh_item : Models.response_item;
+  gh_id_allocation : response_item_id_allocation option;
+  gh_metadata : J.t option; (* CodexHarnessMetadata raw *)
+}
+
+let guardian_history_entry_to_json e =
+  match Models.response_item_to_json e.gh_item with
+  | J.Object fields ->
+      J.Object
+        (fields
+        @ (match e.gh_id_allocation with
+           | Some a -> [ ("id_allocation", allocation_to_json a) ]
+           | None -> [])
+        @ (match e.gh_metadata with
+           | Some m -> [ ("guardian_metadata", m) ]
+           | None -> []))
+  | other -> other
+
+let guardian_history_entry_of_json j =
+  match j with
+  | J.Object fields ->
+      let metadata = List.assoc_opt "guardian_metadata" fields in
+      let allocation =
+        Option.bind (List.assoc_opt "id_allocation" fields) allocation_of_json
+      in
+      let item_fields =
+        List.filter
+          (fun (k, _) -> k <> "guardian_metadata" && k <> "id_allocation")
+          fields
+      in
+      (match Models.response_item_of_json (J.Object item_fields) with
+       | Ok item ->
+           Ok
+             { gh_item = item; gh_id_allocation = allocation; gh_metadata = metadata }
+       | Error e -> Error e)
+  | _ -> Error "guardian_history entry: expected object"
+
+let guardian_history_checkpoint_to_json entries =
+  J.Array (List.map guardian_history_entry_to_json entries)
+
+let guardian_history_checkpoint_of_json = function
+  | J.Array xs -> Models.map_result guardian_history_entry_of_json xs
+  | _ -> Error "guardian_history: expected array"
+
+(* compaction_checkpoint.rs: latest opaque checkpoint + producer hash.
+   Malformed checkpoints stay visible (latest returns them; is_usable
+   is the gate), so consumers cannot fall back to an older grant. *)
+type compaction_checkpoint_typed = {
+  checkpoint_item : Models.response_item;
+  checkpoint_model_hash : string option;
+}
+
+let compaction_checkpoint_from_item item model_hash =
+  match item with
+  | Models.Compaction _ | Models.Context_compaction _ ->
+      Some { checkpoint_item = item; checkpoint_model_hash = model_hash }
+  | _ -> None
+
+let compaction_checkpoint_is_usable c =
+  match c.checkpoint_item with
+  | Models.Compaction { id = Some _; encrypted_content; _ } ->
+      encrypted_content <> ""
+  | Models.Context_compaction { id = Some _; encrypted_content = Some content; _ } ->
+      content <> ""
+  | _ -> false
+
+let compaction_checkpoint_is_compatible_with c reviewer_model_hash =
+  match (c.checkpoint_model_hash, reviewer_model_hash) with
+  | Some producer, Some reviewer -> producer <> "" && producer = reviewer
+  | _ -> false
+
+(* latest over (item, metadata) envelopes, scanning backwards;
+   model_hash = metadata.compaction_model_hash. *)
+let compaction_checkpoint_latest envelopes =
+  let rec scan = function
+    | [] -> None
+    | (item, metadata) :: rest -> (
+        let model_hash =
+          Option.bind metadata (fun m -> J.opt_string m "compaction_model_hash")
+        in
+        match compaction_checkpoint_from_item item model_hash with
+        | Some _ as v -> v
+        | None -> scan rest)
+  in
+  scan (List.rev envelopes)
+
+let compaction_checkpoint_latest_in_rollout items =
+  compaction_checkpoint_latest
+    (List.filter_map
+       (function
+         | R.Item_response_item { item; metadata } -> Some (item, metadata)
+         | _ -> None)
+       items)
+
+(* RetainedContextEvent wire (tag="type", snake_case):
+   accepted_file_audio {evidence:{turn_id,model,provider,file_ids[]}},
+   verified_answer {flattened answer, acceptance_order?},
+   delivered_assistant_message {flattened message, acceptance_order,
+   retained_source?} -- but on the rollout wire a delivered message is
+   rewritten as a ResponseItem (rollout_payload.rs), see below. *)
+let retained_event_typed_to_json = function
+  | Event_accepted_file_audio evidence ->
+      J.obj
+        [ ("type", J.some (J.String "accepted_file_audio"));
+          ("evidence", J.some (accepted_file_audio_to_json evidence)) ]
+  | Event_verified_answer { answer; acceptance_order } -> (
+      match verified_answer_to_json answer with
+      | J.Object fields ->
+          J.Object
+            (("type", J.String "verified_answer") :: fields
+            @ (match acceptance_order with
+               | Some o -> [ ("acceptance_order", J.int64 o) ]
+               | None -> []))
+      | other -> other)
+  | Event_delivered_assistant_message { message; acceptance_order; retained_source } -> (
+      match retained_user_message_to_json message with
+      | J.Object fields ->
+          J.Object
+            (("type", J.String "delivered_assistant_message") :: fields
+            @ [ ("acceptance_order", J.int64 acceptance_order) ]
+            @ (match retained_source with
+               | Some s ->
+                   [ ( "retained_source",
+                       retained_source_typed_to_json
+                         { rst_message_id = s.source_message_id;
+                           rst_turn_id = s.source_turn_id;
+                           rst_role = s.source_role;
+                           rst_revision = Item_id_text s.source_revision;
+                           rst_complete = s.source_complete } ) ]
+               | None -> []))
+      | other -> other)
+
+let retained_event_typed_of_json j =
+  match J.opt_string j "type" with
+  | Some "accepted_file_audio" -> (
+      match J.find "evidence" j with
+      | Some (J.Object _ as e) ->
+          Ok
+            (Event_accepted_file_audio
+               { afa_turn_id = Option.value (J.opt_string e "turn_id") ~default:"";
+                 afa_model = Option.value (J.opt_string e "model") ~default:"";
+                 afa_provider = Option.value (J.opt_string e "provider") ~default:"";
+                 afa_file_ids =
+                   List.sort_uniq String.compare (J.string_list e "file_ids") })
+      | _ -> Error "accepted_file_audio: missing evidence")
+  | Some "verified_answer" ->
+      Ok
+        (Event_verified_answer
+           { answer = verified_answer_of_json j;
+             acceptance_order = J.opt_int64 j "acceptance_order" })
+  | Some "delivered_assistant_message" ->
+      Ok
+        (Event_delivered_assistant_message
+           { message = retained_user_message_of_json j;
+             acceptance_order =
+               Option.value (J.opt_int64 j "acceptance_order") ~default:0L;
+             retained_source =
+               Option.bind
+                 (Option.bind (J.find "retained_source" j)
+                    retained_source_typed_of_json)
+                 (fun s -> Some (retained_source_full_of_typed s)) })
+  | Some other -> Error ("unknown variant `" ^ other ^ "` for RetainedContextEvent")
+  | None -> Error "RetainedContextEvent: missing field `type`"
+
+(* rollout_payload.rs delivered-message rewrite: complete text stays,
+   incomplete becomes the unavailable notice; the original incomplete
+   text rides in metadata.delivered_assistant_message marker. *)
+let code_mode_delivery_complete = "codex:code-mode-delivery:v1:complete"
+let code_mode_delivery_incomplete_prefix = "codex:code-mode-delivery:v1:incomplete:"
+
+let code_mode_delivery_unavailable =
+  "The content of a confirmed assistant message is unavailable. Do not infer \
+   what was asked or authorized."
+
+let delivered_assistant_message_to_rollout_item message acceptance_order
+    retained_source =
+  let text =
+    if message.rum_complete then message.rum_text else code_mode_delivery_unavailable
+  in
+  let marker =
+    if message.rum_complete then code_mode_delivery_complete
+    else code_mode_delivery_incomplete_prefix ^ message.rum_text
+  in
+  let item =
+    Models.Message
+      { encrypted_content = None;
+        status = None;
+        id = message.rum_message_id;
+        role = "assistant";
+        content =
+          [ Models.Output_text { text; annotations = None; logprobs = None } ];
+        phase = None;
+        passthrough =
+          Some
+            { Models.passthrough_default with
+              Models.pt_turn_id = Some message.rum_turn_id } }
+  in
+  let metadata =
+    J.obj
+      [ ( "retained_source",
+          J.opt
+            (fun s ->
+              retained_source_typed_to_json
+                { rst_message_id = s.source_message_id;
+                  rst_turn_id = s.source_turn_id;
+                  rst_role = s.source_role;
+                  rst_revision = Item_id_text s.source_revision;
+                  rst_complete = s.source_complete })
+            retained_source );
+        ("delivered_assistant_message", J.some (J.String marker));
+        ("user_input_order", J.some (J.int64 acceptance_order)) ]
+  in
+  R.Item_response_item { item; metadata = Some metadata }
+
+(* Inverse: recognize the rewrite on decode. All guards must hold:
+   assistant message, single output_text, passthrough turn_id,
+   metadata user_input_order + delivered marker. *)
+let delivered_assistant_message_of_rollout_item = function
+  | R.Item_response_item
+      { item =
+          Models.Message
+            { id; role = "assistant";
+              content = [ Models.Output_text { text; _ } ];
+              passthrough = Some passthrough; _ };
+        metadata = Some metadata } -> (
+      match
+        ( passthrough.Models.pt_turn_id,
+          J.opt_int64 metadata "user_input_order",
+          J.opt_string metadata "delivered_assistant_message" )
+      with
+      | Some turn_id, Some acceptance_order, Some marker ->
+          let decoded =
+            if marker = code_mode_delivery_complete then Some (text, true)
+            else if
+              String.length marker
+              >= String.length code_mode_delivery_incomplete_prefix
+              && String.sub marker 0
+                   (String.length code_mode_delivery_incomplete_prefix)
+                 = code_mode_delivery_incomplete_prefix
+            then
+              Some
+                ( String.sub marker
+                    (String.length code_mode_delivery_incomplete_prefix)
+                    (String.length marker
+                    - String.length code_mode_delivery_incomplete_prefix),
+                  false )
+            else None
+          in
+          Option.map
+            (fun (text, complete) ->
+              Event_delivered_assistant_message
+                { message =
+                    { rum_turn_id = turn_id;
+                      rum_message_id = id;
+                      rum_text = text;
+                      rum_complete = complete;
+                      rum_origin = Origin_user;
+                      rum_phase = None };
+                  acceptance_order;
+                  retained_source =
+                    Option.bind
+                      (Option.bind (J.find "retained_source" metadata)
+                         retained_source_typed_of_json)
+                      (fun s -> Some (retained_source_full_of_typed s)) })
+            decoded
+      | _ -> None)
+  | _ -> None
+
+(* retained_assistant_messages.rs *)
+let rc_has_omitted_assistant_messages ctx =
+  ctx.rc_assistant_messages_incomplete
+  || List.exists (fun e -> not e.ord_value.rum_complete) ctx.rc_assistant_messages
+
+(* record_assistant_message: bound first; Local(None) unsequenced sources
+   are left to legacy selection (no omission recorded). A retained
+   identical entry is a duplicate; a changed one replaces in place at a
+   fresh order. Empty complete messages record nothing but still consume
+   the duplicate-removal/order path upstream. [next_revision] mints the
+   retained revision (ThreadContextIds::next_item "retained") and is
+   only called when the message has an id. *)
+let rc_record_assistant_message ctx ~next_revision message source =
+  let message = retained_message_bound (rc_assistant_record_bytes ctx) message in
+  match source with
+  | Source_local None -> (ctx, None)
+  | _ ->
+      let empty = message.rum_complete && message.rum_text = "" in
+      let inherited = source = Source_inherited in
+      let previous =
+        List.find_opt
+          (fun e ->
+            message.rum_message_id <> None
+            && e.ord_value.rum_message_id = message.rum_message_id)
+          ctx.rc_assistant_messages
+      in
+      (match previous with
+       | Some e
+         when e.ord_value = message && e.ord_inherited = inherited && not empty ->
+           (ctx, ordered_source Role_assistant e)
+       | _ ->
+           let ctx =
+             match previous with
+             | None -> ctx
+             | Some e ->
+                 { ctx with
+                   rc_assistant_messages =
+                     List.filter (fun x -> x != e) ctx.rc_assistant_messages }
+           in
+           let ctx, order =
+             if inherited then (ctx, rc_next_inherited_order ctx)
+             else rc_record_order ctx (retained_source_acceptance_order source)
+           in
+           if empty then (ctx, None)
+           else
+             let revision =
+               match message.rum_message_id with
+               | Some _ -> Some (next_revision ())
+               | None -> None
+             in
+             let entry =
+               { ord_revision = revision;
+                 ord_inherited = inherited;
+                 ord_order = order;
+                 ord_value = message }
+             in
+             let ctx =
+               { ctx with
+                 rc_assistant_messages = ctx.rc_assistant_messages @ [ entry ] }
+             in
+             (rc_bound_assistant_family ctx, ordered_source Role_assistant entry))
+
+(* reconciled_retained_context.rs: read-only recovery. Recovered live
+   user messages supplement (never clear) the checkpoint's missing
+   record; heartbeat versions coalesce after ordering, per scope
+   (inherited vs local); latest input turn tracked independently. *)
+type reconciled_retained_context = {
+  reconciled_base : retained_context option;
+  reconciled_recovered : (retained_context_order * retained_user_message) list;
+  reconciled_latest_user_turn_id : string option;
+  reconciled_missing_user_messages : bool;
+}
+
+let same_user_message_source retained candidate =
+  match retained.rum_message_id with
+  | Some id -> candidate.rum_message_id = Some id
+  | None ->
+      candidate.rum_turn_id = retained.rum_turn_id
+      && candidate.rum_text = retained.rum_text
+
+let reconciled_retained_context_new base live_messages =
+  let missing =
+    ref
+      (match base with
+       | None -> true
+       | Some ctx -> rc_has_missing_user_messages ctx)
+  in
+  let retained_entries =
+    match base with None -> [] | Some ctx -> rc_ordered_entries ctx
+  in
+  let latest_user_input =
+    ref
+      (List.find_map
+         (function
+           | order, Entry_user_message m -> Some (order, m.rum_turn_id)
+           | _ -> None)
+         (List.rev retained_entries))
+  in
+  let recover =
+    match base with None -> true | Some ctx -> not (rc_user_messages_complete ctx)
+  in
+  let matched = ref [] in
+  let used_orders = ref (List.map fst retained_entries) in
+  let recovered = ref [] in
+  List.iter
+    (fun (order, message) ->
+      (match order with
+       | Some o ->
+           let o = Order_local o in
+           (match !latest_user_input with
+            | None -> latest_user_input := Some (o, message.rum_turn_id)
+            | Some (latest, _) ->
+                if compare_retained_order o latest > 0 then
+                  latest_user_input := Some (o, message.rum_turn_id))
+       | None -> ());
+      if recover then begin
+        let already =
+          List.exists
+            (fun (index, (_, entry)) ->
+              match entry with
+              | Entry_user_message retained ->
+                  same_user_message_source retained message
+                  && not (List.mem index !matched)
+                  && (matched := index :: !matched; true)
+              | _ -> false)
+            (List.mapi (fun i e -> (i, e)) retained_entries)
+        in
+        if not already then
+          match order with
+          | Some o when not (List.mem (Order_local o) !used_orders) ->
+              used_orders := Order_local o :: !used_orders;
+              recovered := (Order_local o, message) :: !recovered
+          | _ -> missing := true
+      end)
+    live_messages;
+  { reconciled_base = base;
+    reconciled_recovered = List.rev !recovered;
+    reconciled_latest_user_turn_id =
+      Option.map snd !latest_user_input;
+    reconciled_missing_user_messages = !missing }
+
+let reconciled_ordered_entries r =
+  let entries =
+    (match r.reconciled_base with
+     | None -> []
+     | Some ctx -> rc_ordered_entries ctx)
+    @ List.map
+        (fun (order, m) -> (order, Entry_user_message m))
+        r.reconciled_recovered
+  in
+  let entries =
+    List.stable_sort
+      (fun (a, _) (b, _) -> compare_retained_order a b)
+      entries
+  in
+  (* heartbeat coalescing: within one scope (inherited/local run), a
+     heartbeat whose automation_id+instructions repeat the last seen
+     version is dropped; unparseable heartbeat text clears versions. *)
+  let versions = ref [] in
+  let previous_scope = ref None in
+  List.filter
+    (fun (order, entry) ->
+      let inherited =
+        match order with Order_inherited _ -> true | Order_local _ -> false
+      in
+      if !previous_scope <> Some inherited then begin
+        versions := [];
+        previous_scope := Some inherited
+      end;
+      match entry with
+      | Entry_user_message message when message.rum_origin = Origin_heartbeat -> (
+          match heartbeat_parse message.rum_text with
+          | None ->
+              versions := [];
+              true
+          | Some hb ->
+              let previous = List.assoc_opt hb.automation_id !versions in
+              versions :=
+                (hb.automation_id, hb.instructions)
+                :: List.remove_assoc hb.automation_id !versions;
+              previous <> Some hb.instructions)
+      | _ -> true)
+    entries
+
+let reconciled_unmatched_user_messages r messages =
+  let sources =
+    List.filter_map
+      (function _, Entry_user_message m -> Some m | _ -> None)
+      (reconciled_ordered_entries r)
+  in
+  List.filter
+    (fun message ->
+      not (List.exists (fun s -> same_user_message_source s message) sources))
+    messages
+
+(* model_id_ordinals.rs full fold. Allocation provenance lives in the
+   sibling id_allocation field (ItemPayload) and in structured
+   revision/retained_source ids; plain strings contribute nothing.
+   The early [next_model_id_ordinals] trailing-digit view is superseded
+   by this fold over wire JSON + typed items. *)
+let allocation_ordinal_of_json j =
+  Option.map (fun a -> a.alloc_model_id.mfi_ordinal) (allocation_of_json j)
+
+let envelope_ordinal_of_json item_json metadata_json =
+  max_opt
+    (Option.bind (J.find "id_allocation" item_json) allocation_ordinal_of_json)
+    (Option.bind metadata_json (fun m ->
+         Option.bind (J.find "retained_source" m) (fun s ->
+             Option.bind (J.find "revision" s) (fun rev ->
+                 Option.bind (response_item_id_of_json rev) item_ordinal))))
+
+let retained_context_max_source_ordinal_of_json j =
+  let entries key =
+    List.filter_map
+      (fun e ->
+        Option.bind (J.find "revision" e) (fun rev ->
+            Option.bind (response_item_id_of_json rev) item_ordinal))
+      (J.array_or j key)
+  in
+  List.fold_left
+    (fun acc v -> max_opt acc (Some v))
+    None
+    (entries "user_messages" @ entries "assistant_messages")
+
+let window_ordinal_of_json j =
+  Option.bind (context_window_id_of_json j) (fun w ->
+      Option.map (fun id -> id.mfi_ordinal) (context_window_id_allocation w))
+
+let next_model_id_ordinals_full items =
+  let item = ref None and window = ref None in
+  let bump r v = r := max_opt !r v in
+  List.iter
+    (function
+      | R.Item_session_meta line ->
+          (* context_window.window_id may be a Generated object; the
+             typed session_meta flattens it to a string, so recover the
+             ordinal from the serialized meta when present. *)
+          bump window
+            (match line.meta.context_window with
+             | Some wid -> window_ordinal_of_json (J.String wid)
+             | None -> None)
+      | R.Item_compacted c ->
+          (match c.resume_metadata with
+           | Some m ->
+               bump item
+                 (match
+                    (compaction_resume_metadata_full_of_json m)
+                      .crm_next_item_ordinal
+                  with
+                  | Some n when n > 0L -> Some (Int64.sub n 1L)
+                  | _ -> None)
+           | None -> ());
+          let replacement =
+            match c.replacement_history with None -> [] | Some xs -> xs
+          in
+          let replacement_metadata =
+            match c.replacement_history_metadata with
+            | None -> List.map (fun _ -> None) replacement
+            | Some xs -> List.map (fun x -> Some x) xs
+          in
+          List.iter2
+            (fun ri meta ->
+              bump item
+                (envelope_ordinal_of_json (Models.response_item_to_json ri) meta))
+            replacement
+            (replacement_metadata
+            @ List.init
+                (max 0 (List.length replacement - List.length replacement_metadata))
+                (fun _ -> None));
+          (match c.guardian_history with
+           | Some (J.Array entries) ->
+               List.iter
+                 (fun e ->
+                   bump item
+                     (envelope_ordinal_of_json e (J.find "guardian_metadata" e)))
+                 entries
+           | _ -> ());
+          (match c.retained_context with
+           | Some rc -> bump item (retained_context_max_source_ordinal_of_json rc)
+           | None -> ());
+          bump window
+            (match c.window_id with
+             | Some wid -> window_ordinal_of_json (J.String wid)
+             | None -> None)
+      | R.Item_response_item { item = ri; metadata } ->
+          bump item
+            (envelope_ordinal_of_json (Models.response_item_to_json ri) metadata)
+      | R.Item_inter_agent_communication comm ->
+          bump item
+            (Option.bind comm.id (fun id ->
+                 item_ordinal (Item_id_text id)))
+      | R.Item_retained_context payload -> (
+          match retained_event_typed_of_json payload with
+          | Ok
+              (Event_delivered_assistant_message
+                 { retained_source = Some src; _ }) ->
+              bump item (item_ordinal (Item_id_text src.source_revision))
+          | _ -> ())
+      | _ -> ())
+    items;
+  let next = function None -> 0L | Some v -> Int64.add v 1L (* wrapping *) in
+  (next !item, next !window)
+
+(* stamp_item_ordinals: advance the cursor in append order, writing
+   next_item_ordinal into each compacted checkpoint that carries
+   resume_metadata (only when the cursor is nonzero). *)
+let stamp_item_ordinals_full next items =
+  let cursor = ref next in
+  let items =
+    List.map
+      (fun item ->
+        cursor := max !cursor (fst (next_model_id_ordinals_full [ item ]));
+        match item with
+        | R.Item_compacted c when c.resume_metadata <> None && !cursor <> 0L ->
+            let metadata =
+              match c.resume_metadata with
+              | Some (J.Object fields) ->
+                  let fields =
+                    List.filter (fun (k, _) -> k <> "next_item_ordinal") fields
+                  in
+                  J.Object (("next_item_ordinal", J.int64 !cursor) :: fields)
+              | Some other -> other
+              | None -> J.Null
+            in
+            R.Item_compacted { c with resume_metadata = Some metadata }
+        | other -> other)
+      items
+  in
+  (!cursor, items)
+
+(* initial_context_ids.rs: a resumed thread already owns its window --
+   scan backwards for the latest compacted window_id (validated) or the
+   session_meta of THIS conversation carrying context_window; forked/
+   new/cleared allocate a fresh UUIDv7 window. context_ids_from_rollout
+   upstream ignores records (Uuid allocator); kept as the allocator
+   surface above. *)
+let resumed_window_id items conversation_id =
+  let rec scan = function
+    | [] -> None
+    | R.Item_compacted c :: rest -> (
+        match
+          Option.bind c.window_id (fun wid ->
+              context_window_id_validated (Window_text wid))
+        with
+        | Some _ as v -> v
+        | None -> scan rest)
+    | R.Item_session_meta line :: rest when line.meta.id = conversation_id -> (
+        match
+          Option.bind line.meta.context_window (fun wid ->
+              context_window_id_validated (Window_text wid))
+        with
+        | Some _ as v -> v
+        | None -> scan rest)
+    | _ :: rest -> scan rest
+  in
+  scan (List.rev items)
+
+let initialize_context_ids ~resumed =
+  match resumed with
+  | Some (items, conversation_id) -> (
+      match resumed_window_id items conversation_id with
+      | Some window -> window
+      | None -> thread_context_ids_next_window ())
+  | None -> thread_context_ids_next_window ()

@@ -315,3 +315,88 @@ CodexErr payload taxonomy; compression true async concurrency
 connector table approximated by name; PersistentCostBudget number
 fields typed as source text. None verified beyond compile sanity
 (hard rule until 2026-12-24 07:36 CST).
+
+## Precision round (T2 long tail, 2026-12-23; history/rollout/state)
+
++2,981 insertions / -206 across 3 files; protocol library
+17,983 -> 20,758 lines .ml. `dune build -j 2
+occx/lib/protocol/codex_protocol.cma` OK (only sanity run, per hard
+rule; no tests, no network, no debugging).
+
+Cleared registered precision items:
+- history: ModelFacingId/ResponseItemId allocation codecs (untagged
+  Text|Generated, sibling id_allocation wire shape, with_generation_
+  prefix, admitted-input namespace), ContextWindowId (Text UUIDv7
+  parse/validated, Generated salt=window allocation), ThreadContextIds
+  Uuid allocator + request_ids UUIDv5 (SHA-1 engine carried from ococ
+  lib/project_id.ml), CompactionResumeMetadata full typed shape with
+  verbatim skip rules (spawn grant/dynamic-tools snapshot/previous
+  turn settings/rejected audio BTreeSet), resume/multi_agent_version_
+  from_items fold order, latest_dynamic_tools (owned snapshot scan +
+  meta fallback) and latest_disabled_plugin_ids (owned settings >
+  latest turn_context only), RetainedSource typed codecs
+  {id:{message_id,turn_id,role},revision,complete} (+ early raw view
+  fixed to nested role / Generated revision), SenderUserMessages
+  codecs, GuardianRetainedOmissions + GuardianHistoryCheckpoint
+  envelope codecs (flattened ItemPayload + guardian_metadata),
+  CompactionCheckpoint latest/from_item/is_usable/is_compatible
+  (malformed stays visible), RetainedContextEvent typed wire codecs +
+  delivered-assistant rollout rewrite/inverse (code-mode markers,
+  unavailable notice), record_assistant_message full dedupe/empty/
+  inherited semantics + has_omitted_assistant_messages,
+  ReconciledRetainedContext (recovery, missing record never cleared,
+  heartbeat coalescing per scope, latest turn, unmatched filter),
+  next_model_id_ordinals full fold (allocation provenance only --
+  trailing-digit heuristic superseded; session_meta/compacted window,
+  replacement+guardian envelopes, retained max_source_ordinal,
+  inter-agent, wrapping) + stamp_item_ordinals writing
+  next_item_ordinal, initial_context_ids resumed-window scan.
+- rollout images: ImageRepresentation accepts/inline_parts/fallback
+  (unavailable PNG data URL verbatim), valid_digest/valid_image_mime,
+  Image envelope {pointer?,digest,prefix,dimensions?} + token/parse
+  ("invalid rollout image reference"), typed-slot traversal by shape
+  (response/compacted replacement+guardian/event/turn-item slots,
+  image_replay_sources ReplaySource), encode (reference/fallback
+  slots -> envelope + fallback, unparseable kept), decode (discard
+  untrusted first, pointer resolves only against typed slots),
+  UnavailableRolloutImages replace_in_rollout (annotated user-message
+  rewrite with kinds/metadata, function/turn/dynamic placeholders,
+  base64 -> "", replay-source retain, user-event images/details/order
+  retain + unavailable notice).
+- state memories: upstream SQL verbatim -- job kinds
+  memory_stage1/memory_consolidate_global (was stage1/phase2_global),
+  status done/error, claim upsert guards (running cap, lease/retry/
+  retry-remaining with watermark-advance reset, precise skip
+  outcomes), stage1 succeeded/no-output/failed, enqueue watermark
+  upsert (+1 when not advancing), phase2 claim (retry/cooldown 6h/
+  running), heartbeat, succeeded selection snapshot rewrite +
+  consolidation_progress, failed/if_unowned, list_for_global (blank
+  filter + enabled-thread hydration, limit after filter), prune
+  (unselected, coalesce recency, stalest first), phase2 input
+  selection (usage ranking, 512 paging, exact snapshot re-fetch,
+  thread_id ASC), polluted = threads.memory_mode update in state DB
+  + conditional enqueue, delete_thread_memory, startup claim scan
+  (archived/preview/memory_mode/age+idle window/allowed sources),
+  record usage count, clear (consolidation_progress reset),
+  memory_versions v1/v2 isolation (clear/delete cover existing v2
+  only) + memory_readiness max_consolidated_thread_count.
+  Stage1Output gained rollout_path/cwd/git_branch hydration.
+  NOTE: memories function signatures changed to upstream shapes
+  (outcome variants, bool/count returns); no in-repo callers outside
+  this directory at transcription time.
+
+Reuse (iron rule): SHA-1 engine from ococ lib/project_id.ml, UUIDv7
+from Codex_ids, sqlite3-CLI child + hex literals as before; all
+surfaces re-transcribed from upstream; no dune dependency on ococ.
+
+Remaining long tail: nested EventMsg payload structs/enums still J.t
+in named fields; permissions Windows convention/glob + enforcement
+projection + symlink canonicalization depth; items/display full
+rendering; error.rs full CodexErr payload taxonomy; compression true
+async concurrency; guardian node-repl connector table approximated
+by name; PersistentCostBudget number fields as source text;
+session_meta/compacted window_id typed fields still flatten Generated
+window ids to strings (allocation ordinal recoverable only from raw
+JSON, noted in codex_history); retained ord_revision string likewise.
+None verified beyond compile sanity (hard rule until
+2026-12-24 07:36 CST).

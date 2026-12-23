@@ -45,7 +45,7 @@ let guardian_thread_preview = "Approval review"
 let max_queue_items = 100 (* state/src/lib.rs MAX_QUEUE_ITEMS *)
 
 type db_kind =
-  | Db_state | Db_logs | Db_goals | Db_memories | Db_queue
+  | Db_state | Db_logs | Db_goals | Db_memories | Db_memories_v2 | Db_queue
   | Db_thread_history | Db_rollout_images
 
 let db_filename = function
@@ -53,6 +53,7 @@ let db_filename = function
   | Db_logs -> logs_db_filename
   | Db_goals -> goals_db_filename
   | Db_memories -> memories_db_filename
+  | Db_memories_v2 -> memories_v2_db_filename
   | Db_queue -> queue_db_filename
   | Db_thread_history -> thread_history_db_filename
   | Db_rollout_images -> rollout_images_db_filename
@@ -62,6 +63,7 @@ let db_migrations = function
   | Db_logs -> M.logs_migrations
   | Db_goals -> M.goals_migrations
   | Db_memories -> M.memories_migrations
+  | Db_memories_v2 -> M.memories_migrations (* same migrator, sqlite.rs MEMORIES_V2_DB *)
   | Db_queue -> M.queue_migrations
   | Db_thread_history -> M.thread_history_migrations
   | Db_rollout_images -> M.rollout_images_migrations
@@ -2283,18 +2285,185 @@ let log_sink_flush ~codex_home q =
 
 let log_sink_has_write_failure q = q.write_failed
 
-(* ---- memories (runtime/memories.rs, model/memories.rs) ---- *)
+(* ---- memories (runtime/memories.rs + model/memories.rs, precision
+   round: upstream SQL semantics verbatim -- job kinds
+   memory_stage1/memory_consolidate_global, status done/error,
+   phase2 selection ranking/paging/snapshot rewrite, polluted =
+   threads.memory_mode update in the STATE db, claim upsert guards).
+   Engine: sqlite3 CLI child as above; changes() read in the same
+   invocation for rows_affected. Cross-DB hydration (enabled thread
+   rollout_path/cwd/git_branch) reads the state DB, as upstream's
+   two pools do. ---- *)
+let job_kind_memory_stage1 = "memory_stage1"
+let job_kind_memory_consolidate_global = "memory_consolidate_global"
+let memory_consolidation_job_key = "global"
+let phase2_success_cooldown_seconds = 6 * 60 * 60
+let phase2_input_selection_page_size = 512
+let memories_default_retry_remaining = 3
+
+(* legacy aliases (round-2 names) *)
+let job_kind_stage1 = job_kind_memory_stage1
+let job_kind_phase2 = job_kind_memory_consolidate_global
+
 type stage1_output = {
   s1_thread_id : string;
+  s1_rollout_path : string;
   s1_source_updated_at : int64;
   s1_raw_memory : string;
   s1_rollout_summary : string;
   s1_rollout_slug : string option;
+  s1_cwd : string;
+  s1_git_branch : string option;
   s1_generated_at : int64;
   s1_usage_count : int64 option;
   s1_last_usage : int64 option;
   s1_selected_for_phase2 : bool;
 }
+
+let stage1_output_blank thread_id =
+  { s1_thread_id = thread_id;
+    s1_rollout_path = "";
+    s1_source_updated_at = 0L;
+    s1_raw_memory = "";
+    s1_rollout_summary = "";
+    s1_rollout_slug = None;
+    s1_cwd = "";
+    s1_git_branch = None;
+    s1_generated_at = 0L;
+    s1_usage_count = None;
+    s1_last_usage = None;
+    s1_selected_for_phase2 = false }
+
+(* rows_affected via changes() in the same sqlite3 invocation *)
+let exec_changes db sql =
+  match exec_sql db (sql ^ "\nSELECT changes();") with
+  | Error e -> Error e
+  | Ok out ->
+      let lines =
+        String.split_on_char '\n' out |> List.filter (fun l -> String.trim l <> "")
+      in
+      (match List.rev lines with
+       | last :: _ -> (
+           match int_of_string_opt (String.trim last) with
+           | Some n -> Ok n
+           | None -> Error ("changes(): unparseable output: " ^ out))
+       | [] -> Error "changes(): empty output")
+
+let uuid_v4 () =
+  let b = Codex_ids.random_bytes 16 in
+  Bytes.set b 6 (Char.chr ((Char.code (Bytes.get b 6) land 0x0f) lor 0x40));
+  Bytes.set b 8 (Char.chr ((Char.code (Bytes.get b 8) land 0x3f) lor 0x80));
+  let hex =
+    String.concat ""
+      (List.init 16 (fun i -> Printf.sprintf "%02x" (Char.code (Bytes.get b i))))
+  in
+  Printf.sprintf "%s-%s-%s-%s-%s" (String.sub hex 0 8) (String.sub hex 8 4)
+    (String.sub hex 12 4) (String.sub hex 16 4) (String.sub hex 20 12)
+
+let memories_db ~codex_home = init_db ~codex_home Db_memories
+let state_db_path ~codex_home = init_db ~codex_home Db_state
+
+let enqueue_global_consolidation_sql input_watermark =
+  Printf.sprintf
+    "INSERT INTO jobs (kind, job_key, status, worker_id, ownership_token, \
+     started_at, finished_at, lease_until, retry_at, retry_remaining, \
+     last_error, input_watermark, last_success_watermark) VALUES (%s, %s, \
+     'pending', NULL, NULL, NULL, NULL, NULL, NULL, %d, NULL, %Ld, 0) ON \
+     CONFLICT(kind, job_key) DO UPDATE SET status = CASE WHEN jobs.status = \
+     'running' THEN 'running' ELSE 'pending' END, retry_at = CASE WHEN \
+     jobs.status = 'running' THEN jobs.retry_at ELSE NULL END, \
+     retry_remaining = max(jobs.retry_remaining, excluded.retry_remaining), \
+     input_watermark = CASE WHEN excluded.input_watermark > \
+     COALESCE(jobs.input_watermark, 0) THEN excluded.input_watermark ELSE \
+     COALESCE(jobs.input_watermark, 0) + 1 END;"
+    (sql_text job_kind_memory_consolidate_global)
+    (sql_text memory_consolidation_job_key)
+    memories_default_retry_remaining input_watermark
+
+let enqueue_global_consolidation_in ~codex_home kind ~input_watermark =
+  match init_db ~codex_home kind with
+  | Error e -> Error e
+  | Ok db -> exec_unit db (enqueue_global_consolidation_sql input_watermark)
+
+let enqueue_global_consolidation ~codex_home ~input_watermark =
+  enqueue_global_consolidation_in ~codex_home Db_memories ~input_watermark
+
+let clear_memory_data_in ~codex_home kind =
+  match init_db ~codex_home kind with
+  | Error e -> Error e
+  | Ok db ->
+      exec_unit db
+        (Printf.sprintf
+           "BEGIN IMMEDIATE; UPDATE consolidation_progress SET \
+            max_thread_count = 0; DELETE FROM stage1_outputs; DELETE FROM \
+            jobs WHERE kind = %s OR kind = %s; COMMIT;"
+           (sql_text job_kind_memory_stage1)
+           (sql_text job_kind_memory_consolidate_global))
+
+(* per-id increment; missing rows ignored; returns updated count *)
+let record_stage1_output_usage ~codex_home thread_ids =
+  if thread_ids = [] then Ok 0
+  else
+    match memories_db ~codex_home with
+    | Error e -> Error e
+    | Ok db ->
+        let now = now_secs () in
+        List.fold_left
+          (fun acc thread_id ->
+            match acc with
+            | Error _ -> acc
+            | Ok total -> (
+                match
+                  exec_changes db
+                    (Printf.sprintf
+                       "UPDATE stage1_outputs SET usage_count = \
+                        COALESCE(usage_count, 0) + 1, last_usage = %Ld WHERE \
+                        thread_id = %s;"
+                       now (sql_text thread_id))
+                with
+                | Ok n -> Ok (total + n)
+                | Error e -> Error e))
+          (Ok 0) thread_ids
+
+let stage1_source_needs_update db thread_id source_updated_at =
+  match
+    query_one db [ "source_updated_at" ]
+      (Printf.sprintf "FROM stage1_outputs WHERE thread_id = %s"
+         (sql_text thread_id))
+  with
+  | Error e -> Error e
+  | Ok (Some [ existing ]) when cell_int64 (Some (cell_string existing)) >= source_updated_at ->
+      Ok false
+  | Ok _ -> (
+      match
+        query_one db [ "last_success_watermark" ]
+          (Printf.sprintf "FROM jobs WHERE kind = %s AND job_key = %s"
+             (sql_text job_kind_memory_stage1) (sql_text thread_id))
+      with
+      | Error e -> Error e
+      | Ok (Some [ watermark ]) ->
+          Ok
+            (match cell_int64_opt watermark with
+             | Some w -> w < source_updated_at
+             | None -> true)
+      | Ok _ -> Ok true)
+
+(* enabled_thread_metadata: state DB, memory_mode='enabled' only *)
+let enabled_thread_metadata ~codex_home thread_id =
+  match state_db_path ~codex_home with
+  | Error e -> Error e
+  | Ok db -> (
+      match
+        query_one db [ "rollout_path"; "cwd"; "git_branch" ]
+          (Printf.sprintf
+             "FROM threads WHERE threads.id = %s AND threads.memory_mode = \
+              'enabled'"
+             (sql_text thread_id))
+      with
+      | Error e -> Error e
+      | Ok (Some [ rollout_path; cwd; git_branch ]) ->
+          Ok (Some (cell_string rollout_path, cell_string cwd, git_branch))
+      | Ok _ -> Ok None)
 
 let stage1_columns =
   [ "thread_id"; "source_updated_at"; "raw_memory"; "rollout_summary";
@@ -2304,7 +2473,7 @@ let stage1_columns =
 let stage1_of_row = function
   | [ thread_id; source_updated_at; raw; summary; slug; generated; usage;
       last_usage; selected ] ->
-      { s1_thread_id = cell_string thread_id;
+      { (stage1_output_blank (cell_string thread_id)) with
         s1_source_updated_at = cell_int64 source_updated_at;
         s1_raw_memory = cell_string raw;
         s1_rollout_summary = cell_string summary;
@@ -2315,242 +2484,687 @@ let stage1_of_row = function
         s1_selected_for_phase2 = cell_int64 selected <> 0L }
   | _ -> invalid_arg "stage1_outputs row shape"
 
-let clear_memory_data ~codex_home =
-  with_db ~codex_home Db_memories (fun db ->
-      exec_unit db "DELETE FROM stage1_outputs; DELETE FROM jobs;")
+let stage1_hydrate ~codex_home output =
+  match enabled_thread_metadata ~codex_home output.s1_thread_id with
+  | Error e -> Error e
+  | Ok None -> Ok None
+  | Ok (Some (rollout_path, cwd, git_branch)) ->
+      Ok
+        (Some
+           { output with
+             s1_rollout_path = rollout_path;
+             s1_cwd = cwd;
+             s1_git_branch = git_branch })
 
-let record_stage1_output_usage ~codex_home thread_ids =
-  with_db ~codex_home Db_memories (fun db ->
-      exec_unit db
-        (Printf.sprintf
-           "UPDATE stage1_outputs SET usage_count = \
-            COALESCE(usage_count,0)+1, last_usage=%Ld WHERE thread_id IN (%s);"
-           (now_secs ())
-           (String.concat "," (List.map sql_text thread_ids))))
+let delete_thread_memory_in ~codex_home kind thread_id =
+  match init_db ~codex_home kind with
+  | Error e -> Error e
+  | Ok db -> (
+      match
+        query_one db [ "selected_for_phase2" ]
+          (Printf.sprintf "FROM stage1_outputs WHERE thread_id = %s"
+             (sql_text thread_id))
+      with
+      | Error e -> Error e
+      | Ok existing ->
+          let was_selected =
+            match existing with
+            | Some [ v ] -> cell_int64 v <> 0L
+            | _ -> false
+          in
+          (match
+             exec_changes db
+               (Printf.sprintf "DELETE FROM stage1_outputs WHERE thread_id = %s;"
+                  (sql_text thread_id))
+           with
+           | Error e -> Error e
+           | Ok deleted -> (
+               match
+                 exec_unit db
+                   (Printf.sprintf
+                      "DELETE FROM jobs WHERE kind = %s AND job_key = %s;"
+                      (sql_text job_kind_memory_stage1) (sql_text thread_id))
+               with
+               | Error e -> Error e
+               | Ok () ->
+                   if deleted > 0 && was_selected then
+                     enqueue_global_consolidation_in ~codex_home kind
+                       ~input_watermark:(now_secs ())
+                   else Ok ())))
 
+(* most recent non-empty outputs; limit applies AFTER enabled-thread
+   filtering, blank raw+summary rows excluded in SQL *)
 let list_stage1_outputs_for_global ~codex_home ~limit =
-  with_db ~codex_home Db_memories (fun db ->
-      match
-        query db stage1_columns
+  if limit = 0 then Ok []
+  else
+    match memories_db ~codex_home with
+    | Error e -> Error e
+    | Ok db -> (
+        match
+          query db stage1_columns
+            "FROM stage1_outputs AS so WHERE length(trim(so.raw_memory)) > 0 \
+             OR length(trim(so.rollout_summary)) > 0 ORDER BY \
+             so.source_updated_at DESC, so.thread_id DESC"
+        with
+        | Error e -> Error e
+        | Ok rows ->
+            let rec go acc = function
+              | [] -> Ok (List.rev acc)
+              | _ when List.length acc >= limit -> Ok (List.rev acc)
+              | row :: rest -> (
+                  match stage1_hydrate ~codex_home (stage1_of_row row) with
+                  | Error e -> Error e
+                  | Ok None -> go acc rest
+                  | Ok (Some output) -> go (output :: acc) rest)
+            in
+            go [] rows)
+
+(* retention prune: unselected only, recency COALESCE(last_usage,
+   source_updated_at), stalest first, at most [limit] *)
+let prune_stage1_outputs_for_retention ~codex_home ~max_unused_days ~limit =
+  if limit = 0 then Ok 0
+  else
+    match memories_db ~codex_home with
+    | Error e -> Error e
+    | Ok db ->
+        let cutoff =
+          Int64.sub (now_secs ())
+            (Int64.mul (Int64.of_int (max 0 max_unused_days)) 86400L)
+        in
+        exec_changes db
           (Printf.sprintf
-             "FROM stage1_outputs ORDER BY source_updated_at DESC, \
-              thread_id DESC LIMIT %d"
-             limit)
-      with
-      | Ok rows -> Ok (List.map stage1_of_row rows)
-      | Error e -> Error e)
+             "DELETE FROM stage1_outputs WHERE thread_id IN (SELECT \
+              thread_id FROM stage1_outputs WHERE selected_for_phase2 = 0 \
+              AND COALESCE(last_usage, source_updated_at) < %Ld ORDER BY \
+              COALESCE(last_usage, source_updated_at) ASC, \
+              source_updated_at ASC, thread_id ASC LIMIT %d);"
+             cutoff limit)
 
-let prune_stage1_outputs_for_retention ~codex_home ~max_outputs =
-  with_db ~codex_home Db_memories (fun db ->
-      exec_unit db
-        (Printf.sprintf
-           "DELETE FROM stage1_outputs WHERE thread_id NOT IN (SELECT \
-            thread_id FROM stage1_outputs ORDER BY source_updated_at \
-            DESC, thread_id DESC LIMIT %d);"
-           max_outputs))
+(* phase2 input selection: usage-ranked paging over eligible rows,
+   enabled-thread filter, exact (thread_id, source_updated_at)
+   snapshot re-fetch, final thread_id ASC *)
+let get_phase2_input_selection ~codex_home ~limit ~max_unused_days =
+  if limit = 0 then Ok []
+  else
+    match memories_db ~codex_home with
+    | Error e -> Error e
+    | Ok db ->
+        let cutoff =
+          Int64.sub (now_secs ())
+            (Int64.mul (Int64.of_int (max 0 max_unused_days)) 86400L)
+        in
+        let page_size = max 1 (min limit phase2_input_selection_page_size) in
+        let rec page offset selected_keys =
+          if List.length selected_keys >= limit then Ok (List.rev selected_keys)
+          else
+            match
+              query db [ "so.thread_id"; "so.source_updated_at" ]
+                (Printf.sprintf
+                   "FROM stage1_outputs AS so WHERE \
+                    (length(trim(so.raw_memory)) > 0 OR \
+                    length(trim(so.rollout_summary)) > 0) AND ((so.last_usage \
+                    IS NOT NULL AND so.last_usage >= %Ld) OR (so.last_usage \
+                    IS NULL AND so.source_updated_at >= %Ld)) ORDER BY \
+                    COALESCE(so.usage_count, 0) DESC, COALESCE(so.last_usage, \
+                    so.source_updated_at) DESC, so.source_updated_at DESC, \
+                    so.thread_id DESC LIMIT %d OFFSET %d"
+                   cutoff cutoff page_size offset)
+            with
+            | Error e -> Error e
+            | Ok [] -> Ok (List.rev selected_keys)
+            | Ok rows ->
+                let rec take keys = function
+                  | [] -> Ok keys
+                  | _ when List.length keys >= limit -> Ok keys
+                  | [ thread_id; source_updated_at ] :: rest -> (
+                      let thread_id = cell_string thread_id in
+                      match enabled_thread_metadata ~codex_home thread_id with
+                      | Error e -> Error e
+                      | Ok None -> take keys rest
+                      | Ok (Some _) ->
+                          take
+                            ((thread_id, cell_int64 source_updated_at) :: keys)
+                            rest)
+                  | _ :: rest -> take keys rest
+                in
+                (match take selected_keys rows with
+                 | Error e -> Error e
+                 | Ok keys -> page (offset + List.length rows) keys)
+        in
+        (match page 0 [] with
+         | Error e -> Error e
+         | Ok selected_keys ->
+             let rec fetch acc = function
+               | [] -> Ok (List.rev acc)
+               | (thread_id, source_updated_at) :: rest -> (
+                   match
+                     query_one db stage1_columns
+                       (Printf.sprintf
+                          "FROM stage1_outputs AS so WHERE so.thread_id = %s \
+                           AND so.source_updated_at = %Ld"
+                          (sql_text thread_id) source_updated_at)
+                   with
+                   | Error e -> Error e
+                   | Ok None -> fetch acc rest
+                   | Ok (Some row) -> (
+                       match stage1_hydrate ~codex_home (stage1_of_row row) with
+                       | Error e -> Error e
+                       | Ok None -> fetch acc rest
+                       | Ok (Some output) -> fetch (output :: acc) rest))
+             in
+             (match fetch [] selected_keys with
+              | Error e -> Error e
+              | Ok selected ->
+                  Ok
+                    (List.sort
+                       (fun a b -> String.compare a.s1_thread_id b.s1_thread_id)
+                       selected)))
 
-let get_phase2_input_selection ~codex_home ~limit =
-  with_db ~codex_home Db_memories (fun db ->
-      match
-        query db stage1_columns
-          (Printf.sprintf
-             "FROM stage1_outputs WHERE selected_for_phase2=1 ORDER BY \
-              source_updated_at DESC, thread_id DESC LIMIT %d"
-             limit)
-      with
-      | Ok rows -> Ok (List.map stage1_of_row rows)
-      | Error e -> Error e)
-
+(* polluted: threads.memory_mode in the STATE db; enqueue phase2
+   forgetting iff the thread was in the selected baseline *)
 let mark_thread_memory_mode_polluted ~codex_home thread_id =
-  with_db ~codex_home Db_memories (fun db ->
-      exec_unit db
-        ("DELETE FROM stage1_outputs WHERE thread_id=" ^ sql_text thread_id
-         ^ ";"))
+  match memories_db ~codex_home with
+  | Error e -> Error e
+  | Ok db -> (
+      match
+        query_one db [ "selected_for_phase2" ]
+          (Printf.sprintf "FROM stage1_outputs WHERE thread_id = %s"
+             (sql_text thread_id))
+      with
+      | Error e -> Error e
+      | Ok existing -> (
+          let selected =
+            match existing with Some [ v ] -> cell_int64 v | _ -> 0L
+          in
+          match state_db_path ~codex_home with
+          | Error e -> Error e
+          | Ok state_db -> (
+              match
+                exec_changes state_db
+                  (Printf.sprintf
+                     "UPDATE threads SET memory_mode = 'polluted' WHERE id = \
+                      %s AND memory_mode != 'polluted';"
+                     (sql_text thread_id))
+              with
+              | Error e -> Error e
+              | Ok rows ->
+                  if selected <> 0L then
+                    match
+                      enqueue_global_consolidation ~codex_home
+                        ~input_watermark:(now_secs ())
+                    with
+                    | Error e -> Error e
+                    | Ok () -> Ok (rows > 0)
+                  else Ok (rows > 0))))
 
-(* jobs table: stage1 / phase2 claim protocol with lease + retry *)
+type stage1_job_claim_outcome =
+  | Stage1_claimed of { ownership_token : string }
+  | Stage1_skipped_up_to_date
+  | Stage1_skipped_running
+  | Stage1_skipped_retry_backoff
+  | Stage1_skipped_retry_exhausted
+
+type phase2_job_claim_outcome =
+  | Phase2_claimed of { ownership_token : string; input_watermark : int64 }
+  | Phase2_skipped_running
+  | Phase2_skipped_retry_unavailable
+  | Phase2_skipped_cooldown
+
+(* legacy generic outcome kept for round-2 callers *)
 type job_claim_outcome =
   | Claim_acquired of { ownership_token : string }
   | Claim_already_running
   | Claim_retry_later of { retry_at : int64 }
   | Claim_exhausted
 
-let job_kind_stage1 = "stage1"
-let job_kind_phase2 = "phase2_global"
-
-let try_claim_job ~codex_home ~kind ~job_key ~worker_id ~lease_seconds
-    ~retry_remaining =
-  with_db ~codex_home Db_memories (fun db ->
-      let now = now_secs () in
-      let token =
-        Printf.sprintf "%s-%Ld-%d" worker_id now (Unix.getpid ())
-      in
-      match
-        query_one db
-          [ "status"; "lease_until"; "retry_at"; "retry_remaining" ]
-          (Printf.sprintf "FROM jobs WHERE kind=%s AND job_key=%s"
-             (sql_text kind) (sql_text job_key))
-      with
+let try_claim_stage1_job ~codex_home ~thread_id ~worker_id ~source_updated_at
+    ~lease_seconds ~max_running_jobs =
+  match memories_db ~codex_home with
+  | Error e -> Error e
+  | Ok db -> (
+      match stage1_source_needs_update db thread_id source_updated_at with
       | Error e -> Error e
-      | Ok None ->
+      | Ok false -> Ok Stage1_skipped_up_to_date
+      | Ok true ->
+          let now = now_secs () in
+          let lease_until =
+            Int64.add now (Int64.of_int (max 0 lease_seconds))
+          in
+          let token = uuid_v4 () in
           (match
-             exec_unit db
+             exec_changes db
                (Printf.sprintf
                   "INSERT INTO jobs (kind, job_key, status, worker_id, \
-                   ownership_token, started_at, lease_until, \
-                   retry_remaining) VALUES (%s,%s,'running',%s,%s,%Ld,%Ld,%d);"
-                  (sql_text kind) (sql_text job_key) (sql_text worker_id)
-                  (sql_text token) now
-                  (Int64.add now (Int64.of_int lease_seconds))
-                  retry_remaining)
+                   ownership_token, started_at, finished_at, lease_until, \
+                   retry_at, retry_remaining, last_error, input_watermark, \
+                   last_success_watermark) SELECT %s, %s, 'running', %s, %s, \
+                   %Ld, NULL, %Ld, NULL, %d, NULL, %Ld, NULL WHERE (SELECT \
+                   COUNT(*) FROM jobs WHERE kind = %s AND status = 'running' \
+                   AND lease_until IS NOT NULL AND lease_until > %Ld) < %d ON \
+                   CONFLICT(kind, job_key) DO UPDATE SET status = 'running', \
+                   worker_id = excluded.worker_id, ownership_token = \
+                   excluded.ownership_token, started_at = \
+                   excluded.started_at, finished_at = NULL, lease_until = \
+                   excluded.lease_until, retry_at = NULL, retry_remaining = \
+                   CASE WHEN excluded.input_watermark > \
+                   COALESCE(jobs.input_watermark, -1) THEN %d ELSE \
+                   jobs.retry_remaining END, last_error = NULL, \
+                   input_watermark = excluded.input_watermark WHERE \
+                   (jobs.status != 'running' OR jobs.lease_until IS NULL OR \
+                   jobs.lease_until <= excluded.started_at) AND (jobs.retry_at \
+                   IS NULL OR jobs.retry_at <= excluded.started_at OR \
+                   excluded.input_watermark > COALESCE(jobs.input_watermark, \
+                   -1)) AND (jobs.retry_remaining > 0 OR \
+                   excluded.input_watermark > COALESCE(jobs.input_watermark, \
+                   -1)) AND (SELECT COUNT(*) FROM jobs AS running_jobs WHERE \
+                   running_jobs.kind = excluded.kind AND running_jobs.status = \
+                   'running' AND running_jobs.lease_until IS NOT NULL AND \
+                   running_jobs.lease_until > excluded.started_at AND \
+                   running_jobs.job_key != excluded.job_key) < %d;"
+                  (sql_text job_kind_memory_stage1) (sql_text thread_id)
+                  (sql_text worker_id) (sql_text token) now lease_until
+                  memories_default_retry_remaining source_updated_at
+                  (sql_text job_kind_memory_stage1) now max_running_jobs
+                  memories_default_retry_remaining max_running_jobs)
            with
-           | Ok () -> Ok (Claim_acquired { ownership_token = token })
-           | Error e -> Error e)
-      | Ok (Some [ status; lease_until; retry_at; remaining ]) ->
-          let remaining = Int64.to_int (cell_int64 remaining) in
-          if cell_string status = "running"
-             && cell_int64 lease_until > now
-          then Ok Claim_already_running
-          else if cell_int64 retry_at > now then
-            Ok (Claim_retry_later { retry_at = cell_int64 retry_at })
-          else if remaining <= 0 then Ok Claim_exhausted
-          else
-            (match
-               exec_unit db
-                 (Printf.sprintf
-                    "UPDATE jobs SET status='running', worker_id=%s, \
-                     ownership_token=%s, started_at=%Ld, lease_until=%Ld, \
-                     retry_remaining=%d WHERE kind=%s AND job_key=%s;"
-                    (sql_text worker_id) (sql_text token) now
-                    (Int64.add now (Int64.of_int lease_seconds))
-                    (remaining - 1) (sql_text kind) (sql_text job_key))
-             with
-             | Ok () -> Ok (Claim_acquired { ownership_token = token })
-             | Error e -> Error e)
-      | Ok (Some _) -> Error "jobs row shape")
+           | Error e -> Error e
+           | Ok rows when rows > 0 ->
+               Ok (Stage1_claimed { ownership_token = token })
+           | Ok _ -> (
+               match
+                 query_one db
+                   [ "status"; "lease_until"; "retry_at"; "retry_remaining" ]
+                   (Printf.sprintf "FROM jobs WHERE kind = %s AND job_key = %s"
+                      (sql_text job_kind_memory_stage1) (sql_text thread_id))
+               with
+               | Error e -> Error e
+               | Ok (Some [ status; lease_until; retry_at; retry_remaining ]) ->
+                   if cell_int64 retry_remaining <= 0L then
+                     Ok Stage1_skipped_retry_exhausted
+                   else if
+                     match cell_int64_opt retry_at with
+                     | Some t -> t > now
+                     | None -> false
+                   then Ok Stage1_skipped_retry_backoff
+                   else if
+                     cell_string status = "running"
+                     && (match cell_int64_opt lease_until with
+                         | Some t -> t > now
+                         | None -> false)
+                   then Ok Stage1_skipped_running
+                   else Ok Stage1_skipped_running
+               | Ok _ -> Ok Stage1_skipped_running)))
 
-let mark_job_succeeded ~codex_home ~kind ~job_key ~ownership_token
-    ~last_success_watermark =
-  with_db ~codex_home Db_memories (fun db ->
-      exec_unit db
-        (Printf.sprintf
-           "UPDATE jobs SET status='succeeded', finished_at=%Ld, \
-            last_success_watermark=%s, last_error=NULL WHERE kind=%s AND \
-            job_key=%s AND ownership_token=%s;"
-           (now_secs ())
-           (match last_success_watermark with
-            | Some n -> Int64.to_string n
-            | None -> "NULL")
-           (sql_text kind) (sql_text job_key) (sql_text ownership_token)))
-
-let mark_job_failed ~codex_home ~kind ~job_key ~ownership_token ~error
-    ~retry_delay_seconds =
-  with_db ~codex_home Db_memories (fun db ->
-      exec_unit db
-        (Printf.sprintf
-           "UPDATE jobs SET status='failed', finished_at=%Ld, \
-            retry_at=%Ld, last_error=%s WHERE kind=%s AND job_key=%s AND \
-            ownership_token=%s;"
-           (now_secs ())
-           (Int64.add (now_secs ()) (Int64.of_int retry_delay_seconds))
-           (sql_text error) (sql_text kind) (sql_text job_key)
-           (sql_text ownership_token)))
-
-let try_claim_stage1_job ~codex_home ~thread_id ~worker_id =
-  try_claim_job ~codex_home ~kind:job_kind_stage1 ~job_key:thread_id
-    ~worker_id ~lease_seconds:3600 ~retry_remaining:3
+let mark_stage1_job_done_sql thread_id ownership_token =
+  Printf.sprintf
+    "UPDATE jobs SET status = 'done', finished_at = %Ld, lease_until = \
+     NULL, last_error = NULL, last_success_watermark = input_watermark \
+     WHERE kind = %s AND job_key = %s AND status = 'running' AND \
+     ownership_token = %s;"
+    (now_secs ()) (sql_text job_kind_memory_stage1) (sql_text thread_id)
+    (sql_text ownership_token)
 
 let mark_stage1_job_succeeded ~codex_home ~thread_id ~ownership_token output =
-  with_db ~codex_home Db_memories (fun db ->
-      match
-        exec_unit db
-          (Printf.sprintf
-             "INSERT INTO stage1_outputs (thread_id, source_updated_at, \
-              raw_memory, rollout_summary, rollout_slug, generated_at) \
-              VALUES (%s,%Ld,%s,%s,%s,%Ld) ON CONFLICT(thread_id) DO \
-              UPDATE SET source_updated_at=excluded.source_updated_at, \
-              raw_memory=excluded.raw_memory, \
-              rollout_summary=excluded.rollout_summary, \
-              rollout_slug=excluded.rollout_slug, \
-              generated_at=excluded.generated_at;"
-             (sql_text output.s1_thread_id) output.s1_source_updated_at
-             (sql_text output.s1_raw_memory)
-             (sql_text output.s1_rollout_summary)
-             (sql_text_opt output.s1_rollout_slug) output.s1_generated_at)
-      with
+  match memories_db ~codex_home with
+  | Error e -> Error e
+  | Ok db -> (
+      match exec_changes db (mark_stage1_job_done_sql thread_id ownership_token) with
       | Error e -> Error e
-      | Ok () ->
-          mark_job_succeeded ~codex_home ~kind:job_kind_stage1
-            ~job_key:thread_id ~ownership_token
-            ~last_success_watermark:(Some output.s1_source_updated_at))
+      | Ok 0 -> Ok false
+      | Ok _ -> (
+          match
+            exec_unit db
+              (Printf.sprintf
+                 "INSERT INTO stage1_outputs (thread_id, source_updated_at, \
+                  raw_memory, rollout_summary, rollout_slug, generated_at) \
+                  VALUES (%s, %Ld, %s, %s, %s, %Ld) ON CONFLICT(thread_id) \
+                  DO UPDATE SET source_updated_at = \
+                  excluded.source_updated_at, raw_memory = \
+                  excluded.raw_memory, rollout_summary = \
+                  excluded.rollout_summary, rollout_slug = \
+                  excluded.rollout_slug, generated_at = excluded.generated_at \
+                  WHERE excluded.source_updated_at >= \
+                  stage1_outputs.source_updated_at;"
+                 (sql_text thread_id) output.s1_source_updated_at
+                 (sql_text output.s1_raw_memory)
+                 (sql_text output.s1_rollout_summary)
+                 (sql_text_opt output.s1_rollout_slug) (now_secs ()))
+          with
+          | Error e -> Error e
+          | Ok () -> (
+              match
+                enqueue_global_consolidation ~codex_home
+                  ~input_watermark:output.s1_source_updated_at
+              with
+              | Error e -> Error e
+              | Ok () -> Ok true)))
 
-let mark_stage1_job_succeeded_no_output ~codex_home ~thread_id
-    ~ownership_token =
-  mark_job_succeeded ~codex_home ~kind:job_kind_stage1 ~job_key:thread_id
-    ~ownership_token ~last_success_watermark:None
-
-let mark_stage1_job_failed ~codex_home ~thread_id ~ownership_token ~error =
-  mark_job_failed ~codex_home ~kind:job_kind_stage1 ~job_key:thread_id
-    ~ownership_token ~error ~retry_delay_seconds:300
-
-let enqueue_global_consolidation ~codex_home ~input_watermark =
-  with_db ~codex_home Db_memories (fun db ->
-      exec_unit db
-        (Printf.sprintf
-           "INSERT INTO jobs (kind, job_key, status, retry_remaining, \
-            input_watermark) VALUES (%s,'global','pending',3,%Ld) ON \
-            CONFLICT(kind, job_key) DO UPDATE SET \
-            input_watermark=excluded.input_watermark, \
-            status=CASE WHEN jobs.status='running' THEN 'running' ELSE \
-            'pending' END;"
-           (sql_text job_kind_phase2) input_watermark))
-
-let try_claim_global_phase2_job ~codex_home ~worker_id =
-  try_claim_job ~codex_home ~kind:job_kind_phase2 ~job_key:"global"
-    ~worker_id ~lease_seconds:3600 ~retry_remaining:3
-
-let heartbeat_global_phase2_job ~codex_home ~ownership_token =
-  with_db ~codex_home Db_memories (fun db ->
-      exec_unit db
-        (Printf.sprintf
-           "UPDATE jobs SET lease_until=%Ld WHERE kind=%s AND \
-            job_key='global' AND ownership_token=%s;"
-           (Int64.add (now_secs ()) 3600L)
-           (sql_text job_kind_phase2) (sql_text ownership_token)))
-
-let mark_global_phase2_job_succeeded ~codex_home ~ownership_token
-    ~last_success_watermark =
-  mark_job_succeeded ~codex_home ~kind:job_kind_phase2 ~job_key:"global"
-    ~ownership_token ~last_success_watermark:(Some last_success_watermark)
-
-let mark_global_phase2_job_failed ~codex_home ~ownership_token ~error =
-  mark_job_failed ~codex_home ~kind:job_kind_phase2 ~job_key:"global"
-    ~ownership_token ~error ~retry_delay_seconds:300
-
-let claim_stage1_jobs_for_startup ~codex_home ~worker_id ~limit =
-  (* startup: claim pending/expired stage1 jobs up to limit *)
-  with_db ~codex_home Db_memories (fun db ->
-      match
-        query db [ "job_key" ]
-          (Printf.sprintf
-             "FROM jobs WHERE kind=%s AND (status='pending' OR \
-              (status='running' AND lease_until < %Ld)) ORDER BY \
-              job_key LIMIT %d"
-             (sql_text job_kind_stage1) (now_secs ()) limit)
-      with
+let mark_stage1_job_succeeded_no_output ~codex_home ~thread_id ~ownership_token =
+  match memories_db ~codex_home with
+  | Error e -> Error e
+  | Ok db -> (
+      match exec_changes db (mark_stage1_job_done_sql thread_id ownership_token) with
       | Error e -> Error e
-      | Ok rows ->
-          Ok
-            (List.filter_map
-               (function
-                 | [ Some thread_id ] -> (
+      | Ok 0 -> Ok false
+      | Ok _ -> (
+          match
+            query_one db [ "input_watermark" ]
+              (Printf.sprintf
+                 "FROM jobs WHERE kind = %s AND job_key = %s AND \
+                  ownership_token = %s"
+                 (sql_text job_kind_memory_stage1) (sql_text thread_id)
+                 (sql_text ownership_token))
+          with
+          | Error e -> Error e
+          | Ok row ->
+              let source_updated_at =
+                match row with
+                | Some [ v ] -> cell_int64 v
+                | _ -> 0L
+              in
+              (match
+                 exec_changes db
+                   (Printf.sprintf
+                      "DELETE FROM stage1_outputs WHERE thread_id = %s;"
+                      (sql_text thread_id))
+               with
+               | Error e -> Error e
+               | Ok deleted ->
+                   if deleted > 0 then
                      match
-                       try_claim_stage1_job ~codex_home ~thread_id ~worker_id
+                       enqueue_global_consolidation ~codex_home
+                         ~input_watermark:source_updated_at
                      with
-                     | Ok (Claim_acquired { ownership_token }) ->
-                         Some (thread_id, ownership_token)
-                     | _ -> None)
-                 | _ -> None)
-               rows))
+                     | Error e -> Error e
+                     | Ok () -> Ok true
+                   else Ok true)))
+
+let mark_stage1_job_failed ~codex_home ~thread_id ~ownership_token ~error
+    ~retry_delay_seconds =
+  match memories_db ~codex_home with
+  | Error e -> Error e
+  | Ok db ->
+      let now = now_secs () in
+      (match
+         exec_changes db
+           (Printf.sprintf
+              "UPDATE jobs SET status = 'error', finished_at = %Ld, \
+               lease_until = NULL, retry_at = %Ld, retry_remaining = \
+               retry_remaining - 1, last_error = %s WHERE kind = %s AND \
+               job_key = %s AND status = 'running' AND ownership_token = %s;"
+              now
+              (Int64.add now (Int64.of_int (max 0 retry_delay_seconds)))
+              (sql_text error) (sql_text job_kind_memory_stage1)
+              (sql_text thread_id) (sql_text ownership_token))
+       with
+       | Error e -> Error e
+       | Ok rows -> Ok (rows > 0))
+
+let try_claim_global_phase2_job ~codex_home ~worker_id ~lease_seconds =
+  match memories_db ~codex_home with
+  | Error e -> Error e
+  | Ok db -> (
+      let now = now_secs () in
+      let lease_until = Int64.add now (Int64.of_int (max 0 lease_seconds)) in
+      let cooldown_cutoff =
+        Int64.sub now (Int64.of_int phase2_success_cooldown_seconds)
+      in
+      let token = uuid_v4 () in
+      match
+        query_one db
+          [ "status"; "lease_until"; "retry_at"; "input_watermark";
+            "finished_at"; "last_error" ]
+          (Printf.sprintf "FROM jobs WHERE kind = %s AND job_key = %s"
+             (sql_text job_kind_memory_consolidate_global)
+             (sql_text memory_consolidation_job_key))
+      with
+      | Error e -> Error e
+      | Ok None -> (
+          match
+            exec_changes db
+              (Printf.sprintf
+                 "INSERT INTO jobs (kind, job_key, status, worker_id, \
+                  ownership_token, started_at, finished_at, lease_until, \
+                  retry_at, retry_remaining, last_error, input_watermark, \
+                  last_success_watermark) VALUES (%s, %s, 'running', %s, %s, \
+                  %Ld, NULL, %Ld, NULL, %d, NULL, 0, 0);"
+                 (sql_text job_kind_memory_consolidate_global)
+                 (sql_text memory_consolidation_job_key) (sql_text worker_id)
+                 (sql_text token) now lease_until
+                 memories_default_retry_remaining)
+          with
+          | Error e -> Error e
+          | Ok 0 -> Ok Phase2_skipped_running
+          | Ok _ ->
+              Ok (Phase2_claimed { ownership_token = token; input_watermark = 0L }))
+      | Ok (Some [ status; lease; retry_at; input_watermark; finished_at;
+                   last_error ]) ->
+          let input_watermark_value =
+            Option.value (cell_int64_opt input_watermark) ~default:0L
+          in
+          if
+            match cell_int64_opt retry_at with Some t -> t > now | None -> false
+          then Ok Phase2_skipped_retry_unavailable
+          else if
+            cell_string status = "running"
+            && (match cell_int64_opt lease with Some t -> t > now | None -> false)
+          then Ok Phase2_skipped_running
+          else if
+            last_error = None
+            && (match cell_int64_opt finished_at with
+                | Some t -> t > cooldown_cutoff
+                | None -> false)
+          then Ok Phase2_skipped_cooldown
+          else
+            (match
+               exec_changes db
+                 (Printf.sprintf
+                    "UPDATE jobs SET status = 'running', worker_id = %s, \
+                     ownership_token = %s, started_at = %Ld, finished_at = \
+                     NULL, lease_until = %Ld, retry_at = NULL, last_error = \
+                     NULL WHERE kind = %s AND job_key = %s AND (status != \
+                     'running' OR lease_until IS NULL OR lease_until <= %Ld) \
+                     AND (retry_at IS NULL OR retry_at <= %Ld) AND \
+                     (last_error IS NOT NULL OR finished_at IS NULL OR \
+                     finished_at <= %Ld);"
+                    (sql_text worker_id) (sql_text token) now lease_until
+                    (sql_text job_kind_memory_consolidate_global)
+                    (sql_text memory_consolidation_job_key) now now
+                    cooldown_cutoff)
+             with
+             | Error e -> Error e
+             | Ok 0 -> Ok Phase2_skipped_running
+             | Ok _ ->
+                 Ok
+                   (Phase2_claimed
+                      { ownership_token = token;
+                        input_watermark = input_watermark_value }))
+      | Ok (Some _) -> Error "jobs row shape")
+
+let heartbeat_global_phase2_job ~codex_home ~ownership_token ~lease_seconds =
+  match memories_db ~codex_home with
+  | Error e -> Error e
+  | Ok db -> (
+      match
+        exec_changes db
+          (Printf.sprintf
+             "UPDATE jobs SET lease_until = %Ld WHERE kind = %s AND job_key \
+              = %s AND status = 'running' AND ownership_token = %s;"
+             (Int64.add (now_secs ()) (Int64.of_int (max 0 lease_seconds)))
+             (sql_text job_kind_memory_consolidate_global)
+             (sql_text memory_consolidation_job_key)
+             (sql_text ownership_token))
+      with
+      | Error e -> Error e
+      | Ok rows -> Ok (rows > 0))
+
+(* succeeded: status done, watermark max, selected baseline rewritten
+   to the exact selected snapshots, consolidation_progress raised *)
+let mark_global_phase2_job_succeeded ~codex_home ~ownership_token
+    ~completed_watermark ~selected_outputs =
+  match memories_db ~codex_home with
+  | Error e -> Error e
+  | Ok db -> (
+      match
+        exec_changes db
+          (Printf.sprintf
+             "UPDATE jobs SET status = 'done', finished_at = %Ld, \
+              lease_until = NULL, last_error = NULL, \
+              last_success_watermark = max(COALESCE(last_success_watermark, \
+              0), %Ld) WHERE kind = %s AND job_key = %s AND status = \
+              'running' AND ownership_token = %s;"
+             (now_secs ()) completed_watermark
+             (sql_text job_kind_memory_consolidate_global)
+             (sql_text memory_consolidation_job_key)
+             (sql_text ownership_token))
+      with
+      | Error e -> Error e
+      | Ok 0 -> Ok false
+      | Ok _ -> (
+          let script =
+            "UPDATE stage1_outputs SET selected_for_phase2 = 0, \
+             selected_for_phase2_source_updated_at = NULL WHERE \
+             selected_for_phase2 != 0 OR \
+             selected_for_phase2_source_updated_at IS NOT NULL;"
+            :: List.map
+                 (fun output ->
+                   Printf.sprintf
+                     "UPDATE stage1_outputs SET selected_for_phase2 = 1, \
+                      selected_for_phase2_source_updated_at = %Ld WHERE \
+                      thread_id = %s AND source_updated_at = %Ld;"
+                     output.s1_source_updated_at
+                     (sql_text output.s1_thread_id)
+                     output.s1_source_updated_at)
+                 selected_outputs
+            @ [ Printf.sprintf
+                  "UPDATE consolidation_progress SET max_thread_count = \
+                   MAX(max_thread_count, %d);"
+                  (List.length selected_outputs) ]
+          in
+          match exec_unit db (String.concat "\n" script) with
+          | Error e -> Error e
+          | Ok () -> Ok true))
+
+let mark_global_phase2_job_failed_gen ~codex_home ~ownership_token ~error
+    ~retry_delay_seconds ~if_unowned =
+  match memories_db ~codex_home with
+  | Error e -> Error e
+  | Ok db ->
+      let now = now_secs () in
+      let owner_clause =
+        if if_unowned then
+          Printf.sprintf
+            " AND (ownership_token IS NULL OR ownership_token = %s)"
+            (sql_text ownership_token)
+        else Printf.sprintf " AND ownership_token = %s" (sql_text ownership_token)
+      in
+      (match
+         exec_changes db
+           (Printf.sprintf
+              "UPDATE jobs SET status = 'error', finished_at = %Ld, \
+               lease_until = NULL, retry_at = %Ld, retry_remaining = \
+               max(retry_remaining - 1, 0), last_error = %s WHERE kind = %s \
+               AND job_key = %s AND status = 'running'%s;"
+              now
+              (Int64.add now (Int64.of_int (max 0 retry_delay_seconds)))
+              (sql_text error)
+              (sql_text job_kind_memory_consolidate_global)
+              (sql_text memory_consolidation_job_key) owner_clause)
+       with
+       | Error e -> Error e
+       | Ok rows -> Ok (rows > 0))
+
+let mark_global_phase2_job_failed ~codex_home ~ownership_token ~error
+    ~retry_delay_seconds =
+  mark_global_phase2_job_failed_gen ~codex_home ~ownership_token ~error
+    ~retry_delay_seconds ~if_unowned:false
+
+let mark_global_phase2_job_failed_if_unowned ~codex_home ~ownership_token
+    ~error ~retry_delay_seconds =
+  mark_global_phase2_job_failed_gen ~codex_home ~ownership_token ~error
+    ~retry_delay_seconds ~if_unowned:true
+
+type stage1_startup_claim_params = {
+  startup_scan_limit : int;
+  startup_max_claimed : int;
+  startup_max_age_days : int64;
+  startup_min_rollout_idle_hours : int64;
+  startup_allowed_sources : string list;
+  startup_lease_seconds : int;
+}
+
+(* claim_stage1_jobs_for_startup: active (archived=0, preview<>''),
+   memory-enabled, not current thread, updated_at_ms in
+   [now-max_age, now-idle], allowed sources, scan_limit bound, then
+   staleness probe + claim per thread up to max_claimed *)
+let claim_stage1_jobs_for_startup ~codex_home ~current_thread_id params =
+  if params.startup_scan_limit = 0 || params.startup_max_claimed = 0 then
+    Ok []
+  else
+    match state_db_path ~codex_home with
+    | Error e -> Error e
+    | Ok state_db -> (
+        let now_ms_val = now_ms () in
+        let max_age_cutoff =
+          Int64.sub now_ms_val
+            (Int64.mul (max 0L params.startup_max_age_days) 86400000L)
+        in
+        let idle_cutoff =
+          Int64.sub now_ms_val
+            (Int64.mul (max 0L params.startup_min_rollout_idle_hours) 3600000L)
+        in
+        let sources_clause =
+          match params.startup_allowed_sources with
+          | [] -> ""
+          | sources ->
+              Printf.sprintf " AND threads.source IN (%s)"
+                (String.concat ", " (List.map sql_text sources))
+        in
+        match
+          query state_db [ "threads.id"; "threads.updated_at_ms" ]
+            (Printf.sprintf
+               "FROM threads WHERE 1 = 1 AND threads.archived = 0 AND \
+                threads.preview <> ''%s AND threads.memory_mode = 'enabled' \
+                AND threads.id != %s AND threads.updated_at_ms >= %Ld AND \
+                threads.updated_at_ms <= %Ld ORDER BY threads.updated_at_ms \
+                DESC LIMIT %d"
+               sources_clause (sql_text current_thread_id) max_age_cutoff
+               idle_cutoff params.startup_scan_limit)
+        with
+        | Error e -> Error e
+        | Ok rows -> (
+            match memories_db ~codex_home with
+            | Error e -> Error e
+            | Ok db ->
+                let rec go claimed = function
+                  | [] -> Ok (List.rev claimed)
+                  | _ when List.length claimed >= params.startup_max_claimed ->
+                      Ok (List.rev claimed)
+                  | [ thread_id; updated_at_ms ] :: rest -> (
+                      let thread_id = cell_string thread_id in
+                      let source_updated_at =
+                        Int64.div (cell_int64 updated_at_ms) 1000L
+                      in
+                      match
+                        stage1_source_needs_update db thread_id
+                          source_updated_at
+                      with
+                      | Error e -> Error e
+                      | Ok false -> go claimed rest
+                      | Ok true -> (
+                          match
+                            try_claim_stage1_job ~codex_home ~thread_id
+                              ~worker_id:current_thread_id ~source_updated_at
+                              ~lease_seconds:params.startup_lease_seconds
+                              ~max_running_jobs:params.startup_max_claimed
+                          with
+                          | Error e -> Error e
+                          | Ok (Stage1_claimed { ownership_token }) ->
+                              go ((thread_id, ownership_token) :: claimed) rest
+                          | Ok _ -> go claimed rest))
+                  | _ :: rest -> go claimed rest
+                in
+                go [] rows))
 
 (* ---- backfill (runtime/backfill.rs) ---- *)
 type backfill_state = {
@@ -2857,3 +3471,60 @@ let telemetry_record_fallback ~reason =
   { telemetry_name = "codex.db.fallback";
     telemetry_value = 1L;
     telemetry_tags = [ ("reason", reason) ] }
+
+(* memory_versions.rs + memory_readiness.rs: v2 store is isolated
+   (memories_v2_1.sqlite, same migrator) sharing the thread catalog;
+   reset and thread deletion cover every EXISTING version (v2 only
+   touched when its DB file already exists, never created by cleanup). *)
+type memory_version = Memory_v1 | Memory_v2
+
+let memory_version_directory_name = function
+  | Memory_v1 -> "memories"
+  | Memory_v2 -> "memories_v2"
+
+let memories_db_kind_for_version = function
+  | Memory_v1 -> Db_memories
+  | Memory_v2 -> Db_memories_v2
+
+let memories_v2_db_path ~codex_home =
+  Filename.concat (sqlite_home ~codex_home) memories_v2_db_filename
+
+let clear_memory_data ~codex_home = clear_memory_data_in ~codex_home Db_memories
+
+let delete_thread_memory ~codex_home thread_id =
+  delete_thread_memory_in ~codex_home Db_memories thread_id
+
+let clear_all_memory_data ~codex_home =
+  match clear_memory_data ~codex_home with
+  | Error e -> Error e
+  | Ok () ->
+      if Sys.file_exists (memories_v2_db_path ~codex_home) then
+        clear_memory_data_in ~codex_home Db_memories_v2
+      else Ok ()
+
+let delete_versioned_thread_memory ~codex_home thread_id =
+  match delete_thread_memory ~codex_home thread_id with
+  | Error e -> Error e
+  | Ok () ->
+      if Sys.file_exists (memories_v2_db_path ~codex_home) then
+        delete_thread_memory_in ~codex_home Db_memories_v2 thread_id
+      else Ok ()
+
+(* memory_readiness.rs: largest distinct source-thread count in a
+   successful consolidation; kept across pruning, cleared by reset *)
+let max_consolidated_thread_count ~codex_home ?(version = Memory_v1) () =
+  match init_db ~codex_home (memories_db_kind_for_version version) with
+  | Error e -> Error e
+  | Ok db -> (
+      match
+        query_one db [ "max_thread_count" ]
+          "FROM consolidation_progress WHERE singleton = 1"
+      with
+      | Error e -> Error e
+      | Ok (Some [ count ]) ->
+          let count = cell_int64 count in
+          if count < 0L || count > 4294967295L then
+            Error
+              (Printf.sprintf "max_thread_count out of u32 range: %Ld" count)
+          else Ok (Int64.to_int count)
+      | Ok _ -> Error "consolidation_progress singleton row missing")

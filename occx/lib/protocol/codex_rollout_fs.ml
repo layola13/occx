@@ -1215,3 +1215,821 @@ let read_failure_reason ~format ~error_message =
     | "Dictionary is corrupted" | "Dictionary mismatch" -> "zstd_dictionary"
     | _ -> "stream_error"
   else "stream_error"
+
+(* ---- Precision round (T2 long tail): image_envelope.rs + image_fields.rs
+   + images.rs representation rules, transcribed over the rollout item
+   JSON shape (typed-slot traversal by shape, mirroring the upstream
+   visitor: only the slots below are ever treated as images, never
+   arbitrary JSON text). Pointers are JSON pointers into the whole
+   rollout-line object, ~0/~1 escaped, as upstream [visit] builds them.
+   Reuse: none in ococ (no rollout image code); JSON via Codex_json. ---- *)
+
+type image_representation = Repr_data_url | Repr_replay_source | Repr_base64
+
+let unavailable_image_data_url =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAHgAAAAYAQAAAAAZ6wQlAAAAiElEQVR42r2QKw7CQBiEv/2rScDVsSeAHoEbcBdM7QbB4zYcoQ5biaxAYBqWYEjIMojyPACMmsk3YjJOfMn4d749nJrYfHL37K/3K18Ox9s0SwGD0eVYMw1RPU0wIMczXxYZHWdHJIXNlazCgD4xOrxBlw+DwmtRt+dTBZJU6iUDyN/73I//uQNz3zV8D3vRdAAAAABJRU5ErkJggg=="
+
+let image_representation_fallback = function
+  | Repr_base64 ->
+      String.sub unavailable_image_data_url 22
+        (String.length unavailable_image_data_url - 22)
+  | Repr_data_url | Repr_replay_source -> unavailable_image_data_url
+
+let valid_image_digest value =
+  String.length value = 64
+  && String.for_all
+       (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))
+       value
+
+let valid_image_mime value =
+  let token s =
+    s <> ""
+    && String.for_all
+         (fun c ->
+           (c >= 'a' && c <= 'z')
+           || (c >= 'A' && c <= 'Z')
+           || (c >= '0' && c <= '9')
+           || c = '.' || c = '+' || c = '-')
+         s
+  in
+  if String.length value < 6 || String.sub value 0 6 <> "image/" then false
+  else
+    let media = String.sub value 6 (String.length value - 6) in
+    match String.split_on_char ';' media with
+    | [] -> false
+    | subtype :: params ->
+        token subtype
+        && List.for_all
+             (fun p ->
+               match String.index_opt p '=' with
+               | Some i ->
+                   token (String.sub p 0 i)
+                   && token (String.sub p (i + 1) (String.length p - i - 1))
+               | None -> false)
+             params
+
+let image_representation_accepts repr prefix =
+  match repr with
+  | Repr_base64 -> prefix = ""
+  | Repr_replay_source -> prefix = "data:application/octet-stream;base64,"
+  | Repr_data_url ->
+      let n = String.length prefix in
+      n >= 13
+      && String.sub prefix 0 5 = "data:"
+      && String.sub prefix (n - 8) 8 = ";base64,"
+      && valid_image_mime (String.sub prefix 5 (n - 13))
+
+(* inline_parts: (prefix, encoded) when the value is inline image data. *)
+let image_inline_parts repr value =
+  match repr with
+  | Repr_base64 ->
+      if value <> "" && not (String.contains value ':') then Some ("", value)
+      else None
+  | Repr_data_url | Repr_replay_source -> (
+      match String.index_opt value ',' with
+      | None -> None
+      | Some i ->
+          let prefix = String.sub value 0 (i + 1) in
+          if image_representation_accepts repr prefix then
+            Some (prefix, String.sub value (i + 1) (String.length value - i - 1))
+          else None)
+
+(* Image envelope entry {pointer? (skip empty), digest, prefix,
+   dimensions? [w,h]}; token = prefix + JSON with pointer="". *)
+type rollout_image_ref = {
+  ref_pointer : string;
+  ref_digest : string;
+  ref_prefix : string;
+  ref_dimensions : (int * int) option;
+}
+
+let rollout_image_ref_to_json r =
+  J.obj
+    [ ("pointer", if r.ref_pointer = "" then None else J.some (J.String r.ref_pointer));
+      ("digest", J.some (J.String r.ref_digest));
+      ("prefix", J.some (J.String r.ref_prefix));
+      ( "dimensions",
+        J.opt (fun (w, h) -> J.Array [ J.int w; J.int h ]) r.ref_dimensions ) ]
+
+let rollout_image_ref_of_json j =
+  match (J.opt_string j "digest", J.opt_string j "prefix") with
+  | Some digest, Some prefix ->
+      Some
+        { ref_pointer = Option.value (J.opt_string j "pointer") ~default:"";
+          ref_digest = digest;
+          ref_prefix = prefix;
+          ref_dimensions =
+            (match J.find "dimensions" j with
+             | Some (J.Array [ w; h ]) -> (
+                 match (J.as_int w, J.as_int h) with
+                 | Some w, Some h -> Some (w, h)
+                 | _ -> None)
+             | _ -> None) }
+  | _ -> None
+
+let rollout_image_ref_token r =
+  image_reference_prefix
+  ^ J.to_string (rollout_image_ref_to_json { r with ref_pointer = "" })
+
+(* Image::parse: Ok None = not a reference; Error wording verbatim. *)
+let rollout_image_ref_parse value repr =
+  if not (is_rollout_image_reference value) then Ok None
+  else
+    match parse_image_reference value with
+    | Error e -> Error e
+    | Ok j -> (
+        match rollout_image_ref_of_json j with
+        | Some r
+          when valid_image_digest r.ref_digest
+               && image_representation_accepts repr r.ref_prefix ->
+            Ok (Some r)
+        | _ -> Error "invalid rollout image reference")
+
+(* ---- typed image slots over rollout item JSON (image_fields.rs) ---- *)
+type image_slot = {
+  slot_pointer : string;
+  slot_representation : image_representation;
+  slot_value : string;
+}
+
+let pointer_escape key =
+  let buf = Buffer.create (String.length key) in
+  String.iter
+    (fun c ->
+      if c = '~' then Buffer.add_string buf "~0"
+      else if c = '/' then Buffer.add_string buf "~1"
+      else Buffer.add_char buf c)
+    key;
+  Buffer.contents buf
+
+let pointer_unescape segment =
+  let buf = Buffer.create (String.length segment) in
+  let rec go i =
+    if i < String.length segment then begin
+      if segment.[i] = '~' && i + 1 < String.length segment then begin
+        (match segment.[i + 1] with
+         | '0' -> Buffer.add_char buf '~'
+         | '1' -> Buffer.add_char buf '/'
+         | c -> Buffer.add_char buf c);
+        go (i + 2)
+      end
+      else begin
+        Buffer.add_char buf segment.[i];
+        go (i + 1)
+      end
+    end
+  in
+  go 0;
+  Buffer.contents buf
+
+let json_pointer_get root pointer =
+  if pointer = "" then Some root
+  else
+    let segments =
+      match String.split_on_char '/' pointer with
+      | "" :: rest -> rest
+      | _ -> []
+    in
+    List.fold_left
+      (fun acc segment ->
+        match acc with
+        | Some (J.Object fields) -> List.assoc_opt (pointer_unescape segment) fields
+        | Some (J.Array xs) -> (
+            match int_of_string_opt segment with
+            | Some i when i >= 0 && i < List.length xs -> Some (List.nth xs i)
+            | _ -> None)
+        | _ -> None)
+      (Some root) segments
+
+let json_pointer_set root pointer value =
+  if pointer = "" then value
+  else
+    let segments =
+      match String.split_on_char '/' pointer with "" :: rest -> rest | _ -> []
+    in
+    let rec set node = function
+      | [] -> value
+      | [ segment ] -> (
+          match node with
+          | J.Object fields ->
+              let key = pointer_unescape segment in
+              if List.mem_assoc key fields then
+                J.Object
+                  (List.map (fun (k, v) -> if k = key then (k, value) else (k, v)) fields)
+              else node
+          | J.Array xs -> (
+              match int_of_string_opt segment with
+              | Some i when i >= 0 && i < List.length xs ->
+                  J.Array (List.mapi (fun j x -> if j = i then value else x) xs)
+              | _ -> node)
+          | other -> other)
+      | segment :: rest -> (
+          match node with
+          | J.Object fields ->
+              let key = pointer_unescape segment in
+              J.Object
+                (List.map
+                   (fun (k, v) -> if k = key then (k, set v rest) else (k, v))
+                   fields)
+          | J.Array xs -> (
+              match int_of_string_opt segment with
+              | Some i when i >= 0 && i < List.length xs ->
+                  J.Array (List.mapi (fun j x -> if j = i then set x rest else x) xs)
+              | _ -> node)
+          | other -> other)
+    in
+    set root segments
+
+(* slot collectors; [base] is the JSON pointer of the enclosing node *)
+let slot_at base key repr j =
+  match J.find key j with
+  | Some (J.String value) ->
+      [ { slot_pointer = base ^ "/" ^ pointer_escape key;
+          slot_representation = repr;
+          slot_value = value } ]
+  | _ -> []
+
+let data_url_slots_in_parts base parts =
+  List.concat
+    (List.mapi
+       (fun i part ->
+         if J.opt_string part "type" = Some "input_image" then
+           slot_at (base ^ "/" ^ string_of_int i) "image_url" Repr_data_url part
+         else [])
+       parts)
+
+let function_output_slots base output =
+  match output with
+  | J.Array parts -> data_url_slots_in_parts base parts
+  | _ -> []
+
+let response_item_image_slots base item =
+  match J.opt_string item "type" with
+  | Some "message" when J.opt_string item "role" = Some "user" ->
+      data_url_slots_in_parts (base ^ "/content") (J.array_or item "content")
+  | Some ("function_call_output" | "custom_tool_call_output") ->
+      (match J.find "output" item with
+       | Some output -> function_output_slots (base ^ "/output") output
+       | None -> [])
+  | Some "image_generation_call" -> slot_at base "result" Repr_base64 item
+  | _ -> []
+
+(* envelope: response item + metadata.image_replay_sources (ReplaySource) *)
+let envelope_image_slots_at item_base item metadata_base metadata =
+  response_item_image_slots item_base item
+  @ (match metadata with
+     | Some meta ->
+         List.concat
+           (List.mapi
+              (fun i source ->
+                slot_at
+                  (metadata_base ^ "/image_replay_sources/" ^ string_of_int i)
+                  "original_data_url" Repr_replay_source source)
+              (J.array_or meta "image_replay_sources"))
+     | None -> [])
+
+let turn_item_image_slots base item =
+  match J.opt_string item "type" with
+  | Some "UserMessage" ->
+      List.concat
+        (List.mapi
+           (fun i part ->
+             if J.opt_string part "type" = Some "image" then
+               slot_at (base ^ "/content/" ^ string_of_int i) "image_url"
+                 Repr_data_url part
+             else [])
+           (J.array_or item "content"))
+  | Some "FunctionCallOutput" ->
+      (match J.find "output" item with
+       | Some output -> function_output_slots (base ^ "/output") output
+       | None -> [])
+  | Some "DynamicToolCall" ->
+      List.concat
+        (List.mapi
+           (fun i part ->
+             if J.opt_string part "type" = Some "inputImage" then
+               slot_at (base ^ "/content_items/" ^ string_of_int i) "imageUrl"
+                 Repr_data_url part
+             else [])
+           (J.array_or item "content_items"))
+  | Some "ImageGeneration" -> slot_at base "result" Repr_base64 item
+  | Some "Extension" when J.opt_string item "kind" = Some "image_gen.generation" ->
+      slot_at base "result" Repr_base64 item
+  | _ -> []
+
+let event_image_slots base event =
+  match J.opt_string event "type" with
+  | Some "user_message" ->
+      List.concat
+        (List.mapi
+           (fun i image ->
+             match image with
+             | J.String value ->
+                 [ { slot_pointer = base ^ "/images/" ^ string_of_int i;
+                     slot_representation = Repr_data_url;
+                     slot_value = value } ]
+             | _ -> [])
+           (J.array_or event "images"))
+  | Some "image_generation_end" ->
+      (* GeneratedImageRef flattened: Inline {result} | File {fileId} *)
+      slot_at base "result" Repr_base64 event
+  | Some ("item_started" | "item_completed") ->
+      (match J.find "item" event with
+       | Some item -> turn_item_image_slots (base ^ "/item") item
+       | None -> [])
+  | Some "raw_response_item" ->
+      (match J.find "item" event with
+       | Some item -> response_item_image_slots (base ^ "/item") item
+       | None -> [])
+  | _ -> []
+
+(* rollout_images over one rollout item JSON ({type,payload,metadata?}) *)
+let rollout_item_image_slots item_json =
+  match (J.opt_string item_json "type", J.find "payload" item_json) with
+  | Some "response_item", Some payload ->
+      envelope_image_slots_at "/payload" payload "/metadata"
+        (J.find "metadata" item_json)
+  | Some "compacted", Some payload ->
+      let replacement = J.array_or payload "replacement_history" in
+      let metadata = J.array_or payload "replacement_history_metadata" in
+      let replacement_slots =
+        List.concat
+          (List.mapi
+             (fun i entry ->
+               envelope_image_slots_at
+                 ("/payload/replacement_history/" ^ string_of_int i)
+                 entry
+                 ("/payload/replacement_history_metadata/" ^ string_of_int i)
+                 (if i < List.length metadata then Some (List.nth metadata i)
+                  else None))
+             replacement)
+      in
+      let guardian_slots =
+        List.concat
+          (List.mapi
+             (fun i entry ->
+               envelope_image_slots_at
+                 ("/payload/guardian_history/" ^ string_of_int i)
+                 entry
+                 ("/payload/guardian_history/" ^ string_of_int i
+                  ^ "/guardian_metadata")
+                 (J.find "guardian_metadata" entry))
+             (J.array_or payload "guardian_history"))
+      in
+      replacement_slots @ guardian_slots
+  | Some "event_msg", Some payload -> event_image_slots "/payload" payload
+  | _ -> []
+
+let rollout_items_contain_externalizable_images item_jsons =
+  List.exists
+    (fun item_json ->
+      List.exists
+        (fun slot ->
+          image_inline_parts slot.slot_representation slot.slot_value <> None)
+        (rollout_item_image_slots item_json))
+    item_jsons
+
+let rollout_image_reference_slots item_json =
+  List.filter
+    (fun slot -> is_rollout_image_reference slot.slot_value)
+    (rollout_item_image_slots item_json)
+
+(* image_envelope encode: reference/fallback slots become envelope
+   entries {pointer,...} and the slot is replaced by the fallback, so
+   older readers see ordinary inline images. A slot whose reference
+   fails to parse keeps its original value (never clobbered).
+   Returns (line_json_without_images, images option). *)
+let encode_rollout_line_images item_json =
+  let slots = rollout_item_image_slots item_json in
+  let images = ref [] in
+  let out =
+    List.fold_left
+      (fun acc slot ->
+        if
+          is_rollout_image_reference slot.slot_value
+          || slot.slot_value = image_representation_fallback slot.slot_representation
+        then
+          match rollout_image_ref_parse slot.slot_value slot.slot_representation with
+          | Ok (Some r) ->
+              images :=
+                rollout_image_ref_to_json { r with ref_pointer = slot.slot_pointer }
+                :: !images;
+              json_pointer_set acc slot.slot_pointer
+                (J.String (image_representation_fallback slot.slot_representation))
+          | _ -> acc
+        else acc)
+      item_json slots
+  in
+  ( out,
+    match List.rev !images with [] -> None | xs -> Some (J.Array xs) )
+
+(* discard_untrusted_references: caller-supplied references are never
+   interpreted as lookups, even in a mixed record. *)
+let discard_untrusted_references item_json =
+  List.fold_left
+    (fun acc slot ->
+      if is_rollout_image_reference slot.slot_value then
+        json_pointer_set acc slot.slot_pointer
+          (J.String (image_representation_fallback slot.slot_representation))
+      else acc)
+    item_json (rollout_item_image_slots item_json)
+
+(* image_envelope decode: discard untrusted first, then resolve each
+   envelope pointer ONLY against typed slots (pointer must name a slot
+   whose current value is reference/fallback, digest valid, prefix
+   accepted by the slot representation); the slot becomes the token.
+   Invalid entries are ignored, never assigned into arbitrary JSON. *)
+let decode_rollout_line_images item_json images =
+  let item_json = discard_untrusted_references item_json in
+  match images with
+  | Some (J.Array entries) ->
+      let slots = rollout_item_image_slots item_json in
+      List.fold_left
+        (fun acc entry ->
+          match rollout_image_ref_of_json entry with
+          | Some r when valid_image_digest r.ref_digest -> (
+              match
+                List.find_opt (fun s -> s.slot_pointer = r.ref_pointer) slots
+              with
+              | Some slot
+                when image_representation_accepts slot.slot_representation
+                       r.ref_prefix
+                     && (is_rollout_image_reference slot.slot_value
+                         || slot.slot_value
+                            = image_representation_fallback
+                                slot.slot_representation) ->
+                  json_pointer_set acc slot.slot_pointer
+                    (J.String (rollout_image_ref_token r))
+              | _ -> acc)
+          | _ -> acc)
+        item_json entries
+  | _ -> item_json
+
+(* UnavailableRolloutImages: missing digests + invalid replay count.
+   contains() parses the slot reference and checks digest membership;
+   a broken replay entry never masks a required image (counted apart). *)
+type unavailable_rollout_images = {
+  unavailable_digests : string list;
+  unavailable_invalid_replay_sources : int;
+}
+
+let unavailable_images_empty u =
+  u.unavailable_digests = [] && u.unavailable_invalid_replay_sources = 0
+
+let unavailable_images_contains u value =
+  if not (is_rollout_image_reference value) then false
+  else
+    match parse_image_reference value with
+    | Ok j -> (
+        match rollout_image_ref_of_json j with
+        | Some r -> List.mem r.ref_digest u.unavailable_digests
+        | None -> false)
+    | Error _ -> false
+
+(* replace_in_rollout over item JSON: unavailable parts become their
+   enclosing type's missing representation, positions preserved. *)
+let replace_unavailable_in_response_item u base item =
+  match J.opt_string item "type" with
+  | Some "message" when J.opt_string item "role" = Some "user" ->
+      let content = J.array_or item "content" in
+      let missing part =
+        J.opt_string part "type" = Some "input_image"
+        && (match J.opt_string part "image_url" with
+            | Some url -> unavailable_images_contains u url
+            | None -> false)
+      in
+      if not (List.exists missing content) then item
+      else
+        (* annotated-content rewrite: kinds/metadata zip with content,
+           missing parts become harness "[image unavailable]" text *)
+        let passthrough =
+          match J.find "internal_chat_message_metadata_passthrough" item with
+          | Some (J.Object _ as p) -> p
+          | _ -> J.Object []
+        in
+        let kinds = J.string_list passthrough "content_item_kinds" in
+        let metas = J.array_or passthrough "content_item_metadata" in
+        let pad n xs fill =
+          xs @ List.init (max 0 (n - List.length xs)) (fun _ -> fill)
+        in
+        let kinds = pad (List.length content) kinds "unknown" in
+        let metas =
+          pad (List.length content) metas
+            (J.obj
+               [ ( "provenance",
+                   J.some
+                     (J.obj [ ("type", J.some (J.String "unknown")) ]) ) ])
+        in
+        let triples =
+          List.map2
+            (fun part (kind, meta) -> (part, kind, meta))
+            content (List.combine kinds metas)
+        in
+        let triples =
+          List.map
+            (fun (part, kind, meta) ->
+              if missing part then
+                ( J.obj
+                    [ ("type", J.some (J.String "input_text"));
+                      ("text", J.some (J.String unavailable_image_text)) ],
+                  "images.unavailable",
+                  J.obj
+                    [ ( "provenance",
+                        J.some
+                          (J.obj
+                             [ ("type", J.some (J.String "harness"));
+                               ("hook", J.some (J.Bool false)) ]) ) ] )
+              else (part, kind, meta))
+            triples
+        in
+        let new_content = List.map (fun (p, _, _) -> p) triples in
+        let new_kinds = List.map (fun (_, k, _) -> k) triples in
+        let new_metas = List.map (fun (_, _, m) -> m) triples in
+        let passthrough_fields =
+          match passthrough with
+          | J.Object fields ->
+              List.filter
+                (fun (k, _) ->
+                  k <> "content_item_kinds" && k <> "content_item_metadata")
+                fields
+          | _ -> []
+        in
+        let passthrough =
+          J.Object
+            (passthrough_fields
+            @ [ ( "content_item_kinds",
+                  J.Array (List.map (fun s -> J.String s) new_kinds) );
+                ("content_item_metadata", J.Array new_metas) ])
+        in
+        let _ = base in
+        (match item with
+         | J.Object fields ->
+             J.Object
+               (List.map
+                  (fun (k, v) ->
+                    if k = "content" then (k, J.Array new_content)
+                    else if k = "internal_chat_message_metadata_passthrough" then
+                      (k, passthrough)
+                    else (k, v))
+                  fields
+               @
+               if
+                 List.mem_assoc "internal_chat_message_metadata_passthrough" fields
+               then []
+               else
+                 [ ("internal_chat_message_metadata_passthrough", passthrough) ])
+         | other -> other)
+  | Some ("function_call_output" | "custom_tool_call_output") -> (
+      match J.find "output" item with
+      | Some (J.Array parts) ->
+          let parts =
+            List.map
+              (fun part ->
+                if
+                  J.opt_string part "type" = Some "input_image"
+                  && (match J.opt_string part "image_url" with
+                      | Some url -> unavailable_images_contains u url
+                      | None -> false)
+                then
+                  J.obj
+                    [ ("type", J.some (J.String "input_text"));
+                      ("text", J.some (J.String unavailable_image_text)) ]
+                else part)
+              parts
+          in
+          json_pointer_set item "/output" (J.Array parts)
+      | _ -> item)
+  | Some "image_generation_call" ->
+      (match J.opt_string item "result" with
+       | Some result when unavailable_images_contains u result ->
+           json_pointer_set item "/result" (J.String "")
+       | _ -> item)
+  | _ -> item
+
+let replace_unavailable_in_envelope u item metadata =
+  let item = replace_unavailable_in_response_item u "" item in
+  let metadata =
+    Option.map
+      (fun meta ->
+        (* replay originals: drop still-reference entries, keep hydrated *)
+        match J.find "image_replay_sources" meta with
+        | Some (J.Array sources) ->
+            let kept =
+              List.filter
+                (fun source ->
+                  match J.opt_string source "original_data_url" with
+                  | Some url -> not (is_rollout_image_reference url)
+                  | None -> true)
+                sources
+            in
+            json_pointer_set meta "/image_replay_sources" (J.Array kept)
+        | _ -> meta)
+      metadata
+  in
+  (item, metadata)
+
+let replace_unavailable_in_user_event u event =
+  match J.find "images" event with
+  | Some (J.Array urls) ->
+      let keep =
+        List.map
+          (function
+            | J.String url -> not (unavailable_images_contains u url)
+            | _ -> true)
+          urls
+      in
+      if List.for_all (fun k -> k) keep then event
+      else
+        let retain_by_keep xs =
+          List.filter_map
+            (fun (k, x) -> if k then Some x else None)
+            (List.combine
+               (keep
+               @ List.init (max 0 (List.length xs - List.length keep)) (fun _ -> true))
+               xs)
+        in
+        let event =
+          json_pointer_set event "/images" (J.Array (retain_by_keep urls))
+        in
+        let event =
+          match J.find "image_details" event with
+          | Some (J.Array details) ->
+              json_pointer_set event "/image_details"
+                (J.Array (retain_by_keep details))
+          | _ -> event
+        in
+        let event =
+          match J.find "image_order" event with
+          | Some (J.Array order) ->
+              (* only Inline entries consume a keep slot *)
+              let keep_ref = ref keep in
+              let order =
+                List.filter
+                  (fun kind ->
+                    if kind = J.String "inline" then
+                      match !keep_ref with
+                      | k :: rest ->
+                          keep_ref := rest;
+                          k
+                      | [] -> true
+                    else true)
+                  order
+              in
+              json_pointer_set event "/image_order" (J.Array order)
+          | _ -> event
+        in
+        let message = Option.value (J.opt_string event "message") ~default:"" in
+        let message =
+          (if message = "" then "" else message ^ "\n") ^ unavailable_image_text
+        in
+        json_pointer_set event "/message" (J.String message)
+  | _ -> event
+
+let replace_unavailable_in_turn_item u item =
+  match J.opt_string item "type" with
+  | Some "UserMessage" ->
+      let content =
+        List.map
+          (fun part ->
+            if
+              J.opt_string part "type" = Some "image"
+              && (match J.opt_string part "image_url" with
+                  | Some url -> unavailable_images_contains u url
+                  | None -> false)
+            then
+              J.obj
+                [ ("type", J.some (J.String "text"));
+                  ("text", J.some (J.String unavailable_image_text));
+                  ("text_elements", J.some (J.Array [])) ]
+            else part)
+          (J.array_or item "content")
+      in
+      json_pointer_set item "/content" (J.Array content)
+  | Some "FunctionCallOutput" -> (
+      match J.find "output" item with
+      | Some (J.Array parts) ->
+          let parts =
+            List.map
+              (fun part ->
+                if
+                  J.opt_string part "type" = Some "input_image"
+                  && (match J.opt_string part "image_url" with
+                      | Some url -> unavailable_images_contains u url
+                      | None -> false)
+                then
+                  J.obj
+                    [ ("type", J.some (J.String "input_text"));
+                      ("text", J.some (J.String unavailable_image_text)) ]
+                else part)
+              parts
+          in
+          json_pointer_set item "/output" (J.Array parts)
+      | _ -> item)
+  | Some "DynamicToolCall" ->
+      let parts =
+        List.map
+          (fun part ->
+            if
+              J.opt_string part "type" = Some "inputImage"
+              && (match J.opt_string part "imageUrl" with
+                  | Some url -> unavailable_images_contains u url
+                  | None -> false)
+            then
+              J.obj
+                [ ("type", J.some (J.String "inputText"));
+                  ("text", J.some (J.String unavailable_image_text)) ]
+            else part)
+          (J.array_or item "content_items")
+      in
+      json_pointer_set item "/content_items" (J.Array parts)
+  | Some "ImageGeneration" ->
+      (match J.opt_string item "result" with
+       | Some result when unavailable_images_contains u result ->
+           json_pointer_set item "/result" (J.String "")
+       | _ -> item)
+  | Some "Extension" when J.opt_string item "kind" = Some "image_gen.generation" ->
+      (match J.opt_string item "result" with
+       | Some result when unavailable_images_contains u result ->
+           json_pointer_set item "/result" (J.String "")
+       | _ -> item)
+  | _ -> item
+
+let replace_unavailable_in_event u event =
+  match J.opt_string event "type" with
+  | Some "user_message" -> replace_unavailable_in_user_event u event
+  | Some "image_generation_end" ->
+      (match J.opt_string event "result" with
+       | Some result when unavailable_images_contains u result ->
+           json_pointer_set event "/result" (J.String "")
+       | _ -> event)
+  | Some ("item_started" | "item_completed") -> (
+      match J.find "item" event with
+      | Some item ->
+          json_pointer_set event "/item" (replace_unavailable_in_turn_item u item)
+      | None -> event)
+  | Some "raw_response_item" -> (
+      match J.find "item" event with
+      | Some item ->
+          json_pointer_set event "/item"
+            (replace_unavailable_in_response_item u "" item)
+      | None -> event)
+  | _ -> event
+
+let replace_unavailable_in_rollout_item u item_json =
+  if unavailable_images_empty u then item_json
+  else
+    match (J.opt_string item_json "type", J.find "payload" item_json) with
+    | Some "response_item", Some payload ->
+        let payload, metadata =
+          replace_unavailable_in_envelope u payload
+            (J.find "metadata" item_json)
+        in
+        let out = json_pointer_set item_json "/payload" payload in
+        (match metadata with
+         | Some meta -> json_pointer_set out "/metadata" meta
+         | None -> out)
+    | Some "compacted", Some payload ->
+        let replacement = J.array_or payload "replacement_history" in
+        let metadata = J.array_or payload "replacement_history_metadata" in
+        let pairs =
+          List.mapi
+            (fun i entry ->
+              replace_unavailable_in_envelope u entry
+                (if i < List.length metadata then Some (List.nth metadata i)
+                 else None))
+            replacement
+        in
+        let payload =
+          json_pointer_set payload "/replacement_history"
+            (J.Array (List.map fst pairs))
+        in
+        let payload =
+          if metadata = [] then payload
+          else
+            json_pointer_set payload "/replacement_history_metadata"
+              (J.Array
+                 (List.map
+                    (fun (_, m) -> Option.value m ~default:J.Null)
+                    pairs))
+        in
+        let guardian =
+          List.map
+            (fun entry ->
+              let item, meta =
+                replace_unavailable_in_envelope u entry
+                  (J.find "guardian_metadata" entry)
+              in
+              match meta with
+              | Some m -> json_pointer_set item "/guardian_metadata" m
+              | None -> item)
+            (J.array_or payload "guardian_history")
+        in
+        let payload =
+          if guardian = [] then payload
+          else json_pointer_set payload "/guardian_history" (J.Array guardian)
+        in
+        json_pointer_set item_json "/payload" payload
+    | Some "event_msg", Some payload ->
+        json_pointer_set item_json "/payload"
+          (replace_unavailable_in_event u payload)
+    | _ -> item_json
