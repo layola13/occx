@@ -12,10 +12,16 @@
    (session/message tables) and occx must not dune-depend on the ococ
    main library (CONTRACT 6); the engine layer is carried, surface
    re-transcribed. No OCaml sqlite3 bindings/headers on this machine.
-   STUB: runtime/{memories,logs,goals,threads} full query surface,
-   log_db writer, nfs_migration, reclamation/recovery workers,
-   telemetry metrics - schema+migrations+thread projection+goals/
-   queue/log row CRUD basics implemented; deep runtime deferred. *)
+   Depth round: extract.rs apply_rollout_item fold (turn_context /
+   token_count / user_message preview rules / guardian / goal /
+   thread_settings / item_completed), builder defaults, incremental
+   apply_rollout_items + append-and-project write path, get_thread /
+   list read paths, migration checksum validation incl. CRLF-opposite
+   acceptance + dirty-row rejection (migrations.rs matches_checksum),
+   old-schema DB upgrade in place.
+   STUB: runtime/{memories,logs,goals} full query surface, log_db
+   writer, nfs_migration, reclamation/recovery/backfill workers,
+   telemetry metrics, thread spawn-edge/section/project writes. *)
 
 module J = Codex_json
 module R = Codex_rollout
@@ -138,6 +144,133 @@ let query db_path columns rest =
                               (String.sub cell 1 (String.length cell - 1)))
                        else Some cell)))
 
+(* SHA-384 (FIPS 180-4): sqlx migration checksum. Carried from ococ
+   lib/media_lowering.ml sha512_family (no opencode semantics);
+   CONTRACT 6 forbids a dune dep on the ococ library, so the engine
+   is copied, same as the sqlite3-CLI pattern above. *)
+let sha384_h = [| 0xcbbb9d5dc1059ed8L; 0x629a292a367cd507L; 0x9159015a3070dd17L; 0x152fecd8f70e5939L; 0x67332667ffc00b31L; 0x8eb44a8768581511L; 0xdb0c2e0d64f98fa7L; 0x47b5481dbefa4fa4L |]
+let sha512_k = [| 0x428a2f98d728ae22L; 0x7137449123ef65cdL; 0xb5c0fbcfec4d3b2fL; 0xe9b5dba58189dbbcL; 0x3956c25bf348b538L; 0x59f111f1b605d019L; 0x923f82a4af194f9bL; 0xab1c5ed5da6d8118L; 0xd807aa98a3030242L; 0x12835b0145706fbeL; 0x243185be4ee4b28cL; 0x550c7dc3d5ffb4e2L; 0x72be5d74f27b896fL; 0x80deb1fe3b1696b1L; 0x9bdc06a725c71235L; 0xc19bf174cf692694L; 0xe49b69c19ef14ad2L; 0xefbe4786384f25e3L; 0x0fc19dc68b8cd5b5L; 0x240ca1cc77ac9c65L; 0x2de92c6f592b0275L; 0x4a7484aa6ea6e483L; 0x5cb0a9dcbd41fbd4L; 0x76f988da831153b5L; 0x983e5152ee66dfabL; 0xa831c66d2db43210L; 0xb00327c898fb213fL; 0xbf597fc7beef0ee4L; 0xc6e00bf33da88fc2L; 0xd5a79147930aa725L; 0x06ca6351e003826fL; 0x142929670a0e6e70L; 0x27b70a8546d22ffcL; 0x2e1b21385c26c926L; 0x4d2c6dfc5ac42aedL; 0x53380d139d95b3dfL; 0x650a73548baf63deL; 0x766a0abb3c77b2a8L; 0x81c2c92e47edaee6L; 0x92722c851482353bL; 0xa2bfe8a14cf10364L; 0xa81a664bbc423001L; 0xc24b8b70d0f89791L; 0xc76c51a30654be30L; 0xd192e819d6ef5218L; 0xd69906245565a910L; 0xf40e35855771202aL; 0x106aa07032bbd1b8L; 0x19a4c116b8d2d0c8L; 0x1e376c085141ab53L; 0x2748774cdf8eeb99L; 0x34b0bcb5e19b48a8L; 0x391c0cb3c5c95a63L; 0x4ed8aa4ae3418acbL; 0x5b9cca4f7763e373L; 0x682e6ff3d6b2b8a3L; 0x748f82ee5defb2fcL; 0x78a5636f43172f60L; 0x84c87814a1f0ab72L; 0x8cc702081a6439ecL; 0x90befffa23631e28L; 0xa4506cebde82bde9L; 0xbef9a3f7b2c67915L; 0xc67178f2e372532bL; 0xca273eceea26619cL; 0xd186b8c721c0c207L; 0xeada7dd6cde0eb1eL; 0xf57d4f7fee6ed178L; 0x06f067aa72176fbaL; 0x0a637dc5a2c898a6L; 0x113f9804bef90daeL; 0x1b710b35131c471bL; 0x28db77f523047d84L; 0x32caab7b40c72493L; 0x3c9ebe0a15c9bebcL; 0x431d67c49c100d4cL; 0x4cc5d4becb3e42b6L; 0x597f299cfc657e2aL; 0x5fcb6fab3ad6faecL; 0x6c44198c4a475817L |]
+
+let sha512_family initial output_len message =
+  let open Int64 in
+  let rotr x n = logor (shift_right_logical x n) (shift_left x (64 - n)) in
+  let len = String.length message in
+  let padded_len = ((len + 17 + 127) / 128) * 128 in
+  let padded = Bytes.make padded_len '\000' in
+  Bytes.blit_string message 0 padded 0 len;
+  Bytes.set padded len '\x80';
+  let bit_len = mul (of_int len) 8L in
+  for i = 0 to 7 do
+    Bytes.set padded (padded_len - 1 - i)
+      (Char.chr (to_int (logand (shift_right_logical bit_len (8 * i)) 0xffL)))
+  done;
+  let h = Array.copy initial in
+  let w = Array.make 80 0L in
+  for block = 0 to padded_len / 128 - 1 do
+    for i = 0 to 15 do
+      let word = ref 0L in
+      for j = 0 to 7 do
+        word :=
+          logor (shift_left !word 8)
+            (of_int (Char.code (Bytes.get padded (block * 128 + i * 8 + j))))
+      done;
+      w.(i) <- !word
+    done;
+    for i = 16 to 79 do
+      let s0 =
+        logxor (rotr w.(i - 15) 1)
+          (logxor (rotr w.(i - 15) 8) (shift_right_logical w.(i - 15) 7))
+      in
+      let s1 =
+        logxor (rotr w.(i - 2) 19)
+          (logxor (rotr w.(i - 2) 61) (shift_right_logical w.(i - 2) 6))
+      in
+      w.(i) <- add (add w.(i - 16) s0) (add w.(i - 7) s1)
+    done;
+    let a = ref h.(0) and b = ref h.(1) and c = ref h.(2) and d = ref h.(3) in
+    let e = ref h.(4) and f = ref h.(5) and g = ref h.(6) and hh = ref h.(7) in
+    for i = 0 to 79 do
+      let s1 = logxor (rotr !e 14) (logxor (rotr !e 18) (rotr !e 41)) in
+      let ch = logxor (logand !e !f) (logand (lognot !e) !g) in
+      let temp1 = add (add (add !hh s1) ch) (add sha512_k.(i) w.(i)) in
+      let s0 = logxor (rotr !a 28) (logxor (rotr !a 34) (rotr !a 39)) in
+      let maj = logxor (logand !a !b) (logxor (logand !a !c) (logand !b !c)) in
+      let temp2 = add s0 maj in
+      hh := !g;
+      g := !f;
+      f := !e;
+      e := add !d temp1;
+      d := !c;
+      c := !b;
+      b := !a;
+      a := add temp1 temp2
+    done;
+    h.(0) <- add h.(0) !a;
+    h.(1) <- add h.(1) !b;
+    h.(2) <- add h.(2) !c;
+    h.(3) <- add h.(3) !d;
+    h.(4) <- add h.(4) !e;
+    h.(5) <- add h.(5) !f;
+    h.(6) <- add h.(6) !g;
+    h.(7) <- add h.(7) !hh
+  done;
+  let out = Bytes.make 64 '\000' in
+  for i = 0 to 7 do
+    for j = 0 to 7 do
+      Bytes.set out (i * 8 + j)
+        (Char.chr
+           (to_int (logand (shift_right_logical h.(i) (56 - 8 * j)) 0xffL)))
+    done
+  done;
+  Bytes.sub_string out 0 output_len
+
+let sha384 message = sha512_family sha384_h 48 message
+
+let sha384_hex s = hex_encode (sha384 s)
+
+(* migrations.rs matches_checksum: exact checksum, or the checksum of
+   the same SQL with opposite line endings (Windows CRLF embeds). *)
+let migration_checksum_matches (m : M.migration) applied_hex =
+  let applied = String.lowercase_ascii applied_hex in
+  applied = m.checksum_hex
+  || begin
+       let alternate =
+         if String.contains m.sql '\r' then
+           (* CRLF -> LF *)
+           let buf = Buffer.create (String.length m.sql) in
+           String.iteri
+             (fun i c ->
+               if c = '\r' && i + 1 < String.length m.sql && m.sql.[i + 1] = '\n'
+               then ()
+               else Buffer.add_char buf c)
+             m.sql;
+           Buffer.contents buf
+         else
+           (* LF -> CRLF *)
+           let buf = Buffer.create (String.length m.sql * 2) in
+           String.iter
+             (fun c ->
+               if c = '\n' then Buffer.add_string buf "\r\n"
+               else Buffer.add_char buf c)
+             m.sql;
+           Buffer.contents buf
+       in
+       sha384_hex alternate = applied
+     end
+
+(* Embedded-set integrity: every checksum_hex really is SHA-384 of
+   its SQL (guards transcription drift in the generated table). *)
+let verify_embedded_migration_checksums () =
+  let all =
+    M.state_migrations @ M.logs_migrations @ M.goals_migrations
+    @ M.memories_migrations @ M.queue_migrations
+    @ M.thread_history_migrations @ M.rollout_images_migrations
+  in
+  List.filter
+    (fun (m : M.migration) -> sha384_hex m.sql <> m.checksum_hex)
+    all
+  |> List.map (fun (m : M.migration) -> (m.version, m.description))
+
 (* ---- migrations.rs runner (sqlx semantics) ----
    _sqlx_migrations table, ignore_missing (newer DB opens in older
    binary), checksum validation, 38->39 recency renumber fix. *)
@@ -158,6 +291,19 @@ let run_migrations db_path kind =
       with
       | Error e -> Error e
       | Ok applied_rows ->
+          (* sqlx validate: a success=0 row is a dirty migration
+             (MigrateError::Dirty) - refuse to open/apply further
+             rather than guessing whether its DDL landed. Unknown
+             (newer) versions are ignored: ignore_missing=true. *)
+          let dirty =
+            List.find_map
+              (function
+                | [ Some v; _; Some success ]
+                  when success = "0" || success = "false" ->
+                    int_of_string_opt v
+                | _ -> None)
+              applied_rows
+          in
           let applied =
             List.filter_map
               (function
@@ -176,7 +322,8 @@ let run_migrations db_path kind =
                     (fun (m : M.migration) -> m.version = 39)
                     M.state_migrations )
               with
-              | Some chk, Some m39 when chk = m39.checksum_hex ->
+              | Some chk, Some m39
+                when migration_checksum_matches m39 chk ->
                   ignore
                     (exec_sql db_path
                        (Printf.sprintf
@@ -191,7 +338,8 @@ let run_migrations db_path kind =
             | [] -> Ok ()
             | (m : M.migration) :: rest -> (
                 match List.assoc_opt m.version applied with
-                | Some chk when chk <> m.checksum_hex ->
+                | Some chk when not (migration_checksum_matches m chk) ->
+                    (* sqlx MigrateError::VersionMismatch wording *)
                     Error
                       (Printf.sprintf
                          "migration %d was previously applied but has been modified"
@@ -215,7 +363,13 @@ let run_migrations db_path kind =
                            (Printf.sprintf "migration %d (%s) failed: %s"
                               m.version m.description e)))
           in
-          go (db_migrations kind))
+          (match dirty with
+           | Some v ->
+               Error
+                 (Printf.sprintf
+                    "migration %d was previously applied but has not finished"
+                    v)
+           | None -> go (db_migrations kind)))
 
 (* init / try_init (rollout/src/state_db.rs) *)
 let init_db ~codex_home kind =
@@ -234,89 +388,669 @@ let init_all ~codex_home =
       | _, Error e -> Error e)
     (Ok []) kinds
 
-(* ---- extract.rs + model/thread_metadata.rs projection ---- *)
+(* ---- extract.rs + model/thread_metadata{,_builder}.rs projection ----
+   source column is enum_to_string = serde JSON of SessionSource
+   ("cli", {"subagent":{"other":"guardian"}}, ...), NOT the Display
+   form; guardian detection parses that JSON back (extract.rs
+   metadata_is_guardian_review). *)
 type thread_metadata = {
   id : string;
   rollout_path : string;
-  created_at : int64;
+  created_at : int64; (* epoch seconds *)
   updated_at : int64;
+  recency_at : int64;
+  created_at_ms : int64;
+  updated_at_ms : int64;
+  recency_at_ms : int64;
   source : string;
+  history_mode : string;
+  thread_source : string option;
+  agent_nickname : string option;
+  agent_role : string option;
+  agent_path : string option;
+  originator : string option;
+  creator_user_id : string option;
+  creator_account_id : string option;
+  attached_thread_parent_id : string option;
   model_provider : string;
+  model : string option;
+  reasoning_effort : string option;
   cwd : string;
   title : string;
+  name : string option;
   sandbox_policy : string;
   approval_mode : string;
   tokens_used : int64;
   has_user_event : bool;
   archived : bool;
+  archived_at : int64 option;
   first_user_message : string option;
   preview : string option;
   cli_version : string option;
+  memory_mode : string option;
   git_sha : string option;
   git_branch : string option;
   git_origin_url : string option;
 }
 
-let is_guardian_review_source source = source = "guardian_review"
+let enum_to_string j =
+  match j with J.String s -> s | other -> J.to_string other
 
-(* apply_rollout_item fold (extract.rs): session_meta seeds, turn_context
-   updates cwd/policy, user_message sets title/preview/has_user_event. *)
-let metadata_from_items ~rollout_path items =
-  let acc = ref None in
-  List.iter
-    (function
-      | R.Item_session_meta line ->
-          let m = line.meta in
-          acc :=
+let source_to_db_string source =
+  enum_to_string (Codex_protocol_types.session_source_to_json source)
+
+let is_guardian_review_source source =
+  (* extract.rs: SessionSource::SubAgent(SubAgentSource::Other("guardian")) *)
+  match J.of_string_result source with
+  | Ok j -> (
+      match J.find "subagent" j with
+      | Some sub -> J.opt_string sub "other" = Some "guardian"
+      | None -> false)
+  | Error _ -> false
+
+let metadata_is_guardian_review t = is_guardian_review_source t.source
+
+(* PermissionProfile::read_only() serde (models.rs + permissions.rs):
+   builder default sandbox_policy. *)
+let read_only_sandbox_policy_json =
+  "{\"type\":\"managed\",\"file_system\":{\"type\":\"restricted\",\
+   \"entries\":[{\"path\":{\"type\":\"special\",\"value\":{\"kind\":\"root\"}},\
+   \"access\":\"read\"}]},\"network\":\"restricted\"}"
+
+let normalize_cwd_for_state_db cwd =
+  if cwd <> "" && cwd.[String.length cwd - 1] = '/' && String.length cwd > 1
+  then String.sub cwd 0 (String.length cwd - 1)
+  else cwd
+
+(* ThreadMetadataBuilder::build defaults (thread_metadata_builder.rs):
+   approval on-request, sandbox read-only, guardian title/preview,
+   created=updated=recency. *)
+let builder_build ~rollout_path ~created_at_ms ~source
+    (meta : Codex_protocol_types.session_meta option) ~default_provider =
+  let guardian =
+    match meta with
+    | Some m -> (
+        match m.source with
+        | Codex_protocol_types.Source_sub_agent
+            (Codex_protocol_types.Sub_other "guardian") ->
+            true
+        | _ -> false)
+    | None -> is_guardian_review_source source
+  in
+  let history_mode =
+    match meta with
+    | Some m ->
+        Codex_protocol_types.thread_history_mode_to_string m.history_mode
+    | None -> "legacy"
+  in
+  {
+    id = (match meta with Some m -> m.id | None -> "");
+    rollout_path;
+    created_at = Int64.div created_at_ms 1000L;
+    updated_at = Int64.div created_at_ms 1000L;
+    recency_at = Int64.div created_at_ms 1000L;
+    created_at_ms;
+    updated_at_ms = created_at_ms;
+    recency_at_ms = created_at_ms;
+    source;
+    history_mode;
+    thread_source =
+      Option.bind meta (fun m ->
+          Option.map Codex_protocol_types.thread_source_to_string
+            m.thread_source);
+    agent_nickname = Option.bind meta (fun m -> m.agent_nickname);
+    agent_role = Option.bind meta (fun m -> m.agent_role);
+    agent_path = Option.bind meta (fun m -> m.agent_path);
+    originator =
+      Option.bind meta (fun m ->
+          if m.originator = "" then None else Some m.originator);
+    creator_user_id = Option.bind meta (fun m -> m.creator_user_id);
+    creator_account_id = Option.bind meta (fun m -> m.creator_account_id);
+    attached_thread_parent_id = None;
+    model_provider =
+      (match Option.bind meta (fun m -> m.model_provider) with
+       | Some p -> p
+       | None -> default_provider);
+    model = None;
+    reasoning_effort = None;
+    cwd =
+      normalize_cwd_for_state_db
+        (match meta with Some m -> m.cwd | None -> "");
+    title = (if guardian then guardian_thread_title else "");
+    name =
+      (if guardian && history_mode = "paginated" then
+         Some guardian_thread_title
+       else None);
+    sandbox_policy = read_only_sandbox_policy_json;
+    approval_mode = "on-request";
+    tokens_used = 0L;
+    has_user_event = false;
+    archived = false;
+    archived_at = None;
+    first_user_message = None;
+    preview = (if guardian then Some guardian_thread_preview else None);
+    cli_version = Option.map (fun (m : Codex_protocol_types.session_meta) -> m.cli_version) meta;
+    memory_mode = Option.bind meta (fun m -> m.memory_mode);
+    git_sha = None;
+    git_branch = None;
+    git_origin_url = None;
+  }
+
+(* protocol.rs strip_user_message_prefix / user_message_preview *)
+let user_message_begin = "## My request for Codex:"
+
+let strip_user_message_prefix text =
+  let rec find i =
+    if i + String.length user_message_begin > String.length text then None
+    else if
+      String.sub text i (String.length user_message_begin)
+      = user_message_begin
+    then Some i
+    else find (i + 1)
+  in
+  match find 0 with
+  | Some idx ->
+      String.trim
+        (String.sub text
+           (idx + String.length user_message_begin)
+           (String.length text - idx - String.length user_message_begin))
+  | None -> String.trim text
+
+let non_empty_array j key =
+  match J.opt_array j key with Some (_ :: _) -> true | _ -> false
+
+let user_message_preview j =
+  let message =
+    strip_user_message_prefix
+      (Option.value (J.opt_string j "message") ~default:"")
+  in
+  if message <> "" then Some message
+  else if
+    non_empty_array j "images" || non_empty_array j "file_ids"
+    || non_empty_array j "local_images"
+  then Some "[Image]"
+  else if
+    non_empty_array j "audio" || non_empty_array j "audio_references"
+    || non_empty_array j "local_audio"
+  then Some "[Audio]"
+  else None
+
+let set_preview_if_empty t preview =
+  match t.preview with Some _ -> t | None -> { t with preview }
+
+let apply_user_message t j =
+  let preview = user_message_preview j in
+  let t =
+    {
+      t with
+      has_user_event = true;
+      first_user_message =
+        (match t.first_user_message with None -> preview | v -> v);
+    }
+  in
+  let t = set_preview_if_empty t preview in
+  if t.title = "" then
+    let title =
+      strip_user_message_prefix
+        (Option.value (J.opt_string j "message") ~default:"")
+    in
+    if title <> "" then { t with title } else t
+  else t
+
+(* delivered_prompt.rs (state/src/delivered_prompt.rs) *)
+let strip_prefix p s =
+  if
+    String.length s >= String.length p
+    && String.sub s 0 (String.length p) = p
+  then
+    Some
+      (String.sub s (String.length p) (String.length s - String.length p))
+  else None
+
+let strip_suffix suf s =
+  if
+    String.length s >= String.length suf
+    && String.sub s (String.length s - String.length suf)
+         (String.length suf)
+       = suf
+  then Some (String.sub s 0 (String.length s - String.length suf))
+  else None
+
+let split_once sep s =
+  let rec find i =
+    if i + String.length sep > String.length s then None
+    else if String.sub s i (String.length sep) = sep then
+      Some
+        ( String.sub s 0 i,
+          String.sub s (i + String.length sep)
+            (String.length s - i - String.length sep) )
+    else find (i + 1)
+  in
+  find 0
+
+let replace_all s from repl =
+  let buf = Buffer.create (String.length s) in
+  let rec go i =
+    if i >= String.length s then ()
+    else if
+      i + String.length from <= String.length s
+      && String.sub s i (String.length from) = from
+    then begin
+      Buffer.add_string buf repl;
+      go (i + String.length from)
+    end
+    else begin
+      Buffer.add_char buf s.[i];
+      go (i + 1)
+    end
+  in
+  go 0;
+  Buffer.contents buf
+
+let delegation_input text =
+  match
+    Option.bind (strip_prefix "<codex_delegation>" (String.trim text))
+      (strip_suffix "</codex_delegation>")
+  with
+  | None -> None
+  | Some body -> (
+      let body = String.trim body in
+      match split_once "</source_thread_id>" body with
+      | None -> None
+      | Some (head, fields) ->
+          if strip_prefix "<source_thread_id>" head = None then None
+          else
+            (match split_once "<input>" fields with
+             | None -> None
+             | Some (_, input) -> (
+                 match strip_suffix "</input>" input with
+                 | None -> None
+                 | Some input ->
+                     Some
+                       (input |> fun s -> replace_all s "&lt;" "<"
+                        |> fun s -> replace_all s "&gt;" ">"
+                        |> fun s -> replace_all s "&amp;" "&"))))
+
+let cron_instructions text =
+  match String.split_on_char '\n' text with
+  | l1 :: l2 :: l3 :: l4 :: blank :: rest
+    when strip_prefix "Automation: " l1 <> None
+         && strip_prefix "Automation ID: " l2 <> None
+         && strip_prefix "Automation memory: " l3 <> None
+         && strip_prefix "Last run: " l4 <> None
+         && String.trim blank = "" ->
+      let instructions = String.concat "\n" rest in
+      if
+        split_once "\nAutomation memory: " instructions <> None
+        && split_once "\nLast run: " instructions <> None
+      then None
+      else Some instructions
+  | _ -> None
+
+let heartbeat_instructions text =
+  match
+    Option.bind (strip_prefix "<heartbeat>" (String.trim text))
+      (strip_suffix "</heartbeat>")
+  with
+  | None -> None
+  | Some fields -> (
+      let fields = String.trim fields in
+      let fields =
+        match strip_prefix "<automation_id>" fields with
+        | Some rest -> (
+            match split_once "</automation_id>" rest with
+            | Some (_, tail) -> String.trim tail
+            | None -> fields)
+        | None -> fields
+      in
+      match strip_prefix "<current_time_iso>" fields with
+      | None -> None
+      | Some rest -> (
+          match split_once "</current_time_iso>" rest with
+          | None -> None
+          | Some (_, body) -> (
+              match
+                Option.bind
+                  (strip_prefix "<instructions>" (String.trim body))
+                  (strip_suffix "</instructions>")
+              with
+              | None -> None
+              | Some instructions -> (
+                  match split_once "\n" instructions with
+                  | Some (opening, rest)
+                    when String.trim opening = "" -> (
+                      (* rsplit_once '\n' *)
+                      match
+                        let rec rfind i =
+                          if i < 0 then None
+                          else if rest.[i] = '\n' then Some i
+                          else rfind (i - 1)
+                        in
+                        rfind (String.length rest - 1)
+                      with
+                      | Some i
+                        when String.trim
+                               (String.sub rest (i + 1)
+                                  (String.length rest - i - 1))
+                             = "" ->
+                          let prompt = String.sub rest 0 i in
+                          Some
+                            (Option.value
+                               (strip_suffix "\r" prompt)
+                               ~default:prompt)
+                      | _ -> Some instructions)
+                  | _ -> Some instructions))))
+
+let delivered_prompt_preview_of_output j =
+  (* j = TurnItem::FunctionCallOutput JSON *)
+  let kind = J.opt_string j "kind" in
+  let namespace = J.opt_string j "namespace" in
+  let name = Option.value (J.opt_string j "name") ~default:"" in
+  let output_text = J.opt_string j "output" in
+  let automation =
+    match output_text with
+    | None -> None
+    | Some text ->
+        let is_automation =
+          match kind with
+          | Some "automation" -> true
+          | Some ("delegation" | "tool_result") -> false
+          | _ ->
+              (namespace = Some "agent" && name = "automation_run")
+              || (namespace = Some "codex_app" && name = "automation_update")
+        in
+        if not is_automation then None
+        else
+          (match cron_instructions text with
+           | Some _ as v -> v
+           | None -> heartbeat_instructions text)
+  in
+  match automation with
+  | Some instructions when String.trim instructions <> "" ->
+      Some instructions
+  | _ -> (
+      let legacy_delegation =
+        (namespace = Some "codex_app" || namespace = Some "codex_tui")
+        && (name = "create_thread" || name = "send_message_to_thread")
+      in
+      let text =
+        match (output_text, kind) with
+        | Some text, Some "delegation" -> Some text
+        | Some text, None when legacy_delegation -> Some text
+        | _ -> None
+      in
+      match text with
+      | None -> None
+      | Some text ->
+          let preview =
+            Option.value (delegation_input text) ~default:text
+          in
+          if String.trim preview = "" then None else Some preview)
+
+(* extract.rs apply_event_msg, via the event's wire JSON so typed and
+   Raw_event variants project identically. *)
+let apply_event_msg t j =
+  let guardian = metadata_is_guardian_review t in
+  match J.opt_string j "type" with
+  | Some "token_count" -> (
+      match J.find "info" j with
+      | Some info -> (
+          match J.find "total_token_usage" info with
+          | Some usage -> (
+              match J.opt_int64 usage "total_tokens" with
+              | Some total ->
+                  { t with tokens_used = Int64.max total 0L }
+              | None -> t)
+          | None -> t)
+      | None -> t)
+  | Some "user_message" when not guardian -> apply_user_message t j
+  | Some "item_completed" -> (
+      match J.find "item" j with
+      | Some item when not guardian -> (
+          match J.opt_string item "type" with
+          | Some "user_message" ->
+              (* TurnItem::UserMessage -> as_legacy_user_message_event:
+                 text inputs joined, media carried over *)
+              let content = J.array_or item "content" in
+              let message =
+                content
+                |> List.filter_map (fun c ->
+                       if J.opt_string c "type" = Some "text" then
+                         J.opt_string c "text"
+                       else None)
+                |> String.concat ""
+              in
+              let legacy =
+                J.obj
+                  [
+                    ("message", J.some (J.String message));
+                    ("images", J.find "images" item);
+                    ("local_images", J.find "local_images" item);
+                    ("audio", J.find "audio" item);
+                    ("local_audio", J.find "local_audio" item);
+                  ]
+              in
+              apply_user_message t legacy
+          | Some "function_call_output" ->
+              set_preview_if_empty t (delivered_prompt_preview_of_output item)
+          | _ -> t)
+      | _ -> t)
+  | Some "thread_goal_updated" when not guardian -> (
+      match J.find "goal" j with
+      | Some goal ->
+          let objective =
+            String.trim
+              (Option.value (J.opt_string goal "objective") ~default:"")
+          in
+          if objective = "" then t
+          else set_preview_if_empty t (Some objective)
+      | None -> t)
+  | Some "thread_settings_applied" -> (
+      match J.find "thread_settings" j with
+      | Some s ->
+          {
+            t with
+            model = J.opt_string s "model";
+            model_provider =
+              Option.value (J.opt_string s "model_provider_id")
+                ~default:t.model_provider;
+            reasoning_effort = J.opt_string s "reasoning_effort";
+            cwd =
+              normalize_cwd_for_state_db
+                (Option.value (J.opt_string s "cwd") ~default:t.cwd);
+            sandbox_policy =
+              (match J.find "permission_profile" s with
+               | Some p -> J.to_string p
+               | None -> t.sandbox_policy);
+            approval_mode =
+              (match J.find "approval_policy" s with
+               | Some p -> enum_to_string p
+               | None -> t.approval_mode);
+          }
+      | None -> t)
+  | _ -> t
+
+(* extract.rs apply_rollout_item *)
+let apply_rollout_item ~default_provider t item =
+  let t =
+    match item with
+    | R.Item_session_meta line ->
+        let m = line.meta in
+        if t.id <> "" && t.id <> m.id then t
+        (* fork-embedded source meta does not redefine the thread *)
+        else
+          {
+            t with
+            id = m.id;
+            creator_user_id =
+              (match t.creator_user_id with
+               | Some _ as v -> v
+               | None -> m.creator_user_id);
+            creator_account_id =
+              (match t.creator_account_id with
+               | Some _ as v -> v
+               | None -> m.creator_account_id);
+            attached_thread_parent_id =
+              (if m.attached_thread then m.forked_from_id else None);
+            source = source_to_db_string m.source;
+            originator =
+              (match t.originator with
+               | Some _ as v -> v
+               | None ->
+                   if m.originator = "" then None else Some m.originator);
+            thread_source =
+              Option.map Codex_protocol_types.thread_source_to_string
+                m.thread_source;
+            agent_nickname = m.agent_nickname;
+            agent_role = m.agent_role;
+            agent_path = m.agent_path;
+            model_provider =
+              Option.value m.model_provider ~default:t.model_provider;
+            cli_version =
+              (if m.cli_version = "" then t.cli_version
+               else Some m.cli_version);
+            cwd =
+              (if m.cwd = "" then t.cwd
+               else normalize_cwd_for_state_db m.cwd);
+            memory_mode =
+              (match m.memory_mode with Some _ as v -> v | None -> t.memory_mode);
+            git_sha =
+              (match line.git with
+               | Some g -> g.commit_hash
+               | None -> t.git_sha);
+            git_branch =
+              (match line.git with
+               | Some g -> g.branch
+               | None -> t.git_branch);
+            git_origin_url =
+              (match line.git with
+               | Some g -> g.repository_url
+               | None -> t.git_origin_url);
+          }
+    | R.Item_turn_context tc ->
+        {
+          t with
+          cwd =
+            (if t.cwd = "" then normalize_cwd_for_state_db tc.cwd
+             else t.cwd);
+          model = Some tc.model;
+          reasoning_effort =
+            Option.map Codex_config_types.reasoning_effort_to_string
+              tc.effort;
+          sandbox_policy =
+            (match tc.permission_profile with
+             | Some p ->
+                 J.to_string (Codex_models.permission_profile_to_json p)
+             | None -> t.sandbox_policy);
+          approval_mode =
+            enum_to_string
+              (Codex_config_types.ask_for_approval_to_json
+                 tc.approval_policy);
+        }
+    | R.Item_event_msg { event; _ } ->
+        apply_event_msg t (Codex_protocol_types.event_msg_to_json event)
+    | _ -> t
+  in
+  if t.model_provider = "" then { t with model_provider = default_provider }
+  else t
+
+(* extract.rs rollout_item_affects_thread_metadata *)
+let rollout_item_affects_thread_metadata item =
+  match item with
+  | R.Item_session_meta _ | R.Item_turn_context _ -> true
+  | R.Item_event_msg { event; _ } -> (
+      let j = Codex_protocol_types.event_msg_to_json event in
+      match J.opt_string j "type" with
+      | Some
+          ("token_count" | "user_message" | "thread_goal_updated"
+          | "thread_settings_applied") ->
+          true
+      | Some "item_completed" -> (
+          match J.find "item" j with
+          | Some item ->
+              J.opt_string item "type" = Some "user_message"
+              || J.opt_string item "type" = Some "function_call_output"
+          | None -> false)
+      | _ -> false)
+  | _ -> false
+
+(* metadata.rs builder_from_items: first session_meta seeds (created
+   from its timestamp), else canonical filename thread id + time. *)
+let metadata_from_items ~rollout_path ?(default_provider = "openai") items =
+  let first_meta =
+    List.find_map
+      (function R.Item_session_meta line -> Some line | _ -> None)
+      items
+  in
+  let seed =
+    match first_meta with
+    | Some line -> (
+        match R.parse_timestamp_ms line.meta.timestamp with
+        | Some created_ms ->
             Some
-              {
-                id = m.id;
-                rollout_path;
-                created_at = 0L;
-                updated_at = 0L;
-                source =
-                  Codex_protocol_types.session_source_to_string m.source;
-                model_provider = Option.value m.model_provider ~default:"openai";
-                cwd = m.cwd;
-                title = "";
-                sandbox_policy = "";
-                approval_mode = "";
-                tokens_used = 0L;
-                has_user_event = false;
-                archived = false;
-                first_user_message = None;
-                preview = None;
-                cli_version = Some m.cli_version;
-                git_sha = Option.bind line.git (fun g -> g.commit_hash);
-                git_branch = Option.bind line.git (fun g -> g.branch);
-                git_origin_url =
-                  Option.bind line.git (fun g -> g.repository_url);
-              }
-      | R.Item_event_msg { event; _ } -> (
-          match !acc with
-          | None -> ()
-          | Some t ->
-              let j = Codex_protocol_types.event_msg_to_json event in
-              if J.opt_string j "type" = Some "user_message" then
-                let msg = Option.value (J.opt_string j "message") ~default:"" in
-                acc :=
-                  Some
-                    {
-                      t with
-                      has_user_event = true;
-                      title = (if t.title = "" then msg else t.title);
-                      first_user_message =
-                        (match t.first_user_message with
-                         | None -> Some msg
-                         | v -> v);
-                      preview =
-                        (match t.preview with None -> Some msg | v -> v);
-                    })
-      | _ -> ())
-    items;
-  !acc
+              (builder_build ~rollout_path ~created_at_ms:created_ms
+                 ~source:(source_to_db_string line.meta.source)
+                 (Some line.meta) ~default_provider)
+        | None -> None)
+    | None -> None
+  in
+  let seed =
+    match seed with
+    | Some _ as v -> v
+    | None -> (
+        match
+          R.parse_rollout_file_name
+            (Filename.basename
+               (Codex_rollout_fs.plain_rollout_path rollout_path))
+        with
+        | Some f -> (
+            (* filename timestamp YYYY-MM-DDTHH-MM-SS, UTC *)
+            let ts =
+              String.mapi
+                (fun i c ->
+                  if i = 10 then 'T'
+                  else if i = 13 || i = 16 then ':'
+                  else c)
+                f.timestamp
+              ^ "Z"
+            in
+            match R.parse_timestamp_ms ts with
+            | Some created_ms ->
+                let base =
+                  builder_build ~rollout_path ~created_at_ms:created_ms
+                    ~source:"vscode" None ~default_provider
+                in
+                Some { base with id = f.thread_id }
+            | None -> None)
+        | None -> None)
+  in
+  Option.map
+    (fun seed ->
+      let t =
+        List.fold_left (apply_rollout_item ~default_provider) seed items
+      in
+      (* git info seeded from builder when fold saw no git *)
+      match first_meta with
+      | Some { git = Some g; _ } ->
+          {
+            t with
+            git_sha =
+              (match t.git_sha with Some _ as v -> v | None -> g.commit_hash);
+            git_branch =
+              (match t.git_branch with Some _ as v -> v | None -> g.branch);
+            git_origin_url =
+              (match t.git_origin_url with
+               | Some _ as v -> v
+               | None -> g.repository_url);
+          }
+      | _ -> t)
+    seed
 
-(* upsert into threads, only columns that exist (schema evolves) *)
+(* upsert into threads, only columns that exist (old-schema DBs that
+   have not migrated yet still accept a projection write; after
+   run_migrations the full column set is present). Conflict update
+   preserves an existing explicit name/title/preview/git when the
+   incoming value is empty (runtime/threads.rs upsert guards). *)
 let threads_columns db_path =
   match query db_path [ "name" ] "FROM pragma_table_info('threads')" with
   | Ok rows -> List.filter_map (function [ Some n ] -> Some n | _ -> None) rows
@@ -330,18 +1064,37 @@ let upsert_thread db_path (t : thread_metadata) =
       ("rollout_path", sql_text t.rollout_path);
       ("created_at", sql_int64 t.created_at);
       ("updated_at", sql_int64 t.updated_at);
+      ("recency_at", sql_int64 t.recency_at);
+      ("created_at_ms", sql_int64 t.created_at_ms);
+      ("updated_at_ms", sql_int64 t.updated_at_ms);
+      ("recency_at_ms", sql_int64 t.recency_at_ms);
       ("source", sql_text t.source);
+      ("history_mode", sql_text t.history_mode);
+      ("thread_source", sql_text_opt t.thread_source);
+      ("agent_nickname", sql_text_opt t.agent_nickname);
+      ("agent_role", sql_text_opt t.agent_role);
+      ("agent_path", sql_text_opt t.agent_path);
+      ("originator", sql_text_opt t.originator);
+      ("creator_user_id", sql_text_opt t.creator_user_id);
+      ("creator_account_id", sql_text_opt t.creator_account_id);
+      ("attached_thread_parent_id", sql_text_opt t.attached_thread_parent_id);
       ("model_provider", sql_text t.model_provider);
+      ("model", sql_text_opt t.model);
+      ("reasoning_effort", sql_text_opt t.reasoning_effort);
       ("cwd", sql_text t.cwd);
       ("title", sql_text t.title);
+      ("name", sql_text_opt t.name);
       ("sandbox_policy", sql_text t.sandbox_policy);
       ("approval_mode", sql_text t.approval_mode);
       ("tokens_used", sql_int64 t.tokens_used);
       ("has_user_event", sql_bool t.has_user_event);
       ("archived", sql_bool t.archived);
-      ("first_user_message", sql_text (Option.value t.first_user_message ~default:""));
+      ("archived_at", match t.archived_at with None -> "NULL" | Some v -> sql_int64 v);
+      ( "first_user_message",
+        sql_text (Option.value t.first_user_message ~default:"") );
       ("preview", sql_text (Option.value t.preview ~default:""));
-      ("cli_version", sql_text_opt t.cli_version);
+      ("cli_version", sql_text (Option.value t.cli_version ~default:""));
+      ("memory_mode", sql_text (Option.value t.memory_mode ~default:"enabled"));
       ("git_sha", sql_text_opt t.git_sha);
       ("git_branch", sql_text_opt t.git_branch);
       ("git_origin_url", sql_text_opt t.git_origin_url);
@@ -350,10 +1103,21 @@ let upsert_thread db_path (t : thread_metadata) =
   in
   let names = fields |> List.map fst |> String.concat ", " in
   let values = fields |> List.map snd |> String.concat ", " in
+  let preserve_empty k =
+    Printf.sprintf
+      "%s=CASE WHEN excluded.%s IS NULL OR excluded.%s='' THEN threads.%s \
+       ELSE excluded.%s END"
+      k k k k k
+  in
   let updates =
     fields
-    |> List.filter (fun (k, _) -> k <> "id")
-    |> List.map (fun (k, _) -> k ^ "=excluded." ^ k)
+    |> List.filter (fun (k, _) -> k <> "id" && k <> "created_at" && k <> "created_at_ms")
+    |> List.map (fun (k, _) ->
+           match k with
+           | "name" | "title" | "preview" | "first_user_message" | "git_sha"
+           | "git_branch" | "git_origin_url" | "originator" ->
+               preserve_empty k
+           | _ -> k ^ "=excluded." ^ k)
     |> String.concat ", "
   in
   exec_sql_ok db_path
@@ -362,61 +1126,325 @@ let upsert_thread db_path (t : thread_metadata) =
        names values updates)
   |> Result.map ignore
 
-(* apply_rollout_items / reconcile_rollout (state_db.rs) *)
-let reconcile_rollout ~codex_home rollout_path =
+let file_mtime_ms path =
+  match Codex_rollout_fs.existing_rollout_path path with
+  | None -> None
+  | Some p -> (
+      try
+        Some
+          (Int64.of_float
+             ((Unix.stat p).Unix.st_mtime *. 1000.0))
+      with _ -> None)
+
+(* reconcile_rollout_from_disk (state_db.rs + metadata.rs
+   extract_metadata_from_rollout): scan file (plain or .zst, legacy
+   tolerant), fold, updated/recency from file mtime, upsert. An
+   existing row pointing at a different rollout path is left alone
+   (filesystem repair must not steal SQLite's selected rollout). *)
+let reconcile_rollout ~codex_home ?(default_provider = "openai") rollout_path =
   match init_db ~codex_home Db_state with
   | Error e -> Error e
   | Ok db -> (
       match Codex_rollout_fs.read_rollout_lines rollout_path with
       | Error e -> Error e
-      | Ok lines ->
-          let items =
-            List.filter_map
-              (fun l ->
-                match R.parse_rollout_line l with
-                | Ok rl -> Some rl.item
-                | Error _ -> None)
-              lines
+      | Ok lines -> (
+          match R.load_stored_items_of_lines lines with
+          | Error e -> Error e
+          | Ok (parsed, _thread_id, _parse_errors) ->
+              let items = List.map (fun (l : R.rollout_line) -> l.item) parsed in
+              if items = [] then
+                Error (Printf.sprintf "empty session file: %s" rollout_path)
+              else
+                (match
+                   metadata_from_items ~rollout_path ~default_provider items
+                 with
+                 | None ->
+                     Error
+                       (Printf.sprintf
+                          "rollout missing metadata builder: %s" rollout_path)
+                 | Some t ->
+                     let t =
+                       match file_mtime_ms rollout_path with
+                       | Some ms ->
+                           {
+                             t with
+                             updated_at = Int64.div ms 1000L;
+                             updated_at_ms = ms;
+                             recency_at = Int64.div ms 1000L;
+                             recency_at_ms = ms;
+                           }
+                       | None -> t
+                     in
+                     (match
+                        query db [ "rollout_path" ]
+                          ("FROM threads WHERE id=" ^ sql_text t.id)
+                      with
+                      | Ok ([ Some existing ] :: _)
+                        when existing <> rollout_path
+                             && Codex_rollout_fs.plain_rollout_path existing
+                                <> Codex_rollout_fs.plain_rollout_path
+                                     rollout_path ->
+                          Ok ()
+                      | _ -> upsert_thread db t))))
+
+(* Incremental write path (state_db.rs apply_rollout_items): fold the
+   new items onto the existing row (or a fresh builder seed from the
+   items themselves) and upsert; updated/recency advance to now
+   unless overridden. Items that cannot affect metadata still bump
+   updated_at, matching the recorder's touch behaviour. *)
+let get_thread_row db id =
+  let cols = threads_columns db in
+  let wanted =
+    [
+      "id"; "rollout_path"; "created_at"; "updated_at"; "recency_at";
+      "created_at_ms"; "updated_at_ms"; "recency_at_ms"; "source";
+      "history_mode"; "thread_source"; "agent_nickname"; "agent_role";
+      "agent_path"; "originator"; "creator_user_id"; "creator_account_id";
+      "attached_thread_parent_id"; "model_provider"; "model";
+      "reasoning_effort"; "cwd"; "title"; "name"; "sandbox_policy";
+      "approval_mode"; "tokens_used"; "has_user_event"; "archived";
+      "archived_at"; "first_user_message"; "preview"; "cli_version";
+      "memory_mode"; "git_sha"; "git_branch"; "git_origin_url";
+    ]
+  in
+  let present = List.filter (fun c -> List.mem c cols) wanted in
+  match
+    query db present ("FROM threads WHERE id=" ^ sql_text id)
+  with
+  | Error e -> Error e
+  | Ok [] -> Ok None
+  | Ok (row :: _) ->
+      let get k =
+        let rec go ks vs =
+          match (ks, vs) with
+          | k' :: ks', v :: vs' -> if k' = k then v else go ks' vs'
+          | _ -> None
+        in
+        go present row
+      in
+      let get_i64 k =
+        match get k with
+        | Some s -> Option.value (Int64.of_string_opt s) ~default:0L
+        | None -> 0L
+      in
+      let get_str k = Option.value (get k) ~default:"" in
+      let empty_none = function Some "" | None -> None | v -> v in
+      Ok
+        (Some
+           {
+             id = get_str "id";
+             rollout_path = get_str "rollout_path";
+             created_at = get_i64 "created_at";
+             updated_at = get_i64 "updated_at";
+             recency_at = get_i64 "recency_at";
+             created_at_ms = get_i64 "created_at_ms";
+             updated_at_ms = get_i64 "updated_at_ms";
+             recency_at_ms = get_i64 "recency_at_ms";
+             source = get_str "source";
+             history_mode =
+               (match get "history_mode" with
+                | Some s when s <> "" -> s
+                | _ -> "legacy");
+             thread_source = empty_none (get "thread_source");
+             agent_nickname = get "agent_nickname";
+             agent_role = get "agent_role";
+             agent_path = get "agent_path";
+             originator = get "originator";
+             creator_user_id = get "creator_user_id";
+             creator_account_id = get "creator_account_id";
+             attached_thread_parent_id = get "attached_thread_parent_id";
+             model_provider = get_str "model_provider";
+             model = get "model";
+             reasoning_effort = get "reasoning_effort";
+             cwd = get_str "cwd";
+             title = get_str "title";
+             name = get "name";
+             sandbox_policy = get_str "sandbox_policy";
+             approval_mode = get_str "approval_mode";
+             tokens_used = get_i64 "tokens_used";
+             has_user_event = get "has_user_event" = Some "1";
+             archived = get "archived" = Some "1";
+             archived_at =
+               (match get "archived_at" with
+                | Some s -> Int64.of_string_opt s
+                | None -> None);
+             first_user_message = empty_none (get "first_user_message");
+             preview = empty_none (get "preview");
+             cli_version = empty_none (get "cli_version");
+             memory_mode = empty_none (get "memory_mode");
+             git_sha = get "git_sha";
+             git_branch = get "git_branch";
+             git_origin_url = get "git_origin_url";
+           })
+
+let get_thread ~codex_home id =
+  match init_db ~codex_home Db_state with
+  | Error e -> Error e
+  | Ok db -> get_thread_row db id
+
+let apply_rollout_items ~codex_home ?(default_provider = "openai")
+    ?updated_at_ms rollout_path items =
+  match init_db ~codex_home Db_state with
+  | Error e -> Error e
+  | Ok db -> (
+      let seed_from_items =
+        metadata_from_items ~rollout_path ~default_provider items
+      in
+      let existing =
+        match seed_from_items with
+        | Some t -> (
+            match get_thread_row db t.id with
+            | Ok v -> v
+            | Error _ -> None)
+        | None -> None
+      in
+      match (existing, seed_from_items) with
+      | None, None ->
+          Error
+            (Printf.sprintf
+               "state db apply_rollout_items missing builder: %s"
+               rollout_path)
+      | Some base, _ | None, Some base ->
+          let t =
+            List.fold_left (apply_rollout_item ~default_provider) base items
           in
-          (match metadata_from_items ~rollout_path items with
-           | None -> Error "rollout has no session_meta"
-           | Some t -> upsert_thread db t))
+          let now_ms =
+            match updated_at_ms with
+            | Some ms -> ms
+            | None -> Int64.of_float (Unix.gettimeofday () *. 1000.0)
+          in
+          let t =
+            {
+              t with
+              rollout_path;
+              updated_at = Int64.div now_ms 1000L;
+              updated_at_ms = now_ms;
+              recency_at = Int64.div now_ms 1000L;
+              recency_at_ms = now_ms;
+            }
+          in
+          upsert_thread db t)
+
+(* Write-after projection: append to the rollout file (materializing
+   .zst first) and project the same item into SQLite in one call.
+   This is the recorder wiring point other tracks call; a projection
+   failure is reported, never silently dropped (CONTRACT 5), but the
+   rollout line is already durable when it is reported. *)
+let append_and_project ~codex_home ?(default_provider = "openai") rollout_path
+    item =
+  match Codex_rollout_fs.append_rollout_item rollout_path item with
+  | Error e -> Error e
+  | Ok () ->
+      if rollout_item_affects_thread_metadata item then
+        apply_rollout_items ~codex_home ~default_provider rollout_path [ item ]
+      else
+        (* still advance updated_at for an existing row *)
+        (match
+           Codex_rollout_fs.extract_metadata_from_rollout rollout_path
+         with
+         | Ok summary -> (
+             match summary.thread_id with
+             | Some id ->
+                 let now_ms =
+                   Int64.of_float (Unix.gettimeofday () *. 1000.0)
+                 in
+                 (match init_db ~codex_home Db_state with
+                  | Error e -> Error e
+                  | Ok db ->
+                      exec_sql_ok db
+                        (Printf.sprintf
+                           "UPDATE threads SET updated_at=%Ld, \
+                            updated_at_ms=%Ld, recency_at=%Ld, \
+                            recency_at_ms=%Ld WHERE id=%s;"
+                           (Int64.div now_ms 1000L) now_ms
+                           (Int64.div now_ms 1000L) now_ms (sql_text id))
+                      |> Result.map ignore)
+             | None -> Ok ())
+         | Error _ -> Ok ())
+
+(* Read path (state_db.rs list_threads_db, reduced filter set):
+   archived flag, sort by updated/recency/created desc, stale rows
+   whose rollout file (plain or .zst) is gone are skipped. *)
+let list_threads ~codex_home ~archived ~limit =
+  match init_db ~codex_home Db_state with
+  | Error e -> Error e
+  | Ok db -> (
+      match
+        query db [ "id" ]
+          (Printf.sprintf
+             "FROM threads WHERE archived=%d ORDER BY recency_at_ms DESC, \
+              updated_at_ms DESC, id DESC LIMIT %d"
+             (if archived then 1 else 0) (max limit 0))
+      with
+      | Error e -> Error e
+      | Ok rows ->
+          Ok
+            (List.filter_map
+               (function
+                 | [ Some id ] -> (
+                     match get_thread_row db id with
+                     | Ok (Some t)
+                       when Codex_rollout_fs.existing_rollout_path
+                              t.rollout_path
+                            <> None ->
+                         Some t
+                     | _ -> None)
+                 | _ -> None)
+               rows))
 
 let list_threads_db ~codex_home ~archived ~limit =
   let db = db_path ~codex_home Db_state in
+  let cols = threads_columns db in
+  (* old-schema DB: select only columns that exist, NULL otherwise *)
+  let col c = if List.mem c cols then c else "NULL" in
   query db
-    [ "id"; "rollout_path"; "title"; "cwd"; "updated_at" ]
+    [ col "id"; col "rollout_path"; col "title"; col "cwd"; col "updated_at" ]
     (Printf.sprintf
-       "FROM threads WHERE archived=%d ORDER BY updated_at DESC, id DESC LIMIT %d"
-       (if archived then 1 else 0) limit)
+       "FROM threads WHERE %s ORDER BY %s DESC, id DESC LIMIT %d"
+       (if List.mem "archived" cols then
+          Printf.sprintf "archived=%d" (if archived then 1 else 0)
+        else "1=1")
+       (col "updated_at") limit)
 
 let find_rollout_path_by_id ~codex_home id =
   let db = db_path ~codex_home Db_state in
-  match
-    query db [ "rollout_path" ]
-      ("FROM threads WHERE id=" ^ sql_text id)
-  with
-  | Ok ([ Some p ] :: _) -> Ok (Some p)
-  | Ok _ -> Ok None
-  | Error e -> Error e
+  if not (Sys.file_exists db) then Ok None
+  else
+    match
+      query db [ "rollout_path" ] ("FROM threads WHERE id=" ^ sql_text id)
+    with
+    | Ok ([ Some p ] :: _) -> (
+        (* resolve .zst sibling like list_threads_db does *)
+        match Codex_rollout_fs.existing_rollout_path p with
+        | Some existing -> Ok (Some existing)
+        | None -> Ok (Some p))
+    | Ok _ -> Ok None
+    | Error e -> Error e
 
 let touch_thread_updated_at ~codex_home id ts =
-  exec_sql_ok (db_path ~codex_home Db_state)
-    (Printf.sprintf "UPDATE threads SET updated_at=%Ld WHERE id=%s;" ts
-       (sql_text id))
-  |> Result.map ignore
-
-let normalize_cwd_for_state_db cwd =
-  if cwd <> "" && cwd.[String.length cwd - 1] = '/' && String.length cwd > 1
-  then String.sub cwd 0 (String.length cwd - 1)
-  else cwd
+  match init_db ~codex_home Db_state with
+  | Error e -> Error e
+  | Ok db ->
+      let cols = threads_columns db in
+      let sets =
+        [ ("updated_at", ts); ("updated_at_ms", Int64.mul ts 1000L) ]
+        |> List.filter (fun (k, _) -> List.mem k cols)
+        |> List.map (fun (k, v) -> Printf.sprintf "%s=%Ld" k v)
+        |> String.concat ", "
+      in
+      if sets = "" then Ok ()
+      else
+        exec_sql_ok db
+          (Printf.sprintf "UPDATE threads SET %s WHERE id=%s;" sets
+             (sql_text id))
+        |> Result.map ignore
 
 (* audit.rs *)
 let read_thread_rollout_paths ~codex_home =
   query (db_path ~codex_home Db_state) [ "id"; "rollout_path" ]
     "FROM threads ORDER BY id"
 
-(* delivered_prompt.rs previews *)
+(* delivered_prompt.rs simple preview (kept for existing callers) *)
 let delivered_prompt_preview text =
   let t = String.trim text in
   if String.length t <= 200 then t else String.sub t 0 200
@@ -441,7 +1469,7 @@ let image_db_path ~codex_home =
 let has_thread_images ~codex_home thread_id =
   match
     query (image_db_path ~codex_home) [ "count(*)" ]
-      ("FROM images WHERE thread_id=" ^ sql_text thread_id)
+      ("FROM image_owners WHERE thread_id=" ^ sql_text thread_id)
   with
   | Ok ([ Some n ] :: _) -> int_of_string_opt n |> Option.value ~default:0 > 0
   | _ -> false
@@ -452,3 +1480,338 @@ let sqlite_quick_check db_path =
   | Ok ([ Some "ok" ] :: _) -> Ok true
   | Ok rows -> Ok (rows = [ [ Some "ok" ] ])
   | Error e -> Error e
+
+(* ---- rollout images DB (state/src/sqlite/rollout_images.rs +
+   rollout/src/images.rs): digest = BLAKE3(bytes) hex, reference
+   token "@codex-rollout-image:{digest,prefix,dimensions?}".
+   BLAKE3 transcribed from the spec (no ococ blake3 to reuse);
+   single-threaded tree hash, 32-byte root output. ---- *)
+module Blake3 = struct
+  let iv =
+    [| 0x6a09e667l; 0xbb67ae85l; 0x3c6ef372l; 0xa54ff53al; 0x510e527fl;
+       0x9b05688cl; 0x1f83d9abl; 0x5be0cd19l |]
+
+  let msg_permutation = [| 2; 6; 3; 10; 7; 0; 4; 13; 1; 11; 12; 5; 9; 14; 15; 8 |]
+  let chunk_start = 1
+  let chunk_end = 2
+  let parent = 4
+  let root = 8
+
+  let rotr x n =
+    Int32.logor (Int32.shift_right_logical x n) (Int32.shift_left x (32 - n))
+
+  let g state a b c d x y =
+    let open Int32 in
+    state.(a) <- add (add state.(a) state.(b)) x;
+    state.(d) <- rotr (logxor state.(d) state.(a)) 16;
+    state.(c) <- add state.(c) state.(d);
+    state.(b) <- rotr (logxor state.(b) state.(c)) 12;
+    state.(a) <- add (add state.(a) state.(b)) y;
+    state.(d) <- rotr (logxor state.(d) state.(a)) 8;
+    state.(c) <- add state.(c) state.(d);
+    state.(b) <- rotr (logxor state.(b) state.(c)) 7
+
+  let round state m =
+    g state 0 4 8 12 m.(0) m.(1);
+    g state 1 5 9 13 m.(2) m.(3);
+    g state 2 6 10 14 m.(4) m.(5);
+    g state 3 7 11 15 m.(6) m.(7);
+    g state 0 5 10 15 m.(8) m.(9);
+    g state 1 6 11 12 m.(10) m.(11);
+    g state 2 7 8 13 m.(12) m.(13);
+    g state 3 4 9 14 m.(14) m.(15)
+
+  let permute m = Array.init 16 (fun i -> m.(msg_permutation.(i)))
+
+  let compress cv block_words counter block_len flags =
+    let state =
+      [| cv.(0); cv.(1); cv.(2); cv.(3); cv.(4); cv.(5); cv.(6); cv.(7);
+         iv.(0); iv.(1); iv.(2); iv.(3);
+         Int64.to_int32 counter;
+         Int64.to_int32 (Int64.shift_right_logical counter 32);
+         Int32.of_int block_len; Int32.of_int flags |]
+    in
+    let m = ref block_words in
+    for r = 0 to 6 do
+      round state !m;
+      if r < 6 then m := permute !m
+    done;
+    Array.init 16 (fun i ->
+        if i < 8 then Int32.logxor state.(i) state.(i + 8)
+        else Int32.logxor state.(i) cv.(i - 8))
+
+  type output = {
+    input_cv : int32 array;
+    block_words : int32 array;
+    counter : int64;
+    block_len : int;
+    flags : int;
+  }
+
+  let chaining_value out =
+    Array.sub
+      (compress out.input_cv out.block_words out.counter out.block_len
+         out.flags)
+      0 8
+
+  let words_of_block s offset len =
+    Array.init 16 (fun i ->
+        let word = ref 0l in
+        for j = 0 to 3 do
+          let idx = offset + (i * 4) + j in
+          let byte = if idx < offset + len then Char.code s.[idx] else 0 in
+          word :=
+            Int32.logor !word (Int32.shift_left (Int32.of_int byte) (8 * j))
+        done;
+        !word)
+
+  (* one chunk: up to 1024 bytes, counter = chunk index *)
+  let chunk_output s offset len chunk_counter =
+    let cv = ref (Array.copy iv) in
+    let blocks = max 1 ((len + 63) / 64) in
+    let out = ref None in
+    for b = 0 to blocks - 1 do
+      let block_offset = offset + (b * 64) in
+      let block_len = min 64 (offset + len - block_offset) in
+      let block_len = max block_len 0 in
+      let flags =
+        (if b = 0 then chunk_start else 0)
+        lor if b = blocks - 1 then chunk_end else 0
+      in
+      let o =
+        {
+          input_cv = !cv;
+          block_words = words_of_block s block_offset block_len;
+          counter = chunk_counter;
+          block_len;
+          flags;
+        }
+      in
+      if b = blocks - 1 then out := Some o else cv := chaining_value o
+    done;
+    match !out with Some o -> o | None -> assert false
+
+  let parent_output left_cv right_cv =
+    let block_words = Array.append left_cv right_cv in
+    {
+      input_cv = Array.copy iv;
+      block_words;
+      counter = 0L;
+      block_len = 64;
+      flags = parent;
+    }
+
+  (* largest power-of-two number of chunks strictly below total *)
+  let left_len total_len =
+    let chunks = (total_len + 1023) / 1024 in
+    let rec pow2 n = if n * 2 < chunks then pow2 (n * 2) else n in
+    pow2 1 * 1024
+
+  let rec hash_output s offset len chunk_counter =
+    if len <= 1024 then chunk_output s offset len chunk_counter
+    else
+      let left = left_len len in
+      let left_out = hash_output s offset left chunk_counter in
+      let right_out =
+        hash_output s (offset + left) (len - left)
+          (Int64.add chunk_counter (Int64.of_int (left / 1024)))
+      in
+      parent_output (chaining_value left_out) (chaining_value right_out)
+
+  let hash_hex s =
+    let out = hash_output s 0 (String.length s) 0L in
+    let words =
+      compress out.input_cv out.block_words 0L out.block_len
+        (out.flags lor root)
+    in
+    let buf = Buffer.create 64 in
+    for i = 0 to 7 do
+      for j = 0 to 3 do
+        Buffer.add_string buf
+          (Printf.sprintf "%02x"
+             (Int32.to_int
+                (Int32.logand
+                   (Int32.shift_right_logical words.(i) (8 * j))
+                   0xffl)))
+      done
+    done;
+    Buffer.contents buf
+end
+
+let valid_image_digest s =
+  String.length s = 64
+  && String.for_all
+       (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))
+       s
+
+(* base64 standard alphabet (images.rs STANDARD engine) *)
+let base64_encode data =
+  let alphabet =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+  in
+  let buf = Buffer.create ((String.length data + 2) / 3 * 4) in
+  let n = String.length data in
+  let rec go i =
+    if i < n then begin
+      let b0 = Char.code data.[i] in
+      let b1 = if i + 1 < n then Char.code data.[i + 1] else 0 in
+      let b2 = if i + 2 < n then Char.code data.[i + 2] else 0 in
+      Buffer.add_char buf alphabet.[b0 lsr 2];
+      Buffer.add_char buf alphabet.[((b0 land 3) lsl 4) lor (b1 lsr 4)];
+      Buffer.add_char buf
+        (if i + 1 < n then alphabet.[((b1 land 15) lsl 2) lor (b2 lsr 6)]
+         else '=');
+      Buffer.add_char buf
+        (if i + 2 < n then alphabet.[b2 land 63] else '=');
+      go (i + 3)
+    end
+  in
+  go 0;
+  Buffer.contents buf
+
+let base64_decode s =
+  let value c =
+    match c with
+    | 'A' .. 'Z' -> Char.code c - Char.code 'A'
+    | 'a' .. 'z' -> Char.code c - Char.code 'a' + 26
+    | '0' .. '9' -> Char.code c - Char.code '0' + 52
+    | '+' -> 62
+    | '/' -> 63
+    | _ -> -1
+  in
+  let clean =
+    String.concat "" (String.split_on_char '\n' s)
+    |> fun x -> String.concat "" (String.split_on_char '\r' x)
+  in
+  let n = String.length clean in
+  if n mod 4 <> 0 then None
+  else
+    let buf = Buffer.create (n / 4 * 3) in
+    let ok = ref true in
+    let rec go i =
+      if i < n && !ok then begin
+        let vals =
+          Array.init 4 (fun j ->
+              let c = clean.[i + j] in
+              if c = '=' then 0 else value c)
+        in
+        if Array.exists (fun v -> v < 0) vals then ok := false
+        else begin
+          let triple =
+            (vals.(0) lsl 18) lor (vals.(1) lsl 12) lor (vals.(2) lsl 6)
+            lor vals.(3)
+          in
+          Buffer.add_char buf (Char.chr ((triple lsr 16) land 255));
+          if clean.[i + 2] <> '=' then
+            Buffer.add_char buf (Char.chr ((triple lsr 8) land 255));
+          if clean.[i + 3] <> '=' then
+            Buffer.add_char buf (Char.chr (triple land 255));
+          go (i + 4)
+        end
+      end
+    in
+    go 0;
+    if !ok then Some (Buffer.contents buf) else None
+
+type image_owner = { thread_id : string; session_id : string }
+
+let image_reference_token ~digest ~prefix ?dimensions () =
+  let fields =
+    [
+      ("digest", J.some (J.String digest));
+      ("prefix", J.some (J.String prefix));
+      ( "dimensions",
+        match dimensions with
+        | Some (w, h) -> J.some (J.Array [ J.int w; J.int h ])
+        | None -> None );
+    ]
+  in
+  Codex_rollout_fs.image_reference_prefix ^ J.to_string (J.obj fields)
+
+let parse_image_reference_token value =
+  match
+    strip_prefix Codex_rollout_fs.image_reference_prefix value
+  with
+  | None -> None
+  | Some json -> (
+      match J.of_string_result json with
+      | Error _ -> None
+      | Ok j -> (
+          match (J.opt_string j "digest", J.opt_string j "prefix") with
+          | Some digest, Some prefix when valid_image_digest digest ->
+              let dimensions =
+                match J.opt_array j "dimensions" with
+                | Some [ w; h ] -> (
+                    match (J.as_int w, J.as_int h) with
+                    | Some w, Some h when w > 0 && h > 0 -> Some (w, h)
+                    | _ -> None)
+                | _ -> None
+              in
+              Some (digest, prefix, dimensions)
+          | _ -> None))
+
+(* externalize: store bytes once by digest, record owner, return the
+   reference token to persist in place of the inline data URL. *)
+let store_rollout_image ~codex_home ~owner ~prefix bytes =
+  match init_db ~codex_home Db_rollout_images with
+  | Error e -> Error e
+  | Ok db ->
+      let digest = Blake3.hash_hex bytes in
+      let script =
+        Printf.sprintf
+          "BEGIN;\n\
+           INSERT INTO images (digest, bytes) VALUES (%s, x'%s') \
+           ON CONFLICT(digest) DO NOTHING;\n\
+           INSERT INTO image_owners (thread_id, session_id, digest) \
+           VALUES (%s, %s, %s) ON CONFLICT DO NOTHING;\n\
+           COMMIT;"
+          (sql_text digest) (hex_encode bytes) (sql_text owner.thread_id)
+          (sql_text owner.session_id) (sql_text digest)
+      in
+      (match exec_sql_ok db script with
+       | Ok _ -> Ok (image_reference_token ~digest ~prefix ())
+       | Error e ->
+           ignore (exec_sql db "ROLLBACK;");
+           Error e)
+
+(* externalize an inline data URL / bare base64 field value *)
+let externalize_image_value ~codex_home ~owner value =
+  if Codex_rollout_fs.is_rollout_image_reference value then Ok value
+  else
+    let prefix, encoded =
+      match String.index_opt value ',' with
+      | Some i when strip_prefix "data:" value <> None ->
+          ( String.sub value 0 (i + 1),
+            String.sub value (i + 1) (String.length value - i - 1) )
+      | _ -> ("", value)
+    in
+    match base64_decode encoded with
+    | None -> Error "invalid rollout image reference"
+    | Some bytes -> store_rollout_image ~codex_home ~owner ~prefix bytes
+
+(* hydrate: owner-authorized load; missing payload is None
+   (UnavailableRolloutImages), malformed token is an Error. *)
+let load_rollout_image ~codex_home ~owner token =
+  match parse_image_reference_token token with
+  | None ->
+      if Codex_rollout_fs.is_rollout_image_reference token then
+        Error "invalid rollout image reference"
+      else Ok (Some token)
+  | Some (digest, prefix, _dimensions) -> (
+      let db = image_db_path ~codex_home in
+      if not (Sys.file_exists db) then Ok None
+      else
+        match
+          query db [ "hex(images.bytes)" ]
+            (Printf.sprintf
+               "FROM images JOIN image_owners ON \
+                image_owners.digest = images.digest WHERE \
+                image_owners.thread_id=%s AND \
+                image_owners.session_id=%s AND images.digest=%s"
+               (sql_text owner.thread_id) (sql_text owner.session_id)
+               (sql_text digest))
+        with
+        | Ok ([ Some hex ] :: _) ->
+            Ok (Some (prefix ^ base64_encode (hex_decode hex)))
+        | Ok _ -> Ok None
+        | Error e -> Error e)

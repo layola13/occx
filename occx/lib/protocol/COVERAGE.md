@@ -181,3 +181,51 @@ Non-test .rs modules; [x]=surface transcribed (types/constants/pure logic/entry 
 - [x] telemetry.rs
 
 Total upstream non-test modules: 169. Migration SQL files embedded verbatim: 84 (state 64, thread_history 11, logs/goals/memories/queue 2 each, rollout_images 1).
+
+## Depth round (T2, 2026-12-23; transcription only, verification deferred per user hard rule)
+
+- SQLite projection wired: extract.rs apply_rollout_item fold (session_meta
+  id-guard/fork-embedded ignore, turn_context model/effort/sandbox/approval,
+  token_count, user_message strip-prefix + [Image]/[Audio] preview,
+  guardian skip, thread_goal_updated preview, thread_settings_applied,
+  item_completed user/function_call_output incl. delivered_prompt
+  delegation/automation previews), ThreadMetadataBuilder defaults
+  (read-only sandbox JSON, on-request, guardian title/preview),
+  source column = serde JSON (not Display), created from session_meta
+  timestamp / filename fallback, updated+recency from file mtime on
+  reconcile, existing-row rollout-path steal guard, upsert preserve
+  explicit name/title/preview/git, incremental apply_rollout_items onto
+  existing row, append_and_project write-after path (materializes .zst),
+  get_thread/list_threads read paths (stale-rollout skip, .zst resolve),
+  old-schema column-filtered upsert/list.
+- Migrations: 84 embedded SQL + SHA-384 checksums verified byte-identical
+  to upstream files at 52baeae (state 64, thread_history 11, logs/goals/
+  memories/queue 2 each, rollout_images 1) by transcription-time script;
+  runtime checksum validation incl. CRLF-opposite acceptance
+  (matches_checksum, SHA-384 carried from ococ media_lowering),
+  VersionMismatch wording, dirty (success=0) refusal, ignore_missing
+  newer-DB tolerance, 38->39 recency renumber with checksum match.
+- Rollout zstd: system zstd CLI 1.5.5 present (libzstd.so.1, no headers;
+  ococ has no zstd code to reuse, CLI-child pattern from sqlite_store);
+  level 3, atomic temp+rename compress/materialize with decode-verify
+  and mtime preservation, corrupt .zst explicit error (never clobbered),
+  append-through-materialize, subprocess capture via temp files
+  (pipe deadlock on multi-MB rollouts fixed).
+- Legacy compat: no-ordinal lines, unknown item preserved (Item_unknown),
+  ghost_snapshot strip (response_item + compacted replacement_history
+  with metadata lockstep), unknown history_mode hard error on first
+  session_meta, per-line parse-error counting (load_stored_items),
+  empty-file error, old DB upgrade via migrations, missing DB read = None.
+- Images: BLAKE3 (spec transcription, no ococ equivalent) digest,
+  rollout_images store/owner/hydrate, reference token parse/validate,
+  has_thread_images fixed to image_owners table.
+- Remaining STUBs (17 lines): typed long-tail payloads (EventMsg variants,
+  PlanType, capability roots, TurnAttribution, ModelMessages, passthrough,
+  ManagedFileSystemPermissions, AdditionalPermissionProfile/ParsedCommand),
+  permissions path-policy engine + intersection, retained_context full
+  reconciliation, compression worker/metrics, state runtime
+  memories/logs/goals full surface + backfill/reclamation workers.
+- Not verified this round (user hard rule): no test runs beyond
+  `dune build -j 2` compile sanity of the protocol selfcheck target;
+  projection/migration/zstd/blake3 behaviour, sqlx Dirty wording, and
+  image envelope typed-slot traversal await the deferred verification pass.

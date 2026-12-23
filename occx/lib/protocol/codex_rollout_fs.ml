@@ -11,12 +11,13 @@
    no zstd headers/bindings on this machine, libzstd.so.1 present but
    no .h). Why not ococ code directly: ococ has no zstd/rollout code;
    opencode session storage semantics must not be fitted (CONTRACT 6).
+   Depth: atomic compress/materialize with mtime preservation,
+   append-through-materialize, deadlock-free subprocess capture.
    STUB: compression worker scheduling/metrics (compression.rs worker,
    persistence_metrics.rs, sqlite_metrics.rs, read/error metrics) -
    synchronous compress/materialize implemented, background worker +
-   telemetry deferred; image externalization to rollout-images DB
-   (images.rs externalize_with_db) - reference parse + envelope
-   preservation implemented, DB blob write in Codex_state_db. *)
+   telemetry deferred. Image DB externalize/hydrate in
+   Codex_state_db. *)
 
 module J = Codex_json
 module R = Codex_rollout
@@ -61,36 +62,71 @@ let existing_rollout_path p =
     let comp = compressed_rollout_path plain in
     if file_exists comp then Some comp else None
 
-(* ---- subprocess helper (ococ sqlite_store CLI-child pattern) ---- *)
+(* ---- subprocess helper (ococ sqlite_store CLI-child pattern) ----
+   stdin/stdout/stderr go through temp files, never pipes: writing a
+   multi-MB rollout to a pipe before draining stdout deadlocks once
+   both pipe buffers fill (zstd/sqlite3 on real rollouts). Temp files
+   are unlinked on every exit path; spawn failure is an Error, not an
+   exception (missing zstd/sqlite3 must not crash a read path). *)
 let run_capture argv stdin_data =
-  let ic, oc, ec =
-    Unix.open_process_args_full argv.(0) argv (Unix.environment ())
+  let tmp_files = ref [] in
+  let make_tmp () =
+    let path, oc =
+      Filename.open_temp_file ~mode:[ Open_binary ] "occx-run-" ".tmp"
+    in
+    tmp_files := path :: !tmp_files;
+    (path, oc)
   in
-  (match stdin_data with
-   | Some data ->
-       output_string oc data;
-       flush oc
-   | None -> ());
-  close_out oc;
-  let buf = Buffer.create 8192 in
-  (try
-     while true do
-       Buffer.add_channel buf ic 8192
-     done
-   with End_of_file -> ());
-  let err = Buffer.create 256 in
-  (try
-     while true do
-       Buffer.add_channel err ec 1024
-     done
-   with End_of_file -> ());
-  match Unix.close_process_full (ic, oc, ec) with
-  | Unix.WEXITED 0 -> Ok (Buffer.contents buf)
-  | Unix.WEXITED n ->
-      Error
-        (Printf.sprintf "%s exited %d: %s" argv.(0) n
-           (String.trim (Buffer.contents err)))
-  | _ -> Error (argv.(0) ^ " terminated by signal")
+  let read_tmp path =
+    try
+      let ic = open_in_bin path in
+      let buf = Buffer.create 8192 in
+      (try
+         while true do
+           Buffer.add_channel buf ic 8192
+         done
+       with End_of_file -> ());
+      close_in ic;
+      Buffer.contents buf
+    with _ -> ""
+  in
+  Fun.protect
+    ~finally:(fun () ->
+      List.iter (fun p -> try Sys.remove p with _ -> ()) !tmp_files)
+    (fun () ->
+      try
+        let in_path, in_oc = make_tmp () in
+        (match stdin_data with
+         | Some data -> output_string in_oc data
+         | None -> ());
+        close_out in_oc;
+        let out_path, out_oc = make_tmp () in
+        close_out out_oc;
+        let err_path, err_oc = make_tmp () in
+        close_out err_oc;
+        let in_fd = Unix.openfile in_path [ Unix.O_RDONLY ] 0 in
+        let out_fd = Unix.openfile out_path [ Unix.O_WRONLY ] 0 in
+        let err_fd = Unix.openfile err_path [ Unix.O_WRONLY ] 0 in
+        let pid =
+          Unix.create_process_env argv.(0) argv (Unix.environment ()) in_fd
+            out_fd err_fd
+        in
+        Unix.close in_fd;
+        Unix.close out_fd;
+        Unix.close err_fd;
+        let _, status = Unix.waitpid [] pid in
+        match status with
+        | Unix.WEXITED 0 -> Ok (read_tmp out_path)
+        | Unix.WEXITED n ->
+            Error
+              (Printf.sprintf "%s exited %d: %s" argv.(0) n
+                 (String.trim (read_tmp err_path)))
+        | Unix.WSIGNALED s ->
+            Error (Printf.sprintf "%s terminated by signal %d" argv.(0) s)
+        | Unix.WSTOPPED s ->
+            Error (Printf.sprintf "%s stopped by signal %d" argv.(0) s)
+      with Unix.Unix_error (e, _, _) ->
+        Error (Printf.sprintf "%s: %s" argv.(0) (Unix.error_message e)))
 
 let zstd_bin () =
   match Sys.getenv_opt "OCCX_ZSTD_PATH" with Some p -> p | None -> "zstd"
@@ -146,24 +182,60 @@ let read_bounded_rollout_lines path max_lines =
       in
       Ok (take max_lines lines)
 
-(* compress one rollout file in place: write .zst, verify by decoding,
-   then remove plain (compression.rs encode+verify order). *)
+(* Atomic replace via temp file in the same directory + rename, so a
+   crash mid-compress/materialize never leaves a torn rollout at the
+   canonical path (compression.rs persist_temp_file_noclobber shape).
+   mtime is carried over: recency/cold-age decisions key off it, and
+   compression must not make an old rollout look freshly updated. *)
+let write_file_bytes_atomic path data =
+  let dir = Filename.dirname path in
+  R.mkdir_p dir;
+  let tmp, oc =
+    Filename.open_temp_file ~mode:[ Open_binary ] ~temp_dir:dir
+      "rollout-write-" ".tmp"
+  in
+  (try
+     output_string oc data;
+     flush oc;
+     close_out oc;
+     Unix.rename tmp path
+   with e ->
+     (try close_out oc with _ -> ());
+     (try Sys.remove tmp with _ -> ());
+     raise e)
+
+let preserve_mtime src dst =
+  try
+    let st = Unix.stat src in
+    Unix.utimes dst st.Unix.st_atime st.Unix.st_mtime
+  with _ -> ()
+
+(* compress one rollout file in place: encode, verify by decoding and
+   byte-comparing (compression.rs verify_zstd), atomically persist
+   .zst, then remove plain. Plain is removed only after the .zst is
+   durable at its final name. *)
 let compress_rollout_file path =
   let plain = plain_rollout_path path in
   if not (file_exists plain) then Error ("rollout not found: " ^ plain)
   else
-    match zstd_compress (read_file_bytes plain) with
+    let original = read_file_bytes plain in
+    match zstd_compress original with
     | Error e -> Error e
     | Ok comp -> (
         match zstd_decompress comp with
         | Error e -> Error ("zstd verify failed: " ^ e)
+        | Ok roundtrip when roundtrip <> original ->
+            Error "zstd verify failed: decoded bytes differ from rollout"
         | Ok _ ->
             let dest = compressed_rollout_path plain in
-            write_file_bytes dest comp;
+            write_file_bytes_atomic dest comp;
+            preserve_mtime plain dest;
             Sys.remove plain;
             Ok dest)
 
-(* materialize_rollout_for_append: compressed -> plain before append *)
+(* materialize_rollout_for_append: compressed -> plain before append.
+   A corrupt .zst is an explicit Error and the .zst is left in place;
+   never silently start an empty plain file over it. *)
 let materialize_rollout_for_append path =
   let plain = plain_rollout_path path in
   if file_exists plain then Ok plain
@@ -174,9 +246,18 @@ let materialize_rollout_for_append path =
       match zstd_decompress (read_file_bytes comp) with
       | Error e -> Error e
       | Ok data ->
-          write_file_bytes plain data;
+          write_file_bytes_atomic plain data;
+          preserve_mtime comp plain;
           Sys.remove comp;
           Ok plain
+
+(* Append one item to a possibly-compressed rollout: materialize
+   first (upstream recorder never appends into a .zst frame), then
+   the ordinal-aware plain append. *)
+let append_rollout_item path item =
+  match materialize_rollout_for_append path with
+  | Error e -> Error e
+  | Ok plain -> R.append_rollout_item_to_path plain item
 
 let rollout_age_secs path =
   try Unix.time () -. (Unix.stat path).Unix.st_mtime with _ -> 0.

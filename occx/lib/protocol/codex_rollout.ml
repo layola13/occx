@@ -9,8 +9,10 @@
    rollout/src/session_index.rs, codex-rs/message-history/src/lib.rs
    (history.jsonl).
    Images envelope (rollout/src/images.rs): lines may carry an "images"
-   field; preserved raw here. Round 2: zstd in Codex_rollout_fs,
-   SQLite projection in Codex_state_db. STUB: image DB externalization. *)
+   field; preserved raw here, externalize/hydrate in Codex_state_db
+   (BLAKE3 digest + rollout_images DB). Round 2: zstd in
+   Codex_rollout_fs, SQLite projection in Codex_state_db. Depth:
+   legacy ghost_snapshot strip + load_stored_items tolerance. *)
 
 module J = Codex_json
 module Ids = Codex_ids
@@ -360,7 +362,7 @@ let parse_rollout_item json =
 type rollout_line = {
   timestamp : string;
   ordinal : int64 option;
-  images : J.t option; (* envelope raw; STUB hydration *)
+  images : J.t option; (* envelope raw; hydrate via Codex_state_db *)
   item : rollout_item;
 }
 
@@ -523,7 +525,132 @@ let read_lines path =
   in
   go []
 
-(* read_rollout_lines: parse each non-empty line; collect errors *)
+(* Legacy ghost_snapshot lines (recorder.rs
+   strip_legacy_ghost_snapshot_rollout_line): a response_item whose
+   payload type is ghost_snapshot is skipped whole; inside a
+   compacted replacement_history such entries are filtered (with the
+   metadata sidecar kept in lockstep, or left untouched when the
+   sidecar shape is malformed). Returns None to skip the line. *)
+let is_legacy_ghost_snapshot j = J.opt_string j "type" = Some "ghost_snapshot"
+
+let strip_legacy_ghost_snapshot (j : J.t) : J.t option =
+  match J.opt_string j "type" with
+  | Some "response_item" -> (
+      match J.find "payload" j with
+      | Some p when is_legacy_ghost_snapshot p -> None
+      | _ -> Some j)
+  | Some "compacted" -> (
+      match J.find "payload" j with
+      | Some (J.Object payload_fields) -> (
+          match List.assoc_opt "replacement_history" payload_fields with
+          | Some (J.Array history) ->
+              let remove = List.map is_legacy_ghost_snapshot history in
+              if not (List.mem true remove) then Some j
+              else
+                let metadata = List.assoc_opt "replacement_history_metadata" payload_fields in
+                let metadata_ok =
+                  match metadata with
+                  | None -> true
+                  | Some (J.Array m) -> List.length m = List.length remove
+                  | Some _ -> false
+                in
+                if not metadata_ok then Some j
+                else
+                  let retain xs =
+                    List.filter_map
+                      (fun (drop, x) -> if drop then None else Some x)
+                      (List.combine remove xs)
+                  in
+                  let payload_fields =
+                    List.map
+                      (fun (k, v) ->
+                        match (k, v) with
+                        | "replacement_history", J.Array xs ->
+                            (k, J.Array (retain xs))
+                        | "replacement_history_metadata", J.Array xs ->
+                            (k, J.Array (retain xs))
+                        | _ -> (k, v))
+                      payload_fields
+                  in
+                  (match j with
+                   | J.Object fields ->
+                       Some
+                         (J.Object
+                            (List.map
+                               (fun (k, v) ->
+                                 if k = "payload" then
+                                   (k, J.Object payload_fields)
+                                 else (k, v))
+                               fields))
+                   | other -> Some other)
+          | _ -> Some j)
+      | _ -> Some j)
+  | _ -> Some j
+
+(* Unknown history_mode on the rollout's own (first) session_meta is
+   a hard error upstream, not a silent legacy downgrade: a newer
+   binary's paginated contract must not be misread as legacy.
+   (recorder.rs reject_unknown_thread_history_mode) *)
+let reject_unknown_history_mode (j : J.t) : (unit, string) result =
+  if J.opt_string j "type" <> Some "session_meta" then Ok ()
+  else
+    match J.find "payload" j with
+    | Some payload -> (
+        match J.find "history_mode" payload with
+        | None -> Ok ()
+        | Some (J.String s) -> (
+            match Proto.thread_history_mode_of_string s with
+            | Ok _ -> Ok ()
+            | Error e ->
+                Error ("invalid session metadata history_mode: " ^ e))
+        | Some _ ->
+            Error
+              "invalid session metadata history_mode: expected string")
+    | None -> Ok ()
+
+(* load_stored_items (recorder.rs) over already-read lines: tolerant
+   per-line (parse errors counted, unknown items preserved as
+   Item_unknown, legacy ghost snapshots skipped, legacy lines
+   without ordinal fine), hard error only on empty file / unknown
+   history_mode. Returns (lines, canonical thread id, parse_errors). *)
+let load_stored_items_of_lines lines =
+  let rec go acc thread_id errors saw_non_empty = function
+    | [] ->
+        if not saw_non_empty then Error "empty session file"
+        else Ok (List.rev acc, thread_id, errors)
+    | line :: rest ->
+        if String.trim line = "" then
+          go acc thread_id errors saw_non_empty rest
+        else
+          (match J.of_string_result line with
+           | Error _ -> go acc thread_id (errors + 1) true rest
+           | Ok value -> (
+               match strip_legacy_ghost_snapshot value with
+               | None -> go acc thread_id errors true rest
+               | Some value -> (
+                   let history_check =
+                     if thread_id = None then
+                       reject_unknown_history_mode value
+                     else Ok ()
+                   in
+                   match history_check with
+                   | Error e -> Error e
+                   | Ok () -> (
+                       match decode_rollout_line value with
+                       | Error _ -> go acc thread_id (errors + 1) true rest
+                       | Ok parsed ->
+                           let thread_id =
+                             match (thread_id, parsed.item) with
+                             | None, Item_session_meta line ->
+                                 Some line.meta.id
+                             | _ -> thread_id
+                           in
+                           go (parsed :: acc) thread_id errors true rest))))
+  in
+  go [] None 0 false lines
+
+(* read_rollout_lines: parse each non-empty line; collect errors.
+   Legacy ghost_snapshot lines are skipped, not errors. *)
 let read_rollout_lines path =
   let lines = read_lines path in
   let rec go acc errs = function
@@ -531,11 +658,107 @@ let read_rollout_lines path =
     | line :: rest ->
         if String.trim line = "" then go acc errs rest
         else
-          (match parse_rollout_line line with
-           | Ok parsed -> go (parsed :: acc) errs rest
-           | Error e -> go acc (e :: errs) rest)
+          (match J.of_string_result line with
+           | Error e -> go acc (e :: errs) rest
+           | Ok value -> (
+               match strip_legacy_ghost_snapshot value with
+               | None -> go acc errs rest
+               | Some value -> (
+                   match decode_rollout_line value with
+                   | Ok parsed -> go (parsed :: acc) errs rest
+                   | Error e -> go acc (e :: errs) rest)))
   in
   go [] [] lines
+
+(* RFC3339 / recorder timestamp -> epoch millis (metadata.rs
+   parse_timestamp_to_utc). Accepts Z or +/-HH:MM offsets and any
+   fractional-second width; None on malformed input, never raises.
+   Civil-date conversion is Howard Hinnant's days_from_civil. *)
+let parse_timestamp_ms s =
+  let digits_from i n =
+    if i + n > String.length s then None
+    else
+      let sub = String.sub s i n in
+      if
+        String.for_all (fun c -> c >= '0' && c <= '9') sub
+      then int_of_string_opt sub
+      else None
+  in
+  let char_at i = if i < String.length s then Some s.[i] else None in
+  match
+    ( digits_from 0 4,
+      char_at 4,
+      digits_from 5 2,
+      char_at 7,
+      digits_from 8 2,
+      char_at 10,
+      digits_from 11 2,
+      char_at 13,
+      digits_from 14 2,
+      char_at 16,
+      digits_from 17 2 )
+  with
+  | ( Some year,
+      Some '-',
+      Some month,
+      Some '-',
+      Some day,
+      Some ('T' | ' '),
+      Some hour,
+      Some ':',
+      Some minute,
+      Some ':',
+      Some second )
+    when month >= 1 && month <= 12 && day >= 1 && day <= 31 && hour < 24
+         && minute < 60 && second <= 60 ->
+      let rest_start = 19 in
+      let frac_ms, idx =
+        if char_at rest_start = Some '.' then begin
+          let rec scan i acc ndigits =
+            match char_at i with
+            | Some ('0' .. '9' as c) ->
+                scan (i + 1)
+                  (if ndigits < 3 then (acc * 10) + (Char.code c - 48)
+                   else acc)
+                  (ndigits + 1)
+            | _ -> (acc, ndigits, i)
+          in
+          let acc, ndigits, i = scan (rest_start + 1) 0 0 in
+          let scale =
+            match ndigits with 0 -> 0 | 1 -> 100 | 2 -> 10 | _ -> 1
+          in
+          (acc * scale, i)
+        end
+        else (0, rest_start)
+      in
+      let offset_secs =
+        match char_at idx with
+        | None | Some 'Z' | Some 'z' -> Some 0
+        | Some (('+' | '-') as sign) -> (
+            match (digits_from (idx + 1) 2, digits_from (idx + 4) 2) with
+            | Some oh, Some om when char_at (idx + 3) = Some ':' ->
+                let v = (oh * 3600) + (om * 60) in
+                Some (if sign = '-' then -v else v)
+            | _ -> None)
+        | Some _ -> None
+      in
+      (match offset_secs with
+       | None -> None
+       | Some offset ->
+           let y = if month <= 2 then year - 1 else year in
+           let era = (if y >= 0 then y else y - 399) / 400 in
+           let yoe = y - (era * 400) in
+           let mp = (month + 9) mod 12 in
+           let doy = ((153 * mp) + 2) / 5 + day - 1 in
+           let doe = (yoe * 365) + (yoe / 4) - (yoe / 100) + doy in
+           let days = (era * 146097) + doe - 719468 in
+           let secs =
+             (days * 86400) + (hour * 3600) + (minute * 60) + second
+             - offset
+           in
+           Some (Int64.add (Int64.mul (Int64.of_int secs) 1000L)
+                   (Int64.of_int frac_ms)))
+  | _ -> None
 
 let ensure_newline_terminated path =
   if Sys.file_exists path then begin
@@ -796,7 +1019,5 @@ let append_history_entry codex_home session_id text =
   flush oc;
   close_out oc
 
-(* SQLite projection: Codex_state_db (round 2, OCCX-009 landed:
-   state_5 schema + 84 migrations + thread projection). *)
-let sqlite_projection_stub () =
-  Error "use Codex_state_db.reconcile_rollout (OCCX-009 landed round 2)"
+(* SQLite projection: Codex_state_db.reconcile_rollout /
+   apply_rollout_items / append_and_project (OCCX-009). *)
