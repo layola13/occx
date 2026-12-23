@@ -2280,11 +2280,16 @@ let open_editor ?cwd ?(suspend = fun () -> ()) ?(resume = fun () -> ()) value =
               (* editor.split(" "): empty parts stay arguments *)
               let parts = String.split_on_char ' ' editor in
               let argv = Array.of_list (parts @ [ file ]) in
-              (* child cwd is the project directory when it exists *)
+              (* editor.ts: cwd is used when it existsSync, not
+                 only when it is a directory -- an existing file
+                 (or an unsearchable directory) is handed to
+                 spawn and fails there, rather than silently
+                 falling back to the process cwd and opening the
+                 editor anyway. A missing path (broken symlink
+                 included) does fall back. *)
               let restore_cwd =
                 match cwd with
-                | Some dir
-                  when (try Sys.is_directory dir with Sys_error _ -> false) ->
+                | Some dir when dir <> "" && Sys.file_exists dir ->
                     let here = Sys.getcwd () in
                     Sys.chdir dir;
                     Some here
