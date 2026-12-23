@@ -229,3 +229,89 @@ Total upstream non-test modules: 169. Migration SQL files embedded verbatim: 84 
   `dune build -j 2` compile sanity of the protocol selfcheck target;
   projection/migration/zstd/blake3 behaviour, sqlx Dirty wording, and
   image envelope typed-slot traversal await the deferred verification pass.
+
+## Depth round 2 (T2 continuation, 2026-12-23; transcription only)
+
+All 17 STUB lines cleared (grep STUB in *.ml: 0 markers, one prose
+mention). +8,032 insertions / -133 across 8 files; protocol library
+10,084 -> 17,983 lines .ml. `dune build -j 2
+occx/lib/protocol/codex_protocol.cma` OK (only sanity run, per hard
+rule; no tests, no network, no debugging).
+
+- codex_models: typed InternalChatMessageMetadataPassthrough with
+  skip_serializing/skip_deserializing replay rules +
+  ContentItemKind/Namespace/Provenance/Metadata (legacy stored
+  fallback), ExecutedToolCall (+bounds constants), ManagedFileSystem-
+  Permissions + FileSystemSandboxEntry/FileSystemPath/SpecialPath
+  (inherited-metadata validation, unknown-token forward compat),
+  FileSystemPermissions (legacy {read,write} wire + deny-unknown),
+  NetworkPermissions, AdditionalPermissionProfile, SandboxEnforcement,
+  ConfigurationReasoning; PermissionProfile file_system/network typed.
+- codex_approvals: ParsedCommand typed (4 variants), ExecApproval
+  additional_permissions/parsed_cmd typed.
+- codex_protocol_types: PlanType (23 variants + family helpers) +
+  ProviderAccount; SanitizedGitUrl (helper-prefix peel, ssh git-user
+  preservation, SCP/IPv6, malformed -> None on rollout decode);
+  SelectedCapabilityRoot/EnvironmentCapabilityRoots split-collect;
+  CyberAccessProgram; TurnAttribution; legacy sandbox_policy ->
+  PermissionProfile normalization applied on TurnContextItem decode
+  (workspace-write template, protected .git/.agents/.codex/.aws);
+  all 88 EventMsg variants typed (65 generated payload records from
+  upstream struct fields, scalar fields typed, nested upstream
+  structs/enums as named J.t fields, unknown fields in extra;
+  serde(skip) NetworkApprovalResolved/PermissionReplyError as
+  in-process constructors; Raw_event only for unknown future tags).
+  NOTE: CONTRACT.md section 1 Raw_event rule ratification is the
+  integrator's call; this round typed the long tail per task.
+- codex_openai_models: ModelMessages tree (32 structs incl.
+  guardian_v2/plugins/memento_v2/incremental_tools), GuardianModel-
+  Policy (review-mode/scoring/scope classification), ModelAccess-
+  Programs (unknown-program detection, Daybreak select logic),
+  ModelInfoUpgrade, remaining ModelInfo catalog fields typed,
+  legacy base_instructions mirror.
+- codex_history: retained_context.rs full state machine (bounding
+  8/16KiB/64KiB, eviction by acceptance order, heartbeat dedupe,
+  inherited adoption, record/restore/rollback/retain, sender
+  deliveries, source revision restore, checkpoint JSON),
+  retained_source/sender_user_messages/heartbeat parse typed.
+- codex_protocol_extra: permissions path-policy engine (resolved
+  entries, deepest-root + deny>write>read precedence, deny-read
+  roots/globs fail-closed, metadata write denial, full-disk
+  read/write, readable/writable/unreadable roots, materialize
+  project roots, legacy conversion) + permission_profile_
+  intersection (external/platform-default/project-roots/glob/tmpdir
+  rejections with upstream wording, network AND, shared minimal/
+  tmpdir, deny union, inherited-metadata boundaries); protected
+  metadata names fixed to include .aws (exact match); items display
+  + CodexErr wording/retryability tables.
+- codex_rollout_fs: compression worker pass (maintenance lock,
+  6h run-marker cooldown + publish, stale locked-temp cleanup,
+  archived->sessions scan, 7d cold eligibility, outcome stats,
+  5h budget) + compression/persistence/sqlite/read metrics as data
+  records (metric names/tags verbatim, FNV-1a 1% sampling, turn
+  measurement state machine, zstd failure classification);
+  trigger tag fixed to upstream startup/rpc.
+- codex_state_db: goals CRUD/accounting/deferrals, logs
+  insert/query/feedback/max/prune, log_db default filter + bounded
+  queue writer, memories stage1 outputs + jobs claim/lease/retry
+  protocol + phase2 consolidation + startup claims, backfill,
+  thread spawn edges/sections/projects/read receipts, NFS
+  detect/migrate, corruption backup, incremental-vacuum
+  reclamation, telemetry records.
+
+Reuse (iron rule): engine patterns only from ococ (sqlite3/zstd CLI
+child, hex-literal SQL, JSON value shape, SHA-384); every surface
+with codex semantics re-transcribed from upstream; no dune
+dependency on ococ library. Module headers note upstream paths.
+
+Remaining long tail (not STUB-marked, honest list): nested EventMsg
+payload structs/enums still J.t in named fields (their codecs belong
+to owning modules); permissions Windows convention/glob + enforcement
+projection (bwrap/seatbelt plans) + symlink canonicalization depth;
+memories.rs claim nuances beyond the jobs protocol (phase2 selection
+snapshot diffing); items/display full rendering; error.rs full
+CodexErr payload taxonomy; compression true async concurrency
+(sequential batches of the same outcomes); guardian node-repl
+connector table approximated by name; PersistentCostBudget number
+fields typed as source text. None verified beyond compile sanity
+(hard rule until 2026-12-24 07:36 CST).

@@ -19,10 +19,8 @@
    protocol_types,openai_models}.ml (round 1).
    Reuse: none from ococ - these carry codex semantics only; pure
    helpers (num_format, sanitized url) re-transcribed verbatim logic.
-   STUB: permissions.rs path-policy engine (3194L) + intersection
-   (644L) - types/constants/entry points here, matcher depth deferred
-   to sandbox track; items.rs display rendering; error.rs full
-   CodexErr taxonomy payloads raw-preserved. *)
+   Depth: permissions.rs path-policy engine + intersection at the
+   end of this file; items display + error taxonomy wording there. *)
 
 module J = Codex_json
 
@@ -206,12 +204,15 @@ type memory_citation = { entries : memory_citation_entry list; rollout_ids : str
 (* network_policy.rs *)
 type network_policy_decision_payload = { decision : string; raw : J.t }
 
-(* parse_command.rs *)
-type parsed_command = { raw : J.t }
+(* parse_command.rs: typed form in Codex_approvals.parsed_command *)
+type parsed_command = Codex_approvals.parsed_command
 
-(* capabilities.rs *)
-type selected_capability_root = { id : string; raw : J.t }
-type capability_root_location = { raw : J.t }
+(* capabilities.rs: typed form in Codex_protocol_types *)
+type selected_capability_root =
+  Codex_protocol_types.selected_capability_root
+
+type capability_root_location =
+  Codex_protocol_types.capability_root_location
 
 (* dynamic_tools.rs: normalize = sort by namespace+name, dedupe *)
 let normalize_dynamic_tool_specs specs =
@@ -293,10 +294,10 @@ let legacy_event_types =
     "patch_apply_end"; "turn_diff"; "get_history_entry_response" ]
 
 (* permissions.rs constants *)
-let protected_metadata_path_names = [ ".git"; ".codex"; ".agents" ]
+let protected_metadata_path_names = [ ".git"; ".agents"; ".codex"; ".aws" ]
 
 let is_protected_metadata_name name =
-  List.mem (String.lowercase_ascii name) protected_metadata_path_names
+  List.mem name protected_metadata_path_names
 
 type file_system_access_mode = Access_read | Access_write | Access_deny
 
@@ -309,8 +310,10 @@ let file_system_access_mode_to_string = function
 type permission_profile_snapshot = { raw : J.t }
 
 let intersect_effective_permission_profiles a b =
-  (* STUB: permission_profile_intersection.rs full intersection *)
-  if a = b then Ok a else Error "permission profile intersection not implemented"
+  (* snapshot-JSON wrapper; typed engine:
+     intersect_permission_profiles at end of file *)
+  if a = b then Ok a
+  else Error "permission profile intersection requires typed profiles"
 
 (* realtime.rs *)
 type realtime_handoff_mode = Handoff_none | Handoff_summary | Handoff_full
@@ -372,3 +375,822 @@ let ensure_reasoning_effort_supported supported effort =
 
 (* agent_error.rs *)
 type agent_error_context = { raw : J.t }
+
+(* ---- Depth: permissions.rs path-policy engine (3194L) +
+   permission_profile_intersection.rs (644L), Linux/POSIX surface.
+   Upstream: codex-rs/protocol/src/permissions.rs,
+   permissions/{path_access,protected_targets,deny_read_validator,
+   enforcement,local_aliases,target,windows_glob}.rs.
+   Reuse: none from ococ (sandbox/approval semantics re-transcribed,
+   CONTRACT 6); entry types from Codex_models. Windows glob/convention
+   branches are represented as data, not executed on Linux. *)
+module Models = Codex_models
+
+let protected_metadata_path_names_full = [ ".git"; ".agents"; ".codex"; ".aws" ]
+
+let is_protected_metadata_name_exact name =
+  List.mem name protected_metadata_path_names_full
+
+(* glob matching: `*` within segment, `**` across segments, `?` single
+   non-separator char; literal otherwise (globset semantics subset used
+   by deny-read globs). *)
+let glob_match pattern path =
+  let lp = String.length pattern and ls = String.length path in
+  let memo = Hashtbl.create 64 in
+  let rec go i j =
+    match Hashtbl.find_opt memo (i, j) with
+    | Some v -> v
+    | None ->
+        let v =
+          if i >= lp then j >= ls
+          else if pattern.[i] = '*' then
+            if i + 1 < lp && pattern.[i + 1] = '*' then
+              (* ** crosses separators; **/ also matches zero segments *)
+              let rest = if i + 2 < lp && pattern.[i + 2] = '/' then i + 3 else i + 2 in
+              go rest j
+              || (j < ls && go i (j + 1))
+            else
+              go (i + 1) j
+              || (j < ls && path.[j] <> '/' && go i (j + 1))
+          else if j >= ls then false
+          else if pattern.[i] = '?' then path.[j] <> '/' && go (i + 1) (j + 1)
+          else if pattern.[i] = '[' then
+            (* character class [!...] / [a-z] *)
+            let neg = i + 1 < lp && (pattern.[i + 1] = '!' || pattern.[i + 1] = '^') in
+            let start = if neg then i + 2 else i + 1 in
+            let rec find_close k =
+              if k >= lp then None
+              else if pattern.[k] = ']' && k > start then Some k
+              else find_close (k + 1)
+            in
+            (match find_close start with
+             | None -> pattern.[i] = path.[j] && go (i + 1) (j + 1)
+             | Some close ->
+                 let rec in_class k =
+                   if k >= close then false
+                   else if k + 2 < close && pattern.[k + 1] = '-' then
+                     (path.[j] >= pattern.[k] && path.[j] <= pattern.[k + 2])
+                     || in_class (k + 3)
+                   else pattern.[k] = path.[j] || in_class (k + 1)
+                 in
+                 let matched = in_class start in
+                 (if neg then not matched else matched)
+                 && path.[j] <> '/' && go (close + 1) (j + 1))
+          else pattern.[i] = path.[j] && go (i + 1) (j + 1)
+        in
+        Hashtbl.replace memo (i, j) v;
+        v
+  in
+  go 0 0
+
+let glob_is_valid pattern =
+  (* globset rejects unclosed classes / dangling escape *)
+  let rec go i =
+    if i >= String.length pattern then true
+    else
+      match pattern.[i] with
+      | '\\' -> i + 1 < String.length pattern && go (i + 2)
+      | '[' ->
+          (match String.index_from_opt pattern i ']' with
+           | Some close when close > i + 1 -> go (close + 1)
+           | _ -> false)
+      | _ -> go (i + 1)
+  in
+  go 0
+
+type policy_context = {
+  ctx_cwd : string;
+  ctx_workspace_roots : string list;
+  ctx_user_home_dir : string option;
+  ctx_temporary_directories : string list option;
+}
+
+let normalize_path path =
+  let absolute = String.length path > 0 && path.[0] = '/' in
+  let parts =
+    List.fold_left
+      (fun acc part ->
+        match part with
+        | "" | "." -> acc
+        | ".." -> (match acc with _ :: rest -> rest | [] -> acc)
+        | p -> p :: acc)
+      [] (String.split_on_char '/' path)
+    |> List.rev
+  in
+  (if absolute then "/" else "") ^ String.concat "/" parts
+  |> fun s -> if s = "" then if absolute then "/" else "." else s
+
+let path_starts_with path root =
+  let path = normalize_path path and root = normalize_path root in
+  root = "/"
+  || path = root
+  || (String.length path > String.length root
+      && String.sub path 0 (String.length root + 1) = root ^ "/")
+
+let path_depth path =
+  List.length
+    (List.filter (fun p -> p <> "") (String.split_on_char '/' (normalize_path path)))
+
+let path_parent path =
+  let p = normalize_path path in
+  match String.rindex_opt p '/' with
+  | Some 0 -> if p = "/" then None else Some "/"
+  | Some i -> Some (String.sub p 0 i)
+  | None -> None
+
+let path_basename path =
+  let p = normalize_path path in
+  match String.rindex_opt p '/' with
+  | Some i -> String.sub p (i + 1) (String.length p - i - 1)
+  | None -> p
+
+let path_join root name =
+  if root = "/" then "/" ^ name else normalize_path root ^ "/" ^ name
+
+(* resolve_entry_path / resolve_file_system_special_path (permissions.rs) *)
+let resolve_special_path ctx = function
+  | Models.Special_root -> [ "/" ]
+  | Models.Special_minimal -> [] (* platform defaults, enforcement layer *)
+  | Models.Special_project_roots { subpath } ->
+      let roots =
+        if ctx.ctx_workspace_roots = [] then [ ctx.ctx_cwd ]
+        else ctx.ctx_workspace_roots
+      in
+      List.map
+        (fun root ->
+          match subpath with
+          | None -> normalize_path root
+          | Some sub -> path_join root sub)
+        roots
+  | Models.Special_tmpdir ->
+      (match ctx.ctx_temporary_directories with
+       | Some dirs -> dirs
+       | None ->
+           [ (match Sys.getenv_opt "TMPDIR" with
+              | Some d when d <> "" -> d
+              | _ -> "/tmp") ])
+  | Models.Special_slash_tmp -> [ "/tmp" ]
+  | Models.Special_inherited_metadata { source } -> [ source ]
+  | Models.Special_unknown _ -> [] (* warn-and-ignore forward compat *)
+
+let resolved_entries ctx (policy : Models.file_system_sandbox_policy) =
+  List.concat_map
+    (fun (e : Models.file_system_sandbox_entry) ->
+      match e.entry_path with
+      | Models.Fs_path path -> [ (normalize_path path, e.entry_access) ]
+      | Models.Fs_special sp ->
+          List.map (fun root -> (root, e.entry_access))
+            (resolve_special_path ctx sp)
+      | Models.Fs_glob_pattern _ -> [])
+    policy.fs_entries
+
+let deny_read_glob_patterns ctx (policy : Models.file_system_sandbox_policy) =
+  let results =
+    List.filter_map
+      (fun (e : Models.file_system_sandbox_entry) ->
+        match e.entry_path with
+        | Models.Fs_glob_pattern pattern
+          when e.entry_access = Models.Access_deny ->
+            if String.length pattern >= 2 && String.sub pattern 0 2 = "~/"
+            then
+              match ctx.ctx_user_home_dir with
+              | Some home ->
+                  Some
+                    (Ok
+                       (path_join home
+                          (String.sub pattern 2 (String.length pattern - 2))))
+              | None ->
+                  Some
+                    (Error
+                       (Printf.sprintf
+                          "unable to resolve deny-read glob pattern `%s` \
+                           without executor home"
+                          pattern))
+            else Some (Ok pattern)
+        | _ -> None)
+      policy.fs_entries
+  in
+  match List.find_opt (function Error _ -> true | Ok _ -> false) results with
+  | Some (Error e) -> Error e
+  | _ ->
+      Ok
+        (List.filter_map
+           (function Ok p -> Some p | Error _ -> None)
+           results)
+
+type read_deny_matcher = {
+  denied_roots : string list;
+  deny_globs : string list;
+  invalid_pattern : bool;
+}
+
+let prepare_read_deny_matcher ctx policy =
+  let denied_roots =
+    resolved_entries ctx policy
+    |> List.filter (fun (_, access) -> access = Models.Access_deny)
+    |> List.filter (fun (root, _) -> root <> "/")
+    |> List.map fst
+  in
+  match deny_read_glob_patterns ctx policy with
+  | Error e -> Error e
+  | Ok patterns ->
+      let invalid =
+        List.exists (fun p -> not (glob_is_valid p)) patterns
+      in
+      Ok
+        { denied_roots;
+          deny_globs = List.filter glob_is_valid patterns;
+          invalid_pattern = invalid }
+
+let read_deny_matcher_matches matcher path =
+  matcher.invalid_pattern
+  || List.exists (path_starts_with path) matcher.denied_roots
+  || List.exists (fun pattern -> glob_match pattern path) matcher.deny_globs
+
+let has_denied_read_restrictions (policy : Models.file_system_sandbox_policy) =
+  List.exists
+    (fun (e : Models.file_system_sandbox_entry) ->
+      e.entry_access = Models.Access_deny)
+    policy.fs_entries
+
+let has_root_access ctx policy predicate =
+  List.exists
+    (fun (root, access) -> root = "/" && predicate access)
+    (resolved_entries ctx policy)
+
+let has_full_disk_read_access ctx (policy : Models.file_system_sandbox_policy) =
+  match policy.fs_kind with
+  | Models.Fs_kind_unrestricted | Models.Fs_kind_external_sandbox -> true
+  | Models.Fs_kind_restricted ->
+      has_root_access ctx policy Models.access_can_read
+      && not (has_denied_read_restrictions policy)
+
+let has_write_narrowing_entries ctx (policy : Models.file_system_sandbox_policy) =
+  List.exists
+    (fun (root, access) ->
+      root <> "/" && not (Models.access_can_write access))
+    (resolved_entries ctx policy)
+  || has_denied_read_restrictions policy
+
+let has_full_disk_write_access ctx (policy : Models.file_system_sandbox_policy) =
+  match policy.fs_kind with
+  | Models.Fs_kind_unrestricted | Models.Fs_kind_external_sandbox -> true
+  | Models.Fs_kind_restricted ->
+      has_root_access ctx policy Models.access_can_write
+      && not (has_write_narrowing_entries ctx policy)
+
+let include_platform_defaults ctx (policy : Models.file_system_sandbox_policy) =
+  (not (has_full_disk_read_access ctx policy))
+  && policy.fs_kind = Models.Fs_kind_restricted
+  && List.exists
+       (fun (e : Models.file_system_sandbox_entry) ->
+         e.entry_path = Models.Fs_special Models.Special_minimal
+         && Models.access_can_read e.entry_access)
+       policy.fs_entries
+
+(* PathAccessMatcher::matching_rule: deepest root wins; equal depth by
+   conflict precedence deny > write > read (access Ord). *)
+let fst3 (a, _, _) = a
+let snd3 (_, b, _) = b
+
+let matching_rule ctx policy path =
+  resolved_entries ctx policy
+  |> List.filter (fun (root, _) -> path_starts_with path root)
+  |> List.fold_left
+       (fun best (root, access) ->
+         let candidate = (path_depth root, Models.access_precedence access, access) in
+         match best with
+         | None -> Some candidate
+         | Some (d, p, _) ->
+             if (fst3 candidate, snd3 candidate) > (d, p) then Some candidate
+             else best)
+       None
+  |> Option.map (fun (_, _, access) -> access)
+
+let resolve_access ctx (policy : Models.file_system_sandbox_policy) path =
+  match policy.fs_kind with
+  | Models.Fs_kind_unrestricted | Models.Fs_kind_external_sandbox ->
+      Models.Access_write
+  | Models.Fs_kind_restricted ->
+      Option.value (matching_rule ctx policy path) ~default:Models.Access_deny
+
+let metadata_write_denial ctx (policy : Models.file_system_sandbox_policy) path =
+  if policy.fs_kind <> Models.Fs_kind_restricted then None
+  else
+    let writable_roots =
+      resolved_entries ctx policy
+      |> List.filter (fun (_, access) -> Models.access_can_write access)
+      |> List.map fst
+    in
+    let protected =
+      List.concat_map
+        (fun root ->
+          List.map
+            (fun name -> (path_join root name, name))
+            protected_metadata_path_names_full)
+        writable_roots
+    in
+    match
+      List.find_opt (fun (root, _) -> path_starts_with path root) protected
+    with
+    | None -> None
+    | Some (protected_root, name) ->
+        if List.exists
+             (fun root ->
+               path_starts_with path root
+               && path_starts_with root protected_root)
+             writable_roots
+        then None
+        else Some name
+
+let can_write_path ctx policy path =
+  Models.access_can_write (resolve_access ctx policy path)
+  && (has_full_disk_write_access ctx policy
+      || metadata_write_denial ctx policy path = None)
+
+let can_read_path ctx policy path =
+  Models.access_can_read (resolve_access ctx policy path)
+  &&
+  match prepare_read_deny_matcher ctx policy with
+  | Ok matcher -> not (read_deny_matcher_matches matcher path)
+  | Error _ -> false (* fail closed *)
+
+let forbidden_agent_metadata_write ctx policy path =
+  if policy.Models.fs_kind <> Models.Fs_kind_restricted then None
+  else
+    match metadata_write_denial ctx policy path with
+    | Some name when not (can_write_path ctx policy path) -> Some name
+    | _ -> None
+
+let grants_root_write ctx (policy : Models.file_system_sandbox_policy) =
+  let entries = resolved_entries ctx policy in
+  List.exists
+    (fun (root, access) ->
+      root = "/" && Models.access_can_write access
+      && not
+           (List.exists
+              (fun (other_root, other_access) ->
+                other_access = Models.Access_deny && other_root = "/")
+              entries))
+    entries
+
+let project_roots_glob_pattern_prefix = ":project_roots/"
+
+let project_roots_glob_pattern subpath =
+  project_roots_glob_pattern_prefix ^ subpath
+
+let get_readable_roots ctx (policy : Models.file_system_sandbox_policy) =
+  resolved_entries ctx policy
+  |> List.filter (fun (_, access) -> Models.access_can_read access)
+  |> List.map fst
+  |> List.sort_uniq String.compare
+
+let get_writable_roots ctx (policy : Models.file_system_sandbox_policy) =
+  resolved_entries ctx policy
+  |> List.filter (fun (_, access) -> Models.access_can_write access)
+  |> List.map fst
+  |> List.sort_uniq String.compare
+  |> List.map (fun root ->
+         let read_only_subpaths =
+           List.filter_map
+             (fun name ->
+               let sub = path_join root name in
+               if can_write_path ctx policy sub then None else Some sub)
+             protected_metadata_path_names_full
+         in
+         (root, read_only_subpaths))
+
+let get_unreadable_roots ctx (policy : Models.file_system_sandbox_policy) =
+  resolved_entries ctx policy
+  |> List.filter (fun (_, access) -> access = Models.Access_deny)
+  |> List.map fst
+  |> List.sort_uniq String.compare
+
+let get_unreadable_globs ctx policy =
+  match deny_read_glob_patterns ctx policy with
+  | Ok patterns -> patterns
+  | Error _ -> []
+
+let materialize_project_roots ctx (policy : Models.file_system_sandbox_policy) =
+  { policy with
+    Models.fs_entries =
+      List.concat_map
+        (fun (e : Models.file_system_sandbox_entry) ->
+          match e.entry_path with
+          | Models.Fs_special (Models.Special_project_roots _ as sp) ->
+              List.map
+                (fun root ->
+                  { e with entry_path = Models.Fs_path root })
+                (resolve_special_path ctx sp)
+          | _ -> [ e ])
+        policy.fs_entries }
+
+let with_additional_roots access roots (policy : Models.file_system_sandbox_policy) =
+  { policy with
+    Models.fs_entries =
+      policy.fs_entries
+      @ List.map
+          (fun root -> Models.fs_entry (Models.Fs_path root) access)
+          roots }
+
+let remove_skip_missing_path_entries (policy : Models.file_system_sandbox_policy) =
+  { policy with
+    Models.fs_entries =
+      List.filter
+        (fun e -> not (Models.fs_entry_skips_missing e))
+        policy.fs_entries }
+
+let preserve_deny_read_restrictions_from
+    (policy : Models.file_system_sandbox_policy)
+    (existing : Models.file_system_sandbox_policy) =
+  let denies =
+    List.filter
+      (fun (e : Models.file_system_sandbox_entry) ->
+        e.entry_access = Models.Access_deny
+        && not (List.mem e policy.fs_entries))
+      existing.fs_entries
+  in
+  { policy with Models.fs_entries = policy.fs_entries @ denies }
+
+let is_semantically_equivalent ctx a b =
+  let norm policy =
+    resolved_entries ctx policy |> List.sort compare
+  in
+  a.Models.fs_kind = b.Models.fs_kind && norm a = norm b
+
+(* to_legacy_sandbox_policy (permissions.rs): only representable shapes
+   convert; otherwise Error with upstream-style wording. *)
+let to_legacy_sandbox_policy ctx network (policy : Models.file_system_sandbox_policy) =
+  let module Cfg = Codex_config_types in
+  match policy.fs_kind with
+  | Models.Fs_kind_unrestricted -> Ok Cfg.Danger_full_access
+  | Models.Fs_kind_external_sandbox ->
+      Ok
+        (Cfg.External_sandbox
+           { network_access =
+               (match network with
+                | Models.Network_enabled -> Cfg.Network_enabled
+                | Models.Network_restricted -> Cfg.Network_restricted) })
+  | Models.Fs_kind_restricted ->
+      let entries = resolved_entries ctx policy in
+      let network_access = network = Models.Network_enabled in
+      if entries = [ ("/", Models.Access_read) ] then
+        Ok (Cfg.Read_only { network_access })
+      else
+        let writable =
+          entries
+          |> List.filter (fun (_, a) -> Models.access_can_write a)
+          |> List.map fst
+        in
+        let has_deny =
+          List.exists (fun (_, a) -> a = Models.Access_deny) entries
+        in
+        if has_deny then
+          Error "filesystem policy with deny entries has no legacy sandbox policy"
+        else if not (List.mem ("/", Models.Access_read) entries) then
+          Error "filesystem policy without root read has no legacy sandbox policy"
+        else
+          Ok
+            (Cfg.Workspace_write
+               { writable_roots =
+                   List.filter
+                     (fun r -> r <> "/tmp" && r <> ctx.ctx_cwd)
+                     writable;
+                 network_access;
+                 exclude_tmpdir_env_var = not (List.mem "/tmp" writable);
+                 exclude_slash_tmp = not (List.mem "/tmp" writable) })
+
+(* ---- permission_profile_intersection.rs ---- *)
+type permission_intersection_error =
+  | Intersection_external_sandbox
+  | Intersection_platform_defaults
+  | Intersection_unsupported_path of string
+
+let permission_intersection_error_to_string = function
+  | Intersection_external_sandbox ->
+      "externally enforced filesystem permissions cannot be intersected safely"
+  | Intersection_platform_defaults ->
+      "platform-default filesystem permissions cannot be intersected safely"
+  | Intersection_unsupported_path path -> "unsupported permission path: " ^ path
+
+let intersect_access left right =
+  match (left, right) with
+  | Models.Access_deny, _ | _, Models.Access_deny -> Models.Access_deny
+  | Models.Access_write, Models.Access_write -> Models.Access_write
+  | _ -> Models.Access_read
+
+let effective_access ctx policy path =
+  match prepare_read_deny_matcher ctx policy with
+  | Ok matcher when read_deny_matcher_matches matcher path ->
+      Models.Access_deny
+  | _ ->
+      if can_write_path ctx policy path then Models.Access_write
+      else if can_read_path ctx policy path then Models.Access_read
+      else Models.Access_deny
+
+(* Full intersection: external/platform-default/project-roots/glob
+   rejections with upstream wording; network AND; shared :minimal and
+   :tmpdir handling; deny union; per-path effective-access intersection
+   over the union of entry paths + protected metadata children of
+   writable roots; inherited-metadata boundaries preserved. *)
+let intersect_permission_profiles ~cwd authority requested =
+  let open Models in
+  let ctx =
+    { ctx_cwd = cwd; ctx_workspace_roots = [ cwd ];
+      ctx_user_home_dir = Sys.getenv_opt "HOME";
+      ctx_temporary_directories = None }
+  in
+  if (match authority with Permission_external _ -> true | _ -> false)
+     || (match requested with Permission_external _ -> true | _ -> false)
+  then Error Intersection_external_sandbox
+  else if not (String.length cwd > 0 && cwd.[0] = '/') then
+    Error (Intersection_unsupported_path ("path is not absolute: " ^ cwd))
+  else
+    let validate profile =
+      let policy = permission_profile_file_system_policy profile in
+      List.fold_left
+        (fun acc (e : file_system_sandbox_entry) ->
+          match acc with
+          | Error _ -> acc
+          | Ok () -> (
+              match e.entry_path with
+              | Fs_path path ->
+                  if String.length path > 0 && path.[0] = '/' then Ok ()
+                  else
+                    Error
+                      (Intersection_unsupported_path
+                         ("path is not absolute: " ^ path))
+              | Fs_special (Special_project_roots _) ->
+                  Error
+                    (Intersection_unsupported_path
+                       "workspace permissions must already be materialized")
+              | Fs_glob_pattern pattern
+                when String.length pattern
+                     >= String.length project_roots_glob_pattern_prefix
+                     && String.sub pattern 0
+                          (String.length project_roots_glob_pattern_prefix)
+                        = project_roots_glob_pattern_prefix ->
+                  Error (Intersection_unsupported_path pattern)
+              | Fs_glob_pattern pattern
+                when e.entry_access <> Access_deny
+                     || Models.fs_entry_skips_missing e ->
+                  Error
+                    (Intersection_unsupported_path
+                       ("glob permissions: " ^ pattern))
+              | _ -> Ok ()))
+        (Ok ()) policy.fs_entries
+    in
+    match validate authority, validate requested with
+    | Error e, _ | _, Error e -> Error e
+    | Ok (), Ok () ->
+        let authority_policy = permission_profile_file_system_policy authority in
+        let requested_policy = permission_profile_file_system_policy requested in
+        let network =
+          if network_is_enabled (permission_profile_network_policy authority)
+             && network_is_enabled (permission_profile_network_policy requested)
+          then Network_enabled
+          else Network_restricted
+        in
+        if authority = Permission_disabled && requested = Permission_disabled
+        then Ok Permission_disabled
+        else if authority_policy = requested_policy then
+          Ok (permission_profile_from_runtime_permissions authority_policy network)
+        else if authority_policy.fs_kind = Fs_kind_unrestricted then
+          Ok (permission_profile_from_runtime_permissions requested_policy network)
+        else if requested_policy.fs_kind = Fs_kind_unrestricted then
+          Ok (permission_profile_from_runtime_permissions authority_policy network)
+        else if include_platform_defaults ctx authority_policy
+                || include_platform_defaults ctx requested_policy
+                || List.exists
+                     (fun (e : file_system_sandbox_entry) ->
+                       e.entry_path = Fs_special Special_minimal)
+                     (authority_policy.fs_entries @ requested_policy.fs_entries)
+                   && not
+                        (List.mem
+                           (fs_entry (Fs_special Special_minimal) Access_read)
+                           authority_policy.fs_entries
+                         && List.mem
+                              (fs_entry (Fs_special Special_minimal) Access_read)
+                              requested_policy.fs_entries)
+        then Error Intersection_platform_defaults
+        else
+          let minimal = fs_entry (Fs_special Special_minimal) Access_read in
+          let shared_defaults =
+            List.mem minimal authority_policy.fs_entries
+            && List.mem minimal requested_policy.fs_entries
+          in
+          let boundaries = ref [] in
+          let strip policy =
+            { policy with
+              fs_entries =
+                List.filter
+                  (fun e ->
+                    match fs_entry_inherited_metadata_source e with
+                    | Some source ->
+                        if not (List.mem source !boundaries) then
+                          boundaries := source :: !boundaries;
+                        false
+                    | None -> not (shared_defaults && e = minimal))
+                  policy.fs_entries }
+          in
+          let authority_policy = strip authority_policy in
+          let requested_policy = strip requested_policy in
+          let tmpdir_path = Fs_special Special_tmpdir in
+          let temp_entries policy =
+            List.filter
+              (fun (e : file_system_sandbox_entry) -> e.entry_path = tmpdir_path)
+              policy.fs_entries
+          in
+          let common_temp =
+            match (temp_entries authority_policy, temp_entries requested_policy) with
+            | [ left ], [ right ]
+              when access_can_write left.entry_access
+                   && access_can_write right.entry_access
+                   && not (fs_entry_skips_missing left)
+                   && not (fs_entry_skips_missing right) ->
+                Ok (Some (fs_entry tmpdir_path left.entry_access))
+            | [], [] -> Ok None
+            | [ entry ], [] | [], [ entry ]
+              when access_can_write entry.entry_access
+                   && not (fs_entry_skips_missing entry) ->
+                Ok None
+            | _ ->
+                Error
+                  (Intersection_unsupported_path
+                     ":tmpdir restrictions require executor-local bindings")
+          in
+          (match common_temp with
+           | Error e -> Error e
+           | Ok common_temp ->
+               let strip_tmp policy =
+                 { policy with
+                   fs_entries =
+                     List.filter
+                       (fun (e : file_system_sandbox_entry) ->
+                         e.entry_path <> tmpdir_path)
+                       policy.fs_entries }
+               in
+               let authority_policy = strip_tmp authority_policy in
+               let requested_policy = strip_tmp requested_policy in
+               let denies =
+                 (authority_policy.fs_entries @ requested_policy.fs_entries)
+                 |> List.filter (fun e -> e.entry_access = Access_deny)
+                 |> List.sort_uniq compare
+               in
+               let glob_depth =
+                 let depths =
+                   List.filter_map
+                     (fun policy ->
+                       if List.exists
+                            (fun (e : file_system_sandbox_entry) ->
+                              match e.entry_path with
+                              | Fs_glob_pattern _ -> true
+                              | _ -> false)
+                            policy.fs_entries
+                       then Some policy.glob_scan_max_depth
+                       else None)
+                     [ authority_policy; requested_policy ]
+                 in
+                 match depths with
+                 | [] -> None
+                 | [ d ] -> d
+                 | Some a :: Some b :: _ -> Some (max a b)
+                 | _ -> None
+               in
+               let paths =
+                 let entry_paths policy =
+                   resolved_entries ctx policy |> List.map fst
+                 in
+                 let base =
+                   entry_paths authority_policy @ entry_paths requested_policy
+                 in
+                 let metadata_children =
+                   List.concat_map
+                     (fun policy ->
+                       resolved_entries ctx policy
+                       |> List.filter (fun (_, a) -> access_can_write a)
+                       |> List.concat_map (fun (root, _) ->
+                              List.filter_map
+                                (fun name ->
+                                  let child = path_join root name in
+                                  if can_write_path ctx policy child then None
+                                  else Some child)
+                                protected_metadata_path_names_full))
+                     [ authority_policy; requested_policy ]
+                 in
+                 List.sort_uniq
+                   (fun a b ->
+                     match compare (path_depth a) (path_depth b) with
+                     | 0 -> String.compare a b
+                     | c -> c)
+                   (base @ metadata_children)
+               in
+               let intersection =
+                 ref
+                   { fs_kind = Fs_kind_restricted;
+                     glob_scan_max_depth = glob_depth;
+                     fs_entries = denies }
+               in
+               List.iter
+                 (fun path ->
+                   let left = effective_access ctx authority_policy path in
+                   let right = effective_access ctx requested_policy path in
+                   let access = intersect_access left right in
+                   let current = effective_access ctx !intersection path in
+                   let required_restriction =
+                     List.exists
+                       (fun policy ->
+                         List.exists
+                           (fun (e : file_system_sandbox_entry) ->
+                             (not (fs_entry_skips_missing e))
+                             && (not (access_can_write e.entry_access))
+                             && List.mem path
+                                  (match e.entry_path with
+                                   | Fs_path p -> [ normalize_path p ]
+                                   | Fs_special sp -> resolve_special_path ctx sp
+                                   | Fs_glob_pattern _ -> []))
+                           policy.fs_entries)
+                       [ authority_policy; requested_policy ]
+                   in
+                   if access = current && not required_restriction then ()
+                   else
+                     let entry_path =
+                       if path = "/" then Fs_special Special_root
+                       else Fs_path path
+                     in
+                     let entry = fs_entry entry_path access in
+                     if not (List.mem entry !intersection.fs_entries) then
+                       intersection :=
+                         { !intersection with
+                           fs_entries = !intersection.fs_entries @ [ entry ] })
+                 paths;
+               let entries = !intersection.fs_entries in
+               let entries =
+                 if shared_defaults then entries @ [ minimal ] else entries
+               in
+               let entries =
+                 match common_temp with
+                 | Some temp -> entries @ [ temp ]
+                 | None -> entries
+               in
+               let entries =
+                 entries
+                 @ List.map
+                     (fun source ->
+                       fs_entry
+                         (Fs_special
+                            (Special_inherited_metadata { source }))
+                         Access_deny)
+                     (List.sort_uniq String.compare !boundaries)
+               in
+               Ok
+                 (permission_profile_from_runtime_permissions
+                    { !intersection with fs_entries = entries }
+                    network))
+
+(* items.rs / items/display.rs: TurnItem display text (subset with
+   upstream wording for command/file-change/mcp summaries) *)
+let turn_item_display kind fields =
+  let get k = Option.value (J.opt_string fields k) ~default:"" in
+  match kind with
+  | "user_message" -> get "text"
+  | "agent_message" -> get "text"
+  | "plan" -> get "text"
+  | "reasoning" -> get "summary"
+  | "command_execution" ->
+      let cmd = get "command" in
+      let status = get "status" in
+      if status = "" then cmd else cmd ^ " (" ^ status ^ ")"
+  | "file_change" ->
+      let path = get "path" in
+      let change = get "kind" in
+      if change = "" then path else change ^ " " ^ path
+  | "mcp_tool_call" -> get "server" ^ "." ^ get "tool"
+  | "web_search" -> "Web search: " ^ get "query"
+  | "image_view" -> "View image: " ^ get "path"
+  | "context_compaction" -> "Context compacted"
+  | "entered_review_mode" -> "Entered review mode"
+  | "exited_review_mode" -> "Exited review mode"
+  | other -> other
+
+(* error.rs CodexErr taxonomy: Display wording table (kind -> message
+   prefix) + retryability classification *)
+let codex_error_display kind detail =
+  let prefix =
+    match kind with
+    | Err_context_window_exceeded -> "Context window exceeded"
+    | Err_usage_limit_reached -> "Usage limit reached"
+    | Err_server_overloaded -> "Server overloaded"
+    | Err_cyber_policy -> "Cyber policy violation"
+    | Err_connection_failed -> "Connection failed"
+    | Err_response_stream_failed -> "Response stream failed"
+    | Err_retry_limit_reached -> "Retry limit reached"
+    | Err_sandbox -> "Sandbox error"
+    | Err_other s -> s
+  in
+  if detail = "" then prefix else prefix ^ ": " ^ detail
+
+let codex_error_is_retryable = function
+  | Err_server_overloaded | Err_connection_failed
+  | Err_response_stream_failed -> true
+  | _ -> false

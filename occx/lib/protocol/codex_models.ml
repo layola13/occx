@@ -3,12 +3,13 @@
    FunctionCallOutputPayload, LocalShell*, WebSearchAction, Reasoning*,
    BaseInstructions, PermissionProfile tag shape),
    codex-rs/protocol/src/user_input.rs (UserInput, TextElement).
-   internal_chat_message_metadata_passthrough is kept as raw JSON:
-   upstream InternalChatMessageMetadataPassthrough has skip_serializing
-   fields (content_token_count, cell_id, executed_tool_calls, ...) whose
-   exact replay rules belong to the provider track; raw preservation
-   keeps rollout round-trip byte-stable. STUB: typed passthrough struct
-   (models.rs InternalChatMessageMetadataPassthrough) - provider track. *)
+   Depth round: typed InternalChatMessageMetadataPassthrough
+   (models.rs + models/{item_metadata,executed_tool_calls}.rs) with
+   upstream skip_serializing / skip_deserializing replay rules,
+   typed ManagedFileSystemPermissions + entries (permissions.rs),
+   AdditionalPermissionProfile, ConfigurationReasoning
+   (models/configuration_update.rs). Reuse: none from ococ (codex
+   semantics); JSON via Codex_json. *)
 
 module J = Codex_json
 
@@ -434,15 +435,640 @@ let base_instructions_of_json j =
   in
   Ok { text = J.req_string "base_instructions" j "text"; provenance }
 
+
+(* ---- Depth: permissions entry types (protocol/src/permissions.rs) ---- *)
+type file_system_access_mode = Access_read | Access_write | Access_deny
+
+let file_system_access_mode_to_string = function
+  | Access_read -> "read" | Access_write -> "write" | Access_deny -> "deny"
+
+let file_system_access_mode_of_string = function
+  | "read" -> Ok Access_read
+  | "write" -> Ok Access_write
+  | "deny" | "none" (* legacy alias *) -> Ok Access_deny
+  | s -> Error ("unknown variant `" ^ s ^ "`, expected one of `read`, `write`, `deny`")
+
+let access_can_read = function Access_deny -> false | _ -> true
+let access_can_write = function Access_write -> true | _ -> false
+(* conflict precedence: deny > write > read *)
+let access_precedence = function Access_read -> 0 | Access_write -> 1 | Access_deny -> 2
+
+type file_system_special_path =
+  | Special_inherited_metadata of { source : string }
+  | Special_root
+  | Special_minimal
+  | Special_project_roots of { subpath : string option }
+  | Special_tmpdir
+  | Special_slash_tmp
+  | Special_unknown of { path : string; subpath : string option }
+
+let special_path_to_json = function
+  | Special_inherited_metadata { source } ->
+      J.obj [ ("kind", J.some (J.String "inherited_metadata"));
+              ("source", J.some (J.String source)) ]
+  | Special_root -> J.obj [ ("kind", J.some (J.String "root")) ]
+  | Special_minimal -> J.obj [ ("kind", J.some (J.String "minimal")) ]
+  | Special_project_roots { subpath } ->
+      J.obj [ ("kind", J.some (J.String "project_roots"));
+              ("subpath", J.opt (fun s -> J.String s) subpath) ]
+  | Special_tmpdir -> J.obj [ ("kind", J.some (J.String "tmpdir")) ]
+  | Special_slash_tmp -> J.obj [ ("kind", J.some (J.String "slash_tmp")) ]
+  | Special_unknown { path; subpath } ->
+      J.obj [ ("kind", J.some (J.String "unknown"));
+              ("path", J.some (J.String path));
+              ("subpath", J.opt (fun s -> J.String s) subpath) ]
+
+let special_path_of_json j =
+  match J.opt_string j "kind" with
+  | Some "inherited_metadata" ->
+      Ok (Special_inherited_metadata
+            { source = Option.value (J.opt_string j "source") ~default:"" })
+  | Some "root" -> Ok Special_root
+  | Some "minimal" -> Ok Special_minimal
+  | Some ("project_roots" | "current_working_directory") ->
+      Ok (Special_project_roots { subpath = J.opt_string j "subpath" })
+  | Some "tmpdir" -> Ok Special_tmpdir
+  | Some "slash_tmp" -> Ok Special_slash_tmp
+  | Some "unknown" ->
+      Ok (Special_unknown
+            { path = Option.value (J.opt_string j "path") ~default:"";
+              subpath = J.opt_string j "subpath" })
+  | Some other ->
+      (* forward-compat: unknown tokens stay representable (permissions.rs) *)
+      Ok (Special_unknown { path = other; subpath = J.opt_string j "subpath" })
+  | None -> Error "file_system_special_path: missing field `kind`"
+
+(* FileSystemPath / RawFileSystemPath (tag="type", snake_case) *)
+type file_system_path =
+  | Fs_path of string (* PathUri / legacy absolute path string *)
+  | Fs_glob_pattern of string
+  | Fs_special of file_system_special_path
+
+let file_system_path_to_json = function
+  | Fs_path path ->
+      J.obj [ ("type", J.some (J.String "path")); ("path", J.some (J.String path)) ]
+  | Fs_glob_pattern pattern ->
+      J.obj [ ("type", J.some (J.String "glob_pattern"));
+              ("pattern", J.some (J.String pattern)) ]
+  | Fs_special value ->
+      J.obj [ ("type", J.some (J.String "special"));
+              ("value", J.some (special_path_to_json value)) ]
+
+let file_system_path_of_json j =
+  match J.opt_string j "type" with
+  | Some "path" ->
+      (match J.opt_string j "path" with
+       | Some p -> Ok (Fs_path p)
+       | None -> Error "file_system_path: missing field `path`")
+  | Some "glob_pattern" ->
+      (match J.opt_string j "pattern" with
+       | Some p -> Ok (Fs_glob_pattern p)
+       | None -> Error "file_system_path: missing field `pattern`")
+  | Some "special" ->
+      (match J.find "value" j with
+       | Some v -> (match special_path_of_json v with
+                    | Ok sp -> Ok (Fs_special sp) | Error e -> Error e)
+       | None -> Error "file_system_path: missing field `value`")
+  | Some other -> Error ("unknown variant `" ^ other ^ "` for file_system_path")
+  | None -> Error "file_system_path: missing field `type`"
+
+type missing_path_behavior = Missing_skip
+
+type file_system_sandbox_entry = {
+  entry_path : file_system_path;
+  entry_access : file_system_access_mode;
+  missing_path_behavior : missing_path_behavior option;
+}
+
+let fs_entry path access =
+  { entry_path = path; entry_access = access; missing_path_behavior = None }
+
+let fs_entry_skip_missing path access =
+  { entry_path = path; entry_access = access;
+    missing_path_behavior = Some Missing_skip }
+
+let fs_entry_skips_missing e = e.missing_path_behavior = Some Missing_skip
+
+let fs_entry_inherited_metadata_source e =
+  match e.entry_path with
+  | Fs_special (Special_inherited_metadata { source }) -> Some source
+  | _ -> None
+
+let fs_entry_to_json e =
+  J.obj
+    [ ("path", J.some (file_system_path_to_json e.entry_path));
+      ("access", J.some (J.String (file_system_access_mode_to_string e.entry_access)));
+      ("missing_path_behavior",
+       J.opt (fun Missing_skip -> J.String "skip") e.missing_path_behavior) ]
+
+let fs_entry_of_json j =
+  match J.find "path" j with
+  | None -> Error "file_system_sandbox_entry: missing field `path`"
+  | Some pj ->
+      (match file_system_path_of_json pj with
+       | Error e -> Error e
+       | Ok entry_path ->
+           (match J.opt_string j "access" with
+            | None -> Error "file_system_sandbox_entry: missing field `access`"
+            | Some a ->
+                (match file_system_access_mode_of_string a with
+                 | Error e -> Error e
+                 | Ok entry_access ->
+                     let missing_path_behavior =
+                       match J.opt_string j "missing_path_behavior" with
+                       | Some "skip" -> Some Missing_skip
+                       | _ -> None
+                     in
+                     (* InheritedMetadata validation (permissions.rs TryFrom):
+                        Linux/macOS only, access must be Deny, no skip. *)
+                     (match entry_path with
+                      | Fs_special (Special_inherited_metadata _)
+                        when entry_access <> Access_deny
+                             || missing_path_behavior <> None ->
+                          Error "inherited metadata boundary must be a deny entry"
+                      | _ ->
+                          Ok { entry_path; entry_access; missing_path_behavior }))))
+
+let fs_entries_of_json xs =
+  let rec go acc = function
+    | [] -> Ok (List.rev acc)
+    | x :: rest ->
+        (match fs_entry_of_json x with
+         | Ok e -> go (e :: acc) rest | Error e -> Error e)
+  in
+  go [] xs
+
+(* NetworkSandboxPolicy (permissions.rs, kebab-case) *)
+type network_sandbox_policy = Network_restricted | Network_enabled
+
+let network_sandbox_policy_to_string = function
+  | Network_restricted -> "restricted" | Network_enabled -> "enabled"
+
+let network_sandbox_policy_of_string = function
+  | "restricted" -> Ok Network_restricted
+  | "enabled" -> Ok Network_enabled
+  | s -> Error ("unknown variant `" ^ s ^ "`, expected `restricted` or `enabled`")
+
+let network_is_enabled = function Network_enabled -> true | _ -> false
+
+(* FileSystemSandboxKind (kebab-case) + FileSystemSandboxPolicy *)
+type file_system_sandbox_kind =
+  | Fs_kind_restricted | Fs_kind_unrestricted | Fs_kind_external_sandbox
+
+let fs_kind_to_string = function
+  | Fs_kind_restricted -> "restricted"
+  | Fs_kind_unrestricted -> "unrestricted"
+  | Fs_kind_external_sandbox -> "external-sandbox"
+
+let fs_kind_of_string = function
+  | "restricted" -> Ok Fs_kind_restricted
+  | "unrestricted" -> Ok Fs_kind_unrestricted
+  | "external-sandbox" -> Ok Fs_kind_external_sandbox
+  | s -> Error ("unknown file_system_sandbox_kind: " ^ s)
+
+type file_system_sandbox_policy = {
+  fs_kind : file_system_sandbox_kind;
+  glob_scan_max_depth : int option;
+  fs_entries : file_system_sandbox_entry list;
+}
+
+let fs_policy_restricted entries =
+  { fs_kind = Fs_kind_restricted; glob_scan_max_depth = None; fs_entries = entries }
+
+let fs_policy_unrestricted =
+  { fs_kind = Fs_kind_unrestricted; glob_scan_max_depth = None; fs_entries = [] }
+
+let fs_policy_external =
+  { fs_kind = Fs_kind_external_sandbox; glob_scan_max_depth = None; fs_entries = [] }
+
+let read_only_file_system_entries () =
+  [ fs_entry (Fs_special Special_root) Access_read ]
+
+let fs_policy_read_only () = fs_policy_restricted (read_only_file_system_entries ())
+
+let fs_policy_to_json p =
+  J.obj
+    [ ("kind", J.some (J.String (fs_kind_to_string p.fs_kind)));
+      ("glob_scan_max_depth", J.opt J.int p.glob_scan_max_depth);
+      ("entries",
+       if p.fs_entries = [] then None
+       else J.some (J.Array (List.map fs_entry_to_json p.fs_entries))) ]
+
+let fs_policy_of_json j =
+  match J.opt_string j "kind" with
+  | None -> Error "file_system_sandbox_policy: missing field `kind`"
+  | Some k ->
+      (match fs_kind_of_string k with
+       | Error e -> Error e
+       | Ok fs_kind ->
+           (match fs_entries_of_json (J.array_or j "entries") with
+            | Error e -> Error e
+            | Ok fs_entries ->
+                Ok { fs_kind;
+                     glob_scan_max_depth =
+                       Option.map Int64.to_int (J.opt_int64 j "glob_scan_max_depth");
+                     fs_entries }))
+
+(* ManagedFileSystemPermissions (models.rs, tag="type", snake_case) *)
+type managed_file_system_permissions =
+  | Managed_restricted of {
+      entries : file_system_sandbox_entry list;
+      glob_scan_max_depth : int option; (* NonZeroUsize *)
+    }
+  | Managed_unrestricted
+
+let managed_fs_to_json = function
+  | Managed_restricted { entries; glob_scan_max_depth } ->
+      J.obj
+        [ ("type", J.some (J.String "restricted"));
+          ("entries", J.some (J.Array (List.map fs_entry_to_json entries)));
+          ("glob_scan_max_depth", J.opt J.int glob_scan_max_depth) ]
+  | Managed_unrestricted -> J.obj [ ("type", J.some (J.String "unrestricted")) ]
+
+let managed_fs_of_json j =
+  match J.opt_string j "type" with
+  | Some "restricted" ->
+      (match fs_entries_of_json (J.array_or j "entries") with
+       | Error e -> Error e
+       | Ok entries ->
+           let glob_scan_max_depth =
+             match J.opt_int64 j "glob_scan_max_depth" with
+             | Some n when n > 0L -> Some (Int64.to_int n)
+             | Some _ -> None (* NonZeroUsize rejects 0 upstream *)
+             | None -> None
+           in
+           Ok (Managed_restricted { entries; glob_scan_max_depth }))
+  | Some "unrestricted" -> Ok Managed_unrestricted
+  | Some other -> Error ("unknown variant `" ^ other ^ "` for managed_file_system_permissions")
+  | None -> Error "managed_file_system_permissions: missing field `type`"
+
+let managed_fs_from_sandbox_policy (p : file_system_sandbox_policy) =
+  match p.fs_kind with
+  | Fs_kind_restricted ->
+      Managed_restricted
+        { entries = p.fs_entries;
+          glob_scan_max_depth =
+            (match p.glob_scan_max_depth with
+             | Some n when n > 0 -> Some n | _ -> None) }
+  | Fs_kind_unrestricted -> Managed_unrestricted
+  | Fs_kind_external_sandbox ->
+      invalid_arg
+        "external filesystem policies are represented by PermissionProfile::External"
+
+let managed_fs_to_sandbox_policy = function
+  | Managed_restricted { entries; glob_scan_max_depth } ->
+      { fs_kind = Fs_kind_restricted; glob_scan_max_depth; fs_entries = entries }
+  | Managed_unrestricted -> fs_policy_unrestricted
+
+(* FileSystemPermissions / NetworkPermissions / AdditionalPermissionProfile
+   (models.rs; legacy {read,write} roots form on the wire) *)
+type file_system_permissions = {
+  fsp_entries : file_system_sandbox_entry list;
+  fsp_glob_scan_max_depth : int option;
+}
+
+let fsp_empty = { fsp_entries = []; fsp_glob_scan_max_depth = None }
+let fsp_is_empty p = p.fsp_entries = []
+
+let fsp_from_read_write_roots read write =
+  let entries =
+    (match read with
+     | None -> []
+     | Some xs -> List.map (fun p -> fs_entry (Fs_path p) Access_read) xs)
+    @ (match write with
+       | None -> []
+       | Some xs -> List.map (fun p -> fs_entry (Fs_path p) Access_write) xs)
+  in
+  { fsp_entries = entries; fsp_glob_scan_max_depth = None }
+
+let fsp_legacy_read_write_roots p =
+  if p.fsp_glob_scan_max_depth <> None then None
+  else
+    let rec go read write = function
+      | [] ->
+          Some ( (if read = [] then None else Some (List.rev read)),
+                 (if write = [] then None else Some (List.rev write)) )
+      | e :: rest ->
+          (match e.entry_path, e.entry_access with
+           | Fs_path path, Access_read -> go (path :: read) write rest
+           | Fs_path path, Access_write -> go read (path :: write) rest
+           | _ -> None)
+    in
+    go [] [] p.fsp_entries
+
+let fsp_to_json p =
+  match fsp_legacy_read_write_roots p with
+  | Some (read, write) ->
+      J.obj
+        [ ("read", J.opt (fun xs -> J.Array (List.map (fun s -> J.String s) xs)) read);
+          ("write", J.opt (fun xs -> J.Array (List.map (fun s -> J.String s) xs)) write) ]
+  | None ->
+      J.obj
+        [ ("entries",
+           if p.fsp_entries = [] then None
+           else J.some (J.Array (List.map fs_entry_to_json p.fsp_entries)));
+          ("glob_scan_max_depth", J.opt J.int p.fsp_glob_scan_max_depth) ]
+
+let fsp_of_json j =
+  let has k = J.find k j <> None in
+  if has "entries" || has "glob_scan_max_depth" then
+    match fs_entries_of_json (J.array_or j "entries") with
+    | Error e -> Error e
+    | Ok fsp_entries ->
+        Ok { fsp_entries;
+             fsp_glob_scan_max_depth =
+               Option.map Int64.to_int (J.opt_int64 j "glob_scan_max_depth") }
+  else
+    (* LegacyReadWriteRoots, deny_unknown_fields *)
+    let unknown =
+      match j with
+      | J.Object fs ->
+          List.find_opt (fun (k, _) -> k <> "read" && k <> "write") fs
+      | _ -> None
+    in
+    (match unknown with
+     | Some (k, _) -> Error ("unknown field `" ^ k ^ "`, expected `read` or `write`")
+     | None ->
+         let roots k =
+           match J.opt_array j k with
+           | None -> None
+           | Some xs -> Some (List.filter_map J.as_string xs)
+         in
+         Ok (fsp_from_read_write_roots (roots "read") (roots "write")))
+
+type network_permissions = { net_enabled : bool option }
+let network_permissions_is_empty n = n.net_enabled = None
+
+type additional_permission_profile = {
+  add_network : network_permissions option;
+  add_file_system : file_system_permissions option;
+}
+
+let additional_profile_empty = { add_network = None; add_file_system = None }
+
+let additional_profile_is_empty p =
+  p.add_network = None && p.add_file_system = None
+
+let additional_profile_to_json p =
+  J.obj
+    [ ("network",
+       J.opt
+         (fun n ->
+           J.obj [ ("enabled", J.opt J.bool n.net_enabled) ])
+         p.add_network);
+      ("file_system", J.opt fsp_to_json p.add_file_system) ]
+
+let additional_profile_of_json j =
+  let add_network =
+    match J.find "network" j with
+    | Some (J.Object _ as n) -> Some { net_enabled = J.opt_bool n "enabled" }
+    | _ -> None
+  in
+  match J.find "file_system" j with
+  | Some (J.Object _ as fs) ->
+      (match fsp_of_json fs with
+       | Ok f -> Ok { add_network; add_file_system = Some f }
+       | Error e -> Error e)
+  | _ -> Ok { add_network; add_file_system = None }
+
+(* SandboxEnforcement (models.rs, snake_case) *)
+type sandbox_enforcement = Enforce_managed | Enforce_disabled | Enforce_external
+
+let sandbox_enforcement_to_string = function
+  | Enforce_managed -> "managed"
+  | Enforce_disabled -> "disabled"
+  | Enforce_external -> "external"
+
+(* ---- InternalChatMessageMetadataPassthrough (models.rs) ---- *)
+type content_item_namespace =
+  | Ns_clock | Ns_functions | Ns_tool_search | Ns_collaboration
+  | Ns_multi_agent_v1 | Ns_other of string
+
+let content_item_namespace_of_string = function
+  | "clock" -> Ns_clock
+  | "functions" -> Ns_functions
+  | "tool_search" -> Ns_tool_search
+  | "collaboration" -> Ns_collaboration
+  | "multi_agent_v1" -> Ns_multi_agent_v1
+  | s -> Ns_other s
+
+let content_item_namespace_to_string = function
+  | Ns_clock -> "clock"
+  | Ns_functions -> "functions"
+  | Ns_tool_search -> "tool_search"
+  | Ns_collaboration -> "collaboration"
+  | Ns_multi_agent_v1 -> "multi_agent_v1"
+  | Ns_other s -> s
+
+type content_item_provenance =
+  | Provenance_unknown (* alias user_configured *)
+  | Provenance_developer_instructions of { from_additional_requirements : bool }
+  | Provenance_skills
+  | Provenance_agents_md
+  | Provenance_harness of { hook : bool }
+  | Provenance_tool of { namespace : content_item_namespace option }
+  | Provenance_user
+
+let provenance_to_json = function
+  | Provenance_unknown -> J.obj [ ("type", J.some (J.String "unknown")) ]
+  | Provenance_developer_instructions { from_additional_requirements } ->
+      J.obj [ ("type", J.some (J.String "developer_instructions"));
+              ("from_additional_requirements",
+               J.some (J.Bool from_additional_requirements)) ]
+  | Provenance_skills -> J.obj [ ("type", J.some (J.String "skills")) ]
+  | Provenance_agents_md -> J.obj [ ("type", J.some (J.String "agents_md")) ]
+  | Provenance_harness { hook } ->
+      J.obj [ ("type", J.some (J.String "harness"));
+              ("hook", J.some (J.Bool hook)) ]
+  | Provenance_tool { namespace } ->
+      J.obj [ ("type", J.some (J.String "tool"));
+              ("namespace",
+               J.opt (fun n -> J.String (content_item_namespace_to_string n)) namespace) ]
+  | Provenance_user -> J.obj [ ("type", J.some (J.String "user")) ]
+
+let provenance_of_json j =
+  match J.opt_string j "type" with
+  | Some ("unknown" | "user_configured") -> Provenance_unknown
+  | Some "developer_instructions" ->
+      Provenance_developer_instructions
+        { from_additional_requirements =
+            J.bool_or j "from_additional_requirements" false }
+  | Some "skills" -> Provenance_skills
+  | Some "agents_md" -> Provenance_agents_md
+  | Some "harness" -> Provenance_harness { hook = J.bool_or j "hook" false }
+  | Some "tool" ->
+      Provenance_tool
+        { namespace =
+            Option.map content_item_namespace_of_string (J.opt_string j "namespace") }
+  | Some "user" -> Provenance_user
+  | _ -> Provenance_unknown
+
+type content_item_metadata = { provenance : content_item_provenance }
+
+let content_item_metadata_to_json m =
+  J.obj [ ("provenance", J.some (provenance_to_json m.provenance)) ]
+
+(* legacy StoredMetadata fallback (item_metadata.rs Deserialize) *)
+let content_item_metadata_of_json j =
+  match J.find "provenance" j with
+  | Some p -> { provenance = provenance_of_json p }
+  | None ->
+      (match J.opt_string j "source_tool_namespace", J.opt_bool j "harness_injected" with
+       | Some ns, _ ->
+           { provenance =
+               Provenance_tool
+                 { namespace = Some (content_item_namespace_of_string ns) } }
+       | None, Some true -> { provenance = Provenance_harness { hook = false } }
+       | None, _ -> { provenance = Provenance_unknown })
+
+let metadata_harness = { provenance = Provenance_harness { hook = false } }
+let metadata_command_hook = { provenance = Provenance_harness { hook = true } }
+
+(* ExecutedToolCall (models/executed_tool_calls.rs): name + arguments are
+   the serialized surface; sources/metadata are host-only
+   (skip_deserializing, shed under byte budgets upstream). *)
+let max_tool_result_sources = 32
+let max_tool_result_source_field_bytes = 128
+let max_tool_result_bytes = 1024 * 1024
+let max_tool_result_depth = 64
+let resource_access_metadata_key = "openai/resource_access"
+
+type executed_tool_call_arguments =
+  | Args_raw of J.t
+  | Args_truncated of { truncation : J.t }
+
+type executed_tool_call = {
+  call_name : string;
+  call_arguments : executed_tool_call_arguments;
+  tool_result_sources : J.t list option; (* host-only *)
+  tool_result_metadata : J.t option; (* host-only *)
+}
+
+let executed_tool_call_to_json c =
+  let arguments =
+    match c.call_arguments with
+    | Args_raw v -> v
+    | Args_truncated { truncation } ->
+        J.obj [ ("_codex_executed_tool_call_truncated", J.some truncation) ]
+  in
+  J.obj
+    [ ("name", J.some (J.String c.call_name));
+      ("arguments", J.some arguments);
+      ("tool_result_sources",
+       J.opt (fun xs -> J.Array xs) c.tool_result_sources);
+      ("tool_result_metadata", c.tool_result_metadata) ]
+
+let executed_tool_call_of_json j =
+  { call_name = Option.value (J.opt_string j "name") ~default:"";
+    call_arguments =
+      (match J.find "arguments" j with
+       | Some v -> Args_raw v
+       | None -> Args_raw J.Null);
+    (* skip_deserializing upstream: never trust recorded host evidence *)
+    tool_result_sources = None;
+    tool_result_metadata = None }
+
+let executed_call_has_complete_inventory c =
+  match c.call_arguments with Args_raw _ -> true | Args_truncated _ -> false
+
+type internal_chat_message_metadata_passthrough = {
+  pt_turn_id : string option;
+  pt_create_time : string option; (* serde_json::Number source text *)
+  pt_content_token_count : int64 option; (* skip_serializing *)
+  pt_content_item_kinds : string list option;
+  pt_content_item_metadata : content_item_metadata list option;
+  pt_cell_id : string option; (* skip_deserializing *)
+  pt_executed_tool_calls : executed_tool_call list option; (* skip_deserializing *)
+  pt_tool_calls_complete : bool option; (* skip_deserializing *)
+}
+
+let passthrough_default =
+  { pt_turn_id = None; pt_create_time = None; pt_content_token_count = None;
+    pt_content_item_kinds = None; pt_content_item_metadata = None;
+    pt_cell_id = None; pt_executed_tool_calls = None;
+    pt_tool_calls_complete = None }
+
+let passthrough_to_json p =
+  J.obj
+    [ ("turn_id", J.opt (fun s -> J.String s) p.pt_turn_id);
+      ("create_time", J.opt (fun n -> J.Number n) p.pt_create_time);
+      (* content_token_count: skip_serializing, never replayed *)
+      ("content_item_kinds",
+       J.opt (fun xs -> J.Array (List.map (fun s -> J.String s) xs))
+         p.pt_content_item_kinds);
+      ("content_item_metadata",
+       J.opt
+         (fun xs -> J.Array (List.map content_item_metadata_to_json xs))
+         p.pt_content_item_metadata);
+      ("cell_id", J.opt (fun s -> J.String s) p.pt_cell_id);
+      ("executed_tool_calls",
+       J.opt
+         (fun xs -> J.Array (List.map executed_tool_call_to_json xs))
+         p.pt_executed_tool_calls);
+      ("tool_calls_complete", J.opt J.bool p.pt_tool_calls_complete) ]
+
+let passthrough_of_json j =
+  (* DefaultOnError fields degrade to None on malformed input upstream *)
+  { pt_turn_id = J.opt_string j "turn_id";
+    pt_create_time =
+      (match J.find "create_time" j with
+       | Some (J.Number n) -> Some n | _ -> None);
+    pt_content_token_count = J.opt_int64 j "content_token_count";
+    pt_content_item_kinds =
+      (match J.opt_array j "content_item_kinds" with
+       | None -> None
+       | Some xs ->
+           let ss = List.filter_map J.as_string xs in
+           if List.length ss = List.length xs then Some ss else None);
+    pt_content_item_metadata =
+      (match J.opt_array j "content_item_metadata" with
+       | None -> None
+       | Some xs -> Some (List.map content_item_metadata_of_json xs));
+    (* skip_deserializing: rollout reloads cannot fake host records *)
+    pt_cell_id = None;
+    pt_executed_tool_calls = None;
+    pt_tool_calls_complete = None }
+
+let passthrough_set_turn_id_if_missing p turn_id =
+  if turn_id = "" then p
+  else
+    match p with
+    | Some ({ pt_turn_id = Some existing; _ } as pt) when existing <> "" -> Some pt
+    | Some pt -> Some { pt with pt_turn_id = Some turn_id }
+    | None -> Some { passthrough_default with pt_turn_id = Some turn_id }
+
+let passthrough_has_same_tool_calls p calls =
+  match p.pt_executed_tool_calls with
+  | None -> false
+  | Some recorded ->
+      List.length recorded = List.length calls
+      && List.for_all2
+           (fun r c -> r.call_name = c.call_name && r.call_arguments = c.call_arguments)
+           recorded calls
+
+(* ConfigurationReasoning (models/configuration_update.rs); effort is
+   ReasoningEffort (openai_models.rs), kept as its wire string here to
+   avoid a models->config_types cycle in module order. *)
+type configuration_reasoning = { reasoning_effort : string }
+
+let configuration_reasoning_to_json r =
+  J.obj [ ("effort", J.some (J.String r.reasoning_effort)) ]
+
+let configuration_reasoning_of_json j =
+  match J.opt_string j "effort" with
+  | Some e -> Ok { reasoning_effort = e }
+  | None -> Error "configuration_reasoning: missing field `effort`"
+
 (* PermissionProfile (models.rs, tag="type", snake_case):
    managed { file_system, network } | disabled | external { network }.
-   file_system (ManagedFileSystemPermissions, permissions.rs) is kept raw
-   first pass. STUB: typed ManagedFileSystemPermissions + entries
-   (protocol/src/permissions.rs) - sandbox track (OCCX-017). *)
+   Depth: file_system/network fully typed (above). *)
 type permission_profile =
-  | Permission_managed of { file_system : J.t; network : string }
+  | Permission_managed of {
+      file_system : managed_file_system_permissions;
+      network : network_sandbox_policy;
+    }
   | Permission_disabled
-  | Permission_external of { network : string }
+  | Permission_external of { network : network_sandbox_policy }
 
 let built_in_permission_profile_read_only = ":read-only"
 let built_in_permission_profile_workspace = ":workspace"
@@ -453,28 +1079,40 @@ let permission_profile_to_json = function
       J.obj
         [
           ("type", J.some (J.String "managed"));
-          ("file_system", J.some file_system);
-          ("network", J.some (J.String network));
+          ("file_system", J.some (managed_fs_to_json file_system));
+          ("network",
+           J.some (J.String (network_sandbox_policy_to_string network)));
         ]
   | Permission_disabled -> J.obj [ ("type", J.some (J.String "disabled")) ]
   | Permission_external { network } ->
       J.obj
-        [ ("type", J.some (J.String "external")); ("network", J.some (J.String network)) ]
+        [ ("type", J.some (J.String "external"));
+          ("network",
+           J.some (J.String (network_sandbox_policy_to_string network))) ]
 
 let permission_profile_of_json j =
   match J.opt_string j "type" with
   | Some "managed" ->
-      Ok
-        (Permission_managed
-           {
-             file_system = Option.value (J.find "file_system" j) ~default:J.Null;
-             network = Option.value (J.opt_string j "network") ~default:"restricted";
-           })
+      let network =
+        match J.opt_string j "network" with
+        | Some n -> network_sandbox_policy_of_string n
+        | None -> Ok Network_restricted
+      in
+      (match J.find "file_system" j, network with
+       | Some fs, Ok network ->
+           (match managed_fs_of_json fs with
+            | Ok file_system -> Ok (Permission_managed { file_system; network })
+            | Error e -> Error e)
+       | _, Error e -> Error e
+       | None, _ -> Error "permission_profile: missing field `file_system`")
   | Some "disabled" -> Ok Permission_disabled
   | Some "external" ->
-      Ok
-        (Permission_external
-           { network = Option.value (J.opt_string j "network") ~default:"restricted" })
+      (match J.opt_string j "network" with
+       | Some n ->
+           (match network_sandbox_policy_of_string n with
+            | Ok network -> Ok (Permission_external { network })
+            | Error e -> Error e)
+       | None -> Ok (Permission_external { network = Network_restricted }))
   | Some other -> Error (Printf.sprintf "unknown permission profile type: %s" other)
   | None -> Error "permission_profile: missing type"
 
@@ -512,21 +1150,21 @@ type response_item =
       role : string;
       content : content_item list;
       phase : message_phase option;
-      passthrough : J.t option;
+      passthrough : internal_chat_message_metadata_passthrough option;
     }
   | Agent_message of {
       id : string option;
       author : string;
       recipient : string;
       content : agent_message_input_content list;
-      passthrough : J.t option;
+      passthrough : internal_chat_message_metadata_passthrough option;
     }
   | Reasoning of {
       id : string option;
       summary : reasoning_summary_item list;
       content : reasoning_content_item list option;
       encrypted_content : string option;
-      passthrough : J.t option;
+      passthrough : internal_chat_message_metadata_passthrough option;
     }
   | Local_shell_call of {
       encrypted_content : string option;
@@ -534,7 +1172,7 @@ type response_item =
       call_id : string option;
       status : local_shell_status;
       action : local_shell_action;
-      passthrough : J.t option;
+      passthrough : internal_chat_message_metadata_passthrough option;
     }
   | Function_call of {
       encrypted_content : string option;
@@ -545,7 +1183,7 @@ type response_item =
       arguments : string;
       encrypted_function_args : string list option;
       call_id : string;
-      passthrough : J.t option;
+      passthrough : internal_chat_message_metadata_passthrough option;
     }
   | Tool_search_call of {
       encrypted_content : string option;
@@ -554,7 +1192,7 @@ type response_item =
       status : string option;
       execution : string;
       arguments : J.t;
-      passthrough : J.t option;
+      passthrough : internal_chat_message_metadata_passthrough option;
     }
   | Function_call_output of {
       id : string option;
@@ -562,7 +1200,7 @@ type response_item =
       name : string option;
       namespace : string option;
       output : function_call_output_payload;
-      passthrough : J.t option;
+      passthrough : internal_chat_message_metadata_passthrough option;
     }
   | Custom_tool_call of {
       encrypted_content : string option;
@@ -572,14 +1210,14 @@ type response_item =
       name : string;
       namespace : string option;
       input : string;
-      passthrough : J.t option;
+      passthrough : internal_chat_message_metadata_passthrough option;
     }
   | Custom_tool_call_output of {
       id : string option;
       call_id : string;
       name : string option;
       output : function_call_output_payload;
-      passthrough : J.t option;
+      passthrough : internal_chat_message_metadata_passthrough option;
     }
   | Tool_search_output of {
       id : string option;
@@ -587,14 +1225,14 @@ type response_item =
       status : string;
       execution : string;
       tools : J.t list;
-      passthrough : J.t option;
+      passthrough : internal_chat_message_metadata_passthrough option;
     }
   | Web_search_call of {
       encrypted_content : string option;
       id : string option;
       status : string option;
       action : web_search_action option;
-      passthrough : J.t option;
+      passthrough : internal_chat_message_metadata_passthrough option;
     }
   | Image_generation_call of {
       encrypted_content : string option;
@@ -602,27 +1240,26 @@ type response_item =
       status : string;
       revised_prompt : string option;
       result : string;
-      passthrough : J.t option;
+      passthrough : internal_chat_message_metadata_passthrough option;
     }
   | Compaction of {
       id : string option;
       encrypted_content : string;
-      passthrough : J.t option;
+      passthrough : internal_chat_message_metadata_passthrough option;
     }
-  | Configuration_update of { reasoning : J.t }
-      (* upstream ConfigurationReasoning kept raw; STUB typed form *)
+  | Configuration_update of { reasoning : configuration_reasoning }
   | Compaction_trigger
   | Context_compaction of {
       id : string option;
       encrypted_content : string option;
-      passthrough : J.t option;
+      passthrough : internal_chat_message_metadata_passthrough option;
     }
   | Other_item of J.t
       (* serde(other) upstream drops the payload; we keep the raw object
          so rollout round-trip does not lose data. Deviation noted. *)
 
 let passthrough_field p =
-  ("internal_chat_message_metadata_passthrough", p)
+  ("internal_chat_message_metadata_passthrough", J.opt passthrough_to_json p)
 
 let opt_str_field key v = (key, J.opt (fun s -> J.String s) v)
 
@@ -800,7 +1437,7 @@ let response_item_to_json = function
       J.obj
         [
           ("type", J.some (J.String "configuration_update"));
-          ("reasoning", J.some reasoning);
+          ("reasoning", J.some (configuration_reasoning_to_json reasoning));
         ]
   | Compaction_trigger -> J.obj [ ("type", J.some (J.String "compaction_trigger")) ]
   | Context_compaction { id; encrypted_content; passthrough } ->
@@ -823,9 +1460,10 @@ let map_result f xs =
   go [] xs
 
 let response_item_of_json j =
-  let passthrough = J.find "internal_chat_message_metadata_passthrough" j in
   let passthrough =
-    match passthrough with Some J.Null -> None | other -> other
+    match J.find "internal_chat_message_metadata_passthrough" j with
+    | Some (J.Object _ as v) -> Some (passthrough_of_json v)
+    | _ -> None
   in
   match J.opt_string j "type" with
   | Some "additional_tools" ->
@@ -1003,9 +1641,12 @@ let response_item_of_json j =
              passthrough;
            })
   | Some "configuration_update" ->
-      Ok
-        (Configuration_update
-           { reasoning = Option.value (J.find "reasoning" j) ~default:J.Null })
+      (match J.find "reasoning" j with
+       | Some r ->
+           (match configuration_reasoning_of_json r with
+            | Ok reasoning -> Ok (Configuration_update { reasoning })
+            | Error e -> Error e)
+       | None -> Error "configuration_update: missing field `reasoning`")
   | Some "compaction_trigger" -> Ok Compaction_trigger
   | Some "context_compaction" ->
       Ok
@@ -1133,3 +1774,37 @@ let user_input_of_json j =
            })
   | Some other -> Error (Printf.sprintf "unknown user input type: %s" other)
   | None -> Error "user_input: missing type"
+
+(* PermissionProfile runtime helpers (models.rs) *)
+let permission_profile_file_system_policy = function
+  | Permission_managed { file_system; _ } -> managed_fs_to_sandbox_policy file_system
+  | Permission_disabled -> fs_policy_unrestricted
+  | Permission_external _ -> fs_policy_external
+
+let permission_profile_network_policy = function
+  | Permission_managed { network; _ } -> network
+  | Permission_disabled -> Network_enabled
+  | Permission_external { network } -> network
+
+let permission_profile_from_runtime_permissions policy network =
+  match policy.fs_kind with
+  | Fs_kind_external_sandbox -> Permission_external { network }
+  | Fs_kind_unrestricted
+    when policy.fs_entries = [] && network = Network_enabled ->
+      Permission_disabled
+  | _ ->
+      Permission_managed
+        { file_system = managed_fs_from_sandbox_policy policy; network }
+
+let permission_profile_read_only () =
+  Permission_managed
+    { file_system =
+        Managed_restricted
+          { entries = read_only_file_system_entries ();
+            glob_scan_max_depth = None };
+      network = Network_restricted }
+
+let sandbox_enforcement_of_profile = function
+  | Permission_managed _ -> Enforce_managed
+  | Permission_disabled -> Enforce_disabled
+  | Permission_external _ -> Enforce_external

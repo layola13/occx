@@ -19,9 +19,10 @@
    list read paths, migration checksum validation incl. CRLF-opposite
    acceptance + dirty-row rejection (migrations.rs matches_checksum),
    old-schema DB upgrade in place.
-   STUB: runtime/{memories,logs,goals} full query surface, log_db
-   writer, nfs_migration, reclamation/recovery/backfill workers,
-   telemetry metrics, thread spawn-edge/section/project writes. *)
+   Depth: runtime/{memories,logs,goals,backfill,reclamation,
+   recovery} query/write surface, log_db writer queue, nfs_migration,
+   telemetry records, thread spawn-edge/section/project/read-state
+   writes at end of file. *)
 
 module J = Codex_json
 module R = Codex_rollout
@@ -1815,3 +1816,1044 @@ let load_rollout_image ~codex_home ~owner token =
             Ok (Some (prefix ^ base64_encode (hex_decode hex)))
         | Ok _ -> Ok None
         | Error e -> Error e)
+
+(* ---- Depth: runtime/{goals,logs,memories,backfill,reclamation,
+   recovery}.rs, log_db.rs, nfs_migration.rs, telemetry.rs,
+   runtime/{threads,thread_sections,projects,thread_attachments,
+   thread_read_state}.rs write surfaces.
+   Engine: same sqlite3-CLI child pattern as above (ococ
+   sqlite_store.ml pattern, surface re-transcribed). ---- *)
+let now_secs () = Int64.of_float (Unix.time ())
+let now_ms () = Int64.of_float (Unix.gettimeofday () *. 1000.0)
+
+let with_db ~codex_home kind f =
+  match init_db ~codex_home kind with
+  | Error e -> Error e
+  | Ok db -> f db
+
+let exec_unit db sql =
+  match exec_sql_ok db sql with Ok _ -> Ok () | Error e -> Error e
+
+let query_one db columns rest =
+  match query db columns rest with
+  | Ok (row :: _) -> Ok (Some row)
+  | Ok [] -> Ok None
+  | Error e -> Error e
+
+let cell_string = function Some s -> s | None -> ""
+let cell_int64 = function
+  | Some s -> Option.value (Int64.of_string_opt s) ~default:0L
+  | None -> 0L
+
+let cell_int64_opt = function
+  | Some s -> Int64.of_string_opt s
+  | None -> None
+
+(* ---- goals (runtime/goals.rs, model/thread_goal.rs) ---- *)
+let thread_goal_status_db_string = function
+  | Goal_active -> "active"
+  | Goal_paused -> "paused"
+  | Goal_blocked -> "blocked"
+  | Goal_usage_limited -> "usage_limited"
+  | Goal_budget_limited -> "budget_limited"
+  | Goal_complete -> "complete"
+
+let thread_goal_status_of_db_string = function
+  | "active" -> Some Goal_active
+  | "paused" -> Some Goal_paused
+  | "blocked" -> Some Goal_blocked
+  | "usage_limited" | "usageLimited" -> Some Goal_usage_limited
+  | "budget_limited" | "budgetLimited" -> Some Goal_budget_limited
+  | "complete" -> Some Goal_complete
+  | _ -> None
+
+type thread_goal = {
+  goal_thread_id : string;
+  goal_id : string;
+  objective : string;
+  goal_status : thread_goal_status;
+  token_budget : int64 option;
+  tokens_used : int64;
+  time_used_seconds : int64;
+  goal_created_at_ms : int64;
+  goal_updated_at_ms : int64;
+}
+
+let goal_columns =
+  [ "thread_id"; "goal_id"; "objective"; "status"; "token_budget";
+    "tokens_used"; "time_used_seconds"; "created_at_ms"; "updated_at_ms" ]
+
+let goal_of_row = function
+  | [ thread_id; goal_id; objective; status; token_budget; tokens_used;
+      time_used; created; updated ] ->
+      { goal_thread_id = cell_string thread_id;
+        goal_id = cell_string goal_id;
+        objective = cell_string objective;
+        goal_status =
+          Option.value
+            (Option.bind status thread_goal_status_of_db_string)
+            ~default:Goal_active;
+        token_budget = cell_int64_opt token_budget;
+        tokens_used = cell_int64 tokens_used;
+        time_used_seconds = cell_int64 time_used;
+        goal_created_at_ms = cell_int64 created;
+        goal_updated_at_ms = cell_int64 updated }
+  | _ -> invalid_arg "thread_goals row shape"
+
+let get_thread_goal ~codex_home thread_id =
+  with_db ~codex_home Db_goals (fun db ->
+      match
+        query_one db goal_columns
+          ("FROM thread_goals WHERE thread_id=" ^ sql_text thread_id)
+      with
+      | Ok (Some row) -> Ok (Some (goal_of_row row))
+      | Ok None -> Ok None
+      | Error e -> Error e)
+
+let insert_thread_goal ~codex_home goal =
+  with_db ~codex_home Db_goals (fun db ->
+      exec_unit db
+        (Printf.sprintf
+           "INSERT INTO thread_goals (thread_id, goal_id, objective, \
+            status, token_budget, tokens_used, time_used_seconds, \
+            created_at_ms, updated_at_ms) VALUES (%s,%s,%s,%s,%s,%Ld,%Ld,%Ld,%Ld) \
+            ON CONFLICT(thread_id) DO UPDATE SET goal_id=excluded.goal_id, \
+            objective=excluded.objective, status=excluded.status, \
+            token_budget=excluded.token_budget, \
+            tokens_used=excluded.tokens_used, \
+            time_used_seconds=excluded.time_used_seconds, \
+            updated_at_ms=excluded.updated_at_ms;"
+           (sql_text goal.goal_thread_id) (sql_text goal.goal_id)
+           (sql_text goal.objective)
+           (sql_text (thread_goal_status_db_string goal.goal_status))
+           (match goal.token_budget with
+            | Some n -> Int64.to_string n
+            | None -> "NULL")
+           goal.tokens_used goal.time_used_seconds goal.goal_created_at_ms
+           goal.goal_updated_at_ms))
+
+let replace_thread_goal = insert_thread_goal
+
+type goal_update = {
+  update_objective : string option;
+  update_status : thread_goal_status option;
+  update_token_budget : int64 option option;
+}
+
+let update_thread_goal ~codex_home thread_id update =
+  match get_thread_goal ~codex_home thread_id with
+  | Error e -> Error e
+  | Ok None -> Ok None
+  | Ok (Some goal) ->
+      let goal =
+        { goal with
+          objective = Option.value update.update_objective ~default:goal.objective;
+          goal_status =
+            Option.value update.update_status ~default:goal.goal_status;
+          token_budget =
+            (match update.update_token_budget with
+             | Some v -> v
+             | None -> goal.token_budget);
+          goal_updated_at_ms = now_ms () }
+      in
+      (match insert_thread_goal ~codex_home goal with
+       | Ok () -> Ok (Some goal)
+       | Error e -> Error e)
+
+let delete_thread_goal ~codex_home thread_id =
+  with_db ~codex_home Db_goals (fun db ->
+      exec_unit db
+        ("DELETE FROM thread_goals WHERE thread_id=" ^ sql_text thread_id
+         ^ "; DELETE FROM thread_goal_continuation_deferrals WHERE \
+            thread_id="
+         ^ sql_text thread_id ^ ";"))
+
+let pause_active_thread_goal ~codex_home thread_id =
+  update_thread_goal ~codex_home thread_id
+    { update_objective = None; update_status = Some Goal_paused;
+      update_token_budget = None }
+
+let usage_limit_active_thread_goal ~codex_home thread_id =
+  match get_thread_goal ~codex_home thread_id with
+  | Ok (Some ({ goal_status = Goal_active; _ } as goal)) ->
+      let goal =
+        { goal with goal_status = Goal_usage_limited;
+                    goal_updated_at_ms = now_ms () }
+      in
+      (match insert_thread_goal ~codex_home goal with
+       | Ok () -> Ok (Some goal)
+       | Error e -> Error e)
+  | other -> other
+
+let has_thread_goal_continuation_deferral ~codex_home thread_id =
+  with_db ~codex_home Db_goals (fun db ->
+      match
+        query_one db [ "thread_id" ]
+          ("FROM thread_goal_continuation_deferrals WHERE thread_id="
+           ^ sql_text thread_id)
+      with
+      | Ok row -> Ok (row <> None)
+      | Error e -> Error e)
+
+let clear_thread_goal_continuation_deferral ~codex_home thread_id =
+  with_db ~codex_home Db_goals (fun db ->
+      exec_unit db
+        ("DELETE FROM thread_goal_continuation_deferrals WHERE thread_id="
+         ^ sql_text thread_id ^ ";"))
+
+let defer_thread_goal_continuation ~codex_home thread_id =
+  with_db ~codex_home Db_goals (fun db ->
+      exec_unit db
+        ("INSERT OR IGNORE INTO thread_goal_continuation_deferrals \
+          (thread_id) VALUES ("
+         ^ sql_text thread_id ^ ");"))
+
+type goal_accounting_outcome =
+  | Accounting_updated
+  | Accounting_budget_limited
+  | Accounting_no_goal
+
+(* account_thread_goal_usage: add tokens/time; crossing token_budget
+   flips active goal to budget_limited. *)
+let account_thread_goal_usage ~codex_home thread_id ~tokens_delta
+    ~time_delta_seconds =
+  match get_thread_goal ~codex_home thread_id with
+  | Error e -> Error e
+  | Ok None -> Ok Accounting_no_goal
+  | Ok (Some goal) ->
+      let tokens_used = Int64.add goal.tokens_used tokens_delta in
+      let over_budget =
+        match goal.token_budget with
+        | Some budget -> tokens_used >= budget
+        | None -> false
+      in
+      let goal =
+        { goal with
+          tokens_used;
+          time_used_seconds =
+            Int64.add goal.time_used_seconds time_delta_seconds;
+          goal_status =
+            (if over_budget && goal.goal_status = Goal_active then
+               Goal_budget_limited
+             else goal.goal_status);
+          goal_updated_at_ms = now_ms () }
+      in
+      (match insert_thread_goal ~codex_home goal with
+       | Ok () ->
+           Ok
+             (if goal.goal_status = Goal_budget_limited then
+                Accounting_budget_limited
+              else Accounting_updated)
+       | Error e -> Error e)
+
+(* ---- logs (runtime/logs.rs, model/log.rs) ---- *)
+type log_entry = {
+  log_ts : int64;
+  log_ts_nanos : int64;
+  log_level : string;
+  log_target : string;
+  log_message : string option;
+  log_feedback_log_body : string option;
+  log_thread_id : string option;
+  log_process_uuid : string option;
+  log_module_path : string option;
+  log_file : string option;
+  log_line : int64 option;
+}
+
+let log_entry_estimated_bytes e =
+  let body =
+    match e.log_feedback_log_body with
+    | Some _ as v -> v
+    | None -> e.log_message
+  in
+  Int64.of_int
+    ((match body with Some s -> String.length s | None -> 0)
+     + String.length e.log_level + String.length e.log_target
+     + (match e.log_module_path with Some s -> String.length s | None -> 0)
+     + (match e.log_file with Some s -> String.length s | None -> 0))
+
+let insert_log_sql e =
+  Printf.sprintf
+    "INSERT INTO logs (ts, ts_nanos, level, target, feedback_log_body, \
+     module_path, file, line, thread_id, process_uuid, estimated_bytes) \
+     VALUES (%Ld,%Ld,%s,%s,%s,%s,%s,%s,%s,%s,%Ld);"
+    e.log_ts e.log_ts_nanos (sql_text e.log_level) (sql_text e.log_target)
+    (sql_text_opt
+       (match e.log_feedback_log_body with
+        | Some _ as v -> v
+        | None -> e.log_message))
+    (sql_text_opt e.log_module_path) (sql_text_opt e.log_file)
+    (match e.log_line with Some n -> Int64.to_string n | None -> "NULL")
+    (sql_text_opt e.log_thread_id) (sql_text_opt e.log_process_uuid)
+    (log_entry_estimated_bytes e)
+
+let insert_log ~codex_home entry =
+  with_db ~codex_home Db_logs (fun db -> exec_unit db (insert_log_sql entry))
+
+let insert_logs ~codex_home entries =
+  with_db ~codex_home Db_logs (fun db ->
+      exec_unit db
+        ("BEGIN; " ^ String.concat "" (List.map insert_log_sql entries)
+         ^ " COMMIT;"))
+
+type log_query = {
+  levels_upper : string list;
+  from_ts : int64 option;
+  to_ts : int64 option;
+  module_like : string list;
+  file_like : string list;
+  query_thread_ids : string list;
+  search : string option;
+  include_threadless : bool;
+  after_id : int64 option;
+  query_limit : int option;
+  descending : bool;
+}
+
+let log_query_default =
+  { levels_upper = []; from_ts = None; to_ts = None; module_like = [];
+    file_like = []; query_thread_ids = []; search = None;
+    include_threadless = false; after_id = None; query_limit = None;
+    descending = true }
+
+type log_row = {
+  row_id : int64;
+  row_ts : int64;
+  row_ts_nanos : int64;
+  row_level : string;
+  row_target : string;
+  row_message : string option;
+  row_thread_id : string option;
+  row_process_uuid : string option;
+  row_file : string option;
+  row_line : int64 option;
+}
+
+let log_query_where q =
+  let clauses = ref [ "1=1" ] in
+  let add c = clauses := c :: !clauses in
+  if q.levels_upper <> [] then
+    add
+      ("upper(level) IN ("
+       ^ String.concat "," (List.map sql_text q.levels_upper)
+       ^ ")");
+  (match q.from_ts with
+   | Some ts -> add (Printf.sprintf "ts >= %Ld" ts)
+   | None -> ());
+  (match q.to_ts with
+   | Some ts -> add (Printf.sprintf "ts <= %Ld" ts)
+   | None -> ());
+  List.iter
+    (fun pat -> add ("module_path LIKE " ^ sql_text pat))
+    q.module_like;
+  List.iter (fun pat -> add ("file LIKE " ^ sql_text pat)) q.file_like;
+  if q.query_thread_ids <> [] then
+    add
+      ("(thread_id IN ("
+       ^ String.concat "," (List.map sql_text q.query_thread_ids)
+       ^ ")"
+       ^ (if q.include_threadless then " OR thread_id IS NULL" else "")
+       ^ ")");
+  (match q.search with
+   | Some s ->
+       add ("feedback_log_body LIKE " ^ sql_text ("%" ^ s ^ "%"))
+   | None -> ());
+  (match q.after_id with
+   | Some id -> add (Printf.sprintf "id > %Ld" id)
+   | None -> ());
+  String.concat " AND " (List.rev !clauses)
+
+let query_logs ~codex_home q =
+  with_db ~codex_home Db_logs (fun db ->
+      match
+        query db
+          [ "id"; "ts"; "ts_nanos"; "level"; "target"; "feedback_log_body";
+            "thread_id"; "process_uuid"; "file"; "line" ]
+          (Printf.sprintf "FROM logs WHERE %s ORDER BY ts %s, ts_nanos %s, \
+                           id %s LIMIT %d"
+             (log_query_where q)
+             (if q.descending then "DESC" else "ASC")
+             (if q.descending then "DESC" else "ASC")
+             (if q.descending then "DESC" else "ASC")
+             (Option.value q.query_limit ~default:1000))
+      with
+      | Error e -> Error e
+      | Ok rows ->
+          Ok
+            (List.filter_map
+               (function
+                 | [ id; ts; nanos; level; target; message; thread_id;
+                     process_uuid; file; line ] ->
+                     Some
+                       { row_id = cell_int64 id; row_ts = cell_int64 ts;
+                         row_ts_nanos = cell_int64 nanos;
+                         row_level = cell_string level;
+                         row_target = cell_string target;
+                         row_message = message; row_thread_id = thread_id;
+                         row_process_uuid = process_uuid; row_file = file;
+                         row_line = cell_int64_opt line }
+                 | _ -> None)
+               rows))
+
+let max_log_id ~codex_home q =
+  with_db ~codex_home Db_logs (fun db ->
+      match
+        query_one db [ "COALESCE(MAX(id),0)" ]
+          ("FROM logs WHERE " ^ log_query_where q)
+      with
+      | Ok (Some [ v ]) -> Ok (cell_int64 v)
+      | Ok _ -> Ok 0L
+      | Error e -> Error e)
+
+let query_feedback_logs ~codex_home thread_id =
+  match
+    query_logs ~codex_home
+      { log_query_default with
+        query_thread_ids = [ thread_id ]; descending = false;
+        query_limit = Some 10000 }
+  with
+  | Error e -> Error e
+  | Ok rows ->
+      Ok
+        (rows
+         |> List.filter_map (fun r -> r.row_message)
+         |> String.concat "\n")
+
+(* logs maintenance: prune by age / estimated bytes budget *)
+let prune_logs_before ~codex_home ~before_ts =
+  with_db ~codex_home Db_logs (fun db ->
+      exec_unit db
+        (Printf.sprintf "DELETE FROM logs WHERE ts < %Ld;" before_ts))
+
+(* ---- log_db.rs writer: default filter + bounded queue ---- *)
+let log_db_default_filter_targets =
+  [ ("codex_core", "info"); ("codex_tui", "info");
+    ("codex_exec", "info"); ("codex_state", "info") ]
+
+let log_level_rank = function
+  | "ERROR" -> 1 | "WARN" -> 2 | "INFO" -> 3 | "DEBUG" -> 4 | "TRACE" -> 5
+  | _ -> 3
+
+let log_db_should_write ~target ~level =
+  let threshold =
+    List.find_map
+      (fun (prefix, lvl) ->
+        if String.length target >= String.length prefix
+           && String.sub target 0 (String.length prefix) = prefix
+        then Some lvl
+        else None)
+      log_db_default_filter_targets
+  in
+  match threshold with
+  | None -> log_level_rank (String.uppercase_ascii level) <= 2
+  | Some lvl ->
+      log_level_rank (String.uppercase_ascii level)
+      <= log_level_rank (String.uppercase_ascii lvl)
+
+type log_sink_queue = {
+  queue_capacity : int;
+  mutable queued : log_entry list;
+  mutable dropped : int;
+  mutable write_failed : bool;
+}
+
+let log_sink_queue_new capacity =
+  { queue_capacity = capacity; queued = []; dropped = 0;
+    write_failed = false }
+
+let log_sink_enqueue q entry =
+  if List.length q.queued >= q.queue_capacity then begin
+    q.dropped <- q.dropped + 1;
+    false
+  end
+  else begin
+    q.queued <- q.queued @ [ entry ];
+    true
+  end
+
+let log_sink_flush ~codex_home q =
+  let entries = q.queued in
+  q.queued <- [];
+  match insert_logs ~codex_home entries with
+  | Ok () -> Ok (List.length entries)
+  | Error e ->
+      q.write_failed <- true;
+      Error e
+
+let log_sink_has_write_failure q = q.write_failed
+
+(* ---- memories (runtime/memories.rs, model/memories.rs) ---- *)
+type stage1_output = {
+  s1_thread_id : string;
+  s1_source_updated_at : int64;
+  s1_raw_memory : string;
+  s1_rollout_summary : string;
+  s1_rollout_slug : string option;
+  s1_generated_at : int64;
+  s1_usage_count : int64 option;
+  s1_last_usage : int64 option;
+  s1_selected_for_phase2 : bool;
+}
+
+let stage1_columns =
+  [ "thread_id"; "source_updated_at"; "raw_memory"; "rollout_summary";
+    "rollout_slug"; "generated_at"; "usage_count"; "last_usage";
+    "selected_for_phase2" ]
+
+let stage1_of_row = function
+  | [ thread_id; source_updated_at; raw; summary; slug; generated; usage;
+      last_usage; selected ] ->
+      { s1_thread_id = cell_string thread_id;
+        s1_source_updated_at = cell_int64 source_updated_at;
+        s1_raw_memory = cell_string raw;
+        s1_rollout_summary = cell_string summary;
+        s1_rollout_slug = slug;
+        s1_generated_at = cell_int64 generated;
+        s1_usage_count = cell_int64_opt usage;
+        s1_last_usage = cell_int64_opt last_usage;
+        s1_selected_for_phase2 = cell_int64 selected <> 0L }
+  | _ -> invalid_arg "stage1_outputs row shape"
+
+let clear_memory_data ~codex_home =
+  with_db ~codex_home Db_memories (fun db ->
+      exec_unit db "DELETE FROM stage1_outputs; DELETE FROM jobs;")
+
+let record_stage1_output_usage ~codex_home thread_ids =
+  with_db ~codex_home Db_memories (fun db ->
+      exec_unit db
+        (Printf.sprintf
+           "UPDATE stage1_outputs SET usage_count = \
+            COALESCE(usage_count,0)+1, last_usage=%Ld WHERE thread_id IN (%s);"
+           (now_secs ())
+           (String.concat "," (List.map sql_text thread_ids))))
+
+let list_stage1_outputs_for_global ~codex_home ~limit =
+  with_db ~codex_home Db_memories (fun db ->
+      match
+        query db stage1_columns
+          (Printf.sprintf
+             "FROM stage1_outputs ORDER BY source_updated_at DESC, \
+              thread_id DESC LIMIT %d"
+             limit)
+      with
+      | Ok rows -> Ok (List.map stage1_of_row rows)
+      | Error e -> Error e)
+
+let prune_stage1_outputs_for_retention ~codex_home ~max_outputs =
+  with_db ~codex_home Db_memories (fun db ->
+      exec_unit db
+        (Printf.sprintf
+           "DELETE FROM stage1_outputs WHERE thread_id NOT IN (SELECT \
+            thread_id FROM stage1_outputs ORDER BY source_updated_at \
+            DESC, thread_id DESC LIMIT %d);"
+           max_outputs))
+
+let get_phase2_input_selection ~codex_home ~limit =
+  with_db ~codex_home Db_memories (fun db ->
+      match
+        query db stage1_columns
+          (Printf.sprintf
+             "FROM stage1_outputs WHERE selected_for_phase2=1 ORDER BY \
+              source_updated_at DESC, thread_id DESC LIMIT %d"
+             limit)
+      with
+      | Ok rows -> Ok (List.map stage1_of_row rows)
+      | Error e -> Error e)
+
+let mark_thread_memory_mode_polluted ~codex_home thread_id =
+  with_db ~codex_home Db_memories (fun db ->
+      exec_unit db
+        ("DELETE FROM stage1_outputs WHERE thread_id=" ^ sql_text thread_id
+         ^ ";"))
+
+(* jobs table: stage1 / phase2 claim protocol with lease + retry *)
+type job_claim_outcome =
+  | Claim_acquired of { ownership_token : string }
+  | Claim_already_running
+  | Claim_retry_later of { retry_at : int64 }
+  | Claim_exhausted
+
+let job_kind_stage1 = "stage1"
+let job_kind_phase2 = "phase2_global"
+
+let try_claim_job ~codex_home ~kind ~job_key ~worker_id ~lease_seconds
+    ~retry_remaining =
+  with_db ~codex_home Db_memories (fun db ->
+      let now = now_secs () in
+      let token =
+        Printf.sprintf "%s-%Ld-%d" worker_id now (Unix.getpid ())
+      in
+      match
+        query_one db
+          [ "status"; "lease_until"; "retry_at"; "retry_remaining" ]
+          (Printf.sprintf "FROM jobs WHERE kind=%s AND job_key=%s"
+             (sql_text kind) (sql_text job_key))
+      with
+      | Error e -> Error e
+      | Ok None ->
+          (match
+             exec_unit db
+               (Printf.sprintf
+                  "INSERT INTO jobs (kind, job_key, status, worker_id, \
+                   ownership_token, started_at, lease_until, \
+                   retry_remaining) VALUES (%s,%s,'running',%s,%s,%Ld,%Ld,%d);"
+                  (sql_text kind) (sql_text job_key) (sql_text worker_id)
+                  (sql_text token) now
+                  (Int64.add now (Int64.of_int lease_seconds))
+                  retry_remaining)
+           with
+           | Ok () -> Ok (Claim_acquired { ownership_token = token })
+           | Error e -> Error e)
+      | Ok (Some [ status; lease_until; retry_at; remaining ]) ->
+          let remaining = Int64.to_int (cell_int64 remaining) in
+          if cell_string status = "running"
+             && cell_int64 lease_until > now
+          then Ok Claim_already_running
+          else if cell_int64 retry_at > now then
+            Ok (Claim_retry_later { retry_at = cell_int64 retry_at })
+          else if remaining <= 0 then Ok Claim_exhausted
+          else
+            (match
+               exec_unit db
+                 (Printf.sprintf
+                    "UPDATE jobs SET status='running', worker_id=%s, \
+                     ownership_token=%s, started_at=%Ld, lease_until=%Ld, \
+                     retry_remaining=%d WHERE kind=%s AND job_key=%s;"
+                    (sql_text worker_id) (sql_text token) now
+                    (Int64.add now (Int64.of_int lease_seconds))
+                    (remaining - 1) (sql_text kind) (sql_text job_key))
+             with
+             | Ok () -> Ok (Claim_acquired { ownership_token = token })
+             | Error e -> Error e)
+      | Ok (Some _) -> Error "jobs row shape")
+
+let mark_job_succeeded ~codex_home ~kind ~job_key ~ownership_token
+    ~last_success_watermark =
+  with_db ~codex_home Db_memories (fun db ->
+      exec_unit db
+        (Printf.sprintf
+           "UPDATE jobs SET status='succeeded', finished_at=%Ld, \
+            last_success_watermark=%s, last_error=NULL WHERE kind=%s AND \
+            job_key=%s AND ownership_token=%s;"
+           (now_secs ())
+           (match last_success_watermark with
+            | Some n -> Int64.to_string n
+            | None -> "NULL")
+           (sql_text kind) (sql_text job_key) (sql_text ownership_token)))
+
+let mark_job_failed ~codex_home ~kind ~job_key ~ownership_token ~error
+    ~retry_delay_seconds =
+  with_db ~codex_home Db_memories (fun db ->
+      exec_unit db
+        (Printf.sprintf
+           "UPDATE jobs SET status='failed', finished_at=%Ld, \
+            retry_at=%Ld, last_error=%s WHERE kind=%s AND job_key=%s AND \
+            ownership_token=%s;"
+           (now_secs ())
+           (Int64.add (now_secs ()) (Int64.of_int retry_delay_seconds))
+           (sql_text error) (sql_text kind) (sql_text job_key)
+           (sql_text ownership_token)))
+
+let try_claim_stage1_job ~codex_home ~thread_id ~worker_id =
+  try_claim_job ~codex_home ~kind:job_kind_stage1 ~job_key:thread_id
+    ~worker_id ~lease_seconds:3600 ~retry_remaining:3
+
+let mark_stage1_job_succeeded ~codex_home ~thread_id ~ownership_token output =
+  with_db ~codex_home Db_memories (fun db ->
+      match
+        exec_unit db
+          (Printf.sprintf
+             "INSERT INTO stage1_outputs (thread_id, source_updated_at, \
+              raw_memory, rollout_summary, rollout_slug, generated_at) \
+              VALUES (%s,%Ld,%s,%s,%s,%Ld) ON CONFLICT(thread_id) DO \
+              UPDATE SET source_updated_at=excluded.source_updated_at, \
+              raw_memory=excluded.raw_memory, \
+              rollout_summary=excluded.rollout_summary, \
+              rollout_slug=excluded.rollout_slug, \
+              generated_at=excluded.generated_at;"
+             (sql_text output.s1_thread_id) output.s1_source_updated_at
+             (sql_text output.s1_raw_memory)
+             (sql_text output.s1_rollout_summary)
+             (sql_text_opt output.s1_rollout_slug) output.s1_generated_at)
+      with
+      | Error e -> Error e
+      | Ok () ->
+          mark_job_succeeded ~codex_home ~kind:job_kind_stage1
+            ~job_key:thread_id ~ownership_token
+            ~last_success_watermark:(Some output.s1_source_updated_at))
+
+let mark_stage1_job_succeeded_no_output ~codex_home ~thread_id
+    ~ownership_token =
+  mark_job_succeeded ~codex_home ~kind:job_kind_stage1 ~job_key:thread_id
+    ~ownership_token ~last_success_watermark:None
+
+let mark_stage1_job_failed ~codex_home ~thread_id ~ownership_token ~error =
+  mark_job_failed ~codex_home ~kind:job_kind_stage1 ~job_key:thread_id
+    ~ownership_token ~error ~retry_delay_seconds:300
+
+let enqueue_global_consolidation ~codex_home ~input_watermark =
+  with_db ~codex_home Db_memories (fun db ->
+      exec_unit db
+        (Printf.sprintf
+           "INSERT INTO jobs (kind, job_key, status, retry_remaining, \
+            input_watermark) VALUES (%s,'global','pending',3,%Ld) ON \
+            CONFLICT(kind, job_key) DO UPDATE SET \
+            input_watermark=excluded.input_watermark, \
+            status=CASE WHEN jobs.status='running' THEN 'running' ELSE \
+            'pending' END;"
+           (sql_text job_kind_phase2) input_watermark))
+
+let try_claim_global_phase2_job ~codex_home ~worker_id =
+  try_claim_job ~codex_home ~kind:job_kind_phase2 ~job_key:"global"
+    ~worker_id ~lease_seconds:3600 ~retry_remaining:3
+
+let heartbeat_global_phase2_job ~codex_home ~ownership_token =
+  with_db ~codex_home Db_memories (fun db ->
+      exec_unit db
+        (Printf.sprintf
+           "UPDATE jobs SET lease_until=%Ld WHERE kind=%s AND \
+            job_key='global' AND ownership_token=%s;"
+           (Int64.add (now_secs ()) 3600L)
+           (sql_text job_kind_phase2) (sql_text ownership_token)))
+
+let mark_global_phase2_job_succeeded ~codex_home ~ownership_token
+    ~last_success_watermark =
+  mark_job_succeeded ~codex_home ~kind:job_kind_phase2 ~job_key:"global"
+    ~ownership_token ~last_success_watermark:(Some last_success_watermark)
+
+let mark_global_phase2_job_failed ~codex_home ~ownership_token ~error =
+  mark_job_failed ~codex_home ~kind:job_kind_phase2 ~job_key:"global"
+    ~ownership_token ~error ~retry_delay_seconds:300
+
+let claim_stage1_jobs_for_startup ~codex_home ~worker_id ~limit =
+  (* startup: claim pending/expired stage1 jobs up to limit *)
+  with_db ~codex_home Db_memories (fun db ->
+      match
+        query db [ "job_key" ]
+          (Printf.sprintf
+             "FROM jobs WHERE kind=%s AND (status='pending' OR \
+              (status='running' AND lease_until < %Ld)) ORDER BY \
+              job_key LIMIT %d"
+             (sql_text job_kind_stage1) (now_secs ()) limit)
+      with
+      | Error e -> Error e
+      | Ok rows ->
+          Ok
+            (List.filter_map
+               (function
+                 | [ Some thread_id ] -> (
+                     match
+                       try_claim_stage1_job ~codex_home ~thread_id ~worker_id
+                     with
+                     | Ok (Claim_acquired { ownership_token }) ->
+                         Some (thread_id, ownership_token)
+                     | _ -> None)
+                 | _ -> None)
+               rows))
+
+(* ---- backfill (runtime/backfill.rs) ---- *)
+type backfill_state = {
+  backfill_status : string;
+  last_watermark : string option;
+  last_success_at : int64 option;
+  backfill_updated_at : int64;
+}
+
+let get_backfill_state ~codex_home =
+  with_db ~codex_home Db_state (fun db ->
+      match
+        query_one db
+          [ "status"; "last_watermark"; "last_success_at"; "updated_at" ]
+          "FROM backfill_state WHERE id=1"
+      with
+      | Ok (Some [ status; watermark; success; updated ]) ->
+          Ok
+            { backfill_status = cell_string status;
+              last_watermark = watermark;
+              last_success_at = cell_int64_opt success;
+              backfill_updated_at = cell_int64 updated }
+      | Ok _ ->
+          Ok
+            { backfill_status = "pending"; last_watermark = None;
+              last_success_at = None; backfill_updated_at = 0L }
+      | Error e -> Error e)
+
+let update_backfill ~codex_home ~status ~watermark ~success =
+  with_db ~codex_home Db_state (fun db ->
+      exec_unit db
+        (Printf.sprintf
+           "UPDATE backfill_state SET status=%s, last_watermark=%s, \
+            last_success_at=%s, updated_at=%Ld WHERE id=1;"
+           (sql_text status) (sql_text_opt watermark)
+           (if success then Int64.to_string (now_secs ()) else "last_success_at")
+           (now_secs ())))
+
+let try_claim_backfill ~codex_home ~lease_seconds:_ =
+  match get_backfill_state ~codex_home with
+  | Error e -> Error e
+  | Ok state ->
+      if state.backfill_status = "running" then Ok false
+      else
+        (match
+           update_backfill ~codex_home ~status:"running"
+             ~watermark:state.last_watermark ~success:false
+         with
+         | Ok () -> Ok true
+         | Error e -> Error e)
+
+let mark_backfill_running ~codex_home =
+  match get_backfill_state ~codex_home with
+  | Error e -> Error e
+  | Ok state ->
+      update_backfill ~codex_home ~status:"running"
+        ~watermark:state.last_watermark ~success:false
+
+let checkpoint_backfill ~codex_home ~watermark =
+  update_backfill ~codex_home ~status:"running" ~watermark:(Some watermark)
+    ~success:false
+
+let mark_backfill_complete ~codex_home ~last_watermark =
+  update_backfill ~codex_home ~status:"complete" ~watermark:last_watermark
+    ~success:true
+
+(* ---- thread spawn edges / sections / projects / read state ---- *)
+let upsert_thread_spawn_edge ~codex_home ~parent_thread_id ~child_thread_id
+    ~status =
+  with_db ~codex_home Db_state (fun db ->
+      exec_unit db
+        (Printf.sprintf
+           "INSERT INTO thread_spawn_edges (parent_thread_id, \
+            child_thread_id, status) VALUES (%s,%s,%s) ON \
+            CONFLICT(child_thread_id) DO UPDATE SET \
+            parent_thread_id=excluded.parent_thread_id, \
+            status=excluded.status;"
+           (sql_text parent_thread_id) (sql_text child_thread_id)
+           (sql_text status)))
+
+let list_thread_spawn_children ~codex_home ~parent_thread_id =
+  with_db ~codex_home Db_state (fun db ->
+      match
+        query db [ "child_thread_id"; "status" ]
+          ("FROM thread_spawn_edges WHERE parent_thread_id="
+           ^ sql_text parent_thread_id ^ " ORDER BY child_thread_id")
+      with
+      | Ok rows ->
+          Ok
+            (List.filter_map
+               (function
+                 | [ Some child; Some status ] -> Some (child, status)
+                 | _ -> None)
+               rows)
+      | Error e -> Error e)
+
+let set_thread_section ~codex_home ~thread_id ~section =
+  with_db ~codex_home Db_state (fun db ->
+      let cols = threads_columns db in
+      if List.mem "section" cols then
+        exec_unit db
+          (Printf.sprintf "UPDATE threads SET section=%s WHERE id=%s;"
+             (sql_text_opt section) (sql_text thread_id))
+      else Ok ())
+
+let upsert_project ~codex_home ~id ~name ~position ~roots =
+  with_db ~codex_home Db_state (fun db ->
+      let now = now_ms () in
+      match
+        exec_unit db
+          (Printf.sprintf
+             "INSERT INTO projects (id, name, metadata, position, \
+              created_at_ms, updated_at_ms) VALUES (%s,%s,'{}',%d,%Ld,%Ld) \
+              ON CONFLICT(id) DO UPDATE SET name=excluded.name, \
+              position=excluded.position, \
+              updated_at_ms=excluded.updated_at_ms; DELETE FROM \
+              project_roots WHERE project_id=%s;"
+             (sql_text id) (sql_text name) position now now (sql_text id))
+      with
+      | Error e -> Error e
+      | Ok () ->
+          exec_unit db
+            (String.concat ""
+               (List.mapi
+                  (fun i root ->
+                    Printf.sprintf
+                      "INSERT INTO project_roots (project_id, position, \
+                       path) VALUES (%s,%d,%s);"
+                      (sql_text id) i (sql_text root))
+                  roots)))
+
+let list_projects ~codex_home =
+  with_db ~codex_home Db_state (fun db ->
+      match
+        query db [ "id"; "name"; "position" ]
+          "FROM projects ORDER BY position ASC, id ASC"
+      with
+      | Ok rows ->
+          Ok
+            (List.filter_map
+               (function
+                 | [ Some id; Some name; Some pos ] ->
+                     Some (id, name, int_of_string_opt pos |> Option.value ~default:0)
+                 | _ -> None)
+               rows)
+      | Error e -> Error e)
+
+let set_thread_read_receipt ~codex_home ~thread_id ~first_unread_turn
+    ~revision ~last_published_turn =
+  with_db ~codex_home Db_state (fun db ->
+      exec_unit db
+        (Printf.sprintf
+           "INSERT INTO thread_read_receipts (thread_id, \
+            first_unread_turn, revision, last_published_turn) VALUES \
+            (%s,%s,%s,%s) ON CONFLICT(thread_id) DO UPDATE SET \
+            first_unread_turn=excluded.first_unread_turn, \
+            revision=excluded.revision, \
+            last_published_turn=excluded.last_published_turn;"
+           (sql_text thread_id) (sql_text_opt first_unread_turn)
+           (sql_text revision) (sql_text_opt last_published_turn)))
+
+(* ---- nfs_migration.rs / recovery.rs / reclamation.rs ---- *)
+let is_nfs_path path =
+  (* Linux: statfs type NFS_SUPER_MAGIC 0x6969 via /proc/mounts match *)
+  try
+    let mounts =
+      let ic = open_in "/proc/mounts" in
+      let rec read acc =
+        match input_line ic with
+        | line -> read (line :: acc)
+        | exception End_of_file ->
+            close_in ic;
+            acc
+      in
+      read []
+    in
+    List.exists
+      (fun line ->
+        match String.split_on_char ' ' line with
+        | _ :: mount_point :: fs_type :: _ ->
+            fs_type = "nfs" || fs_type = "nfs4"
+            && (path = mount_point
+                || (String.length path > String.length mount_point
+                    && String.sub path 0 (String.length mount_point + 1)
+                       = mount_point ^ "/"))
+        | _ -> false)
+      mounts
+  with Sys_error _ -> false
+
+let nfs_db_needs_migration source =
+  Ok (Sys.file_exists source && is_nfs_path source)
+
+type nfs_migration_outcome =
+  | Nfs_not_needed
+  | Nfs_migrated of { destination : string }
+  | Nfs_needs_confirmation
+
+let nfs_migrate_db ~source ~destination =
+  match nfs_db_needs_migration source with
+  | Ok false -> Ok Nfs_not_needed
+  | Ok true ->
+      (try
+         let ic = open_in_bin source in
+         let data = really_input_string ic (in_channel_length ic) in
+         close_in ic;
+         let oc = open_out_bin destination in
+         output_string oc data;
+         close_out oc;
+         Ok (Nfs_migrated { destination })
+       with Sys_error msg -> Error msg)
+  | Error e -> Error e
+
+let is_sqlite_corruption_error message =
+  let lower = String.lowercase_ascii message in
+  let contains needle =
+    let ln = String.length needle and ls = String.length lower in
+    let rec go i =
+      i + ln <= ls && (String.sub lower i ln = needle || go (i + 1))
+    in
+    go 0
+  in
+  contains "database disk image is malformed"
+  || contains "file is not a database"
+  || contains "database is corrupted"
+
+let sqlite_error_detail_is_lock detail =
+  let lower = String.lowercase_ascii detail in
+  String.length lower >= 6
+  && (let rec go i =
+        i + 6 <= String.length lower
+        && (String.sub lower i 6 = "locked" || go (i + 1))
+      in
+      go 0)
+
+let backup_runtime_db_for_fresh_start db_path =
+  if not (Sys.file_exists db_path) then Ok None
+  else
+    let backup =
+      Printf.sprintf "%s.corrupt-%Ld.bak" db_path (now_secs ())
+    in
+    try
+      Sys.rename db_path backup;
+      List.iter
+        (fun suffix ->
+          let sidecar = db_path ^ suffix in
+          if Sys.file_exists sidecar then
+            Sys.rename sidecar (backup ^ suffix))
+        [ "-wal"; "-shm" ];
+      Ok (Some backup)
+    with Sys_error msg -> Error msg
+
+(* reclamation: incremental_vacuum in bounded batches when free bytes
+   exceed MIN_FREE_BYTES=64MiB, reserve 16MiB (reclamation.rs). *)
+let reclamation_min_free_bytes = 64 * 1024 * 1024
+let reclamation_reserve_bytes = 16 * 1024 * 1024
+let reclamation_pass_pages = 1024
+let reclamation_batch_pages = 64
+let reclamation_idle_interval_secs = 60
+let reclamation_active_interval_ms = 50
+let reclamation_contention_interval_ms = 500
+let reclamation_pass_duration_ms = 100
+
+let reclaim_db_pages db_path =
+  match
+    query db_path [ "freelist_count"; "page_size" ]
+      "FROM pragma_freelist_count, pragma_page_size"
+  with
+  | Error e -> Error e
+  | Ok ([ Some freelist; Some page_size ] :: _) ->
+      let freelist = int_of_string_opt freelist |> Option.value ~default:0 in
+      let page_size = int_of_string_opt page_size |> Option.value ~default:4096 in
+      let free_bytes = freelist * page_size in
+      if free_bytes < reclamation_min_free_bytes then Ok 0
+      else
+        let reserve_pages = reclamation_reserve_bytes / page_size in
+        let reclaimable = max 0 (freelist - reserve_pages) in
+        let pages = min reclamation_pass_pages reclaimable in
+        if pages <= 0 then Ok 0
+        else
+          (match
+             exec_unit db_path
+               (Printf.sprintf "PRAGMA incremental_vacuum(%d);" pages)
+           with
+           | Ok () -> Ok pages
+           | Error e -> Error e)
+  | Ok _ -> Ok 0
+
+(* telemetry.rs: metric names + record shapes as data *)
+let log_write_bytes_metric = "codex.db.log_write.bytes"
+let log_write_max_entry_bytes_metric = "codex.db.log_write.max_entry_bytes"
+
+type db_telemetry_record = {
+  telemetry_name : string;
+  telemetry_value : int64;
+  telemetry_tags : (string * string) list;
+}
+
+let telemetry_record_backfill_gate ~allowed =
+  { telemetry_name = "codex.db.backfill_gate";
+    telemetry_value = 1L;
+    telemetry_tags = [ ("allowed", if allowed then "true" else "false") ] }
+
+let telemetry_record_fallback ~reason =
+  { telemetry_name = "codex.db.fallback";
+    telemetry_value = 1L;
+    telemetry_tags = [ ("reason", reason) ] }

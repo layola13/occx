@@ -1,11 +1,12 @@
 (* Approval request/decision types (OCCX-007).
    Upstream: codex-rs/protocol/src/approvals.rs,
              codex-rs/protocol/src/protocol.rs (ReviewDecision, FileChange).
-   additional_permissions (AdditionalPermissionProfile, models.rs) and
-   parsed_cmd (ParsedCommand, parse_command.rs) kept raw first pass.
-   STUB: typed AdditionalPermissionProfile / ParsedCommand - tools track. *)
+   Depth: additional_permissions typed as
+   Codex_models.additional_permission_profile (models.rs), parsed_cmd
+   typed as ParsedCommand (parse_command.rs) below. Reuse: none. *)
 
 module J = Codex_json
+module Models = Codex_models
 
 (* ExecPolicyAmendment: serde transparent over Vec<String> *)
 type exec_policy_amendment = { command : string list }
@@ -211,6 +212,56 @@ let file_change_of_json j =
   | Some other -> Error (Printf.sprintf "unknown file change type: %s" other)
   | None -> Error "file_change: missing type"
 
+
+(* ParsedCommand (parse_command.rs, tag="type", snake_case) *)
+type parsed_command =
+  | Parsed_read of { cmd : string; name : string; path : string }
+  | Parsed_list_files of { cmd : string; path : string option }
+  | Parsed_search of { cmd : string; query : string option; path : string option }
+  | Parsed_unknown of { cmd : string }
+
+let parsed_command_cmd = function
+  | Parsed_read { cmd; _ } | Parsed_list_files { cmd; _ }
+  | Parsed_search { cmd; _ } | Parsed_unknown { cmd } -> cmd
+
+let parsed_command_to_json = function
+  | Parsed_read { cmd; name; path } ->
+      J.obj [ ("type", J.some (J.String "read"));
+              ("cmd", J.some (J.String cmd));
+              ("name", J.some (J.String name));
+              ("path", J.some (J.String path)) ]
+  | Parsed_list_files { cmd; path } ->
+      J.obj [ ("type", J.some (J.String "list_files"));
+              ("cmd", J.some (J.String cmd));
+              ("path", J.some (match path with None -> J.Null | Some p -> J.String p)) ]
+  | Parsed_search { cmd; query; path } ->
+      J.obj [ ("type", J.some (J.String "search"));
+              ("cmd", J.some (J.String cmd));
+              ("query", J.some (match query with None -> J.Null | Some q -> J.String q));
+              ("path", J.some (match path with None -> J.Null | Some p -> J.String p)) ]
+  | Parsed_unknown { cmd } ->
+      J.obj [ ("type", J.some (J.String "unknown"));
+              ("cmd", J.some (J.String cmd)) ]
+
+let parsed_command_of_json j =
+  let cmd = Option.value (J.opt_string j "cmd") ~default:"" in
+  match J.opt_string j "type" with
+  | Some "read" ->
+      Ok (Parsed_read
+            { cmd;
+              name = Option.value (J.opt_string j "name") ~default:"";
+              path = Option.value (J.opt_string j "path") ~default:"" })
+  | Some "list_files" ->
+      Ok (Parsed_list_files { cmd; path = J.opt_string j "path" })
+  | Some "search" ->
+      Ok (Parsed_search
+            { cmd; query = J.opt_string j "query"; path = J.opt_string j "path" })
+  | Some "unknown" -> Ok (Parsed_unknown { cmd })
+  | Some other ->
+      Error ("unknown variant `" ^ other
+             ^ "`, expected one of `read`, `list_files`, `search`, `unknown`")
+  | None -> Error "parsed_command: missing field `type`"
+
 (* ExecApprovalKind (approvals.rs, snake_case, default command) *)
 type exec_approval_kind = Approval_command | Approval_human_command | Approval_write_stdin
 
@@ -244,9 +295,9 @@ type exec_approval_request_event = {
   network_approval_context : network_approval_context option;
   proposed_execpolicy_amendment : exec_policy_amendment option;
   proposed_network_policy_amendments : network_policy_amendment list option;
-  additional_permissions : J.t option;
+  additional_permissions : Models.additional_permission_profile option;
   available_decisions : review_decision list option;
-  parsed_cmd : J.t list;
+  parsed_cmd : parsed_command list;
 }
 
 let exec_approval_request_to_json e =
@@ -271,12 +322,12 @@ let exec_approval_request_to_json e =
         J.opt
           (fun xs -> J.Array (List.map network_policy_amendment_to_json xs))
           e.proposed_network_policy_amendments );
-      ("additional_permissions", e.additional_permissions);
+      ("additional_permissions", J.opt Models.additional_profile_to_json e.additional_permissions);
       ( "available_decisions",
         J.opt
           (fun xs -> J.Array (List.map review_decision_to_json xs))
           e.available_decisions );
-      ("parsed_cmd", J.some (J.Array e.parsed_cmd));
+      ("parsed_cmd", J.some (J.Array (List.map parsed_command_to_json e.parsed_cmd)));
     ]
 
 let exec_approval_request_of_json j =
@@ -316,9 +367,7 @@ let exec_approval_request_of_json j =
                     match network_policy_amendment_of_json x with Ok v -> Some v | Error _ -> None)
                   xs));
       additional_permissions =
-        (match J.find "additional_permissions" j with
-         | Some J.Null | None -> None
-         | some -> some);
+        opt_map Models.additional_profile_of_json "additional_permissions";
       available_decisions =
         (match J.opt_array j "available_decisions" with
          | None -> None
@@ -328,7 +377,10 @@ let exec_approval_request_of_json j =
                   (fun x ->
                     match review_decision_of_json x with Ok v -> Some v | Error _ -> None)
                   xs));
-      parsed_cmd = J.array_or j "parsed_cmd";
+      parsed_cmd =
+        List.filter_map
+          (fun x -> match parsed_command_of_json x with Ok v -> Some v | Error _ -> None)
+          (J.array_or j "parsed_cmd");
     }
 
 (* upstream effective_approval_id / default_available_decisions *)
