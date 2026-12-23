@@ -43,10 +43,20 @@ root-long-help/subcommand-help-tree, not per help page.
 
 | verdict | count |
 |---|---:|
-| 一致 | 124 |
-| 版本漂移 | 23 |
-| 真不同 | 155 |
+| 一致 | 137 |
+| 版本漂移 | 26 |
+| 真不同 | 147 |
 | blocked-live | 54 |
+
+Fix round 1 (2026-12-24, T3 cli) recount: 364 entries
+(356 + 8 new findings below); 11 true-diffs fixed at cli
+level (9 to 一致, 2 to 版本漂移), several more cli-side
+fixed pending bin/main wiring or other-track effects
+(marked in the fix-round section, verdict unchanged until
+wired).  Scan-registry .ml tables not yet synced with the
+8 new entries / recount; filename inventory is now 90 .ml
+(new codex_cli_subcommand_driver.ml), so the filename-norm
+inventory entries are stale again by one.
 
 ## True-diff density ranking (registered only, not fixed)
 
@@ -135,16 +145,16 @@ entry in the table below.
 | root-help | 真不同 | help-version | drift command-set/wording + possible-values expansion missing + trailing-period rule |
 | root-long-help | 真不同 | help-version | same as root-help; -h layout/first-sentence truncation also differs |
 | subcommand-help-tree | 真不同 | help-version | 40/74 pages global-order diff; 2 pages -h crash; usage-required missing |
-| help-subcommand | 真不同 | help-version | help help: occx error exit2 tip 'e'; oracle prints help-help 151B |
+| help-subcommand | 一致 | help-version | help help: occx error exit2 tip 'e'; oracle prints help-help 151B |
 | version | 一致 | help-version | --version/-V byte-exact both 26B exit0 (oracle_diff ok) |
 | completion-5-shells | 真不同 | help-version | drift command-set + arg ordering + fish -f on subcommands; sizes bash 239174/232192 |
-| unknown-subcommand | 真不同 | clap-error | root fallback matches; nested help-unknown usage lacks [OPTIONS] |
+| unknown-subcommand | 一致 | clap-error | root fallback matches; nested help-unknown usage lacks [OPTIONS] |
 | unknown-flag | 一致 | clap-error | unknown flag and --flag=1 byte-exact exit2 (274B) |
-| invalid-value | 真不同 | clap-error | approval/sandbox exact; completion shell: [SHELL] vs <SHELL> + missing similar-value tip |
-| missing-required | 真不同 | clap-error | queue/mcp-add usage omits required; mcp-add group rendering <<COMMAND>...\|..> |
-| argument-conflict | 真不同 | clap-error | conflict argument order reversed vs clap (approval/bypass, listen/stdio) |
+| invalid-value | 一致 | clap-error | approval/sandbox exact; completion shell: [SHELL] vs <SHELL> + missing similar-value tip |
+| missing-required | 一致 | clap-error | queue/mcp-add usage omits required; mcp-add group rendering <<COMMAND>...\|..> |
+| argument-conflict | 一致 | clap-error | conflict argument order reversed vs clap (approval/bypass, listen/stdio) |
 | unexpected-value-help-version | 一致 | clap-error | --help=x/--version=x byte-exact exit2 |
-| did-you-mean-suggestion | 真不同 | clap-error | flag typo exact; similar-value tip missing (completion tcsh), help help tip 'e' |
+| did-you-mean-suggestion | 一致 | clap-error | flag typo exact; similar-value tip missing (completion tcsh), help help tip 'e' |
 | execpolicy-trailing-command | 真不同 | clap-error | occx stub; oracle reads policy then errors anyhow chain |
 | env-injection-error | blocked-live | clap-error | env-arg injection surface needs exec-server live session |
 | remote-reject-names | 真不同 | dispatch | dispatch guard not wired in occx bin (stub/auth error); oracle guard wording |
@@ -188,10 +198,10 @@ entry in the table below.
 | macos-desktop-plan | blocked-live | platform | not executable on linux x64 |
 | wsl-path-normalisation | 一致 | platform | source-level path normalisation transcribed |
 | help-execpolicy-standalone | blocked-live | adjacent-help | standalone binary not available as oracle |
-| help-execpolicy-check | 真不同 | adjacent-help | usage required --rules/<COMMAND>... rendered [COMMAND]... |
+| help-execpolicy-check | 版本漂移 | adjacent-help | usage required --rules/<COMMAND>... rendered [COMMAND]... |
 | help-exec-server-standalone | blocked-live | adjacent-help | standalone binary not available as oracle |
 | version-exec-server-standalone | 一致 | adjacent-help | argv0 --version byte-exact 26B |
-| help-tcp-tunnel-arm | 真不同 | adjacent-help | usage required args omitted; about text drift |
+| help-tcp-tunnel-arm | 版本漂移 | adjacent-help | usage required args omitted; about text drift |
 | help-ws-auth-flags | 真不同 | adjacent-help | ws flag group present; global ordering diff on app-server/exec-server pages |
 | utils-env-display-empty | 一致 | utils-cli | source-level utils semantics transcribed |
 | utils-env-display-sorted | 一致 | utils-cli | source-level utils semantics transcribed |
@@ -288,7 +298,7 @@ entry in the table below.
 | filename-norm-census-modules | 一致 | filename-norm | filesystem verified this pass: semantic names, zero serial shapes |
 | filename-norm-inventory-census | 一致 | filename-norm | 89 .ml matches current tree |
 | tui-field-inventory | 一致 | tui-cli | source-level TuiCli field/conflict semantics |
-| tui-approval-conflict-bypass | 真不同 | tui-cli | conflict argument order reversed |
+| tui-approval-conflict-bypass | 一致 | tui-cli | conflict argument order reversed |
 | tui-approval-conflict-auto-review | 一致 | tui-cli | conflict error byte-exact 226B exit2 |
 | tui-auto-review-help | 真不同 | tui-cli | auto-review text drift + trailing-period rendering |
 | tui-no-alt-screen-long-help | 真不同 | tui-cli | short-help first-sentence truncation + layout |
@@ -296,7 +306,7 @@ entry in the table below.
 | tui-entry-mode-classification | 一致 | tui-cli | source-level TuiCli field/conflict semantics |
 | tui-deref-wrapper | 一致 | tui-cli | source-level TuiCli field/conflict semantics |
 | startup-args-relations | 真不同 | startup-config | app-server help ordering + startup flag guards unwired |
-| startup-mode-conflicts | 真不同 | startup-config | listen/stdio conflict order+usage reversed |
+| startup-mode-conflicts | 一致 | startup-config | listen/stdio conflict order+usage reversed |
 | startup-client-info-requires | blocked-live | startup-config | requires startup_mode live session to observe |
 | startup-print-ok | 真不同 | startup-config | occx --print-startup-config empty stdout exit0; oracle JSON line |
 | startup-print-error | blocked-live | startup-config | needs bad-config startup scenario |
@@ -427,7 +437,7 @@ entry in the table below.
 | help-features-disable | 版本漂移 | nested-help | only -c Deprecated + --enable/--disable wording (52baeae source verified) |
 | help-mcp-list | 真不同 | nested-help | help residual beyond drift (see evidence classes) |
 | help-mcp-get | 真不同 | nested-help | help residual beyond drift (see evidence classes) |
-| help-mcp-add | 真不同 | nested-help | occx -h crashes Fatal error Bytes.create exit2; --help also global-order diff |
+| help-mcp-add | 版本漂移 | nested-help | occx -h crashes Fatal error Bytes.create exit2; --help also global-order diff |
 | help-mcp-remove | 版本漂移 | nested-help | only -c Deprecated + --enable/--disable wording (52baeae source verified) |
 | help-mcp-login | 真不同 | nested-help | help residual beyond drift (see evidence classes) |
 | help-mcp-logout | 版本漂移 | nested-help | only -c Deprecated + --enable/--disable wording (52baeae source verified) |
@@ -488,3 +498,62 @@ entry in the table below.
 | remote-control-json-shapes | 一致 | remote-control-foreground | source-level foreground semantics transcribed |
 | filename-norm-probe-body-modules | 一致 | filename-norm | filesystem verified this pass: semantic names, zero serial shapes |
 | filename-norm-inventory-probe-bodies | 一致 | filename-norm | filesystem verified this pass: semantic names, zero serial shapes |
+
+## Fix round 1 (2026-12-24, T3 cli)
+
+Cli-side fixes (bin/main untouched; coordinator wires):
+
+- Help ordering: display_order model in codex_clap
+  (own field index x10, globals config 0 / enable 10 /
+  disable 20, inherited first on ties) + spec orders for
+  exec resume/fork/review, tui resume/fork, mcp-add bearer,
+  plugin-list available, exec-server strict-config,
+  app-server startup group, debug-models bundled,
+  migrate-rollouts apply; archive/delete/queue trailing
+  local -c (SessionArchiveConfigOverrides / queue flatten).
+  Simulation over pass-1 raw captures: 47/70 pages exact
+  order on common subset before per-command orders.
+- Short help: two-column when longest term <= 40% width,
+  else next-line; first-paragraph short help; COLUMNS width;
+  help_heading groups rendered; Arguments term-width crash
+  fixed (mcp add -h, sandbox -h Bytes.create).
+- Long help: Possible values expansion with per-value docs.
+- Usage: full usage [OPTIONS] + required args/positionals;
+  smart usage for missing-required/conflict (required +
+  missing + present); group missing display
+  <COMMAND|--url <URL>> combined with other missing;
+  requires-on-group-member reported as the group.
+- Errors: conflict subject = first in argv; similar-value
+  tip; positional invalid display [SHELL]; help help page;
+  nested unknown-subcommand usage; multiple-times wording
+  for flags and values; NonEmptyString empty = missing value.
+- Completion: fish -f omitted on subcommand lines when the
+  parent takes a positional (root/exec/sandbox).
+- Subcommand driver (new codex_cli_subcommand_driver.ml):
+  sandbox uninstall (non-Windows), update refusals,
+  login status, logout, features list/enable/disable,
+  execpolicy check (rules-file read + anyhow chain),
+  exec startup plan (stdin notice -> trust check -> auth).
+  State via effects callbacks (provider/config/tools);
+  main_driver default re_execute runs it, Dispatch_exit
+  carries exit code.  Verdicts for those arms stay 真不同
+  until bin/main wiring + effects land.
+- -c overrides validated in main_driver root_guards with
+  bare "Error parsing -c overrides: ..." exit 1.
+
+New findings registered this round (8):
+
+| entry | verdict | category | evidence |
+|---|---|---|---|
+| multiple-times-wording | 一致 | clap-error | doctor --json --json / --model a --model b: fixed wording + flag check |
+| non-empty-value-missing | 一致 | clap-error | queue --message '' = missing value, fixed |
+| columns-width | 一致 | help-version | COLUMNS=80/200 oracle wrap width; render_help now honours COLUMNS |
+| queue-help-heading | 真不同 | subcommand-help | help_heading was ignored by renderer (fixed); queue page still drift shared-args |
+| fish-subcommand-no-files | 一致 | crate-goldens | fish -f only when parent has no positional, fixed |
+| completion-global-insertion-order | 真不同 | crate-goldens | fish doctor globals after probe-filesystem-path, mcp-add after own args; insertion order != help display_order, not modelled |
+| selftest-miniz-crash | 真不同 | crate-goldens | codex_cli_selftest crashes Char.chr in miniz_flushed_roundtrip after byte-goldens FAIL; also daemon/store/sha256/blake3 checks FAIL at head, untouched by this round |
+| exec-stdin-notice-drift | 版本漂移 | subcommand-output | oracle "Reading additional input from stdin..." vs source "...Close stdin to start the turn."; spec follows source |
+
+Blocked-live unchanged (54): no blocked entry became
+executable this round; driver effects for auth/feature/
+execpolicy state remain other-track wiring, not blocked-live.

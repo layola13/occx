@@ -3359,3 +3359,31 @@ Registration only, verdict not-run.
 | classify-test-and-decision | test helpers/cases + decision-name doctor summaries | codex_cli_census_recheck | format-determined goldens | 112 test-file + 45 decision-name occurrences | replay verifies wording |
 | filename-norm-census-modules | occx/lib/cli new filenames this pass | codex_cli_module_rename_registry | format-determined goldens | residual_semantics/census_recheck/scan_registry_census all semantic | standing item: re-check every round |
 | filename-norm-inventory-census | occx/lib/cli .ml inventory after this pass | codex_cli_module_rename_registry | format-determined goldens | 89 .ml files, zero serial/index residue | standing item: re-check every round |
+
+## Differential fix round 1 (2026-12-24, T3 cli)
+
+Help/error rendering in codex_clap.ml now models clap
+display_order interleaving of propagated globals
+(-c/--enable/--disable) with own args, two-column short
+help (40% rule), first-paragraph short help, COLUMNS
+width, help_heading groups, Possible-values long-help
+expansion, full vs smart usage, conflict subject order,
+similar-value tips, help-help page, multiple-times and
+NonEmptyString error shapes.  Spec carries per-command
+display_order where flatten structure requires it
+(exec/tui resume/fork/review, mcp-add, plugin-list,
+exec-server, app-server startup, debug-models,
+migrate-rollouts) and trailing local -c for
+archive/delete/queue.
+
+New module codex_cli_subcommand_driver.ml (90th .ml in
+this partition, semantic name, under the 2000-line cap):
+cli-owned subcommand arms (sandbox uninstall, update
+refusals, login status, logout, features, execpolicy
+check file reading) plus the exec startup sequencing
+plan, with other-track state behind effects callbacks.
+main_driver default re_execute runs it; bin/main wiring
+is the coordinator's (see verdict file fix-round
+section for the arm list and remaining gaps:
+completion global insertion order, apply_patch argv0
+helper body, guard/driver wiring in bin/main).

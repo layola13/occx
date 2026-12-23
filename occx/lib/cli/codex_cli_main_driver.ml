@@ -38,10 +38,20 @@ let ( let* ) x f = match x with Ok v -> f v | Error _ as e -> e
    the top message, then a blank line, "Caused by:" and either one
    indented cause or a numbered list when there are several.
    Multi-line messages/causes are indented continuation-wise. *)
-type anyhow_error = { ae_message : string; ae_causes : string list }
+type anyhow_error = {
+  ae_message : string;
+  ae_causes : string list;
+  ae_bare : bool;
+      (* eprintln!-and-exit(1) arms: no runtime "Error: " prefix,
+         e.g. "Error parsing -c overrides: ..." *)
+}
 
-let anyhow msg = { ae_message = msg; ae_causes = [] }
-let anyhow_context ctx e = { ae_message = ctx; ae_causes = e.ae_message :: e.ae_causes }
+let anyhow msg = { ae_message = msg; ae_causes = []; ae_bare = false }
+
+let bare_error msg = { ae_message = msg; ae_causes = []; ae_bare = true }
+
+let anyhow_context ctx e =
+  { ae_message = ctx; ae_causes = e.ae_message :: e.ae_causes; ae_bare = false }
 
 let indent_block prefix s =
   String.split_on_char '\n' s
@@ -70,7 +80,9 @@ let render_anyhow_debug e =
 
 (* The Rust runtime termination for main returning Err: stderr
    "Error: {err:?}\n", exit code 1. *)
-let main_error_output e = "Error: " ^ render_anyhow_debug e ^ "\n"
+let main_error_output e =
+  if e.ae_bare then render_anyhow_debug e ^ "\n"
+  else "Error: " ^ render_anyhow_debug e ^ "\n"
 let main_error_exit_code = 1
 
 (* clap Error::exit (config_override_args::try_parse_from
@@ -298,6 +310,9 @@ type dispatch_result =
   | Dispatch_done
   | Dispatch_tui_deferred
   | Dispatch_error of anyhow_error
+  | Dispatch_exit of int
+      (* arm already printed its stdout/stderr (subcommand
+         driver outcomes: login status, features, ...) *)
 
 type main_sequence = {
   ms_steps : string list;
@@ -307,6 +322,8 @@ type main_sequence = {
 
 let main_sequence_of ~dispatch ~tui_result =
   match dispatch with
+  | Dispatch_exit code ->
+      { ms_steps = [ "dispatch" ]; ms_exit_code = code; ms_error_output = None }
   | Dispatch_error e ->
       {
         ms_steps = [ "dispatch" ];
@@ -414,7 +431,19 @@ let root_guards effects (m : Clap.matches) subcommand =
       effects.re_validate_server_overrides m
     else effects.re_capture_override_usage m
   in
-  let* () = effects.re_expand_flags m in
+  let* () =
+    (* -c syntax is validated before dispatch; upstream prints
+       "Error parsing -c overrides: ..." bare and exits 1. *)
+    match
+      Codex_cli_utils_options.parse_overrides
+        (Clap.get_all m "raw_overrides")
+    with
+    | Ok _ -> effects.re_expand_flags m
+    | Error err ->
+        Error
+          (bare_error
+             (Codex_cli_subcommand_logic.error_parsing_overrides err))
+  in
   let* () =
     match D.session_remote_command subcommand with
     | None -> Ok ()
@@ -546,6 +575,8 @@ let run_main effects ~argv0 ~args =
                     | Some sub -> effects.re_execute sub m
                   in
                   match dispatch with
+                  | Dispatch_exit code ->
+                      finish code subcommand remote_control_disabled
                   | Dispatch_error e ->
                       effects.re_print_err (main_error_output e);
                       finish main_error_exit_code subcommand
@@ -624,7 +655,18 @@ let default_effects ~os ~version_line : root_effects =
       (fun _ ~resume_token:_ ->
         Dispatch_error (anyhow "occx: interactive TUI not wired yet (owner: tui)"));
     re_await_tui = (fun () -> Ok ());
-    re_execute = (fun sub _ -> Dispatch_error (not_wired_error sub));
+    re_execute =
+      (fun sub m ->
+        match
+          Codex_cli_subcommand_driver.run
+            Codex_cli_subcommand_driver.default_effects ~os m
+        with
+        | Codex_cli_subcommand_driver.Ran outcome ->
+            print_string outcome.stdout;
+            prerr_string outcome.stderr;
+            Dispatch_exit outcome.exit_code
+        | Codex_cli_subcommand_driver.Not_cli_owned ->
+            Dispatch_error (not_wired_error sub));
     re_os = os;
     re_version_line = version_line;
   }
@@ -648,7 +690,11 @@ let bin_main_replacement ~os ~version_line () =
 type arm_wiring = Arm_cli_owned | Arm_integrator_effect of string
 
 let arm_wiring = function
-  | D.Completion -> Arm_cli_owned
+  | D.Completion | D.Login | D.Logout | D.Features | D.Execpolicy
+  | D.Update ->
+      (* sequencing/wording/streams cli-owned via
+         Codex_cli_subcommand_driver; state via its effects *)
+      Arm_cli_owned
   | sub -> Arm_integrator_effect (executor_owner sub)
 
 let arm_wiring_table =

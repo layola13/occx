@@ -39,7 +39,7 @@ open Codex_clap
 (* codex-rs/utils/cli/src/config_override.rs CliConfigOverrides *)
 let config_arg =
   arg ~id:"raw_overrides" ~kind:Append ~short:'c' ~long:"config"
-    ~value_name:"key=value" ~global_:true
+    ~value_name:"key=value" ~global_:true ~display_order:0
     ~help:"Deprecated. Override a legacy configuration key."
     ~long_help:
       "Deprecated. Override a legacy configuration key.\n\n\
@@ -51,13 +51,20 @@ let config_arg =
 (* codex-rs/cli/src/main.rs FeatureToggles *)
 let enable_arg =
   arg ~id:"enable" ~kind:Append ~long:"enable" ~value_name:"FEATURE"
-    ~global_:true ~help:"Enable a feature (repeatable)." ()
+    ~global_:true ~display_order:10 ~help:"Enable a feature (repeatable)." ()
 
 let disable_arg =
   arg ~id:"disable" ~kind:Append ~long:"disable" ~value_name:"FEATURE"
-    ~global_:true ~help:"Disable a feature (repeatable)." ()
+    ~global_:true ~display_order:20 ~help:"Disable a feature (repeatable)." ()
 
 let global_args = [ config_arg; enable_arg; disable_arg ]
+
+(* SessionArchiveConfigOverrides / queue_cmd flatten
+   CliConfigOverrides at the end of their own struct, so -c
+   renders near the end of those help pages instead of first;
+   the local arg shadows the inherited global by id. *)
+let trailing_config_arg ~display_order =
+  { config_arg with global_ = false; display_order = Some display_order }
 
 (* codex-rs/cli/src/main.rs InteractiveRemoteOptions *)
 let remote_args =
@@ -279,16 +286,16 @@ let conversation_args =
 let review_args =
   memory_args @ [ service_tier_arg ]
   @ [
-      flag ~id:"uncommitted" ~long:"uncommitted"
+      flag ~id:"uncommitted" ~long:"uncommitted" ~display_order:2
         ~conflicts_with:[ "base"; "commit"; "prompt" ]
         ~help:"Review staged, unstaged, and untracked changes." ();
-      value ~id:"base" ~long:"base" ~value_name:"BRANCH"
+      value ~id:"base" ~long:"base" ~value_name:"BRANCH" ~display_order:4
         ~conflicts_with:[ "uncommitted"; "commit"; "prompt" ]
         ~help:"Review changes against the given base branch." ();
-      value ~id:"commit" ~long:"commit" ~value_name:"SHA"
+      value ~id:"commit" ~long:"commit" ~value_name:"SHA" ~display_order:15
         ~conflicts_with:[ "uncommitted"; "base"; "prompt" ]
         ~help:"Review the changes introduced by a commit." ();
-      value ~id:"commit_title" ~long:"title" ~value_name:"TITLE"
+      value ~id:"commit_title" ~long:"title" ~value_name:"TITLE" ~display_order:200
         ~requires:[ "commit" ]
         ~help:"Optional commit title to display in the review summary." ();
     ]
@@ -299,15 +306,16 @@ let exec_resume_command =
     ~args:
       (prompt_options_args
       @ [
-          flag ~id:"last" ~long:"last"
+          flag ~id:"last" ~long:"last" ~display_order:2
             ~help:
               "Resume the most recent recorded session (newest) without \
                specifying an id."
             ();
-          flag ~id:"all" ~long:"all"
+          flag ~id:"all" ~long:"all" ~display_order:4
             ~help:"Show all sessions (disables cwd filtering)." ();
           arg ~id:"images" ~kind:Append ~delimiter:true ~long:"image" ~short:'i'
             ~value_name:"FILE"
+            ~display_order:25
             ~help:"Optional image(s) to attach to the prompt sent after resuming."
             ();
         ])
@@ -343,6 +351,7 @@ let exec_fork_command =
       @ [
           arg ~id:"images" ~kind:Append ~delimiter:true ~long:"image" ~short:'i'
             ~value_name:"FILE"
+            ~display_order:5
             ~help:"Optional image(s) to attach to the prompt sent after forking."
             ();
         ])
@@ -723,7 +732,7 @@ let debug_command =
           ~about:"Render the raw model catalog as JSON."
           ~args:
             [
-              flag ~id:"bundled" ~long:"bundled"
+              flag ~id:"bundled" ~long:"bundled" ~display_order:(-5)
                 ~help:
                   "Skip refresh and dump only the bundled catalog shipped \
                    with this binary."
@@ -796,10 +805,10 @@ let resume_command =
        to continue the most recent)."
     ~args:
       ([
-         flag ~id:"last" ~long:"last"
+         flag ~id:"last" ~long:"last" ~display_order:2
            ~help:"Continue the most recent session without showing the picker."
            ();
-         flag ~id:"all" ~long:"all"
+         flag ~id:"all" ~long:"all" ~display_order:4
            ~help:
              "Show all sessions (disables cwd filtering and shows CWD column)."
            ();
@@ -829,9 +838,9 @@ let fork_command =
        fork the most recent)."
     ~args:
       ([
-         flag ~id:"last" ~long:"last"
+         flag ~id:"last" ~long:"last" ~display_order:2
            ~help:"Fork the most recent session without showing the picker." ();
-         flag ~id:"all" ~long:"all"
+         flag ~id:"all" ~long:"all" ~display_order:4
            ~help:
              "Show all sessions (disables cwd filtering and shows CWD column)."
            ();
@@ -854,7 +863,8 @@ let session_archive_command ~name ~about ~extra_args =
   command ~name ~bin_path:("codex " ^ name) ~about
     ~args:
       (remote_args @ shared_args ~hide_worktree:true ()
-      @ [ strict_config_arg ] @ extra_args)
+      @ [ strict_config_arg; trailing_config_arg ~display_order:145 ]
+      @ extra_args)
     ~positionals:
       [
         positional ~id:"target" ~value_name:"SESSION" ~required:true
@@ -921,7 +931,17 @@ let queue_command =
             | "config_profile_v2" -> a
             | _ -> { a with hidden = true })
           (shared_args ~hide_worktree:true ())
-      @ [ strict_config_arg ])
+      @ [
+          strict_config_arg;
+          (* queue_cmd.rs configure_help replaces -c help text *)
+          {
+            (trailing_config_arg ~display_order:180) with
+            help =
+              "Deprecated. Override a legacy startup configuration key. \
+               Queued messages use the thread's model.";
+            long_help = None;
+          };
+        ])
     ()
 
 let migrate_rollouts_command =
@@ -929,7 +949,7 @@ let migrate_rollouts_command =
     ~about:"Inspect or migrate legacy local sessions to paginated thread history."
     ~args:
       [
-        flag ~id:"apply" ~long:"apply"
+        flag ~id:"apply" ~long:"apply" ~display_order:(-5)
           ~help:
             "Publish the migration. Without this flag the command only \
              reports eligible sessions."
@@ -1019,7 +1039,7 @@ let server_startup_args =
    print_startup_config and conflicts startup_oauth. *)
 let startup_config_args =
   [
-    flag ~id:"startup_sign_out" ~long:"startup-sign-out"
+    flag ~id:"startup_sign_out" ~long:"startup-sign-out" ~display_order:5
       ~requires:[ "print_startup_config" ]
       ~conflicts_with:[ "startup_oauth" ]
       ~help:
@@ -1033,14 +1053,14 @@ let startup_config_args =
         "Serve startup requirements and configuration-server OAuth requests \
          over standard input and output."
       ();
-    flag ~id:"print_startup_config" ~long:"print-startup-config"
+    flag ~id:"print_startup_config" ~long:"print-startup-config" ~display_order:15
       ~conflicts_with:
         [ "listen"; "stdio"; "remote_control"; "managed_daemon" ]
       ~help:
         "Validate configuration and print requirements as JSON without \
          starting the app server."
       ();
-    value ~id:"startup_client_info" ~long:"startup-client-info"
+    value ~id:"startup_client_info" ~long:"startup-client-info" ~display_order:25
       ~requires:[ "startup_mode" ] ~value_parser:Client_info_json
       ~value_name:"STARTUP_CLIENT_INFO"
       ~help:"ClientInfo JSON used for configuration/auth request identity." ();
@@ -1409,7 +1429,7 @@ let mcp_command =
               value ~id:"url" ~long:"url" ~value_name:"URL"
                 ~help:"URL for a streamable HTTP MCP server." ();
               value ~id:"bearer_token_env_var" ~long:"bearer-token-env-var"
-                ~value_name:"ENV_VAR" ~requires:[ "url" ]
+                ~value_name:"ENV_VAR" ~requires:[ "url" ] ~display_order:15
                 ~help:
                   "Optional environment variable to read for a bearer token. \
                    Only valid with streamable HTTP servers."
@@ -1531,7 +1551,7 @@ let plugin_command =
               marketplace_name_arg
                 ~help:"Only list plugins from this marketplace name.";
               json_arg ~help:"Output plugin list as JSON.";
-              flag ~id:"available" ~long:"available" ~requires:[ "json" ]
+              flag ~id:"available" ~long:"available" ~requires:[ "json" ] ~display_order:15
                 ~help:"Include uninstalled marketplace plugins in the JSON output."
                 ();
             ]
@@ -1674,7 +1694,7 @@ let exec_server_command =
     ~args:
       ([
          flag ~id:"exec_server_strict_config" ~long:"strict-config"
-           ~global_:true
+           ~global_:true ~display_order:15
            ~help:
              "Error out when config.toml contains fields that are not \
               recognized by this version of Codex."

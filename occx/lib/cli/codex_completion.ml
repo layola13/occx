@@ -797,9 +797,16 @@ let generate_fish root =
       List.iter
         (fun (name, sub) ->
           let desc = about_desc sub.cmd in
+          (* clap_complete fish: -f (no file completion) on
+             subcommand lines only when the parent takes no
+             positional value; a parent with a positional
+             (root/exec PROMPT, sandbox COMMAND) omits it. *)
+          let no_files =
+            if node.cmd.positionals = [] then " -f" else ""
+          in
           add
-            (Printf.sprintf "complete -c codex -n \"%s\" -f -a \"%s\"%s\n" cond
-               name
+            (Printf.sprintf "complete -c codex -n \"%s\"%s -a \"%s\"%s\n"
+               cond no_files name
                (if desc = "" then ""
                 else Printf.sprintf " -d '%s'" (fish_escape desc))))
         (subcommand_entries node))

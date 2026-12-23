@@ -111,6 +111,15 @@ type arg = {
       (* clap help_heading: custom Options section heading,
          e.g. queue_cmd.rs configure_help puts --cd under
          "Local server options (without --remote)" *)
+  display_order : int option;
+      (* clap Arg::display_order (derive: field index in the
+         defining struct, scaled x10 in the spec tables so
+         flatten groups can interleave).  None = position in the
+         owning command's arg list, also scaled x10.  Help
+         rendering sorts by this; propagated globals carry the
+         order of their root flatten slot (-c 0, --enable 10,
+         --disable 20), which is what interleaves them with a
+         subcommand's own args in upstream help. *)
 }
 
 let arg ?long ?short ?(aliases = []) ?(visible_aliases = []) ?value_name
@@ -121,7 +130,7 @@ let arg ?long ?short ?(aliases = []) ?(visible_aliases = []) ?value_name
     ?(requires = []) ?(overrides_with = []) ?(required = false)
     ?(required_unless = []) ?(delimiter = false)
     ?(value_parser = Parser_none) ?(ignore_case = false)
-    ?(requires_if = []) ?env_var ?help_heading ~id ~kind ~help () =
+    ?(requires_if = []) ?env_var ?help_heading ?display_order ~id ~kind ~help () =
   {
     id;
     long;
@@ -151,27 +160,28 @@ let arg ?long ?short ?(aliases = []) ?(visible_aliases = []) ?value_name
     requires_if;
     env_var;
     help_heading;
+    display_order;
   }
 
 let flag ?long ?short ?aliases ?visible_aliases ?long_help ?hidden ?global_
     ?conflicts_with ?requires ?overrides_with ?requires_if ?env_var
-    ?help_heading ~id ~help () =
+    ?help_heading ?display_order ~id ~help () =
   arg ?long ?short ?aliases ?visible_aliases ?long_help ?hidden ?global_
     ?conflicts_with ?requires ?overrides_with ?requires_if ?env_var
-    ?help_heading ~id ~kind:Flag ~help ()
+    ?help_heading ?display_order ~id ~kind:Flag ~help ()
 
 let value ?long ?short ?aliases ?visible_aliases ?value_name ?long_help
     ?possible_values ?possible_value_help ?value_hint ?default_value
     ?default_missing_value ?hidden ?global_
     ?conflicts_with ?requires ?overrides_with ?required ?required_unless
-    ?value_parser ?ignore_case ?requires_if ?env_var ?help_heading ~id ~help
-    () =
+    ?value_parser ?ignore_case ?requires_if ?env_var ?help_heading
+    ?display_order ~id ~help () =
   arg ?long ?short ?aliases ?visible_aliases ?value_name ?long_help
     ?possible_values ?possible_value_help ?value_hint ?default_value
     ?default_missing_value ?hidden ?global_
     ?conflicts_with ?requires ?overrides_with ?required ?required_unless
-    ?value_parser ?ignore_case ?requires_if ?env_var ?help_heading ~id
-    ~kind:Value ~help ()
+    ?value_parser ?ignore_case ?requires_if ?env_var ?help_heading
+    ?display_order ~id ~kind:Value ~help ()
 
 type positional = {
   pid : string;
@@ -356,28 +366,111 @@ let did_you_mean candidates value =
 
 (* ---------- usage / help rendering (OCCX-011) ---------- *)
 
-let usage_line ?(has_options = false) cmd =
+(* How clap names an arg inside error messages: '--model <MODEL>' or
+   '--json' or '-c <key=value>'.  Defined before usage rendering
+   because required args appear in the usage line. *)
+let arg_display a =
+  let value_part =
+    match a.kind with
+    | Flag -> ""
+    | Value | Append | Multi | Fixed_values _ ->
+        if a.value_names <> [] then
+          String.concat "" (List.map (fun n -> " <" ^ n ^ ">") a.value_names)
+        else " <" ^ Option.value a.value_name ~default:"VALUE" ^ ">"
+  in
+  match a.long with
+  | Some l -> "--" ^ l ^ value_part
+  | None -> (
+      match a.short with
+      | Some s -> Printf.sprintf "-%c%s" s value_part
+      | None -> a.id)
+
+let positional_usage p =
+  let base =
+    if p.prequired then "<" ^ p.pvalue_name ^ ">"
+    else "[" ^ p.pvalue_name ^ "]"
+  in
+  if p.ptrailing_var_arg then
+    if p.prequired then "<" ^ p.pvalue_name ^ ">..."
+    else base ^ "..."
+  else base
+
+(* Full clap usage (help pages and most parse errors): [OPTIONS]
+   whenever the command has options of its own or inherited
+   globals -- in this tree that is every command except the
+   synthetic help command -- then required options, then
+   positionals, then [COMMAND]/<COMMAND>.  A command with
+   subcommands and a trailing positional (sandbox) shows both,
+   as clap does. *)
+let usage_line ?(has_options = true) cmd =
   match cmd.override_usage with
   | Some u -> "Usage: " ^ u
   | None ->
       let buf = Buffer.create 64 in
       Buffer.add_string buf "Usage: ";
       Buffer.add_string buf cmd.bin_path;
-      if cmd.args <> [] || has_options then
+      let required_args =
+        List.filter (fun a -> a.required && not a.hidden) cmd.args
+      in
+      if has_options && (cmd.args <> [] || required_args = []) then
         Buffer.add_string buf " [OPTIONS]";
       List.iter
-        (fun p ->
-          if p.ptrailing_var_arg then
-            Buffer.add_string buf (" [" ^ p.pvalue_name ^ "]...")
-          else if p.prequired then
-            Buffer.add_string buf (" <" ^ p.pvalue_name ^ ">")
-          else Buffer.add_string buf (" [" ^ p.pvalue_name ^ "]"))
+        (fun a -> Buffer.add_string buf (" " ^ arg_display a))
+        required_args;
+      List.iter
+        (fun p -> Buffer.add_string buf (" " ^ positional_usage p))
         cmd.positionals;
       if cmd.subcommands <> [] then
         if cmd.subcommand_required then
           Buffer.add_string buf " <COMMAND>"
         else Buffer.add_string buf " [COMMAND]";
       Buffer.contents buf
+
+(* Clap "smart usage" for missing-required and conflict errors:
+   only the required args/positionals (plus [extra] displays the
+   caller names, e.g. the conflict subject or a requires target),
+   no [OPTIONS].  override_usage still wins (root, exec, mcp add). *)
+let smart_usage_line ?(extra = []) cmd =
+  match cmd.override_usage with
+  | Some u -> "Usage: " ^ u
+  | None ->
+      let parts = ref [] in
+      let push d =
+        if not (List.mem d !parts) then parts := !parts @ [ d ]
+      in
+      List.iter push extra;
+      List.iter
+        (fun a -> if a.required then push (arg_display a))
+        cmd.args;
+      List.iter
+        (fun p -> if p.prequired then push (positional_usage p))
+        cmd.positionals;
+      "Usage: " ^ cmd.bin_path
+      ^ String.concat "" (List.map (fun d -> " " ^ d) !parts)
+
+(* Help display order: sort by display_order (explicit, else
+   position in the owning list scaled x10), inherited globals
+   first on ties (their explicit orders are the root flatten
+   slots 0/10/20).  This reproduces clap's interleaving of
+   -c/--enable/--disable with a subcommand's own args. *)
+let ordered_option_args ~(own : arg list) ~(inherited : arg list) : arg list =
+  let indexed =
+    List.mapi
+      (fun i a ->
+        ( Option.value a.display_order ~default:(1000 + (i * 10)),
+          0,
+          i,
+          a ))
+      inherited
+    @ List.mapi
+        (fun i a ->
+          (Option.value a.display_order ~default:(i * 10), 1, i, a))
+        own
+  in
+  indexed
+  |> List.sort (fun (o1, t1, i1, _) (o2, t2, i2, _) ->
+         compare (o1, t1, i1) (o2, t2, i2))
+  |> List.map (fun (_, _, _, a) -> a)
 
 let arg_term a =
   let value_part =
@@ -397,44 +490,70 @@ let arg_term a =
   | None, Some l -> Printf.sprintf "--%s%s" l value_part
   | None, None -> a.id
 
-(* How clap names an arg inside error messages: '--model <MODEL>' or
-   '--json' or '-c <key=value>'. *)
-let arg_display a =
-  let value_part =
-    match a.kind with
-    | Flag -> ""
-    | Value | Append | Multi | Fixed_values _ ->
-        if a.value_names <> [] then
-          String.concat "" (List.map (fun n -> " <" ^ n ^ ">") a.value_names)
-        else " <" ^ Option.value a.value_name ~default:"VALUE" ^ ">"
-  in
-  match a.long with
-  | Some l -> "--" ^ l ^ value_part
-  | None -> (
-      match a.short with
-      | Some s -> Printf.sprintf "-%c%s" s value_part
-      | None -> a.id)
-
 let wrap_text ~width text =
   (* Greedy word wrap; explicit newlines are preserved as paragraph
-     breaks (clap keeps doc-comment paragraphs). *)
+     breaks (clap keeps doc-comment paragraphs).  Leading indent
+     and alignment gaps (Possible-values column) are preserved;
+     continuation lines of a "- value: doc" line indent by 2. *)
   let wrap_para para =
     if para = "" then [ "" ]
     else
-      let words = String.split_on_char ' ' para in
-      let lines = ref [] and cur = ref "" in
+      let n = String.length para in
+      let indent_len =
+        let rec go i = if i < n && para.[i] = ' ' then go (i + 1) else i in
+        go 0
+      in
+      let indent = String.sub para 0 indent_len in
+      let body = String.sub para indent_len (n - indent_len) in
+      (* tokens: (gap_before, word) *)
+      let tokens =
+        let rec go i acc =
+          if i >= String.length body then List.rev acc
+          else if body.[i] = ' ' then
+            let rec sp j =
+              if j < String.length body && body.[j] = ' ' then sp (j + 1)
+              else j
+            in
+            let j = sp i in
+            go j ((j - i, "") :: acc)
+          else
+            let rec wd j =
+              if j < String.length body && body.[j] <> ' ' then wd (j + 1)
+              else j
+            in
+            let j = wd i in
+            go j ((0, String.sub body i (j - i)) :: acc)
+        in
+        go 0 []
+      in
+      let words =
+        let rec pair gap = function
+          | [] -> []
+          | (g, "") :: tl -> pair g tl
+          | (_, w) :: tl -> (gap, w) :: pair 1 tl
+        in
+        pair 0 tokens
+      in
+      let continuation_indent =
+        if String.length body >= 2 && String.sub body 0 2 = "- " then
+          indent ^ "  "
+        else indent
+      in
+      let lines = ref [] and cur = ref indent in
       List.iter
-        (fun w ->
-          if w = "" then ()
-          else if !cur = "" then cur := w
-          else if String.length !cur + 1 + String.length w <= width then
-            cur := !cur ^ " " ^ w
+        (fun (gap, w) ->
+          if !cur = indent || !cur = continuation_indent then
+            cur := !cur ^ w
+          else if
+            String.length !cur + gap + String.length w <= width
+          then cur := !cur ^ String.make gap ' ' ^ w
           else (
             lines := !cur :: !lines;
-            cur := w))
+            cur := continuation_indent ^ w))
         words;
-      if !cur <> "" then lines := !cur :: !lines;
-      List.rev !lines
+      if !cur <> indent && !cur <> continuation_indent then
+        lines := !cur :: !lines;
+      (match List.rev !lines with [] -> [ indent ] | ls -> ls)
   in
   String.split_on_char '\n' text |> List.concat_map wrap_para
 
@@ -445,13 +564,54 @@ let strip_trailing_period s =
   if n > 1 && s.[n - 1] = '.' && s.[n - 2] <> '.' then String.sub s 0 (n - 1)
   else s
 
+(* clap derive: short help is the doc comment's first paragraph,
+   long help the whole comment; the trailing period of the short
+   form is stripped.  Spec [help] fields sometimes carry only the
+   first sentence, so prefer the first paragraph of [long_help]
+   when present. *)
+let first_paragraph text =
+  match String.index_opt text '\n' with
+  | Some i
+    when i + 1 < String.length text && text.[i + 1] = '\n' ->
+      String.sub text 0 i
+  | _ -> text
+
+let short_help_text help long_help =
+  match long_help with
+  | Some lh -> strip_trailing_period (first_paragraph lh)
+  | None -> strip_trailing_period help
+
+(* Long help with per-value help expands to a Possible values
+   list (clap ValueEnum variant docs), values aligned in a
+   column; the renderer wraps it like any other paragraph, with
+   continuation lines indented past the "- value:" prefix. *)
+let possible_values_long a =
+  let longest =
+    List.fold_left
+      (fun m v -> max m (String.length v))
+      0 a.possible_values
+  in
+  let lines =
+    List.map
+      (fun v ->
+        let doc =
+          Option.value (List.assoc_opt v a.possible_value_help)
+            ~default:""
+        in
+        if doc = "" then "- " ^ v
+        else
+          "- " ^ v ^ ":"
+          ^ String.make (longest - String.length v + 1) ' '
+          ^ doc)
+      a.possible_values
+  in
+  "Possible values:\n" ^ String.concat "\n" lines
+
 let help_body ~long a =
-  (* clap: short help strips the doc-comment trailing period, long
-     help keeps the full text verbatim (oracle-verified). *)
   let base =
     match (long, a.long_help) with
     | true, Some lh -> lh
-    | _ -> strip_trailing_period a.help
+    | _ -> short_help_text a.help a.long_help
   in
   let extras = ref [] in
   (match a.env_var with
@@ -462,7 +622,13 @@ let help_body ~long a =
   | None -> ());
   (match a.possible_values with
   | [] -> ()
-  | vs -> extras := ("[possible values: " ^ String.concat ", " vs ^ "]") :: !extras);
+  | vs ->
+      if long && a.possible_value_help <> [] then
+        extras := possible_values_long a :: !extras
+      else
+        extras :=
+          ("[possible values: " ^ String.concat ", " vs ^ "]")
+          :: !extras);
   match List.rev !extras with
   | [] -> base
   | es ->
@@ -470,55 +636,157 @@ let help_body ~long a =
       else if base = "" then String.concat " " es
       else base ^ " " ^ String.concat " " es
 
-let render_help ?(width = 100) ?(long = false) ?(globals = []) cmd =
+(* Terminal width clap wraps at: explicit [width], else COLUMNS,
+   else 100 (clap's non-tty default). *)
+let help_width width =
+  match width with
+  | Some w -> w
+  | None -> (
+      match Sys.getenv_opt "COLUMNS" with
+      | Some c -> (
+          match int_of_string_opt (String.trim c) with
+          | Some n when n > 0 -> n
+          | _ -> 100)
+      | None -> 100)
+
+let render_help ?width ?(long = false) ?(globals = []) cmd =
+  let width = help_width width in
   let buf = Buffer.create 2048 in
   let add s = Buffer.add_string buf s in
   let about =
     match (long, cmd.long_about) with
     | true, Some la -> la
-    | _ -> strip_trailing_period cmd.about
+    | _ -> strip_trailing_period (first_paragraph cmd.about)
   in
   if about <> "" then (
     List.iter (fun l -> add l; add "\n") (wrap_text ~width about);
     add "\n");
-  add (usage_line ~has_options:(globals <> []) cmd);
+  add (usage_line cmd);
   add "\n";
+  (* One section of (term, body) entries.  Long help is always
+     next-line at indent 10; short help is two-column when the
+     longest term fits in 40% of the width (clap's next_line_help
+     rule), else next-line.  Term indent: 2 with a short flag,
+     6 for long-only (aligned under the long flag column). *)
+  let render_entries entries =
+    let term_width (indent, term, _) = indent + String.length term in
+    let longest =
+      List.fold_left (fun m e -> max m (term_width e)) 0 entries
+    in
+    let two_column = (not long) && longest * 5 <= width * 2 in
+    let help_col = if two_column then longest + 2 else 10 in
+    List.iteri
+      (fun i (indent, term, body) ->
+        if long && i > 0 then add "\n";
+        let wrapped =
+          wrap_text ~width:(max 10 (width - help_col)) body
+        in
+        if two_column then
+          match wrapped with
+          | [] -> add (String.make indent ' ' ^ term ^ "\n")
+          | first :: rest ->
+              add
+                (String.make indent ' ' ^ term
+                ^ String.make
+                    (max 1 (help_col - indent - String.length term))
+                    ' '
+                ^ first ^ "\n");
+              List.iter
+                (fun l -> add (String.make help_col ' ' ^ l ^ "\n"))
+                rest
+        else (
+          add (String.make indent ' ' ^ term ^ "\n");
+          List.iter
+            (fun l -> add (String.make help_col ' ' ^ l ^ "\n"))
+            wrapped))
+      entries
+  in
   (* Commands section *)
   let visible_subs = List.filter (fun c -> not c.hidden) cmd.subcommands in
   if visible_subs <> [] then (
     add "\nCommands:\n";
     let entries =
-      List.map (fun c -> (c.name, strip_trailing_period c.about, c.alias)) visible_subs
-      @ [ ("help", "Print this message or the help of the given subcommand(s)", None) ]
+      List.map
+        (fun c ->
+          ( 2,
+            c.name,
+            strip_trailing_period (first_paragraph c.about)
+            ^ match c.alias with
+              | Some a -> " [aliases: " ^ a ^ "]"
+              | None -> "" ))
+        visible_subs
+      @ [
+          ( 2,
+            "help",
+            "Print this message or the help of the given subcommand(s)"
+          );
+        ]
     in
+    (* Commands are two-column even in long help. *)
     let longest =
-      List.fold_left (fun m (n, _, _) -> max m (String.length n)) 0 entries
+      List.fold_left
+        (fun m (_, n, _) -> max m (2 + String.length n))
+        0 entries
     in
-    let help_col = 2 + longest + 2 in
+    let help_col = longest + 2 in
     List.iter
-      (fun (name, about, alias) ->
-        let text =
-          match alias with
-          | Some a -> about ^ " [aliases: " ^ a ^ "]"
-          | None -> about
+      (fun (_, name, text) ->
+        let wrapped =
+          wrap_text ~width:(max 10 (width - help_col)) text
         in
-        let wrapped = wrap_text ~width:(width - help_col) text in
         match wrapped with
         | [] -> add ("  " ^ name ^ "\n")
         | first :: rest ->
             add
               ("  " ^ name
-              ^ String.make (help_col - 2 - String.length name) ' '
+              ^ String.make
+                  (max 1 (help_col - 2 - String.length name))
+                  ' '
               ^ first ^ "\n");
             List.iter
               (fun l -> add (String.make help_col ' ' ^ l ^ "\n"))
               rest)
       entries);
   (* Arguments section (positionals) *)
-  let visible_args = List.filter (fun (a : arg) -> not a.hidden) cmd.args in
+  if cmd.positionals <> [] then (
+    add "\nArguments:\n";
+    render_entries
+      (List.map
+         (fun p ->
+           let term = positional_usage p in
+           let base =
+             match (long, p.plong_help) with
+             | true, Some lh -> lh
+             | _ -> short_help_text p.phelp p.plong_help
+           in
+           let extras =
+             (match p.pdefault_value with
+             | Some d -> [ "[default: " ^ d ^ "]" ]
+             | None -> [])
+             @
+             match p.ppossible_values with
+             | [] -> []
+             | vs ->
+                 [ "[possible values: " ^ String.concat ", " vs ^ "]" ]
+           in
+           let text =
+             match extras with
+             | [] -> base
+             | es ->
+                 if long && base <> "" then
+                   base ^ "\n\n" ^ String.concat "\n" es
+                 else if base = "" then String.concat " " es
+                 else base ^ " " ^ String.concat " " es
+           in
+           (2, term, text))
+         cmd.positionals));
+  (* Options section, display-order sorted, help/version last;
+     custom help_heading groups follow under their heading. *)
   let help_arg =
     flag ~long:"help" ~short:'h' ~id:"help"
-      ~help:(if long then "Print help (see a summary with '-h')" else "Print help (see more with '--help')")
+      ~help:
+        (if long then "Print help (see a summary with '-h')"
+         else "Print help (see more with '--help')")
       ()
   in
   let version_arg =
@@ -528,90 +796,58 @@ let render_help ?(width = 100) ?(long = false) ?(globals = []) cmd =
     List.filter
       (fun (g : arg) ->
         (not g.hidden)
-        && not (List.exists (fun (a : arg) -> a.id = g.id) visible_args))
+        && not (List.exists (fun (a : arg) -> a.id = g.id) cmd.args))
       globals
   in
   let option_args =
-    inherited @ visible_args @ [ help_arg ]
+    List.filter
+      (fun (a : arg) -> not a.hidden)
+      (ordered_option_args ~own:cmd.args ~inherited)
+    @ [ help_arg ]
     @ if cmd.version_flag then [ version_arg ] else []
   in
-  if cmd.positionals <> [] then (
-    add "\nArguments:\n";
-    let longest =
-      List.fold_left
-        (fun m p -> max m (String.length p.pvalue_name + 2))
-        0 cmd.positionals
-    in
-    let help_col = if long then 10 else 2 + longest + 2 in
-    List.iteri
-      (fun i p ->
-        if long && i > 0 then add "\n";
-        let term =
-          if p.ptrailing_var_arg then "[" ^ p.pvalue_name ^ "]..."
-          else if p.prequired then "<" ^ p.pvalue_name ^ ">"
-          else "[" ^ p.pvalue_name ^ "]"
-        in
-        let text =
-          let base =
-            match (long, p.plong_help) with
-            | true, Some lh -> lh
-            | _ -> strip_trailing_period p.phelp
-          in
-          let extras =
-            (match p.pdefault_value with
-            | Some d -> [ "[default: " ^ d ^ "]" ]
-            | None -> [])
-            @
-            match p.ppossible_values with
-            | [] -> []
-            | vs -> [ "[possible values: " ^ String.concat ", " vs ^ "]" ]
-          in
-          match extras with
-          | [] -> base
-          | es ->
-              if long && base <> "" then
-                base ^ "\n\n" ^ String.concat "\n" es
-              else if base = "" then String.concat " " es
-              else base ^ " " ^ String.concat " " es
-        in
-        let wrapped = wrap_text ~width:(width - help_col) text in
-        if long then (
-          add ("  " ^ term ^ "\n");
-          List.iter
-            (fun l -> add (String.make help_col ' ' ^ l ^ "\n"))
-            wrapped)
-        else
-          match wrapped with
-          | [] -> add ("  " ^ term ^ "\n")
-          | first :: rest ->
-              add
-                ("  " ^ term
-                ^ String.make (help_col - 2 - String.length term) ' '
-                ^ first ^ "\n");
-              List.iter
-                (fun l -> add (String.make help_col ' ' ^ l ^ "\n"))
-                rest)
-      cmd.positionals);
+  let plain, headed =
+    List.partition (fun a -> a.help_heading = None) option_args
+  in
+  let entry_of a =
+    ( (if a.short = None then 6 else 2),
+      arg_term a,
+      help_body ~long a )
+  in
   add "\nOptions:\n";
-  let terms = List.map (fun a -> (a, arg_term a)) option_args in
-  let help_col = 10 in
-  List.iteri
-    (fun i (a, term) ->
-      if long && i > 0 then add "\n";
-      let body = help_body ~long a in
-      let wrapped = wrap_text ~width:(width - help_col) body in
-      (* clap aligns long-only terms under the long flag column *)
-      add ((if a.short = None then "      " else "  ") ^ term ^ "\n");
-      List.iter
-        (fun l -> add (String.make help_col ' ' ^ l ^ "\n"))
-        wrapped)
-    terms;
+  render_entries (List.map entry_of plain);
+  let headings =
+    List.fold_left
+      (fun acc a ->
+        match a.help_heading with
+        | Some h when not (List.mem h acc) -> acc @ [ h ]
+        | _ -> acc)
+      [] headed
+  in
+  List.iter
+    (fun h ->
+      add ("\n" ^ h ^ ":\n");
+      render_entries
+        (List.map entry_of
+           (List.filter (fun a -> a.help_heading = Some h) headed)))
+    headings;
   (match cmd.after_help with
   | Some ah ->
       add "\n";
       List.iter (fun l -> add l; add "\n") (String.split_on_char '\n' ah)
   | None -> ());
   Buffer.contents buf
+
+(* The synthetic `help` subcommand's own help page
+   (`codex help help`, `codex mcp help help`, ...). *)
+let render_help_help cmd =
+  let about =
+    "Print this message or the help of the given subcommand(s)"
+  in
+  Printf.sprintf
+    "%s\n\nUsage: %s help [COMMAND]...\n\nArguments:\n  [COMMAND]...  \
+     Print help for the subcommand(s)\n"
+    about cmd.bin_path
 
 (* ---------- clap error rendering (exit code 2) ---------- *)
 
@@ -631,6 +867,7 @@ let err_unrecognized_subcommand cmd name =
     List.concat_map
       (fun c -> c.name :: Option.to_list c.alias)
       cmd.subcommands
+    @ if cmd.subcommands <> [] then [ "help" ] else []
   in
   let tip =
     match did_you_mean candidates name with
@@ -654,6 +891,13 @@ let err_missing_value a =
         For more information, try '--help'.\n"
        (arg_display a) possible)
 
+(* clap invalid-value error, with the similar-value tip when a
+   possible value is close (Jaro-Winkler > 0.7). *)
+let similar_value_tip possible_values v =
+  match did_you_mean possible_values v with
+  | s :: _ -> "\n\n  tip: a similar value exists: '" ^ s ^ "'"
+  | [] -> ""
+
 let err_invalid_value a v =
   let possible =
     match a.possible_values with
@@ -661,27 +905,57 @@ let err_invalid_value a v =
     | vs -> "\n  [possible values: " ^ String.concat ", " vs ^ "]"
   in
   Error
-    (Printf.sprintf "error: invalid value '%s' for '%s'%s\n\n\
-                     For more information, try '--help'.\n"
-       v (arg_display a) possible)
+    (Printf.sprintf
+       "error: invalid value '%s' for '%s'%s%s\n\nFor more \
+        information, try '--help'.\n"
+       v (arg_display a) possible
+       (similar_value_tip a.possible_values v))
 
+(* Positional form: display is [NAME] when optional, <NAME> when
+   required (clap names the positional as it appears in usage). *)
+let err_invalid_positional_value p v =
+  Error
+    (Printf.sprintf
+       "error: invalid value '%s' for '%s'\n  [possible values: \
+        %s]%s\n\nFor more information, try '--help'.\n"
+       v (positional_usage p)
+       (String.concat ", " p.ppossible_values)
+       (similar_value_tip p.ppossible_values v))
+
+let smart_error_footer ?extra cmd =
+  "\n\n" ^ smart_usage_line ?extra cmd
+  ^ "\n\nFor more information, try '--help'.\n"
+
+(* Conflict: [a] is the argument that appeared first in argv,
+   [b] the later one (clap's subject order); smart usage names
+   the subject. *)
 let err_conflict cmd a b =
   Error
     (Printf.sprintf "error: the argument '%s' cannot be used with '%s'%s"
-       (arg_display a) (arg_display b) (error_footer cmd))
+       (arg_display a) (arg_display b)
+       (smart_error_footer ~extra:[ arg_display a ] cmd))
 
-let err_required cmd displays =
+(* Smart usage order: required args in declaration order, then
+   the missing displays, then already-present args/positionals
+   the caller names, then required positionals. *)
+let err_required ?(present = []) cmd displays =
+  let required_displays =
+    List.filter_map
+      (fun a -> if a.required then Some (arg_display a) else None)
+      cmd.args
+  in
   Error
     (Printf.sprintf
        "error: the following required arguments were not provided:\n%s%s"
        (String.concat "\n" (List.map (fun d -> "  " ^ d) displays))
-       (error_footer cmd))
+       (smart_error_footer
+          ~extra:(required_displays @ displays @ present)
+          cmd))
 
 let err_multiple cmd a =
   Error
     (Printf.sprintf
-       "error: the argument '%s' was provided more than once, but cannot be \
-        used multiple times%s"
+       "error: the argument '%s' cannot be used multiple times%s"
        (arg_display a) (error_footer cmd))
 
 (* clap num_args = N shortfall: values are consumed greedily, so a
@@ -1372,13 +1646,19 @@ let parse root argv =
             (fun o -> not (List.mem o.arg_id a.overrides_with))
             !occurrences;
       (match a.kind with
-      | Value ->
-          if List.exists (fun o -> o.arg_id = a.id) !occurrences then
-            raise_err (err_multiple cmd a)
-      | Flag | Append | Multi | Fixed_values _ -> ());
+      | Value | Flag ->
+          if
+            List.exists (fun o -> o.arg_id = a.id) !occurrences
+            && not (List.mem a.id a.overrides_with)
+          then raise_err (err_multiple cmd a)
+      | Append | Multi | Fixed_values _ -> ());
       occurrences := !occurrences @ [ { arg_id = a.id; values } ]
     in
     let check_value a v =
+      (* clap NonEmptyStringValueParser: an empty value is
+         reported as no value supplied (queue --message ''). *)
+      if a.value_parser = Non_empty_string && v = "" then
+        raise_err (err_missing_value a);
       let v =
         match a.possible_values with
         | [] -> v
@@ -1420,21 +1700,8 @@ let parse root argv =
                   with
                   | Some canonical -> canonical
                   | None ->
-                      raise_err
-                        (Error
-                           (Printf.sprintf
-                              "error: invalid value '%s' for '<%s>'\n  \
-                               [possible values: %s]\n\nFor more \
-                               information, try '--help'.\n"
-                              v p.pvalue_name (String.concat ", " vs)))
-                else
-                  raise_err
-                    (Error
-                       (Printf.sprintf
-                          "error: invalid value '%s' for '<%s>'\n  [possible \
-                           values: %s]\n\nFor more information, try \
-                           '--help'.\n"
-                          v p.pvalue_name (String.concat ", " vs)))
+                      raise_err (err_invalid_positional_value p v)
+                else raise_err (err_invalid_positional_value p v)
           in
           let v =
             match validate_value p.pvalue_parser v with
@@ -1443,9 +1710,9 @@ let parse root argv =
                 raise_err
                   (Error
                      (Printf.sprintf
-                        "error: invalid value '%s' for '<%s>': %s\n\nFor \
+                        "error: invalid value '%s' for '%s': %s\n\nFor \
                          more information, try '--help'.\n"
-                        v p.pvalue_name reason))
+                        v (positional_usage p) reason))
           in
           positionals := (p.pid, [ v ]) :: !positionals;
           incr seen_positional
@@ -1555,31 +1822,38 @@ let parse root argv =
                                 (List.filter (fun a -> a.global_) available)
                               cmd))
                   | name :: deeper -> (
-                      match find_sub name with
-                      | Some sub ->
-                          let rec descend c = function
-                            | [] ->
-                                raise_err
-                                  (Help
-                                     (render_help ~long:true
-                                        ~globals:
-                                          (List.filter
-                                             (fun a -> a.global_)
-                                             available)
-                                        c))
-                            | n :: tl -> (
-                                match
-                                  List.find_opt
-                                    (fun s -> s.name = n || s.alias = Some n)
-                                    c.subcommands
-                                with
-                                | Some s -> descend s tl
-                                | None ->
-                                    raise_err
-                                      (err_unrecognized_subcommand c n))
-                          in
-                          descend sub deeper
-                      | None -> raise_err (err_unrecognized_subcommand cmd name)))
+                      if name = "help" && deeper = [] then
+                        raise_err (Help (render_help_help cmd))
+                      else
+                        match find_sub name with
+                        | Some sub ->
+                            let rec descend c = function
+                              | [] ->
+                                  raise_err
+                                    (Help
+                                       (render_help ~long:true
+                                          ~globals:
+                                            (List.filter
+                                               (fun a -> a.global_)
+                                               available)
+                                          c))
+                              | [ "help" ] ->
+                                  raise_err (Help (render_help_help c))
+                              | n :: tl -> (
+                                  match
+                                    List.find_opt
+                                      (fun s ->
+                                        s.name = n || s.alias = Some n)
+                                      c.subcommands
+                                  with
+                                  | Some s -> descend s tl
+                                  | None ->
+                                      raise_err
+                                        (err_unrecognized_subcommand c n))
+                            in
+                            descend sub deeper
+                        | None ->
+                            raise_err (err_unrecognized_subcommand cmd name)))
                 else if
                   cmd.subcommands <> [] && (not cmd.positional_fallback)
                   && !seen_positional = 0
@@ -1912,6 +2186,40 @@ let parse root argv =
     in
     let present_ids = inherited_ids @ List.map (fun o -> o.arg_id) occurrences in
     let is_present id = List.mem id present_ids in
+    let present_index id =
+      let rec go i = function
+        | [] -> max_int
+        | x :: tl -> if x = id then i else go (i + 1) tl
+      in
+      go 0 present_ids
+    in
+    (* Displays of this command's own present args (argv order)
+       and present positionals, for smart usage. *)
+    let present_displays =
+      List.filter_map
+        (fun o ->
+          match List.find_opt (fun a -> a.id = o.arg_id) cmd.args with
+          | Some a -> Some (arg_display a)
+          | None -> None)
+        occurrences
+      @ List.filter_map
+          (fun p ->
+            if List.mem_assoc p.pid positional_values then
+              Some (positional_usage p)
+            else None)
+          cmd.positionals
+    in
+    let group_display members =
+      let display_of_id id =
+        match List.find_opt (fun a -> a.id = id) available with
+        | Some a -> arg_display a
+        | None -> (
+            match List.find_opt (fun p -> p.pid = id) cmd.positionals with
+            | Some p -> p.pvalue_name
+            | None -> id)
+      in
+      "<" ^ String.concat "|" (List.map display_of_id members) ^ ">"
+    in
     List.iter
       (fun a ->
         if is_present a.id || a.requires_if <> [] then (
@@ -1920,7 +2228,11 @@ let parse root argv =
               (fun other_id ->
                 if is_present other_id then
                   match List.find_opt (fun x -> x.id = other_id) available with
-                  | Some b -> raise_err (err_conflict cmd a b)
+                  | Some b ->
+                      (* clap subject = first in argv *)
+                      if present_index a.id <= present_index b.id then
+                        raise_err (err_conflict cmd a b)
+                      else raise_err (err_conflict cmd b a)
                   | None -> ())
               a.conflicts_with;
           let requirement_met r =
@@ -1959,12 +2271,33 @@ let parse root argv =
           in
           if missing <> [] then
             raise_err
-              (err_required cmd
+              (err_required ~present:present_displays cmd
                  (List.map
                     (fun r ->
-                      match List.find_opt (fun x -> x.id = r) available with
-                      | Some b -> arg_display b
-                      | None -> r)
+                      (* a requirement on a member of an unsatisfied
+                         required group is reported as the group
+                         (mcp add --bearer-token-env-var requires
+                         url, reported as <COMMAND|--url <URL>>) *)
+                      match
+                        List.find_opt
+                          (fun (_, members, required, _) ->
+                            required && List.mem r members
+                            && not
+                                 (List.exists
+                                    (fun m ->
+                                      is_present m
+                                      || List.mem_assoc m
+                                           positional_values)
+                                    members))
+                          cmd.arg_groups
+                      with
+                      | Some (_, members, _, _) -> group_display members
+                      | None -> (
+                          match
+                            List.find_opt (fun x -> x.id = r) available
+                          with
+                          | Some b -> arg_display b
+                          | None -> r))
                     missing))))
       cmd.args;
     (* positional conflicts (clap mut_arg conflicts_with, e.g. resume/fork
@@ -2005,34 +2338,38 @@ let parse root argv =
             && not (List.exists is_present a.required_unless))
           cmd.args
       in
-      if missing_args <> [] || missing_pos <> [] || missing_unless <> [] then
+      let member_present id =
+        is_present id || List.mem_assoc id positional_values
+      in
+      let missing_groups =
+        List.filter_map
+          (fun (_, members, required, _) ->
+            if required && not (List.exists member_present members)
+            then Some (group_display members)
+            else None)
+          cmd.arg_groups
+      in
+      let missing_displays =
+        missing_groups
+        @ List.map arg_display (missing_args @ missing_unless)
+        @ List.map positional_usage missing_pos
+      in
+      if missing_displays <> [] then
         raise_err
-          (err_required cmd
-             (List.map arg_display (missing_args @ missing_unless)
-             @ List.map (fun p -> "<" ^ p.pvalue_name ^ ">") missing_pos));
-      (* ArgGroup validation: required groups need a member present;
-         non-multiple groups reject two distinct members.  Members may
-         be args or positionals (mcp add transport: command | url). *)
+          (err_required ~present:present_displays cmd missing_displays);
+      (* ArgGroup non-multiple validation: two distinct members
+         present is a conflict. *)
       let display_of_id id =
         match List.find_opt (fun a -> a.id = id) available with
         | Some a -> arg_display a
         | None -> (
             match List.find_opt (fun p -> p.pid = id) cmd.positionals with
-            | Some p ->
-                "<" ^ p.pvalue_name ^ ">"
-                ^ if p.ptrailing_var_arg then "..." else ""
+            | Some p -> positional_usage p
             | None -> id)
       in
-      let member_present id =
-        is_present id || List.mem_assoc id positional_values
-      in
       List.iter
-        (fun (_name, members, required, multiple) ->
+        (fun (_name, members, _required, multiple) ->
           let present = List.filter member_present members in
-          if required && present = [] then
-            raise_err
-              (err_required cmd
-                 [ "<" ^ String.concat "|" (List.map display_of_id members) ^ ">" ]);
           if (not multiple) && List.length present > 1 then
             raise_err
               (Error

@@ -176,7 +176,7 @@ let () =
   expect_error "unknown short" [ "exec"; "-x" ]
     "error: unexpected argument '-x' found";
   expect_error "repeated model" [ "exec"; "-m"; "a"; "-m"; "b" ]
-    "was provided more than once";
+    "cannot be used multiple times";
   expect_error "completion bad shell" [ "completion"; "tcsh" ]
     "invalid value 'tcsh'";
 
@@ -460,7 +460,8 @@ let () =
   expect_error "profile v2 name" [ "--profile"; "a/b" ]
     "invalid --profile value `a/b`; pass a plain name such as `work`";
   expect_error "queue empty message"
-    [ "queue"; "--thread"; "t"; "--message"; "" ] "value cannot be empty";
+    [ "queue"; "--thread"; "t"; "--message"; "" ]
+    "a value is required for '--message <TEXT>' but none was supplied";
   expect_error "migrate thread uuid" [ "migrate-rollouts"; "--thread"; "nope" ]
     "invalid length: expected length 32 for simple format, found 4";
   expect_error "migrate mib range"
@@ -1095,6 +1096,121 @@ let () =
        .Root_interpreter.gv_class
      = Root_interpreter.Diff_exit_code);
 
+  (* differential fix round 1 (T3 cli): help ordering/layout,
+     usage shapes, error wording, subcommand driver arms. *)
+  let index_of hay needle =
+    let n = String.length needle and h = String.length hay in
+    let rec go i =
+      if i + n > h then -1
+      else if String.sub hay i n = needle then i
+      else go (i + 1)
+    in
+    go 0
+  in
+  (match parse [ "doctor"; "--help" ] with
+  | Help text ->
+      check "doctor help global interleave"
+        (index_of text "--config" < index_of text "--enable"
+        && index_of text "--enable" < index_of text "--json"
+        && index_of text "--json" < index_of text "--disable")
+  | _ -> check "doctor --help is Help" false);
+  (match parse [ "mcp"; "add"; "-h" ] with
+  | Help text ->
+      check "mcp add -h no crash, env before enable"
+        (index_of text "--env <KEY=VALUE>" < index_of text "--enable"
+        && index_of text "--enable" < index_of text "\n      --url <URL>"
+        && index_of text "--bearer-token-env-var"
+           < index_of text "--disable")
+  | _ -> check "mcp add -h is Help" false);
+  (match parse [ "sandbox"; "-h" ] with
+  | Help text ->
+      check "sandbox -h no crash"
+        (contains text "Usage: codex sandbox [OPTIONS] [COMMAND]...")
+  | _ -> check "sandbox -h is Help" false);
+  (match parse [ "help"; "help" ] with
+  | Help text ->
+      check "help help page"
+        (contains text "Usage: codex help [COMMAND]...")
+  | _ -> check "help help is Help" false);
+  (match parse [ "mcp"; "list"; "-h" ] with
+  | Help text ->
+      check "short help two-column"
+        (contains text "--json                Output")
+  | _ -> check "mcp list -h is Help" false);
+  expect_error "queue missing smart usage" [ "queue" ]
+    "Usage: codex queue --thread <THREAD> --message <TEXT>";
+  expect_error "execpolicy missing smart usage"
+    [ "execpolicy"; "check" ]
+    "Usage: codex execpolicy check --rules <PATH> <COMMAND>...";
+  expect_error "mcp add missing group+name" [ "mcp"; "add" ]
+    "<COMMAND|--url <URL>>\n  <NAME>";
+  expect_error "completion invalid shell tip" [ "completion"; "tcsh" ]
+    "invalid value 'tcsh' for '[SHELL]'";
+  expect_error "completion invalid shell similar"
+    [ "completion"; "tcsh" ] "tip: a similar value exists: 'zsh'";
+  expect_error "sandbox invalid similar tip"
+    [ "--sandbox"; "read-onlyy" ]
+    "tip: a similar value exists: 'read-only'";
+  expect_error "conflict subject first in argv"
+    [
+      "--ask-for-approval";
+      "never";
+      "--dangerously-bypass-approvals-and-sandbox";
+    ]
+    "the argument '--ask-for-approval <APPROVAL_POLICY>' cannot be used \
+     with '--dangerously-bypass-approvals-and-sandbox'";
+  expect_error "conflict smart usage"
+    [ "app-server"; "--stdio"; "--listen"; "ws://127.0.0.1:0" ]
+    "Usage: codex app-server --stdio";
+  expect_error "flag multiple times" [ "doctor"; "--json"; "--json" ]
+    "the argument '--json' cannot be used multiple times";
+  expect_error "value multiple times" [ "--model"; "a"; "--model"; "b" ]
+    "the argument '--model <MODEL>' cannot be used multiple times";
+  expect_error "nested unknown subcommand usage" [ "mcp"; "nosuch" ]
+    "Usage: codex mcp [OPTIONS] <COMMAND>";
+  (match
+     Subcommand_driver.run Subcommand_driver.default_effects ~os:"linux"
+       (expect_parsed "sandbox uninstall parse"
+          [ "sandbox"; "uninstall" ])
+   with
+  | Subcommand_driver.Ran outcome ->
+      check "sandbox uninstall windows-only"
+        (outcome.exit_code = 1
+        && contains outcome.stderr "only supported on Windows")
+  | Not_cli_owned -> check "sandbox uninstall driver" false);
+  (match
+     Subcommand_driver.run Subcommand_driver.default_effects ~os:"linux"
+       (expect_parsed "update parse" [ "update" ])
+   with
+  | Subcommand_driver.Ran outcome ->
+      check "update unknown install refusal"
+        (outcome.exit_code = 1
+        && contains outcome.stderr "Could not detect")
+  | Not_cli_owned -> check "update driver" false);
+  (match
+     Subcommand_driver.run
+       {
+         Subcommand_driver.default_effects with
+         auth_status = (fun () -> Ok `Not_logged_in);
+       }
+       ~os:"linux"
+       (expect_parsed "login status parse" [ "login"; "status" ])
+   with
+  | Subcommand_driver.Ran outcome ->
+      check "login status not logged in"
+        (outcome.exit_code = 1 && outcome.stderr = "Not logged in\n")
+  | Not_cli_owned -> check "login status driver" false);
+  let plan =
+    Subcommand_driver.exec_startup_plan ~prompt:(Some "hello")
+      ~stdin_is_terminal:false ~stdin_content:""
+      ~skip_git_repo_check:false ~dangerously_bypass:false
+      ~in_git_repo:false
+  in
+  check "exec startup stdin notice before trust"
+    (plan.notices <> [] && plan.trust_error <> None
+    && plan.prompt_error = None);
+
+
   (* round-13: executable root, daemon/remote-control entry,
      TLS record/X.509/HKDF, miniz flushing + byte goldens.
      Added under the no-debug hard rule; not run this round. *)
@@ -1333,6 +1449,7 @@ let () =
   check "snap goldens 27 files" (Snapshot_tests_handoff.snap_golden_count = 27);
   check "integration tests 288"
     (Snapshot_tests_handoff.integration_test_count = 288);
+
 
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1
