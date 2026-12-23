@@ -24,4 +24,20 @@ let () =
   | Some ("1" | "true" | "yes"), None ->
       print_string
         "(-ccopt -static-pie -ccopt -fuse-ld=lld -ccopt -Wl,-z,norelro)"
-  | _ -> print_string "()"
+  | _ ->
+      (* Same size levers as bin/link_flags.ml for the CI
+         release builds: Windows exclude-all-symbols, macOS
+         dead-strip, Linux no-export-dynamic. *)
+      let enabled name =
+        match Sys.getenv_opt name with
+        | Some ("1" | "true" | "yes") -> true
+        | _ -> false
+      in
+      let flags = ref [] in
+      if enabled "OCC_EXCLUDE_ALL_SYMBOLS" then
+        flags := "-ccopt -Wl,--exclude-all-symbols" :: !flags;
+      if enabled "OCC_DEAD_STRIP" then
+        flags := "-ccopt -Wl,-dead_strip" :: !flags;
+      if enabled "OCC_NO_EXPORT_DYNAMIC" then
+        flags := "-ccopt -Wl,--no-export-dynamic" :: !flags;
+      Printf.printf "(%s)" (String.concat " " (List.rev !flags))

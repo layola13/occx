@@ -13,7 +13,9 @@
   (env_var OCC_NO_PIE)
   (env_var OCC_NO_EXPORT_DYNAMIC)
   (env_var OCC_STATIC)
-  (env_var OCC_ENTRY_OBJ))
+  (env_var OCC_ENTRY_OBJ)
+  (env_var OCC_EXCLUDE_ALL_SYMBOLS)
+  (env_var OCC_DEAD_STRIP))
  (action
   (with-stdout-to
    link_flags.sexp

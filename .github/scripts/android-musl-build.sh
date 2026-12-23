@@ -53,10 +53,10 @@ cp _build/default/sqrequest/sqrequest.exe stage-musl/opencode/bin/sqrequest
 cp sqlite3-static stage-musl/opencode/bin/sqlite3
 cp zstd-static stage-musl/opencode/bin/zstd
 cp /etc/ssl/certs/ca-certificates.crt stage-musl/opencode/bin/ca-certificates.crt
-strip stage-musl/opencode/bin/opencode-fast \
+strip --strip-all stage-musl/opencode/bin/opencode-fast \
       stage-musl/opencode/bin/sqrequest \
       stage-musl/opencode/bin/sqlite3 \
-      stage-musl/opencode/bin/zstd || true
+      stage-musl/opencode/bin/zstd
 for b in stage-musl/opencode/bin/opencode-fast stage-musl/opencode/bin/sqrequest stage-musl/opencode/bin/sqlite3 stage-musl/opencode/bin/zstd; do
   file "$b"
   readelf -h "$b" | grep Type
@@ -169,7 +169,6 @@ echo "Installed (no pkg needed). Run: opencode"
 EOF
 chmod +x stage-musl/opencode/opencode stage-musl/opencode/install.sh
 cp docs/ANDROID.md stage-musl/opencode/README-ANDROID.md
-tar -czf opencode-fast-android-termux-musl-arm64.tar.gz \
-  -C stage-musl opencode
+tar -cf - -C stage-musl opencode | gzip -9 > opencode-fast-android-termux-musl-arm64.tar.gz
 ls -lh opencode-fast-android-termux-musl-arm64.tar.gz
 tar tzf opencode-fast-android-termux-musl-arm64.tar.gz

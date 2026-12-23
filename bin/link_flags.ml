@@ -68,6 +68,17 @@ let () =
           :: !flags
     | _ -> ()
   end;
+  (* OCC_EXCLUDE_ALL_SYMBOLS=1 (Windows/mingw CI): mingw ld
+     exports every global symbol by default, bloating the exe
+     export table like ELF -E; the app exports nothing (plugins
+     are out-of-process), so exclude all. *)
+  if enabled "OCC_EXCLUDE_ALL_SYMBOLS" then
+    flags := "-ccopt -Wl,--exclude-all-symbols" :: !flags;
+  (* OCC_DEAD_STRIP=1 (macOS CI): ld64 dead-strip unreferenced
+     sections; Mach-O has no export-dynamic equivalent to drop,
+     this plus strip -x -S is the size lever there. *)
+  if enabled "OCC_DEAD_STRIP" then
+    flags := "-ccopt -Wl,-dead_strip" :: !flags;
   if enabled "OCC_NO_EXPORT_DYNAMIC" then
     flags :=
       "-ccopt -Wl,--no-export-dynamic -ccopt -Wl,--no-as-needed \

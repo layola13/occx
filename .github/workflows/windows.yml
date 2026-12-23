@@ -17,7 +17,13 @@ jobs:
       # build on Windows/mingw); only its pure-OCaml uutf dependency
       # comes from opam.
       - run: opam install . --deps-only -y
-      - run: opam exec -- dune build bin/main.exe sqrequest/sqrequest.exe
+      # Release size口径 (0.1.189): release profile +
+      # exclude-all-symbols (mingw export table), staged exes
+      # stripped in the fetch step before the gate.
+      - name: Build (release, size-trimmed)
+        env:
+          OCC_EXCLUDE_ALL_SYMBOLS: '1'
+        run: opam exec -- dune build --profile release bin/main.exe sqrequest/sqrequest.exe test/test_spawn.exe test/test_win_tui.exe
       - run: ./_build/default/bin/main.exe --version
       - run: ./_build/default/bin/main.exe --help
       # test_spawn writes step markers to test_spawn-diag.log as
@@ -25,14 +31,14 @@ jobs:
       # crash in the ConPTY/spawn stubs still names its block.
       - shell: pwsh
         run: |
-          opam exec -- dune exec test/test_spawn.exe
+          ./_build/default/test/test_spawn.exe
           $code = $LASTEXITCODE
           if ($code -ne 0) {
             Write-Host "--- test_spawn-diag.log ---"
             Get-Content test_spawn-diag.log -ErrorAction SilentlyContinue
             exit $code
           }
-      - run: opam exec -- dune exec test/test_win_tui.exe
+      - run: ./_build/default/test/test_win_tui.exe
       # Dependencies ship inside the zip (easiest for users: no
       # winget/choco install, no PATH setup). sqlite3.exe is
       # required (session DB), zstd.exe optional (compression
@@ -58,6 +64,20 @@ jobs:
             Sort-Object Length -Descending | Select-Object -First 1 -ExpandProperty FullName
           if ($zstd) { Copy-Item $zstd stage/zstd.exe }
           Copy-Item docs/WINDOWS.md stage/README-WINDOWS.md
+          # Strip staged exes (188 shipped unstripped symtab).
+          # mingw strip ships with the opam mingw toolchain.
+          $strip = Get-ChildItem "$env:LOCALAPPDATA\opam","$env:USERPROFILE\.opam" -Recurse -Filter "*strip*.exe" -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match '^(x86_64-w64-mingw32-)?strip\.exe$' } |
+            Select-Object -First 1 -ExpandProperty FullName
+          if (-not $strip) { $c = Get-Command strip -ErrorAction SilentlyContinue; if ($c) { $strip = $c.Source } }
+          if (-not $strip) { throw "mingw strip not found; release must ship stripped" }
+          Write-Host "strip: $strip"
+          Get-ChildItem stage/*.exe | ForEach-Object {
+            $before = $_.Length
+            & $strip --strip-all $_.FullName
+            if ($LASTEXITCODE -ne 0) { throw "strip failed $($_.Name)" }
+            Write-Host "strip $($_.Name): $before -> $((Get-Item $_.FullName).Length)"
+          }
           Get-ChildItem stage
       # Real-test gate BEFORE packaging: staged exe in an isolated
       # profile must (1) run hi against a local mock and get the
@@ -73,7 +93,7 @@ jobs:
       - name: Package
         shell: pwsh
         run: |
-          Compress-Archive -Path stage/* -DestinationPath special-opencode-fast-windows-x64.zip
+          Compress-Archive -Path stage/* -DestinationPath special-opencode-fast-windows-x64.zip -CompressionLevel Optimal
           Get-ChildItem stage
       - uses: actions/upload-artifact@v4
         with:
