@@ -1933,3 +1933,136 @@ otel/src/config.rs into codex_provider_r14.ml
 and header name aligned; the value lives only in code and is
 not repeated here. This supersedes the earlier
 not-transcribed notes for that one constant.
+
+## Eighteenth pass (2026-12-23, round-16 dispatch long tail)
+
+New modules codex_provider_r16.ml (1,880 lines) +
+codex_provider_r16b.ml (1,118 lines) + dune registration; both
+new files rechecked <= 2000 lines, pre-existing over-cap files
+untouched. No network/login/dialogue verification per hard
+instruction; only `dune build -j 2 --build-dir
+~/.cache/occx-provider-r16 occx/lib/provider/` sanity (passed;
+TMPDIR redirected under ~/.cache; apt OCaml/dune toolchain had
+vanished from the image layer and was restored offline from
+the local apt cache, no network). STUB markers 0. Reuse:
+sqrequest engine 100% via Codex_transport / Codex_root_wiring
+/ Codex_longtail senders unchanged; Codex_json and the r15
+pb_* protobuf core executed/extended, r12-r15 precision
+surfaces aggregated in r16_stack. Embedded upstream constants
+copied 1:1 (public gateway origin, header names, endpoints,
+protocol strings). Statsig client key: verified already
+transcribed verbatim in codex_provider_r14.ml against
+upstream otel/src/config.rs (equality checked programmatically;
+the value lives only in code and is not repeated here or in
+any report/log).
+
+- Cloud gRPC protobuf wire bodies (cloud-client wire/
+  history_wire/turns_wire/item_wire/transcript_wire/
+  activation_wire): prost decode core (varint 10-byte overflow
+  rule, non-canonical acceptance, key/wire-type validation,
+  group skipping, raw field slices preserving unknown fields),
+  presence regimes split (proto3 plain defaults omitted vs
+  prost optional Some(default) encoded vs oneof always
+  encoded), singular last-wins / repeated accumulate / oneof
+  replace, btree-map sorted deduped entries, full field-tag
+  registry for all six wire files with uniqueness/reserved-band
+  invariant, skip_debug redaction list, request builders
+  (thread/name/feedback/turns/items/interrupt/update-config/
+  add-request with additional-context map, nullable service
+  tier, user-input/image oneofs), response extraction
+  (feedback id, thread name id=14/name=17, snapshot, attach
+  oneof last-wins raw payloads, history page rows/cursors,
+  item entry, item variant 1..19, string lists), transcript
+  notification two-pass selection (tags 1..=89 length-delimited
+  enforced, repeated selected tag keeps earliest start, later
+  variant replaces, out-of-schema fields inert) + merge
+  payloads, envelope/turn decode, activation oneof
+  classification (thread status/sandbox/nullable string),
+  RawResponseCodec whole-buffer decode.
+- TCP tunnel live body (tcp-tunnel lib/transport/ssh/tcp/
+  websocket/http2): Args clap constraints, SetupError wording,
+  ConnectBlocked classification (405/501 or 403+Zscaler server
+  only), ProxyTarget parse order + trusted-origin gate,
+  CONNECT authority request with authorization replacement,
+  native-roots TLS plan, QUIC config (early data off, h3 ALPN,
+  Linux segmentation-offload off, idle 30s/keep-alive 10s),
+  per-mode ALPN, Connection::ready verdicts, h2 handshake
+  settings-admission gate before credentials, h3 peer race
+  (5s/attempt, family-matched bind), open race executor over
+  injected dialers (10s bound, system-proxy suppresses QUIC
+  and head start, 250ms QUIC head start, biased admission
+  race, Rejected/UpgradeRejected final, ConnectBlocked
+  WebSocket retry owned by the TCP attempt in Auto only,
+  Timeout never falls through, request polled only after
+  gateway TLS verification), address race certificate verdict
+  precedence, proxy-through scheme/ALPN-clearing rules,
+  WebSocket admit (native OAuth gate, wss upgrade URL,
+  subprotocol, 64KiB caps, status-preserving rejection),
+  relay state machines (WS empty-binary half-close, duplicate
+  EOF / data-after-EOF errors, close-code rule; h2 capacity
+  split + flow-control release; h3 chunk drain), SSH
+  destination (legacy IPv4/token-file vs native environment-id
+  1..=256 charset, portals headers, default port 22), OAuth
+  bearer charset/padding/length gate, one-use token file order
+  (open/metadata/private-mode/remove/read), stdin reader plan,
+  safe error surface (status only, blocked collapses).
+- OTEL trace websocket bridge (otel-trace-websocket lib):
+  ws://IP:PORT parse with upstream error wording (hostname
+  refused), dual bind order + error contexts, exporter
+  endpoint, Origin-header 403 middleware, OTLP batch receive
+  always 200 {}, broadcast ring 1024 with lag accounting,
+  4MiB frame/message caps, stream loop step decisions,
+  wait_for_failure contexts, drop-aborts-without-drain.
+- Attachment store (attachment-store lib): prepared-image
+  info/color variants, upload content/request Debug redaction,
+  resolve TTL contract, metadata serde shape (skip-None,
+  kind-tagged format_specific) + Debug file_url redaction,
+  UploadResult externally-tagged serde, error kinds, trait
+  defaults (prepared delegates, is_resolvable retain-all with
+  confirmed-missing-only false), InlineAttachmentStore body
+  with verbatim NotFound wording, store contract invariants.
+- Diagnostics (diagnostics lib): gauge register-on-first-
+  increment, saturating decrement without registration, guard
+  lifetime, snapshot name-sorted, Linux /proc/self/statm
+  resident body executed for real (field 2 x page size,
+  saturating), macOS/Windows/other platform arms.
+- Direct tool timing (direct-tool-timing lib/recorder/
+  runtime): batch pending/latest-finisher (tie keeps earlier),
+  duplicate call-id attribution invalidation, prefix Tools
+  extension, user-wait > auto-review > tools precedence,
+  identity-keyed finish/blocking guards (seal order, saturating
+  user waits, drop-after-finish inert), snapshot cutoff rule,
+  turn owner weak-upgrade rule, runtime gate dependency
+  (Parallel->writer, Exclusive->latest, ended-after-start
+  join, finish-before-lock-release drop order).
+- bin/main root wiring semantics, provider side: 14-step
+  adoption trace binding r16 surfaces into the r12-r15 plans
+  with forbidden shortcuts, trace validator (unknown/
+  duplicate/out-of-order/missing), equal-derivation reuse vs
+  replace-and-drain. bin/main untouched.
+- Crate goldens registry extension measured at 52baeae:
+  cloud-client/tcp-tunnel/otel-trace-websocket/
+  attachment-store/diagnostics/direct-tool-timing/connectors
+  (70 .rs, 18 test files, 18,961 lines, 0 .snap); differing
+  goldens never auto-accepted.
+- Precision corners V: 42 checks (optional/oneof presence,
+  negative int32 varint, varint overflow/non-canonical, tag/
+  wire validation, raw unknown preservation, last-wins, btree
+  ordering, attach/notification selection, registry invariant,
+  tunnel rejection/env-id/bearer/token-file/ALPN/relay/safe-
+  error, trace URL/broadcast lag/origin, attachment serde/
+  retention, gauge/statm, batch tie, duplicate-id, precedence,
+  finish-once, gate dependency, root trace, goldens totals,
+  statsig header presence); precision_r16_report aggregates,
+  r16_stack binds r12-r16.
+
+Remaining long tail: integrator adoption of the root plans in
+bin/main (checklists supplied; root files integrator-owned),
+sqrequest engine speaking the four capabilities, zstd
+sequence+Huffman activation after differential testing
+resumes, OTLP/cloud protobuf byte-exact differential vs the
+external SDKs, statsig SDK internals (external crate, boundary
+transcribed), QUIC/HTTP3 and native media/platform stacks
+executing only in their engines/helpers/OSes, connectors
+runtime persistence bodies, live registration and all online
+behaviour unverified per hard instruction.
