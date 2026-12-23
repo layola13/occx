@@ -103,7 +103,11 @@
   codex_unicode_property_ranges_body
   codex_regex_unicode_syntax_body
   codex_effect_wiring_plan_body
-  codex_differential_scan_effects_regex_body)
+  codex_differential_scan_effects_regex_body
+  codex_sqlite_state_runtime
+  codex_v8_isolate_runtime
+  codex_process_spawn_socket_runtime
+  codex_differential_scan_sqlite_v8_spawn)
  (libraries unix)
  (foreign_stubs
   (language c)

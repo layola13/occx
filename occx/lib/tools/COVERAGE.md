@@ -1,5 +1,108 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Sqlite/V8/spawn-socket body round
+(2026-12-23, transcription only, no network/tests;
+minimum build sanity only): library 85,105 -> 87,165
+lines .ml (+2,060, four new modules, each <=2,000
+lines, max 844), STUB markers stay 0,
+`dune build -j 2 --build-dir
+~/.cache/occx-tools-sqlite-v8-spawn occx/lib/tools` OK
+(TMPDIR redirected).  Stock files over 2,000 lines
+left unchanged (apply_patch, tree-sitter grammar,
+exec).  Filename self-check: no serial/index/filler
+names; the only grep hit is the semantic
+codex_parallel_call_scheduler (scheduler, not sched
+filler); bm25/v8 proper names allowed.
+- codex_sqlite_state_runtime.ml (844): state
+  sqlite本体 beneath the goals pool -- SqliteConfig
+  equality (operational state excluded), validate_log_dir
+  sidecar conflicts verbatim, NFS probe caching/error
+  swallow + probe routing, runtime/reclamation/legacy
+  paths, open_runtime_db ordering + init-error shape,
+  in-memory/read-only/legacy-cleanup pool shapes,
+  quick_check claim-once + classify + 100ms/1000-ops
+  budget, corruption backup-rebuild gate, NFS migration
+  lock retry (100ms/5s) + path set + failure wordings,
+  private directory/file/ACL checks verbatim + private
+  pool policy (export/NFS/read), busy extended codes
+  (5/261/517/773) + retry delays, BEGIN IMMEDIATE +
+  RETURNING exposure, migrations ignore_missing +
+  line-ending checksum + recency 38->39 repair, embedded
+  migration inventories verbatim (state 64, logs 2,
+  goals 2, memory 2, queue 2, rollout_images 1,
+  thread_history 11 = 84), connection pragmas +
+  RequireDelete wording.
+- codex_v8_isolate_runtime.ml (510): rusty_v8 本体 semantics -- process-wide init-once (JIT mode
+  conflict wording verbatim, ensure accepts winner,
+  failed init replays), ICU 78 + sort-workaround flags
+  verbatim + jitless, platform(0,false), sandbox-enabled
+  assertion, spawn_runtime ordering + handle failure
+  wording, panic supervision, isolate lifecycle
+  (Started before evaluate), RuntimeState counters from
+  1, command loop microtask checkpoint + settled-promise
+  drop, pending frontier pause/resume/terminate,
+  result capture after getters + exit suppression,
+  termination through TryCatch, timer release, value
+  serialize paths + JS number precision + UTF-16 lossy,
+  content/image/audio wordings verbatim + scheme gate.
+- codex_process_spawn_socket_runtime.ml (384): live
+  spawn/socket本体 -- sandbox-type protocol mapping
+  (unreported vs none), ExecProcessEvent seq/retained
+  length (Failed unsequenced), event-log replay bounds
+  (count+bytes, oversize self-evict, subscribe atomicity,
+  lagged recovery via read), trait defaults (graceful
+  fallback, abandon_start, prewarm/network-policy
+  wordings verbatim, start-gate ordering), UDS private
+  directory exact-0700 repair + non-dir wording, stale
+  path unix/windows split, connect InvalidInput
+  canonicalize retry, peer-elevation gate, spawn/socket/
+  websocket effect step sequences + cancellation shapes.
+- codex_differential_scan_sqlite_v8_spawn.ml
+  (322): scan registry expansion, 42 new detailed
+  entries (combined 291); registration only.
+  ococ reuse: Codex_goals_sqlite_pool specs/policies/
+  delays, Codex_code_mode_v8 globals/timers,
+  Codex_spawn_socket_dial_body connector/dial steps,
+  Codex_differential_scan{,_diagnostics_policy,
+  _effects_regex}_body entry/detailed/combined reused
+  unchanged; no ocaml_opencode_lib link; ococ sqlite/
+  codemode/process opencode shapes not reused.  All 1:1
+  copied first, masking later; no credential values
+  anywhere (presence/shape only); upstream wordings
+  copied verbatim where known, rest registered.
+
+Registered long tail after this round: actual effect
+execution by owner lines against the 21-entry wiring
+registry (sqlite driver, rusty_v8 isolate, spawn/socket
+effects now bodied); tree-sitter table data extraction +
+node-types byte-verify; unicode/nucleo/regex table
+byte-verify; legacy_fields + migration inventory
+regeneration byte-verify; miniz_oxide byte-identity
+differential; regex/V8/sqlite precision gaps registered
+in-module (sqlx defaults, file_id encoding, corruption
+classification, double-conversion, broadcast lagged,
+windows peer check); byte-verify execution
+post-hard-rule (291-entry tools scan registry ready,
+filename-norm standing entry included).
+
+## Differential scan registry (sqlite/v8/spawn expansion)
+
+42 surfaces added in
+codex_differential_scan_sqlite_v8_spawn.ml
+(combined 291), each with concrete command, input and
+expected surface.  New surfaces: sqlite config
+equality, log-dir conflict, NFS probe/policy/paths,
+open ordering, pool shapes, quick_check, corruption
+gate, NFS migration lock/paths/wording, private
+checks/policy/ACL, busy codes/retry, begin-immediate,
+migrations ignore-missing/checksum/recency/inventory,
+connection pragmas, V8 init/flags/ensure/spawn/panic/
+lifecycle/loop/frontier/result/termination/value/
+utf16/image-gate, spawn event log/seq/receiver/backend
+gate/trait defaults, socket directory/stale/connect.
+Known deviations per entry in code.  No comparison
+executed (hard rule).
+
 Semantic rename + regex/effect long-tail round
 (2026-12-23, transcription only, no network/tests;
 minimum build sanity only): 45 files renamed
