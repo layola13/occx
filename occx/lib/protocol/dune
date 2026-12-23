@@ -9,7 +9,12 @@
   codex_approvals
   codex_protocol_types
   codex_openai_models
-  codex_rollout))
+  codex_rollout
+  codex_history
+  codex_rollout_fs
+  codex_state_migrations
+  codex_state_db
+  codex_protocol_extra))
 
 (executable
  (name codex_protocol_selfcheck)

@@ -9,9 +9,8 @@
    rollout/src/session_index.rs, codex-rs/message-history/src/lib.rs
    (history.jsonl).
    Images envelope (rollout/src/images.rs): lines may carry an "images"
-   field; preserved raw here. STUB: image externalization/hydration +
-   SQLite projection (rollout/src/state_db.rs, OCCX-009) + zstd
-   compression (rollout/src/compression.rs, OCCX-043). *)
+   field; preserved raw here. Round 2: zstd in Codex_rollout_fs,
+   SQLite projection in Codex_state_db. STUB: image DB externalization. *)
 
 module J = Codex_json
 module Ids = Codex_ids
@@ -724,8 +723,9 @@ let session_index_entry_of_json j =
   | Some id, Some thread_name, Some updated_at -> Ok { id; thread_name; updated_at }
   | _ -> Error "session_index_entry: missing fields"
 
-(* STUB: cross-process lock file protocol (session_index.rs
-   with_session_index_lock) - append is single write+flush here. *)
+(* Locked append: Codex_rollout_fs.append_thread_name_locked
+   (session_index.rs with_session_index_lock, round 2). This unlocked
+   append remains for single-process callers. *)
 let append_session_index_entry codex_home entry =
   mkdir_p codex_home;
   let path = session_index_path codex_home in
@@ -796,9 +796,7 @@ let append_history_entry codex_home session_id text =
   flush oc;
   close_out oc
 
-(* ---------- SQLite projection stub (OCCX-009) ---------- *)
-(* STUB: SQLite state projection (rollout/src/state_db.rs +
-   state crate state_5 schema/migrations/backfill). First pass is
-   JSONL-only; projection lands with OCCX-009. *)
+(* SQLite projection: Codex_state_db (round 2, OCCX-009 landed:
+   state_5 schema + 84 migrations + thread projection). *)
 let sqlite_projection_stub () =
-  Error "STUB: sqlite projection not implemented (OCCX-009, rollout/src/state_db.rs)"
+  Error "use Codex_state_db.reconcile_rollout (OCCX-009 landed round 2)"

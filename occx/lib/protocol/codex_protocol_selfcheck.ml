@@ -9,6 +9,10 @@ module Cfg = Codex_protocol.Codex_config_types
 module Models = Codex_protocol.Codex_models
 module Proto = Codex_protocol.Codex_protocol_types
 module Rollout = Codex_protocol.Codex_rollout
+module Hist = Codex_protocol.Codex_history
+module Fs = Codex_protocol.Codex_rollout_fs
+module State = Codex_protocol.Codex_state_db
+module Extra = Codex_protocol.Codex_protocol_extra
 
 let failures = ref 0
 
@@ -310,6 +314,71 @@ let () =
            | Error e -> check ("history entry: " ^ e) false)
        | Error e -> check ("history json: " ^ e) false)
    | _ -> check "history lines" false);
+
+  (* ---- round 2: history / rollout_fs / state / protocol_extra ---- *)
+  check "heartbeat kind" (Hist.heartbeat_content_kind = "user.heartbeat");
+  check "origin trigger" (Hist.user_input_origin_from_turn_trigger (Some "heartbeat") = Hist.Origin_heartbeat);
+  check "init spelling" (Hist.history_initialization_to_string Hist.Init_cold_resume = "cold_resume");
+  check "item ordinal" (Hist.item_ordinal_of_id "msg_42" = Some 42L);
+  check "legacy id no ordinal" (Hist.item_ordinal_of_id "legacy-id" = None);
+  check "legacy bare meta"
+    (match Hist.classify_legacy_line {|{"id":"x","cwd":"/tmp"}|} with Hist.Legacy_bare_session_meta _ -> true | _ -> false);
+  check "policy compaction_trigger dropped" (not (Fs.should_persist_response_item_type "compaction_trigger"));
+  check "policy message kept" (Fs.should_persist_response_item_type "message");
+  check "truncate marker"
+    (String.length (Fs.truncate_middle_with_marker (String.make 1000 'a') 100 Fs.persisted_command_output_truncation_marker) <= 100);
+  check "image ref" (Fs.is_rollout_image_reference "@codex-rollout-image:{\"id\":1}");
+  check "num format" (Extra.format_with_separators 1234567L = "1,234,567");
+  check "auth mode" (Extra.auth_mode_to_string Extra.Auth_chatgpt_auth_tokens = "chatgptAuthTokens");
+  check "non-inheritable" (Extra.is_non_inheritable_env_var "node_repl_auth_token");
+  check "sanitize git url"
+    (Extra.sanitize_git_url "https://user:pass@github.com/a/b.git" = "https://github.com/a/b.git");
+  check "protected metadata" (Extra.is_protected_metadata_name ".git");
+  (* zstd round-trip + materialize *)
+  let zpath = Filename.concat tmp "rollout-z.jsonl" in
+  Fs.write_file_bytes zpath "{\"a\":1}\n{\"b\":2}\n";
+  (match Fs.compress_rollout_file zpath with
+   | Ok comp ->
+       check "zstd compressed exists" (Sys.file_exists comp && not (Sys.file_exists zpath));
+       (match Fs.read_rollout_lines zpath with
+        | Ok lines -> check "zstd read lines" (List.length lines = 2)
+        | Error e -> check ("zstd read: " ^ e) false);
+       (match Fs.materialize_rollout_for_append zpath with
+        | Ok plain -> check "materialize" (Sys.file_exists plain)
+        | Error e -> check ("materialize: " ^ e) false)
+   | Error e -> check ("compress: " ^ e) false);
+  (* session_index lock + remove *)
+  Fs.append_thread_name_locked tmp thread_id "locked name";
+  check "locked index" (Rollout.find_thread_name_by_id tmp thread_id = Some "locked name");
+  Fs.remove_thread_name_entries tmp thread_id;
+  check "index removed" (Rollout.find_thread_name_by_id tmp thread_id = None);
+  (* sqlite migrations + projection (real sqlite3 CLI) *)
+  (match State.init_db ~codex_home:tmp State.Db_state with
+   | Ok db ->
+       check "state db migrated" (Sys.file_exists db);
+       (match State.query db [ "count(*)" ] "FROM _sqlx_migrations" with
+        | Ok ([ Some n ] :: _) ->
+            check "migration count 64" (n = "64")
+        | _ -> check "migration count" false);
+       (* idempotent re-run + newer-db tolerance *)
+       check "migrations idempotent"
+         (match State.run_migrations db State.Db_state with Ok () -> true | Error _ -> false);
+       (match State.reconcile_rollout ~codex_home:tmp path with
+        | Ok () ->
+            (match State.find_rollout_path_by_id ~codex_home:tmp thread_id with
+             | Ok (Some p) -> check "projection path" (p = path)
+             | _ -> check "projection path" false);
+            (match State.list_threads_db ~codex_home:tmp ~archived:false ~limit:10 with
+             | Ok rows -> check "list threads" (List.length rows >= 1)
+             | Error e -> check ("list threads: " ^ e) false)
+        | Error e -> check ("reconcile: " ^ e) false)
+   | Error e -> check ("init_db: " ^ e) false);
+  (match State.init_all ~codex_home:tmp with
+   | Ok paths -> check "all 6 runtime dbs migrated" (List.length paths = 6)
+   | Error e -> check ("init_all: " ^ e) false);
+  (match State.init_db ~codex_home:tmp State.Db_goals with
+   | Ok _ -> check "goals db migrated" true
+   | Error e -> check ("goals db: " ^ e) false);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1
