@@ -2168,17 +2168,35 @@ let entry_of_json json =
       Some { Tui_input.text; mode; pasted; mentions; files }
   | _ -> None
 
+(* jsonl.rs parse_history: parse from the end, keeping at most
+   MAX_HISTORY_ENTRIES (50) valid entries within MAX_HISTORY_BYTES
+   (16 MiB) of line bytes; the newest valid entry always stays,
+   and the first older entry that would push the cumulative line
+   bytes past the budget ends the scan (older smaller entries do
+   not come back). Invalid lines count for neither limit. *)
+let max_history_bytes = 16 lsl 20
+
 let parse_history text =
-  let entries =
-    String.split_on_char '\n' text
-    |> List.filter (fun line -> line <> "")
-    |> List.filter_map (fun line ->
-           match Json.parse line with
-           | Ok json -> entry_of_json json
-           | Error _ -> None)
+  let rec go lines bytes kept acc =
+    if kept >= Tui_input.max_history_entries then acc
+    else
+      match lines with
+      | [] -> acc
+      | line :: rest -> (
+          match
+            if line = "" then None
+            else
+              match Json.parse line with
+              | Ok json -> entry_of_json json
+              | Error _ -> None
+          with
+          | None -> go rest bytes kept acc
+          | Some entry ->
+              let bytes = bytes + String.length line in
+              if kept > 0 && bytes > max_history_bytes then acc
+              else go rest bytes (kept + 1) (entry :: acc))
   in
-  let excess = List.length entries - Tui_input.max_history_entries in
-  if excess > 0 then List.filteri (fun i _ -> i >= excess) entries else entries
+  go (List.rev (String.split_on_char '\n' text)) 0 0 []
 
 (* prompt/restore.ts + codec.ts projectedPromptInput: a sent user
    prompt read back for the composer (undo/revert/fork/interrupt
