@@ -1238,6 +1238,35 @@ let () =
     (Codex_live_backend_service.parse_denial_message
        "Sandbox: my proc(42) deny(1) mach-lookup com.apple.x"
      = Some (42, "my proc", "mach-lookup com.apple.x"));
+  check "round16 live service lifecycle goldens"
+    Codex_live_service_lifecycle.round16_goldens_hold;
+  check "round16 domain precedence"
+    (Codex_live_service_lifecycle.effective_domain_entries
+       [ { Codex_live_service_lifecycle.de_pattern = "x";
+           de_permission = Codex_live_service_lifecycle.Dp_allow };
+         { Codex_live_service_lifecycle.de_pattern = "x";
+           de_permission = Codex_live_service_lifecycle.Dp_deny } ]
+     = [ { Codex_live_service_lifecycle.de_pattern = "x";
+           de_permission = Codex_live_service_lifecycle.Dp_deny } ]);
+  check "round16 bwrap arm + pipe sddl"
+    (Codex_live_service_lifecycle.bwrap_main_arm ~target_os:"linux"
+       ~bwrap_available:false
+     = Codex_live_service_lifecycle.Bw_panic_unavailable
+     && Codex_live_service_lifecycle.pipe_security_descriptor "S-1-5-18"
+        = "D:P(D;;GA;;;S-1-5-18)(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x0012019b;;;IU)");
+  check "round16 refresh + removal gates"
+    (Codex_live_service_lifecycle.refresh_admission_decision
+       ~previous_exists:false ~same_owner_home:true ~current_family:true
+       ~can_resume:true ~setup_complete:true
+     = Error "registration refresh requires completed setup"
+     && Codex_live_service_lifecycle.removal_ready_decision "READY\n"
+        = Ok ());
+  check "round16 bin main survey"
+    (List.length
+       (List.filter
+          (fun r -> r.Codex_live_service_lifecycle.bm_wired_today)
+          Codex_live_service_lifecycle.bin_main_rows)
+     = 2);
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

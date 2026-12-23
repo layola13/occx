@@ -1452,3 +1452,83 @@ compile + parser.c table extraction execution, windows-sandbox-
 service package_lifecycle/registered_runtime/provisioning bodies
 beyond the decision surfaces above, golden byte-verify on
 platform post-hard-rule.
+
+## Round 16 (2026-12-23, transcription only, 12h hard rule)
+No network/login/dialogue testing, no debugging, no platform
+real-run (seatbelt/windows/MXC P2 semantics only, OCCX-057/058);
+minimum compile sanity only (`dune build -j 2
+--build-dir ~/.cache/occx-sandbox-r16 occx/lib/sandbox`, pass,
+TMPDIR under ~/.cache; selftest compile-checked, not run). Net
++1,740 lines .ml in this directory (1 new module 1,711 +
+selftest checks 29); STUB mentions in sandbox .ml remain 0.
+Only occx/lib/sandbox/ touched by this track; bin/main not
+edited (root-wiring survey/registration only), no git
+commit/push.
+
+- codex_live_service_lifecycle.ml (new): remaining live-backend
+  bodies. (1) network-policy-types: domain permission precedence
+  None<Allow<Deny, effective_entries first-seen order vs sorted
+  wire map, unix-socket/decision/source spellings,
+  EnvironmentNetworkPolicy skip-serializing fields + three-state
+  allow_local_binding, CredentialProviderConfig deny-unknown +
+  skip-none fields. (2) bwrap crate: main cfg matrix + panic
+  wordings verbatim, argv CString NUL decision, build.rs rerun
+  lines/source files/skip gates/source-dir resolution/config.h/
+  cc shape (-idirafter, main->bwrap_main). (3) package_identity:
+  authorize_client_process family matrix incl. debug foreground
+  known families verbatim, authorize_client SID equality,
+  authorize_setup_runtime arms, runtime client image names +
+  ASCII-fold directory check. (4) ipc authentication/listener:
+  scoped-thread + policy-applies rule, first-failure step order,
+  session-0/sandbox-member bails, home disposition + final-path
+  buffer growth, pipe SDDL builder executable + create shape,
+  listener open/refresh generation decision. (5) provisioning:
+  legacy dispatch/helper validation, registered transaction
+  order, refresh admission + account gates, UF flag arithmetic,
+  can_resume/ready/needs_refresh, admit_owner,
+  credentials_need_repair + repair guards, legacy_bin ACL
+  upgrade decision. (6) registered_runtime: validate_record/
+  target (group bounds, admin exclusion, enabled sandbox
+  membership), alias ready_for, provision order + receipt_current
+  + persist-before-register, 50ms poll/shutdown-forget,
+  known-folder bound, metadata grant/remove/edit-root-ACL/
+  ACE scan/insert position/write-ACL preservation,
+  registration_result check incl. privilege-error carve-out,
+  AppX event filter/id join. (7) removal: prepare_cleanup,
+  per-account disable/logon/restore durability order,
+  restore_disabled_accounts, retirement fence, PowerShell child
+  + command-line bound, plan field order, READY protocol,
+  COMMIT/EOF semantics, removal.ps1 gate table. (8)
+  package_lifecycle: new/preinstalled marker, register-owner
+  arms + pin-failure-continues, restore session scan + token
+  unavailable codes, cleanup order + log lines + per-op/empty-dir
+  logging, on-uninstalling matrix, registered cleanup order,
+  owner_allows/runtime_owner_removed, impersonation revert-abort.
+  (9) service runtime_lifecycle: foreground_owner, run loop +
+  stop-reason decision, retry_cleanup counts (5th SCM-stop
+  failure, 30x1s wait), log dedup. (10) bin/main root wiring:
+  survey at e3ab8830 (only linux dispatch_arg0 wired, first
+  entry statement; 10-row arm table, 2 wired) + invariants.
+  (11) crate goldens registry: 12 test files, 3,350 lines /
+  91 test attributes, removal.ps1 191 lines. (12) precision
+  corners: exit truncation, HRESULT_FROM_WIN32 (15731 ->
+  0x80073D73), SID/ACE bounds, u16 ACL capacity, strict
+  command-line bound, timing budgets. Reuse:
+  Codex_platform_host host_platform/first_failure,
+  Codex_live_backend_service ipc bounds/pipe access spelling;
+  ococ checked -- no windows-service/package-lifecycle/bwrap-
+  crate/network-policy-types code to carry over (pty/tool_bash
+  opencode semantics, CONTRACT section 6), noted in header.
+- codex_sandbox_selftest.ml: pure round-16 checks appended
+  (compile-checked only this round).
+- dune: codex_live_service_lifecycle added to codex_sandbox
+  modules.
+
+Remaining registered wiring (not sandbox transcription):
+host execution of the arms above (Windows service SCM/pipe/
+impersonation/package deployment + MXC OCCX-058, seatbelt
+OCCX-057, bwrap binary run), bin/main section-1 + `codex
+sandbox` CLI wiring (integrator; survey in
+codex_live_service_lifecycle section 10), tree-sitter C grammar
+compile + parser.c table extraction execution, golden
+byte-verify on platform post-hard-rule.
