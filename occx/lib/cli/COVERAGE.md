@@ -1038,3 +1038,101 @@ Linux x64); tar crate pax-size/sparse corner behaviour beyond
 the bundle-observable surface registered for post-hard-rule
 byte verification.  Nothing was run live (hard rule to
 2026-12-24 07:36 CST).
+
+## Round-10 live body primitives (2026-12-23, no-network/no-debug)
+
+Minimum compile sanity only (dune build -j 2 occx/lib/cli, ok;
+build dir outside the repo after /tmp filled); selftest
+known-answer cases added but not run (hard rule), no network,
+login/dialogue or oracle work.  New module
+codex_cli_live_primitives.ml (3,163 lines, wired into dune +
+codex_cli_parse as Live_primitives), STUB markers still 0.  The
+round-9 registered long tail -- the bodies behind the effect
+records -- is now implemented in-partition where it can live
+without a cross-track dune dependency:
+
+- [x] Hash/checksum primitives: SHA-256 incremental
+  (aws-lc-rs digest(&SHA256) call site), CRC-32, Adler-32,
+  hex/base64 (STANDARD engine, padding required).
+- [x] DEFLATE codec (flate2 GzDecoder/GzEncoder, zip deflated):
+  full inflate (stored/fixed/dynamic Huffman, code-length
+  repeats, 32 KiB window, overlapping copies, over-subscribed /
+  incomplete code rejection, output cap), deflate compression
+  (LZ77 hash chains, fixed-Huffman emission, stored fallback
+  when it would grow), gzip framing (multi-member decode,
+  FEXTRA/FNAME/FCOMMENT/FHCRC, CRC+ISIZE trailer verification,
+  flate2 default header), zlib framing (header check, Adler-32).
+- [x] BLAKE3 (blake3 crate, managed_install/prepare_install):
+  compression function (7 rounds, message permutation), chunk
+  state, parent-node tree with cv-stack merging, incremental
+  Hasher, hash/hex/from_hex, XOF, keyed mode, derive-key mode.
+- [x] RSA primitive (aws-lc-rs RSA_PKCS1_2048_8192_SHA256
+  ParsedPublicKey + verify_digest_sig): SPKI DER parse
+  (rsaEncryption OID, NULL-or-absent parameters, BIT STRING,
+  RSAPublicKey SEQUENCE, minimal INTEGERs), modulus 2048..8192
+  bits, odd exponent >= 3 and below modulus, base-2^30 limb
+  bignum modexp, PKCS#1 v1.5 EMSA full-block comparison with
+  the SHA-256 DigestInfo prefix, archive composition preserving
+  round-9 order (digest mismatch before key parse; SPKI failure
+  is InvalidPublicKey; verify failure is SignatureMismatch).
+- [x] HTTP/socket/process transport: TCP + Unix-socket connect
+  with timeout (non-blocking connect + SO_ERROR), DNS with
+  literal-IP fast path, HTTP/1.1 request serialisation (Host
+  first, caller header order, content-length/accept-encoding/
+  connection defaults), response parsing (1xx skip, chunked
+  with extensions/trailers, content-length, close-delimited,
+  HEAD/204/304 no-body, gzip/deflate content-encoding via the
+  local codec, body caps), redirect policy (10 max, 301/302
+  POST->GET, 303, 307/308 preserve, sensitive-header stripping
+  cross-host, relative Location resolution), https classified
+  as provider-track TLS (never downgraded), u32-LE length-
+  prefixed framing with caps, bidirectional fd relay, child
+  process spawn (piped stdin/stdout/stderr, capture caps with
+  drain-and-discard, timeout SIGTERM/grace/SIGKILL, 128+signal
+  exit classification).
+- [x] Sandbox/appserver helper policy bodies: macOS seatbelt
+  SBPL generation (base/network/TLS-trust rules, read/write
+  roots with excluded subpaths, root-unlink denial, full-read /
+  full-write rules, extra unix sockets, -D path parameters so
+  paths never interpolate into policy text, fixed
+  /usr/bin/sandbox-exec argv, denial log predicate + message
+  parse); Windows job-object limit flags +
+  JOBOBJECT_EXTENDED_LIMIT_INFORMATION encoding
+  (KILL_ON_JOB_CLOSE default, breakaway, active-process/memory
+  limits) and ACL semantics (deny-before-allow insertion,
+  already-present no-op, inherit-only skipping, deny defeats
+  grant, delete-child write bypass, SDDL rendering, deny-read
+  filesystem-root refusal wording); filesystem-helper /
+  app-server helper policy decisions (lexical normalisation,
+  root containment per access, symlink-escape denial, method
+  allowlist with -32601 shape).  Windows/macOS arms transcribed,
+  not executable on Linux x64, matching upstream cfg.
+- [x] Tar pax-size/sparse corners (tar 0.4.45): numeric fields
+  (octal + base-256, negative base-256 rejected), pax record
+  stream validation (self-covering length, '=' and newline
+  required), size resolution precedence (pax size overrides
+  header for stored length, unparseable is an error; sparse
+  logical length realsize > real_size > GNU.sparse.size > pax
+  size > header; global pax inherited, local overrides
+  key-by-key; GNU.sparse.name wins for sparse path), 0.0
+  offset/numbytes pairing, segment validation (order/overlap/
+  past-end/stored-exceedance, 1.0 map subtracted from payload),
+  hole expansion charging logical size, 512-block padded
+  advance.
+
+Reuse this pass: ococ lib/platform.ml (Process spawn shape),
+lib/http_server.ml, sqrequest/ (Bun-shaped gateway + TLS),
+lib/blob_store.ml and lib/cli.ml checked -- opencode/Bun shapes,
+no codex/crate semantics, nothing carried verbatim per lion
+criterion; generic techniques (hash-chain LZ77, canonical
+Huffman, limb bignum) reimplemented.  New-write share: 100%.
+
+Remaining long tail: TLS termination itself (provider track /
+sqrequest shape; https is classified, not downgraded), dynamic-
+Huffman deflate *encoding* choice (decoder is complete; encoder
+emits fixed-Huffman/stored, a valid-stream difference only),
+sandbox policy bodies that execute inside the helpers on their
+own platforms (seatbelt/Windows arms transcribed, not executable
+on Linux x64; bwrap/seccomp execution is the sandbox track),
+app-server protocol execution behind the helper method gate.
+Nothing was run live (hard rule to 2026-12-24 07:36 CST).

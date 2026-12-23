@@ -18,6 +18,7 @@ module Feedback_bundle = Codex_cli_feedback_bundle
 module Bundle_update = Codex_cli_bundle_update
 module Live_exec = Codex_cli_live_exec
 module Live_bodies = Codex_cli_live_bodies
+module Live_primitives = Codex_cli_live_primitives
 
 type outcome = Codex_clap.outcome =
   | Parsed of Codex_clap.matches

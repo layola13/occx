@@ -816,5 +816,75 @@ let () =
      = Error Live_bodies.Fail_digest_mismatch
      && not !fetched);
 
+  (* Round 10 live primitives: known-answer vectors, added but not
+     run under the hard rule; compile sanity only. *)
+  check "sha256 abc"
+    (Live_primitives.Sha256.hex_digest "abc"
+     = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+  check "crc32 check value"
+    (Live_primitives.crc32 "123456789" = 0xcbf43926l);
+  check "blake3 empty"
+    (Live_primitives.Blake3.hash_hex ""
+     = "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262");
+  check "blake3 abc"
+    (Live_primitives.Blake3.hash_hex "abc"
+     = "6437b3ac38465133ffb63b75273a8db54885f8ecc035c40c0e0a77a2c06b8a5c2");
+  check "gzip roundtrip"
+    (let data = String.make 5000 'x' ^ "hello hello hello" in
+     Live_primitives.gzip_decode (Live_primitives.gzip_encode data)
+     = Ok data);
+  check "deflate roundtrip incompressible"
+    (let data =
+       String.init 4096 (fun i -> Char.chr ((i * 167 + 13) land 0xff))
+     in
+     Live_primitives.inflate (Live_primitives.deflate data) = Ok data);
+  check "zlib roundtrip"
+    (Live_primitives.zlib_decode (Live_primitives.zlib_encode "codex")
+     = Ok "codex");
+  check "pax size overrides header"
+    (match
+       Live_primitives.tar_resolve_sizes ~header_size:10L
+         ~global_records:[] ~local_records:[ ("size", "9999") ]
+         ~sparse_1_0_map_len:0
+     with
+     | Ok r -> r.Live_primitives.tsr_stored_len = 9999L
+     | Error _ -> false);
+  check "seatbelt argv fixed executable"
+    (let policy =
+       Live_primitives.seatbelt_build_policy
+         ~profile:Live_primitives.Seatbelt_process ~roots:[]
+         ~full_read:true ~full_write:false ~network_enabled:false
+         ~extra_unix_sockets:[]
+     in
+     match Live_primitives.seatbelt_command_argv policy [ "ls" ] with
+     | "/usr/bin/sandbox-exec" :: "-p" :: _ -> true
+     | _ -> false);
+  check "windows job kill on close flag"
+    (Live_primitives.windows_job_limit_flags
+       Live_primitives.windows_job_default_limits
+     = Live_primitives.job_object_limit_kill_on_job_close);
+  check "acl deny defeats grant"
+    (let aces =
+       [
+         {
+           Live_primitives.ace_kind = Live_primitives.Ace_allow;
+           ace_sid = "S-1-5-21-1";
+           ace_mask = Live_primitives.file_generic_write;
+           ace_inherit_only = false;
+           ace_inheritable = true;
+         };
+         {
+           Live_primitives.ace_kind = Live_primitives.Ace_deny;
+           ace_sid = "S-1-5-21-1";
+           ace_mask = Live_primitives.file_generic_write;
+           ace_inherit_only = false;
+           ace_inheritable = true;
+         };
+       ]
+     in
+     not
+       (Live_primitives.dacl_grants aces "S-1-5-21-1"
+          Live_primitives.file_generic_write));
+
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1
