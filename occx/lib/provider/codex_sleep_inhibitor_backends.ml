@@ -14,9 +14,10 @@
    - Other platforms: no-op backend.
 
    The Linux backend executes for real here (child process,
-   PDEATHSIG via a pre-exec shim decision record; the shim
-   itself is the integrator's C/setsid boundary, so the spawn
-   plan carries it explicitly). The macOS/Windows decision
+   PDEATHSIG armed in the child before exec via a python3
+   prctl shim that execs the backend in place (same pid,
+   PDEATHSIG survives exec); direct spawn only when no
+   python3 is on PATH). The macOS/Windows decision
    logic is transcribed over OS-primitive records, following
    codex_platform_proxy: those primitives run only on their
    OSes, and Linux yields the Linux backend.
@@ -216,14 +217,57 @@ let linux_warn inhibitor message =
   inhibitor.linux_warnings_emitted <-
     inhibitor.linux_warnings_emitted @ [ message ]
 
+(* Resolve [program] on PATH (execvp semantics for the
+   NotFound arm: upstream spawn fails ENOENT before any
+   child exists, and that failure is never warned about). *)
+let program_on_path program =
+  if String.contains program '/' then
+    try
+      Unix.access program [ Unix.X_OK ];
+      true
+    with Unix.Unix_error _ -> false
+  else
+    match Sys.getenv_opt "PATH" with
+    | None -> false
+    | Some path ->
+        List.exists
+          (fun dir ->
+            let dir = if dir = "" then "." else dir in
+            try
+              Unix.access (dir ^ "/" ^ program) [ Unix.X_OK ];
+              true
+            with Unix.Unix_error _ -> false)
+          (String.split_on_char ':' path)
+
+(* pre_exec shim: prctl(PR_SET_PDEATHSIG=1, SIGTERM=15), then
+   the fork/exec race check (parent already changed -> raise
+   SIGTERM), then execvp the backend argv verbatim. The shim
+   process becomes the backend, so pid/parentage match the
+   upstream pre_exec spawn exactly. *)
+let pdeathsig_shim =
+  "import ctypes,os,signal,sys;"
+  ^ "ctypes.CDLL(None,use_errno=True).prctl(1,15,0,0,0);"
+  ^ "parent=int(sys.argv[1]);"
+  ^ "os.kill(os.getpid(),signal.SIGTERM) if os.getppid()!=parent else None;"
+  ^ "os.execvp(sys.argv[2],sys.argv[2:])"
+
 let spawn_linux_backend backend =
   let program = linux_backend_program backend in
-  let args = Array.of_list (program :: linux_backend_args backend) in
-  let devnull =
-    Unix.openfile "/dev/null" [ Unix.O_RDWR ] 0
-  in
+  if not (program_on_path program) then
+    raise (Unix.Unix_error (Unix.ENOENT, "create_process", program));
+  let argv = program :: linux_backend_args backend in
+  let devnull = Unix.openfile "/dev/null" [ Unix.O_RDWR ] 0 in
   let pid =
-    Unix.create_process program args devnull devnull devnull
+    if program_on_path "python3" then
+      Unix.create_process "python3"
+        (Array.of_list
+           ("python3" :: "-c" :: pdeathsig_shim
+            :: string_of_int (Unix.getpid ())
+            :: argv))
+        devnull devnull devnull
+    else
+      Unix.create_process program (Array.of_list argv) devnull devnull
+        devnull
   in
   Unix.close devnull;
   pid

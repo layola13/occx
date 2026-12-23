@@ -1118,6 +1118,57 @@ and key_value_of_json json =
       in
       Some (key, value)
 
+(* Proto3 JSON enum spellings: the SDK serializes the
+   generated structs, so severity/kind/status/temporality
+   emit numeric; parsers accept both the numeric spelling
+   and the proto enum name (proto3 JSON mapping). Tables
+   are the OTLP proto definitions verbatim. *)
+let severity_number_names =
+  [ (0, "SEVERITY_NUMBER_UNSPECIFIED"); (1, "SEVERITY_NUMBER_TRACE");
+    (2, "SEVERITY_NUMBER_TRACE2"); (3, "SEVERITY_NUMBER_TRACE3");
+    (4, "SEVERITY_NUMBER_TRACE4"); (5, "SEVERITY_NUMBER_DEBUG");
+    (6, "SEVERITY_NUMBER_DEBUG2"); (7, "SEVERITY_NUMBER_DEBUG3");
+    (8, "SEVERITY_NUMBER_DEBUG4"); (9, "SEVERITY_NUMBER_INFO");
+    (10, "SEVERITY_NUMBER_INFO2"); (11, "SEVERITY_NUMBER_INFO3");
+    (12, "SEVERITY_NUMBER_INFO4"); (13, "SEVERITY_NUMBER_WARN");
+    (14, "SEVERITY_NUMBER_WARN2"); (15, "SEVERITY_NUMBER_WARN3");
+    (16, "SEVERITY_NUMBER_WARN4"); (17, "SEVERITY_NUMBER_ERROR");
+    (18, "SEVERITY_NUMBER_ERROR2"); (19, "SEVERITY_NUMBER_ERROR3");
+    (20, "SEVERITY_NUMBER_ERROR4"); (21, "SEVERITY_NUMBER_FATAL");
+    (22, "SEVERITY_NUMBER_FATAL2"); (23, "SEVERITY_NUMBER_FATAL3");
+    (24, "SEVERITY_NUMBER_FATAL4") ]
+
+let span_kind_names =
+  [ (0, "SPAN_KIND_UNSPECIFIED"); (1, "SPAN_KIND_INTERNAL");
+    (2, "SPAN_KIND_SERVER"); (3, "SPAN_KIND_CLIENT");
+    (4, "SPAN_KIND_PRODUCER"); (5, "SPAN_KIND_CONSUMER") ]
+
+let status_code_names =
+  [ (0, "STATUS_CODE_UNSET"); (1, "STATUS_CODE_OK");
+    (2, "STATUS_CODE_ERROR") ]
+
+let aggregation_temporality_names =
+  [ (0, "AGGREGATION_TEMPORALITY_UNSPECIFIED");
+    (1, "AGGREGATION_TEMPORALITY_DELTA");
+    (2, "AGGREGATION_TEMPORALITY_CUMULATIVE") ]
+
+let enum_name_of_value table value = List.assoc_opt value table
+
+let enum_value_of_name table name =
+  List.find_map
+    (fun (value, candidate) ->
+      if candidate = name then Some value else None)
+    table
+
+(* Accept numeric or name spelling; unknown names and
+   non-integer numbers are rejected (None), matching the
+   proto3 JSON parser's unknown-enum handling for known
+   fields. *)
+let enum_of_json table = function
+  | Some (J.Num text) -> int_of_string_opt text
+  | Some (J.Str name) -> enum_value_of_name table name
+  | _ -> None
+
 let attributes_of_json json =
   match json with
   | Some (J.Arr items) -> List.filter_map key_value_of_json items

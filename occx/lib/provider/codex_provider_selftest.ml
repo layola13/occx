@@ -1230,6 +1230,35 @@ let () =
      && List.assoc_opt "x-codex-exclude-stream-fields" !captured
         = Some "delta.sequence_number,reasoning.added.encrypted_content");
 
+  check "fuzzy fold full unicode tables"
+    (P.Codex_json_cache_utilities.fuzzy_match "\u{10400}abc" "\u{10428}"
+     = Some ([ 0 ], -100l)
+     && P.Codex_json_cache_utilities.fm_fold_char 0xb5 = [ 0x3bc ]
+     && P.Codex_json_cache_utilities.fuzzy_match "ΟΣ" "ος"
+        = Some ([ 0; 1 ], -100l));
+  check "otlp proto3 json enum spellings"
+    (let module O = P.Codex_otlp_wire_codec in
+     let module J = P.Codex_json in
+     O.enum_of_json O.span_kind_names (Some (J.Str "SPAN_KIND_SERVER"))
+     = Some 2
+     && O.enum_of_json O.span_kind_names (Some (J.Num "2")) = Some 2
+     && O.enum_of_json O.severity_number_names
+          (Some (J.Str "SEVERITY_NUMBER_ERROR"))
+        = Some 17
+     && O.enum_of_json O.status_code_names
+          (Some (J.Str "STATUS_CODE_NOPE"))
+        = None
+     && O.enum_name_of_value O.aggregation_temporality_names 2
+        = Some "AGGREGATION_TEMPORALITY_CUMULATIVE");
+  check "sleep inhibitor pdeathsig shim plan"
+    (let module S = P.Codex_sleep_inhibitor_backends in
+     S.program_on_path "python3"
+     && not (S.program_on_path "codex-no-such-backend-xyz")
+     && S.parent_death_signal_action (S.parent_death_signal_plan 42) 42
+        = None
+     && S.parent_death_signal_action (S.parent_death_signal_plan 42) 7
+        = Some "SIGTERM");
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

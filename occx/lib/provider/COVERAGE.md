@@ -3236,7 +3236,7 @@ Verdict for every entry below: not-run.
 | # | Surface | Upstream source | occx module | Method | Known deviation |
 |---|---|---|---|---|---|
 | 133 | OTLP protobuf decode round trip | otel/src/otlp.rs, opentelemetry-proto | codex_otlp_wire_codec | golden diff (fixed payloads) | explicit false/0 oneof encode asymmetry |
-| 134 | OTLP proto3 JSON mapping | otel/src/provider.rs, metrics/client.rs | codex_otlp_wire_codec | golden diff (fixed records) | enum numeric spelling |
+| 134 | OTLP proto3 JSON mapping | otel/src/provider.rs, metrics/client.rs | codex_otlp_wire_codec | golden diff (fixed records) | none known (fix round 3: enum name tables + dual spelling) |
 | 135 | OTLP gRPC framing and partial success | otel/src/otlp.rs, collector protos | codex_otlp_wire_codec | state compare (scripted frames) | gzip flag carried, not decoded |
 | 136 | Statsig initialize request shape | statsig/src/evaluations.rs, http_client_tests.rs | codex_statsig_wire_payloads | request bytes (mock endpoint) | SDK metadata members external |
 | 137 | Statsig bootstrap unwrap and tier | backend-client/src/client/statsig.rs | codex_statsig_wire_payloads | request bytes (mock endpoint) | none known |
@@ -3337,7 +3337,7 @@ Verdict for every entry below: not-run.
 | 147 | Statsig gate/config read reasons | statsig/src/evaluations.rs, telemetry.rs | codex_provider_clearance_census | state compare (fixed evaluation tables) | SDK-internal hashing external |
 | 148 | Native media file classification | voice-host/src, realtime-webrtc/src | codex_provider_clearance_census | file-list diff (upstream tree) | native device timing excluded |
 | 149 | OTLP anyvalue oneof exact encode | otel/src/otlp.rs, opentelemetry-proto | codex_provider_clearance_census | golden diff (fixed payloads) | none known |
-| 150 | OTLP encode/decode pairing | otel/src/otlp.rs, provider.rs | codex_provider_clearance_census | golden diff (fixed records) | enum numeric spelling |
+| 150 | OTLP encode/decode pairing | otel/src/otlp.rs, provider.rs | codex_provider_clearance_census | golden diff (fixed records) | none known (fix round 3: enum name tables + dual spelling) |
 | 151 | sqrequest four-capability clearance | sqrequest frame contract, engine acceptance | codex_provider_clearance_census | golden diff (frame lines) | engine process absent |
 | 152 | Adjacent crate census totals | 14 adjacent crates at 52baeae | codex_provider_clearance_census | file-list diff (upstream tree) | none known |
 

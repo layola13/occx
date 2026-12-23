@@ -425,7 +425,7 @@ let otlp_pairing =
     ("export envelope", "pb_export_*_request", "decode_export_envelope",
      "schema_url default omitted");
     ("proto3 json", "export_json", "attributes_of_json",
-     "enum numeric spelling");
+     "none known");
     ("grpc framing", "grpc_frame", "grpc_decode_frame",
      "gzip flag carried, not decoded") ]
 

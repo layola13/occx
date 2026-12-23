@@ -1,5 +1,51 @@
 # T4 provider differential loop pass 1 — verdict registry (2026-12-23)
 
+## Fix round 3 + pass 4 acceptance (2026-12-24, provider partition only)
+
+Counts: total 158 (was 157), 一致 91 (85), 真不同 17 (26, net -9),
+版本漂移 11 (10), blocked-live 39 (36). Flips to 一致: #6, #97,
+#129, #134, #150, #154. Reclassified 真不同 -> blocked-live
+(root wiring landed, live surface remains): #10, #12, #13.
+New: #158 (client_metadata originator + x-codex-exclude headers
+are source-52baeae-correct, oracle predates them). No flip to
+真不同. Build: dune build occx/bin/main.exe + provider
+selftest OK (all self-checks passed, 3 new checks).
+Mock SSE pass 4 (evidence ~/.cache/occx-t4-pass4, env-key mock
+provider, no real credentials): hi 1 req both, exit 0, identical
+message/usage; originator codex_exec on wire; beta/window/
+turn-metadata/session/thread/client-request headers present;
+client_metadata + prompt_cache_key present; reasoning
+summary=auto. err401 6 req both, Reconnecting 1/5..5/5 wording
+byte-identical; err429 1 req both, wording identical;
+err500 30 req both; sse_error 6 req both, wording identical;
+partial_then_ok 2 req both, partial text not duplicated
+(accumulator reset verified), Reconnecting 1/5 identical.
+login status/logout match oracle (stderr + exit codes);
+debug models wired (catalog is source-newer, cf. #88).
+Remaining exec diffs are root identity completeness (#153):
+UA suffix absent, agent_name empty (oracle /root),
+context_window_id = thread_id, turn-metadata optional fields
+unset, developer input items + 9 tools (occx 5) from
+session/tools tracks, model-metadata warning item absent,
+final error event before turn.failed absent (exec rendering).
+
+- #97 FIXED: fuzzy_match fold binds full Unicode tables
+  (Codex_unicode_case_folding.fold_codepoint); Deseret/micro
+  sign corners in selftest. Unicode 15.0.0 pin stays #108.
+- #129 FIXED: PDEATHSIG armed pre-exec via python3 prctl shim
+  exec'ing the backend in place (same pid; verified child
+  dies with parent); PATH pre-check keeps NotFound silent;
+  direct spawn fallback when python3 absent.
+- #134/#150 FIXED: OTLP proto3 JSON enum tables
+  (severity/kind/status/temporality) + enum_of_json accepting
+  numeric and name spellings; encode stays numeric (SDK
+  struct serialization); pairing note cleared.
+- #6/#154 acceptance flips: root on_retry landed; counts,
+  Reconnecting wording and partial-reset match oracle.
+- #10/#12/#13: root wiring verified (login status/logout
+  match oracle; recovery routed when stored ChatGPT auth);
+  live IdP/keyring/stored-auth surfaces blocked (no creds).
+
 ## Fix round 2 + pass 3 acceptance (2026-12-24, provider partition only)
 
 Counts: total 157 (was 156), 一致 85 (81), 真不同 26 (29, net -3),
@@ -164,19 +210,19 @@ Head 34a5b8f7; provider registry items 1-152 of 2,758 total. Oracle: codex-cli 0
 
 | # | Surface | Verdict | Evidence / deviation |
 |---|---|---|---|
-| 1 | Responses request body assembly | 真不同 | pass3 mock: reasoning summary=auto now sent; client_metadata/developer input/9 tools still root wiring (#153); provider assembly incl. full turn-metadata fields ready |
+| 1 | Responses request body assembly | 真不同 | pass4 mock: body keys/client_metadata/prompt_cache_key/reasoning match; developer input items + tools 5 vs oracle 9 are session/tools/root (#153); turn-metadata optional fields unset by root identity |
 | 2 |  Responses SSE event parsing  | 一致 | live mock SSE replay both binaries: agent_message 'Hello from mock', usage 11/3/0/5/2 identical, turn.completed; occx lacks only model-metadata warning item (item 8) |
 | 3 |  SSE error/refusal mapping  | 一致 | fix round 1 provider-side: Protocol(Err_stream) Display 'stream disconnected before completion: ...' + outer reconnect x5; not live-rerun (no toolchain) |
 | 4 |  API error taxonomy/wording  | 一致 | fix round 1 provider-side: api_bridge ladder + protocol Display (401 unexpected-status w/ url+request-id, 500 high-demand); selftest checks added, not live-rerun |
 | 5 |  Rate-limit header parsing  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 6 | Retry/backoff schedule | 真不同 | pass3 mock counts match oracle (401/429/SSE 6, 500 30); inner retry pre-head only + flags; Reconnecting events still need root on_retry (#153) |
-| 7 | Transport headers/auth injection | 真不同 | pass3: originator/UA present (arch fixed), exclude-stream-fields sent; originator codex_cli_rs not codex_exec and beta/window/turn-metadata absent until root identity wiring (#153); wire order/casing sqrequest (#157) |
-| 8 | Models list/refresh merge | 真不同 | unchanged pass3: debug models + model-metadata warning item unwired in binary (root); catalog byte-identical |
+| 6 | Retry/backoff schedule | 一致 | pass4 mock: 401/SSE 6 req, 429 1 req, 500 30 req, Reconnecting 1/5..5/5 + final wording byte-identical to oracle; final error event duplication is exec rendering (root, #153) |
+| 7 | Transport headers/auth injection | 真不同 | pass4: originator codex_exec + beta/window/turn-metadata/session/thread/client-request on wire; UA suffix absent (root, #153/#155); wire order/casing sqrequest (#157); exclude headers source-correct (#158) |
+| 8 | Models list/refresh merge | 真不同 | pass4: debug models wired (catalog source-newer, #88); model-metadata warning item still absent in exec (root, #153) |
 | 9 |  Provider info/builtin providers  | 一致 | source: builtin provider registry transcribed; live exec used custom mock provider successfully both binaries |
-| 10 | Login OAuth authorize/token exchange | 真不同 | provider run_login_status/run_logout effects added; binary stub still root wiring; live IdP blocked (no credentials) |
+| 10 | Login OAuth authorize/token exchange | blocked-live | pass4: login status/logout wired, match oracle stderr/exit; live IdP blocked (no credentials) |
 | 11 |  Device-code login polling  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 12 | Auth storage/keyring fallback | 真不同 | same: storage effects ready provider-side, binary wiring root; keyring fallback unexercised (no OS keyring) |
-| 13 | Unauthorized recovery sequence | 真不同 | recovery path now shares inner retry (500->30) + Retry-After outer; exec still not routed through recovery (root, #153) |
+| 12 | Auth storage/keyring fallback | blocked-live | pass4: storage effects wired via login/logout; keyring fallback unexercised (no OS keyring) |
+| 13 | Unauthorized recovery sequence | blocked-live | root routes exec through recovery when stored ChatGPT auth; live stored-auth 401/refresh blocked (no credentials) |
 | 14 |  Backend client endpoints  | blocked-live | backend endpoints need ChatGPT credentials; none available, not attempted |
 | 15 |  ChatGPT connectors directory  | blocked-live | connectors directory needs ChatGPT credentials |
 | 16 | Connector runtime disk cache | 一致 | fix round 2: pretty JSON byte-matches serde_json incl. float respelling; duplicate keys last-wins |
@@ -260,7 +306,7 @@ Head 34a5b8f7; provider registry items 1-152 of 2,758 total. Oracle: codex-cli 0
 | 94 |  JSON to TOML conversion  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
 | 95 |  Cached str interning  | 真不同 | registered: cached-str inline threshold engine-bound |
 | 96 |  Head-tail buffer summaries  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 97 |  Fuzzy match indices/scores  | 真不同 | registered: fuzzy-match full fold tables engine-bound (see also 108) |
+| 97 |  Fuzzy match indices/scores  | 一致 | fix round 3: full Unicode fold tables bound (Codex_unicode_case_folding); selftest Deseret/micro-sign; Unicode pin cf. 108 |
 | 98 |  Approval presets table  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
 | 99 |  Elapsed formatting  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
 | 100 |  Blocking LRU cache gate  | 真不同 | registered: blocking LRU tokio block_in_place timing not modelled |
@@ -292,12 +338,12 @@ Head 34a5b8f7; provider registry items 1-152 of 2,758 total. Oracle: codex-cli 0
 | 126 |  Git root ancestor discovery  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
 | 127 |  Git root probe sharing and capacity  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
 | 128 |  Sleep inhibitor turn toggling  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 129 |  Linux sleep inhibitor backend fallback  | 真不同 | registered: Linux sleep inhibitor PDEATHSIG pre-exec shim pending |
+| 129 |  Linux sleep inhibitor backend fallback  | 一致 | fix round 3: PDEATHSIG prctl shim execs backend in place, parent-death verified; NotFound stays silent |
 | 130 |  Cargo bin env resolution  | blocked-live | assert_cmd crate internals external |
 | 131 |  Runfile resource and repo root  | blocked-live | runfiles crate internals external |
 | 132 |  Executable fixture write and copy  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
 | 133 |  OTLP protobuf decode round trip  | 一致 | source: OTLP decode round-trip; explicit false/0 asymmetry closed by item 149 encoder |
-| 134 |  OTLP proto3 JSON mapping  | 真不同 | registered: OTLP proto3 JSON enum numeric spelling |
+| 134 |  OTLP proto3 JSON mapping  | 一致 | fix round 3: enum name tables + numeric/name acceptance; encode numeric per SDK structs |
 | 135 |  OTLP gRPC framing and partial success  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
 | 136 |  Statsig initialize request shape  | blocked-live | statsig initialize vs live SDK endpoint; SDK metadata members external, key not recorded |
 | 137 |  Statsig bootstrap unwrap and tier  | 一致 | source: statsig bootstrap unwrap/tier transcribed; live bootstrap blocked under item 19 |
@@ -313,12 +359,13 @@ Head 34a5b8f7; provider registry items 1-152 of 2,758 total. Oracle: codex-cli 0
 | 147 |  Statsig gate/config read reasons  | blocked-live | statsig gate/config SDK-internal hashing external |
 | 148 |  Native media file classification  | 一致 | census: voice-host 17 + realtime-webrtc 8 non-test files match classification counts |
 | 149 |  OTLP anyvalue oneof exact encode  | 一致 | source: exact AnyValue oneof encode closing registered asymmetry (codex_provider_clearance_census) |
-| 150 |  OTLP encode/decode pairing  | 真不同 | registered: OTLP encode/decode pairing enum numeric spelling (cf. 134) |
+| 150 |  OTLP encode/decode pairing  | 一致 | fix round 3: proto3 json pairing deviation cleared (cf. 134); byte-exact vs external SDK stays #38 blocked |
 | 151 |  sqrequest four-capability clearance  | 真不同 | registered: sqrequest four-capability clearance verdicts only; engine process absent |
 | 152 |  Adjacent crate census totals  | 一致 | census re-measured: 14 adjacent crates, non-test .rs counts sum 180 |
 
-| 153 | Root integration for provider fixes | 真不同 | root must: set_default_originator codex_exec + set_user_agent_suffix, resolve_installation_id, assemble_exec_request identity (metadata fields), on_retry Reconnecting + accumulator reset, route exec through unauthorized recovery, call run_login_status/run_logout, debug models |
-| 154 |  Partial output on reconnect  | 真不同 | new fix round 1: transport retries deliver events live; root accumulators duplicate partial text unless reset in on_retry |
-| 155 | User-Agent OS/terminal shape | 版本漂移 | fix round 2: UA arch fixed (x86_64, procfs read); terminal token env subset and exec suffix root-set remain |
+| 153 | Root integration for provider fixes | 真不同 | landed: originator codex_exec, assemble_exec_request, on_retry+reset, recovery routing, login status/logout, debug models. Remaining root: set_user_agent_suffix (exec), identity agent_name /root + distinct context_window_id + turn-metadata optional fields, developer input + full tool set, model-metadata warning item, final error event |
+| 154 |  Partial output on reconnect  | 一致 | pass4 partial_then_ok: 2 req both, partial text not duplicated, Reconnecting 1/5 identical |
+| 155 | User-Agent OS/terminal shape | 版本漂移 | pass4: UA originator/version/OS/arch/terminal match oracle; exec suffix (codex_exec; version) absent until root sets it (#153) |
 | 156 | Usage-limit Display snapshot arms | 一致 | fix round 2: all Display arms + bridge header snapshot/promo/reached-type + prolite/promax spellings; selftest |
 | 157 |  Transport wire header order/casing  | 真不同 | new pass3: provider header list order fixed but sqrequest/Bun reorders and recases on wire (Accept/Content-Type/User-Agent first); engine surface, cf. #28 |
+| 158 | client_metadata originator + exclude headers | 版本漂移 | new pass4: occx sends client_metadata.originator and x-codex-exclude/-stream-fields per source 52baeae (responses_metadata.rs, client.rs); oracle 0.164.0-alpha.9 predates both; keep source spelling per CONTRACT §7 |

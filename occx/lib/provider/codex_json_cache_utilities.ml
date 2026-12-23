@@ -644,31 +644,15 @@ let htb_push_buffer buf other =
 (*    Indices are character positions in the ORIGINAL haystack;      *)
 (*    score smaller is better. fold_char = nucleo simple case fold   *)
 (*    (non-ASCII) then char::to_lowercase; ß does not expand to ss,  *)
-(*    İ expands to i + combining dot. The fold table below covers   *)
-(*    the ranges upstream tests exercise plus Latin/Greek/Cyrillic   *)
-(*    capitals; full Unicode tables stay an engine boundary.         *)
+(*    İ expands to i + combining dot. Full tables bound from        *)
+(*    Codex_unicode_case_folding (fix round 3).                      *)
 (* ================================================================== *)
 
-let fm_fold_char cp =
-  (* returns the folded codepoint list *)
-  if cp < 0x80 then
-    [ if cp >= 0x41 && cp <= 0x5a then cp + 32 else cp ]
-  else if cp = 0x130 then [ 0x69; 0x307 ] (* İ -> i̇ *)
-  else if cp = 0x17f then [ 0x73 ] (* ſ -> s (simple fold) *)
-  else if cp = 0x212a then [ 0x6b ] (* Kelvin -> k *)
-  else if cp = 0x3c2 then [ 0x3c3 ] (* ς -> σ (simple fold) *)
-  else if cp = 0x1e9e then [ 0xdf ] (* ẞ -> ß *)
-  else if cp >= 0xc0 && cp <= 0xde && cp <> 0xd7 then [ cp + 32 ]
-  else if cp >= 0x100 && cp <= 0x12e && cp mod 2 = 0 then [ cp + 1 ]
-  else if cp >= 0x132 && cp <= 0x136 && cp mod 2 = 0 then [ cp + 1 ]
-  else if cp >= 0x139 && cp <= 0x147 && cp mod 2 = 1 then [ cp + 1 ]
-  else if cp >= 0x14a && cp <= 0x176 && cp mod 2 = 0 then [ cp + 1 ]
-  else if cp = 0x178 then [ 0xff ]
-  else if cp >= 0x391 && cp <= 0x3a1 then [ cp + 32 ]
-  else if cp >= 0x3a3 && cp <= 0x3ab then [ cp + 32 ]
-  else if cp >= 0x400 && cp <= 0x42f then [ cp + 32 ]
-  else if cp >= 0x531 && cp <= 0x556 then [ cp + 48 ]
-  else [ cp ]
+(* Full fold tables (Unicode 15.0.0 pinned, cf. registry
+   #108): bind Codex_unicode_case_folding, whose composition
+   is exactly upstream fold_char. The earlier range subset
+   missed e.g. Deseret/Osage capitals and micro sign. *)
+let fm_fold_char = Codex_unicode_case_folding.fold_codepoint
 
 let fm_chars text =
   let n = String.length text in
