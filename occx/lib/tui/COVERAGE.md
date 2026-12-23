@@ -936,3 +936,127 @@ source), URL/literal masking + colour-prose checks inside
 resolve_paragraphs (source model, round 7), ratatui
 painting execution, pty/byte-exact goldens, selftest run,
 login/dialogue flows -- deferred by instruction.
+
+## Masking / painting / UCD-delta round 9 (2026-12-23 night, T7 continuation 9)
+
+Transcription only per user hard rule (until 2026-12-24
+07:36 CST: no online/network testing, no login/dialogue
+testing, no debugging, no pty capture). Only
+`occx/lib/tui/` touched; no git commit/push by this round.
+Build sanity: `dune build -j 2 --build-dir
+/tmp/occx-r9-tui occx/lib/tui` passes clean (stale T7
+build dirs in /tmp removed first; /tmp tmpfs was full).
+No tests run. Inventory unchanged (936 surface / 593
+test / 0 stub); this round closes round 8's named
+remainders: resolve_paragraphs masking/colour checks,
+ratatui painting execution, X9/L1 conventions, and the
+UCD version-delta registry.
+
+Result: 3 new modules, 2,178 lines (hand-written ~1,955,
+mechanically generated Alphabetic/numeric tables 223);
+lib/tui now 81 .ml files, 61,928 lines.
+
+New modules (task area -> semantics):
+- codex_bidi_masking (1,006): terminal_hyperlinks/bidi.rs
+  resolve_paragraphs in full + terminal_hyperlinks.rs
+  web_link_ranges/web_destination/sanitized_destination/
+  trailing_url_end. Paragraph grouping by shared source
+  text identity (Arc::ptr_eq model), RTL-table grid
+  branch (level-1 grid, cell levels nested +2, trimmed
+  fragment skip, raise-overflow abandons paragraph),
+  gate in upstream order (message, code/table/
+  code_source, shell operators, RTL-or-Arabic-number,
+  disguising zero-width NSM/BN exception), URL masking
+  to 'a' per byte (offsets preserved, strong-L token;
+  token trim: leading punctuation set, trailing closer
+  balances, '?' rule; destination: 8KiB cap, control
+  strip, http/https + host shape -- WHATWG Url::parse
+  approximated, registered below), heading slice
+  (suppressed under labelled_body), body '&' skip,
+  colour-prose checks (check_colors on masked body,
+  labelled-body colour skip, per-word NSM/alphanumeric
+  check over generated UCD 15.1 Alphabetic + Nd/Nl/No
+  tables, literal ranges must be complete #hex colours
+  of length 3/4/6/8 between RTL-prose runs with space
+  boundaries and attached trailing punctuation folded
+  into the mask, tail rtl_prose), '&'-in-source forced
+  LTR base, heading bytes filled LTR, levels written to
+  every group line; skip reasons named per continue.
+  Plus project() colour row guards (first-literal '#',
+  wrap-boundary space rule, first-body-cell comment
+  preservation) and push_styled_content/push_link_range
+  merging.
+- codex_paint_exec (591): custom_terminal.rs painting
+  execution. draw() state machine 1:1 (OSC 8 close
+  before move on destination change, MoveTo unless
+  last_pos=(x-1,y), wide cell resets last_pos,
+  ModifierDiff then single SetColors fg+bg together,
+  colour-disabled suppression, OSC 8 open, one Print
+  per Put with no symbol coalescing, ClearToEnd reset
+  + UntilNewLine, final close + unconditional fg/bg/
+  attribute reset even when empty), ModifierDiff::queue
+  exact order (removed then added, SGR22 intensity
+  re-add; HIDDEN has no arm upstream -- registered),
+  osc8_hyperlink_parts packing, crossterm byte
+  rendering of every command, flush order (ClearToEnd
+  row order before sorted Puts), last-Put cursor
+  bookkeeping, draw_with_size frame plan (resize,
+  render, image deletion, diff, conditional hide,
+  flush, image move/redraw after text, cursor
+  style/position/show or hide+IME anchor, swap before
+  single backend flush), image redraw trigger,
+  swap/invalidate/mark-AlwaysUpdate/resize buffer
+  lifecycle, clear family byte shapes, style-merge run
+  accounting.
+- codex_ucd_delta (581): UCD version-difference
+  semantics. Crate pins from Cargo.toml/lock
+  (unicode-bidi 0.3.18, emojis 0.9.1, unicode-width
+  0.2.1+0.1.14, unicode-segmentation 1.12.0,
+  unicode-linebreak 0.1.5, icu_properties 2.2.0,
+  ratatui 0.30.2) with crate Unicode versions honestly
+  None (not vendored, network banned, never guessed);
+  table-pin inventory (8 generated tables, source
+  files, 15.1.0/15.0.0 pins); delta registry by kind
+  (new codepoint defaults, property change, new RGI,
+  shortcode, requalification, width-rule change) with
+  pinned vs crate behaviour and locally_decidable=false
+  throughout; newer-emoji surface as honest absence
+  (Absent_at_pin refuses to distinguish non-emoji from
+  newer RGI, typing gate rejects newer payloads,
+  shortcodes empty, picker search-value construction
+  transcribed with empty alias tail, iter CLDR-order
+  delta); upgrade path with gates (regenerate, diff,
+  classify, re-pin, oracle validation) and generic
+  range_diff/sequence_set_diff machinery; X9-removed
+  convention formalised (initiators before push, PDF/
+  PDI after pop, BN current embedding, B paragraph;
+  byte-expansion invariant checker; display treatment)
+  and L1-in-paragraph convention (paragraph L1 yes,
+  per-row L1 no in bidi.rs; contiguous-WS scan with
+  skip_removed alternative modelled; idempotence and
+  per-line delta functions); convention registry naming
+  the golden that decides each pinned choice.
+
+ococ reuse (header-named, no dune dep per CONTRACT
+section 6): ococ lib has no bidi/masking/emoji-table
+engine; mini/mini_live + tui_notty are the paint engine
+at wiring, tui_util grapheme engine carried in
+Codex_buffer_depth. Reused: Codex_unicode_context
+classes/guards/levels, Codex_bidi_paragraph levels +
+removed flags, Codex_emoji_rgi get/counts,
+Codex_buffer cells/diff, Codex_terminal escape
+constants, Codex_fuzzy_match codepoints. Estimate: 0
+lines moved this round.
+
+Remaining long tail (depth, not stub-registered):
+crate-data goldens for X9/L1 conventions and UCD delta
+(needs crate sources / post-hard-rule oracle runs;
+conventions and deciding goldens registered in
+codex_ucd_delta), newer RGI sequences + GitHub
+shortcodes (no local source, registered not invented),
+WHATWG Url::parse exactness inside web_destination
+(config-track surface), Modifier::HIDDEN painting
+(upstream ModifierDiff has no arm), synchronized-output
+frame wrapping in tui.rs loop, pty/byte-exact goldens,
+selftest run, login/dialogue flows -- deferred by
+instruction.

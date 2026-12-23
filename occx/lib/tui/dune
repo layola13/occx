@@ -78,7 +78,10 @@
   codex_unicode_context
   codex_grapheme_emoji_corners
   codex_bidi_paragraph
-  codex_emoji_rgi))
+  codex_emoji_rgi
+  codex_bidi_masking
+  codex_paint_exec
+  codex_ucd_delta))
 
 (executable
  (name codex_tui_selftest)
