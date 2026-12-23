@@ -83,7 +83,11 @@
   codex_model_message_families
   codex_permissions_instructions_composition
   codex_multi_agent_role_instructions
-  codex_scan_registry_message_families))
+  codex_scan_registry_message_families
+  codex_permissions_policy_queries
+  codex_response_item_content_projection
+  codex_state_runtime_record_stores
+  codex_scan_registry_policy_records))
 
 (executable
  (name codex_protocol_selfcheck)

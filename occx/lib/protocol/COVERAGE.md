@@ -3042,3 +3042,120 @@ Remaining long tail (honest list):
 - IDNA/Ryu/COVER/zstd/ts_number deltas unchanged.
 None verified beyond compile sanity (hard rule until
 2026-12-24 07:36 CST).
+
+## Policy queries + content projection + record stores (T2 protocol, 2026-12-23; transcription only)
+
+Pub-fn census remainder clusters given bodies under their
+upstream names. New modules (3,951 lines, each <= 2,000):
+
+- codex_permissions_policy_queries (1,603): protocol/src/
+  permissions.rs entry/policy query surface (legacy writable
+  path, root-write grant, convention denied/full-disk forms,
+  workspace-write template + metadata carveouts with FS probes
+  injected, deny preservation, ReadDenyMatcher constructors/
+  checks, local matchers, additional roots, readable/writable/
+  unreadable roots+globs, expanded deny globs, legacy policy
+  projection in cwd/remote/template forms, semantic signature/
+  equivalence, direct-enforcement need, compatibility and
+  remote-compatibility policies); models.rs SandboxPermissions
+  predicates, ActivePermissionProfile constructors,
+  PermissionProfile derivations (intersect-with-read-only,
+  runtime/legacy-template/for-cwd construction, inherited/
+  workspace-root flags, legacy label, template round-trip
+  check, runtime pair); permission_profile_snapshot.rs
+  legacy/active/session snapshots with profile roots.
+- codex_response_item_content_projection (695): models.rs
+  ResponseItem audio parts/references/file ids, encrypted
+  clearing, item type/id/prefix, passthrough accessor pair,
+  turn-id/create-time stamping, passthrough clearing with
+  default collapse, media label/tag helpers, local image
+  content items with placeholder arms (decoder injected),
+  function-call-output payload helpers and Display form,
+  CallToolResult both output modes, ResponseInputItem
+  conversion.
+- codex_state_runtime_record_stores (1,460): state/src/runtime/
+  projects (cursor codec, list query, row folding, create/
+  update/move/delete decisions), queued_items (change version,
+  changes, enqueue cap, page/update/delete, reorder set check
+  and order assignment), thread_attachments (identity/payload/
+  page validation, copy/add/remove, owner+attachment cursors),
+  thread_sections + thread_section_order (pinned guard,
+  ordering page, move position midpoint/renumber arithmetic),
+  thread_read_state (chunked read, initial revision, publish,
+  CAS update), remote_control enrollment, rollout_migration
+  frontier/skips, external_agent_config_imports records,
+  guardian_feedback retention. Each method is its exact SQL
+  with ordered binds plus decision arithmetic; transaction
+  kind recorded; UUID/clock injected.
+- codex_scan_registry_policy_records (193): 36 new scan
+  entries (216 -> 252 registered surfaces), incl. the
+  standing filename-norm entry. Registration only.
+
+Reuse: Codex_models entry/policy/profile/response-item types,
+Codex_protocol_auxiliary_types resolved-entry/glob/read-deny
+engine, Codex_permissions_enforcement projection/dedup/
+convention, Codex_config_types legacy SandboxPolicy,
+Codex_executed_tool_calls_metadata MCP conversion,
+Codex_state_db SQL literal encoding and queue cap, Codex_json
+value shape (ococ lib/json.ml). No dune dependency on
+ocaml_opencode_lib. Copy-first: SQL text, error wording,
+labels, tags, limits and cursor formats verbatim (values in
+code only).
+
+### Differential 差异面扫描清单 (本轮新增 36 条, 只登记不执行)
+
+| 差异面 | 上游来源 | occx 对应模块 | 对拍方法 | 已知版本偏差 |
+|---|---|---|---|---|
+| filename-norm standing scan | occx/lib/protocol/*.ml filenames | Codex_scan_registry_policy_records | golden 文件 | none known |
+| sandbox permissions predicates | protocol/src/models.rs SandboxPermissions | Codex_permissions_policy_queries | oracle 字节 | none known |
+| entry legacy writable path | protocol/src/permissions.rs legacy_writable_path | Codex_permissions_policy_queries | oracle 字节 | none known |
+| grants root write entry form | protocol/src/permissions.rs grants_root_write | Codex_permissions_policy_queries | oracle 字节 | same-target modelled |
+| denied restrictions convention | protocol/src/permissions.rs has_denied_read_restrictions_for_convention | Codex_permissions_policy_queries | oracle 字节 | none known |
+| full disk write narrowing | protocol/src/permissions.rs has_write_narrowing_entries | Codex_permissions_policy_queries | oracle 字节 | none known |
+| workspace write template | protocol/src/permissions.rs workspace_write_template | Codex_permissions_policy_queries | golden 文件 | none known |
+| workspace write metadata carveouts | protocol/src/permissions.rs default_read_only_subpaths_for_writable_root | Codex_permissions_policy_queries | 状态对比 | fs probe injected |
+| preserve deny restrictions | protocol/src/permissions.rs preserve_deny_read_restrictions_from | Codex_permissions_policy_queries | 状态对比 | none known |
+| read deny matcher constructors | protocol/src/permissions.rs ReadDenyMatcher | Codex_permissions_policy_queries | oracle 字节 | glob modelled |
+| local read write matchers | protocol/src/permissions.rs local_read_path_matcher/can_write_local_path_with_cwd | Codex_permissions_policy_queries | oracle 字节 | none known |
+| additional roots widening | protocol/src/permissions.rs with_additional_readable/writable_roots | Codex_permissions_policy_queries | 状态对比 | none known |
+| legacy policy projection | protocol/src/permissions.rs to_legacy_sandbox_policy_with_projection | Codex_permissions_policy_queries | oracle 字节 | none known |
+| semantic equivalence signature | protocol/src/permissions.rs is_semantically_equivalent_to | Codex_permissions_policy_queries | 状态对比 | enforcement modelled |
+| direct runtime enforcement need | protocol/src/permissions.rs needs_direct_runtime_enforcement | Codex_permissions_policy_queries | 状态对比 | fs probe injected |
+| profile intersect read only | protocol/src/models.rs intersect_with_read_only | Codex_permissions_policy_queries | oracle 字节 | none known |
+| profile legacy label template | protocol/src/models.rs legacy_sandbox_policy_label/to_legacy_sandbox_policy_template | Codex_permissions_policy_queries | oracle 字节 | none known |
+| compatibility sandbox policy | protocol/src/permissions.rs compatibility/remote_compatibility | Codex_permissions_policy_queries | oracle 字节 | temp grants modelled |
+| profile snapshot binding | protocol/src/permission_profile_snapshot.rs | Codex_permissions_policy_queries | 状态对比 | none known |
+| response item audio projection | protocol/src/models.rs audio_parts/file_audio_ids | Codex_response_item_content_projection | oracle 字节 | none known |
+| response item encrypted clearing | protocol/src/models.rs clear_encrypted_content | Codex_response_item_content_projection | oracle 字节 | none known |
+| response item identity | protocol/src/models.rs item_type/id/set_id/id_prefix | Codex_response_item_content_projection | golden 文件 | none known |
+| passthrough clearing collapse | protocol/src/models.rs clear_content_item_kinds/metadata | Codex_response_item_content_projection | 状态对比 | none known |
+| create time stamping | protocol/src/models.rs set_create_time_if_missing | Codex_response_item_content_projection | 状态对比 | none known |
+| media label tags | protocol/src/models.rs image/audio tag helpers | Codex_response_item_content_projection | oracle 字节 | none known |
+| local image content items | protocol/src/models.rs local_image_content_items_with_label_number | Codex_response_item_content_projection | oracle 字节 | decoder injected |
+| call tool result payload | protocol/src/models.rs CallToolResult::as_function_call_output_payload | Codex_response_item_content_projection | oracle 字节 | none known |
+| project cursor and list query | state/src/runtime/projects.rs project_cursor/parse/list query | Codex_state_runtime_record_stores | oracle 字节 | none known |
+| project mutation decisions | state/src/runtime/projects.rs create/update/move/delete | Codex_state_runtime_record_stores | 状态对比 | uuid/clock injected |
+| queue reorder and caps | state/src/runtime/queued_items.rs | Codex_state_runtime_record_stores | 状态对比 | none known |
+| attachment validation cursors | state/src/runtime/thread_attachments.rs | Codex_state_runtime_record_stores | oracle 字节 | none known |
+| section ordering arithmetic | state/src/runtime/thread_section_order.rs | Codex_state_runtime_record_stores | 状态对比 | none known |
+| read state publish cas | state/src/runtime/thread_read_state.rs | Codex_state_runtime_record_stores | 状态对比 | revision injected |
+| remote enrollment upsert | state/src/runtime/remote_control.rs | Codex_state_runtime_record_stores | 状态对比 | none known |
+| rollout migration frontier | state/src/runtime/rollout_migration.rs | Codex_state_runtime_record_stores | 状态对比 | none known |
+| external import history records | state/src/runtime/external_agent_config_imports.rs | Codex_state_runtime_record_stores | golden 文件 | none known |
+| guardian feedback retention | state/src/runtime/guardian_feedback.rs | Codex_state_runtime_record_stores | 状态对比 | none known |
+
+Remaining long tail (honest list):
+- Actual execution of registered tests/goldens/scan
+  registry (252 surfaces) still deferred (hard rule);
+  verdicts not-run.
+- thread_history.rs builder (app-server/state tracks), state
+  runtime worker bodies (threads/memories/logs/goals live
+  execution behind the record-store plans), permissions
+  FS-policy fact gathering behind injected probes, image
+  decoding behind the injected loader -- partial/named.
+- Modelled deltas: same-target path identity, glob matcher,
+  enforcement projection, temp-grant resolution, UUID/clock
+  injection in record stores, plan execution vs sqlx pools.
+- IDNA/Ryu/COVER/zstd/ts_number deltas unchanged.
+None verified beyond parse sanity (hard rule until
+2026-12-24 07:36 CST); dune build left to the coordinator.
