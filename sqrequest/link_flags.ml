@@ -40,4 +40,18 @@ let () =
         flags := "-ccopt -Wl,-dead_strip" :: !flags;
       if enabled "OCC_NO_EXPORT_DYNAMIC" then
         flags := "-ccopt -Wl,--no-export-dynamic" :: !flags;
+      (* Termux/bionic (OCC_TERMUX=1): same size lever as
+         bin/link_flags.ml; -Wl,--no-export-dynamic alone
+         (no glibc -l: pins, which do not exist on bionic). *)
+      if enabled "OCC_TERMUX" then
+        (* --as-needed (not --no-as-needed): drop DT_NEEDED
+           entries with no undefined-symbol use. On Termux
+           LDFLAGS=-landroid-shmem makes ld pull
+           libandroid-shmem.so, whose own NEEDED chain drags
+           in libandroid_runtime/libgui/libEGL (~25 MiB RSS)
+           even though neither binary references any shmem
+           symbol. --as-needed keeps libc/libm/libdl only. *)
+        flags :=
+          "-ccopt -Wl,--no-export-dynamic -ccopt -Wl,--as-needed"
+          :: !flags;
       Printf.printf "(%s)" (String.concat " " (List.rev !flags))

@@ -25,6 +25,19 @@ CAMLprim value ocaml_opencode_malloc_tune(value mmap_threshold,
     mallopt(M_MMAP_THRESHOLD, (int)Long_val(mmap_threshold));
   if (Long_val(arena_max) > 0) mallopt(M_ARENA_MAX, (int)Long_val(arena_max));
   return Val_true;
+#elif defined(__ANDROID__)
+  /* bionic has no mallopt: malloc tunable via mallopt() is a
+     plain return-0 there (the call below links to libc's
+     mallopt which exists as a stub returning 0 on Android, so
+     going through mallopt is safe; it just does nothing).
+     Heap-chunk return to the OS on bionic happens naturally:
+     bionic's allocator unmaps large free chunks (it is not
+     glibc's arena-with-top-pad design), so the tuning below
+     has nothing to do. Keep the entry point returning false
+     so callers do not mistake it for a glibc tuning. */
+  (void)mmap_threshold;
+  (void)arena_max;
+  return Val_false;
 #else
   (void)mmap_threshold;
   (void)arena_max;
@@ -36,6 +49,14 @@ CAMLprim value ocaml_opencode_malloc_trim(value unit) {
   (void)unit;
 #if defined(__GLIBC__)
   return Val_bool(malloc_trim(0));
+#elif defined(__ANDROID__)
+  /* bionic: no malloc_trim. The equivalent shrink is
+     madvise(MADV_DONTNEED) over the freed heap — the OCaml
+     runtime already unmaps whole heap chunks on major GC;
+     there is no glibc top-of-heap to trim. Returning false
+     keeps compact_now on the trim_file_* path (Linux-only,
+     works on Android) for reclaiming clean file pages. */
+  return Val_false;
 #else
   return Val_false;
 #endif
