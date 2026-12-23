@@ -1,0 +1,496 @@
+# T6 sandbox differential loop 第一遍 verdict 登记 (2026-12-23)
+
+头 34a5b8f7；扫描总 2,758，本线 439 条 (COVERAGE.md registry 1-439)。
+隔离 CODEX_HOME=~/workspace/occx-scan-home/sandbox，本地端口 18601。
+证据: 系统 bwrap 0.9.0 真跑、oracle codex-cli 0.164.0-alpha.9、occx 预构建二进制
+(_build/default/occx/bin/main.exe，未 dune build)、上游源码树 52baeae、golden/registry census。
+只登记 verdict，不改语义代码。
+
+## 四类计数 (+blocked-platform)
+
+- 一致: 249
+- 版本漂移: 3
+- 真不同: 40
+- blocked-live: 25
+- blocked-platform: 122
+- 合计: 439
+
+## 真不同密度排序 (只登记)
+
+1. D1 helper 内层 argv0 丢失 (21 条: 5,6,8,9,10,11,16,17,18,20,22,27,28,104,105,106,107,108,124,147,235):
+   codex_linux_sandbox.run_outer_stage 以 current_exe() (readlink /proc/self/exe) 为 program
+   构造内层命令，argv0 basename 变 main.exe，dispatch_arg0 不触发，内层落主 CLI
+   报 unexpected argument --sandbox-policy-cwd exit 2。oracle 同 profile 成功:
+   workspace 写通、.git 与 /etc 只读、NoNewPrivs=1、Seccomp=2、AF_INET EPERM、exit 7 透传。
+   上游靠 pin inner helper / --inner-exe-fd / argv0 别名。planner 纯逻辑 (3,4,7) 本身一致。
+2. D6 tree-sitter grammar 未编译 (12 条: 46,100,101,390-398): CST binding 契约存在，
+   grammar_parse 为注入函数，无 bash/powershell grammar 表，literal lowering 走 opaque fallback。
+3. D2 sandbox/execpolicy CLI 未接线 (2 条登记 51,137; 影响面含 6,41 的 CLI 路径):
+   occx sandbox / execpolicy check 均 vertical-slice 未实现 exit 1；oracle 正常
+   (execpolicy check 输出 matchedRules JSON，allow/forbidden/无匹配三例核对)。
+4. D7 registry upstream 路径登记错误 (4 条: 41,45,47,198; 另 68 在 platform):
+   execpolicy/src/policy.rs、shell-command/src/command_safety.rs、core/src/guardian.rs
+   在 52baeae 不存在 (实际 execpolicy-rules、command_safety/ 目录、core/src/guardian/)。
+5. D3 内层 capabilities 检查缺失 + panic 格式 (1 条登记 152; 17,235 已计 D1):
+   oracle 内层直跑 panic 101 "Linux sandbox retained effective or permitted capabilities"
+   带位置行与 RUST_BACKTRACE note；occx 内层无检查直接 exec，panic 仅标题+消息。
+
+## 版本漂移 (occx 与树 52baeae 一致，oracle 0.164.0-alpha.9 不同)
+
+- 15 bwrap crate wrapper vs 宿主 bwrap 0.9.0；34 manager transform 顺序/措辞；
+  79 host error wording goldens。另 sandbox --help 的 -c 措辞、helper panic 行号
+  (oracle linux_run_main.rs:162) 亦为漂移，分别归 D2/D3 条目下注记。
+- helper --help 两边逐字节一致 (21 行)；缺 permission-profile 两边同 panic 101 同措辞。
+
+## blocked 说明
+
+- blocked-platform: seatbelt OCCX-057 / windows+MXC OCCX-058 平台金标，本机 Linux 不可执行。
+- blocked-live: TUN/transparent-TCP、MITM/TLS 转发、exec-server daemon、PTY spawn helper、
+  guardian/approval live、系统 DNS/上游拨号等需 live 端点，本遍未跑 (源码转写存在)。
+- 环境注记: 本 VM fresh --proc 挂载被拒，oracle 与系统 bwrap 均走 proc-fallback，
+  与上游 run_bwrap_with_proc_fallback 一致，不计差异。网络: oracle 沙箱内 AF_INET
+  socket EPERM (seccomp)，network_access=true 时连 127.0.0.1:18601 成功 (connect 0)。
+
+## 逐条 verdict
+
+| # | surface | upstream | occx module | verdict | 证据 |
+|---|---|---|---|---|---|
+| 1 | seccomp rule table + BPF install (all modes) | linux-sandbox/src/seccomp.rs | codex_seccomp | 一致 | 真跑: occx 内层 seccomp AF_INET EPERM/AF_UNIX ok/NoNewPrivs=1/Seccomp=2，与 oracle 沙箱内一致 |
+| 2 | seccomp x32 denied pairs + arch table | linux-sandbox/src/seccomp.rs | codex_seccomp_domain_policy | 一致 | 真跑: occx 内层 seccomp AF_INET EPERM/AF_UNIX ok/NoNewPrivs=1/Seccomp=2，与 oracle 沙箱内一致 |
+| 3 | bwrap full-read planner argv | linux-sandbox/src/bwrap.rs | codex_bwrap | 一致 | 源码 planner 对照 + 系统 bwrap 0.9.0 真跑(ro-bind 写拒绝/bind 写通)；proc fallback 与上游一致 |
+| 4 | bwrap restricted-read planner argv | linux-sandbox/src/bwrap.rs | codex_mount_planner | 一致 | 源码 planner 对照 + 系统 bwrap 0.9.0 真跑(ro-bind 写拒绝/bind 写通)；proc fallback 与上游一致 |
+| 5 | bwrap workspace-write behaviour (write/deny/.git mask) | linux-sandbox/src/bwrap.rs | codex_bwrap | 真不同 | 真跑: oracle helper workspace-write 成功(exit7透传/.git只读/seccomp EPERM)，occx helper 内层 argv0 丢失→主CLI exit2 |
+| 6 | bwrap read-only + danger-full-access behaviour | sandboxing/src/manager.rs | codex_sandbox_manager | 真不同 | 真跑: oracle helper workspace-write 成功(exit7透传/.git只读/seccomp EPERM)，occx helper 内层 argv0 丢失→主CLI exit2 |
+| 7 | mount plan ordering (denials, carveouts, seals) | linux-sandbox/src/bwrap.rs | codex_mount_planner | 一致 | 源码 planner 对照 + 系统 bwrap 0.9.0 真跑(ro-bind 写拒绝/bind 写通)；proc fallback 与上游一致 |
+| 8 | unreadable glob expand + mask | linux-sandbox/src/bwrap.rs | codex_bwrap | 真不同 | 真跑: oracle helper workspace-write 成功(exit7透传/.git只读/seccomp EPERM)，occx helper 内层 argv0 丢失→主CLI exit2 |
+| 9 | denied files suite (sibling/alias/bind redirect) | linux-sandbox/tests/suite/denied_files_tests.rs | codex_differential_goldens | 真不同 | 真跑: oracle helper workspace-write 成功(exit7透传/.git只读/seccomp EPERM)，occx helper 内层 argv0 丢失→主CLI exit2 |
+| 10 | nested + root metadata protection | linux-sandbox/tests/suite/{nested,root}_metadata_tests.rs | codex_differential_goldens | 真不同 | 真跑: oracle helper workspace-write 成功(exit7透传/.git只读/seccomp EPERM)，occx helper 内层 argv0 丢失→主CLI exit2 |
+| 11 | synthetic-mount registry lifecycle + peer cleanup | linux-sandbox/src/bwrap.rs | codex_synthetic_registry | 真不同 | 真跑: oracle helper workspace-write 成功(exit7透传/.git只读/seccomp EPERM)，occx helper 内层 argv0 丢失→主CLI exit2 |
+| 12 | fd-pinned verify_pin TOCTOU + restriction case-fold | linux-sandbox/src/fd_mount.rs | codex_mount_projection_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 13 | launcher selection + capability probe | linux-sandbox/src/launcher.rs | codex_linux_helper_mounts | 一致 | 源码 planner 对照 + 系统 bwrap 0.9.0 真跑(ro-bind 写拒绝/bind 写通)；proc fallback 与上游一致 |
+| 14 | bundled bwrap candidates + digest refusal (exit 8) | linux-sandbox/src/bundled_bwrap.rs | codex_linux_helper_mounts | 一致 | 源码 planner 对照 + 系统 bwrap 0.9.0 真跑(ro-bind 写拒绝/bind 写通)；proc fallback 与上游一致 |
+| 15 | bwrap crate wrapper main + build script | bwrap/src/main.rs + bwrap/build.rs | codex_windows_sandbox_service_lifecycle | 版本漂移 | oracle 0.164.0-alpha.9 与树 52baeae 差异，occx 与树一致(help/panic/措辞对照) |
+| 16 | bwrap PATH probe must not launch writable candidate | linux-sandbox/tests/suite/bwrap_path.rs | codex_differential_goldens | 真不同 | 真跑: oracle helper workspace-write 成功(exit7透传/.git只读/seccomp EPERM)，occx helper 内层 argv0 丢失→主CLI exit2 |
+| 17 | helper run_main stage order + clap/panic wording | linux-sandbox/src/linux_run_main.rs | codex_linux_sandbox | 真不同 | 真跑: oracle helper workspace-write 成功(exit7透传/.git只读/seccomp EPERM)，occx helper 内层 argv0 丢失→主CLI exit2 |
+| 18 | helper arg0 dispatch (alias + inner-exe-fd) | arg0/src/lib.rs | codex_sandbox_effect_interpreter | 真不同 | 真跑: oracle helper workspace-write 成功(exit7透传/.git只读/seccomp EPERM)，occx helper 内层 argv0 丢失→主CLI exit2 |
+| 19 | arg0 PATH aliases + janitor stale-entry rules | arg0/src/lib.rs + arg0/src/janitor_tests.rs | codex_platform_host | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 20 | credential file projection + rotation masking | linux-sandbox/src/credential_file.rs | codex_linux_helper_mounts | 真不同 | 真跑: oracle helper workspace-write 成功(exit7透传/.git只读/seccomp EPERM)，occx helper 内层 argv0 丢失→主CLI exit2 |
+| 21 | credential env claim/seal + exec-env merge | linux-sandbox/src/credential_file_env.rs | codex_linux_helper_mounts | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 22 | daemon socket masks + mount-table identity | linux-sandbox/src/daemon_mounts.rs | codex_linux_helper_mounts | 真不同 | 真跑: oracle helper workspace-write 成功(exit7透传/.git只读/seccomp EPERM)，occx helper 内层 argv0 丢失→主CLI exit2 |
+| 23 | helper mounts snapshot digest + verify/recheck | linux-sandbox/src/helper_mounts.rs | codex_linux_helper_mounts | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 24 | wslg distro-root rejection + mountinfo identity | linux-sandbox/src/wslg.rs | codex_linux_helper_mounts | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 25 | proxy routing env keys + rewrite + route-spec JSON | linux-sandbox/src/proxy_routing.rs | codex_linux_managed_proxy_routing | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 26 | proxy lifecycle listener handoff (SCM_RIGHTS) | linux-sandbox/src/proxy_lifecycle.rs | codex_linux_managed_proxy_routing | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 27 | managed proxy bridge lifecycle + fd pressure | linux-sandbox/tests/suite/managed_proxy_bridge_lifecycle_tests.rs | codex_differential_goldens | 真不同 | 真跑: oracle helper workspace-write 成功(exit7透传/.git只读/seccomp EPERM)，occx helper 内层 argv0 丢失→主CLI exit2 |
+| 28 | managed proxy unix sockets allow-all isolation | linux-sandbox/tests/suite/managed_proxy_unix_sockets_tests.rs | codex_differential_goldens | 真不同 | 真跑: oracle helper workspace-write 成功(exit7透传/.git只读/seccomp EPERM)，occx helper 内层 argv0 丢失→主CLI exit2 |
+| 29 | transparent TCP TUN stack + synthetic DNS answers | linux-sandbox/src/managed_tcp*.rs | codex_managed_tcp_stack | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
+| 30 | SOCKS5 greeting/CONNECT + reply validation | linux-sandbox/src/managed_tcp.rs | codex_linux_managed_proxy_routing | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 31 | domain matcher + connect decision (deny wins) | network-proxy/src/domain_matcher.rs | codex_domain_matcher | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 32 | network proxy env tables + CONNECT/MITM decisions | network-proxy/src/lib.rs | codex_network_proxy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 33 | proxy attribution frame codec + registry | network-proxy/src/attribution.rs | codex_proxy_attribution | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
+| 34 | sandbox manager selection + transform order | sandboxing/src/manager.rs | codex_platform_spawn_pipeline | 版本漂移 | oracle 0.164.0-alpha.9 与树 52baeae 差异，occx 与树一致(help/panic/措辞对照) |
+| 35 | policy transforms merge/intersect/effective | sandboxing/src/policy_transforms.rs | codex_sandbox_launch | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 36 | permission profile typed form + PathUri algebra | protocol/src/permissions.rs | codex_permission_profile | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 37 | violation denial detection + SIGSYS + path extract | sandboxing/src/violation.rs | codex_sandbox_manager | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 38 | terminal queries byte machine | sandboxing/src/terminal_queries.rs | codex_sandbox_integrity | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 39 | sandbox integrity contents checks | sandboxing/src/sandbox_integrity/contents.rs | codex_sandbox_integrity | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 40 | spawn dispatch arm order + stdio/tty policy | sandboxing/src/spawn.rs | codex_spawn_exec | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
+| 41 | execpolicy evaluation + network domains | execpolicy/src/policy.rs | codex_execpolicy | 真不同 | 源码: COVERAGE 登记 upstream 路径在 52baeae 树不存在(已核实际路径) |
+| 42 | execpolicy Starlark parser (def/load/comprehensions) | execpolicy/src/parser.rs | codex_execpolicy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 43 | execpolicy amend + advisory lock + idempotence | execpolicy/src/amend.rs | codex_execpolicy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 44 | execpolicy sandbox migration one-shot marker | execpolicy/src/sandbox_migration.rs | codex_sandbox_golden_expectations | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 45 | dangerous command classification (bash/PowerShell) | shell-command/src/command_safety.rs | codex_dangerous_command | 真不同 | 源码: COVERAGE 登记 upstream 路径在 52baeae 树不存在(已核实际路径) |
+| 46 | shell literal lowering + tree-sitter fail-closed | shell-command/src/parse_command.rs | codex_shell_lowering | 真不同 | 源码: codex_tree_sitter_cst_binding 明言 no grammar compiled，grammar_parse 注入式契约 |
+| 47 | guardian review assessment + routing matrix | core/src/guardian.rs | codex_guardian_review | 真不同 | 源码: COVERAGE 登记 upstream 路径在 52baeae 树不存在(已核实际路径) |
+| 48 | guardian transcript truncation + composition bytes | guardian-context/src/transcript.rs | codex_guardian_transcript | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 49 | approval requirement decision + /approve retry | core/src/exec_policy.rs | codex_approval | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
+| 50 | sandbox summary labels + writable-roots order | utils/sandbox-summary/src/lib.rs | codex_sandbox_summary_debug_service | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 51 | debug-sandbox CLI arms + denial report format | cli/src/debug_sandbox.rs | codex_sandbox_summary_debug_service | 真不同 | 真跑: oracle sandbox/execpolicy check 正常，occx 二进制 vertical-slice 未实现 exit1 |
+| 52 | exec-server local_process start/read/write/exit | exec-server/src/local_process.rs | codex_local_process | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
+| 53 | exec-server remote prepare gate order | exec-server/src/process_sandbox.rs | codex_daemon_remote_spawn | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
+| 54 | seatbelt SBPL profile bytes (base/network/defaults) | sandboxing/src/seatbelt.rs | codex_seatbelt_windows | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 55 | seatbelt unix-socket + access policy builders | sandboxing/src/seatbelt.rs | codex_platform_exec | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 56 | seatbelt daemon protection + scratch roots | sandboxing/src/seatbelt_daemon.rs | codex_daemon_remote_spawn | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 57 | seatbelt credential files (16-cap, hardlink rule) | sandboxing/src/seatbelt_credential_files.rs | codex_platform_exec | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 58 | seatbelt spawn via /usr/bin/sandbox-exec | sandboxing/src/spawn.rs | codex_platform_effect_plans | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 59 | seatbelt denial logger parse + dedup | sandboxing/src/seatbelt.rs | codex_sandbox_summary_debug_service | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 60 | windows overrides resolve (token vs elevated refusals) | sandboxing/src/windows.rs | codex_seatbelt_windows | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 61 | windows setup helper payload + mode dispatch | windows-sandbox-rs/src/setup_provisioning.rs | codex_differential_goldens | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 62 | windows ACL edit order + ACE scopes + wording | windows-sandbox-rs/src/acl.rs | codex_platform_host | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 63 | windows write-ACL failure summary/log split | windows-sandbox-rs/src/setup_acl_error.rs | codex_differential_goldens | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 64 | windows read-ACL mutex existence/acquire | windows-sandbox-rs/src/setup_provisioning/read_acl_mutex.rs | codex_differential_goldens | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 65 | windows runtime-bin read/execute repair walk | windows-sandbox-rs/src/setup_provisioning/setup_runtime_bin.rs | codex_differential_goldens | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 66 | windows restricted token flags + capability SID refusal | windows-sandbox-rs/src/token.rs | codex_platform_host | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 67 | windows desktop policy sharing + create steps | windows-sandbox-rs/src/desktop.rs | codex_platform_host | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 68 | windows WFP provider/sublayer + 12-filter table | windows-sandbox-rs/src/firewall.rs | codex_platform_exec | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 69 | windows elevated capture (runner IPC + cancel writer) | windows-sandbox-rs/src/elevated_impl.rs | codex_differential_goldens | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 70 | windows provisioning refresh restart retry | windows-sandbox-rs/src/provisioning_client/refresh_retry.rs | codex_differential_goldens | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 71 | windows retained logons capture (<=2, distinct SID) | windows-sandbox-rs/src/uninstall_windows/retained_logons.rs | codex_differential_goldens | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 72 | windows cwd junction create/reuse via mklink /J | windows-sandbox-rs/src/bin/command_runner/win/cwd_junction.rs | codex_differential_goldens | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 73 | windows service IPC validate + machine policy | windows-sandbox-service/src/ipc.rs | codex_sandbox_summary_debug_service | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 74 | windows service package lifecycle + removal fence | windows-sandbox-service/src/package_lifecycle.rs | codex_windows_sandbox_service_lifecycle | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 75 | MXC prepare order + first-report bits + exit taxonomy | mxc-sandbox/src/lib.rs | codex_platform_effect_plans | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 76 | MXC managed-network validation + create-args order | mxc-sandbox/src/lib.rs | codex_platform_exec | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 77 | crate goldens: linux/sandboxing/execpolicy suites | linux-sandbox/tests + sandboxing/src/*_tests.rs | codex_sandbox_golden_expectations | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
+| 78 | crate goldens: windows test suites (38 files) | windows-sandbox-rs/src/**/*_tests.rs | codex_differential_goldens | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 79 | host error wording goldens registry | sandboxing + linux-sandbox error sites | codex_platform_effect_plans | 版本漂移 | oracle 0.164.0-alpha.9 与树 52baeae 差异，occx 与树一致(help/panic/措辞对照) |
+| 80 | windows deny-read glob scan plan + merge | windows-sandbox-rs/src/deny_read_resolver.rs | codex_windows_unified_exec_shell | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 81 | windows deny-read expansion snapshot | windows-sandbox-rs/src/deny_read_resolver.rs | codex_windows_unified_exec_shell | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 82 | sandbox users provision + secrets JSON | windows-sandbox-rs/src/setup_provisioning/sandbox_users.rs | codex_windows_unified_exec_shell | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 83 | setup marker SDDL + commit JSON | windows-sandbox-rs/src/setup_provisioning/sandbox_users.rs | codex_windows_unified_exec_shell | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 84 | legacy backend spawn/wait/terminate | windows-sandbox-rs/src/unified_exec/backends/legacy.rs | codex_windows_unified_exec_shell | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 85 | elevated backend runner transport retry | windows-sandbox-rs/src/unified_exec/backends/elevated.rs | codex_windows_unified_exec_shell | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 86 | runner frame reader/writer semantics | windows-sandbox-rs/src/unified_exec/backends/windows_common.rs | codex_windows_unified_exec_shell | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 87 | uninstall stop processes + logon drain | windows-sandbox-rs/src/uninstall_windows/processes.rs | codex_windows_unified_exec_shell | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 88 | uninstall principals disable/restore/remove | windows-sandbox-rs/src/uninstall_windows/principals.rs | codex_windows_unified_exec_shell | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 89 | ssh desktop access grant | windows-sandbox-rs/src/desktop/ssh.rs | codex_windows_unified_exec_shell | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 90 | helper copy freshness + rename race | windows-sandbox-rs/src/helper_materialization/copy.rs | codex_windows_unified_exec_shell | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 91 | setup launch retained handles | windows-sandbox-rs/src/setup_launch.rs | codex_windows_unified_exec_shell | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 92 | token user bounded SID copy | windows-sandbox-rs/src/token_user.rs | codex_windows_unified_exec_shell | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 93 | group change retry deadline | windows-sandbox-rs/src/provisioning_client/group_change.rs | codex_windows_unified_exec_shell | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 94 | shell detect type + fallback order | shell-command/src/shell_detect.rs | codex_windows_unified_exec_shell | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 95 | windowsapps powershell compatibility filter | shell-command/src/shell_detect.rs | codex_windows_unified_exec_shell | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 96 | shell startup scripts zsh/bash | shell-command/src/startup.rs | codex_windows_unified_exec_shell | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 97 | brokered credential restore exports | shell-command/src/shell_snapshot_restore.rs | codex_windows_unified_exec_shell | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 98 | powershell AST oracle cache/retry | shell-command/src/command_safety/powershell_parser.rs | codex_windows_unified_exec_shell | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 99 | powershell parser request/response framing | shell-command/src/command_safety/powershell_parser.rs | codex_windows_unified_exec_shell | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 100 | bash tree-sitter allowlist walk | shell-command/src/bash.rs | codex_windows_unified_exec_shell | 真不同 | 源码: codex_tree_sitter_cst_binding 明言 no grammar compiled，grammar_parse 注入式契约 |
+| 101 | powershell tree-sitter allowlist + lowering order | shell-command/src/command_safety/powershell_tree_sitter.rs | codex_windows_unified_exec_shell | 真不同 | 源码: codex_tree_sitter_cst_binding 明言 no grammar compiled，grammar_parse 注入式契约 |
+| 102 | powershell lowering fixture 68 cases | shell-command/src/command_safety/fixtures/powershell_lowering.json | codex_policy_proxy_test_fixtures | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 103 | execpolicy basic goldens 32 tests | execpolicy/tests/basic.rs | codex_policy_proxy_test_fixtures | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
+| 104 | managed proxy skip probe decision | linux-sandbox/tests/suite/managed_proxy.rs | codex_policy_proxy_test_fixtures | 真不同 | 真跑: oracle helper workspace-write 成功(exit7透传/.git只读/seccomp EPERM)，occx helper 内层 argv0 丢失→主CLI exit2 |
+| 105 | managed proxy reaper + bridges behaviour | linux-sandbox/tests/suite/managed_proxy.rs | codex_policy_proxy_test_fixtures | 真不同 | 真跑: oracle helper workspace-write 成功(exit7透传/.git只读/seccomp EPERM)，occx helper 内层 argv0 丢失→主CLI exit2 |
+| 106 | managed proxy fail-closed + egress routing | linux-sandbox/tests/suite/managed_proxy.rs | codex_policy_proxy_test_fixtures | 真不同 | 真跑: oracle helper workspace-write 成功(exit7透传/.git只读/seccomp EPERM)，occx helper 内层 argv0 丢失→主CLI exit2 |
+| 107 | daemon socket isolation private tmp | linux-sandbox/tests/suite/daemon_sockets_tests.rs | codex_policy_proxy_test_fixtures | 真不同 | 真跑: oracle helper workspace-write 成功(exit7透传/.git只读/seccomp EPERM)，occx helper 内层 argv0 丢失→主CLI exit2 |
+| 108 | daemon socket alias startup rejection | linux-sandbox/tests/suite/daemon_sockets_tests.rs | codex_policy_proxy_test_fixtures | 真不同 | 真跑: oracle helper workspace-write 成功(exit7透传/.git只读/seccomp EPERM)，occx helper 内层 argv0 丢失→主CLI exit2 |
+| 109 | legacy landlock read-only rejection | linux-sandbox/tests/suite/daemon_sockets_tests.rs | codex_policy_proxy_test_fixtures | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 110 | deny resolver test suite 22 cases | windows-sandbox-rs/src/deny_read_resolver.rs | codex_policy_proxy_test_fixtures | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 111 | shell detect test suite | shell-command/src/shell_detect.rs | codex_policy_proxy_test_fixtures | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
+| 112 | powershell parser oracle test suite | shell-command/src/command_safety/powershell_parser.rs | codex_policy_proxy_test_fixtures | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
+| 113 | seatbelt daemon/scratch precision recheck | sandboxing/src/seatbelt_daemon.rs | codex_seatbelt_windows | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 114 | windows MXC report/metric precision recheck | mxc-sandbox/src/lib.rs | codex_platform_effect_plans | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 115 | live backend service IPC precision recheck | windows-sandbox-service/src/ipc.rs | codex_sandbox_summary_debug_service | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 116 | daemon remote spawn precision recheck | exec-server/src/remote_process.rs | codex_daemon_remote_spawn | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
+| 117 | crate goldens linux suite recheck | linux-sandbox/tests | codex_sandbox_golden_expectations | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
+| 118 | crate goldens windows suite recheck | windows-sandbox-rs/src | codex_differential_goldens | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 119 | tree-sitter grammar version pins | shell-command/Cargo.toml | codex_windows_unified_exec_shell | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 120 | powershell parser script bytes | shell-command/src/command_safety/powershell_parser.ps1 | codex_embedded_assets | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 121 | removal script bytes | windows-sandbox-service/src/registered_runtime/removal.ps1 | codex_embedded_assets | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 122 | setup manifest + build.rs embed arms | windows-sandbox-rs/build.rs | codex_embedded_assets | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 123 | example codexpolicy load + match examples | execpolicy/examples/example.codexpolicy | codex_embedded_assets | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 124 | credential file probe fixture rotation | linux-sandbox/tests/suite/credential_file_probe.py | codex_embedded_assets | 真不同 | 真跑: oracle helper workspace-write 成功(exit7透传/.git只读/seccomp EPERM)，occx helper 内层 argv0 丢失→主CLI exit2 |
+| 125 | windows smoketests RO/WS write cases | windows-sandbox-rs/sandbox_smoketests.py | codex_embedded_assets | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 126 | windows smoketests junction/symlink/ADS cases | windows-sandbox-rs/sandbox_smoketests.py | codex_embedded_assets | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 127 | windows smoketests loopback proxy fixtures | windows-sandbox-rs/sandbox_smoketests.py | codex_embedded_assets | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 128 | linux README transparent-tcp contract | linux-sandbox/README.md | codex_embedded_assets | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 129 | linux README bwrap selection + WSL contract | linux-sandbox/README.md | codex_embedded_assets | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 130 | linux README mount layering + glob contract | linux-sandbox/README.md | codex_embedded_assets | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 131 | linux README proc + inherit-pid contract | linux-sandbox/README.md | codex_embedded_assets | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 132 | mxc README selection + rollout contract | mxc-sandbox/README.md | codex_embedded_assets | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 133 | mxc README exit-code taxonomy | mxc-sandbox/README.md | codex_embedded_assets | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 134 | mxc README volume-root + identity contract | mxc-sandbox/README.md | codex_embedded_assets | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 135 | mxc README limits contract | mxc-sandbox/README.md | codex_embedded_assets | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 136 | execpolicy README shapes + host-executable contract | execpolicy/README.md | codex_embedded_assets | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 137 | execpolicy README CLI + response contract | execpolicy/README.md | codex_embedded_assets | 真不同 | 真跑: oracle sandbox/execpolicy check 正常，occx 二进制 vertical-slice 未实现 exit1 |
+| 138 | test-fn registry linux unit suites | linux-sandbox/src/*_tests.rs | codex_test_function_registry | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
+| 139 | test-fn registry linux suite sandbox.rs | linux-sandbox/tests/suite/sandbox.rs | codex_test_function_registry | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
+| 140 | test-fn registry sandboxing manager/policy | sandboxing/src/{manager,policy_transforms}_tests.rs | codex_test_function_registry | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
+| 141 | test-fn registry seatbelt suites | sandboxing/src/seatbelt*_tests.rs | codex_test_function_registry | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 142 | test-fn registry windows unit suites | windows-sandbox-rs/src/**/*_tests.rs | codex_test_function_registry | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 143 | test-fn registry windows service suites | windows-sandbox-service/src/**/*_tests.rs | codex_test_function_registry | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 144 | test-fn registry mxc policy/transport | mxc-sandbox/src/{policy,transport}_tests.rs | codex_test_function_registry | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 145 | test-fn registry execpolicy/shell remainder | execpolicy/tests/basic.rs | codex_test_function_registry | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
+| 146 | managed tcp bwrap bazel fixture pin | linux-sandbox/managed_tcp_test_bwrap.bzl | codex_test_function_registry | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 147 | bwrap suite signal forwarder + pid namespace | linux-sandbox/tests/suite/sandbox.rs | codex_test_function_registry | 真不同 | 真跑: oracle helper workspace-write 成功(exit7透传/.git只读/seccomp EPERM)，occx helper 内层 argv0 丢失→主CLI exit2 |
+| 148 | seatbelt args unix-socket matrix | sandboxing/src/seatbelt_tests.rs | codex_test_function_registry | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 149 | windows runtime ownership suite | windows-sandbox-rs/src/runtime_ownership_tests.rs | codex_test_function_registry | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 150 | windows no-reparse-dir suite | windows-sandbox-rs/src/no_reparse_dir_tests.rs | codex_test_function_registry | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 151 | service ipc + machine policy suites | windows-sandbox-service/src/{ipc,machine_policy}_tests.rs | codex_test_function_registry | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 152 | linux run-main unit suite | linux-sandbox/src/linux_run_main_tests.rs | codex_test_function_registry | 真不同 | 真跑: oracle 内层 capabilities panic 101+位置/note，occx 内层无此检查直接 exec；panic 格式缺位置行 |
+| 153 | bwrap unit suite mount masking | linux-sandbox/src/bwrap_tests.rs | codex_test_function_registry | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 154 | daemon mounts + fd mount suites | linux-sandbox/src/{daemon_mounts,fd_mount}_tests.rs | codex_test_function_registry | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 155 | violation + terminal queries suites | sandboxing/src/{violation,terminal_queries}_tests.rs | codex_test_function_registry | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 156 | windows token/desktop/acl suites | windows-sandbox-rs/src/{token,desktop,acl}_tests.rs | codex_test_function_registry | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 157 | helper manifest + support harness | windows-sandbox-rs/tests/helper_manifest.rs | codex_test_function_registry | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 158 | asset byte-length registry self-check | occx/lib/sandbox/codex_embedded_assets.ml | codex_embedded_assets | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
+| 159 | scan registry 120-159 uniqueness | occx/lib/sandbox/codex_test_function_registry.ml | codex_test_function_registry | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
+| 160 | guardian root message role labeling | guardian-context/src/authorization.rs | codex_guardian_context_preparation | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 161 | guardian host notice fixed texts | guardian-context/src/authorization.rs | codex_guardian_context_preparation | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 162 | planned action sync/async/network framing | guardian-context/src/action.rs | codex_guardian_context_preparation | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 163 | mcp action admission ladder + preview search | guardian-context/src/action.rs | codex_guardian_context_preparation | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 164 | trusted skills path budget skip-continue | guardian-context/src/trusted_skills.rs | codex_guardian_context_preparation | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 165 | trusted tool attestation JSON + truncation | guardian-context/src/trusted_tool.rs | codex_guardian_context_preparation | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
+| 166 | verified answers completeness + order labels | guardian-context/src/verified_answers.rs | codex_guardian_context_preparation | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 167 | retained instructions legacy vs modern labels | guardian-context/src/retained_instructions.rs | codex_guardian_context_preparation | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 168 | retained omission prune + availability notice | guardian-context/src/retained_instructions.rs | codex_guardian_context_preparation | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 169 | delivered instruction removal fixed vs elastic | guardian-context/src/retained_instructions.rs | codex_guardian_context_preparation | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 170 | native call framing + evidence output | guardian-context/src/native_tool_call.rs | codex_guardian_context_preparation | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 171 | encrypted subagent reply conversion | guardian-context/src/subagent_reply.rs | codex_guardian_context_preparation | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 172 | allocation section id table | guardian-context/src/allocation.rs | codex_guardian_context_preparation | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 173 | elastic quota growth + packing-gap refill | guardian-context/src/allocation.rs | codex_guardian_context_preparation | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 174 | reserved elastic item ids | guardian-context/src/allocation.rs | codex_guardian_context_preparation | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 175 | root handoff window selection | guardian-context/src/preparation/root.rs | codex_guardian_context_preparation | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 176 | root candidate preparation fixed vs elastic | guardian-context/src/preparation/root.rs | codex_guardian_context_preparation | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 177 | node repl suffix selection + markers | guardian-context/src/preparation/repl.rs | codex_guardian_context_preparation | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 178 | transcript image collect eviction | guardian-context/src/images.rs | codex_guardian_context_preparation | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 179 | audio transcript collection gates | guardian-context/src/audio_transcripts.rs | codex_guardian_context_preparation | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 180 | async entry caps trusted tool/skills/reviews | guardian-context/src/preparation/async_entries.rs | codex_guardian_context_preparation | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 181 | elastic entry caps + verified answer replacement | guardian-context/src/preparation/elastic.rs | codex_guardian_context_preparation | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 182 | spawn helper init dispatch + registration | utils/pty/src/spawn_helper.rs | codex_pty_spawn_helper | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
+| 183 | spawn helper env encoding + argv order | utils/pty/src/spawn_helper.rs | codex_pty_spawn_helper | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 184 | spawn helper report protocol | utils/pty/src/spawn_helper.rs | codex_pty_spawn_helper | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 185 | spawn helper main validation + exit 127 | utils/pty/src/spawn_helper_main.rs | codex_pty_spawn_helper | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
+| 186 | spawn helper setup order pipe vs pty | utils/pty/src/spawn_helper_main.rs | codex_pty_spawn_helper | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
+| 187 | linux fd close_range gap walk | utils/pty/src/linux_fds.rs | codex_pty_spawn_helper | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 188 | linux fd proc fallback getdents parse | utils/pty/src/linux_fds.rs | codex_pty_spawn_helper | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 189 | pidfd process-group termination | utils/pty/src/linux_process_group.rs | codex_pty_spawn_helper | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
+| 190 | pty unix io reader/writer + VEOF close | utils/pty/src/unix_io.rs | codex_pty_spawn_helper | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
+| 191 | conpty attribute list job/pseudoconsole | utils/pty/src/win/procthreadattr.rs | codex_pty_spawn_helper | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 192 | windows daemon peer authentication | uds/src/windows_peer.rs | codex_pty_spawn_helper | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 193 | windows private socket path validation | uds/src/windows_socket_validation.rs | codex_pty_spawn_helper | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 194 | bazel sandboxing/linux compile data | sandboxing/BUILD.bazel + linux-sandbox/BUILD.bazel | codex_pty_spawn_helper | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 195 | bazel windows manifest link contract | windows-sandbox-rs/BUILD.bazel | codex_pty_spawn_helper | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 196 | bazel bwrap ffi + sha256 env | bwrap/BUILD.bazel | codex_pty_spawn_helper | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 197 | bazel remaining crate targets | execpolicy+mxc-sandbox+shell-command+arg0+windows-sandbox-service BUILD.bazel | codex_pty_spawn_helper | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 198 | guardian tail constants registry | guardian-context/src (round-20 files) | codex_guardian_context_preparation | 真不同 | 源码: COVERAGE 登记 upstream 路径在 52baeae 树不存在(已核实际路径) |
+| 199 | scan registry 160-199 uniqueness | occx/lib/sandbox/codex_pty_spawn_helper.ml | codex_pty_spawn_helper | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
+| 200 | shell snapshot capture script bash/zsh/sh | shell-command/src/shell_snapshot_capture.rs | codex_shell_snapshot | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 201 | shell snapshot source replay group markers | shell-command/src/shell_snapshot_capture.rs | codex_shell_snapshot | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 202 | posix ENV path expansion helper forms | shell-command/src/shell_snapshot.rs | codex_shell_snapshot | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 203 | export declaration capture bash/zsh/sh | shell-command/src/shell_snapshot_exports.rs | codex_shell_snapshot | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 204 | captured snapshot parse complete records | shell-command/src/shell_snapshot_capture.rs | codex_shell_snapshot | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 205 | sh declaration environment synthesis quoting | shell-command/src/shell_snapshot_capture.rs | codex_shell_snapshot | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 206 | zsh tied array decode + separator | shell-command/src/shell_snapshot_capture.rs | codex_shell_snapshot | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 207 | snapshot render policy admitted exports | shell-command/src/shell_snapshot_render.rs | codex_shell_snapshot | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 208 | credential alias splice allowed key | shell-command/src/shell_snapshot_credentials.rs | codex_shell_snapshot | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 209 | credential alias short dummy confirmation | shell-command/src/shell_snapshot_credentials.rs | codex_shell_snapshot | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 210 | tied array credential crossing element reject | shell-command/src/shell_snapshot_credentials.rs | codex_shell_snapshot | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 211 | brokered credential restore exports xtrace | shell-command/src/shell_snapshot_restore.rs | codex_shell_snapshot | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 212 | guardian tool descriptions fragment markers | guardian-context/src/guardian_tool_descriptions.rs | codex_shell_snapshot | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 213 | sender user messages shared section notice | guardian-context/src/sender_user_messages.rs | codex_shell_snapshot | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 214 | shell snapshot test suite 28 goldens | shell-command/src/shell_snapshot_tests.rs | codex_shell_snapshot | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
+| 215 | authorization path unambiguous segments | network-proxy/src/authorization_path.rs | codex_network_proxy_request_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 216 | body budget lease slots + framing predicates | network-proxy/src/body_budget.rs | codex_network_proxy_request_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 217 | body collect limit trailers capacity growth | network-proxy/src/body_budget.rs | codex_network_proxy_request_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 218 | environment policy compose denials sockets | network-proxy/src/environment_policy.rs | codex_network_proxy_request_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 219 | socket path absolute windows syntax | network-proxy/src/socket_path.rs | codex_network_proxy_request_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 220 | request cancellation first reason wins | network-proxy/src/request_cancellation.rs | codex_network_proxy_request_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 221 | request disconnect publish before cleanup | network-proxy/src/request_disconnect.rs | codex_network_proxy_request_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 222 | system dns lookup name + txt refusal | network-proxy/src/system_dns.rs | codex_network_proxy_request_policy | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
+| 223 | secret substitution config validate bounds | network-proxy/src/secret_substitution.rs | codex_network_proxy_request_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 224 | secret substitution apply search work limit | network-proxy/src/secret_substitution.rs | codex_network_proxy_request_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 225 | http transaction fingerprint validity | network-proxy/src/transaction.rs | codex_network_proxy_request_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 226 | http transaction capture origin + framing | network-proxy/src/transaction.rs | codex_network_proxy_request_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 227 | tcp upstream connect decision order | network-proxy/src/tcp_upstream.rs | codex_network_proxy_request_policy | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
+| 228 | guardian-context test goldens registry 87 | guardian-context/src/*_tests.rs | codex_network_proxy_request_policy | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
+| 229 | pty test goldens registry 67 | utils/pty/src/*_tests.rs | codex_network_proxy_request_policy | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
+| 230 | uds test goldens registry 12 | uds/src/lib_tests.rs | codex_network_proxy_request_policy | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
+| 231 | network-proxy small test goldens 18 | network-proxy/src/*_tests.rs | codex_network_proxy_request_policy | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
+| 232 | seatbelt profile bytes precision recheck | sandboxing/src/seatbelt.rs | codex_seatbelt_windows | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 233 | windows overrides resolve precision recheck | sandboxing/src/windows.rs | codex_seatbelt_windows | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 234 | mxc prepare exit taxonomy precision recheck | mxc-sandbox/src/lib.rs | codex_platform_effect_plans | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 235 | linux helper stage order precision recheck | linux-sandbox/src/linux_run_main.rs | codex_helper_stage_order | 真不同 | 真跑: oracle helper workspace-write 成功(exit7透传/.git只读/seccomp EPERM)，occx helper 内层 argv0 丢失→主CLI exit2 |
+| 236 | execpolicy starlark corners precision recheck | execpolicy/src/parser.rs | codex_starlark_value_semantics | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 237 | guardian transcript composition recheck | guardian-context/src/transcript.rs | codex_guardian_transcript | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 238 | windows service ipc validate precision recheck | windows-sandbox-service/src/ipc.rs | codex_sandbox_summary_debug_service | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 239 | scan registry 200-239 uniqueness | occx/lib/sandbox/codex_network_proxy_request_policy.ml | codex_network_proxy_request_policy | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
+| 240 | credential destination parse scheme wildcard port path | network-proxy/src/credential_broker/destination.rs | codex_credential_broker_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 241 | credential file route https exact origin bounds | network-proxy/src/credential_broker/destination.rs | codex_credential_broker_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 242 | github provider hosts prefixes enterprise binding | network-proxy/src/credential_broker/providers/github.rs | codex_credential_broker_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 243 | openai provider prefixes watermark host binding | network-proxy/src/credential_broker/providers/openai.rs | codex_credential_broker_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 244 | shaped dummy marker target length | network-proxy/src/credential_broker/providers.rs | codex_credential_broker_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 245 | github basic bearer token header translation | network-proxy/src/credential_broker/providers/github.rs | codex_credential_broker_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 246 | replacement spans longest overlap render masked | network-proxy/src/credential_broker/replacement.rs | codex_credential_broker_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 247 | generated alias digest dummy ranges | network-proxy/src/credential_broker/replacement.rs | codex_credential_broker_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 248 | credential file routes count bytes duplicate placeholder | network-proxy/src/credential_broker/file_routes.rs | codex_credential_broker_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 249 | context text field identity scan budget bounds | network-proxy/src/credential_broker/context_text.rs | codex_credential_broker_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 250 | captured output pipe ranges omission merge | network-proxy/src/credential_broker/context_text/process_output.rs | codex_credential_broker_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 251 | configured provider regex dummy environment key bounds | network-proxy/src/credential_broker/configured.rs | codex_credential_broker_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 252 | jwt presentation disclosed scalar claims bounds | network-proxy/src/jwt_presentation.rs | codex_credential_broker_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 253 | jwt grant generation revoke refresh admission | network-proxy/src/jwt_grant.rs | codex_credential_broker_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 254 | upstream proxy env precedence protocol filter | network-proxy/src/upstream.rs | codex_proxy_upstream_policy | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
+| 255 | upstream non-public target private ip bypass | network-proxy/src/upstream.rs | codex_proxy_upstream_policy | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
+| 256 | tool call attribution endpoint protocol match | network-proxy/src/upstream.rs | codex_proxy_upstream_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 257 | policy constraints enabled mode boolean ceilings | network-proxy/src/state.rs | codex_proxy_upstream_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 258 | allowed denied domain expansion constraint arms | network-proxy/src/state.rs | codex_proxy_upstream_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 259 | brokerage created proxy default allowlist | network-proxy/src/state.rs | codex_proxy_upstream_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 260 | remote config mitm credential refusal masking normalize | network-proxy/src/remote_config.rs | codex_proxy_upstream_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 261 | remote broker cache key environment conversation | network-proxy/src/remote_config.rs | codex_proxy_upstream_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 262 | standalone config normalize unknown field strict | network-proxy/src/config/standalone.rs | codex_proxy_upstream_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 263 | native certs platform file dir tables dedupe | network-proxy/src/native_certs.rs | codex_proxy_upstream_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 264 | brokered tunnel tls http opaque classification | network-proxy/src/brokered_tunnel.rs | codex_proxy_upstream_policy | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
+| 265 | brokered tunnel upgrade h2c response admission | network-proxy/src/brokered_tunnel.rs | codex_proxy_upstream_policy | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
+| 266 | connection lifecycle cancel shutdown listener drain | network-proxy/src/connection_lifecycle/scope.rs | codex_proxy_upstream_policy | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
+| 267 | windows tcp owner row unique client pid | network-proxy/src/windows_tcp_attribution.rs | codex_proxy_upstream_policy | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 268 | windows proxy ingress route sid uniqueness | network-proxy/src/windows_proxy_ingress.rs | codex_proxy_upstream_policy | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 269 | mitm hook config validate schemes methods paths body | network-proxy/src/mitm_hook.rs | codex_proxy_upstream_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 270 | mitm hook pattern literal glob matcher evaluation | network-proxy/src/mitm_hook.rs | codex_proxy_upstream_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 271 | mitm jwt binding guest alias single authorization | network-proxy/src/mitm_hook.rs | codex_proxy_upstream_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 272 | credential broker test goldens registry | network-proxy/src/credential_broker_tests.rs | codex_proxy_upstream_policy | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
+| 273 | jwt grant presentation test goldens registry | network-proxy/src/jwt_grant_tests.rs | codex_proxy_upstream_policy | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
+| 274 | mitm forwarding test goldens registry | network-proxy/src/mitm_tests.rs | codex_proxy_upstream_policy | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
+| 275 | upstream remote config test goldens registry | network-proxy/src/upstream_tests.rs | codex_proxy_upstream_policy | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
+| 276 | guardian history test goldens registry | guardian-context/src/history.rs | codex_proxy_upstream_policy | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
+| 277 | windows unified exec test goldens registry | windows-sandbox-rs/src/unified_exec/tests.rs | codex_proxy_upstream_policy | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 278 | pty test goldens registry | utils/pty/src/tests.rs | codex_proxy_upstream_policy | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
+| 279 | filename naming scan resident no serial index non-semantic names | occx/lib/sandbox/COVERAGE.md | codex_proxy_upstream_policy | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
+| 280 | stable ingress first proxy initial addrs | network-proxy/tests/windows_stable_ingress.rs | codex_windows_stable_ingress_goldens | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 281 | stable http addr kept second socks adopted | network-proxy/tests/windows_stable_ingress.rs | codex_windows_stable_ingress_goldens | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 282 | first proxy reports stable pair after second | network-proxy/tests/windows_stable_ingress.rs | codex_windows_stable_ingress_goldens | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 283 | route sid distinct per proxy and environment | network-proxy/tests/windows_stable_ingress.rs | codex_windows_stable_ingress_goldens | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 284 | prepare optional environment empty env map | network-proxy/tests/windows_stable_ingress.rs | codex_windows_stable_ingress_goldens | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 285 | recording decider denial reason and poison recovery | network-proxy/tests/windows_stable_ingress.rs | codex_windows_stable_ingress_goldens | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 286 | recorded requests exact protocol order assertion | network-proxy/tests/windows_stable_ingress.rs | codex_windows_stable_ingress_goldens | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 287 | first environment child http only policy | network-proxy/tests/windows_stable_ingress.rs | codex_windows_stable_ingress_goldens | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 288 | second environment child http and socks policy | network-proxy/tests/windows_stable_ingress.rs | codex_windows_stable_ingress_goldens | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 289 | default route children cross denied hosts | network-proxy/tests/windows_stable_ingress.rs | codex_windows_stable_ingress_goldens | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 290 | shutdown revokes only owner routes | network-proxy/tests/windows_stable_ingress.rs | codex_windows_stable_ingress_goldens | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 291 | third proxy reuses stable addrs after drop | network-proxy/tests/windows_stable_ingress.rs | codex_windows_stable_ingress_goldens | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 292 | drop handle clears restricting sid | network-proxy/tests/windows_stable_ingress.rs | codex_windows_stable_ingress_goldens | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 293 | child mode env missing route http only policy | network-proxy/tests/windows_stable_ingress.rs | codex_windows_stable_ingress_goldens | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 294 | child env insert order and required env parse | network-proxy/tests/windows_stable_ingress.rs | codex_windows_stable_ingress_goldens | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 295 | restricted token capability then route sid order | network-proxy/tests/windows_stable_ingress.rs | codex_windows_stable_ingress_goldens | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 296 | child spawn argv exact test nocapture single thread | network-proxy/tests/windows_stable_ingress.rs | codex_windows_stable_ingress_goldens | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 297 | child wait timeout terminate exit wording | network-proxy/tests/windows_stable_ingress.rs | codex_windows_stable_ingress_goldens | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 298 | http status request bytes and status parse | network-proxy/tests/windows_stable_ingress.rs | codex_windows_stable_ingress_goldens | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 299 | socks greeting request reply bound address shapes | network-proxy/tests/windows_stable_ingress.rs | codex_windows_stable_ingress_goldens | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 300 | origin fixed response and abort order | network-proxy/tests/windows_stable_ingress.rs | codex_windows_stable_ingress_goldens | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 301 | windows service dispatcher init and table shape | windows-sandbox-service/src/service.rs | codex_windows_service_runtime_contract | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 302 | windows service main stop reason selection | windows-sandbox-service/src/service.rs | codex_windows_service_runtime_contract | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 303 | windows service dacl sddl hardening order | windows-sandbox-service/src/service.rs | codex_windows_service_runtime_contract | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 304 | windows service control handler stop interrogate session | windows-sandbox-service/src/service.rs | codex_windows_service_runtime_contract | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 305 | windows service status report pending running fields | windows-sandbox-service/src/service.rs | codex_windows_service_runtime_contract | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 306 | windows service event log ids truncation control chars | windows-sandbox-service/src/service.rs | codex_windows_service_runtime_contract | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 307 | windows service fatal hresult chain selection | windows-sandbox-service/src/service.rs | codex_windows_service_runtime_contract | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 308 | provisioning ipc run loop refresh accept dispatch order | windows-sandbox-service/src/ipc.rs | codex_windows_service_runtime_contract | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 309 | provisioning ipc accept disconnected reset wording | windows-sandbox-service/src/ipc.rs | codex_windows_service_runtime_contract | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 310 | provisioning ipc wake retry until stopped | windows-sandbox-service/src/ipc.rs | codex_windows_service_runtime_contract | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 311 | provisioning pipe security descriptor sddl | windows-sandbox-service/src/ipc.rs | codex_windows_service_runtime_contract | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 312 | provisioning request frame size idle timeout validation | windows-sandbox-service/src/ipc.rs | codex_windows_service_runtime_contract | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 313 | provisioning response error truncation 512 bytes | windows-sandbox-service/src/ipc.rs | codex_windows_service_runtime_contract | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 314 | policy rejection diagnostic stage detail redaction | windows-sandbox-service/src/ipc.rs | codex_windows_service_runtime_contract | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 315 | windows token prepare three branches session store | sandboxing/src/windows.rs | codex_windows_service_runtime_contract | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 316 | windows overrides unelevated deny read refusal wording | sandboxing/src/windows.rs | codex_windows_service_runtime_contract | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 317 | managed proxy routing dedicated versus shared ingress | sandboxing/src/windows.rs | codex_windows_service_runtime_contract | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 318 | spawn process windows arm order and tty finish | sandboxing/src/spawn.rs | codex_windows_service_runtime_contract | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 319 | filename naming scan resident semantic names | occx/lib/sandbox/COVERAGE.md | codex_windows_stable_ingress_goldens | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
+| 320 | proxy secret source validate env file shapes | network-proxy/src/aws_sigv4.rs | codex_aws_sigv4_signing | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 321 | proxy secret resolve empty 64kib bound | network-proxy/src/aws_sigv4.rs | codex_aws_sigv4_signing | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 322 | aws config validate placeholder region service order | network-proxy/src/aws_sigv4.rs | codex_aws_sigv4_signing | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 323 | aws config compile resolve order provider name | network-proxy/src/aws_sigv4.rs | codex_aws_sigv4_signing | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 324 | authorization keys algorithms credential scope | network-proxy/src/aws_sigv4.rs | codex_aws_sigv4_signing | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 325 | unsupported signing headers streaming trailer chunked | network-proxy/src/aws_sigv4.rs | codex_aws_sigv4_signing | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 326 | preserve signing headers connection hop removal | network-proxy/src/aws_sigv4.rs | codex_aws_sigv4_signing | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 327 | guest placeholders overlap real credential refusal | network-proxy/src/aws_sigv4.rs | codex_aws_sigv4_signing | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 328 | snapshot env keys dummy secret ca bundle gate | network-proxy/src/aws_sigv4.rs | codex_aws_sigv4_signing | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 329 | mask local aws env selection ambiguity token arms | network-proxy/src/aws_sigv4.rs | codex_aws_sigv4_signing | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 330 | mask local aws text placeholder dummy replacement | network-proxy/src/aws_sigv4.rs | codex_aws_sigv4_signing | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 331 | plan presigned credential query refusal | network-proxy/src/aws_sigv4.rs | codex_aws_sigv4_signing | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 332 | plan authorization fields signature date scope | network-proxy/src/aws_sigv4.rs | codex_aws_sigv4_signing | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 333 | plan signed header list sorted host date token | network-proxy/src/aws_sigv4.rs | codex_aws_sigv4_signing | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 334 | plan payload hash ambiguity aoss unsigned refusal | network-proxy/src/aws_sigv4.rs | codex_aws_sigv4_signing | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 335 | canonical request query sort s3 encoded path | network-proxy/src/aws_sigv4_tests.rs | codex_aws_sigv4_signing | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 336 | iam published signature vector authorization | network-proxy/src/aws_sigv4_tests.rs | codex_aws_sigv4_signing | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 337 | sign payload hash cookie join sensitive headers | network-proxy/src/aws_sigv4_tests.rs | codex_aws_sigv4_signing | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 338 | sign transport port streaming body overflow rejects | network-proxy/src/aws_sigv4_tests.rs | codex_aws_sigv4_signing | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 339 | filename naming scan resident semantic names | occx/lib/sandbox/COVERAGE.md | codex_aws_sigv4_signing | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
+| 340 | quoting deferred modes bash sh zsh selection | shell-command/src/shell_snapshot_literals.rs | codex_shell_snapshot_literals | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 341 | bash backed sh header promotion literal words | shell-command/src/shell_snapshot_literals.rs | codex_shell_snapshot_literals | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 342 | rcquotes setopt unsetopt quoting flip order | shell-command/src/shell_snapshot_literals.rs | codex_shell_snapshot_literals | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 343 | backtick escape layer removal double quote context | shell-command/src/shell_snapshot_literals.rs | codex_shell_snapshot_literals | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 344 | heredoc quoted delimiter static segment decode | shell-command/src/shell_snapshot_literals.rs | codex_shell_snapshot_literals | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 345 | heredoc strip tabs expansion boundary segments | shell-command/src/shell_snapshot_literals.rs | codex_shell_snapshot_literals | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 346 | declaration name noglob time builtin command prefixes | shell-command/src/shell_snapshot_literals.rs | codex_shell_snapshot_literals | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 347 | alias body deferred reparse checked once per mode | shell-command/src/shell_snapshot_literals.rs | codex_shell_snapshot_literals | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 348 | bash array initializer placeholder splice reparse | shell-command/src/shell_snapshot_literals.rs | codex_shell_snapshot_literals | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 349 | zsh continuation gap command word joining | shell-command/src/shell_snapshot_literals.rs | codex_shell_snapshot_literals | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 350 | adjacent static pieces never join across expansion | shell-command/src/shell_snapshot_literals.rs | codex_shell_snapshot_literals | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 351 | literal word bytes node kind dispatch shlex single | shell-command/src/shell_snapshot_literals.rs | codex_shell_snapshot_literals | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 352 | rcquotes adjacent raw strings apostrophe splice | shell-command/src/shell_snapshot_literals.rs | codex_shell_snapshot_literals | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 353 | zsh dollar string literal prefix retention | shell-command/src/shell_snapshot_literals.rs | codex_shell_snapshot_literals | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 354 | ansi c escape table control meta modifiers | shell-command/src/shell_snapshot_literals.rs | codex_shell_snapshot_literals | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 355 | ansi c octal hex unicode digit bounds | shell-command/src/shell_snapshot_literals.rs | codex_shell_snapshot_literals | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 356 | bash extended utf8 surrogate five six byte emission | shell-command/src/shell_snapshot_literals.rs | codex_shell_snapshot_literals | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 357 | legacy bash unicode escape literal retention | shell-command/src/shell_snapshot_literals.rs | codex_shell_snapshot_literals | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 358 | zsh trailing backslash ansi c refusal | shell-command/src/shell_snapshot_literals.rs | codex_shell_snapshot_literals | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 359 | filename naming scan resident semantic names | occx/lib/sandbox/COVERAGE.md | codex_shell_snapshot_literals | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
+| 360 | regex parse classes escapes flags quantifier bounds | network-proxy/src/credential_broker/configured.rs | codex_credential_broker_live_table | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 361 | regex leftmost search greedy lazy alternation order | network-proxy/src/credential_broker/configured.rs | codex_credential_broker_live_table | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 362 | regex anchored longest match pikevm all kind | network-proxy/src/credential_broker/configured.rs | codex_credential_broker_live_table | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 363 | prepare pattern discovery greedy anchor look stripping | network-proxy/src/credential_broker/configured.rs | codex_credential_broker_live_table | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 364 | prepare pattern ascii dummy class intersect literal fail | network-proxy/src/credential_broker/configured.rs | codex_credential_broker_live_table | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 365 | configured provider compile validation order wordings | network-proxy/src/credential_broker/configured.rs | codex_credential_broker_live_table | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 366 | dummy candidates attempts length nul full match filter | network-proxy/src/credential_broker/configured.rs | codex_credential_broker_live_table | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 367 | credential matches distinctive prefix complete token gate | network-proxy/src/credential_broker/configured.rs | codex_credential_broker_live_table | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 368 | known value match ranges context byte boundaries | network-proxy/src/credential_broker/configured.rs | codex_credential_broker_live_table | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 369 | check context matches budget charge before examine | network-proxy/src/credential_broker/configured.rs | codex_credential_broker_live_table | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 370 | broker configure revision clear retain provider arms | network-proxy/src/credential_broker.rs | codex_credential_broker_live_table | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 371 | virtualize env active marker dummy replacement alias pairs | network-proxy/src/credential_broker/environment.rs | codex_credential_broker_live_table | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 372 | restore child env alias dummy retention | network-proxy/src/credential_broker.rs | codex_credential_broker_live_table | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 373 | select credentials ambiguous header drop basic merge | network-proxy/src/credential_broker/registry.rs | codex_credential_broker_live_table | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 374 | filename naming scan resident semantic names | occx/lib/sandbox/COVERAGE.md | codex_credential_broker_live_table | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
+| 375 | mitm stream extension extraction upstream selection | network-proxy/src/mitm.rs | codex_mitm_forwarding_engine | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
+| 376 | review handshake semaphore slot deadline cert order | network-proxy/src/mitm.rs | codex_mitm_forwarding_engine | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
+| 377 | evaluate policy http destination connect host mismatch | network-proxy/src/mitm.rs | codex_mitm_forwarding_engine | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 378 | evaluate policy host blocked recheck hook placeholder gate | network-proxy/src/mitm.rs | codex_mitm_forwarding_engine | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 379 | method clamp limited opaque upgrade blocked record | network-proxy/src/mitm.rs | codex_mitm_forwarding_engine | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 380 | placeholders match jwt origin host single header | network-proxy/src/mitm.rs | codex_mitm_forwarding_engine | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 381 | credential destination options star authority rewrite | network-proxy/src/mitm.rs | codex_mitm_forwarding_engine | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 382 | forward request step order jwt sigv4 substitution deny | network-proxy/src/mitm.rs | codex_mitm_forwarding_engine | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
+| 383 | apply credentials broker strip inject order | network-proxy/src/mitm.rs | codex_mitm_forwarding_engine | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
+| 384 | pending jwt install reevaluation grant header current | network-proxy/src/mitm.rs | codex_mitm_forwarding_engine | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
+| 385 | hop by hop connection host authorization marking | network-proxy/src/mitm.rs | codex_mitm_forwarding_engine | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 386 | inspect stream poll len truncated log once | network-proxy/src/mitm.rs | codex_mitm_forwarding_engine | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 387 | authority header ipv6 default port path log shapes | network-proxy/src/mitm.rs | codex_mitm_forwarding_engine | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 388 | managed ca artifact naming prune der length external bound | network-proxy/src/certs.rs | codex_mitm_forwarding_engine | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
+| 389 | filename naming scan resident semantic names | occx/lib/sandbox/COVERAGE.md | codex_mitm_forwarding_engine | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
+| 390 | parser lifecycle set language parse no old tree | shell-command/src/bash.rs | codex_tree_sitter_cst_binding | 真不同 | 源码: codex_tree_sitter_cst_binding 明言 no grammar compiled，grammar_parse 注入式契约 |
+| 391 | node named children fields byte range utf8 text | shell-command/src/bash.rs | codex_tree_sitter_cst_binding | 真不同 | 源码: codex_tree_sitter_cst_binding 明言 no grammar compiled，grammar_parse 注入式契约 |
+| 392 | has error missing node fail closed subtree scan | shell-command/src/bash.rs | codex_tree_sitter_cst_binding | 真不同 | 源码: codex_tree_sitter_cst_binding 明言 no grammar compiled，grammar_parse 注入式契约 |
+| 393 | bash word only sequence allowlists command sort order | shell-command/src/bash.rs | codex_tree_sitter_cst_binding | 真不同 | 源码: codex_tree_sitter_cst_binding 明言 no grammar compiled，grammar_parse 注入式契约 |
+| 394 | bash literal commands dynamic word omission | shell-command/src/bash.rs | codex_tree_sitter_cst_binding | 真不同 | 源码: codex_tree_sitter_cst_binding 明言 no grammar compiled，grammar_parse 注入式契约 |
+| 395 | powershell unicode alias refusal requires directive | shell-command/src/command_safety/powershell_tree_sitter.rs | codex_tree_sitter_cst_binding | 真不同 | 源码: codex_tree_sitter_cst_binding 明言 no grammar compiled，grammar_parse 注入式契约 |
+| 396 | powershell allowed named kinds first unrecognized | shell-command/src/command_safety/powershell_tree_sitter.rs | codex_tree_sitter_cst_binding | 真不同 | 源码: codex_tree_sitter_cst_binding 明言 no grammar compiled，grammar_parse 注入式契约 |
+| 397 | powershell inline double dash equals masking ranges | shell-command/src/command_safety/powershell_tree_sitter.rs | codex_tree_sitter_cst_binding | 真不同 | 源码: codex_tree_sitter_cst_binding 明言 no grammar compiled，grammar_parse 注入式契约 |
+| 398 | powershell source coverage using empty word refusals | shell-command/src/command_safety/powershell_tree_sitter.rs | codex_tree_sitter_cst_binding | 真不同 | 源码: codex_tree_sitter_cst_binding 明言 no grammar compiled，grammar_parse 注入式契约 |
+| 399 | filename naming scan resident semantic names | occx/lib/sandbox/COVERAGE.md | codex_tree_sitter_cst_binding | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
+| 400 | linux sandbox file census classification zeroing | linux-sandbox/src/linux_run_main.rs | codex_sandbox_surface_census | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
+| 401 | sandboxing file census classification zeroing | sandboxing/src/manager.rs | codex_sandbox_surface_census | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
+| 402 | execpolicy file census classification zeroing | execpolicy/src/parser.rs | codex_sandbox_surface_census | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
+| 403 | execpolicy rules census classification zeroing | execpolicy-rules/src/policy.rs | codex_sandbox_surface_census | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
+| 404 | network proxy file census classification zeroing | network-proxy/src/proxy.rs | codex_sandbox_surface_census | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
+| 405 | windows sandbox rs census platform golden class | windows-sandbox-rs/src/setup.rs | codex_sandbox_surface_census | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 406 | windows sandbox service census platform class | windows-sandbox-service/src/service.rs | codex_sandbox_surface_census | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 407 | mxc sandbox census platform golden class | mxc-sandbox/src/policy.rs | codex_sandbox_surface_census | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 408 | bwrap crate census integrator wiring class | bwrap/src/main.rs | codex_sandbox_surface_census | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
+| 409 | function census exact name miss residual list | occx/lib/sandbox/COVERAGE.md | codex_sandbox_surface_census | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
+| 410 | semantic transcribed class count reconciliation | occx/lib/sandbox/COVERAGE.md | codex_sandbox_surface_census | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 411 | platform golden integrator live class counts | occx/lib/sandbox/COVERAGE.md | codex_sandbox_surface_census | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
+| 412 | test golden not run class count reconciliation | occx/lib/sandbox/COVERAGE.md | codex_sandbox_surface_census | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
+| 413 | census paths unique line totals match crates | occx/lib/sandbox/COVERAGE.md | codex_sandbox_surface_census | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
+| 414 | filename naming scan resident semantic names | occx/lib/sandbox/COVERAGE.md | codex_sandbox_surface_census | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
+| 415 | proxy config defaults broker mitm toggle restore | network-proxy/src/config.rs | codex_proxy_config_dial_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 416 | ambiguous windows credential environment disable | network-proxy/src/config.rs | codex_proxy_config_dial_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 417 | domain entries allow deny empty none shape | network-proxy/src/config.rs | codex_proxy_config_dial_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 418 | set domain entries preserve opposite permission | network-proxy/src/config.rs | codex_proxy_config_dial_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 419 | apply saved domain rules malformed grant denial | network-proxy/src/config.rs | codex_proxy_config_dial_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 420 | trusted credential broker host https no userinfo | network-proxy/src/config.rs | codex_proxy_config_dial_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 421 | clamp bind addrs unix socket loopback warnings | network-proxy/src/config.rs | codex_proxy_config_dial_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 422 | parse host port scheme userinfo ipv6 fallback | network-proxy/src/config.rs | codex_proxy_config_dial_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 423 | resolve runtime managed proxy ports fixed nonzero | network-proxy/src/config.rs | codex_proxy_config_dial_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 424 | unix socket allowlist absolute path validation | network-proxy/src/socket_path.rs | codex_proxy_config_dial_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 425 | dial policy target root dot socks literal match | network-proxy/src/connect_policy.rs | codex_proxy_config_dial_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 426 | dial attempt blocked dialed bits denied outcome | network-proxy/src/connect_policy.rs | codex_proxy_config_dial_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 427 | blocked header value message reason table | network-proxy/src/responses.rs | codex_proxy_config_dial_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 428 | text json blocked response shapes status headers | network-proxy/src/responses.rs | codex_proxy_config_dial_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 429 | filename naming scan resident semantic names | occx/lib/sandbox/COVERAGE.md | codex_proxy_config_dial_policy | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
+| 430 | setup error report path clear write read contexts | windows-sandbox-rs/src/setup_error.rs | codex_windows_setup_diagnostics | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 431 | redact username segments separators case rule | windows-sandbox-rs/src/setup_error.rs | codex_windows_setup_diagnostics | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 432 | sanitize metric tag unspecified 256 cap | windows-sandbox-rs/src/setup_error.rs | codex_windows_setup_diagnostics | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 433 | sandbox log preview daily path note formats | windows-sandbox-rs/src/logging.rs | codex_windows_setup_diagnostics | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 434 | setup log slot release no pathname fallback | windows-sandbox-rs/src/logging.rs | codex_windows_setup_diagnostics | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 435 | no network env table denybin pathext reorder | windows-sandbox-rs/src/env.rs | codex_windows_setup_diagnostics | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 436 | wfp loopback install plan ranges provider none | windows-sandbox-rs/src/wfp/loopback.rs | codex_windows_setup_diagnostics | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
+| 437 | bwrap warning wsl1 probe failure markers | sandboxing/src/bwrap.rs | codex_windows_setup_diagnostics | 一致 | 源码 planner 对照 + 系统 bwrap 0.9.0 真跑(ro-bind 写拒绝/bind 写通)；proc fallback 与上游一致 |
+| 438 | execpolicy migration marker strip banned allow | execpolicy/src/sandbox_migration.rs | codex_windows_setup_diagnostics | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
+| 439 | filename naming scan resident semantic names | occx/lib/sandbox/COVERAGE.md | codex_windows_setup_diagnostics | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
