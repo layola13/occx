@@ -925,8 +925,67 @@ embedder body, cloud backend, generated TS/Python schema
 bodies, golden/suite execution (registered, not run), and
 the round-10 tail minus connection_manager orchestration.
 
+## Semantic round 12 (codex_interpreter.ml, 2,149 lines)
+
+Live interpreter body + root driver + precomputed comparison +
+crate goldens deepened, semantics only, nothing run: Interpreter
+(app-server lib.rs/message_processor/outgoing_message +
+transport task/channel/select topology: 16 tasks with kind/
+cancellation/join policy, 12 channels with capacity + full/closed
+policy, enqueue_incoming decision, 6 select sites biased vs
+unbiased with branch order, processor-loop dispatch incl.
+ready_to_exit refusal + exit-reason literals, connection open/
+close ordering, thread-subscriber selection (message-board
+exclusion), shutdown ready-to-exit effects + forced/graceful
+teardown plans, 6 cancellation tokens, outbound routing decision);
+Root_driver (cli/src/main.rs AppServer arm execution sequence:
+clap arg table + constraints, 8-step guard order with verbatim
+failures, pre-arm inputs, transport/remote-control-mode/stderr-log
+assembly, runtime_options fields, Forced->exit(0) mapping, daemon
+subcommand bodies incl. feature-override extraction algorithm
+(imagegenext alias skip, silent missing-toggle skip, verbatim
+errors), daemon match-arm order, proxy/generate plans, 8 occx
+wiring deltas pinned to upstream steps, no root file edited);
+Precomputed (precomputed_exports.rs whole + measured archives:
+stable 851 ts/335 json/1 internal, experimental 1041/501/0,
+compressed/content byte counts, diff classification ts +191/-1/
+32 changed/818 same, json +166/0/35/300, experimental not a
+superset, header/index/trailing-newline precision, committed
+tree = stable set, load/write/prettier/trim semantics as pure
+functions, validated_relative_path, classify/summarize compare,
+both upstream tests as semantics); Goldens_deep (per-crate
+surface for 8 crates, all 6 insta snapshots with source/
+expression/pins/redactions, insta 1.46.3 header parse + naming
+split + body compare rules, schema golden parity 1186 files);
+Flow_registry (stdio handshake / mock turn / MCP connect /
+feedback archive canonical traces + invariants + deferred
+verification, subsequence trace legality); Precision (28-entry
+constants table, RequestId ordering, 12 ordering corners).
+Reuse: Codex_json/Codex_rpc (ococ json/mcp ancestry),
+Codex_transport constants, Codex_live_effects round-11 folds/
+registries, Codex_feedback_archive limits; interpreter topology,
+root driver, precomputed compare and golden semantics are new
+writes (ococ has no tokio runtime, app-server driver, schema
+archives or insta goldens).
+
+Uncopied long tail after round 12: live runtime behind the
+interpreter topology, thread_processor start/resume/fork/list
+inner bodies, daemon install/update machinery bodies,
+remote-control transport runtime, in-process embedder body,
+cloud backend, generated TS/Python schema bodies beyond the
+precomputed archives, golden/suite execution + differential
+traces (registered, deferred past the hard rule).
+
 ## Verification
 
+Semantic round 12 per user direction (12h hard rule to
+2026-12-24 07:36 CST): transcription only, no network/login/
+dialogue testing, no debugging, server not run; minimal build
+sanity only (`dune build -j 2 --build-dir
+~/.cache/occx-appserver-r12 occx/lib/appserver` passes, no
+warnings; TMPDIR redirected there because shared /tmp tmpfs was
+full; selftest not run).  Precomputed counts measured locally
+from the committed upstream archives during transcription.
 Semantic round 11 per user direction (12h hard rule to
 2026-12-24 07:36 CST): transcription only, no network/login/
 dialogue testing, no debugging, server not run; minimal build
