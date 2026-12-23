@@ -81,7 +81,11 @@
   codex_emoji_rgi
   codex_bidi_masking
   codex_paint_exec
-  codex_ucd_delta))
+  codex_ucd_delta
+  codex_url_whatwg
+  codex_frame_sync
+  codex_emoji_registry
+  codex_bidi_conventions))
 
 (executable
  (name codex_tui_selftest)

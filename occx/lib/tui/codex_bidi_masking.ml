@@ -33,10 +33,11 @@
    Codex_buffer_depth.in_ranges, per CONTRACT section 6
    (no dune dependency on the ococ main library).
    New-written: grouping, masking, colour-prose checks,
-   web-link range scan (the WHATWG Url::parse inside
-   web_destination is approximated to scheme+host shape;
-   full URL parsing is the config track's surface and is
-   registered in COVERAGE.md). *)
+   web-link range scan.  Round 10: the WHATWG Url::parse
+   inside web_destination is transcribed in
+   Codex_url_whatwg and delegated to below; the full
+   UTS #46 table remains the config track's surface
+   (registered in COVERAGE.md). *)
 
 module UC = Codex_unicode_context
 module BP = Codex_bidi_paragraph
@@ -410,58 +411,12 @@ let sanitized_destination destination =
     Some (Buffer.contents buf)
 
 (* web_destination: Url::parse + scheme http/https +
-   host present.  Approximated to the shape the masking
-   consumer observes: case-insensitive scheme, "://",
-   non-empty authority whose host part (after optional
-   userinfo@, before optional :port) is non-empty and
-   made of host characters; the returned destination is
-   the sanitized input unchanged (upstream returns
-   safe_destination, not the parsed/normalised URL). *)
-let web_destination destination =
-  match sanitized_destination destination with
-  | None -> None
-  | Some safe ->
-      let lower = String.lowercase_ascii safe in
-      let rest =
-        if String.length lower >= 7 && String.sub lower 0 7 = "http://"
-        then Some (String.sub safe 7 (String.length safe - 7))
-        else if
-          String.length lower >= 8 && String.sub lower 0 8 = "https://"
-        then Some (String.sub safe 8 (String.length safe - 8))
-        else None
-      in
-      (match rest with
-       | None -> None
-       | Some rest ->
-           let authority_end =
-             let rec go i =
-               if i >= String.length rest then i
-               else
-                 match rest.[i] with
-                 | '/' | '?' | '#' -> i
-                 | _ -> go (i + 1)
-             in
-             go 0
-           in
-           let authority = String.sub rest 0 authority_end in
-           let hostport =
-             match String.rindex_opt authority '@' with
-             | Some at ->
-                 String.sub authority (at + 1)
-                   (String.length authority - at - 1)
-             | None -> authority
-           in
-           let host =
-             if String.length hostport > 0 && hostport.[0] = '[' then
-               match String.index_opt hostport ']' with
-               | Some close -> String.sub hostport 1 (close - 1)
-               | None -> ""
-             else
-               match String.index_opt hostport ':' with
-               | Some colon -> String.sub hostport 0 colon
-               | None -> hostport
-           in
-           if host = "" then None else Some safe)
+   host present, returning the sanitized input unchanged.
+   Round 10 delegates to the WHATWG parser in
+   Codex_url_whatwg (missing-slashes forms, backslash
+   separators, IPv4 shorthand, port/host failures now
+   match url 2.5.9 acceptance). *)
+let web_destination = Codex_url_whatwg.web_destination
 
 let is_leading_punctuation cp =
   match cp with

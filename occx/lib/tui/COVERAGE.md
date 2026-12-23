@@ -1060,3 +1060,143 @@ WHATWG Url::parse exactness inside web_destination
 frame wrapping in tui.rs loop, pty/byte-exact goldens,
 selftest run, login/dialogue flows -- deferred by
 instruction.
+
+## Long-tail semantics round 10 (2026-12-23 night, T7 continuation 10)
+
+Transcription only per user hard rule (until 2026-12-24
+07:36 CST: no online/network testing, no login/dialogue
+testing, no debugging, no pty capture). Only
+`occx/lib/tui/` touched; no git commit/push by this round.
+Build sanity: `dune build -j 2 occx/lib/tui` passes clean
+(default `_build`; /tmp tmpfs was full with other tracks'
+build dirs, left untouched). No tests run. Inventory
+unchanged (936 surface / 593 test / 0 stub); this round
+closes round 9's named remainders as far as local sources
+allow: X9/L1 conventions + UCD delta, newer RGI/GitHub
+shortcode registration, WHATWG Url::parse in
+web_destination, Modifier::HIDDEN painting, and
+synchronized-output frame wrapping.
+
+Result: 4 new modules, 2,263 lines; codex_bidi_masking
+web_destination now delegates to the WHATWG parser
+(-45 net lines there); lib/tui now 85 .ml files, 64,146
+lines.
+
+New modules (task area -> semantics):
+- codex_url_whatwg (1,271): url 2.5.9 Url::parse as
+  consumed by terminal_hyperlinks.rs web_destination /
+  markdown_destination / osc8_hyperlink /
+  trusted_file_destination. WHATWG basic URL parser (no
+  base): C0/space trim, tab/LF/CR removal, scheme state,
+  special schemes + default ports, missing-slashes as
+  validation error only ("http:example.com" accepts),
+  backslash separators in special URLs, authority/
+  userinfo (last '@' wins), host parsing (percent-decode,
+  domain-to-ASCII subset, forbidden host/domain code
+  points, empty-host failure, ends-in-a-number IPv4 with
+  decimal/octal/hex parts + overflow rules, bracketed
+  IPv6 with :: compression + IPv4 tail + canonical
+  serializer), port state (empty none, >65535/non-digit
+  failure, default elided), file state (empty/localhost
+  host, drive letters), path dot-segment shortening incl.
+  %2e spellings, cannot-be-a-base opaque paths,
+  query/fragment/path/userinfo percent-encode sets,
+  serialization, host_str/path accessors, ParseError
+  classification with upstream Display wording, validation
+  errors collected by name. web_destination gate exact:
+  8 KiB cap + Cc strip, parse, http/https, host present,
+  sanitized input returned unchanged. Registered delta:
+  domain-to-ASCII implements label splitting (incl.
+  U+3002/U+FF0E/U+FF61), ASCII/fullwidth folding,
+  deviation code points kept, small ignored set,
+  forbidden-domain rejection, length limits, xn--
+  validation, RFC 3492 punycode; full UTS #46 mapping/
+  NFC/RFC 5893/CONTEXTJ tables are the config track's
+  codex_config_idna -- wiring to it is the integration
+  step (no cross-library dune dep this round).
+- codex_frame_sync (344): synchronized-output wrapping.
+  DECSET 2026 alphabet, crossterm SynchronizedUpdate::
+  sync_update pinned semantics (queue Begin, run closure,
+  queue End even on closure error, flush, return closure
+  value; Begin failure skips closure, End failure skips
+  flush -- fork source not vendored, deciding golden
+  registered), all 9 wrap sites with inside/outside work
+  split (tui.rs draw/draw_with_resize_reflow/pet images/
+  flush_history_before_draw deferred-only/paused-input
+  KeepScreen, lib.rs policy switch, startup_draft::new,
+  recap manual frame), unwrapped look-alikes
+  (draw_with_size itself, clear_ambient_pet_image,
+  enter/leave alt screen, plain history flush, clear
+  family), uncounted nesting (inner End commits outer
+  frame; reachable via draw->enter_alt_screen->flush and
+  redraw_if_visible->draw), PTY completeness predicate
+  (last marker is End, from daemon_startup/worktree_stack
+  tests), recap frame prefix/suffix + drop recovery
+  bytes, wrapped frame plan over round-9 frame_plan.
+  Modifier::HIDDEN painting: no upstream setters in tree,
+  ModifierDiff has no arm either direction (crossterm
+  SGR 8/28 alphabet modelled, never emitted), draw()
+  state still tracks the bit and the symbol prints
+  visibly, only ClearToEnd/final Reset would clear a real
+  SGR 8; diff_buffers interactions (equality includes
+  modifier so HIDDEN toggle Puts, blank HIDDEN cell is
+  nonblank for clear-tail, HIDDEN excluded from
+  visible_on_blank), modifier algebra.
+- codex_emoji_registry (323): newer RGI / GitHub
+  shortcode registration without invention. reactions.rs
+  CHOICES verbatim (supersedes Codex_misc_areas older
+  list), picker construction in full (common list with
+  current-reaction insert/remove rules, choice search
+  values with " :{alias}:" tokens, items vs search_items
+  with iter + skin_tones skip(1) and dedup-against-common
+  only so tone variants can duplicate, initial selection
+  only when unconfirmed, set_reaction), typing.rs gate
+  (image emoji precedence, canonical as_str, heartbeat
+  lifetimes 6/30/8). Shortcode registry contains only
+  in-tree evidence: :thumbsup: and :+1: for U+1F44D from
+  dot_tests.rs; ":sparkles: :tada:" fixture text and
+  "rocket" name search explicitly not registered. Newer
+  RGI: candidate classification (RGI at pin / known
+  non-RGI / absent-may-be-newer), per-surface consequences,
+  empty registration form an upgrade fills in.
+- codex_bidi_conventions (325): X9/L1 convention
+  semantics as checkable functions. BidiTest 'x'
+  projection + levels-field parser + mismatch
+  classification (removed-position-only = convention
+  delta, visible = resolution delta), flip alternatives
+  (initiators at pushed level, PDF at pre-pop, BN at
+  paragraph level) with affected positions provably
+  inside removed set, L1 decomposed into its three
+  sub-rules (separators, preceding WS, trailing WS; WS
+  is Bidi_WS only, scan stops at BN/initiator under the
+  pin) with composition = round-9 l1_reset and
+  skip-removed alternative delta, paragraph-vs-row L1
+  (bidi.rs slices paragraph byte levels, never
+  reorder_line), UCD-delta crate consumer inventory
+  (unicode-bidi/emojis/width/segmentation/linebreak/icu
+  APIs + upstream files + pinned tables) and observation/
+  diff classification into delta kinds.
+
+ococ reuse (header-named, no dune dep per CONTRACT
+section 6): ococ lib has no URL parser, bidi engine or
+emoji table; mini/mini_live + tui_notty are the paint
+engine at wiring, permission the popup, tui_util the
+grapheme engine under Codex_buffer_depth. Reused:
+Codex_fuzzy_match codepoints/encode_cp, Codex_buffer
+cells/modifier bits, Codex_paint_exec draw/modifier_diff/
+frame_plan, Codex_terminal sync constants,
+Codex_emoji_rgi get/iter/skin_tone_variants/qualification,
+Codex_ucd_delta registry/l1_reset/picker_search_value,
+Codex_bidi_paragraph levels/removed, Codex_unicode_context
+classes. Estimate: 0 lines moved this round.
+
+Remaining long tail (depth, not stub-registered):
+crate-data goldens for X9/L1 conventions, UCD delta and
+sync_update error-path byte order (needs crate sources /
+post-hard-rule oracle runs; alternatives and deciding
+goldens registered), newer RGI sequences + full GitHub
+shortcode list (no local source, registered not invented;
+only thumbsup/+1 evidenced in-tree), full UTS #46
+domain-to-ASCII wiring to config track's
+codex_config_idna, pty/byte-exact goldens, selftest run,
+login/dialogue flows -- deferred by instruction.
