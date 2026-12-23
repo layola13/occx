@@ -2909,19 +2909,30 @@ let media_mentioned_videos ~directory ?home text =
       else if
         String.length lower >= 5 && String.sub lower 0 5 = "file:"
       then
-        (* a fragment names no file; another host neither *)
-        if String.contains mention '#' then None
+        (* a fragment names no file; another host neither.  Only
+           a non-empty fragment rejects (url.hash): a trailing
+           bare "#" still names the file *)
+        if
+          let n = String.length mention in
+          let rec fragment i =
+            i < n - 1 && (mention.[i] = '#' || fragment (i + 1))
+          in
+          fragment 0
+        then None
         else
           match media_file_url_parts mention with
           | Some ("", pathname) ->
               Option.map
                 (fun pathname ->
+                  (* decode(pathname).replace(/^\/(?=[a-z]:\/)/i,
+                     ""): only a drive path loses its leading
+                     slash; "/C/..." stays rooted *)
                   if
-                    String.length pathname >= 3
+                    String.length pathname >= 4
                     && pathname.[0] = '/'
                     && ((pathname.[1] >= 'a' && pathname.[1] <= 'z')
                        || (pathname.[1] >= 'A' && pathname.[1] <= 'Z'))
-                    && pathname.[2] = '/'
+                    && pathname.[2] = ':' && pathname.[3] = '/'
                   then
                     String.sub pathname 1 (String.length pathname - 1)
                   else pathname)
