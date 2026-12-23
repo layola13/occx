@@ -859,8 +859,80 @@ startup orchestration above rmcp_client, and the round-9 tail
 above.
 
 
+## Semantic round 11 (codex_live_effects.ml, 1,623 lines)
+
+Live-effect execution semantics as event->ordered-effects folds
+(state machines + ordering only, nothing run): Stdio_effects
+(boot/signals-before-threads, buffer-1 forwarding, initialize
+sniff-once, enqueue overload -32001 requests-only vs wait,
+serialize-failure -32603 replacement vs notification drop,
+FsReadFileBytes streaming bypass, EOF/SIGTERM/SIGINT 45s Once
+watchdog, clean drain exit 0 vs watchdog exit 1, canonical
+handshake trace); Mock_turn (occx mock_core_hook echo contract
+explicitly not upstream, sequenced against upstream turn/item
+notification order: thread/start, Op submission before
+turn/started, item started/delta/completed, private/raw
+clearing + rollout persist before turn/completed, interrupt
+aborted, late-terminal finishes_latest_turn preservation,
+already-active/no-thread rejection); Mcp_connect
+(connection_manager::new orchestration above rmcp_client:
+disabled/required-sorted collection, elicitation router
+retention for EMA, retry-failed-HTTP skip/bump, read-only
+filter, registration name resolution, EMA protocol V20260728 +
+extension injection, eager-required vs deferred workers,
+required gate open/blocked, call-tool await-then-route,
+catalog refresh, shutdown vs shutdown-shared order, startup
+timeout/GitHub-OAuth display wording); Feedback_fx (end-to-end
+save/upload fold: upload-disabled gate before save-path gate,
+3-permit try-acquire held through publication and released
+last, collection order + first-wins dedupe, report.json ->
+attachments -> manifest-last, no-clobber publish,
+rollouts.tar.gz, retry-without-images then individual
+fallback, prepare-error fatal-for-save/nonfatal-for-upload);
+Root_entry (bin/main app-server entry plan vs upstream
+cli/src/main.rs AppServerCommand: arg groups in clap order,
+--stdio conflicts_with --listen, subcommand inventory
+daemon bootstrap/start/restart/update/enable/disable-remote-
+control/stop/version/pid-update-loop, proxy, generate-ts/
+json-schema/internal-json-schema, guard wordings verbatim,
+20-step run-server plan, per-subcommand plans incl. proxy
+byte-relay half-close rule and daemon feature-toggle alias
+precedence, standalone app-server binary deltas + debug env
+hooks, AppServerExit::Forced -> exit(0), occx bin/main wiring
+table with 6 recorded deltas: stdio/listen precedence,
+config-load placement, missing runtime-option fields,
+mock hook replacement, subcommand dispatch, forced-exit);
+Crate_goldens (registration only: per-crate insta/suite/unit
+counts for 8 crates, complete 6-snapshot inventory with
+source/expression/CONTRACT s7 class, insta header/redaction
+semantics, 335 committed schema documents + 2 precomputed
+archives, suite layout mapping); Root_pipeline (22-stage
+app-server-side expansion of codex_engine pipelines with
+owner + failure exit per stage, 18 pairwise ordering
+constraints checked against stage order, remaining long-tail
+registry).  Reuse: Codex_json/Codex_rpc (ococ json/mcp framing
+ancestry), Codex_transport constants + websocket shape (ococ
+websocket.ml), Codex_feedback_archive limits/filenames;
+effect folds, entry plan, golden registry are new writes
+(ococ has no app-server live body or insta goldens).
+
+Uncopied long tail after round 11: live interpreter bodies
+behind the folds (threads/sockets/processes, rmcp dial,
+feedback POST, daemon spawn), thread_processor
+start/resume/fork/list inner bodies, daemon install/update
+machinery, remote-control transport runtime, in-process
+embedder body, cloud backend, generated TS/Python schema
+bodies, golden/suite execution (registered, not run), and
+the round-10 tail minus connection_manager orchestration.
+
 ## Verification
 
+Semantic round 11 per user direction (12h hard rule to
+2026-12-24 07:36 CST): transcription only, no network/login/
+dialogue testing, no debugging, server not run; minimal build
+sanity only (`dune build -j 2 occx/lib/appserver` passes, no
+warnings; TMPDIR redirected under _build because shared /tmp
+tmpfs was full from parallel tracks; selftest not run).
 Semantic round 10 per user direction (12h hard rule to
 2026-12-24 07:36 CST): transcription only, no network/login/
 dialogue testing, no debugging, server not run; minimal build
