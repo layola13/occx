@@ -2411,3 +2411,151 @@ Remaining long tail (honest list):
   64-bit usize in r18 utils live (shape identical).
 None verified beyond compile sanity (hard rule until
 2026-12-24 07:36 CST).
+
+## Round 19 (T2 protocol): turn-metadata extractors 本体 + thread_data/realtime/mappers/serde_helpers + 扫描清单扩充
+
+New modules codex_protocol_r19_turn_metadata (1,341
+lines) + codex_protocol_r19_extractors_mcp (1,681) +
+codex_protocol_r19_thread_data (744) +
+codex_protocol_r19_scan_registry (79) = 3,845 new
+lines, dune module list +4; each new file <= 2,000
+lines (reviewed). No build this round per task
+instruction (also no commit/push/relay; hard rule
+until 2026-12-24 07:36 CST: no network/login/
+dialogue testing, no debugging, no compare/golden
+execution). Only occx/lib/protocol/ touched by this
+track. STUB markers in new modules: 0.
+照抄登记 (copy 1:1 first, masking later; values in
+code only, not in reports): upstream/dependency
+embedded constants, connector ids, meta keys,
+error-message wording, env-var names, and parameter
+tables in these modules are transcribed verbatim
+(categories only).
+
+Task areas cleared (逐 round-18 长尾登记项 + 登记
+缺口: filename census showed protocol/history/
+rollout/state sources all named in earlier rounds,
+but five app-server-protocol files never named --
+mappers, serde_helpers, v2/realtime_history,
+v2/thread_data, turn_metadata_extractors/tool_cards
+-- and the whole turn_metadata_extractors directory
+had generated types only, no live bodies):
+- [x] turn-metadata record/card types + wire shapes
+  (turn_metadata.rs): typed variants with
+  skip_serializing_none/default/double-option/
+  unwrap_or_skip/DefaultOnError field-presence rules,
+  metadata list limit default/cap contract, entry
+  shape.
+- [x] non-MCP extractors: mod dispatch (empty-id
+  decline, FORMAT tag), activity (reasoning summary,
+  command skill-path gate with upstream iterator-
+  consumption shape, commentary directive/citation
+  gates, sleep), agents (lifecycle/collaboration/
+  participant ordering, assignment preview 256
+  UTF-16 bound + deferred flag), attachments
+  (summary vs steer, audio decline, inline-image
+  rollout-token/data: gate, client-id take-once),
+  file_edits (patch envelope budget arithmetic,
+  rename attribution finish with ambiguity decline),
+  images (file vs inline, panorama probe), web
+  search (action shapes, text_result links).
+- [x] MCP/native/pages/tool-card extractors: receipt
+  proxy unwrap + error detection, display/
+  requires-full-item gates, declared + legacy
+  (notion/figma) resources, provider credits caps/
+  icon filter, native dynamic cards (environment
+  review/setup, created task, automation view/
+  delete), pages connector routing + operation-
+  results title attribution, drive/site/site-
+  schedule cards (envelope choice, RFC3339 checks,
+  schedule-suggestion UTF-16 bounds), browser/
+  computer-use card (toolSurface decode, history
+  gate, webMCP validation).
+- [x] thread_data/realtime/mappers/serde_helpers:
+  SessionSource core<->v2 conversions (mcp<->
+  appServer, internal->unknown, serde(other)),
+  ThreadSource string passthrough, history-mode,
+  Thread compatibility decoder defaults
+  (projectId version-skew shim), Turn/TurnError
+  (additionalDetails always None), misalignment
+  redacted Debug, realtime list params/response +
+  query/coverage contract, v1 exec-one-off -> v2
+  command/exec mapper (timeout overflow default),
+  empty-path/double-option/nullable-schema helpers.
+- [x] differential 扫描清单扩充: +26 surfaces in
+  codex_protocol_r19_scan_registry (98 total with
+  r17+r18), mirrored in the table below; verdicts
+  all not-run. Registration only.
+
+Reuse (iron rule): Codex_json (ococ lib/json.ml
+shape), serialized_json_bytes from round-18 utils
+live, core SessionSource/ThreadSource/history-mode
+from Codex_protocol_types, misalignment types from
+Codex_event_payloads, scan entry/verdict shapes from
+rounds 17/18. ococ has no turn-metadata/thread-data
+code with codex semantics; no dune dependency on the
+ococ library. Module headers note sources. Modelled
+deltas: Rust Unicode trim vs ASCII trim shape, url
+crate parse/normalization (percent-encoding/IDNA),
+chrono RFC3339 strictness, realtime projection read
+path and metadata paging bodies stay app-server/
+state tracks'.
+
+### Differential 差异面扫描清单 (round 19 新增 26 条, 只登记不执行)
+
+| 差异面 | 上游来源 | occx 对应模块 | 对拍方法 | 已知版本偏差 |
+|---|---|---|---|---|
+| turn metadata extract dispatch + FORMAT | turn_metadata_extractors/mod.rs | r19_extractors_mcp | golden 文件 | none known |
+| turn metadata activity extractor | turn_metadata_extractors/activity.rs | r19_turn_metadata | golden 文件 | Unicode trim modelled |
+| turn metadata agents + assignment preview | turn_metadata_extractors/agents.rs | r19_turn_metadata | golden 文件 | none known |
+| turn metadata attachments/steer | turn_metadata_extractors/attachments.rs | r19_turn_metadata | golden 文件 | none known |
+| turn metadata file edits budget + finish | turn_metadata_extractors/file_edits.rs | r19_turn_metadata | golden 文件 | none known |
+| turn metadata generated image | turn_metadata_extractors/images.rs | r19_turn_metadata | golden 文件 | none known |
+| turn metadata web search | turn_metadata_extractors/web_search.rs | r19_turn_metadata | golden 文件 | none known |
+| turn metadata MCP collect + receipt unwrap | turn_metadata_extractors/mcp.rs | r19_extractors_mcp | golden 文件 | none known |
+| turn metadata MCP display/requires-full-item | mcp.rs display | r19_extractors_mcp | golden 文件 | url parse modelled |
+| turn metadata MCP resources declared+legacy | mcp.rs resources | r19_extractors_mcp | golden 文件 | url normalization modelled |
+| turn metadata provider credits | mcp.rs provider_credits | r19_extractors_mcp | golden 文件 | none known |
+| turn metadata native dynamic cards | turn_metadata_extractors/native.rs | r19_extractors_mcp | golden 文件 | none known |
+| turn metadata pages cards | turn_metadata_extractors/pages.rs | r19_extractors_mcp | golden 文件 | none known |
+| turn metadata drive card | tool_cards.rs drive | r19_extractors_mcp | golden 文件 | url parse modelled |
+| turn metadata site + site schedule cards | tool_cards.rs site* | r19_extractors_mcp | golden 文件 | chrono RFC3339 modelled |
+| turn metadata browser/computer-use card | tool_cards.rs browser | r19_extractors_mcp | golden 文件 | none known |
+| turn metadata record/card wire shapes | protocol/v2/turn_metadata.rs | r19_turn_metadata | oracle 字节 | none known |
+| turn metadata list params/entry/page | turn_metadata.rs list types | r19_turn_metadata | golden 文件 | paging is app-server track's |
+| extractor golden suites | turn_metadata_extractors/*_tests.rs | r19 modules | golden 文件 | execution deferred |
+| thread_data source conversions | protocol/v2/thread_data.rs | r19_thread_data | oracle 字节 | none known |
+| thread_data Thread compat decoder | thread_data.rs ThreadCompatibility | r19_thread_data | oracle 字节 | turns decode delegated |
+| thread_data Turn/TurnError + redaction | protocol/v2/thread_data.rs | r19_thread_data | oracle 字节 | none known |
+| realtime history params/response | protocol/v2/realtime_history.rs | r19_thread_data | 状态对比 | projection is app-server/state tracks' |
+| mappers v1->v2 command exec | protocol/mappers.rs | r19_thread_data | oracle 字节 | none known |
+| serde helpers | protocol/serde_helpers.rs | r19_thread_data | oracle 字节 | none known |
+| rollout image reference token gate | rollout/src/lib.rs | r19_turn_metadata | oracle 字节 | none known |
+
+Remaining long tail (honest list):
+- Actual execution of the 1,513 registered tests,
+  extractor golden suites, goldens/precomputed/SDK/
+  scan registry (98 surfaces) against fixtures,
+  oracle and spawn still deferred (hard rule);
+  bodies + accounting transcribed, verdicts not-run.
+- No compile check this round (task instruction:
+  no build); syntax reviewed manually only.
+- IDNA table version delta: bidi/Mc 15.0.0 derived,
+  mapping/NFC/joining 15.1.0, pinned idna_adapter
+  1.2.1 / icu_normalizer 2.2.0 possibly newer.
+- Ryu literals audit vs crate constants, serde error
+  columns, pydantic truncation: modelled/registered,
+  not core-verified.
+- COVER trainer / zstd encoder byte-identity with
+  libzstd still not claimed (candidate order/price
+  cadence modelled).
+- ts_number retype transform not applied to
+  Codex_generated_schema (integrator-owned);
+  bwrap/seatbelt rendering stays sandbox track's;
+  realtime projection + metadata paging bodies stay
+  app-server/state tracks'.
+- Saturating-arithmetic width: OCaml 63-bit cap vs
+  Rust 64-bit usize in r18 utils live (shape same);
+  Unicode trim/url/chrono modelled deltas above.
+None verified beyond manual review (hard rule until
+2026-12-24 07:36 CST; no build per task instruction).

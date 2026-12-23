@@ -59,7 +59,11 @@
   codex_protocol_r18_state_goldens
   codex_protocol_r18_utils_live
   codex_protocol_r18_utils_goldens
-  codex_protocol_r18_scan_registry))
+  codex_protocol_r18_scan_registry
+  codex_protocol_r19_turn_metadata
+  codex_protocol_r19_extractors_mcp
+  codex_protocol_r19_thread_data
+  codex_protocol_r19_scan_registry))
 
 (executable
  (name codex_protocol_selfcheck)
