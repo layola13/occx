@@ -877,3 +877,100 @@ manager registry (integrator wiring over the transcribed
 decisions), feedback archive packing, guardian transcript
 composition, realtime helper spawn/media, remote-control
 websocket dial, plugin bundle materialization.
+
+## Ninth pass (2026-12-23, real-transport wiring semantics)
+
+New module codex_wire_plan.ml (1,764 lines) + dune
+registration; codex_transport meta_json now emits headers in
+pair form so duplicate names survive to sqrequest. No
+network/login/dialogue verification per hard instruction;
+only `dune build -j 2 occx/lib/provider/`. STUB markers
+remain 0. Reuse: sqrequest engine 100% (host / --curl-compat
+/ --ws frame contracts transcribed as codecs), Codex_login_
+flow endpoint presets, Codex_sentry_feedback envelope/send
+state machine, Codex_webrtc_signaling exchanges,
+Codex_util SHA-1 for the RFC 6455 accept value.
+
+- Dial order (websocket-client lib.rs/dialer.rs): policy
+  permit -> cookie injection -> route resolution -> DNS ->
+  loopback filter -> Happy Eyeballs TCP -> TCP_NODELAY ->
+  proxy TLS (SNI = proxy host; Codex config even under
+  TungsteniteDefault) -> CONNECT -> target TLS (SNI =
+  target) -> HTTP request / WS upgrade -> cookie storage on
+  accepted AND rejected upgrades -> routing affinity ->
+  permit held to close; per-direction revocation outcomes;
+  proxy endpoint parse incl. https-proxy 443 capture before
+  scheme rewrite and redacted InvalidProxyConfig; loopback
+  gates (name gate + resolved-address gate) with upstream
+  refusal wording.
+- Happy Eyeballs: alternate-family interleave verbatim,
+  250ms stagger, failure launches immediately, empty list /
+  last-error / no-error fallbacks; sqrequest budgets
+  (connect 30s, phase 60s, chunk 900s) recorded against
+  upstream's single request timeout.
+- TLS order (sq_tls.ml): Bun ClientHello extension order
+  (+41 last when resumed), groups, ALPN http/1.1 only, SNI
+  omitted for IP literals, TLS 1.3 flight incl. held
+  CCS+Finished, empty Certificate on request, transcript
+  checks, single-use PSK tickets in the resident host only;
+  TLS 1.2 ECDHE+AEAD fallback flight and downgrade/PSK/ALPN
+  rejections; explicit roots replace environment roots and
+  PEM identity requires HTTPS (client_tls.rs), with
+  sqrequest's missing client-cert surface reported, not
+  faked.
+- sqrequest subprocess mapping: argv modes, meta line with
+  pair-form headers and explicit redirects budget (absent =
+  20 follows; codex callers send 10, private-body/gateway
+  send 0), one-shot stdin/stdout/stderr+exit completion
+  rule, host-mode head/chunk/end/error/cancel frames,
+  error-code classification into transport.rs arms and
+  route-aware error mapping.
+- HTTP wire (sqrequest perform/build_request/body_source):
+  canonical casing, duplicate merge, byte-wise sort,
+  set-cookie last, synthesized header order, method
+  normalization + GET/HEAD body rejection, response head
+  validation (256KiB cap, interim 1xx except 101), body
+  framing (no-body statuses, chunked over length, invalid
+  length errors), reverse-order decompression with headers
+  retained, redirect hop decision (drain, 307/308/HEAD keep,
+  credential strip cross-origin incl. api-key patterns,
+  proxy-auth never forwards, fail-closed target), bounded
+  body rule and execute/stream branch order incl. deadline
+  ending at headers / after error body.
+- WebSocket frames: --ws NDJSON in/out codecs, upgrade
+  request construction with owned-header dropping,
+  Sec-WebSocket-Accept validation transcribed (sqrequest
+  accepts any 101 and does not surface the head, so the
+  check cannot fire through --ws today), masked client
+  frame encoder, server frame decoder (length tiers,
+  64MiB cap), fragmentation reassembly, ping/pong/close
+  (1000 sent, 1006 default) semantics. Proxied WS routes
+  are reported inexpressible through --ws (no proxy
+  environment in that mode) instead of dialing direct.
+- OAuth POST (login oauth/client.rs): construction order,
+  form order vs BTreeMap JSON (sorted, last duplicate
+  wins), single Content-Type, no Authorization/Accept,
+  timeout from preset, redirect budget 10, grant/secrets
+  pairing, response branch order (transport redact ->
+  rejection -> decode, policy stays transport, no internal
+  retry).
+- Sentry send (feedback upload.rs): per-attempt plan with
+  remaining-deadline timeout recomputed per attempt,
+  gzip-magic Content-Encoding via existing envelope_request,
+  event-first ordering and rate-limited part skipping.
+- WebRTC signaling order: hello -> runtime -> claim ->
+  start transport/offer -> apply answer+bootstrap -> open
+  devices -> controls -> close, framed via existing
+  encode_frame, budgets summed against the 95s startup /
+  40s answer caps, expected-message matching.
+- End-to-end request_plan record joining dial plan, wire
+  frame, response limit, private-body redirect suppression
+  and deadline; trace-body shaping + logging gate.
+
+Remaining long tail: live wiring of request_plan into the
+integrator's transport (one-shot children still start PSK-
+cold; resident host mode is the resumption path), WS proxy
+routes and accept-head surfacing in sqrequest --ws, client
+certificates, HTTP/2 wire, HPACK Huffman, WebRTC media,
+platform OS primitives, zstd/gzip ratio, non-constant-time
+crypto. No online verification per hard instruction.

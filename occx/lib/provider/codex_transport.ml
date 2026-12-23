@@ -96,9 +96,16 @@ let meta_json req =
        [
          ("url", Codex_json.str req.url);
          ("method", Codex_json.str req.meth);
-         ( "headers",
-           Codex_json.obj
-             (List.map (fun (k, v) -> (k, Codex_json.str v)) req.headers) );
+         (* Pair form, not an object: duplicate header names
+           survive to sqrequest (its parser accepts
+           [[name,value],...] for exactly this); see
+           Codex_wire_plan.meta_json. *)
+        ( "headers",
+          Codex_json.arr
+            (List.map
+               (fun (k, v) ->
+                 Codex_json.arr [ Codex_json.str k; Codex_json.str v ])
+               req.headers) );
        ])
 
 let write_all fd s =

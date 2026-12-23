@@ -48,7 +48,8 @@
   codex_webrtc_signaling
   codex_remote_control
   codex_plugin_fetch
-  codex_gateway_discovery))
+  codex_gateway_discovery
+  codex_wire_plan))
 
 (executable
  (name codex_provider_selftest)
