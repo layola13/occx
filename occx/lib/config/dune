@@ -27,7 +27,8 @@
   codex_config_bundle
   codex_config_cloud_backend
   codex_config_live
-  codex_config_body)
+  codex_config_body
+  codex_config_effects)
  (libraries unix str))
 
 (test

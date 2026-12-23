@@ -23,6 +23,7 @@ module Bundle = Codex_config.Codex_config_bundle
 module CB = Codex_config.Codex_config_cloud_backend
 module Live = Codex_config.Codex_config_live
 module Body = Codex_config.Codex_config_body
+module Eff = Codex_config.Codex_config_effects
 
 let failures = ref 0
 let checks = ref 0
@@ -1366,5 +1367,92 @@ code_mode = { enabled = true }
                  (Body.ucd_registry_serialize []) with
          | Some [] -> true
          | _ -> false)));
+
+  check "ecma lookaround + named + annex-b"
+    (Eff.ecma_is_match "^(?=.*\\d)[a-z\\d]+$" "abc1"
+     && not (Eff.ecma_is_match "^(?=.*\\d)[a-z\\d]+$" "abc")
+     && Eff.ecma_is_match "(?<=\\$)\\d+" "$42"
+     && Eff.ecma_is_match "(?<!\\$)\\d+" "x42"
+     && Eff.ecma_is_match "(?<y>\\d{4})-\\k<y>" "2026-2026"
+     && Eff.ecma_is_match "(a)(b)\\2\\1" "abba"
+     && Eff.ecma_is_match "[]a" "a" = false
+     && Eff.ecma_is_match "[^]" "\n"
+     && not (Eff.ecma_is_match "." "\n")
+     && Eff.ecma_pattern_matches "(?=a)a" "a" = Ok true
+     && (match Eff.ecma_compile "(?<n>a)(?<n>b)" with
+         | Error _ -> true | Ok _ -> false));
+  check "ecma to regex_lite translation boundary"
+    ((match Eff.ecma_compile "^[a-z]+$" with
+      | Ok re -> Eff.ecma_to_regex_lite re = Ok "\\A[a-z]+\\z"
+      | Error _ -> false)
+     && (match Eff.ecma_compile "(?=a)a" with
+         | Ok re -> Eff.ecma_to_regex_lite re = Error "lookahead"
+         | Error _ -> false));
+  check "ryu digits + preserve_order"
+    (Eff.ryu_format 0.1 = "0.1"
+     && Eff.ryu_format 100.0 = "100.0"
+     && Eff.ryu_format (-0.0) = "-0.0"
+     && Eff.ryu_format 5e-324 = "5e-324"
+     && Eff.ryu_format (1.0 /. 3.0) = "0.3333333333333333"
+     && (Eff.ryu_digit_proof 0.1).Eff.rp_minimal
+     && Eff.serde_value_object_ordered
+          [ ("b", Cloud.Json_number "1");
+            ("a", Cloud.Json_number "2");
+            ("b", Cloud.Json_number "3") ]
+        = Cloud.Json_object
+            [ ("b", Cloud.Json_number "3");
+              ("a", Cloud.Json_number "2") ]);
+  check "cargo feature inference + icu verdict"
+    (let packages =
+       Eff.cargo_lock_parse
+         "[[package]]\nname = \"serde_json\"\nversion =           \"1.0.157\"\ndependencies = [\n \"indexmap 2.14.0\",\n           \"zmij\",\n]\n"
+     in
+     Eff.serde_json_float_backend packages = Some "zmij"
+     && (Eff.feature_evidence
+           ~manifests:
+             [ ( "tui/Cargo.toml",
+                 "serde_json = { workspace = true, features =                   [\"preserve_order\"] }" ) ]
+           ~packages "serde_json" "preserve_order")
+          .Eff.fe_enabled
+     && (match Eff.icu_evidence_verdict [] with
+         | Eff.Icu_unverified _ -> true | _ -> false)
+     && Eff.ucd_registry_parse_v3
+          (Eff.ucd_registry_serialize_v3 [])
+        = Some []);
+  check "live effects plan + decide + custom ca + zstd"
+    (Eff.live_effect_plan ~platform:Eff.Platform_macos
+       ~scheme:"https" ~host:"example.com" ~port:443
+       ~route:Eff.Route_system
+       ~compression:Body.Compression_zstd
+       ~content_encoding:(Some "gzip")
+     |> List.map Eff.live_effect_to_string
+     |> List.mem "pac_evaluate"
+     && Eff.live_decide ~platform:Eff.Platform_windows
+          ~route:(Eff.Route_http_proxy ("proxy", 8080))
+          ~attempt:0 Eff.Live_proxy_auth_required
+        = Eff.Decision_retry_proxy_auth
+     && Eff.tls_negotiation_retryable "bad protocol version"
+     && not
+          (Eff.tls_negotiation_retryable
+             "certificate expired")
+     && (match
+           Eff.configured_ca_bundle
+             [ ("CODEX_CA_CERTIFICATE", "");
+               ("SSL_CERT_FILE", "/tmp/ca.pem") ]
+         with
+         | Some bundle -> bundle.Eff.cab_path = "/tmp/ca.pem"
+         | None -> false)
+     && (match
+           Eff.zstd_frame_parse
+             "\x28\xb5\x2f\xfd\x20\x05hello"
+         with
+         | Some header ->
+             header.Eff.zfh_frame_content_size = Some 5L
+         | None -> false));
+  check "crate goldens offline verify"
+    (let report = Eff.crate_goldens_verify () in
+     report.Eff.gr_computed_fail = []
+     && report.Eff.gr_computed_pass >= 15
+     && report.Eff.gr_pending <> []);
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

@@ -1012,3 +1012,116 @@ only, per instruction).  Build sanity only: dune build -j 2
 (separate --build-dir ~/.cache/occx-config-r10)
 codex_config.cma + codex_config_test.exe OK.  No network
 testing, no login/dialogue testing, per hard instruction.
+
+## Round 11 T1: ECMA regex / ryu-zmij / preserve_order / ICU v3 / live effects / crate goldens
+
+New module `codex_config_effects.ml` (registered last in dune),
+closing the round-10 remaining long tail on the semantic side.
+Per-module checklist also lives in-code as `effects_coverage`.
+
+- [x] ECMA-262 RegExp本体 (draft-07 pattern): full parser +
+  backtracking matcher with lookahead (?= (?! and lookbehind
+  (?<= (?<! (the constructs regex_lite rejects), named groups
+  (?<name>) + \k<name> incl. forward references, numeric
+  backreferences with Annex B octal fallback, unmatched group
+  = empty, capture clearing in quantified atoms, positive
+  lookahead capture retention vs negative discard, ECMA ASCII
+  \d\w\b, ECMA \s set (incl. U+FEFF, excl. U+0085), dot
+  excluding \n \r U+2028 U+2029, ^/$ multiline on all line
+  terminators, [] empty / [^] any class, \p{...} under u/v
+  via the mcp property tables, \u{...}/\xHH/\cX/identity
+  escapes with Annex B vs u/v error split, flags d g i m s u
+  v y incl. sticky + lastIndex advance/reset, duplicate-name
+  rejection.  ecma_pattern_matches supersedes round 10's
+  regex_lite-backed schema pattern for lookaround patterns.
+  regex_construct_inventory registers every ECMA<->regex_lite
+  disposition (same / differs-why / rejected-by-whom / Annex
+  B); ecma_to_regex_lite translates the shared subset with
+  divergent classes spelled out, lookaround = hard boundary.
+- [x] ryu f64 digit choice: shortest round-trip, closest,
+  ties-to-even (printf %.*e search shape reused from ococ
+  lib/json.ml js_number_text, spelling thresholds rewritten
+  to ryu pretty), -0.0 sign, integral .0, scientific spelling
+  without +/leading zeros, f32 variant, digit proof
+  (round-trip + minimality).  Lock evidence: serde_json
+  1.0.157's float backend is zmij 1.0.19, NOT ryu; ryu 1.0.22
+  is in the lock via aws-smithy-types/compact_str/csv/
+  serde_yaml/serde_urlencoded.  serde_number_display_v2
+  supersedes round 10's %.15g.
+- [x] serde_json preserve_order: tui/Cargo.toml enables it,
+  feature unification turns it on workspace-wide, Cargo.lock
+  confirms (indexmap 2.14.0 + foldhash in serde_json deps) --
+  so Value objects are IndexMap-ordered, not round 10's
+  BTreeMap-sorted default.  IndexMap semantics transcribed
+  (insert keeps position, shift_remove vs swap_remove,
+  append, retain, pop, get_index, sort_keys,
+  sort_all_objects, order-insensitive equality), duplicate
+  keys keep first position + last value.  Cargo.lock parser +
+  feature-evidence inference (manifest scan + lock witness
+  dependency) + resolver-v2 caveats; toml preserve_order
+  (config/agent-roles) registered as a separate feature.
+- [x] ICU Unicode-version registration v3: evidence taxonomy
+  (crate-source > runtime-probe > release-notes > lock >
+  inferred-from-crate-version=never sufficient), verdict
+  procedure (verified/conflicting/unverified), probe
+  observation -> diff entry attribution, v3 registry header
+  with SHA-256 pin fingerprint, closure steps.  Upstream ICU
+  Unicode version remains unverified; nothing fabricated.
+- [x] Live-effect execution semantics (decisions only, no
+  sockets/PAC-JS/WinHTTP/zstd actually run): effect plan
+  order (route/PAC/WinHTTP -> zstd level-3 compress -> DNS/
+  TCP -> proxy CONNECT -> TLS -> send/headers/body ->
+  gzip/zstd decode), one-step decide (Windows 407 curl-auth
+  retry once, TLS negotiation rustls retry once, timeout/
+  policy/connect classification), tls_backend_fallback marker
+  classification (cert/hostname veto, macOS/Linux/Schannel
+  protocol-version markers, 16-destination cache),
+  client_builder defaults + transitions (http2 prior
+  knowledge forces rustls, build_with_tls enables fallback,
+  macOS platform verifier does not), client_tls material
+  (explicit root replaces built-ins, identity requires
+  HTTPS+rustls, Windows PEM rebuild, missing-key wording),
+  custom_ca (CODEX_CA_CERTIFICATE > SSL_CERT_FILE, empty =
+  unset, has_custom_trust asymmetry, PEM CERTIFICATE/TRUSTED
+  CERTIFICATE normalization, first-DER-item stripping, error
+  Display + io-kind mapping), native_roots (SSL_CERT_*
+  fresh reads vs in-flight coalescing, macOS trust domains
+  0/1/2, errSecNoTrustSettings), windows platform verifier
+  exclusion under custom CA, windows_proxy_auth sequencing
+  (curl Negotiate + separately advertised NTLM, HTTPS-proxy
+  TLS-bound auth unsupported), zstd frame header grammar
+  (magic, descriptor flags, dict-id/content-size forms),
+  reqwest content-decode decisions.
+- [x] Crate goldens registry: serde_json/zmij/ryu/indexmap/
+  regex-lite/ECMA-262/icu/zstd/rustls/toml pins + checksums
+  where the lock carries them, semantics notes, golden cases
+  split computed (offline-verifiable against the transcribed
+  semantics, crate_goldens_verify) vs pending-differential /
+  pending-platform -- pending is never presented as verified.
+
+Reuse: regex_lite engine + Unicode property tables + case
+folding from Codex_config_mcp; JSON values from
+Codex_config_cloud (ococ lib/json.ml shape); shortest-digit
+search shape from ococ lib/json.ml / lib/config_load.ml;
+SHA-256 from Codex_config_state; transport/route/PAC/WinHTTP
+decisions from Codex_config_body / Codex_config_live;
+TransportError from Codex_config_injection; trim from
+Codex_config_longtail.  ococ has no ECMA lookaround engine,
+IndexMap, custom-CA or TLS-fallback policy (sqrequest fixed
+egress, opencode surface rewritten); those bodies are new.
+
+Remaining long tail: real socket/TLS/zstd/CFNetwork/WinHTTP
+execution and PAC JavaScript evaluation (provider/http
+tracks, online pass); ECMA lookbehind capture choice
+(right-to-left), v-flag set notation, ES2025 duplicate named
+groups; ryu/zmij fixed-vs-scientific boundary + digit choice
+byte-verification against the real crates; upstream ICU
+Unicode version evidence + post-15.1 goldens; regex_lite
+error Display span widths vs the crate.
+
+Self-checks: +6 in codex_config_test.ml (compile-checked
+only, per instruction).  Build sanity only: dune build -j 2
+(separate --build-dir ~/.cache/occx-config-r11, TMPDIR under
+~/.cache -- /tmp tmpfs full) codex_config.cma +
+codex_config_test.exe OK.  No network testing, no
+login/dialogue testing, per hard instruction.
