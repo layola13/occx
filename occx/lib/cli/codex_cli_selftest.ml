@@ -1299,5 +1299,20 @@ let () =
   check "optimal parse not worse than lazy"
     (Round16.lazy_vs_optimal_gap "abcabcabcabc" >= 0);
 
+  (* round-17: integrator handoff, crate goldens, precision
+     corners, differential scan registry.
+     Added under the no-debug hard rule; not run this round. *)
+  check "root17 goldens all match"
+    (List.for_all snd (Round17.root17_goldens_check ()));
+  check "goldens17 all match"
+    (List.for_all snd (Round17.goldens17_check ()));
+  check "precision17 goldens all match"
+    (List.for_all snd (Round17.precision17_goldens_check ()));
+  check "scan17 goldens all match"
+    (List.for_all snd (Round17.scan17_goldens_check ()));
+  check "scan registry 55 entries" (Round17.scan_entry_count = 55);
+  check "arm registry complete"
+    (Round17.registry_complete Round17.expected_registry);
+
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1

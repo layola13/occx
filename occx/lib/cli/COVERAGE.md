@@ -1730,3 +1730,152 @@ crate-captured vectors still needed), Windows/macOS OS-bound
 effects (codesign/hdiutil/powershell/Appx/seatbelt/session
 spawn named as plan steps, not executable on Linux x64).
 Nothing was run live (hard rule to 2026-12-24 07:36 CST).
+
+## Round-17 integrator handoff / goldens / precision / scan registry (2026-12-23, no-network/no-debug)
+
+Minimum compile sanity only (dune build -j 2 --build-dir
+~/.cache/occx-cli-r17/build occx/lib/cli/codex_cli_parse.cma +
+codex_cli_selftest.exe, ok; TMPDIR redirected under ~/.cache);
+selftest cases added but not run (hard rule), no network,
+login/dialogue or oracle differential work.  New modules
+codex_cli_round17_root.ml (365 lines),
+codex_cli_round17_goldens.ml (257),
+codex_cli_round17_precision.ml (247),
+codex_cli_round17_scan.ml (270) + facade
+codex_cli_round17.ml (32), wired into dune + codex_cli_parse
+as Round17; every new file <= 2000 lines, STUB markers still
+0.  bin/main untouched.
+
+- [x] bin/main root wiring semantics (integrator handoff
+  layer, bin/main untouched): arm registry validation over
+  all 29 dispatch subcommands (classify cli-owned /
+  integrator-async / integrator-sync / deferred-TUI /
+  process-exit from round-15 arm_body_specs; missing /
+  duplicate / wrong-class / wrong-owner gap report in
+  inventory order), root invocation classification
+  (helper argv0/argv1, sandbox launcher, help/version
+  short-circuit, interactive TUI, dispatch, clap error;
+  stream + exit per arm, upstream order list), final exit
+  mapping (success / clap 2 / help-version 0 / anyhow 1 /
+  silent guard / doctor fail+warning / debug-sandbox child
+  / handle_app_exit fatal / not-wired interim, with flush
+  order), child-spawn env contract (scrub list from
+  linux_startup_env + handoff markers, inject list),
+  bin_main_plan_v4.
+- [x] Crate goldens semantics: capture-verdict classifier
+  (exact / version-skew-only / stream-swap / exit-mismatch /
+  byte-diff with first-diff offset) and version-skew masking
+  rules as comparison-side data (oracle-only apply/cloud/
+  stdio-to-uds, occx-only git-credential/migrate-nfs-db,
+  version line; spec not rolled back, lion policy);
+  format-determined byte goldens (zlib FCHECK header per
+  level class, gzip XFL per level, sync-flush empty stored
+  block marker, stored-block 65535 splitting, CRC-32 /
+  Adler-32 catalogue check values, base64 RFC 4648
+  vectors).  Compressed-block byte identity at the miniz
+  crate schedule remains registered unclaimed pending
+  crate-captured vectors.
+- [x] Precision corners: clap colour decision (CLICOLOR_FORCE
+  > NO_COLOR > CLICOLOR=0 > TERM=dumb > TTY; piped captures
+  plain under Auto), help width resolution (explicit >
+  COLUMNS > terminal, capped 100, degenerate fallback),
+  suggestion rule restated (Jaro-Winkler > 0.7, confidence
+  descending), error template table (8 clap error kinds,
+  frame wording, stderr/exit 2/usage/try-help), token
+  classification (-- terminator, --flag=value, short
+  cluster, bare dash, negative number, positional).
+
+Reuse this pass: ococ lib/cli.ml, lib/json.ml, sqrequest/
+checked -- opencode/Bun semantics, no codex dispatch/clap/
+crate wording, nothing carried verbatim per lion criterion.
+In-library reuse: Codex_cli_dispatch (inventory),
+Codex_cli_round15_root (arm_body_specs), Codex_cli_round16_root
+(bin_main_plan_v3), Codex_cli_round13 (executor_owner),
+Codex_cli_live_primitives (crc32/adler32/base64/hex),
+Codex_clap (did_you_mean).  New-write share: 100% of the new
+modules.
+照抄登记: upstream wording/constants copied 1:1 into code
+(clap error frames, env var names, subcommand inventory);
+no credential values involved this round.
+
+Remaining long tail: bin/main actual rewiring to
+bin_main_plan_v4 + integrator (non-cli-owned) arm bodies
+themselves (registry validation, router, live bodies and
+gap checklist are in place), miniz compressed-block byte
+identity at the crate's exact code-buffer schedule
+(format-determined goldens + verdict/masking machinery
+pinned; crate-captured vectors still needed), Windows/macOS
+OS-bound effects (named as plan steps, not executable on
+Linux x64).  Nothing was run live (hard rule to 2026-12-24
+07:36 CST).
+
+### Differential scan list (registered round-17, not executed)
+
+55 surfaces in 7 categories (help-version 6, clap-error 9,
+dispatch 8, subcommand-output 16, exit-streams 6,
+crate-goldens 6, platform 4).  Registry in code:
+Codex_cli_round17_scan.scan_entries (render_scan_table
+reproduces this table); verdict classification and
+version-skew masking in Codex_cli_round17_goldens.  Oracle:
+codex-cli 0.164.0-alpha.9 captures; upstream source baseline
+52baeae.  Registration only -- no comparison was run this
+round (hard rule); the differential loop executes it after
+2026-12-24 07:36 CST.
+
+| surface | upstream | occx module | method | exit/streams | known deviation |
+|---|---|---|---|---|---|
+| root-help | cli/src/main.rs MultitoolCli | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older: apply/cloud/stdio-to-uds present, git-credential/migrate-nfs-db absent; -c/--enable/--disable wording differs |
+| root-long-help | cli/src/main.rs MultitoolCli | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older: apply/cloud/stdio-to-uds present, git-credential/migrate-nfs-db absent; -c/--enable/--disable wording differs |
+| subcommand-help-tree | cli/src/main.rs Subcommand | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older: apply/cloud/stdio-to-uds present, git-credential/migrate-nfs-db absent; -c/--enable/--disable wording differs |
+| help-subcommand | clap synthetic help tree | codex_clap + codex_completion | oracle help bytes | 0, stdout | help-help text approximation registered round-7 |
+| version | cli/src/main.rs version flag | codex_cli_spec | oracle version bytes | 0, stdout | version string differs by build; mask rule round-17 |
+| completion-5-shells | cli/src/main.rs CompletionCommand | codex_completion | oracle stdout bytes | 0, stdout | oracle older: apply/cloud/stdio-to-uds present, git-credential/migrate-nfs-db absent; -c/--enable/--disable wording differs |
+| unknown-subcommand | clap parser | codex_clap | oracle error bytes | 2, stderr | none known; transcription only |
+| unknown-flag | clap parser | codex_clap | oracle error bytes | 2, stderr | unknown-long --foo=<v> arg rendering approximation round-7 |
+| invalid-value | utils/cli + value_parser sites | codex_clap | oracle error bytes | 2, stderr | rama/url exotic-host wording approximation round-5 |
+| missing-required | clap ArgGroup/required | codex_clap | oracle error bytes | 2, stderr | none known; transcription only |
+| argument-conflict | tui/src/cli.rs SessionTuiCli prompt/last | codex_clap | oracle error bytes | 2, stderr | none known; transcription only |
+| unexpected-value-help-version | clap parser | codex_clap | oracle error bytes | 2, stderr | none known; transcription only |
+| did-you-mean-suggestion | clap suggestions::did_you_mean | codex_clap | oracle error bytes | 2, stderr | none known; transcription only |
+| execpolicy-trailing-command | execpolicy/src/execpolicycheck.rs | codex_clap | oracle error bytes | 2, stderr | none known; transcription only |
+| env-injection-error | exec-server env args | codex_clap | oracle error bytes | 2, stderr | global env args not re-read in subcommands, round-5 |
+| remote-reject-names | cli/src/main.rs dispatch_cli | codex_cli_dispatch | exit code + stdout/stderr separation | 1, stderr | none known; transcription only |
+| strict-config-reject | cli/src/main.rs reject_*_strict_config | codex_cli_dispatch | exit code + stdout/stderr separation | 1, stderr | none known; transcription only |
+| worktree-reject-table | cli/src/main.rs reject_unsupported_worktree | codex_cli_dispatch | exit code + stdout/stderr separation | 1, stderr | none known; transcription only |
+| profile-v2-guard | cli/src/main.rs profile_v2 | codex_cli_dispatch | exit code + stdout/stderr separation | 1, stderr | none known; transcription only |
+| cloud-exec-guard | cli/src/main.rs dispatch_cli | codex_cli_dispatch | exit code + stdout/stderr separation | 1, stderr | none known; transcription only |
+| agents-launch-guards | cli/src/main.rs agents arm | codex_cli_dispatch | exit code + stdout/stderr separation | 1, stderr | none known; transcription only |
+| app-server-startup-guards | app-server startup args | codex_cli_dispatch | exit code + stdout/stderr separation | 1, stderr | none known; transcription only |
+| sandbox-unsupported-os | cli/src/main.rs sandbox arm | codex_cli_dispatch | exit code + stdout/stderr separation | 1, stderr | windows/macos arms not on linux |
+| features-list | cli/src/main.rs FeaturesCli | codex_cli_logic | oracle stdout bytes | 0, stdout | none known; transcription only |
+| mcp-list-and-add-validation | cli/src/mcp_cmd.rs | codex_cli_logic | exit code + stdout/stderr separation | 0/1, table stdout | none known; transcription only |
+| login-status | cli/src/login.rs | codex_cli_logic | oracle stdout bytes | 0, stdout | none known; transcription only |
+| logout | cli/src/main.rs LogoutCommand | codex_cli_logic | oracle stdout bytes | 0, stdout | none known; transcription only |
+| doctor-human-report | cli/src/doctor.rs + doctor/output.rs | codex_doctor | oracle stdout bytes | 0 warning / 1 fail, stdout | nested ANSI composition approximation, precision pass |
+| doctor-json-report | cli/src/doctor/output.rs | codex_doctor | oracle stdout bytes | 0 warning / 1 fail, stdout | none known; transcription only |
+| debug-models-bundled | cli/src/main.rs run_debug_models_command | codex_cli_bundle_update | oracle stdout bytes | 0, stdout | none known; transcription only |
+| debug-prompt-input | cli/src/main.rs run_debug_prompt_input_command | codex_cli_effects | oracle stdout bytes | 0, stdout | none known; transcription only |
+| update-refusals | cli/src/main.rs run_update_command | codex_cli_round16_root | exit code + stdout/stderr separation | 1, stderr | none known; transcription only |
+| plugin-list-json | cli/src/plugin_cmd.rs | codex_cli_effects | oracle stdout bytes | 0, stdout | none known; transcription only |
+| marketplace-list | cli/src/marketplace_cmd.rs | codex_cli_effects | oracle stdout bytes | 0, stdout | none known; transcription only |
+| queue-validation | cli/src/queue_cmd.rs | codex_cli_logic | oracle error bytes | 2, stderr | none known; transcription only |
+| archive-delete-messages | tui/src/session_archive_commands.rs | codex_cli_dispatch | exit code + stdout/stderr separation | 0/1, stdout/stderr | none known; transcription only |
+| git-credential-protocol | cli/src/git_credential.rs | codex_cli_logic | oracle stdout bytes | 0, stdout protocol | oracle older: apply/cloud/stdio-to-uds present, git-credential/migrate-nfs-db absent; -c/--enable/--disable wording differs |
+| exec-jsonl-events | exec/src/event_processor_with_jsonl_output.rs | codex_exec_logic + codex_exec_events | oracle stdout bytes | 0/1, stdout jsonl | none known; transcription only |
+| exec-human-events | exec/src/event_processor_with_human_output.rs | codex_exec_logic | oracle stdout bytes | 0/1, stdout | none known; transcription only |
+| anyhow-error-chain | cli/src/main.rs main | codex_cli_bundle_update | exit code + stdout/stderr separation | 1, stderr | none known; transcription only |
+| doctor-fail-silent-exit | cli/src/doctor.rs | codex_doctor | exit code + stdout/stderr separation | 1 after report | none known; transcription only |
+| debug-sandbox-child-status | cli/src/debug_sandbox.rs | codex_cli_logic | exit code + stdout/stderr separation | child code / 128+signal | none known; transcription only |
+| broken-pipe-success | cli/src/plugin_cmd.rs | codex_cli_effects | exit code + stdout/stderr separation | 0 on EPIPE | none known; transcription only |
+| handle-app-exit-fatal | cli/src/main.rs handle_app_exit | codex_cli_round16_root | exit code + stdout/stderr separation | 1, stderr, update skipped | none known; transcription only |
+| arg0-helper-dispatch | arg0/src/lib.rs | codex_arg0 | exit code + stdout/stderr separation | helper code | none known; transcription only |
+| miniz-levels | miniz_oxide via flate2 | codex_cli_round16_deflate | format-determined goldens | n/a | compressed-block crate schedule unclaimed, round-16/17 |
+| gzip-zlib-framing | flate2 framing | codex_cli_round17_goldens | format-determined goldens | n/a | none known; transcription only |
+| serde-json-pretty | serde_json | codex_exec_events json_value | format-determined goldens | n/a | ClientInfo grammar approximation round-5 |
+| uuid-forms | uuid crate parse_str | codex_clap | format-determined goldens | n/a | none known; transcription only |
+| base64-launcher | cli/src/shared_sandbox_launcher.rs | codex_cli_live_primitives | format-determined goldens | n/a | none known; transcription only |
+| completion-arg-ordering | clap_complete 4 | codex_completion | format-determined goldens | n/a | oracle older: apply/cloud/stdio-to-uds present, git-credential/migrate-nfs-db absent; -c/--enable/--disable wording differs |
+| app-absent-on-linux | cli/src/desktop_app/mod.rs cfg | codex_cli_spec | oracle error bytes | 2, stderr on linux | macos/windows only upstream |
+| windows-update-path | cli/src/main.rs resolve_windows_update_command_from_path | codex_cli_round16_root | format-determined goldens | n/a | not executable on linux x64 |
+| macos-desktop-plan | cli/src/desktop_app/mac.rs | codex_cli_logic | format-determined goldens | n/a | not executable on linux x64 |
+| wsl-path-normalisation | cli/src/wsl_paths.rs | codex_cli_round15_platform | format-determined goldens | n/a | none known; transcription only |
