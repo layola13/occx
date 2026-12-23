@@ -29,7 +29,9 @@
   codex_windows_service_runtime_contract codex_aws_sigv4_signing
   codex_shell_snapshot_literals
   codex_credential_broker_live_table codex_mitm_forwarding_engine
-  codex_tree_sitter_cst_binding)
+  codex_tree_sitter_cst_binding
+  codex_sandbox_surface_census codex_proxy_config_dial_policy
+  codex_windows_setup_diagnostics)
  (libraries unix)
  (foreign_stubs
   (language c)

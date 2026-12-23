@@ -1360,6 +1360,18 @@ let () =
      && Codex_tree_sitter_cst_binding
           .differential_tree_sitter_binding_count
         = 10);
+  check "sandbox census zeroing + scan 400-414"
+    (Codex_sandbox_surface_census.sandbox_surface_census_hold
+     && Codex_sandbox_surface_census.differential_census_count = 15);
+  check "proxy config dial policy + scan 415-429"
+    (Codex_proxy_config_dial_policy.proxy_config_dial_policy_hold
+     && Codex_proxy_config_dial_policy.differential_proxy_config_count
+        = 15);
+  check "windows setup diagnostics + scan 430-439"
+    (Codex_windows_setup_diagnostics.windows_setup_diagnostics_hold
+     && Codex_windows_setup_diagnostics
+          .differential_windows_diagnostics_count
+        = 10);
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

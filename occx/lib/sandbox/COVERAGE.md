@@ -2821,3 +2821,148 @@ codex_tree_sitter_cst_binding
 | 397 | powershell inline double dash equals masking ranges | shell-command/src/command_safety/powershell_tree_sitter.rs | codex_tree_sitter_cst_binding |
 | 398 | powershell source coverage using empty word refusals | shell-command/src/command_safety/powershell_tree_sitter.rs | codex_tree_sitter_cst_binding |
 | 399 | filename naming scan resident semantic names | occx/lib/sandbox/COVERAGE.md | codex_tree_sitter_cst_binding |
+
+## Round 26 (2026-12-23, transcription/census only)
+No network/login/dialogue testing, no debugging, no platform
+real-run, no dune build this round (parent directive), no
+differential check executed (registry extension below is
+registration only, verdict not-run). Census recheck against
+upstream 52baeae over linux-sandbox (57 files/19,793 lines),
+sandboxing (38/14,739), execpolicy (9/2,261), execpolicy-rules
+(6/1,090), network-proxy (88/42,272), windows-sandbox-rs
+(125/31,209), windows-sandbox-service (36/6,700), mxc-sandbox
+(8/2,478), bwrap (2/151): 369 files / 120,693 lines, every file
+classified exactly once -- semantic-transcribed 95,
+platform-golden 108, integrator-wiring 14, live-host 22,
+test-golden-not-run 130. Function census (non-test fn names,
+exact-name presence in sandbox .ml): linux-sandbox 230 fns/22
+misses, sandboxing 157/23, execpolicy 37/8, execpolicy-rules
+53/4, network-proxy 588/250, windows-sandbox-rs 522/271,
+windows-sandbox-service 94/9, mxc-sandbox 30/5, bwrap 3/2;
+exact-name miss is not untranscribed (renamed semantic
+transcription, trait/host method, or effect plan; file class
+above is the remaining class). Residual exact-name pure
+functions from the miss set are transcribed this round (list
+in codex_sandbox_surface_census.residual_functions_transcribed).
+Net +2,058 lines .ml in this directory (3 new modules 561 +
+825 + 660, selftest checks +3; dune modules +3); STUB mentions
+in sandbox .ml remain 0. Only occx/lib/sandbox/ touched; no
+git commit/push. New files are each <= 2000 lines. Filename
+naming scan re-checked (entries 414/429/439): 64 sandbox .ml
+filenames, all true semantic class/module names, no
+round/serial/index or non-semantic suffix.
+
+- codex_sandbox_surface_census.ml (new): the full 369-file
+  census table with upstream line counts and primary class
+  (semantic-transcribed / platform-golden / integrator-wiring
+  / live-host / test-golden-not-run), per-crate file/line/fn/
+  exact-name-miss summaries, uniqueness and class-count
+  reconciliation, residual-function list. Zeroing state: no
+  unclassified file; remaining classes are platform goldens
+  (OCCX-057/058), integrator wiring (bin/main, build, CLI),
+  live host execution (listeners/TUN/spawn), and not-run test
+  goldens -- no semantic-transcription residue in scope.
+- codex_proxy_config_dial_policy.ml (new): residual network-
+  proxy pure semantics -- config.rs defaults, credential-
+  broker enable/disable MITM restore, ambiguous Windows
+  credential environment, domain/unix-socket entry algebra,
+  apply_saved_domain_rules malformed-batch rule, trusted
+  broker host, NetworkMode.allows_method, clamp_bind_addrs
+  with verbatim warnings, parse_host_port/fallback,
+  resolve_addr/runtime, managed_proxy_ports, socket_path
+  absolute validation; connect_policy.rs DialPolicy target
+  matching (root-dot, SOCKS literal), BLOCKED/DIALED attempt
+  bits and denied outcome; responses.rs/reasons.rs blocked
+  header/message/response shapes. Reuse:
+  Codex_domain_matcher.normalize_host + pattern-set compiler;
+  ococ has no proxy-config equivalent. Verbatim copy:
+  defaults, warnings, reason strings, error wordings.
+- codex_windows_setup_diagnostics.ml (new): residual windows/
+  sandboxing/execpolicy pure semantics -- setup_error.rs
+  report path/clear/write/read contexts, username-segment
+  redaction, metric-tag sanitization; logging.rs preview,
+  daily log path, setup-log slot release, append target,
+  START/SUCCESS/FAILURE/DEBUG/note lines; env.rs prepend_path,
+  PATHEXT reorder, denybin plan, no-network env table;
+  path_normalization canonical key; wfp/loopback install
+  plan; sandboxing bwrap warning arm (WSL1 proc-version,
+  probe verdict, warning selection, verbatim warnings);
+  execpolicy sandbox_migration marker/strip/clean decisions.
+  Reuse: env-list shape from Codex_spawn_exec, setup-error
+  taxonomy from Codex_platform_exec; ococ has no windows
+  sandbox equivalent. Verbatim copy: paths, wordings, bounds,
+  env keys/values, stub bytes.
+- codex_sandbox_selftest.ml: pure round-26 checks appended
+  (not compiled or run this round).
+- dune: codex_sandbox_surface_census +
+  codex_proxy_config_dial_policy +
+  codex_windows_setup_diagnostics added to codex_sandbox
+  modules.
+
+Remaining registered wiring (not sandbox transcription):
+executing the differential registry (1-439) post-hard-rule
+(Linux probes; seatbelt OCCX-057 and windows/MXC OCCX-058 on
+platform), integrator sync of out-of-directory renamed-module
+references, bin/main + `codex sandbox` CLI wiring
+(integrator), live host execution behind the transcribed
+decisions (proxy listeners/TLS, TUN, spawn/PTY, SCM/WFP/ACL),
+apply-patch/file-system crates (tools track, not sandbox).
+Semantic long tail for this track: cleared and census-zeroed
+-- every in-scope upstream file is classified, and the
+residual exact-name pure functions are transcribed; what
+remains is platform/integrator/live execution and differential
+verification, deferred by the standing order.
+
+## Differential-loop scan registry extension (round 26)
+Entries 400-439 extend the registry (1-399). Registration
+only, verdict not-run; entries 414/429/439 are the resident
+filename-naming scan, re-checked every round. Executable
+copies: codex_sandbox_surface_census
+.differential_surfaces_census (400-414),
+codex_proxy_config_dial_policy
+.differential_surfaces_proxy_config (415-429),
+codex_windows_setup_diagnostics
+.differential_surfaces_windows_diagnostics (430-439).
+
+| # | surface | upstream | occx module |
+|---|---|---|---|
+| 400 | linux sandbox file census classification zeroing | linux-sandbox/src/linux_run_main.rs | codex_sandbox_surface_census |
+| 401 | sandboxing file census classification zeroing | sandboxing/src/manager.rs | codex_sandbox_surface_census |
+| 402 | execpolicy file census classification zeroing | execpolicy/src/parser.rs | codex_sandbox_surface_census |
+| 403 | execpolicy rules census classification zeroing | execpolicy-rules/src/policy.rs | codex_sandbox_surface_census |
+| 404 | network proxy file census classification zeroing | network-proxy/src/proxy.rs | codex_sandbox_surface_census |
+| 405 | windows sandbox rs census platform golden class | windows-sandbox-rs/src/setup.rs | codex_sandbox_surface_census |
+| 406 | windows sandbox service census platform class | windows-sandbox-service/src/service.rs | codex_sandbox_surface_census |
+| 407 | mxc sandbox census platform golden class | mxc-sandbox/src/policy.rs | codex_sandbox_surface_census |
+| 408 | bwrap crate census integrator wiring class | bwrap/src/main.rs | codex_sandbox_surface_census |
+| 409 | function census exact name miss residual list | occx/lib/sandbox/COVERAGE.md | codex_sandbox_surface_census |
+| 410 | semantic transcribed class count reconciliation | occx/lib/sandbox/COVERAGE.md | codex_sandbox_surface_census |
+| 411 | platform golden integrator live class counts | occx/lib/sandbox/COVERAGE.md | codex_sandbox_surface_census |
+| 412 | test golden not run class count reconciliation | occx/lib/sandbox/COVERAGE.md | codex_sandbox_surface_census |
+| 413 | census paths unique line totals match crates | occx/lib/sandbox/COVERAGE.md | codex_sandbox_surface_census |
+| 414 | filename naming scan resident semantic names | occx/lib/sandbox/COVERAGE.md | codex_sandbox_surface_census |
+| 415 | proxy config defaults broker mitm toggle restore | network-proxy/src/config.rs | codex_proxy_config_dial_policy |
+| 416 | ambiguous windows credential environment disable | network-proxy/src/config.rs | codex_proxy_config_dial_policy |
+| 417 | domain entries allow deny empty none shape | network-proxy/src/config.rs | codex_proxy_config_dial_policy |
+| 418 | set domain entries preserve opposite permission | network-proxy/src/config.rs | codex_proxy_config_dial_policy |
+| 419 | apply saved domain rules malformed grant denial | network-proxy/src/config.rs | codex_proxy_config_dial_policy |
+| 420 | trusted credential broker host https no userinfo | network-proxy/src/config.rs | codex_proxy_config_dial_policy |
+| 421 | clamp bind addrs unix socket loopback warnings | network-proxy/src/config.rs | codex_proxy_config_dial_policy |
+| 422 | parse host port scheme userinfo ipv6 fallback | network-proxy/src/config.rs | codex_proxy_config_dial_policy |
+| 423 | resolve runtime managed proxy ports fixed nonzero | network-proxy/src/config.rs | codex_proxy_config_dial_policy |
+| 424 | unix socket allowlist absolute path validation | network-proxy/src/socket_path.rs | codex_proxy_config_dial_policy |
+| 425 | dial policy target root dot socks literal match | network-proxy/src/connect_policy.rs | codex_proxy_config_dial_policy |
+| 426 | dial attempt blocked dialed bits denied outcome | network-proxy/src/connect_policy.rs | codex_proxy_config_dial_policy |
+| 427 | blocked header value message reason table | network-proxy/src/responses.rs | codex_proxy_config_dial_policy |
+| 428 | text json blocked response shapes status headers | network-proxy/src/responses.rs | codex_proxy_config_dial_policy |
+| 429 | filename naming scan resident semantic names | occx/lib/sandbox/COVERAGE.md | codex_proxy_config_dial_policy |
+| 430 | setup error report path clear write read contexts | windows-sandbox-rs/src/setup_error.rs | codex_windows_setup_diagnostics |
+| 431 | redact username segments separators case rule | windows-sandbox-rs/src/setup_error.rs | codex_windows_setup_diagnostics |
+| 432 | sanitize metric tag unspecified 256 cap | windows-sandbox-rs/src/setup_error.rs | codex_windows_setup_diagnostics |
+| 433 | sandbox log preview daily path note formats | windows-sandbox-rs/src/logging.rs | codex_windows_setup_diagnostics |
+| 434 | setup log slot release no pathname fallback | windows-sandbox-rs/src/logging.rs | codex_windows_setup_diagnostics |
+| 435 | no network env table denybin pathext reorder | windows-sandbox-rs/src/env.rs | codex_windows_setup_diagnostics |
+| 436 | wfp loopback install plan ranges provider none | windows-sandbox-rs/src/wfp/loopback.rs | codex_windows_setup_diagnostics |
+| 437 | bwrap warning wsl1 probe failure markers | sandboxing/src/bwrap.rs | codex_windows_setup_diagnostics |
+| 438 | execpolicy migration marker strip banned allow | execpolicy/src/sandbox_migration.rs | codex_windows_setup_diagnostics |
+| 439 | filename naming scan resident semantic names | occx/lib/sandbox/COVERAGE.md | codex_windows_setup_diagnostics |
