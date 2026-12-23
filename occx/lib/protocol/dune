@@ -24,7 +24,9 @@
   codex_archive_codec
   codex_generated_schema
   codex_generated_python
-  codex_sdk_types))
+  codex_sdk_types
+  codex_json_schema
+  codex_schema_semantics))
 
 (executable
  (name codex_protocol_selfcheck)

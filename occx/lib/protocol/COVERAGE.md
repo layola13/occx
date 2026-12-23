@@ -1141,3 +1141,121 @@ Remaining long tail (honest list):
   queue.Queue, LockType) opaque Codex_json.t.
 None verified beyond compile sanity (hard rule until
 2026-12-24 07:36 CST).
+
+## Round 9 (T2 protocol): JSON Schema 335 docs + precomputed + codec generator
+
+New modules codex_json_schema (4,154 lines) + codex_schema_semantics
+(1,463 lines), dune module list +2. `dune build -j 2 occx/lib/protocol`
+OK incl. selfcheck executable (compile sanity only; hard rule until
+2026-12-24 07:36 CST, no network/login/dialogue testing, no debugging;
+build-dir was a protocol-local temp dir, removed after, because /tmp
+tmpfs was full with other tracks' build dirs). Only
+occx/lib/protocol/ touched; no commit/push.
+
+- [x] codex-rs/app-server-protocol/schema/json/*.json (37: 35 root
+  type docs + 2 aggregate bundles) + json/v1 (2) + json/v2 (296) =
+  335 documents embedded verbatim (minified, key order/keywords/
+  titles/descriptions byte-identical) in codex_json_schema with
+  per-document registry (scope/title/$schema/root type/description/
+  definitions/root required+properties/additionalProperties shape/
+  distinct $ref targets/schema-position keyword census/raw bytes).
+  Census (333 type docs): type 14869, title 3853, properties 3581,
+  description 3546, required 3309 (7019 entries), $ref 3061 (647
+  distinct, all internal #/definitions/<Name>), enum 2731 (4895
+  values), anyOf 1259, items 884, default 781, format 757, oneOf
+  475, minimum 345, additionalProperties 339 (221 false/84 schema/
+  34 true), $schema 333 draft-07, allOf 229, definitions in 186
+  docs (2424), minLength 27, uniqueItems 2, const 1, min/maxItems
+  1 each. Absent: pattern, maximum, exclusive bounds, maxLength,
+  multipleOf, patternProperties, not/if/then. Formats are schemars
+  numeric only (int64 354, uint32 99, uint16 84, uint 63, uint8 57,
+  uint64 42, int32 39, double 19). Aggregates: root bundle 85
+  entries = 84 definitions + definitions.v2 namespace map (748 v2
+  definitions, not a schema node); v2 bundle 758 definitions.
+  $ref graph as generated edge table (3,578 doc->target edges over
+  all 335 docs) + reachability/reverse-lookup/description-index
+  queries in codex_schema_semantics.
+- [x] Draft-07 validator executing the used keyword set ($ref
+  resolution incl. definitions.v2, const/enum numeric-value
+  equality, type incl. integer spelling, schemars format ranges
+  on source text, minimum/maximum/exclusive/multipleOf,
+  minLength/maxLength in code points, pattern via ECMA-subset
+  backtracking engine (unanchored, classes/quantifiers/groups/
+  alternation, step budget; upstream pattern count is 0),
+  items/minItems/maxItems/uniqueItems, required/properties/
+  additionalProperties false|schema|true, allOf/anyOf/oneOf/not,
+  boolean schemas; title/description/default/$schema annotation-
+  only).
+- [x] schema/precomputed/app-server-exports-{stable,experimental}
+  .json.zst registry (sizes 186,613 / 201,075, SHA-256, frame
+  header parsed only: magic 0xFD2FB528, descriptor 0x00 = no FCS,
+  not single-segment, no checksum, dictionary-ID flag 0 (no
+  dictionary reference), window descriptor 0x68 = windowLog 23 /
+  8 MiB) + precomputed_exports.rs semantics: PrecomputedExports
+  {typescript,json_schema,internal_json_schema} BTreeMap decode,
+  load error contexts verbatim, decompression via
+  Codex_rollout_fs.zstd_decompress CLI child, validated_relative_
+  path wording, write_typescript_exports index/header-strip plan,
+  trim_trailing_line_whitespace, GenerateTsOptions defaults,
+  stable/experimental selection per entry point. Payloads were
+  not decompressed this round (hard rule: no big-file runs).
+- [x] Typed codec generator semantics over round-8 tables: plans
+  for all 849 TS types + 1,221 Python classes (472 Python-only
+  included) generated from field/class mappings; decode/encode
+  execute pydantic v2 semantics at JSON value level (declaration
+  field order, populate_by_name alias-wins, missing -> "Field
+  required", null vs absent vs default, extra forbid/allow/
+  ignore with extra_forbidden wording, RootModel transparency,
+  exclude_none encode), open-enum _missing_ minting (5 enums,
+  allow_empty only CodexErrorInfoValue, non-string/empty ->
+  error, minted _name_=_value_=wire), AgentMessageModeration
+  model_validator display fallback executed against the embedded
+  AgentMessageDisplay schema, minimum -> Field(ge=) constraint.
+- [x] 11 ts_number fields resolved against JSON Schema: 5 exact
+  integers (indices uint32[], RequestId int64, min/maxLength
+  uint32, autoResolutionMs uint64), 3 double (elicitation
+  minimum/maximum/default), 3 arbitrary numbers (JsonValue,
+  Analytics/Config extra values) -- 11 rows in
+  ts_number_resolutions with schema evidence; codec decodes exact
+  integers from source text, never via float. The round-8 float
+  field types themselves are unchanged (integrator may retype).
+- [x] SDK surface registry: sdk/typescript/samples (4),
+  sdk/python/examples (35), sdk/python/docs (3),
+  sdk/python/notebooks (1) = 43 files with imports, Codex/Thread/
+  Turn symbols, method-call surface, markdown headings, notebook
+  cell count. Behaviour stays with appserver/cli tracks.
+
+Reuse (iron rule): Codex_json.t (ococ lib/json.ml value shape,
+source-text numbers keep int64/uint64 exact); zstd bulk decode
+reuses Codex_rollout_fs CLI-child pattern (ococ has no zstd);
+shared types/plans reuse round-8 mapping tables, no duplication.
+ococ lib/codemode_schema.ml / lib/schema_contracts.ml are opencode
+schema semantics, not codex app-server JSON Schema/pydantic, so
+the engine is new; no dune dependency on the ococ library.
+
+Remaining long tail (honest list):
+- Precomputed payloads not decompressed/compared against the
+  on-disk schema/typescript trees (deferred verification; frame
+  structure + write semantics transcribed, contents registered
+  by size/SHA-256 only).
+- Codec plans validate field presence/null/unknown at value
+  level; nested typed field validation recurses through the
+  JSON Schema validator, not through per-type OCaml record
+  constructors (849+472 record-level codecs not generated).
+- Pydantic error wording beyond missing/extra_forbidden/
+  none_not_allowed/model_type is generic; per-type messages
+  (int_parsing, string_type, union_tag_invalid...) not
+  transcribed. populate_by_name both-spellings-present alias-
+  wins follows pydantic v2 alias-first lookup.
+- pattern engine is an ECMA subset (no backreferences,
+  lookahead, unicode property escapes); upstream uses no
+  pattern, so this is completeness only. format assertions
+  beyond schemars numeric formats are annotation-only.
+- ts_number OCaml field types remain float in
+  codex_generated_schema; precision closure is the resolution
+  table + exact codec, retyping is integrator-visible.
+- SDK samples/examples/docs/notebooks registered as surface
+  only; their runtime behaviour and sdk/python tests +
+  sdk/typescript tests remain untranscribed.
+None verified beyond compile sanity (hard rule until
+2026-12-24 07:36 CST).
