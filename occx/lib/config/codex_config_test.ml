@@ -737,5 +737,180 @@ code_mode = { enabled = true }
     (let json = S.config_schema_json () in
      json <> "" && json.[String.length json - 1] = '}');
 
+  (* ---- semantic round 6: IDNA UTS46 full table + gateway
+     discovery config side (compile-checked; run deferred) ---- *)
+  check "uts46 deviation/std3/disallowed status"
+    (let module I = Codex_config.Codex_config_idna in
+     I.status_of_cp 0x00df = I.Deviation
+     && I.status_of_cp 0x03c2 = I.Deviation
+     && I.status_of_cp 0x200c = I.Deviation
+     && I.status_of_cp 0x200d = I.Deviation
+     && I.status_of_cp 0x5f = I.Disallowed_std3_valid
+     && I.status_of_cp 0xff03 = I.Disallowed_std3_mapped
+     && I.status_of_cp 0x115f = I.Disallowed
+     && I.status_of_cp 0x00ad = I.Ignored
+     && I.map_cp 0x00df = Some [ 0x00df ]
+     && I.map_cp ~transitional:true 0x00df = Some [ 0x73; 0x73 ]
+     && I.map_cp ~std3:true 0x5f = None
+     && I.nfc [ 0x1100; 0x1161 ] = [ 0xac00 ]
+     && I.nfc [ 0x61; 0x300 ] = [ 0xe0 ]
+     && I.nfc [ 0x212b ] = [ 0xc5 ]
+     && I.punycode_encode [ 0x2603 ] = Some "n3h"
+     && I.punycode_decode "bcher-kva" = Some [ 0x62; 0xfc; 0x63; 0x68; 0x65; 0x72 ]);
+  check "host rewrite uts46 labels"
+    (let host url =
+       match Prov.validate_endpoint_url url "base_url" with
+       | Ok u -> Some u.Prov.host
+       | Error _ -> None
+     in
+     host "https://\xe2\x98\x83.net/" = Some "xn--n3h.net"
+     && host "https://_dmarc.example.com/" = Some "_dmarc.example.com"
+     && host "https://b\xc3\xbccher.de/" = Some "xn--bcher-kva.de"
+     && host "https://fa\xc3\x9f.de/" = Some "xn--fa-hia.de"
+     && host "https://\xf0\x9f\x98\x80.com/" = Some "xn--e28h.com"
+     && host "https://ex\xc2\xadample.com/" = Some "example.com"
+     && host "https://\xef\xac\x80.example/" = Some "ff.example"
+     && host "https://example\xef\xbc\x83.com/" = None
+     && host "https://\xe2\x84\x80.example/" = None
+     && host "https://\xe1\x85\x9f.example/" = None);
+  check "gateway discovery resolution reuse"
+    (let layer contents =
+       {
+         Req.source =
+           Req.System_requirements_toml
+             { file = "/etc/codex/requirements.toml" };
+         contents;
+         base_dir = Some "/etc/codex";
+       }
+     in
+     let enrollment =
+       "[gateway]\nbase_url = \"https://gw.example.com/\"\n\
+        [gateway.auth]\nclient_id = \"native-client\"\n"
+     in
+     let discovered : Prov.oauth_session_config =
+       {
+         Prov.authorization_url = "https://login.example/authorize";
+         token_url = "https://login.example/token";
+         device_authorization_url = None;
+         client_id = "native-client";
+         resource = None;
+         scopes = [ "gateway.access" ];
+         redirect_port = None;
+         credentials_store = Prov.Keyring;
+       }
+     in
+     let resolution : Req.gateway_discovery_resolution =
+       {
+         Req.configured =
+           {
+             Req.base_url = "https://gw.example.com";
+             oauth =
+               Some
+                 (Req.Gateway_discover_oauth
+                    {
+                      Req.client_id = Some "native-client";
+                      scopes = None;
+                      resource = None;
+                      redirect_port = None;
+                      device_authorization_url = None;
+                    });
+           };
+         resolved_oauth = Some discovered;
+       }
+     in
+     let gateway_oauth_client req =
+       match
+         T.get_path
+           [ "model_providers"; "gateway"; "gateway_oauth"; "client_id" ]
+           req.Req.raw
+       with
+       | Some (T.String s) -> Some s
+       | _ -> None
+     in
+     (match
+        Req.compose_requirements ~resolution ~hostname:None
+          [ layer enrollment ]
+      with
+     | Ok (Some req) -> gateway_oauth_client req = Some "native-client"
+     | _ -> false)
+     && (match
+           Req.compose_requirements ~hostname:None [ layer enrollment ]
+         with
+        | Ok (Some req) -> gateway_oauth_client req = None
+        | _ -> false)
+     && (match
+           Req.compose_requirements
+             ~resolution:
+               {
+                 resolution with
+                 Req.configured =
+                   {
+                     resolution.Req.configured with
+                     Req.base_url = "https://other.example.com";
+                   };
+               }
+             ~hostname:None [ layer enrollment ]
+         with
+        | Ok (Some req) -> gateway_oauth_client req = None
+        | _ -> false));
+  check "gateway auth typo and config_server shape rejected"
+    (let layer contents =
+       {
+         Req.source =
+           Req.System_requirements_toml
+             { file = "/etc/codex/requirements.toml" };
+         contents;
+         base_dir = Some "/etc/codex";
+       }
+     in
+     (match
+        Req.compose_requirements ~hostname:None
+          [
+            layer
+              "[gateway]\nbase_url = \"https://gw.example.com\"\n\
+               [gateway.auth]\nclient_di = \"typo\"\n";
+          ]
+      with
+     | Error (Req.Parse_error { message; _ }) ->
+         String.length message > 12
+         && String.sub message 0 12 = "gateway.auth"
+     | _ -> false)
+     && (match
+           Req.compose_requirements ~hostname:None
+             [
+               layer
+                 "[config_server]\nbase_url = \"https://gw.example.com\"\n\
+                  [config_server.oauth]\n\
+                  authorization_url = \"https://login.example/authorize\"\n";
+             ]
+         with
+        | Error (Req.Parse_error { message; _ }) ->
+            message = Req.config_server_oauth_expecting
+        | _ -> false));
+  check "discovery error kinds"
+    (match
+       Cloud.resolve_discovered_oauth_typed
+         ~overrides:
+           (Some
+              {
+                Cloud.client_id = None;
+                scopes = None;
+                resource = None;
+                redirect_port = None;
+                device_authorization_url = None;
+              })
+         ~metadata:
+           (Some
+              {
+                Cloud.authorization_endpoint =
+                  "https://login.example/authorize";
+                token_endpoint = "https://login.example/token";
+                device_authorization_endpoint = None;
+                resource_scopes = [];
+              })
+     with
+    | Error e -> e.Cloud.kind = Cloud.Discovery_invalid_input
+    | Ok _ -> false);
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

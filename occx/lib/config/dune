@@ -3,6 +3,7 @@
  (modules
   codex_toml
   codex_config_unicode
+  codex_config_idna
   codex_config_fields
   codex_config_surface
   codex_config_types

@@ -538,6 +538,95 @@ run, per instruction): dune build -j 2 with a separate
 codex_config_test.exe OK.  Self-checks for the new semantics were
 added to codex_config_test.ml (compile-checked only).
 
+## Depth pass 7 (2026-12-23, T1 config, transcription window)
+
+IDNA UTS #46 full table + gateway discovery config side:
+
+- New codex_config_idna.ml (3,404 lines): the complete Unicode
+  15.1.0 IdnaMappingTable as 8,176 sparse range entries covering
+  all 1,114,112 code points (valid / mapped / deviation /
+  ignored / disallowed / disallowed_STD3_valid /
+  disallowed_STD3_mapped, every mapping target), replacing the
+  rule approximation in Codex_config_model_provider (which
+  wrongly ignored e.g. U+115F/U+17B4/U+3164/U+FFA0 -- disallowed
+  in the table -- and missed most compatibility mappings).
+  WHATWG domainToASCII parameters as constants (CheckHyphens
+  off, CheckBidi/CheckJoiners on, transitional off so the four
+  deviation code points U+00DF/U+03C2/U+200C/U+200D are kept,
+  UseSTD3ASCIIRules off); map_cp/map_cps also carry the
+  transitional and STD3 variants.  Full NFC: 2,061-entry
+  canonical decomposition table, 945-pair primary composition
+  table (minus Full_Composition_Exclusion), algorithmic Hangul
+  decomposition/composition, canonical ordering -- replacing
+  the partial composition-only table (no decomposition step,
+  no Hangul).  RFC 3492 punycode encode/decode moved here with
+  overflow failure; provider delegates.
+- Label validation now follows UTS #46 validity over the table
+  status (valid/deviation/STD3 statuses pass, disallowed fails
+  mapping, mapped/ignored reaching validation via a decoded
+  xn-- label fails; C0/space/DEL rejected), so emoji/symbol
+  labels (valid status) and STD3 punctuation in mixed labels
+  pass, instead of the RFC 5892 derived-property approximation
+  that rejected them.  CONTEXTJ/CONTEXTO context checks kept.
+  Bidi (RFC 5893) now applies only to labels containing
+  R/AL/AN (so "_dmarc", "-foo", symbol/emoji labels pass),
+  with the valid-ending rule (trailing NSM transparent) and
+  EN/AN mixing ban.  Joiner context corrected: virama is
+  combining class 9, ZWNJ needs L/D-joining before and
+  R/D-joining after skipping transparent (T) code points
+  (was dual-joining both sides skipping combining marks).
+- Host rewrite order corrected to WHATWG: percent-decode,
+  IPv4-if-ends-in-number, domainToASCII, then the forbidden
+  domain code point check on the ASCII result -- a mapping
+  that produces a forbidden character (fullwidth "#"/"@",
+  U+2100 -> "a/c") is now rejected like a literal one.
+- Gateway discovery (requirements_layers/gateway.rs +
+  stack.rs, config_server.rs, cloud_config_bundle.rs,
+  cloud-config discovery.rs): ConfigServerResolution /
+  BundleConfigServer shapes on both the requirements side
+  (gateway_discovery_resolution / bundle_config_server) and
+  the cloud side, with conversion; gateway expansion takes
+  ?resolution and reuses the discovered explicit OAuth only
+  when resolution.configured equals the enrolled server
+  (normalized slash-trimmed root + configured OAuth), explicit
+  enrollment OAuth still wins, config_server keeps the
+  discovery overrides, delivery comes from the enrollment;
+  compose_requirements ?resolution and
+  compose_requirements_with_config_server (bootstrap exactly
+  when no applied config server).  Config-shape strictness:
+  gateway.auth / config_server.oauth parsed with untagged
+  semantics (explicit variant ignores unknown keys,
+  discovery variant deny_unknown_fields, so a client_di typo
+  is the expecting error prefixed gateway.auth; mistyped
+  scopes / out-of-u16 redirect_port likewise), delivery
+  deny_unknown_fields with unknown-variant wording,
+  gateway name/requires_openai_auth type checks, and
+  [config_server] shape + validated_base_url checked per
+  requirements layer (a replaced invalid enrollment still
+  fails its layer).  Discovery error kinds transcribed
+  (TimedOut for the 5s bound, InvalidInput for the missing
+  client ID wording, Other otherwise) with
+  resolve_config_server_with_discovery in upstream order
+  (validate configured, previous-resolution reuse on
+  configured+proxy-policy match, explicit wins without a
+  discovery call, overrides win field-by-field over metadata,
+  anonymous only without overrides, validate resolved).
+
+Reuse: no ococ module linked (unix/str only).  ococ has no
+UTS #46 table/NFC composer (sqrequest idna_label is ASCII
+folding + punycode for TLS SAN matching; its RFC 3492 bias
+algorithm is the one carried), no gateway enrollment or
+discovery resolution.  Gateway validation reuses
+Codex_config_model_provider validate/validate_endpoint_url/
+decode_delivery; cloud conversion reuses the existing
+config_server/resolution records.
+
+STUB markers in semantic modules: 0.  Build sanity only (no
+tests run, per instruction): dune build -j 2 with a separate
+--build-dir occx/lib/config/codex_config.cma and
+codex_config_test.exe OK.  Self-checks for the new semantics
+were added to codex_config_test.ml (compile-checked only).
+
 ## Remaining long tail (not STUB-registered in code)
 
 - Actual HTTP/OAuth/keyring/HTTP-2 sockets behind the injected
@@ -548,17 +637,21 @@ added to codex_config_test.ml (compile-checked only).
   regex_lite mirrors, but are not byte-verified against the
   regex-lite 0.1.8 crate source (not vendored locally,
   no-network window); span widths are single-caret.
-- UTS46 mapping table itself (IdnaMappingTable) is still the
-  transcribed mapping rules of earlier passes; the derived
-  property/bidi/joining classification behind it is now exact.
+- IdnaMappingTable/NFC data is Unicode 15.1.0, matching this
+  track's other tables; upstream idna_adapter/icu may carry a
+  newer Unicode, so code points assigned after 15.1 read as
+  disallowed here.  CONTEXTO context checks are retained from
+  RFC 5892 (UTS #46 validity proper does not require them);
+  differential verification is deferred to the online pass.
 - Thread proto: plain decode/encode drops unknown fields
   (prost semantics); preservation is via the *_with_unknown /
   *_preserved variants by design.
-- Gateway expansion does not yet take a ConfigServerResolution
-  (discovery-resolved OAuth reuse) or per-field Sourced
-  attribution; otel requirements still merge by regular TOML
+- Gateway expansion takes a ConfigServerResolution as of
+  depth pass 7; per-field Sourced attribution is still not
+  carried; otel requirements still merge by regular TOML
   merge in compose (exact/exporter-atomic merge is in
   apply_requirements_to_config).  Config-path resolution is at
   the native-string boundary, so URI-only facts (percent-encoded
   separators, non-UTF-8 segments, opaque fallback spellings in
   base/home facts) are not distinguishable there.
+

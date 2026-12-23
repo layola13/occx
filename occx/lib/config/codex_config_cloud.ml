@@ -257,6 +257,64 @@ type config_server_resolution = {
 let explicit_oauth server =
   match server.oauth with Some (Explicit oauth) -> Some oauth | _ -> None
 
+(* BundleConfigServer (cloud_config_bundle.rs): runtime discovery
+   kept with the policy it authenticated, even in frozen
+   snapshots.  [Configured] has not run discovery; [Resolved]
+   carries the completed resolution. *)
+type bundle_config_server =
+  | Bundle_configured of config_server
+  | Bundle_resolved of config_server_resolution
+
+let bundle_config_server_configured = function
+  | Bundle_configured server -> server
+  | Bundle_resolved resolution -> resolution.configured
+
+let bundle_config_server_resolution = function
+  | Bundle_configured _ -> None
+  | Bundle_resolved resolution -> Some resolution
+
+(* Conversion into the requirements-side shapes gateway
+   expansion consumes (requirements_layers/gateway.rs takes the
+   resolution; stack.rs compose_requirements_with_config_server
+   derives bootstrap from the applied bundle server). *)
+let gateway_configured_server_of server : R.gateway_configured_server =
+  {
+    R.base_url = server.base_url;
+    oauth =
+      (match server.oauth with
+      | None -> None
+      | Some (Explicit oauth) -> Some (R.Gateway_explicit_oauth oauth)
+      | Some (Discover overrides) ->
+          Some
+            (R.Gateway_discover_oauth
+               {
+                 R.client_id = overrides.client_id;
+                 scopes = overrides.scopes;
+                 resource = overrides.resource;
+                 redirect_port = overrides.redirect_port;
+                 device_authorization_url =
+                   overrides.device_authorization_url;
+               }));
+  }
+
+let gateway_discovery_resolution_of resolution :
+    R.gateway_discovery_resolution =
+  {
+    R.configured = gateway_configured_server_of resolution.configured;
+    resolved_oauth = explicit_oauth resolution.resolved;
+  }
+
+let bundle_config_server_to_requirements = function
+  | Bundle_configured server ->
+      R.Bundle_configured (gateway_configured_server_of server)
+  | Bundle_resolved resolution ->
+      R.Bundle_resolved (gateway_discovery_resolution_of resolution)
+
+let compose_requirements_with_config_server ~hostname ~applied layers =
+  R.compose_requirements_with_config_server ~hostname
+    ~applied:(Option.map bundle_config_server_to_requirements applied)
+    layers
+
 (* validated_base_url (config/src/config_server.rs): base_url goes
    through validate_endpoint_url (loopback HTTP allowed there, query
    rejected, normalized URL returned); OAuth endpoints must be HTTPS. *)
@@ -1542,16 +1600,46 @@ type oauth_discovery_metadata = {
   resource_scopes : string list;
 }
 
-(* resolve_oauth decision given the discovery outcome; the RMCP HTTP
-   discovery itself is the caller's callback. *)
-let resolve_discovered_oauth ~overrides ~metadata =
+(* io::Error kinds of the discovery path (discovery.rs): the 5s
+   bound is TimedOut, a missing client ID is InvalidInput, every
+   other failure (validated_base_url, metadata unavailable,
+   invalid device endpoint, transport failure) is Other. *)
+type discovery_error_kind =
+  | Discovery_timed_out
+  | Discovery_invalid_input
+  | Discovery_other
+
+type discovery_error = { kind : discovery_error_kind; message : string }
+
+let discovery_timeout_error = "OAuth discovery timed out"
+let discovery_failed_error = "OAuth discovery failed"
+
+let discovery_timed_out =
+  { kind = Discovery_timed_out; message = discovery_timeout_error }
+
+let discovery_failed =
+  { kind = Discovery_other; message = discovery_failed_error }
+
+(* resolve_oauth decision given the discovery outcome; the RMCP
+   HTTP discovery itself is the caller's callback.  Priority:
+   explicit OAuth never reaches here; discovery overrides win
+   field by field over discovered metadata (device endpoint,
+   scopes -- [Some []] opts out of resource scopes -- resource,
+   redirect port), and the client ID must come from the
+   overrides.  No metadata is anonymous configuration only when
+   no overrides were configured. *)
+let resolve_discovered_oauth_typed ~overrides ~metadata =
   match metadata with
   | None -> (
       match overrides with
       | Some _ ->
           Error
-            "OAuth metadata unavailable; publish discovery metadata or \
-             set authorization_url and token_url"
+            {
+              kind = Discovery_other;
+              message =
+                "OAuth metadata unavailable; publish discovery metadata \
+                 or set authorization_url and token_url";
+            }
       | None -> Ok None)
   | Some metadata -> (
       let overrides =
@@ -1568,9 +1656,13 @@ let resolve_discovered_oauth ~overrides ~metadata =
       match overrides.client_id with
       | None ->
           Error
-            "OAuth discovery requires a client ID. Set \
-             gateway.auth.client_id or config_server.oauth.client_id in \
-             requirements.toml."
+            {
+              kind = Discovery_invalid_input;
+              message =
+                "OAuth discovery requires a client ID. Set \
+                 gateway.auth.client_id or config_server.oauth.client_id \
+                 in requirements.toml.";
+            }
       | Some client_id -> (
           let device_result =
             match overrides.device_authorization_url with
@@ -1580,7 +1672,12 @@ let resolve_discovered_oauth ~overrides ~metadata =
                 | None -> Ok None
                 | Some (Ok url) -> Ok url
                 | Some (Error _) ->
-                    Error "OAuth discovery device endpoint is invalid")
+                    Error
+                      {
+                        kind = Discovery_other;
+                        message =
+                          "OAuth discovery device endpoint is invalid";
+                      })
           in
           match device_result with
           | Error e -> Error e
@@ -1602,16 +1699,26 @@ let resolve_discovered_oauth ~overrides ~metadata =
                        Codex_config_model_provider.Keyring;
                    })))
 
-let discovery_timeout_error = "OAuth discovery timed out"
-let discovery_failed_error = "OAuth discovery failed"
+let resolve_discovered_oauth ~overrides ~metadata =
+  match resolve_discovered_oauth_typed ~overrides ~metadata with
+  | Ok oauth -> Ok oauth
+  | Error e -> Error e.message
 
-(* resolve_config_server: explicit OAuth wins without discovery; a
-   previous resolution is reused only when configured config and
-   proxy policy are unchanged.  [discover] performs the RMCP lookup. *)
-let resolve_config_server ~config ~outbound_proxy_policy
+(* resolve_config_server (discovery.rs), in upstream order:
+   validate the configured server; reuse a previous resolution
+   only when the configured server and the proxy policy are
+   unchanged (revalidating the resolved server); explicit OAuth
+   wins without any discovery call; otherwise run discovery
+   against the base_url issuer under the 5s bound, which the
+   [discover] callback reports as [discovery_timed_out] /
+   [discovery_failed]; validate the resolved server.  The
+   resolution keeps configured and resolved apart so gateway
+   expansion can match on the configured enrollment. *)
+let resolve_config_server_with_discovery ~config ~outbound_proxy_policy
     ~system_proxy_fallback ~previous ~discover =
+  let other message = { kind = Discovery_other; message } in
   match validated_base_url config with
-  | Error e -> Error e
+  | Error e -> Error (other e)
   | Ok _ -> (
       match previous with
       | Some previous
@@ -1619,18 +1726,24 @@ let resolve_config_server ~config ~outbound_proxy_policy
              && previous.outbound_proxy_policy = outbound_proxy_policy
              && previous.system_proxy_fallback = system_proxy_fallback -> (
           match validated_base_url previous.resolved with
-          | Error e -> Error e
+          | Error e -> Error (other e)
           | Ok _ -> Ok previous)
       | _ -> (
           let oauth_result =
             match config.oauth with
             | Some (Explicit session) -> Ok (Some session)
-            | Some (Discover overrides) ->
-                resolve_discovered_oauth ~overrides:(Some overrides)
-                  ~metadata:(discover config.base_url)
-            | None ->
-                resolve_discovered_oauth ~overrides:None
-                  ~metadata:(discover config.base_url)
+            | Some (Discover overrides) -> (
+                match discover config.base_url with
+                | Error e -> Error e
+                | Ok metadata ->
+                    resolve_discovered_oauth_typed
+                      ~overrides:(Some overrides) ~metadata)
+            | None -> (
+                match discover config.base_url with
+                | Error e -> Error e
+                | Ok metadata ->
+                    resolve_discovered_oauth_typed ~overrides:None
+                      ~metadata)
           in
           match oauth_result with
           | Error e -> Error e
@@ -1642,8 +1755,8 @@ let resolve_config_server ~config ~outbound_proxy_policy
                     Option.map (fun session -> Explicit session) oauth;
                 }
               in
-              match validated_base_url resolved with
-              | Error e -> Error e
+              (match validated_base_url resolved with
+              | Error e -> Error (other e)
               | Ok _ ->
                   Ok
                     {
@@ -1651,7 +1764,17 @@ let resolve_config_server ~config ~outbound_proxy_policy
                       resolved;
                       outbound_proxy_policy;
                       system_proxy_fallback;
-                    }))
+                    })))
+
+let resolve_config_server ~config ~outbound_proxy_policy
+    ~system_proxy_fallback ~previous ~discover =
+  match
+    resolve_config_server_with_discovery ~config ~outbound_proxy_policy
+      ~system_proxy_fallback ~previous
+      ~discover:(fun issuer -> Ok (discover issuer))
+  with
+  | Ok resolution -> Ok resolution
+  | Error e -> Error e.message
 
 (* ---------- config-server source (cloud-config config_server.rs) ---------- *)
 

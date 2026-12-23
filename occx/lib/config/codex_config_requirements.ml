@@ -2325,6 +2325,276 @@ let is_local_managed_source = function
   | System_requirements_toml _ | Mdm_managed_preferences _ -> true
   | _ -> false
 
+(* ---------- gateway discovery config shapes
+   (config/src/config_server.rs ConfigServer / ConfigServerOAuth /
+   OAuthDiscoveryOverrides / ConfigServerResolution,
+   config/src/cloud_config_bundle.rs BundleConfigServer,
+   requirements_layers/gateway.rs GatewayRequirementsToml /
+   GatewayAuth; semantic round 6) ---------- *)
+
+(* OAuthDiscoveryOverrides: every field optional; scopes [None]
+   discovers protected-resource scopes, [Some []] opts out. *)
+type gateway_discovery_overrides = {
+  client_id : string option;
+  scopes : string list option;
+  resource : string option;
+  redirect_port : int option;
+  device_authorization_url : string option;
+}
+
+(* ConfigServerOAuth (untagged): explicit endpoints, or neither
+   endpoint for discovery. *)
+type gateway_configured_oauth =
+  | Gateway_explicit_oauth of Prov.oauth_session_config
+  | Gateway_discover_oauth of gateway_discovery_overrides
+
+(* ConfigServer: the enrolled server as configured. *)
+type gateway_configured_server = {
+  base_url : string;
+  oauth : gateway_configured_oauth option;
+}
+
+(* ConfigServerResolution, config side: the configured server the
+   discovery ran for, plus the explicit OAuth it resolved to
+   ([None] for anonymous configuration).  The proxy-policy fields
+   of the upstream record live with the cloud-config resolution
+   in Codex_config_cloud, which converts into this shape. *)
+type gateway_discovery_resolution = {
+  configured : gateway_configured_server;
+  resolved_oauth : Prov.oauth_session_config option;
+}
+
+(* BundleConfigServer: a configured server whose discovery has
+   not run, or a completed resolution kept with its policy. *)
+type bundle_config_server =
+  | Bundle_configured of gateway_configured_server
+  | Bundle_resolved of gateway_discovery_resolution
+
+let bundle_config_server_configured = function
+  | Bundle_configured server -> server
+  | Bundle_resolved resolution -> resolution.configured
+
+let bundle_config_server_resolution = function
+  | Bundle_configured _ -> None
+  | Bundle_resolved resolution -> Some resolution
+
+let config_server_oauth_expecting =
+  "OAuth settings with both authorization_url and token_url (and \
+   client_id), or neither endpoint for discovery"
+
+(* Parse a ConfigServerOAuth table (config_server.oauth, or
+   gateway.auth minus its delivery field).  Untagged-union
+   semantics: the explicit variant (OAuthSessionConfig, no
+   deny_unknown_fields, credentials_store serde-skipped) wins
+   whenever authorization_url, token_url and client_id are all
+   strings and the remaining known fields are well-typed,
+   ignoring any other keys; otherwise the discovery variant
+   (OAuthDiscoveryOverrides, deny_unknown_fields) wins when
+   neither endpoint is present and every key is a known override
+   (plus [extra_keys], gateway.auth's delivery).  Anything else
+   -- one endpoint only, endpoints without client_id, a typo'd
+   override key such as client_di, a mistyped scopes list or an
+   out-of-u16-range redirect_port -- is the untagged expecting
+   error. *)
+let parse_configured_oauth ~extra_keys table =
+  let entries =
+    match table with T.Table entries -> entries | _ -> []
+  in
+  let str key =
+    match T.get key table with
+    | None -> Ok None
+    | Some (T.String s) -> Ok (Some s)
+    | Some _ -> Error ()
+  in
+  let scopes =
+    match T.get "scopes" table with
+    | None -> Ok None
+    | Some (T.Array xs) ->
+        if List.for_all (function T.String _ -> true | _ -> false) xs
+        then
+          Ok
+            (Some
+               (List.filter_map
+                  (function T.String s -> Some s | _ -> None)
+                  xs))
+        else Error ()
+    | Some _ -> Error ()
+  in
+  let redirect_port =
+    match T.get "redirect_port" table with
+    | None -> Ok None
+    | Some (T.Integer i) when i >= 0L && i <= 65535L ->
+        Ok (Some (Int64.to_int i))
+    | Some _ -> Error ()
+  in
+  match
+    ( str "authorization_url",
+      str "token_url",
+      str "client_id",
+      str "device_authorization_url",
+      str "resource",
+      scopes,
+      redirect_port )
+  with
+  | ( Ok authorization_url,
+      Ok token_url,
+      Ok client_id,
+      Ok device_authorization_url,
+      Ok resource,
+      Ok scopes,
+      Ok redirect_port ) -> (
+      match (authorization_url, token_url, client_id) with
+      | Some authorization_url, Some token_url, Some client_id ->
+          Ok
+            (Gateway_explicit_oauth
+               {
+                 Prov.authorization_url;
+                 token_url;
+                 device_authorization_url;
+                 client_id;
+                 resource;
+                 scopes = Option.value scopes ~default:[];
+                 redirect_port;
+                 credentials_store = Prov.Keyring;
+               })
+      | None, None, _ ->
+          let known =
+            extra_keys
+            @ [
+                "client_id";
+                "scopes";
+                "resource";
+                "redirect_port";
+                "device_authorization_url";
+              ]
+          in
+          if List.exists (fun (k, _) -> not (List.mem k known)) entries
+          then Error config_server_oauth_expecting
+          else
+            Ok
+              (Gateway_discover_oauth
+                 {
+                   client_id;
+                   scopes;
+                   resource;
+                   redirect_port;
+                   device_authorization_url;
+                 })
+      | _ -> Error config_server_oauth_expecting)
+  | _ -> Error config_server_oauth_expecting
+
+(* ConfigServer::validated_base_url over a parsed server:
+   base_url through validate_endpoint_url (loopback HTTP allowed
+   there, query rejected, normalized URL returned), OAuth
+   endpoints HTTPS-only, client_id non-blank and redirect_port
+   nonzero when specified.  Wording verbatim; the gateway path
+   renames config_server -> gateway in the message. *)
+let validated_configured_base_url server =
+  let validate_https_url value =
+    match Prov.validate_endpoint_url value "config_server" with
+    | Ok url when url.Prov.scheme = "https" -> Ok ()
+    | _ ->
+        Error "config_server URLs must use HTTPS without userinfo or fragments"
+  in
+  match Prov.validate_endpoint_url server.base_url "config_server" with
+  | Error e -> Error e
+  | Ok endpoint ->
+      if endpoint.Prov.query <> None then
+        Error "config_server.base_url must not contain a query"
+      else
+        let ( let* ) = Result.bind in
+        let oauth_check =
+          match server.oauth with
+          | None -> Ok ()
+          | Some (Gateway_explicit_oauth oauth) ->
+              let* () = validate_https_url oauth.Prov.authorization_url in
+              let* () = validate_https_url oauth.Prov.token_url in
+              let* () =
+                match oauth.Prov.device_authorization_url with
+                | None -> Ok ()
+                | Some url -> validate_https_url url
+              in
+              if
+                String.trim oauth.Prov.client_id = ""
+                || oauth.Prov.redirect_port = Some 0
+              then
+                Error
+                  "config_server OAuth requires a client ID and a nonzero \
+                   redirect port when specified"
+              else Ok ()
+          | Some (Gateway_discover_oauth overrides) ->
+              let* () =
+                match overrides.device_authorization_url with
+                | None -> Ok ()
+                | Some url -> validate_https_url url
+              in
+              if
+                (match overrides.client_id with
+                | Some id -> String.trim id = ""
+                | None -> false)
+                || overrides.redirect_port = Some 0
+              then
+                Error
+                  "config_server OAuth requires a client ID and a nonzero \
+                   redirect port when specified"
+              else Ok ()
+        in
+        (match oauth_check with
+        | Error e -> Error e
+        | Ok () -> Ok (Prov.endpoint_url_to_string endpoint))
+
+(* Parse + validate a [config_server] table as the typed
+   per-layer deserialize upstream does (ConfigServerInput
+   deny_unknown_fields, then TryFrom validated_base_url), so an
+   invalid enrollment fails its own layer even when a
+   higher-priority layer would replace it. *)
+let parse_config_server_table table =
+  let ( let* ) = Result.bind in
+  let* entries =
+    match table with
+    | T.Table entries -> Ok entries
+    | v ->
+        Error
+          (Printf.sprintf "invalid type: %s, expected struct ConfigServer"
+             (T.type_name v))
+  in
+  let* () =
+    match
+      List.find_opt
+        (fun (k, _) -> not (List.mem k [ "base_url"; "oauth" ]))
+        entries
+    with
+    | Some (k, _) ->
+        Error
+          (Printf.sprintf
+             "unknown field `%s`, expected `base_url` or `oauth`" k)
+    | None -> Ok ()
+  in
+  let* base_url =
+    match T.get "base_url" table with
+    | Some (T.String s) -> Ok s
+    | Some v ->
+        Error
+          (Printf.sprintf
+             "invalid type: %s, expected a string for key `base_url`"
+             (T.type_name v))
+    | None -> Error "missing field `base_url`"
+  in
+  let* oauth =
+    match T.get "oauth" table with
+    | None -> Ok None
+    | Some (T.Table _ as oauth_table) ->
+        Result.map Option.some
+          (parse_configured_oauth ~extra_keys:[] oauth_table)
+    | Some v ->
+        Error
+          (Printf.sprintf "invalid type: %s, expected %s" (T.type_name v)
+             config_server_oauth_expecting)
+  in
+  let server = { base_url; oauth } in
+  let* _normalized = validated_configured_base_url server in
+  Ok server
+
 let local_only_auth_requirements =
   [
     "allowed_login_methods";
@@ -2422,6 +2692,22 @@ let prepare_requirements_layer layer value =
     parse_error
       "otel.headers_helper must be an absolute executable path in managed \
        requirements"
+  else if
+    (* typed per-layer deserialize: [config_server] shape +
+       validated_base_url, even if a higher layer replaces it *)
+    match T.get "config_server" value with
+    | Some table -> (
+        match parse_config_server_table table with
+        | Ok _ -> false
+        | Error _ -> true)
+    | None -> false
+  then
+    match T.get "config_server" value with
+    | Some table -> (
+        match parse_config_server_table table with
+        | Error message -> parse_error message
+        | Ok _ -> assert false)
+    | None -> assert false
   else
     let value =
       if is_enterprise_source source then
@@ -2511,8 +2797,18 @@ let prepare_requirements_layer layer value =
         Ok value
 
 (* GatewayRequirementsToml::into_requirements (gateway.rs).
+   The highest-priority enrollment expands into config_server +
+   model_providers.gateway.  Inference OAuth selection, in
+   priority order: the enrollment's own explicit OAuth wins;
+   otherwise, when discovery has already run for this exact
+   enrollment (resolution.configured = the enrolled server with
+   its base_url normalized and trailing slashes trimmed), the
+   discovered explicit OAuth is reused; otherwise the provider
+   carries no gateway_oauth yet (bootstrap composition) while
+   config_server keeps the discovery overrides for the policy
+   fetch.  A resolution for any other enrollment is ignored.
    Returns the {config_server, model_providers.gateway} table. *)
-let gateway_into_requirements gateway =
+let gateway_into_requirements ?resolution gateway =
   let ( let* ) = Result.bind in
   let replace_config_server message =
     let needle = "config_server" in
@@ -2548,7 +2844,12 @@ let gateway_into_requirements gateway =
                [ "name"; "base_url"; "requires_openai_auth"; "auth" ]))
         entries
     with
-    | Some (k, _) -> Error (Printf.sprintf "unknown field `%s`" k)
+    | Some (k, _) ->
+        Error
+          (Printf.sprintf
+             "unknown field `%s`, expected `name`, `base_url`, \
+              `requires_openai_auth` or `auth`"
+             k)
     | None -> Ok ()
   in
   let* base_url =
@@ -2561,155 +2862,69 @@ let gateway_into_requirements gateway =
              (T.type_name v))
     | None -> Error "missing field `base_url`"
   in
-  let name =
-    match T.get "name" gateway with Some (T.String s) -> Some s | _ -> None
+  let* name =
+    match T.get "name" gateway with
+    | None -> Ok None
+    | Some (T.String s) -> Ok (Some s)
+    | Some v ->
+        Error
+          (Printf.sprintf
+             "invalid type: %s, expected a string for key `name`"
+             (T.type_name v))
   in
-  let requires_openai_auth =
+  let* requires_openai_auth =
     match T.get "requires_openai_auth" gateway with
-    | Some (T.Boolean b) -> b
-    | _ -> false
+    | None -> Ok false
+    | Some (T.Boolean b) -> Ok b
+    | Some v ->
+        Error
+          (Printf.sprintf
+             "invalid type: %s, expected a boolean for key \
+              `requires_openai_auth`"
+             (T.type_name v))
   in
-  (* auth: delivery + flattened ConfigServerOAuth *)
+  (* auth: delivery (GatewayOAuthDelivery, default header
+     Authorization/Bearer) + flattened ConfigServerOAuth *)
   let* delivery, oauth =
     match T.get "auth" gateway with
     | None -> Ok (Prov.default_gateway_delivery, None)
     | Some (T.Table _ as auth) ->
-        let delivery =
-          match T.get "delivery" auth with
-          | Some (T.Table _ as d) -> (
-              match T.get "kind" d with
-              | Some (T.String "cookie") ->
-                  let name =
-                    match T.get "name" d with
-                    | Some (T.String s) -> s
-                    | _ -> ""
-                  in
-                  Prov.Cookie { name }
-              | _ ->
-                  let name =
-                    match T.get "name" d with
-                    | Some (T.String s) -> s
-                    | _ -> "Authorization"
-                  in
-                  let scheme =
-                    match T.get "scheme" d with
-                    | Some (T.String s) -> s
-                    | _ -> "Bearer"
-                  in
-                  Prov.Header { name; scheme })
-          | _ -> Prov.default_gateway_delivery
+        let* delivery = Prov.decode_delivery auth in
+        let* oauth =
+          match parse_configured_oauth ~extra_keys:[ "delivery" ] auth with
+          | Ok oauth -> Ok oauth
+          | Error message -> Error ("gateway.auth: " ^ message)
         in
-        let str key =
-          match T.get key auth with Some (T.String s) -> Some s | _ -> None
-        in
-        let scopes =
-          match T.get "scopes" auth with
-          | Some (T.Array xs) ->
-              Some
-                (List.filter_map
-                   (function T.String s -> Some s | _ -> None)
-                   xs)
-          | _ -> None
-        in
-        let redirect_port =
-          match T.get "redirect_port" auth with
-          | Some (T.Integer i) -> Some (Int64.to_int i)
-          | _ -> None
-        in
-        let oauth =
-          match (str "authorization_url", str "token_url", str "client_id") with
-          | Some authorization_url, Some token_url, Some client_id ->
-              `Explicit
-                {
-                  Prov.authorization_url;
-                  token_url;
-                  device_authorization_url = str "device_authorization_url";
-                  client_id;
-                  resource = str "resource";
-                  scopes = Option.value scopes ~default:[];
-                  redirect_port;
-                  credentials_store = Prov.Keyring;
-                }
-          | None, None, _ ->
-              `Discover
-                (str "client_id", scopes, str "resource", redirect_port,
-                 str "device_authorization_url")
-          | _ -> `Invalid
-        in
-        (match oauth with
-        | `Invalid ->
-            Error
-              "OAuth settings with both authorization_url and token_url \
-               (and client_id), or neither endpoint for discovery"
-        | _ -> Ok (delivery, Some oauth))
+        Ok (delivery, Some oauth)
     | Some v ->
         Error
           (Printf.sprintf "invalid type: %s, expected struct GatewayAuth"
              (T.type_name v))
   in
-  (* ConfigServer::validated_base_url, errors renamed to gateway *)
-  let validate_https value =
-    match Prov.validate_endpoint_url value "config_server" with
-    | Ok url when url.Prov.scheme = "https" -> Ok ()
-    | _ ->
-        Error "config_server URLs must use HTTPS without userinfo or fragments"
-  in
+  (* ConfigServer::validated_base_url, errors renamed to gateway;
+     the enrolled server keeps the normalized, slash-trimmed root *)
   let* root =
-    match Prov.validate_endpoint_url base_url "config_server" with
+    match validated_configured_base_url { base_url; oauth } with
     | Error e -> Error (replace_config_server e)
-    | Ok endpoint ->
-        if endpoint.Prov.query <> None then
-          Error
-            (replace_config_server
-               "config_server.base_url must not contain a query")
-        else
-          let oauth_check =
-            match oauth with
-            | None -> Ok ()
-            | Some (`Explicit oauth) ->
-                let* () = validate_https oauth.Prov.authorization_url in
-                let* () = validate_https oauth.Prov.token_url in
-                let* () =
-                  match oauth.Prov.device_authorization_url with
-                  | None -> Ok ()
-                  | Some url -> validate_https url
-                in
-                if
-                  String.trim oauth.Prov.client_id = ""
-                  || oauth.Prov.redirect_port = Some 0
-                then
-                  Error
-                    "config_server OAuth requires a client ID and a nonzero \
-                     redirect port when specified"
-                else Ok ()
-            | Some (`Discover (client_id, _, _, redirect_port, device_url)) ->
-                let* () =
-                  match device_url with
-                  | None -> Ok ()
-                  | Some url -> validate_https url
-                in
-                if
-                  (match client_id with
-                  | Some id -> String.trim id = ""
-                  | None -> false)
-                  || redirect_port = Some 0
-                then
-                  Error
-                    "config_server OAuth requires a client ID and a nonzero \
-                     redirect port when specified"
-                else Ok ()
-            | Some `Invalid -> Ok ()
-          in
-          (match oauth_check with
-          | Error e -> Error (replace_config_server e)
-          | Ok () ->
-              let url = Prov.endpoint_url_to_string endpoint in
-              let rec trim s =
-                if s <> "" && s.[String.length s - 1] = '/' then
-                  trim (String.sub s 0 (String.length s - 1))
-                else s
-              in
-              Ok (trim url))
+    | Ok url ->
+        let rec trim s =
+          if s <> "" && s.[String.length s - 1] = '/' then
+            trim (String.sub s 0 (String.length s - 1))
+          else s
+        in
+        Ok (trim url)
+  in
+  let server = { base_url = root; oauth } in
+  (* explicit enrollment OAuth first, then the discovery
+     resolution for this exact enrollment *)
+  let selected_auth =
+    match oauth with
+    | Some (Gateway_explicit_oauth oauth) -> Some oauth
+    | _ -> (
+        match resolution with
+        | Some resolution when resolution.configured = server ->
+            resolution.resolved_oauth
+        | _ -> None)
   in
   let name = String.trim (Option.value name ~default:"Gateway") in
   if
@@ -2719,8 +2934,8 @@ let gateway_into_requirements gateway =
     Error "gateway.name must be a non-empty, non-reserved provider name"
   else
     let gateway_oauth =
-      match oauth with
-      | Some (`Explicit oauth) ->
+      match selected_auth with
+      | Some oauth ->
           Some
             (Prov.Oauth
                {
@@ -2772,7 +2987,7 @@ let gateway_into_requirements gateway =
         let oauth_toml =
           match oauth with
           | None -> []
-          | Some (`Explicit oauth) ->
+          | Some (Gateway_explicit_oauth oauth) ->
               [
                 ( "oauth",
                   T.Table
@@ -2793,7 +3008,10 @@ let gateway_into_requirements gateway =
                       | Some port -> [ ("redirect_port", T.Integer (Int64.of_int port)) ]
                       | None -> [])) );
               ]
-          | Some (`Discover (client_id, scopes, resource, redirect_port, device_url)) ->
+          | Some
+              (Gateway_discover_oauth
+                 { client_id; scopes; resource; redirect_port;
+                   device_authorization_url = device_url }) ->
               [
                 ( "oauth",
                   T.Table
@@ -2811,7 +3029,6 @@ let gateway_into_requirements gateway =
                       | None -> [])
                     @ opt_string "device_authorization_url" device_url) );
               ]
-          | Some `Invalid -> []
         in
         let gateway_oauth_toml =
           match gateway_oauth with
@@ -2841,6 +3058,11 @@ let gateway_into_requirements gateway =
                       | Some port ->
                           [ ("redirect_port", T.Integer (Int64.of_int port)) ]
                       | None -> [])
+                    (* credentials_store: skip_serializing_if keyring *)
+                    @ (match settings.Prov.credentials_store with
+                      | Prov.File ->
+                          [ ("credentials_store", T.String "file") ]
+                      | Prov.Keyring -> [])
                     @ [ ("delivery", delivery_toml) ]) );
               ]
           | Some (Prov.Export _) -> []
@@ -2875,7 +3097,7 @@ let gateway_into_requirements gateway =
    a separate config_server or model_providers.gateway anywhere
    conflicts.  Returns layers with [gateway] removed and the
    enrollment merged into its layer, plus the gateway source. *)
-let expand_gateway_layers layers =
+let expand_gateway_layers ?resolution layers =
   let indexed = List.mapi (fun i layer -> (i, layer)) layers in
   let enrollment =
     List.fold_left
@@ -2884,7 +3106,7 @@ let expand_gateway_layers layers =
         | Error _ as e, _ -> e
         | Ok _, None -> acc
         | Ok _, Some gateway -> (
-            match gateway_into_requirements gateway with
+            match gateway_into_requirements ?resolution gateway with
             | Error message ->
                 Error (Parse_error { layer_source = layer.source; message })
             | Ok requirements -> Ok (Some (index, requirements, layer.source))))
@@ -3192,7 +3414,7 @@ let compose_hooks_requirements layers merged =
    Codex_config_merge.  Domain exceptions transcribed: rules.prefix_rules
    and auto_review.required_on_models union high-priority-first,
    permissions.filesystem.deny_read union high-priority-first. *)
-let compose_requirements ?(bootstrap = false) ~hostname layers =
+let compose_requirements ?(bootstrap = false) ?resolution ~hostname layers =
   let parsed =
     List.fold_left
       (fun acc layer ->
@@ -3214,7 +3436,7 @@ let compose_requirements ?(bootstrap = false) ~hostname layers =
   | Error e -> Error e
   | Ok [] -> Ok None
   | Ok layers -> (
-      match expand_gateway_layers layers with
+      match expand_gateway_layers ?resolution layers with
       | Error _ as e -> e
       | Ok (layers, gateway_source) ->
       let merged =
@@ -3355,6 +3577,21 @@ let compose_requirements ?(bootstrap = false) ~hostname layers =
                                  (apply_remote_sandbox_config req hostname))
                         | Error message ->
                             Error (Composed_parse_error { message })))))))
+
+(* compose_requirements_with_config_server (stack.rs): with no
+   applied config server the composition is the bootstrap one
+   (gateway pinned, allowlist truncated to it, sessions still
+   require the fetched policy); with a configured-but-unresolved
+   server there is no discovery reuse yet; with a resolution,
+   gateway expansion reuses its discovered OAuth for the
+   matching enrollment. *)
+let compose_requirements_with_config_server ~hostname ~applied layers =
+  compose_requirements ~bootstrap:(applied = None)
+    ?resolution:
+      (match applied with
+      | Some applied -> bundle_config_server_resolution applied
+      | None -> None)
+    ~hostname layers
 
 (* ---------- exec policy requirements shape ---------- *)
 
