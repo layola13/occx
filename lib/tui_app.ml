@@ -21307,6 +21307,23 @@ let expand_pasted_labels state text =
   Buffer.add_substring buf text !cursor (String.length text - !cursor);
   Buffer.contents buf
 
+(* prompt/paste.rs clipboard_text: paste labels expand only
+   while the composer itself is focused. A copy made from a
+   dialog, panel, form, permission, find, composer picker,
+   location-missing screen, or a focused right pane puts the
+   selected text on the clipboard verbatim, even when it
+   happens to contain a paste label. *)
+let clipboard_text state text =
+  if
+    state.dialog <> None || state.panel <> None
+    || state.connect_view <> None || state.find_open
+    || visible_form state <> None
+    || awaiting_visible_permission state
+    || location_unavailable state <> None
+    || composer_visible state || right_pane_focused state
+  then text
+  else expand_pasted_labels state text
+
 let selection_copy_text state selection =
   let w = width state and h = height state in
   let layout = layout_of ~width:w state in
@@ -21353,7 +21370,7 @@ let selection_copy_text state selection =
         ((x1, 0), (x2, r2 - r1))
     end
   in
-  expand_pasted_labels state raw
+  clipboard_text state raw
 
 (* Cell-exact notty image: every panel and select dialog renders
    through Tui_pixel (dialog columns, button row, toast box,
