@@ -47,6 +47,13 @@ module Exec_server_unit_test_cases =
   Codex_cli_exec_server_unit_test_cases
 module Scan_registry_adjacent_tests =
   Codex_cli_scan_registry_adjacent_tests
+module Doctor_probe_plans = Codex_cli_doctor_probe_plans
+module Exec_thread_resolution = Codex_cli_exec_thread_resolution
+module Debug_sandbox_launch = Codex_cli_debug_sandbox_launch
+module Remote_control_foreground =
+  Codex_cli_remote_control_foreground
+module Scan_registry_probe_bodies =
+  Codex_cli_scan_registry_probe_bodies
 
 type outcome = Codex_clap.outcome =
   | Parsed of Codex_clap.matches

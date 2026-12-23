@@ -3076,3 +3076,148 @@ the differential loop executes it after 2026-12-24
 | exec-server-sigv4-unit-cases | SigV4 signing preservation + error arms, telemetry shutdown | codex_cli_exec_server_unit_test_cases | format-determined goldens | payload/metadata preserved, scope shape, parent disconnect | synthetic fixture keys only |
 | filename-norm-adjacent-test-modules | occx/lib/cli new filenames this pass | codex_cli_module_rename_registry | format-determined goldens | execpolicy_test_cases/exec_server_standalone_tests/adjacent_unit_test_cases/exec_server_unit_test_cases/scan_registry_adjacent_tests all semantic | standing item: re-check every round |
 | filename-norm-inventory-adjacent-tests | occx/lib/cli .ml inventory after this pass | codex_cli_module_rename_registry | format-determined goldens | 81 .ml files, zero serial/index residue | standing item: re-check every round |
+
+## Probe plans / thread resolution / sandbox launch / foreground (2026-12-23, no-network/no-debug)
+
+No dune build this pass (coordinator instruction); new
+modules parse-checked only (ocamlc -stop-after parsing),
+no tests run, no network, login/dialogue or oracle
+differential work.  bin/main untouched.
+
+Census: function-name sweep over cli/exec/arg0 +
+utils/cli/websocket-auth/exec-server-cli/tcp-tunnel/
+execpolicy against occx/lib/cli found 478 upstream fn
+names with no same-name counterpart; most are test
+helpers or bodies already transcribed under decision
+names (doctor output summaries, remote-control human
+wording).  The genuinely untranscribed semantic bodies
+below were transcribed this pass.  Semantic-untranscribed
+vs live/differential stays split: everything here is
+transcription; replay remains differential-round work.
+
+New modules: codex_cli_doctor_probe_plans.ml (900 lines),
+codex_cli_exec_thread_resolution.ml (750),
+codex_cli_debug_sandbox_launch.ml (608),
+codex_cli_remote_control_foreground.ml (424),
+codex_cli_scan_registry_probe_bodies.ml (204); wired
+into dune + codex_cli_parse facade aliases; filename
+inventory in codex_cli_module_rename_registry grown
+81 -> 86 .ml files; every new file <= 2000 lines, STUB
+markers still 0.
+
+- [x] Doctor probe plans (cli/src/doctor.rs): auth-mode
+  naming, stored-auth mode precedence + 8 issue arms,
+  provider reachability mode/plan construction (incl.
+  default plan, Azure/Bedrock route-probe skip, raw
+  query-param URL joining), route-probe outcome +
+  issue rows, HEAD/GET probe fallback wording, DNS
+  family details, rollout-stats collection latch/
+  averages, stdio command resolution (PATH/PATHEXT),
+  path/env detail lines, codex PATH dedupe, locale
+  selection, console-mode detail, color gate, env tables.
+- [x] Exec thread resolution (exec/src/lib.rs): thread
+  start/resume params, inherited permissions (explicit-
+  ness from overrides + launch layers, downgrade
+  re-resolve), launch_value shadowing, config overrides,
+  sandbox-mode-from-profile, session-configured
+  projections, review target, turn-completed backfill
+  (paginated merge/cursor errors, legacy warn arm),
+  resume --last/named resolution state machines, source
+  kinds, stderr log filter, unused-checkout wording.
+- [x] Debug-sandbox launch (cli/src/debug_sandbox.rs):
+  seatbelt/linux/windows entries, managed-requirements
+  mode, sandbox-state application, credential-rule
+  silent-exit/conflict arms, statsig gating, profile
+  adjustment (external-to-read-only, disable-network
+  rejection), transparent-TCP/backend matrix, network/
+  credential proxy gating, sandbox exe choice, transform
+  request, child spawn plan, wait/denial order, windows
+  session request, two-pass legacy read-only config load.
+- [x] Remote-control foreground (cli/src/
+  remote_control_cmd.rs): run dispatch, daemon
+  eligibility disqualifiers, daemon-start fallbacks,
+  progress suppression, foreground socket/runtime setup,
+  stop-signal and startup/wait races with followups,
+  abort plan, start JSON shape + check points.  Human
+  wording already transcribed earlier, not repeated.
+- [x] Filename-norm standing re-check: 5 new filenames
+  all semantic class names; inventory 86 .ml, zero
+  serial/index/non-semantic residue.
+- [x] Differential scan list expanded by 24 concrete
+  surfaces (340 total in this partition):
+  doctor-probe-plans 6, exec-thread-resolution 6,
+  debug-sandbox-launch 5, remote-control-foreground 5,
+  filename-norm 2 (standing).  Registry in code:
+  Codex_cli_scan_registry_probe_bodies.
+  scan_entries_probe_bodies (render_scan_table_probe_
+  bodies reproduces the table below).  Registration
+  only, verdict not-run -- no comparison was run.
+
+Reuse this pass: ococ lib/cli.ml, lib/json.ml checked --
+opencode shapes, no codex doctor/exec/sandbox/remote
+wording, nothing carried verbatim per lion criterion;
+no link to ocaml_opencode_lib (copy-style reuse only).
+In-library reuse: Codex_doctor check vocabulary,
+Codex_exec_run_logic run loop, Codex_cli_root_exit_router,
+Codex_cli_daemon_helper_bodies, Codex_cli_scan_registry
+entry type + adjacent-tests cumulative list.  New-write
+share: 100% of the new modules.
+照抄登记: upstream wording/constants copied 1:1 into
+code (env-var names, probe/issue/remedy strings, error
+wording, timeouts, socket names); values stay in code,
+not in reports; masking decision deferred per copy
+rule.  No credential values involved: env names and
+presence shapes only.
+
+Remaining long tail: bin/main actual rewiring +
+integrator (non-cli-owned) arm bodies themselves (TUI
+rendering/session, app-server ConfigManager/AuthManager/
+browser OAuth, config/provider/cloud bodies, gRPC
+code-mode transport, Core launch-settings consumption,
+execpolicy rule-matching engine, executor/relay
+transports, sandbox transform + credential-file prepare
+internals, daemon lifecycle internals), scan/integration/
+unit replay execution (differential round), miniz
+compressed-block byte identity at the crate's exact
+code-buffer schedule, Windows/macOS OS-bound effects
+(named arms, not executable on Linux x64).  Inside the
+cli partition's own/adjacent/flattened directories the
+function-name census residue is now test helpers and
+already-transcribed-under-decision-names bodies.
+Nothing was run live (hard rule to 2026-12-24 07:36 CST).
+
+### Differential scan list expansion (registered this pass, not executed)
+
+24 new surfaces in 5 categories (doctor-probe-plans 6,
+exec-thread-resolution 6, debug-sandbox-launch 5,
+remote-control-foreground 5, filename-norm 2 standing);
+340 total with the earlier registries.  Oracle:
+codex-cli 0.164.0-alpha.9 captures; upstream source
+baseline 52baeae.  Registration only, verdict not-run.
+
+| surface | upstream | occx module | method | exit/streams | known deviation |
+|---|---|---|---|---|---|
+| doctor-reachability-plan | cli/src/doctor.rs provider_reachability_plan_from_parts | codex_cli_doctor_probe_plans | format-determined goldens | api-key/chatgpt/not-required endpoint shapes, route probe | none known |
+| doctor-reachability-mode | cli/src/doctor.rs provider_auth_reachability_mode_from_auth | codex_cli_doctor_probe_plans | format-determined goldens | env/stored-auth precedence arms | none known |
+| doctor-stored-auth-issues | cli/src/doctor.rs stored_auth_issues | codex_cli_doctor_probe_plans | format-determined goldens | 8 auth-mode issue arms verbatim | none known |
+| doctor-route-probe-outcome | cli/src/doctor.rs provider_route_probe_url + outcome | codex_cli_doctor_probe_plans | format-determined goldens | 2xx/401/403 ok, 404 fail, else warning; issue rows | none known |
+| doctor-probe-fallbacks | cli/src/doctor.rs mcp/http probe + dns family details | codex_cli_doctor_probe_plans | format-determined goldens | HEAD then GET, combined error; DNS counts/first family | mock endpoints only, no live network |
+| doctor-rollout-stats-stdio | cli/src/doctor.rs rollout stats + stdio_command_resolves | codex_cli_doctor_probe_plans | format-determined goldens | scan latch/averages; PATH/PATHEXT resolution arms | windows PATHEXT arm not executable on linux x64 |
+| exec-thread-start-params | exec/src/lib.rs thread_start_params_from_config | codex_cli_exec_thread_resolution | format-determined goldens | permissions suppress sandbox; daybreak/history gates | none known |
+| exec-inherited-permissions | exec/src/lib.rs inherited_thread_permissions | codex_cli_exec_thread_resolution | format-determined goldens | explicitness from overrides+launch layers, downgrade re-resolve | none known |
+| exec-thread-resume-params | exec/src/lib.rs thread_resume_params_from_config | codex_cli_exec_thread_resolution | format-determined goldens | cwd/sandbox/permissions explicit-only, exclude_turns | none known |
+| exec-resume-last-resolution | exec/src/lib.rs resolve_resume_thread_id --last arm | codex_cli_exec_thread_resolution | format-determined goldens | state-db then rollout scan, meta-id and cwd gates | none known |
+| exec-resume-named-resolution | exec/src/lib.rs resolve_resume_thread_id named arm | codex_cli_exec_thread_resolution | format-determined goldens | uuid, exact title, rollout name, search paging order | none known |
+| exec-turn-backfill | exec/src/lib.rs maybe_backfill_turn_completed_items | codex_cli_exec_thread_resolution | format-determined goldens | paginated merge/cursor errors, legacy warn-only arm | none known |
+| sandbox-launch-entries | cli/src/debug_sandbox.rs seatbelt/linux/windows entries | codex_cli_debug_sandbox_launch | exit code + stdout/stderr separation | platform rejection wording, piped/log-denials arms | seatbelt/windows arms not executable on linux x64 |
+| sandbox-launch-profile | cli/src/debug_sandbox.rs start_command_under_sandbox profile | codex_cli_debug_sandbox_launch | format-determined goldens | external-to-read-only, disable-network rejection, rebuild | none known |
+| sandbox-launch-backend | cli/src/debug_sandbox.rs backend + transparent-tcp selection | codex_cli_debug_sandbox_launch | format-determined goldens | enforcement x type matrix, proxy requirement errors | windows session arm not executable on linux x64 |
+| sandbox-launch-credentials | cli/src/debug_sandbox.rs credential rules + proxy gating | codex_cli_debug_sandbox_launch | exit code + stdout/stderr separation | silent exit 1 arms, duplicate/conflict errors | linux only |
+| sandbox-launch-config | cli/src/debug_sandbox.rs load/build config two-pass | codex_cli_debug_sandbox_launch | format-determined goldens | legacy read-only rebuild, managed-requirements mode | none known |
+| remote-control-dispatch | cli/src/remote_control_cmd.rs run dispatch | codex_cli_remote_control_foreground | exit code + stdout/stderr separation | bare/start/stop/pair arms, no-daemon rejection | none known |
+| remote-control-daemon-eligible | cli/src/remote_control_cmd.rs daemon_eligible | codex_cli_remote_control_foreground | format-determined goldens | overrides/workload/exec-url/elevated/drvfs disqualifiers | windows elevated arm not executable on linux x64 |
+| remote-control-foreground-setup | cli/src/remote_control_cmd.rs foreground socket/runtime | codex_cli_remote_control_foreground | format-determined goldens | codex-rc- tempdir vs windows pid socket, runtime options | windows socket arm not executable on linux x64 |
+| remote-control-startup-race | cli/src/remote_control_cmd.rs startup/wait races | codex_cli_remote_control_foreground | exit code + stdout/stderr separation | ready/stopped/failed/exited followups, abort plan | none known |
+| remote-control-json-shapes | cli/src/remote_control_cmd.rs start JSON output | codex_cli_remote_control_foreground | format-determined goldens | camelCase fields, daemon field skip rule, check points | none known |
+| filename-norm-probe-body-modules | occx/lib/cli new filenames this pass | codex_cli_module_rename_registry | format-determined goldens | doctor_probe_plans/exec_thread_resolution/debug_sandbox_launch/remote_control_foreground/scan_registry_probe_bodies all semantic | standing item: re-check every round |
+| filename-norm-inventory-probe-bodies | occx/lib/cli .ml inventory after this pass | codex_cli_module_rename_registry | format-determined goldens | 86 .ml files, zero serial/index residue | standing item: re-check every round |
