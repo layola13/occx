@@ -16638,8 +16638,12 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
                           };
                         ];
                       history = [];
+                      history_keys = [];
+                      history_parts_list = [];
                       history_index = None;
                       history_draft = "";
+                      history_draft_parts = Mini.empty_history_parts;
+                      draft_mentions = [];
                       attachments = [];
                     };
                 });

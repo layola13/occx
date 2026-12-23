@@ -1198,21 +1198,227 @@ let dialog_actions ~in_session =
 let dialog_height ~terminal_height =
   max 8 (min 16 (terminal_height - terminal_height / 4 - 2))
 
-let contains ~root ~directory =
+(* util/path.rs Flavor::relative, as read by the worktrees
+   dialog's contains (dialogs/worktrees.rs, Flavor::NATIVE) and
+   ui/path.rs abbreviate_home (Flavor::of the home: Windows for
+   a drive C:\, C:/ or UNC \\server root, on any host). Windows
+   relative compares segments without case and splits on both
+   separators, so C:\a\b holds c:\A\b/c; Posix splits on / only
+   and stays case-sensitive. The crude prefix reads here
+   compared raw strings bytewise (abbreviate_home) or through
+   normalize_path (contains), so a case-variant Windows path
+   fell outside its own root/home, a trailing separator on
+   home hid every child, an empty home abbreviated everything,
+   and a Posix backslash in a name read as a separator. *)
+let windows_flavor path =
+  (String.length path >= 3
+   && ((path.[0] >= 'a' && path.[0] <= 'z')
+       || (path.[0] >= 'A' && path.[0] <= 'Z'))
+   && path.[1] = ':' && (path.[2] = '\\' || path.[2] = '/'))
+  || (String.length path >= 2 && path.[0] = '\\' && path.[1] = '\\')
+
+type path_device = No_device | Drive of string | Unc of string * string
+
+type parsed_path = {
+  device : path_device;
+  absolute : bool;
+  segments : string list;
+}
+
+let is_path_sep ~windows c = c = '/' || (windows && c = '\\')
+
+let split_segments ~windows rest =
+  String.split_on_char '/' rest
+  |> List.concat_map (fun part ->
+         if windows then String.split_on_char '\\' part else [ part ])
+  |> List.filter (fun part -> part <> "")
+
+(* util/path.rs windows_root: a drive, or a UNC device only
+   when a server and a share follow the double separator *)
+let windows_device path =
+  let length = String.length path in
+  let alpha c = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') in
+  if length >= 2 && alpha path.[0] && path.[1] = ':' then
+    ( Drive (String.sub path 0 2),
+      String.sub path 2 (length - 2),
+      length > 2 && is_path_sep ~windows:true path.[2] )
+  else if length = 0 || not (is_path_sep ~windows:true path.[0]) then
+    (No_device, path, false)
+  else
+    let unc =
+      if length >= 2 && is_path_sep ~windows:true path.[1] then
+        let rest = String.sub path 2 (length - 2) in
+        let rest_length = String.length rest in
+        let rec find_sep index =
+          if index >= rest_length then None
+          else if is_path_sep ~windows:true rest.[index] then Some index
+          else find_sep (index + 1)
+        in
+        match find_sep 0 with
+        | None -> None
+        | Some server_end ->
+            let rec skip_seps index =
+              if index < rest_length && is_path_sep ~windows:true rest.[index]
+              then skip_seps (index + 1)
+              else index
+            in
+            let share_start = skip_seps (server_end + 1) in
+            let share_end =
+              match find_sep share_start with
+              | Some index -> index
+              | None -> rest_length
+            in
+            let server = String.sub rest 0 server_end in
+            let share = String.sub rest share_start (share_end - share_start) in
+            if server <> "" && share <> "" then
+              Some
+                ( Unc (server, share),
+                  String.sub rest share_end (rest_length - share_end) )
+            else None
+      else None
+    in
+    match unc with
+    | Some (device, rest) -> (device, rest, true)
+    | None -> (No_device, path, true)
+
+let parse_path ~windows path =
+  if windows then
+    let device, rest, absolute = windows_device path in
+    { device; absolute; segments = split_segments ~windows rest }
+  else
+    {
+      device = No_device;
+      absolute = String.length path > 0 && path.[0] = '/';
+      segments = split_segments ~windows path;
+    }
+
+(* util/path.rs fold: "." drops, ".." takes back the segment
+   before it, and stays only when keep_up *)
+let fold_segments ~keep_up segments =
+  let rec go acc = function
+    | [] -> List.rev acc
+    | "." :: rest -> go acc rest
+    | ".." :: rest -> (
+        match acc with
+        | head :: tail when head <> ".." -> go tail rest
+        | _ when not keep_up -> go acc rest
+        | _ -> go (".." :: acc) rest)
+    | segment :: rest -> go (segment :: acc) rest
+  in
+  go [] segments
+
+(* util/path.rs resolve_one: a settled path without "." or
+   ".." segments stands as written; anything else resolves
+   alone (an empty relative result is ".", a drive-relative
+   path roots on its drive, a rooted Windows path without a
+   device takes the working directory's on a Windows host) *)
+let resolve_one ~windows path =
+  let parsed = parse_path ~windows path in
+  let settled =
+    match parsed.device with
+    | No_device -> path <> "" && ((not windows) || not parsed.absolute)
+    | Drive _ | Unc _ -> parsed.absolute
+  in
+  if
+    settled
+    && not (List.exists (fun segment -> segment = "." || segment = "..") parsed.segments)
+  then parsed
+  else if not windows then
+    let segments = fold_segments ~keep_up:false parsed.segments in
+    if segments = [] && not parsed.absolute then
+      { parsed with segments = [ "." ] }
+    else { parsed with segments }
+  else
+    let device, absolute =
+      match parsed.device with
+      | No_device when parsed.absolute ->
+          let cwd_device =
+            if Platform.is_windows then
+              let device, _, _ = windows_device (Sys.getcwd ()) in
+              device
+            else No_device
+          in
+          (cwd_device, true)
+      | No_device -> (No_device, false)
+      | device -> (device, true)
+    in
+    let segments = fold_segments ~keep_up:(not absolute) parsed.segments in
+    if segments = [] && device = No_device && not absolute then
+      { device; absolute; segments = [ "." ] }
+    else { device; absolute; segments }
+
+(* Flavor::relative as segments plus its outside() read: roots
+   that differ give the target itself (absolute, or starting
+   "..", reads outside; a bare relative target does not), same
+   roots give ".." up to the common ancestor then down, with
+   the surviving tail keeping the target's own casing *)
+let relative_segments ~windows from_path to_path =
+  let from_resolved = resolve_one ~windows from_path in
+  let to_resolved = resolve_one ~windows to_path in
+  let device_same =
+    match (from_resolved.device, to_resolved.device) with
+    | No_device, No_device -> true
+    | Drive a, Drive b ->
+        String.lowercase_ascii a = String.lowercase_ascii b
+    | Unc (server_a, share_a), Unc (server_b, share_b) ->
+        String.lowercase_ascii server_a = String.lowercase_ascii server_b
+        && String.lowercase_ascii share_a = String.lowercase_ascii share_b
+    | _ -> false
+  in
+  if from_resolved.absolute <> to_resolved.absolute || not device_same then
+    ( to_resolved.segments,
+      to_resolved.absolute
+      || (match to_resolved.segments with ".." :: _ -> true | _ -> false) )
+  else
+    let equal a b =
+      if windows then
+        String.lowercase_ascii a = String.lowercase_ascii b
+      else a = b
+    in
+    let rec common count = function
+      | a :: a_rest, b :: b_rest when equal a b ->
+          common (count + 1) (a_rest, b_rest)
+      | _ -> count
+    in
+    let shared =
+      common 0 (from_resolved.segments, to_resolved.segments)
+    in
+    let ups = List.length from_resolved.segments - shared in
+    let rec drop count = function
+      | [] -> []
+      | _ :: rest when count > 0 -> drop (count - 1) rest
+      | segments -> segments
+    in
+    let segments =
+      List.init ups (fun _ -> "..") @ drop shared to_resolved.segments
+    in
+    ( segments,
+      ups > 0
+      || (match segments with ".." :: _ -> true | _ -> false) )
+
+(* dialogs/worktrees.rs contains_in; contains is Flavor::NATIVE *)
+let contains_in ~windows ~root ~directory =
   if root = directory then true
   else
-    let root = normalize_path root and directory = normalize_path directory in
-    String.length directory > String.length root
-    && String.sub directory 0 (String.length root + 1) = root ^ "/"
+    let relative, outside =
+      relative_segments ~windows root directory
+    in
+    relative <> [] && not outside
 
+let contains ~root ~directory =
+  contains_in ~windows:Platform.is_windows ~root ~directory
+
+(* ui/path.rs abbreviate_home: "~" or "~/..." inside home,
+   else the path whole; the tail joins with / *)
 let abbreviate_home ~home path =
-  if path = home then "~"
-  else if
-    String.length path > String.length home
-    && String.sub path 0 (String.length home + 1) = home ^ "/"
-  then
-    "~" ^ String.sub path (String.length home) (String.length path - String.length home)
-  else path
+  if home = "" then path
+  else
+    let relative, outside =
+      relative_segments ~windows:(windows_flavor home) home path
+    in
+    if relative = [] then "~"
+    else if outside then path
+    else "~/" ^ String.concat "/" relative
 
 (* options(): roots sorted current-first, unowned before managed, shorter
    unowned first; session subdirectories grouped under their root *)
