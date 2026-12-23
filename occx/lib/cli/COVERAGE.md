@@ -2406,3 +2406,192 @@ CST.
 | root-adjacent-argv-smoke | adjacent_root_argv_examples 8 invocations | codex_cli_round20_root | exit code + stdout/stderr separation | per-example exit/stream/payload | replay after hard rule |
 | root-standalone-exit-models | execpolicy vs exec-server vs tcp-tunnel exit models | codex_cli_round20_root | exit code + stdout/stderr separation | clap 2 / anyhow 1 / JSON 0 separation | none known |
 | adjacent-unit-tests-replay | adjacent crate unit tests (142) replay vs occx coverage | codex_cli_round20_adjacent | exit code + stdout/stderr separation | per-test status | replay after hard rule |
+
+## Round-21 flattened-group bodies / root v7 / scan (2026-12-23, no-network/no-debug)
+
+Minimum compile sanity only (dune build -j 2 --build-dir
+~/.cache/occx-cli-r21/build occx/lib/cli/codex_cli_parse.cma
++ codex_cli_selftest.exe, ok; TMPDIR under ~/.cache);
+no tests run, no network, login/dialogue or oracle
+differential work.  New modules
+codex_cli_round21_tui_cli.ml (388 lines),
+codex_cli_round21_startup.ml (626),
+codex_cli_round21_host_launch.ml (351),
+codex_cli_round21_root.ml (86),
+codex_cli_round21_scan.ml (121) + facade
+codex_cli_round21.ml (41), wired into dune +
+codex_cli_parse as Round21; every new file <= 2000
+lines (max 626), STUB markers still 0.  bin/main
+untouched.  Net +1,613 .ml lines in lib/cli.
+
+Scope: the flattened flag-definition sources still at
+flag surface after round 20 -- tui/src/cli.rs and
+app-server/src/{startup_config,code_mode_host,
+plugin_mcp_launch}.rs plus their test files: 8 files,
+1,241 upstream lines, 9 tests inventoried.
+
+- [x] tui cli body: Cli 22 fields in declaration order
+  (14 clap(skip) internal controls -- daemon executable,
+  terminal resume, resume/fork groups, agents overview,
+  initial approval preset, config overrides -- 6 visible,
+  2 flatten cloud/shared), doc comments + clap attrs
+  verbatim, defaults, entry-mode projection of the skip
+  fields, InitialApprovalPreset, Deref/DerefMut chain
+  Cli/TuiSharedCliOptions -> SharedCliOptions, wrapper
+  Args/FromArgMatches semantics (mark_tui_args on both
+  augment paths), mark_tui_args mut_arg order
+  (bypass + auto_review conflicts_with approval_policy,
+  auto-review help override incl. `codex agents`
+  sentence) + conflict predicate.
+- [x] startup_config body: StartupConfigArgs relations
+  + doc verbatim, print_startup_config flow (manager
+  error carried into oauth pipe vs printed), one
+  JSON line + newline + flush in both arms, error
+  envelope {error} with nonzero exit wording,
+  StartupConfig camelCase shape (appServerVersion,
+  supportsIndependentSpeedModes=true), read_startup_config
+  tree (external-auth sign-out guard wording/order,
+  bootstrap fallback only on sign-out, config-server vs
+  plain error arm, relogin safe_to_auto_logout recovery
+  replacement, sign-out sequence preserving local
+  credential authority, validation tail), logout_cli_account
+  ChatGPT-vs-single routing, startup_manager identity
+  (originator AlreadyInitialized accepted, invalid client
+  name -32602, UA suffix format, lock-skip), error
+  constructors (configServer Auth/LoginFailed data,
+  configLoad data attach rule).
+- [x] startup oauth pipe: 3-method allowlist +
+  method_not_found before manager check, manager-error
+  verbatim reply, login guard order/wordings
+  (target/device-auth/active/discover), discover_session
+  bootstrap + not-configured/init-failed login_failed
+  shapes, Attempt start race (login-first or dropped
+  sender = could not start), changed notification shape,
+  deferred login reply (ok/cancelled/failed), cancel
+  ordering (attempt reply under login id before cancel
+  result {}), configRequirements/read probe + resolution
+  kept on failure + appServerVersion injection, biased
+  select serve loop, EOF/malformed-line discipline,
+  oauth_tests inventory (1 tokio test).
+- [x] code-mode host body: args/transport docs,
+  From conversion (None Local / Some Grpc),
+  RedactedHostUrlParser error kinds (InvalidUtf8 vs
+  ValueValidation, with_cmd, never echoes URL),
+  parse_host_url check order delegating to the
+  codex_clap body, test inventory (5) with exact
+  accept/credential/reject endpoint tables.
+- [x] plugin MCP launch body restated: module doc,
+  4 hidden num_args=3 args + env non-secret warning,
+  into_settings field order (cwds/commands/envs/
+  configured), as_chunks partial-chunk drop, duplicate
+  policy (command/env InvalidInput Debug-quoted,
+  cwd/configured overwrite), helper wordings,
+  parse_launch_env order incl. windows-only casefold
+  duplicate arm (Linux accepts), test inventory (3)
+  with compose shape + invalid-input table; body
+  cross-checked against codex_cli_logic (one body).
+- [x] bin/main root wiring semantics (plan/driver form,
+  bin/main untouched): integrator steps for the four
+  groups, 8 flattened argv examples,
+  bin_main_plan_v7 = v6 + 6.
+- [x] Differential scan list expanded by 40 concrete
+  surfaces (264 total in this partition): tui-cli 8,
+  startup-config 12, startup-oauth 10, code-mode-host 5,
+  plugin-launch 5; each entry names the command/input
+  and expected exit/stream/payload.  Registry in code:
+  Codex_cli_round21_scan.scan_entries_21
+  (render_scan_table_21 reproduces the table below).
+  Registration only -- no comparison was run this round
+  (hard rule).
+
+Reuse this pass: ococ lib/cli.ml, lib/auth_login.ml,
+lib/json.ml, lib/completions.ml, sqrequest/ checked --
+opencode TUI/auth/JSON/transport semantics, nothing
+carried verbatim per lion criterion; no link to
+ocaml_opencode_lib (copy-style reuse only).  In-library
+reuse: Codex_clap.validate_value Code_mode_host_url,
+Codex_cli_logic.plugin_mcp_launch_settings,
+Codex_exec_events JSON escaping, Codex_cli_round17/20
+scan entry type and cumulative list,
+Codex_cli_round20_root plan v6.  New-write share: 100%
+of the new modules (inventories/tables are upstream
+data copied 1:1).
+照抄登记: upstream wording/constants copied 1:1 into
+code (field docs/clap attrs, auto-review help, startup
+guard/error wordings + data shapes, oauth method names
++ guard wordings, host URL error wordings + test
+endpoint tables, launch duplicate/helper wordings +
+invalid-input table, 9 test names); values stay in
+code, not in reports; masking decision deferred per
+copy rule.  No credential values involved (synthetic
+test fixtures only).
+
+Remaining long tail: bin/main actual rewiring +
+integrator (non-cli-owned) arm bodies themselves
+(TUI rendering/session, app-server ConfigManager/
+AuthManager/browser OAuth, config/provider/cloud
+bodies, gRPC code-mode transport, Core launch-settings
+consumption), scan/integration/unit replay execution
+(differential round, after the hard rule), miniz
+compressed-block byte identity at the crate's exact
+code-buffer schedule (crate-captured vectors still
+needed), Windows/macOS OS-bound effects (named as plan
+steps, not executable on Linux x64), format_env_display
+upstream body/test divergence (registered round-20,
+body transcribed).  With this round every flattened
+flag-definition source named in the checklist has its
+body transcribed.  Nothing was run live (hard rule to
+2026-12-24 07:36 CST).
+
+### Differential scan list expansion (registered round-21, not executed)
+
+40 new surfaces in 5 categories (tui-cli 8,
+startup-config 12, startup-oauth 10, code-mode-host 5,
+plugin-launch 5); 264 total with rounds 17-20.  Oracle:
+codex-cli 0.164.0-alpha.9 captures; upstream source
+baseline 52baeae.  Registration only -- no comparison
+was run this round (hard rule); the differential loop
+executes it after 2026-12-24 07:36 CST.
+
+| surface | upstream | occx module | method | exit/streams | known deviation |
+|---|---|---|---|---|---|
+| tui-field-inventory | tui/src/cli.rs Cli 22 fields | codex_cli_round21_tui_cli | format-determined goldens | 14 skip / 6 visible / 2 flatten, declaration order | none known |
+| tui-approval-conflict-bypass | `codex -a never --dangerously-bypass-approvals-and-sandbox` | codex_cli_round21_tui_cli + codex_clap | oracle error bytes | 2, stderr clap conflict | oracle older; mask per round-17 rules |
+| tui-approval-conflict-auto-review | `codex --ask-for-approval never --auto-review` | codex_cli_round21_tui_cli + codex_clap | oracle error bytes | 2, stderr clap conflict | oracle older; mask per round-17 rules |
+| tui-auto-review-help | `codex --help` auto-review line | codex_cli_round21_tui_cli + codex_cli_spec | oracle help bytes | 0, stdout mark_tui_args help incl. codex agents sentence | oracle older; mask per round-17 rules |
+| tui-no-alt-screen-long-help | `codex --help` no-alt-screen long help | codex_cli_round21_tui_cli + codex_cli_spec | oracle help bytes | 0, stdout inline-mode paragraph | oracle older; mask per round-17 rules |
+| tui-skip-fields-absent | `codex --resume-picker` / `--fork-last` unknown flags | codex_cli_round21_tui_cli + codex_clap | oracle error bytes | 2, stderr unknown argument (skip fields unexposed) | none known |
+| tui-entry-mode-classification | resume/fork/agents wrapper skip-field sets | codex_cli_round21_tui_cli | format-determined goldens | plain/resume/fork/agents classification | wrapper dispatch integrator-owned |
+| tui-deref-wrapper | TuiSharedCliOptions augment + update paths | codex_cli_round21_tui_cli | format-determined goldens | mark_tui_args on both augment paths | none known |
+| startup-args-relations | `codex app-server --startup-sign-out` without print flag | codex_cli_round21_startup + codex_cli_spec | oracle error bytes | 2, stderr clap requires print_startup_config | oracle older; mask per round-17 rules |
+| startup-mode-conflicts | `codex app-server --print-startup-config --listen stdio://` | codex_cli_round21_startup + codex_cli_spec | oracle error bytes | 2, stderr clap conflict listen | oracle older; mask per round-17 rules |
+| startup-client-info-requires | `codex app-server --startup-client-info {}` no mode | codex_cli_round21_startup + codex_cli_spec | oracle error bytes | 2, stderr clap requires startup_mode | none known |
+| startup-print-ok | `codex app-server --print-startup-config` valid config | codex_cli_round21_startup | exit code + stdout/stderr separation | 0, stdout one JSON line appServerVersion + configRequirements | config body config-track; replay after hard rule |
+| startup-print-error | `codex app-server --print-startup-config` invalid config | codex_cli_round21_startup | exit code + stdout/stderr separation | nonzero, stdout one JSON line {error}, startup configuration unavailable | none known |
+| startup-sign-out-external-auth | --print-startup-config --startup-sign-out with external auth selected | codex_cli_round21_startup | exit code + stdout/stderr separation | stdout error envelope, external-auth wording, -32600 | synthetic env only |
+| startup-bootstrap-fallback | sign-out with cloud policy unavailable | codex_cli_round21_startup | format-determined goldens | bootstrap config retained, sign-out sequence runs | cloud body provider-track |
+| startup-relogin-recovery | relogin action with multiple saved accounts | codex_cli_round21_startup | format-determined goldens | Confirm sign-out of all saved accounts + savedAccountRecovery | none known |
+| startup-config-server-auth | config server Auth requires_login vs not | codex_cli_round21_startup | format-determined goldens | configServerLogin action vs LoginFailed data shapes | none known |
+| startup-error-data | config load error with/without data, warning range | codex_cli_round21_startup | format-determined goldens | configLoad data filePath/line/column/detail or passthrough | none known |
+| startup-manager-identity | --startup-client-info name/version, invalid header name | codex_cli_round21_startup | exit code + stdout/stderr separation | originator + UA suffix name; version, or invalid client name -32602 | none known |
+| startup-logout-routing | logout_cli_account ChatGPT vs api-key vs none | codex_cli_round21_startup | format-determined goldens | configured vs single logout route | auth body provider-track |
+| startup-oauth-unknown-method | pipe request method initialize | codex_cli_round21_startup | exit code + stdout/stderr separation | stdout reply -32601 Unknown startup OAuth method | replay after hard rule |
+| startup-oauth-manager-error | pipe with manager construction failure | codex_cli_round21_startup | exit code + stdout/stderr separation | stdout reply manager error verbatim per request | none known |
+| startup-oauth-login-guards | login wrong target / modelProvider / deviceAuth | codex_cli_round21_startup | exit code + stdout/stderr separation | stdout reply -32602 guard wordings in order | none known |
+| startup-oauth-in-progress | second login / configRequirements/read while active | codex_cli_round21_startup | exit code + stdout/stderr separation | stdout reply -32600 Sign-in already in progress | none known |
+| startup-oauth-not-configured | login with no config_server requirements | codex_cli_round21_startup | exit code + stdout/stderr separation | stdout reply LoginFailed not configured | none known |
+| startup-oauth-handoff | login success start | codex_cli_round21_startup | exit code + stdout/stderr separation | stdout changed notification started/configServer/authUrl, no reply yet | browser body provider-track |
+| startup-oauth-cancel | cancel pending login (oauth_tests shape) | codex_cli_round21_startup | exit code + stdout/stderr separation | login-id LoginFailed cancelled, then cancel-id result {} | replay after hard rule |
+| startup-oauth-cancel-idle | cancel with no active attempt | codex_cli_round21_startup | exit code + stdout/stderr separation | stdout reply result {} only | none known |
+| startup-oauth-read-resolution | configRequirements/read success + sign-in-required failure | codex_cli_round21_startup | exit code + stdout/stderr separation | result + appServerVersion; resolution kept on failure | none known |
+| startup-oauth-eof-malformed | EOF mid-attempt; malformed JSON line | codex_cli_round21_startup | exit code + stdout/stderr separation | EOF exit 0; malformed line pipe error, no reply | none known |
+| host-accept-endpoints | parse_host_url http loopback port / https host | codex_cli_round21_host_launch | format-determined goldens | Ok Url both | none known |
+| host-credentials-redacted | --code-mode-host with userinfo variants | codex_cli_round21_host_launch | oracle error bytes | 2, stderr credentials wording, no user/secret echo | synthetic credentials only |
+| host-reject-table | parse_host_url 12 invalid endpoints | codex_cli_round21_host_launch | format-determined goldens | all Err, scheme/fragment/credentials/path-query order | url exotic-host approximation round-5 |
+| host-transport-selection | omitted vs explicit --code-mode-host | codex_cli_round21_host_launch | format-determined goldens | Local vs Grpc(url) | grpc body integrator-owned |
+| host-nonutf8 | --code-mode-host non-UTF8 argv bytes | codex_cli_round21_host_launch | exit code + stdout/stderr separation | 2, stderr InvalidUtf8 wording | none known |
+| launch-compose | plugin_launch_flags_compose_per_server argv shape | codex_cli_round21_host_launch + codex_cli_logic | format-determined goldens | per-server cwd/executable/env regrouped by field | none known |
+| launch-duplicates | duplicate command/env vs duplicate cwd/configured | codex_cli_round21_host_launch + codex_cli_logic | exit code + stdout/stderr separation | command/env InvalidInput duplicate wording; cwd/configured overwrite | none known |
+| launch-invalid-inputs | relative executable, env non-string/=key/NUL value | codex_cli_round21_host_launch + codex_cli_logic | exit code + stdout/stderr separation | InvalidInput each | none known |
+| launch-windows-env-casefold | env PATH/Path duplicate linux vs windows | codex_cli_round21_host_launch | format-determined goldens | linux accepted, windows invalid launch environment | windows arm not executable on linux x64 |
+| launch-root-plan-v7 | bin_main_plan_v7 linux vs v6 + flattened argv examples | codex_cli_round21_root | format-determined goldens | v6 + 6 steps, 8 examples | bin/main integrator-owned |

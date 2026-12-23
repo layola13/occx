@@ -23,6 +23,9 @@
   codex_cli_round20_utils_cli codex_cli_round20_execpolicy
   codex_cli_round20_tunnel_auth codex_cli_round20_root
   codex_cli_round20_scan codex_cli_round20
+  codex_cli_round21_tui_cli codex_cli_round21_startup
+  codex_cli_round21_host_launch codex_cli_round21_root
+  codex_cli_round21_scan codex_cli_round21
   codex_cli_parse)
  (foreign_stubs (language c) (names codex_arg0_stubs codex_doctor_stubs))
  (libraries unix))
