@@ -1136,3 +1136,106 @@ own platforms (seatbelt/Windows arms transcribed, not executable
 on Linux x64; bwrap/seccomp execution is the sandbox track),
 app-server protocol execution behind the helper method gate.
 Nothing was run live (hard rule to 2026-12-24 07:36 CST).
+
+## Round-11 long-tail clearance (2026-12-23, no-network/no-debug)
+
+Minimum compile sanity only (dune build -j 2, separate build dir
+under ~/workspace because /tmp was full and the repo build dir
+was locked by a sibling track;
+occx/lib/cli/codex_cli_parse.cma + codex_cli_selftest.exe, ok);
+selftest cases added but not run (hard rule), no network,
+login/dialogue or oracle differential work.  New module
+codex_cli_longtail.ml (2,233 lines, wired into dune +
+codex_cli_parse as Longtail, plus Dispatch alias), STUB markers
+still 0.  This clears the five round-10 registered items on the
+cli side:
+
+- [x] TLS termination classification (http-client client_tls /
+  custom_ca / client_builder / tls_backend_fallback,
+  utils/rustls-provider): provider install semantics (aws-lc-rs
+  once, host-installed preserved, ECDSA P-521 assert + panic
+  wording), CA env precedence (CODEX_CA_CERTIFICATE >
+  SSL_CERT_FILE, empty = unset, SSL_CERT_DIR in has_custom_trust,
+  hint wording), explicit root replaces env roots, PEM material
+  classification/validation (cert/key counts, missing-private-key,
+  identity requires https+rustls, Debug presence-only), backend
+  decision per platform/kind (native default, explicit rustls,
+  macOS platform verifier no-fallback, Windows proxy custom vs
+  default, websocket rustls config), ALPN/SNI/hostname/min-TLS1.2
+  plan, native->rustls fallback classifier (connect + non-timeout
+  + recognised protocol-version markers per OS, certificate/
+  hostname marker veto anywhere in the chain), destination-route
+  key (https only, lowercased host, default port, route in key)
+  + 16-entry cache with eviction/route-client drop, alert table
+  + failure classification.  Record layer stays provider-track;
+  https is never downgraded.
+- [x] Dynamic-Huffman deflate encoding choice (flate2
+  default/fast, zip deflated): length-limited Huffman lengths
+  (zlib gen_bitlen overflow redistribution, 15/7-bit limits,
+  single-symbol 1-bit), token frequencies, HLIT/HDIST trimming,
+  length-sequence RLE (16/17/18), HCLEN trimming in
+  code_length_order, dynamic block emission, exact bit costs
+  (stored/fixed/dynamic) and smallest-cost choice with tie
+  rules, level mapping (none/fast/default/best), 256 KiB block
+  splitting, gzip/zlib framing over the choosing encoder
+  (XFL/FLEVEL per level).  Reuses round-10 LZ77 + bit writer.
+- [x] Sandbox helper inner policy bodies (sandboxing
+  linux_policy / seatbelt / bwrap / windows): Linux binding
+  (binds-tmpdir ceiling read/deny, legacy-Landlock arming,
+  TMPDIR freeze vs command cwd canonical+identity, home-relative
+  TMPDIR and deny-glob resolution + error wording, implicit
+  tmpdir root explicit-grant filter, for_policy ceiling filter,
+  root-grant literal-"/" encoding + :root read re-add, legacy
+  equivalence Unsupported wording), effective-access evaluation
+  (most-specific entry, deny-glob basename, :root least
+  specific), bwrap argv (unshare user/net/pid/ipc/uts,
+  ro-bind/bind, proc/dev/tmpfs, seccomp fd, clearenv/setenv,
+  chdir), seatbelt request evaluation over the round-10 policy
+  shape (excluded subpaths, root-unlink denial, terminal/helper
+  profiles, unix sockets), Windows token+DACL evaluation and
+  job spawn limit.  Windows/macOS arms transcribed, not
+  executable on Linux x64.
+- [x] App-server protocol execution after the method gate
+  (app-server message_processor / connection_rpc_gate /
+  error_code / turn_admission): error-code table + draining
+  serverShuttingDown payload + overloaded -32001, initialize
+  once/activation/originator, not-initialized and experimental
+  gates, admission classes (runtime admit-only vs turn
+  admit+recheck method tables), processor routing by method
+  family, serialization scopes (global/shared-read/thread/
+  thread-path keys, thread-or-path fallback), rpc-gate
+  close/drain/auth-loss semantics, dispatch driver with step
+  trace (track, admit, pre-queue mcp/search resolution,
+  enqueue/spawn, gate drop, recheck, handler, send-error),
+  peer response/error routing.  Handler bodies stay appserver
+  track behind callbacks.
+- [x] bin/main root wiring, cli-side dispatch plan (cli/src/
+  main.rs main + dispatch_cli): ordered root steps (build-info,
+  resume-token strip, remote-control env, arg0, sandbox-launcher
+  check with arity error wording, parse, guards, config,
+  execute, await-TUI, exit), per-subcommand plan table
+  (executor family, config load, remote/strict rejection, TUI
+  deferral) over the round-3 subcommand inventory, parse-outcome
+  short-circuits (help/version 0, clap 2), gap table vs current
+  occx/bin/main.ml wiring (completion/app-server/exec/exec-resume
+  wired, rest vertical-slice exit 1) and a callback root driver.
+  bin/main itself untouched by this track.
+
+Reuse this pass: ococ sqrequest/ TLS shape, lib/cli.ml,
+lib/platform.ml, lib/http_server.ml checked -- Bun/opencode
+semantics, no codex backend/sandbox/app-server wording, nothing
+carried verbatim per lion criterion.  In-library reuse:
+Codex_cli_live_primitives (LZ77, bit writer, canonical codes,
+crc/adler, seatbelt shape, DACL, URL parse, lexical paths),
+Codex_cli_dispatch (subcommand inventory/names).  New-write
+share: 100% of the new module.
+
+Remaining long tail: TLS record layer + certificate chain
+verification itself (provider track / sqrequest shape; this
+module owns backend/root/fallback classification only), miniz
+match-search byte identity (encoder choice is exact-cost, not
+byte-identical to flate2), sandbox helper process execution on
+macOS/Windows and bwrap/seccomp execution (sandbox track),
+app-server handler bodies (appserver track), bin/main actual
+rewiring to root_plan (integrator; plan + driver are cli-side).
+Nothing was run live (hard rule to 2026-12-24 07:36 CST).

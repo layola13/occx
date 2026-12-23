@@ -886,5 +886,126 @@ let () =
        (Live_primitives.dacl_grants aces "S-1-5-21-1"
           Live_primitives.file_generic_write));
 
+  (* Round 11 long tail: cases added, not run (hard rule). *)
+  check "tls fallback protocol version"
+    (Longtail.tls_should_retry_with_rustls ~is_connect:true
+       ~is_timeout:false
+       ~chain:
+         [
+           {
+             Longtail.te_message = "tlsv1 alert protocol version";
+             te_raw_os_error = None;
+           };
+         ]);
+  check "tls fallback certificate veto"
+    (not
+       (Longtail.tls_should_retry_with_rustls ~is_connect:true
+          ~is_timeout:false
+          ~chain:
+            [
+              {
+                Longtail.te_message = "bad protocol version";
+                te_raw_os_error = None;
+              };
+              {
+                Longtail.te_message = "certificate expired";
+                te_raw_os_error = None;
+              };
+            ]));
+  check "tls ca env precedence"
+    (Longtail.tls_env_root_source
+       [ ("CODEX_CA_CERTIFICATE", ""); ("SSL_CERT_FILE", "/tmp/ca.pem") ]
+     = Longtail.Roots_env_bundle
+         { env_name = "SSL_CERT_FILE"; path = "/tmp/ca.pem" });
+  check "dynamic deflate roundtrip"
+    (let data =
+       String.concat ""
+         (List.init 200 (fun i ->
+              Printf.sprintf "line %d the quick brown fox\n" i))
+     in
+     Live_primitives.inflate (Longtail.deflate_dynamic data) = Ok data);
+  check "dynamic gzip roundtrip"
+    (let data = String.make 8000 'a' ^ "tail" in
+     Live_primitives.gzip_decode
+       (Longtail.gzip_encode_level ~level:Longtail.Deflate_default data)
+     = Ok data);
+  check "deflate choice stored for level none"
+    (Longtail.deflate_choose_block ~level:Longtail.Deflate_none
+       ~data_len:3 (Live_primitives.lz77_tokenize "abc")
+     = Longtail.Block_stored);
+  check "linux tmpdir binding ceiling"
+    (match
+       Longtail.bind_linux_policy_environment
+         ~entries:
+           [
+             Longtail.fs_entry Longtail.Fs_special_root Longtail.Fs_read;
+             Longtail.fs_entry Longtail.Fs_special_tmpdir
+               Longtail.Fs_write;
+           ]
+         ~command_env:[ ("TMPDIR", "/tmp/work") ] ~policy_cwd:"/repo"
+         ~canonical_cwd:None ~user_home:(Some "/home/u")
+         ~legacy_landlock:false
+     with
+     | Ok (_, Some binding) ->
+         binding.Longtail.lb_ceiling = Some Longtail.Fs_read
+         && binding.Longtail.lb_implicit_tmpdir_root = Some "/tmp/work"
+     | _ -> false);
+  check "fs effective access deny glob"
+    (Longtail.fs_effective_access
+       [
+         Longtail.fs_entry (Longtail.Fs_concrete "/repo")
+           Longtail.Fs_write;
+         Longtail.fs_entry (Longtail.Fs_glob "*.pem") Longtail.Fs_deny;
+       ]
+       "/repo/key.pem"
+     = Longtail.Fs_deny);
+  check "rpc not initialized"
+    (match
+       Longtail.rpc_dispatch Longtail.rpc_session_new ~draining:false
+         ~request:
+           {
+             Longtail.rq_id = "1";
+             rq_method = "thread/list";
+             rq_experimental_reason = None;
+             rq_thread_id = None;
+           }
+         ~handle:(fun _ -> Ok "x")
+     with
+     | Longtail.Rpc_error_sent err, _ -> err.Longtail.re_code = -32600
+     | _ -> false);
+  check "rpc turn admission recheck draining"
+    (let session =
+       {
+         Longtail.rpc_session_new with
+         Longtail.rs_initialized = true;
+       }
+     in
+     match
+       Longtail.rpc_dispatch session ~draining:true
+         ~request:
+           {
+             Longtail.rq_id = "2";
+             rq_method = "turn/start";
+             rq_experimental_reason = None;
+             rq_thread_id = Some "t1";
+           }
+         ~handle:(fun _ -> Ok "x")
+     with
+     | Longtail.Rpc_error_sent err, _ ->
+         err.Longtail.re_data_reason = Some "serverShuttingDown"
+     | _ -> false);
+  check "root plan completion skips config"
+    (let steps =
+       Longtail.root_plan ~platform:Longtail.Platform_linux ~argv:[]
+         ~outcome:(Longtail.Root_parsed (Some Dispatch.Completion))
+     in
+     not (List.mem Longtail.Root_load_config steps));
+  check "root launcher arity"
+    (Longtail.root_launcher_decision ~platform:Longtail.Platform_linux
+       [ "--codex-run-as-sandbox-launcher"; "extra" ]
+     = Longtail.Launcher_error
+         "--codex-run-as-sandbox-launcher does not accept additional \
+          arguments");
+
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1
