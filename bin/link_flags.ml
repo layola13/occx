@@ -85,4 +85,12 @@ let () =
        -cclib -l:libdl.so.2 -cclib -l:libpthread.so.0 \
        -cclib -l:libutil.so.1"
       :: !flags;
+  (* Termux/bionic (OCC_TERMUX=1): Android libc already carries
+     dlopen/pthread/forkpty, and libpthread.so is an INPUT(-lc)
+     script, so the glibc -l:lib*.so.N pins above do not exist.
+     Keep --no-export-dynamic (the size lever), drop the pins. *)
+  if enabled "OCC_TERMUX" then
+    flags :=
+      "-ccopt -Wl,--no-export-dynamic -ccopt -Wl,--as-needed"
+      :: !flags;
   Printf.printf "(%s)" (String.concat " " (List.rev !flags))

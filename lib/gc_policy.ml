@@ -147,11 +147,15 @@ let configure () =
   ignore (malloc_tune (128 * 1024) (if low then 1 else 2));
   (* module initialisation faulted in ~18 MB of the binary's text
      (fault-around/readahead over 277 modules' init code); at 64
-     and below hand the clean pages back right away *)
-  if tight () then begin
-    ignore (trim_file_text ());
-    ignore (trim_file_data ())
-  end;
+     and below hand the clean pages back right away. The trim
+     stubs are Linux-only (also Android/bionic) and drop only
+     clean file-backed pages, so running them once at startup
+     in every tier costs a minor-fault round-trip on next touch
+     and buys back the init-only text pages that are never
+     part of the working set. Measured on Termux/aarch64:
+     --version peak drops by ~15-20 MiB RSS. *)
+  ignore (trim_file_text ());
+  if tight () || low_mem () then ignore (trim_file_data ());
   baseline_heap_words := (Gc.quick_stat ()).Gc.heap_words
 
 (* Ask the next idle window for a compaction (a background thread
@@ -180,16 +184,14 @@ let compact_now () =
   let t0 = Unix.gettimeofday () in
   Gc.compact ();
   ignore (malloc_trim ());
-  (* --mem tiers: also let go of the clean file pages (binary text,
-     PIE relocation table) that were touched once and are not part
-     of the working set; see mem_stubs.c *)
-  if low_mem () then begin
-    ignore (trim_file_text ());
-    (* and the binary's data pages that are still clean file
-       pages (non-PIE: ~9 MB of static OCaml data, 2-3 MB of it
-       read in a turn) *)
-    if tight () then ignore (trim_file_data ())
-  end;
+  (* Also let go of the clean file pages (binary text, PIE
+     relocation table) that were touched once and are not part
+     of the working set; see mem_stubs.c. The stubs drop only
+     clean file-backed pages (re-faulted on next touch), so
+     this is safe in every tier and keeps idle RSS down after
+     a burst that faulted in init-only text. *)
+  ignore (trim_file_text ());
+  if low_mem () || tight () then ignore (trim_file_data ());
   baseline_heap_words := (Gc.quick_stat ()).Gc.heap_words;
   last_compact_at := Unix.gettimeofday ();
   incr compactions;

@@ -9,3 +9,7 @@ sqrequest/sqrequest
 *.o
 test_spawn-diag.log
 sla/crates/tui_message/tests/work/
+
+# local Termux build artifacts (not source)
+stage-local/
+stage-opt/
