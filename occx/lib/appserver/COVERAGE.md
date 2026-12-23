@@ -976,8 +976,66 @@ cloud backend, generated TS/Python schema bodies beyond the
 precomputed archives, golden/suite execution + differential
 traces (registered, deferred past the hard rule).
 
+
+## Semantic round 13 (codex_bodies.ml, 1,815 lines)
+
+Registered long tail after round 12 transcribed as validation
+orders / decision functions / state machines / ordered plans,
+nothing run: Thread_body+Thread_resume+Thread_fork_list
+(thread_processor.rs 7,333 + thread_lifecycle.rs 1,677 inner
+bodies: stage-pending-metadata error map, validate_dynamic_tools
+verbatim incl. 14 reserved Responses namespaces and per-tool/
+namespace order, thread/start validation order + start-task
+15-step plan + implicit-trust gate + reviewer-roots rule,
+resume ControlFlow/permit-upgrade/prepared-config retry loop +
+running-probe + V2-child attach + roots restore + persisted
+settings gates, fork validation order with verbatim wordings +
+prediction/paginated prepare, list/search clamp/filter/cursor
+rules, archive descendant order); Daemon_machinery
+(managed_install package_root/managed bin/stable-release/probe/
+identity decisions, prepare_install 16-step plan incl.
+confirmation-before-lock and staging publish, platform_target +
+stable_version, update_loop gate reasons/constants/installer,
+manual/migration/pruning, install_lock, diagnostics/telemetry,
+stderr_log caps, windows backend, daemon remote-control client
+legacy-fallback); Remote_runtime (protocol v3 headers, heartbeat/
+backoff functions, session/enrollment/controller/websocket/
+client-tracker/enroll plans, remote-client crate connect/worker/
+compression); Cloud_body+In_process (cloud operations/receipts,
+recovery backoff 500ms<<min(n-1,6) cap 30s, auth gates verbatim,
+request bails verbatim, submodule plans; in-process
+guaranteed-delivery table as a function, start-args, shutdown
+5s/35s budgets); Schema_gen (export.rs constants verbatim incl.
+24 experimental dependency types, TS/JSON emission orders,
+header-worker chunking, experimental filter bodies, SDK TS/Python
+generated bodies registered as renderings of the descriptor
+tables); Goldens_exec (suite layout 193 v2 files / 1,378 tokio
+tests, harness plan, insta INSTA_UPDATE execution modes,
+differential trace comparison rules); Precision13 (41-entry
+constants table, 13 ordering corners).  Reuse: Codex_json/
+Codex_rpc (ococ json/mcp ancestry), Codex_transport constants,
+Codex_longtail SHA-256 shape, rounds 11-12 registries,
+params/responses descriptor tables; bodies are new writes (ococ
+has no thread processor, daemon installer, remote-control
+runtime, cloud backend, embedder, schema generator or insta
+suite).
+
+Uncopied long tail after round 13: live execution behind every
+plan above (actual core thread start/resume/fork, daemon
+install/update spawn + installer fetch, remote-control dial,
+cloud stream, in-process runtime tasks, schema emission to disk,
+suite/golden execution + differential traces against the oracle)
+-- all deferred past the hard rule; plus upstream test files
+counted, not transcribed.
+
 ## Verification
 
+Semantic round 13 per user direction (12h hard rule to
+2026-12-24 07:36 CST): transcription only, no network/login/
+dialogue testing, no debugging, server not run; minimal build
+sanity only (`dune build -j 2 --build-dir
+~/.cache/occx-appserver-r13-build occx/lib/appserver` passes, no
+warnings; selftest not run).
 Semantic round 12 per user direction (12h hard rule to
 2026-12-24 07:36 CST): transcription only, no network/login/
 dialogue testing, no debugging, server not run; minimal build
