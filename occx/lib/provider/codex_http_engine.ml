@@ -4,130 +4,23 @@
    tls_backend_fallback,route_aware_client_pool,
    route_aware_client_pool/execution,native_roots,client_tls}.rs.
    Reuse: Codex_transport sqrequest sending engine (HTTP/1.1);
-   policy/decision logic transcribed here. The zstd encoder emits
-   a valid zstd frame (stored blocks + xxHash64 content checksum);
-   upstream uses zstd level 3, so bytes differ while the wire
-   format and content-encoding semantics match. *)
+   policy/decision logic transcribed here. The zstd encoder is
+   Codex_compress (RLE/raw block choice + xxHash64 checksum +
+   sequence-plan semantics); upstream uses zstd level 3, so
+   bytes differ while the wire format and content-encoding
+   semantics match. *)
 
 module U = Codex_util
 module T = Codex_transport
 
 (* ---------- zstd frame encoder (request.rs Zstd) ---------- *)
 
-let xxhash64 input =
-  let open Int64 in
-  let prime64_1 = 0x9E3779B185EBCA87L in
-  let prime64_2 = 0xC2B2AE3D27D4EB4FL in
-  let prime64_3 = 0x165667B19E3779F9L in
-  let prime64_4 = 0x85EBCA77C2B2AE63L in
-  let prime64_5 = 0x27D4EB2F165667C5L in
-  let rotl x r = logor (shift_left x r) (shift_right_logical x (64 - r)) in
-  let round acc input =
-    let acc = add acc (mul input prime64_2) in
-    let acc = rotl acc 31 in
-    mul acc prime64_1
-  in
-  let merge_round acc value =
-    let value = round 0L value in
-    let acc = logxor acc value in
-    add (mul acc prime64_1) prime64_4
-  in
-  let len = String.length input in
-  let read64 pos =
-    let v = ref 0L in
-    for i = 7 downto 0 do
-      v := logor (shift_left !v 8) (of_int (Char.code input.[pos + i]))
-    done;
-    !v
-  in
-  let read32 pos =
-    let v = ref 0L in
-    for i = 3 downto 0 do
-      v := logor (shift_left !v 8) (of_int (Char.code input.[pos + i]))
-    done;
-    !v
-  in
-  let pos = ref 0 in
-  let hash =
-    if len >= 32 then (
-      let v1 = ref (add prime64_1 prime64_2) in
-      let v2 = ref prime64_2 in
-      let v3 = ref 0L in
-      let v4 = ref (neg prime64_1) in
-      while !pos + 32 <= len do
-        v1 := round !v1 (read64 !pos);
-        v2 := round !v2 (read64 (!pos + 8));
-        v3 := round !v3 (read64 (!pos + 16));
-        v4 := round !v4 (read64 (!pos + 24));
-        pos := !pos + 32
-      done;
-      let h =
-        add (add (rotl !v1 1) (rotl !v2 7)) (add (rotl !v3 12) (rotl !v4 18))
-      in
-      let h = merge_round h !v1 in
-      let h = merge_round h !v2 in
-      let h = merge_round h !v3 in
-      merge_round h !v4)
-    else prime64_5
-  in
-  let hash = add hash (of_int len) in
-  let hash = ref hash in
-  while !pos + 8 <= len do
-    let k = round 0L (read64 !pos) in
-    hash := logxor !hash k;
-    hash := add (mul (rotl !hash 27) prime64_1) prime64_4;
-    pos := !pos + 8
-  done;
-  if !pos + 4 <= len then (
-    hash := logxor !hash (mul (read32 !pos) prime64_1);
-    hash := add (mul (rotl !hash 23) prime64_2) prime64_3;
-    pos := !pos + 4);
-  while !pos < len do
-    hash :=
-      logxor !hash (mul (of_int (Char.code input.[!pos])) prime64_5);
-    hash := mul (rotl !hash 11) prime64_1;
-    incr pos
-  done;
-  let h = !hash in
-  let h = logxor h (shift_right_logical h 33) in
-  let h = mul h prime64_2 in
-  let h = logxor h (shift_right_logical h 29) in
-  let h = mul h prime64_3 in
-  logxor h (shift_right_logical h 32)
+let xxhash64 = Codex_compress.xxhash64
 
-let zstd_compress input =
-  let len = String.length input in
-  let buf = Buffer.create (len + 32) in
-  Buffer.add_string buf "\x28\xb5\x2f\xfd";
-  (* Frame header: FCS field 4 bytes (flag 2), single segment,
-     content checksum present. *)
-  Buffer.add_char buf '\x24';
-  let fcs = Int64.of_int len in
-  for i = 0 to 3 do
-    Buffer.add_char buf
-      (Char.chr (Int64.to_int (Int64.logand (Int64.shift_right_logical fcs (8 * i)) 0xffL)))
-  done;
-  let max_block = 128 * 1024 in
-  let rec blocks pos =
-    let remaining = len - pos in
-    let block_len = min remaining max_block in
-    let last = pos + block_len >= len in
-    let header = (block_len lsl 3) lor (if last then 1 else 0) in
-    for i = 0 to 2 do
-      Buffer.add_char buf (Char.chr ((header lsr (8 * i)) land 0xff))
-    done;
-    Buffer.add_substring buf input pos block_len;
-    if not last then blocks (pos + block_len)
-  in
-  blocks 0;
-  let checksum = Int64.logand (xxhash64 input) 0xffffffffL in
-  for i = 0 to 3 do
-    Buffer.add_char buf
-      (Char.chr
-         (Int64.to_int
-            (Int64.logand (Int64.shift_right_logical checksum (8 * i)) 0xffL)))
-  done;
-  Buffer.contents buf
+(* Frame encoder lives in Codex_compress (RLE/raw block choice
+   plus the sequence-plan semantics); this name is kept for
+   existing callers. *)
+let zstd_compress = Codex_compress.zstd_compress
 
 (* ---------- request.rs prepare_body_for_send ---------- *)
 

@@ -4,6 +4,8 @@
  (modules
   codex_json
   codex_util
+  codex_ct
+  codex_compress
   codex_auth
   codex_models_data
   codex_models
@@ -51,7 +53,8 @@
   codex_gateway_discovery
   codex_wire_plan
   codex_live_pipeline
-  codex_root_wiring))
+  codex_root_wiring
+  codex_longtail))
 
 (executable
  (name codex_provider_selftest)

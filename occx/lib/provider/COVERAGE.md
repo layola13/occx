@@ -1228,3 +1228,133 @@ decisions until sqrequest speaks them), live registration
 execution against a backend, WebRTC media, platform OS
 primitives, zstd/gzip ratio, non-constant-time crypto. No
 online verification per hard instruction.
+
+## Twelfth pass (2026-12-23, COVERAGE long-tail semantics)
+
+Three new modules (2,629 lines: codex_ct 262, codex_compress
+634, codex_longtail 1,733) + dune registration; codex_http_
+engine zstd and codex_sentry_feedback gzip now delegate to
+Codex_compress (stored-block copies deleted). No network/
+login/dialogue verification per hard instruction; only
+`dune build -j 2 occx/lib/provider/` sanity (separate build
+dir, parallel tracks held the default lock). STUB markers
+remain 0. Reuse: sqrequest engine 100% via Codex_root_wiring
+/ Codex_live_pipeline / Codex_transport / Codex_wire_plan
+unchanged; new code only where ococ has no equivalent
+(compression, constant-time primitives, long-tail bodies).
+
+- Root record wiring deepened (core config/mod.rs + client.rs):
+  derivation as pure function of respect-system-proxy /
+  network policy / gateway-OAuth credential-export sensitive-
+  header protection / SystemProxyFallback gate (only when not
+  respecting system proxy) / PSP cookie; bootstrap derivation
+  (no cookies/protection, discarded after cloud-config);
+  re-derivation replaces the record wholesale with generation
+  bump, equal derivation reuses it (pool/PSK warmth), old
+  in-flight finishes under the old derivation; full injection
+  record per caller class (responses/backend/private-body/
+  oauth/sentry/models/registration/websocket) with upstream
+  redirect budgets bound so admission cannot be bypassed;
+  cookie header attaches only to chatgpt hosts, owned headers
+  replaced not merged; drain-then-close (admission stops at
+  once, completion waits for in-flight or deadline, deadline
+  never cancels post-head streams, idempotent); fork-safety
+  pid stamp (host pipes never inherited).
+- Contract bodies: timeout_ms engine body (strict parse,
+  non-negative integer, unknown siblings ignored; phase
+  coverage per shape -- request excludes body, whole-op
+  includes body+hops, connect-only DNS/TCP/TLS, idle clock
+  never merged; deadline armed at frame read, first expiry
+  reported once with phase, distinct timeout error code,
+  never replayed, zero = already expired); --ws proxy+head
+  dial sequence (route/NO_PROXY first, proxy TLS SNI=proxy,
+  CONNECT non-2xx fails / 407 auth arm / leftover bytes to
+  target TLS, head presented on accepted AND rejected
+  upgrades, absent head = not-fired); client-identity flight
+  (Certificate only when requested, CertificateVerify only
+  when the key scheme was offered, else empty Certificate,
+  scheme preference table, zeroize at close, material never
+  logged); h2 ALPN driver (offer table per prior-knowledge /
+  engine capability, unexpected ALPN named, preface+SETTINGS
+  opening, odd stream-id allocation, GOAWAY drain + retry
+  rule id>last-stream, HEADERS/DATA emission bounded by
+  windows+max-frame, inbound SETTINGS/PING ACK discipline,
+  RST/WINDOW_UPDATE/headers/data actions over the existing
+  frame/HPACK codecs).
+- Live registration execution (binding.rs select_auth/
+  auth_once order verbatim): per-source serialization lock
+  spanning IO, expected-source check before auth selection,
+  sensitive-header protection bound, actor authorization by
+  credential kind, cache invalidation rules, ready/denied/
+  pending arms (actor_auth replaced, key+idempotency kept),
+  one bounded POST through the root sender (64KiB/30s/0
+  redirects), attempt log, late-response Changed with state
+  cleared, 401 recovery loop (policy/permanent/transient/
+  exhausted arms distinct), fresh assertion per attempt.
+  Execution is over the injected sender; no live backend was
+  contacted this round.
+- WebRTC media semantics (voice-host/* + linux_alsa):
+  peer bounds (32 remote channels lifetime, 32 candidates
+  counting duplicates/all sections before answer mutation,
+  component-1 dedup for explicit TCP candidates, ICE 200ms
+  x75 over 15s, 64KiB SCTP/send buffers, dual-family UDP+TCP,
+  32 inbound TCP admission with liveness reaping); Opus
+  track (PT111, 48k, fmtp verbatim, 20ms whole-packet grid,
+  gap chunking <=3600s, muted silence due rule); incoming
+  RTP permits (64 packets/2MiB/64KiB, epoch suppression,
+  SSRC/PT/oversize fail, 1s staleness at ingress and take);
+  playout pipeline element/property table (jitter 60ms
+  slave, plc on, FEC off, F32LE mono caps), bus decisions,
+  PTS anchoring; playback budgets (Linux rate/10, 48k
+  two-period special case, drop-consumed past deadline);
+  device buffers (256 blocks, capacity formula, epoch
+  toggle, peak read-clear scaling, packer/gap/boundary
+  rules); processing bounds (500ms age+delay, callback
+  timing validation); capture-worker service order and
+  ServiceFailure wording; device eligibility/bounded config
+  (64 devices, 256-char names, period targets, timing gate),
+  input-channel selection, xrun recoverable; private
+  runtime package layout + plugin list, ALSA fixed dirs,
+  Windows QPC capture clock rule. Native stacks (webrtc-rs,
+  GStreamer, CPAL, Opus, sonora, rubato) remain helper-side
+  primitives as upstream.
+- Platform OS primitives: primitive record with ownership/
+  release pairing for macOS (SCDynamicStore, CFNetwork copy
+  proxies, PAC run-loop 50ms slices to 5s, Create/Get rule
+  discipline), Windows (IE config ERROR_FILE_NOT_FOUND arm,
+  WinHttp session/proxy-for-url, GlobalFree/CloseHandle),
+  Windows proxy auth (named pipe + SSPI Negotiate/NTLM),
+  Windows TLS selection, Windows DACL storage sequence;
+  Linux primitives real (proxy env empty-upper-blocks-lower,
+  NO_PROXY, CA bundle candidates, flock shared/exclusive,
+  mode repair); dispatch reports Unavailable off-platform,
+  driving upstream env fallback.
+- zstd/gzip ratio (Codex_compress): DEFLATE fixed-Huffman
+  LZ77 hash-chain parse with lazy step + stored fallback
+  chosen by size, gzip wrapper (CRC32/ISIZE) -- Sentry
+  envelope smaller-of decision now compresses; zstd frame
+  per-block RLE/raw choice + xxHash64 checksum, full
+  sequence-plan semantics (LL/ML/OF code tables verbatim,
+  repeat-offset state incl. literal-length-0 remapping,
+  LZ77 parse into sequences, size estimate). Sequence-block
+  FSE emission is not emitted yet: its byte-exactness cannot
+  be established by transcription alone under the no-testing
+  rule, and a corrupt frame is worse than a stored/RLE one.
+- Constant-time crypto (Codex_ct): mask select/cswap,
+  whole-fold byte equality + eq_32 (websocket capability
+  token), MAC verify, limb compare/select/conditional-negate
+  with no early exit, Montgomery ladder swap-bit schedule +
+  clamp, Ed25519 equation/scalar-range checks, ct table
+  lookup, zeroize, redacted secret debug; application points
+  wired in codex_longtail (token/MAC/wipe, root-close wipe
+  step). OCaml gives no machine-level timing guarantee;
+  algorithmic leaks (early exit, secret branches) are removed.
+
+Remaining long tail: integrator wiring of the root record
+into bin/main (supplied here; root files integrator-owned),
+sqrequest engine acceptance of timeout_ms / --ws proxy+head
+/ client-identity / h2 ALPN (bodies transcribed above,
+fail-closed until the engine speaks them), zstd sequence-
+block FSE emission, native media/platform stacks executing
+only in the helper / on their OSes, live registration and
+all online behaviour unverified per hard instruction.

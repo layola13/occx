@@ -14,10 +14,10 @@
    engine (ococ, no opencode semantics); Codex_retry supplies
    the HTTP-date parser for Retry-After. No ococ feedback/Sentry
    equivalent exists (opencode has no Sentry feedback upload),
-   so the semantics are transcribed new. gzip uses stored
-   DEFLATE blocks (valid frame, no ratio -- same caveat as the
-   zstd encoder in Codex_http_engine), so encode_envelope's
-   raw-fallback branch is the one normally taken; the wire
+   so the semantics are transcribed new. gzip uses real DEFLATE
+   compression (Codex_compress), so encode_envelope's
+   smaller-of decision compresses compressible envelopes and
+   still falls back to raw when gzip would grow them; the wire
    envelope is identical either way. *)
 
 module J = Codex_json
@@ -479,49 +479,10 @@ let envelope_to_bytes ~timestamp ~event_id items =
     items;
   Buffer.contents buf
 
-(* gzip with stored DEFLATE blocks (see header note). *)
-let gzip_stored data =
-  let crc_table =
-    Array.init 256 (fun n ->
-        let c = ref n in
-        for _ = 1 to 8 do
-          c :=
-            if !c land 1 <> 0 then 0xedb88320 lxor (!c lsr 1)
-            else !c lsr 1
-        done;
-        !c)
-  in
-  let crc = ref 0xffffffff in
-  String.iter
-    (fun ch ->
-      crc :=
-        crc_table.((!crc lxor Char.code ch) land 0xff) lxor (!crc lsr 8))
-    data;
-  let crc = !crc lxor 0xffffffff in
-  let buf = Buffer.create (String.length data + 64) in
-  Buffer.add_string buf "\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff";
-  let len = String.length data in
-  let rec blocks off =
-    let chunk = min 65535 (len - off) in
-    let last = off + chunk >= len in
-    Buffer.add_char buf (if last then '\x01' else '\x00');
-    Buffer.add_char buf (Char.chr (chunk land 0xff));
-    Buffer.add_char buf (Char.chr ((chunk lsr 8) land 0xff));
-    let nlen = chunk lxor 0xffff in
-    Buffer.add_char buf (Char.chr (nlen land 0xff));
-    Buffer.add_char buf (Char.chr ((nlen lsr 8) land 0xff));
-    Buffer.add_substring buf data off chunk;
-    if not last then blocks (off + chunk)
-  in
-  blocks 0;
-  let put32 v =
-    for i = 0 to 3 do
-      Buffer.add_char buf (Char.chr ((v lsr (8 * i)) land 0xff))
-    done
-  in
-  put32 crc;
-  put32 (len land 0xffffffff);
-  Buffer.contents buf
+(* gzip with real DEFLATE compression (Codex_compress);
+   encode_envelope below still reuses the raw envelope when
+   gzip does not make it smaller, exactly as upstream. *)
+let gzip_stored = Codex_compress.gzip_compress
 
 (* encode_envelope: gzip, but reuse the raw envelope when gzip
    does not make it smaller. Returns (body, decoded_bytes). *)
