@@ -53,6 +53,7 @@ jobs:
           cp _build/default/bin/main.exe stage/opencode-fast
           cp _build/default/sqrequest/sqrequest.exe stage/sqrequest
           cp docs/PLATFORM.md stage/README-PLATFORM.md
+          chmod u+w stage/opencode-fast stage/sqrequest
           if [ "$(uname -s)" = "Darwin" ]; then
             strip -x -S stage/opencode-fast stage/sqrequest
           else

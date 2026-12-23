@@ -73,6 +73,7 @@ jobs:
           if (-not $strip) { throw "mingw strip not found; release must ship stripped" }
           Write-Host "strip: $strip"
           Get-ChildItem stage/*.exe | ForEach-Object {
+            $_.IsReadOnly = $false
             $before = $_.Length
             & $strip --strip-all $_.FullName
             if ($LASTEXITCODE -ne 0) { throw "strip failed $($_.Name)" }
