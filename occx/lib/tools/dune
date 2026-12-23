@@ -42,7 +42,8 @@
   codex_shell_spawn_env
   codex_plugin_bundle
   codex_tree_sitter
-  codex_tree_sitter_grammar)
+  codex_tree_sitter_grammar
+  codex_tree_sitter_lr)
  (libraries unix)
  (foreign_stubs
   (language c)

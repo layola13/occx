@@ -1,5 +1,75 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Tree-sitter LR-table round 8 (2026-12-23, transcription only, no
+network/tests): library 33,464 -> 35,400 lines .ml (+1,936, all
+handwritten; generated table data +0 -- see below), STUB markers
+stay 0, `dune build -j 2 occx/lib/tools` OK. One new module:
+- codex_tree_sitter_lr.ml (1,936): LR parse-table structure
+  semantics under round 7's grammar semantics -- symbol/field id
+  spaces + generator enum prefixes (aux/anon/sym/external),
+  symbol_metadata (visible/named/supertype), TSParseAction
+  encoding (shift extra/repetition, reduce child_count/dynamic
+  precedence/production_id, accept, recover; header count/
+  reusable, conflict cells = GLR forks), full TSLanguage ABI
+  13..15 layout in C field order (dense + small parse tables,
+  lex_modes + reserved_word_set_id, keyword_capture_token,
+  public_symbol_map, alias_map/sequences, field_map
+  slices/entries incl. inherited, primary_state_ids, reserved
+  words, supertype maps, metadata, initial_state) with
+  structural validation (validate_language), table lookup
+  (dense direct, small-state group scan), goto-via-table,
+  field/alias application, generated-lexer contract
+  (advance/skip/mark_end/accept, codepoint lookahead, invalid
+  UTF-8, no-token = ERROR width-1), keyword capture + reserved
+  words, external-scanner ABI deepened (create/destroy/scan/
+  serialize lifecycle, declined-scan rollback, step invariants,
+  bash six-token state machine over round 7 heredoc queue incl.
+  zero-width repeat ban, powershell scanner presence/order left
+  explicitly unverified), executable LR step interpreter over
+  injected tables (stack entries, extra/repetition flags,
+  reduce span + decorations + goto, fork on conflict,
+  shift/reduce vs reduce/reduce classification), node-types.json
+  wire schema (entry/field/children/subtypes slots, generation
+  rules: hidden inlining, required/multiple union, extras
+  excluded, anonymous keys absent) with parse/render via
+  Codex_json, schema self-validation, and diff against round 7
+  bash/powershell tables; mechanical parser.c extractor
+  (#define counts, symbol enum, ts_symbol_names, generic array
+  body + int-list with macro unwrap/enum resolution/unresolved
+  reporting, ts_parse_actions designated-initializer reader)
+  + OCaml table emitter with generated-file header; host
+  injection contract (fresh Parser per parse, no timeout/
+  ranges/old_tree/logger at any codex call site, determinism,
+  thread confinement, node identity, set_language wording,
+  grammar version pin check); grammar table expectations
+  without invented counts + expectation checker; byte-verify
+  checklist as data.
+  Table DATA not extracted: grammar crates are Cargo deps, not
+  vendored (verified: no parser.c/node-types.json/grammar.json
+  in codex or ococ trees, no cargo registry locally) and the
+  no-network hard rule forbids fetching; extraction procedure
+  (crate src/parser.c + src/node-types.json + src/scanner.c +
+  src/tree_sitter/parser.h, verbatim ids, validate + diff +
+  byte-compare) is transcribed and the extractor/emitter are
+  ready to run. No state/symbol counts invented.
+  ococ reuse: lib/ has no LR/parse-table/tree-sitter code
+  (grep empty), nothing to carry for the table format; reused
+  unchanged Codex_tree_sitter.node/grammar/version pins,
+  Codex_tree_sitter_grammar tables + scanner state, Codex_json.
+
+Registered long tail after round 8: run extractor on real
+parser.c/node-types.json/scanner.c once network rule lifts
+(bash + powershell table data as generated OCaml, byte-verify
+checklist incl. powershell external-scanner presence/order and
+round 7 node-type tables), generated lexer DFA + scanner.c
+bodies as host injection or semantic transcription, tar/gzip
+codec + FS effects, git/npm process execution, bundle HTTP +
+signature verification, manifest full parse/resolve,
+command_migration rendering, remote catalog fetch, reconcile
+async orchestration, windows dangerous RULE predicates
+(sandbox line), powershell_parser.ps1 test oracle (test-only
+upstream), shell_snapshot literal walk body.
+
 Tree-sitter grammar round 7 (2026-12-23, transcription only, no
 network/tests): library 31,256 -> 33,464 lines .ml (+2,208),
 STUB markers stay 0, `dune build -j 2 occx/lib/tools` OK.
