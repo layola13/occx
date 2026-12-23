@@ -39,6 +39,9 @@ module Ed16 = Codex_config.Codex_config_r16_ed448
 module Cover16 = Codex_config.Codex_config_r16_zstd_cover
 module Ct16 = Codex_config.Codex_config_r16_ct
 module Live16 = Codex_config.Codex_config_r16_live
+module Live17 = Codex_config.Codex_config_r17_live
+module Prec17 = Codex_config.Codex_config_r17_precision
+module Gold17 = Codex_config.Codex_config_r17_goldens
 
 let failures = ref 0
 let checks = ref 0
@@ -1845,6 +1848,33 @@ code_mode = { enabled = true }
          report.Interp.pr_mismatch = []
          && List.length report.Interp.pr_pending = 8)
      && List.length Live16.pending_differentials_r16 = 10);
+
+  check "r17 live syscall + executor shape"
+    (Live17.errno_number Live17.Econnrefused = 111
+     && Live17.errno_of_number 11 = Live17.Eagain
+     && Live17.max_redirects = 10
+     && Live17.tls_alert_of_code 51
+        = Live17.Alert_decrypt_error
+     && Live17.proxy_resolver_for_platform
+          Live17.Platform_linux
+        = Live17.Resolver_env_only);
+  check "r17 precision exact decimal shape"
+    (Prec17.exact_decimal_string 0.5 = "0.5"
+     && Prec17.format_fixed_half_even 2.5 ~digits:0 = "2"
+     && Prec17.format_fixed_half_even 3.5 ~digits:0 = "4"
+     && Prec17.float_next_up 1.0 > 1.0
+     && Prec17.float_steps_between 1.0
+          (Prec17.float_next_up 1.0)
+        = Some 1L);
+  check "r17 goldens + scan registry"
+    (Gold17.scan_registry_count = 48
+     && Gold17.scan_registry_validate
+          Gold17.differential_scan_registry
+        = Ok ()
+     && List.length Gold17.pending_differentials_r17 = 8
+     && (let report = Gold17.precomputed_verify_r17 () in
+         report.Interp.pr_mismatch = []
+         && List.length report.Interp.pr_pending = 8));
 
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

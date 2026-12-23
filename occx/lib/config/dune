@@ -49,7 +49,10 @@
   codex_config_r16_ed448
   codex_config_r16_zstd_cover
   codex_config_r16_ct
-  codex_config_r16_live)
+  codex_config_r16_live
+  codex_config_r17_live
+  codex_config_r17_precision
+  codex_config_r17_goldens)
  (libraries unix str))
 
 (test
