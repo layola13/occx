@@ -14,7 +14,7 @@
    runtime is post-transcription integration, deferred under
    the 12h hard rule. *)
 
-module Cfg = Codex_config.Codex_config_types
+module Cfg = Codex_config.Codex_config_toml_types
 module Exec = Codex_tools.Codex_exec
 module Registry = Codex_tools.Codex_registry
 module Spec = Codex_tools.Codex_tool_spec

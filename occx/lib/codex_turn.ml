@@ -10,7 +10,7 @@
    wiring them into this vertical-slice engine is post-transcription
    integration, deferred under the 12h hard rule. *)
 
-module Cfg = Codex_config.Codex_config_types
+module Cfg = Codex_config.Codex_config_toml_types
 module Resp = Codex_provider.Codex_responses
 module Sse = Codex_provider.Codex_sse
 module Transport = Codex_provider.Codex_transport

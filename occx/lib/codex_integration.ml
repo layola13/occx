@@ -23,7 +23,7 @@ module Sandbox_bwrap = Codex_sandbox.Codex_bwrap
 module Sandbox_execpolicy = Codex_sandbox.Codex_execpolicy
 module Sandbox_linux = Codex_sandbox.Codex_linux_sandbox
 
-module Config_types = Codex_config.Codex_config_types
+module Config_types = Codex_config.Codex_config_toml_types
 
 module Tui_slash = Codex_tui.Codex_slash
 module Tui_chatwidget = Codex_tui.Codex_chatwidget
@@ -33,15 +33,15 @@ module Appserver_methods = Codex_appserver.Codex_methods
 module Appserver_mcp = Codex_appserver.Codex_mcp
 
 (* Round 7 long-tail modules, reachable from occx_lib. *)
-module Config_bundle = Codex_config.Codex_config_bundle
+module Config_bundle = Codex_config.Codex_config_plugin_archive_download
 module Protocol_archive = Codex_protocol.Codex_archive_codec
 module Cli_bundle_update = Codex_cli_parse.Bundle_update
 module Provider_wire_plan = Codex_provider.Codex_wire_plan
 module Tools_tree_sitter_grammar = Codex_tools.Codex_tree_sitter_grammar
 module Sandbox_helper_stage = Codex_sandbox.Codex_helper_stage_order
-module Sandbox_starlark = Codex_sandbox.Codex_starlark_corners
+module Sandbox_starlark = Codex_sandbox.Codex_starlark_value_semantics
 module Tui_unicode_context = Codex_tui.Codex_unicode_context
-module Tui_grapheme_emoji = Codex_tui.Codex_grapheme_emoji_corners
+module Tui_grapheme_emoji = Codex_tui.Codex_grapheme_emoji_sequence
 module Appserver_responses = Codex_appserver.Codex_responses
 module Appserver_responses_table = Codex_appserver.Codex_responses_table
 module Appserver_client_sdk = Codex_appserver.Codex_client_sdk
@@ -51,10 +51,10 @@ module Config_cloud_backend = Codex_config.Codex_config_cloud_backend
 module Protocol_generated_schema = Codex_protocol.Codex_generated_schema
 module Protocol_generated_python = Codex_protocol.Codex_generated_python
 module Protocol_sdk_types = Codex_protocol.Codex_sdk_types
-module Cli_live_exec = Codex_cli_parse.Live_exec
-module Provider_live_pipeline = Codex_provider.Codex_live_pipeline
+module Cli_live_exec = Codex_cli_parse.Pipeline_drivers
+module Provider_live_pipeline = Codex_provider.Codex_request_execution_pipelines
 module Tools_tree_sitter_lr = Codex_tools.Codex_tree_sitter_lr
-module Sandbox_live_spawn = Codex_sandbox.Codex_live_spawn_wiring
+module Sandbox_live_spawn = Codex_sandbox.Codex_platform_spawn_pipeline
 module Tui_bidi_paragraph = Codex_tui.Codex_bidi_paragraph
 module Tui_emoji_rgi = Codex_tui.Codex_emoji_rgi
 module Appserver_test_client = Codex_appserver.Codex_test_client
@@ -66,15 +66,15 @@ module Appserver_test_client = Codex_appserver.Codex_test_client
    protocol JSON Schema/codec generation feeds appserver
    Codec_gen/Schema_ref.  Live execution behind these semantics
    stays post-transcription per hard rule. *)
-module Config_live = Codex_config.Codex_config_live
+module Config_live = Codex_config.Codex_config_auth_claims_proxy_routing
 module Protocol_json_schema = Codex_protocol.Codex_json_schema
-module Protocol_schema_semantics = Codex_protocol.Codex_schema_semantics
-module Cli_live_bodies = Codex_cli_parse.Live_bodies
+module Protocol_schema_semantics = Codex_protocol.Codex_json_schema_validator_codecs
+module Cli_live_bodies = Codex_cli_parse.Daemon_helper_bodies
 module Provider_root_wiring = Codex_provider.Codex_root_wiring
-module Tools_live_approvals = Codex_tools.Codex_live_approvals
-module Tools_live_mcp_process = Codex_tools.Codex_live_mcp_process
+module Tools_live_approvals = Codex_tools.Codex_approval_policy_objects
+module Tools_live_mcp_process = Codex_tools.Codex_mcp_server_process
 module Sandbox_platform_host = Codex_sandbox.Codex_platform_host
 module Tui_bidi_masking = Codex_tui.Codex_bidi_masking
 module Tui_paint_exec = Codex_tui.Codex_paint_exec
 module Tui_ucd_delta = Codex_tui.Codex_ucd_delta
-module Appserver_host = Codex_appserver.Codex_host
+module Appserver_host = Codex_appserver.Codex_appserver_daemon_transport_wiring

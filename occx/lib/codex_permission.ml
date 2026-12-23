@@ -14,7 +14,7 @@
    in the sandbox track), Reject = deny.  Registered deviation in
    CONTRACT.md / P0.md until the sandbox layer lands. *)
 
-module Cfg = Codex_config.Codex_config_types
+module Cfg = Codex_config.Codex_config_toml_types
 module Execpolicy = Codex_sandbox.Codex_execpolicy
 module Dangerous = Codex_sandbox.Codex_dangerous_command
 module Approval = Codex_tui.Codex_approval
