@@ -24,6 +24,7 @@ module CB = Codex_config.Codex_config_cloud_backend
 module Live = Codex_config.Codex_config_live
 module Body = Codex_config.Codex_config_body
 module Eff = Codex_config.Codex_config_effects
+module Interp = Codex_config.Codex_config_interp
 
 let failures = ref 0
 let checks = ref 0
@@ -1454,5 +1455,119 @@ code_mode = { enabled = true }
      report.Eff.gr_computed_fail = []
      && report.Eff.gr_computed_pass >= 15
      && report.Eff.gr_pending <> []);
+
+  check "pac interpreter本体 helpers + decision"
+    (let facts =
+       { Interp.pf_dns_resolve =
+           (fun host ->
+             if host = "example.com" then Some "93.184.216.34"
+             else None);
+         pf_my_ip = "10.0.0.5"; pf_my_ip_list = [ "10.0.0.5" ];
+         pf_clock =
+           { Interp.pac_default_clock with
+             pc_weekday = 3; pc_hour = 10 };
+         pf_alerts = ref []; pf_step_limit = 100000 }
+     in
+     let script =
+       "function FindProxyForURL(url, host) {\
+        if (isPlainHostName(host)) return \"DIRECT\";\
+        if (dnsDomainIs(host, \".example.com\"))\
+          return \"PROXY proxy.example.com:8080; DIRECT\";\
+        if (isInNet(host, \"93.184.216.0\", \"255.255.255.0\"))\
+          return \"PROXY net:3128\";\
+        if (shExpMatch(host, \"*.internal\") &&\
+            weekdayRange(\"MON\", \"FRI\") &&\
+            timeRange(9, 17)) return \"DIRECT\";\
+        return \"PROXY fallback:8080\"; }"
+     in
+     Interp.pac_evaluate facts ~script ~url:"http://intranet/"
+       ~host:"intranet"
+     = Interp.Pac_result "DIRECT"
+     && (match
+           Interp.pac_resolve facts ~script
+             ~url:"https://www.example.com/" ~host:"www.example.com"
+             ~target_scheme:"https"
+         with
+         | Ok (_, Live.Parsed_proxy _) -> true
+         | _ -> false)
+     && Interp.pac_evaluate facts ~script
+          ~url:"http://example.com/" ~host:"example.com"
+        = Interp.Pac_result "PROXY net:3128"
+     && Interp.pac_evaluate facts ~script
+          ~url:"http://a.internal/" ~host:"a.internal"
+        = Interp.Pac_result "DIRECT"
+     && (match
+           Interp.pac_evaluate facts
+             ~script:"function FindProxyForURL(url, host) { return 42; }"
+             ~url:"http://x/" ~host:"x"
+         with
+         | Interp.Pac_failure _ -> true
+         | Interp.Pac_result _ -> false));
+  check "ecma2 lookbehind rtl + v-flag + dup groups"
+    (let capture pattern flags candidate =
+       match Interp.ecma2_compile_flags ~flag_text:flags pattern with
+       | Ok regex -> (
+           match Interp.ecma2_search regex candidate with
+           | Some m ->
+               Interp.ecma2_capture_text candidate
+                 (Option.join (List.nth_opt m.Interp.e2_captures 0))
+           | None -> None)
+       | Error _ -> None
+     in
+     capture "(?<=(a+))b" "" "aab" = Some "aa"
+     && capture "(?<=(a|ab))c" "" "abc" = Some "ab"
+     && capture "(?<=(\\d+))px" "" "42px" = Some "42"
+     && Interp.ecma2_is_match "x(?<!x)y" "xy" = false
+     && (match
+           Interp.ecma2_compile_flags ~flag_text:"v"
+             "[[a-z]&&[^aeiou]]+"
+         with
+         | Ok regex ->
+             Interp.ecma2_search regex "bcdf" <> None
+             && Interp.ecma2_search regex "aeiou" = None
+         | Error _ -> false)
+     && (match
+           Interp.ecma2_compile_flags ~flag_text:"v"
+             "[\\q{ab|a}]"
+         with
+         | Ok regex -> (
+             match Interp.ecma2_search regex "ab" with
+             | Some m -> m.Interp.e2_end = 2
+             | None -> false)
+         | Error _ -> false)
+     && (match Interp.ecma2_compile "(?<y>\\d+)|(?<y>[a-z]+)" with
+         | Ok regex -> (
+             match Interp.ecma2_search regex "abc" with
+             | Some m ->
+                 Interp.ecma2_capture_text "abc"
+                   (Option.join (List.assoc_opt "y" m.Interp.e2_named))
+                 = Some "abc"
+             | None -> false)
+         | Error _ -> false)
+     && (match Interp.ecma2_compile "(?<y>a)(?<y>b)" with
+         | Error _ -> true
+         | Ok _ -> false)
+     && Interp.ecma2_utf16_length "a\240\159\152\128b" = 4);
+  check "precomputed compare + ryu boundary + rl span + icu chain"
+    (let report = Interp.precomputed_verify_r12 () in
+     report.Interp.pr_mismatch = []
+     && List.length report.Interp.pr_pending = 3
+     && Interp.ryu_boundary_check () = []
+     && (Interp.ryu_digit_proof_v2 0.1).Interp.rp_round_trips
+     && (match Interp.rl_error_classify "(?<=a)b" with
+         | Some span -> span.Interp.rls_width = 4
+         | None -> false)
+     && (match Interp.icu_verdict_now with
+         | Eff.Icu_unverified _ -> true
+         | _ -> false)
+     && (match
+           Interp.precomputed_parse
+             (Interp.precomputed_serialize
+                Interp.precomputed_goldens_r12)
+         with
+         | Some entries ->
+             List.length entries
+             = List.length Interp.precomputed_goldens_r12
+         | None -> false));
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

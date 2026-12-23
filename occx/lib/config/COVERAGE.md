@@ -1125,3 +1125,94 @@ only, per instruction).  Build sanity only: dune build -j 2
 ~/.cache -- /tmp tmpfs full) codex_config.cma +
 codex_config_test.exe OK.  No network testing, no
 login/dialogue testing, per hard instruction.
+
+## Round 12 T1: live interpreter本体 / precomputed比对 / crate goldens语义
+
+New module `codex_config_interp.ml` (4,043 lines, registered last
+in dune), closing the round-11 remaining long tail on the semantic
+side. Per-module checklist also lives in-code as `interp_coverage`.
+
+- [x] PAC interpreter本体 (CFNetwork/WinHTTP FindProxyForURL):
+  JS-subset lexer/parser/evaluator (function declarations,
+  var/let/const, if/while/do/for/switch, ternary, logical/
+  equality/relational/arithmetic/bitwise, assignment ops,
+  ++/--, arrays + indexing, string methods, Math, parseInt/
+  parseFloat/isNaN, typeof, sloppy globals, hoisting, step
+  bound for the 5s platform timeout) + classic Netscape PAC
+  helpers (isPlainHostName, dnsDomainIs, localHostOrDomainIs,
+  isResolvable, isInNet, dnsResolve, convert_addr,
+  myIpAddress, dnsDomainLevels, shExpMatch, weekdayRange/
+  dateRange/timeRange all documented overloads incl. GMT and
+  wrap-around ranges, alert collected) + Microsoft extensions
+  (isInNetEx, dnsResolveEx, myIpAddressEx, sortIpAddressList,
+  getClientVersion), over injected DNS/clock/local-IP facts.
+  pac_resolve feeds the returned string through the shared
+  proxy-list parser, upstream order. Non-string return /
+  missing FindProxyForURL / throw = Pac_failure.
+- [x] ECMA-262 v2 parser+matcher: lookbehind evaluated
+  RIGHT-TO-LEFT (one engine, two directions; greedy capture
+  choice inside lookbehind, nested lookahead/behind,
+  reversed backreferences, capture clearing), v-flag set
+  notation (nested classes, && intersection, -- subtraction,
+  mixing &&/-- rejected, \q{...} string literals, string
+  properties \p{RGI_Emoji}/Basic_Emoji/keycap/flag/modifier/
+  tag/ZWJ sequence recognizers, v reserved punctuators +
+  double-punctuator errors, string property without v and
+  negated string property rejected), ES2025 duplicate named
+  groups (allowed iff separated by a disjunction branch,
+  same-alternative rejected; \k<name> resolves to whichever
+  index matched, forward references patched). UTF-16
+  code-unit index mapping for JS lastIndex precision.
+- [x] Precomputed comparison semantics: per-kind
+  normalization/verdict (float digits exact spelling, proxy
+  list + PAC result compare by collapsed decision, regex
+  error by offset:width:message, ECMA capture text, ICU
+  probe, JSON IndexMap order, generic text), pending entries
+  never pass (gate: pass / pass-with-pending / fail),
+  registry TSV serialize/parse with SHA-256 fingerprint
+  header, merge later-wins, first-diff offset. r12 golden
+  set: 9 computed + 3 pending (zmij-vs-ryu, regex-lite span
+  bytes, ICU Unicode version).
+- [x] Crate goldens语义: ryu/zmij fixed-vs-scientific
+  boundary table (e<-4 or e>=16 scientific; 1e15 fixed,
+  1e16 = "1e16", 0.0001 fixed, 0.00001 = "1e-5") + digit
+  proof obligations (round-trip bit-exact, minimality,
+  closest/ties-even neighbour check, ulp distance), f32
+  boundary table, serde float rendering decision;
+  regex_lite error Display span widths per error kind
+  (lookaround opener width 3/4, unclosed constructs to end,
+  range width 3, escape width 2, ...) with regex-syntax
+  message table + render v2; ICU evidence chain with the
+  data-crate pins/checksums Cargo.lock actually carries
+  (icu_properties_data / icu_normalizer_data 2.2.0,
+  idna_adapter 1.2.1, idna 1.1.0), probe controls
+  (deviation/CONTEXT/disallowed code points), verdict still
+  unverified -- Unicode version not fabricated.
+
+Reuse: ococ lib/js_subset.ml lexer/parser/coercion shape
+carried for the PAC interpreter (not linked; its value type
+is opencode Message.json, no function declarations/loops/PAC
+helpers -- those bodies new, surface rewritten); ococ
+lib/json.ml js_number_text shortest-digit shape via
+Codex_config_effects.ryu_*; ECMA flags/property names/class
+items + regex_lite engine/Unicode tables from
+Codex_config_effects/Codex_config_mcp; proxy-list parsing
+from Codex_config_live; SHA-256 from Codex_config_state;
+trim from Codex_config_longtail.
+
+Remaining long tail: real socket/TLS/zstd/CFNetwork/WinHTTP
+execution (provider/http tracks, online pass; PAC evaluation
+本体 is here, the platform call into it is not); PAC regex
+literals/prototypes/Date host object are loud errors outside
+the PAC subset; v-flag negated string classes complement
+over single code points, \q longest-first order and exact
+RGI_Emoji membership are golden items; ryu/zmij digit choice,
+regex_lite span widths and ICU Unicode version byte-verify
+against the real crates (3 pending goldens above).
+
+Self-checks: +3 in codex_config_test.ml (compile-checked
+only, per instruction). Build sanity only: dune build -j 2
+(separate --build-dir ~/.cache/occx-config-r12, TMPDIR under
+~/.cache) occx/lib/config/ + codex_config_test.exe OK.
+No network testing, no login/dialogue testing, per hard
+instruction.

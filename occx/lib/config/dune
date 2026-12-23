@@ -28,7 +28,8 @@
   codex_config_cloud_backend
   codex_config_live
   codex_config_body
-  codex_config_effects)
+  codex_config_effects
+  codex_config_interp)
  (libraries unix str))
 
 (test
