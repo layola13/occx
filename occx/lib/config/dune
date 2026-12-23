@@ -53,6 +53,7 @@
   codex_config_socket_decisions
   codex_config_numeric_precision
   codex_config_differential_scan
+  codex_config_differential_verdict
   codex_config_windows_proxy_auth
   codex_config_fingerprint_precision
   codex_config_scan_proxy_fingerprint

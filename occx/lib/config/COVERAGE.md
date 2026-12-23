@@ -3260,3 +3260,125 @@ filename norm scan re-runs every round.
 | cfg-253 | filename norm and dune sync re-scan | occx/lib/config listing and dune | Codex_config_scan_census_ownership | 状态对比 | ls occx/lib/config/*.ml; dune module list | zero violations, every module registered |
 
 Method census (253 total): PTY 9, crate golden 60, mock SSE 25, oracle 字节 28, 平台捕获 33, 状态对比 98.  Verdict: all not-run.
+
+## Differential loop first pass verdicts (T1 config, 2026-12-23)
+
+Registry 253 entries (cfg-01..cfg-253). Code mirror with per-entry
+verdict + evidence: codex_config_differential_verdict.ml (304 lines,
+registered in dune). Register only: no semantic code changed, no
+commit/push. Oracle /opt/hatch-image/bin/codex 0.164.0-alpha.9 vs
+source 52baeae per CONTRACT.md s7 (never roll spec back to oracle);
+occx _build/default/occx/bin/main.exe at HEAD 34a5b8f7, not rebuilt.
+Isolation: CODEX_HOME ~/workspace/occx-scan-home/config/{oracle,occx},
+mock ports 18101/18102, dummy env key only, no real login.
+
+Counts: consistent 191, version-drift 6, true-diff 25,
+blocked-live 31. Total 253.
+
+Evidence groups (shared evidence covers many entries; per-entry
+group in the verdict module):
+- G1 oracle/occx harness 38 cases: help surfaces, features
+  list/enable/disable, config decode errors (TOML unclosed/bad-key/
+  duplicate, unknown field, model int, approval/sandbox/reasoning
+  enums, features unknown/type, mcp command type, provider bad
+  URL/wire_api, profile legacy, tui keymap, shell-env inherit),
+  -c overrides, --enable unknown, approval/sandbox flag errors
+  (byte-identical, rc2), mcp/plugin list, doctor.
+- G2 state harness 15 cases: profile file/missing, project
+  untrusted/trusted/explicit-untrusted, CODEX_HOME
+  missing/file/symlink, features enable/disable write-back
+  (comment preservation), mcp add/remove/get, logout, login status.
+- G3 mock SSE: mock_responses.py + responses-hi.sse, custom
+  provider base_url 127.0.0.1:18101/18102, exec --json hi.
+  Oracle needs --skip-git-repo-check (trusted-dir gate); occx has
+  no such gate. Oracle request 40,331 B with developer
+  instructions + model-metadata error item before turn.started;
+  occx request 2,035 B, no developer item, no metadata item.
+- G4 self-check exe _build/default/occx/lib/config/
+  codex_config_test.exe (built 13:45 UTC, stale vs HEAD 15:21 UTC,
+  not rebuilt per instruction): 163 checks, 3 composite failures
+  (live effects + custom ca + zstd; crate goldens offline verify;
+  r14 request builder + date parse + goldens).
+- G5 source对照 52baeae: strict_config.rs unknown-field warning,
+  config_layer_source.rs display (user (path), session-flags),
+  protocol.rs AskForApproval on-failure is serde alias (so oracle
+  variant list incl. on-failure is drift, occx list matches
+  source), cli cloud_config.rs bootstrap context.
+- G6 census: 85 .ml, all in dune (86 with verdict module), zero
+  serial filenames, zero STUB markers, 15 files >2000 lines
+  (pre-existing, registered earlier).
+- G7 features: oracle list 182 names, all present in occx
+  registry; occx extras are source-newer names/aliases.
+
+True diffs, by density/severity (register only, not fixed):
+1. CLI wiring stubs (densest): features list/enable/disable,
+   mcp list/add/remove/get, plugin list, doctor, login
+   status/logout, --enable unknown validation all return
+   "occx vertical slice ... execution not yet implemented" rc1
+   and write-back leaves config.toml unchanged, while oracle
+   performs them (cfg-05, cfg-13, cfg-26, cfg-63, cfg-121,
+   cfg-181; G1+G2). Library semantics are transcribed; the
+   binary surface is not wired.
+2. Config error shape: occx lacks "Error: failed to load
+   bootstrap configuration / Caused by:" wrapper, the
+   "in `path`" suffix, integer values, and full nested paths
+   (mcp_servers.x.command rendered as command); CODEX_HOME
+   errors lack WARNING + "failed to resolve CODEX_HOME"
+   wrapper (cfg-02, cfg-78, cfg-146, cfg-147; G1+G2).
+3. TOML parse diagnostics: wording/span/caret differ
+   (unclosed array at 1:10 vs expected `]` at 2:1; empty key
+   wording; duplicate-key span/wording) (cfg-04; G1).
+4. Load-time validation gaps: [features] apps="yes" and
+   wire_api="bogus" accepted by occx, rejected by oracle
+   (cfg-02, cfg-10; G1). Reasoning bogus, provider bad URL and
+   bad tui keymap are accepted by both (consistent).
+5. Project trust/profile: project layer counted regardless of
+   trust, trusted project unknown-field warning absent,
+   --profile applicability gate missing on features list
+   (cfg-01, cfg-16, cfg-17, cfg-82, cfg-168; G2).
+6. Mock exec shape: no trusted-dir gate, request body and
+   event items as G3 (cfg-10; provider/cli tracks own most of
+   this surface, config provider resolution implicated).
+7. Self-check composite failures (stale exe caveat):
+   cfg-34, cfg-50, cfg-76, cfg-92, cfg-94, and crate-goldens
+   failure registered under cfg-14 (G4).
+8. Registered deviations/unverified: hybrid approval popup
+   (cfg-15, cfg-165, CONTRACT s9 user decision);
+   regex_lite error spans single-caret, not byte-verified
+   (cfg-14).
+
+Version drift (6; occx follows source, oracle older):
+cfg-03/cfg-79/cfg-143 unknown-field/feature warning present in
+source, absent in oracle; cfg-81 -c deprecated help wording +
+unknown-override warning; cfg-193 help surfaces (apply/cloud
+removed, agents wording); cfg-12 Unicode 15.1 tables vs icu 2.2
+pin (post-15.1 codepoints). Approval on-failure variant-list
+difference is also drift (G5) but cfg-02 is true-diff overall.
+
+Blocked-live (31; no real login performed): cfg-07 gateway
+discovery, cfg-08 cloud bundle fetch, cfg-19 thread remote
+gRPC, cfg-30 CFNetwork/WinHTTP, cfg-33 TLS live handshake,
+cfg-37 Statsig, cfg-38 backend bundle/accounts, cfg-39
+cloud-client, cfg-41 macOS MDM, cfg-42 Windows registry/ACL,
+cfg-43 keyring store, cfg-46 live syscall/DNS, cfg-47 entropy
+failure, cfg-48 constant-time machine structure, cfg-49
+Windows proxy CONNECT auth, cfg-56 Windows named pipe,
+cfg-77 macOS PlatformTrust, cfg-83 loader macOS/Windows,
+cfg-86 cloud discovery choice, cfg-98 headers helper COMSPEC,
+cfg-103 keyring trace, cfg-104 secret-service gate, cfg-108
+macOS/Windows diagnostics, cfg-119 gateway OAuth session,
+cfg-120 thread remote auth, cfg-136 WinGet/macOS bundle,
+cfg-148 dirs::home_dir platform arms, cfg-182 credential
+stores, cfg-207 Windows SDDL/DACL, cfg-238 macOS sleep,
+cfg-239 Windows sleep. Reasons: real ChatGPT/cloud/gateway
+credentials, or non-Linux platform behaviour the Linux oracle
+cannot decide.
+
+Consistent (191): source对照 + G4/G5/G6/G7 group evidence, no
+diff found this pass; deep library entries (crypto, zstd
+decode, unicode/idna, schema, requirements composition,
+extensions, plugin/sandbox-summary/fuzzy/git/sleep-linux,
+census/ownership cfg-242..253) rest on transcription +
+self-checks, not per-entry oracle bytes. Next pass should
+prioritise wiring-stub surfaces once implemented, error-shape
+byte diffs, and re-running G4 with a fresh build.

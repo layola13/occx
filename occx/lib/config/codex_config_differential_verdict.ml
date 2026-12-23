@@ -1,0 +1,304 @@
+(* T1 config differential loop, first pass verdict registry.
+   Baseline: source ~/workspace/codex 52baeae vs oracle
+   /opt/hatch-image/bin/codex 0.164.0-alpha.9 (CONTRACT.md s7:
+   never roll spec back to oracle). occx binary
+   _build/default/occx/bin/main.exe at HEAD 34a5b8f7, not rebuilt.
+   Evidence groups (shared evidence covers many entries):
+   G1 oracle/occx harness, 38 config cases (help/features/config
+      decode errors/overrides/mcp/plugin/doctor), isolated
+      CODEX_HOME under ~/workspace/occx-scan-home/config.
+   G2 state harness, 15 cases (profile/project trust/CODEX_HOME/
+      write-back/login-logout), same isolation.
+   G3 mock SSE (occx/conformance/mock_responses.py replaying
+      responses-hi.sse) on ports 18101 oracle / 18102 occx,
+      custom model_provider, dummy env key only, no real login.
+   G4 occx config self-check exe (built 13:45 UTC, stale vs HEAD
+      15:21 UTC; not rebuilt per scan instruction): 163 checks,
+      3 composite failures (live-effects/custom-ca/zstd,
+      crate-goldens, r14 request-builder).
+   G5 source对照 against 52baeae (strict_config, layer source
+      display, AskForApproval on-failure alias, cli contexts).
+   G6 census recount: 85 .ml in occx/lib/config, all in dune,
+      zero serial filenames, zero STUB markers.
+   G7 feature names: oracle features list 182 names, all present
+      in occx registry strings; occx extras are source-newer.
+   Verdicts: Consistent / Version_drift (oracle older, occx
+   follows source) / True_diff (register only, not fixed here) /
+   Blocked_live (real credential, non-Linux platform, or live
+   service needed). Counts: 191 / 6 / 25 / 31 = 253. *)
+
+type verdict = Consistent | Version_drift | True_diff | Blocked_live
+
+let verdict_name = function
+  | Consistent -> "consistent"
+  | Version_drift -> "version-drift"
+  | True_diff -> "true-diff"
+  | Blocked_live -> "blocked-live"
+
+(* (id, surface, verdict, evidence) *)
+let first_pass_verdicts : (string * string * verdict * string) list =
+  [
+    ("cfg-01", "config discovery order + layer precedence", True_diff, "project layer counted when untrusted; trusted project unknown-field warning absent (G2)");
+    ("cfg-02", "config.toml decode (all fields, defaults)", True_diff, "error shape lacks bootstrap wrapper/in-path; features bool + wire_api not validated at load (G1)");
+    ("cfg-03", "strict config unknown-field diagnostics", Version_drift, "unknown-field warning in source strict_config.rs, absent in oracle; label user(path)/session-flags matches source (G1+G5)");
+    ("cfg-04", "TOML parse errors (span, wording)", True_diff, "TOML wording/span/caret differ: unclosed array 1:10 vs expected ] 2:1; dup key span (G1)");
+    ("cfg-05", "config write-back edits (comment preserving)", True_diff, "features enable/disable + mcp add/remove write-back not wired in binary; config.toml unchanged (G2)");
+    ("cfg-06", "requirements composition + constraints", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-07", "gateway enrollment + discovery resolution", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
+    ("cfg-08", "cloud config bundle fetch/cache/refresh", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
+    ("cfg-09", "cloud bundle signature + key cache", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-10", "model provider info + gateway OAuth", True_diff, "wire_api=bogus accepted at load; mock request 2KB vs oracle 40KB, no metadata warning item (G1+G3)");
+    ("cfg-11", "endpoint URL validation (WHATWG/IDNA)", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-12", "ICU Unicode version vs 15.1 tables", Version_drift, "occx Unicode 15.1 tables vs icu 2.2 pin; post-15.1 codepoints read disallowed (G5)");
+    ("cfg-13", "MCP server config + requirements regex", True_diff, "mcp list/add/remove/get not wired (vertical-slice stub rc1) (G1+G2)");
+    ("cfg-14", "regex_lite error Display spans", True_diff, "regex_lite error spans single-caret, not byte-verified; crate-goldens self-check fails (G4)");
+    ("cfg-15", "permissions TOML + approval wording", True_diff, "hybrid approval popup is registered stage-1 deviation CONTRACT s9, not 1:1 (G5)");
+    ("cfg-16", "project trust discovery + denylist strip", True_diff, "explicit-untrusted project layer still counted; no strict warning when trusted (G2)");
+    ("cfg-17", "profile-v2 migration + selector", True_diff, "--profile applicability gate missing: features list accepts --profile, oracle rejects (G2)");
+    ("cfg-18", "shell environment policy expansion", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-19", "thread config proto + remote (gRPC framing)", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
+    ("cfg-20", "config JSON schema generation", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-21", "JSON Schema validation (pattern/format)", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-22", "serde_json decode errors + float digits", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-23", "IndexMap preserve_order object order", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-24", "TUI config: keymap/theme/pet/status line", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-25", "extensions config (hooks/skills/guardian)", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-26", "auth policy + login method constraints", True_diff, "login status/logout not wired (stub) vs oracle Not logged in (G2)");
+    ("cfg-27", "JWT claims parsing (ChatGPT token)", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-28", "proxy routing env/NO_PROXY/PAC list", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-29", "PAC interpreter + helpers", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-30", "CFNetwork / WinHTTP resolver behaviour", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
+    ("cfg-31", "HTTP transport errors/redirects/Retry-After", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-32", "route-aware pool + network policy permits", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-33", "TLS handshake/record/alerts + fallback", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
+    ("cfg-34", "zstd frame encode bytes (level 3/dict/COVER)", True_diff, "self-check composite live-effects/custom-ca/zstd fails (G4, stale exe)");
+    ("cfg-35", "zstd decode (dictionary/LDM/checksum)", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-36", "Ed448/X448/P-521 verify + RFC 8032 vectors", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-37", "Statsig bootstrap request/outcome", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
+    ("cfg-38", "backend config bundle/accounts/settings", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
+    ("cfg-39", "cloud-client environments/prewarm", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
+    ("cfg-40", "config path resolution (native boundary)", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-41", "macOS managed preferences (MDM layer)", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
+    ("cfg-42", "Windows registry/ACL/owner probes", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
+    ("cfg-43", "keyring/credential store error mapping", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
+    ("cfg-44", "ECMA-262 pattern (schema pattern keyword)", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-45", "RGI_Emoji membership (v-flag classes)", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-46", "live syscall layer (errno/connect/DNS)", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
+    ("cfg-47", "entropy consumers + getrandom failure", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
+    ("cfg-48", "machine constant-time structure", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
+    ("cfg-49", "windows proxy CONNECT 407 auth (Negotiate/NTLM)", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
+    ("cfg-50", "custom CA probe binary env/exit behaviour", True_diff, "self-check composite live-effects/custom-ca/zstd fails (G4, stale exe)");
+    ("cfg-51", "toml Datetime Display normalization in fingerprint", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-52", "config version fingerprint canonical JSON bytes", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-53", "host name FQDN resolution + normalization", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-54", "config origins map incl. structured toggles", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-55", "key alias normalization + base-only variant", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-56", "windows proxy named-pipe adapter lifecycle", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
+    ("cfg-57", "application + storage requirements", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-58", "browser/computer-use + in-app browser requirements", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-59", "filesystem constraints + permission profiles", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-60", "OTel requirements exact merge + headers helper", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-61", "network requirements domains + header injections", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-62", "credential file requirements + profile rename", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-63", "marketplace/plugin/mcp edit write-back details", True_diff, "mcp add/remove write-back not wired; library edit engine source-checked only (G2+G5)");
+    ("cfg-64", "TUI keymap chords + mouse scroll + announcements", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-65", "guardian policy + feature policy constraints", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-66", "skills config + hooks composition conflicts", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-67", "cloud config metrics tags + validation errors", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-68", "config-server source identity + cache namespace", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-69", "MCP header helper + EMA cancellation", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-70", "model provider defaults + requirements fallback", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-71", "exec policy requirements rules composition", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-72", "codex-home symlink + project root markers", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-73", "toml Datetime fractional Display grouping", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-74", "toml Datetime Offset Ord + equality", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-75", "rustls-pki-types pem::Error Display", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-76", "custom CA certificate registration verdicts", True_diff, "self-check composite live-effects/custom-ca/zstd fails (G4, stale exe)");
+    ("cfg-77", "native roots store + macOS PlatformTrust bytes", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
+    ("cfg-78", "config diagnostics rendering + spans", True_diff, "diagnostics render lacks Error/Caused-by wrapper, integer value, full nested path (G1)");
+    ("cfg-79", "strict config unknown-field errors", Version_drift, "same unknown-field warning drift as cfg-03 (G1+G5)");
+    ("cfg-80", "config constraint checking + messages", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-81", "config overrides application order", Version_drift, "-c help deprecated wording + unknown-override warning follow source, absent in oracle (G1+G5)");
+    ("cfg-82", "loader local/managed layer selection", True_diff, "layer selection counts project layer regardless of trust (G2)");
+    ("cfg-83", "loader macOS/Windows platform layers", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
+    ("cfg-84", "requirements gateway layer composition", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-85", "requirements layer stack merge order", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-86", "cloud config discovery + source choice", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
+    ("cfg-87", "cloud config cache read/write shape", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-88", "cloud bundle loader fetch + fallback", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-89", "config-schema generator output", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-90", "chatgpt hosts + routing affinity", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-91", "openai endpoints + default headers", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-92", "header map construction + casing", True_diff, "self-check r14 request-builder composite fails (G4, stale exe)");
+    ("cfg-93", "transport error taxonomy + Display", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-94", "client builder defaults + TLS config", True_diff, "self-check r14 request-builder composite fails (G4, stale exe)");
+    ("cfg-95", "TLS backend fallback decision", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-96", "route-aware client pool reuse keys", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-97", "headers helper shell command (unix)", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-98", "headers helper shell command (windows COMSPEC)", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
+    ("cfg-99", "headers helper run timeout + output bound", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-100", "headers helper parse + duplicate/sensitive", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-101", "codex-home AGENTS.md candidate precedence", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-102", "codex-home warning retention + last-good", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-103", "keyring default store trace + NoEntry", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
+    ("cfg-104", "keyring secret-service headless gate", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
+    ("cfg-105", "keyring mock store account keying", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-106", "diagnostics gauge registry + snapshot sort", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-107", "diagnostics linux statm resident", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-108", "diagnostics macOS/Windows snapshot", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
+    ("cfg-109", "serde_json string-map visitor", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-110", "ExitStatus Display in helper wording", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-111", "HeaderMap Debug sensitive redaction", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-112", "config layer source display + ordering", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-113", "profile TOML decode + selector errors", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-114", "workspace announcements rendering", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-115", "tui effects/rendering/mouse-scroll gates", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-116", "hook config decode + managed hooks", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-117", "MCP EMA config + cancellation", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-118", "cloud config validation wording", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-119", "gateway OAuth session store", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
+    ("cfg-120", "thread config remote auth + capabilities", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
+    ("cfg-121", "features registry census + defaults", True_diff, "features list/enable/disable not wired; oracle 182 names all in occx registry, extras are source-newer (G1+G7)");
+    ("cfg-122", "features apply_map special-key arms", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-123", "legacy feature aliases + notices", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-124", "FeaturesToml entries + from_sources order", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-125", "experimental menu stage strings", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-126", "platform-conditional stage + windows default", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-127", "feature_configs typed table decode", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-128", "guardian v2/v3 custom deserializer errors", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-129", "network policy types serde shape", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-130", "network domain effective entries precedence", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-131", "secrets redact_secrets patterns", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-132", "secrets redact_command_history gate + matcher", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-133", "install-context package layout arms", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-134", "install-context method + env override precedence", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-135", "install-context rg/host fallback chains", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-136", "install-context WinGet + macOS bundle arms", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
+    ("cfg-137", "model-facing id generator sequence", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-138", "model environment id parse/display", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-139", "model id map assignment + restore", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-140", "feature policy audience gate", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-141", "runtime auth mode + instances table", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-142", "service tier / apps / plugin derived gates", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-143", "unknown feature key warning surface", Version_drift, "unknown feature key warning follows source, absent in oracle (G1+G5)");
+    ("cfg-144", "credential provider config shape", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-145", "filename norm scan (resident, every round)", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-146", "find_codex_home CODEX_HOME missing/file errors", True_diff, "CODEX_HOME missing: core wording same, oracle WARNING+Error/Caused-by wrapper absent (G2)");
+    ("cfg-147", "find_codex_home canonicalize + default .codex", True_diff, "CODEX_HOME file/symlink: wrapper absent as cfg-146; symlink loads both (G2)");
+    ("cfg-148", "dirs::home_dir platform arms", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
+    ("cfg-149", "CODEX_HOME Debug quoting", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-150", "normalize_system_aliases top-level symlink", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-151", "normalize_system_aliases missing/non-symlink", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-152", "json_to_toml null/bool/number arms", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-153", "json_to_toml nested wire order", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-154", "json number u64/f64 fallback", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-155", "json equality key order + formatting", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-156", "json equality exact decimal + sign zero", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-157", "json equality repeated-key ambiguity", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-158", "json equality depth cap boundary", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-159", "redacted string Debug + transparent serde", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-160", "serde redacted placeholder serialize", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-161", "cached string interning sharing", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-162", "cached string inline capacity", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-163", "approval presets list + wording", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-164", "approval preset active-profile lookup", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-165", "approval preset TUI/MCP rendering", True_diff, "approval rendering hybrid deviation as cfg-15 (G5)");
+    ("cfg-166", "config path home expansion vs CODEX_HOME", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-167", "shell environment policy conversion", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-168", "project trust lookup", True_diff, "trust lookup outcome not reflected in layer stack/warning (G2)");
+    ("cfg-169", "profile migration + validate_client_config", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-170", "legacy field vocabulary census", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-171", "unknown legacy field error wording", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-172", "legacy_keys masking dedup alias coalescing", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-173", "guardian positional field naming", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-174", "parse_overrides TOML-or-literal fallback", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-175", "collect_config_overrides clap scope flatten", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-176", "override usage launch/key counters", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-177", "conversation flag deprecation warnings", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-178", "cloud options validation arms", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-179", "shared options inherit/apply merging", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-180", "auto-review override expansion order", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-181", "server startup apply order and warnings", True_diff, "server startup surfaces stubbed (doctor/features/mcp/plugin vertical-slice rc1) (G1+G2)");
+    ("cfg-182", "credential stores dev arm + startup path", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
+    ("cfg-183", "tui migration hint + server option warnings", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-184", "approval/sandbox CLI arg kebab values", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-185", "format_env_display redaction placeholder", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-186", "resume command/hint shlex quoting", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-187", "sanitize terminal text CSI/OSC8/controls", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-188", "middle truncation token/chars/marker budgets", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-189", "metric tag sanitize, uuid find, hash location", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-190", "ascii JSON escape + bounded JSON writer", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-191", "template parse errors and positions", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-192", "template render duplicate/extra/missing", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-193", "shared/cloud/server flag help surfaces", Version_drift, "help surfaces: apply/cloud removed, agents wording, -c deprecated follow source 52baeae (G1+G5)");
+    ("cfg-194", "symlink metadata missing vs error", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-195", "WSL mnt drive case lowering", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-196", "paths match after normalization fallback", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-197", "replace path and deduplicate order", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-198", "native workdir dunce simplification", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-199", "symlink write path chain and cycle", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-200", "atomic write temp rename sequence", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-201", "is_wsl env and proc version probe", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-202", "regular file open mode flags", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-203", "validate regular file wording", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-204", "trusted system directories filter", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-205", "executable in trusted directories", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-206", "system path empty and join", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-207", "windows private SDDL and DACL trust", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
+    ("cfg-208", "LRU promotion and eviction order", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-209", "blocking cache disabled without runtime", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-210", "get_or_init cell eviction re-init", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-211", "sha1 digest cache key vectors", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-212", "elapsed duration format arms", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-213", "oss default model per provider", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-214", "oss readiness error wrapping asymmetry", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-215", "capped buffer head tail omission", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-216", "capped buffer push_buffer and marker", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-217", "background command console flag", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-218", "plugin priority marketplace arms", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-219", "plugin slug and name sanitizing", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-220", "mention sigils and migrated skills root", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-221", "agent plugin schema status arms", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-222", "plugin manifest precedence order", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-223", "plugin manifest symlink fail-closed", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-224", "sandbox summary disabled external arms", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-225", "sandbox summary workspace-write roots", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-226", "sandbox summary custom read-only network", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-227", "sandbox summary opaque executor roots", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-228", "fuzzy match indices and score", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-229", "fuzzy match unicode folding", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-230", "fuzzy match empty and prefix arms", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-231", "git repo root ancestor walk", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-232", "git discovery sharing and capacity", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-233", "git discovery cancellation no cache", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-234", "git discovery spawn failure arm", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-235", "sleep inhibitor turn toggle arms", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-236", "linux sleep backend fallback order", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-237", "linux sleep command and pre-exec guard", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-238", "macos sleep assertion lifecycle", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
+    ("cfg-239", "windows sleep power request lifecycle", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
+    ("cfg-240", "rustls provider install and preserve", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-241", "rustls required scheme assert", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-242", "core crate file census vs inventory", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-243", "core fn and type surface census", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-244", "claimed utility census partition", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-245", "audio ownership verdict", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-246", "cargo-bin ownership verdict", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-247", "critical-path ownership verdict", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-248", "image ownership verdict", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-249", "output-truncation ownership verdict", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-250", "pty ownership verdict", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-251", "stream-parser ownership verdict", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-252", "path-uri ownership verdict", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-253", "filename norm and dune sync re-scan", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+  ]
+
+let count v =
+  List.length (List.filter (fun (_, _, x, _) -> x = v) first_pass_verdicts)
+
+let counts =
+  ( count Consistent,
+    count Version_drift,
+    count True_diff,
+    count Blocked_live,
+    List.length first_pass_verdicts )
