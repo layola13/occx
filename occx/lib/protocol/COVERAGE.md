@@ -2283,3 +2283,131 @@ Remaining long tail (honest list):
   bwrap/seatbelt rendering stays sandbox track's.
 None verified beyond compile sanity (hard rule until
 2026-12-24 07:36 CST).
+
+## Round 18 (T2 protocol): state/utils goldens 登记 + utils live 本体 + 扫描清单扩充
+
+New modules codex_protocol_r18_state_goldens (562 lines) +
+codex_protocol_r18_utils_live (1,028) +
+codex_protocol_r18_utils_goldens (390) +
+codex_protocol_r18_scan_registry (197) = 2,177 new lines,
+dune module list +4; each new file <= 2,000 lines
+(reviewed). `dune build -j 2 --build-dir
+~/.cache/occx-protocol-r18/build occx/lib/protocol` OK
+incl. selfcheck executable (compile sanity only; hard
+rule until 2026-12-24 07:36 CST, no network/login/
+dialogue testing, no debugging, no compare/golden
+execution; TMPDIR/build-dir under ~/.cache). Only
+occx/lib/protocol/ touched by this track; no
+commit/push. STUB markers in new modules: 0.
+照抄登记 (copy 1:1 first, masking later; values in code
+only, not in reports): upstream/dependency embedded
+constants, error-message wording, env-var names, and
+parameter tables in these modules are transcribed
+verbatim (categories only).
+
+Task areas cleared (逐 round-17 长尾登记项 + 登记缺口):
+- [x] crate goldens 语义补登记 state: rounds 14/16
+  registered 1,036 tests over protocol/history/rollout/
+  app-server-protocol but never the state crate this
+  track owns. All 267 state tests (36 files, 231 tokio,
+  0 ignore, 0 should_panic) now registered name by name
+  with per-file async subsets, requirement classification
+  (pure / sqlite temp-home / platform predicate),
+  migration-dir census (84 SQL), env contract, shard
+  plan, runner adapter over round-16 libtest body.
+- [x] crate goldens 语义补登记 utils 相邻 crate:
+  utils/path-uri 98 + absolute-path 35 +
+  output-truncation 25 + string 24 + secrets 12 +
+  model-facing-id 10 + json-equality 6 = 210 tests
+  (18 files, 0 tokio, 1 ignore) registered name by name;
+  combined protocol-track registry now 1,513 tests with
+  combined runner body (injected oracle, not executed).
+- [x] live 执行本体语义 utils: utils/string
+  (char-boundary floor/ceil, approx tokens 4B/token,
+  TextTruncation plan/apply, truncate_middle_with_marker/
+  with_token_budget, sanitize_metric_tag_value, find_uuids
+  leftmost scanner, markdown hash-location suffix,
+  serialized_json_bytes, to_ascii_json_string surrogate
+  escaping, to_json_string_bounded wording),
+  protocol TruncationPolicy (budgets, Mul ceil, config
+  conversion), utils/output-truncation (ErrorContextBudget
+  256/512, 1.2 serialization allowance, formatted warning
+  header + lines count, truncate_mcp_tool_result preview/
+  link-budget/auth-challenge strip, function-output payload
+  + mixed/measured item truncation with omission notices,
+  OutputBoundary normalize/rendered-offset remapping),
+  utils/json-equality equivalent (key-order/formatting
+  insensitive, sign-of-zero, repeated-key ambiguity
+  decline, decimal_parts exact numbers, depth 64).
+- [x] differential 扫描清单扩充: +28 surfaces in
+  codex_protocol_r18_scan_registry (72 total with r17),
+  mirrored in the table below; verdicts all not-run.
+  Registration only -- no comparison executed.
+
+Reuse (iron rule): truncate_middle_chars/utf8_decode_at
+from Codex_protocol_semantics (r5), JSON value/printer
+from Codex_json (ococ lib/json.ml shape), FCO items from
+Codex_models, CallToolResult/plain_output_text from
+Codex_event_payloads, TruncationPolicyConfig from
+Codex_openai_models, runner/verdict/scan shapes from
+rounds 14/16/17. ococ has no output-truncation/
+json-equality/state-goldens code with codex semantics;
+no dune dependency on the ococ library. Module headers
+note sources. Width note: saturating arithmetic caps at
+OCaml max_int (63-bit) vs Rust usize (64-bit), same shape.
+
+### Differential 差异面扫描清单 (round 18 新增 28 条, 只登记不执行)
+
+| 差异面 | 上游来源 | occx 对应模块 | 对拍方法 | 已知版本偏差 |
+|---|---|---|---|---|
+| state crate goldens (267 tests) | codex-rs/state/src/ (36 test files) | Codex_protocol_r18_state_goldens + Codex_state_db | 状态对比 | sqlite version; 231 tokio bodies |
+| state migrations goldens | codex-rs/state/src/migrations_tests.rs + 84 SQL | Codex_state_migrations | 状态对比 | execution_time stamp modelled |
+| state memories/goals/logs runtime | codex-rs/state/src/runtime/{memories,goals,logs}.rs | Codex_state_db | 状态对比 | none known |
+| state thread sections/projects/read state | codex-rs/state/src/runtime/ | Codex_state_db | 状态对比 | none known |
+| utils/path-uri goldens (98) | codex-rs/utils/path-uri/src/ | Codex_path_uri | oracle 字节 | IDNA host rewriting modelled |
+| utils/absolute-path goldens (35) | codex-rs/utils/absolute-path/src/ | Codex_path_uri + r14_permissions | oracle 字节 | 1 ignored upstream |
+| utils/output-truncation live body | codex-rs/utils/output-truncation/src/lib.rs | Codex_protocol_r18_utils_live | oracle 字节 | none known |
+| utils/string truncation + approx tokens | codex-rs/utils/string/src/truncate.rs | r18_utils_live + semantics | oracle 字节 | none known |
+| utils/string json helpers | codex-rs/utils/string/src/json.rs | Codex_protocol_r18_utils_live | oracle 字节 | none known |
+| utils/string metric tag/uuid/markdown suffix | codex-rs/utils/string/src/lib.rs | Codex_protocol_r18_utils_live | oracle 字节 | regex_lite scanner modelled |
+| utils/json-equality equivalent | codex-rs/utils/json-equality/src/lib.rs | Codex_protocol_r18_utils_live | oracle 字节 | depth-64/repeated-key decline |
+| utils/model-facing-id goldens (10) | codex-rs/utils/model-facing-id/ | Codex_event_payloads + Codex_history | oracle 字节 | none known |
+| secrets sanitizer/local goldens (12) | codex-rs/secrets/src/ | Codex_protocol_semantics | oracle 字节 | redact table Unicode 17.0 |
+| truncation policy budgets | protocol.rs TruncationPolicy | Codex_protocol_r18_utils_live | oracle 字节 | none known |
+| mcp tool result truncation | output-truncation truncate_mcp_tool_result | Codex_protocol_r18_utils_live | mock SSE | none known |
+| error context budget | output-truncation ErrorContextBudget | Codex_protocol_r18_utils_live | oracle 字节 | none known |
+| combined protocol-track goldens (1,513) | protocol+history+rollout+app-server-protocol+state+utils | r18_utils_goldens + r16_goldens_live | golden 文件 | execution deferred (hard rule) |
+| rollout recorder writer lock + ordinal | codex-rs/rollout/src/{recorder,writer_lock,ordinal}.rs | Codex_rollout_fs | 状态对比 | none known |
+| rollout reverse scanner + seekable reader | codex-rs/rollout/src/{reverse_jsonl_scanner,seekable_reader}.rs | Codex_rollout_fs | oracle 字节 | none known |
+| history guardian checkpoint envelope | codex-rs/history/src/guardian_history.rs | Codex_history + Codex_rollout_typed | golden 文件 | none known |
+| protocol parse_command + shell environment | codex-rs/protocol/src/{parse_command,shell_environment}.rs | Codex_approvals + Codex_protocol_extra | oracle 字节 | none known |
+| protocol network policy + request country | codex-rs/protocol/src/{network_policy,request_country}.rs | Codex_protocol_types | oracle 字节 | none known |
+| protocol hooks + guardian transcript | codex-rs/protocol/src/{hooks,guardian_transcript}.rs | Codex_event_payloads + longtail | oracle 字节 | none known |
+| app-server experimental derive | codex-rs/app-server-protocol (experimental_api) | Codex_protocol_r13_experimental | golden 文件 | none known |
+| generated python SDK model_dump | sdk/python (pydantic) | r15_longtail + generated_python | oracle 字节 | pydantic version |
+| zstd dictionary finalize + shrink | zstd dictBuilder COVER | r15_ryu_cover + r16_cover_zstd_live | oracle 字节 | trainer byte-identity not claimed |
+| idna domain_to_ascii checked | idna_adapter 1.2.1 / icu 2.2.0 | r16_bidi_contextj + r17_joining_full | oracle 字节 | bidi/Mc 15.0.0-derived |
+| serde strict derive edges | serde derive | semantics + rollout_typed | oracle 字节 | error columns modelled |
+
+Remaining long tail (honest list):
+- Actual execution of the now-1,513 registered tests,
+  goldens/precomputed/SDK/scan registry (72 surfaces)
+  against fixtures, oracle and spawn still deferred
+  (hard rule); bodies + accounting transcribed, oracle/
+  spawn injected, verdicts all not-run.
+- IDNA table version delta: bidi/Mc 15.0.0 derived,
+  mapping/NFC/joining 15.1.0, pinned idna_adapter 1.2.1 /
+  icu_normalizer 2.2.0 possibly newer.
+- Ryu literals audit vs crate constants, serde error
+  columns, pydantic truncation: modelled/registered,
+  not core-verified.
+- COVER trainer / zstd encoder byte-identity with
+  libzstd still not claimed (candidate order/price
+  cadence modelled).
+- ts_number retype transform not applied to
+  Codex_generated_schema (integrator-owned);
+  bwrap/seatbelt rendering stays sandbox track's.
+- Saturating-arithmetic width: OCaml 63-bit cap vs Rust
+  64-bit usize in r18 utils live (shape identical).
+None verified beyond compile sanity (hard rule until
+2026-12-24 07:36 CST).

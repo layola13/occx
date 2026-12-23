@@ -55,7 +55,11 @@
   codex_protocol_r17_joining_full
   codex_protocol_r17_ryu_literals
   codex_protocol_r17_zstd_optimal
-  codex_protocol_r17_scan_registry))
+  codex_protocol_r17_scan_registry
+  codex_protocol_r18_state_goldens
+  codex_protocol_r18_utils_live
+  codex_protocol_r18_utils_goldens
+  codex_protocol_r18_scan_registry))
 
 (executable
  (name codex_protocol_selfcheck)
