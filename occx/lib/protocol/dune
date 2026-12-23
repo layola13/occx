@@ -17,7 +17,8 @@
   codex_rollout_fs
   codex_state_migrations
   codex_state_db
-  codex_protocol_extra))
+  codex_protocol_extra
+  codex_protocol_semantics))
 
 (executable
  (name codex_protocol_selfcheck)

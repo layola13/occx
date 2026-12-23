@@ -670,3 +670,139 @@ PersistentCostBudget cost fields are Codex_json.json_number;
 retained next_revision minters must return response_item_id;
 read_rollout_prefix returns string option option (None =
 nonregular/missing representation upstream Option).
+
+## Round 5 (T2 protocol long tail, 2026-12-23; transcription only, hard rule)
+
+Protocol library 30,352 -> 34,064+ lines .ml (incl. new
+codex_protocol_semantics.ml, 3,300+ lines). `dune build -j 2
+occx/lib/protocol` OK incl. selfcheck executable (compile sanity
+only; not run, no network, no debugging). STUB markers: 0.
+
+Task areas cleared:
+- error classification full table: protocol/src/error.rs +
+  agent_error.rs typed end to end - CodexErrorDetails all 54
+  variants with Display wording verbatim, CodexErr wrapper
+  (subreason snake_case, RetryAfter deadline, agent context
+  first-wins), CodexErrKind analytics names incl. published
+  landlock rename, retry policy table (Never/ServerDirected/
+  Backoff/FallBackToHttp incl. runtime-auth-denial guard),
+  retry_delay with async-utils backoff (200ms doubling, jitter
+  injected) and Retry-After header parsing (delay seconds +
+  IMF-fixdate), to_codex_protocol_error, http_status_code_value,
+  to_error_event, UnexpectedResponseError display/body extraction
+  (1000-byte ellipsis truncation), UsageLimitReachedError full
+  plan/workspace/promo copy with local retry timestamp + day
+  suffix, EnvVarError, SandboxErr, get_error_message_ui with
+  truncate_middle_chars (2KiB, marker outside budget), auth
+  PlanType untagged Known/Unknown with hc/education aliases.
+- serde compatibility edges: strict derive semantics as helpers
+  (deny_unknown_fields first-unknown wording, duplicate field,
+  missing field, Option missing-vs-null-vs-wrong-type, default
+  null rejection, integer range/float-spelling rejection,
+  unknown-variant wording, serde(other), untagged order with
+  generic error, internally/externally tagged incl. unit-payload
+  and multi-key rejection, flatten last-wins BTreeMap order,
+  alias duplicate detection, skip_serializing_if predicates) +
+  concrete deny_unknown decoders (plan_tool, request_permissions,
+  environment plugin config, AsyncUserInputQuestion, mcp_policy
+  matchers). Wire fixes in existing codecs: CodexErrorInfo
+  unknown future tag/payload -> Other while known payloads stay
+  strict (u16 status, unit-variant payload rejection,
+  {"other":...} rejection, bare struct-variant tag rejection);
+  WebSearchAction missing type is an error, not Other.
+- redact precision: secrets/src/sanitizer.rs redact_secrets +
+  redact_command_history as hand scanners in upstream order
+  (bearer/AWS/OpenAI key/secret assignment; whole-command
+  triggers, URL userinfo, sk-/github_pat_/gh[pousr]_ with
+  escape-or-boundary prefix, assignment masked through end of
+  line), Unicode word boundary and (?i) Kelvin/long-s folding,
+  Unicode whitespace classes.
+- PathUri edges: utils/path-uri config_path.rs
+  (resolve_config_path(_uri), to_config_path_string,
+  validate_config_path(_text), validate_glob_directory - glob
+  metacharacters, Windows component colons, mixed home
+  separators, bare drive, NUL) + native_path_bytes.rs
+  (join_native_bytes non-UTF8 POSIX preservation,
+  join_native_no_dotdot parent-component rejection) + WHATWG
+  host rewriting (percent-decode, forbidden codepoints, IPv4
+  decimal/octal/hex with overflow and last-part limits, IPv6
+  canonical zero compression, domain punycode labels) wired as
+  path_uri_parse_strict over the base parser.
+- zstd codec semantics: frame/block/dictionary structure
+  validation (reserved descriptor bit now rejected in
+  Codex_rollout_fs, reserved block type, Block_Maximum_Size
+  min(window,128KiB), pledged-size mismatch, checksum length,
+  skippable frames, concatenated streams, dictionary-ID
+  requirement/mismatch, dictionary header magic), streaming
+  feed/finish boundary state, encoder header byte contract
+  (level 3, windowLog 21, pledged FCS, no checksum/dictionary),
+  skippable frame construction. Block entropy decoding stays
+  with the system zstd CLI child.
+- rollout compression/recovery edges: plain/compressed path
+  semantics verbatim (any .zst strip, rollout.jsonl.zst fallback,
+  parse_rollout_file_name), existing path regular-file-only
+  plain-before-compressed, Rust Lines semantics (empty lines
+  kept, CR stripped, invalid UTF-8 error), bounded reader is
+  decoded BYTES with FileTooLarge wording and custom-attachment
+  no-sibling-switch, NotFound representation-transition retries
+  (4 opens, 50ms), compress already-compressed skip + changed
+  recheck (len/mtime/perm/ctime) + access-metadata copy
+  (chown/chmod/mtime) + sync + noclobber hard-link publish,
+  materialize 0600 temp + metadata + sync + noclobber +
+  remove-source NotFound tolerance, worker outcome tags/ratio
+  basis points/stale-temp and run-marker decisions/stage tables.
+- SQLite backend semantics: SqliteConfig record (home/logs
+  home/enforcement, equality scope, with_state_home_from,
+  validate_log_dir sidecar conflicts, legacy logs path,
+  reclamation paths), journal policy selection, pool options
+  (read-write/read-only/in-memory/legacy-cleanup), after_connect
+  and initialize pragma scripts, busy retry loop, migration
+  plan (dirty-first, checksum, ignore_missing, 38->39 renumber)
+  and run_migrations rewritten as ONE BEGIN IMMEDIATE script
+  (renumber + pending + rows, .bail on so failure rolls back
+  whole; dirty refused before any side effect), quick_check
+  classification (corruption vs incomplete) + budget/progress
+  constants, private DB checks (0700 dir, 0600 files, nlink,
+  sidecars, noclobber create) + export/NFS policy wording, NFS
+  header WAL detection (bytes 18/19), migration lock constants,
+  prepare paths + failure wording, group_access_preserved,
+  RuntimeDbInitError wording, open decision (backup-and-rebuild
+  vs keep vs close-and-fail), is_nfs longest-mount resolution
+  with octal unescaping (precedence bug fixed),
+  sqlite_error_detail_is_lock verbatim, extended-code corruption/
+  busy classification, backup layout verbatim
+  (db-backups/sqlite-<secs>-<seq>/, blocking-home move, missing
+  files error). Guardian node-repl connector table exact
+  (mcp.rs is_node_repl_backed_*) replacing the name approximation.
+
+Reuse (iron rule): engine patterns only from ococ (sqlite3/zstd
+CLI child, hex-literal SQL, JSON source-text numbers, SHA-384);
+every codex-semantics surface re-transcribed from upstream; no
+dune dependency on ococ library. New module header notes why.
+
+Remaining long tail (not STUB-marked, honest list):
+- permissions Windows convention/glob + enforcement projection
+  (bwrap/seatbelt plans) + symlink canonicalization depth.
+- compression true async concurrency (sequential batches of the
+  same outcomes); zstd block entropy decode via CLI child;
+  dictionary entropy-table (FSE/Huffman) parsing not transcribed.
+- IDNA UTS46 mapping/validity tables beyond case fold + punycode;
+  Retry-After RFC 850/asctime date forms (IMF-fixdate only).
+- redact Unicode word-char table is range-approximated outside
+  the tested boundary cases; URL scheme \w is ASCII-scoped.
+- SQLite execution_time in _sqlx_migrations stays 0 (sqlx writes
+  elapsed ns); quick_check progress-handler budget is a constant
+  table, the CLI child cannot interrupt mid-check; macOS ACL and
+  Windows private-directory guards are predicate-only on Linux.
+- Op CodexResult still carries wording as string in
+  codex_protocol_types; the typed CodexErr now exists in
+  codex_protocol_semantics for the integrator to rewire.
+None verified beyond compile sanity (hard rule until
+2026-12-24 07:36 CST). Integrator follow-ups:
+read_bounded_rollout_lines second argument is now max BYTES
+(was max lines; no in-repo callers); backup_runtime_db_for_
+fresh_start returns (runtime_db_backup list, string) result
+(no in-repo callers); split_lines now keeps empty lines and
+returns [] on invalid UTF-8 (split_lines_result carries the
+error); compress_rollout_file on an existing .zst returns it
+unchanged instead of overwriting.

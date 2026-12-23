@@ -305,7 +305,8 @@ let web_search_action_of_json j =
   | Some "open_page" -> Ok (Web_open_page { url = J.opt_string j "url" })
   | Some "find_in_page" ->
       Ok (Web_find_in_page { url = J.opt_string j "url"; pattern = J.opt_string j "pattern" })
-  | _ -> Ok Web_other
+  | Some _unknown_future_tag -> Ok Web_other
+  | None -> Error "web_search_action: missing field `type`"
 
 (* FunctionCallOutputContentItem + FunctionCallOutputPayload (models.rs).
    Wire: output is a plain string or an array of content items;

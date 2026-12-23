@@ -1253,14 +1253,57 @@ let guardian_allows_initial_cua_call p =
   | Some b -> b
   | None -> p.gp_computer_use = Some Guardian_adaptive
 
-(* GuardianScope::for_tool / for_multi_agent_tool (guardian.rs);
-   is_node_repl_backed_* from mcp.rs approximated by name check here,
-   full connector table in Codex_protocol_extra. *)
+(* mcp.rs is_node_repl_backed_* verbatim: server node_repl|cua_repl;
+   connector codex_apps+connector_openai_browser; an explicit
+   namespace wins over the flat name, mcp__ prefix and one trailing
+   __ are stripped exactly once. *)
+let is_node_repl_backed_server server =
+  server = "node_repl" || server = "cua_repl"
+
+let is_node_repl_backed_connector ~server ~connector_id =
+  is_node_repl_backed_server server
+  || (server = "codex_apps" && connector_id = Some "connector_openai_browser")
+
+let is_node_repl_backed_tool ~name ~namespace =
+  let strip_prefix prefix s =
+    let n = String.length prefix in
+    if String.length s >= n && String.sub s 0 n = prefix then
+      String.sub s n (String.length s - n)
+    else s
+  in
+  match namespace with
+  | Some ns ->
+      let ns = strip_prefix "mcp__" ns in
+      let ns =
+        if
+          String.length ns >= 2
+          && String.sub ns (String.length ns - 2) 2 = "__"
+        then String.sub ns 0 (String.length ns - 2)
+        else ns
+      in
+      is_node_repl_backed_server ns
+  | None -> (
+      let name = strip_prefix "mcp__" name in
+      let rec find_double i =
+        if i + 1 >= String.length name then None
+        else if name.[i] = '_' && name.[i + 1] = '_' then Some i
+        else find_double (i + 1)
+      in
+      match find_double 0 with
+      | Some i -> is_node_repl_backed_server (String.sub name 0 i)
+      | None -> false)
+
+let guardian_scope_for_mcp_connector ~server ~connector_id =
+  if is_node_repl_backed_connector ~server ~connector_id then
+    Scope_computer_use
+  else Scope_mcp
+
+(* GuardianScope::for_tool / for_multi_agent_tool (guardian.rs) *)
 let guardian_scope_for_tool ~namespace ~name =
   let is_default_ns =
     match namespace with None -> true | Some "functions" -> true | _ -> false
   in
-  if name = "node_repl" || name = "js" then Some Scope_computer_use
+  if is_node_repl_backed_tool ~name ~namespace then Some Scope_computer_use
   else if (match namespace with
            | Some ns -> String.length ns >= 5 && String.sub ns 0 5 = "mcp__"
            | None -> false)

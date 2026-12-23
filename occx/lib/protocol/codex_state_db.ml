@@ -150,8 +150,8 @@ let sqlite_error_is_busy message =
 
 let pragma_sql_for ~busy_timeout_ms ~synchronous =
   Printf.sprintf
-    ".output /dev/null\nPRAGMA busy_timeout=%d; PRAGMA foreign_keys=ON; \
-     PRAGMA synchronous=%s;\n.output stdout\n"
+    ".bail on\n.output /dev/null\nPRAGMA busy_timeout=%d; \
+     PRAGMA foreign_keys=ON; PRAGMA synchronous=%s;\n.output stdout\n"
     busy_timeout_ms synchronous
 
 (* Per-path journal mode cache: the CLI-child engine opens a fresh
@@ -453,64 +453,82 @@ let run_migrations db_path kind =
                 | _ -> None)
               applied_rows
           in
-          (* recency renumber: state DB recorded 39's checksum at 38 *)
-          let applied =
-            if kind = Db_state && not (List.mem_assoc 39 applied) then
-              match
-                ( List.assoc_opt 38 applied,
-                  List.find_opt
-                    (fun (m : M.migration) -> m.version = 39)
-                    M.state_migrations )
-              with
-              | Some chk, Some m39
-                when migration_checksum_matches m39 chk ->
-                  ignore
-                    (exec_sql db_path
-                       (Printf.sprintf
+          (* sqlite.rs migrate(): version checks and changes share
+             ONE transaction, retried on busy from a fresh snapshot.
+             The CLI-child engine expresses that as one script:
+             BEGIN IMMEDIATE; renumber; every pending migration with
+             its _sqlx_migrations row; COMMIT. With .bail on, any
+             failure exits the child and SQLite rolls the whole
+             transaction back - no half-migrated schema, and a
+             current schema needs only the read above. *)
+          match dirty with
+          | Some v ->
+              Error
+                (Printf.sprintf
+                   "migration %d was previously applied but has not finished"
+                   v)
+          | None -> (
+              let renumber_sql, applied =
+                if kind = Db_state && not (List.mem_assoc 39 applied) then
+                  match
+                    ( List.assoc_opt 38 applied,
+                      List.find_opt
+                        (fun (m : M.migration) -> m.version = 39)
+                        M.state_migrations )
+                  with
+                  | Some chk, Some m39
+                    when migration_checksum_matches m39 chk ->
+                      ( Printf.sprintf
                           "UPDATE _sqlx_migrations SET version=39, \
-                           description=%s WHERE version=38;"
-                          (sql_text m39.description)));
-                  (39, chk) :: List.remove_assoc 38 applied
-              | _ -> applied
-            else applied
-          in
-          let rec go = function
-            | [] -> Ok ()
-            | (m : M.migration) :: rest -> (
-                match List.assoc_opt m.version applied with
-                | Some chk when not (migration_checksum_matches m chk) ->
-                    (* sqlx MigrateError::VersionMismatch wording *)
-                    Error
-                      (Printf.sprintf
-                         "migration %d was previously applied but has been modified"
-                         m.version)
-                | Some _ -> go rest
-                | None ->
-                    let script =
-                      Printf.sprintf
-                        "BEGIN;\n%s\nINSERT INTO _sqlx_migrations \
-                         (version, description, success, checksum, \
-                         execution_time) VALUES (%d, %s, 1, x'%s', 0);\n\
-                         COMMIT;"
-                        m.sql m.version (sql_text m.description)
-                        m.checksum_hex
-                    in
-                    (match exec_sql db_path script with
-                     | Ok _ -> go rest
-                     | Error e ->
-                         ignore (exec_sql db_path "ROLLBACK;");
-                         Error
-                           (Printf.sprintf "migration %d (%s) failed: %s"
-                              m.version m.description e)))
-          in
-          (match dirty with
-           | Some v ->
-               Error
-                 (Printf.sprintf
-                    "migration %d was previously applied but has not finished"
-                    v)
-           | None -> go (db_migrations kind)))
-
+                           description=%s WHERE version=38;\n"
+                          (sql_text m39.description),
+                        (39, chk) :: List.remove_assoc 38 applied )
+                  | _ -> ("", applied)
+                else ("", applied)
+              in
+              let rec plan pending = function
+                | [] -> Ok (List.rev pending)
+                | (m : M.migration) :: rest -> (
+                    match List.assoc_opt m.version applied with
+                    | Some chk when not (migration_checksum_matches m chk) ->
+                        Error
+                          (Printf.sprintf
+                             "migration %d was previously applied but has been modified"
+                             m.version)
+                    | Some _ -> plan pending rest
+                    | None -> plan (m :: pending) rest)
+              in
+              match plan [] (db_migrations kind) with
+              | Error e -> Error e
+              | Ok [] when renumber_sql = "" -> Ok ()
+              | Ok pending ->
+                  let script =
+                    "BEGIN IMMEDIATE;\n" ^ renumber_sql
+                    ^ String.concat ""
+                        (List.map
+                           (fun (m : M.migration) ->
+                             Printf.sprintf
+                               "%s\nINSERT INTO _sqlx_migrations \
+                                (version, description, success, checksum, \
+                                execution_time) VALUES (%d, %s, 1, x'%s', 0);\n"
+                               m.sql m.version (sql_text m.description)
+                               m.checksum_hex)
+                           pending)
+                    ^ "COMMIT;\n"
+                  in
+                  (match exec_sql db_path script with
+                   | Ok _ -> Ok ()
+                   | Error e ->
+                       let versions =
+                         String.concat ","
+                           (List.map
+                              (fun (m : M.migration) ->
+                                string_of_int m.version)
+                              pending)
+                       in
+                       Error
+                         (Printf.sprintf "migration(s) %s failed: %s" versions
+                            e))))
 (* init / try_init (rollout/src/state_db.rs) *)
 let init_db ~codex_home kind =
   let path = db_path ~codex_home kind in
@@ -3471,30 +3489,75 @@ let set_thread_read_receipt ~codex_home ~thread_id ~first_unread_turn
 
 (* ---- nfs_migration.rs / recovery.rs / reclamation.rs ---- *)
 let is_nfs_path path =
-  (* Linux: statfs type NFS_SUPER_MAGIC 0x6969 via /proc/mounts match *)
+  (* Linux file-system is_nfs: statfs NFS_SUPER_MAGIC 0x6969. The
+     CLI-child engine has no statfs binding, so resolve through
+     /proc/mounts: the longest matching mount point wins (a local
+     bind mount under an NFS tree is not NFS), mount fields are
+     octal-escaped (\040 space etc.), and a relative path is
+     resolved against the cwd first. *)
   try
-    let mounts =
-      let ic = open_in "/proc/mounts" in
-      let rec read acc =
-        match input_line ic with
-        | line -> read (line :: acc)
-        | exception End_of_file ->
-            close_in ic;
-            acc
-      in
-      read []
+    let abs_path =
+      if Filename.is_relative path then Filename.concat (Sys.getcwd ()) path
+      else path
     in
-    List.exists
-      (fun line ->
-        match String.split_on_char ' ' line with
-        | _ :: mount_point :: fs_type :: _ ->
-            fs_type = "nfs" || fs_type = "nfs4"
-            && (path = mount_point
-                || (String.length path > String.length mount_point
-                    && String.sub path 0 (String.length mount_point + 1)
-                       = mount_point ^ "/"))
-        | _ -> false)
-      mounts
+    let unescape field =
+      let buf = Buffer.create (String.length field) in
+      let rec go i =
+        if i < String.length field then begin
+          if
+            field.[i] = '\\' && i + 3 < String.length field
+            && field.[i + 1] >= '0' && field.[i + 1] <= '7'
+          then begin
+            let code =
+              ((Char.code field.[i + 1] - 48) * 64)
+              + ((Char.code field.[i + 2] - 48) * 8)
+              + (Char.code field.[i + 3] - 48)
+            in
+            Buffer.add_char buf (Char.chr code);
+            go (i + 4)
+          end
+          else begin
+            Buffer.add_char buf field.[i];
+            go (i + 1)
+          end
+        end
+      in
+      go 0;
+      Buffer.contents buf
+    in
+    let ic = open_in "/proc/mounts" in
+    let rec read acc =
+      match input_line ic with
+      | line -> read (line :: acc)
+      | exception End_of_file ->
+          close_in ic;
+          acc
+    in
+    let mounts = read [] in
+    let best =
+      List.fold_left
+        (fun best line ->
+          match String.split_on_char ' ' line with
+          | _ :: mount_point :: fs_type :: _ ->
+              let mount_point = unescape mount_point in
+              let covers =
+                abs_path = mount_point
+                || mount_point = "/"
+                || (String.length abs_path > String.length mount_point
+                    && String.sub abs_path 0 (String.length mount_point + 1)
+                       = mount_point ^ "/")
+              in
+              if not covers then best
+              else
+                (match best with
+                 | Some (len, _) when len >= String.length mount_point -> best
+                 | _ -> Some (String.length mount_point, fs_type))
+          | _ -> best)
+        None mounts
+    in
+    match best with
+    | Some (_, fs_type) -> fs_type = "nfs" || fs_type = "nfs4"
+    | None -> false
   with Sys_error _ -> false
 
 let nfs_db_needs_migration source =
@@ -3533,31 +3596,119 @@ let is_sqlite_corruption_error message =
   || contains "file is not a database"
   || contains "database is corrupted"
 
+(* runtime/recovery.rs sqlite_error_detail_is_lock, verbatim *)
 let sqlite_error_detail_is_lock detail =
   let lower = String.lowercase_ascii detail in
-  String.length lower >= 6
-  && (let rec go i =
-        i + 6 <= String.length lower
-        && (String.sub lower i 6 = "locked" || go (i + 1))
-      in
-      go 0)
+  let contains needle =
+    let ln = String.length needle and ls = String.length lower in
+    let rec go i =
+      i + ln <= ls && (String.sub lower i ln = needle || go (i + 1))
+    in
+    go 0
+  in
+  contains "database is locked" || contains "database is busy"
 
-let backup_runtime_db_for_fresh_start db_path =
-  if not (Sys.file_exists db_path) then Ok None
-  else
-    let backup =
-      Printf.sprintf "%s.corrupt-%Ld.bak" db_path (now_secs ())
+(* Extended result codes: primary code is the low byte.
+   SQLITE_CORRUPT=11, SQLITE_NOTADB=26 (recovery.rs corruption);
+   SQLITE_BUSY=5 family is enumerated in busy_retry (261/517/773),
+   not every code with primary 5. *)
+let sqlite_extended_code_is_corruption code =
+  let primary = code land 0xFF in
+  primary = 11 || primary = 26
+
+let sqlite_extended_code_is_busy code = List.mem code sqlite_busy_codes
+
+(* runtime/recovery.rs backup_runtime_db_for_fresh_start:
+   <home>/db-backups/sqlite-<unix_secs>-<seq>/ holding the db and
+   its -wal/-shm sidecars under their original names; a blocking
+   non-directory sqlite_home is moved to
+   <parent>/<name>.db-backups/sqlite-<secs>-<seq>/<name> and the
+   home recreated; no files found is an error, never a silent
+   fresh start over a missing database. *)
+let db_backup_dir_name = "db-backups"
+
+type runtime_db_backup = { rdb_original_path : string; rdb_backup_path : string }
+
+let create_unique_backup_dir backup_parent =
+  R.mkdir_p backup_parent;
+  let timestamp = now_secs () in
+  let rec go sequence =
+    let dir =
+      Filename.concat backup_parent
+        (Printf.sprintf "sqlite-%Ld-%d" timestamp sequence)
     in
     try
-      Sys.rename db_path backup;
-      List.iter
-        (fun suffix ->
-          let sidecar = db_path ^ suffix in
-          if Sys.file_exists sidecar then
-            Sys.rename sidecar (backup ^ suffix))
-        [ "-wal"; "-shm" ];
-      Ok (Some backup)
-    with Sys_error msg -> Error msg
+      Unix.mkdir dir 0o755;
+      Ok dir
+    with Unix.Unix_error (Unix.EEXIST, _, _) -> go (sequence + 1)
+  in
+  go 0
+
+let backup_runtime_db_for_fresh_start db_path =
+  let home = Filename.dirname db_path in
+  if home = "" || home = "." && not (String.contains db_path '/') then
+    Error
+      (Printf.sprintf "database path does not have a parent directory: %s"
+         db_path)
+  else
+    try
+      let home_is_dir =
+        try (Unix.stat home).Unix.st_kind = Unix.S_DIR
+        with Unix.Unix_error (Unix.ENOENT, _, _) ->
+          R.mkdir_p home;
+          raise
+            (Failure
+               (Printf.sprintf
+                  "no Codex runtime database files were found to back up for %s"
+                  db_path))
+      in
+      if home_is_dir then begin
+        match
+          create_unique_backup_dir (Filename.concat home db_backup_dir_name)
+        with
+        | Error e -> Error e
+        | Ok backup_dir ->
+            let backups =
+              List.filter_map
+                (fun path ->
+                  if Sys.file_exists path then begin
+                    let backup_path =
+                      Filename.concat backup_dir (Filename.basename path)
+                    in
+                    Sys.rename path backup_path;
+                    Some
+                      { rdb_original_path = path; rdb_backup_path = backup_path }
+                  end
+                  else None)
+                [ db_path; db_path ^ "-wal"; db_path ^ "-shm" ]
+            in
+            if backups = [] then begin
+              (try Unix.rmdir backup_dir with _ -> ());
+              Error "no Codex runtime database files were found to back up"
+            end
+            else Ok backups
+      end
+      else begin
+        (* sqlite_home itself is a file blocking the directory *)
+        let parent = Filename.dirname home in
+        let backup_parent =
+          Filename.concat parent
+            (Filename.basename home ^ "." ^ db_backup_dir_name)
+        in
+        match create_unique_backup_dir backup_parent with
+        | Error e -> Error e
+        | Ok backup_dir ->
+            let backup_path =
+              Filename.concat backup_dir (Filename.basename home)
+            in
+            Sys.rename home backup_path;
+            R.mkdir_p home;
+            Ok [ { rdb_original_path = home; rdb_backup_path = backup_path } ]
+      end
+    with
+    | Failure msg -> Error msg
+    | Sys_error msg -> Error msg
+    | Unix.Unix_error (e, _, _) -> Error (Unix.error_message e)
 
 (* reclamation: incremental_vacuum in bounded batches when free bytes
    exceed MIN_FREE_BYTES=64MiB, reserve 16MiB (reclamation.rs). *)
@@ -3776,8 +3927,13 @@ let sqlite_quick_check_once db_path =
       (match identity with
        | Some id -> Hashtbl.replace quick_check_attempted id ()
        | None -> ());
+      (* validation.rs: "ok" = Complete, any other row = corrupted,
+         a corruption error = corrupted, every other error (budget
+         timeout, lock) = Incomplete, never a startup failure. *)
       (match query db_path [ "quick_check" ] "FROM pragma_quick_check(1)" with
-       | Error e -> Error e
        | Ok [ [ Some "ok" ] ] -> Ok Quick_complete
        | Ok [] -> Ok Quick_incomplete
-       | Ok _ -> Ok Quick_corrupted_needs_fixed)
+       | Ok _ -> Ok Quick_corrupted_needs_fixed
+       | Error e when is_sqlite_corruption_error e ->
+           Ok Quick_corrupted_needs_fixed
+       | Error _ -> Ok Quick_incomplete)

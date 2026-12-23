@@ -334,17 +334,42 @@ let codex_error_info_of_json = function
       | "sandbox_error" -> Ok Err_sandbox_error
       | "thread_rollback_failed" -> Ok Err_thread_rollback_failed
       | "other" -> Ok Err_other
-      | other -> Error (Printf.sprintf "unknown codex_error_info variant: %s" other))
+      (* codex_error_info.rs: serde(other) - an unknown future tag
+         decodes as Other so enclosing records stay readable. A known
+         struct-variant tag spelled as a bare string is NOT unknown:
+         the wire enum rejects it (invalid type: unit variant). *)
+      | "http_connection_failed" | "response_stream_connection_failed"
+      | "response_stream_disconnected" | "response_too_many_failed_attempts"
+      | "active_turn_not_steerable" ->
+          Error "codex_error_info: struct variant requires an object payload"
+      | _unknown_future_tag -> Ok Err_other)
   | J.Object [ (tag, body) ] -> (
-      let code = J.opt_int64 body "http_status_code" in
+      (* Known payloads stay strict: http_status_code must be null or
+         a u16 when present (missing Option field = None); unknown
+         fields inside the payload are ignored (no deny_unknown). *)
+      let code_result =
+        match J.find "http_status_code" body with
+        | None | Some J.Null -> Ok None
+        | Some v -> (
+            match J.as_int64 v with
+            | Some i when i >= 0L && i <= 65535L -> Ok (Some i)
+            | _ -> Error "codex_error_info: http_status_code must be a u16 or null")
+      in
+      let with_code make =
+        match code_result with Ok code -> Ok (make code) | Error e -> Error e
+      in
       match tag with
-      | "http_connection_failed" -> Ok (Err_http_connection_failed { http_status_code = code })
+      | "http_connection_failed" ->
+          with_code (fun code -> Err_http_connection_failed { http_status_code = code })
       | "response_stream_connection_failed" ->
-          Ok (Err_response_stream_connection_failed { http_status_code = code })
+          with_code (fun code ->
+              Err_response_stream_connection_failed { http_status_code = code })
       | "response_stream_disconnected" ->
-          Ok (Err_response_stream_disconnected { http_status_code = code })
+          with_code (fun code ->
+              Err_response_stream_disconnected { http_status_code = code })
       | "response_too_many_failed_attempts" ->
-          Ok (Err_response_too_many_failed_attempts { http_status_code = code })
+          with_code (fun code ->
+              Err_response_too_many_failed_attempts { http_status_code = code })
       | "active_turn_not_steerable" -> (
           match
             Option.bind (J.opt_string body "turn_kind")
@@ -352,7 +377,21 @@ let codex_error_info_of_json = function
           with
           | Some turn_kind -> Ok (Err_active_turn_not_steerable { turn_kind })
           | None -> Error "codex_error_info: bad turn_kind")
-      | other -> Error (Printf.sprintf "unknown codex_error_info variant: %s" other))
+      (* {"other": payload} is rejected upstream (the probe excludes
+         "other" and the unit variant rejects a payload); a unit
+         variant with a payload is likewise invalid. Only a truly
+         unknown single-key tag drops its payload into Other. *)
+      | "other" | "context_window_exceeded" | "session_budget_exceeded"
+      | "usage_limit_exceeded" | "api_key_spend_limit_exceeded"
+      | "project_spend_limit_exceeded" | "organization_spend_limit_exceeded"
+      | "gateway_spend_limit_exceeded" | "rate_limit_exceeded"
+      | "flex_unavailable" | "server_overloaded" | "model_not_found"
+      | "policy_capacity_unavailable" | "inference_hook_denied" | "cyber_policy"
+      | "bio_policy" | "misalignment_policy_violation" | "too_many_denials"
+      | "internal_server_error" | "unauthorized" | "bad_request"
+      | "invalid_prompt" | "sandbox_error" | "thread_rollback_failed" ->
+          Error "codex_error_info: unit variant must not carry a payload"
+      | _unknown_future_tag -> Ok Err_other)
   | _ -> Error "codex_error_info: expected string or single-key object"
 
 let codex_error_info_is_usage_limit = function

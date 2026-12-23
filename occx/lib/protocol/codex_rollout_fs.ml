@@ -42,25 +42,55 @@ let compression_trigger_tag = function
   | Trigger_manual -> "manual"
 
 let is_compressed_path p =
-  Filename.check_suffix p ".jsonl.zst"
+  (* compression.rs path::is_compressed_rollout_path: file *name*
+     ends with .jsonl.zst (a directory component never counts). *)
+  Filename.check_suffix (Filename.basename p) ".jsonl.zst"
 
 let compressed_rollout_path p =
-  if is_compressed_path p then p else p ^ compressed_suffix
+  (* path::compressed_rollout_path: append .zst to the file name;
+     a path with no file name falls back to rollout.jsonl.zst. *)
+  if is_compressed_path p then p
+  else if Filename.basename p = "" || Filename.basename p = "." then
+    Filename.concat (Filename.dirname p) "rollout.jsonl.zst"
+  else p ^ compressed_suffix
 
 let plain_rollout_path p =
-  if is_compressed_path p then
-    String.sub p 0 (String.length p - String.length compressed_suffix)
+  (* path::plain_rollout_path strips one .zst suffix from the file
+     name regardless of .jsonl (custom attachments included). *)
+  let name = Filename.basename p in
+  if Filename.check_suffix name compressed_suffix then
+    Filename.concat (Filename.dirname p)
+      (String.sub name 0 (String.length name - String.length compressed_suffix))
   else p
+
+(* file_name::parse_rollout_file_name *)
+let parse_rollout_file_name name =
+  let plain =
+    if Filename.check_suffix name compressed_suffix then
+      String.sub name 0 (String.length name - String.length compressed_suffix)
+    else name
+  in
+  if
+    String.length plain >= 8
+    && String.sub plain 0 8 = "rollout-"
+    && Filename.check_suffix plain ".jsonl"
+  then Some plain
+  else None
 
 let file_exists p = try Sys.file_exists p with _ -> false
 
 (* existing_rollout_path: plain wins, else compressed sibling *)
 let existing_rollout_path p =
+  (* path_metadata.rs: plain before compressed, regular files only;
+     a directory at the plain path does not hide the .zst sibling. *)
+  let regular q =
+    try (Unix.stat q).Unix.st_kind = Unix.S_REG with _ -> false
+  in
   let plain = plain_rollout_path p in
-  if file_exists plain then Some plain
+  if regular plain then Some plain
   else
     let comp = compressed_rollout_path plain in
-    if file_exists comp then Some comp else None
+    if regular comp then Some comp else None
 
 (* ---- subprocess helper (ococ sqlite_store CLI-child pattern) ----
    stdin/stdout/stderr go through temp files, never pipes: writing a
@@ -169,31 +199,121 @@ let write_file_bytes path data =
   output_string oc data;
   close_out oc
 
+(* Rust io::Lines: split on \n, strip a trailing \r, keep empty
+   lines, a final unterminated line still counts, and invalid UTF-8
+   is an error (InvalidData "stream did not contain valid UTF-8"),
+   never lossy. Returns lines or the io error wording. *)
+let split_lines_result s =
+  let valid_utf8 =
+    let n = String.length s in
+    let rec go i =
+      if i >= n then true
+      else
+        let b = Char.code s.[i] in
+        let len, min_cp =
+          if b < 0x80 then (1, 0)
+          else if b >= 0xC2 && b <= 0xDF then (2, 0x80)
+          else if b >= 0xE0 && b <= 0xEF then (3, 0x800)
+          else if b >= 0xF0 && b <= 0xF4 then (4, 0x10000)
+          else (0, 0)
+        in
+        if len = 0 || i + len > n then false
+        else begin
+          let cp = ref (b land (0x7F lsr len)) in
+          let ok = ref true in
+          for k = 1 to len - 1 do
+            let cb = Char.code s.[i + k] in
+            if cb land 0xC0 <> 0x80 then ok := false;
+            cp := (!cp lsl 6) lor (cb land 0x3F)
+          done;
+          !ok && !cp >= min_cp && !cp <= 0x10FFFF
+          && not (!cp >= 0xD800 && !cp <= 0xDFFF)
+          && go (i + len)
+        end
+    in
+    go 0
+  in
+  if not valid_utf8 then Error "stream did not contain valid UTF-8"
+  else if s = "" then Ok []
+  else begin
+    let parts = String.split_on_char '\n' s in
+    let parts =
+      match List.rev parts with
+      | "" :: rest when s.[String.length s - 1] = '\n' -> List.rev rest
+      | _ -> parts
+    in
+    Ok
+      (List.map
+         (fun l ->
+           let n = String.length l in
+           if n > 0 && l.[n - 1] = '\r' then String.sub l 0 (n - 1) else l)
+         parts)
+  end
+
 let split_lines s =
-  String.split_on_char '\n' s |> List.filter (fun l -> String.trim l <> "")
+  match split_lines_result s with Ok lines -> lines | Error _ -> []
 
-(* read_rollout_lines / open_rollout_line_reader: transparent plain/zst *)
-let read_rollout_lines path =
-  match existing_rollout_path path with
-  | None -> Error ("rollout not found: " ^ path)
-  | Some p ->
-      let data = read_file_bytes p in
-      if is_compressed_path p then
-        match zstd_decompress data with
-        | Ok plain -> Ok (split_lines plain)
-        | Error e -> Error e
-      else Ok (split_lines data)
+(* read_rollout_lines / open_rollout_line_reader: transparent
+   plain/zst. NotFound during a representation transition retries
+   resolution MAX_NOT_FOUND_RETRIES times, 50ms apart, then one
+   final attempt (compression.rs open_line_reader: 4 opens total).
+   Only canonical rollouts (rollout_id_from_path) may switch
+   representations under a byte bound; a custom attachment names
+   exactly one file (reader::open_once). *)
+let rollout_id_from_path path =
+  match parse_rollout_file_name (Filename.basename path) with
+  | None -> None
+  | Some name ->
+      (* rollout-<timestamp>-<uuid>.jsonl: id is the trailing UUID *)
+      let stem = String.sub name 0 (String.length name - 6) in
+      let n = String.length stem in
+      if n >= 36 then Some (String.sub stem (n - 36) 36) else None
 
-let read_bounded_rollout_lines path max_lines =
-  match read_rollout_lines path with
+let read_decoded_rollout_bytes ?max_bytes path =
+  let resolve () =
+    match max_bytes with
+    | Some _ when rollout_id_from_path path = None ->
+        if file_exists path then Some path else None
+    | _ -> existing_rollout_path path
+  in
+  let rec attempt retries_left =
+    match resolve () with
+    | Some p -> (
+        try
+          let data = read_file_bytes p in
+          if is_compressed_path p then zstd_decompress data else Ok data
+        with Sys_error msg -> Error msg)
+    | None ->
+        if retries_left > 0 then begin
+          Unix.sleepf
+            (float_of_int open_rollout_line_reader_retry_delay_ms /. 1000.0);
+          attempt (retries_left - 1)
+        end
+        else Error ("rollout not found: " ^ path)
+  in
+  match attempt max_not_found_retries with
   | Error e -> Error e
-  | Ok lines ->
-      let rec take n = function
-        | [] -> []
-        | _ when n <= 0 -> []
-        | x :: xs -> x :: take (n - 1) xs
-      in
-      Ok (take max_lines lines)
+  | Ok data -> (
+      match max_bytes with
+      | Some bound when String.length data > bound ->
+          (* LimitedRead: every byte in budget is yielded first; the
+             FileTooLarge error surfaces only when probing past it,
+             even if the last record has no newline. The line reader
+             therefore errors instead of returning a truncated tail. *)
+          Error "decoded rollout exceeds the size limit"
+      | _ -> Ok data)
+
+let read_rollout_lines path =
+  match read_decoded_rollout_bytes path with
+  | Error e -> Error e
+  | Ok data -> split_lines_result data
+
+(* read_bounded_rollout_lines: bound is decoded BYTES including
+   delimiters, not lines (blocking_reader.rs). *)
+let read_bounded_rollout_lines path max_bytes =
+  match read_decoded_rollout_bytes ~max_bytes path with
+  | Error e -> Error e
+  | Ok data -> split_lines_result data
 
 (* Atomic replace via temp file in the same directory + rename, so a
    crash mid-compress/materialize never leaves a torn rollout at the
@@ -223,28 +343,134 @@ let preserve_mtime src dst =
     Unix.utimes dst st.Unix.st_atime st.Unix.st_mtime
   with _ -> ()
 
+(* compression/access_metadata.rs copy (Unix): ownership first
+   (chown can clear mode bits), then permissions, then mtime only
+   (atime is not copied). Failure aborts publication; the source
+   stays intact. macOS ACL replacement is not applicable on Linux. *)
+let copy_access_metadata src dst =
+  try
+    let st = Unix.stat src in
+    let dst_st = Unix.stat dst in
+    if (dst_st.Unix.st_uid, dst_st.Unix.st_gid) <> (st.Unix.st_uid, st.Unix.st_gid)
+    then Unix.chown dst st.Unix.st_uid st.Unix.st_gid;
+    Unix.chmod dst st.Unix.st_perm;
+    Unix.utimes dst (Unix.stat dst).Unix.st_atime st.Unix.st_mtime;
+    Ok ()
+  with Unix.Unix_error (e, _, _) -> Error (Unix.error_message e)
+
+(* persist_temp_file_noclobber: hard-link publish, AlreadyExists is
+   success (another representation won), rename fallback. *)
+let persist_noclobber tmp dest =
+  try
+    Unix.link tmp dest;
+    (try Sys.remove tmp with _ -> ());
+    Ok `Published
+  with
+  | Unix.Unix_error (Unix.EEXIST, _, _) ->
+      (try Sys.remove tmp with _ -> ());
+      Ok `Already_exists
+  | Unix.Unix_error _ -> (
+      try
+        if file_exists dest then begin
+          (try Sys.remove tmp with _ -> ());
+          Ok `Already_exists
+        end
+        else begin
+          Unix.rename tmp dest;
+          Ok `Published
+        end
+      with Unix.Unix_error (e, _, _) -> Error (Unix.error_message e))
+
+let sync_file path =
+  let fd = Unix.openfile path [ Unix.O_RDONLY ] 0 in
+  Fun.protect ~finally:(fun () -> Unix.close fd) (fun () -> Unix.fsync fd)
+
+(* FileState (worker): len + mtime + permissions + ctime; ownership
+   or ACL edits change ctime even when the rest is unchanged. *)
+type rollout_file_state = {
+  rfs_len : int;
+  rfs_mtime : float;
+  rfs_perm : int;
+  rfs_ctime : float;
+}
+
+let rollout_file_state path =
+  try
+    let st = Unix.stat path in
+    if st.Unix.st_kind <> Unix.S_REG then None
+    else
+      Some
+        {
+          rfs_len = st.Unix.st_size;
+          rfs_mtime = st.Unix.st_mtime;
+          rfs_perm = st.Unix.st_perm;
+          rfs_ctime = st.Unix.st_ctime;
+        }
+  with _ -> None
+
+let same_rollout_file_state path expected =
+  match rollout_file_state path with
+  | None -> false
+  | Some st -> st = expected
+
+let is_cold_rollout ~now mtime =
+  now -. mtime >= float_of_int min_rollout_age_secs
+
 (* compress one rollout file in place: encode, verify by decoding and
    byte-comparing (compression.rs verify_zstd), atomically persist
    .zst, then remove plain. Plain is removed only after the .zst is
    durable at its final name. *)
 let compress_rollout_file path =
   let plain = plain_rollout_path path in
+  let dest = compressed_rollout_path plain in
   if not (file_exists plain) then Error ("rollout not found: " ^ plain)
+  else if file_exists dest then
+    (* SkippedAlreadyCompressed: never clobber an existing .zst *)
+    Ok dest
   else
-    let original = read_file_bytes plain in
-    match zstd_compress original with
-    | Error e -> Error e
-    | Ok comp -> (
-        match zstd_decompress comp with
-        | Error e -> Error ("zstd verify failed: " ^ e)
-        | Ok roundtrip when roundtrip <> original ->
-            Error "zstd verify failed: decoded bytes differ from rollout"
-        | Ok _ ->
-            let dest = compressed_rollout_path plain in
-            write_file_bytes_atomic dest comp;
-            preserve_mtime plain dest;
-            Sys.remove plain;
-            Ok dest)
+    match rollout_file_state plain with
+    | None -> Error ("rollout not found: " ^ plain)
+    | Some before -> (
+        let original = read_file_bytes plain in
+        match zstd_compress original with
+        | Error e -> Error e
+        | Ok comp -> (
+            match zstd_decompress comp with
+            | Error e -> Error ("zstd verify failed: " ^ e)
+            | Ok roundtrip when roundtrip <> original ->
+                Error "zstd verify failed: decoded bytes differ from rollout"
+            | Ok _ ->
+                if not (same_rollout_file_state plain before) then
+                  Error "rollout changed during compression"
+                else begin
+                  let dir = Filename.dirname dest in
+                  R.mkdir_p dir;
+                  let tmp, oc =
+                    Filename.open_temp_file ~mode:[ Open_binary ]
+                      ~temp_dir:dir locked_temp_prefix ".tmp"
+                  in
+                  output_string oc comp;
+                  flush oc;
+                  close_out oc;
+                  match copy_access_metadata plain tmp with
+                  | Error e ->
+                      (try Sys.remove tmp with _ -> ());
+                      Error e
+                  | Ok () -> (
+                      sync_file tmp;
+                      match persist_noclobber tmp dest with
+                      | Error e -> Error e
+                      | Ok `Already_exists -> Ok dest
+                      | Ok `Published ->
+                          if not (same_rollout_file_state plain before) then begin
+                            (try Sys.remove dest with _ -> ());
+                            Error "rollout changed during compression"
+                          end
+                          else begin
+                            Sys.remove plain;
+                            Ok dest
+                          end)
+                end))
 
 (* materialize_rollout_for_append: compressed -> plain before append.
    A corrupt .zst is an explicit Error and the .zst is left in place;
@@ -258,11 +484,30 @@ let materialize_rollout_for_append path =
     else
       match zstd_decompress (read_file_bytes comp) with
       | Error e -> Error e
-      | Ok data ->
-          write_file_bytes_atomic plain data;
-          preserve_mtime comp plain;
-          Sys.remove comp;
-          Ok plain
+      | Ok data -> (
+          let dir = Filename.dirname plain in
+          R.mkdir_p dir;
+          (* temp prefix .rollout-materialize-, mode 0600 until the
+             source access metadata is copied over *)
+          let tmp, oc =
+            Filename.open_temp_file ~mode:[ Open_binary ] ~temp_dir:dir
+              ".rollout-materialize-" ".tmp"
+          in
+          Unix.chmod tmp 0o600;
+          output_string oc data;
+          flush oc;
+          close_out oc;
+          match copy_access_metadata comp tmp with
+          | Error e ->
+              (try Sys.remove tmp with _ -> ());
+              Error e
+          | Ok () -> (
+              sync_file tmp;
+              match persist_noclobber tmp plain with
+              | Error e -> Error e
+              | Ok _ ->
+                  (try Sys.remove comp with Sys_error _ -> ());
+                  Ok plain))
 
 (* Append one item to a possibly-compressed rollout: materialize
    first (upstream recorder never appends into a .zst frame), then
@@ -2165,6 +2410,10 @@ let zstd_parse_frame_header data =
     else if n < 5 then Error "Unknown frame descriptor"
     else begin
       let descriptor = Char.code data.[4] in
+      if descriptor land 0x08 <> 0 then
+        (* Frame_Header_Descriptor reserved bit must be zero *)
+        Error "Unknown frame descriptor"
+      else
       let fcs_flag = descriptor lsr 6 in
       let single_segment = descriptor land 0x20 <> 0 in
       let checksum = descriptor land 0x04 <> 0 in
