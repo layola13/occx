@@ -1544,16 +1544,26 @@ let pattern_test pattern value =
   with _ -> `Invalid
 
 let is_email value =
-  (* /^[^\s@]+@[^\s@]+\.[^\s@]+$/ *)
+  (* core/src/form.ts validateField email arm:
+     /^[^\s@]+@[^\s@]+\.[^\s@]+$/ with the JS \s set (tab, NBSP
+     and FEFF reject, NEL passes -- unlike the TUI copy in
+     Auth_login.valid_email, which follows ui/form.rs and its
+     Rust whitespace set). The domain groups are greedy but
+     backtrack, so SOME dot with text on both sides suffices:
+     "a@example.com." and "a@.example.com" pass, "a@example."
+     and "a@.com" do not. *)
   match String.split_on_char '@' value with
   | [ local; domain ] ->
       local <> ""
-      && (not (String.contains local ' '))
-      && (not (String.contains domain ' '))
-      &&
-      (match String.rindex_opt domain '.' with
-       | Some dot -> dot > 0 && dot < String.length domain - 1
-       | None -> false)
+      && (let len = String.length domain in
+          let rec dot i =
+            i < len - 1 && ((domain.[i] = '.' && i > 0) || dot (i + 1))
+          in
+          dot 0)
+      && not
+           (List.exists
+              (fun (cp, _) -> Fuzzy.is_js_whitespace cp)
+              (Tui_util.codepoints value))
   | _ -> false
 
 let is_uri value =
