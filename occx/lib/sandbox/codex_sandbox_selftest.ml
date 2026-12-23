@@ -1048,6 +1048,123 @@ let () =
      && Codex_live_interpreter.backoff_ms ~attempt:3
           ~deadline_ms:1000
         = 1000);
+  (* --- round 13: daemon / remote-control spawn semantics --- *)
+  check "daemon directory naming + prepare decision"
+    (Codex_daemon_remote_spawn.shared_daemon_socket_directory
+       ~canonical_tmp:"/private/tmp" ~euid:501
+     = "/private/tmp/codex-daemon-501"
+     && Codex_daemon_remote_spawn.prepare_daemon_directory_decision
+          { Codex_daemon_remote_spawn.ddf_create = `Already_exists;
+            ddf_metadata = Ok (true, 501, 0o40700); ddf_euid = 501 }
+        = Ok ()
+     && Codex_daemon_remote_spawn.daemon_mode_accepted 0o4700
+     && not (Codex_daemon_remote_spawn.daemon_mode_accepted 0o750));
+  check "fdinfo mount id find_map skip + u64 overflow"
+    (Codex_daemon_remote_spawn.fdinfo_mount_id_of_text
+       "pos:\t0\nmnt_id: bogus\nmnt_id: 42\n"
+     = Some 42L
+     && Codex_daemon_remote_spawn.parse_u64_rust
+          "18446744073709551615"
+        = Some (-1L)
+     && Codex_daemon_remote_spawn.parse_u64_rust
+          "18446744073709551616"
+        = None
+     && Codex_daemon_remote_spawn.mount_id_spelling_canonical " +42 "
+        = Some "42");
+  check "device string major/minor"
+    (Codex_daemon_remote_spawn.device_string_of_dev
+       (Int64.logor (Int64.shift_left 8L 8) 1L)
+     = "8:1");
+  check "seatbelt daemon policy exact + ancestors to root"
+    (Codex_daemon_remote_spawn.seatbelt_daemon_protection_policy_exact
+       ~directory:"/private/tmp/codex-daemon-501"
+     = "(deny file-read* file-write* (literal \
+        \"/private/tmp/codex-daemon-501\") (subpath \
+        \"/private/tmp/codex-daemon-501\"))\n(deny \
+        network-outbound (remote unix-socket (subpath \
+        \"/private/tmp/codex-daemon-501\")))\n(deny \
+        file-write-unlink (require-all (vnode-type DIRECTORY) \
+        (literal \"/private/tmp\")))\n(deny file-write-unlink \
+        (require-all (vnode-type DIRECTORY) (literal \
+        \"/private\")))\n(deny file-write-unlink (require-all \
+        (vnode-type DIRECTORY) (literal \"/\")))"
+     && Codex_daemon_remote_spawn.serde_json_quote "a\001b"
+        = "\"a\\u0001b\"");
+  check "remote prepare gate order MXC arg0 before availability"
+    (let base =
+       { Codex_daemon_remote_spawn.pi_platform =
+           Codex_daemon_remote_spawn.Host_linux;
+         pi_requests_transparent_tcp = false;
+         pi_has_sandbox_context = true;
+         pi_windows_selection = Codex_daemon_remote_spawn.Wss_mxc;
+         pi_arg0 = Some "custom"; pi_mxc_available = false;
+         pi_has_network_proxy_launch = false;
+         pi_enforce_managed_network = false;
+         pi_has_managed_network_context = false;
+         pi_runtime_paths_configured = true;
+         pi_tcp_upstream_proxy_configured = false;
+         pi_argv = [ "prog" ]; pi_native_cwd_valid = true;
+         pi_native_wrap_error = None; pi_transform_error = None }
+     in
+     Codex_daemon_remote_spawn.prepare_decision base
+     = Codex_daemon_remote_spawn.Prepare_error
+         (Codex_daemon_remote_spawn.rpc_invalid_params
+            Codex_daemon_remote_spawn.mxc_arg0_refusal)
+     && (match
+           Codex_daemon_remote_spawn.prepare_decision
+             { base with pi_arg0 = None }
+         with
+         | Codex_daemon_remote_spawn.Prepare_error e ->
+             e.Codex_daemon_remote_spawn.je_code = -32602
+             && e.je_data_kind = Some "sandboxUnavailable"
+         | _ -> false));
+  check "sandbox selection MXC explicit + level disabled"
+    (Codex_daemon_remote_spawn.sandbox_selection_of
+       Codex_daemon_remote_spawn.Wss_mxc
+     = ( Codex_daemon_remote_spawn.Sel_explicit
+           Codex_daemon_remote_spawn.St_windows_mxc,
+         Codex_daemon_remote_spawn.Wsl_disabled )
+     && Codex_daemon_remote_spawn.process_start_error_data_json
+          Codex_daemon_remote_spawn.Psd_sandbox_preparation
+        = "{\"kind\":\"sandboxPreparation\"}");
+  check "pwsh fallback file_stem edges"
+    (Codex_daemon_remote_spawn.pwsh_fallback_applies
+       ~selection:Codex_daemon_remote_spawn.Wss_elevated
+       ~program:"C:\\tools\\PWSH.EXE" ~fallback_found:true
+     && not
+          (Codex_daemon_remote_spawn.pwsh_fallback_applies
+             ~selection:
+               Codex_daemon_remote_spawn.Wss_restricted_token
+             ~program:"pwsh.exe" ~fallback_found:true)
+     && Codex_daemon_remote_spawn.path_file_stem ".pwsh" = Some ".pwsh");
+  check "arg0 helper body decisions"
+    (Codex_daemon_remote_spawn.arg0_helper_decision
+       ~platform:Codex_daemon_remote_spawn.Host_linux
+       [ "codex"; "--codex-run-as-arg0-exec-helper"; "custom";
+         "/bin/echo"; "hi" ]
+     = Codex_daemon_remote_spawn.Helper_exec
+         { arg0 = "custom"; program = "/bin/echo"; args = [ "hi" ] }
+     && Codex_daemon_remote_spawn.arg0_helper_decision
+          ~platform:Codex_daemon_remote_spawn.Host_windows
+          [ "codex"; "--codex-run-as-arg0-exec-helper" ]
+        = Codex_daemon_remote_spawn.Helper_unsupported_platform);
+  check "managed network native windows strips env"
+    (Codex_daemon_remote_spawn.managed_network_decision
+       { Codex_daemon_remote_spawn.mn_platform =
+           Codex_daemon_remote_spawn.Host_windows;
+         mn_has_launch_config = true; mn_has_sandbox_context = false;
+         mn_windows_selection = Codex_daemon_remote_spawn.Wss_disabled;
+         mn_enforce_managed_network = false;
+         mn_has_managed_network = false;
+         mn_tcp_upstream_configured = false;
+         mn_remote_launch_config_valid = true;
+         mn_proxy_config_readable = true; mn_start_managed_ok = true;
+         mn_prepare_for_environment_ok = true;
+         mn_credential_masking_enabled = false;
+         mn_credentials_unmasked = false;
+         mn_credentials_apply_ok = true }
+     = Codex_daemon_remote_spawn.Mn_without_executor_proxy
+         { route_present = false; env_stripped = true });
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

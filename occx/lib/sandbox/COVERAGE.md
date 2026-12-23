@@ -1201,3 +1201,107 @@ compile + parser.c extraction from the real generated files
 versions (comparison ready; tables land with the grammar),
 host error wording goldens byte-verify on platform
 post-hard-rule.
+
+## Round 13 (2026-12-23, transcription only, 12h hard rule)
+No network/login/dialogue testing, no debugging, no platform
+real-run (seatbelt/windows/MXC P2 semantics only,
+OCCX-057/058); minimum compile sanity only (`dune build -j 2
+--build-dir ~/.cache/occx-sandbox-r13 occx/lib/sandbox`, pass,
+TMPDIR under ~/.cache; selftest compile-checked, not run).
+Net +1,717 lines .ml in this directory (1 new module 1,600 +
+selftest checks 117); STUB mentions in sandbox .ml remain 0.
+Only occx/lib/sandbox/ touched by this track; bin/main not
+edited (arm order registered), no git commit/push.
+
+- codex_daemon_remote_spawn.ml (new): daemon/remote-control
+  sandbox semantics + live spawn body deepening. (1) Shared
+  daemon socket directory (uds daemon_directory): canonical
+  /tmp + codex-daemon-<euid>, independent of HOME/TMPDIR/
+  CODEX_HOME, 0o700 create-or-AlreadyExists then
+  symlink_metadata is_dir/uid/mode&0o777==0o700 rejection
+  (setuid bits masked out, umask can make prepare reject its
+  own directory, no chmod repair), verbatim PermissionDenied
+  wording, linux/seatbelt consumer registry. (2) DaemonMasks
+  inspect layer over round-6 check_mounts: MountInputs
+  full-field equality incl. raw mountinfo bytes (any host
+  mount busts cache), previous Arc identity reuse without
+  recomputing paths, MountInputs::read field order (fstat
+  device major:minor glibc formula, fstatfs BTRFS magic
+  0x9123683e with error collapsing to Other, fdinfo
+  find_map parse-failure skip + trim + u64 overflow/+sign
+  rules, statx MNT_ID mask-bit filter fallback, mountinfo
+  read last), has_single_mount_path hard error "cannot
+  identify file mount" vs inspect's tolerant None path,
+  error-kind taxonomy. (3) Seatbelt daemon policy byte-exact:
+  serde_json quoting (C0 \u00XX lowercase, DEL/non-ASCII raw),
+  to_string_lossy maximal-subpart U+FFFD, Path::ancestors
+  skip(1) incl. root unlink deny, join without trailing
+  newline, emission after all grants incl.
+  extra_allow_unix_sockets (daemon socket test golden).
+  (4) Exec-server remote prepare (process_sandbox +
+  sandbox_selection): gate order transparent-TCP -> MXC
+  arg0-before-availability -> managed network -> native
+  (cwd URI validation) -> runtime-paths -> argv split ->
+  unix arg0 splice (capacity argv+2, inside sandbox) /
+  windows pwsh fallback (Elevated/MXC only, file_stem ASCII
+  fold edges) -> transform field assembly
+  (additional_permissions None, environment_id None) ->
+  SandboxUnavailable vs SandboxPreparation tagging ->
+  integrity checks await; JSON-RPC codes -32600/-32601/
+  -32602/-32004/-32603, ProcessStartErrorData kind wire,
+  ProcessSandboxType wire, MXC Explicit+level Disabled vs
+  Platform Require translation, validate_remote_mxc
+  Unsupported wording, per-cfg manager builders. (5) Executor
+  managed-network prepare: without_executor_proxy mandatory-
+  TCP-upstream refusal shared by three exits, routing None
+  only for native Windows (env stripped there, untouched
+  when no launch config), remote launch config invalid_params
+  vs proxy-config-read/start/prepare internal_error split,
+  credential masking from original env, unmasked warn
+  verbatim + proceed. (6) Arg0 exec-helper body: blind
+  consume of program/mode, missing arg0/program exit-1
+  wordings, exec-replaces-image, Debug-format failure line,
+  non-unix wording, section-1 argv1 arm order/cfg gates
+  (MXC everywhere, exec-helper unix, fs-helper everywhere,
+  wrapper windows, core apply-patch). (7) Spawn body field
+  assembly: windows session fields (timeout None, override
+  defaults empty deny slices, context wordings), plain arm
+  selection, TerminalSize default 24x80, finish_spawn iff
+  tty on success only, upstream TODO(anp) snapshot gap.
+  (8) Crate goldens registry: insta in exactly 1 file across
+  sandbox-adjacent crates (arg0 inline, round 12), zero .snap
+  files, pretty_assertions file counts per crate
+  (sandboxing 14, linux-sandbox 27, windows-sandbox-rs 53,
+  mxc 2, execpolicy 3, arg0 2, exec-server 99), four .sbpl
+  templates with exact line/byte sizes, golden wording
+  registry + test-expectation registry (daemon_mounts 324,
+  daemon_sockets 380, seatbelt_daemon_socket 84,
+  process_sandbox 860 test lines). (9) Precision corners:
+  u64 mount-id spelling canonicalization, dev_t encoding
+  ranges, mode/umask, euid decimal, splice capacity,
+  file_stem/ancestors edges, lossy collapse.
+  Reuse: Codex_linux_mounts_extra daemon_check_mounts/
+  mount_path/socket_filesystem unchanged, Codex_platform_host
+  host_platform, Codex_live_spawn_wiring helper_arm (header),
+  Codex_live_interpreter golden_compare (registry),
+  Codex_seatbelt_windows executor_managed_proxy_routing,
+  Codex_synthetic_registry hash_path; ococ checked -- no
+  daemon-directory/mountinfo-alias/seatbelt/exec-server/
+  arg0-helper/MXC code to carry over (pty/tool_bash opencode
+  semantics, CONTRACT section 6), noted in module header.
+- codex_sandbox_selftest.ml: pure round-13 checks appended
+  (compile-checked only this round).
+- dune: codex_daemon_remote_spawn added to codex_sandbox
+  modules.
+
+Remaining registered wiring (not sandbox transcription):
+host execution of prepare/inspect/spawn on the executor
+(fork/exec, proxy start, socket bind), bin/main section-1
+wiring execution (integrator; arm order in
+codex_daemon_remote_spawn section 6), macOS seatbelt +
+Windows/MXC platform execution (OCCX-057/058), daemon
+listener lifecycle (app-server-daemon crate, appserver
+line), remote-control transport enrollment/pairing
+(app-server-transport line; only its sandbox-decision
+surface is transcribed here), host error wording goldens
+byte-verify on platform post-hard-rule.
