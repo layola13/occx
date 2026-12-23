@@ -563,8 +563,101 @@ behind the save/upload arms, and the async/live backends
 already listed under Deep/Live rounds.
 
 
+## Semantic round 7 (codex_responses_table.ml + codex_responses.ml + codex_client_sdk.ml)
+
+Client response types for all 200 methods (+ 10 server
+requests + 2 extra ClientResponsePayload variants),
+machine-extracted from common.rs client/server_request_
+definitions! following the response closure into v1/v2,
+codex-protocol and ext/items: 563 type definitions (416
+struct / 144 enum / 2 alias / 1 tuple-struct), 1,573 fields,
+566 variants, 0 unresolved / 0 ambiguous type resolutions,
+wire order asserted against codex_methods.ml.  Per field:
+wire name/aliases, requirement (required / Option-implicit /
+default / flatten), deserialize_with / serialize_with / with,
+skip_serializing_if predicate, skip_serializing, experimental
+annotation; per enum tagging (external/internal/untagged),
+#[serde(other)], #[default]; generic page responses
+(ThreadTurnsListPage<ThreadTurnRows> etc.) and
+Turn<Item = ThreadItem> defaults resolved.  The 7
+manual_payload_conversion methods are marked.
+codex_responses.ml is the bidirectional serde codec over the
+descriptors: decode = serde_json::from_value::<Response>
+(client request_typed / ServerRequest::response_from_result;
+defaults filled, double-option missing stays absent,
+unwrap_or_skip/DefaultOnError, deserialize_saved_image_path,
+ThreadCompatibility defaults, SandboxPolicy legacy
+access/readOnlyAccess Restricted rejection verbatim);
+encode = serde_json::to_value (declaration order,
+skip_serializing_if Option::is_none / Not::not / Vec::is_empty
+/ Map::is_empty, flatten merge, serialize_file_data base64).
+Custom types: DynamicToolCallResult exactly-one-of reply
+(errorMessage requires success:false, verbatim errors),
+CodexErrorInfo remote wire enum + unknown-tag probe to Other,
+string-shaped ids/paths via Codex_params.decode_custom.
+Envelope semantics: ClientResponse into_jsonrpc_parts with
+serialize-failure replacement internal_error "failed to
+serialize response: ...", payload_into_client_response
+(FsReadFileBytes -> fs/readFile, InterruptConversation ->
+None), ServerResponse::method "<unknown>" fallback, server
+reply/reject JSON shapes.  Error response classification:
+complete emitted code table (-32600/-32601/-32602/-32603/
+-32001, -1 server-request reject; no -32700/-32000 on the
+server wire), retryable = overload only, server-draining
+distinguished by data reason, JSONRPCError decode
+(data absent/null -> None, omitted on re-encode), response
+envelope untagged variant order.
+codex_client_sdk.ml: client SDK semantic surface as pure
+decisions/state machines -- TypedRequestError +
+decode_typed_response (transport/server/deserialize layers,
+Display wording verbatim), AppServerEvent/InProcessServerEvent,
+event_queue MCP-progress coalescing (capacity drop, in-place
+replace, recv restore), initialize_params builder (identical
+in-process/remote shape), prefer_search_mcp decision +
+apply_search_preference (get_or_insert, Feature-source empty-
+environments exemption, fork prediction exemption),
+AppServerReplyHandle single-use claim, in-process facade
+wordings + cancellable methods + chatgptAuthTokens refresh
+-32000 rejection, Cloud/InProcess/Remote dispatch decisions
+and Cloud-only bail wording, remote endpoint resolution
+(resolve_remote_addr explicit-port/path rules,
+resolve_remote_endpoint auth-token-env gates,
+websocket_url_supports_auth_token loopback rule), remote
+worker routing decisions (duplicate id, unknown server
+request -32601 wording, disconnect/invalid-JSON messages),
+remote initialize handshake metadata extraction
+(userAgent/codexHome/platformFamily/platformOs) and error
+wording, AppServerPath host-platform rules, Python SDK
+map_jsonrpc_error classification (incl. -32700 ParseError and
+-32099..-32000 server_overloaded/retry-limit inspection),
+is_retryable_error, retry_on_overload delay schedule,
+Sandbox/ApprovalMode presets, Python API/export surface,
+TypeScript export surface + Thread.run aggregation
+(finalResponse reset/last agent_message, usage field-wise
+sum) and thread id population.
+
+Uncopied long tail after round 7: async runtime behind the
+client decisions (tokio workers, websocket dial/TLS,
+in-process MessageProcessor), cloud backend
+(app-server-client cloud.rs + cloud_backend/, represented by
+dispatch decisions/wording only), app-server-test-client,
+generated TS/Python schema types (sdk generated/ + protocol
+schema/typescript, derived from the same descriptors),
+serde_as DefaultOnError attribute spelling in descriptors
+(behaviour covered via deserialize_with path), and the
+live/async backends already listed under Deep/Live rounds.
+
+
 ## Verification
 
+Semantic round 7 per user direction (12h hard rule to
+2026-12-24 07:36 CST): transcription only, no network/login/
+dialogue testing, no debugging; minimal build sanity only
+(`dune build -j 2 occx/lib/appserver` and
+`occx/lib/appserver/codex_selftest.exe` compile, no warnings;
+selftest not run).  Extraction asserted 200 client + 10
+server method wires in codex_methods.ml order, 0 unresolved
+type names in the response closure.
 Semantic round 6 per user direction (12h hard rule to
 2026-12-24 07:36 CST): transcription only, no network/login/
 dialogue testing, no debugging; minimal build sanity only
