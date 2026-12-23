@@ -58,7 +58,8 @@
   codex_zstd_fse
   codex_engine_accept
   codex_provider_r12
-  codex_provider_r13))
+  codex_provider_r13
+  codex_provider_r14))
 
 (executable
  (name codex_provider_selftest)

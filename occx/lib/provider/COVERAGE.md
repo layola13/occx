@@ -1697,3 +1697,106 @@ executing only in the helper / on their OSes, cloud gRPC
 protobuf wire bodies beyond the transcribed bounds/codes,
 live registration and all online behaviour unverified per
 hard instruction.
+
+## Sixteenth pass (2026-12-23, round-14 dispatch long tail)
+
+New module codex_provider_r14.ml (1,805 lines) + dune
+registration. No network/login/dialogue verification per hard
+instruction; only `dune build -j 2 --build-dir
+~/.cache/occx-provider-r14 occx/lib/provider/` sanity (passed;
+TMPDIR redirected under ~/.cache, /tmp tmpfs full). STUB
+markers remain 0. Reuse: sqrequest engine 100% via
+Codex_transport / Codex_root_wiring / Codex_longtail senders
+unchanged; Codex_json for headers-helper/x-error-json parsing,
+Codex_util base64/UTF-8, r12/r13 precision surfaces executed;
+new code only where ococ has no equivalent (telemetry crates).
+The built-in Statsig API key constant is credential-shaped
+and deliberately not transcribed (header name + endpoint only).
+
+- Analytics live body (analytics lib/client/event_transport/
+  product_attribution + reducer/events predicates): queue 256
+  try-send drop reporting, thread-product drop bumping the
+  attribution generation, dedupe sets clearing wholesale at
+  4096 before insert (app/plugin order difference preserved),
+  product register/evict at 4096, worker generation reset and
+  flush-before-register, product batches (16-stream cap drops
+  attribution only), isolated AcceptedLineFingerprints
+  splitting, API-key eligibility six kinds, send admission
+  order, host-transport retain-HTTP (selects before serialize,
+  Handled drops even when uncertain), destination capture-file
+  debug-only + org/project header crossing, request plan
+  (POST/10s/product header), delivery-failure coarse reasons,
+  25s flush barrier, notification/request admission,
+  plugin-measurement identifier/row validation.
+- Statsig live body (statsig lib/evaluations/telemetry):
+  identity Accept-Encoding forced, non-identity response
+  encoding refused, per-chunk body limit with would-be total,
+  error mapping; gate/config defaults + reason spelling
+  (pre_setup/identity_changed/unrecognized/no_values);
+  process runtime single-worker, bootstrap/refresh/retry
+  intervals (60s/600s), failed-bootstrap publishes category
+  vs failed-refresh keeps values, waiting_auth metric
+  suppression, auth-generation wakeup rule, last-owner finish;
+  identity start order (key shape, waiting_auth, ChatGPT
+  bootstrap vs API-key initialize vs unsupported), tier
+  default production, SDK options (caching off, no redirects/
+  logging, RequireFresh 10s), anonymous user shape, failure
+  classification precedence, bounded update/evaluation tags.
+- OTEL metrics live body (otel config/lib + metrics mod/
+  client/buffered/names/tags/validation/config/error/timer):
+  Statsig exporter resolution (debug None, else OTLP/HTTP
+  JSON), validation wording and char classes, sanitize tag
+  value (256 cap, unspecified), session tag order, bounded
+  originator, full metric-name table, statsig-disabled
+  exact-name list (11), ms/s/critical-path boundaries,
+  logarithmic bucket tables, instrument admission order
+  (validate before disabled-drop), attribute merge (timer
+  additional tags first, own wins), temporality preference,
+  OS resource attributes, zstd compression env gate, gRPC
+  scope refusal, shutdown suspend/flush/shutdown order,
+  buffered startup operations (256/16/1024, name length/letter
+  rule, enable/disable/suspend ownership), global statsig
+  settings gating.
+- Headers helper body (http-headers-helper + otel
+  headers_helper): shell argv shapes, bounded run decision
+  (64KiB+1 read, 10s, wording without output), JSON object
+  parse in wire order with case-insensitive duplicate
+  detection and sensitive values, refresh worker cache
+  replacement on failure (no stale fallback), stderr warning
+  once, managed absolute-path/parent-dir vs user cwd-file/
+  shell decision, signal applicability (explicit HTTP only),
+  command redaction in Debug.
+- Response debug context: first-value/empty/unreadable header
+  rules, request-id preference incl. Azure x-ms-request-id,
+  x-error-json base64 chain to error.code, transport/api
+  telemetry messages omitting upstream bodies.
+- Telemetry root wiring: one snapshot derives analytics/
+  metrics/statsig roots, construction order (metrics install
+  -> buffered drain -> analytics queue -> statsig runtime),
+  reverse bounded shutdown, equal-derivation reuse vs
+  replace-and-drain, consent gating built-in route only,
+  per-subcommand root need, 10-step adoption checklist with
+  forbidden shortcuts. bin/main untouched.
+- Crate goldens registry extension measured at 52baeae:
+  analytics/otel/statsig/http-headers-helper/
+  response-debug-context/tcp-tunnel/plugin-archive-
+  verification/attachment-store (127 .rs, 42 test files,
+  0 .snap); differing telemetry goldens never auto-accepted.
+- Precision corners III: dedupe clear-at-cap, measurement
+  identifier bounds, statsig intervals/key/body-limit/reason,
+  sanitize cap/unspecified, boundary sortedness, buffered
+  metadata bytes, temporality, helper bounds/duplicate
+  detection, request-id preference, x-error-json golden,
+  goldens totals, adoption uniqueness; precision_r14_report
+  aggregates.
+
+Remaining long tail: integrator adoption of the telemetry
+root plan in bin/main (checklist supplied; root files
+integrator-owned), sqrequest engine speaking the four
+capabilities, zstd sequence+Huffman activation after
+differential testing resumes, analytics reducer/facts/events
+wire schemas beyond the admission predicates transcribed
+here, OTEL logs/traces provider bodies and OTLP protobuf
+encoding, statsig SDK internals (statsig_client), native
+media/platform stacks, live registration and all online
+behaviour unverified per hard instruction.
