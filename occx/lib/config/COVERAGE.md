@@ -1535,3 +1535,132 @@ regex_lite span byte-verification, Ed448 exact L);
 complete-formula point arithmetic + table-free AES/ChaCha
 bodies and machine-level constant-time (shape/registry
 here, differential pass); Ed448ph/ctx variants.
+
+## Round 16 T1: Ed448ph/ctx+exact L / COVER trainer+repeat-mode / complete-formula+table-free / live fold+entropy+statsig / goldens
+
+New modules (each <=2000 lines, registered last in dune in
+order): codex_config_r16_ed448.ml (372),
+codex_config_r16_zstd_cover.ml (494),
+codex_config_r16_ct.ml (455), codex_config_r16_live.ml
+(659).  Closing the round-15 remaining long tail on the
+semantic side; per-module checklists live in-code
+(ed448_16_coverage, cover16_coverage, ct16_coverage,
+live16_coverage).
+
+- [x] Ed448 exact group order L (RFC 8032 5.2 constant;
+  S < L replaces the round-15 2^446 bound, closing the
+  constant half of pending r15-ed448-order), Ed448ctx
+  (dom4 F=0, context <= 255 bytes, longer is an error
+  never truncation) and Ed448ph (dom4 F=1,
+  PH(M) = SHAKE256(M, 64)) verify, signing本体 (secret
+  expansion SHAKE256(sk,114), prune h[0]&=252 /
+  h[55]|=128 / h[56]=0, deterministic nonce, S = r + k*s
+  mod L), point encode (inverse of decode), small-order
+  ([4]P) and prime-subgroup ([L]P) predicates kept
+  separate from cofactorless verify, batch verification
+  equation over injected nonzero 128-bit coefficients
+  (zero coefficient / S >= L fails closed).
+- [x] COVER trainer本体: d-mer occurrence frequencies,
+  k-byte segment scoring (distinct d-mers per segment),
+  greedy selection with frequency decay to zero,
+  worst-first dictionary layout (best segment at the
+  tail), fastcover split-parameter shape/validation,
+  parameter search over k/d neighbours in [steps]
+  rounds scored by actually compressing the samples
+  with each trained dictionary; formatted-dictionary
+  writer (RFC 8878 5: magic, dictID, Huffman weights,
+  OF/ML/LL predefined FSE count headers, repeat
+  offsets, content; raw-content fallback when no
+  Huffman table exists); dictionary entropy repeat-mode
+  seeding (cs_tables + cs_huff from dictionary tables
+  so the first block may emit mode 3 / treeless
+  literals) and CDict parameter adjustment
+  (window/hash/chain raised to cover the dictionary,
+  capped, never lowered).
+- [x] Complete-formula point arithmetic:
+  Renes-Costello-Batina algorithm 4 projective addition
+  specialised to a=-3 (b3=3b) -- one straight-line
+  formula for add/double/identity/inverse, no
+  infinity/equality branch -- with Jacobian conversion,
+  fixed-width double-and-add-always (loop width is the
+  curve size, not the scalar length) and ECDHE shared
+  secret over it; Montgomery ladder-always for
+  X25519/X448 with the round-15 masked cswap in the
+  ladder body; Ed448 double-and-add-always over the
+  already-complete Hisil formulas; table-free AES
+  (arithmetic S-box: GF inverse by masked
+  exponentiation + affine transform, masked xtime /
+  MixColumns, no secret-indexed table) with key
+  expansion; ChaCha20 quarter-round re-expressed as
+  ARX registration (no table by construction);
+  timing registry v2.
+- [x] Live execution本体 fold: injected syscall surface
+  (resolve/connect/TLS/send/recv/close/platform-proxy),
+  fd table with state transitions, one-hop pool order
+  proxy -> resolve -> connect -> tls -> send -> recv
+  with failure closing the fd and naming the step, TLS
+  client driver state fold (out-of-order =
+  unexpected_message 10, Finished MAC mismatch =
+  decrypt_error 51); entropy generation semantics
+  (getrandom/ring fill-or-fail, no partial success,
+  consumer lengths for client random/session id/key
+  shares/batch coefficient/RSA blinding, zero batch
+  coefficient redraw, Cargo.lock pins getrandom
+  0.2.17/0.3.4/0.4.2, ring 0.17.14, aws-lc-rs 1.18.1,
+  rustls 0.23.46); Statsig bootstrap本体
+  (backend-client/src/client/statsig.rs, previously
+  registered only): context serde shape/order, endpoint
+  path constants copied 1:1 per PathStyle, destination
+  validation before request build, 10s timeout,
+  transport error without URL, non-success status as
+  the error, decode failure = status with the upstream
+  context wording, payload returned verbatim.  The
+  backend maps target_app to a client SDK key; no
+  credential value exists on this side.
+- [x] goldens语义登记 r16: 10 computed (Ed448
+  sign/verify roundtrip per variant, exact-L boundary,
+  COVER train+parse, repeat-mode frame, RCB complete
+  vs identity/double, table-free AES vs carried table
+  body, ladder-always vs carried ladder, Statsig
+  shape, entropy consumers, live fold step order) +
+  8 pending precomputed / 10 pending differentials
+  (libzstd COVER/repeat/level-3 bytes, RFC 8032
+  vectors, ICU Unicode version, ryu/zmij bytes,
+  regex-lite span, CFNetwork, WinHTTP, machine CT) --
+  pending never passes.
+
+Reuse (copy-style, not linked; config links only
+unix/str): SHAKE256/point ops/field from
+Codex_config_r15_ec448 over Bear_ec carried from ococ
+sqrequest/bear_tls_server.ml, scalar mod-L via Bear_ec
+bn_reduce/bn_mul_plain; dictionary parse/frame/COVER
+shape from Codex_config_r15_zstd_dict, encoder/Huffman/
+FSE machinery from Codex_config_r14_zstd, entropy
+primitives from Codex_config_exec; masked select/cswap
+from Codex_config_r15_ct, AES round layout from
+Codex_config_r14_crypto with the table replaced;
+backend client/path style from
+Codex_config_cloud_backend, JSON from
+Codex_config_cloud (ococ lib/json.ml shape), registry
+from Codex_config_interp.  New where ococ has no
+counterpart: dom4 variants/signing, COVER trainer,
+RCB formulas, arithmetic S-box, live fold, Statsig.
+
+Self-checks: +4 in codex_config_test.ml (compile-checked
+only, per instruction).  Build sanity only: dune build
+-j 2 (separate --build-dir ~/.cache/occx-config-r16,
+TMPDIR under ~/.cache) codex_config.cma +
+codex_config_test.exe OK.  No network testing, no
+login/dialogue testing, per hard instruction.  No git
+commit/push.
+
+Remaining long tail: real socket/TLS/CFNetwork/WinHTTP
+syscalls and OS entropy behind the injected surfaces
+(provider/http tracks, online pass; fold/driver/
+consumers here); pending goldens r16-* (libzstd bytes
+incl. COVER segment order/dictID and repeat-mode
+choice, RFC 8032 vectors, ICU Unicode version,
+ryu/zmij + regex_lite span byte-verification, platform
+behaviour); machine-level constant-time and bitsliced
+AES performance shape (structure here, differential
+pass).

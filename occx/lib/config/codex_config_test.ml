@@ -35,6 +35,10 @@ module Ec448 = Codex_config.Codex_config_r15_ec448
 module Dict15 = Codex_config.Codex_config_r15_zstd_dict
 module Ct15 = Codex_config.Codex_config_r15_ct
 module Gold15 = Codex_config.Codex_config_r15_goldens
+module Ed16 = Codex_config.Codex_config_r16_ed448
+module Cover16 = Codex_config.Codex_config_r16_zstd_cover
+module Ct16 = Codex_config.Codex_config_r16_ct
+module Live16 = Codex_config.Codex_config_r16_live
 
 let failures = ref 0
 let checks = ref 0
@@ -1815,6 +1819,32 @@ code_mode = { enabled = true }
         = 10
      && List.length Gold15.pending_differentials = 10
      && List.length Gold15.crate_pins >= 10);
+
+
+  check "r16 ed448 variants + exact L shape"
+    (Ed16.ed448_dom4 Ed16.Ed448_pure = Ok "SigEd448\000\000"
+     && (match Ed16.ed448_dom4 (Ed16.Ed448_ctx (String.make 256 'x')) with
+         | Error _ -> true
+         | Ok _ -> false)
+     && not (Ed16.scalar_lt_l (String.make 57 '\xff')));
+  check "r16 cover + repeat-mode shape"
+    (Cover16.cdict_adjust_params (Zstd14.zstd_params_of_level 3)
+       ~dictionary_size:(1 lsl 24)
+     |> fun params -> params.Zstd14.zp_window_log >= 24);
+  check "r16 ct complete + tablefree shape"
+    (Ct16.aes_sbox_arithmetic 0 = 0x63
+     && Ct16.aes_sbox_arithmetic 0x53 = 0xed
+     && List.length Ct16.timing_registry_v2
+        > List.length Ct15.timing_registry);
+  check "r16 live + goldens registry"
+    (Live16.statsig_bootstrap_path CB.Codex_api
+     = "/api/codex/statsig/bootstrap"
+     && Live16.entropy_consumer_length
+          (Live16.Entropy_key_share_private "x448") = 56
+     && (let report = Live16.precomputed_verify_r16 () in
+         report.Interp.pr_mismatch = []
+         && List.length report.Interp.pr_pending = 8)
+     && List.length Live16.pending_differentials_r16 = 10);
 
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1
