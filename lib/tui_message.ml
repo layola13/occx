@@ -9228,7 +9228,14 @@ let error_message_text (e : Message.error) =
 
 let assistant_footer_lines ?(color = true) ?(theme = Tui_theme.default)
     ?(agent_index = 0) ?model_name:_ ?(model_names = []) ?duration
-    ?tokens_per_second ?copy_icon ~width (message : Message.t) =
+    ?tokens_per_second ?copy_icon ?terminal_width ~width
+    (message : Message.t) =
+  (* AssistantFooter (routes/session/index.tsx): the model and
+     duration segments gate on ctx.terminal.width, not the
+     content width (ctx.width) the row wraps at -- with the
+     sidebar open the content column can sit in [28, 36) on a
+     wide terminal, where the original still shows both. *)
+  let terminal_width = Option.value terminal_width ~default:width in
   match message with
   | Message.Assistant
       { base = msg_base; agent; model; error; retry; time_completed; _ } ->
@@ -9379,9 +9386,11 @@ let assistant_footer_lines ?(color = true) ?(theme = Tui_theme.default)
       let muted = styled ~color theme.Tui_theme.text_muted in
       let footer =
         "   " ^ styled ~color agent_fg (titlecase agent)
-        ^ (if width >= 28 then muted (" · " ^ model_label) else "")
+        ^ (if terminal_width >= 28 then muted (" · " ^ model_label)
+           else "")
         ^ (match duration with
-           | Some d when d > 0 && (width < 28 || width >= 36) ->
+           | Some d
+             when d > 0 && (terminal_width < 28 || terminal_width >= 36) ->
                muted (" · " ^ duration_ms d)
            | _ -> "")
         ^ (match tokens_per_second with
@@ -9423,7 +9432,8 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
     ?(animations = not (Gc_policy.minimal_ui ())) ?(frame = 0) ?(agent_index = 0) ?model_name
     ?duration ?tokens_per_second ?copy_icon ?diff_view ?diff_wrap
     ?(pending = false) ?find ?(subagent_costs = []) ?(model_names = [])
-    ?(subagent_running = []) ?directory ~width (message : Message.t) =
+    ?(subagent_running = []) ?directory ?terminal_width ~width
+    (message : Message.t) =
   match message with
   | Message.User _ ->
       user_lines ~color ~theme ~agent_index ~pending ?find ~width message
@@ -9514,7 +9524,7 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
                 ?model_name ~model_names
                 ?tokens_per_second:
                   (if tps then tokens_per_second else None)
-                ?duration ?copy_icon ~width message))
+                ?duration ?copy_icon ?terminal_width ~width message))
       else parts
   | Message.AgentSelected { agent; previous; _ } ->
       let text =
@@ -10606,6 +10616,7 @@ type render_ctx = {
   rc_diff_wrap : diff_wrap option;
   rc_pending : bool;
   rc_width : int;
+  rc_terminal_width : int;
   rc_verbosity : verbosity;
   rc_grouping : grouping_mode;
   rc_compaction_fold : bool;
@@ -10710,7 +10721,7 @@ let render_entry ctx entry =
       ?model_name:ctx.rc_model_name ~model_names:ctx.rc_model_names
       ?duration
       ?tokens_per_second:(if ctx.rc_tps then tokens_per_second else None)
-      ?copy_icon ~width message
+      ?copy_icon ~terminal_width:ctx.rc_terminal_width ~width message
   else
     match entry.te_part with
     | Some (Message.Text { text; _ }) ->
@@ -10763,8 +10774,8 @@ let render_entry ctx entry =
           ?find:ctx.rc_find ~subagent_costs:ctx.rc_subagent_costs
           ~model_names:ctx.rc_model_names
           ~subagent_running:ctx.rc_subagent_running
-          ?directory:ctx.rc_directory ~width
-          entry.te_message
+          ?directory:ctx.rc_directory
+          ~terminal_width:ctx.rc_terminal_width ~width entry.te_message
 
 (* activity-summary.ts activitySummary + busyLabel *)
 let tool_is_active (part : Message.assistant_content) =
@@ -11882,7 +11893,7 @@ let make_render_ctx ?(color = true) ?(theme = Tui_theme.default)
     ?(verbosity = Low) ?(grouping = Grouping_auto)
     ?(compaction_fold = false) ?find ?(subagent_costs = [])
     ?(model_names = []) ?(subagent_running = []) ?(pending_tools = [])
-    ?directory ~width messages =
+    ?directory ?terminal_width ~width messages =
   {
     rc_color = color;
     rc_theme = theme;
@@ -11903,6 +11914,7 @@ let make_render_ctx ?(color = true) ?(theme = Tui_theme.default)
     rc_diff_wrap = diff_wrap;
     rc_pending = pending;
     rc_width = width;
+    rc_terminal_width = Option.value terminal_width ~default:width;
     rc_verbosity = verbosity;
     rc_grouping = grouping;
     rc_compaction_fold = compaction_fold;
@@ -11922,7 +11934,7 @@ let make_render_ctx ?(color = true) ?(theme = Tui_theme.default)
 let message_lines ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reasoning
     ?expanded_groups ?markdown ?animations ?frame ?agent_index ?model_name
     ?duration ?tokens_per_second ?copy_icon ?diff_view ?diff_wrap ?pending
-    ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?pending_tools ?directory ~width (message : Message.t) =
+    ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?pending_tools ?directory ?terminal_width ~width (message : Message.t) =
   let ctx =
     make_render_ctx ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reasoning
       ?expanded_groups ?markdown ?animations ?frame ?agent_index ?model_name
@@ -11931,7 +11943,7 @@ let message_lines ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reasoning
         (match copy_icon with
          | Some `Check -> Some (Message.id message)
          | _ -> None)
-      ?diff_view ?diff_wrap ?pending ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?pending_tools ?directory ~width [ message ]
+      ?diff_view ?diff_wrap ?pending ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?pending_tools ?directory ?terminal_width ~width [ message ]
   in
   let ctx =
     match tokens_per_second with
@@ -11965,11 +11977,11 @@ let chunk_height lines =
    maps a click on a summary row back to its disclosure key. *)
 let group_summary_rows ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reasoning
     ?expanded_groups ?markdown ?animations ?frame ?agent_index ?model_name
-    ?duration ?diff_view ?diff_wrap ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?pending_tools ?directory ~width messages =
+    ?duration ?diff_view ?diff_wrap ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?pending_tools ?directory ?terminal_width ~width messages =
   let ctx =
     make_render_ctx ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reasoning
       ?expanded_groups ?markdown ?animations ?frame ?agent_index ?model_name
-      ?duration ?diff_view ?diff_wrap ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?pending_tools ?directory ~width messages
+      ?duration ?diff_view ?diff_wrap ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?pending_tools ?directory ?terminal_width ~width messages
   in
   let chunks, summaries, _anchors = render_projection ctx messages in
   let starts =
@@ -12011,7 +12023,7 @@ let group_summary_spans_cache :
 
 let group_summary_spans ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reasoning
     ?expanded_groups ?markdown ?animations ?frame ?agent_index ?model_name
-    ?duration ?diff_view ?diff_wrap ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?pending_tools ?directory ~width messages =
+    ?duration ?diff_view ?diff_wrap ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?pending_tools ?directory ?terminal_width ~width messages =
   let cache_key =
     Printf.sprintf "%d|%s|%s|%s|%s|%s|%b|%b|%s|%s|%s|%s" width
       (match verbosity with
@@ -12045,6 +12057,8 @@ let group_summary_spans ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reas
     ^ String.concat "," (Option.value subagent_running ~default:[])
     ^ "|pend:"
     ^ pending_tools_digest (Option.value pending_tools ~default:[])
+    ^ "|term:"
+    ^ string_of_int (Option.value terminal_width ~default:width)
   in
   match !group_summary_spans_cache with
   | Some (cached_messages, cached_key, spans)
@@ -12054,7 +12068,7 @@ let group_summary_spans ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reas
       let ctx =
         make_render_ctx ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reasoning
           ?expanded_groups ?markdown ?animations ?frame ?agent_index ?model_name
-          ?duration ?diff_view ?diff_wrap ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?pending_tools ?directory ~width messages
+          ?duration ?diff_view ?diff_wrap ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?pending_tools ?directory ?terminal_width ~width messages
       in
       let chunks, summaries, _anchors = render_projection ctx messages in
       let starts =
@@ -12092,7 +12106,7 @@ let timeline_anchors_cache :
 
 let timeline_anchors ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reasoning
     ?expanded_groups ?markdown ?animations ?frame ?agent_index ?model_name
-    ?duration ?diff_view ?diff_wrap ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?pending_tools ?directory ~width messages =
+    ?duration ?diff_view ?diff_wrap ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?pending_tools ?directory ?terminal_width ~width messages =
   let cache_key =
     Printf.sprintf "%d|%s|%s|%s|%s|%s|%b|%b|%s|%s|%s|%s" width
       (match verbosity with
@@ -12122,6 +12136,8 @@ let timeline_anchors ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reasoni
         (Option.value turn_tokens ~default:Turn_tokens_off)
     ^ "|pend:"
     ^ pending_tools_digest (Option.value pending_tools ~default:[])
+    ^ "|term:"
+    ^ string_of_int (Option.value terminal_width ~default:width)
   in
   match !timeline_anchors_cache with
   | Some (cached_messages, cached_key, anchors)
@@ -12131,7 +12147,7 @@ let timeline_anchors ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reasoni
   let ctx =
     make_render_ctx ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reasoning
       ?expanded_groups ?markdown ?animations ?frame ?agent_index ?model_name
-      ?duration ?diff_view ?diff_wrap ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?pending_tools ?directory ~width messages
+      ?duration ?diff_view ?diff_wrap ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?pending_tools ?directory ?terminal_width ~width messages
   in
   let chunks, _summaries, anchors = render_projection ctx messages in
   let starts =
@@ -12284,7 +12300,7 @@ let message_chunks_lazy ?color ?theme ?thinking ?(tps = true)
     ?(verbosity = Low) ?(grouping = Grouping_auto)
     ?(compaction_fold = false) ?find ?(subagent_costs = [])
     ?(model_names = []) ?(subagent_running = []) ?(pending_tools = [])
-    ?directory ~width messages =
+    ?directory ?terminal_width ~width messages =
   let thinking_mode = Option.value thinking ~default:Hide in
   let theme_value = Option.value theme ~default:Tui_theme.default in
   let ctx =
@@ -12293,7 +12309,7 @@ let message_chunks_lazy ?color ?theme ?thinking ?(tps = true)
       ~expanded_groups ?markdown ?animations ?frame ?agent_index ?model_name
       ?duration ~copy_icons ?copied_id ?diff_view ?diff_wrap ~verbosity
       ~grouping ~compaction_fold ?find ~subagent_costs ~model_names
-      ~subagent_running ~pending_tools ?directory ~width messages
+      ~subagent_running ~pending_tools ?directory ?terminal_width ~width messages
   in
   let params =
     Printf.sprintf "%d|%b|%s|%b|%b|%s|%s|%b|%d|%s|%s|%s|%s" width
@@ -12320,6 +12336,8 @@ let message_chunks_lazy ?color ?theme ?thinking ?(tps = true)
     ^ (match diff_wrap with Some Wrap_none -> "nowrap" | _ -> "wrap")
     ^ "|dir:" ^ Option.value directory ~default:""
     ^ "|turn_tokens:" ^ string_of_turn_tokens turn_tokens
+    ^ "|term:"
+    ^ string_of_int (Option.value terminal_width ~default:width)
   in
   let metric_of message =
     Option.value
@@ -12793,21 +12811,21 @@ let message_chunks_lazy ?color ?theme ?thinking ?(tps = true)
 let message_chunks_tagged ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reasoning
     ?expanded_groups ?markdown ?animations ?frame ?agent_index
     ?model_name ?duration ?copy_icons ?copied_id ?diff_view ?diff_wrap
-    ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?pending_tools ?directory ~width messages =
+    ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?pending_tools ?directory ?terminal_width ~width messages =
   message_chunks_lazy ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reasoning
     ?expanded_groups ?markdown ?animations ?frame ?agent_index
     ?model_name ?duration ?copy_icons ?copied_id ?diff_view ?diff_wrap
-    ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?pending_tools ?directory ~width messages
+    ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?pending_tools ?directory ?terminal_width ~width messages
   |> map_tail (fun (message, _, lines) -> (message, Lazy.force lines))
 
 let message_chunks ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reasoning
     ?expanded_groups ?markdown ?animations ?frame ?agent_index
     ?model_name ?duration ?copy_icons ?copied_id ?diff_view ?diff_wrap
-    ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?pending_tools ?directory ~width messages =
+    ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?pending_tools ?directory ?terminal_width ~width messages =
   message_chunks_lazy ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reasoning
     ?expanded_groups ?markdown ?animations ?frame ?agent_index
     ?model_name ?duration ?copy_icons ?copied_id ?diff_view ?diff_wrap
-    ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?pending_tools ?directory ~width messages
+    ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?pending_tools ?directory ?terminal_width ~width messages
   |> map_tail (fun (_, _, lines) -> Lazy.force lines)
 
 (* (message id, footer row) for every assistant chunk, rows
@@ -12816,13 +12834,13 @@ let message_chunks ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reasoning
    copy glyph back to its message with this. *)
 let assistant_footer_rows ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reasoning
     ?expanded_groups ?markdown ?animations ?frame ?agent_index
-    ?model_name ?duration ?diff_view ?diff_wrap ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?pending_tools ?directory ~width
+    ?model_name ?duration ?diff_view ?diff_wrap ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?pending_tools ?directory ?terminal_width ~width
     messages =
   let chunks =
     message_chunks_lazy ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reasoning
       ?expanded_groups ?markdown ?animations ?frame ?agent_index
       ?model_name ?duration ~copy_icons:true ?diff_view ?diff_wrap ?verbosity
-      ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?pending_tools ?directory ~width messages
+      ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?pending_tools ?directory ?terminal_width ~width messages
   in
   (* chunk_height = lines + 1 separator, so the last line of a
      non-empty chunk is at start + height - 2; no lines needed *)
@@ -12849,13 +12867,13 @@ let message_row_starts ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reaso
     ?expanded_groups ?markdown ?animations ?frame ?agent_index
     ?model_name ?duration ?copy_icons ?copied_id ?diff_view ?diff_wrap
     ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs
-    ?model_names ?subagent_running ?pending_tools ?directory ~width messages =
+    ?model_names ?subagent_running ?pending_tools ?directory ?terminal_width ~width messages =
   let chunks =
     message_chunks_lazy ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reasoning
       ?expanded_groups ?markdown ?animations ?frame ?agent_index
       ?model_name ?duration ?copy_icons ?copied_id ?diff_view ?diff_wrap
       ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs
-      ?model_names ?subagent_running ?pending_tools ?directory ~width messages
+      ?model_names ?subagent_running ?pending_tools ?directory ?terminal_width ~width messages
   in
   let _, rows =
     List.fold_left
@@ -12868,11 +12886,11 @@ let message_row_starts ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reaso
 let render_messages ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reasoning
     ?expanded_groups ?markdown ?animations ?frame ?agent_index
     ?model_name ?duration ?copy_icons ?copied_id ?diff_view ?diff_wrap
-    ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?pending_tools ?directory ~width messages =
+    ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?pending_tools ?directory ?terminal_width ~width messages =
   message_chunks ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reasoning
     ?expanded_groups ?markdown ?animations ?frame ?agent_index
     ?model_name ?duration ?copy_icons ?copied_id ?diff_view ?diff_wrap
-    ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?pending_tools ?directory ~width messages
+    ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?pending_tools ?directory ?terminal_width ~width messages
   |> concat_map_tail (function
        | [] -> []
        | lines -> append_tail lines [ "" ])
@@ -12887,13 +12905,13 @@ let render_messages_window ?color ?theme ?thinking ?tps ?turn_tokens
     ?expanded_reasoning
     ?expanded_groups ?markdown ?animations ?frame ?agent_index
     ?model_name ?duration ?copy_icons ?copied_id ?diff_view ?diff_wrap
-    ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?pending_tools ?directory ~width ~height ~offset messages =
+    ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?pending_tools ?directory ?terminal_width ~width ~height ~offset messages =
   (* heights for all, lines only for the chunks the window shows *)
   let chunks =
     message_chunks_lazy ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reasoning
       ?expanded_groups ?markdown ?animations ?frame ?agent_index
       ?model_name ?duration ?copy_icons ?copied_id ?diff_view ?diff_wrap
-      ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?pending_tools ?directory ~width messages
+      ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?pending_tools ?directory ?terminal_width ~width messages
   in
   let total =
     List.fold_left (fun acc (_, height, _) -> acc + height) 0 chunks

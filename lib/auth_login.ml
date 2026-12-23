@@ -2228,6 +2228,162 @@ let export_output ~tty ~integrations ~target entries =
 let import_no_input_error =
   "Pipe auth export output into stdin or pass a file to import"
 
+(* cli commands/auth.rs legacy::decode (the Effect Schema messages
+   of credential-legacy.ts Entry/Value, form.ts Answer): an export
+   file decodes entry by entry in schema field order, and a failure
+   reads "<message>\n  at [<index>][\"<key>\"]...". A legacy key
+   credential's configuration is a form answer (string, number,
+   bool or string-array values only) merging over its metadata;
+   metadata itself is checked last, after the value's own fields,
+   and an unknown or missing value type reads as the union. *)
+let legacy_import_entries items =
+  let fail message at = Error (message ^ "\n  at " ^ at) in
+  let field_at at key = at ^ "[\"" ^ key ^ "\"]" in
+  let object_fields value at =
+    match value with
+    | Json.Object fields -> Ok fields
+    | _ -> fail "Expected object" at
+  in
+  let field fields key at =
+    match Json.find key (Json.Object fields) with
+    | Some value -> Ok value
+    | None -> fail "Missing key" (field_at at key)
+  in
+  let string_field fields key at name =
+    let* value = field fields key at in
+    match value with
+    | Json.String text -> Ok text
+    | _ -> fail ("Expected " ^ name) (field_at at key)
+  in
+  let answer value at =
+    let* fields = object_fields value at in
+    let rec check = function
+      | [] -> Ok fields
+      | (key, item) :: rest -> (
+          match item with
+          | Json.String _ | Json.Number _ | Json.Bool _ -> check rest
+          | Json.Array values -> (
+              let rec strings index = function
+                | [] -> check rest
+                | Json.String _ :: tail -> strings (index + 1) tail
+                | _ :: _ ->
+                    fail "Expected string"
+                      (field_at at key ^ "[" ^ string_of_int index ^ "]")
+              in
+              strings 0 values)
+          | _ -> fail "Expected Form.Value" (field_at at key))
+    in
+    check fields
+  in
+  let metadata fields at configuration =
+    let* base =
+      match Json.find "metadata" (Json.Object fields) with
+      | None -> Ok None
+      | Some (Json.Object metadata) -> Ok (Some metadata)
+      | Some _ -> fail "Expected object" (field_at at "metadata")
+    in
+    match configuration with
+    | None -> Ok base
+    | Some configuration ->
+        (* {...metadata, ...configuration}: a configuration value
+           wins, keeping the metadata key's position *)
+        let base = Option.value base ~default:[] in
+        let merged =
+          List.map
+            (fun (key, value) ->
+              ( key,
+                Option.value (List.assoc_opt key configuration)
+                  ~default:value ))
+            base
+          @ List.filter
+              (fun (key, _) -> not (List.mem_assoc key base))
+              configuration
+        in
+        Ok (Some merged)
+  in
+  let credential value at =
+    let union =
+      fail
+        "Expected { readonly \"type\": \"oauth\", ... } | { readonly \
+         \"type\": \"key\", ... } | { readonly \"type\": \"external\", \
+         ... }"
+        at
+    in
+    match value with
+    | Json.Object fields -> (
+        match Json.find "type" (Json.Object fields) with
+        | Some (Json.String "oauth") ->
+            let* method_id =
+              string_field fields "methodID" at "Integration.MethodID"
+            in
+            let* refresh = string_field fields "refresh" at "string" in
+            let* access = string_field fields "access" at "string" in
+            let* expires_value = field fields "expires" at in
+            let* expires =
+              match expires_value with
+              | Json.Number _ -> (
+                  match Json.as_float expires_value with
+                  | Some number
+                    when Float.is_integer number && number >= 0. ->
+                      Ok
+                        (if number >= 4611686018427387904. then max_int
+                         else int_of_float number)
+                  | _ -> fail "Expected an integer" (field_at at "expires"))
+              | _ -> fail "Expected number" (field_at at "expires")
+            in
+            let* metadata = metadata fields at None in
+            Ok
+              (Credential.OAuth
+                 { method_id; refresh; access; expires; metadata })
+        | Some (Json.String "key") ->
+            let* key = string_field fields "key" at "string" in
+            let* configuration =
+              match Json.find "configuration" (Json.Object fields) with
+              | None -> Ok None
+              | Some configuration ->
+                  let* configuration =
+                    answer configuration (field_at at "configuration")
+                  in
+                  Ok (Some configuration)
+            in
+            let* metadata = metadata fields at configuration in
+            Ok (Credential.Key { key; metadata })
+        | Some (Json.String "external") ->
+            let* method_id =
+              string_field fields "methodID" at "Integration.MethodID"
+            in
+            let* metadata = metadata fields at None in
+            Ok (Credential.External { method_id; metadata })
+        | _ -> union)
+    | _ -> union
+  in
+  let entry index item =
+    let at = "[" ^ string_of_int index ^ "]" in
+    let* fields = object_fields item at in
+    let* id = string_field fields "id" at "Credential.ID" in
+    let* integration_id =
+      string_field fields "integrationID" at "Integration.ID"
+    in
+    let* label = string_field fields "label" at "string" in
+    let* active_value = field fields "active" at in
+    let* active =
+      match active_value with
+      | Json.Bool active -> Ok active
+      | _ -> fail "Expected boolean" (field_at at "active")
+    in
+    let* value = field fields "value" at in
+    let* value = credential value (field_at at "value") in
+    Ok { Credential.id; integration_id; label; active; value }
+  in
+  let rec decode index = function
+    | [] -> Ok []
+    | item :: rest ->
+        let* entry = entry index item in
+        let* entries = decode (index + 1) rest in
+        Ok (entry :: entries)
+  in
+  decode 0 items
+
 (* Import into the credential store: existing ids are skipped (the
    original also treats a create conflict as skipped); the exported
    active selection is adopted only for integrations new to the
@@ -2243,14 +2399,7 @@ let import_text store text =
     | Json.Array items -> Ok items
     | _ -> Error "Expected array"
   in
-  let* credentials =
-    List.fold_left
-      (fun acc item ->
-        let* entries = acc in
-        let* entry = Credential.entry_of_json item in
-        Ok (entries @ [ entry ]))
-      (Ok []) items
-  in
+  let* credentials = legacy_import_entries items in
   let existing = Credential.all store in
   let existing_ids = List.map (fun entry -> entry.Credential.id) existing in
   let existing_integrations =

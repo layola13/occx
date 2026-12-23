@@ -4686,7 +4686,7 @@ let transcript_geometry state =
         ~model_names:(model_names_of state)
         ~subagent_running:(subagent_running_of state)
         ~directory:(tui state).Tui.directory
-        ~width ~height:(height state) state.live
+        ~terminal_width:state.live.app.width ~width ~height:(height state) state.live
   in
   let strip = if (layout state).tabs_horizontal then 1 else 0 in
   let view =
@@ -4778,7 +4778,7 @@ let message_row_starts_of state =
     ~frame:state.live.frame
     ~diff_view:(diff_view_of_setting state)
     ~diff_wrap:(diff_wrap_of_setting state)
-    ~width:(transcript_width_of state)
+    ~terminal_width:(width state) ~width:(transcript_width_of state)
     (fst (Tui_live.visible_history tui))
 
 let group_summary_rows_of state =
@@ -4808,7 +4808,7 @@ let group_summary_rows_of state =
     ~frame:state.live.frame
     ~diff_view:(diff_view_of_setting state)
     ~diff_wrap:(diff_wrap_of_setting state)
-    ~width:(transcript_width_of state)
+    ~terminal_width:(width state) ~width:(transcript_width_of state)
     (fst (Tui_live.visible_history tui))
 
 let group_summary_spans_of state =
@@ -4838,7 +4838,7 @@ let group_summary_spans_of state =
     ~frame:state.live.frame
     ~diff_view:(diff_view_of_setting state)
     ~diff_wrap:(diff_wrap_of_setting state)
-    ~width:(transcript_width_of state)
+    ~terminal_width:(width state) ~width:(transcript_width_of state)
     (fst (Tui_live.visible_history tui))
 
 (* grouping.rs Stuck + list.rs update_stuck: the top-level open
@@ -4889,7 +4889,7 @@ let timeline_anchors_of state =
     ~frame:state.live.frame
     ~diff_view:(diff_view_of_setting state)
     ~diff_wrap:(diff_wrap_of_setting state)
-    ~width:(transcript_width_of state)
+    ~terminal_width:(width state) ~width:(transcript_width_of state)
     (fst (Tui_live.visible_history tui))
 
 let compaction_expanded_of state message_id =
@@ -9182,7 +9182,7 @@ let transcript_metrics state =
         ~model_names:(model_names_of state)
         ~subagent_running:(subagent_running_of state)
         ~directory:(tui state).Tui.directory
-        ~width ~height state.live
+        ~terminal_width:state.live.app.width ~width ~height state.live
   in
   let strip = if (layout state).tabs_horizontal then 1 else 0 in
   let view =
@@ -19813,7 +19813,7 @@ let content_lines_inner ?color ?terminal_width ?terminal_height ~width
           ~model_names:(model_names_of state)
           ~subagent_running:(subagent_running_of state)
         ~directory:(tui state).Tui.directory
-          ~width ~height:body_height ~offset:state.transcript_offset
+          ~terminal_width:state.live.app.width ~width ~height:body_height ~offset:state.transcript_offset
           state.live
       in
       (* grouping.rs Stuck: while an open group's/compaction's
@@ -19833,7 +19833,7 @@ let content_lines_inner ?color ?terminal_width ?terminal_height ~width
                 ~model_names:(model_names_of state)
                 ~subagent_running:(subagent_running_of state)
         ~directory:(tui state).Tui.directory
-                ~width ~height:1
+                ~terminal_width:state.live.app.width ~width ~height:1
                 ~offset:(Some (span.span_offset + 1))
                 state.live
               |> (function line :: _ -> line | [] -> "")
@@ -21821,7 +21821,7 @@ let copy_icon_hit state ~x ~y =
               ~frame:state.live.frame
               ~diff_view:(diff_view_of_setting state)
               ~diff_wrap:(diff_wrap_of_setting state)
-              ~width:(transcript_inner_width state)
+              ~terminal_width:(width state) ~width:(transcript_inner_width state)
               (Session.history tui.Tui.session)
           in
           match
