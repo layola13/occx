@@ -1,0 +1,375 @@
+(* Semantic config/approval/sandbox types (OCCX-007).
+   Upstream: codex-rs/protocol/src/config_types.rs,
+             codex-rs/protocol/src/protocol.rs (AskForApproval,
+             GranularApprovalConfig, NetworkAccess, SandboxPolicy,
+             WritableRoot),
+             codex-rs/protocol/src/openai_models.rs (ReasoningEffort).
+   Serde names copied verbatim. *)
+
+module J = Codex_json
+
+let unknown ctx v = Error (Printf.sprintf "unknown %s: %s" ctx v)
+
+(* --- ReasoningEffort (openai_models.rs): string, Custom passthrough --- *)
+type reasoning_effort =
+  | Effort_none
+  | Effort_minimal
+  | Effort_low
+  | Effort_medium (* default *)
+  | Effort_high
+  | Effort_xhigh
+  | Effort_max
+  | Effort_ultra
+  | Effort_persistent
+  | Effort_custom of string
+
+let reasoning_effort_to_string = function
+  | Effort_none -> "none"
+  | Effort_minimal -> "minimal"
+  | Effort_low -> "low"
+  | Effort_medium -> "medium"
+  | Effort_high -> "high"
+  | Effort_xhigh -> "xhigh"
+  | Effort_max -> "max"
+  | Effort_ultra -> "ultra"
+  | Effort_persistent -> "persistent"
+  | Effort_custom s -> s
+
+let reasoning_effort_of_string = function
+  | "none" -> Ok Effort_none
+  | "minimal" -> Ok Effort_minimal
+  | "low" -> Ok Effort_low
+  | "medium" -> Ok Effort_medium
+  | "high" -> Ok Effort_high
+  | "xhigh" -> Ok Effort_xhigh
+  | "max" -> Ok Effort_max
+  | "ultra" -> Ok Effort_ultra
+  | "persistent" -> Ok Effort_persistent
+  | "" -> Error "reasoning_effort must not be empty"
+  | s -> Ok (Effort_custom s)
+
+let reasoning_effort_to_json e = J.String (reasoning_effort_to_string e)
+
+let reasoning_effort_of_json = function
+  | J.String s -> reasoning_effort_of_string s
+  | _ -> Error "reasoning_effort: expected string"
+
+(* --- ReasoningSummary (config_types.rs, lowercase) --- *)
+type reasoning_summary = Summary_auto | Summary_concise | Summary_detailed | Summary_none
+
+let reasoning_summary_to_string = function
+  | Summary_auto -> "auto"
+  | Summary_concise -> "concise"
+  | Summary_detailed -> "detailed"
+  | Summary_none -> "none"
+
+let reasoning_summary_of_string = function
+  | "auto" -> Ok Summary_auto
+  | "concise" -> Ok Summary_concise
+  | "detailed" -> Ok Summary_detailed
+  | "none" -> Ok Summary_none
+  | s -> unknown "reasoning summary" s
+
+(* --- Verbosity (config_types.rs, lowercase, default medium) --- *)
+type verbosity = Verbosity_low | Verbosity_medium | Verbosity_high
+
+let verbosity_to_string = function
+  | Verbosity_low -> "low"
+  | Verbosity_medium -> "medium"
+  | Verbosity_high -> "high"
+
+let verbosity_of_string = function
+  | "low" -> Ok Verbosity_low
+  | "medium" -> Ok Verbosity_medium
+  | "high" -> Ok Verbosity_high
+  | s -> unknown "verbosity" s
+
+(* --- SandboxMode (config_types.rs, kebab-case, default read-only) --- *)
+type sandbox_mode = Sandbox_read_only | Sandbox_workspace_write | Sandbox_danger_full_access
+
+let sandbox_mode_to_string = function
+  | Sandbox_read_only -> "read-only"
+  | Sandbox_workspace_write -> "workspace-write"
+  | Sandbox_danger_full_access -> "danger-full-access"
+
+let sandbox_mode_of_string = function
+  | "read-only" -> Ok Sandbox_read_only
+  | "workspace-write" -> Ok Sandbox_workspace_write
+  | "danger-full-access" -> Ok Sandbox_danger_full_access
+  | s -> unknown "sandbox mode" s
+
+(* --- ApprovalsReviewer (config_types.rs; alias guardian_subagent) --- *)
+type approvals_reviewer = Reviewer_user | Reviewer_auto_review
+
+let approvals_reviewer_to_string = function
+  | Reviewer_user -> "user"
+  | Reviewer_auto_review -> "auto_review"
+
+let approvals_reviewer_of_string = function
+  | "user" -> Ok Reviewer_user
+  | "auto_review" | "guardian_subagent" -> Ok Reviewer_auto_review
+  | s -> unknown "approvals reviewer" s
+
+let approvals_reviewer_to_json r = J.String (approvals_reviewer_to_string r)
+
+let approvals_reviewer_of_json = function
+  | J.String s -> approvals_reviewer_of_string s
+  | _ -> Error "approvals_reviewer: expected string"
+
+(* --- Personality (config_types.rs, lowercase) --- *)
+type personality = Personality_none | Personality_friendly | Personality_pragmatic
+
+let personality_to_string = function
+  | Personality_none -> "none"
+  | Personality_friendly -> "friendly"
+  | Personality_pragmatic -> "pragmatic"
+
+let personality_of_string = function
+  | "none" -> Ok Personality_none
+  | "friendly" -> Ok Personality_friendly
+  | "pragmatic" -> Ok Personality_pragmatic
+  | s -> unknown "personality" s
+
+(* --- WebSearchMode (config_types.rs, snake_case, default cached) --- *)
+type web_search_mode =
+  | Web_search_disabled
+  | Web_search_cached
+  | Web_search_indexed
+  | Web_search_live
+
+let web_search_mode_to_string = function
+  | Web_search_disabled -> "disabled"
+  | Web_search_cached -> "cached"
+  | Web_search_indexed -> "indexed"
+  | Web_search_live -> "live"
+
+let web_search_mode_of_string = function
+  | "disabled" -> Ok Web_search_disabled
+  | "cached" -> Ok Web_search_cached
+  | "indexed" -> Ok Web_search_indexed
+  | "live" -> Ok Web_search_live
+  | s -> unknown "web search mode" s
+
+(* upstream WebSearchMode::restrict_to *)
+let web_search_restrict_to a b =
+  match (a, b) with
+  | Web_search_disabled, _ | _, Web_search_disabled -> Web_search_disabled
+  | Web_search_cached, _ | _, Web_search_cached -> Web_search_cached
+  | Web_search_indexed, _ | _, Web_search_indexed -> Web_search_indexed
+  | Web_search_live, Web_search_live -> Web_search_live
+
+(* --- ModeKind (config_types.rs, snake_case, default; aliases on Default) --- *)
+type mode_kind = Mode_plan | Mode_default
+
+let mode_kind_to_string = function Mode_plan -> "plan" | Mode_default -> "default"
+
+let mode_kind_of_string = function
+  | "plan" -> Ok Mode_plan
+  | "default" | "code" | "pair_programming" | "execute" | "custom" -> Ok Mode_default
+  | s -> unknown "mode kind" s
+
+let mode_kind_display_name = function Mode_plan -> "Plan" | Mode_default -> "Default"
+let mode_kind_allows_request_user_input = function Mode_plan -> true | Mode_default -> false
+
+(* CollaborationMode { mode, settings { model, reasoning_effort,
+   developer_instructions } } (config_types.rs Settings) *)
+type collaboration_settings = {
+  model : string;
+  reasoning_effort : reasoning_effort option;
+  developer_instructions : string option;
+}
+
+type collaboration_mode = { mode : mode_kind; settings : collaboration_settings }
+
+let collaboration_mode_to_json cm =
+  J.obj
+    [
+      ("mode", J.some (J.String (mode_kind_to_string cm.mode)));
+      ( "settings",
+        J.some
+          (J.obj
+             [
+               ("model", J.some (J.String cm.settings.model));
+               ( "reasoning_effort",
+                 J.some
+                   (match cm.settings.reasoning_effort with
+                    | None -> J.Null
+                    | Some e -> reasoning_effort_to_json e) );
+               ( "developer_instructions",
+                 J.some
+                   (match cm.settings.developer_instructions with
+                    | None -> J.Null
+                    | Some s -> J.String s) );
+             ]) );
+    ]
+
+let collaboration_mode_of_json j =
+  match (J.opt_string j "mode", J.find "settings" j) with
+  | Some m, Some settings -> (
+      match mode_kind_of_string m with
+      | Error e -> Error e
+      | Ok mode ->
+          let effort =
+            match J.find "reasoning_effort" settings with
+            | None | Some J.Null -> None
+            | Some v -> (
+                match reasoning_effort_of_json v with Ok e -> Some e | Error _ -> None)
+          in
+          Ok
+            {
+              mode;
+              settings =
+                {
+                  model = Option.value (J.opt_string settings "model") ~default:"";
+                  reasoning_effort = effort;
+                  developer_instructions = J.opt_string settings "developer_instructions";
+                };
+            })
+  | _ -> Error "collaboration_mode: missing mode/settings"
+
+(* --- GranularApprovalConfig + AskForApproval (protocol.rs) ---
+   AskForApproval serde: kebab-case; UnlessTrusted renamed "untrusted",
+   OnRequest alias "on-failure" (default), Granular is externally tagged:
+   {"granular": {...}}, Never = "never". *)
+type granular_approval_config = {
+  sandbox_approval : bool;
+  rules : bool;
+  skill_approval : bool; (* serde default *)
+  request_permissions : bool; (* serde default *)
+  mcp_elicitations : bool;
+}
+
+type ask_for_approval =
+  | Unless_trusted
+  | On_request
+  | Granular of granular_approval_config
+  | Never
+
+let granular_to_json g =
+  J.obj
+    [
+      ("sandbox_approval", J.some (J.Bool g.sandbox_approval));
+      ("rules", J.some (J.Bool g.rules));
+      ("skill_approval", J.some (J.Bool g.skill_approval));
+      ("request_permissions", J.some (J.Bool g.request_permissions));
+      ("mcp_elicitations", J.some (J.Bool g.mcp_elicitations));
+    ]
+
+let granular_of_json j =
+  {
+    sandbox_approval = J.bool_or j "sandbox_approval" false;
+    rules = J.bool_or j "rules" false;
+    skill_approval = J.bool_or j "skill_approval" false;
+    request_permissions = J.bool_or j "request_permissions" false;
+    mcp_elicitations = J.bool_or j "mcp_elicitations" false;
+  }
+
+let ask_for_approval_to_json = function
+  | Unless_trusted -> J.String "untrusted"
+  | On_request -> J.String "on-request"
+  | Never -> J.String "never"
+  | Granular g -> J.obj [ ("granular", J.some (granular_to_json g)) ]
+
+let ask_for_approval_of_json = function
+  | J.String "untrusted" -> Ok Unless_trusted
+  | J.String ("on-request" | "on-failure") -> Ok On_request
+  | J.String "never" -> Ok Never
+  | J.Object _ as j -> (
+      match J.find "granular" j with
+      | Some g -> Ok (Granular (granular_of_json g))
+      | None -> Error "ask_for_approval: unknown object shape")
+  | _ -> Error "ask_for_approval: expected string or {granular:...}"
+
+(* --- NetworkAccess (protocol.rs, kebab-case, default restricted) --- *)
+type network_access = Network_restricted | Network_enabled
+
+let network_access_to_string = function
+  | Network_restricted -> "restricted"
+  | Network_enabled -> "enabled"
+
+let network_access_of_string = function
+  | "restricted" -> Ok Network_restricted
+  | "enabled" -> Ok Network_enabled
+  | s -> unknown "network access" s
+
+(* --- SandboxPolicy (protocol.rs, tag="type", kebab-case) --- *)
+type sandbox_policy =
+  | Danger_full_access
+  | Read_only of { network_access : bool }
+  | External_sandbox of { network_access : network_access }
+  | Workspace_write of {
+      writable_roots : string list;
+      network_access : bool;
+      exclude_tmpdir_env_var : bool;
+      exclude_slash_tmp : bool;
+    }
+
+let sandbox_policy_to_json = function
+  | Danger_full_access -> J.obj [ ("type", J.some (J.String "danger-full-access")) ]
+  | Read_only { network_access } ->
+      J.obj
+        [
+          ("type", J.some (J.String "read-only"));
+          (* skip_serializing_if Not::not *)
+          ("network_access", if network_access then J.some (J.Bool true) else None);
+        ]
+  | External_sandbox { network_access } ->
+      J.obj
+        [
+          ("type", J.some (J.String "external-sandbox"));
+          ("network_access", J.some (J.String (network_access_to_string network_access)));
+        ]
+  | Workspace_write { writable_roots; network_access; exclude_tmpdir_env_var; exclude_slash_tmp } ->
+      J.obj
+        [
+          ("type", J.some (J.String "workspace-write"));
+          ( "writable_roots",
+            if writable_roots = [] then None
+            else J.some (J.Array (List.map (fun s -> J.String s) writable_roots)) );
+          ("network_access", J.some (J.Bool network_access));
+          ("exclude_tmpdir_env_var", J.some (J.Bool exclude_tmpdir_env_var));
+          ("exclude_slash_tmp", J.some (J.Bool exclude_slash_tmp));
+        ]
+
+let sandbox_policy_of_json j =
+  match J.opt_string j "type" with
+  | Some "danger-full-access" -> Ok Danger_full_access
+  | Some "read-only" -> Ok (Read_only { network_access = J.bool_or j "network_access" false })
+  | Some "external-sandbox" ->
+      let na =
+        match J.opt_string j "network_access" with
+        | Some s -> (
+            match network_access_of_string s with Ok v -> v | Error _ -> Network_restricted)
+        | None -> Network_restricted
+      in
+      Ok (External_sandbox { network_access = na })
+  | Some "workspace-write" ->
+      Ok
+        (Workspace_write
+           {
+             writable_roots = J.string_list j "writable_roots";
+             network_access = J.bool_or j "network_access" false;
+             exclude_tmpdir_env_var = J.bool_or j "exclude_tmpdir_env_var" false;
+             exclude_slash_tmp = J.bool_or j "exclude_slash_tmp" false;
+           })
+  | Some other -> Error (Printf.sprintf "unknown sandbox policy type: %s" other)
+  | None -> Error "sandbox_policy: missing type"
+
+(* WritableRoot (protocol.rs): root + read-only subpaths protecting
+   .git/.codex etc. Not serde-serialized upstream (runtime type). *)
+type writable_root = {
+  root : string;
+  read_only_subpaths : string list;
+  protected_entries : string list;
+  protected_metadata_names : string list;
+}
+
+let is_path_under ~root path =
+  path = root
+  || (String.length path > String.length root
+      && String.sub path 0 (String.length root) = root
+      && path.[String.length root] = '/')
+
+let writable_root_is_path_writable wr path =
+  is_path_under ~root:wr.root path
+  && not (List.exists (fun sub -> is_path_under ~root:sub path) wr.read_only_subpaths)

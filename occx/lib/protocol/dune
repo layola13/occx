@@ -1,0 +1,17 @@
+(library
+ (name codex_protocol)
+ (libraries unix)
+ (modules
+  codex_json
+  codex_ids
+  codex_config_types
+  codex_models
+  codex_approvals
+  codex_protocol_types
+  codex_openai_models
+  codex_rollout))
+
+(executable
+ (name codex_protocol_selfcheck)
+ (libraries codex_protocol unix)
+ (modules codex_protocol_selfcheck))

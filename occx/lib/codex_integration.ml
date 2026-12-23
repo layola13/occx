@@ -8,3 +8,6 @@ module Cli_parse = Codex_cli_parse
 
 module Config_toml = Codex_config.Codex_toml
 module Config_loader = Codex_config.Codex_config_loader
+
+module Protocol_rollout = Codex_protocol.Codex_rollout
+module Protocol_types = Codex_protocol.Codex_protocol_types
