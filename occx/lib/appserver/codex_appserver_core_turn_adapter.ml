@@ -79,7 +79,10 @@ let token_usage_notification ~thread_id ~turn_id usage =
               ( "modelContextWindow",
                 match usage.model_context_window with
                 | Some n -> J.int n
-                | None -> J.Null );
+                (* fallback model metadata usable window:
+                   272_000 context, 95% usable = 258_400
+                   (openai_models fallback ModelInfo) *)
+                | None -> J.int 258400 );
             ] );
       ] )
 
@@ -314,12 +317,34 @@ let core_hook_of_runner (runner : runner) : Store.core_hook =
                     Option.value (J.string_field "text" item) ~default:""
                 | None -> ""
             in
+            (* bespoke fan-out order: thread/tokenUsage/updated
+               then account/rateLimits/updated (snapshot from
+               response headers; the default snapshot is limitId
+               "codex" with every window null) *)
             let trailing_notifications =
               match result.usage with
               | Some usage ->
                   [
                     token_usage_notification ~thread_id:thread.Store.id
                       ~turn_id:turn.Store.id usage;
+                    ( "account/rateLimits/updated",
+                      J.Object
+                        [
+                          ( "rateLimits",
+                            J.Object
+                              [
+                                ("limitId", J.String "codex");
+                                ("limitName", J.Null);
+                                ("normalModelSlug", J.Null);
+                                ("primary", J.Null);
+                                ("secondary", J.Null);
+                                ("credits", J.Null);
+                                ("individualLimit", J.Null);
+                                ("spendControlReached", J.Null);
+                                ("planType", J.Null);
+                                ("rateLimitReachedType", J.Null);
+                              ] );
+                        ] );
                   ]
               | None -> []
             in

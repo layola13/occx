@@ -459,7 +459,11 @@ let turn_completed_json (turn : turn) =
    stored (notLoaded) threads carry null for both
    (thread_from_stored_thread).  [include_turns] false empties
    turns (thread/list, metadata reads). *)
-let thread_json ~cli_version ?(include_turns = true) thread =
+let thread_json ~cli_version ?(include_turns = true)
+    ?(stored = false) thread =
+  (* stored projection (thread/list rows): environments are
+     still reported for loaded threads, canAcceptDirectInput
+     is null (thread_from_stored_thread) *)
   let environments =
     if thread.loaded then
       J.Array
@@ -513,7 +517,7 @@ let thread_json ~cli_version ?(include_turns = true) thread =
       ("originator", J.opt_string thread.originator);
       ("source", J.String "vscode");
       ( "canAcceptDirectInput",
-        if thread.loaded then J.Bool true else J.Null );
+        if thread.loaded && not stored then J.Bool true else J.Null );
       ("threadSource", J.Null);
       ("agentNickname", J.Null);
       ("agentRole", J.Null);

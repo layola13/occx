@@ -2806,3 +2806,86 @@ projections (OCCX-009).  Blocked-live unchanged (149): no
 live backend was run this round beyond the local stdio
 replay; cloud/remote/realtime/guardian/account-network
 surfaces stay blocked.
+
+## Differential fix round 2 (T8)
+
+Live acceptance first: identical ~55-request JSON-RPC stdio
+script against oracle 0.164.0-alpha.9 and occx (fresh
+CODEX_HOMEs, mock Responses SSE), occx with
+OCCX_SQREQUEST_PATH pointing at the installed sqrequest.
+Root-wired core turn adapter confirmed live: agent text
+"Hello from mock", 2 deltas, tokenUsage, turn notification
+order identical to oracle after this round's fixes
+(49/68 script surfaces byte-identical after normalization;
+remaining diffs are cliVersion stamp, source-new drift
+fields, catalogs, config features/provider expansion,
+feedback network).  Without OCCX_SQREQUEST_PATH the turn
+fails "sqrequest companion binary not found" (companion not
+installed beside the occx binary; root/install remainder).
+
+- Config origins (new codex_appserver_config_origins.ml):
+  TOML subset parser, fingerprint version_for_toml
+  (sha256 of sorted compact JSON), record_origins leaf paths
+  with user-layer metadata, effective config (packaged
+  defaults.toml under user layer, typed prefix + flattened
+  additional keys, allow_login_shell true), layers
+  high-to-low, excludeOrigins.  config/value/write +
+  config/batchWrite persist to config.toml via apply_edits
+  (user-path-only, expectedVersion conflict, profile/profiles
+  legacy rejection, null deletes, upsert merges; errors carry
+  data.config_write_error_code).  Live: origins keys and
+  write version sha256:308daa78... match oracle exactly.
+  Remainder: features default map, model_providers typed
+  null-field expansion, project/managed layers (config
+  track).
+- Schema generation driver (new
+  codex_appserver_schema_generation_driver.ml):
+  generate_json_schema / generate_ts walk the descriptor
+  tables, write envelope + v1 allowlist + v2 payload schemas
+  + both bundles (333 files stable; oracle alpha.9 318 is
+  drift, source registry 335), TS types + index.  Notification
+  payloads fall back to protocol-surface field names (their
+  descriptors are absent from the tables, entry 589).
+  Descriptions/schemars annotations are not in the tables.
+  Root wiring: bin dispatch generate-json-schema/generate-ts
+  to the driver (currently stub, rc=1, 0 files).
+- Daemon lifecycle driver (new
+  codex_appserver_daemon_lifecycle_driver.ml): control-socket
+  websocket probe (initialize, version from userAgent),
+  stop notRunning JSON / unmanaged refusal, version running,
+  start/restart of an installed managed binary with readiness
+  polling, LifecycleOutput shapes reused from
+  daemon_transport_wiring.  Verified live: oracle
+  `daemon version` twice + `daemon stop` against an occx
+  unix-socket server; selftest probe/stop/version arms.
+  Root wiring: bin/cli dispatch daemon start|restart|stop|
+  version to run_command (cli driver currently prints the
+  connect error for stop where upstream prints notRunning).
+  Managed install/update download machinery remains
+  blocked-live.
+- Transport: unix control socket now speaks WebSocket
+  (was NDJSON), socket mode 0o600, SIGPIPE ignored (server
+  died on first probe disconnect), per-connection session
+  with shared thread store (initialize state was shared
+  across connections).
+- Turn/thread precision: fallback-metadata warning before
+  turn/start response for unknown model slugs,
+  account/rateLimits/updated after tokenUsage,
+  modelContextWindow fallback 258400, fork preview empty,
+  unarchive turns not hydrated + notLoaded, thread/list
+  stored projection canAcceptDirectInput null, fs
+  createdAtMs 0 when birthtime unreported.
+- New finding fixed: sha256 K[34] constant typo
+  (0x4d2c6df for 0x4d2c6dfc) in
+  turn_metadata_mcp_remote_semantics; every sha256 consumer
+  (PKCE, feedback archive, config fingerprint) was wrong.
+
+Verdicts: 一致 342 -> 350, 真不同 89 -> 84 (flips 17, 481,
+483, 533, 556, 560; new entries 587-589), 版本漂移 6,
+blocked-live 149, total 589.  Selftest 103 checks pass;
+dune build occx/bin/main.exe passes.  Remaining true
+clusters: daemon/schema bin dispatch (drivers ready),
+config features/provider expansion + project layers,
+cliVersion/userAgent stamp, sqlite projections, catalogs
+(model/skills/experimentalFeature empty), fork tokenUsage
+trailing, notification payload descriptors.

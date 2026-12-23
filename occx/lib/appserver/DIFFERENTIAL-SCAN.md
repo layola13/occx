@@ -11,11 +11,11 @@ Head 34a5b8f7; scan total 2,758; this line 577 entries (COVERAGE.md registry 1-5
 
 ## Counts
 
-- 一致 342
-- 真不同 89
+- 一致 350
+- 真不同 84
 - 版本漂移 6
 - blocked-live 149
-- total 586
+- total 589
 
 Fix round 1 (see COVERAGE.md "Differential fix round 1"):
 entries 5, 10, 13, 47, 455, 456, 564 flipped 真不同 -> 一致
@@ -35,6 +35,33 @@ config-track), cluster 2 unchanged (bin stubs), cluster 4
 catalogs unchanged except permissionProfile allowed,
 capabilities, account/read, hooks/list per-cwd entry.
 blocked-live unchanged at 149.
+
+Fix round 2 (see COVERAGE.md "Differential fix round 2"):
+live re-run with the root-wired core turn adapter
+(OCCX_SQREQUEST_PATH to the installed sqrequest; without it
+the turn fails "sqrequest companion binary not found", a
+root/install remainder) flips 17, 481, 483, 533, 556, 560
+真不同 -> 一致 (turn notification order byte-identical incl.
+warning/tokenUsage/rateLimits, agent text from the mock
+backend, response-before-started sequences, backwards
+cursor).  Config origins/effective config/write fingerprint
+landed in-partition (23, 179-182, 453 stay 真不同 only for
+features default map + model_providers typed expansion +
+project layers, config track).  Daemon lifecycle driver and
+schema generation driver landed in-partition (daemon
+406-439 cluster, schema 32/36/37/295/310/319/321/329 stay
+真不同 until bin/cli dispatch calls them; daemon stop
+notRunning and probe verified against a live control
+socket).  New findings 587-589: sha256 K[34] constant typo
+(fixed), unix control socket was NDJSON not WebSocket +
+SIGPIPE death + shared session across connections (fixed),
+server-notification payload descriptors absent from the
+tables (surface-registry fallback in schema driver).
+Remaining cluster-1 entries stay 真不同 for cliVersion
+0.0.0-p0 stamp (root) and sqlite projections (41); source-new
+fields (attachedToThreadId, daybreakProgramPropagation
+Enrolled, clientTurnId, fileEnvironment, moderation) are
+drift per CONTRACT section 7, not counted true.
 
 ## True differences, density-sorted (clusters, not 96 independent bugs)
 
@@ -144,7 +171,7 @@ the registry surface is a decision/wording/algebra, per-entry below.
 | 14 | thread items deferral | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
 | 15 | thread metadata update | notification-order | 一致 | E2源码纯逻辑对照 |
 | 16 | thread revert reload | notification-order | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
-| 17 | turn start/item stream | notification-order | 真不同 | E1-live探针+E2源码 |
+| 17 | turn start/item stream | notification-order | 一致 | E1-live探针+E2源码 |
 | 18 | turn interrupt/steer | notification-order | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
 | 19 | approval server requests | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
 | 20 | elicitation + user input | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
@@ -608,9 +635,9 @@ the registry surface is a decision/wording/algebra, per-entry below.
 | 478 | filename norm scan thread message | file-compare | 一致 | E4-suite/文件登记对照 |
 | 479 | bespoke event routing table | notification-order | 一致 | E2源码+E4登记对照,无反证 |
 | 480 | bespoke guardian assessment | notification-order | blocked-live | 需活后端/账号/网络,本遍未跑 |
-| 481 | bespoke turn completion | notification-order | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
+| 481 | bespoke turn completion | notification-order | 一致 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
 | 482 | bespoke pending interrupts | notification-order | 一致 | E2源码+E4登记对照,无反证 |
-| 483 | bespoke token count | notification-order | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
+| 483 | bespoke token count | notification-order | 一致 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
 | 484 | bespoke error recording | notification-order | 一致 | E2源码+E4登记对照,无反证 |
 | 485 | bespoke reply taxonomy | state-compare | 一致 | E2源码+E4登记对照,无反证 |
 | 486 | bespoke user input fallback | state-compare | 一致 | E2源码+E4登记对照,无反证 |
@@ -660,7 +687,7 @@ the registry surface is a decision/wording/algebra, per-entry below.
 | 530 | thread start history default | state-compare | 真不同 | E1-live探针+E2源码 |
 | 531 | thread start reserve order | state-compare | 一致 | E2源码纯逻辑对照 |
 | 532 | thread start create errors | jsonrpc-bytes | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
-| 533 | thread start response sequence | notification-order | 真不同 | E1-live探针+E2源码 |
+| 533 | thread start response sequence | notification-order | 一致 | E1-live探针+E2源码 |
 | 534 | thread resume outer order | state-compare | 一致 | E2源码纯逻辑对照 |
 | 535 | thread resume permit retry | state-compare | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
 | 536 | thread resume daemon recovery | state-compare | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
@@ -683,11 +710,11 @@ the registry surface is a decision/wording/algebra, per-entry below.
 | 553 | thread fork settings restore | state-compare | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
 | 554 | thread fork goal inherit | state-compare | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
 | 555 | thread fork error mapping | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
-| 556 | thread fork response sequence | notification-order | 真不同 | E1-live探针+E2源码 |
+| 556 | thread fork response sequence | notification-order | 一致 | E1-live探针+E2源码 |
 | 557 | thread list gate order | jsonrpc-bytes | 真不同 | E1-live探针+E2源码 |
 | 558 | thread list relation filter | state-compare | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
 | 559 | thread list sort defaults | state-compare | 真不同 | E1-live探针+E2源码 |
-| 560 | thread list backwards cursor | state-compare | 真不同 | E1-live探针+E2源码 |
+| 560 | thread list backwards cursor | state-compare | 一致 | E1-live探针+E2源码 |
 | 561 | thread search term gates | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
 | 562 | thread search batch dedupe | state-compare | 一致 | E2源码纯逻辑对照 |
 | 563 | thread search cancel mapping | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
@@ -714,3 +741,6 @@ the registry surface is a decision/wording/algebra, per-entry below.
 | 584 | config read layers skip | jsonrpc-bytes | 一致 | E1-live探针+E2源码,修复轮一 |
 | 585 | model list pagination algebra | jsonrpc-bytes | 一致 | E2源码,修复轮一 |
 | 586 | deprecation notice paginated hydration | notification-order | 一致 | E1-live探针+E2源码,修复轮一 |
+| 587 | sha256 K constant typo | state-compare | 一致 | E1-selftest fingerprint vs oracle version |
+| 588 | unix control socket websocket + sigpipe + per-connection session | notification-order | 一致 | E1-oracle daemon version/stop vs occx socket |
+| 589 | notification payload descriptors missing from tables | file-compare | 真不同 | E2-表内无通知 payload 描述,surface fallback |

@@ -197,7 +197,12 @@ let () =
           {|{"id":7,"method":"turn/start","params":{"threadId":"%s","input":[{"type":"text","text":"hi"}]}}|}
           !thread_id)
    with
-  | response :: notifications ->
+  | warning :: response :: notifications ->
+      (* unknown model slug: fallback-metadata warning precedes
+         the turn/start response (turn_context.rs) *)
+      check_eq "turn/start model warning" "warning"
+        (Option.value (J.string_field "method" (parse_exn warning))
+           ~default:"?");
       let result = Option.get (J.find "result" (parse_exn response)) in
       let turn = Option.get (J.find "turn" result) in
       turn_id := Option.value (J.string_field "id" turn) ~default:"";
@@ -213,7 +218,7 @@ let () =
            (List.filter_map
               (fun l -> J.string_field "method" (parse_exn l))
               notifications))
-  | [] -> check "turn/start response first" false);
+  | _ -> check "turn/start response first" false);
 
   (* turn/interrupt -> turn/completed + {} *)
   (match
@@ -580,7 +585,8 @@ let () =
     "thread/status/changed,turn/started,item/started,item/completed,\
      item/started,item/agentMessage/delta,item/agentMessage/delta,\
      item/completed,thread/tokenUsage/updated,\
-     thread/status/changed,turn/completed"
+     account/rateLimits/updated,thread/status/changed,\
+     turn/completed"
     (String.concat "," adapter_methods);
   (* Option<()> params accept {} *)
   let requirements =
@@ -802,36 +808,140 @@ for line in sys.stdin:
       Unix.close sock;
       Unix.kill pid Sys.sigkill;
       ignore (Unix.waitpid [] pid));
-  let unix_path =
-    Filename.concat (Filename.get_temp_dir_name ())
-      (Printf.sprintf "occx-appserver-%d.sock" (Unix.getpid ()))
+  (* unix control socket speaks WebSocket (daemon probe test
+     below covers it end to end) *)
+
+  (* Differential fix round 2: config origins/version, schema
+     generation driver, daemon lifecycle driver. *)
+  let module Origins =
+    Codex_appserver.Codex_appserver_config_origins
+  in
+  let toml_text =
+    "model = \"gpt-mock\"\nmodel_provider = \"mock\"\n\
+     approval_policy = \"never\"\nsandbox_mode = \
+     \"workspace-write\"\n[model_providers.mock]\nname = \
+     \"Mock\"\nbase_url = \"http://127.0.0.1:18801/v1\"\n\
+     env_key = \"OCCX_MOCK_KEY\"\nwire_api = \"responses\"\n"
+  in
+  (match Origins.parse_toml toml_text with
+  | Ok value ->
+      check_eq "config version fingerprint"
+        "sha256:308daa78aa333d4f9e27ff6765c8900ee4cd757952864a3d34b11f784dbd6657"
+        (Origins.version_for_toml value);
+      let origins =
+        Origins.origins_of_value ~file:"/home/config.toml"
+          ~version:(Origins.version_for_toml value) value
+      in
+      check "config origins leaf paths"
+        (J.find "model_providers.mock.base_url" origins <> None
+        && J.find "approval_policy" origins <> None
+        && J.find "model_providers" origins = None)
+  | Error message ->
+      check ("config toml parse: " ^ message) false);
+  let module Schema_driver =
+    Codex_appserver.Codex_appserver_schema_generation_driver
+  in
+  let schema_dir =
+    Filename.concat test_home "schema-out"
+  in
+  (match
+     Schema_driver.generate_json_schema ~out_dir:schema_dir
+       ~experimental:false
+   with
+  | Ok count ->
+      check "generate-json-schema writes tree" (count > 200);
+      check "generate-json-schema bundle exists"
+        (Sys.file_exists
+           (Filename.concat schema_dir
+              "codex_app_server_protocol.schemas.json"));
+      check "generate-json-schema v2 params exists"
+        (Sys.file_exists
+           (Filename.concat schema_dir "v2/ThreadStartParams.json"))
+  | Error message ->
+      check ("generate-json-schema: " ^ message) false);
+  (match
+     Schema_driver.generate_ts ~out_dir:(schema_dir ^ "-ts")
+       ~experimental:false
+   with
+  | Ok count ->
+      check "generate-ts writes tree" (count > 200);
+      check "generate-ts index exists"
+        (Sys.file_exists
+           (Filename.concat (schema_dir ^ "-ts") "index.ts"))
+  | Error message -> check ("generate-ts: " ^ message) false);
+  let module Daemon_driver =
+    Codex_appserver.Codex_appserver_daemon_lifecycle_driver
+  in
+  let stop_outcome =
+    Daemon_driver.run_command ~codex_home:test_home
+      ~cli_version:"0.0.0-p0" Daemon_driver.Stop
+  in
+  check "daemon stop notRunning"
+    (stop_outcome.exit_code = 0
+    &&
+    let rec contains i =
+      i + 10 <= String.length stop_outcome.stdout
+      && (String.sub stop_outcome.stdout i 10 = "notRunning"
+         || contains (i + 1))
+    in
+    contains 0);
+  let version_outcome =
+    Daemon_driver.run_command ~codex_home:test_home
+      ~cli_version:"0.0.0-p0" Daemon_driver.Version
+  in
+  check "daemon version connect error"
+    (version_outcome.exit_code = 1
+    &&
+    let rec contains i =
+      i + 17 <= String.length version_outcome.stderr
+      && (String.sub version_outcome.stderr i 17
+          = "failed to connect"
+         || contains (i + 1))
+    in
+    contains 0);
+
+  (* daemon probe against a live control socket: version
+     reports running, stop refuses an unmanaged server *)
+  let control_dir =
+    Filename.concat test_home "app-server-control"
+  in
+  (try Unix.mkdir control_dir 0o755 with Unix.Unix_error _ -> ());
+  let control_socket =
+    Filename.concat control_dir "app-server-control.sock"
   in
   (match Unix.fork () with
   | 0 ->
-      let session4 = S.create_session test_config in
-      Transport.run_unix_socket
-        (fun m -> (S.handle_message session4 m).S.messages)
-        unix_path;
+      let session5 = S.create_session test_config in
+      Transport.run_unix_socket_with_factory
+        (fun () ->
+          let connection = S.session_for_connection session5 in
+          fun m -> (S.handle_message connection m).S.messages)
+        control_socket;
       exit 0
   | pid ->
       Unix.sleepf 0.3;
-      let sock = Unix.socket Unix.PF_UNIX Unix.SOCK_STREAM 0 in
-      Unix.connect sock (Unix.ADDR_UNIX unix_path);
-      let oc = Unix.out_channel_of_descr sock in
-      let ic = Unix.in_channel_of_descr sock in
-      output_string oc
-        {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"u","version":"1"}}}|}
-      ;
-      output_char oc '\n';
-      flush oc;
-      let line = input_line ic in
-      check "unix socket initialize reply"
-        (J.string_field "id" (parse_exn line) = None
-        && J.find "result" (parse_exn line) <> None);
-      Unix.close sock;
+      let version_outcome =
+        Daemon_driver.run_command ~codex_home:test_home
+          ~cli_version:"0.0.0-p0" Daemon_driver.Version
+      in
+      check "daemon version running probe"
+        (version_outcome.exit_code = 0
+        &&
+        let rec contains i =
+          i + 7 <= String.length version_outcome.stdout
+          && (String.sub version_outcome.stdout i 7 = "running"
+             || contains (i + 1))
+        in
+        contains 0);
+      let stop_outcome =
+        Daemon_driver.run_command ~codex_home:test_home
+          ~cli_version:"0.0.0-p0" Daemon_driver.Stop
+      in
+      check "daemon stop unmanaged refusal"
+        (stop_outcome.exit_code = 1);
       Unix.kill pid Sys.sigkill;
       ignore (Unix.waitpid [] pid);
-      (try Sys.remove unix_path with _ -> ()));
+      (try Sys.remove control_socket with _ -> ()));
 
   Printf.printf "%d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1

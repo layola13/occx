@@ -6,7 +6,8 @@
    - stdio: NDJSON, undecodable lines dropped
      (parse_incoming_message), CHANNEL_CAPACITY 128, overload
      -32001 "Server overloaded; retry later."
-   - unix socket: NDJSON per connection.
+   - unix socket: WebSocket acceptance per connection
+     (control socket, mode 0o600).
    - websocket: RFC6455 upgrade, Origin header -> 403, /readyz +
      /healthz -> 200, non-loopback without auth refused (wording
      verbatim), ping->pong, binary dropped, text = one JSONRPC
@@ -177,24 +178,13 @@ let run_ndjson handler ic oc =
   in
   loop ()
 
-let run_stdio handler = run_ndjson handler stdin stdout
+let run_stdio handler =
+  Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
+  run_ndjson handler stdin stdout
 
-let run_unix_socket handler path : unit =
-  (try Unix.unlink path with Unix.Unix_error _ -> ());
-  let dir = Filename.dirname path in
-  (try Unix.mkdir dir 0o700 with Unix.Unix_error _ -> ());
-  let sock = Unix.socket Unix.PF_UNIX Unix.SOCK_STREAM 0 in
-  Unix.bind sock (Unix.ADDR_UNIX path);
-  Unix.listen sock 16;
-  let rec accept_loop () =
-    let client, _ = Unix.accept sock in
-    let ic = Unix.in_channel_of_descr client in
-    let oc = Unix.out_channel_of_descr client in
-    (try run_ndjson handler ic oc with _ -> ());
-    (try close_out oc with _ -> ());
-    accept_loop ()
-  in
-  accept_loop ()
+(* run_unix_socket is defined after run_websocket_connection
+   below: the control socket speaks WebSocket, not NDJSON
+   (transport/unix_socket.rs start_control_socket_acceptor). *)
 
 (* ---------- SHA-1 (RFC 3174) + base64, for ws handshake ---------- *)
 
@@ -544,7 +534,8 @@ let run_websocket_connection handler ic oc =
             in
             loop ""
 
-let run_websocket handler ip port : (unit, string) result =
+let run_websocket_with_factory make_handler ip port : (unit, string) result =
+  Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
   if not (is_loopback ip) then
     Error
       (Printf.sprintf
@@ -583,11 +574,52 @@ let run_websocket handler ip port : (unit, string) result =
       let client, _ = Unix.accept sock in
       let ic = Unix.in_channel_of_descr client in
       let oc = Unix.out_channel_of_descr client in
-      (try run_websocket_connection handler ic oc with _ -> ());
+      (try run_websocket_connection (make_handler ()) ic oc with _ -> ());
       (try close_out oc with _ -> ());
       accept_loop ()
     in
     accept_loop ()
+
+let run_websocket handler ip port =
+  run_websocket_with_factory (fun () -> handler) ip port
+
+(* Control socket: WebSocket acceptance over the unix socket
+   (transport/unix_socket.rs), socket mode 0o600
+   (CONTROL_SOCKET_MODE), parent dir private. *)
+let run_unix_socket_with_factory make_handler path : unit =
+  Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
+  (try Unix.unlink path with Unix.Unix_error _ -> ());
+  let dir = Filename.dirname path in
+  (try Unix.mkdir dir 0o700 with Unix.Unix_error _ -> ());
+  let sock = Unix.socket Unix.PF_UNIX Unix.SOCK_STREAM 0 in
+  Unix.bind sock (Unix.ADDR_UNIX path);
+  (try Unix.chmod path 0o600 with Unix.Unix_error _ -> ());
+  Unix.listen sock 16;
+  let rec accept_loop () =
+    let client, _ = Unix.accept sock in
+    let ic = Unix.in_channel_of_descr client in
+    let oc = Unix.out_channel_of_descr client in
+    (try run_websocket_connection (make_handler ()) ic oc with _ -> ());
+    (try close_out oc with _ -> ());
+    accept_loop ()
+  in
+  accept_loop ()
+
+let run_unix_socket handler path =
+  run_unix_socket_with_factory (fun () -> handler) path
+
+(* Each connection gets a fresh handler (per-connection
+   initialize state upstream); stdio is a single connection. *)
+let run_with_factory make_handler = function
+  | Stdio ->
+      run_stdio (make_handler ());
+      Ok ()
+  | Off -> Ok ()
+  | Unix_socket path ->
+      run_unix_socket_with_factory make_handler path;
+      Ok ()
+  | Web_socket (ip, port) ->
+      run_websocket_with_factory make_handler ip port
 
 let run handler = function
   | Stdio ->

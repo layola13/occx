@@ -1,0 +1,1178 @@
+(* Schema generation driver (T8 appserver, differential fix
+   round 2): the executable body behind
+   `app-server generate-json-schema --out DIR [--experimental]`
+   and `app-server generate-ts --out DIR [--experimental]`,
+   which the binary still stubs ("execution not yet
+   implemented").  Earlier rounds transcribed the export
+   pipeline as plans/folds
+   (codex_appserver_schema_generation_goldens); this module
+   walks the descriptor tables
+   (codex_params_table / codex_responses_table, extracted from
+   upstream 52baeae app-server-protocol) and writes the tree.
+
+   Upstream (openai/codex 52baeae):
+   - app-server-protocol/src/export.rs generate_json /
+     generate_ts_with_options: envelope schemas first
+     (RequestId, JSONRPCMessage, JSONRPCRequest,
+     JSONRPCNotification, JSONRPCResponse, JSONRPCError,
+     JSONRPCErrorError, ClientRequest, ServerRequest,
+     ClientNotification, ServerNotification), then v2 payload
+     schemas under out/v2/, v1 allowlist under out/v1/
+     (InitializeParams, InitializeResponse), bundle
+     codex_app_server_protocol.schemas.json and flat-v2
+     codex_app_server_protocol.v2.schemas.json; pretty JSON
+     with all objects sorted, no trailing newline.
+   - TS: one .ts per type with the GENERATED CODE header,
+     index.ts re-exporting every module.
+
+   Fidelity note: schemars derive output (doc-comment
+   descriptions, format annotations, title annotation) is not
+   in the descriptor tables, so generated schemas carry the
+   structural shape (properties/required/enum/oneOf/$ref
+   definitions) without descriptions.  Byte-exact goldens need
+   the description table; registered in COVERAGE.md.
+
+   Integrator wiring (root-owned, bin/main): dispatch
+   app-server generate-json-schema / generate-ts to
+   [generate_json_schema] / [generate_ts] with the parsed
+   --out/--experimental, print nothing on success, exit 0;
+   on Error print "Error: {message}" to stderr, exit 1. *)
+
+module J = Codex_json
+module Params_table = Codex_params_table
+module Responses_table = Codex_responses_table
+module Methods = Codex_methods
+module Goldens = Codex_appserver_schema_generation_goldens
+
+let schema_uri = "http://json-schema.org/draft-07/schema#"
+let bundle_file_name = "codex_app_server_protocol.schemas.json"
+let flat_v2_bundle_file_name = "codex_app_server_protocol.v2.schemas.json"
+
+(* ---------- filesystem helpers ---------- *)
+
+let rec ensure_dir path =
+  if path = "" || path = "." then ()
+  else if Sys.file_exists path then ()
+  else begin
+    ensure_dir (Filename.dirname path);
+    Unix.mkdir path 0o755
+  end
+
+let write_file path contents =
+  ensure_dir (Filename.dirname path);
+  let oc = open_out_bin path in
+  output_string oc contents;
+  close_out oc
+
+(* pretty JSON: sorted objects, 2-space indent (serde_json
+   to_string_pretty), no trailing newline *)
+let pretty_json value =
+  let value = Goldens.Json_generation.sort_all_objects value in
+  let buf = Buffer.create 1024 in
+  let indent n = String.make (n * 2) ' ' in
+  let rec emit depth = function
+    | J.Object [] -> Buffer.add_string buf "{}"
+    | J.Object fields ->
+        Buffer.add_string buf "{\n";
+        List.iteri
+          (fun i (k, v) ->
+            Buffer.add_string buf (indent (depth + 1));
+            Buffer.add_string buf (J.to_string (J.String k));
+            Buffer.add_string buf ": ";
+            emit (depth + 1) v;
+            if i < List.length fields - 1 then
+              Buffer.add_char buf ',';
+            Buffer.add_char buf '\n')
+          fields;
+        Buffer.add_string buf (indent depth ^ "}")
+    | J.Array [] -> Buffer.add_string buf "[]"
+    | J.Array items ->
+        Buffer.add_string buf "[\n";
+        List.iteri
+          (fun i v ->
+            Buffer.add_string buf (indent (depth + 1));
+            emit (depth + 1) v;
+            if i < List.length items - 1 then Buffer.add_char buf ',';
+            Buffer.add_char buf '\n')
+          items;
+        Buffer.add_string buf (indent depth ^ "]")
+    | other -> Buffer.add_string buf (J.to_string other)
+  in
+  emit 0 value;
+  Buffer.contents buf
+
+(* ---------- type-name plumbing ---------- *)
+
+(* "v2::ThreadStartParams" -> ("v2", "ThreadStartParams");
+   "ThreadStartParams" -> ("", name) *)
+let split_qualified name =
+  match String.index_opt name ':' with
+  | Some i
+    when i + 1 < String.length name && name.[i + 1] = ':' ->
+      ( String.sub name 0 i,
+        String.sub name (i + 2) (String.length name - i - 2) )
+  | _ -> ("", name)
+
+let bare_name name = snd (split_qualified name)
+
+(* responses-table keys are "file::Name"; params-table names are
+   bare.  Index both by bare name, responses first (serialize
+   side is what schema generation observes). *)
+let responses_by_name : (string, Responses_table.type_def) Hashtbl.t =
+  let table = Hashtbl.create 1024 in
+  List.iter
+    (fun def ->
+      Hashtbl.replace table (Responses_table.def_name def) def)
+    Responses_table.type_defs;
+  table
+
+let params_by_name : (string, Params_table.type_def) Hashtbl.t =
+  let table = Hashtbl.create 1024 in
+  List.iter
+    (fun def ->
+      Hashtbl.replace table (Params_table.def_name def) def)
+    Params_table.registry;
+  table
+
+(* ---------- JSON schema from descriptors ---------- *)
+
+let int_format = function
+  | "i8" | "u8" -> "uint8"
+  | "i16" -> "int16"
+  | "u16" -> "uint16"
+  | "i32" -> "int32"
+  | "u32" -> "uint32"
+  | "u64" | "usize" -> "uint64"
+  | _ -> "int64"
+
+let rec schema_of_responses_ty (ty : Responses_table.ty) : J.t =
+  let open Responses_table in
+  match ty with
+  | T_string | T_custom _ -> J.Object [ ("type", J.String "string") ]
+  | T_bool -> J.Object [ ("type", J.String "boolean") ]
+  | T_int kind ->
+      J.Object
+        [
+          ("format", J.String (int_format kind));
+          ("type", J.String "integer");
+        ]
+  | T_float kind ->
+      J.Object
+        [ ("format", J.String kind); ("type", J.String "number") ]
+  | T_unit -> J.Object [ ("type", J.String "null") ]
+  | T_any | T_map_any | T_number | T_param _ -> J.Object []
+  | T_option inner ->
+      J.Object
+        [
+          ( "anyOf",
+            J.Array
+              [ schema_of_responses_ty inner;
+                J.Object [ ("type", J.String "null") ] ] );
+        ]
+  | T_vec inner | T_set inner ->
+      J.Object
+        [
+          ("items", schema_of_responses_ty inner);
+          ("type", J.String "array");
+        ]
+  | T_map (_, value) ->
+      J.Object
+        [
+          ("additionalProperties", schema_of_responses_ty value);
+          ("type", J.String "object");
+        ]
+  | T_tuple items ->
+      J.Object
+        [
+          ( "items",
+            J.Array (List.map schema_of_responses_ty items) );
+          ("type", J.String "array");
+        ]
+  | T_array (inner, _) ->
+      J.Object
+        [
+          ("items", schema_of_responses_ty inner);
+          ("type", J.String "array");
+        ]
+  | T_named key ->
+      J.Object
+        [
+          ( "$ref",
+            J.String ("#/definitions/" ^ bare_name key) );
+        ]
+  | T_app (key, _) ->
+      J.Object
+        [ ("$ref", J.String ("#/definitions/" ^ bare_name key)) ]
+
+let rec schema_of_params_ty (ty : Params_table.ty) : J.t =
+  let open Params_table in
+  match ty with
+  | T_string | T_custom _ -> J.Object [ ("type", J.String "string") ]
+  | T_bool -> J.Object [ ("type", J.String "boolean") ]
+  | T_int kind ->
+      J.Object
+        [
+          ("format", J.String (int_format kind));
+          ("type", J.String "integer");
+        ]
+  | T_float kind ->
+      J.Object
+        [ ("format", J.String kind); ("type", J.String "number") ]
+  | T_unit -> J.Object [ ("type", J.String "null") ]
+  | T_any | T_map_any | T_number -> J.Object []
+  | T_option inner ->
+      J.Object
+        [
+          ( "anyOf",
+            J.Array
+              [ schema_of_params_ty inner;
+                J.Object [ ("type", J.String "null") ] ] );
+        ]
+  | T_vec inner | T_set inner ->
+      J.Object
+        [
+          ("items", schema_of_params_ty inner);
+          ("type", J.String "array");
+        ]
+  | T_map (_, value) ->
+      J.Object
+        [
+          ("additionalProperties", schema_of_params_ty value);
+          ("type", J.String "object");
+        ]
+  | T_tuple items ->
+      J.Object
+        [
+          ("items", J.Array (List.map schema_of_params_ty items));
+          ("type", J.String "array");
+        ]
+  | T_array (inner, _) ->
+      J.Object
+        [
+          ("items", schema_of_params_ty inner);
+          ("type", J.String "array");
+        ]
+  | T_named name ->
+      J.Object
+        [ ("$ref", J.String ("#/definitions/" ^ bare_name name)) ]
+
+(* collect $ref target names reachable from a schema *)
+let rec collect_refs acc = function
+  | J.Object fields ->
+      List.fold_left
+        (fun acc (k, v) ->
+          match (k, v) with
+          | "$ref", J.String reference ->
+              let prefix = "#/definitions/" in
+              if
+                String.length reference > String.length prefix
+                && String.sub reference 0 (String.length prefix)
+                   = prefix
+              then
+                String.sub reference (String.length prefix)
+                  (String.length reference - String.length prefix)
+                :: acc
+              else acc
+          | _ -> collect_refs acc v)
+        acc fields
+  | J.Array items -> List.fold_left collect_refs acc items
+  | _ -> acc
+
+let struct_schema ~title fields required =
+  J.Object
+    ([
+       ("$schema", J.String schema_uri);
+       ("properties", J.Object fields);
+       ("title", J.String title);
+       ("type", J.String "object");
+     ]
+    @
+    if required = [] then []
+    else
+      [
+        ( "required",
+          J.Array (List.map (fun r -> J.String r) required) );
+      ])
+
+let schema_of_responses_def (def : Responses_table.type_def) : J.t =
+  let open Responses_table in
+  match def with
+  | Struct_def d ->
+      let fields =
+        List.filter_map
+          (fun (f : field) ->
+            if f.skip_serializing then None
+            else
+              Some
+                ( f.wire_name,
+                  match f.ty with
+                  | T_option inner
+                    when f.skip_serializing_if <> None ->
+                      schema_of_responses_ty inner
+                  | ty -> schema_of_responses_ty ty ))
+          d.fields
+      in
+      let required =
+        List.filter_map
+          (fun (f : field) ->
+            match f.requirement with
+            | Required when not f.skip_serializing ->
+                Some f.wire_name
+            | _ -> None)
+          d.fields
+      in
+      struct_schema ~title:d.name fields required
+  | Enum_def d ->
+      let unit_variants, other_variants =
+        List.partition
+          (fun (v : variant) -> v.v_kind = V_unit)
+          d.variants
+      in
+      if other_variants = [] then
+        J.Object
+          [
+            ("$schema", J.String schema_uri);
+            ( "enum",
+              J.Array
+                (List.map
+                   (fun (v : variant) -> J.String v.v_wire)
+                   unit_variants) );
+            ("title", J.String d.name);
+            ("type", J.String "string");
+          ]
+      else
+        let arms =
+          List.map
+            (fun (v : variant) ->
+              match (d.tagging, v.v_kind) with
+              | Internal tag, V_struct fields ->
+                  let properties =
+                    ( tag,
+                      J.Object
+                        [
+                          ("enum", J.Array [ J.String v.v_wire ]);
+                          ("type", J.String "string");
+                        ] )
+                    :: List.map
+                         (fun (f : field) ->
+                           ( f.wire_name,
+                             schema_of_responses_ty f.ty ))
+                         fields
+                  in
+                  J.Object
+                    [
+                      ("properties", J.Object properties);
+                      ( "required",
+                        J.Array
+                          (J.String tag
+                          :: List.filter_map
+                               (fun (f : field) ->
+                                 match f.requirement with
+                                 | Required -> Some (J.String f.wire_name)
+                                 | _ -> None)
+                               fields) );
+                      ("title", J.String v.v_rust);
+                      ("type", J.String "object");
+                    ]
+              | Internal tag, V_unit ->
+                  J.Object
+                    [
+                      ( "properties",
+                        J.Object
+                          [
+                            ( tag,
+                              J.Object
+                                [
+                                  ( "enum",
+                                    J.Array [ J.String v.v_wire ] );
+                                  ("type", J.String "string");
+                                ] );
+                          ] );
+                      ("required", J.Array [ J.String tag ]);
+                      ("title", J.String v.v_rust);
+                      ("type", J.String "object");
+                    ]
+              | _, V_unit ->
+                  J.Object
+                    [
+                      ("enum", J.Array [ J.String v.v_wire ]);
+                      ("title", J.String v.v_rust);
+                      ("type", J.String "string");
+                    ]
+              | _, V_tuple tys ->
+                  J.Object
+                    [
+                      ( "properties",
+                        J.Object
+                          [
+                            ( v.v_wire,
+                              match tys with
+                              | [ ty ] -> schema_of_responses_ty ty
+                              | _ ->
+                                  J.Object
+                                    [
+                                      ( "items",
+                                        J.Array
+                                          (List.map
+                                             schema_of_responses_ty
+                                             tys) );
+                                      ("type", J.String "array");
+                                    ] );
+                          ] );
+                      ("required", J.Array [ J.String v.v_wire ]);
+                      ("title", J.String v.v_rust);
+                      ("type", J.String "object");
+                    ]
+              | _, V_struct fields ->
+                  J.Object
+                    [
+                      ( "properties",
+                        J.Object
+                          [
+                            ( v.v_wire,
+                              J.Object
+                                [
+                                  ( "properties",
+                                    J.Object
+                                      (List.map
+                                         (fun (f : field) ->
+                                           ( f.wire_name,
+                                             schema_of_responses_ty
+                                               f.ty ))
+                                         fields) );
+                                  ("type", J.String "object");
+                                ] );
+                          ] );
+                      ("required", J.Array [ J.String v.v_wire ]);
+                      ("title", J.String v.v_rust);
+                      ("type", J.String "object");
+                    ])
+            d.variants
+        in
+        J.Object
+          [
+            ("$schema", J.String schema_uri);
+            ("oneOf", J.Array arms);
+            ("title", J.String d.name);
+          ]
+  | Alias_def d ->
+      let base = schema_of_responses_ty d.target in
+      (match base with
+      | J.Object fields ->
+          J.Object
+            (("$schema", J.String schema_uri)
+            :: ("title", J.String d.name)
+            :: fields)
+      | other -> other)
+  | Tuple_struct_def d ->
+      J.Object
+        [
+          ("$schema", J.String schema_uri);
+          ( "items",
+            J.Array (List.map schema_of_responses_ty d.types) );
+          ("title", J.String d.name);
+          ("type", J.String "array");
+        ]
+  | Unit_struct_def d ->
+      J.Object
+        [
+          ("$schema", J.String schema_uri);
+          ("title", J.String d.name);
+          ("type", J.String "null");
+        ]
+
+let schema_of_params_def (def : Params_table.type_def) : J.t =
+  let open Params_table in
+  match def with
+  | Struct_def d ->
+      let fields =
+        List.map
+          (fun (f : field) ->
+            (f.wire_name, schema_of_params_ty f.ty))
+          d.fields
+      in
+      let required =
+        List.filter_map
+          (fun (f : field) ->
+            match f.requirement with
+            | Required -> Some f.wire_name
+            | _ -> None)
+          d.fields
+      in
+      struct_schema ~title:d.name fields required
+  | Enum_def d ->
+      let arms =
+        List.map
+          (fun (v : variant) ->
+            match v.v_kind with
+            | V_unit ->
+                J.Object
+                  [
+                    ("enum", J.Array [ J.String v.v_wire ]);
+                    ("title", J.String v.v_rust);
+                    ("type", J.String "string");
+                  ]
+            | V_tuple tys ->
+                J.Object
+                  [
+                    ( "properties",
+                      J.Object
+                        [
+                          ( v.v_wire,
+                            match tys with
+                            | [ ty ] -> schema_of_params_ty ty
+                            | _ ->
+                                J.Object
+                                  [
+                                    ( "items",
+                                      J.Array
+                                        (List.map schema_of_params_ty
+                                           tys) );
+                                    ("type", J.String "array");
+                                  ] );
+                        ] );
+                    ("required", J.Array [ J.String v.v_wire ]);
+                    ("title", J.String v.v_rust);
+                    ("type", J.String "object");
+                  ]
+            | V_struct fields ->
+                J.Object
+                  [
+                    ( "properties",
+                      J.Object
+                        (List.map
+                           (fun (f : field) ->
+                             ( f.wire_name,
+                               schema_of_params_ty f.ty ))
+                           fields) );
+                    ("title", J.String v.v_rust);
+                    ("type", J.String "object");
+                  ])
+          d.variants
+      in
+      J.Object
+        [
+          ("$schema", J.String schema_uri);
+          ("oneOf", J.Array arms);
+          ("title", J.String d.name);
+        ]
+  | Alias_def d ->
+      let base = schema_of_params_ty d.target in
+      (match base with
+      | J.Object fields ->
+          J.Object
+            (("$schema", J.String schema_uri)
+            :: ("title", J.String d.name)
+            :: fields)
+      | other -> other)
+  | Tuple_struct_def d ->
+      J.Object
+        [
+          ("$schema", J.String schema_uri);
+          ("items", J.Array (List.map schema_of_params_ty d.types));
+          ("title", J.String d.name);
+          ("type", J.String "array");
+        ]
+
+(* Fallback for types absent from the descriptor tables
+   (server-notification payloads): the protocol-surface registry
+   carries field/variant names, so emit the property surface
+   with unconstrained values rather than dropping the file. *)
+let camel_case snake =
+  let parts = String.split_on_char '_' snake in
+  match parts with
+  | [] -> snake
+  | first :: rest ->
+      first
+      ^ String.concat ""
+          (List.map String.capitalize_ascii rest)
+
+let schema_of_surface_entry (entry : Codex_protocol_surface.entry) =
+  match entry.kind with
+  | Codex_protocol_surface.Struct ->
+      struct_schema ~title:entry.name
+        (List.map
+           (fun field -> (camel_case field, J.Object []))
+           entry.fields)
+        []
+  | Codex_protocol_surface.Enum ->
+      J.Object
+        [
+          ("$schema", J.String schema_uri);
+          ( "oneOf",
+            J.Array
+              (List.map
+                 (fun variant ->
+                   J.Object
+                     [
+                       ("title", J.String variant);
+                       ("type", J.String "object");
+                     ])
+                 entry.fields) );
+          ("title", J.String entry.name);
+        ]
+
+let surface_by_name : (string, Codex_protocol_surface.entry) Hashtbl.t =
+  let table = Hashtbl.create 1024 in
+  List.iter
+    (fun (entry : Codex_protocol_surface.entry) ->
+      if not (Hashtbl.mem table entry.name) then
+        Hashtbl.add table entry.name entry)
+    Codex_protocol_surface.entries;
+  table
+
+(* schema for a named type, with reachable definitions inlined
+   under "definitions" (schemars shape) *)
+let schema_for_name name =
+  let base =
+    match Hashtbl.find_opt responses_by_name name with
+    | Some def -> Some (schema_of_responses_def def)
+    | None -> (
+        match Hashtbl.find_opt params_by_name name with
+        | Some def -> Some (schema_of_params_def def)
+        | None -> (
+            match Hashtbl.find_opt surface_by_name name with
+            | Some entry -> Some (schema_of_surface_entry entry)
+            | None -> None))
+  in
+  match base with
+  | None -> None
+  | Some base ->
+      let definitions = ref [] in
+      let seen = Hashtbl.create 64 in
+      let rec visit schema =
+        List.iter
+          (fun ref_name ->
+            if ref_name <> name && not (Hashtbl.mem seen ref_name)
+            then begin
+              Hashtbl.add seen ref_name ();
+              let def_schema =
+                match Hashtbl.find_opt responses_by_name ref_name with
+                | Some def -> Some (schema_of_responses_def def)
+                | None -> (
+                    match Hashtbl.find_opt params_by_name ref_name with
+                    | Some def -> Some (schema_of_params_def def)
+                    | None -> None)
+              in
+              match def_schema with
+              | Some def_schema ->
+                  (* definitions carry no $schema of their own *)
+                  let stripped =
+                    match def_schema with
+                    | J.Object fields ->
+                        J.Object
+                          (List.filter
+                             (fun (k, _) -> k <> "$schema")
+                             fields)
+                    | other -> other
+                  in
+                  definitions := (ref_name, stripped) :: !definitions;
+                  visit def_schema
+              | None -> ()
+            end)
+          (collect_refs [] schema)
+      in
+      visit base;
+      if !definitions = [] then Some base
+      else
+        match base with
+        | J.Object fields ->
+            Some
+              (J.Object
+                 (("definitions", J.Object !definitions) :: fields))
+        | other -> Some other
+
+(* ---------- envelope schemas (export.rs emitters) ---------- *)
+
+let request_id_schema =
+  J.Object
+    [
+      ("$schema", J.String schema_uri);
+      ( "anyOf",
+        J.Array
+          [
+            J.Object [ ("type", J.String "string") ];
+            J.Object
+              [
+                ("format", J.String "int64");
+                ("type", J.String "integer");
+              ];
+          ] );
+      ("title", J.String "RequestId");
+    ]
+
+let envelope_schemas () =
+  let ref name =
+    J.Object [ ("$ref", J.String ("#/definitions/" ^ name)) ]
+  in
+  let obj title properties required =
+    J.Object
+      [
+        ("$schema", J.String schema_uri);
+        ("properties", J.Object properties);
+        ( "required",
+          J.Array (List.map (fun r -> J.String r) required) );
+        ("title", J.String title);
+        ("type", J.String "object");
+      ]
+  in
+  [
+    ("RequestId", request_id_schema);
+    ( "JSONRPCRequest",
+      obj "JSONRPCRequest"
+        [
+          ("id", ref "RequestId");
+          ("method", J.Object [ ("type", J.String "string") ]);
+          ("params", J.Object []);
+          ("trace", J.Object []);
+        ]
+        [ "id"; "method" ] );
+    ( "JSONRPCNotification",
+      obj "JSONRPCNotification"
+        [
+          ("method", J.Object [ ("type", J.String "string") ]);
+          ("params", J.Object []);
+        ]
+        [ "method" ] );
+    ( "JSONRPCResponse",
+      obj "JSONRPCResponse"
+        [ ("id", ref "RequestId"); ("result", J.Object []) ]
+        [ "id"; "result" ] );
+    ( "JSONRPCErrorError",
+      obj "JSONRPCErrorError"
+        [
+          ( "code",
+            J.Object
+              [
+                ("format", J.String "int64");
+                ("type", J.String "integer");
+              ] );
+          ("data", J.Object []);
+          ("message", J.Object [ ("type", J.String "string") ]);
+        ]
+        [ "code"; "message" ] );
+    ( "JSONRPCError",
+      obj "JSONRPCError"
+        [
+          ("error", ref "JSONRPCErrorError");
+          ("id", ref "RequestId");
+        ]
+        [ "error"; "id" ] );
+    ( "JSONRPCMessage",
+      J.Object
+        [
+          ("$schema", J.String schema_uri);
+          ( "oneOf",
+            J.Array
+              [
+                ref "JSONRPCRequest";
+                ref "JSONRPCNotification";
+                ref "JSONRPCResponse";
+                ref "JSONRPCError";
+              ] );
+          ("title", J.String "JSONRPCMessage");
+        ] );
+  ]
+
+(* ClientRequest / ServerRequest / ServerNotification /
+   ClientNotification: oneOf over method arms, each arm pinning
+   the method literal and referencing the params type *)
+let method_union_schema ~title arms =
+  J.Object
+    [
+      ("$schema", J.String schema_uri);
+      ( "oneOf",
+        J.Array
+          (List.map
+             (fun (wire, params_type) ->
+               J.Object
+                 [
+                   ( "properties",
+                     J.Object
+                       ([
+                          ( "method",
+                            J.Object
+                              [
+                                ( "enum",
+                                  J.Array [ J.String wire ] );
+                                ("type", J.String "string");
+                              ] );
+                        ]
+                       @
+                       if params_type = "" then []
+                       else
+                         [
+                           ( "params",
+                             J.Object
+                               [
+                                 ( "$ref",
+                                   J.String
+                                     ("#/definitions/"
+                                     ^ bare_name params_type) );
+                               ] );
+                         ]) );
+                   ( "required",
+                     J.Array
+                       (J.String "method"
+                       ::
+                       (if params_type = "" then []
+                        else [ J.String "params" ])) );
+                   ("title", J.String wire);
+                   ("type", J.String "object");
+                 ])
+             arms) );
+      ("title", J.String title);
+    ]
+
+(* ---------- generation ---------- *)
+
+type generated_file = { relative_path : string; contents : string }
+
+let payload_type_names ~experimental =
+  let names = ref [] in
+  let add qualified =
+    let namespace, name = split_qualified qualified in
+    if name <> "" && name <> "()" then
+      names := (namespace, name) :: !names
+  in
+  List.iter
+    (fun (r : Methods.client_request) ->
+      if experimental || r.experimental = None then begin
+        add r.params_type;
+        add r.response_type
+      end)
+    Methods.client_requests;
+  List.iter
+    (fun (r : Methods.server_request) ->
+      (* server-request payloads live at the top level, not
+         under v2/ (export.rs envelope family) *)
+      let add_top qualified =
+        let _, name = split_qualified qualified in
+        if name <> "" && name <> "()" then
+          names := ("", name) :: !names
+      in
+      add_top r.params_type;
+      add_top r.response_type)
+    Methods.server_requests;
+  List.iter
+    (fun (n : Methods.server_notification) ->
+      if experimental || n.experimental = None then
+        add n.payload_type)
+    Methods.server_notifications;
+  (* dedupe, keep first occurrence order *)
+  let seen = Hashtbl.create 512 in
+  List.filter
+    (fun (_, name) ->
+      if Hashtbl.mem seen name then false
+      else begin
+        Hashtbl.add seen name ();
+        true
+      end)
+    (List.rev !names)
+
+let json_schema_files ~experimental : generated_file list =
+  let files = ref [] in
+  let push relative_path schema =
+    files :=
+      { relative_path; contents = pretty_json schema } :: !files
+  in
+  List.iter
+    (fun (name, schema) -> push (name ^ ".json") schema)
+    (envelope_schemas ());
+  push "ClientRequest.json"
+    (method_union_schema ~title:"ClientRequest"
+       (List.filter_map
+          (fun (r : Methods.client_request) ->
+            if experimental || r.experimental = None then
+              Some (r.wire, r.params_type)
+            else None)
+          Methods.client_requests));
+  push "ServerRequest.json"
+    (method_union_schema ~title:"ServerRequest"
+       (List.map
+          (fun (r : Methods.server_request) ->
+            (r.wire, r.params_type))
+          Methods.server_requests));
+  push "ClientNotification.json"
+    (method_union_schema ~title:"ClientNotification"
+       (List.map (fun wire -> (wire, "")) Methods.client_notifications));
+  push "ServerNotification.json"
+    (method_union_schema ~title:"ServerNotification"
+       (List.filter_map
+          (fun (n : Methods.server_notification) ->
+            if experimental || n.experimental = None then
+              Some (n.wire, n.payload_type)
+            else None)
+          Methods.server_notifications));
+  let definitions = ref [] in
+  List.iter
+    (fun (namespace, name) ->
+      match schema_for_name name with
+      | None -> ()
+      | Some schema ->
+          let dir =
+            if namespace = "v1" then
+              if List.mem name Goldens.Constants.json_v1_allowlist
+              then Some "v1"
+              else None
+            else if namespace = "v2" then Some "v2"
+            else Some ""
+          in
+          (match dir with
+          | Some "" -> push (name ^ ".json") schema
+          | Some dir -> push (dir ^ "/" ^ name ^ ".json") schema
+          | None -> ());
+          definitions := (name, schema) :: !definitions)
+    (payload_type_names ~experimental);
+  let bundle definitions =
+    J.Object
+      [
+        ("$schema", J.String schema_uri);
+        ("definitions", J.Object definitions);
+        ("title", J.String "CodexAppServerProtocol");
+        ("type", J.String "object");
+      ]
+  in
+  push bundle_file_name (bundle (List.rev !definitions));
+  push flat_v2_bundle_file_name
+    (bundle
+       (List.filter
+          (fun (name, _) ->
+            not (List.mem name Goldens.Constants.json_v1_allowlist))
+          (List.rev !definitions)));
+  List.rev !files
+
+let generate_json_schema ~out_dir ~experimental :
+    (int, string) result =
+  try
+    ensure_dir out_dir;
+    let files = json_schema_files ~experimental in
+    List.iter
+      (fun file ->
+        write_file
+          (Filename.concat out_dir file.relative_path)
+          file.contents)
+      files;
+    Ok (List.length files)
+  with
+  | Unix.Unix_error (err, fn, arg) ->
+      Error
+        (Printf.sprintf "Failed to write JSON schema: %s (%s %s)"
+           (Unix.error_message err) fn arg)
+  | Sys_error message -> Error message
+
+(* ---------- TypeScript generation ---------- *)
+
+let rec ts_of_responses_ty (ty : Responses_table.ty) : string =
+  let open Responses_table in
+  match ty with
+  | T_string | T_custom _ -> "string"
+  | T_bool -> "boolean"
+  | T_int _ | T_float _ | T_number -> "number"
+  | T_unit -> "null"
+  | T_any | T_map_any | T_param _ -> "unknown"
+  | T_option inner -> ts_of_responses_ty inner ^ " | null"
+  | T_vec inner | T_set inner ->
+      "Array<" ^ ts_of_responses_ty inner ^ ">"
+  | T_map (_, value) ->
+      "{ [key in string]?: " ^ ts_of_responses_ty value ^ " }"
+  | T_tuple items ->
+      "[" ^ String.concat ", " (List.map ts_of_responses_ty items)
+      ^ "]"
+  | T_array (inner, _) -> "Array<" ^ ts_of_responses_ty inner ^ ">"
+  | T_named key -> bare_name key
+  | T_app (key, _) -> bare_name key
+
+let rec ts_of_params_ty (ty : Params_table.ty) : string =
+  let open Params_table in
+  match ty with
+  | T_string | T_custom _ -> "string"
+  | T_bool -> "boolean"
+  | T_int _ | T_float _ | T_number -> "number"
+  | T_unit -> "null"
+  | T_any | T_map_any -> "unknown"
+  | T_option inner -> ts_of_params_ty inner ^ " | null"
+  | T_vec inner | T_set inner ->
+      "Array<" ^ ts_of_params_ty inner ^ ">"
+  | T_map (_, value) ->
+      "{ [key in string]?: " ^ ts_of_params_ty value ^ " }"
+  | T_tuple items ->
+      "[" ^ String.concat ", " (List.map ts_of_params_ty items) ^ "]"
+  | T_array (inner, _) -> "Array<" ^ ts_of_params_ty inner ^ ">"
+  | T_named name -> bare_name name
+
+let ts_for_name name =
+  match Hashtbl.find_opt responses_by_name name with
+  | Some def -> (
+      let open Responses_table in
+      match def with
+      | Struct_def d ->
+          let fields =
+            List.filter_map
+              (fun (f : field) ->
+                if f.skip_serializing then None
+                else
+                  Some
+                    (Printf.sprintf "  %s%s: %s;" f.wire_name
+                       (if f.skip_serializing_if <> None then "?"
+                        else "")
+                       (ts_of_responses_ty f.ty)))
+              d.fields
+          in
+          Some
+            (Printf.sprintf "export type %s = {\n%s\n};\n" d.name
+               (String.concat "\n" fields))
+      | Enum_def d ->
+          let arms =
+            List.map
+              (fun (v : variant) ->
+                match v.v_kind with
+                | V_unit -> Printf.sprintf "\"%s\"" v.v_wire
+                | V_tuple [ ty ] ->
+                    Printf.sprintf "{ \"%s\": %s }" v.v_wire
+                      (ts_of_responses_ty ty)
+                | V_tuple tys ->
+                    Printf.sprintf "{ \"%s\": [%s] }" v.v_wire
+                      (String.concat ", "
+                         (List.map ts_of_responses_ty tys))
+                | V_struct fields ->
+                    Printf.sprintf "{ %s }"
+                      (String.concat "; "
+                         (List.map
+                            (fun (f : field) ->
+                              Printf.sprintf "%s: %s" f.wire_name
+                                (ts_of_responses_ty f.ty))
+                            fields)))
+              d.variants
+          in
+          Some
+            (Printf.sprintf "export type %s = %s;\n" d.name
+               (String.concat " | " arms))
+      | Alias_def d ->
+          Some
+            (Printf.sprintf "export type %s = %s;\n" d.name
+               (ts_of_responses_ty d.target))
+      | Tuple_struct_def d ->
+          Some
+            (Printf.sprintf "export type %s = [%s];\n" d.name
+               (String.concat ", "
+                  (List.map ts_of_responses_ty d.types)))
+      | Unit_struct_def d ->
+          Some (Printf.sprintf "export type %s = null;\n" d.name))
+  | None -> (
+      match Hashtbl.find_opt params_by_name name with
+      | Some def -> (
+          let open Params_table in
+          match def with
+          | Struct_def d ->
+              let fields =
+                List.map
+                  (fun (f : field) ->
+                    Printf.sprintf "  %s: %s;" f.wire_name
+                      (ts_of_params_ty f.ty))
+                  d.fields
+              in
+              Some
+                (Printf.sprintf "export type %s = {\n%s\n};\n"
+                   d.name (String.concat "\n" fields))
+          | Enum_def d ->
+              let arms =
+                List.map
+                  (fun (v : variant) ->
+                    match v.v_kind with
+                    | V_unit -> Printf.sprintf "\"%s\"" v.v_wire
+                    | V_tuple [ ty ] ->
+                        Printf.sprintf "{ \"%s\": %s }" v.v_wire
+                          (ts_of_params_ty ty)
+                    | V_tuple tys ->
+                        Printf.sprintf "{ \"%s\": [%s] }" v.v_wire
+                          (String.concat ", "
+                             (List.map ts_of_params_ty tys))
+                    | V_struct fields ->
+                        Printf.sprintf "{ %s }"
+                          (String.concat "; "
+                             (List.map
+                                (fun (f : field) ->
+                                  Printf.sprintf "%s: %s"
+                                    f.wire_name
+                                    (ts_of_params_ty f.ty))
+                                fields)))
+                  d.variants
+              in
+              Some
+                (Printf.sprintf "export type %s = %s;\n" d.name
+                   (String.concat " | " arms))
+          | Alias_def d ->
+              Some
+                (Printf.sprintf "export type %s = %s;\n" d.name
+                   (ts_of_params_ty d.target))
+          | Tuple_struct_def d ->
+              Some
+                (Printf.sprintf "export type %s = [%s];\n" d.name
+                   (String.concat ", "
+                      (List.map ts_of_params_ty d.types))))
+      | None -> (
+          match Hashtbl.find_opt surface_by_name name with
+          | Some entry -> (
+              match entry.kind with
+              | Codex_protocol_surface.Struct ->
+                  Some
+                    (Printf.sprintf "export type %s = {\n%s\n};\n"
+                       entry.name
+                       (String.concat "\n"
+                          (List.map
+                             (fun field ->
+                               Printf.sprintf "  %s: unknown;"
+                                 (camel_case field))
+                             entry.fields)))
+              | Codex_protocol_surface.Enum ->
+                  Some
+                    (Printf.sprintf "export type %s = %s;\n"
+                       entry.name
+                       (String.concat " | "
+                          (List.map
+                             (fun variant ->
+                               Printf.sprintf "{ \"%s\": unknown }"
+                                 variant)
+                             entry.fields))))
+          | None -> None))
+
+let generate_ts ~out_dir ~experimental : (int, string) result =
+  try
+    ensure_dir out_dir;
+    let header = Goldens.Constants.generated_ts_header in
+    let written = ref [] in
+    List.iter
+      (fun (namespace, name) ->
+        match ts_for_name name with
+        | None -> ()
+        | Some body ->
+            let relative =
+              if namespace = "" then name ^ ".ts"
+              else namespace ^ "/" ^ name ^ ".ts"
+            in
+            write_file (Filename.concat out_dir relative)
+              (header ^ body);
+            written := (namespace, name) :: !written)
+      (payload_type_names ~experimental);
+    let index =
+      header
+      ^ String.concat ""
+          (List.map
+             (fun (namespace, name) ->
+               let path =
+                 if namespace = "" then "./" ^ name
+                 else "./" ^ namespace ^ "/" ^ name
+               in
+               Printf.sprintf "export type { %s } from \"%s\";\n"
+                 name path)
+             (List.rev !written))
+    in
+    write_file (Filename.concat out_dir "index.ts") index;
+    Ok (List.length !written + 1)
+  with
+  | Unix.Unix_error (err, fn, arg) ->
+      Error
+        (Printf.sprintf "Failed to write TypeScript schema: %s (%s %s)"
+           (Unix.error_message err) fn arg)
+  | Sys_error message -> Error message

@@ -584,6 +584,48 @@ let handle_turn_start session id params =
               ]
           in
           turn.Store.items <- turn.Store.items @ [ user_item ];
+          (* maybe_emit_model_warnings_for_turn (turn_context.rs):
+             a model slug with no catalog metadata is Synthetic
+             origin and warns before the turn/start response.
+             Known = integrator model catalog, else the bundled
+             catalog families; the catalog itself is the
+             provider track's. *)
+          let model_warnings =
+            match thread.Store.model with
+            | None -> []
+            | Some slug ->
+                let in_catalog =
+                  List.exists
+                    (fun entry ->
+                      J.string_field "id" entry = Some slug
+                      || J.string_field "model" entry = Some slug)
+                    session.config.model_catalog
+                in
+                let bundled_family =
+                  List.exists
+                    (fun prefix ->
+                      String.length slug >= String.length prefix
+                      && String.sub slug 0 (String.length prefix)
+                         = prefix)
+                    [ "gpt-5"; "gpt-6"; "gpt-4.1"; "o3"; "o4";
+                      "codex-" ]
+                in
+                if in_catalog || bundled_family then []
+                else
+                  server_notification session "warning"
+                    (J.Object
+                       [
+                         ("threadId", J.String p.P.thread_id);
+                         ( "message",
+                           J.String
+                             (Printf.sprintf
+                                "Model metadata for `%s` not found. \
+                                 Defaulting to fallback metadata; \
+                                 this can degrade performance and \
+                                 cause issues."
+                                slug) );
+                       ])
+          in
           let response =
             respond id
               (J.Object
@@ -730,7 +772,8 @@ let handle_turn_start session id params =
                        ])
             | None, None -> []
           in
-          [ response ] @ started @ hook_messages @ item_messages
+          model_warnings @ [ response ] @ started @ hook_messages
+          @ item_messages
           @ completion)
 
 let handle_turn_steer session id params =
@@ -913,16 +956,19 @@ let handle_model_list session id params =
 
 let handle_config_read session id params =
   let p = P.config_read_params_of_json params in
-  (* ConfigReadResponse { config, origins, layers? }: Config is
-     snake_case (v2/config.rs); typed fields null unless the
-     session resolved them (model/provider/approval/sandbox from
-     entry options), overlaid in declaration order with the
-     integrator-supplied resolved config (config.resolved_config,
-     built by bin/main from the config track's loader result;
-     extra flattened keys append after the typed prefix).
-     layers is skip_serializing_if None: present only when
-     includeLayers is true.  origins stay empty until the config
-     track exposes layer metadata in wire shape. *)
+  (* ConfigReadResponse { config, origins, layers? }
+     (config_manager_service.rs::config_read_response): effective
+     config = packaged defaults under the user layer
+     (config.toml), typed Config prefix in declaration order plus
+     flattened additional keys; origins = per-leaf-path user
+     layer metadata (fingerprint::record_origins), empty when
+     excludeOrigins; layers high-to-low only when includeLayers
+     (skip_serializing_if None).  Session values
+     (model/provider/approval/sandbox from entry options) fill
+     keys the user layer leaves unset; the integrator-supplied
+     resolved_config (config track loader result) overlays last.
+     Project/managed layers remain the config track's. *)
+  let module Origins = Codex_appserver_config_origins in
   let sandbox_mode =
     match J.string_field "type" session.config.sandbox_policy with
     | Some "workspaceWrite" -> "workspace-write"
@@ -938,36 +984,33 @@ let handle_config_read session id params =
       ("sandbox_mode", J.String sandbox_mode);
     ]
   in
-  let base =
-    List.map
-      (fun field ->
-        ( field,
-          Option.value (List.assoc_opt field session_values)
-            ~default:J.Null ))
-      P.config_fields
+  let layer =
+    Origins.load_user_layer ~codex_home:session.config.codex_home
   in
   let config =
-    match session.config.resolved_config with
-    | Some (J.Object fields) ->
-        let merged =
-          List.map
-            (fun (key, value) ->
-              ( key,
-                Option.value (List.assoc_opt key fields) ~default:value ))
-            base
-          @ List.filter
-              (fun (key, _) -> not (List.mem_assoc key base))
-              fields
-        in
-        J.Object merged
-    | _ -> J.Object base
+    Origins.effective_config
+      ~user:
+        (Option.map
+           (fun (l : Origins.user_layer) -> l.Origins.value)
+           layer)
+      ~session_values ~resolved:session.config.resolved_config
+  in
+  let origins =
+    if p.P.exclude_origins = Some true then J.Object []
+    else
+      match layer with
+      | Some layer ->
+          Origins.origins_of_value ~file:layer.Origins.file
+            ~version:layer.Origins.version layer.Origins.value
+      | None -> J.Object []
   in
   [
     respond id
       (J.Object
-         ([ ("config", config); ("origins", J.Object []) ]
+         ([ ("config", config); ("origins", origins) ]
          @
-         if p.P.include_layers then [ ("layers", J.Array []) ]
+         if p.P.include_layers then
+           [ ("layers", Origins.layers_json layer) ]
          else []));
   ]
 
@@ -1131,9 +1174,24 @@ let run_stdio session ic oc =
     (fun message -> (handle_message session message).messages)
     ic oc
 
+(* Per-connection session: initialize state is connection-local
+   upstream, the thread store and MCP registry are shared. *)
+let session_for_connection session =
+  {
+    session with
+    initialized = None;
+    received_initialized_notification = false;
+    processors = None;
+    pending_server_responses = Hashtbl.create 16;
+    remote_status_sent = false;
+    next_server_request_id = 0;
+  }
+
 let run_transport session transport =
-  Transport.run
-    (fun message -> (handle_message session message).messages)
+  Transport.run_with_factory
+    (fun () ->
+      let connection = session_for_connection session in
+      fun message -> (handle_message connection message).messages)
     transport
 
 (* ---------- depth pass: integrator entry point ---------- *)

@@ -280,10 +280,10 @@ let fs_dispatch ctx id wire params =
                ("isDirectory", J.Bool (st.Unix.st_kind = Unix.S_DIR));
                ("isFile", J.Bool (st.Unix.st_kind = Unix.S_REG));
                ("isSymlink", J.Bool (st.Unix.st_kind = Unix.S_LNK));
-               ( "createdAtMs",
-                 J.Number
-                   (Int64.to_string
-                      (Int64.of_float (st.Unix.st_ctime *. 1000.0))) );
+               (* upstream metadata.created() (birthtime); 0
+                  when the platform/filesystem does not report
+                  it, which is the Linux stat path here *)
+               ("createdAtMs", J.int 0);
                ( "modifiedAtMs",
                  J.Number
                    (Int64.to_string
@@ -944,7 +944,8 @@ let dispatch ctx id wire raw_params =
               (fun (turn : Store.turn) -> { turn with items = turn.Store.items })
               thread.Store.turns;
           fork.Store.persisted_turns <- 0;
-          fork.Store.preview <- thread.Store.preview;
+          (* fork preview starts empty (new thread summary);
+             name carries over *)
           fork.Store.name <- thread.Store.name;
           fork.Store.rollout_path <-
             Store.rollout_path_for ~codex_home:ctx.codex_home fork;
@@ -1022,10 +1023,18 @@ let dispatch ctx id wire raw_params =
   | "thread/unarchive" ->
       with_thread ctx id params (fun thread ->
           thread.Store.archived <- false;
+          thread.Store.loaded <- false;
           Store.move_rollout ~codex_home:ctx.codex_home thread
             ~archived:false;
-          (* restored thread is notLoaded until resumed *)
-          ok id (J.Object [ ("thread", thread_json ctx thread) ])
+          (* restored thread is notLoaded until resumed, turns
+             not hydrated in the unarchive response *)
+          ok id
+            (J.Object
+               [
+                 ( "thread",
+                   Store.thread_json ~cli_version:ctx.cli_version
+                     ~include_turns:false thread );
+               ])
           @ ctx.notify "thread/unarchived"
               (J.Object [ ("threadId", J.String thread.Store.id) ]))
   | "thread/delete" ->
@@ -1281,7 +1290,7 @@ let dispatch ctx id wire raw_params =
                J.Array
                  (List.map
                     (Store.thread_json ~cli_version:ctx.cli_version
-                       ~include_turns:false)
+                       ~include_turns:false ~stored:true)
                     threads) );
              ( "readStates",
                J.Object
@@ -1822,38 +1831,75 @@ let dispatch ctx id wire raw_params =
              ("webSearch", J.Bool true);
            ])
   | "modelProvider/config/write" | "modelProvider/default/set" -> empty id
-  (* --- config writes (in-memory overlay; config track owns files) --- *)
-  | "config/value/write" ->
-      (match (str_field params "keyPath", J.find "value" params) with
-      | Some key, Some value -> Hashtbl.replace ctx.config_overrides key value
-      | _ -> ());
-      ok id
-        (J.Object
-           [
-             ("status", J.String "ok");
-             ("version", J.String "1");
-             ("filePath", J.String (Filename.concat ctx.codex_home "config.toml"));
-             ("overriddenMetadata", J.Null);
-           ])
-  | "config/batchWrite" ->
-      (match J.find "edits" params with
-      | Some (J.Array edits) ->
-          List.iter
-            (fun edit ->
-              match (str_field edit "keyPath", J.find "value" edit) with
-              | Some key, Some value ->
-                  Hashtbl.replace ctx.config_overrides key value
-              | _ -> ())
-            edits
-      | _ -> ());
-      ok id
-        (J.Object
-           [
-             ("status", J.String "ok");
-             ("version", J.String "1");
-             ("filePath", J.String (Filename.concat ctx.codex_home "config.toml"));
-             ("overriddenMetadata", J.Null);
-           ])
+  (* --- config writes (config_manager_service apply_edits:
+     persist to the user config.toml, version is the TOML
+     fingerprint; errors carry data.config_write_error_code,
+     config_processor::config_write_error) --- *)
+  | "config/value/write" | "config/batchWrite" ->
+      let module Origins = Codex_appserver_config_origins in
+      let edits =
+        if wire = "config/value/write" then
+          match (str_field params "keyPath", J.find "value" params) with
+          | Some key, Some value ->
+              [
+                {
+                  Origins.key_path = key;
+                  value;
+                  merge_strategy =
+                    Option.value
+                      (str_field params "mergeStrategy")
+                      ~default:"replace";
+                };
+              ]
+          | _ -> []
+        else
+          match J.find "edits" params with
+          | Some (J.Array edits) ->
+              List.filter_map
+                (fun edit ->
+                  match
+                    (str_field edit "keyPath", J.find "value" edit)
+                  with
+                  | Some key, Some value ->
+                      Some
+                        {
+                          Origins.key_path = key;
+                          value;
+                          merge_strategy =
+                            Option.value
+                              (str_field edit "mergeStrategy")
+                              ~default:"replace";
+                        }
+                  | _ -> None)
+                edits
+          | _ -> []
+      in
+      List.iter
+        (fun edit ->
+          Hashtbl.replace ctx.config_overrides edit.Origins.key_path
+            edit.Origins.value)
+        edits;
+      (match
+         Origins.apply_edits ~codex_home:ctx.codex_home
+           ~file_path:(str_field params "filePath")
+           ~expected_version:(str_field params "expectedVersion")
+           edits
+       with
+      | Ok response -> ok id response
+      | Error err ->
+          [
+            respond_error id
+              {
+                (R.invalid_request err.Origins.message) with
+                R.data =
+                  Some
+                    (J.Object
+                       [
+                         ( "config_write_error_code",
+                           J.String err.Origins.code );
+                       ]);
+              };
+          ])
   | "configRequirements/read" ->
       ok id
         (J.Object
