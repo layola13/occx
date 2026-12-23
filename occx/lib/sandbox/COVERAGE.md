@@ -440,3 +440,81 @@ tree-sitter error recovery + PowerShell tree-sitter lowering,
 seatbelt/windows/MXC session spawn on platform (P2
 OCCX-057/058), PROXY_ENV_KEYS broker key spellings
 (network-proxy track).
+
+## Round 4 (2026-12-23, transcription only, 12h hard rule)
+No network/login/dialogue testing, no debugging; minimum compile
+sanity only (`dune build -j 2 occx/lib/sandbox/codex_sandbox.cma`,
+passes). Net +3,652 lines .ml in this directory (6 new modules);
+STUB mentions in sandbox .ml remain 0. Every registered long-tail
+item from round 3 is transcribed below; what remains is host/
+platform execution and integrator wiring, not semantics.
+
+- codex_platform_spawn.ml (new): seatbelt/windows/MXC session
+  spawn full semantics — spawn.rs decision incl. platform arms
+  (session request construction, overrides defaults, verbatim
+  missing-request/codex_home/UTF-8/off-platform wording),
+  SandboxTransformError wording, seatbelt session argv
+  (sandbox-exec -p/-f, -D parameters, --), unified-exec backend
+  selection refusals (managed networking / restricting SID /
+  restricted read-only / deny-read require elevated), legacy +
+  elevated ConPTY/runner error wording, MXC argv + managed-network
+  validation, env transport host keys, availability probe rule,
+  spawn exit-code taxonomy (1_000_001..1_100_000+win32), policy
+  error taxonomy, fs-policy stage order, off-platform prepare
+  refusals. Linux-inert, wording verbatim.
+- codex_network_proxy.ml (new): network-proxy executor semantics
+  — PROXY_ENV_KEYS broker spellings resolved
+  (CODEX_NETWORK_PROXY_CREDENTIAL_BROKER_ACTIVE,
+  CODEX_NETWORK_PROXY_BROKERED_CREDENTIALS) + full env tables,
+  is_managed/strip/apply overrides (incl. macOS GIT_SSH_COMMAND),
+  config defaults + bind clamping, builder/listener reservation
+  (ephemeral, Windows bounded-port fallback), run() plan +
+  refusals, reasons, HTTP CONNECT validation order + MITM mode
+  selection + mitm_required block, SOCKS5 reply/policy surface,
+  MITM state bounds (inspect off, 4096, 32 review slots, 10s),
+  upstream-client rule, credential destination + placeholder
+  matching, managed-CA artifacts/CA env keys, credential-broker
+  extraction bounds + verbatim errors + validation order, masking
+  modes, shell-startup credential classification. No socket
+  opened; decisions only.
+- codex_shell_lowering.ml (new): tree-sitter error recovery
+  fail-closed contract (ERROR/missing nodes -> opaque) with bash
+  CST allowlists, word-only sequence scan (leading/doubled/
+  trailing operator, empty pipeline segment, assignment prefix,
+  control keywords, dynamic words reject), literal extraction,
+  PowerShell lowering verbatim (unicode aliases, #requires,
+  --flag=value masking positions, single/double/bare word rules,
+  backtick escapes, attached-parameter + numeric rejections,
+  using/empty-word refusals). ococ has no tree-sitter binding;
+  grammar binding registered, shape semantics transcribed.
+- codex_guardian_session.ml (new): GuardianScope MCP resolution
+  (node_repl/cua_repl, codex_apps+browser connector, tool-name/
+  namespace rules, multi-agent NativeTool), GuardianModelPolicy
+  (review_mode, scoring, disable_scoring, initial CUA, legacy
+  bit), reviewer session identity + cache-key override, review/
+  planned action kinds, context mode/policy + parent-compaction
+  decision, evidence retention bounds (trusted skills 16/2048,
+  review bytes 4MiB, elastic vs fixed), evidence-change sequence,
+  sender exchanges, prompt truncation bound.
+- codex_permission_profile.ml (new): PermissionProfile typed form
+  (Managed/Disabled/External, built-in ids, default, read-only/
+  workspace-write constructors, intersect_with_read_only,
+  materialize_project_roots, inherited-metadata/workspace-root
+  predicates, legacy label/template error, tagged + legacy serde
+  shapes) + PathUri (parse validation + error wording, opaque
+  bad-path fallback, convention inference incl. UNC/drive/opaque,
+  identity case-folding, parent/ancestors/starts_with/overlaps/
+  relative/join/join_descendant, device names, home-relative).
+- codex_local_process.ml (new): exec-server local_process
+  remaining — process table, start validation order + RPC error
+  kinds, telemetry id filter, spawn-failure classification,
+  start-cancel race, child_env/metadata/policy projection,
+  read/write/signal/terminate decisions, output append +
+  retention eviction, exit/close publication rules, shutdown +
+  prewarm decisions, audit protocol mapping.
+
+Remaining registered wiring (not sandbox transcription):
+bin/main dispatch + helper_program wiring (integrator), listener
+task/PTY/RPC host execution for the decision surfaces above,
+tree-sitter grammar binding, seatbelt/windows/MXC session spawn
+on platform (P2 OCCX-057/058), reviewer inference (core/provider).

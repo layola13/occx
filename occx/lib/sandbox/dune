@@ -8,7 +8,9 @@
   codex_sandbox_launch codex_synthetic_registry
   codex_managed_tcp_stack codex_seatbelt_windows
   codex_sandbox_longtail codex_guardian_review
-  codex_proxy_attribution codex_session_spawn)
+  codex_proxy_attribution codex_session_spawn
+  codex_permission_profile codex_platform_spawn codex_network_proxy
+  codex_guardian_session codex_shell_lowering codex_local_process)
  (libraries unix)
  (foreign_stubs
   (language c)
