@@ -2373,6 +2373,99 @@ executing only in their engines/helpers/OSes, macOS Secure
 Enclave/LocalAuthentication execution, live registration and
 all online behaviour unverified per hard instruction.
 
+## Twenty-first pass (2026-12-23, round-19 dispatch long tail)
+
+New modules codex_provider_r19.ml (1,643 lines) +
+codex_provider_r19b.ml (761 lines) + codex_provider_r19c.ml
+(402 lines) + dune registration; all new files <= 2000
+lines, pre-existing over-cap files untouched. No network/
+login/dialogue verification and no build per hard
+instruction; precision corners VIII registered as 43 checks
+in codex_provider_r19c (not executed this round). STUB
+markers 0. Reuse: sqrequest engine 100% via Codex_transport /
+Codex_root_wiring / Codex_longtail senders unchanged;
+Codex_json wire shapes, Codex_util base64url/UTF-8/substring,
+r18 semver for the package manifest, r12-r18 precision
+surfaces aggregated in r19_stack. Embedded upstream
+constants copied 1:1 (limits, schema SQL, wording, pipeline
+properties, env names); no credential values in this
+round's sources.
+
+- Message-board shared bodies (message-board api/types/
+  permissions/host): channel validation (512B, edge trim,
+  control chars), description 1600B cap, Page derived-count
+  serialization, cursor codec (base64url u32be, 50 clamp,
+  overflow wording), preview/notification text, read_post
+  scalar slicing, channel summary/page skip-none wire order,
+  PermissionDenied tagged shape + model-response halving
+  loop (512 start, min(budget,768)), trait default
+  unsupported arms.
+- Message-board tools (tools/selection/spec/arguments +
+  tools.rs): 12-tool catalog, READ_ONLY parallel set,
+  DISCUSSION order, verbatim descriptions/fields/required,
+  per-field schema fragments, deny-unknown-fields argument
+  sets, 128KiB argument cap, 11,900 response cap, page/
+  preview/read defaults and clamps, mutation budget reserve
+  (2048+paths, description x6), bounded_read scale ladder,
+  destination/subscription exactly-one verdicts, request_id
+  shapes, channel-names projection.
+- Message-board in-memory backend (in_memory + queries):
+  executable state machine — create/upsert, post/append
+  limits and shared wording, idempotent retry vs conflict,
+  recipient union minus author, 150-char notice, silent
+  append, explicit-unsubscribe preservation, subscription
+  last-message rules, channel/thread/search/read queries
+  with activity/created ordering, after-message filter,
+  missing-channel search empty, 20,000 preview-char splits.
+- Message-board local backend (local options/pool/setup/
+  connection/paging/json_search/export/catalog): namespace
+  validation + database filenames, verbatim SQLite schema +
+  description migration probe, pool reuse plan, template
+  setup verdict order, read-only connection denial shape,
+  same_board/caller_path, JSON-search escape probe +
+  pointer reparse matching, export ordering/cursor, batch
+  body page bound.
+- Agent message board host (agent-message-board-host lib):
+  install gate (connection bypass, MAv2/feature/ephemeral
+  rules) and backend precedence mcp>connected>remote>
+  in-memory>local, injection route only for mcp, delete
+  error wrapping, actor/registered-path/resolve verdicts,
+  notify skipped-inactive/1024B remote budget/injection
+  gate, trigger_turn=false.
+- Voice-host bodies (device_buffers/incoming/playback/
+  processing/audio_track/playout/transport/main/input_
+  channel/service_failure/devices_unavailable): epoch parity
+  transitions and exhaustion, buffer capacity formula,
+  packer rejection split, capture boundary, playback
+  admission/sample clamp, ingress permit/stale/SSRC verdicts,
+  writer budgets (linux 48k limit, deadline drop-consumed),
+  converter backlog, callback timing deadline, capture
+  delay/late boundary, Opus track pacing (whole 20ms
+  packets, 3600s gap chunks), playout element chain/jitter/
+  bus effects, helper argv/hello verdicts, channel
+  selection, service-failure wordings.
+- Install-context bodies (install-context lib): package
+  layout from bin/resources/MacOS bundle + Windows root
+  verdict, standalone release detection, Homebrew prefixes,
+  env override precedence, executable stamp, package
+  manifest version, rg/bundled-resource/code-mode-host
+  resolution order.
+- Crate goldens registry extension measured at 52baeae:
+  message-board/agent-message-board-host/voice-host/
+  install-context (68 .rs, 26 test files, 14,779 lines,
+  0 .snap); differing goldens never auto-accepted.
+
+Remaining long tail: integrator adoption of the root plans
+in bin/main (checklists supplied; root files integrator-
+owned), sqrequest engine speaking the four capabilities,
+SQLite/GStreamer/WebRTC/native-audio execution in their
+engines/helpers, zstd sequence+Huffman activation after
+differential testing resumes, OTLP/cloud protobuf byte-
+exact differential vs the external SDKs, statsig SDK
+internals (external crate, boundary transcribed), live
+registration and all online behaviour unverified per hard
+instruction.
+
 ## Differential scan registry (provider; register only, do not execute)
 
 Prepared for the differential loop after the hard instruction
@@ -2458,6 +2551,18 @@ entries below note surface-specific deviations on top of that.
 | 63 | Message board calls | agent-message-board-client/src/{protocol,client}.rs | codex_provider_r18b | request bytes (mock board service) | timestamp clock injected |
 | 64 | Message board notifications SSE | agent-message-board-client/src/{client,notifications}.rs | codex_provider_r18b | mock SSE replay | preview bound in chars |
 | 65 | Backend OpenAPI models decode | codex-backend-openapi-models/src/models/*.rs | codex_provider_r18c | golden diff (recorded payloads) | generated models drift with backend schema |
+| 66 | Message-board tool schemas/budgets | message-board/src/tools.rs, tools/{spec,selection,arguments}.rs | codex_provider_r19 | golden diff (schema JSON) + state compare | catalog description overrides |
+| 67 | Message-board in-memory board ops | message-board/src/in_memory.rs, in_memory/queries.rs | codex_provider_r19 | state compare (scripted ops) | uuid v7/clock injected |
+| 68 | Message-board local board storage | message-board/src/local.rs, local/*.rs | codex_provider_r19 | state compare (temp sqlite, file bytes) | SQLite version page layout |
+| 69 | Message-board JSON search | message-board/src/local/json_search.rs | codex_provider_r19 | state compare (seeded posts) | case-fold table depth |
+| 70 | Message-board export | message-board/src/local/export.rs | codex_provider_r19 | state compare (seeded board) | concurrent writes sampled |
+| 71 | Board host install/notify | agent-message-board-host/src/lib.rs | codex_provider_r19 | state compare (mock host) | core runtime surfaces |
+| 72 | Voice helper control/hello | voice-host/src/main.rs | codex_provider_r19b | state compare (frame bytes) | build commit stamp |
+| 73 | Voice ingress/playback bounds | voice-host/src/{incoming,playback,device_buffers}.rs | codex_provider_r19b | state compare (mock packets/clock) | native device timing excluded |
+| 74 | Voice processing deadlines | voice-host/src/processing.rs | codex_provider_r19b | state compare (fixed clock) | APM/resampler internals external |
+| 75 | Voice track pacing/playout shape | voice-host/src/{audio_track,playout}.rs | codex_provider_r19b | state compare (mock RTP) | GStreamer element versions |
+| 76 | Install context resolution | install-context/src/lib.rs | codex_provider_r19b | state compare (temp package trees) | canonicalization symlinks |
+| 77 | Crate goldens (r19 crates) | message-board/voice-host/install-context tests | codex_provider_r19c registry | golden diff | 0 .snap; never auto-accept |
 
 Scan order suggestion for the loop: request-bytes surfaces
 first (1, 7, 8, 14, 15), then mock SSE replay (2, 3, 36),
