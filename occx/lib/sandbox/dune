@@ -15,7 +15,8 @@
   codex_spawn_exec codex_helper_stage_order
   codex_starlark_corners
   codex_live_spawn_wiring codex_platform_host
-  codex_platform_exec codex_platform_live_effect)
+  codex_platform_exec codex_platform_live_effect
+  codex_live_interpreter)
  (libraries unix)
  (foreign_stubs
   (language c)

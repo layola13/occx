@@ -1096,3 +1096,108 @@ MXC SDK calls OCCX-058), bin/main section-1 wiring execution
 tree-sitter C grammar compile + parser.c table extraction
 execution, host error wording goldens byte-verify on platform
 post-hard-rule.
+
+## Round 12 (2026-12-23, transcription only, 12h hard rule)
+No network/login/dialogue testing, no debugging, no platform
+real-run (seatbelt/windows/MXC/WFP P2 semantics only,
+OCCX-057/058); minimum compile sanity only (`dune build -j2
+--build-dir ~/.cache/occx-sandbox-r12 occx/lib/sandbox`, pass,
+TMPDIR redirected under ~/.cache because /tmp tmpfs was full
+from concurrent tracks; selftest compile-checked, not run).
+Net +1,668 lines .ml in this directory (1 new module 1,507 +
+selftest checks 161); STUB mentions in sandbox .ml remain 0.
+Only occx/lib/sandbox/ touched; bin/main not edited (executable
+dispatch for the integrator), no git commit/push.
+
+- codex_live_interpreter.ml (new): live interpreter body +
+  section-1 root wiring execution + platform spawn execution +
+  parser.c table extraction + precomputed comparison + crate
+  goldens + precision corners. (1) Interpreter本体:
+  run_interpreter over injected host callbacks with the four
+  upstream step dispositions (Fatal `?` first-failure +
+  RAII reverse cleanup, Warn_and_proceed, Terminal_never_
+  returns with no cleanup across exit, cfg Gated_fallthrough),
+  commit points dropping pending cleanups (committed
+  transactions never roll back), cleanup failures traced but
+  never masking the primary error, full trace events;
+  interp_of_effect_plan lifts round-11 plans unchanged and
+  interp_agrees_with_effect_plan states the equivalence
+  obligation vs run_effect_plan; rehearsal_host for dry-run
+  wiring. (2) bin/main section-1 wiring plan deepened to
+  executable dispatch: 15-step section1_plan (13 wiring rows +
+  register_self_helper + codex-main thread/runtime, 16MiB
+  stack), section1_steps_for_arm (helper arms run scrub/init
+  + terminal step only; regular runs dotenv/aliases/register/
+  thread/CLI), classify_section1 over spelled argv0 (basename/
+  parent, args_before_separator take_while "--"), linux_
+  startup_env scrub_value duplicate-environ-entry '*' overwrite
+  + remove order, dotenv set_filtered exact (CODEX_ ASCII-
+  uppercase prefix, resume-token case-insensitive exclusion,
+  InvalidData continue vs other-io break, duplicate overwrite),
+  PATH package-dir + alias warn-and-proceed with package path
+  surviving failure, validate_codex_home_for_aliases release-
+  only + component-wise starts_with + insta golden wording,
+  alias names per platform + tmp/arg0-<OS> root + windows .bat
+  script, Arg0DispatchPaths (wrapper exe always None, alias
+  preferred over current_exe), guard drop lock-before-tempdir,
+  janitor per-entry decision (no-lock/held/sharing-32/vanished
+  skip, unix rename-while-locked vs windows drop+remove,
+  first_error only), register_self_helper linux+current_exe
+  gate, codex-main join/resume_unwind. (3) Platform spawn
+  execution: spawn_process_execution exact arm order (windows
+  restricted-token first, off-windows bail, missing-request/
+  codex_home/UTF-8 wording order, finish_spawn tty wrap on
+  both arms, timeout_ms None), seatbelt/windows-setup/ACL/
+  token/desktop/WFP/MXC round-11 plans as interpreter
+  instances (WFP commit-transaction and MXC spawn marked as
+  commit points), failure-injection rehearsal traces, MXC
+  exit taxonomy (1000001/1/child, 1100000+win32), WFP txn
+  committed/aborted outcome. (4) tree-sitter parser.c table
+  extraction: pure text extractor (integer #define counts,
+  symbol enum id order + sym/aux/anon classification,
+  ts_symbol_names/ts_field_names designated initializers with
+  C-escape unescaping, ts_symbol_metadata visible/named/
+  supertype positional flags, parse/small-parse/lex-mode/
+  primary-state presence, entry + external-scanner symbols),
+  ABI gate [13,15] for core 0.25.10 (bash 0.25, powershell
+  =0.26.4), fail-closed validation in pipeline order (counts
+  consistent, TOKEN<=SYMBOL, LARGE<=STATE, allowlisted kinds
+  named / punct anonymous). (5) Precomputed比对: ordered exact
+  (key,value) comparison with FNV-1a hash (reused hash_path),
+  diff classes count/missing/extra/value-changed/reordered
+  (reorder is a diff: ids/order are semantics)/hash, first-
+  diff walk order, extraction_entries table shape for grammar
+  pin bumps. (6) Crate goldens语义: insta 1.46.3 inline-
+  snapshot byte-exact comparison (CRLF/trailing-newline
+  significant, no normalization), INSTA_UPDATE modes
+  auto/always/no/new/unseen + CI forces no, .snap.new /
+  rewrite / new-accepted verdicts, first-diff byte/line/col,
+  arg0 temporary-home golden verbatim, snapshot filename
+  shape. (7) 精度边角: exit-status 8-bit truncation of MXC
+  staged codes, 128+signal (SIGSYS 159), spawn_exit_code u32
+  saturation, UTF-16 unit counting for the 24,000 launch-
+  payload threshold (astral = 2), saturating backoff
+  200ms*2^n capped by deadline, u16 port/symbol ceilings,
+  approx-token ceiling division.
+  Reuse: Codex_platform_live_effect effect_step/plans/spawn
+  wording/wiring plan, Codex_live_spawn_wiring helper_arm/
+  classify_invocation, Codex_platform_exec arg0 decision +
+  wording, Codex_platform_host host_platform,
+  Codex_synthetic_registry hash_path; ococ checked -- no
+  arg0/seatbelt/windows/MXC/WFP/tree-sitter/insta code to
+  carry over (pty/tool_bash opencode semantics, CONTRACT
+  section 6), noted in module header.
+- codex_sandbox_selftest.ml: pure round-12 checks appended
+  (compile-checked only this round).
+- dune: codex_live_interpreter added to codex_sandbox modules.
+
+Remaining registered wiring (not sandbox transcription):
+bin/main section-1 wiring execution (integrator; executable
+dispatch in codex_live_interpreter sections 1-2), real
+platform execution (macOS seatbelt OCCX-057; Windows setup/
+ACL/token/desktop/WFP/MXC SDK OCCX-058), tree-sitter C grammar
+compile + parser.c extraction from the real generated files
+(extractor ready), precomputed tables for the pinned grammar
+versions (comparison ready; tables land with the grammar),
+host error wording goldens byte-verify on platform
+post-hard-rule.

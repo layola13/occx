@@ -887,6 +887,167 @@ let () =
      && not
           (Codex_platform_live_effect.acl_needs_refresh
              ~allow_all_bits_present:true ~explicit_disallow_present:false));
+  (* --- round 12: live interpreter + section-1 + extraction --- *)
+  check "interp agrees with effect plan (seatbelt, spawn fails)"
+    (Codex_live_interpreter.interp_agrees_with_effect_plan
+       Codex_platform_live_effect.seatbelt_live_effect_plan
+       [ "spawn_process plain arm: /usr/bin/sandbox-exec argv" ]);
+  check "interp warn-and-proceed continues"
+    (let warnings = ref [] in
+     match
+       Codex_live_interpreter.run_interpreter
+         ~platform:Codex_live_interpreter.Host_linux
+         (Codex_live_interpreter.rehearsal_host
+            ~failing:[ "aliases" ] warnings)
+         [ Codex_live_interpreter.istep
+             ~disposition:
+               Codex_live_interpreter.Warn_and_proceed
+             ~warning:"WARNING: aliases" ~wording:"io" "aliases";
+           Codex_live_interpreter.istep ~wording:"io" "main" ]
+     with
+     | Codex_live_interpreter.Interp_committed _ ->
+         !warnings = [ "WARNING: aliases" ]
+     | _ -> false);
+  check "interp terminal skips cleanup"
+    (match
+       Codex_live_interpreter.run_interpreter
+         ~platform:Codex_live_interpreter.Host_linux
+         (Codex_live_interpreter.rehearsal_host ~failing:[]
+            (ref []))
+         [ Codex_live_interpreter.istep ~cleanup:"drop guard"
+             ~wording:"io" "setup";
+           Codex_live_interpreter.istep
+             ~disposition:
+               Codex_live_interpreter.Terminal_never_returns
+             ~wording:"never" "run_main";
+           Codex_live_interpreter.istep ~wording:"io" "cli" ]
+     with
+     | Codex_live_interpreter.Interp_terminal ("run_main", trace) ->
+         not
+           (List.exists
+              (function
+                | Codex_live_interpreter.Trace_cleanup _ -> true
+                | _ -> false)
+              trace)
+     | _ -> false);
+  check "section1 classify inner-exe-fd before separator"
+    (Codex_live_interpreter.classify_section1
+       ~platform:Codex_live_interpreter.Host_linux
+       [ "/proc/self/fd/7"; "--verify"; "--inner-exe-fd=7"; "--" ]
+     = Codex_live_spawn_wiring.Arm_inner_exe_fd
+     && Codex_live_interpreter.classify_section1
+          ~platform:Codex_live_interpreter.Host_linux
+          [ "/proc/self/fd/7"; "--"; "--inner-exe-fd=7" ]
+        = Codex_live_spawn_wiring.Arm_regular_cli);
+  check "section1 argv0 beats argv1"
+    (Codex_live_interpreter.classify_section1
+       ~platform:Codex_live_interpreter.Host_windows
+       [ "codex-linux-sandbox"; "--__codex-windows-mxc" ]
+     = Codex_live_spawn_wiring.Arm_linux_sandbox);
+  check "scrub duplicate environ entries"
+    (Codex_live_interpreter.scrub_and_remove
+       [ "OSC7577_TOKEN=abc"; "PATH=/bin"; "OSC7577_TOKEN=de";
+         "PROGRAM_RESUME_TOKEN=x"; "OSC7577_TOKENX=keep" ]
+     = [ "PATH=/bin"; "OSC7577_TOKENX=keep" ]);
+  check "dotenv filter + invalid-data continue + io break"
+    (Codex_live_interpreter.dotenv_set_filtered
+       [ Codex_live_interpreter.Dotenv_kv ("CODEX_HOME", "/x");
+         Codex_live_interpreter.Dotenv_kv ("codex_foo", "1");
+         Codex_live_interpreter.Dotenv_kv ("osc7577_token", "t");
+         Codex_live_interpreter.Dotenv_invalid_data;
+         Codex_live_interpreter.Dotenv_kv ("EDITOR", "vi");
+         Codex_live_interpreter.Dotenv_io_error;
+         Codex_live_interpreter.Dotenv_kv ("LATE", "no") ]
+     = [ ("EDITOR", "vi") ]);
+  check "alias failure keeps package path"
+    (Codex_live_interpreter.prepare_path_env_var_with_aliases
+       ~platform:Codex_live_interpreter.Host_linux
+       ~package_dir:(Some "/pkg/codex-path")
+       ~existing:(Some "/usr/bin") ~alias_result:(Error "boom")
+     = Codex_live_interpreter.Aliases_failed
+         (Some "/pkg/codex-path:/usr/bin"));
+  check "temp codex home golden"
+    (match
+       Codex_live_interpreter.validate_codex_home_for_aliases
+         ~debug:false ~codex_home:"/system-temp/codex"
+         ~temp_root:"/system-temp"
+     with
+     | Error e ->
+         e = Codex_live_interpreter.arg0_temp_home_golden
+     | Ok () -> false);
+  check "spawn windows arm first + off-windows bail"
+    (let req =
+       { Codex_live_interpreter.sr_sandbox_is_windows_restricted_token =
+           true;
+         sr_tty = true; sr_stdin_open = true;
+         sr_has_windows_request = true; sr_program_utf8 = true;
+         sr_codex_home_ok = true }
+     in
+     Codex_live_interpreter.spawn_process_execution
+       ~platform:Codex_live_interpreter.Host_linux req
+     = Codex_live_interpreter.Spawn_exec_error
+         Codex_platform_live_effect.spawn_off_windows_error
+     && Codex_live_interpreter.spawn_process_execution
+          ~platform:Codex_live_interpreter.Host_windows req
+        = Codex_live_interpreter.Spawn_exec_windows_session
+            { tty_wrap = true });
+  check "parser.c extraction + validation"
+    (let text =
+       "#define LANGUAGE_VERSION 15\n#define STATE_COUNT 10\n\
+        #define LARGE_STATE_COUNT 2\n#define SYMBOL_COUNT 4\n\
+        #define TOKEN_COUNT 2\n#define FIELD_COUNT 1\n\
+        enum ts_symbol_identifiers { anon_sym_and_and, sym_program, \
+        sym_command, aux_sym_program_repeat1 };\n\
+        static const char * const ts_symbol_names[] = {\
+        [anon_sym_and_and] = \"&&\", [sym_program] = \"program\", \
+        [sym_command] = \"command\", \
+        [aux_sym_program_repeat1] = \"program_repeat1\" };\n\
+        static const TSSymbolMetadata ts_symbol_metadata[] = {\
+        { .visible = true, .named = false, .supertype = false },\
+        { .visible = true, .named = true, .supertype = false },\
+        { .visible = true, .named = true, .supertype = false },\
+        { .visible = false, .named = true, .supertype = false } };\n\
+        static const char * const ts_field_names[] = {\
+        [field_name] = \"name\" };\n\
+        const TSLanguage *tree_sitter_bash(void) { return 0; }\n"
+     in
+     let tx =
+       Codex_live_interpreter.extract_parser_c ~language:"bash"
+         text
+     in
+     List.length tx.Codex_live_interpreter.tx_symbols = 4
+     && Codex_live_interpreter.validate_extraction
+          ~allowed_named:[ "program"; "command" ]
+          ~allowed_punct:[ "&&" ] tx
+        = Codex_live_interpreter.Ts_valid);
+  check "precomputed reorder is a diff"
+    (let pc =
+       Codex_live_interpreter.make_precomputed "t"
+         [ ("a", "1"); ("b", "2") ]
+     in
+     Codex_live_interpreter.precomputed_matches pc
+       [ ("a", "1"); ("b", "2") ]
+     && not
+          (Codex_live_interpreter.precomputed_matches pc
+             [ ("b", "2"); ("a", "1") ]));
+  check "golden compare modes + first diff"
+    (Codex_live_interpreter.golden_compare
+       ~mode:Codex_live_interpreter.Golden_no
+       ~snapshot_exists:true ~expected:"a\nb" ~actual:"a\nc"
+     = Codex_live_interpreter.Golden_mismatch_fail
+         "first diff at byte 2 (line 2, col 1)"
+     && Codex_live_interpreter.golden_update_mode
+          ~insta_update:None ~ci:true
+        = Codex_live_interpreter.Golden_no);
+  check "precision corners"
+    (Codex_live_interpreter.exit_status_truncate 1_000_001
+     = 1_000_001 land 0xff
+     && Codex_live_interpreter.signal_exit_code 31 = 159
+     && Codex_live_interpreter.utf16_unit_count "\240\159\152\128"
+        = 2
+     && Codex_live_interpreter.backoff_ms ~attempt:3
+          ~deadline_ms:1000
+        = 1000);
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1
