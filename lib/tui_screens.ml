@@ -4536,6 +4536,60 @@ let format_execute_output output =
   in
   (json, rest)
 
+(* dialog-execute.tsx wrappedRows: the scrollbox height is
+   sized up front from a char-count estimate, not the rendered
+   rows -- each line costs ceil(line.length / width) rows with
+   line.length in UTF-16 code units, so a wide CJK line the
+   guttered code wraps onto two rows still estimates one (the
+   dialog opens a row shorter and scrolls), while combining
+   marks estimate rows the render never uses.  Sizing from the
+   rendered content height instead opened the dialog taller
+   than the original for wide code and shorter for
+   combining-heavy code. *)
+let execute_wrapped_rows text width =
+  match text with
+  | None | Some "" -> 0
+  | Some text ->
+      let utf16_length line =
+        List.fold_left
+          (fun acc cp -> acc + if cp >= 0x10000 then 2 else 1)
+          0 (Fuzzy.codepoints line)
+      in
+      String.split_on_char '\n' text
+      |> List.fold_left
+           (fun acc line ->
+             acc + max 1 ((utf16_length line + width - 1) / width))
+           0
+
+(* dialog-execute.tsx height memo: min(maxHeight, code rows
+   (or 1 while waiting) + output rows + 5).  The estimate
+   width floors at 20 even when the terminal is narrower than
+   the dialog, plain output estimates at the full inner width
+   (no gutter), and the JSON rest estimates at the guttered
+   code width although it word-wraps in the render. *)
+let execute_dialog_height ~terminal_width ~terminal_height ~digits
+    ~code ~output =
+  let width =
+    max 20
+      (min (Tui_dialog.dialog_width Tui_dialog.Xlarge)
+         (terminal_width - 2)
+      - (2 * Tui_dialog.dialog_inset))
+  in
+  let code_width = max 1 (width - digits - 1) in
+  let output_rows =
+    match output with
+    | Some output when output <> "" -> (
+        match format_execute_output output with
+        | Some json, rest ->
+            execute_wrapped_rows (Some json) code_width
+            + execute_wrapped_rows rest code_width
+        | None, _ -> max 1 (execute_wrapped_rows (Some output) width))
+    | _ -> 1
+  in
+  min
+    (execute_max_height ~terminal_height)
+    (max 1 (execute_wrapped_rows code code_width) + output_rows + 5)
+
 let execute_copy_action ?(label = "Code") ~copied kind =
   let name =
     match kind with
