@@ -6,10 +6,10 @@
    (windows: ctrl-z; macos adds super-z), redo = undo with
    shift added. vim_search defaults live in
    keymap/vim_search.rs and chords/leader in keymap/chords.rs
-   — STUB, not yet transcribed.
+   not yet transcribed.
    Resolution precedence upstream: context -> global
-   fallback -> defaults (keymap.rs module doc); config
-   parsing/validation STUB (see [resolve] note).
+   fallback -> defaults (keymap.rs module doc). Depth
+   pass: spec parser + conflict validation below.
    ococ reuse: lib/tui_keybind.ml structure is the wiring
    target; no dune dependency in this first pass. *)
 
@@ -238,9 +238,8 @@ let is_bound context action modifiers key =
 
 (* Canonical spec string, e.g. "ctrl-t", "shift-enter", "esc",
    "?" — shape used by config tui.keymap.<context>.<action>
-   and key_hint display. STUB: full spec parser + conflict
-   validation (upstream keymap.rs parse/validate_conflicts,
-   "ctrl-z is reserved for suspend"). *)
+   and key_hint display. Parser + conflict validation
+   at the end of this module. *)
 let spec_of_binding b =
   let k =
     if String.length b.key = 1 then b.key
@@ -251,3 +250,84 @@ let spec_of_binding b =
   | m -> m ^ "-" ^ k
 
 let reserved_ctrl_z = "ctrl-z is reserved for suspend"
+
+(* --- spec parser + conflict validation (keymap.rs
+   parse_keybinding / validate_conflicts) --- *)
+let known_keys =
+  [ "enter"; "tab"; "esc"; "backspace"; "delete"; "left"; "right";
+    "up"; "down"; "home"; "end"; "pageup"; "pagedown"; "insert";
+    "space" ]
+  @ List.init 12 (fun i -> "f" ^ string_of_int (i + 1))
+
+let canonical_key k =
+  match String.lowercase_ascii k with
+  | "return" -> Some "Enter"
+  | "escape" -> Some "Esc"
+  | "pgup" -> Some "PageUp"
+  | "pgdn" | "pgdown" -> Some "PageDown"
+  | "del" -> Some "Delete"
+  | "space" -> Some " "
+  | lower when List.mem lower known_keys ->
+      Some
+        (String.capitalize_ascii lower
+         |> fun s ->
+         match s with
+         | "Pageup" -> "PageUp"
+         | "Pagedown" -> "PageDown"
+         | s -> s)
+  | _ when String.length k = 1 -> Some k
+  | _ -> None
+
+(* Parse "ctrl-shift-enter" / "alt-." / "?" into a binding.
+   Errors carry upstream-style wording. *)
+let parse_spec spec =
+  let parts = String.split_on_char '-' (String.trim spec) in
+  let rec mods acc = function
+    | [] -> Error ("empty keybinding: " ^ spec)
+    | [ key ] -> (
+        match canonical_key key with
+        | None -> Error ("unknown key: " ^ key)
+        | Some k ->
+            let modifiers =
+              match List.rev acc with
+              | [] -> "plain"
+              | ms -> String.concat "+" ms
+            in
+            Ok { modifiers; key = k })
+    | m :: rest -> (
+        match String.lowercase_ascii m with
+        | "ctrl" | "control" -> mods ("control" :: acc) rest
+        | "alt" | "option" -> mods ("alt" :: acc) rest
+        | "shift" -> mods ("shift" :: acc) rest
+        | "super" | "cmd" | "command" -> mods ("super" :: acc) rest
+        | other -> Error ("unknown modifier: " ^ other))
+  in
+  match mods [] parts with
+  | Ok b when spec_of_binding b = "ctrl-z"
+              || (b.modifiers = "control" && b.key = "z") ->
+      Error reserved_ctrl_z
+  | r -> r
+
+(* Same (modifiers,key) bound to two actions in one
+   context is a conflict; returns (context, spec, actions). *)
+let validate_conflicts entries =
+  let seen = Hashtbl.create 64 in
+  let conflicts = ref [] in
+  List.iter
+    (fun (context, action, bindings) ->
+      List.iter
+        (fun b ->
+          let id = (context, b.modifiers, b.key) in
+          match Hashtbl.find_opt seen id with
+          | Some other when other <> action ->
+              conflicts :=
+                (context, spec_of_binding b, [ other; action ])
+                :: !conflicts
+          | _ -> Hashtbl.replace seen id action)
+        bindings)
+    entries;
+  List.rev !conflicts
+
+let default_conflicts () =
+  validate_conflicts
+    (List.map (fun e -> (e.context, e.action, e.bindings)) defaults)

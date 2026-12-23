@@ -9,9 +9,10 @@
    fuzzy ranking reuses Codex_picker.fuzzy_score. New here
    because codex trigger rules (slash only at col 0, @/$
    after whitespace) differ from opencode.
-   STUB: async file search (codex-file-search crate),
-   connector/plugin mention sources — file_search.rs,
-   app/connector_mentions.rs. *)
+   Depth pass: local file search core (walk + ignore
+   rules + fuzzy rank). Remaining: async search daemon
+   wiring, connector/plugin mention sources —
+   file_search.rs, app/connector_mentions.rs. *)
 
 type popup_kind = Slash_popup | File_popup | Skill_popup
 
@@ -81,7 +82,7 @@ let slash_picker_items ?debug query =
            ("/" ^ c.command))
 
 (* File popup entries from a candidate path list (search
-   itself is the file-search crate, STUB above). *)
+   itself is collect_files/search_files below). *)
 let file_entries query paths =
   paths
   |> List.filter_map (fun p ->
@@ -112,3 +113,50 @@ let apply_completion ~text ~cursor trigger completion =
    submitted text upstream when path needs quoting. *)
 let encode_file_mention path =
   if String.contains path ' ' then "[@" ^ path ^ "]" else "@" ^ path
+
+(* --- local file search (codex-file-search surface):
+   recursive walk with ignore rules (.git, target,
+   node_modules, hidden dirs), fuzzy-ranked, capped.
+   Async daemon wiring stays with the app layer; this is
+   the synchronous core it calls. --- *)
+let ignored_dirs =
+  [ ".git"; "target"; "node_modules"; "_build"; ".hg"; ".svn";
+    "__pycache__"; ".venv" ]
+
+let collect_files ?(max_files = 5000) root =
+  let acc = ref [] in
+  let count = ref 0 in
+  let rec walk dir rel depth =
+    if depth <= 12 && !count < max_files then
+      match Sys.readdir dir with
+      | exception _ -> ()
+      | names ->
+          Array.sort compare names;
+          Array.iter
+            (fun name ->
+              if !count < max_files then
+                let path = Filename.concat dir name in
+                let rel = if rel = "" then name else rel ^ "/" ^ name in
+                match (try Sys.is_directory path with _ -> false) with
+                | true ->
+                    if
+                      (not (List.mem name ignored_dirs))
+                      && not (String.length name > 0 && name.[0] = '.')
+                    then walk path rel (depth + 1)
+                | false ->
+                    incr count;
+                    acc := rel :: !acc)
+            names
+  in
+  walk root "" 0;
+  List.rev !acc
+
+let search_files ?max_files ~root query =
+  collect_files ?max_files root |> file_entries query
+  |> fun ranked ->
+  let rec take n = function
+    | [] -> []
+    | _ when n <= 0 -> []
+    | x :: rest -> x :: take (n - 1) rest
+  in
+  take 50 ranked

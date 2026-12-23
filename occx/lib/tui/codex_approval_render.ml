@@ -111,3 +111,47 @@ let hybrid_options req =
         options
       |> Option.map (fun o -> (choice, o)))
     [ Once; Always; Reject ]
+
+(* --- detail formatting depth (approval_overlay.rs) --- *)
+let shell_quote arg =
+  if arg = "" then "''"
+  else if
+    String.for_all
+      (fun c ->
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9')
+        || List.mem c [ '_'; '-'; '.'; '/'; ':'; '='; '+'; ','; '@' ])
+      arg
+  then arg
+  else "'" ^ String.concat "'\\''" (String.split_on_char '\'' arg) ^ "'"
+
+let command_line command = String.concat " " (List.map shell_quote command)
+
+let detail_lines_full ~width req =
+  let wrap text =
+    Codex_text.wrap_text
+      { (Codex_text.wrap_options width) with
+        initial_indent = "  "; subsequent_indent = "  " }
+      text
+  in
+  match req with
+  | Exec { command; reason; network_host; has_additional_permissions; _ } ->
+      (match reason with Some r -> wrap r | None -> [])
+      @ (match network_host with
+         | Some host -> [ "  Host: " ^ host ]
+         | None -> [])
+      @ (if has_additional_permissions then
+           [ "  Additional permissions requested" ]
+         else [])
+      @ [ "  $ " ^ command_line command ]
+  | Permissions_req { reason; _ } ->
+      (match reason with Some r -> wrap r | None -> [])
+  | Apply_patch { changed_files; reason; _ } ->
+      (match reason with Some r -> wrap r | None -> [])
+      @ List.map (fun f -> "  " ^ f) changed_files
+  | Mcp_elicitation_req { server_name; message; has_required_fields; _ } ->
+      [ "  Server: " ^ server_name ]
+      @ wrap message
+      @ (if has_required_fields then
+           [ "  This request has required fields." ]
+         else [])

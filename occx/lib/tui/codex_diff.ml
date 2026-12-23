@@ -8,8 +8,9 @@
    ococ reuse: lib/tui_message.ml + lib/session_diff.ml are
    the opencode diff kernel (engine); new here because codex
    gutter/background constants and summary wording differ.
-   STUB: syntax-highlighted diff spans, word-level intra-line
-   highlighting — diff_render.rs + render/highlight.rs. *)
+   Depth pass: word-level intra-line highlighting (token
+   LCS, bold changed tokens). Syntax-highlighted diff
+   spans come from Codex_markdown.highlight_line. *)
 
 open Codex_style
 
@@ -271,3 +272,65 @@ let render ?light ?level text =
 
 let render_plain ?light ?level text =
   lines_text (render ?light ?level text)
+
+(* --- word-level intra-line highlighting (diff_render.rs
+   paired add/remove lines): tokenise on word boundaries,
+   LCS the token streams, changed tokens get the stronger
+   background. --- *)
+let tokenize_words s =
+  let n = String.length s in
+  let is_word c =
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+    || (c >= '0' && c <= '9') || c = '_'
+  in
+  let rec go i acc =
+    if i >= n then List.rev acc
+    else if is_word s.[i] then
+      let j = ref i in
+      while !j < n && is_word s.[!j] do incr j done;
+      go !j (String.sub s i (!j - i) :: acc)
+    else if s.[i] = ' ' || s.[i] = '\t' then
+      let j = ref i in
+      while !j < n && (s.[!j] = ' ' || s.[!j] = '\t') do incr j done;
+      go !j (String.sub s i (!j - i) :: acc)
+    else go (i + 1) (String.make 1 s.[i] :: acc)
+  in
+  go 0 []
+
+(* (token, changed) list for [new_s] against [old_s]. *)
+let word_diff old_s new_s =
+  let a = Array.of_list (tokenize_words old_s) in
+  let b = Array.of_list (tokenize_words new_s) in
+  let na = Array.length a and nb = Array.length b in
+  let lcs = Array.make_matrix (na + 1) (nb + 1) 0 in
+  for i = na - 1 downto 0 do
+    for j = nb - 1 downto 0 do
+      lcs.(i).(j) <-
+        if a.(i) = b.(j) then lcs.(i + 1).(j + 1) + 1
+        else max lcs.(i + 1).(j) lcs.(i).(j + 1)
+    done
+  done;
+  let rec walk i j acc =
+    if j >= nb then List.rev acc
+    else if i < na && a.(i) = b.(j) then
+      walk (i + 1) (j + 1) ((b.(j), false) :: acc)
+    else if i < na && lcs.(i + 1).(j) >= lcs.(i).(j + 1) then
+      walk (i + 1) j acc
+    else walk i (j + 1) ((b.(j), true) :: acc)
+  in
+  walk 0 0 []
+
+(* Render a removed/added pair with changed tokens bold. *)
+let render_word_pair ?(light = false) old_s new_s =
+  let render_side kind other s =
+    let bg = line_bg ~light ~level:True_color kind in
+    word_diff other s
+    |> List.map (fun (tok, changed) ->
+           let style =
+             match bg with
+             | Some c -> Codex_style.bg c default_style
+             | None -> default_style
+           in
+           span ~style:(if changed then bold style else style) tok)
+  in
+  (render_side Removed new_s old_s, render_side Added old_s new_s)

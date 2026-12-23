@@ -167,9 +167,8 @@ let parse_input text =
 
 (* Popup filtering: prefix match on canonical name, enum order
    preserved (bottom_pane/command_popup.rs behaviour, first
-   Fuzzy/ranked matching: Codex_mentions.slash_entries
-   (second pass). STUB: skill/preset entries —
-   bottom_pane/slash_commands.rs. *)
+   Fuzzy/ranked matching: Codex_mentions.slash_entries.
+   Skill/preset entries: popup_entries below. *)
 let filter_prefix ?debug prefix =
   List.filter
     (fun c ->
@@ -177,3 +176,37 @@ let filter_prefix ?debug prefix =
       String.length c.command >= n
       && String.sub c.command 0 n = prefix)
     (built_in ?debug ())
+
+(* Skill/preset popup entries (slash_commands.rs
+   CommandItem::Skill / preset rows): merged after
+   built-ins in the command popup, filtered by prefix. *)
+type popup_entry =
+  | Builtin of command
+  | Skill_entry of { name : string; description : string }
+  | Preset_entry of { name : string; description : string }
+
+let popup_entry_name = function
+  | Builtin c -> c.command
+  | Skill_entry { name; _ } | Preset_entry { name; _ } -> name
+
+let popup_entry_description = function
+  | Builtin c -> c.description
+  | Skill_entry { description; _ } | Preset_entry { description; _ } ->
+      description
+
+let popup_entries ?debug ~skills ~presets prefix =
+  let has_prefix name =
+    String.length name >= String.length prefix
+    && String.sub name 0 (String.length prefix) = prefix
+  in
+  List.map (fun c -> Builtin c) (filter_prefix ?debug prefix)
+  @ List.filter_map
+      (fun (name, description) ->
+        if has_prefix name then Some (Skill_entry { name; description })
+        else None)
+      skills
+  @ List.filter_map
+      (fun (name, description) ->
+        if has_prefix name then Some (Preset_entry { name; description })
+        else None)
+      presets

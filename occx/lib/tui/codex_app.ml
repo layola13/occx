@@ -3,13 +3,13 @@
    overlay, keymap, enhanced_keys_supported, config,
    pending_update_action, reconnect, ...) + app_event.rs
    (AppEvent) + tui.rs (terminal lifecycle).
-   First pass: single-thread minimal loop state; multi-
-   thread/sidebar/overlay surfaces are named STUBs.
+   Single-thread loop state; clear/redraw + resize
+   reflow effects.
    ococ reuse: lib/mini.ml run loop + lib/tui_notty.ml
    terminal probe/render at wiring time.
    Surfaces: Codex_surfaces (onboarding/resume/pager),
    events: Codex_app_event (second pass).
-   STUB: thread switching wiring — app.rs, app/. *)
+   Remaining: thread switching wiring — app.rs, app/. *)
 
 type overlay = No_overlay | Transcript | Diff | Analytics
 
@@ -32,7 +32,11 @@ let create ~width ~height =
     terminal_height = height;
   }
 
-type effect = Chat_effect of Codex_chatwidget.effect | Exit
+type effect =
+  | Chat_effect of Codex_chatwidget.effect
+  | Exit
+  | Clear_and_redraw (* clear screen, re-insert scrollback *)
+  | Reflow of int (* resize: rewrap scrollback at width *)
 
 let handle_key t ev =
   let open Codex_key in
@@ -41,8 +45,8 @@ let handle_key t ev =
       match t.overlay with Transcript -> No_overlay | _ -> Transcript
     in
     ({ t with overlay }, [])
-  else if action_pressed "app" "clear_terminal" ev then (t, [])
-    (* STUB: clear + redraw scrollback, app.rs *)
+  else if action_pressed "app" "clear_terminal" ev then
+    (t, [ Clear_and_redraw ])
   else if action_pressed "app" "toggle_raw_output" ev then
     ( {
         t with
@@ -65,7 +69,13 @@ let handle_key t ev =
       List.map (fun e -> Chat_effect e) effects
       @ if should_quit then [ Exit ] else [] )
 
+(* Resize: record the new size and ask the loop to reflow
+   scrollback at the new width (transcript_reflow.rs;
+   Codex_render.reflow_scrollback does the rewrap, the
+   loop clears and re-inserts). Same-size resize is a
+   no-op. *)
 let handle_resize t ~width ~height =
-  (* STUB: scrollback reflow on resize — highest-risk item,
-     upstream transcript_reflow.rs / insert_history.rs *)
-  { t with terminal_width = width; terminal_height = height }
+  if width = t.terminal_width && height = t.terminal_height then (t, [])
+  else
+    ( { t with terminal_width = width; terminal_height = height },
+      [ Reflow width ] )

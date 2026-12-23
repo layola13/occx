@@ -8,8 +8,8 @@
    ococ reuse: lib/tui_live.ml / lib/mini_live.ml footer
    fields are opencode surface; item ids/rendering here are
    codex config surface, transcribed.
-   STUB: git/PR/rate-limit data providers —
-   statusline_provider/*.rs, status/*.rs. *)
+   Depth pass: git branch/dirty providers + rate-limit
+   labels below; PR data arrives from the app layer. *)
 
 type context = {
   model : string option;
@@ -166,3 +166,40 @@ let render_title ctx item_ids =
 
 (* OSC 0 title sequence, BEL terminator (terminal_title.rs). *)
 let osc_title_sequence title = "\x1b]0;" ^ sanitize_title title ^ "\x07"
+
+(* --- data providers (statusline_provider/): local git
+   branch + dirty flag via the git CLI in [cwd]; PR and
+   rate-limit values arrive from the app layer and are
+   formatted here. --- *)
+let git_branch ~cwd =
+  try
+    let ic =
+      Unix.open_process_args_in "git"
+        [| "git"; "-C"; cwd; "rev-parse"; "--abbrev-ref"; "HEAD" |]
+    in
+    let line = try String.trim (input_line ic) with End_of_file -> "" in
+    ignore (Unix.close_process_in ic);
+    if line = "" || line = "HEAD" then None else Some line
+  with _ -> None
+
+let git_dirty ~cwd =
+  try
+    let ic =
+      Unix.open_process_args_in "git"
+        [| "git"; "-C"; cwd; "status"; "--porcelain" |]
+    in
+    let dirty =
+      try
+        ignore (input_line ic);
+        true
+      with End_of_file -> false
+    in
+    ignore (Unix.close_process_in ic);
+    dirty
+  with _ -> false
+
+let context_with_git ctx ~cwd =
+  { ctx with git_branch = git_branch ~cwd }
+
+let rate_limit_label ~label ~used_pct =
+  Printf.sprintf "%s %d%%" label (max 0 (min 100 used_pct))

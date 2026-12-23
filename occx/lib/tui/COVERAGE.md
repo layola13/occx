@@ -86,3 +86,96 @@ for goldens, to be delegated to ococ engines at wiring.
 selftest 112 checks ok (50 first pass + 62 second pass).
 Not verified: pty screen capture vs upstream binary
 (OCCX-001), byte-exact rendering goldens.
+
+## Depth pass (vertical, 2026-12-23 evening)
+
+Transcription only per user hard rule (no online/network
+testing, no login/dialogue testing, no debugging; pty
+oracle capture cancelled this round, deferred).
+Build sanity only: `dune build -j 2
+occx/lib/tui/codex_tui_selftest.exe` passes.
+
+New code (2,110 insertions / 188 deletions, 21 files
+incl. this file; lib/tui now 9,210 lines .ml incl.
+generated inventory/app_event):
+
+- codex_textarea: grapheme-cluster movement/deletion
+  (combining/ZWJ/RI-pair/skin-tone/VS/keycap/CRLF),
+  atomic text elements (paste/image/mention/skill chips
+  move+delete as one, ranges shift across edits, undo
+  restores elements), selection anchor + shift-arrow
+  extension + replace-on-type, width-aware visual lines,
+  cursor row/col, visual up/down.
+- codex_composer: popup state machine (slash/@/$ open,
+  fuzzy filter, Up/Down/Ctrl+P/Ctrl+N, Tab completes,
+  Enter accepts file/skill and dispatches slash per
+  slash_input.rs, Esc dismisses + DismissedToken so the
+  same token does not reopen), Ctrl+R reverse history
+  search (query/preview/accept/Esc-restore), [Image #N]
+  atomic chips, large-paste label as atomic element,
+  shell-mode sync, popup row rendering (MAX_POPUP_ROWS=8).
+- codex_chatwidget: Esc routing (popup/history-search
+  first, then interrupt, then backtrack), double-Esc
+  backtrack restores last user message into composer.
+- codex_render: width-aware frame (composer wrap with
+  ›/continuation, popup rows, approval overlay replacing
+  composer, history-search footer, narrow truncation,
+  cursor row/col), session header lines, resize
+  reflow_scrollback rewrap.
+- codex_terminal: real tty IO (raw mode enter/restore,
+  bracketed paste/focus/kitty/mouse modes), winsize
+  (stty + COLUMNS/LINES fallback), SIGWINCH flag, input
+  parser (CSI/SS3/kitty CSI-u/Alt/bracketed paste/focus/
+  SGR mouse marker), blocking read_event with lone-Esc
+  poll.
+- codex_app: Clear_and_redraw + Reflow(width) effects,
+  same-size resize no-op.
+- codex_diff: word-level intra-line diff (token LCS,
+  bold changed tokens). codex_markdown: code-block
+  highlighting scanner (keyword/string/comment/number,
+  6 language keyword sets). codex_text: truncate_middle
+  tail fixed for wide chars.
+- codex_keymap: spec parser (ctrl/alt/shift/super,
+  aliases, ctrl-z reserved error) + conflict validation.
+- codex_mentions: local file-search core (recursive
+  walk, ignore dirs/hidden, fuzzy rank, cap).
+- codex_vim: text objects iw/aw/quotes/brackets,
+  operator application, counts, register type.
+- codex_status: shortcut overlay rows + styled footer
+  spans. codex_surfaces: welcome/auth/trust rendering
+  (trust wording vs trust_directory.rs) + trust config
+  entry shape. codex_approval_render: full detail lines
+  (shell-quoted command, host, additional permissions,
+  MCP required-fields note).
+- codex_slash: skill/preset popup entries merged after
+  built-ins. codex_slash_dispatch: execute/
+  execute_decision effect mapping with args.
+- codex_statusline: git branch/dirty providers,
+  rate-limit label. codex_theme: .tmTheme plist parsing
+  (global settings + scope rules) + loader.
+
+STUB markers: 33 -> 5 (excluding inventory manifest).
+Remaining named STUBs: app_event payload types/dispatch,
+MCP elicitation required-fields form, history-cell
+activity-group display details, fuzzy-matcher exact
+scoring weights, full unicode-width table. Plus
+inventory-registered stub files (866) unchanged: app/,
+chatwidget/, bottom_pane/ submodule depth is the long
+tail. Other registered gaps in module headers: voice
+strip/pets/realtime/multi-agent, mentions_v2 connector
+sources, image protocols, mermaid/math, thread
+switching wiring, vim repeat/search.
+
+ococ reuse (unchanged criterion, no dune dep per
+CONTRACT §6): mini/mini_live scrollback+footer model,
+tui_notty paint/winsize, tui_input grapheme/editor
+kernel shape, tui_message markdown/diff kernel,
+tui_dialog picker, permission.ml hybrid Once/Always/
+Reject interaction, tui.ml raw-terminal field set +
+terminal_size fallback order. Codex-surface semantics
+(popup rules, slash dispatch, approval wording,
+keymap, statusline, onboarding/trust) transcribed new.
+
+Not verified (deferred by instruction): pty screen
+capture vs upstream binary, byte-exact rendering
+goldens, selftest run, login/dialogue flows.

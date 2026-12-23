@@ -11,8 +11,9 @@
    ococ reuse: lib/tui_screens.ml / lib/tui_dialog.ml are
    opencode screens (surface, not carried); state machines
    here are codex. Picker mechanics reuse Codex_picker.
-   STUB: auth flows, trust persistence, session loading —
-   onboarding/auth.rs, app/session_lifecycle.rs. *)
+   Depth pass: welcome/auth/trust rendering + trust
+   config entry shape. Remaining: auth flows, session
+   loading — onboarding/auth.rs, app/session_lifecycle.rs. *)
 
 (* --- onboarding --- *)
 type onboarding_step =
@@ -164,3 +165,57 @@ let bottom_pane_views =
     "RequestUserInputView"; "SelectionView"; "SkillPopup";
     "SkillsToggleView"; "StatusLineSetupView"; "TitleSetupView";
     "UserVerificationView"; "WarningsView" ]
+
+(* --- onboarding / trust rendering (onboarding_screen.rs,
+   trust_directory.rs wording) --- *)
+let welcome_lines =
+  [
+    "  Welcome to Codex, OpenAI's command-line coding agent";
+    "";
+    "  Sign in with ChatGPT to use Codex as part of your paid plan";
+    "  or connect an API key for usage-based billing";
+  ]
+
+let auth_option_lines ~selected =
+  let marker i = if i = selected then "> " else "  " in
+  [
+    marker 0 ^ "1. Sign in with ChatGPT";
+    "     Usage included with Plus, Pro, Business, and Enterprise plans";
+    "";
+    marker 1 ^ "2. Sign in with Device Code";
+    "     Sign in from another device with a one-time code";
+    "";
+    marker 2 ^ "3. Provide your own API key";
+    "     Pay for what you use";
+    "";
+    "  Press enter to continue";
+  ]
+
+let trust_lines ~cwd ~selected ~width =
+  let marker i = if i = selected then "\xe2\x80\xba " else "  " in
+  [
+    "";
+    "  Folder access";
+    "  " ^ Codex_text.truncate_middle cwd (max 10 (width - 2));
+    "";
+  ]
+  @ Codex_text.wrap_text
+      { (Codex_text.wrap_options width) with
+        initial_indent = "  "; subsequent_indent = "  " }
+      "Trust this folder? Codex can read, edit, and run files here, \
+       subject to your permission settings. Folder settings can run \
+       code automatically, even without a model request. Continue \
+       only if you trust these files. Your trust decision will be saved."
+  @ [
+      "";
+      marker 0 ^ "1. Trust and continue";
+      marker 1 ^ "2. Quit";
+      "";
+      "  enter continue \xc2\xb7 esc quit";
+    ]
+
+(* Trust decision persistence shape: config.toml
+   [projects."<cwd>"] trust_level = "trusted" (config
+   track owns writing; this is the value). *)
+let trust_config_entry cwd =
+  Printf.sprintf "[projects.%S]\ntrust_level = \"trusted\"\n" cwd

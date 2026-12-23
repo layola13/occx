@@ -8,8 +8,9 @@
    lib/tui_dialog.ml selection mechanism at wiring time.
    Rendering + hybrid Once/Always/Reject mapping:
    Codex_approval_render (second pass).
-   STUB: network/additional-permissions detail formatting,
-   MCP elicitation form — approval_overlay.rs. *)
+   Depth pass: detail formatting in
+   Codex_approval_render.detail_lines_full. Remaining:
+   MCP elicitation form fields — approval_overlay.rs. *)
 
 type exec_decision =
   | Accept

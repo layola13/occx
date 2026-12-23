@@ -12,8 +12,8 @@
    toggles, session-switching commands.
    ococ reuse: none (pure codex table; lib/tui_slash.ml is
    opencode command semantics, not carried per lion rule).
-   STUB: executing each action (app/chatwidget wiring) —
-   chatwidget/slash_dispatch.rs handler bodies. *)
+   Depth pass: execute/execute_decision map each action
+   to the app-layer effect with args threaded. *)
 
 type action =
   | Open_picker of string (* picker surface name *)
@@ -146,3 +146,36 @@ let all_actions =
   List.map
     (fun (c : Codex_slash.command) -> (c, action_of_variant c.variant))
     Codex_slash.all
+
+(* --- execution mapping (handler bodies reduced to the
+   effect the app/chatwidget layer performs; args are
+   threaded through for with-args dispatch) --- *)
+type effect =
+  | Open_surface of string * string (* surface, args *)
+  | Send_app_event of string * string
+  | Submit_turn of string (* prompt/op text *)
+  | Toggle_state of string
+  | Switch_to of string * string
+  | Show_message of string
+  | Quit
+  | Noop_debug of string
+
+let execute (cmd : Codex_slash.command) ~args =
+  match action_of_variant cmd.variant with
+  | Open_picker surface -> Open_surface (surface, args)
+  | App_event name -> Send_app_event (name, args)
+  | Queue_turn _op ->
+      Submit_turn
+        (if args = "" then "/" ^ cmd.command
+         else "/" ^ cmd.command ^ " " ^ args)
+  | Toggle name -> Toggle_state name
+  | Switch_session kind -> Switch_to (kind, args)
+  | Show_info what -> Show_message what
+  | Exit_app -> Quit
+  | Debug_only_action name -> Noop_debug name
+
+let execute_decision ctx cmd ~args =
+  match decide ctx cmd with
+  | Dispatch _ -> `Run (execute cmd ~args)
+  | Queue_until_idle _ -> `Queue (execute cmd ~args)
+  | Rejected reason -> `Rejected reason

@@ -110,10 +110,17 @@ let truncate_middle s w =
       in
       go [] 0 lst
     in
-    take_width head cps ^ "\xe2\x80\xa6"
-    ^ take_width tail (List.rev cps |> List.map (fun x -> x) |> List.rev)
-    (* tail approximation: re-truncate reversed string is wrong
-       for wide chars; acceptable first-pass, see STUB above *)
+    let take_tail budget lst =
+      let rec go acc used = function
+        | [] -> String.concat "" acc
+        | (cp, g) :: rest ->
+            let cw = codepoint_width cp in
+            if used + cw > budget then String.concat "" acc
+            else go (g :: acc) (used + cw) rest
+      in
+      go [] 0 (List.rev lst)
+    in
+    take_width head cps ^ "\xe2\x80\xa6" ^ take_tail tail cps
 
 (* wrapping.rs RtOptions *)
 type wrap_options = {

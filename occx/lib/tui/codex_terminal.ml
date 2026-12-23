@@ -12,9 +12,11 @@
    the same model (engine, wiring target); lib/tui_notty.ml
    vendored notty paints cells. This module transcribes the
    codex frame/sequence shapes as pure data for goldens.
-   STUB: real tty IO, resize reflow (transcript_reflow.rs),
-   kitty keyboard enhancement negotiation, image protocols
-   (sixel/kitty graphics) — tui.rs, terminal_capabilities/. *)
+   Depth pass: real tty IO (raw mode, winsize, SIGWINCH),
+   input parsing (CSI/SS3/kitty/bracketed paste/focus).
+   Remaining: image protocols (sixel/kitty graphics),
+   terminal capability probing replies —
+   terminal_capabilities/. *)
 
 (* Escape sequences (crossterm shapes) *)
 let enter_alternate_screen = "\x1b[?1049h"
@@ -156,3 +158,342 @@ let osc52_copy text =
   let n = String.length text in
   if n > osc52_max_raw_bytes then Too_large n
   else Copied_osc52 ("\x1b]52;c;" ^ base64_encode text ^ "\x07")
+
+(* --- depth pass: real tty IO + input parsing ---
+   Upstream: tui.rs terminal lifecycle (raw mode,
+   bracketed paste, mouse capture, kitty keyboard
+   enhancement push/pop, focus tracking), crossterm event
+   decoding. ococ reuse: lib/tui.ml raw loop shape
+   (tcgetattr/tcsetattr field set), lib/tui_notty.ml
+   vendored notty winsize at wiring; here winsize comes
+   from `stty size` on the tty with COLUMNS/LINES fallback
+   (lib/tui.ml terminal_size fallback order). *)
+
+let enable_focus_tracking = "\x1b[?1004h"
+let disable_focus_tracking = "\x1b[?1004l"
+let push_kitty_keyboard = "\x1b[>7u"
+let pop_kitty_keyboard = "\x1b[<u"
+let query_kitty_keyboard = "\x1b[?u"
+let query_device_attributes = "\x1b[c"
+let cursor_position_query = "\x1b[6n"
+let sync_output_begin = "\x1b[?2026h"
+let sync_output_end = "\x1b[?2026l"
+
+type tty = {
+  fd_in : Unix.file_descr;
+  fd_out : Unix.file_descr;
+  original : Unix.terminal_io option;
+}
+
+(* Enter raw mode + inline-viewport modes; returns state
+   for [restore]. Non-tty fds are left untouched. *)
+let enter ?(alternate_screen = false) ?(mouse = true) fd_in fd_out =
+  let original =
+    if Unix.isatty fd_in then
+      let orig = Unix.tcgetattr fd_in in
+      Unix.tcsetattr fd_in Unix.TCSANOW
+        { orig with
+          Unix.c_icanon = false;
+          c_echo = false;
+          c_isig = false;
+          c_ixon = false;
+          c_icrnl = false;
+          c_opost = false;
+          c_vmin = 1;
+          c_vtime = 0 };
+      Some orig
+    else None
+  in
+  let buf = Buffer.create 128 in
+  Buffer.add_string buf enable_bracketed_paste;
+  Buffer.add_string buf enable_focus_tracking;
+  Buffer.add_string buf push_kitty_keyboard;
+  if mouse then Buffer.add_string buf enable_mouse_capture;
+  if alternate_screen then Buffer.add_string buf enter_alternate_screen;
+  Buffer.add_string buf hide_cursor;
+  ignore (Unix.write fd_out (Bytes.of_string (Buffer.contents buf)) 0
+            (Buffer.length buf));
+  { fd_in; fd_out; original }
+
+let restore ?(alternate_screen = false) tty =
+  let buf = Buffer.create 128 in
+  Buffer.add_string buf show_cursor;
+  if alternate_screen then Buffer.add_string buf leave_alternate_screen;
+  Buffer.add_string buf disable_mouse_capture;
+  Buffer.add_string buf pop_kitty_keyboard;
+  Buffer.add_string buf disable_focus_tracking;
+  Buffer.add_string buf disable_bracketed_paste;
+  ignore (Unix.write tty.fd_out (Bytes.of_string (Buffer.contents buf)) 0
+            (Buffer.length buf));
+  match tty.original with
+  | Some orig -> Unix.tcsetattr tty.fd_in Unix.TCSANOW orig
+  | None -> ()
+
+let write_all fd s =
+  let b = Bytes.of_string s in
+  let rec go off =
+    if off < Bytes.length b then
+      go (off + Unix.write fd b off (Bytes.length b - off))
+  in
+  go 0
+
+(* Live winsize: `stty size` against the tty (rows cols),
+   else COLUMNS/LINES, else 80x24. *)
+let terminal_size fd =
+  let from_stty () =
+    try
+      let ic =
+        Unix.open_process_args_in "stty" [| "stty"; "size" |]
+      in
+      let line = try input_line ic with End_of_file -> "" in
+      ignore (Unix.close_process_in ic);
+      match String.split_on_char ' ' (String.trim line) with
+      | [ rows; cols ] ->
+          let r = int_of_string rows and c = int_of_string cols in
+          if r > 0 && c > 0 then Some (c, r) else None
+      | _ -> None
+    with _ -> None
+  in
+  let env_int name fallback =
+    match Sys.getenv_opt name with
+    | Some v -> (try int_of_string v with _ -> fallback)
+    | None -> fallback
+  in
+  ignore fd;
+  match from_stty () with
+  | Some size -> size
+  | None -> (env_int "COLUMNS" 80, env_int "LINES" 24)
+
+(* SIGWINCH: handler flips a flag the event loop polls
+   (crossterm Resize event upstream). *)
+let resize_pending = ref false
+
+let sigwinch = 28 (* Linux; Sys has no sigwinch in 4.14 *)
+
+let install_resize_handler () =
+  Sys.set_signal sigwinch
+    (Sys.Signal_handle (fun _ -> resize_pending := true))
+
+let take_resize () =
+  if !resize_pending then (
+    resize_pending := false;
+    true)
+  else false
+
+(* --- input event parsing (crossterm shapes) --- *)
+type input_event =
+  | Key of Codex_key.event
+  | Paste of string (* bracketed paste body *)
+  | Resize
+  | Focus_gained
+  | Focus_lost
+  | Mouse of string (* raw SGR sequence, decoded at wiring *)
+  | Unknown of string
+
+let mods_of_param p =
+  (* xterm modifier param: 1 + shift(1) alt(2) ctrl(4) super(8) *)
+  let m = max 0 (p - 1) in
+  { Codex_key.ctrl = m land 4 <> 0;
+    alt = m land 2 <> 0;
+    shift = m land 1 <> 0;
+    super_ = m land 8 <> 0 }
+
+let key code modifiers : input_event =
+  Key { Codex_key.code; modifiers }
+
+(* Parse one event from the head of [s]; returns
+   (event, bytes consumed) or None when [s] is an
+   incomplete sequence and more bytes are needed. *)
+let parse_input s =
+  let n = String.length s in
+  if n = 0 then None
+  else
+    let open Codex_key in
+    match s.[0] with
+    | '\r' | '\n' -> Some (key Enter no_mods, 1)
+    | '\t' -> Some (key Tab no_mods, 1)
+    | '\x7f' | '\x08' -> Some (key Backspace no_mods, 1)
+    | c when Char.code c >= 1 && Char.code c <= 26 && c <> '\t' ->
+        (* ctrl-a..ctrl-z (ctrl-i = tab, ctrl-m = enter above) *)
+        Some
+          ( key
+              (Char (Char.chr (Char.code c + Char.code 'a' - 1)))
+              ctrl,
+            1 )
+    | '\x1b' ->
+        if n = 1 then None (* maybe Esc, maybe sequence: wait *)
+        else if s.[1] = '[' then (
+          (* CSI: params/intermediates until final byte 0x40-0x7e *)
+          let rec scan i =
+            if i >= n then None
+            else
+              let c = Char.code s.[i] in
+              if c >= 0x40 && c <= 0x7e then Some i else scan (i + 1)
+          in
+          match scan 2 with
+          | None -> None
+          | Some final ->
+              let params = String.sub s 2 (final - 2) in
+              let consumed = final + 1 in
+              let nums =
+                String.split_on_char ';' params
+                |> List.map (fun p ->
+                       if p = "" then 0
+                       else
+                         try int_of_string (String.trim p) with _ -> 0)
+              in
+              let nth i d =
+                match List.nth_opt nums i with Some v -> v | None -> d
+              in
+              let ev =
+                match s.[final] with
+                | 'A' -> key Up (mods_of_param (nth 1 1))
+                | 'B' -> key Down (mods_of_param (nth 1 1))
+                | 'C' -> key Right (mods_of_param (nth 1 1))
+                | 'D' -> key Left (mods_of_param (nth 1 1))
+                | 'H' -> key Home (mods_of_param (nth 1 1))
+                | 'F' -> key End (mods_of_param (nth 1 1))
+                | 'Z' -> key Back_tab shift
+                | 'I' -> Focus_gained
+                | 'O' -> Focus_lost
+                | 'M' | 'm' when String.length params > 0
+                                   && params.[0] = '<' ->
+                    Mouse (String.sub s 0 consumed)
+                | '~' -> (
+                    match nth 0 0 with
+                    | 1 | 7 -> key Home (mods_of_param (nth 1 1))
+                    | 2 -> key Insert (mods_of_param (nth 1 1))
+                    | 3 -> key Delete (mods_of_param (nth 1 1))
+                    | 4 | 8 -> key End (mods_of_param (nth 1 1))
+                    | 5 -> key Page_up (mods_of_param (nth 1 1))
+                    | 6 -> key Page_down (mods_of_param (nth 1 1))
+                    | 11 -> key (F 1) (mods_of_param (nth 1 1))
+                    | 12 -> key (F 2) (mods_of_param (nth 1 1))
+                    | 13 -> key (F 3) (mods_of_param (nth 1 1))
+                    | 14 -> key (F 4) (mods_of_param (nth 1 1))
+                    | 15 -> key (F 5) (mods_of_param (nth 1 1))
+                    | 17 -> key (F 6) (mods_of_param (nth 1 1))
+                    | 18 -> key (F 7) (mods_of_param (nth 1 1))
+                    | 19 -> key (F 8) (mods_of_param (nth 1 1))
+                    | 20 -> key (F 9) (mods_of_param (nth 1 1))
+                    | 21 -> key (F 10) (mods_of_param (nth 1 1))
+                    | 23 -> key (F 11) (mods_of_param (nth 1 1))
+                    | 24 -> key (F 12) (mods_of_param (nth 1 1))
+                    | 200 ->
+                        (* bracketed paste start: body is read
+                           by [read_event], here report marker *)
+                        Unknown "paste-start"
+                    | _ -> Unknown (String.sub s 0 consumed))
+                | 'u' ->
+                    (* kitty keyboard: CSI codepoint;mods u *)
+                    let cp = nth 0 0 in
+                    let mods = mods_of_param (nth 1 1) in
+                    if cp = 27 then key Esc mods
+                    else if cp = 13 then key Enter mods
+                    else if cp = 9 then key Tab mods
+                    else if cp = 127 then key Backspace mods
+                    else if cp >= 32 && cp < 127 then
+                      key (Char (Char.chr cp)) mods
+                    else Unknown (String.sub s 0 consumed)
+                | _ -> Unknown (String.sub s 0 consumed)
+              in
+              Some (ev, consumed))
+        else if s.[1] = 'O' then
+          if n < 3 then None
+          else
+            let ev =
+              match s.[2] with
+              | 'A' -> key Up no_mods
+              | 'B' -> key Down no_mods
+              | 'C' -> key Right no_mods
+              | 'D' -> key Left no_mods
+              | 'H' -> key Home no_mods
+              | 'F' -> key End no_mods
+              | 'P' -> key (F 1) no_mods
+              | 'Q' -> key (F 2) no_mods
+              | 'R' -> key (F 3) no_mods
+              | 'S' -> key (F 4) no_mods
+              | _ -> Unknown (String.sub s 0 3)
+            in
+            Some (ev, 3)
+        else if s.[1] = '\x1b' then Some (key Esc no_mods, 1)
+        else
+          (* Alt+char *)
+          let len = Codex_textarea.char_len_at s 1 in
+          if 1 + len > n then None
+          else if len = 1 then Some (key (Char s.[1]) alt, 2)
+          else Some (key (Text (String.sub s 1 len)) alt, 1 + len)
+    | c ->
+        let len = Codex_textarea.char_len_at s 0 in
+        if len > n then None
+        else if len = 1 then
+          Some
+            ( key (Char c)
+                (if c >= 'A' && c <= 'Z' then shift else no_mods),
+              1 )
+        else Some (key (Text (String.sub s 0 len)) no_mods, len)
+
+let paste_start = "\x1b[200~"
+let paste_end = "\x1b[201~"
+
+(* Blocking read of one input event, assembling escape
+   sequences and bracketed paste. A lone Esc is delivered
+   after a short poll with no following bytes. *)
+let read_event fd =
+  if take_resize () then Resize
+  else
+    let buf = Buffer.create 64 in
+    let chunk = Bytes.create 4096 in
+    let fill () =
+      match Unix.select [ fd ] [] [] 0.05 with
+      | [], _, _ -> false
+      | _ ->
+          let got = Unix.read fd chunk 0 (Bytes.length chunk) in
+          if got = 0 then false
+          else (
+            Buffer.add_subbytes buf chunk 0 got;
+            true)
+    in
+    let rec loop () =
+      let s = Buffer.contents buf in
+      if String.length s >= String.length paste_start
+         && String.sub s 0 (String.length paste_start) = paste_start
+      then
+        (* collect until paste_end *)
+        let rec collect () =
+          let s = Buffer.contents buf in
+          let rec find i =
+            i + String.length paste_end <= String.length s
+            && (String.sub s i (String.length paste_end) = paste_end
+                || find (i + 1))
+          in
+          if find 0 then
+            let body_start = String.length paste_start in
+            let rec idx i =
+              if String.sub s i (String.length paste_end) = paste_end
+              then i
+              else idx (i + 1)
+            in
+            Paste (String.sub s body_start (idx 0 - body_start))
+          else if fill () then collect ()
+          else Paste s
+        in
+        collect ()
+      else
+        match parse_input s with
+        | Some (ev, _) -> ev
+        | None ->
+            if s = "\x1b" then
+              if fill () then loop ()
+              else Key (Codex_key.plain Codex_key.Esc)
+            else if fill () then loop ()
+            else if s = "" then
+              (* EOF / timeout: block for the first byte *)
+              let got = Unix.read fd chunk 0 (Bytes.length chunk) in
+              if got = 0 then Key (Codex_key.with_ctrl (Char 'd'))
+              else (
+                Buffer.add_subbytes buf chunk 0 got;
+                loop ())
+            else Unknown s
+    in
+    loop ()

@@ -8,13 +8,14 @@
    turn_lifecycle,streaming,slash_dispatch}.rs.
    First pass: the OCCX-020 minimal closed loop — submit /
    queue / interrupt / streaming cells / approval overlay /
-   ctrl-c & esc semantics. Everything else is a named STUB.
+   ctrl-c & esc semantics, popup/history-search Esc
+   routing, backtrack.
    ococ reuse: lib/mini_live.ml + mini_service.ml session
    loop shapes; lib/tui_live.ml footer/status.
    Pickers: Codex_picker/Codex_theme/Codex_surfaces;
    slash dispatch: Codex_slash_dispatch (second pass).
-   STUB: plan mode mask details, multi-agent, voice, pets,
-   realtime — chatwidget/*.rs. *)
+   Remaining: plan mode mask details, multi-agent,
+   voice, pets, realtime — chatwidget/*.rs. *)
 
 type collaboration_mode = Default | Plan
 
@@ -219,12 +220,46 @@ let handle_ctrl_c t =
       },
       [ Redraw ] )
 
-(* Esc: interrupt while running; idle first press arms
-   backtrack hint, second edits previous message (STUB:
-   app_backtrack restore — upstream app_backtrack.rs). *)
+(* Backtrack (app_backtrack.rs): restore the last user
+   message into the composer for editing and drop it (and
+   everything after it) from the transcript. *)
+let backtrack t =
+  (* find the LAST user cell *)
+  let cells = t.transcript.committed in
+  let rec last_user idx best = function
+    | [] -> best
+    | Codex_history_cell.User { message; _ } :: rest ->
+        last_user (idx + 1) (Some (idx, message)) rest
+    | _ :: rest -> last_user (idx + 1) best rest
+  in
+  match last_user 0 None cells with
+  | None -> (t, [ Redraw ])
+  | Some (idx, message) ->
+      let kept =
+        List.filteri (fun i _ -> i < idx) cells
+      in
+      ( { t with
+          transcript = { committed = kept; streaming = None };
+          composer =
+            { t.composer with
+              editor =
+                Codex_textarea.set_text t.composer.editor message;
+              popup = None };
+          esc_armed = false;
+          footer_mode = Codex_status.Composer_has_draft },
+        [ Redraw ] )
+
+(* Esc: popup/history-search first, interrupt while
+   running; idle first press arms backtrack hint, second
+   backtracks to edit the previous message. *)
 let handle_esc t =
-  if is_task_running t then request_interrupt t
-  else if t.esc_armed then ({ t with esc_armed = false }, [ Redraw ])
+  if Codex_composer.popup_active t.composer then
+    let composer, _ =
+      Codex_composer.handle_key t.composer (Codex_key.plain Codex_key.Esc)
+    in
+    ({ t with composer }, [ Redraw ])
+  else if is_task_running t then request_interrupt t
+  else if t.esc_armed then backtrack t
   else
     ( { t with esc_armed = true; footer_mode = Codex_status.Esc_hint },
       [ Redraw ] )

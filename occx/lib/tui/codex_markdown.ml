@@ -10,8 +10,9 @@
    layer) — wiring should delegate inline styling there;
    new here because codex table/heading/list presentation
    constants and span shapes differ and need goldens.
-   STUB: syntax highlighting (render/highlight.rs syntect),
-   mermaid/math rendering, link hit-testing, HTML blocks —
+   Depth pass: code-block highlighting scanner
+   (keyword/string/comment/number). Remaining: mermaid/
+   math rendering, link hit-testing, HTML blocks —
    markdown_render/*.rs, inline_visualization.rs. *)
 
 open Codex_style
@@ -380,3 +381,99 @@ let render ?(width = 80) text =
   parse_blocks text |> List.concat_map render_block
 
 let render_plain ?width text = lines_text (render ?width text)
+
+(* --- code-block syntax highlighting (render/highlight.rs
+   surface; syntect replaced by a keyword/string/comment/
+   number scanner for the common languages, same span
+   categories: keyword, string, comment, number, type) --- *)
+let highlight_keywords = function
+  | Some ("rust" | "rs") ->
+      [ "fn"; "let"; "mut"; "pub"; "struct"; "enum"; "impl"; "trait";
+        "match"; "if"; "else"; "for"; "while"; "loop"; "return";
+        "use"; "mod"; "const"; "static"; "ref"; "move"; "async";
+        "await"; "dyn"; "where"; "type"; "in"; "break"; "continue" ]
+  | Some ("ocaml" | "ml") ->
+      [ "let"; "in"; "fun"; "function"; "match"; "with"; "module";
+        "type"; "if"; "then"; "else"; "begin"; "end"; "rec"; "and";
+        "open"; "exception"; "try"; "raise"; "mutable"; "ref" ]
+  | Some ("python" | "py") ->
+      [ "def"; "class"; "import"; "from"; "return"; "if"; "elif";
+        "else"; "for"; "while"; "with"; "as"; "try"; "except";
+        "finally"; "raise"; "lambda"; "yield"; "async"; "await";
+        "pass"; "None"; "True"; "False"; "and"; "or"; "not"; "in" ]
+  | Some ("javascript" | "js" | "typescript" | "ts" | "tsx" | "jsx") ->
+      [ "const"; "let"; "var"; "function"; "return"; "if"; "else";
+        "for"; "while"; "class"; "extends"; "import"; "export";
+        "from"; "new"; "async"; "await"; "typeof"; "instanceof";
+        "switch"; "case"; "break"; "continue"; "try"; "catch";
+        "throw"; "interface"; "type"; "enum" ]
+  | Some ("go") ->
+      [ "func"; "var"; "const"; "type"; "struct"; "interface"; "map";
+        "chan"; "go"; "defer"; "return"; "if"; "else"; "for";
+        "range"; "switch"; "case"; "package"; "import"; "select" ]
+  | Some ("sh" | "bash" | "shell" | "zsh") ->
+      [ "if"; "then"; "else"; "elif"; "fi"; "for"; "while"; "do";
+        "done"; "case"; "esac"; "function"; "return"; "local";
+        "export"; "echo" ]
+  | _ -> []
+
+let highlight_line lang line =
+  let keywords = highlight_keywords lang in
+  let n = String.length line in
+  let is_word c =
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+    || (c >= '0' && c <= '9') || c = '_'
+  in
+  let kw_style = fg Magenta default_style in
+  let str_style = fg Green default_style in
+  let com_style = dim (italic default_style) in
+  let num_style = fg Yellow default_style in
+  let rec go i acc =
+    if i >= n then List.rev acc
+    else if
+      (i + 1 < n && line.[i] = '/' && line.[i + 1] = '/')
+      || (match lang with
+          | Some ("python" | "py" | "sh" | "bash" | "shell" | "zsh") ->
+              line.[i] = '#'
+          | _ -> false)
+    then List.rev (span ~style:com_style (String.sub line i (n - i)) :: acc)
+    else if line.[i] = '"' || line.[i] = '\'' || line.[i] = '`' then
+      let q = line.[i] in
+      let j = ref (i + 1) in
+      while !j < n && line.[!j] <> q do
+        if line.[!j] = '\\' then incr j;
+        if !j < n then incr j
+      done;
+      let stop = min n (!j + 1) in
+      go stop (span ~style:str_style (String.sub line i (stop - i)) :: acc)
+    else if line.[i] >= '0' && line.[i] <= '9' then
+      let j = ref i in
+      while
+        !j < n
+        && (is_word line.[!j] || line.[!j] = '.')
+      do
+        incr j
+      done;
+      go !j (span ~style:num_style (String.sub line i (!j - i)) :: acc)
+    else if is_word line.[i] then
+      let j = ref i in
+      while !j < n && is_word line.[!j] do incr j done;
+      let word = String.sub line i (!j - i) in
+      let style =
+        if List.mem word keywords then kw_style else default_style
+      in
+      go !j (span ~style word :: acc)
+    else
+      let j = ref i in
+      while
+        !j < n && (not (is_word line.[!j]))
+        && line.[!j] <> '"' && line.[!j] <> '\''
+      do
+        incr j
+      done;
+      let stop = max (i + 1) !j in
+      go stop (span (String.sub line i (stop - i)) :: acc)
+  in
+  go 0 []
+
+let highlight_block lang lines = List.map (highlight_line lang) lines

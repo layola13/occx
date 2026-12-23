@@ -6,9 +6,9 @@
    items (codex_status_items).
    ococ reuse: lib/mini.ml / mini_live.ml footer repaint;
    lib/tui_live.ml status fields.
-   Status-line/title rendering: Codex_statusline (second
-   pass). STUB: styled footer + shortcut overlay content
-   — upstream footer.rs, shortcut_overlay.rs. *)
+   Status-line/title rendering: Codex_statusline.
+   Depth pass: styled footer spans + shortcut overlay
+   rows (footer.rs, shortcut_overlay.rs). *)
 
 type collaboration_mode_indicator = Plan
 
@@ -96,3 +96,43 @@ let render_footer_line props =
       | true, Some sl, None -> sl
       | _, _, Some label -> label
       | _ -> "? for shortcuts")
+
+(* --- shortcut overlay content (shortcut_overlay.rs /
+   footer.rs ShortcutView): key-hint rows shown when the
+   footer expands with '?'. Labels are Linux key_hint
+   spellings. --- *)
+let shortcut_rows =
+  [
+    ("enter", "send message");
+    ("shift-enter", "insert newline");
+    ("tab", "queue message / complete");
+    ("esc", "interrupt / edit previous message");
+    ("ctrl-c", "clear draft / quit");
+    ("ctrl-r", "search history");
+    ("ctrl-p / ctrl-n", "previous / next in popup or history");
+    ("up / down", "browse history");
+    ("@", "mention a file");
+    ("/", "slash commands");
+    ("!", "run a shell command");
+    ("shift-tab", "cycle collaboration mode");
+    ("ctrl-t", "view transcript");
+    ("?", "toggle shortcuts");
+  ]
+
+let shortcut_overlay_lines ~width =
+  shortcut_rows
+  |> List.map (fun (key, desc) ->
+         Codex_text.truncate_to_width
+           (Printf.sprintf "  %-18s %s" key desc)
+           width)
+
+(* Styled footer: hint key bold, rest dim (footer.rs
+   left_side_line spans). *)
+let render_footer_spans props =
+  let open Codex_style in
+  match props.mode with
+  | Shortcut_overlay ->
+      [ span ~style:(bold default_style) "?";
+        span ~style:(dim default_style) " for shortcuts" ]
+  | _ ->
+      [ span ~style:(dim default_style) (render_footer_line props) ]
