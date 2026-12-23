@@ -326,3 +326,102 @@ type rollout_stage =
 let rollout_pipeline =
   [ Envelope_append_lenient; Typed_validate_at_boundary;
     Zstd_dictionary_segment ]
+
+(* ---- Round 7 pipeline wiring order (integrator) ---- *)
+
+(* Bundle install pipeline (T1/T3/T5): download guard order
+   (auth same-origin, scheme whitelist, final-URL scheme
+   before status, size caps) precedes signature verification
+   (digest compare before key lookup); verification precedes
+   tar/gzip unpack planning (T2 checked paths, budget);
+   materialization completes before plugin tools register;
+   CLI presentation: signature failure is an anyhow chain
+   with no partial output. *)
+type bundle_stage =
+  | Bundle_download_guard
+  | Bundle_signature_verify
+  | Bundle_archive_unpack_plan
+  | Bundle_materialize
+  | Bundle_tools_register
+  | Bundle_cli_present
+
+let bundle_pipeline =
+  [ Bundle_download_guard; Bundle_signature_verify;
+    Bundle_archive_unpack_plan; Bundle_materialize;
+    Bundle_tools_register; Bundle_cli_present ]
+
+(* Transport wiring pipeline (T4): policy permit and cookie
+   injection precede route resolution; proxy TLS/CONNECT
+   precedes target TLS; upgrade response cookies are stored
+   on accept and reject alike; sqrequest subprocess framing
+   (one-shot vs host mode) is chosen before request bytes;
+   OAuth POST has no internal retry. *)
+type transport_stage =
+  | Policy_permit
+  | Cookie_inject
+  | Route_resolve
+  | Proxy_connect
+  | Target_tls
+  | Upgrade_exchange
+  | Cookie_store_response
+  | Sqrequest_frame
+
+let transport_pipeline =
+  [ Policy_permit; Cookie_inject; Route_resolve; Proxy_connect;
+    Target_tls; Upgrade_exchange; Cookie_store_response;
+    Sqrequest_frame ]
+
+(* Sandbox spawn pipeline deepening (T6): helper stage
+   selection (inner > full-write-direct > outer > legacy);
+   bwrap mounts precede seccomp; proxy activation precedes
+   seccomp in inner stage, relay prepare follows it, fork
+   last; domain decision deny > review-downgrade > allow,
+   dial-time gate after approval. *)
+type spawn_stage =
+  | Helper_stage_select
+  | Bwrap_mounts
+  | Proxy_activate
+  | Seccomp_install
+  | Relay_prepare
+  | Fork_command
+  | Domain_decision
+  | Dial_gate
+
+let spawn_pipeline =
+  [ Helper_stage_select; Bwrap_mounts; Proxy_activate;
+    Seccomp_install; Relay_prepare; Fork_command;
+    Domain_decision; Dial_gate ]
+
+(* App-server response pipeline (T8): handler result is
+   encoded through the typed response codec (declaration
+   order, skip predicates, flatten merge); serialization
+   failure replaces the reply with internal_error; client
+   decode fills defaults, double-option stays absent;
+   error classification: retryable only on overload. *)
+type response_stage =
+  | Handler_result
+  | Typed_response_encode
+  | Envelope_wrap
+  | Client_decode_defaults
+  | Error_classify
+
+let response_pipeline =
+  [ Handler_result; Typed_response_encode; Envelope_wrap;
+    Client_decode_defaults; Error_classify ]
+
+(* TUI text pipeline (T7): grapheme segmentation (GB1-GB13)
+   precedes joining/bidi evaluation; CONTEXTJ never splits
+   from its base; visual projection mirrors RTL first
+   codepoint keeping cluster tail; cursor walk maps logical
+   index to visual column through the same tables. *)
+type text_stage =
+  | Grapheme_segment
+  | Joining_evaluate
+  | Bidi_evaluate
+  | Width_measure
+  | Visual_project
+  | Cursor_walk
+
+let text_pipeline =
+  [ Grapheme_segment; Joining_evaluate; Bidi_evaluate;
+    Width_measure; Visual_project; Cursor_walk ]

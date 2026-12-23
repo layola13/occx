@@ -31,3 +31,17 @@ module Tui_chatwidget = Codex_tui.Codex_chatwidget
 module Appserver_server = Codex_appserver.Codex_server
 module Appserver_methods = Codex_appserver.Codex_methods
 module Appserver_mcp = Codex_appserver.Codex_mcp
+
+(* Round 7 long-tail modules, reachable from occx_lib. *)
+module Config_bundle = Codex_config.Codex_config_bundle
+module Protocol_archive = Codex_protocol.Codex_archive_codec
+module Cli_bundle_update = Codex_cli_parse.Bundle_update
+module Provider_wire_plan = Codex_provider.Codex_wire_plan
+module Tools_tree_sitter_grammar = Codex_tools.Codex_tree_sitter_grammar
+module Sandbox_helper_stage = Codex_sandbox.Codex_helper_stage_order
+module Sandbox_starlark = Codex_sandbox.Codex_starlark_corners
+module Tui_unicode_context = Codex_tui.Codex_unicode_context
+module Tui_grapheme_emoji = Codex_tui.Codex_grapheme_emoji_corners
+module Appserver_responses = Codex_appserver.Codex_responses
+module Appserver_responses_table = Codex_appserver.Codex_responses_table
+module Appserver_client_sdk = Codex_appserver.Codex_client_sdk
