@@ -43,6 +43,15 @@ type retry_after = { deadline_epoch_ms : int64 }
 let retry_after_of_delta_seconds ~now_epoch_ms seconds =
   { deadline_epoch_ms = Int64.add now_epoch_ms (Int64.mul seconds 1000L) }
 
+(* RetryAfter::from_delay: checked_add on the deadline;
+   overflow is None upstream. *)
+let retry_after_of_delay_ms ~now_epoch_ms delay_ms =
+  if delay_ms < 0L then None
+  else
+    let deadline = Int64.add now_epoch_ms delay_ms in
+    if deadline < now_epoch_ms then None
+    else Some { deadline_epoch_ms = deadline }
+
 let retry_after_remaining_delay_ms ~now_epoch_ms ra =
   let d = Int64.sub ra.deadline_epoch_ms now_epoch_ms in
   if d < 0L then 0L else d
@@ -152,6 +161,20 @@ let parse_retry_after_header ~now_epoch_ms value =
           }
     | None -> None
 
+(* RetryAfter::from_headers: the retry-after header only;
+   a non-ASCII value fails to_str upstream and is None. *)
+let retry_after_from_headers ~now_epoch_ms headers =
+  let value =
+    List.find_map
+      (fun (k, v) ->
+        if String.lowercase_ascii k = "retry-after" then Some v else None)
+      headers
+  in
+  match value with
+  | Some v when String.for_all (fun c -> Char.code c < 128) v ->
+      parse_retry_after_header ~now_epoch_ms v
+  | _ -> None
+
 (* ---------- codex-client/src/retry.rs ---------- *)
 
 type retry_on = {
@@ -179,12 +202,24 @@ let should_retry policy err ~attempt =
 (* backoff: attempt 0 -> base; else base * 2^(attempt-1) with
    jitter uniform in [0.9, 1.1). [jitter] is injected for tests;
    production passes [random_jitter]. *)
+(* Saturating exactly as upstream: 2u64.saturating_pow and
+   millis.saturating_mul; the jittered float cast saturates. *)
 let backoff_with_jitter ~base_delay_ms ~attempt ~jitter =
   if attempt = 0L then base_delay_ms
   else
-    let exp = Int64.shift_left 1L (Int64.to_int (Int64.sub attempt 1L)) in
-    let raw = Int64.mul base_delay_ms exp in
-    Int64.of_float (Int64.to_float raw *. jitter)
+    let exp =
+      if Int64.sub attempt 1L >= 63L then Int64.max_int
+      else Int64.shift_left 1L (Int64.to_int (Int64.sub attempt 1L))
+    in
+    let raw =
+      if base_delay_ms <> 0L && exp > Int64.div Int64.max_int base_delay_ms
+      then Int64.max_int
+      else Int64.mul base_delay_ms exp
+    in
+    let jittered = Int64.to_float raw *. jitter in
+    if jittered >= Int64.to_float Int64.max_int then Int64.max_int
+    else if jittered <= 0.0 then 0L
+    else Int64.of_float jittered
 
 let random_jitter () = 0.9 +. Random.float 0.2
 
@@ -207,13 +242,17 @@ let retry_operation_layer_operation = function
 let retry_event_name = "codex.retry"
 let retry_event_target = "codex_otel.trace_safe"
 
-(* run_with_retry, synchronous form: [op attempt] returns Ok or a
-   transport_error; [sleep_ms] is injected (Unix.sleepf in prod).
-   Delay prefers the error's Retry-After over backoff, exactly as
-   upstream. Attempts run 0..=max_attempts inclusive. *)
-let run_with_retry policy ~sleep_ms ~on_retry op =
+(* run_with_retry, synchronous form: [make_req] is rebuilt for
+   every attempt upstream (fresh headers/body per try) and
+   [op req attempt] returns Ok or a transport_error; [sleep_ms]
+   is the clock (Unix.sleepf in prod). Delay prefers the
+   error's Retry-After remaining delay over backoff, exactly as
+   upstream. Attempts run 0..=max_attempts inclusive; exhausting
+   the loop is Retry_limit. *)
+let run_with_retry_req policy ~make_req ~sleep_ms ~on_retry op =
   let rec loop attempt =
-    match op attempt with
+    let req = make_req () in
+    match op req attempt with
     | Ok v -> Ok v
     | Error err ->
         if should_retry policy err ~attempt then begin
@@ -232,6 +271,10 @@ let run_with_retry policy ~sleep_ms ~on_retry op =
         else Error err
   in
   if policy.max_attempts < 0L then Error Retry_limit else loop 0L
+
+let run_with_retry policy ~sleep_ms ~on_retry op =
+  run_with_retry_req policy ~make_req:(fun () -> ()) ~sleep_ms ~on_retry
+    (fun () attempt -> op attempt)
 
 (* ---------- codex-client/src/provider.rs ---------- *)
 
@@ -359,23 +402,24 @@ let header_get headers name =
       if String.lowercase_ascii k = name then Some v else None)
     headers
 
+(* parse_header_*: upstream parses the raw header value with
+   no trimming, so surrounding whitespace fails the parse. *)
 let parse_header_f64 headers name =
   match header_get headers name with
-  | Some v -> (
-      match float_of_string_opt (String.trim v) with
+  | Some v when not (String.contains v '_') -> (
+      match float_of_string_opt v with
       | Some f when Float.is_finite f -> Some f
       | _ -> None)
-  | None -> None
+  | _ -> None
 
 let parse_header_i64 headers name =
   match header_get headers name with
-  | Some v -> Int64.of_string_opt (String.trim v)
-  | None -> None
+  | Some v when not (String.contains v '_') -> Int64.of_string_opt v
+  | _ -> None
 
 let parse_header_bool headers name =
   match header_get headers name with
   | Some v ->
-      let v = String.trim v in
       if String.lowercase_ascii v = "true" || v = "1" then Some true
       else if String.lowercase_ascii v = "false" || v = "0" then Some false
       else None
@@ -467,12 +511,14 @@ let parse_default_rate_limit headers =
 let has_rate_limit_data s =
   s.primary <> None || s.secondary <> None || s.credits <> None
 
+(* strip_suffix then strip_prefix "x-", exactly: an empty
+   limit id is a valid (empty) result upstream. *)
 let header_name_to_limit_id header_name =
   let suffix = "-primary-used-percent" in
   let n = String.length header_name and m = String.length suffix in
-  if n > m && String.sub header_name (n - m) m = suffix then
+  if n >= m && String.sub header_name (n - m) m = suffix then
     let prefix = String.sub header_name 0 (n - m) in
-    if String.length prefix > 2 && String.sub prefix 0 2 = "x-" then
+    if String.length prefix >= 2 && String.sub prefix 0 2 = "x-" then
       Some (normalize_limit_id (String.sub prefix 2 (String.length prefix - 2)))
     else None
   else None
@@ -498,79 +544,131 @@ let parse_all_rate_limits headers =
         | _ -> None)
       ids
 
-(* codex.rate_limits stream event payload. *)
+(* codex.rate_limits stream event payload. Serde-strict, as
+   upstream: a present window must carry a numeric
+   used_percent, window_minutes/reset_at must be integers or
+   null/absent, credits must carry both booleans, plan_type
+   must be a string (unknown spellings deserialize to the
+   #[serde(other)] Unknown variant), and metered_limit_name /
+   limit_name must be strings or null/absent. Any violation
+   fails the whole event. *)
+let plan_type_spellings =
+  [
+    "free"; "go"; "plus"; "pro"; "prolite"; "promax"; "team";
+    "self_serve_business_prolite"; "self_serve_business_usage_based";
+    "business"; "ent26"; "hc_consumption"; "law"; "finserv";
+    "enterprise_cbp_automation"; "enterprise_cbp_usage_based";
+    "enterprise"; "edu"; "edu_plus"; "edu_pro"; "sci"; "sci_plus";
+  ]
+
 let parse_rate_limit_event payload =
+  let opt_string j key =
+    match J.get key j with
+    | None | Some J.Null -> Ok None
+    | Some (J.Str v) -> Ok (Some v)
+    | Some _ -> Error ()
+  in
+  let opt_i64 j key =
+    match J.get key j with
+    | None | Some J.Null -> Ok None
+    | Some (J.Num n) -> (
+        match Int64.of_string_opt n with
+        | Some _ as v -> Ok v
+        | None -> Error ())
+    | Some _ -> Error ()
+  in
+  let window details key =
+    match J.get key details with
+    | None | Some J.Null -> Ok None
+    | Some ((J.Obj _) as w) -> (
+        match J.get "used_percent" w with
+        | Some (J.Num n) -> (
+            match
+              ( float_of_string_opt n,
+                opt_i64 w "window_minutes",
+                opt_i64 w "reset_at" )
+            with
+            | Some used_percent, Ok window_minutes, Ok resets_at ->
+                Ok (Some { used_percent; window_minutes; resets_at })
+            | _ -> Error ())
+        | _ -> Error ())
+    | Some _ -> Error ()
+  in
   match J.of_string payload with
   | Error _ -> None
-  | Ok j -> (
+  | Ok ((J.Obj _) as j) -> (
       match J.get "type" j with
-      | Some (J.Str "codex.rate_limits") ->
-          let window key =
+      | Some (J.Str "codex.rate_limits") -> (
+          let details =
             match J.get "rate_limits" j with
-            | Some details -> (
-                match J.get key details with
-                | Some w -> (
-                    match J.get "used_percent" w with
-                    | Some (J.Num n) ->
-                        Some
-                          {
-                            used_percent =
-                              (try float_of_string n with _ -> 0.0);
-                            window_minutes =
-                              (match J.get "window_minutes" w with
-                              | Some (J.Num m) -> Int64.of_string_opt m
-                              | _ -> None);
-                            resets_at =
-                              (match J.get "reset_at" w with
-                              | Some (J.Num m) -> Int64.of_string_opt m
-                              | _ -> None);
-                          }
-                    | _ -> None)
-                | None -> None)
-            | None -> None
+            | None | Some J.Null -> Ok None
+            | Some ((J.Obj _) as d) -> Ok (Some d)
+            | Some _ -> Error ()
+          in
+          let windows =
+            match details with
+            | Error () -> Error ()
+            | Ok None -> Ok (None, None)
+            | Ok (Some d) -> (
+                match (window d "primary", window d "secondary") with
+                | Ok primary, Ok secondary -> Ok (primary, secondary)
+                | _ -> Error ())
           in
           let credits =
             match J.get "credits" j with
-            | Some c -> (
-                match (J.get "has_credits" c, J.get "unlimited" c) with
-                | Some (J.Bool has_credits), Some (J.Bool unlimited) ->
-                    Some
-                      {
-                        has_credits;
-                        unlimited;
-                        balance =
-                          (match J.get "balance" c with
-                          | Some (J.Str s) -> Some s
-                          | _ -> None);
-                      }
-                | _ -> None)
-            | None -> None
+            | None | Some J.Null -> Ok None
+            | Some ((J.Obj _) as c) -> (
+                match
+                  ( J.get "has_credits" c,
+                    J.get "unlimited" c,
+                    opt_string c "balance" )
+                with
+                | Some (J.Bool has_credits), Some (J.Bool unlimited), Ok balance
+                  ->
+                    Ok (Some { has_credits; unlimited; balance })
+                | _ -> Error ())
+            | Some _ -> Error ()
           in
-          let limit_id =
-            match
-              (J.get "metered_limit_name" j, J.get "limit_name" j)
-            with
-            | Some (J.Str s), _ -> normalize_limit_id s
-            | _, Some (J.Str s) -> normalize_limit_id s
-            | _ -> "codex"
+          let plan_type =
+            match opt_string j "plan_type" with
+            | Ok (Some spelling) ->
+                Ok
+                  (Some
+                     (if List.mem spelling plan_type_spellings then spelling
+                      else "unknown"))
+            | other -> other
           in
-          Some
-            {
-              limit_id = Some limit_id;
-              limit_name = None;
-              normal_model_slug = None;
-              primary = window "primary";
-              secondary = window "secondary";
-              credits;
-              individual_limit = None;
-              spend_control_reached = None;
-              plan_type =
-                (match J.get "plan_type" j with
-                | Some (J.Str s) -> Some s
-                | _ -> None);
-              rate_limit_reached_type = None;
-            }
+          match
+            ( windows,
+              credits,
+              plan_type,
+              opt_string j "metered_limit_name",
+              opt_string j "limit_name" )
+          with
+          | Ok (primary, secondary), Ok credits, Ok plan_type, Ok metered,
+            Ok limit_name ->
+              let limit_id =
+                match (metered, limit_name) with
+                | Some name, _ -> normalize_limit_id name
+                | None, Some name -> normalize_limit_id name
+                | None, None -> "codex"
+              in
+              Some
+                {
+                  limit_id = Some limit_id;
+                  limit_name = None;
+                  normal_model_slug = None;
+                  primary;
+                  secondary;
+                  credits;
+                  individual_limit = None;
+                  spend_control_reached = None;
+                  plan_type;
+                  rate_limit_reached_type = None;
+                }
+          | _ -> None)
       | _ -> None)
+  | Ok _ -> None
 
 let parse_promo_message headers =
   match header_get headers "x-codex-promo-message" with
@@ -579,9 +677,20 @@ let parse_promo_message headers =
       if v = "" then None else Some v
   | None -> None
 
+(* RateLimitReachedType::from_str after trim: only the five
+   snake_case spellings parse; anything else is None. *)
+let rate_limit_reached_type_spellings =
+  [
+    "rate_limit_reached";
+    "workspace_owner_credits_depleted";
+    "workspace_member_credits_depleted";
+    "workspace_owner_usage_limit_reached";
+    "workspace_member_usage_limit_reached";
+  ]
+
 let parse_rate_limit_reached_type headers =
   match header_get headers "x-codex-rate-limit-reached-type" with
   | Some v ->
       let v = String.trim v in
-      if v = "" then None else Some v
+      if List.mem v rate_limit_reached_type_spellings then Some v else None
   | None -> None

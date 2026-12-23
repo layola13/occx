@@ -197,13 +197,31 @@ type model_provider_aws_auth_info = {
   auth_refresh : aws_auth_refresh_config option;
 }
 
-(* protocol config_types ModelProviderAuthInfo (command auth) *)
+(* protocol config_types ModelProviderAuthInfo (command auth).
+   Serde defaults: timeout 5_000ms, refresh interval
+   300_000ms (0 disables proactive refresh), cwd = process
+   cwd at decode time. None here means "serde default". *)
+let default_provider_auth_timeout_ms = 5_000L
+let default_provider_auth_refresh_interval_ms = 300_000L
+
 type model_provider_auth_info = {
   auth_command : string;
   auth_args : string list;
   auth_timeout_ms : int64 option;
   auth_refresh_interval_ms : int64 option;
+  auth_cwd : string option;
 }
+
+let provider_auth_timeout_ms auth =
+  Option.value auth.auth_timeout_ms ~default:default_provider_auth_timeout_ms
+
+(* refresh_interval(): NonZeroU64::new, so 0 disables. *)
+let provider_auth_refresh_interval_ms auth =
+  let interval =
+    Option.value auth.auth_refresh_interval_ms
+      ~default:default_provider_auth_refresh_interval_ms
+  in
+  if interval = 0L then None else Some interval
 
 (* ---------- gateway_oauth.rs ---------- *)
 

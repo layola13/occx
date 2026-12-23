@@ -511,6 +511,135 @@ let () =
           ~cache_fresh:false));
 
 
+  (* --- platform proxy / retry / auth / models precision --- *)
+  (let module PP = P.Codex_platform_proxy in
+   let origin =
+     match PP.request_origin_parse "https://Example.COM/path" with
+     | Some o -> o
+     | None -> { PP.scheme = ""; host = ""; port = 0 }
+   in
+   check "origin default port + lowercase host"
+     (origin.PP.port = 443 && origin.PP.host = "example.com");
+   check "parse_proxy_list directive"
+     (PP.parse_proxy_list "PROXY proxy.example:8080; DIRECT" "https"
+      = PP.Pl_proxy "http://proxy.example:8080");
+   check "parse_proxy_list socks unsupported then direct"
+     (PP.parse_proxy_list "SOCKS5 proxy.example:1080; DIRECT" "https"
+      = PP.Pl_direct);
+   check "parse_proxy_list key token scheme match"
+     (PP.parse_proxy_list "https=proxy.example:8080" "https"
+      = PP.Pl_proxy "http://proxy.example:8080");
+   check "proxy bypass <local>"
+     (PP.proxy_bypass_matches_origin "<local>;example.com"
+        { PP.scheme = "https"; host = "intranet"; port = 443 });
+   check "no_proxy suffix + port"
+     (PP.no_proxy_matches_origin ".example.com:8443"
+        { PP.scheme = "https"; host = "api.example.com"; port = 8443 }
+      && not
+           (PP.no_proxy_matches_origin ".example.com:8443"
+              { PP.scheme = "https"; host = "api.example.com"; port = 443 }));
+   check "macos https entry is http tunnel url"
+     (PP.proxy_array_decision
+        ~execute_pac:(fun _ -> Error P.Codex_http_client.Proxy_resolution_unavailable)
+        [
+          {
+            PP.cf_type = Some PP.cf_proxy_type_https;
+            cf_host = Some "proxy.example";
+            cf_port = Some 8080;
+            cf_pac_url = None;
+            cf_pac_script = None;
+          };
+        ]
+      = PP.Sp_proxy "http://proxy.example:8080");
+   check "windows static proxy with bypass"
+     (PP.windows_resolve
+        ~ie_config:
+          (Ok
+             {
+               PP.auto_detect = false;
+               auto_config_url = None;
+               static_proxy = Some "proxy.example:8080";
+               proxy_bypass = Some "example.com";
+             })
+        ~winhttp_resolve:(fun _ _ _ -> PP.Sp_direct)
+        "https://example.com/" origin
+      = PP.Sp_direct);
+   check "winhttp timeout classification"
+     (PP.classify_winhttp_error 12002
+      = P.Codex_http_client.Connect_timeout);
+   check "windows replacement hardlink refused"
+     (match
+        PP.windows_replacement_plan ~destination_exists:true
+          ~number_of_links:2 ~has_parent:true
+      with
+     | Error PP.Hard_linked_destination -> true
+     | _ -> false);
+   check "proxy env empty upper blocks lowercase"
+     (P.Codex_http_client.proxy_env_value
+        (function "HTTPS_PROXY" -> Some "" | "https_proxy" -> Some "x" | _ -> None)
+        "HTTPS_PROXY"
+      = None));
+  (let module R = P.Codex_retry in
+   check "backoff saturates"
+     (R.backoff_with_jitter ~base_delay_ms:1000L ~attempt:100L ~jitter:1.0
+      = Int64.max_int);
+   check "rate limit header no trim"
+     (R.parse_rate_limit_for_limit
+        [ ("x-codex-primary-used-percent", " 12.5") ] None
+      |> Option.map (fun s -> s.R.primary)
+      = Some None);
+   check "reached type enum only"
+     (R.parse_rate_limit_reached_type
+        [ ("x-codex-rate-limit-reached-type", "bogus") ]
+      = None
+      && R.parse_rate_limit_reached_type
+           [ ("x-codex-rate-limit-reached-type", " rate_limit_reached ") ]
+         = Some "rate_limit_reached");
+   check "rate limit event strict window"
+     (R.parse_rate_limit_event
+        {|{"type":"codex.rate_limits","rate_limits":{"primary":{"window_minutes":60}}}|}
+      = None);
+   check "rate limit event unknown plan"
+     (match
+        R.parse_rate_limit_event
+          {|{"type":"codex.rate_limits","plan_type":"future_plan"}|}
+      with
+     | Some s -> s.R.plan_type = Some "unknown"
+     | None -> false));
+  (let module AM = P.Codex_auth_modes in
+   check "telemetry configured bucket"
+     ((AM.collect_auth_env_telemetry ~getenv:(fun _ -> None)
+         ~provider_env_key:(Some "MY_KEY") ())
+        .AM.provider_env_key_name
+      = Some "configured");
+   check "try_parse_error_message"
+     (AM.try_parse_error_message {|{"error":{"message":"boom"}}|} = "boom"
+      && AM.try_parse_error_message "" = "Unknown error");
+   check "external bearer program resolution"
+     (AM.resolve_provider_auth_program ~command:"bin/token" ~cwd:"/work"
+      = "/work/bin/token"
+      && AM.resolve_provider_auth_program ~command:"token" ~cwd:"/work"
+         = "token");
+   check "same_source identical api key"
+     (AM.same_source
+        (Some (AM.Api_key_auth "k"))
+        (Some (AM.Api_key_auth "k"))
+      && not
+           (AM.same_source
+              (Some (AM.Api_key_auth "k"))
+              (Some (AM.Api_key_auth "other")))));
+  (let module MR = P.Codex_models_refresh in
+   let manager =
+     MR.create_manager ~codex_home:"/tmp/occx-selftest-models"
+       ~source:MR.Default_catalog ~supports_gateway:false
+       ~remote_only_auth:false ~identity:(fun () -> Some "id-1")
+       ~supports_api_key_models:true ~uses_api_key_auth:(fun () -> true)
+       ~api_key_discovery_enabled:false ()
+   in
+   check "api key discovery disabled gate"
+     (MR.api_key_discovery_disabled manager
+      && not (MR.supports_api_key_discovery manager)));
+
   (* --- login callback server loopback --- *)
   (let options =
      {

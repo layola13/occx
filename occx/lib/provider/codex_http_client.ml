@@ -10,10 +10,10 @@
    Codex_transport); proxy env honoring inside sqrequest matches
    fetch semantics. This module transcribes the codex policy
    layer that decides routes/hosts/headers before sending.
-   Windows/macOS-only upstream files (outbound_proxy/{windows,
-   macos}.rs, windows_proxy_auth.rs, windows_tls.rs) are out of
-   scope for the Linux-first baseline and registered in
-   COVERAGE.md. *)
+   Windows/macOS upstream files (outbound_proxy/{windows,
+   macos}.rs, windows_proxy_auth.rs, windows_tls.rs) are
+   transcribed in Codex_platform_proxy over an OS-primitive
+   record; this module keeps the shared policy types. *)
 
 (* ---------- minimal URL split (url crate surface used here) -- *)
 
@@ -298,17 +298,16 @@ let system_proxy_success_cache_ttl_seconds = 60
 let system_proxy_unavailable_cache_ttl_seconds = 5
 let system_proxy_cache_max_entries = 256
 
-(* Env fallback order transcribed from resolve_env_proxy_route.
-   On Linux upstream system discovery is unavailable, so this is
-   the whole route decision under Respect_system_proxy. *)
+(* proxy_env_value verbatim: upper.or(lower).filter(non-empty).
+   No trimming, and an empty upper value does not fall through
+   to the lowercase name (the filter runs after the or). *)
 let proxy_env_value getenv name =
-  match getenv name with
-  | Some v when String.trim v <> "" -> Some v
-  | _ ->
-      let lower = String.lowercase_ascii name in
-      (match getenv lower with
-      | Some v when String.trim v <> "" -> Some v
-      | _ -> None)
+  let value =
+    match getenv name with
+    | Some _ as v -> v
+    | None -> getenv (String.lowercase_ascii name)
+  in
+  match value with Some v when v <> "" -> Some v | _ -> None
 
 type env_proxy_kind = Env_http | Env_https | Env_secure_websocket | Env_other
 
@@ -335,15 +334,41 @@ let resolve_env_proxy_route getenv kind =
   | Some url -> Proxy { url; no_proxy = proxy_env_value getenv "NO_PROXY" }
   | None -> Direct
 
+(* Linux-platform resolve: system discovery is Unavailable
+   upstream off macOS/Windows, so the env route decides. The
+   full cached system-decision path is
+   Codex_platform_proxy.resolve_proxy_route. Origin gate
+   verbatim: ws/wss resolve as http/https, and a scheme with
+   no default port and no explicit port is Direct. *)
 let resolve_proxy_route ?(getenv = Sys.getenv_opt) policy request_url =
   match policy with
   | Reqwest_default -> Transport_default
   | Respect_system_proxy ->
-      (* Unparseable origin -> Direct (upstream RequestOrigin). *)
-      (match parse_url request_url with
-      | None -> Direct
-      | Some _ ->
-          resolve_env_proxy_route getenv (env_proxy_kind_of_url request_url))
+      let resolution_url =
+        let swap from_prefix to_prefix =
+          let n = String.length from_prefix in
+          if String.length request_url >= n
+             && String.sub request_url 0 n = from_prefix
+          then
+            Some
+              (to_prefix
+              ^ String.sub request_url n (String.length request_url - n))
+          else None
+        in
+        match swap "wss://" "https://" with
+        | Some u -> u
+        | None -> (
+            match swap "ws://" "http://" with
+            | Some u -> u
+            | None -> request_url)
+      in
+      (match parse_url resolution_url with
+      | Some u
+        when u.host <> None
+             && (u.port <> None
+                || List.mem u.scheme [ "http"; "ws"; "https"; "wss" ]) ->
+          resolve_env_proxy_route getenv (env_proxy_kind_of_url request_url)
+      | _ -> Direct)
 
 type http_client_factory = {
   outbound_proxy_policy : outbound_proxy_policy;
@@ -462,13 +487,27 @@ let ca_cert_hint =
 (* Selected CA file: CODEX_CA_CERTIFICATE wins over SSL_CERT_FILE.
    sqrequest honours SQREQUEST_CA_FILE/SSL_CERT_FILE; the
    integrator maps the selection onto the subprocess env. *)
+(* custom_ca.rs non_empty_path: exact name only (no lowercase
+   variant), empty ignored, no trimming. *)
 let selected_ca_file ?(getenv = Sys.getenv_opt) () =
-  match proxy_env_value getenv codex_ca_cert_env with
+  let non_empty_path name =
+    match getenv name with Some v when v <> "" -> Some v | _ -> None
+  in
+  match non_empty_path codex_ca_cert_env with
   | Some path -> Some (path, codex_ca_cert_env)
   | None -> (
-      match proxy_env_value getenv ssl_cert_file_env with
+      match non_empty_path ssl_cert_file_env with
       | Some path -> Some (path, ssl_cert_file_env)
       | None -> None)
+
+(* has_custom_trust: CODEX_CA_CERTIFICATE non-empty, or either
+   SSL variable merely present (native loaders consult them). *)
+let has_custom_trust ?(getenv = Sys.getenv_opt) () =
+  (match getenv codex_ca_cert_env with
+  | Some v -> v <> ""
+  | None -> false)
+  || getenv ssl_cert_file_env <> None
+  || getenv "SSL_CERT_DIR" <> None
 
 let ca_read_error path env_name source =
   Printf.sprintf "Failed to read CA certificate file %s selected by %s: %s. %s"

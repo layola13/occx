@@ -381,10 +381,22 @@ let run_command_bounded ~provider ~command ~args ~timeout_ms =
                    "%s credential export command exited with exit status: %d"
                    provider code)
           | Unix.WSIGNALED sig_ ->
+              (* Rust ExitStatus Display: "signal: N (SIGNAME)" *)
+              let name =
+                match sig_ with
+                | 1 -> " (SIGHUP)"
+                | 2 -> " (SIGINT)"
+                | 6 -> " (SIGABRT)"
+                | 9 -> " (SIGKILL)"
+                | 11 -> " (SIGSEGV)"
+                | 13 -> " (SIGPIPE)"
+                | 15 -> " (SIGTERM)"
+                | _ -> ""
+              in
               Error
                 (Printf.sprintf
-                   "%s credential export command exited with signal: %d"
-                   provider sig_)
+                   "%s credential export command exited with signal: %d%s"
+                   provider sig_ name)
           | Unix.WSTOPPED _ ->
               Error
                 (Printf.sprintf "%s credential export command stopped"
@@ -400,50 +412,213 @@ let run_credential_export ~provider
       run_command_bounded ~provider ~command:cfg.command ~args:cfg.args
         ~timeout_ms:cfg.timeout_ms
 
-(* External bearer: command prints the token; cache honours
-   refresh_interval_ms (None = cache forever until refresh). *)
+(* ---------- external_bearer.rs ---------- *)
+
+(* resolve_provider_auth_program: absolute as-is; a relative
+   path with more than one component joins cwd; a bare name
+   resolves via PATH at exec. *)
+let resolve_provider_auth_program ~command ~cwd =
+  if String.length command > 0 && command.[0] = '/' then command
+  else if String.contains command '/' then Filename.concat cwd command
+  else command
+
+let valid_utf8 s =
+  let n = String.length s in
+  let rec go i =
+    if i >= n then true
+    else
+      let c = Char.code s.[i] in
+      let len, min_cp =
+        if c < 0x80 then (1, 0)
+        else if c >= 0xC2 && c <= 0xDF then (2, 0x80)
+        else if c >= 0xE0 && c <= 0xEF then (3, 0x800)
+        else if c >= 0xF0 && c <= 0xF4 then (4, 0x10000)
+        else (0, 0)
+      in
+      if len = 0 || i + len > n then false
+      else if len = 1 then go (i + 1)
+      else
+        let cp = ref (c land (0x7F lsr len)) in
+        let ok = ref true in
+        for k = 1 to len - 1 do
+          let cc = Char.code s.[i + k] in
+          if cc land 0xC0 <> 0x80 then ok := false
+          else cp := (!cp lsl 6) lor (cc land 0x3F)
+        done;
+        !ok && !cp >= min_cp && !cp <= 0x10FFFF
+        && not (!cp >= 0xD800 && !cp <= 0xDFFF)
+        && go (i + len)
+  in
+  go 0
+
+(* run_provider_auth_command (external_bearer.rs): direct exec
+   in config.cwd with the supplied env layered over the
+   inherited environment, stdin/stderr null, stdout captured
+   unbounded (upstream wait_with_output), timeout kills.
+   Error wording verbatim; the token is stdout trimmed. *)
+let run_provider_auth_command_with_env ~env config =
+  let open Codex_provider_info in
+  let cwd = Option.value config.auth_cwd ~default:(Sys.getcwd ()) in
+  let program = resolve_provider_auth_program ~command:config.auth_command ~cwd in
+  let timeout_ms = provider_auth_timeout_ms config in
+  let environment =
+    let inherited = Unix.environment () in
+    let overridden =
+      Array.to_list inherited
+      |> List.filter (fun kv ->
+             match String.index_opt kv '=' with
+             | Some i ->
+                 not (List.mem_assoc (String.sub kv 0 i) env)
+             | None -> true)
+    in
+    Array.of_list
+      (overridden @ List.map (fun (k, v) -> k ^ "=" ^ v) env)
+  in
+  let stdout_r, stdout_w = Unix.pipe () in
+  Unix.set_close_on_exec stdout_r;
+  let spawn_result =
+    try
+      match Unix.fork () with
+      | 0 -> (
+          try
+            Unix.chdir cwd;
+            let devnull = Unix.openfile "/dev/null" [ Unix.O_RDWR ] 0 in
+            Unix.dup2 devnull Unix.stdin;
+            Unix.dup2 stdout_w Unix.stdout;
+            Unix.dup2 devnull Unix.stderr;
+            Unix.close stdout_r;
+            Unix.close stdout_w;
+            Unix.execvpe program
+              (Array.of_list (program :: config.auth_args))
+              environment
+          with _ -> Unix._exit 127)
+      | pid -> Ok pid
+    with Unix.Unix_error (e, _, _) -> Error e
+  in
+  Unix.close stdout_w;
+  match spawn_result with
+  | Error e ->
+      Unix.close stdout_r;
+      Error
+        (Printf.sprintf "provider auth command `%s` failed to start: %s"
+           config.auth_command (Unix.error_message e))
+  | Ok pid ->
+      Unix.set_nonblock stdout_r;
+      let buf = Buffer.create 4096 in
+      let deadline =
+        Unix.gettimeofday () +. (Int64.to_float timeout_ms /. 1000.0)
+      in
+      let rec loop () =
+        let remaining = deadline -. Unix.gettimeofday () in
+        if remaining <= 0.0 then `Timeout
+        else
+          match Unix.select [ stdout_r ] [] [] remaining with
+          | [], _, _ -> `Timeout
+          | _ :: _, _, _ -> (
+              let chunk = Bytes.create 8192 in
+              match Unix.read stdout_r chunk 0 (Bytes.length chunk) with
+              | 0 -> `Eof
+              | n ->
+                  Buffer.add_subbytes buf chunk 0 n;
+                  loop ()
+              | exception Unix.Unix_error (Unix.EAGAIN, _, _) -> loop ())
+      in
+      let outcome = loop () in
+      Unix.close stdout_r;
+      (match outcome with
+      | `Timeout -> (
+          try Unix.kill pid Sys.sigkill with Unix.Unix_error _ -> ())
+      | `Eof -> ());
+      let _, status = Unix.waitpid [] pid in
+      (match outcome with
+      | `Timeout ->
+          Error
+            (Printf.sprintf
+               "provider auth command `%s` timed out after %Ld ms"
+               config.auth_command timeout_ms)
+      | `Eof -> (
+          match status with
+          | Unix.WEXITED 0 ->
+              let stdout = Buffer.contents buf in
+              if not (valid_utf8 stdout) then
+                Error
+                  (Printf.sprintf
+                     "provider auth command `%s` wrote non-UTF-8 data to \
+                      stdout"
+                     config.auth_command)
+              else
+                let token = String.trim stdout in
+                if token = "" then
+                  Error
+                    (Printf.sprintf
+                       "provider auth command `%s` produced an empty token"
+                       config.auth_command)
+                else Ok token
+          | Unix.WEXITED code ->
+              Error
+                (Printf.sprintf
+                   "provider auth command `%s` exited with status exit \
+                    status: %d"
+                   config.auth_command code)
+          | Unix.WSIGNALED sig_ ->
+              Error
+                (Printf.sprintf
+                   "provider auth command `%s` exited with status signal: %d"
+                   config.auth_command sig_)
+          | Unix.WSTOPPED _ ->
+              Error
+                (Printf.sprintf
+                   "provider auth command `%s` exited with status stopped"
+                   config.auth_command)))
+
+let run_provider_auth_command config =
+  run_provider_auth_command_with_env ~env:[] config
+
+(* BearerTokenRefresher: cache honours refresh_interval
+   (default 300s; 0 = never proactively refresh). A cache miss
+   holds across the command upstream (no duplicate refreshes);
+   fetched_at stamps when the command completes. Refresh does
+   NOT clear the cache first: a failed refresh keeps the old
+   token cached. *)
 type bearer_token_refresher = {
   config : Codex_provider_info.model_provider_auth_info;
+  env : (string * string) list;
   mutable cached : (string * float) option;
 }
 
-let bearer_refresher_create config = { config; cached = None }
-
-let run_provider_auth_command config =
-  let timeout_ms =
-    Option.value config.Codex_provider_info.auth_timeout_ms ~default:30_000L
-  in
-  match
-    run_command_bounded ~provider:"provider"
-      ~command:config.Codex_provider_info.auth_command
-      ~args:config.Codex_provider_info.auth_args ~timeout_ms
-  with
-  | Error e -> Error e
-  | Ok out ->
-      let token = String.trim out in
-      if token = "" then
-        Error "provider auth command returned an empty token"
-      else Ok token
+let bearer_refresher_create ?(env = []) config = { config; env; cached = None }
 
 let bearer_refresher_resolve r =
   let now = Unix.gettimeofday () in
   match r.cached with
   | Some (token, fetched_at)
-    when (match r.config.Codex_provider_info.auth_refresh_interval_ms with
+    when (match
+            Codex_provider_info.provider_auth_refresh_interval_ms r.config
+          with
          | Some interval_ms ->
              now -. fetched_at < Int64.to_float interval_ms /. 1000.0
          | None -> true) ->
       Ok token
   | _ -> (
-      match run_provider_auth_command r.config with
+      match run_provider_auth_command_with_env ~env:r.env r.config with
       | Ok token ->
-          r.cached <- Some (token, now);
+          r.cached <- Some (token, Unix.gettimeofday ());
           Ok token
       | Error e -> Error e)
 
 let bearer_refresher_refresh r =
-  r.cached <- None;
-  bearer_refresher_resolve r
+  match run_provider_auth_command_with_env ~env:r.env r.config with
+  | Ok token ->
+      r.cached <- Some (token, Unix.gettimeofday ());
+      Ok token
+  | Error e -> Error e
+
+(* ExternalAuth resolve/refresh yield CodexAuth::from_api_key. *)
+let bearer_refresher_resolve_auth r =
+  Result.map (fun token -> Api_key_auth token) (bearer_refresher_resolve r)
+
+let bearer_refresher_refresh_auth r =
+  Result.map (fun token -> Api_key_auth token) (bearer_refresher_refresh r)
 
 (* ---------- revoke.rs ---------- *)
 
@@ -611,10 +786,18 @@ type login_callback_result = {
   onboarding_entrypoint : login_onboarding_entrypoint option;
 }
 
+(* terminal-detection is_ssh_session: presence, even empty. *)
+let is_ssh_session ?(getenv = Sys.getenv_opt) () =
+  getenv "SSH_TTY" <> None || getenv "SSH_CONNECTION" <> None
+
 (* prefer_device_login: SSH session, or Linux without a display,
-   or no browser available. *)
-let prefer_device_login ?(getenv = Sys.getenv_opt) ?(is_ssh = false)
+   or no browser available (spawn_blocking failure counts as
+   unavailable upstream). *)
+let prefer_device_login ?(getenv = Sys.getenv_opt) ?is_ssh
     ?(browser_available = true) () =
+  let is_ssh =
+    match is_ssh with Some v -> v | None -> is_ssh_session ~getenv ()
+  in
   if is_ssh then true
   else
     let has_display =
@@ -636,15 +819,22 @@ type auth_env_telemetry = {
   refresh_token_url_override_present : bool;
 }
 
-let collect_auth_env_telemetry ?(getenv = Sys.getenv_opt) ~provider_env_key () =
+(* collect_auth_env_telemetry: the provider env-key name is
+   bucketed to "configured" (never the raw name), and
+   codex_api_key_env_enabled is the caller's flag, not env
+   presence. env_var_present trims; a non-Unicode value counts
+   as present upstream (not representable via Sys.getenv). *)
+let collect_auth_env_telemetry ?(getenv = Sys.getenv_opt) ~provider_env_key
+    ?(codex_api_key_env_enabled = false) () =
   let present name =
     match getenv name with Some v -> String.trim v <> "" | None -> false
   in
   {
     openai_api_key_env_present = present A.openai_api_key_env_var;
     codex_api_key_env_present = present A.codex_api_key_env_var;
-    codex_api_key_env_enabled = present A.codex_api_key_env_var;
-    provider_env_key_name = provider_env_key;
+    codex_api_key_env_enabled;
+    provider_env_key_name =
+      Option.map (fun _ -> "configured") provider_env_key;
     provider_env_key_present = Option.map present provider_env_key;
     refresh_token_url_override_present =
       present A.refresh_token_url_override_env_var;
@@ -677,3 +867,161 @@ type saved_account = {
 }
 
 (* Saved-session document/workspace switching: Codex_saved_accounts. *)
+
+(* ---------- auth/util.rs ---------- *)
+
+(* try_parse_error_message: error.message when present and a
+   string, "Unknown error" for empty text, else the raw text. *)
+let try_parse_error_message text =
+  let from_json =
+    match J.of_string text with
+    | Ok j -> (
+        match J.get "error" j with
+        | Some error -> J.get_string "message" error
+        | None -> None)
+    | Error _ -> None
+  in
+  match from_json with
+  | Some message -> message
+  | None -> if text = "" then "Unknown error" else text
+
+(* ---------- auth/source.rs ---------- *)
+
+(* same_source / has_session_claim: compare actor credential
+   sources for local runtime reuse. OAuth session claims are
+   continuity hints only. *)
+type oauth_source = {
+  iss : string;
+  session_id : string;
+  sub : string option;
+  client_id : string option;
+  azp : string option;
+  identity : (string * J.t) list;
+}
+
+let oauth_identity_keys =
+  [
+    "user_id";
+    "chatgpt_user_id";
+    "chatgpt_account_id";
+    "chatgpt_account_user_id";
+    "chatgpt_backing_organization_id";
+    "wif_identity_provider_id";
+    "wif_federation_rule_id";
+    "wif_tenant_id";
+    "wif_external_issuer";
+    "wif_principal_kind";
+    "wif_product";
+    "wif_runtime_authorization_version";
+    "wif_provider_revision";
+    "wif_mapping_revision";
+  ]
+
+let parse_oauth_source token =
+  if List.length (String.split_on_char '.' token) <> 3 then None
+  else
+    match A.decode_jwt_payload token with
+    | Error _ -> None
+    | Ok claims -> (
+        match (J.get_string "iss" claims, J.get_string "session_id" claims) with
+        | Some iss, Some session_id
+          when String.trim iss <> "" && String.trim session_id <> "" ->
+            let identity =
+              match J.get "https://api.openai.com/auth" claims with
+              | Some (J.Obj fields) ->
+                  List.filter_map
+                    (fun key ->
+                      match List.assoc_opt key fields with
+                      | Some v -> Some (key, v)
+                      | None -> None)
+                    oauth_identity_keys
+              | _ -> []
+            in
+            Some
+              {
+                iss;
+                session_id;
+                sub = J.get_string "sub" claims;
+                client_id = J.get_string "client_id" claims;
+                azp = J.get_string "azp" claims;
+                identity;
+              }
+        | _ -> None)
+
+let has_session_claim token = parse_oauth_source token <> None
+
+let codex_auth_get_token = function
+  | Api_key_auth key -> Ok key
+  | Chatgpt_auth tokens | Chatgpt_auth_tokens_auth tokens ->
+      Ok tokens.A.access_token
+  | Agent_identity_auth _ ->
+      Error "agent identity auth does not expose a bearer token"
+  | Headers_auth _ -> Error "header auth does not expose a bearer token"
+  | Personal_access_token_auth pat -> Ok pat.pat_access_token
+  | Bedrock_api_key_auth _ | Bedrock_access_keys_auth _ ->
+      Error "Bedrock API key auth does not expose a Codex bearer token"
+
+let codex_auth_account_id = function
+  | Headers_auth headers ->
+      List.find_map
+        (fun (k, v) ->
+          if String.lowercase_ascii k = "chatgpt-account-id" then Some v
+          else None)
+        headers
+      |> (function
+          | Some id when id <> "" && String.trim id = id -> Some id
+          | _ -> None)
+  | Agent_identity_auth record -> Some record.account_id
+  | Personal_access_token_auth pat -> Some pat.pat_chatgpt_account_id
+  | Chatgpt_auth tokens | Chatgpt_auth_tokens_auth tokens -> (
+      match tokens.A.account_id with
+      | Some _ as id -> id
+      | None -> tokens.A.id_token.A.chatgpt_account_id)
+  | Api_key_auth _ | Bedrock_api_key_auth _ | Bedrock_access_keys_auth _ ->
+      None
+
+let codex_auth_chatgpt_user_id = function
+  | Headers_auth _ -> None
+  | Agent_identity_auth record -> Some record.chatgpt_user_id
+  | Personal_access_token_auth pat -> Some pat.pat_chatgpt_user_id
+  | Chatgpt_auth tokens | Chatgpt_auth_tokens_auth tokens ->
+      tokens.A.id_token.A.chatgpt_user_id
+  | Api_key_auth _ | Bedrock_api_key_auth _ | Bedrock_access_keys_auth _ ->
+      None
+
+(* The ApiKey variant here carries no workload-identity
+   metadata, so api_workload_identity is None on both sides;
+   the platform-WIF branch therefore only fires once that
+   metadata is modelled. *)
+let same_source previous current =
+  match (previous, current) with
+  | Some previous, Some current ->
+      if
+        codex_auth_mode previous <> codex_auth_mode current
+        || codex_auth_account_id previous <> codex_auth_account_id current
+        || codex_auth_chatgpt_user_id previous
+           <> codex_auth_chatgpt_user_id current
+      then false
+      else
+        (match (previous, current) with
+        | Agent_identity_auth a, Agent_identity_auth b -> a = b
+        | _ -> (
+            match (codex_auth_get_token previous, codex_auth_get_token current)
+            with
+            | Ok previous_token, Ok current_token ->
+                if previous_token = current_token then true
+                else if
+                  not
+                    (match previous with
+                    | Chatgpt_auth _ | Chatgpt_auth_tokens_auth _ -> true
+                    | _ -> false)
+                then false
+                else
+                  (match
+                     ( parse_oauth_source previous_token,
+                       parse_oauth_source current_token )
+                   with
+                  | Some a, Some b -> a = b
+                  | _ -> false)
+            | _ -> false))
+  | _ -> false

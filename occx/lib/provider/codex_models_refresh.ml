@@ -112,7 +112,13 @@ type models_endpoint_response = {
   identity : string;
 }
 
-type fetch_error = { status : int option; message : string }
+(* credentials_rejected: RefreshTokenFailed /
+   GatewayLoginRequired error details upstream. *)
+type fetch_error = {
+  status : int option;
+  message : string;
+  credentials_rejected : bool;
+}
 
 let header_get headers name =
   List.find_map
@@ -122,7 +128,7 @@ let header_get headers name =
 let fetch_models_with ~send ~base_url ~client_version ~headers ~identity =
   let url = M.models_request_url ~base_url ~client_version in
   match send { T.meth = "GET"; url; headers; body = None } with
-  | Error msg -> Error { status = None; message = msg }
+  | Error msg -> Error { status = None; message = msg; credentials_rejected = false }
   | Ok resp ->
       if resp.T.status >= 200 && resp.T.status < 300 then
         match J.of_string resp.T.body with
@@ -134,10 +140,16 @@ let fetch_models_with ~send ~base_url ~client_version ~headers ~identity =
                   Printf.sprintf
                     "failed to decode models response: %s (body: %d bytes)"
                     e (String.length resp.T.body);
+                credentials_rejected = false;
               }
         | Ok j -> (
             match M.models_response_of_json j with
-            | Error e -> Error { status = Some resp.T.status; message = e }
+            | Error e -> Error
+                  {
+                    status = Some resp.T.status;
+                    message = e;
+                    credentials_rejected = false;
+                  }
             | Ok models ->
                 Ok
                   {
@@ -152,6 +164,7 @@ let fetch_models_with ~send ~base_url ~client_version ~headers ~identity =
             message =
               Printf.sprintf "models endpoint request failed with status %d"
                 resp.T.status;
+            credentials_rejected = false;
           }
 
 let fetch_models ~base_url ~client_version ~headers ~identity =
@@ -183,25 +196,54 @@ type catalog_source = Default_catalog | Explicit_provider_catalog
    sentinel, rejected even by native-TTL backends upstream. *)
 let invalidated_fetched_at = -62167219200.0
 
+type refreshed_catalog = {
+  refreshed_identity : string;
+  refreshed_models : M.model_info list;
+  refreshed_fetched_at : float;
+}
+
 type manager = {
   codex_home : string;
   source : catalog_source;
   supports_gateway : bool;
   remote_only_auth : bool;
   identity : unit -> string option;
+  (* ModelsEndpointClient predicates (manager.rs): *)
+  supports_api_key_models : bool;
+  has_command_auth : bool;
+  uses_api_key_auth : unit -> bool;
+  uses_codex_backend : unit -> bool;
+  has_chatgpt_account : unit -> bool;
+  cache_enabled : bool;
+  mutable api_key_discovery_enabled : bool;
   mutable entry : M.models_cache_entry;
   mutable initialized : bool;
   mutable provider_model_ids : string list;
+  mutable generation : int64;
+  mutable catalog_updates : refreshed_catalog option;
 }
 
 let create_manager ~codex_home ~source ~supports_gateway ~remote_only_auth
-    ~identity =
+    ~identity ?(supports_api_key_models = false) ?(has_command_auth = false)
+    ?(uses_api_key_auth = fun () -> false)
+    ?(uses_codex_backend = fun () -> true) ?has_chatgpt_account
+    ?(cache_enabled = true) ?(api_key_discovery_enabled = true) () =
   {
     codex_home;
     source;
     supports_gateway;
     remote_only_auth;
     identity;
+    supports_api_key_models;
+    has_command_auth;
+    uses_api_key_auth;
+    uses_codex_backend;
+    has_chatgpt_account =
+      (match has_chatgpt_account with
+      | Some f -> f
+      | None -> fun () -> remote_only_auth);
+    cache_enabled;
+    api_key_discovery_enabled;
     entry =
       {
         M.fetched_at = 0.0;
@@ -212,7 +254,32 @@ let create_manager ~codex_home ~source ~supports_gateway ~remote_only_auth
       };
     initialized = false;
     provider_model_ids = [];
+    generation = 0L;
+    catalog_updates = None;
   }
+
+let set_api_key_model_discovery_enabled manager enabled =
+  manager.api_key_discovery_enabled <- enabled
+
+(* supports_api_key_discovery / api_key_discovery_disabled /
+   should_refresh_models (manager.rs), verbatim. Command-auth
+   providers retain their existing discovery behaviour. *)
+let supports_api_key_discovery manager =
+  manager.supports_api_key_models && not manager.has_command_auth
+  && manager.uses_api_key_auth ()
+
+let api_key_discovery_disabled manager =
+  manager.uses_api_key_auth () && not manager.has_command_auth
+  && ((not manager.supports_api_key_models)
+     || not manager.api_key_discovery_enabled)
+
+let should_refresh_models manager =
+  manager.supports_gateway || manager.uses_codex_backend ()
+  || manager.has_command_auth || supports_api_key_discovery manager
+
+let catalog_is_initialized manager =
+  manager.initialized && manager.entry.M.identity <> None
+  && manager.entry.M.identity = manager.identity ()
 
 let fallback_models manager =
   match manager.source with
@@ -223,17 +290,48 @@ let fallback_models manager =
 (* models_for_entry: the snapshot is only served under its own
    identity; otherwise the bundled fallback (or empty for an
    explicit provider catalog). *)
+(* models_for_entry: discovery-disabled hides even a matching
+   snapshot; a runtime opt-out must hide catalogs fetched
+   before the flag was disabled, too. *)
 let snapshot_models manager =
-  match (manager.entry.M.identity, manager.identity ()) with
-  | Some id, Some current when id = current -> manager.entry.M.models
-  | _ -> fallback_models manager
+  if api_key_discovery_disabled manager then fallback_models manager
+  else
+    match (manager.entry.M.identity, manager.identity ()) with
+    | Some id, Some current when id = current -> manager.entry.M.models
+    | _ -> fallback_models manager
+
+(* current/fresh_provider_catalog: identity must still match,
+   discovery must be enabled, freshness is age <= TTL (a
+   future fetched_at is fresh upstream: to_std fails only
+   when now < fetched_at, which yields None there; here the
+   age check mirrors (now - fetched_at) > TTL). *)
+let current_provider_catalog manager =
+  match manager.catalog_updates with
+  | None -> None
+  | Some catalog ->
+      if
+        api_key_discovery_disabled manager
+        || manager.identity () <> Some catalog.refreshed_identity
+      then None
+      else Some catalog
+
+let fresh_provider_catalog manager =
+  match current_provider_catalog manager with
+  | None -> None
+  | Some catalog ->
+      if
+        Unix.gettimeofday () -. catalog.refreshed_fetched_at
+        > float_of_int M.default_model_cache_ttl_seconds
+      then None
+      else Some catalog
 
 let apply_remote_models manager entry =
   if entry.M.identity <> manager.identity () then false
   else begin
     let remote_only =
       List.exists (fun m -> m.M.visibility = M.List) entry.M.models
-      && manager.remote_only_auth
+      && (supports_api_key_discovery manager
+         || manager.has_chatgpt_account ())
     in
     let models =
       if (not remote_only) && not manager.supports_gateway then
@@ -259,6 +357,7 @@ let apply_remote_models manager entry =
       List.map (fun m -> m.M.slug) entry.M.models;
     manager.entry <- { entry with M.models };
     manager.initialized <- true;
+    manager.generation <- Int64.add manager.generation 1L;
     true
   end
 
@@ -266,6 +365,8 @@ let apply_remote_models manager entry =
    invalidated snapshot for this identity blocks stale cache
    resurrection. *)
 let try_load_cache manager ~client_version =
+  if not manager.cache_enabled then false
+  else
   let whole = M.client_version_to_whole client_version in
   match manager.identity () with
   | None -> false
@@ -285,7 +386,7 @@ let try_load_cache manager ~client_version =
                  ~ttl_seconds:M.default_model_cache_ttl_seconds entry
             && apply_remote_models manager entry
 
-let invalidate_provider_catalog manager ~request_identity
+let invalidate_provider_catalog manager ~request_identity ~client_version
     ~credentials_rejected =
   let implicit_gateway =
     manager.source = Default_catalog && manager.supports_gateway
@@ -302,12 +403,17 @@ let invalidate_provider_catalog manager ~request_identity
     };
   manager.provider_model_ids <- [];
   manager.initialized <- true;
-  (* persist the invalidation so a restart also misses *)
+  manager.catalog_updates <- None;
+  (* persist the invalidation so a restart also misses; only
+     an entry for the same identity AND client version is
+     rewritten (backend lookup keys preserved) *)
   match request_identity with
   | Some identity -> (
       match load_cache manager.codex_home with
       | Ok (Some entry)
-        when entry.M.identity = Some identity ->
+        when entry.M.identity = Some identity
+             && entry.M.client_version
+                = Some (M.client_version_to_whole client_version) ->
           ignore
             (store_cache manager.codex_home
                {
@@ -321,7 +427,7 @@ let invalidate_provider_catalog manager ~request_identity
 
 type refresh_outcome = {
   models : M.model_info list;
-  source : [ `Cache | `Remote | `Bundled | `In_memory ];
+  source : [ `Cache | `Remote | `Bundled | `In_memory | `Disabled ];
   etag : string option;
 }
 
@@ -332,6 +438,13 @@ let outcome manager source =
     etag = manager.entry.M.etag;
   }
 
+(* fetch_and_update_models: a failed fetch keeps the last
+   snapshot unless access was explicitly rejected (401/403 or
+   credentials-rejected details) against a provider catalog;
+   an implicit gateway catalog is optional and falls back to
+   bundled unless credentials were rejected. Success carries
+   the endpoint-reported identity: a mismatch with the current
+   identity discards the result without storing or applying. *)
 let fetch_and_update manager ~send ~base_url ~client_version ~headers =
   let request_identity = manager.identity () in
   let identity = Option.value request_identity ~default:"" in
@@ -339,7 +452,7 @@ let fetch_and_update manager ~send ~base_url ~client_version ~headers =
     fetch_models_with ~send ~base_url ~client_version ~headers ~identity
   with
   | Ok resp ->
-      if request_identity <> manager.identity () then
+      if Some resp.identity <> manager.identity () then
         Ok (outcome manager `In_memory)
       else
         let entry =
@@ -348,15 +461,22 @@ let fetch_and_update manager ~send ~base_url ~client_version ~headers =
             etag = resp.etag;
             client_version =
               Some (M.client_version_to_whole client_version);
-            identity = request_identity;
+            identity = Some resp.identity;
             models = resp.models;
           }
         in
-        (match request_identity with
-        | Some _ -> ignore (store_cache manager.codex_home entry)
-        | None -> ());
-        if apply_remote_models manager entry then
+        if manager.cache_enabled then
+          ignore (store_cache manager.codex_home entry);
+        if apply_remote_models manager entry then begin
+          manager.catalog_updates <-
+            Some
+              {
+                refreshed_identity = resp.identity;
+                refreshed_models = resp.models;
+                refreshed_fetched_at = entry.M.fetched_at;
+              };
           Ok (outcome manager `Remote)
+        end
         else Ok (outcome manager `In_memory)
   | Error fetch_error ->
       let implicit_gateway =
@@ -368,36 +488,70 @@ let fetch_and_update manager ~send ~base_url ~client_version ~headers =
       let access_denied =
         match fetch_error.status with Some (401 | 403) -> true | _ -> false
       in
-      if is_provider_catalog && access_denied then begin
-        if request_identity = manager.identity () then
+      if
+        is_provider_catalog
+        && (access_denied || fetch_error.credentials_rejected)
+      then begin
+        if request_identity <> manager.identity () then
+          Error fetch_error.message
+        else begin
           invalidate_provider_catalog manager ~request_identity
-            ~credentials_rejected:false;
-        if implicit_gateway then Ok (outcome manager `Bundled)
-        else Error fetch_error.message
+            ~client_version
+            ~credentials_rejected:fetch_error.credentials_rejected;
+          if implicit_gateway && not fetch_error.credentials_rejected then
+            Ok (outcome manager `Bundled)
+          else Error fetch_error.message
+        end
       end
-      else if implicit_gateway then Ok (outcome manager `Bundled)
+      else if implicit_gateway && not fetch_error.credentials_rejected then
+        Ok (outcome manager `Bundled)
       else Error fetch_error.message
 
-(* refresh_available_models (manager.rs load_catalog). *)
+(* load_catalog (manager.rs): discovery-disabled short-circuits
+   before cache or network; Initialize is a no-op once
+   initialized under the current identity; when refresh is not
+   supported for this provider/auth, Online serves the
+   snapshot and the cache-aware modes only try the cache. *)
+type catalog_load_mode = Initialize | Refresh of M.refresh_strategy
+
+let load_catalog_with manager ~send ~mode ~base_url ~client_version ~headers =
+  if api_key_discovery_disabled manager then Ok (outcome manager `Disabled)
+  else if mode = Initialize && catalog_is_initialized manager then
+    Ok (outcome manager `In_memory)
+  else if not (should_refresh_models manager) then
+    match mode with
+    | Initialize | Refresh (M.Offline | M.Online_if_uncached) ->
+        if try_load_cache manager ~client_version then
+          Ok (outcome manager `Cache)
+        else Ok (outcome manager `In_memory)
+    | Refresh (M.In_memory | M.Online) -> Ok (outcome manager `In_memory)
+  else
+    match mode with
+    | Refresh M.In_memory -> Ok (outcome manager `In_memory)
+    | Refresh M.Offline ->
+        if try_load_cache manager ~client_version then
+          Ok (outcome manager `Cache)
+        else Ok (outcome manager `In_memory)
+    | Initialize | Refresh M.Online_if_uncached ->
+        if try_load_cache manager ~client_version then
+          Ok (outcome manager `Cache)
+        else fetch_and_update manager ~send ~base_url ~client_version ~headers
+    | Refresh M.Online ->
+        fetch_and_update manager ~send ~base_url ~client_version ~headers
+
 let refresh_available_models_with manager ~send ~strategy ~base_url
     ~client_version ~headers =
-  match strategy with
-  | M.In_memory -> Ok (outcome manager `In_memory)
-  | M.Offline ->
-      if try_load_cache manager ~client_version then
-        Ok (outcome manager `Cache)
-      else Ok (outcome manager `In_memory)
-  | M.Online_if_uncached ->
-      if try_load_cache manager ~client_version then
-        Ok (outcome manager `Cache)
-      else fetch_and_update manager ~send ~base_url ~client_version ~headers
-  | M.Online ->
-      fetch_and_update manager ~send ~base_url ~client_version ~headers
+  load_catalog_with manager ~send ~mode:(Refresh strategy) ~base_url
+    ~client_version ~headers
 
 let refresh_available_models manager ~strategy ~base_url ~client_version
     ~headers =
   refresh_available_models_with manager ~send:T.Sqrequest_transport.send
     ~strategy ~base_url ~client_version ~headers
+
+let initialize_catalog_with manager ~send ~base_url ~client_version ~headers =
+  load_catalog_with manager ~send ~mode:Initialize ~base_url ~client_version
+    ~headers
 
 (* refresh_ttl (cache.rs FileModelsCache): renew freshness only
    when version, identity and etag all match the stored entry,
@@ -421,6 +575,9 @@ let refresh_cache_ttl ~codex_home ~client_version ~identity ~etag =
    etag renews the TTL and stops; a model-etag hint matching
    that model's etag stops; anything else triggers an Online
    refresh. Model hints only apply to exact provider rows. *)
+(* Returns the etag-hint metric classification for catalog
+   hints ("match" / "mismatch" / "no_baseline"), None for
+   model hints, mirroring codex.remote_models.etag_hint. *)
 let refresh_if_new_etag manager ~send ~hint ~base_url ~client_version
     ~headers =
   let identity =
@@ -436,7 +593,7 @@ let refresh_if_new_etag manager ~send ~hint ~base_url ~client_version
   match hint with
   | M.Model_etag { slug; etag } ->
       if identity = None || not (List.mem slug manager.provider_model_ids)
-      then ()
+      then None
       else
         let cached =
           match
@@ -445,14 +602,24 @@ let refresh_if_new_etag manager ~send ~hint ~base_url ~client_version
           | Some model -> model.M.model_etag
           | None -> None
         in
-        if cached = Some etag then () else online ()
+        if cached = Some etag then None
+        else begin
+          online ();
+          None
+        end
   | M.Catalog_etag etag -> (
       match (identity, manager.entry.M.etag) with
       | Some id, Some cached when cached = etag ->
           refresh_cache_ttl ~codex_home:manager.codex_home
             ~client_version:(M.client_version_to_whole client_version)
-            ~identity:id ~etag
-      | _ -> online ())
+            ~identity:id ~etag;
+          Some "match"
+      | Some _, Some _ ->
+          online ();
+          Some "mismatch"
+      | _ ->
+          online ();
+          Some "no_baseline")
 
 (* supports_gateway_catalog / is_provider_catalog
    (models_endpoint.rs): gateway catalog only on same origin. *)
