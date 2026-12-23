@@ -18,6 +18,7 @@ module Tui = Codex_config.Codex_config_tui
 module Ext = Codex_config.Codex_config_extensions
 module State = Codex_config.Codex_config_state
 module Thread = Codex_config.Codex_config_thread
+module LT = Codex_config.Codex_config_longtail
 
 let failures = ref 0
 let checks = ref 0
@@ -590,6 +591,151 @@ code_mode = { enabled = true }
     (Thread.load_config_layers Thread.noop_thread_config_loader
        { Thread.thread_id = None; cwd = None }
      = Ok []);
+
+
+  (* ---- semantic round 5: longtail ---- *)
+  check "config path home + trailing slash"
+    (LT.resolve_config_path ~convention:LT.Posix ~base:(Some "/work/project")
+       ~user_home_dir:(Some "/home/user") "~/a b/"
+     = Ok "/home/user/a b");
+  check "config path windows drive upper + normalize"
+    (LT.resolve_config_path ~convention:LT.Windows
+       ~base:(Some "C:\\work\\project") ~user_home_dir:None "..\\private\\"
+     = Ok "C:\\work\\private");
+  check "config path UNC share root trailing separator"
+    (LT.resolve_config_path ~convention:LT.Windows ~base:None
+       ~user_home_dir:None "\\\\SERVER\\share"
+     = Ok "\\\\server\\share\\");
+  check "config path bare drive rejected"
+    (match
+       LT.resolve_config_path ~convention:LT.Windows ~base:None
+         ~user_home_dir:None "C:"
+     with
+    | Error (LT.Unsupported_config_path _) -> true
+    | _ -> false);
+  check "env var not expanded in config path"
+    (LT.resolve_config_path ~convention:LT.Posix ~base:(Some "/work")
+       ~user_home_dir:None "${HOME}/Codex"
+     = Ok "/work/${HOME}/Codex");
+  check "absolute path checked rejects env spelling"
+    (match
+       LT.from_absolute_path_checked ~convention:LT.Posix ~home:None
+         "${HOME}/Codex"
+     with
+    | Error "path is not absolute: ${HOME}/Codex" -> true
+    | _ -> false);
+  check "shell env populate order + non-inheritable"
+    (LT.create_env_from_vars ~convention:LT.Posix
+       [ ("PATH", "/bin"); ("MY_TOKEN", "x"); ("NODE_REPL_AUTH_TOKEN", "y") ]
+       {
+         LT.default_shell_environment_policy with
+         LT.policy_ignore_default_excludes = false;
+         policy_set = [ ("EXTRA", "1") ];
+       }
+       (Some "t1")
+     = [ ("PATH", "/bin"); ("EXTRA", "1"); ("CODEX_THREAD_ID", "t1") ]);
+  check "shell env filters mix wording"
+    (LT.validate_shell_environment_policy_filter_config
+       (parse_exn
+          "[shell_environment_policy]\nexclude = []\n[shell_environment_policy.filters]\nPATH = \"include\"\n")
+     = Error "cannot mix `filters` with legacy `exclude` or `include_only`");
+  check "trust lookup windows case + cwd wins"
+    (LT.get_active_project_for_lookup
+       [ ("c:\\repo", "repo"); ("C:\\Repo\\Sub", "sub") ]
+       (LT.project_trust_lookup_from_paths LT.Windows
+          { LT.original = "C:\\REPO\\SUB"; canonical = None }
+          (Some { LT.original = "C:\\Repo"; canonical = None }))
+     = Some ("C:\\Repo\\Sub", "sub"));
+  check "profile v2 migration plan"
+    (match
+       LT.plan_profile_v2_migration ~codex_home:"/home/u/.codex" ~profile:"work"
+         (parse_exn
+            "profile = \"work\"\nmodel = \"m\"\n[profiles.work]\nmodel = \"w\"\n[profiles.other]\nmodel = \"o\"\n")
+     with
+    | Ok plan ->
+        plan.LT.migration_profile_file = "/home/u/.codex/work.config.toml"
+        && T.get "model" plan.LT.migration_settings = Some (T.String "w")
+        && T.get "profile" plan.LT.migration_base_config = None
+        && T.get_path [ "profiles"; "other"; "model" ]
+             plan.LT.migration_base_config
+           = Some (T.String "o")
+    | Error _ -> false);
+  check "validate client config untrusted wording"
+    (LT.validate_client_config_toml
+       (parse_exn "approval_policy = \"untrusted\"\n")
+     = Error
+         ( LT.Invalid_data,
+           "approval_policy = \"untrusted\" is no longer supported; remove \
+            this setting" ));
+  check "gateway expansion in compose"
+    (match
+       Req.compose_requirements ~hostname:None
+         [
+           {
+             Req.source =
+               Req.System_requirements_toml
+                 { file = "/etc/codex/requirements.toml" };
+             contents =
+               "[gateway]\nbase_url = \"https://gw.example.com/\"\n";
+             base_dir = Some "/etc/codex";
+           };
+         ]
+     with
+    | Ok (Some req) ->
+        T.get_path [ "config_server"; "base_url" ] req.Req.raw
+        = Some (T.String "https://gw.example.com")
+        && T.get_path [ "model_providers"; "gateway"; "base_url" ] req.Req.raw
+           = Some (T.String "https://gw.example.com/v1")
+        && T.get "allowed_model_providers" req.Req.raw
+           = Some (T.Array [ T.String "gateway" ])
+        && T.get "model_provider" req.Req.raw = Some (T.String "gateway")
+        && T.get "gateway" req.Req.raw = None
+    | _ -> false);
+  check "cloud auth requirements stripped"
+    (match
+       Req.compose_requirements ~hostname:None
+         [
+           {
+             Req.source =
+               Req.Enterprise_managed { id = "e1"; name = "Ent" };
+             contents =
+               "allowed_login_methods = [\"api\"]\nchatgpt_base_url = \
+                \"https://x.example.com\"\nallow_local = false\n";
+             base_dir = None;
+           };
+         ]
+     with
+    | Ok (Some req) ->
+        T.get "allowed_login_methods" req.Req.raw = None
+        && T.get "chatgpt_base_url" req.Req.raw = None
+        && req.Req.allow_local = Some false
+    | _ -> false);
+  check "hooks managed dir conflict"
+    (match
+       Req.compose_requirements ~hostname:None
+         [
+           {
+             Req.source = Req.Unknown;
+             contents = "[hooks]\nmanaged_dir = \"/a\"\n";
+             base_dir = None;
+           };
+           {
+             Req.source =
+               Req.System_requirements_toml { file = "/etc/codex/requirements.toml" };
+             contents = "[hooks]\nmanaged_dir = \"/b\"\n";
+             base_dir = None;
+           };
+         ]
+     with
+    | Error (Req.Conflict_error { field = "hooks.managed_dir"; _ }) -> true
+    | _ -> false);
+  check "toml edit BOM + CRLF + no final newline preserved"
+    (Edit.set_value "\xef\xbb\xbfmodel = \"a\"\r\n# keep" [ "model" ]
+       (T.String "b")
+     = ("\xef\xbb\xbfmodel = \"b\"\r\n# keep", true));
+  check "schema json no trailing newline"
+    (let json = S.config_schema_json () in
+     json <> "" && json.[String.length json - 1] = '}');
 
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

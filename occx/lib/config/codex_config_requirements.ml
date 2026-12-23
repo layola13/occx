@@ -682,6 +682,25 @@ let composition_error_to_string = function
         (requirement_source_to_string incoming_source)
         message
 
+(* RequirementsCompositionError -> CloudConfigBundleLoadError
+   (stack.rs): parser messages can contain the submitted TOML,
+   including credentials, so the cloud surface is redacted to the
+   layer identity; -> io::Error is InvalidData with the full
+   Display above. *)
+let composition_error_cloud_message = function
+  | Parse_error { layer_source; _ } ->
+      Printf.sprintf "invalid cloud config bundle: invalid requirements in %s"
+        (requirement_source_to_string layer_source)
+  | Conflict_error { existing_source; incoming_source; _ } ->
+      Printf.sprintf
+        "invalid cloud config bundle: conflicting requirements from %s and %s"
+        (requirement_source_to_string existing_source)
+        (requirement_source_to_string incoming_source)
+  | Composed_parse_error _ ->
+      "invalid cloud config bundle: invalid requirements"
+
+let composition_error_io_kind _ = "InvalidData"
+
 (* ---------- network requirements (config_requirements.rs
    NetworkRequirementsToml + requirements_layers/network.rs) ---------- *)
 
@@ -2284,12 +2303,896 @@ let constrain_credentials_layers layers =
     layers;
   (!shared_seen, !shared, !profiles)
 
+(* ---------- requirements layer preparation + gateway expansion
+   (requirements_layers/{layer,gateway,hooks}.rs, semantic round 5) ---------- *)
+
+module Prov = Codex_config_model_provider
+
+let table_remove_key key = function
+  | T.Table entries -> T.Table (List.filter (fun (k, _) -> k <> key) entries)
+  | other -> other
+
+let table_set_key key value = function
+  | T.Table entries ->
+      T.Table ((key, value) :: List.filter (fun (k, _) -> k <> key) entries)
+  | other -> other
+
+let is_enterprise_source = function
+  | Enterprise_managed _ -> true
+  | _ -> false
+
+let is_local_managed_source = function
+  | System_requirements_toml _ | Mdm_managed_preferences _ -> true
+  | _ -> false
+
+let local_only_auth_requirements =
+  [
+    "allowed_login_methods";
+    "allowed_chatgpt_workspaces";
+    "cli_auth_credentials_store";
+    "chatgpt_base_url";
+  ]
+
+(* AbsolutePathBuf resolution against a layer base (POSIX host):
+   "~"/"~/" expand against $HOME, relative paths join the base,
+   "." / ".." normalize lexically without crossing the root. *)
+let resolve_requirements_path ~base_dir path =
+  let home = Sys.getenv_opt "HOME" in
+  let expanded =
+    match home with
+    | Some home when path = "~" -> home
+    | Some home
+      when String.length path > 1 && path.[0] = '~' && path.[1] = '/' ->
+        let rest = String.sub path 2 (String.length path - 2) in
+        let rec strip s =
+          if s <> "" && s.[0] = '/' then
+            strip (String.sub s 1 (String.length s - 1))
+          else s
+        in
+        let rest = strip rest in
+        if rest = "" then home else home ^ "/" ^ rest
+    | _ -> path
+  in
+  let joined =
+    if expanded <> "" && expanded.[0] = '/' then expanded
+    else
+      match base_dir with
+      | Some base -> base ^ "/" ^ expanded
+      | None -> expanded
+  in
+  if joined = "" || joined.[0] <> '/' then joined
+  else
+    let segments =
+      List.fold_left
+        (fun acc segment ->
+          match segment with
+          | "" | "." -> acc
+          | ".." -> (
+              match List.rev acc with [] -> [] | _ :: rest -> List.rev rest)
+          | name -> acc @ [ name ])
+        [] (String.split_on_char '/' joined)
+    in
+    "/" ^ String.concat "/" segments
+
+(* ComposableRequirementsLayer::from_entry guards, in upstream
+   order, plus strip_cloud_auth_requirements, provider auth.cwd
+   resolution, resolved-path materialization and the
+   feature_requirements -> features alias rename. *)
+let prepare_requirements_layer layer value =
+  let source = layer.source in
+  let parse_error message = Error (Parse_error { layer_source = source; message }) in
+  if T.get "gateway" value <> None && not (is_local_managed_source source)
+  then
+    parse_error "gateway may only be configured in local managed requirements"
+  else if is_enterprise_source source && T.get "config_server" value <> None
+  then
+    parse_error
+      "config_server may only be configured in local managed requirements"
+  else if
+    is_enterprise_source source
+    && List.exists
+         (fun key ->
+           match T.get key value with
+           | Some table -> T.get "daemon_updates" table <> None
+           | None -> false)
+         [ "features"; "feature_requirements" ]
+  then
+    parse_error
+      "features.daemon_updates may only be configured in local managed \
+       requirements"
+  else if
+    (match T.get "otel" value with
+    | Some otel ->
+        T.get "headers_helper" otel <> None
+        || T.get "headers_helper_refresh_interval_ms" otel <> None
+    | None -> false)
+    && not (is_local_managed_source source)
+  then
+    parse_error
+      "OTel headers helpers may only be configured in local managed \
+       requirements"
+  else if
+    match T.get_path [ "otel"; "headers_helper" ] value with
+    | Some (T.String command) ->
+        not
+          (command <> "" && command.[0] = '/'
+          && not (String.contains command '\x00'))
+    | _ -> false
+  then
+    parse_error
+      "otel.headers_helper must be an absolute executable path in managed \
+       requirements"
+  else
+    let value =
+      if is_enterprise_source source then
+        List.fold_left
+          (fun acc key -> table_remove_key key acc)
+          value local_only_auth_requirements
+      else value
+    in
+    (* model_providers.<id>.auth.cwd resolves against the layer base *)
+    let cwd_result =
+      match T.get "model_providers" value with
+      | Some (T.Table providers) ->
+          List.fold_left
+            (fun acc (id, provider) ->
+              match acc with
+              | Error _ as e -> e
+              | Ok acc -> (
+                  match T.get_path [ "auth"; "cwd" ] provider with
+                  | Some (T.String cwd) ->
+                      if
+                        layer.base_dir = None
+                        && not (cwd <> "" && cwd.[0] = '/')
+                        && cwd <> "~"
+                        && not
+                             (String.length cwd > 1 && cwd.[0] = '~'
+                             && cwd.[1] = '/')
+                      then
+                        parse_error
+                          (Printf.sprintf
+                             "model_providers.%s.auth.cwd: AbsolutePathBuf \
+                              deserialized without a base path"
+                             id)
+                      else
+                        let resolved =
+                          resolve_requirements_path ~base_dir:layer.base_dir
+                            cwd
+                        in
+                        let provider =
+                          match T.get "auth" provider with
+                          | Some auth ->
+                              table_set_key "auth"
+                                (table_set_key "cwd" (T.String resolved) auth)
+                                provider
+                          | None -> provider
+                        in
+                        Ok (acc @ [ (id, provider) ])
+                  | Some v ->
+                      parse_error
+                        (Printf.sprintf
+                           "model_providers.%s.auth.cwd: invalid type: %s, \
+                            expected a string"
+                           id (T.type_name v))
+                  | None -> Ok (acc @ [ (id, provider) ])))
+            (Ok []) providers
+      | _ -> Ok []
+    in
+    match cwd_result with
+    | Error _ as e -> e
+    | Ok providers ->
+        let value =
+          if providers = [] then value
+          else table_set_key "model_providers" (T.Table providers) value
+        in
+        (* materialize_resolved_path_requirements *)
+        let value =
+          List.fold_left
+            (fun acc key ->
+              match T.get key acc with
+              | Some (T.String path) ->
+                  table_set_key key
+                    (T.String
+                       (resolve_requirements_path ~base_dir:layer.base_dir
+                          path))
+                    acc
+              | _ -> acc)
+            value
+            [ "sqlite_home"; "log_dir"; "model_catalog_json" ]
+        in
+        (* feature alias rename overwrites a same-layer [features] *)
+        let value =
+          match T.get "feature_requirements" value with
+          | Some features ->
+              table_set_key "features" features
+                (table_remove_key "feature_requirements" value)
+          | None -> value
+        in
+        Ok value
+
+(* GatewayRequirementsToml::into_requirements (gateway.rs).
+   Returns the {config_server, model_providers.gateway} table. *)
+let gateway_into_requirements gateway =
+  let ( let* ) = Result.bind in
+  let replace_config_server message =
+    let needle = "config_server" in
+    let n = String.length needle and m = String.length message in
+    let buf = Buffer.create m in
+    let rec go i =
+      if i >= m then ()
+      else if i + n <= m && String.sub message i n = needle then (
+        Buffer.add_string buf "gateway";
+        go (i + n))
+      else (
+        Buffer.add_char buf message.[i];
+        go (i + 1))
+    in
+    go 0;
+    Buffer.contents buf
+  in
+  let* entries =
+    match gateway with
+    | T.Table entries -> Ok entries
+    | v ->
+        Error
+          (Printf.sprintf "invalid type: %s, expected struct \
+                           GatewayRequirementsToml"
+             (T.type_name v))
+  in
+  let* () =
+    match
+      List.find_opt
+        (fun (k, _) ->
+          not
+            (List.mem k
+               [ "name"; "base_url"; "requires_openai_auth"; "auth" ]))
+        entries
+    with
+    | Some (k, _) -> Error (Printf.sprintf "unknown field `%s`" k)
+    | None -> Ok ()
+  in
+  let* base_url =
+    match T.get "base_url" gateway with
+    | Some (T.String s) -> Ok s
+    | Some v ->
+        Error
+          (Printf.sprintf "invalid type: %s, expected a string for key \
+                           `base_url`"
+             (T.type_name v))
+    | None -> Error "missing field `base_url`"
+  in
+  let name =
+    match T.get "name" gateway with Some (T.String s) -> Some s | _ -> None
+  in
+  let requires_openai_auth =
+    match T.get "requires_openai_auth" gateway with
+    | Some (T.Boolean b) -> b
+    | _ -> false
+  in
+  (* auth: delivery + flattened ConfigServerOAuth *)
+  let* delivery, oauth =
+    match T.get "auth" gateway with
+    | None -> Ok (Prov.default_gateway_delivery, None)
+    | Some (T.Table _ as auth) ->
+        let delivery =
+          match T.get "delivery" auth with
+          | Some (T.Table _ as d) -> (
+              match T.get "kind" d with
+              | Some (T.String "cookie") ->
+                  let name =
+                    match T.get "name" d with
+                    | Some (T.String s) -> s
+                    | _ -> ""
+                  in
+                  Prov.Cookie { name }
+              | _ ->
+                  let name =
+                    match T.get "name" d with
+                    | Some (T.String s) -> s
+                    | _ -> "Authorization"
+                  in
+                  let scheme =
+                    match T.get "scheme" d with
+                    | Some (T.String s) -> s
+                    | _ -> "Bearer"
+                  in
+                  Prov.Header { name; scheme })
+          | _ -> Prov.default_gateway_delivery
+        in
+        let str key =
+          match T.get key auth with Some (T.String s) -> Some s | _ -> None
+        in
+        let scopes =
+          match T.get "scopes" auth with
+          | Some (T.Array xs) ->
+              Some
+                (List.filter_map
+                   (function T.String s -> Some s | _ -> None)
+                   xs)
+          | _ -> None
+        in
+        let redirect_port =
+          match T.get "redirect_port" auth with
+          | Some (T.Integer i) -> Some (Int64.to_int i)
+          | _ -> None
+        in
+        let oauth =
+          match (str "authorization_url", str "token_url", str "client_id") with
+          | Some authorization_url, Some token_url, Some client_id ->
+              `Explicit
+                {
+                  Prov.authorization_url;
+                  token_url;
+                  device_authorization_url = str "device_authorization_url";
+                  client_id;
+                  resource = str "resource";
+                  scopes = Option.value scopes ~default:[];
+                  redirect_port;
+                  credentials_store = Prov.Keyring;
+                }
+          | None, None, _ ->
+              `Discover
+                (str "client_id", scopes, str "resource", redirect_port,
+                 str "device_authorization_url")
+          | _ -> `Invalid
+        in
+        (match oauth with
+        | `Invalid ->
+            Error
+              "OAuth settings with both authorization_url and token_url \
+               (and client_id), or neither endpoint for discovery"
+        | _ -> Ok (delivery, Some oauth))
+    | Some v ->
+        Error
+          (Printf.sprintf "invalid type: %s, expected struct GatewayAuth"
+             (T.type_name v))
+  in
+  (* ConfigServer::validated_base_url, errors renamed to gateway *)
+  let validate_https value =
+    match Prov.validate_endpoint_url value "config_server" with
+    | Ok url when url.Prov.scheme = "https" -> Ok ()
+    | _ ->
+        Error "config_server URLs must use HTTPS without userinfo or fragments"
+  in
+  let* root =
+    match Prov.validate_endpoint_url base_url "config_server" with
+    | Error e -> Error (replace_config_server e)
+    | Ok endpoint ->
+        if endpoint.Prov.query <> None then
+          Error
+            (replace_config_server
+               "config_server.base_url must not contain a query")
+        else
+          let oauth_check =
+            match oauth with
+            | None -> Ok ()
+            | Some (`Explicit oauth) ->
+                let* () = validate_https oauth.Prov.authorization_url in
+                let* () = validate_https oauth.Prov.token_url in
+                let* () =
+                  match oauth.Prov.device_authorization_url with
+                  | None -> Ok ()
+                  | Some url -> validate_https url
+                in
+                if
+                  String.trim oauth.Prov.client_id = ""
+                  || oauth.Prov.redirect_port = Some 0
+                then
+                  Error
+                    "config_server OAuth requires a client ID and a nonzero \
+                     redirect port when specified"
+                else Ok ()
+            | Some (`Discover (client_id, _, _, redirect_port, device_url)) ->
+                let* () =
+                  match device_url with
+                  | None -> Ok ()
+                  | Some url -> validate_https url
+                in
+                if
+                  (match client_id with
+                  | Some id -> String.trim id = ""
+                  | None -> false)
+                  || redirect_port = Some 0
+                then
+                  Error
+                    "config_server OAuth requires a client ID and a nonzero \
+                     redirect port when specified"
+                else Ok ()
+            | Some `Invalid -> Ok ()
+          in
+          (match oauth_check with
+          | Error e -> Error (replace_config_server e)
+          | Ok () ->
+              let url = Prov.endpoint_url_to_string endpoint in
+              let rec trim s =
+                if s <> "" && s.[String.length s - 1] = '/' then
+                  trim (String.sub s 0 (String.length s - 1))
+                else s
+              in
+              Ok (trim url))
+  in
+  let name = String.trim (Option.value name ~default:"Gateway") in
+  if
+    name = "" || Prov.uses_builtin_auth name
+    || String.lowercase_ascii name = "azure"
+  then
+    Error "gateway.name must be a non-empty, non-reserved provider name"
+  else
+    let gateway_oauth =
+      match oauth with
+      | Some (`Explicit oauth) ->
+          Some
+            (Prov.Oauth
+               {
+                 Prov.authorization_url = oauth.Prov.authorization_url;
+                 device_authorization_url =
+                   oauth.Prov.device_authorization_url;
+                 token_url = oauth.Prov.token_url;
+                 client_id = oauth.Prov.client_id;
+                 resource = oauth.Prov.resource;
+                 scopes = oauth.Prov.scopes;
+                 redirect_port = oauth.Prov.redirect_port;
+                 credentials_store = oauth.Prov.credentials_store;
+                 delivery;
+                 openai_delivery = None;
+               })
+      | _ -> None
+    in
+    let provider =
+      {
+        Prov.default_provider with
+        Prov.name;
+        base_url = Some (root ^ "/v1");
+        model_catalog_url = Some (root ^ "/v1/models");
+        usage_url = Some (root ^ "/v1/usage/me");
+        wire_api = Prov.Responses;
+        requires_openai_auth;
+        gateway_oauth;
+      }
+    in
+    match Prov.validate provider with
+    | Error e -> Error e
+    | Ok () ->
+        let opt_string key = function
+          | Some s -> [ (key, T.String s) ]
+          | None -> []
+        in
+        let delivery_toml =
+          match delivery with
+          | Prov.Header { name; scheme } ->
+              T.Table
+                [
+                  ("kind", T.String "header");
+                  ("name", T.String name);
+                  ("scheme", T.String scheme);
+                ]
+          | Prov.Cookie { name } ->
+              T.Table [ ("kind", T.String "cookie"); ("name", T.String name) ]
+        in
+        let oauth_toml =
+          match oauth with
+          | None -> []
+          | Some (`Explicit oauth) ->
+              [
+                ( "oauth",
+                  T.Table
+                    ([
+                       ("authorization_url", T.String oauth.Prov.authorization_url);
+                       ("token_url", T.String oauth.Prov.token_url);
+                     ]
+                    @ opt_string "device_authorization_url"
+                        oauth.Prov.device_authorization_url
+                    @ [ ("client_id", T.String oauth.Prov.client_id) ]
+                    @ opt_string "resource" oauth.Prov.resource
+                    @ [
+                        ( "scopes",
+                          T.Array (List.map (fun s -> T.String s) oauth.Prov.scopes)
+                        );
+                      ]
+                    @ (match oauth.Prov.redirect_port with
+                      | Some port -> [ ("redirect_port", T.Integer (Int64.of_int port)) ]
+                      | None -> [])) );
+              ]
+          | Some (`Discover (client_id, scopes, resource, redirect_port, device_url)) ->
+              [
+                ( "oauth",
+                  T.Table
+                    (opt_string "client_id" client_id
+                    @ (match scopes with
+                      | Some scopes ->
+                          [
+                            ( "scopes",
+                              T.Array (List.map (fun s -> T.String s) scopes) );
+                          ]
+                      | None -> [])
+                    @ opt_string "resource" resource
+                    @ (match redirect_port with
+                      | Some port -> [ ("redirect_port", T.Integer (Int64.of_int port)) ]
+                      | None -> [])
+                    @ opt_string "device_authorization_url" device_url) );
+              ]
+          | Some `Invalid -> []
+        in
+        let gateway_oauth_toml =
+          match gateway_oauth with
+          | None -> []
+          | Some (Prov.Oauth settings) ->
+              [
+                ( "gateway_oauth",
+                  T.Table
+                    ([
+                       ( "authorization_url",
+                         T.String settings.Prov.authorization_url );
+                     ]
+                    @ opt_string "device_authorization_url"
+                        settings.Prov.device_authorization_url
+                    @ [
+                        ("token_url", T.String settings.Prov.token_url);
+                        ("client_id", T.String settings.Prov.client_id);
+                      ]
+                    @ opt_string "resource" settings.Prov.resource
+                    @ [
+                        ( "scopes",
+                          T.Array
+                            (List.map (fun s -> T.String s) settings.Prov.scopes)
+                        );
+                      ]
+                    @ (match settings.Prov.redirect_port with
+                      | Some port ->
+                          [ ("redirect_port", T.Integer (Int64.of_int port)) ]
+                      | None -> [])
+                    @ [ ("delivery", delivery_toml) ]) );
+              ]
+          | Some (Prov.Export _) -> []
+        in
+        Ok
+          (T.Table
+             [
+               ("config_server", T.Table (("base_url", T.String root) :: oauth_toml));
+               ( "model_providers",
+                 T.Table
+                   [
+                     ( "gateway",
+                       T.Table
+                         ([
+                            ("name", T.String name);
+                            ("base_url", T.String (root ^ "/v1"));
+                            ( "model_catalog_url",
+                              T.String (root ^ "/v1/models") );
+                            ("usage_url", T.String (root ^ "/v1/usage/me"));
+                            ("wire_api", T.String "responses");
+                            ( "requires_openai_auth",
+                              T.Boolean requires_openai_auth );
+                            ("supports_websockets", T.Boolean false);
+                            ("supports_standalone_web_search", T.Boolean false);
+                          ]
+                         @ gateway_oauth_toml) );
+                   ] );
+             ])
+
+(* gateway::expand: the highest-priority enrollment wins; lower
+   non-enterprise layers lose provider selection/definition keys;
+   a separate config_server or model_providers.gateway anywhere
+   conflicts.  Returns layers with [gateway] removed and the
+   enrollment merged into its layer, plus the gateway source. *)
+let expand_gateway_layers layers =
+  let indexed = List.mapi (fun i layer -> (i, layer)) layers in
+  let enrollment =
+    List.fold_left
+      (fun acc (index, (layer, value)) ->
+        match (acc, T.get "gateway" value) with
+        | Error _ as e, _ -> e
+        | Ok _, None -> acc
+        | Ok _, Some gateway -> (
+            match gateway_into_requirements gateway with
+            | Error message ->
+                Error (Parse_error { layer_source = layer.source; message })
+            | Ok requirements -> Ok (Some (index, requirements, layer.source))))
+      (Ok None) indexed
+  in
+  match enrollment with
+  | Error _ as e -> e
+  | Ok None ->
+      Ok
+        ( List.map
+            (fun (layer, value) -> (layer, table_remove_key "gateway" value))
+            layers,
+          None )
+  | Ok (Some (enrollment_index, requirements, gateway_source)) ->
+      let rec go position acc = function
+        | [] -> Ok (List.rev acc)
+        | (layer, value) :: rest ->
+            let value =
+              if
+                position < enrollment_index
+                && not (is_enterprise_source layer.source)
+              then
+                value
+                |> table_remove_key "allowed_model_providers"
+                |> table_remove_key "model_provider"
+                |> table_remove_key "model_providers"
+              else value
+            in
+            let conflict =
+              if T.get "config_server" value <> None then
+                Some "config_server"
+              else if T.get_path [ "model_providers"; "gateway" ] value <> None
+              then Some "model_providers.gateway"
+              else None
+            in
+            (match conflict with
+            | Some field ->
+                Error
+                  (Conflict_error
+                     {
+                       field;
+                       existing_source = gateway_source;
+                       incoming_source = layer.source;
+                       message =
+                         Printf.sprintf
+                           "[gateway] supplies %s; remove the separate \
+                            requirement"
+                           field;
+                     })
+            | None ->
+                let value = table_remove_key "gateway" value in
+                let value =
+                  if position = enrollment_index then
+                    Codex_config_merge.merge_toml_values value requirements
+                  else value
+                in
+                go (position + 1) ((layer, value) :: acc) rest)
+      in
+      (match go 0 [] layers with
+      | Error _ as e -> e
+      | Ok layers -> Ok (layers, Some gateway_source))
+
+(* gateway::extend_mdm_allowlist + include_gateway, over the merged
+   table.  [layers] are the post-expansion layers low-to-high. *)
+let include_gateway_requirements ~bootstrap ~gateway_source ~layers merged =
+  match gateway_source with
+  | None -> Ok merged
+  | Some gateway_source ->
+      let string_list value =
+        match value with
+        | Some (T.Array xs) ->
+            Some
+              (List.filter_map (function T.String s -> Some s | _ -> None) xs)
+        | _ -> None
+      in
+      let allowed = string_list (T.get "allowed_model_providers" merged) in
+      let mdm_gateway =
+        match gateway_source with
+        | Mdm_managed_preferences _ -> true
+        | _ -> false
+      in
+      let allowed =
+        match (mdm_gateway, allowed) with
+        | true, Some allowed ->
+            (* only the highest enterprise layer extends the list *)
+            let server =
+              List.fold_left
+                (fun acc (layer, value) ->
+                  if is_enterprise_source layer.source then
+                    match string_list (T.get "allowed_model_providers" value) with
+                    | Some _ as found -> found
+                    | None -> acc
+                  else acc)
+                None layers
+            in
+            (match server with
+            | None -> Some allowed
+            | Some server ->
+                Some
+                  (allowed
+                  @ List.filter (fun id -> not (List.mem id allowed)) server))
+        | _ -> allowed
+      in
+      let manages_chatgpt_route =
+        match allowed with
+        | None -> false
+        | Some ids ->
+            List.exists
+              (fun id ->
+                id = "openai"
+                ||
+                match T.get_path [ "model_providers"; id ] merged with
+                | Some provider ->
+                    T.get "name" provider = Some (T.String "OpenAI")
+                    && (match T.get "base_url" provider with
+                       | None -> true
+                       | Some (T.String url) ->
+                           let trimmed =
+                             let rec strip s =
+                               if s <> "" && s.[String.length s - 1] = '/' then
+                                 strip (String.sub s 0 (String.length s - 1))
+                               else s
+                             in
+                             strip url
+                           in
+                           trimmed = "https://chatgpt.com/backend-api/codex"
+                       | _ -> false)
+                | None -> false)
+              ids
+      in
+      let merged =
+        if mdm_gateway && manages_chatgpt_route then
+          let chatgpt_source =
+            List.fold_left
+              (fun acc (layer, value) ->
+                if T.get "chatgpt_base_url" value <> None then
+                  Some layer.source
+                else acc)
+              None layers
+          in
+          if chatgpt_source <> None && chatgpt_source <> Some gateway_source
+          then table_remove_key "chatgpt_base_url" merged
+          else merged
+        else merged
+      in
+      let allowed =
+        "gateway"
+        :: List.filter (fun id -> id <> "gateway")
+             (Option.value allowed ~default:[])
+      in
+      if bootstrap then
+        Ok
+          (merged
+          |> table_set_key "allowed_model_providers"
+               (T.Array [ T.String "gateway" ])
+          |> table_set_key "model_provider" (T.String "gateway"))
+      else
+        let pin =
+          match T.get "model_provider" merged with
+          | Some (T.String pin) -> Some pin
+          | _ -> None
+        in
+        (match pin with
+        | Some pin when not (List.mem pin allowed) ->
+            let pin_source =
+              List.fold_left
+                (fun acc (layer, value) ->
+                  if T.get "model_provider" value <> None then
+                    Some layer.source
+                  else acc)
+                None layers
+              |> Option.value ~default:Unknown
+            in
+            Error
+              (Conflict_error
+                 {
+                   field = "model_provider";
+                   existing_source = gateway_source;
+                   incoming_source = pin_source;
+                   message =
+                     "model_provider must be gateway or listed in \
+                      allowed_model_providers";
+                 })
+        | _ ->
+            let merged =
+              table_set_key "allowed_model_providers"
+                (T.Array (List.map (fun id -> T.String id) allowed))
+                merged
+            in
+            if pin = None && List.length allowed = 1 then
+              Ok (table_set_key "model_provider" (T.String "gateway") merged)
+            else Ok merged)
+
+(* hooks::HookMergeState (Linux: managed_dir is the active field):
+   event groups append high-priority-first, an active managed-dir
+   conflict fails closed, the inactive windows dir is first-filled
+   (highest layer wins). *)
+let hook_event_names =
+  [
+    "pre_model_request"; "post_model_request"; "pre_tool_use";
+    "permission_request"; "post_tool_use"; "pre_compact"; "post_compact";
+    "session_start"; "session_end"; "user_prompt_submit"; "subagent_start";
+    "subagent_stop"; "stop"; "interrupt";
+  ]
+
+let compose_hooks_requirements layers merged =
+  let high_to_low = List.rev layers in
+  let result =
+    List.fold_left
+      (fun acc (layer, value) ->
+        match acc with
+        | Error _ as e -> e
+        | Ok (managed_dir, managed_source, windows_dir, events) -> (
+            match T.get "hooks" value with
+            | Some (T.Table _ as hooks) ->
+                let incoming_managed =
+                  match T.get "managed_dir" hooks with
+                  | Some (T.String s) -> Some s
+                  | _ -> None
+                in
+                let incoming_windows =
+                  match T.get "windows_managed_dir" hooks with
+                  | Some (T.String s) -> Some s
+                  | _ -> None
+                in
+                let incoming_events =
+                  List.filter_map
+                    (fun event ->
+                      match T.get event hooks with
+                      | Some (T.Array xs) when xs <> [] -> Some (event, xs)
+                      | _ -> None)
+                    hook_event_names
+                in
+                if
+                  incoming_managed = None && incoming_windows = None
+                  && incoming_events = []
+                then acc
+                else
+                  (match (managed_dir, incoming_managed) with
+                  | Some existing, Some incoming when existing <> incoming ->
+                      Error
+                        (Conflict_error
+                           {
+                             field = "hooks.managed_dir";
+                             existing_source =
+                               Option.value managed_source
+                                 ~default:layer.source;
+                             incoming_source = layer.source;
+                             message =
+                               Printf.sprintf "`%s` conflicts with `%s`"
+                                 existing incoming;
+                           })
+                  | _ ->
+                      let managed_dir, managed_source =
+                        match (managed_dir, incoming_managed) with
+                        | None, Some _ ->
+                            (incoming_managed, Some layer.source)
+                        | _ -> (managed_dir, managed_source)
+                      in
+                      let windows_dir =
+                        match windows_dir with
+                        | None -> incoming_windows
+                        | some -> some
+                      in
+                      let events =
+                        List.fold_left
+                          (fun events (event, xs) ->
+                            let existing =
+                              Option.value (List.assoc_opt event events)
+                                ~default:[]
+                            in
+                            (event, existing @ xs)
+                            :: List.filter (fun (e, _) -> e <> event) events)
+                          events incoming_events
+                      in
+                      Ok (managed_dir, managed_source, windows_dir, events))
+            | _ -> acc))
+      (Ok (None, None, None, []))
+      high_to_low
+  in
+  match result with
+  | Error _ as e -> e
+  | Ok (managed_dir, _, windows_dir, events) ->
+      if managed_dir = None && windows_dir = None && events = [] then
+        Ok (table_remove_key "hooks" merged)
+      else
+        let entries =
+          (match managed_dir with
+          | Some dir -> [ ("managed_dir", T.String dir) ]
+          | None -> [])
+          @ (match windows_dir with
+            | Some dir -> [ ("windows_managed_dir", T.String dir) ]
+            | None -> [])
+          @ List.filter_map
+              (fun event ->
+                match List.assoc_opt event events with
+                | Some xs -> Some (event, T.Array xs)
+                | None -> None)
+              hook_event_names
+        in
+        Ok (table_set_key "hooks" (T.Table entries) merged)
+
 (* Layers compose lowest precedence first, highest last; TOML merge
    policy matches config (scalar/list replace, tables recursive) via
    Codex_config_merge.  Domain exceptions transcribed: rules.prefix_rules
    and auto_review.required_on_models union high-priority-first,
    permissions.filesystem.deny_read union high-priority-first. *)
-let compose_requirements ~hostname layers =
+let compose_requirements ?(bootstrap = false) ~hostname layers =
   let parsed =
     List.fold_left
       (fun acc layer ->
@@ -2301,16 +3204,29 @@ let compose_requirements ~hostname layers =
                 Error
                   (Parse_error
                      { layer_source = layer.source; message = e.message })
-            | Ok value -> Ok (acc @ [ (layer, value) ])))
+            | Ok value -> (
+                match prepare_requirements_layer layer value with
+                | Error _ as e -> e
+                | Ok value -> Ok (acc @ [ (layer, value) ]))))
       (Ok []) layers
   in
   match parsed with
   | Error e -> Error e
   | Ok [] -> Ok None
-  | Ok layers ->
+  | Ok layers -> (
+      match expand_gateway_layers layers with
+      | Error _ as e -> e
+      | Ok (layers, gateway_source) ->
       let merged =
         List.fold_left
           (fun acc (_layer, value) ->
+            (* config_server is replaced as a whole: endpoint and
+               credentials must come from the same layer *)
+            let acc =
+              if T.get "config_server" value <> None then
+                table_remove_key "config_server" acc
+              else acc
+            in
             Codex_config_merge.merge_toml_values acc value)
           (T.Table []) layers
       in
@@ -2417,15 +3333,28 @@ let compose_requirements ~hostname layers =
                       (credential_permissions_to_toml credentials))
                   merged profile_credentials
               in
-              let source =
-                composite_source
-                  (List.rev (List.map (fun (l, _) -> l.source) layers))
-              in
-              match decode_requirements ~source merged with
-              | Ok req ->
-                  Ok (Some (apply_remote_sandbox_config req hostname))
-              | Error message ->
-                  Error (Composed_parse_error { message })))
+              (match compose_hooks_requirements layers merged with
+              | Error _ as e -> e
+              | Ok merged -> (
+                  match
+                    include_gateway_requirements ~bootstrap ~gateway_source
+                      ~layers merged
+                  with
+                  | Error _ as e -> e
+                  | Ok merged ->
+                      if merged = T.Table [] then Ok None
+                      else
+                        let source =
+                          composite_source
+                            (List.rev (List.map (fun (l, _) -> l.source) layers))
+                        in
+                        (match decode_requirements ~source merged with
+                        | Ok req ->
+                            Ok
+                              (Some
+                                 (apply_remote_sandbox_config req hostname))
+                        | Error message ->
+                            Error (Composed_parse_error { message })))))))
 
 (* ---------- exec policy requirements shape ---------- *)
 

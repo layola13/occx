@@ -455,6 +455,89 @@ STUB markers in semantic modules: 0.  Build sanity only (no
 tests run, per instruction): dune build -j 2 with a separate
 --build-dir occx/lib/config/codex_config.cma OK.
 
+## Depth pass 6 (2026-12-23, T1 config, transcription window)
+
+Requirements/cloud constraint evaluation, write-back fidelity,
+profile-v2 migration, project-trust, environment expansion, path
+normalization, error classification and schema corners:
+
+- Gateway enrollment (requirements_layers/gateway.rs, previously
+  untranscribed): highest-priority [gateway] expands into
+  config_server + model_providers.gateway (root/v1, catalog and
+  usage URLs, wire_api, requires_openai_auth, explicit-OAuth
+  gateway_oauth with delivery; discovery overrides stay on
+  config_server), validated_base_url with config_server->gateway
+  error renaming, reserved-name rejection (built-in auth names,
+  azure), provider validate(), lower non-enterprise layers lose
+  allowed_model_providers/model_provider/model_providers,
+  separate config_server/model_providers.gateway conflicts with
+  upstream wording, include_gateway (gateway first, bootstrap
+  truncation + pin, pin-not-allowed conflict, gateway-only pin),
+  MDM allowlist extension from the highest enterprise layer only,
+  MDM ChatGPT-route chatgpt_base_url drop.  Wired into
+  compose_requirements (?bootstrap for the config-server-less
+  composition); resolution-supplied OAuth (ConfigServerResolution)
+  is not an input yet.
+- Layer preparation (requirements_layers/layer.rs): gateway /
+  enterprise config_server / enterprise daemon_updates / OTel
+  headers-helper source guards and absolute-path check, cloud
+  auth stripping (allowed_login_methods, allowed_chatgpt_workspaces,
+  cli_auth_credentials_store, chatgpt_base_url), provider
+  auth.cwd resolution against the layer base (missing-base error
+  wording), sqlite_home/log_dir/model_catalog_json materialization,
+  feature_requirements -> features alias rename.  config_server
+  merges atomically (endpoint+credentials from one layer).
+  Empty composition returns None.
+- Hooks composition (requirements_layers/hooks.rs): event groups
+  append high-priority-first across all 14 events, active
+  managed_dir conflict fails closed with Conflict error shape,
+  windows_managed_dir first-filled.  Composition errors also map
+  to the redacted cloud-bundle message and InvalidData io kind
+  (stack.rs).
+- New codex_config_longtail.ml: config-path resolution at the
+  native boundary (config_path.rs + api_path_string.rs error
+  wording, home-relative suffix, Windows colon/mixed-separator/
+  bare-drive rejection, UNC host validation + lowercasing, drive
+  uppercasing, share-root trailing separator, glob-directory
+  checks, unused facts unvalidated, POSIX drive-shaped segment
+  literal), AbsolutePathBuf lexical normalization / home
+  expansion / device-path aliases / deserialization-base error
+  (utils/absolute-path; ${HOME} is NOT expanded and is rejected
+  where absolute is required), shell-environment policy
+  validation/conversion + populate_env/create_env_from_vars
+  (inherit core/all/none, default KEY/SECRET/TOKEN excludes,
+  wildmatch patterns, set/include_only order, thread id,
+  non-inheritable scrub, Windows PATHEXT), ProjectTrustLookup +
+  decision_for_dir + disabled-reason wording, profile-v2
+  migration plan (legacy conflict wording, settings extraction,
+  unknown-field rejection, selector/table removal with pruning)
+  and full validate_client_config (thread-store endpoint, legacy
+  profile, untrusted approval, tui presets) with io error kinds.
+- Shell-environment decode in Codex_config_types now enforces
+  filters/legacy mixing, include/exclude values and
+  case-insensitive duplicate filter patterns; get_active_project
+  gained the Windows convention variant (exact key, then smallest
+  case-insensitive candidate; cwd entry without trust level wins).
+- TOML write-back document fidelity: UTF-8 BOM, CRLF line
+  endings (inserted lines adopt CRLF) and missing final newline
+  survive set_value/remove_key/remove_table (and therefore the
+  ConfigEdit engine); unchanged edits return the original bytes.
+- Schema JSON: config_schema_json no longer appends a trailing
+  newline (serde_json::to_vec_pretty / checked-in fixture).
+
+Reuse: no ococ module linked (unix/str only); gateway validation
+reuses Codex_config_model_provider validate/validate_endpoint_url/
+uses_builtin_auth, composition reuses Codex_config_merge, profile
+migration reuses Codex_config_types field set + name validation.
+ococ has no gateway enrollment, config-path resolver, shell-env
+policy, trust lookup or profile migration to reuse.
+
+STUB markers in semantic modules: 0.  Build sanity only (no tests
+run, per instruction): dune build -j 2 with a separate
+--build-dir occx/lib/config/codex_config.cma and
+codex_config_test.exe OK.  Self-checks for the new semantics were
+added to codex_config_test.ml (compile-checked only).
+
 ## Remaining long tail (not STUB-registered in code)
 
 - Actual HTTP/OAuth/keyring/HTTP-2 sockets behind the injected
@@ -471,3 +554,11 @@ tests run, per instruction): dune build -j 2 with a separate
 - Thread proto: plain decode/encode drops unknown fields
   (prost semantics); preservation is via the *_with_unknown /
   *_preserved variants by design.
+- Gateway expansion does not yet take a ConfigServerResolution
+  (discovery-resolved OAuth reuse) or per-field Sourced
+  attribution; otel requirements still merge by regular TOML
+  merge in compose (exact/exporter-atomic merge is in
+  apply_requirements_to_config).  Config-path resolution is at
+  the native-string boundary, so URI-only facts (percent-encoded
+  separators, non-UTF-8 segments, opaque fallback spellings in
+  base/home facts) are not distinguishable there.

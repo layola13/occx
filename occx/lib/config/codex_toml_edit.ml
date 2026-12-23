@@ -66,6 +66,60 @@ let starts_with s prefix =
   let n = String.length prefix in
   String.length s >= n && String.sub s 0 n = prefix
 
+(* Document-style fidelity (toml_edit DocumentMut): a UTF-8 BOM,
+   CRLF line endings and a missing final newline survive an edit;
+   inserted lines adopt the document's line ending.  The line
+   engine below works on LF text without a BOM. *)
+let utf8_bom = "\xef\xbb\xbf"
+
+let strip_bom text =
+  if starts_with text utf8_bom then
+    (String.sub text 3 (String.length text - 3), true)
+  else (text, false)
+
+let document_uses_crlf text =
+  let rec go i crlf lf =
+    if i >= String.length text then crlf > 0 && crlf >= lf
+    else if text.[i] = '\n' then
+      if i > 0 && text.[i - 1] = '\r' then go (i + 1) (crlf + 1) lf
+      else go (i + 1) crlf (lf + 1)
+    else go (i + 1) crlf lf
+  in
+  go 0 0 0
+
+let to_crlf text =
+  let buf = Buffer.create (String.length text + 16) in
+  String.iteri
+    (fun i c ->
+      if c = '\n' && (i = 0 || text.[i - 1] <> '\r') then
+        Buffer.add_string buf "\r\n"
+      else Buffer.add_char buf c)
+    text;
+  Buffer.contents buf
+
+let preserve_document_style original edit =
+  let stripped, had_bom = strip_bom original in
+  let result, changed = edit stripped in
+  if not changed then (original, false)
+  else
+    let result =
+      if document_uses_crlf stripped then to_crlf result else result
+    in
+    let result =
+      if
+        stripped <> ""
+        && stripped.[String.length stripped - 1] <> '\n'
+        && result <> ""
+        && result.[String.length result - 1] = '\n'
+      then
+        let result = String.sub result 0 (String.length result - 1) in
+        if result <> "" && result.[String.length result - 1] = '\r' then
+          String.sub result 0 (String.length result - 1)
+        else result
+      else result
+    in
+    ((if had_bom then utf8_bom ^ result else result), true)
+
 (* Parse a table header line "[a.b.\"c d\"]" / "[[a.b]]" into its key
    path, ignoring a trailing comment.  None for non-header lines. *)
 let header_path line =
@@ -1175,7 +1229,7 @@ let rec replace_section_table text path entries =
    (upstream decor preservation).  Missing key in an existing section:
    append at the section end.  Missing section: append header + key at
    document end (implicit parents, as toml_edit). *)
-let rec set_value text path value =
+let rec set_value_unstyled text path value =
   match path with
   | [] -> (text, false)
   | _ -> (
@@ -1297,7 +1351,7 @@ and set_value_assignment text path value =
 (* Remove the assignment at [path]; also removes the section header if
    the section becomes empty and [prune_empty_section].  Returns
    (new_text, removed). *)
-let remove_key ?(prune_empty_section = false) text path =
+let remove_key_unstyled ?(prune_empty_section = false) text path =
   match path with
   | [] -> (text, false)
   | _ ->
@@ -1358,7 +1412,7 @@ let remove_key ?(prune_empty_section = false) text path =
 
 (* Remove a whole [table] section (header + body), plus any nested
    sub-sections.  Returns (new_text, removed). *)
-let remove_table text path =
+let remove_table_unstyled text path =
   let lines = split_lines text in
   let secs = sections lines in
   let is_prefix p =
@@ -1391,6 +1445,16 @@ let get_value text path =
   match T.parse text with
   | Ok doc -> T.get_path path doc
   | Error _ -> None
+
+let set_value text path value =
+  preserve_document_style text (fun text -> set_value_unstyled text path value)
+
+let remove_key ?(prune_empty_section = false) text path =
+  preserve_document_style text (fun text ->
+      remove_key_unstyled ~prune_empty_section text path)
+
+let remove_table text path =
+  preserve_document_style text (fun text -> remove_table_unstyled text path)
 
 (* ---------- file IO (upstream read_or_create + atomic write) ---------- *)
 

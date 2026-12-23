@@ -4448,8 +4448,10 @@ let config_schema () =
       ("definitions", Obj definitions);
     ]
 
+(* serde_json::to_vec_pretty: no trailing newline (the checked-in
+   core/config.schema.json fixture ends at the closing brace) *)
 let config_schema_json () =
-  json_to_string (canonicalize (config_schema ())) ^ "\n"
+  json_to_string (canonicalize (config_schema ()))
 
 (* write_config_schema (schema.rs) + config-schema main default path *)
 let write_config_schema path =
@@ -4544,8 +4546,8 @@ let default_out_path () =
 
 (* write_config_schema with the CLI's path resolution: explicit
    --out wins, otherwise default_out_path; the file content is
-   config_schema_json (canonicalized, pretty, trailing newline
-   from serde_json::to_vec_pretty + the fixture convention) *)
+   config_schema_json (canonicalized, pretty, no trailing
+   newline, as serde_json::to_vec_pretty) *)
 let run_write_config_schema argv =
   match parse_write_config_schema_args argv with
   | Error message -> Error message

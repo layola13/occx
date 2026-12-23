@@ -961,6 +961,46 @@ let decode root =
             let* experimental_use_profile =
               opt_bool t "experimental_use_profile"
             in
+            (* ShellEnvironmentPolicyToml Deserialize validation
+               (shell_environment_policy.rs), wording verbatim:
+               filters may not mix with the legacy arrays, filter
+               values are include/exclude, and filter patterns may
+               not repeat ignoring case (BTreeMap key order). *)
+            let* () =
+              match filters with
+              | None -> Ok ()
+              | Some filters ->
+                  if exclude <> None || include_only <> None then
+                    err [ "shell_environment_policy" ]
+                      "cannot mix `filters` with legacy `exclude` or \
+                       `include_only`"
+                  else
+                    let sorted =
+                      List.sort
+                        (fun (a, _) (b, _) -> String.compare a b)
+                        filters
+                    in
+                    let rec go seen = function
+                      | [] -> Ok ()
+                      | (pattern, value) :: rest ->
+                          if value <> "include" && value <> "exclude" then
+                            unknown_variant
+                              [
+                                "shell_environment_policy"; "filters"; pattern;
+                              ]
+                              value [ "include"; "exclude" ]
+                          else
+                            let folded = String.lowercase_ascii pattern in
+                            if List.mem folded seen then
+                              err [ "shell_environment_policy"; "filters" ]
+                                (Printf.sprintf
+                                   "duplicate shell environment filter `%s` \
+                                    ignoring case"
+                                   pattern)
+                            else go (folded :: seen) rest
+                    in
+                    go [] sorted
+            in
             Ok
               {
                 inherit_;
@@ -1066,17 +1106,33 @@ let resolved_sandbox_mode cfg ~active_project =
           Workspace_write
       | _ -> default_sandbox_mode)
 
-(* Project trust lookup (project_trust.rs): cwd keys before repo-root keys,
-   canonical spelling before original within each.  Canonicalization itself
-   is the caller's job (upstream: normalize_for_path_comparison). *)
-let get_active_project cfg ~cwd ~cwd_canonical ~repo_root ~repo_root_canonical =
+(* Project trust lookup (project_trust.rs ProjectTrustLookup +
+   get_active_project_for_lookup): cwd keys before repo-root keys,
+   canonical spelling before original within each (a missing or
+   equal canonical spelling adds no key).  Windows keys are matched
+   without ASCII case distinctions: the exact key wins first, then
+   the deterministically smallest candidate differing only in case.
+   POSIX keys are case-sensitive.  Canonicalization itself is the
+   caller's job (upstream: normalize_for_path_comparison).  A cwd
+   entry without a trust level still wins over repo-root entries. *)
+type trust_path_convention = Trust_posix | Trust_windows
+
+let get_active_project_for_convention convention cfg ~cwd ~cwd_canonical
+    ~repo_root ~repo_root_canonical =
+  let normalize key =
+    match convention with
+    | Trust_windows -> String.lowercase_ascii key
+    | Trust_posix -> key
+  in
   let keys =
     let add original canonical acc =
-      let acc =
+      let original = normalize original in
+      let canonical =
         match canonical with
-        | Some c when c <> original -> c :: acc
-        | _ -> acc
+        | Some c -> normalize c
+        | None -> original
       in
+      let acc = if canonical <> original then canonical :: acc else acc in
       original :: acc
     in
     let acc = add cwd cwd_canonical [] in
@@ -1092,6 +1148,20 @@ let get_active_project cfg ~cwd ~cwd_canonical ~repo_root ~repo_root_canonical =
     | k :: rest -> (
         match List.assoc_opt k cfg.projects with
         | Some p -> Some p
-        | None -> go rest)
+        | None -> (
+            let candidates =
+              List.filter
+                (fun (candidate, _) -> normalize candidate = k)
+                cfg.projects
+            in
+            match
+              List.sort (fun (a, _) (b, _) -> String.compare a b) candidates
+            with
+            | (_, p) :: _ -> Some p
+            | [] -> go rest))
   in
   go keys
+
+let get_active_project cfg ~cwd ~cwd_canonical ~repo_root ~repo_root_canonical =
+  get_active_project_for_convention Trust_posix cfg ~cwd ~cwd_canonical
+    ~repo_root ~repo_root_canonical

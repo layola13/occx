@@ -21,7 +21,8 @@
   codex_config_state
   codex_config_thread
   codex_config_injection
-  codex_config_schema)
+  codex_config_schema
+  codex_config_longtail)
  (libraries unix str))
 
 (test
