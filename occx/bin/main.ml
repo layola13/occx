@@ -102,7 +102,7 @@ let read_stdin_all () =
    streaming Responses round over sqrequest.  --json emits the
    upstream exec JSONL events; plain mode prints the final agent
    message.  Tools/rollout land in steps 3-4. *)
-let run_exec (m : Clap.matches) =
+let run_exec ?resume_id (m : Clap.matches) =
   let result = load_config m in
   let home =
     match Codex_home.find_codex_home () with
@@ -123,9 +123,49 @@ let run_exec (m : Clap.matches) =
       flush stdout
     end
   in
-  let thread_id =
-    Codex_integration.Protocol_ids.Thread_id.to_string
-      (Codex_integration.Protocol_ids.Thread_id.new_id ())
+  let cwd =
+    match Clap.get_one m "cwd" with
+    | Some dir -> dir
+    | None -> Sys.getcwd ()
+  in
+  let ephemeral = Clap.get_flag m "ephemeral" in
+  let resumed =
+    match resume_id with
+    | None -> None
+    | Some id ->
+        let path =
+          if id = "--last" then
+            Codex_session.latest_rollout ~codex_home:home
+          else Codex_session.find_rollout ~codex_home:home ~thread_id:id
+        in
+        (match path with
+        | None -> fatal ("no rollout found for session " ^ id)
+        | Some path -> (
+            match Codex_session.resume ~codex_home:home ~path with
+            | Ok r -> Some r
+            | Error e -> fatal e))
+  in
+  let thread_id, session, prior_input =
+    match resumed with
+    | Some r ->
+        (r.Codex_session.session.thread_id, r.session, r.input)
+    | None ->
+        let thread_id =
+          Codex_integration.Protocol_ids.Thread_id.to_string
+            (Codex_integration.Protocol_ids.Thread_id.new_id ())
+        in
+        let session =
+          match
+            Codex_session.create ~codex_home:home ~thread_id ~cwd
+              ~model_provider:
+                (Option.value result.Loader.config.model_provider
+                   ~default:"openai")
+              ~ephemeral
+          with
+          | Ok s -> s
+          | Error e -> fatal e
+        in
+        (thread_id, session, [])
   in
   emit (Events.Thread_started { thread_id });
   emit Events.Turn_started;
@@ -134,14 +174,14 @@ let run_exec (m : Clap.matches) =
       emit (Events.Turn_failed { error = { Events.message = err } });
       fatal err
   | Ok target -> (
-      let input =
-        [ Codex_turn.Resp.user_message prompt ]
-      in
-      let cwd =
-        match Clap.get_one m "cwd" with
-        | Some dir -> dir
-        | None -> Sys.getcwd ()
-      in
+      let user_item = Codex_turn.Resp.user_message prompt in
+      let input = prior_input @ [ user_item ] in
+      (match Codex_session.record_user_prompt session prompt with
+      | Ok () -> ()
+      | Error e -> prerr_endline ("rollout: " ^ e));
+      (match Codex_session.record_response_items session [ user_item ] with
+      | Ok () -> ()
+      | Error e -> prerr_endline ("rollout: " ^ e));
       let item_counter = ref 0 in
       let registry =
         Codex_tools_runtime.create_registry
@@ -183,6 +223,18 @@ let run_exec (m : Clap.matches) =
           emit (Events.Turn_failed { error = { Events.message = err } });
           fatal err
       | Ok turn ->
+          (match
+             Codex_session.record_response_items session
+               turn.Codex_turn.output_items
+           with
+          | Ok () -> ()
+          | Error e -> prerr_endline ("rollout: " ^ e));
+          (match
+             Codex_session.record_agent_message session
+               turn.Codex_turn.text
+           with
+          | Ok () -> ()
+          | Error e -> prerr_endline ("rollout: " ^ e));
           incr item_counter;
           let item : Events.thread_item =
             {
@@ -212,6 +264,15 @@ let dispatch (m : Clap.matches) =
   match m.Clap.command_path with
   | [ "codex"; "completion" ] -> run_completion m
   | [ "codex"; "exec" ] -> run_exec m
+  | [ "codex"; "exec"; "resume" ] ->
+      let id =
+        if Clap.get_flag m "last" then "--last"
+        else
+          match Clap.get_positional m "session_id" with
+          | Some id -> id
+          | None -> "--last"
+      in
+      run_exec ~resume_id:id m
   | path ->
       let result = load_config m in
       let what =

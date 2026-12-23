@@ -120,7 +120,12 @@ provider, tools, sandbox, tui, appserver.
 
 - Sandbox execution layer deferred: exec_command runs directly,
   no bwrap/seccomp containment, regardless of sandbox_mode.
-  Transcribed sandbox modules stay in tree for the later layer.
+  SUPERSEDED same day by user decision: sandbox is done 1:1
+  (bwrap mount planner, seccomp installation,
+  PR_SET_NO_NEW_PRIVS, workspace-write/read-only tiers,
+  .git/.codex protection, network off by default) by the
+  8-track full-transcription effort; until that lands the
+  direct-run behaviour above is the current known deviation.
 - Permission gate is a hybrid: opencode popup interaction
   (ococ lib/permission.ml Allow/Deny/Ask ruleset, last-match,
   wildcard patterns, Once/Always/Reject) with codex approval

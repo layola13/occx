@@ -208,6 +208,71 @@ wire_api = "responses"
 EOF2
   python3 occx/conformance/pty_approval.py "$BIN" "$tmp/home" "$tmp/work" "$SQREQ" \
     || fail=1
+
+  # vertical slice step 4: rollout persistence + resume.  The mock
+  # rounds above wrote sessions/rollout-*.jsonl; resume --last
+  # replays prior response items into the next request.
+  rollout_file=$(find "$tmp/home/sessions" -name 'rollout-*.jsonl' | sort | tail -1)
+  if [ -n "$rollout_file" ] \
+      && grep -q '"type":"session_meta"' "$rollout_file" \
+      && grep -q '"type":"response_item"' "$rollout_file" \
+      && grep -q '"type":"event_msg"' "$rollout_file" \
+      && [ -f "$tmp/home/history.jsonl" ]; then
+    echo "ok - rollout written (session_meta/response_item/event_msg/history)"
+  else
+    echo "FAIL - rollout written"; find "$tmp/home" -type f; fail=1
+  fi
+  # restore mock provider config (pty section overwrote approval)
+  kill $mock_pid 2>/dev/null || true
+  rm -f "$tmp/capture4.jsonl" "$tmp/port4"
+  python3 occx/conformance/mock_responses.py \
+    "$FIX/sse/responses-hi.sse" "$tmp/capture4.jsonl" > "$tmp/port4" &
+  mock_pid=$!
+  for i in 1 2 3 4 5 6 7 8 9 10; do [ -s "$tmp/port4" ] && break; sleep 0.3; done
+  port=$(cat "$tmp/port4")
+  cat > "$tmp/home/config.toml" <<EOF2
+model = "gpt-mock"
+model_provider = "mock"
+[model_providers.mock]
+name = "Mock"
+base_url = "http://127.0.0.1:$port/v1"
+env_key = "OCCX_MOCK_KEY"
+wire_api = "responses"
+EOF2
+  printf 'again\n' | CODEX_HOME="$tmp/home" OCCX_MOCK_KEY=test-key OCCX_SQREQUEST_PATH="$SQREQ" \
+      "$BIN" exec resume --last - >"$tmp/out" 2>"$tmp/err"
+  if [ $? -eq 0 ]; then
+    grep -qx "Hello from mock" "$tmp/out" \
+      && echo "ok - exec resume --last" \
+      || { echo "FAIL - exec resume"; cat "$tmp/out" "$tmp/err"; fail=1; }
+  else
+    echo "FAIL - exec resume exit"; cat "$tmp/out" "$tmp/err"; fail=1
+  fi
+  python3 - "$tmp/capture4.jsonl" <<'PYEOF' && echo "ok - resume replays prior items" || { echo "FAIL - resume replay"; cat "$tmp/capture4.jsonl"; fail=1; }
+import json, sys
+cap = json.loads(open(sys.argv[1]).readline())
+items = cap["body"]["input"]
+texts = [c.get("text") for i in items for c in i.get("content", [])]
+assert "again" in texts and len(items) >= 3, items
+PYEOF
+  # old HOME / old session: legacy rollout without ordinal, with
+  # an unknown future item type, resumes without choking
+  mkdir -p "$tmp/oldhome/sessions/2025/01/02"
+  old_id="01900000-0000-7000-8000-000000000001"
+  cat > "$tmp/oldhome/sessions/2025/01/02/rollout-2025-01-02T03-04-05-$old_id.jsonl" <<EOF2
+{"timestamp":"2025-01-02T03:04:05.000Z","type":"session_meta","payload":{"session_id":"$old_id","id":"$old_id","timestamp":"2025-01-02T03:04:05.000Z","cwd":"$tmp/work","originator":"codex_cli_rs","cli_version":"0.1.0","source":"cli","model_provider":"mock"}}
+{"timestamp":"2025-01-02T03:04:06.000Z","type":"future_unknown_item","payload":{"x":1}}
+{"timestamp":"2025-01-02T03:04:07.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"old prompt"}]}}
+EOF2
+  cp "$tmp/home/config.toml" "$tmp/oldhome/config.toml"
+  if CODEX_HOME="$tmp/oldhome" OCCX_MOCK_KEY=test-key OCCX_SQREQUEST_PATH="$SQREQ" \
+      "$BIN" exec resume "$old_id" "continue old" >"$tmp/out" 2>"$tmp/err"; then
+    grep -qx "Hello from mock" "$tmp/out" \
+      && echo "ok - old HOME legacy rollout resume" \
+      || { echo "FAIL - old rollout resume"; cat "$tmp/out" "$tmp/err"; fail=1; }
+  else
+    echo "FAIL - old rollout resume exit"; cat "$tmp/out" "$tmp/err"; fail=1
+  fi
   kill $mock_pid 2>/dev/null || true
 else
   echo "skip - mock SSE round (no sqrequest binary found)"
