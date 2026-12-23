@@ -2584,6 +2584,100 @@ internals (external crate, boundary transcribed), live
 registration and all online behaviour unverified per hard
 instruction.
 
+## Twenty-third pass (2026-12-23, round-21 dispatch long tail)
+
+New modules codex_provider_r21.ml (874 lines) +
+codex_provider_r21b.ml (1,051 lines) + codex_provider_r21c.ml
+(323 lines) + dune registration; all new files <= 2000
+lines, pre-existing over-cap files untouched. No network/
+login/dialogue verification per hard instruction; build
+sanity `dune build -j 2 occx/lib/provider/` passed (TMPDIR
+redirected under ~/.cache); precision corners X registered
+as 28 checks in codex_provider_r21c (not executed this
+round). STUB markers 0. Reuse: BLAKE3 engine carried in the
+cli track's codex_cli_live_primitives shape (copy-style, no
+library link), Codex_json wire shapes and sort_all_objects
+key encoding, Codex_util UTF-8/SHA-1 executed, provider-info
+OSS ids and r18 OSS default models executed; sqrequest
+engine unchanged behind the verdict records. Embedded
+upstream constants copied 1:1 (SQL, limits, wording, preset
+table, env names); no credential values in this round's
+sources.
+
+- Agent graph store (agent-graph-store lib/types/error/store/
+  local + state threads SQL + migration 0021): edge status
+  snake_case serde, error Display pair, trait contract as a
+  record (stable ordering, one parent per child, missing-child
+  set-status no-op, per-edge descendant filter), executed
+  in-memory store with exact SQL semantics (ON CONFLICT(child)
+  replace, ORDER BY child, recursive BFS depth-then-id, no
+  visited set), verbatim upsert/set-status/insert-if-absent/
+  children/descendants SQL with bind order and busy-retry
+  flags, status to_state mapping, Debug shape.
+- Model-facing IDs (utils/model-facing-id lib/environment/
+  bindings): salt + shuffled decimal pools (000-999,
+  001000-999999, final pool to u64::MAX, wrap log wording),
+  four-round Feistel + BLAKE3 cycle-walking with the 17-byte
+  snapshot-format input, derived-seed XOF, padded digits in
+  groups of three, snapshot/restore/id_at with version and
+  salt errors, RegisteredEnvironmentId transparent serde,
+  ModelEnvironmentId env prefix with canonical-parse gate
+  (upper-case prefix accepted, leading zeros/'+' refused),
+  ModelIdKey sorted-object JSON encoding, ModelIdMap
+  lookup/get_or_assign (seed only on first namespace write,
+  insertion-order ordinals).
+- JSON equality / TOML (utils/json-equality, json-to-toml):
+  span index over container brackets (MAX_DEPTH 64, outer span
+  kept), members/take_key/take_value cursor walk, common-prefix
+  field walk with divergence lookup consuming each field once
+  and refusing ambiguous repeats, string escape comparison,
+  decimal_parts sign/digits/exponent with zero-sign retention
+  and checked exponent arithmetic; json_to_toml null->empty
+  string, i64-then-f64-then-string numbers, recursive
+  array/table.
+- Cached str / head-tail buffer (utils/cached-str,
+  head-tail-buffer): inline-vs-interned storage with shared
+  long strings, plain-string wire/Debug/Display/TS delegation;
+  50/50 head/tail budgets, fill_head/push_tail omission
+  accounting, omission marker wording, push_buffer summary
+  preservation incl. full-tail displacement.
+- Fuzzy match / approval presets / elapsed
+  (utils/fuzzy-match, approval-presets, elapsed):
+  subsequence matcher with original-index mapping through
+  lowercase expansions, window score with -100 prefix bonus,
+  empty-needle i32::MAX, simple-fold-then-lowercase corners
+  (ß no ss expansion, İ expansion, final sigma, long s);
+  three builtin presets verbatim (ids/labels/descriptions,
+  approval pairing, built-in profile ids) and extends-gated
+  profile resolution; duration formatting boundaries
+  (ms / two-decimal seconds incl. 59.999s -> 60.00s / m ss).
+- Cache / OSS (utils/cache, oss): LRU promotion/eviction/
+  previous-value semantics, BlockingLruCache runtime gate
+  (outside-runtime no-ops per operation, with_mut on a fresh
+  unbounded cache, try_with_capacity zero refusal),
+  get_or_init OnceLock sharing with eviction re-init note,
+  sha1_digest via Codex_util; OSS default-model dispatch and
+  ensure-ready plan with the upstream error-kind asymmetry
+  (Ollama base_url errors unwrapped, LM Studio wrapped as
+  Other, unknown provider noop).
+- Crate goldens registry extension measured at 52baeae:
+  agent-graph-store, utils/{model-facing-id,json-equality,
+  json-to-toml,cached-str,head-tail-buffer,fuzzy-match,
+  approval-presets,elapsed,cache,oss} (22 .rs, 2,579 lines,
+  0 .snap); differing goldens never auto-accepted.
+
+Remaining long tail: integrator adoption of the root plans
+in bin/main (checklists supplied; root files integrator-
+owned), SQLite execution behind the graph-store SQL verdicts,
+full Unicode fold/lowercase tables behind fuzzy-match (ranges
+upstream tests exercise transcribed), string_cache atom
+internals behind cached-str, tokio runtime detection behind
+the cache gate, sqrequest engine speaking the four
+capabilities, OTLP/cloud protobuf byte-exact differential vs
+the external SDKs, statsig SDK internals (external crate,
+boundary transcribed), live registration and all online
+behaviour unverified per hard instruction.
+
 ## Differential scan registry (provider; register only, do not execute)
 
 Prepared for the differential loop after the hard instruction
@@ -2694,6 +2788,19 @@ entries below note surface-specific deviations on top of that.
 | 87 | Codex home instructions provider | codex-home/src/instructions/mod.rs, utils/home-dir/src/lib.rs | codex_provider_r20b | state compare (temp home, file bytes) | canonicalization symlinks |
 | 88 | Build info / redacted string / rustls gate | build-info/src/lib.rs, utils/redacted-string/src/lib.rs, utils/rustls-provider/src/lib.rs | codex_provider_r20b | golden diff (fixed inputs) | build target stamp |
 | 89 | Crate goldens (r20 crates) | message-board-mcp/app-server-remote-client/codex-home/build-info/utils tests | codex_provider_r20c registry | golden diff | 0 .snap; never auto-accept |
+| 90 | Agent graph store edges/descendants | agent-graph-store/src/*, state threads.rs | codex_provider_r21 | state compare (temp sqlite) | cycle recursion upstream-identical |
+| 91 | Model-facing ID sequence | utils/model-facing-id/src/lib.rs | codex_provider_r21 | golden diff (fixed seed/salt) | none known |
+| 92 | Model ID bindings/env parse | utils/model-facing-id/src/{bindings,environment}.rs | codex_provider_r21 | state compare (scripted assigns) | none known |
+| 93 | JSON equality comparison | utils/json-equality/src/lib.rs | codex_provider_r21b | golden diff (raw fixtures) | repeated-key decline cases |
+| 94 | JSON to TOML conversion | utils/json-to-toml/src/lib.rs | codex_provider_r21b | golden diff | u64-above-i64 float rounding |
+| 95 | Cached str interning | utils/cached-str/src/lib.rs | codex_provider_r21b | state compare (pointer sharing) | inline threshold engine-bound |
+| 96 | Head-tail buffer summaries | utils/head-tail-buffer/src/lib.rs | codex_provider_r21b | golden diff (scripted chunks) | none known |
+| 97 | Fuzzy match indices/scores | utils/fuzzy-match/src/lib.rs | codex_provider_r21b | golden diff (unicode fixtures) | full fold tables engine-bound |
+| 98 | Approval presets table | utils/approval-presets/src/lib.rs | codex_provider_r21b | golden diff | profile bodies protocol-track |
+| 99 | Elapsed formatting | utils/elapsed/src/lib.rs | codex_provider_r21b | golden diff | none known |
+| 100 | Blocking LRU cache gate | utils/cache/src/lib.rs | codex_provider_r21b | state compare (runtime on/off) | tokio block_in_place timing |
+| 101 | OSS ready dispatch | utils/oss/src/lib.rs | codex_provider_r21b | request bytes (mock lmstudio/ollama) | error-kind asymmetry pinned |
+| 102 | Crate goldens (r21 crates) | agent-graph-store/utils tests | codex_provider_r21c registry | golden diff | 0 .snap; never auto-accept |
 
 Scan order suggestion for the loop: request-bytes surfaces
 first (1, 7, 8, 14, 15), then mock SSE replay (2, 3, 36),
