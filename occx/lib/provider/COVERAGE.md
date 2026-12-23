@@ -2208,6 +2208,171 @@ executing only in their engines/helpers/OSes, live
 registration and all online behaviour unverified per hard
 instruction.
 
+## Twentieth pass (2026-12-23, round-18 dispatch long tail)
+
+New modules codex_provider_r18.ml (1,709 lines) +
+codex_provider_r18b.ml (1,775 lines) + codex_provider_r18c.ml
+(683 lines) + dune registration; all new files rechecked
+<= 2000 lines, pre-existing over-cap files untouched. No
+network/login/dialogue verification per hard instruction;
+only `dune build -j 2 --build-dir ~/.cache/occx-provider-r18
+occx/lib/provider/` sanity (passed; TMPDIR redirected under
+~/.cache) plus an offline precision-report run (42 checks,
+0 failures). STUB markers 0. Reuse: sqrequest engine 100%
+via Codex_transport / Codex_root_wiring / Codex_longtail
+senders unchanged; Codex_json, Codex_util SHA-256/base64url/
+UTF-8/status display, r17b HMAC-SHA256, Codex_crypto25519
+Ed25519 sign, Codex_agent_identity SSH public-key encoding
+executed, r12-r17 precision surfaces aggregated in r18_stack.
+Embedded upstream constants copied 1:1 (endpoints, header
+names, wording, limits, algorithm/namespace strings); no
+credential values in this round's sources beyond names.
+
+- LM Studio local provider body (lmstudio lib/client):
+  default OSS model, 5s connect-only timeout + Other route
+  class, check_server verdict split (transport collapse vs
+  status prefix), load_model request body/headers/verdicts,
+  fetch_models InvalidData arms + id filter_map, find_lms
+  PATH-then-home fallback (unix/windows, empty-home shape),
+  download command plan (stdout inherit, stderr null, signal
+  code -1), ensure_oss_ready action order (fatal connect,
+  warn-only fetch, fatal download, spawned warn-only load).
+- Ollama local provider body (ollama lib/client/url/
+  line_buffer/parser/pull): default model, connection error
+  wording, legacy custom-CA fallback flag, /v1 host-root
+  rules (repeated /v1 stripping), probe endpoint split +
+  route-error surfacing vs collapse, fetch_models
+  non-success/missing = empty, fetch_version trim + repeated
+  v-strip + unparsable = None, semver parse/order (prerelease
+  ranking, strict numerics), 0.13.4 responses gate with 0.0.0
+  dev exemption, ensure_oss_ready plan, LineBuffer scanned-
+  prefix semantics, pull event parser (status/success double
+  emission preserved, u64-only progress), pull stream state
+  machine (silent line skips, error-then-end, second Success,
+  partial-line drop, transport-error end), pull_with_reporter
+  verdicts, CLI/TUI progress reporter rendering (manifest
+  swallow, per-digest sums, header once, speed floor/padding).
+- Websocket auth body (websocket-auth lib): clap flag table,
+  try_into_settings cross-mode bails in order, issuer/
+  audience normalization, absolute-path and 64-hex digest
+  args, trimmed-secret loading + 32-byte signed-secret floor,
+  policy load-once + i64 skew gate, non-loopback
+  unauthenticated gate, bearer extraction shape rules,
+  capability digest constant-time compare, HS256 JWT decode
+  executed (alg pin, HMAC verify, exp required, aud
+  single/multiple) with manual claim validation order
+  (exp/nbf saturating boundaries, issuer, audience) and
+  verbatim 401 messages, redacted Debug shapes.
+- Websocket client body (websocket-client lib/dialer):
+  policy-denial recovery rule, TLS mode construction arms,
+  nodelay/account-binding carry-over, loopback destination
+  test + direct gate wording, connect order (URL parse,
+  permit, cookie inject-if-absent, route, suppressed-tracing
+  dial, cookie store on Ok/Http only, routing affinity),
+  connection read/write revocation state machine (terminated
+  latch, start_send permit-only check, close-on-dropped Ok),
+  proxy route arms incl. Windows plain-http shortcut and
+  UnsupportedProxyScheme-only env fallback, ProxyEndpoint
+  parse (https port capture before scheme rewrite, redacted
+  invalid config), proxy TLS plan + Windows 407 curl retry
+  gate, host/port/host_port rules, loopback-after-DNS filter,
+  happy-eyeballs family interleave + 250ms/failure attempt
+  machine + last-error surfacing.
+- Network policy types (network-policy-types lib):
+  EnvironmentNetworkPolicy camelCase serde shape with skip
+  rules, domain permission precedence None<Allow<Deny,
+  effective entries first-seen order, BTreeMap-sorted wire,
+  unix-socket flatten + allow-key validity, decision/source
+  spellings, CredentialProviderConfig deny-unknown-fields +
+  defaults/skip rules, credential auth methods.
+- Turn milestones (turn-milestones lib): candidate/source/
+  observation shapes, one-shot watch latch (claim does not
+  re-check predicate), registration take-once, pending-only
+  watch exposure, synchronous deliver.
+- Runtime agent instance live registration
+  (runtime-agent-instance bootstrap/registration/runtime/
+  binding/manager/auth/installation_id/actor): actor/host
+  authorization wire shapes (tagged, flattened selection),
+  role/metadata/request field order, ActorInfo tagged decode
+  (required-nullable project_id), registration endpoint gate
+  (https or loopback http, no credentials/query/fragment),
+  64KiB request/response bounds, Idempotency-Key + 30s +
+  no-redirect/no-logging pool shape, error taxonomy +
+  error-code table with unknown collapse, Ed25519 pending
+  registration + SSH public key, assertion JWS executed
+  (protected/payload shapes, outer version, 8192 cap,
+  pre-epoch clock), installation_id lock/reuse/rewrite
+  verdicts + 0o644 repair, registration target resolution
+  (production/staging URLs, lazy), actor authorization kind
+  mapping + selection gate order, cached-runtime
+  invalidation (org always, project only when not Ready),
+  Denied-only-on-403 stickiness, late-response Changed
+  discard, 401-only recovery loop + refresh error mapping,
+  source binding rules, manager bind/bind_api_key identity
+  keys, for_codex metadata, dual/assertion-only header
+  application with runtime-owned header removal, telemetry
+  shape, factory binding gate, AuthError transient/build
+  classification.
+- User verification (user-verification credential/error/
+  guard/key_namespace/lifecycle_lock/native_operation/
+  unsupported/platform_macos): error taxonomy + Display
+  prefixes, key info encoding (algorithm string, SPKI DER,
+  hashed credential id), proof redacted Debug, hashed
+  namespace label, guard activity-cancel permanence,
+  lifecycle lock path/timeout/poll verdicts, native wait
+  cancel-and-drain, unsupported-platform arms, macOS status
+  composition, verify shape bounds + reason composition +
+  operation order, delete not-found idempotence, key
+  protection attribute table (no access-control compare),
+  native error classify table, diagnostic domain sanitize.
+- Remote message board client (agent-message-board-client
+  protocol/client/notifications): access-token bounds/
+  alphabet/redacted Debug, operation method table + Call
+  envelope, per-operation timestamp policy, endpoint
+  validation + board path append, board call shapes/timeouts,
+  unsupported upsert/append wordings, decode bounds +
+  permission-denied re-parse + 5xx transport split,
+  notification readiness deadline/verdicts, SSE frame byte
+  counter (CR deferral, blank-line reset, 512KiB cap),
+  notification skip kinds in check order (150-char preview),
+  lifecycle install/retry/remove plan.
+- Backend OpenAPI models (codex-backend-openapi-models
+  models): 45 structs / 172 fields registry with wire name,
+  Rust type spelling and presence regime (required /
+  skip-none / double-option), 2 enums / 34 variants with
+  unknown catch-all, PlanType guest default, double-option
+  absent-vs-null decode/encode executed, required-Option vs
+  skip-none decode split, unknown-fields ignored, rate-limit
+  payload arm reading.
+- Crate goldens registry extension measured at 52baeae:
+  lmstudio/ollama/websocket-auth/websocket-client/
+  network-policy-types/turn-milestones/runtime-agent-instance/
+  user-verification/agent-message-board-client/
+  codex-backend-openapi-models (81 .rs, 18 test files,
+  11,346 lines, 0 .snap); differing goldens never
+  auto-accepted.
+- Precision corners VII: 42 checks (lmstudio verdicts/plan,
+  ollama url/version/pull double-success/reporter, ws-auth
+  bails/digest/capability/JWT boundary, ws-client loopback/
+  proxy port/happy-eyeballs, domain precedence, credential
+  deny-unknown, milestone claim, runtime endpoint/envelope/
+  assertion/cache/denied/installation-id, uv namespace/guard/
+  classify/status, board token/decode/skip/SSE counter,
+  openapi counts/double-option/unknown plan, goldens, root
+  trace); precision_r18_report aggregates, r18_stack binds
+  r12-r18.
+
+Remaining long tail: integrator adoption of the root plans in
+bin/main (checklists supplied; root files integrator-owned),
+sqrequest engine speaking the four capabilities, zstd
+sequence+Huffman activation after differential testing
+resumes, OTLP/cloud protobuf byte-exact differential vs the
+external SDKs, statsig SDK internals (external crate, boundary
+transcribed), QUIC/HTTP3 and native media/platform stacks
+executing only in their engines/helpers/OSes, macOS Secure
+Enclave/LocalAuthentication execution, live registration and
+all online behaviour unverified per hard instruction.
+
 ## Differential scan registry (provider; register only, do not execute)
 
 Prepared for the differential loop after the hard instruction
@@ -2275,6 +2440,24 @@ entries below note surface-specific deviations on top of that.
 | 46 | Gateway discovery | login gateway discovery | codex_gateway_discovery | request bytes (mock) | none known |
 | 47 | Remote control pairing/session | remote-control path | codex_remote_control | state compare (mock) | none known |
 | 48 | Crate goldens (all provider-adjacent) | */src/*_tests.rs, *.snap | codex_provider_r12-r17c registries | golden diff | 0 .snap in r17 crates; never auto-accept |
+
+| 49 | LM Studio OSS ready flow | lmstudio/src/{lib,client}.rs | codex_provider_r18 | request bytes (local mock) + state compare | lms CLI download excluded |
+| 50 | Ollama probe/models/version | ollama/src/{lib,client,url}.rs | codex_provider_r18 | request bytes (local mock) | semver prerelease spelling |
+| 51 | Ollama pull NDJSON stream | ollama/src/{client,parser,pull,line_buffer}.rs | codex_provider_r18 | mock SSE/NDJSON replay | double Success emission is upstream behaviour |
+| 52 | Websocket auth upgrade gate | websocket-auth/src/lib.rs | codex_provider_r18 | state compare (fixed clock/secret) | JWT library error collapse |
+| 53 | Websocket client proxy dial | websocket-client/src/{lib,dialer}.rs | codex_provider_r18 | request bytes (local mock + CONNECT) | TLS fingerprint is sqrequest surface; Windows 407 arm untestable in VM |
+| 54 | Happy-eyeballs address race | websocket-client/src/dialer.rs | codex_provider_r18 | state compare (mock dialers, fixed clock) | timing sampled |
+| 55 | Network policy types serde | network-policy-types/src/lib.rs | codex_provider_r18b | golden diff (serde fixtures) | proxy enforcement is sandbox track |
+| 56 | Turn milestone watches | turn-milestones/src/lib.rs | codex_provider_r18b | state compare | predicate timing races sampled |
+| 57 | Runtime registration request/response | runtime-agent-instance/src/{bootstrap,registration}.rs | codex_provider_r18b | request bytes (mock register endpoint) | idempotency/seed volatile, masked |
+| 58 | Runtime assertion headers | runtime-agent-instance/src/{runtime,auth}.rs | codex_provider_r18b | request bytes (fixed seed/clock) | assertion id volatile |
+| 59 | Runtime binding cache/recovery | runtime-agent-instance/src/{binding,manager}.rs | codex_provider_r18b | state compare (mock 401/403) | refresh is login-track surface |
+| 60 | Installation id file | runtime-agent-instance/src/installation_id.rs | codex_provider_r18b | state compare (temp home, file bytes+mode) | lock contention sampled |
+| 61 | User verification status/guard | user-verification/src/{lib,guard,unsupported}.rs | codex_provider_r18b | state compare | macOS provider excluded |
+| 62 | User verification key encoding | user-verification/src/{credential,key_namespace}.rs | codex_provider_r18b | golden diff (fixed P-256 points) | compressed-point expansion |
+| 63 | Message board calls | agent-message-board-client/src/{protocol,client}.rs | codex_provider_r18b | request bytes (mock board service) | timestamp clock injected |
+| 64 | Message board notifications SSE | agent-message-board-client/src/{client,notifications}.rs | codex_provider_r18b | mock SSE replay | preview bound in chars |
+| 65 | Backend OpenAPI models decode | codex-backend-openapi-models/src/models/*.rs | codex_provider_r18c | golden diff (recorded payloads) | generated models drift with backend schema |
 
 Scan order suggestion for the loop: request-bytes surfaces
 first (1, 7, 8, 14, 15), then mock SSE replay (2, 3, 36),
