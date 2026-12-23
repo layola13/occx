@@ -8,13 +8,20 @@ module R = Codex_appserver.Codex_rpc
 module M = Codex_appserver.Codex_methods
 module S = Codex_appserver.Codex_server
 module Mcp = Codex_appserver.Codex_mcp
+module Proc = Codex_appserver.Codex_processors
+module Inv = Codex_appserver.Codex_inventory
+module Surf = Codex_appserver.Codex_protocol_surface
+module Mcp_client = Codex_appserver.Codex_mcp_client
+module Transport = Codex_appserver.Codex_transport
+module Store = Codex_appserver.Codex_thread_store
 
 let failures = ref 0
 let checks = ref 0
 
 let check name condition =
   incr checks;
-  if condition then Printf.printf "ok - %s\n" name
+  flush stdout;
+  if condition then Printf.printf "ok - %s\n%!" name
   else begin
     incr failures;
     Printf.printf "FAIL - %s\n" name
@@ -134,12 +141,12 @@ let () =
   | _ -> check "experimental single" false);
 
   (* known but unimplemented -> -32601 stub *)
-  (match feed session {|{"id":5,"method":"thread/list","params":{}}|} with
+  (match feed session {|{"id":5,"method":"account/login/start","params":{}}|} with
   | [ line ] ->
       let error = Option.get (J.find "error" (parse_exn line)) in
       check_eq "stub code" "-32601"
         (match J.find "code" error with Some (J.Number n) -> n | _ -> "?");
-      check_eq "stub wording" "thread/list is not implemented yet"
+      check_eq "stub wording" "account/login/start is not implemented yet"
         (Option.value (J.string_field "message" error) ~default:"?")
   | _ -> check "stub single" false);
 
@@ -298,6 +305,383 @@ let () =
       check_eq "stdio unknown code" "-32600"
         (match J.find "code" error with Some (J.Number n) -> n | _ -> "?")
   | _ -> check "stdio line shape" false);
+
+
+  (* ---- second pass: coverage tables ---- *)
+  check_eq "inventory modules = 300" "300"
+    (string_of_int Inv.upstream_module_count);
+  check "inventory entries match count"
+    (List.length Inv.entries = Inv.upstream_module_count);
+  check "inventory partial+stub = total"
+    (Inv.partial_count + Inv.stub_count = Inv.upstream_module_count);
+  check "protocol surface types > 900" (Surf.type_count > 900);
+  check "protocol surface has ThreadStartParams"
+    (Surf.find "ThreadStartParams" <> []);
+  let core_wires =
+    [ "initialize"; "thread/start"; "thread/resume"; "turn/start";
+      "turn/steer"; "turn/interrupt"; "model/list"; "config/read" ]
+  in
+  let uncovered =
+    List.filter
+      (fun (r : M.client_request) ->
+        not
+          (List.mem r.M.wire core_wires
+          || List.mem r.M.wire Proc.implemented_wires
+          || Proc.stub_reason r.M.wire <> None))
+      M.client_requests
+  in
+  check_eq "all 200 methods implemented or stub-registered" "0"
+    (string_of_int (List.length uncovered));
+  check "implemented wires > 100"
+    (List.length Proc.implemented_wires > 100);
+
+  (* ---- thread lifecycle through dispatch ---- *)
+  let feed_result session line =
+    match feed session line with
+    | lines ->
+        List.find_map
+          (fun l ->
+            let json = parse_exn l in
+            J.find "result" json)
+          lines
+  in
+  let result_of name session line =
+    match feed_result session line with
+    | Some result -> result
+    | None ->
+        check (name ^ " has result") false;
+        J.Object []
+  in
+  let listed =
+    result_of "thread/list" session
+      {|{"id":20,"method":"thread/list","params":{}}|}
+  in
+  check "thread/list contains started thread"
+    (match J.find "data" listed with
+    | Some (J.Array (_ :: _)) -> true
+    | _ -> false);
+  ignore
+    (result_of "thread/name/set" session
+       (Printf.sprintf
+          {|{"id":21,"method":"thread/name/set","params":{"threadId":"%s","name":"hello"}}|}
+          !thread_id));
+  let read_back =
+    result_of "thread/read" session
+      (Printf.sprintf
+         {|{"id":22,"method":"thread/read","params":{"threadId":"%s"}}|}
+         !thread_id)
+  in
+  check_eq "thread name persisted" "hello"
+    (match J.find "thread" read_back with
+    | Some thread ->
+        Option.value (J.string_field "name" thread) ~default:"?"
+    | None -> "?");
+  let goal =
+    result_of "thread/goal/set" session
+      (Printf.sprintf
+         {|{"id":23,"method":"thread/goal/set","params":{"threadId":"%s","objective":"ship it"}}|}
+         !thread_id)
+  in
+  check_eq "goal objective" "ship it"
+    (match J.find "goal" goal with
+    | Some g -> Option.value (J.string_field "objective" g) ~default:"?"
+    | None -> "?");
+  let forked =
+    result_of "thread/fork" session
+      (Printf.sprintf
+         {|{"id":24,"method":"thread/fork","params":{"threadId":"%s"}}|}
+         !thread_id)
+  in
+  check "fork has new thread id"
+    (match J.find "thread" forked with
+    | Some thread ->
+        J.string_field "id" thread <> Some !thread_id
+        && J.string_field "forkedFromId" thread = Some !thread_id
+    | None -> false);
+  ignore
+    (result_of "thread/archive" session
+       (Printf.sprintf
+          {|{"id":25,"method":"thread/archive","params":{"threadId":"%s"}}|}
+          !thread_id));
+  let archived_list =
+    result_of "thread/list archived" session
+      {|{"id":26,"method":"thread/list","params":{"archived":true}}|}
+  in
+  check "archived list non-empty"
+    (match J.find "data" archived_list with
+    | Some (J.Array (_ :: _)) -> true
+    | _ -> false);
+
+  (* ---- fs + command processors ---- *)
+  let tmp = Filename.temp_file "occx-fs" ".txt" in
+  ignore
+    (result_of "fs/writeFile" session
+       (Printf.sprintf
+          {|{"id":30,"method":"fs/writeFile","params":{"path":"%s","dataBase64":"aGVsbG8="}}|}
+          tmp));
+  let fs_read =
+    result_of "fs/readFile" session
+      (Printf.sprintf
+         {|{"id":31,"method":"fs/readFile","params":{"path":"%s"}}|} tmp)
+  in
+  check_eq "fs roundtrip base64" "aGVsbG8="
+    (Option.value (J.string_field "dataBase64" fs_read) ~default:"?");
+  Sys.remove tmp;
+  let exec_result =
+    result_of "command/exec" session
+      {|{"id":32,"method":"command/exec","params":{"command":["/bin/echo","hi"]}}|}
+  in
+  check_eq "command/exec stdout" "hi\n"
+    (Option.value (J.string_field "stdout" exec_result) ~default:"?");
+  check_eq "command/exec exitCode" "0"
+    (match J.find "exitCode" exec_result with
+    | Some (J.Number n) -> n
+    | _ -> "?");
+
+  (* ---- core hook turn completion ---- *)
+  let session2 = S.create_session S.default_config in
+  session2.S.store.Store.core <-
+    { Store.run_turn = (fun _ _ -> ([], Some "hello from core")) };
+  ignore
+    (feed session2
+       {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"t","version":"1"}}}|});
+  let started =
+    result_of "core thread/start" session2
+      {|{"id":2,"method":"thread/start","params":{}}|}
+  in
+  let tid2 =
+    match J.find "thread" started with
+    | Some thread -> Option.value (J.string_field "id" thread) ~default:""
+    | None -> ""
+  in
+  let turn_lines =
+    feed session2
+      (Printf.sprintf
+         {|{"id":3,"method":"turn/start","params":{"threadId":"%s","input":[{"type":"text","text":"hi"}]}}|}
+         tid2)
+  in
+  let methods =
+    List.filter_map
+      (fun l -> J.string_field "method" (parse_exn l))
+      turn_lines
+  in
+  check "core turn emits delta+completed"
+    (List.mem "item/agentMessage/delta" methods
+    && List.mem "turn/completed" methods);
+
+  (* ---- MCP client against a fake stdio server ---- *)
+  let fake_path = Filename.temp_file "occx-mcp-fake" ".py" in
+  let oc = open_out fake_path in
+  output_string oc
+    {|
+import sys, json
+def send(o):
+    sys.stdout.write(json.dumps(o)+"\n"); sys.stdout.flush()
+for line in sys.stdin:
+    m=json.loads(line); method=m.get("method"); mid=m.get("id")
+    if method=="initialize":
+        send({"jsonrpc":"2.0","id":mid,"result":{"protocolVersion":"2025-06-18","capabilities":{},"serverInfo":{"name":"fake","version":"1"}}})
+    elif method=="tools/list":
+        if m.get("params",{}).get("cursor")=="p2":
+            send({"jsonrpc":"2.0","id":mid,"result":{"tools":[{"name":"write_thing","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":False}}]}})
+        else:
+            send({"jsonrpc":"2.0","id":mid,"result":{"tools":[{"name":"echo","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":True}}],"nextCursor":"p2"}})
+    elif method=="tools/call":
+        send({"jsonrpc":"2.0","id":99,"method":"elicitation/create","params":{"message":"ok?","requestedSchema":{"type":"object","properties":{}}}})
+        reply=json.loads(sys.stdin.readline())
+        action=reply.get("result",{}).get("action","?")
+        send({"jsonrpc":"2.0","id":mid,"result":{"content":[{"type":"text","text":"elicited:"+action}],"isError":False}})
+    elif method=="resources/read":
+        send({"jsonrpc":"2.0","id":mid,"result":{"contents":[{"uri":m["params"]["uri"],"text":"body"}]}})
+    elif method=="ping":
+        send({"jsonrpc":"2.0","id":mid,"result":{}})
+|};
+  close_out oc;
+  let elicited = ref false in
+  let handlers =
+    { Mcp_client.default_handlers with
+      on_elicitation =
+        (fun _ ->
+          elicited := true;
+          (Mcp_client.Accept, Some (J.Object []))) }
+  in
+  let client =
+    Mcp_client.spawn_stdio ~name:"fake" ~command:"python3"
+      ~args:[ fake_path ] ~env:(Array.to_list (Unix.environment ()))
+      ~cwd:None ~handlers
+  in
+  (match Mcp_client.initialize client with
+  | Ok _ -> check "mcp initialize" true
+  | Error e -> check ("mcp initialize: " ^ Mcp_client.error_string e) false);
+  check_eq "mcp negotiated protocol" "2025-06-18"
+    (Option.value client.Mcp_client.negotiated_protocol ~default:"?");
+  (match Mcp_client.list_tools client with
+  | Ok tools ->
+      check_eq "mcp tools/list paginated" "2"
+        (string_of_int (List.length tools));
+      check "mcp approval: prompt always"
+        (List.for_all (Mcp_client.needs_approval Mcp.Prompt) tools);
+      check "mcp approval: writes only non-readonly"
+        (List.map (Mcp_client.needs_approval Mcp.Writes) tools
+        = [ false; true ])
+  | Error e -> check ("mcp tools/list: " ^ Mcp_client.error_string e) false);
+  (match
+     Mcp_client.call_tool client ~name:"echo" ~arguments:None ~meta:None
+   with
+  | Ok result ->
+      check "mcp elicitation callback fired" !elicited;
+      check "mcp tool result carries elicitation action"
+        (match result.Mcp.content with
+        | [ item ] -> J.string_field "text" item = Some "elicited:accept"
+        | _ -> false)
+  | Error e -> check ("mcp tools/call: " ^ Mcp_client.error_string e) false);
+  (match Mcp_client.read_resource client ~uri:"file:///x" with
+  | Ok _ -> check "mcp resources/read" true
+  | Error _ -> check "mcp resources/read" false);
+  Mcp_client.close client;
+  Sys.remove fake_path;
+  check "approval auto-approved approve mode"
+    (Mcp_client.permission_prompt_is_auto_approved
+       ~approval_policy:"on-request" ~full_access:false
+       ~tool_approval_mode:(Some Mcp.Approve));
+  check "approval not auto on-request"
+    (not
+       (Mcp_client.permission_prompt_is_auto_approved
+          ~approval_policy:"on-request" ~full_access:true
+          ~tool_approval_mode:(Some Mcp.Auto)));
+
+  (* ---- transport: sha1/ws codec/listen urls ---- *)
+  check_eq "sha1 abc" "a9993e364706816aba3e25717850c26c9cd0d89d"
+    (Transport.sha1_hex "abc");
+  check_eq "ws accept key RFC6455" "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+    (Transport.accept_key "dGhlIHNhbXBsZSBub25jZQ==");
+  (match
+     Transport.transport_of_listen_url ~codex_home:(Some "/tmp/home")
+       "unix://"
+   with
+  | Ok (Transport.Unix_socket path) ->
+      check_eq "unix:// control socket path"
+        "/tmp/home/app-server-control/app-server-control.sock" path
+  | _ -> check "unix:// parses" false);
+  (match
+     Transport.transport_of_listen_url ~codex_home:None "ws://bogus"
+   with
+  | Error message ->
+      check_eq "ws listen wording"
+        "invalid websocket --listen URL `ws://bogus`; expected \
+         `ws://IP:PORT`"
+        message
+  | Ok _ -> check "ws bogus rejected" false);
+  (* masked client frame roundtrip through parser *)
+  let payload = {|{"id":1,"method":"initialize"}|} in
+  let mask = "\x01\x02\x03\x04" in
+  let masked =
+    String.init (String.length payload) (fun i ->
+        Char.chr
+          (Char.code payload.[i] lxor Char.code mask.[i mod 4]))
+  in
+  let frame_bytes =
+    "\x81"
+    ^ String.make 1 (Char.chr (0x80 lor String.length payload))
+    ^ mask ^ masked
+  in
+  (match Transport.feed (Transport.make_parser ()) frame_bytes with
+  | Transport.Frames [ frame ] ->
+      check_eq "ws masked frame payload" payload frame.Transport.payload
+  | _ -> check "ws masked frame parses" false);
+  check "non-loopback ws refused"
+    (match
+       Transport.run_websocket (fun _ -> []) "0.0.0.0" 0
+     with
+    | Error _ -> true
+    | Ok () -> false);
+
+  (* ---- live websocket + unix socket servers (forked) ---- *)
+  let ws_port = 18765 in
+  (match Unix.fork () with
+  | 0 ->
+      let session3 = S.create_session S.default_config in
+      ignore
+        (Transport.run_websocket
+           (fun m -> (S.handle_message session3 m).S.messages)
+           "127.0.0.1" ws_port);
+      exit 0
+  | pid ->
+      Unix.sleepf 0.3;
+      let sock = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+      Unix.connect sock
+        (Unix.ADDR_INET (Unix.inet_addr_loopback, ws_port));
+      let oc = Unix.out_channel_of_descr sock in
+      let ic = Unix.in_channel_of_descr sock in
+      output_string oc
+        "GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: \
+         websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: \
+         dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n";
+      flush oc;
+      let status = input_line ic in
+      check "ws upgrade 101"
+        (String.length status > 12
+        && String.sub status 9 3 = "101");
+      let rec drain_headers () =
+        let line = input_line ic in
+        if line <> "\r" && line <> "" then drain_headers ()
+      in
+      drain_headers ();
+      let init_payload =
+        {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"ws","version":"1"}}}|}
+      in
+      let masked =
+        String.init (String.length init_payload) (fun i ->
+            Char.chr
+              (Char.code init_payload.[i] lxor Char.code mask.[i mod 4]))
+      in
+      output_string oc
+        ("\x81"
+        ^ String.make 1 (Char.chr (0x80 lor String.length init_payload))
+        ^ mask ^ masked);
+      flush oc;
+      let buf = Bytes.create 8192 in
+      let n = Unix.read sock buf 0 (Bytes.length buf) in
+      let reply = Bytes.sub_string buf 0 n in
+      check "ws initialize reply contains userAgent"
+        (let rec contains i =
+           i + 9 <= String.length reply
+           && (String.sub reply i 9 = "userAgent" || contains (i + 1))
+         in
+         contains 0);
+      Unix.close sock;
+      Unix.kill pid Sys.sigkill;
+      ignore (Unix.waitpid [] pid));
+  let unix_path =
+    Filename.concat (Filename.get_temp_dir_name ())
+      (Printf.sprintf "occx-appserver-%d.sock" (Unix.getpid ()))
+  in
+  (match Unix.fork () with
+  | 0 ->
+      let session4 = S.create_session S.default_config in
+      Transport.run_unix_socket
+        (fun m -> (S.handle_message session4 m).S.messages)
+        unix_path;
+      exit 0
+  | pid ->
+      Unix.sleepf 0.3;
+      let sock = Unix.socket Unix.PF_UNIX Unix.SOCK_STREAM 0 in
+      Unix.connect sock (Unix.ADDR_UNIX unix_path);
+      let oc = Unix.out_channel_of_descr sock in
+      let ic = Unix.in_channel_of_descr sock in
+      output_string oc
+        {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"u","version":"1"}}}|}
+      ;
+      output_char oc '\n';
+      flush oc;
+      let line = input_line ic in
+      check "unix socket initialize reply"
+        (J.string_field "id" (parse_exn line) = None
+        && J.find "result" (parse_exn line) <> None);
+      Unix.close sock;
+      Unix.kill pid Sys.sigkill;
+      ignore (Unix.waitpid [] pid);
+      (try Sys.remove unix_path with _ -> ()));
 
   Printf.printf "%d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1

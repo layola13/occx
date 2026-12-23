@@ -20,8 +20,7 @@
    dependency) already implements an MCP client with the same
    initialize/tools/list/tools/call framing; its transport should be
    adapted here in OCCX-027 proper instead of rewritten.
-   STUB: no transport is started from this module yet; functions
-   that would talk to a server return the stub error below. *)
+   Transport lives in codex_mcp_client.ml (stdio client). *)
 
 module J = Codex_json
 
@@ -385,10 +384,7 @@ let mcp_server_tool_call_params_of_json params
           meta = J.find "_meta" params;
         }
 
-(* STUB: MCP transport (stdio child process + streamable HTTP) not
-   started yet.  Todo OCCX-027: adapt ococ lib/mcp.ml /
-   lib/mcp_remote.ml client framing to codex-mcp semantics
-   (connection_manager.rs catalog caching, rmcp_client.rs timeouts:
-   "timed out awaiting tools/call after {n}s"). *)
+(* MCP transport: codex_mcp_client.ml (stdio).  STUB: streamable
+   HTTP (rmcp_client.rs) + catalog cache persistence. *)
 let stub_error method_ =
   Codex_rpc.method_not_found (method_ ^ " is not implemented yet")

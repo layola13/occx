@@ -12,21 +12,23 @@
      newline-delimited JSON, parse_incoming_message drops
      undecodable lines, DEFAULT_LISTEN_URL "stdio://", listen URL
      error wording.
-   Implemented here: initialize/initialized handshake, experimental
-   gate, unknown-method error, and dispatch skeletons for
-   thread/start, thread/resume, turn/start, turn/steer,
-   turn/interrupt, model/list, config/read (in-memory only).
-   Every other registered method returns the upstream stub shape
-   method_not_found "{wire} is not implemented yet" (verbatim
-   pattern from message_processor.rs ThreadPredictionRequest arm).
-   STUB: thread/turn execution, persistence, model catalog and
-   config loading belong to core/config/provider tracks
-   (OCCX-008/013/014/023/038); handlers below only shape responses. *)
+   Second pass: thread/turn state lives in codex_thread_store
+   (core execution via its core_hook, wired by the integrator to
+   codex_turn), the other ~190 methods dispatch to
+   codex_processors, transports to codex_transport (stdio/unix/
+   websocket).  Deep-backend methods keep the upstream stub shape
+   -32601 "{wire} is not implemented yet" with reasons registered
+   in codex_processors.stub_reason / codex_inventory.
+   STUB: rollout persistence, model catalog, resolved config
+   (core/config/provider tracks). *)
 
 module J = Codex_json
 module R = Codex_rpc
 module P = Codex_protocol
 module M = Codex_methods
+module Store = Codex_thread_store
+module Processors = Codex_processors
+module Transport = Codex_transport
 
 type config = {
   codex_home : string;
@@ -58,27 +60,17 @@ let default_config =
     default_model_provider = "openai";
   }
 
-type thread_state = {
-  id : string;
-  model : string option;
-  model_provider : string;
-  cwd : string;
-  ephemeral : bool;
-  created_at : int;
-  mutable active_turn_id : string option;
-}
+type thread_state = Store.thread
 
 type session = {
   config : config;
   mutable initialized : P.initialize_params option;
   mutable received_initialized_notification : bool;
-  threads : (string, thread_state) Hashtbl.t;
-  mutable next_id : int;
-  (* Responses/errors to server-initiated requests, keyed by id
-     string; upstream routes these to OutgoingMessageSender
-     (process_response/process_error). *)
+  store : Store.store;
+  mutable processors : Processors.context option;
   pending_server_responses : (string, (J.t, R.error) result) Hashtbl.t;
   mutable next_server_request_id : int;
+  mcp_registry : Codex_mcp_client.registry;
 }
 
 let create_session config =
@@ -86,10 +78,11 @@ let create_session config =
     config;
     initialized = None;
     received_initialized_notification = false;
-    threads = Hashtbl.create 16;
-    next_id = 0;
+    store = Store.create ();
+    processors = None;
     pending_server_responses = Hashtbl.create 16;
     next_server_request_id = 0;
+    mcp_registry = Codex_mcp_client.create_registry [];
   }
 
 let experimental_api_enabled session =
@@ -99,11 +92,7 @@ let experimental_api_enabled session =
 
 let now_seconds () = int_of_float (Unix.time ())
 
-(* STUB: upstream thread/turn ids are UUIDv7 (thread_data.rs doc
-   comments); sequential ids until the core id generator lands. *)
-let fresh_id session prefix =
-  session.next_id <- session.next_id + 1;
-  Printf.sprintf "%s-%d" prefix session.next_id
+let fresh_id session prefix = Store.fresh_id session.store prefix
 
 (* Outgoing messages produced while handling one incoming message,
    in wire order (notifications may precede the response, as with
@@ -115,11 +104,8 @@ let respond_error id error = R.Error_message { id; error }
 
 let notify method_ params = R.Notification { method_; params = Some params }
 
-(* ServerNotificationEnvelope adds emittedAtMs on transports
-   (common.rs); the plain notification shape is used here and the
-   envelope is applied by the transport layer.  STUB: wire the
-   envelope + optOutNotificationMethods filtering (DeliveryPolicy
-   in app-server-transport) in OCCX-038/039. *)
+(* optOutNotificationMethods filtering (DeliveryPolicy);
+   emittedAtMs envelope applied by codex_transport. *)
 let server_notification session wire params =
   let opted_out =
     match session.initialized with
@@ -178,11 +164,7 @@ let handle_initialize session id params =
 (* ---------- core method skeletons ---------- *)
 
 let thread_json session (thread : thread_state) =
-  P.thread_to_json ~id:thread.id ~session_id:thread.id
-    ~model_provider:thread.model_provider ~model:thread.model
-    ~cwd:thread.cwd ~cli_version:session.config.cli_version
-    ~created_at:thread.created_at ~updated_at:thread.created_at
-    ~status:P.thread_status_idle ~ephemeral:thread.ephemeral ~preview:""
+  Store.thread_json ~cli_version:session.config.cli_version thread
 
 (* ThreadStartResponse / ThreadResumeResponse shared tail.  Defaults
    transcribed: approvalPolicy "on-request" (AskForApproval::OnRequest
@@ -194,12 +176,12 @@ let thread_json session (thread : thread_state) =
    config (OCCX-006/023), not constants. *)
 let thread_response_tail session (thread : thread_state) =
   [
-    ("model", J.String (Option.value thread.model ~default:""));
-    ("modelProvider", J.String thread.model_provider);
+    ("model", J.String (Option.value thread.Store.model ~default:""));
+    ("modelProvider", J.String thread.Store.model_provider);
     ("serviceTier", J.Null);
     ("disabledPluginIds", J.Array []);
-    ("cwd", J.String thread.cwd);
-    ("runtimeWorkspaceRoots", J.Array [ J.String thread.cwd ]);
+    ("cwd", J.String thread.Store.cwd);
+    ("runtimeWorkspaceRoots", J.Array [ J.String thread.Store.cwd ]);
     ("instructionSources", J.Array []);
     ("approvalPolicy", J.String "on-request");
     ("approvalsReviewer", J.String "user");
@@ -213,24 +195,19 @@ let thread_response_tail session (thread : thread_state) =
 
 let handle_thread_start session id params =
   let p = P.thread_start_params_of_json params in
-  let thread_id = fresh_id session "thread" in
-  let thread : thread_state =
-    {
-      id = thread_id;
-      model =
+  let thread =
+    Store.create_thread session.store
+      ~model:
         (match p.P.model with
         | Some _ as m -> m
-        | None -> session.config.default_model);
-      model_provider =
-        Option.value p.P.model_provider
-          ~default:session.config.default_model_provider;
-      cwd = Option.value p.P.cwd ~default:session.config.cwd;
-      ephemeral = Option.value p.P.ephemeral ~default:false;
-      created_at = now_seconds ();
-      active_turn_id = None;
-    }
+        | None -> session.config.default_model)
+      ~model_provider:
+        (Option.value p.P.model_provider
+           ~default:session.config.default_model_provider)
+      ~cwd:(Option.value p.P.cwd ~default:session.config.cwd)
+      ~ephemeral:(Option.value p.P.ephemeral ~default:false)
+      ()
   in
-  Hashtbl.replace session.threads thread_id thread;
   let result =
     J.Object
       ([
@@ -240,8 +217,6 @@ let handle_thread_start session id params =
       @ thread_response_tail session thread
       @ [ ("multiAgentMode", J.String "explicitRequestOnly") ])
   in
-  (* thread/started { thread } (v2/thread.rs
-     ThreadStartedNotification) *)
   server_notification session "thread/started"
     (J.Object [ ("thread", thread_json session thread) ])
   @ [ respond id result ]
@@ -251,11 +226,10 @@ let handle_thread_resume session id params =
   | Error err ->
       [ respond_error id (R.invalid_request ("Invalid request: " ^ err)) ]
   | Ok p -> (
-      match Hashtbl.find_opt session.threads p.P.thread_id with
+      match Store.find session.store p.P.thread_id with
       | None ->
-          (* STUB: upstream loads from rollout storage and errors
-             with its own wording (thread_processor.rs); in-memory
-             miss wording is provisional.  Todo OCCX-008/038. *)
+          (* STUB: upstream loads from rollout storage
+             (thread_processor.rs); in-memory miss only. *)
           [
             respond_error id
               (R.invalid_request
@@ -277,12 +251,17 @@ let handle_thread_resume session id params =
           in
           [ respond id result ])
 
+(* turn/start: creates the turn, emits turn/started, then runs the
+   core hook.  With a wired core (integrator: codex_turn) the hook
+   returns agent text and the item/turn completion notifications
+   follow the response in upstream order; without one the turn
+   stays inProgress until turn/interrupt (STUB: core wiring). *)
 let handle_turn_start session id params =
   match P.turn_start_params_of_json params with
   | Error err ->
       [ respond_error id (R.invalid_request ("Invalid request: " ^ err)) ]
   | Ok p -> (
-      match Hashtbl.find_opt session.threads p.P.thread_id with
+      match Store.find session.store p.P.thread_id with
       | None ->
           [
             respond_error id
@@ -290,52 +269,116 @@ let handle_turn_start session id params =
                  (Printf.sprintf "thread not found: %s" p.P.thread_id));
           ]
       | Some thread ->
-          let turn_id = fresh_id session "turn" in
-          thread.active_turn_id <- Some turn_id;
-          let turn =
-            P.turn_to_json ~id:turn_id ~status:`In_progress
-              ~started_at:(Some (now_seconds ()))
+          let input_json =
+            match params with
+            | Some json -> (
+                match J.find "input" json with
+                | Some input -> input
+                | None -> J.Array [])
+            | None -> J.Array []
           in
-          (* STUB: no model execution; turn stays inProgress until
-             turn/interrupt.  Real loop is OCCX-014/015. *)
-          server_notification session "turn/started"
-            (J.Object
-               [ ("threadId", J.String p.P.thread_id); ("turn", turn) ])
-          @ [ respond id (J.Object [ ("turn", turn) ]) ])
+          if thread.Store.preview = "" then
+            thread.Store.preview <- Store.preview_of_input input_json;
+          let turn = Store.start_turn session.store thread input_json in
+          let started =
+            server_notification session "turn/started"
+              (J.Object
+                 [
+                   ("threadId", J.String p.P.thread_id);
+                   ("turn", Store.turn_json turn);
+                 ])
+          in
+          let response =
+            respond id (J.Object [ ("turn", Store.turn_json turn) ])
+          in
+          let hook_notifications, final_text =
+            session.store.Store.core.Store.run_turn thread turn
+          in
+          let hook_messages =
+            List.concat_map
+              (fun (wire, payload) ->
+                server_notification session wire payload)
+              hook_notifications
+          in
+          let completion =
+            match final_text with
+            | None -> []
+            | Some text ->
+                let item_id = fresh_id session "item" in
+                let item =
+                  J.Object
+                    [
+                      ("type", J.String "agentMessage");
+                      ("id", J.String item_id);
+                      ("text", J.String text);
+                      ("phase", J.Null);
+                      ("memoryCitation", J.Null);
+                    ]
+                in
+                turn.Store.items <- turn.Store.items @ [ item ];
+                Store.finish_turn thread turn Store.Completed;
+                server_notification session "item/started"
+                  (J.Object
+                     [
+                       ("threadId", J.String p.P.thread_id);
+                       ("turnId", J.String turn.Store.id);
+                       ("item", item);
+                     ])
+                @ server_notification session "item/agentMessage/delta"
+                    (J.Object
+                       [
+                         ("threadId", J.String p.P.thread_id);
+                         ("turnId", J.String turn.Store.id);
+                         ("itemId", J.String item_id);
+                         ("delta", J.String text);
+                       ])
+                @ server_notification session "item/completed"
+                    (J.Object
+                       [
+                         ("threadId", J.String p.P.thread_id);
+                         ("turnId", J.String turn.Store.id);
+                         ("item", item);
+                       ])
+                @ server_notification session "turn/completed"
+                    (J.Object
+                       [
+                         ("threadId", J.String p.P.thread_id);
+                         ("turn", Store.turn_json turn);
+                       ])
+          in
+          started @ [ response ] @ hook_messages @ completion)
 
 let handle_turn_steer session id params =
   match P.turn_steer_params_of_json params with
   | Error err ->
       [ respond_error id (R.invalid_request ("Invalid request: " ^ err)) ]
   | Ok p -> (
-      match Hashtbl.find_opt session.threads p.P.thread_id with
-      | Some thread when thread.active_turn_id = Some p.P.expected_turn_id ->
-          (* TurnSteerResponse { turnId } *)
+      match Store.find session.store p.P.thread_id with
+      | Some thread
+        when thread.Store.active_turn_id = Some p.P.expected_turn_id ->
           [ respond id (J.Object [ ("turnId", J.String p.P.expected_turn_id) ]) ]
       | _ ->
-          (* STUB: upstream wording for steer with no active turn
-             lives in turn_processor.rs; provisional. *)
-          [
-            respond_error id
-              (R.invalid_request "no active turn to steer");
-          ])
+          [ respond_error id (R.invalid_request "no active turn to steer") ])
 
 let handle_turn_interrupt session id params =
   match P.turn_interrupt_params_of_json params with
   | Error err ->
       [ respond_error id (R.invalid_request ("Invalid request: " ^ err)) ]
   | Ok p -> (
-      match Hashtbl.find_opt session.threads p.P.thread_id with
-      | Some thread when thread.active_turn_id = Some p.P.turn_id ->
-          thread.active_turn_id <- None;
-          let turn =
-            P.turn_to_json ~id:p.P.turn_id ~status:`Interrupted
-              ~started_at:None
-          in
-          server_notification session "turn/completed"
-            (J.Object
-               [ ("threadId", J.String p.P.thread_id); ("turn", turn) ])
-          @ [ respond id (J.Object []) ]
+      match Store.find session.store p.P.thread_id with
+      | Some thread when thread.Store.active_turn_id = Some p.P.turn_id -> (
+          match Store.find_turn thread p.P.turn_id with
+          | Some turn ->
+              Store.finish_turn thread turn Store.Interrupted;
+              server_notification session "turn/completed"
+                (J.Object
+                   [
+                     ("threadId", J.String p.P.thread_id);
+                     ("turn", Store.turn_json turn);
+                   ])
+              @ [ respond id (J.Object []) ]
+          | None ->
+              [ respond_error id (R.invalid_request "no active turn to interrupt") ])
       | _ ->
           [ respond_error id (R.invalid_request "no active turn to interrupt") ])
 
@@ -389,27 +432,32 @@ let reject_removed_permission_profile method_ params =
     | _ -> None
   else None
 
-(* Unknown method: upstream ClientRequest::try_from fails serde
-   decoding and deserialize_client_request wraps it as
-   invalid_request "Invalid request: unknown variant `..`, expected
-   one of .." (code -32600).  The expected-list is truncated here
-   to the first entries plus a count; STUB: reproduce serde's full
-   list byte-for-byte if a golden demands it (OCCX-038). *)
+(* Unknown method: serde unknown-variant message with the full
+   expected list (common.rs client_request_definitions!). *)
 let unknown_method_error method_ =
   let expected =
     M.client_requests
-    |> List.filteri (fun i _ -> i < 5)
     |> List.map (fun (r : M.client_request) -> "`" ^ r.M.wire ^ "`")
     |> String.concat ", "
   in
   R.invalid_request
-    (Printf.sprintf
-       "Invalid request: unknown variant `%s`, expected one of %s, ... (%d \
-        methods)"
-       method_ expected (List.length M.client_requests))
+    (Printf.sprintf "Invalid request: unknown variant `%s`, expected one of %s"
+       method_ expected)
 
-let stub_error wire =
-  R.method_not_found (wire ^ " is not implemented yet")
+let processors_context session =
+  match session.processors with
+  | Some ctx -> ctx
+  | None ->
+      let ctx =
+        Processors.create_context ~store:session.store
+          ~codex_home:session.config.codex_home ~cwd:session.config.cwd
+          ~cli_version:session.config.cli_version
+          ~default_model_provider:session.config.default_model_provider
+          ~notify:(server_notification session)
+          ~mcp_registry:session.mcp_registry
+      in
+      session.processors <- Some ctx;
+      ctx
 
 let dispatch_initialized session id method_ params =
   match M.find_client_request method_ with
@@ -430,7 +478,9 @@ let dispatch_initialized session id method_ params =
           | "turn/interrupt" -> handle_turn_interrupt session id params
           | "model/list" -> handle_model_list session id params
           | "config/read" -> handle_config_read session id params
-          | wire -> [ respond_error id (stub_error wire) ]))
+          | wire ->
+              Processors.dispatch (processors_context session) id wire
+                params))
 
 let handle_message session (message : R.message) : outcome =
   let messages =
@@ -463,9 +513,10 @@ let handle_message session (message : R.message) : outcome =
   { messages }
 
 (* Build a server-initiated request (approval three-piece set +
-   requestUserInput etc. from Codex_methods.server_requests).
-   STUB: awaiting the client response / replay to compatible
-   clients is OCCX-021 follow-up in outgoing_message.rs terms. *)
+   requestUserInput + mcpServer/elicitation/request from
+   Codex_methods.server_requests); responses land in
+   pending_server_responses via process_response/process_error.
+   STUB: replay to compatible clients (outgoing_message.rs). *)
 let make_server_request session wire params =
   match M.find_server_request wire with
   | None -> None
@@ -480,52 +531,24 @@ let make_server_request session wire params =
              trace = None;
            })
 
-(* ---------- stdio transport ---------- *)
+(* ---------- transports (codex_transport) ---------- *)
 
-(* AppServerTransport::from_listen_url (transport/mod.rs), wording
-   verbatim.  Only stdio is implemented; unix/ws/off parse but are
-   STUB transports (OCCX-039). *)
-type transport = Stdio | Unix_socket of string | Web_socket of string | Off
+type transport = Transport.transport =
+  | Stdio
+  | Unix_socket of string
+  | Web_socket of string * int
+  | Off
 
 let transport_of_listen_url listen_url =
-  if listen_url = "stdio://" then Ok Stdio
-  else if listen_url = "off" then Ok Off
-  else if
-    String.length listen_url >= 7 && String.sub listen_url 0 7 = "unix://"
-  then Ok (Unix_socket (String.sub listen_url 7 (String.length listen_url - 7)))
-  else if
-    String.length listen_url >= 5 && String.sub listen_url 0 5 = "ws://"
-  then Ok (Web_socket (String.sub listen_url 5 (String.length listen_url - 5)))
-  else
-    Error
-      (Printf.sprintf
-         "unsupported --listen URL `%s`; expected `stdio://`, `unix://`, \
-          `unix://PATH`, `ws://IP:PORT`, or `off`"
-         listen_url)
+  Transport.transport_of_listen_url
+    ~codex_home:(Some default_config.codex_home) listen_url
 
-(* Newline-delimited stdio loop mirroring transport/stdio.rs:
-   read lines, drop undecodable ones (parse_incoming_message),
-   write each outgoing message as one JSON line + '\n', flush.
-   STUB: SIGTERM watchdog / 45s shutdown deadline and channel
-   overload (-32001) behaviour are OCCX-039. *)
 let run_stdio session ic oc =
-  let rec loop () =
-    match input_line ic with
-    | exception End_of_file -> ()
-    | line -> (
-        (match J.parse line with
-        | Error _ -> ()
-        | Ok json -> (
-            match R.message_of_json json with
-            | None -> ()
-            | Some message ->
-                let { messages } = handle_message session message in
-                List.iter
-                  (fun outgoing ->
-                    output_string oc (J.to_string (R.message_to_json outgoing));
-                    output_char oc '\n')
-                  messages;
-                flush oc));
-        loop ())
-  in
-  loop ()
+  Transport.run_ndjson
+    (fun message -> (handle_message session message).messages)
+    ic oc
+
+let run_transport session transport =
+  Transport.run
+    (fun message -> (handle_message session message).messages)
+    transport

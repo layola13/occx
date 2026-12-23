@@ -1,0 +1,581 @@
+(* app-server transports (T8 second pass), transcribed from
+   app-server-transport/src/transport/{mod,stdio,unix_socket,
+   websocket}.rs + outgoing_message.rs + connection_auth.rs surface.
+   - AppServerTransport::from_listen_url wording verbatim, incl.
+     unix:// (CODEX_HOME control socket) and ws://IP:PORT parsing.
+   - stdio: NDJSON, undecodable lines dropped
+     (parse_incoming_message), CHANNEL_CAPACITY 128, overload
+     -32001 "Server overloaded; retry later."
+   - unix socket: NDJSON per connection.
+   - websocket: RFC6455 upgrade, Origin header -> 403, /readyz +
+     /healthz -> 200, non-loopback without auth refused (wording
+     verbatim), ping->pong, binary dropped, text = one JSONRPC
+     message per frame.
+   Reuse note: frame codec + base64 + handshake shape carried from
+   ococ lib/websocket.ml (no opencode semantics, lion criterion
+   passes); its Project_id.sha1_hex dependency is replaced by the
+   local SHA-1 below (new write: ococ sha1 lives in the main lib,
+   CONTRACT section 6 forbids the dune dependency).  sqrequest
+   WebSocket is a client transport, not a listener, so not reused.
+   STUB: zstd compression, ws-auth capability/signed-bearer tokens
+   (connection_auth.rs), remote-control transport, daemon control
+   socket shutdown protocol, concurrent multi-connection writer
+   queues (sequential accept here). *)
+
+module J = Codex_json
+module R = Codex_rpc
+
+let channel_capacity = 128
+let websocket_outbound_channel_capacity = 32 * 1024
+let max_decompressed_message_size = 64 lsl 20
+let default_listen_url = "stdio://"
+let control_socket_dir_name = "app-server-control"
+let control_socket_file_name = "app-server-control.sock"
+let startup_lock_file_name = "app-server-startup.lock"
+let daemon_recovery_file_name = "loaded-threads.json"
+
+let daemon_recovery_file_path codex_home =
+  Filename.concat
+    (Filename.concat codex_home "app-server-daemon")
+    daemon_recovery_file_name
+
+let app_server_control_socket_path codex_home =
+  Filename.concat
+    (Filename.concat codex_home control_socket_dir_name)
+    control_socket_file_name
+
+let app_server_startup_lock_path codex_home =
+  Filename.concat
+    (Filename.concat codex_home control_socket_dir_name)
+    startup_lock_file_name
+
+type transport =
+  | Stdio
+  | Unix_socket of string
+  | Web_socket of string * int (* ip, port *)
+  | Off
+
+let is_loopback ip =
+  ip = "127.0.0.1" || ip = "::1" || ip = "localhost"
+  || (String.length ip > 4 && String.sub ip 0 4 = "127.")
+
+let transport_of_listen_url ~codex_home listen_url =
+  if listen_url = default_listen_url then Ok Stdio
+  else if listen_url = "off" then Ok Off
+  else if
+    String.length listen_url >= 7 && String.sub listen_url 0 7 = "unix://"
+  then
+    let raw = String.sub listen_url 7 (String.length listen_url - 7) in
+    if raw = "" then
+      match codex_home with
+      | Some home -> Ok (Unix_socket (app_server_control_socket_path home))
+      | None ->
+          Error
+            (Printf.sprintf
+               "invalid unix socket --listen URL `%s`; failed to resolve \
+                socket path: failed to resolve CODEX_HOME: CODEX_HOME is \
+                not set"
+               listen_url)
+    else
+      Ok
+        (Unix_socket
+           (if Filename.is_relative raw then
+              Filename.concat (Sys.getcwd ()) raw
+            else raw))
+  else if
+    String.length listen_url >= 5 && String.sub listen_url 0 5 = "ws://"
+  then
+    let addr = String.sub listen_url 5 (String.length listen_url - 5) in
+    match String.rindex_opt addr ':' with
+    | Some i -> (
+        let ip = String.sub addr 0 i in
+        let port_s =
+          String.sub addr (i + 1) (String.length addr - i - 1)
+        in
+        match int_of_string_opt port_s with
+        | Some port when ip <> "" && port >= 0 && port <= 65535 ->
+            Ok (Web_socket (ip, port))
+        | _ ->
+            Error
+              (Printf.sprintf
+                 "invalid websocket --listen URL `%s`; expected \
+                  `ws://IP:PORT`"
+                 listen_url))
+    | None ->
+        Error
+          (Printf.sprintf
+             "invalid websocket --listen URL `%s`; expected `ws://IP:PORT`"
+             listen_url)
+  else
+    Error
+      (Printf.sprintf
+         "unsupported --listen URL `%s`; expected `stdio://`, `unix://`, \
+          `unix://PATH`, `ws://IP:PORT`, or `off`"
+         listen_url)
+
+type handler = R.message -> R.message list
+
+(* parse_incoming_message: undecodable payloads are dropped. *)
+let parse_incoming payload =
+  match J.parse payload with
+  | Error _ -> None
+  | Ok json -> R.message_of_json json
+
+let overload_error id =
+  R.Error_message
+    {
+      id;
+      error =
+        {
+          R.code = R.overloaded_error_code;
+          message = "Server overloaded; retry later.";
+          data = None;
+        };
+    }
+
+(* ServerNotificationEnvelope { method, params?, emittedAtMs }
+   (common.rs): notifications on transports carry emittedAtMs. *)
+let envelope_json message =
+  match message with
+  | R.Notification { method_; params } ->
+      let fields = [ ("method", J.String method_) ] in
+      let fields =
+        match params with
+        | Some p -> fields @ [ ("params", p) ]
+        | None -> fields
+      in
+      J.Object
+        (fields
+        @ [
+            ( "emittedAtMs",
+              J.Number
+                (Int64.to_string
+                   (Int64.of_float (Unix.gettimeofday () *. 1000.0))) );
+          ])
+  | other -> R.message_to_json other
+
+(* ---------- stdio / unix NDJSON ---------- *)
+
+let run_ndjson handler ic oc =
+  let rec loop () =
+    match input_line ic with
+    | exception End_of_file -> ()
+    | line ->
+        (match parse_incoming line with
+        | None -> ()
+        | Some message ->
+            List.iter
+              (fun outgoing ->
+                output_string oc (J.to_string (envelope_json outgoing));
+                output_char oc '\n')
+              (handler message);
+            flush oc);
+        loop ()
+  in
+  loop ()
+
+let run_stdio handler = run_ndjson handler stdin stdout
+
+let run_unix_socket handler path : unit =
+  (try Unix.unlink path with Unix.Unix_error _ -> ());
+  let dir = Filename.dirname path in
+  (try Unix.mkdir dir 0o700 with Unix.Unix_error _ -> ());
+  let sock = Unix.socket Unix.PF_UNIX Unix.SOCK_STREAM 0 in
+  Unix.bind sock (Unix.ADDR_UNIX path);
+  Unix.listen sock 16;
+  let rec accept_loop () =
+    let client, _ = Unix.accept sock in
+    let ic = Unix.in_channel_of_descr client in
+    let oc = Unix.out_channel_of_descr client in
+    (try run_ndjson handler ic oc with _ -> ());
+    (try close_out oc with _ -> ());
+    accept_loop ()
+  in
+  accept_loop ()
+
+(* ---------- SHA-1 (RFC 3174) + base64, for ws handshake ---------- *)
+
+let sha1_hex input =
+  let ( &&& ) = Int32.logand in
+  let ( ||| ) = Int32.logor in
+  let ( ^^^ ) = Int32.logxor in
+  let ( <<< ) x n =
+    Int32.logor (Int32.shift_left x n) (Int32.shift_right_logical x (32 - n))
+  in
+  let len = String.length input in
+  let bit_len = Int64.mul (Int64.of_int len) 8L in
+  let padded_len = ((len + 9 + 63) / 64) * 64 in
+  let buf = Bytes.make padded_len '\x00' in
+  Bytes.blit_string input 0 buf 0 len;
+  Bytes.set buf len '\x80';
+  for i = 0 to 7 do
+    Bytes.set buf
+      (padded_len - 1 - i)
+      (Char.chr
+         (Int64.to_int
+            (Int64.logand (Int64.shift_right_logical bit_len (8 * i)) 0xffL)))
+  done;
+  let h =
+    [|
+      0x67452301l; 0xEFCDAB89l; 0x98BADCFEl; 0x10325476l; 0xC3D2E1F0l;
+    |]
+  in
+  let w = Array.make 80 0l in
+  for block = 0 to padded_len / 64 - 1 do
+    for i = 0 to 15 do
+      let o = (block * 64) + (i * 4) in
+      w.(i) <-
+        Int32.logor
+          (Int32.shift_left (Int32.of_int (Char.code (Bytes.get buf o))) 24)
+          (Int32.logor
+             (Int32.shift_left
+                (Int32.of_int (Char.code (Bytes.get buf (o + 1))))
+                16)
+             (Int32.logor
+                (Int32.shift_left
+                   (Int32.of_int (Char.code (Bytes.get buf (o + 2))))
+                   8)
+                (Int32.of_int (Char.code (Bytes.get buf (o + 3))))))
+    done;
+    for i = 16 to 79 do
+      w.(i) <- (w.(i - 3) ^^^ w.(i - 8) ^^^ w.(i - 14) ^^^ w.(i - 16)) <<< 1
+    done;
+    let a = ref h.(0) and b = ref h.(1) and c = ref h.(2) in
+    let d = ref h.(3) and e = ref h.(4) in
+    for i = 0 to 79 do
+      let f, k =
+        if i < 20 then
+          (( !b &&& !c) ||| (Int32.lognot !b &&& !d), 0x5A827999l)
+        else if i < 40 then (!b ^^^ !c ^^^ !d, 0x6ED9EBA1l)
+        else if i < 60 then
+          (( !b &&& !c) ||| (!b &&& !d) ||| (!c &&& !d), 0x8F1BBCDCl)
+        else (!b ^^^ !c ^^^ !d, 0xCA62C1D6l)
+      in
+      let tmp =
+        Int32.add
+          (Int32.add (!a <<< 5) f)
+          (Int32.add !e (Int32.add k w.(i)))
+      in
+      e := !d;
+      d := !c;
+      c := !b <<< 30;
+      b := !a;
+      a := tmp
+    done;
+    h.(0) <- Int32.add h.(0) !a;
+    h.(1) <- Int32.add h.(1) !b;
+    h.(2) <- Int32.add h.(2) !c;
+    h.(3) <- Int32.add h.(3) !d;
+    h.(4) <- Int32.add h.(4) !e
+  done;
+  let out = Buffer.create 40 in
+  Array.iter (fun x -> Buffer.add_string out (Printf.sprintf "%08lx" x)) h;
+  Buffer.contents out
+
+(* base64_encode carried from ococ lib/websocket.ml verbatim shape *)
+let base64_encode s =
+  let alphabet =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+  in
+  let buf = Buffer.create ((String.length s + 2) / 3 * 4) in
+  let rec go i =
+    if i < String.length s then begin
+      let a = Char.code s.[i] in
+      let b = if i + 1 < String.length s then Char.code s.[i + 1] else 0 in
+      let c = if i + 2 < String.length s then Char.code s.[i + 2] else 0 in
+      Buffer.add_char buf alphabet.[a lsr 2];
+      Buffer.add_char buf alphabet.[((a land 3) lsl 4) lor (b lsr 4)];
+      Buffer.add_char buf
+        (if i + 1 < String.length s then
+           alphabet.[((b land 15) lsl 2) lor (c lsr 6)]
+         else '=');
+      Buffer.add_char buf
+        (if i + 2 < String.length s then alphabet.[c land 63] else '=');
+      go (i + 3)
+    end
+  in
+  go 0;
+  Buffer.contents buf
+
+let hex_to_bytes hex =
+  let value c =
+    match c with
+    | '0' .. '9' -> Char.code c - Char.code '0'
+    | 'a' .. 'f' -> Char.code c - Char.code 'a' + 10
+    | 'A' .. 'F' -> Char.code c - Char.code 'A' + 10
+    | _ -> 0
+  in
+  String.init (String.length hex / 2) (fun i ->
+      Char.chr ((value hex.[2 * i] lsl 4) lor value hex.[(2 * i) + 1]))
+
+let ws_guid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+let accept_key key = base64_encode (hex_to_bytes (sha1_hex (key ^ ws_guid)))
+
+(* ---------- websocket frames (ococ lib/websocket.ml codec) ---------- *)
+
+type opcode = Continuation | Text | Binary | Close | Ping | Pong | Other of int
+
+let opcode_of_int = function
+  | 0 -> Continuation
+  | 1 -> Text
+  | 2 -> Binary
+  | 8 -> Close
+  | 9 -> Ping
+  | 10 -> Pong
+  | n -> Other n
+
+let int_of_opcode = function
+  | Continuation -> 0
+  | Text -> 1
+  | Binary -> 2
+  | Close -> 8
+  | Ping -> 9
+  | Pong -> 10
+  | Other n -> n
+
+type frame = { fin : bool; opcode : opcode; payload : string }
+
+let encode_frame ?(fin = true) opcode payload =
+  let len = String.length payload in
+  let buf = Buffer.create (len + 10) in
+  Buffer.add_char buf
+    (Char.chr ((if fin then 0x80 else 0) lor int_of_opcode opcode));
+  if len < 126 then Buffer.add_char buf (Char.chr len)
+  else if len <= 0xffff then begin
+    Buffer.add_char buf (Char.chr 126);
+    Buffer.add_char buf (Char.chr (len lsr 8));
+    Buffer.add_char buf (Char.chr (len land 0xff))
+  end
+  else begin
+    Buffer.add_char buf (Char.chr 127);
+    for i = 7 downto 0 do
+      Buffer.add_char buf (Char.chr ((len lsr (8 * i)) land 0xff))
+    done
+  end;
+  Buffer.add_string buf payload;
+  Buffer.contents buf
+
+let text_frame payload = encode_frame Text payload
+let pong_frame payload = encode_frame Pong payload
+
+let close_frame ?(reason = "") code =
+  let payload =
+    String.make 1 (Char.chr (code lsr 8))
+    ^ String.make 1 (Char.chr (code land 0xff))
+    ^ reason
+  in
+  encode_frame Close payload
+
+type parser = { mutable pending : string }
+
+let make_parser () = { pending = "" }
+
+type feed_result = Frames of frame list | Protocol_error of string
+
+let feed parser chunk =
+  let data = parser.pending ^ chunk in
+  let len = String.length data in
+  let rec go offset acc =
+    if len - offset < 2 then begin
+      parser.pending <- String.sub data offset (len - offset);
+      Frames (List.rev acc)
+    end
+    else
+      let b0 = Char.code data.[offset] in
+      let b1 = Char.code data.[offset + 1] in
+      let fin = b0 land 0x80 <> 0 in
+      let opcode = opcode_of_int (b0 land 0x0f) in
+      let masked = b1 land 0x80 <> 0 in
+      let short_len = b1 land 0x7f in
+      let header_len, payload_len =
+        if short_len < 126 then (2, short_len)
+        else if short_len = 126 then
+          if len - offset < 4 then (-1, 0)
+          else
+            ( 4,
+              (Char.code data.[offset + 2] lsl 8)
+              lor Char.code data.[offset + 3] )
+        else if len - offset < 10 then (-1, 0)
+        else
+          let value = ref 0 in
+          for i = 0 to 7 do
+            value := (!value lsl 8) lor Char.code data.[offset + 2 + i]
+          done;
+          (10, !value)
+      in
+      if header_len < 0 then begin
+        parser.pending <- String.sub data offset (len - offset);
+        Frames (List.rev acc)
+      end
+      else if not masked then Protocol_error "unmasked client frame"
+      else if payload_len < 0 || payload_len > max_decompressed_message_size
+      then Protocol_error "frame too large"
+      else
+        let mask_offset = offset + header_len in
+        let payload_offset = mask_offset + 4 in
+        if len < payload_offset + payload_len then begin
+          parser.pending <- String.sub data offset (len - offset);
+          Frames (List.rev acc)
+        end
+        else begin
+          let payload =
+            String.init payload_len (fun i ->
+                Char.chr
+                  (Char.code data.[payload_offset + i]
+                  lxor Char.code data.[mask_offset + (i mod 4)]))
+          in
+          go (payload_offset + payload_len) ({ fin; opcode; payload } :: acc)
+        end
+  in
+  go 0 []
+
+(* ---------- websocket server ---------- *)
+
+let read_http_headers ic =
+  let rec go acc =
+    match input_line ic with
+    | exception End_of_file -> List.rev acc
+    | line ->
+        let line =
+          if String.length line > 0 && line.[String.length line - 1] = '\r'
+          then String.sub line 0 (String.length line - 1)
+          else line
+        in
+        if line = "" then List.rev acc else go (line :: acc)
+  in
+  go []
+
+let header_value headers name =
+  let name = String.lowercase_ascii name in
+  List.find_map
+    (fun line ->
+      match String.index_opt line ':' with
+      | Some i
+        when String.lowercase_ascii (String.sub line 0 i) = name ->
+          let v =
+            String.sub line (i + 1) (String.length line - i - 1)
+          in
+          let v = String.trim v in
+          Some v
+      | _ -> None)
+    headers
+
+let run_websocket_connection handler ic oc =
+  let headers = read_http_headers ic in
+  match headers with
+  | [] -> ()
+  | request_line :: rest ->
+      let parts = String.split_on_char ' ' request_line in
+      let path = match parts with _ :: p :: _ -> p | _ -> "/" in
+      if header_value rest "origin" <> None then begin
+        (* reject_requests_with_origin_header -> 403 *)
+        output_string oc "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n";
+        flush oc
+      end
+      else if path = "/readyz" || path = "/healthz" then begin
+        output_string oc "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
+        flush oc
+      end
+      else
+        match header_value rest "sec-websocket-key" with
+        | None ->
+            output_string oc
+              "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n";
+            flush oc
+        | Some key ->
+            output_string oc
+              ("HTTP/1.1 101 Switching Protocols\r\nUpgrade: \
+                websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: "
+              ^ accept_key key ^ "\r\n\r\n");
+            flush oc;
+            let parser = make_parser () in
+            let buf = Bytes.create 16384 in
+            let fd = Unix.descr_of_in_channel ic in
+            let rec loop fragment =
+              match Unix.read fd buf 0 (Bytes.length buf) with
+              | 0 -> ()
+              | n -> (
+                  match feed parser (Bytes.sub_string buf 0 n) with
+                  | Protocol_error _ ->
+                      output_string oc (close_frame 1002);
+                      flush oc
+                  | Frames frames ->
+                      let rec handle fragment = function
+                        | [] -> loop fragment
+                        | frame :: rest -> (
+                            match frame.opcode with
+                            | Ping ->
+                                output_string oc (pong_frame frame.payload);
+                                flush oc;
+                                handle fragment rest
+                            | Pong -> handle fragment rest
+                            | Close ->
+                                output_string oc (close_frame 1000);
+                                flush oc
+                            | Binary ->
+                                (* "dropping unsupported binary websocket
+                                   message" *)
+                                handle fragment rest
+                            | Text | Continuation ->
+                                let payload = fragment ^ frame.payload in
+                                if not frame.fin then handle payload rest
+                                else begin
+                                  (match parse_incoming payload with
+                                  | None -> ()
+                                  | Some message ->
+                                      List.iter
+                                        (fun outgoing ->
+                                          output_string oc
+                                            (text_frame
+                                               (J.to_string
+                                                  (envelope_json outgoing))))
+                                        (handler message);
+                                      flush oc);
+                                  handle "" rest
+                                end
+                            | Other _ -> handle fragment rest)
+                      in
+                      handle fragment frames)
+              | exception Unix.Unix_error _ -> ()
+            in
+            loop ""
+
+let run_websocket handler ip port : (unit, string) result =
+  if not (is_loopback ip) then
+    Error
+      (Printf.sprintf
+         "refusing to start non-loopback websocket listener %s:%d without \
+          auth; configure `--ws-auth capability-token` or `--ws-auth \
+          signed-bearer-token`"
+         ip port)
+  else
+    let addr =
+      Unix.ADDR_INET
+        ( (try Unix.inet_addr_of_string ip
+           with _ -> Unix.inet_addr_loopback),
+          port )
+    in
+    let sock = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+    Unix.setsockopt sock Unix.SO_REUSEADDR true;
+    Unix.bind sock addr;
+    Unix.listen sock 16;
+    let rec accept_loop () =
+      let client, _ = Unix.accept sock in
+      let ic = Unix.in_channel_of_descr client in
+      let oc = Unix.out_channel_of_descr client in
+      (try run_websocket_connection handler ic oc with _ -> ());
+      (try close_out oc with _ -> ());
+      accept_loop ()
+    in
+    accept_loop ()
+
+let run handler = function
+  | Stdio ->
+      run_stdio handler;
+      Ok ()
+  | Off -> Ok ()
+  | Unix_socket path ->
+      run_unix_socket handler path;
+      Ok ()
+  | Web_socket (ip, port) -> run_websocket handler ip port
