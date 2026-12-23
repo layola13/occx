@@ -89,12 +89,58 @@ type presenter =
 
 let presenter : presenter option ref = ref None
 
+(* routes/session/form.rs SessionForms context.waiting: the
+   forms pending in the viewed session's subtree, summed over
+   its owners; the title row reads "1 of N" while more than
+   one waits. The presenter blocks its asking thread, so a
+   second ask from another session registers here while the
+   first still shows. Global forms (no session) never count:
+   the original sums subtree owners only, and a global form
+   shows only once no subtree form waits. *)
+let pending_mutex = Mutex.create ()
+let pending_next = ref 0
+let pending_forms : (int * string) list ref = ref []
+
+let register_pending owner =
+  Mutex.lock pending_mutex;
+  incr pending_next;
+  let id = !pending_next in
+  pending_forms := (id, owner) :: !pending_forms;
+  Mutex.unlock pending_mutex;
+  id
+
+let unregister_pending id =
+  Mutex.lock pending_mutex;
+  pending_forms :=
+    List.filter (fun (pending, _) -> pending <> id) !pending_forms;
+  Mutex.unlock pending_mutex
+
+let waiting_count ~owners =
+  Mutex.lock pending_mutex;
+  let count =
+    List.fold_left
+      (fun acc (_, owner) ->
+        if owner <> "" && List.mem owner owners then acc + 1 else acc)
+      0 !pending_forms
+  in
+  Mutex.unlock pending_mutex;
+  count
+
+let waiting_label waiting =
+  if waiting > 1 then Some (Printf.sprintf "1 of %d" waiting) else None
+
 (* form.tsx message memo: metadata.message, shown under the
    title when it is a non-empty string *)
 let present ~session_id ~title ~message ~fields ~timeout_ms =
   match !presenter with
   | None -> None
-  | Some present -> present ~session_id ~title ~message ~fields ~timeout_ms
+  | Some present ->
+      let pending =
+        register_pending (Option.value session_id ~default:"")
+      in
+      Fun.protect
+        ~finally:(fun () -> unregister_pending pending)
+        (fun () -> present ~session_id ~title ~message ~fields ~timeout_ms)
 
 (* routes/session/form.tsx FormPrompt view state: the form
    replaces the prompt in the session route (not a dialog).

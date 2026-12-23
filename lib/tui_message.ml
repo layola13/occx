@@ -544,20 +544,81 @@ let parse_http_url value =
                   in
                   within values
         in
+        (* WHATWG IPv6 parser: eight 1-4 hex pieces, one "::"
+           compression standing for at least one piece, and an
+           optional dotted-quad tail (four decimal parts, each
+           0-255 with no leading zero) counting as two pieces.
+           A charset check alone accepted [::ffff:256.0.0.1],
+           [1:2:3:4:5:6:7:8:9], [12345::], [1::2::3] and zone
+           ids, all of which URL.parse rejects. *)
+        let ipv6_ok text =
+          let n = String.length text in
+          let is_hex c =
+            (c >= '0' && c <= '9')
+            || (c >= 'a' && c <= 'f')
+            || (c >= 'A' && c <= 'F')
+          in
+          let ipv4_tail start =
+            let parts = String.split_on_char '.' (String.sub text start (n - start)) in
+            List.length parts = 4
+            && List.for_all
+                 (fun part ->
+                   part <> ""
+                   && String.length part <= 3
+                   && String.for_all (fun c -> c >= '0' && c <= '9') part
+                   && (String.length part = 1 || part.[0] <> '0')
+                   && int_of_string part <= 255)
+                 parts
+          in
+          let rec pieces pos count compress =
+            if pos >= n then
+              if compress then count <= 7 else count = 8
+            else
+              let start = pos in
+              let rec hex_run i =
+                if i < n && is_hex text.[i] then hex_run (i + 1) else i
+              in
+              let stop = hex_run pos in
+              if stop = start || stop - start > 4 then false
+              else if stop < n && text.[stop] = '.' then
+                ipv4_tail start
+                && (if compress then count + 2 <= 7 else count + 2 = 8)
+              else if stop = n then
+                if compress then count + 1 <= 7 else count + 1 = 8
+              else if text.[stop] <> ':' then false
+              else if stop + 1 < n && text.[stop + 1] = ':' then
+                (not compress)
+                && (if stop + 2 = n then count + 1 <= 7
+                    else pieces (stop + 2) (count + 1) true)
+              else if stop + 1 = n then false
+              else pieces (stop + 1) (count + 1) compress
+          in
+          if n = 0 then false
+          else if text.[0] = ':' then
+            n >= 2 && text.[1] = ':'
+            && (n = 2 || pieces 2 0 true)
+          else pieces 0 0 false
+        in
         let host_ok =
           hostname <> ""
           && hostname <> "[]"
           && (if hostname.[0] = '[' then
+                (* nothing but an optional :port may follow the
+                   closing bracket ([::1]junk:80 is no host) *)
+                let close = String.length hostname - 1 in
                 String.length hostname >= 3
-                && hostname.[String.length hostname - 1] = ']'
-                && contains hostname ":"
-                && String.for_all
-                     (fun c ->
-                       (c >= '0' && c <= '9')
-                       || (c >= 'a' && c <= 'f')
-                       || (c >= 'A' && c <= 'F')
-                       || String.contains "[:].%" c)
-                     hostname
+                && hostname.[close] = ']'
+                && ipv6_ok (String.sub hostname 1 (close - 1))
+                &&
+                let rest =
+                  String.sub host (close + 1)
+                    (String.length host - close - 1)
+                in
+                rest = ""
+                || (rest.[0] = ':'
+                   && String.for_all
+                        (fun c -> c >= '0' && c <= '9')
+                        (String.sub rest 1 (String.length rest - 1)))
               else
                 (not
                    (String.exists

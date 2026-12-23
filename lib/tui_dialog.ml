@@ -1621,14 +1621,6 @@ let model_dialog ?theme ?color_enabled ?current ?current_identity
   let favorite_at_open model =
     List.mem (identity_of model) favorites_at_open
   in
-  let recent_at_open_rank model =
-    let rec go index = function
-      | [] -> max_int
-      | value :: rest ->
-          if value = identity_of model then index else go (index + 1) rest
-    in
-    go 0 recent_at_open
-  in
   (* dialog-model.tsx footer actions carry the keymap label of
      model.dialog.provider / model.dialog.favorite; an unbound
      action is not drawn (dialog-select visibleActions) *)
@@ -1652,7 +1644,27 @@ let model_dialog ?theme ?color_enabled ?current ?current_identity
   if (not connected) && integration_id = None then
     (* dialogs/free_models.rs: no connected provider -> Free
        models, free models only, favorites first, then most
-       recently used, then server order *)
+       recently used, then server order. Its open-time snapshots
+       are Model::key strings ("<providerID>/<modelID>"), unlike
+       the connected catalog's Model pairs, so "a/b"+"c" and
+       "a"+"b/c" share a favorite/recent entry here; the marker
+       and favorite title still read the pair (favorite_now). *)
+    let key_of_identity (provider_id, model_id) =
+      provider_id ^ "/" ^ model_id
+    in
+    let favorite_keys = List.map key_of_identity favorites_at_open in
+    let recent_keys = List.map key_of_identity recent_at_open in
+    let favorite_at_open model =
+      List.mem (key_of_identity (identity_of model)) favorite_keys
+    in
+    let recent_at_open_rank model =
+      let key = key_of_identity (identity_of model) in
+      let rec go index = function
+        | [] -> max_int
+        | value :: rest -> if value = key then index else go (index + 1) rest
+      in
+      go 0 recent_keys
+    in
     let models =
       models
       |> List.filter (fun model -> model.free && not model.deprecated)

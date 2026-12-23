@@ -17876,14 +17876,41 @@ let form_lines ?color ?height ~width state (view : Form_present.view) =
     | None -> None
   in
   (* form.rs title_row always renders, origin under it when the
-     asker sits below the viewed session *)
+     asker sits below the viewed session; "1 of N" rides the
+     title row's right end while more forms wait in the viewed
+     session's subtree (context.waiting) *)
+  let waiting =
+    Form_present.waiting_label
+      (Form_present.waiting_count
+         ~owners:
+           (subagent_subtree_ids state
+              (Session.id (tui state).Tui.session)))
+  in
   let title_row =
     [
       row
-        [
-          seg "  " muted;
-          seg (Tui.truncate (max 1 (width - 4)) view.view_title) muted;
-        ];
+        (match waiting with
+         | None ->
+             [
+               seg "  " muted;
+               seg (Tui.truncate (max 1 (width - 4)) view.view_title) muted;
+             ]
+         | Some label ->
+             let title =
+               Tui.truncate
+                 (max 1 (width - 5 - Tui.text_width label))
+                 view.view_title
+             in
+             let gap =
+               max 1
+                 (width - 4 - Tui.text_width title - Tui.text_width label)
+             in
+             [
+               seg "  " muted;
+               seg title muted;
+               seg (String.make gap ' ') muted;
+               seg label muted;
+             ]);
     ]
     @ (match origin with
        | Some origin ->
