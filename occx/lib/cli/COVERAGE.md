@@ -944,3 +944,97 @@ stream the bundle unpacker can observe; Windows/macOS arms
 transcribed, not executable on Linux x64; completion byte
 identity vs the older oracle remains version-skew registered.
 Nothing was run live (hard rule to 2026-12-24 07:36 CST).
+
+## Round-9 live body wiring semantics (2026-12-23, no-network/no-debug)
+
+Minimum compile sanity only (dune build -j 2 --build-dir
+/tmp/occx-r9-cli occx/lib/cli, ok); selftest cases added but not
+run (hard rule), no network, login/dialogue or oracle work.  New
+module codex_cli_live_bodies.ml (3,238 lines, wired into dune +
+codex_cli_parse as Live_bodies), STUB markers still 0.  Drivers
+run over injected effect records; owning-track primitives (HTTP,
+RSA, DEFLATE, blake3 compression, sandbox policy, app-server
+protocol) stay behind those records.
+
+- [x] Installer/daemon lifecycle (app-server-daemon lib.rs /
+  launch.rs / settings.rs / client.rs / thread_recovery.rs /
+  diagnostics.rs / background_command.rs): platform+elevation
+  gate table per entry point, pid-namespace selection
+  (legacy vs dedicated), current_installation after lock,
+  operation-lock open/poll/timeout (375s, 50ms) with wording,
+  start arms (probe-ok unmanaged tolerated / backend-running
+  waited / fresh prepare+settings+launch), restart order
+  (unmanaged guard, updater stop, settings saved after drain),
+  feature-override merge/alias filtering, stop (load_for_stop,
+  recovery discard after), version without lock, bootstrap
+  (settings saved first, stale manual socket removal, updater
+  socket wait without connecting), remote-control set/ensure,
+  ensure_managed_updater marker decision table, is_bootstrapped,
+  wait_until_ready race + context construction, restart_decision,
+  try_restart_if_running + pruning gate, settings
+  defaults/validation-order/save-merge/telemetry tags, client
+  probe/initialize/shutdown order and wording, diagnostics sink.
+- [x] Pid backend bodies (backend/pid.rs, pid_start.rs,
+  stderr_log.rs, managed_install.rs): record shape, state
+  machine (missing/starting/running, empty-reservation probe
+  with explicit unlock), reservation lock, is_starting_or_running
+  stale refresh, stop_with_grace signal order (TERM/grace/KILL,
+  group vs process, windows shutdown RPC/file, recycled-pid
+  guard), process identity/zombie/legacy-start-time error, ps
+  parsing, command args/env tables, detached launch step order
+  (reserve, stderr log, managed-daemon probe vs legacy recovery
+  clear, setsid/job-breakaway, spawn/record/publish failure
+  cleanup per stage), stderr tail windows (64KiB diagnostic /
+  4KiB display) and log worker bounds, package-root/managed-bin/
+  stable-release decisions, version probe wording.
+- [x] Helper mains dispatch (arg0 routing + each helper entry):
+  8-row routing table (trigger, cfg, pre-runtime, exit
+  contract), arg0-exec-helper missing/exec wording, apply_patch
+  standalone exit 0/1/2 table, fs-helper serve loop (mount
+  handshake, reusable rule, fd transfer before response, windows
+  handle hold), MXC codes 1000001-1000005, windows wrapper,
+  linux-sandbox panic + bwrap digest exit 8, shared sandbox
+  launcher protocol v4 (ready frame, 16MiB cap, id validation,
+  error-frame vs abort split), sandbox uninstall arm, app-server
+  daemon subcommand dispatch incl. feature-override extraction
+  errors and silent check-package-ownership exit.
+- [x] Tar header checksum + sparse (plugin_bundle_archive over
+  tar 0.4.45): unsigned/signed checksum validation with
+  entries-vs-entry error contexts, magic classification,
+  oldgnu 'S' sparse map + extended sparse block stream
+  consumption, pax GNU.sparse 0.0/0.1/1.0 forms, segment
+  validation, hole expansion; validated unpacker charges
+  pax-sparse files at logical size, 'S' reaches unsupported
+  GNUSparse after the path check.
+- [x] Store replace/cleanup + verify/gzip/blake3/bwrap order
+  (store.rs, remote_bundle.rs, plugin-archive-verification,
+  managed_install.rs, bundled_bwrap.rs, release_pruning.rs):
+  entry-state classification, staging-dir safety, detach/
+  replace/restore/keep-backup driver, same-release fallback,
+  cleanup only on Applied(Some), local fast path, old-version
+  removal rule, copy skip-links; RSA verify order (metadata
+  classification, algorithm-first detached validation, digest
+  before key fetch, key-cache scope/single-flight/fetch bounds,
+  purpose/algorithm/SPKI/verify_digest_sig, telemetry);
+  gzip pack/unpack framing order, blake3 identity order,
+  bwrap prepare/seal driver (lazy closure, 8MiB, rlimit
+  authenticate-first, memfd seals, digest exit 8), release
+  pruning guards and selection-history shape.
+
+Reuse this pass: ococ lib/cli.ml, lib/platform.ml, lib/fs_util.ml
+and sqrequest/ checked -- opencode/Bun shapes, no codex
+daemon/helper/store wording, nothing carried verbatim per lion
+criterion.  In-library reuse: Codex_cli_live_exec helper-role
+resolution and tar path/size guards + unpack taxonomy,
+Codex_arg0 marker spellings; protocol-track archive codec
+cross-checked for tar checksum/sparse shapes (no code copied,
+cli library stays dependency-free).  New-write share: 100%.
+
+Remaining long tail: live bodies behind the effect records
+(HTTP/socket/process transport, RSA primitive, DEFLATE codec,
+blake3 compression, sandbox/appserver helper policy bodies,
+windows job/ACL and macOS arms transcribed not executable on
+Linux x64); tar crate pax-size/sparse corner behaviour beyond
+the bundle-observable surface registered for post-hard-rule
+byte verification.  Nothing was run live (hard rule to
+2026-12-24 07:36 CST).

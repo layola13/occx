@@ -698,5 +698,123 @@ let () =
     (Live_exec.platform_target ~os:"linux" ~arch:"x86_64" ~gnu:true
      = Ok "x86_64-unknown-linux-gnu");
 
+  check "daemon pid namespace"
+    (Live_bodies.daemon_pid_names ~codex_home:"/h"
+       ~managed_codex_bin:"/h/packages/standalone/current/bin/codex"
+     = ("app-server.pid", "app-server-updater.pid")
+     && Live_bodies.daemon_pid_names ~codex_home:"/h"
+          ~managed_codex_bin:"/h/packages/app-server-daemon/current/bin/codex"
+        = ("daemon.pid", "daemon-updater.pid"));
+  check "with_extension siblings"
+    (Live_bodies.with_extension "/s/daemon.pid" "pid.lock" = "/s/daemon.pid.lock"
+     && Live_bodies.with_extension "/s/settings.json" "tmp" = "/s/settings.tmp"
+     && Live_bodies.with_extension "/s/daemon-updater.pid" "sock"
+        = "/s/daemon-updater.sock");
+  check "restart decision table"
+    (Live_bodies.restart_decision ~mode:Live_bodies.Restart_if_version_changed
+       ~info_version:None ~managed_version:None
+     = Live_bodies.Decision_not_ready
+     && Live_bodies.restart_decision
+          ~mode:Live_bodies.Restart_if_version_changed
+          ~info_version:(Some "1") ~managed_version:(Some "1")
+        = Live_bodies.Decision_already_current
+     && Live_bodies.restart_decision ~mode:Live_bodies.Restart_always
+          ~info_version:(Some "1") ~managed_version:(Some "1")
+        = Live_bodies.Decision_restart);
+  check "updater ensure marker rule"
+    (Live_bodies.ensure_updater_decision ~auto_update_enabled:true
+       ~policy_allowed:true ~stable:false ~has_marker:true ~resolved_ok:true
+       ~supports_loop:true ~selection_still_current:true
+     = Live_bodies.Updater_keep_and_false);
+  check "pid command args"
+    (Live_bodies.pid_command_args ~kind:(Live_bodies.Pid_app_server false)
+       ~feature_overrides:[ ("b", true); ("a", false) ]
+     = [ "app-server"; "--listen"; "unix://"; "--analytics-default-enabled";
+         "-c"; "features.a=false"; "-c"; "features.b=true" ]
+     && Live_bodies.pid_command_env (Live_bodies.Pid_app_server false)
+        = Some ("CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED", "1"));
+  check "helper routing table size"
+    (List.length Live_bodies.helper_routing_table = 8);
+  check "arg0 exec helper missing"
+    (Live_bodies.arg0_exec_helper_decision [ "x" ]
+     = Error ("missing program for exec helper", 1));
+  check "daemon dispatch check ownership"
+    (Live_bodies.daemon_dispatch_of
+       (Live_bodies.Daemon_pid_update_loop (true, None))
+     = Live_bodies.Dispatch_check_ownership_silent);
+  check "tar checksum roundtrip"
+    (let block = Bytes.make 512 '\x00' in
+     Bytes.blit_string "file.txt" 0 block 0 8;
+     Bytes.blit_string "ustar\x00" 0 block 257 6;
+     let sum = Live_bodies.tar_checksum_unsigned (Bytes.to_string block) in
+     Bytes.blit_string (Printf.sprintf "%06o\x00 " sum) 0 block 148 8;
+     Live_bodies.tar_checksum_valid (Bytes.to_string block)
+     && Live_bodies.tar_magic_of (Bytes.to_string block)
+        = Live_bodies.Magic_ustar);
+  check "sparse classify gnu unsupported"
+    (Live_bodies.tar_classify ~type_char:'S' ~header_size:10L ~pax:None
+     = Live_bodies.Class_unsupported "GNUSparse");
+  check "sparse expand holes"
+    (Live_bodies.expand_sparse ~real_size:6L
+       [ { Live_bodies.sp_offset = 2L; sp_size = 2L } ] "ab"
+     = "\x00\x00ab\x00\x00");
+  check "store same release fallback"
+    (let effects : Live_bodies.store_effects =
+       {
+         store_read_state =
+           (fun _ -> Ok (Live_bodies.Entry_remote ("r1", Some "1")));
+         store_staging_dir = (fun _ -> Ok "/staging");
+         store_detach = (fun _ _ -> Ok "/backup");
+         store_detached_changed = (fun _ _ -> false);
+         store_rename_staged = (fun _ _ -> Error "boom");
+         store_restore = (fun _ _ -> Ok ());
+         store_cleanup_backup = (fun _ -> ());
+         store_keep_backup = (fun b -> b ^ "/entry");
+         store_warn = (fun _ -> ());
+       }
+     in
+     Live_bodies.replace_remote_plugin_root ~live:"/live"
+       ~staged_entry:(Some "/staged")
+       ~before:(Live_bodies.Entry_remote ("r1", Some "1"))
+       ~matches_same_release:(fun _ -> true) effects
+     = Ok Live_bodies.Replacement_same_release);
+  check "verify absent not required"
+    (let effects : Live_bodies.verify_effects =
+       {
+         verify_sha256_hex = (fun _ -> Ok "");
+         verify_fetch_key = (fun _ -> Error Live_bodies.Fail_unknown_signing_key);
+         verify_decode_b64 = (fun _ -> None);
+         verify_rsa = (fun _ _ _ -> false);
+         verify_telemetry = (fun _ _ -> ());
+       }
+     in
+     Live_bodies.verify_archive ~signing:Live_bodies.Signing_absent
+       ~archive_bytes:"x" ~plugin_scope:"global" effects
+     = Ok `Not_required);
+  check "verify digest before key fetch"
+    (let fetched = ref false in
+     let effects : Live_bodies.verify_effects =
+       {
+         verify_sha256_hex = (fun _ -> Ok (String.make 64 'b'));
+         verify_fetch_key =
+           (fun _ -> fetched := true; Error Live_bodies.Fail_unknown_signing_key);
+         verify_decode_b64 = (fun s -> Some s);
+         verify_rsa = (fun _ _ _ -> true);
+         verify_telemetry = (fun _ _ -> ());
+       }
+     in
+     Live_bodies.verify_archive
+       ~signing:
+         (Live_bodies.Signing_present
+            {
+              Live_bodies.sm_sha256 = String.make 64 'a';
+              sm_signature = "c2ln";
+              sm_key_id = "k1";
+              sm_algorithm = "RSA_PKCS1_SHA256";
+            })
+       ~archive_bytes:"x" ~plugin_scope:"global" effects
+     = Error Live_bodies.Fail_digest_mismatch
+     && not !fetched);
+
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1
