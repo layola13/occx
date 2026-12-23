@@ -78,3 +78,12 @@ module Tui_bidi_masking = Codex_tui.Codex_bidi_masking
 module Tui_paint_exec = Codex_tui.Codex_paint_exec
 module Tui_ucd_delta = Codex_tui.Codex_ucd_delta
 module Appserver_host = Codex_appserver.Codex_appserver_daemon_transport_wiring
+
+(* Differential fix round 1 root wiring. *)
+module Appserver_core_adapter =
+  Codex_appserver.Codex_appserver_core_turn_adapter
+
+module Sandbox_execpolicy_check =
+  Codex_sandbox.Codex_execpolicy_check_command
+
+module Sandbox_debug_command = Codex_sandbox.Codex_debug_sandbox_command

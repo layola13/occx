@@ -324,7 +324,90 @@ let run_app_server (m : Clap.matches) =
             ~default:"openai";
         mcp_servers =
           List.map mcp_input result.Loader.config.mcp_servers;
-        core_hook = Some (Server.mock_core_hook ());
+        core_hook =
+          Some
+            (let module Adapter = Codex_integration.Appserver_core_adapter in
+             Adapter.core_hook_of_runner
+               (fun ~thread_id ~input ~on_text_delta ->
+                 match
+                   Codex_turn.resolve_provider ~codex_home:home
+                     result.Loader.config
+                 with
+                 | Error msg -> Error msg
+                 | Ok target ->
+                     let registry =
+                       Codex_tools_runtime.create_registry
+                         {
+                           Codex_tools_runtime.cwd;
+                           config = result.Loader.config;
+                           manager =
+                             Codex_tools_runtime.Exec.create_manager ();
+                           permission =
+                             Codex_permission.create_session ();
+                           on_command = (fun _ _ _ -> ());
+                         }
+                     in
+                     let input =
+                       List.filter_map
+                         (fun item ->
+                           match
+                             Codex_provider.Codex_json.of_string
+                               (Adapter.J.to_string item)
+                           with
+                           | Ok j -> Some j
+                           | Error _ -> None)
+                         input
+                     in
+                     (match
+                        Codex_turn.run_turn ~target ~thread_id ~input
+                          ~tools:
+                            (Codex_tools_runtime.tools_json registry)
+                          ~run_tool:
+                            (Some
+                               (Codex_tools_runtime.dispatch registry))
+                          ~on_text_delta
+                          ~on_tool_call:(fun _ -> ())
+                      with
+                     | Error msg -> Error msg
+                     | Ok r ->
+                         Ok
+                           {
+                             Adapter.text = r.Codex_turn.text;
+                             output_items =
+                               List.filter_map
+                                 (fun item ->
+                                   match
+                                     Adapter.J.parse
+                                       (Codex_provider.Codex_json
+                                        .to_string item)
+                                   with
+                                   | Ok j -> Some j
+                                   | Error _ -> None)
+                                 r.output_items;
+                             usage =
+                               Option.map
+                                 (fun (u : Codex_provider.Codex_sse.token_usage) ->
+                                   {
+                                     Adapter.total_tokens =
+                                       Int64.to_int u.total_tokens;
+                                     input_tokens =
+                                       Int64.to_int u.input_tokens;
+                                     cached_input_tokens =
+                                       Int64.to_int
+                                         u.cached_input_tokens;
+                                     cache_write_input_tokens =
+                                       Int64.to_int
+                                         u.cache_write_input_tokens;
+                                     output_tokens =
+                                       Int64.to_int u.output_tokens;
+                                     reasoning_output_tokens =
+                                       Int64.to_int
+                                         u.reasoning_output_tokens;
+                                     model_context_window = None;
+                                   })
+                                 r.usage;
+                             response_id = r.response_id;
+                           })));
       }
   with
   | Ok () -> ()
@@ -344,7 +427,19 @@ let dispatch (m : Clap.matches) =
           | None -> "--last"
       in
       run_exec ~resume_id:id m
-  | path ->
+  | path -> (
+      (* Differential fix round 1: cli-owned subcommand driver
+         (login status/logout/features/update/sandbox uninstall/
+         execpolicy check) before the vertical-slice stub. *)
+      match
+        Cli.Subcommand_driver.run Cli.Subcommand_driver.default_effects
+          ~os:"linux" m
+      with
+      | Cli.Subcommand_driver.Ran outcome ->
+          print_string outcome.stdout;
+          prerr_string outcome.stderr;
+          exit outcome.exit_code
+      | Cli.Subcommand_driver.Not_cli_owned ->
       let result = load_config m in
       let what =
         match path with
@@ -357,12 +452,39 @@ let dispatch (m : Clap.matches) =
         what
         (List.length result.Loader.layers)
         Codex_version.upstream_baseline;
+      exit 1)
+
+(* apply_patch arg0 / --codex-run-as-apply-patch dispatch
+   (upstream arg0 order, after linux-sandbox helper). *)
+let dispatch_apply_patch () =
+  let exe = Filename.basename Sys.argv.(0) in
+  let args = List.tl (Array.to_list Sys.argv) in
+  let patch_args =
+    if exe = "apply_patch" || exe = "applypatch" then Some args
+    else
+      match args with
+      | "--codex-run-as-apply-patch" :: rest -> Some rest
+      | _ -> None
+  in
+  match patch_args with
+  | None -> ()
+  | Some [] ->
+      prerr_endline "Usage: apply_patch 'PATCH'";
       exit 1
+  | Some (patch :: _) ->
+      let stdout, stderr, result =
+        Codex_integration.Tools_apply_patch.apply_patch_text patch
+          (Sys.getcwd ())
+      in
+      print_string stdout;
+      prerr_string stderr;
+      exit (match result with Ok _ -> 0 | Error _ -> 1)
 
 let () =
   (* argv0=codex-linux-sandbox helper stage, before any CLI work
      (upstream arg0 dispatch order). *)
   Codex_integration.Sandbox_linux.dispatch_arg0 ();
+  dispatch_apply_patch ();
   let argv = List.tl (Array.to_list Sys.argv) in
   match Cli.parse argv with
   | Cli.Help text -> print_string text
