@@ -1,0 +1,594 @@
+(* HTTP client policy surface, second-pass breadth.
+   Upstream: http-client/src/{lib,openai_headers,chatgpt_hosts,
+   openai_endpoints,outbound_proxy,network_policy,header_map,
+   custom_ca,request,response,transport,client_builder,
+   chatgpt_routing_affinity,chatgpt_cloudflare_cookies,
+   native_roots,client_tls,tls_backend_fallback,
+   route_aware_redirect,route_aware_client_pool}.rs.
+   Reuse: the actual sending engine is ococ sqrequest (no
+   opencode semantics in its frame contract, already wired in
+   Codex_transport); proxy env honoring inside sqrequest matches
+   fetch semantics. This module transcribes the codex policy
+   layer that decides routes/hosts/headers before sending.
+   Windows/macOS-only upstream files (outbound_proxy/{windows,
+   macos}.rs, windows_proxy_auth.rs, windows_tls.rs) are out of
+   scope for the Linux-first baseline and registered in
+   COVERAGE.md. *)
+
+(* ---------- minimal URL split (url crate surface used here) -- *)
+
+type url_parts = {
+  scheme : string;
+  username : string;
+  password : string option;
+  host : string option;
+  port : int option;
+  path : string;
+  query : string option;
+  fragment : string option;
+}
+
+let parse_url value =
+  let find_sub s sub =
+    let n = String.length s and m = String.length sub in
+    let rec go i =
+      if i + m > n then None
+      else if String.sub s i m = sub then Some i
+      else go (i + 1)
+    in
+    go 0
+  in
+  match find_sub value "://" with
+  | None -> None
+  | Some i ->
+      let scheme = String.lowercase_ascii (String.sub value 0 i) in
+      if scheme = "" then None
+      else
+        let rest =
+          String.sub value (i + 3) (String.length value - i - 3)
+        in
+        let rest, fragment =
+          match String.index_opt rest '#' with
+          | Some j ->
+              ( String.sub rest 0 j,
+                Some (String.sub rest (j + 1) (String.length rest - j - 1)) )
+          | None -> (rest, None)
+        in
+        let rest, query =
+          match String.index_opt rest '?' with
+          | Some j ->
+              ( String.sub rest 0 j,
+                Some (String.sub rest (j + 1) (String.length rest - j - 1)) )
+          | None -> (rest, None)
+        in
+        let authority, path =
+          match String.index_opt rest '/' with
+          | Some j ->
+              ( String.sub rest 0 j,
+                String.sub rest j (String.length rest - j) )
+          | None -> (rest, "")
+        in
+        let username, password, hostport =
+          match String.rindex_opt authority '@' with
+          | Some j ->
+              let userinfo = String.sub authority 0 j in
+              let hp =
+                String.sub authority (j + 1)
+                  (String.length authority - j - 1)
+              in
+              (match String.index_opt userinfo ':' with
+              | Some k ->
+                  ( String.sub userinfo 0 k,
+                    Some
+                      (String.sub userinfo (k + 1)
+                         (String.length userinfo - k - 1)),
+                    hp )
+              | None -> (userinfo, None, hp))
+          | None -> ("", None, authority)
+        in
+        let host, port =
+          if hostport <> "" && hostport.[0] = '[' then
+            match String.index_opt hostport ']' with
+            | Some j ->
+                let h = String.sub hostport 1 (j - 1) in
+                let rest =
+                  String.sub hostport (j + 1)
+                    (String.length hostport - j - 1)
+                in
+                if rest = "" then (Some h, None)
+                else if rest.[0] = ':' then
+                  ( Some h,
+                    int_of_string_opt
+                      (String.sub rest 1 (String.length rest - 1)) )
+                else (Some h, None)
+            | None -> (None, None)
+          else
+            match String.rindex_opt hostport ':' with
+            | Some j ->
+                ( Some (String.sub hostport 0 j),
+                  int_of_string_opt
+                    (String.sub hostport (j + 1)
+                       (String.length hostport - j - 1)) )
+            | None ->
+                ((if hostport = "" then None else Some hostport), None)
+        in
+        let host =
+          Option.map String.lowercase_ascii host
+        in
+        Some
+          { scheme; username; password; host; port; path; query; fragment }
+
+let is_loopback_host host =
+  host = "localhost" || host = "::1"
+  || (String.length host >= 4 && String.sub host 0 4 = "127.")
+
+(* ---------- lib.rs validate_endpoint_url ---------- *)
+
+let validate_endpoint_url value field =
+  match parse_url value with
+  | None -> Error (Printf.sprintf "invalid %s URL" field)
+  | Some url ->
+      let loopback =
+        match url.host with Some h -> is_loopback_host h | None -> false
+      in
+      if
+        url.host = None || url.username <> "" || url.password <> None
+        || url.fragment <> None
+        || not
+             (url.scheme = "https" || (url.scheme = "http" && loopback))
+      then
+        Error
+          (Printf.sprintf
+             "%s must use HTTPS (or loopback HTTP), without userinfo or a \
+              fragment"
+             field)
+      else Ok url
+
+let validate_https_endpoint_url value field =
+  match validate_endpoint_url value field with
+  | Ok url when url.scheme = "https" -> Ok url
+  | _ ->
+      Error
+        (Printf.sprintf "%s URLs must use HTTPS without userinfo or fragments"
+           field)
+
+(* ---------- openai_headers.rs ---------- *)
+
+let chatgpt_account_id_header = "chatgpt-account-id"
+let openai_agent_assertion_header = "x-openai-agent-assertion"
+let openai_fedramp_header = "x-openai-fedramp"
+
+let runtime_auth_headers =
+  [
+    "authorization";
+    openai_agent_assertion_header;
+    chatgpt_account_id_header;
+    openai_fedramp_header;
+  ]
+
+let openai_organization_header = "openai-organization"
+let openai_project_header = "openai-project"
+
+(* ---------- chatgpt_hosts.rs ---------- *)
+
+let is_allowed_chatgpt_host host =
+  List.mem host [ "chatgpt.com"; "chat.openai.com"; "chatgpt-staging.com" ]
+  || List.exists
+       (fun suffix ->
+         String.length host > String.length suffix
+         && String.sub host
+              (String.length host - String.length suffix)
+              (String.length suffix)
+            = suffix)
+       [ ".chatgpt.com"; ".chatgpt-staging.com" ]
+
+(* ---------- openai_endpoints.rs ---------- *)
+
+type openai_destination = Supported | Unsupported | Other
+
+let supported_openai_hosts =
+  [
+    "api.openai.com";
+    "gov.api.openai.com";
+    "us.api.openai.com";
+    "eu.api.openai.com";
+    "au.api.openai.com";
+    "ca.api.openai.com";
+    "jp.api.openai.com";
+    "in.api.openai.com";
+    "sg.api.openai.com";
+    "kr.api.openai.com";
+    "gb.api.openai.com";
+    "ae.api.openai.com";
+    "mtls.api.openai.com";
+    "mtls-us.api.openai.com";
+    "mtls-eu.api.openai.com";
+    "api.openai.org";
+    "api.openai-staging.com";
+  ]
+
+let classify_openai_api_url destination =
+  match parse_url destination with
+  | None -> Other
+  | Some url -> (
+      match url.host with
+      | None -> Other
+      | Some raw_host ->
+          let host =
+            let h = raw_host in
+            if h <> "" && h.[String.length h - 1] = '.' then
+              String.sub h 0 (String.length h - 1)
+            else h
+          in
+          let openai_owned =
+            List.exists
+              (fun domain ->
+                host = domain
+                ||
+                let n = String.length host and m = String.length domain in
+                n > m
+                && String.sub host (n - m) m = domain
+                && host.[n - m - 1] = '.')
+              [
+                "openai.com";
+                "openai.org";
+                "openai-staging.com";
+                "chatgpt.com";
+                "chatgpt-staging.com";
+              ]
+          in
+          if not openai_owned then Other
+          else
+            let supported_host =
+              List.mem host supported_openai_hosts
+              || is_allowed_chatgpt_host host
+            in
+            let port = Option.value url.port ~default:443 in
+            if
+              supported_host && url.scheme = "https" && port = 443
+              && url.username = "" && url.password = None
+            then Supported
+            else Unsupported)
+
+let is_openai_api_url destination =
+  classify_openai_api_url destination = Supported
+
+(* ---------- outbound_proxy.rs ---------- *)
+
+type client_route_class = Auth | Api | Web_socket | Other_route
+
+let client_route_class_to_string = function
+  | Auth -> "auth"
+  | Api -> "api"
+  | Web_socket -> "wss"
+  | Other_route -> "other"
+
+type route_failure_class =
+  | Proxy_resolution_unavailable
+  | Connect_timeout
+  | Proxy_authentication_required
+  | Tls_error
+  | Invalid_proxy_config
+  | Unsupported_proxy_scheme
+  | Resolver_error
+
+let route_failure_class_to_string = function
+  | Proxy_resolution_unavailable -> "proxy_resolution_unavailable"
+  | Connect_timeout -> "connect_timeout"
+  | Proxy_authentication_required -> "proxy_407"
+  | Tls_error -> "tls_error"
+  | Invalid_proxy_config -> "invalid_proxy_config"
+  | Unsupported_proxy_scheme -> "unsupported_proxy_scheme"
+  | Resolver_error -> "resolver_error"
+
+type outbound_proxy_policy = Reqwest_default | Respect_system_proxy
+
+type outbound_proxy_route =
+  | Transport_default
+  | Direct
+  | Proxy of { url : string; no_proxy : string option }
+
+(* Debug redaction verbatim: proxy URLs may carry credentials. *)
+let outbound_proxy_route_debug = function
+  | Transport_default -> "TransportDefault"
+  | Direct -> "Direct"
+  | Proxy _ -> "Proxy { url: \"<redacted>\", no_proxy: \"<redacted>\" }"
+
+let system_proxy_success_cache_ttl_seconds = 60
+let system_proxy_unavailable_cache_ttl_seconds = 5
+let system_proxy_cache_max_entries = 256
+
+(* Env fallback order transcribed from resolve_env_proxy_route.
+   On Linux upstream system discovery is unavailable, so this is
+   the whole route decision under Respect_system_proxy. *)
+let proxy_env_value getenv name =
+  match getenv name with
+  | Some v when String.trim v <> "" -> Some v
+  | _ ->
+      let lower = String.lowercase_ascii name in
+      (match getenv lower with
+      | Some v when String.trim v <> "" -> Some v
+      | _ -> None)
+
+type env_proxy_kind = Env_http | Env_https | Env_secure_websocket | Env_other
+
+let env_proxy_kind_of_url request_url =
+  match parse_url request_url with
+  | Some { scheme = "http"; _ } | Some { scheme = "ws"; _ } -> Env_http
+  | Some { scheme = "https"; _ } -> Env_https
+  | Some { scheme = "wss"; _ } -> Env_secure_websocket
+  | _ -> Env_other
+
+let resolve_env_proxy_route getenv kind =
+  let first names =
+    List.find_map (fun n -> proxy_env_value getenv n) names
+  in
+  let proxy_url =
+    match kind with
+    | Env_https -> first [ "HTTPS_PROXY"; "ALL_PROXY" ]
+    | Env_secure_websocket ->
+        first [ "HTTPS_PROXY"; "HTTP_PROXY"; "ALL_PROXY" ]
+    | Env_http -> first [ "HTTP_PROXY"; "ALL_PROXY" ]
+    | Env_other -> first [ "ALL_PROXY" ]
+  in
+  match proxy_url with
+  | Some url -> Proxy { url; no_proxy = proxy_env_value getenv "NO_PROXY" }
+  | None -> Direct
+
+let resolve_proxy_route ?(getenv = Sys.getenv_opt) policy request_url =
+  match policy with
+  | Reqwest_default -> Transport_default
+  | Respect_system_proxy ->
+      (* Unparseable origin -> Direct (upstream RequestOrigin). *)
+      (match parse_url request_url with
+      | None -> Direct
+      | Some _ ->
+          resolve_env_proxy_route getenv (env_proxy_kind_of_url request_url))
+
+type http_client_factory = {
+  outbound_proxy_policy : outbound_proxy_policy;
+  system_proxy_fallback : bool;
+  protect_sensitive_headers : bool;
+}
+
+let http_client_factory policy =
+  {
+    outbound_proxy_policy = policy;
+    system_proxy_fallback = false;
+    protect_sensitive_headers = false;
+  }
+
+(* ---------- network_policy.rs ---------- *)
+
+type destination_policy =
+  | Unrestricted
+  | Restricted of { allowed_hosts : string list }
+
+type network_policy_denied =
+  | Unavailable
+  | Destination_denied
+  | Revoked
+  | Unsupported_transport
+
+let network_policy_denied_to_string = function
+  | Unavailable -> "application network policy is unavailable"
+  | Destination_denied -> "destination denied by application network policy"
+  | Revoked -> "application network permission was revoked"
+  | Unsupported_transport ->
+      "this SDK transport is disabled by application network restrictions"
+
+let destination_policy_allows policy url =
+  match policy with
+  | Unrestricted -> true
+  | Restricted { allowed_hosts } -> (
+      match parse_url url with
+      | Some u when u.scheme = "https" || u.scheme = "wss" -> (
+          match u.host with
+          | Some host ->
+              let host =
+                if host <> "" && host.[String.length host - 1] = '.' then
+                  String.sub host 0 (String.length host - 1)
+                else host
+              in
+              List.mem host allowed_hosts
+          | None -> false)
+      | _ -> false)
+
+(* ---------- header_map.rs ---------- *)
+
+let request_id_headers =
+  [
+    ("request_id", "x-request-id");
+    ("oai_request_id", "x-oai-request-id");
+    ("openai_request_id", "x-openai-request-id");
+    ("ms_request_id", "x-ms-request-id");
+    ("cf_ray", "cf-ray");
+  ]
+
+let header_text headers name =
+  List.find_map
+    (fun (k, v) ->
+      if String.lowercase_ascii k = name then Some v else None)
+    headers
+
+let request_id_value headers name =
+  match header_text headers name with
+  | Some v when v <> "" -> Some v
+  | _ -> None
+
+let authorization_error headers =
+  header_text headers "x-openai-authorization-error"
+
+let encoded_error_json headers = header_text headers "x-error-json"
+let active_limit headers = header_text headers "x-codex-active-limit"
+
+let imagegen_request_id headers =
+  request_id_value headers "x-codex-imagegen-request-id"
+
+let preferred_request_id headers =
+  List.find_map
+    (fun name -> request_id_value headers name)
+    [ "x-request-id"; "x-oai-request-id"; "x-openai-request-id";
+      "x-ms-request-id" ]
+
+let request_id_summary headers =
+  let entries =
+    List.filter_map
+      (fun (_, name) ->
+        match request_id_value headers name with
+        | Some v -> Some (name ^ ": " ^ v)
+        | None -> None)
+      request_id_headers
+  in
+  match entries with [] -> "none" | _ -> String.concat ", " entries
+
+let copy_request_id_headers headers =
+  List.filter
+    (fun (k, _) ->
+      List.exists (fun (_, name) -> String.lowercase_ascii k = name)
+        request_id_headers)
+    headers
+
+(* ---------- custom_ca.rs ---------- *)
+
+let codex_ca_cert_env = "CODEX_CA_CERTIFICATE"
+let ssl_cert_file_env = "SSL_CERT_FILE"
+
+let ca_cert_hint =
+  "If you set CODEX_CA_CERTIFICATE or SSL_CERT_FILE, ensure it points to a \
+   PEM file containing one or more CERTIFICATE blocks, or unset it to use \
+   system roots."
+
+(* Selected CA file: CODEX_CA_CERTIFICATE wins over SSL_CERT_FILE.
+   sqrequest honours SQREQUEST_CA_FILE/SSL_CERT_FILE; the
+   integrator maps the selection onto the subprocess env. *)
+let selected_ca_file ?(getenv = Sys.getenv_opt) () =
+  match proxy_env_value getenv codex_ca_cert_env with
+  | Some path -> Some (path, codex_ca_cert_env)
+  | None -> (
+      match proxy_env_value getenv ssl_cert_file_env with
+      | Some path -> Some (path, ssl_cert_file_env)
+      | None -> None)
+
+let ca_read_error path env_name source =
+  Printf.sprintf "Failed to read CA certificate file %s selected by %s: %s. %s"
+    path env_name source ca_cert_hint
+
+let ca_load_error path env_name detail =
+  Printf.sprintf
+    "Failed to load CA certificates from %s selected by %s: %s. %s" path
+    env_name detail ca_cert_hint
+
+(* ---------- request.rs / response.rs / transport.rs ---------- *)
+
+type request_compression = No_compression | Zstd
+
+type request_body =
+  | Json_body of Codex_json.t
+  | Raw_body of string
+  | No_body
+
+type request = {
+  meth : string;
+  url : string;
+  headers : (string * string) list;
+  body : request_body;
+  compression : request_compression;
+  timeout_ms : int64 option;
+  response_body_limit_bytes : int64 option;
+}
+
+let request_new meth url =
+  {
+    meth;
+    url;
+    headers = [];
+    body = No_body;
+    compression = No_compression;
+    timeout_ms = None;
+    response_body_limit_bytes = None;
+  }
+
+(* STUB: zstd request compression.
+   Upstream: http-client/src/request.rs prepare_body_for_send
+   (zstd crate). Reason: no zstd encoder linked in provider lib;
+   sqrequest decodes zstd responses but does not encode requests.
+   Requests currently send uncompressed (RequestCompression::None
+   is the upstream default). *)
+
+type http_response = {
+  status : int;
+  headers : (string * string) list;
+  body : string;
+}
+
+(* transport.rs bounded_response_bytes limit error wording is in
+   Codex_retry.transport_error_to_string (ResponseTooLarge). *)
+
+(* ---------- chatgpt_routing_affinity.rs ---------- *)
+
+let routing_cookie_names = [ "__oailb"; "__cflb" ]
+let routing_cookie_max_bytes = 8192
+
+(* Capture routing cookies from Set-Cookie response headers:
+   exactly one occurrence per name, <=8192 bytes, else reject. *)
+let capture_routing_cookies headers =
+  let set_cookies =
+    List.filter_map
+      (fun (k, v) ->
+        if String.lowercase_ascii k = "set-cookie" then Some v else None)
+      headers
+  in
+  List.filter_map
+    (fun name ->
+      let matches =
+        List.filter
+          (fun cookie ->
+            let first =
+              match String.split_on_char ';' cookie with
+              | f :: _ -> String.trim f
+              | [] -> ""
+            in
+            match String.index_opt first '=' with
+            | Some i -> String.trim (String.sub first 0 i) = name
+            | None -> false)
+          set_cookies
+      in
+      match matches with
+      | [ cookie ] when String.length cookie <= routing_cookie_max_bytes ->
+          Some cookie
+      | _ -> None)
+    routing_cookie_names
+
+(* ---------- client_builder.rs defaults ---------- *)
+
+type http_client_builder = {
+  default_headers : (string * string) list;
+  follow_redirects : bool;
+  connect_timeout_ms : int64 option;
+  http2_prior_knowledge : bool;
+  pool_idle_timeout : bool;
+  request_logging : bool;
+  chatgpt_cloudflare_cookie_store : bool;
+}
+
+let default_http_client_builder =
+  {
+    default_headers = [];
+    follow_redirects = true;
+    connect_timeout_ms = None;
+    http2_prior_knowledge = false;
+    pool_idle_timeout = true;
+    request_logging = true;
+    chatgpt_cloudflare_cookie_store = false;
+  }
+
+(* STUB: HTTP/2, native-roots platform trust, TLS backend
+   fallback, route-aware client pool execution.
+   Upstream: http-client/src/{client,client_tls,native_roots,
+   tls_backend_fallback,route_aware_client_pool,
+   route_aware_redirect}.rs. Reason: sending engine is sqrequest
+   (HTTP/1.1, system CA bundle, fetch redirect semantics); these
+   reqwest-internal behaviours have no sqrequest counterpart yet.
+   Policy surfaces above are transcribed so callers can be wired
+   when the engine grows them. *)

@@ -10,7 +10,20 @@
   codex_api_error
   codex_responses
   codex_sse
-  codex_transport))
+  codex_transport
+  codex_retry
+  codex_http_client
+  codex_provider_info
+  codex_keyring
+  codex_auth_modes
+  codex_login_pages
+  codex_login_flow
+  codex_models_refresh
+  codex_provider_runtime
+  codex_bedrock
+  codex_api_endpoints
+  codex_ws
+  codex_backend))
 
 (executable
  (name codex_provider_selftest)

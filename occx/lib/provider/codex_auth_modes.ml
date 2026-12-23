@@ -1,0 +1,694 @@
+(* Auth modes + storage policy surface, second-pass breadth.
+   Upstream: login/src/auth/{access_token,api_key,
+   personal_access_token,agent_identity,workload_identity,
+   external_bearer,bedrock_api_key,bedrock_access_keys,
+   auth_headers,account_grant,change_state,revoke,source,util,
+   storage,storage_file,storage_commit,storage_error,
+   storage_telemetry}.rs, login/src/{credential_export,
+   callback_params,device_login,auth_env_telemetry,
+   outbound_proxy}.rs, config/src/types.rs
+   (AuthCredentialsStoreMode, OAuthCredentialsStoreMode,
+   AuthKeyringBackendKind), manager.rs CodexAuth enum.
+   Reuse: ococ lib/oauth_exec.ml + auth_login.ml carry opencode
+   login semantics, so surfaces are re-transcribed; the command
+   runner mechanism (spawn, bounded stdout, timeout) mirrors
+   ococ credential_chain.ml. Credentials never logged here. *)
+
+module A = Codex_auth
+module J = Codex_json
+
+(* ---------- config types: store modes ---------- *)
+
+type auth_credentials_store_mode = File | Keyring | Auto | Ephemeral
+
+let auth_credentials_store_mode_to_string = function
+  | File -> "file"
+  | Keyring -> "keyring"
+  | Auto -> "auto"
+  | Ephemeral -> "ephemeral"
+
+let auth_credentials_store_mode_of_string = function
+  | "file" -> Some File
+  | "keyring" -> Some Keyring
+  | "auto" -> Some Auto
+  | "ephemeral" -> Some Ephemeral
+  | _ -> None
+
+type oauth_credentials_store_mode =
+  | Oauth_auto
+  | Oauth_file
+  | Oauth_keyring
+  | Oauth_disabled
+
+let oauth_credentials_store_mode_to_string = function
+  | Oauth_auto -> "auto"
+  | Oauth_file -> "file"
+  | Oauth_keyring -> "keyring"
+  | Oauth_disabled -> "disabled"
+
+type auth_keyring_backend_kind = Direct | Secrets
+
+let auth_keyring_backend_kind_to_string = function
+  | Direct -> "direct"
+  | Secrets -> "secrets"
+
+(* Linux default is Direct (Secrets is the Windows default). *)
+let default_auth_keyring_backend_kind = Direct
+
+(* ---------- manager.rs CodexAuth ---------- *)
+
+type codex_auth =
+  | Api_key_auth of string
+  | Chatgpt_auth of A.token_data
+  | Chatgpt_auth_tokens_auth of A.token_data
+  | Headers_auth of (string * string) list
+  | Agent_identity_auth of agent_identity_record
+  | Personal_access_token_auth of personal_access_token_auth
+  | Bedrock_api_key_auth of A.bedrock_api_key_auth
+  | Bedrock_access_keys_auth of A.bedrock_access_keys_auth
+
+and agent_identity_record = {
+  agent_runtime_id : string;
+  agent_private_key : string;
+  account_id : string;
+  chatgpt_user_id : string;
+  email : string option;
+  plan_type : string;
+  chatgpt_account_is_fedramp : bool;
+  task_id : string option;
+}
+
+and personal_access_token_auth = {
+  pat_access_token : string;
+  pat_email : string option;
+  pat_chatgpt_user_id : string;
+  pat_chatgpt_account_id : string;
+  pat_chatgpt_plan_type : string;
+  pat_chatgpt_account_is_fedramp : bool;
+}
+
+let codex_auth_mode = function
+  | Api_key_auth _ -> A.Api_key
+  | Chatgpt_auth _ -> A.Chatgpt
+  | Chatgpt_auth_tokens_auth _ -> A.Chatgpt_auth_tokens
+  | Headers_auth _ -> A.Headers
+  | Agent_identity_auth _ -> A.Agent_identity
+  | Personal_access_token_auth _ -> A.Personal_access_token
+  | Bedrock_api_key_auth _ -> A.Bedrock_api_key
+  | Bedrock_access_keys_auth _ -> A.Bedrock_access_keys
+
+type agent_identity_auth_policy = Jwt_only | Chatgpt_auth_policy
+
+let agent_identity_bootstrap_failure_cooldown_seconds = 60 * 60
+let max_agent_identity_bootstrap_attempts = 3
+
+(* ---------- access_token.rs / api_key.rs ---------- *)
+
+let personal_access_token_prefix = "at-"
+
+type codex_access_token =
+  | Personal_access_token of string
+  | Agent_identity_jwt of string
+
+let classify_codex_access_token token =
+  let n = String.length personal_access_token_prefix in
+  if String.length token >= n && String.sub token 0 n = personal_access_token_prefix
+  then Personal_access_token token
+  else Agent_identity_jwt token
+
+let is_fedramp_api_key api_key =
+  let starts prefix =
+    String.length api_key >= String.length prefix
+    && String.sub api_key 0 (String.length prefix) = prefix
+  in
+  starts "sk-proj-fedramp-" || starts "sk-svcacct-fedramp-"
+
+(* ---------- personal_access_token.rs ---------- *)
+
+let prod_authapi_base_url = "https://auth.openai.com/api/accounts"
+let codex_authapi_base_url_env_var = "CODEX_AUTHAPI_BASE_URL"
+let whoami_path = "/v1/user-auth-credential/whoami"
+
+let whoami_endpoint authapi_base_url =
+  Codex_retry.trim_end_slashes authapi_base_url ^ whoami_path
+
+let pat_authapi_base_url () =
+  match Sys.getenv_opt codex_authapi_base_url_env_var with
+  | Some v ->
+      let v = Codex_retry.trim_end_slashes (String.trim v) in
+      if v = "" then prod_authapi_base_url else v
+  | None -> prod_authapi_base_url
+
+(* Hydrate via injected GET (transport wiring in
+   Codex_login_flow); error wording verbatim. *)
+let hydrate_personal_access_token ~get ~endpoint ~access_token =
+  match get endpoint [ ("authorization", "Bearer " ^ access_token) ] with
+  | Error err ->
+      Error
+        (Printf.sprintf
+           "failed to request personal access token metadata: %s" err)
+  | Ok (status, _body) when status < 200 || status >= 300 ->
+      Error
+        (Printf.sprintf
+           "personal access token metadata request failed with status %d"
+           status)
+  | Ok (_, body) -> (
+      match J.of_string body with
+      | Error err ->
+          Error
+            (Printf.sprintf
+               "failed to decode personal access token metadata: %s" err)
+      | Ok j -> (
+          match
+            ( J.get_string "chatgpt_user_id" j,
+              J.get_string "chatgpt_account_id" j,
+              J.get_string "chatgpt_plan_type" j,
+              J.get_bool "chatgpt_account_is_fedramp" j )
+          with
+          | Some user_id, Some account_id, Some plan, Some fedramp ->
+              Ok
+                {
+                  pat_access_token = access_token;
+                  pat_email = J.get_string "email" j;
+                  pat_chatgpt_user_id = user_id;
+                  pat_chatgpt_account_id = account_id;
+                  pat_chatgpt_plan_type = plan;
+                  pat_chatgpt_account_is_fedramp = fedramp;
+                }
+          | _ ->
+              Error
+                "failed to decode personal access token metadata: missing \
+                 required fields"))
+
+(* ---------- agent_identity.rs / storage.rs record ---------- *)
+
+let agent_identity_authapi_base_url_env_var =
+  "CODEX_AGENT_IDENTITY_AUTHAPI_BASE_URL"
+
+let agent_identity_jwks_base_url_env_var = "CODEX_AGENT_IDENTITY_JWKS_BASE_URL"
+
+type agent_identity_storage =
+  | Jwt of string
+  | Record of agent_identity_record
+
+let agent_identity_has_auth_material = function
+  | Jwt jwt -> String.trim jwt <> ""
+  | Record r ->
+      String.trim r.agent_runtime_id <> ""
+      && String.trim r.agent_private_key <> ""
+
+let agent_identity_record_to_json r =
+  let fields =
+    [
+      ("agent_runtime_id", J.str r.agent_runtime_id);
+      ("agent_private_key", J.str r.agent_private_key);
+      ("account_id", J.str r.account_id);
+      ("chatgpt_user_id", J.str r.chatgpt_user_id);
+      (* email serializes as "" when absent (storage.rs) *)
+      ("email", J.str (Option.value r.email ~default:""));
+      ("plan_type", J.str r.plan_type);
+      ("chatgpt_account_is_fedramp", J.bool r.chatgpt_account_is_fedramp);
+    ]
+  in
+  let fields =
+    match r.task_id with
+    | Some id -> fields @ [ ("task_id", J.str id) ]
+    | None -> fields
+  in
+  J.obj fields
+
+let agent_identity_record_of_json j =
+  match
+    ( J.get_string "agent_runtime_id" j,
+      J.get_string "agent_private_key" j,
+      J.get_string "account_id" j,
+      J.get_string "chatgpt_user_id" j,
+      J.get_string "plan_type" j )
+  with
+  | Some rid, Some key, Some account, Some user, Some plan ->
+      Some
+        {
+          agent_runtime_id = rid;
+          agent_private_key = key;
+          account_id = account;
+          chatgpt_user_id = user;
+          email =
+            (match J.get_string "email" j with
+            | Some "" -> None
+            | other -> other);
+          plan_type = plan;
+          chatgpt_account_is_fedramp =
+            Option.value (J.get_bool "chatgpt_account_is_fedramp" j)
+              ~default:false;
+          task_id = J.get_string "task_id" j;
+        }
+  | _ -> None
+
+(* STUB: agent identity registration/bootstrap + assertion
+   signing (Ed25519/RSA task assertion, JWKS verification).
+   Upstream: login/src/auth/agent_identity.rs,
+   agent-identity/src/lib.rs. Reason: no Ed25519 signing or JWKS
+   verification in provider lib yet; record/storage surface above
+   is real. Registered in COVERAGE.md. *)
+
+(* ---------- workload_identity.rs ---------- *)
+
+let workload_prod_token_url = "https://auth.openai.com/oauth/token"
+let workload_staging_token_url = "https://auth.api.openai.org/oauth/token"
+
+type workload_identity_environment = Production | Staging
+
+let workload_token_url = function
+  | Production -> workload_prod_token_url
+  | Staging -> workload_staging_token_url
+
+(* Env markers (protocol shell_environment). *)
+let openai_federation_rule_id_env_var = "OPENAI_FEDERATION_RULE_ID"
+let openai_identity_token_file_env_var = "OPENAI_IDENTITY_TOKEN_FILE"
+let openai_identity_token_source_env_var = "OPENAI_IDENTITY_TOKEN_SOURCE"
+let openai_spiffe_audience_env_var = "OPENAI_SPIFFE_AUDIENCE"
+let openai_spiffe_id_env_var = "OPENAI_SPIFFE_ID"
+
+let openai_workload_identity_context_env_var =
+  "OPENAI_WORKLOAD_IDENTITY_CONTEXT"
+
+let spiffe_endpoint_socket_env_var = "SPIFFE_ENDPOINT_SOCKET"
+
+let workload_identity_markers =
+  [
+    openai_federation_rule_id_env_var;
+    openai_identity_token_file_env_var;
+    openai_identity_token_source_env_var;
+    openai_workload_identity_context_env_var;
+  ]
+
+(* An ambient SPIFFE socket alone does not select the mode. *)
+let is_workload_identity_selected ?(getenv = Sys.getenv_opt) () =
+  List.exists
+    (fun name ->
+      match getenv name with Some v -> String.trim v <> "" | None -> false)
+    workload_identity_markers
+
+type workload_identity_session_error =
+  | Conflicting_configuration
+  | Registry_unavailable
+  | Invalid_configuration of string
+
+let workload_identity_session_error_to_string = function
+  | Conflicting_configuration ->
+      "a different workload identity configuration is already active in \
+       this process"
+  | Registry_unavailable ->
+      "the workload identity process-session registry is unavailable"
+  | Invalid_configuration msg -> msg
+
+(* STUB: SPIFFE Workload API assertion fetch + token exchange.
+   Upstream: workload-identity/src/{assertion,exchange,spiffe}.rs,
+   login/src/auth/workload_identity.rs session registry. Reason:
+   SPIFFE gRPC over unix socket not in provider lib. *)
+
+(* ---------- credential_export.rs + external_bearer.rs ---------- *)
+
+let max_credential_output_bytes = 64 * 1024
+
+(* Run a command directly (no shell), stdin null, stderr
+   discarded, stdout bounded, timeout kills. Error wording
+   verbatim from credential_export.rs. *)
+let run_command_bounded ~provider ~command ~args ~timeout_ms =
+  let stdin_r, stdin_w = Unix.pipe () in
+  let stdout_r, stdout_w = Unix.pipe () in
+  let devnull =
+    Unix.openfile "/dev/null" [ Unix.O_WRONLY ] 0
+  in
+  List.iter Unix.set_close_on_exec [ stdin_w; stdout_r ];
+  let spawn_result =
+    try
+      Ok
+        (Unix.create_process_env command
+           (Array.of_list (command :: args))
+           (Unix.environment ()) stdin_r stdout_w devnull)
+    with Unix.Unix_error (e, _, _) -> Error e
+  in
+  Unix.close stdin_r;
+  Unix.close stdin_w;
+  Unix.close stdout_w;
+  Unix.close devnull;
+  match spawn_result with
+  | Error e ->
+      Unix.close stdout_r;
+      Error
+        (Printf.sprintf
+           "failed to run %s credential export command `%s`: %s" provider
+           command (Unix.error_message e))
+  | Ok pid ->
+      Unix.set_nonblock stdout_r;
+      let buf = Buffer.create 4096 in
+      let deadline =
+        Unix.gettimeofday () +. (Int64.to_float timeout_ms /. 1000.0)
+      in
+      let rec loop () =
+        if Buffer.length buf > max_credential_output_bytes then `Too_large
+        else
+          let remaining = deadline -. Unix.gettimeofday () in
+          if remaining <= 0.0 then `Timeout
+          else
+            match Unix.select [ stdout_r ] [] [] remaining with
+            | [], _, _ -> `Timeout
+            | _ :: _, _, _ -> (
+                let chunk = Bytes.create 8192 in
+                match Unix.read stdout_r chunk 0 (Bytes.length chunk) with
+                | 0 -> `Eof
+                | n ->
+                    Buffer.add_subbytes buf chunk 0 n;
+                    loop ()
+                | exception Unix.Unix_error (Unix.EAGAIN, _, _) -> loop ())
+      in
+      let outcome = loop () in
+      Unix.close stdout_r;
+      (match outcome with
+      | `Timeout | `Too_large -> (
+          try Unix.kill pid Sys.sigkill with Unix.Unix_error _ -> ())
+      | `Eof -> ());
+      let _, status = Unix.waitpid [] pid in
+      (match outcome with
+      | `Timeout ->
+          Error
+            (Printf.sprintf
+               "%s credential export command timed out after %Ld ms"
+               provider timeout_ms)
+      | `Too_large ->
+          Error
+            (Printf.sprintf "%s credential export output exceeds 64 KiB"
+               provider)
+      | `Eof -> (
+          match status with
+          | Unix.WEXITED 0 -> Ok (Buffer.contents buf)
+          | Unix.WEXITED code ->
+              Error
+                (Printf.sprintf
+                   "%s credential export command exited with exit status: %d"
+                   provider code)
+          | Unix.WSIGNALED sig_ ->
+              Error
+                (Printf.sprintf
+                   "%s credential export command exited with signal: %d"
+                   provider sig_)
+          | Unix.WSTOPPED _ ->
+              Error
+                (Printf.sprintf "%s credential export command stopped"
+                   provider)))
+
+let run_credential_export ~provider
+    (cfg : Codex_provider_info.credential_export_config) =
+  match
+    Codex_provider_info.validate_credential_export "credential_export" cfg
+  with
+  | Error msg -> Error msg
+  | Ok () ->
+      run_command_bounded ~provider ~command:cfg.command ~args:cfg.args
+        ~timeout_ms:cfg.timeout_ms
+
+(* External bearer: command prints the token; cache honours
+   refresh_interval_ms (None = cache forever until refresh). *)
+type bearer_token_refresher = {
+  config : Codex_provider_info.model_provider_auth_info;
+  mutable cached : (string * float) option;
+}
+
+let bearer_refresher_create config = { config; cached = None }
+
+let run_provider_auth_command config =
+  let timeout_ms =
+    Option.value config.Codex_provider_info.auth_timeout_ms ~default:30_000L
+  in
+  match
+    run_command_bounded ~provider:"provider"
+      ~command:config.Codex_provider_info.auth_command
+      ~args:config.Codex_provider_info.auth_args ~timeout_ms
+  with
+  | Error e -> Error e
+  | Ok out ->
+      let token = String.trim out in
+      if token = "" then
+        Error "provider auth command returned an empty token"
+      else Ok token
+
+let bearer_refresher_resolve r =
+  let now = Unix.gettimeofday () in
+  match r.cached with
+  | Some (token, fetched_at)
+    when (match r.config.Codex_provider_info.auth_refresh_interval_ms with
+         | Some interval_ms ->
+             now -. fetched_at < Int64.to_float interval_ms /. 1000.0
+         | None -> true) ->
+      Ok token
+  | _ -> (
+      match run_provider_auth_command r.config with
+      | Ok token ->
+          r.cached <- Some (token, now);
+          Ok token
+      | Error e -> Error e)
+
+let bearer_refresher_refresh r =
+  r.cached <- None;
+  bearer_refresher_resolve r
+
+(* ---------- revoke.rs ---------- *)
+
+let revoke_http_timeout_seconds = 10
+
+type revoke_token_kind = Access_token | Refresh_token
+
+let revoke_token_kind_hint = function
+  | Access_token -> "access_token"
+  | Refresh_token -> "refresh_token"
+
+let revocable_token (auth : A.auth_dot_json) =
+  let mode =
+    match auth.auth_mode with
+    | Some m -> m
+    | None -> if auth.openai_api_key <> None then A.Api_key else A.Chatgpt
+  in
+  if mode <> A.Chatgpt then None
+  else
+    match auth.tokens with
+    | None -> None
+    | Some tokens ->
+        if tokens.refresh_token <> "" then
+          Some (tokens.refresh_token, Refresh_token)
+        else if tokens.access_token <> "" then
+          Some (tokens.access_token, Access_token)
+        else None
+
+let revoke_request_json ~token ~kind =
+  let fields =
+    [
+      ("token", J.str token);
+      ("token_type_hint", J.str (revoke_token_kind_hint kind));
+    ]
+  in
+  let fields =
+    match kind with
+    | Refresh_token -> fields @ [ ("client_id", J.str (A.oauth_client_id ())) ]
+    | Access_token -> fields
+  in
+  J.obj fields
+
+let revoke_token_endpoint () =
+  match Sys.getenv_opt A.revoke_token_url_override_env_var with
+  | Some v when String.trim v <> "" -> String.trim v
+  | _ -> A.revoke_token_url
+
+(* ---------- storage policy dispatch ---------- *)
+
+let ephemeral_auth : A.auth_dot_json option ref = ref None
+
+(* save_auth: mode dispatch. Keyring/Auto use the Direct backend
+   (service "Codex Auth", account compute_store_key); Auto falls
+   back to file when the keyring is unavailable; a successful
+   keyring write removes the fallback file (storage.rs). *)
+let save_auth ~codex_home ~mode auth =
+  match mode with
+  | Ephemeral ->
+      ephemeral_auth := Some auth;
+      Ok ()
+  | File -> A.save_auth_file codex_home auth
+  | Keyring | Auto -> (
+      let account = Codex_keyring.compute_store_key codex_home in
+      let serialized = J.to_string (A.auth_dot_json_to_json auth) in
+      match
+        Codex_keyring.Secret_service_store.save
+          ~service:Codex_keyring.keyring_service ~account ~value:serialized
+      with
+      | Ok () ->
+          ignore (A.logout_file codex_home);
+          Ok ()
+      | Error e ->
+          if mode = Auto then A.save_auth_file codex_home auth
+          else
+            Error
+              (Printf.sprintf "failed to write OAuth tokens to keyring: %s"
+                 (Codex_keyring.credential_store_error_to_string e)))
+
+let load_auth ~codex_home ~mode =
+  match mode with
+  | Ephemeral -> Ok !ephemeral_auth
+  | File -> A.load_auth_file codex_home
+  | Keyring | Auto -> (
+      let account = Codex_keyring.compute_store_key codex_home in
+      match
+        Codex_keyring.Secret_service_store.load
+          ~service:Codex_keyring.keyring_service ~account
+      with
+      | Ok (Some serialized) -> (
+          match J.of_string serialized with
+          | Ok j -> (
+              match A.auth_dot_json_of_json j with
+              | Ok a -> Ok (Some a)
+              | Error e ->
+                  Error
+                    ("failed to deserialize CLI auth from keyring: " ^ e))
+          | Error e ->
+              Error ("failed to deserialize CLI auth from keyring: " ^ e))
+      | Ok None ->
+          if mode = Auto then A.load_auth_file codex_home else Ok None
+      | Error e ->
+          if mode = Auto then A.load_auth_file codex_home
+          else
+            Error
+              (Printf.sprintf "failed to load CLI auth from keyring: %s"
+                 (Codex_keyring.credential_store_error_to_string e)))
+
+let delete_auth_for_logout ~codex_home ~mode =
+  match mode with
+  | Ephemeral ->
+      let existed = !ephemeral_auth <> None in
+      ephemeral_auth := None;
+      Ok existed
+  | File -> A.logout_file codex_home
+  | Keyring | Auto ->
+      let account = Codex_keyring.compute_store_key codex_home in
+      let keyring_removed =
+        match
+          Codex_keyring.Secret_service_store.delete
+            ~service:Codex_keyring.keyring_service ~account
+        with
+        | Ok b -> b
+        | Error _ -> false
+      in
+      (match A.logout_file codex_home with
+      | Ok file_removed -> Ok (keyring_removed || file_removed)
+      | Error e -> Error e)
+
+(* login_with_bedrock_* (bedrock_api_key.rs/bedrock_access_keys.rs):
+   writes auth containing only that credential. *)
+let login_with_bedrock_api_key ~codex_home ~mode ~api_key ~region =
+  save_auth ~codex_home ~mode
+    {
+      A.empty_auth with
+      auth_mode = Some A.Bedrock_api_key;
+      bedrock_api_key = Some { A.api_key; region };
+    }
+
+let login_with_bedrock_access_keys ~codex_home ~mode ~access_key_id
+    ~secret_access_key ~session_token =
+  save_auth ~codex_home ~mode
+    {
+      A.empty_auth with
+      auth_mode = Some A.Bedrock_access_keys;
+      bedrock_access_keys =
+        Some { A.access_key_id; secret_access_key; session_token };
+    }
+
+let login_with_personal_access_token ~codex_home ~mode ~token =
+  save_auth ~codex_home ~mode
+    {
+      A.empty_auth with
+      auth_mode = Some A.Personal_access_token;
+      personal_access_token = Some token;
+    }
+
+(* ---------- callback_params.rs / device_login.rs ---------- *)
+
+let life_sciences_oauth_state_suffix =
+  ".onboarding_entrypoint=life_sciences"
+
+type login_onboarding_entrypoint = Life_sciences
+
+type login_callback_result = {
+  onboarding_entrypoint : login_onboarding_entrypoint option;
+}
+
+(* prefer_device_login: SSH session, or Linux without a display,
+   or no browser available. *)
+let prefer_device_login ?(getenv = Sys.getenv_opt) ?(is_ssh = false)
+    ?(browser_available = true) () =
+  if is_ssh then true
+  else
+    let has_display =
+      List.exists
+        (fun name ->
+          match getenv name with Some v -> v <> "" | None -> false)
+        [ "DISPLAY"; "WAYLAND_DISPLAY" ]
+    in
+    if not has_display then true else not browser_available
+
+(* ---------- auth_env_telemetry.rs ---------- *)
+
+type auth_env_telemetry = {
+  openai_api_key_env_present : bool;
+  codex_api_key_env_present : bool;
+  codex_api_key_env_enabled : bool;
+  provider_env_key_name : string option;
+  provider_env_key_present : bool option;
+  refresh_token_url_override_present : bool;
+}
+
+let collect_auth_env_telemetry ?(getenv = Sys.getenv_opt) ~provider_env_key () =
+  let present name =
+    match getenv name with Some v -> String.trim v <> "" | None -> false
+  in
+  {
+    openai_api_key_env_present = present A.openai_api_key_env_var;
+    codex_api_key_env_present = present A.codex_api_key_env_var;
+    codex_api_key_env_enabled = present A.codex_api_key_env_var;
+    provider_env_key_name = provider_env_key;
+    provider_env_key_present = Option.map present provider_env_key;
+    refresh_token_url_override_present =
+      present A.refresh_token_url_override_env_var;
+  }
+
+(* ---------- change_state.rs ---------- *)
+
+type auth_change_state = {
+  generation : int64;
+  owner_generation : int64;
+  source_generation : int64;
+  login_generation : int64;
+}
+
+type request_auth_change = Current | Stale_owner | Changed
+
+let compare_for_request state ~expected_owner ~prepared =
+  if state.owner_generation <> expected_owner then Stale_owner
+  else if state.generation <> prepared.generation then Changed
+  else Current
+
+(* ---------- account_grant.rs / saved accounts ---------- *)
+
+type saved_account = {
+  id : string;
+  user_id : string option;
+  email : string option;
+  workspace_id : string option;
+  active : bool;
+}
+
+(* STUB: multi-account saved-session document (AuthDocument
+   logins list, saved_sessions metadata, workspace switching /
+   routing). Upstream: login/src/auth/storage/saved_sessions.rs,
+   login/src/auth/manager/{saved_accounts,workspace_routing,
+   workspace_switching}.rs, login/src/auth/account_grant.rs.
+   Reason: single-account auth.json is the wired path; the
+   document format needs the integrator's account-switch UX
+   decision. Surface type above; registered in COVERAGE.md. *)

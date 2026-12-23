@@ -1,0 +1,234 @@
+(* Keyring credential store, second-pass breadth.
+   Upstream: keyring-store/src/lib.rs (KeyringStore trait,
+   DefaultKeyringStore, CredentialStoreError),
+   keyring-store/src/error_kind.rs (io kind classification),
+   keyring-store/src/secret_service_read.rs (Linux Secret
+   Service read path), login/src/auth/storage.rs (KEYRING_SERVICE
+   "Codex Auth", compute_store_key "cli|<sha256[..16]>").
+   Reuse: ococ has no OS keyring module (auth is file-based), so
+   this is new code; mechanism on Linux is the libsecret
+   `secret-tool` CLI (same Secret Service D-Bus API the upstream
+   keyring crate uses), driven as a subprocess with the secret on
+   stdin only — never argv, never logged. When secret-tool is
+   absent the store reports unavailable, matching upstream
+   NoStorageAccess behaviour for Auto-mode fallback. *)
+
+type credential_store_error =
+  | No_entry
+  | Bad_encoding
+  | Ambiguous of int
+  | Too_long
+  | Locked
+  | Unavailable
+  | Other of string
+
+let credential_store_error_to_string = function
+  | No_entry -> "No matching entry found in secure storage"
+  | Bad_encoding -> "The stored credential is not valid UTF-8"
+  | Ambiguous n -> Printf.sprintf "Entry is matched by %d credentials" n
+  | Too_long -> "The credential value is too long for secure storage"
+  | Locked -> "The secret service collection is locked"
+  | Unavailable -> "Secure storage is unavailable"
+  | Other msg -> msg
+
+(* error_kind.rs classify: Locked -> WouldBlock,
+   Unavailable -> NotConnected, else Other. *)
+type io_error_kind = Would_block | Not_connected | Other_kind
+
+let classify = function
+  | Locked -> Would_block
+  | Unavailable -> Not_connected
+  | _ -> Other_kind
+
+(* failure_reason telemetry strings, verbatim. *)
+let failure_reason = function
+  | Bad_encoding -> Some "bad_encoding"
+  | Ambiguous _ -> Some "ambiguous"
+  | Too_long -> Some "too_long"
+  | _ -> None
+
+module type KEYRING_STORE = sig
+  val load :
+    service:string -> account:string -> (string option, credential_store_error) result
+
+  val save :
+    service:string ->
+    account:string ->
+    value:string ->
+    (unit, credential_store_error) result
+
+  val delete :
+    service:string -> account:string -> (bool, credential_store_error) result
+end
+
+(* In-memory store: upstream Ephemeral mode + tests. *)
+module Memory_store : KEYRING_STORE = struct
+  let table : (string * string, string) Hashtbl.t = Hashtbl.create 16
+
+  let load ~service ~account = Ok (Hashtbl.find_opt table (service, account))
+
+  let save ~service ~account ~value =
+    Hashtbl.replace table (service, account) value;
+    Ok ()
+
+  let delete ~service ~account =
+    let existed = Hashtbl.mem table (service, account) in
+    Hashtbl.remove table (service, account);
+    Ok existed
+end
+
+(* secret-tool subprocess store (Linux Secret Service).
+   Attributes: service=<service> account=<account>, label
+   "<service>" — lookup by the same attribute pair upstream's
+   keyring crate writes (service/account attributes). *)
+let find_secret_tool () =
+  match Sys.getenv_opt "OCCX_SECRET_TOOL_PATH" with
+  | Some p when p <> "" -> Some p
+  | _ -> (
+      match Sys.getenv_opt "PATH" with
+      | None -> None
+      | Some path ->
+          String.split_on_char ':' path
+          |> List.find_map (fun dir ->
+                 let p = Filename.concat dir "secret-tool" in
+                 try
+                   Unix.access p [ Unix.X_OK ];
+                   Some p
+                 with Unix.Unix_error _ -> None))
+
+let run_secret_tool args stdin_data =
+  match find_secret_tool () with
+  | None -> Error Unavailable
+  | Some prog -> (
+      let stdin_r, stdin_w = Unix.pipe () in
+      let stdout_r, stdout_w = Unix.pipe () in
+      let stderr_r, stderr_w = Unix.pipe () in
+      List.iter Unix.set_close_on_exec [ stdin_w; stdout_r; stderr_r ];
+      let pid =
+        Unix.create_process prog (Array.of_list (prog :: args)) stdin_r
+          stdout_w stderr_w
+      in
+      Unix.close stdin_r;
+      Unix.close stdout_w;
+      Unix.close stderr_w;
+      (match stdin_data with
+      | Some data ->
+          let b = Bytes.of_string data in
+          let rec go off =
+            if off < Bytes.length b then
+              go (off + Unix.write stdin_w b off (Bytes.length b - off))
+          in
+          (try go 0 with Unix.Unix_error _ -> ())
+      | None -> ());
+      Unix.close stdin_w;
+      let read_all fd =
+        let buf = Buffer.create 1024 in
+        let chunk = Bytes.create 4096 in
+        (try
+           let rec go () =
+             let n = Unix.read fd chunk 0 (Bytes.length chunk) in
+             if n > 0 then begin
+               Buffer.add_subbytes buf chunk 0 n;
+               go ()
+             end
+           in
+           go ()
+         with Unix.Unix_error _ -> ());
+        Buffer.contents buf
+      in
+      let out = read_all stdout_r in
+      Unix.close stdout_r;
+      let err = read_all stderr_r in
+      Unix.close stderr_r;
+      let _, status = Unix.waitpid [] pid in
+      match status with
+      | Unix.WEXITED 0 -> Ok out
+      | Unix.WEXITED 1 -> Error No_entry
+      | _ ->
+          let lower = String.lowercase_ascii err in
+          let contains sub =
+            let n = String.length lower and m = String.length sub in
+            let rec go i =
+              i + m <= n && (String.sub lower i m = sub || go (i + 1))
+            in
+            go 0
+          in
+          if contains "locked" then Error Locked
+          else if contains "no such" || contains "not found" then
+            Error No_entry
+          else Error (Other (String.trim err)))
+
+module Secret_service_store : KEYRING_STORE = struct
+  let load ~service ~account =
+    match
+      run_secret_tool
+        [ "lookup"; "service"; service; "account"; account ]
+        None
+    with
+    | Ok value ->
+        (* secret-tool appends a trailing newline *)
+        let value =
+          if value <> "" && value.[String.length value - 1] = '\n' then
+            String.sub value 0 (String.length value - 1)
+          else value
+        in
+        Ok (Some value)
+    | Error No_entry -> Ok None
+    | Error e -> Error e
+
+  let save ~service ~account ~value =
+    match
+      run_secret_tool
+        [
+          "store";
+          "--label=" ^ service;
+          "service";
+          service;
+          "account";
+          account;
+        ]
+        (Some value)
+    with
+    | Ok _ -> Ok ()
+    | Error e -> Error e
+
+  let delete ~service ~account =
+    match
+      run_secret_tool
+        [ "clear"; "service"; service; "account"; account ]
+        None
+    with
+    | Ok _ -> Ok true
+    | Error No_entry -> Ok false
+    | Error e -> Error e
+end
+
+let keyring_available () = find_secret_tool () <> None
+
+(* ---------- login/src/auth/storage.rs key derivation ---------- *)
+
+let keyring_service = "Codex Auth"
+let codex_auth_secret_name = "CODEX_AUTH"
+
+(* compute_store_key: "cli|" + first 16 hex chars of
+   sha256(canonical codex_home path). *)
+let compute_store_key codex_home =
+  let canonical =
+    try Unix.realpath codex_home with Unix.Unix_error _ -> codex_home
+  in
+  let digest = Codex_util.sha256 canonical in
+  let hex =
+    let buf = Buffer.create 64 in
+    String.iter
+      (fun c -> Buffer.add_string buf (Printf.sprintf "%02x" (Char.code c)))
+      digest;
+    Buffer.contents buf
+  in
+  "cli|" ^ String.sub hex 0 16
+
+(* STUB: Secrets keyring backend (encrypted local secrets file
+   with file key in OS keyring).
+   Upstream: login/src/auth/storage.rs SecretsKeyringAuthStorage
+   + secrets/src/{lib,local}.rs. Reason: on Linux the upstream
+   default backend is Direct (Secrets is the Windows default);
+   Direct is real above. Registered in COVERAGE.md. *)

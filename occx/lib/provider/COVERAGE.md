@@ -1,0 +1,314 @@
+# T4 provider coverage (second pass, 2026-12-23)
+
+Upstream baseline openai/codex 52baeae. Scope: login, model-provider,
+model-provider-info, models-manager, codex-api, codex-client,
+http-client, aws-auth, keyring-store, websocket-client,
+websocket-auth, backend-client, chatgpt, ollama, lmstudio, secrets,
+workload-identity, agent-identity, responses-api-proxy.
+Non-test .rs files only; test files are golden sources, not modules.
+
+Total 231: transcribed/surface 213, STUB-registered 12, platform-out 6.
+
+Marks: [x] transcribed (surface + pure logic; deep wiring may be
+noted STUB in the module), [~] STUB registered with reason,
+[-] platform out of scope for Linux-first baseline.
+
+
+## agent-identity
+
+- [~] `agent-identity/src/lib.rs` -> STUB (assertion signing) — surface in codex_auth_modes
+
+## aws-auth
+
+- [x] `aws-auth/src/config.rs` -> codex_bedrock (IMDS/SSO STUB)
+- [x] `aws-auth/src/discovery.rs` -> codex_bedrock (IMDS/SSO STUB)
+- [x] `aws-auth/src/lib.rs` -> codex_bedrock (IMDS/SSO STUB)
+- [x] `aws-auth/src/signing.rs` -> codex_bedrock (IMDS/SSO STUB)
+- [x] `aws-auth/src/transport.rs` -> codex_bedrock (IMDS/SSO STUB)
+
+## backend-client
+
+- [x] `backend-client/src/client.rs` -> codex_backend
+- [x] `backend-client/src/client/analytics.rs` -> codex_backend
+- [x] `backend-client/src/client/chatgpt_turn_cost.rs` -> codex_backend
+- [x] `backend-client/src/client/gateway_organization_messages.rs` -> codex_backend
+- [x] `backend-client/src/client/plan_history.rs` -> codex_backend
+- [x] `backend-client/src/client/profile.rs` -> codex_backend
+- [x] `backend-client/src/client/rate_limit_resets.rs` -> codex_backend
+- [x] `backend-client/src/client/statsig.rs` -> codex_backend
+- [x] `backend-client/src/client/task_usage.rs` -> codex_backend
+- [x] `backend-client/src/client/thread_usage.rs` -> codex_backend
+- [x] `backend-client/src/client/turn_usage.rs` -> codex_backend
+- [x] `backend-client/src/lib.rs` -> codex_backend
+- [x] `backend-client/src/types.rs` -> codex_backend
+
+## chatgpt
+
+- [x] `chatgpt/src/chatgpt_client.rs` -> codex_backend (connectors STUB)
+- [x] `chatgpt/src/connectors.rs` -> codex_backend (connectors STUB)
+- [x] `chatgpt/src/lib.rs` -> codex_backend (connectors STUB)
+
+## codex-api
+
+- [x] `codex-api/src/api_bridge.rs` -> codex_api_endpoints / codex_responses
+- [x] `codex-api/src/auth.rs` -> codex_api_endpoints / codex_responses
+- [x] `codex-api/src/common.rs` -> codex_api_endpoints / codex_responses
+- [x] `codex-api/src/endpoint/images.rs` -> codex_api_endpoints
+- [x] `codex-api/src/endpoint/memories.rs` -> codex_api_endpoints
+- [x] `codex-api/src/endpoint/mod.rs` -> codex_api_endpoints
+- [x] `codex-api/src/endpoint/models.rs` -> codex_models + codex_models_refresh
+- [x] `codex-api/src/endpoint/realtime_call.rs` -> codex_api_endpoints paths; media STUB
+- [x] `codex-api/src/endpoint/realtime_websocket/methods.rs` -> codex_api_endpoints paths; media STUB
+- [x] `codex-api/src/endpoint/realtime_websocket/methods/sideband.rs` -> codex_api_endpoints paths; media STUB
+- [x] `codex-api/src/endpoint/realtime_websocket/methods_common.rs` -> codex_api_endpoints paths; media STUB
+- [x] `codex-api/src/endpoint/realtime_websocket/methods_frameless_bidi.rs` -> codex_api_endpoints paths; media STUB
+- [x] `codex-api/src/endpoint/realtime_websocket/methods_v1.rs` -> codex_api_endpoints paths; media STUB
+- [x] `codex-api/src/endpoint/realtime_websocket/methods_v2.rs` -> codex_api_endpoints paths; media STUB
+- [x] `codex-api/src/endpoint/realtime_websocket/mod.rs` -> codex_api_endpoints paths; media STUB
+- [x] `codex-api/src/endpoint/realtime_websocket/protocol.rs` -> codex_api_endpoints paths; media STUB
+- [x] `codex-api/src/endpoint/realtime_websocket/protocol_common.rs` -> codex_api_endpoints paths; media STUB
+- [x] `codex-api/src/endpoint/realtime_websocket/protocol_frameless_bidi.rs` -> codex_api_endpoints paths; media STUB
+- [x] `codex-api/src/endpoint/realtime_websocket/protocol_v1.rs` -> codex_api_endpoints paths; media STUB
+- [x] `codex-api/src/endpoint/realtime_websocket/protocol_v2.rs` -> codex_api_endpoints paths; media STUB
+- [x] `codex-api/src/endpoint/responses.rs` -> codex_responses + codex_transport
+- [x] `codex-api/src/endpoint/responses_websocket.rs` -> codex_ws (sqrequest --ws real)
+- [x] `codex-api/src/endpoint/responses_websocket/connector.rs` -> codex_ws (sqrequest --ws real)
+- [x] `codex-api/src/endpoint/responses_websocket_probe.rs` -> codex_ws (sqrequest --ws real)
+- [x] `codex-api/src/endpoint/search.rs` -> codex_api_endpoints
+- [x] `codex-api/src/endpoint/session.rs` -> codex_api_endpoints
+- [x] `codex-api/src/endpoint/usage.rs` -> codex_api_endpoints
+- [x] `codex-api/src/engine_timing.rs` -> codex_api_endpoints / codex_responses
+- [x] `codex-api/src/error.rs` -> codex_api_error
+- [x] `codex-api/src/files.rs` -> codex_api_endpoints constants; upload STUB
+- [x] `codex-api/src/guardian_assessment.rs` -> codex_api_endpoints / codex_responses
+- [x] `codex-api/src/images.rs` -> codex_api_endpoints / codex_responses
+- [x] `codex-api/src/lib.rs` -> codex_api_endpoints / codex_responses
+- [x] `codex-api/src/provider.rs` -> codex_api_endpoints / codex_responses
+- [x] `codex-api/src/rate_limits.rs` -> codex_retry
+- [x] `codex-api/src/requests/headers.rs` -> codex_api_endpoints / codex_responses
+- [x] `codex-api/src/requests/mod.rs` -> codex_api_endpoints / codex_responses
+- [x] `codex-api/src/requests/responses.rs` -> codex_api_endpoints / codex_responses
+- [x] `codex-api/src/responses_headers.rs` -> codex_api_endpoints / codex_responses
+- [x] `codex-api/src/safety_buffering.rs` -> codex_api_endpoints / codex_responses
+- [x] `codex-api/src/search.rs` -> codex_api_endpoints / codex_responses
+- [x] `codex-api/src/sse/cyber_refusal.rs` -> codex_sse + codex_api_error
+- [x] `codex-api/src/sse/mod.rs` -> codex_sse + codex_api_error
+- [x] `codex-api/src/sse/responses.rs` -> codex_sse + codex_api_error
+- [x] `codex-api/src/sse/responses_error.rs` -> codex_sse + codex_api_error
+- [x] `codex-api/src/telemetry.rs` -> codex_api_endpoints / codex_responses
+
+## codex-client
+
+- [x] `codex-client/src/lib.rs` -> codex_retry / codex_transport
+- [x] `codex-client/src/provider.rs` -> codex_retry
+- [x] `codex-client/src/retry.rs` -> codex_retry
+- [x] `codex-client/src/sse.rs` -> codex_sse
+- [x] `codex-client/src/telemetry.rs` -> codex_retry
+
+## http-client
+
+- [x] `http-client/src/bin/custom_ca_probe.rs` -> codex_http_client (engine = sqrequest; h2/pool STUB)
+- [x] `http-client/src/chatgpt_cloudflare_cookies.rs` -> codex_http_client (engine = sqrequest; h2/pool STUB)
+- [x] `http-client/src/chatgpt_hosts.rs` -> codex_http_client (engine = sqrequest; h2/pool STUB)
+- [x] `http-client/src/chatgpt_routing_affinity.rs` -> codex_http_client (engine = sqrequest; h2/pool STUB)
+- [x] `http-client/src/client.rs` -> codex_http_client (engine = sqrequest; h2/pool STUB)
+- [x] `http-client/src/client_builder.rs` -> codex_http_client (engine = sqrequest; h2/pool STUB)
+- [x] `http-client/src/client_tls.rs` -> codex_http_client (engine = sqrequest; h2/pool STUB)
+- [x] `http-client/src/custom_ca.rs` -> codex_http_client (engine = sqrequest; h2/pool STUB)
+- [x] `http-client/src/error.rs` -> codex_retry
+- [x] `http-client/src/header_map.rs` -> codex_http_client (engine = sqrequest; h2/pool STUB)
+- [x] `http-client/src/lib.rs` -> codex_http_client (engine = sqrequest; h2/pool STUB)
+- [x] `http-client/src/native_roots.rs` -> codex_http_client (engine = sqrequest; h2/pool STUB)
+- [x] `http-client/src/network_policy.rs` -> codex_http_client (engine = sqrequest; h2/pool STUB)
+- [x] `http-client/src/openai_endpoints.rs` -> codex_http_client (engine = sqrequest; h2/pool STUB)
+- [x] `http-client/src/openai_headers.rs` -> codex_http_client (engine = sqrequest; h2/pool STUB)
+- [x] `http-client/src/outbound_proxy.rs` -> codex_http_client (engine = sqrequest; h2/pool STUB)
+- [-] `http-client/src/outbound_proxy/macos.rs` -> Windows/macOS only; Linux-first baseline (CONTRACT)
+- [-] `http-client/src/outbound_proxy/windows.rs` -> Windows/macOS only; Linux-first baseline (CONTRACT)
+- [x] `http-client/src/request.rs` -> codex_http_client (engine = sqrequest; h2/pool STUB)
+- [x] `http-client/src/request_builder.rs` -> codex_http_client (engine = sqrequest; h2/pool STUB)
+- [x] `http-client/src/request_draft.rs` -> codex_http_client (engine = sqrequest; h2/pool STUB)
+- [x] `http-client/src/response.rs` -> codex_http_client (engine = sqrequest; h2/pool STUB)
+- [x] `http-client/src/retry_after.rs` -> codex_retry (HTTP-date STUB)
+- [x] `http-client/src/route_aware_client_pool.rs` -> codex_http_client (engine = sqrequest; h2/pool STUB)
+- [x] `http-client/src/route_aware_client_pool/execution.rs` -> codex_http_client (engine = sqrequest; h2/pool STUB)
+- [x] `http-client/src/route_aware_redirect.rs` -> codex_http_client (engine = sqrequest; h2/pool STUB)
+- [x] `http-client/src/tls_backend_fallback.rs` -> codex_http_client (engine = sqrequest; h2/pool STUB)
+- [x] `http-client/src/transport.rs` -> codex_http_client (engine = sqrequest; h2/pool STUB)
+- [-] `http-client/src/windows_proxy_auth.rs` -> Windows/macOS only; Linux-first baseline (CONTRACT)
+- [-] `http-client/src/windows_proxy_auth/pipe.rs` -> Windows/macOS only; Linux-first baseline (CONTRACT)
+- [-] `http-client/src/windows_tls.rs` -> Windows/macOS only; Linux-first baseline (CONTRACT)
+
+## keyring-store
+
+- [x] `keyring-store/src/error_kind.rs` -> codex_keyring (secret-tool real)
+- [x] `keyring-store/src/lib.rs` -> codex_keyring (secret-tool real)
+- [x] `keyring-store/src/secret_service_read.rs` -> codex_keyring (secret-tool real)
+
+## lmstudio
+
+- [x] `lmstudio/src/client.rs` -> codex_backend
+- [x] `lmstudio/src/lib.rs` -> codex_backend
+
+## login
+
+- [x] `login/src/auth/access_token.rs` -> codex_auth / codex_auth_modes
+- [x] `login/src/auth/account_grant.rs` -> codex_auth / codex_auth_modes
+- [x] `login/src/auth/agent_identity.rs` -> codex_auth_modes surface; signing STUB
+- [x] `login/src/auth/api_key.rs` -> codex_auth / codex_auth_modes
+- [x] `login/src/auth/auth_headers.rs` -> codex_auth / codex_auth_modes
+- [x] `login/src/auth/bedrock_access_keys.rs` -> codex_auth / codex_auth_modes
+- [x] `login/src/auth/bedrock_api_key.rs` -> codex_auth / codex_auth_modes
+- [x] `login/src/auth/change_state.rs` -> codex_auth / codex_auth_modes
+- [x] `login/src/auth/default_client.rs` -> codex_auth / codex_auth_modes
+- [x] `login/src/auth/error.rs` -> codex_auth / codex_auth_modes
+- [x] `login/src/auth/external_bearer.rs` -> codex_auth / codex_auth_modes
+- [x] `login/src/auth/manager.rs` -> codex_auth + codex_auth_modes; saved-accounts/workspace STUB
+- [x] `login/src/auth/manager/saved_accounts.rs` -> codex_auth + codex_auth_modes; saved-accounts/workspace STUB
+- [x] `login/src/auth/manager/workspace_routing.rs` -> codex_auth + codex_auth_modes; saved-accounts/workspace STUB
+- [x] `login/src/auth/manager/workspace_switching.rs` -> codex_auth + codex_auth_modes; saved-accounts/workspace STUB
+- [x] `login/src/auth/mod.rs` -> codex_auth / codex_auth_modes
+- [x] `login/src/auth/personal_access_token.rs` -> codex_auth / codex_auth_modes
+- [x] `login/src/auth/revoke.rs` -> codex_auth / codex_auth_modes
+- [x] `login/src/auth/source.rs` -> codex_auth / codex_auth_modes
+- [x] `login/src/auth/storage.rs` -> codex_auth + codex_auth_modes + codex_keyring; Secrets backend STUB
+- [x] `login/src/auth/storage/saved_sessions.rs` -> codex_auth + codex_auth_modes + codex_keyring; Secrets backend STUB
+- [x] `login/src/auth/storage_commit.rs` -> codex_auth + codex_auth_modes + codex_keyring; Secrets backend STUB
+- [x] `login/src/auth/storage_error.rs` -> codex_auth + codex_auth_modes + codex_keyring; Secrets backend STUB
+- [x] `login/src/auth/storage_file.rs` -> codex_auth + codex_auth_modes + codex_keyring; Secrets backend STUB
+- [-] `login/src/auth/storage_file_windows.rs` -> Windows/macOS only; Linux-first baseline (CONTRACT)
+- [x] `login/src/auth/storage_telemetry.rs` -> codex_auth + codex_auth_modes + codex_keyring; Secrets backend STUB
+- [x] `login/src/auth/util.rs` -> codex_auth / codex_auth_modes
+- [x] `login/src/auth/workload_identity.rs` -> codex_auth_modes surface; SPIFFE STUB
+- [x] `login/src/auth_env_telemetry.rs` -> codex_auth_modes / codex_login_flow
+- [x] `login/src/callback_params.rs` -> codex_auth_modes / codex_login_flow
+- [x] `login/src/credential_export.rs` -> codex_auth_modes / codex_login_flow
+- [x] `login/src/device_code_auth.rs` -> codex_auth + codex_login_flow (polling real)
+- [x] `login/src/device_login.rs` -> codex_auth_modes / codex_login_flow
+- [x] `login/src/lib.rs` -> codex_auth_modes / codex_login_flow
+- [x] `login/src/oauth/authorization.rs` -> codex_auth + codex_login_flow
+- [x] `login/src/oauth/client.rs` -> codex_auth + codex_login_flow
+- [x] `login/src/oauth/device.rs` -> codex_auth + codex_login_flow
+- [x] `login/src/oauth/diagnostics.rs` -> codex_auth + codex_login_flow
+- [x] `login/src/oauth/error.rs` -> codex_auth + codex_login_flow
+- [x] `login/src/oauth/mod.rs` -> codex_auth + codex_login_flow
+- [x] `login/src/oauth/pkce.rs` -> codex_auth + codex_login_flow
+- [x] `login/src/oauth_session.rs` -> codex_auth + codex_login_flow
+- [x] `login/src/oauth_session_callback.rs` -> codex_auth + codex_login_flow
+- [x] `login/src/oauth_session_login.rs` -> codex_auth + codex_login_flow
+- [x] `login/src/oauth_session_request.rs` -> codex_auth + codex_login_flow
+- [x] `login/src/oauth_session_storage.rs` -> codex_auth + codex_login_flow
+- [x] `login/src/oauth_session_token.rs` -> codex_auth + codex_login_flow
+- [x] `login/src/outbound_proxy.rs` -> codex_auth_modes / codex_login_flow
+- [x] `login/src/pkce.rs` -> codex_auth_modes / codex_login_flow
+- [x] `login/src/server.rs` -> codex_login_flow (real callback server)
+- [x] `login/src/success_page.rs` -> codex_login_flow + codex_login_pages (assets byte-identical)
+- [x] `login/src/token_data.rs` -> codex_auth_modes / codex_login_flow
+
+## model-provider-info
+
+- [x] `model-provider-info/src/capabilities.rs` -> codex_provider_info
+- [x] `model-provider-info/src/gateway_oauth.rs` -> codex_provider_info
+- [x] `model-provider-info/src/lib.rs` -> codex_provider_info
+- [x] `model-provider-info/src/oauth_session.rs` -> codex_provider_info
+
+## model-provider
+
+- [x] `model-provider/src/amazon_bedrock/auth.rs` -> codex_bedrock
+- [x] `model-provider/src/amazon_bedrock/auth_refresh.rs` -> codex_bedrock
+- [x] `model-provider/src/amazon_bedrock/catalog.rs` -> codex_bedrock
+- [x] `model-provider/src/amazon_bedrock/credential_export.rs` -> codex_bedrock
+- [x] `model-provider/src/amazon_bedrock/error.rs` -> codex_bedrock
+- [x] `model-provider/src/amazon_bedrock/mantle.rs` -> codex_bedrock
+- [x] `model-provider/src/amazon_bedrock/mod.rs` -> codex_bedrock
+- [x] `model-provider/src/amazon_bedrock/region.rs` -> codex_bedrock
+- [x] `model-provider/src/amazon_bedrock/runtime.rs` -> codex_bedrock
+- [x] `model-provider/src/amazon_bedrock/runtime_catalog.rs` -> codex_bedrock
+- [x] `model-provider/src/auth.rs` -> codex_provider_runtime (runtime-auth/workspace STUB)
+- [x] `model-provider/src/bearer_auth_provider.rs` -> codex_provider_runtime (runtime-auth/workspace STUB)
+- [x] `model-provider/src/capabilities.rs` -> codex_provider_runtime (runtime-auth/workspace STUB)
+- [x] `model-provider/src/catalog_factory.rs` -> codex_models_refresh
+- [x] `model-provider/src/chatgpt_base_url.rs` -> codex_provider_runtime (runtime-auth/workspace STUB)
+- [x] `model-provider/src/client_auth.rs` -> codex_provider_runtime (runtime-auth/workspace STUB)
+- [x] `model-provider/src/combined_auth.rs` -> codex_provider_runtime (runtime-auth/workspace STUB)
+- [x] `model-provider/src/gateway_auth.rs` -> codex_provider_runtime (runtime-auth/workspace STUB)
+- [x] `model-provider/src/gateway_export.rs` -> codex_provider_runtime (runtime-auth/workspace STUB)
+- [x] `model-provider/src/gcp/mod.rs` -> codex_bedrock
+- [x] `model-provider/src/lib.rs` -> codex_provider_runtime (runtime-auth/workspace STUB)
+- [x] `model-provider/src/local_auth.rs` -> codex_provider_runtime (runtime-auth/workspace STUB)
+- [x] `model-provider/src/models_endpoint.rs` -> codex_models_refresh
+- [x] `model-provider/src/models_identity.rs` -> codex_provider_runtime (runtime-auth/workspace STUB)
+- [x] `model-provider/src/provider.rs` -> codex_provider_runtime (runtime-auth/workspace STUB)
+- [x] `model-provider/src/request_preparation.rs` -> codex_provider_runtime (runtime-auth/workspace STUB)
+- [x] `model-provider/src/request_setup.rs` -> codex_provider_runtime (runtime-auth/workspace STUB)
+- [x] `model-provider/src/runtime_auth.rs` -> codex_provider_runtime (runtime-auth/workspace STUB)
+- [x] `model-provider/src/shared_state.rs` -> codex_provider_runtime (runtime-auth/workspace STUB)
+- [x] `model-provider/src/usage_endpoint.rs` -> codex_provider_runtime (runtime-auth/workspace STUB)
+- [x] `model-provider/src/workspace_routing.rs` -> codex_provider_runtime (runtime-auth/workspace STUB)
+
+## models-manager
+
+- [x] `models-manager/src/cache.rs` -> codex_models + codex_models_refresh
+- [x] `models-manager/src/catalog.rs` -> codex_models + codex_models_refresh
+- [x] `models-manager/src/collaboration_mode_presets.rs` -> codex_models + codex_models_refresh
+- [x] `models-manager/src/config.rs` -> codex_models + codex_models_refresh
+- [x] `models-manager/src/etag.rs` -> codex_models + codex_models_refresh
+- [x] `models-manager/src/lib.rs` -> codex_models + codex_models_refresh
+- [x] `models-manager/src/lookup.rs` -> codex_models + codex_models_refresh
+- [x] `models-manager/src/manager.rs` -> codex_models + codex_models_refresh
+- [x] `models-manager/src/model_info.rs` -> codex_models + codex_models_refresh
+- [x] `models-manager/src/model_presets.rs` -> codex_models + codex_models_refresh
+- [x] `models-manager/src/originator.rs` -> codex_models + codex_models_refresh
+
+## ollama
+
+- [x] `ollama/src/client.rs` -> codex_backend
+- [x] `ollama/src/lib.rs` -> codex_backend
+- [x] `ollama/src/line_buffer.rs` -> codex_backend
+- [x] `ollama/src/parser.rs` -> codex_backend
+- [x] `ollama/src/pull.rs` -> codex_backend
+- [x] `ollama/src/url.rs` -> codex_backend
+
+## responses-api-proxy
+
+- [~] `responses-api-proxy/src/auth.rs` -> STUB (separate binary) — args in codex_backend
+- [~] `responses-api-proxy/src/dump.rs` -> STUB (separate binary) — args in codex_backend
+- [~] `responses-api-proxy/src/github_oidc.rs` -> STUB (separate binary) — args in codex_backend
+- [~] `responses-api-proxy/src/lib.rs` -> STUB (separate binary) — args in codex_backend
+- [~] `responses-api-proxy/src/main.rs` -> STUB (separate binary) — args in codex_backend
+- [~] `responses-api-proxy/src/read_api_key.rs` -> STUB (separate binary) — args in codex_backend
+
+## secrets
+
+- [x] `secrets/src/lib.rs` -> codex_backend surface; local backend STUB
+- [x] `secrets/src/local.rs` -> codex_backend surface; local backend STUB
+- [x] `secrets/src/local_error.rs` -> codex_backend surface; local backend STUB
+- [x] `secrets/src/sanitizer.rs` -> codex_backend redact
+
+## websocket-auth
+
+- [x] `websocket-auth/src/lib.rs` -> codex_ws
+
+## websocket-client
+
+- [x] `websocket-client/src/dialer.rs` -> codex_ws
+- [x] `websocket-client/src/lib.rs` -> codex_ws
+
+## workload-identity
+
+- [~] `workload-identity/src/assertion.rs` -> STUB (SPIFFE gRPC) — surface in codex_auth_modes
+- [~] `workload-identity/src/exchange.rs` -> STUB (SPIFFE gRPC) — surface in codex_auth_modes
+- [~] `workload-identity/src/exchange/grant.rs` -> STUB (SPIFFE gRPC) — surface in codex_auth_modes
+- [~] `workload-identity/src/lib.rs` -> STUB (SPIFFE gRPC) — surface in codex_auth_modes
+- [~] `workload-identity/src/spiffe.rs` -> STUB (SPIFFE gRPC) — surface in codex_auth_modes
+
+## Remaining STUB themes (reason in module headers)
+
+- Agent identity assertion signing/JWKS; workload identity SPIFFE exchange
+- Secrets encrypted local backend + oauth_session credential persistence
+- Saved accounts / workspace switching+routing; runtime-auth session binding
+- Realtime WebRTC/WS media; hosted file upload execution
+- HTTP/2, route-aware pool, native roots, zstd request compression (sqrequest engine limits)
+- AWS IMDS/ECS/SSO/assume-role credential sources; GCP ADC beyond command auth
+- responses-api-proxy standalone binary; ChatGPT connectors execution
+- Retry-After HTTP-date form (delta-seconds real)

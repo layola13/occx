@@ -215,6 +215,365 @@ let () =
             (P.Codex_models.instructions_template m <> None)
       | [] -> check "bundled models head" false));
 
+
+  (* --- second pass: retry / rate limits --- *)
+  let policy =
+    {
+      P.Codex_retry.max_attempts = 4L;
+      base_delay_ms = 200L;
+      retry_on =
+        { retry_429 = false; retry_5xx = true; retry_transport = true };
+    }
+  in
+  check "retry 5xx yes"
+    (P.Codex_retry.should_retry policy
+       (P.Codex_retry.Http { status = 503; retry_after_ms = None })
+       ~attempt:0L);
+  check "retry 429 no when disabled"
+    (not
+       (P.Codex_retry.should_retry policy
+          (P.Codex_retry.Http { status = 429; retry_after_ms = None })
+          ~attempt:0L));
+  check "retry exhausted"
+    (not
+       (P.Codex_retry.should_retry policy P.Codex_retry.Timeout ~attempt:4L));
+  check "backoff attempt0 = base"
+    (P.Codex_retry.backoff_with_jitter ~base_delay_ms:200L ~attempt:0L
+       ~jitter:1.0
+    = 200L);
+  check "backoff attempt3 = 4x base at jitter 1"
+    (P.Codex_retry.backoff_with_jitter ~base_delay_ms:200L ~attempt:3L
+       ~jitter:1.0
+    = 800L);
+  let attempts = ref 0 in
+  (match
+     P.Codex_retry.run_with_retry policy ~sleep_ms:(fun _ -> ())
+       ~on_retry:(fun ~attempt:_ ~delay_ms:_ -> ())
+       (fun _ ->
+         incr attempts;
+         if !attempts < 3 then Error P.Codex_retry.Timeout else Ok 42)
+   with
+  | Ok 42 -> check "run_with_retry eventually ok" (!attempts = 3)
+  | _ -> check "run_with_retry eventually ok" false);
+  let rl =
+    P.Codex_retry.parse_all_rate_limits
+      [
+        ("x-codex-primary-used-percent", "12.5");
+        ("x-codex-primary-window-minutes", "60");
+        ("x-codex-secondary-primary-used-percent", "80");
+      ]
+  in
+  check "rate limit families" (List.length rl = 2);
+  check "rate limit primary percent"
+    (match rl with
+    | first :: _ -> (
+        match first.primary with
+        | Some w -> w.used_percent = 12.5 && w.window_minutes = Some 60L
+        | None -> false)
+    | [] -> false);
+  check "rate limit event"
+    (match
+       P.Codex_retry.parse_rate_limit_event
+         "{\"type\":\"codex.rate_limits\",\"rate_limits\":{\"primary\":{\"used_percent\":50,\"window_minutes\":300,\"reset_at\":123}}}"
+     with
+    | Some snap -> (
+        match snap.primary with
+        | Some w -> w.used_percent = 50.0 && w.resets_at = Some 123L
+        | None -> false)
+    | None -> false);
+
+  (* --- http client policy --- *)
+  check "chatgpt host exact" (P.Codex_http_client.is_allowed_chatgpt_host "chatgpt.com");
+  check "chatgpt host suffix trick rejected"
+    (not (P.Codex_http_client.is_allowed_chatgpt_host "evilchatgpt.com"));
+  check "openai api url supported"
+    (P.Codex_http_client.is_openai_api_url "https://api.openai.com/v1");
+  check "openai api url bad port unsupported"
+    (P.Codex_http_client.classify_openai_api_url
+       "https://api.openai.com:8443/v1"
+    = P.Codex_http_client.Unsupported);
+  check "validate endpoint loopback http"
+    (match
+       P.Codex_http_client.validate_endpoint_url "http://127.0.0.1:8080/v1"
+         "base_url"
+     with
+    | Ok _ -> true
+    | Error _ -> false);
+  check "validate endpoint rejects userinfo"
+    (match
+       P.Codex_http_client.validate_endpoint_url "https://user@example.com/v1"
+         "base_url"
+     with
+    | Error _ -> true
+    | Ok _ -> false);
+  check "proxy env https order"
+    (match
+       P.Codex_http_client.resolve_proxy_route
+         ~getenv:(function
+           | "HTTPS_PROXY" -> Some "http://proxy:3128"
+           | _ -> None)
+         P.Codex_http_client.Respect_system_proxy "https://api.openai.com/v1"
+     with
+    | P.Codex_http_client.Proxy { url; _ } -> url = "http://proxy:3128"
+    | _ -> false);
+  check "request id summary"
+    (P.Codex_http_client.request_id_summary [ ("x-request-id", "req_1") ]
+    = "x-request-id: req_1");
+
+  (* --- provider info --- *)
+  let built_ins =
+    P.Codex_provider_info.built_in_model_providers ~version:"0.0.0-test" None
+  in
+  check "built-in providers count" (List.length built_ins = 6);
+  check "wire api chat removed"
+    (match P.Codex_provider_info.wire_api_of_string "chat" with
+    | Error msg -> msg = P.Codex_provider_info.chat_wire_api_removed_error
+    | Ok _ -> false);
+  let openai = List.assoc "openai" built_ins in
+  check "openai provider defaults"
+    (openai.requires_openai_auth && openai.supports_websockets);
+  check "request retries capped"
+    (P.Codex_provider_info.request_max_retries
+       { openai with request_max_retries = Some 1000L }
+    = 100L);
+  check "aws+websockets conflict wording"
+    (match
+       P.Codex_provider_info.validate
+         {
+           P.Codex_provider_info.default with
+           supports_websockets = true;
+           aws =
+             Some
+               {
+                 profile = None;
+                 region = None;
+                 credential_export = None;
+                 auth_refresh = None;
+               };
+         }
+     with
+    | Error msg ->
+        msg = "provider aws cannot be combined with supports_websockets"
+    | Ok () -> false);
+  check "merge bedrock override rejects name change"
+    (match
+       P.Codex_provider_info.merge_configured_model_providers
+         ~is_allowed_chatgpt_host:P.Codex_http_client.is_allowed_chatgpt_host
+         built_ins
+         [
+           ( "amazon-bedrock",
+             { P.Codex_provider_info.default with name = "Custom" } );
+         ]
+     with
+    | Error _ -> true
+    | Ok _ -> false);
+  check "oss provider env port"
+    ((P.Codex_provider_info.create_oss_provider 11434).name = "gpt-oss");
+
+  (* --- keyring / auth modes --- *)
+  check "store key shape"
+    (let k = P.Codex_keyring.compute_store_key "/tmp" in
+     String.length k = 20 && String.sub k 0 4 = "cli|");
+  check "memory keyring round-trip"
+    (match
+       P.Codex_keyring.Memory_store.save ~service:"Codex Auth"
+         ~account:"cli|test" ~value:"secret-value"
+     with
+    | Ok () -> (
+        match
+          P.Codex_keyring.Memory_store.load ~service:"Codex Auth"
+            ~account:"cli|test"
+        with
+        | Ok (Some v) -> v = "secret-value"
+        | _ -> false)
+    | Error _ -> false);
+  check "classify PAT"
+    (match P.Codex_auth_modes.classify_codex_access_token "at-xyz" with
+    | P.Codex_auth_modes.Personal_access_token _ -> true
+    | _ -> false);
+  check "fedramp api key marker"
+    (P.Codex_auth_modes.is_fedramp_api_key "sk-proj-fedramp-abc");
+  check "prefer device login headless"
+    (P.Codex_auth_modes.prefer_device_login ~getenv:(fun _ -> None) ());
+  check "credential export runs command"
+    (match
+       P.Codex_auth_modes.run_credential_export ~provider:"test"
+         {
+           P.Codex_provider_info.command = "printf";
+           args = [ "hello" ];
+           timeout_ms = 5000L;
+         }
+     with
+    | Ok out -> out = "hello"
+    | Error _ -> false);
+  check "ephemeral auth store round-trip"
+    (let auth =
+       {
+         P.Codex_auth.empty_auth with
+         auth_mode = Some P.Codex_auth.Api_key;
+         openai_api_key = Some "sk-test";
+       }
+     in
+     match
+       P.Codex_auth_modes.save_auth ~codex_home:"/tmp/occx-selftest"
+         ~mode:P.Codex_auth_modes.Ephemeral auth
+     with
+     | Ok () -> (
+         match
+           P.Codex_auth_modes.load_auth ~codex_home:"/tmp/occx-selftest"
+             ~mode:P.Codex_auth_modes.Ephemeral
+         with
+         | Ok (Some loaded) -> loaded.openai_api_key = Some "sk-test"
+         | _ -> false)
+     | Error _ -> false);
+
+  (* --- bedrock / gcp --- *)
+  check "bedrock region supported"
+    (P.Codex_bedrock.is_supported_amazon_bedrock_region "us-east-1");
+  check "bedrock region unsupported wording"
+    (match P.Codex_bedrock.bedrock_mantle_base_url "us-west-1" with
+    | Error msg ->
+        msg = "Amazon Bedrock does not support region `us-west-1`"
+    | Ok _ -> false);
+  (* AWS SigV4 documentation example vector *)
+  (match
+     P.Codex_bedrock.sigv4_sign
+       ~keys:
+         {
+           P.Codex_bedrock.access_key_id = "AKIDEXAMPLE";
+           secret_access_key =
+             "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY";
+           session_token = None;
+         }
+       ~region:"us-east-1" ~service:"service" ~meth:"GET"
+       ~url:"https://example.amazonaws.com/" ~headers:[] ~body:""
+       ~amz_date:"20150830T123600Z" ~date_stamp:"20150830"
+   with
+  | Ok headers ->
+      check "sigv4 known vector"
+        (match List.assoc_opt "authorization" headers with
+        | Some auth ->
+            P.Codex_util.ends_with
+              ~suffix:
+                "Signature=726c5c4879a6b4ccbbd3b24edbd6b8826d34f87450fbbf4e85546fc7ba9c1642"
+              auth
+        | None -> false)
+  | Error _ -> check "sigv4 known vector" false);
+  check "gcp vertex url"
+    (match
+       P.Codex_bedrock.vertex_base_url
+         {
+           P.Codex_provider_info.default with
+           name = P.Codex_provider_info.gcp_provider_name;
+           project_id = Some "my-project";
+         }
+         ~environment_project:None ~environment_location:None
+     with
+    | Ok url ->
+        url
+        = "https://aiplatform.googleapis.com/v1/projects/my-project/locations/global/publishers/openai/v1"
+    | Error _ -> false);
+  check "gcp vertex missing project"
+    (match
+       P.Codex_bedrock.vertex_base_url P.Codex_provider_info.default
+         ~environment_project:None ~environment_location:None
+     with
+    | Error _ -> true
+    | Ok _ -> false);
+
+  (* --- backend / secrets / endpoints --- *)
+  check "backend wham url"
+    (P.Codex_backend.accounts_check_url "https://chatgpt.com/backend-api"
+       P.Codex_backend.Chatgpt_api
+    = "https://chatgpt.com/backend-api/wham/accounts/check");
+  check "redact bearer"
+    (P.Codex_backend.redact_secrets
+       "Authorization: Bearer abcdefghijklmnopqrstuvwxyz012345"
+    = "Authorization: Bearer [REDACTED_SECRET]");
+  check "secret name validation"
+    (match P.Codex_backend.secret_name_create "CODEX_AUTH" with
+    | Ok _ -> true
+    | Error _ -> false);
+  check "usage nanos parse/format"
+    (match P.Codex_api_endpoints.parse_usd_nanos "12.5" with
+    | Some n -> P.Codex_api_endpoints.format_usd_nanos n = "12.5"
+    | None -> false);
+  check "realtime path v1"
+    (P.Codex_api_endpoints.realtime_websocket_path
+       P.Codex_api_endpoints.Realtime_v1 "/v1"
+    = "/v1/realtime");
+  check "ws url swap"
+    (P.Codex_ws.to_websocket_url "https://api.openai.com/v1/responses"
+    = Some "wss://api.openai.com/v1/responses");
+  check "models refresh strategy gate"
+    (not
+       (P.Codex_models.should_fetch ~strategy:P.Codex_models.Offline
+          ~cache_fresh:false));
+
+
+  (* --- login callback server loopback --- *)
+  (let options =
+     {
+       (P.Codex_login_flow.default_server_options
+          ~codex_home:"/tmp/occx-selftest-login")
+       with
+       port = 14559;
+       open_browser = false;
+       force_state = Some "selftest-state";
+     }
+   in
+   match P.Codex_login_flow.run_login_server options with
+   | Error e -> check ("login server bind: " ^ e) false
+   | Ok server ->
+       check "login server auth url"
+         (P.Codex_util.starts_with
+            ~prefix:"https://auth.openai.com/oauth/authorize?"
+            server.auth_url);
+       (match Unix.fork () with
+       | 0 ->
+           (* child: serve until cancel *)
+           (match P.Codex_login_flow.block_until_done server with
+           | Error "Login cancelled" -> Unix._exit 42
+           | _ -> Unix._exit 1)
+       | pid ->
+           let http_get path =
+             let fd = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+             Unix.connect fd
+               (Unix.ADDR_INET (Unix.inet_addr_loopback, 14559));
+             let req =
+               Printf.sprintf "GET %s HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n" path
+             in
+             ignore (Unix.write_substring fd req 0 (String.length req));
+             let buf = Buffer.create 256 in
+             let chunk = Bytes.create 1024 in
+             (try
+                let rec go () =
+                  let n = Unix.read fd chunk 0 (Bytes.length chunk) in
+                  if n > 0 then begin
+                    Buffer.add_subbytes buf chunk 0 n;
+                    go ()
+                  end
+                in
+                go ()
+              with Unix.Unix_error _ -> ());
+             Unix.close fd;
+             Buffer.contents buf
+           in
+           let not_found = http_get "/nope" in
+           check "login server 404"
+             (P.Codex_util.starts_with ~prefix:"HTTP/1.1 404" not_found);
+           let mismatch =
+             http_get "/auth/callback?code=x&state=wrong"
+           in
+           check "login server state mismatch 400"
+             (P.Codex_util.starts_with ~prefix:"HTTP/1.1 400" mismatch);
+           let cancelled = http_get "/cancel" in
+           check "login server cancel body"
+             (P.Codex_util.ends_with ~suffix:"Login cancelled" cancelled);
+           let _, status = Unix.waitpid [] pid in
+           check "login server exits cancelled"
+             (status = Unix.WEXITED 42)));
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

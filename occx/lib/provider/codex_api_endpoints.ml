@@ -1,0 +1,455 @@
+(* codex-api endpoint clients beyond Responses, second-pass.
+   Upstream: codex-api/src/endpoint/{session,images,search,
+   memories,usage,models,realtime_call}.rs, codex-api/src/
+   {images,search,files,guardian_assessment,safety_buffering,
+   responses_headers,telemetry,engine_timing,auth,api_bridge,
+   common}.rs, codex-api/src/requests/headers.rs.
+   Reuse: ococ provider_media/provider_responses carry opencode
+   shapes; endpoint paths/payloads re-transcribed. Sending via
+   sqrequest transport; realtime WebRTC/WS media is STUB. *)
+
+module J = Codex_json
+module T = Codex_transport
+
+let responses_path = "/responses"
+let max_response_message_bytes = 15 * 1024 * 1024
+let cyber_fallback_client_metadata_key = "x-codex-cyber-fallback"
+
+let ws_request_header_traceparent_client_metadata_key =
+  "ws_request_header_traceparent"
+
+let ws_request_header_tracestate_client_metadata_key =
+  "ws_request_header_tracestate"
+
+(* ---------- requests/headers.rs ---------- *)
+
+let x_codex_turn_metadata_header = "x-codex-turn-metadata"
+
+let build_session_headers ~session_id ~thread_id =
+  let headers = [] in
+  let headers =
+    match session_id with
+    | Some id -> ("session-id", id) :: headers
+    | None -> headers
+  in
+  let headers =
+    match thread_id with
+    | Some id -> ("thread-id", id) :: headers
+    | None -> headers
+  in
+  List.rev headers
+
+let build_realtime_thread_headers ~session_id ~thread_id ~turn_metadata =
+  let headers =
+    build_session_headers ~session_id:(Some session_id)
+      ~thread_id:(Some thread_id)
+  in
+  match turn_metadata with
+  | Some value -> headers @ [ (x_codex_turn_metadata_header, value) ]
+  | None -> headers
+
+(* ---------- endpoint/session.rs generic execute ---------- *)
+
+type endpoint_session = {
+  provider : Codex_retry.api_provider;
+  auth_headers : (string * string) list;
+}
+
+let execute session ~meth ~path ~extra_headers ~body =
+  let url = Codex_retry.url_for_path session.provider path in
+  let headers =
+    session.provider.headers @ session.auth_headers @ extra_headers
+  in
+  let headers =
+    match body with
+    | Some _ -> ("content-type", "application/json") :: headers
+    | None -> headers
+  in
+  match
+    T.Sqrequest_transport.send
+      {
+        T.meth;
+        url;
+        headers;
+        body = Option.map J.to_string body;
+      }
+  with
+  | Error msg -> Error (Codex_api_error.Transport msg)
+  | Ok resp ->
+      if resp.T.status >= 200 && resp.T.status < 300 then Ok resp
+      else
+        let parsed =
+          match J.of_string resp.T.body with
+          | Ok j ->
+              Codex_api_error.parse_terminal_provider_error
+                (J.get "error" j) (Some resp.T.status)
+          | Error _ -> None
+        in
+        Error
+          (match parsed with
+          | Some e -> e
+          | None ->
+              Codex_api_error.Api
+                { status = resp.T.status; message = String.trim resp.T.body })
+
+let execute_json session ~meth ~path ~extra_headers ~body ~operation =
+  match execute session ~meth ~path ~extra_headers ~body with
+  | Error e -> Error e
+  | Ok resp -> (
+      match J.of_string resp.T.body with
+      | Ok j -> Ok (j, resp.T.headers)
+      | Error err ->
+          Error
+            (Codex_api_error.Stream
+               (Printf.sprintf "failed to decode %s response: %s" operation
+                  err)))
+
+(* ---------- images.rs + endpoint/images.rs ---------- *)
+
+let max_image_metadata_bytes = 1024 * 1024
+let max_image_metadata_depth = 24
+
+type image_background = Transparent | Opaque | Auto_background
+
+let image_background_to_string = function
+  | Transparent -> "transparent"
+  | Opaque -> "opaque"
+  | Auto_background -> "auto"
+
+type image_quality = Low | Medium | High | Auto_quality
+
+let image_quality_to_string = function
+  | Low -> "low"
+  | Medium -> "medium"
+  | High -> "high"
+  | Auto_quality -> "auto"
+
+type gif_options = {
+  frame_count : int option;
+  frame_duration_ms : int option;
+}
+
+type image_generation_request = {
+  prompt : string;
+  output_gif : gif_options option;
+  background : image_background option;
+  model : string;
+  n : int64 option;
+  quality : image_quality option;
+  size : string option;
+}
+
+let image_request_to_json (r : image_generation_request) =
+  let fields = [ ("prompt", J.str r.prompt) ] in
+  let fields =
+    match r.output_gif with
+    | Some gif ->
+        let fields = fields @ [ ("output_format", J.str "gif") ] in
+        let fields =
+          match gif.frame_count with
+          | Some c -> fields @ [ ("frame_count", J.int c) ]
+          | None -> fields
+        in
+        (match gif.frame_duration_ms with
+        | Some d -> fields @ [ ("frame_duration_ms", J.int d) ]
+        | None -> fields)
+    | None -> fields
+  in
+  let fields =
+    match r.background with
+    | Some b ->
+        fields @ [ ("background", J.str (image_background_to_string b)) ]
+    | None -> fields
+  in
+  let fields = fields @ [ ("model", J.str r.model) ] in
+  let fields =
+    match r.n with Some n -> fields @ [ ("n", J.int64 n) ] | None -> fields
+  in
+  let fields =
+    match r.quality with
+    | Some q -> fields @ [ ("quality", J.str (image_quality_to_string q)) ]
+    | None -> fields
+  in
+  let fields =
+    match r.size with
+    | Some s -> fields @ [ ("size", J.str s) ]
+    | None -> fields
+  in
+  J.obj fields
+
+type image_data = {
+  b64_json : string;
+  generation_id : string option;
+}
+
+type image_response = {
+  created : int64;
+  data : image_data list;
+  background : string option;
+  size : string option;
+}
+
+let image_response_of_json j =
+  match (J.get_int64 "created" j, J.get_list "data" j) with
+  | Some created, Some items ->
+      Ok
+        {
+          created;
+          data =
+            List.filter_map
+              (fun item ->
+                match J.get_string "b64_json" item with
+                | Some b64_json ->
+                    Some
+                      {
+                        b64_json;
+                        generation_id = J.get_string "generation_id" item;
+                      }
+                | None -> None)
+              items;
+          background = J.get_string "background" j;
+          size = J.get_string "size" j;
+        }
+  | _ -> Error "image response missing created/data"
+
+let images_generate session request ~extra_headers =
+  match
+    execute_json session ~meth:"POST" ~path:"images/generations"
+      ~extra_headers ~body:(Some (image_request_to_json request))
+      ~operation:"image generation"
+  with
+  | Error e -> Error e
+  | Ok (j, headers) -> (
+      match image_response_of_json j with
+      | Ok resp ->
+          Ok (resp, Codex_http_client.imagegen_request_id headers)
+      | Error err ->
+          Error
+            (Codex_api_error.Stream
+               (Printf.sprintf "failed to decode image generation response: %s"
+                  err)))
+
+let images_edit session ~images ~request ~extra_headers =
+  let body =
+    match image_request_to_json request with
+    | J.Obj fields ->
+        J.obj
+          (("images", J.arr (List.map J.str images)) :: fields)
+    | other -> other
+  in
+  match
+    execute_json session ~meth:"POST" ~path:"images/edits" ~extra_headers
+      ~body:(Some body) ~operation:"image edit"
+  with
+  | Error e -> Error e
+  | Ok (j, headers) -> (
+      match image_response_of_json j with
+      | Ok resp -> Ok (resp, Codex_http_client.imagegen_request_id headers)
+      | Error err ->
+          Error
+            (Codex_api_error.Stream
+               (Printf.sprintf "failed to decode image edit response: %s" err)))
+
+(* ---------- search.rs + endpoint/search.rs ---------- *)
+
+let search_endpoint = "alpha/search"
+let search_mcp_connector_id = "connector_openai_search_service"
+let search_mcp_context_key = "openai/search_context"
+
+type search_context_size = Low_context | Medium_context | High_context
+
+let search_context_size_to_string = function
+  | Low_context -> "low"
+  | Medium_context -> "medium"
+  | High_context -> "high"
+
+type external_web_access_mode = Cached | Live
+
+let external_web_access_mode_to_string = function
+  | Cached -> "cached"
+  | Live -> "live"
+
+let search session ~body ~extra_headers =
+  execute_json session ~meth:"POST" ~path:search_endpoint ~extra_headers
+    ~body:(Some body) ~operation:"search"
+
+(* ---------- memories ---------- *)
+
+let memories_path = "memories/trace_summarize"
+
+type raw_memory = {
+  raw_memory_id : string;
+  content : string;
+}
+
+let memories_summarize session ~body ~extra_headers =
+  execute_json session ~meth:"POST" ~path:memories_path ~extra_headers
+    ~body:(Some body) ~operation:"memory summarize"
+
+(* ---------- usage.rs ---------- *)
+
+let usage_response_limit = 64 * 1024
+let nanos_per_usd = 1_000_000_000L
+
+type current_user_spend = {
+  used_usd : string;
+  limit_usd : string option;
+  used_percent : int option;
+  reached : bool;
+  period_start : int64;
+  resets_at : int64;
+}
+
+(* Parse decimal USD string to nanos (usage.rs parse_usd_nanos). *)
+let parse_usd_nanos value =
+  match String.split_on_char '.' (String.trim value) with
+  | [ whole ] -> (
+      match Int64.of_string_opt whole with
+      | Some w -> Some (Int64.mul w nanos_per_usd)
+      | None -> None)
+  | [ whole; frac ] -> (
+      let frac = frac ^ String.make (max 0 (9 - String.length frac)) '0' in
+      let frac = String.sub frac 0 (min 9 (String.length frac)) in
+      match (Int64.of_string_opt whole, Int64.of_string_opt frac) with
+      | Some w, Some f -> Some (Int64.add (Int64.mul w nanos_per_usd) f)
+      | _ -> None)
+  | _ -> None
+
+let format_usd_nanos nanos =
+  let whole = Int64.div nanos nanos_per_usd in
+  let frac = Int64.rem nanos nanos_per_usd in
+  if frac = 0L then Int64.to_string whole
+  else
+    let frac_str = Printf.sprintf "%09Ld" frac in
+    let rec trim_end s =
+      if s <> "" && s.[String.length s - 1] = '0' then
+        trim_end (String.sub s 0 (String.length s - 1))
+      else s
+    in
+    Printf.sprintf "%Ld.%s" whole (trim_end frac_str)
+
+(* ---------- files.rs ---------- *)
+
+let openai_file_uri_prefix = "sediment://"
+let openai_file_upload_limit_bytes = 512 * 1024 * 1024
+let openai_file_request_timeout_seconds = 60
+let openai_file_blob_upload_timeout_seconds = 5 * 60
+let max_blob_upload_attempts = 5
+let openai_file_finalize_timeout_seconds = 30
+let openai_file_finalize_retry_delay_ms = 250
+let openai_file_use_case = "codex"
+
+(* STUB: hosted file upload three-step flow (create file record,
+   blob PUT, finalize with retry).
+   Upstream: codex-api/src/files.rs upload_openai_file.
+   Reason: needs multipart/blob PUT through sqrequest with
+   progress + retry wiring; constants/paths transcribed.
+   Paths: POST /backend-api/files, PUT {upload_url},
+   POST /backend-api/files/{id}/uploaded. *)
+
+(* ---------- safety_buffering.rs / guardian ---------- *)
+
+let x_codex_safety_buffering_enabled_header =
+  "x-codex-safety-buffering-enabled"
+
+let x_codex_safety_buffering_faster_model_header =
+  "x-codex-safety-buffering-faster-model"
+
+type safety_buffering_treatment = { faster_model : string option }
+
+let safety_buffering_treatment_from_headers headers =
+  let has name =
+    List.exists
+      (fun (k, _) -> String.lowercase_ascii k = name)
+      headers
+  in
+  if
+    (not (has x_codex_safety_buffering_enabled_header))
+    && not (has x_codex_safety_buffering_faster_model_header)
+  then None
+  else
+    Some
+      {
+        faster_model =
+          Codex_http_client.header_text headers
+            x_codex_safety_buffering_faster_model_header;
+      }
+
+type guardian_assessment = {
+  risk_level : string option;
+  user_authorization : string option;
+  outcome : string option;
+  rationale : string option;
+}
+
+(* ---------- realtime paths (endpoint/realtime_websocket) ---------- *)
+
+type realtime_session_mode = Realtime_v1 | Realtime_v2 | Frameless_bidi
+
+let realtime_websocket_path mode base_path =
+  let path = base_path in
+  match mode with
+  | Frameless_bidi ->
+      if path = "" || path = "/" || path = "/v1" || path = "/v1/" then
+        "/v1/live"
+      else
+        let trimmed = Codex_retry.trim_end_slashes path in
+        let suffix = "/realtime" in
+        if
+          String.length trimmed >= String.length suffix
+          && String.sub trimmed
+               (String.length trimmed - String.length suffix)
+               (String.length suffix)
+             = suffix
+        then
+          String.sub trimmed 0 (String.length trimmed - String.length suffix)
+          ^ "/live"
+        else path
+  | Realtime_v1 | Realtime_v2 ->
+      if path = "" || path = "/" then "/v1/realtime"
+      else if
+        String.length path >= 9
+        && String.sub path (String.length path - 9) 9 = "/realtime"
+      then path
+      else if
+        String.length path >= 10
+        && String.sub path (String.length path - 10) 10 = "/realtime/"
+      then String.sub path 0 (String.length path - 1)
+      else if
+        String.length path >= 3
+        && String.sub path (String.length path - 3) 3 = "/v1"
+      then path ^ "/realtime"
+      else path
+
+(* STUB: realtime call (WebRTC SDP exchange) and realtime
+   websocket media/session protocol execution.
+   Upstream: codex-api/src/endpoint/realtime_call.rs,
+   endpoint/realtime_websocket/{methods,protocol}*.rs.
+   Reason: WebRTC stack + audio frames are outside the provider
+   transport; path/session surface transcribed above. *)
+
+(* ---------- telemetry.rs / engine_timing.rs names ---------- *)
+
+type sse_telemetry = {
+  on_sse_poll : attempt:int64 -> duration_ms:int64 -> unit;
+}
+
+type websocket_telemetry = {
+  on_ws_connect : attempt:int64 -> duration_ms:int64 -> unit;
+}
+
+type response_engine_durations = {
+  time_to_first_token_ms : int64 option;
+  total_duration_ms : int64 option;
+}
+
+(* auth.rs AuthError surface *)
+type auth_error =
+  | Missing_auth
+  | Invalid_auth_header of string
+  | Auth_refresh_failed of string
+
+let auth_error_to_string = function
+  | Missing_auth -> "missing authentication"
+  | Invalid_auth_header msg -> "invalid auth header: " ^ msg
+  | Auth_refresh_failed msg -> "auth refresh failed: " ^ msg

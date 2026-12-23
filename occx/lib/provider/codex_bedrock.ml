@@ -1,0 +1,589 @@
+(* Amazon Bedrock / GCP providers + AWS auth, second-pass.
+   Upstream: aws-auth/src/{lib,config,discovery,signing,
+   transport}.rs, model-provider/src/amazon_bedrock/{mod,auth,
+   auth_refresh,catalog,credential_export,error,mantle,region,
+   runtime,runtime_catalog}.rs, model-provider/src/gcp/mod.rs.
+   Reuse: ococ lib/provider_bedrock.ml (2634 lines) is the
+   opencode Bedrock adapter and lib/credential_chain.ml the AWS
+   chain mechanism — both carry opencode semantics, so surfaces
+   are re-transcribed; SigV4/HMAC mechanics follow the same
+   standard algorithm. IMDS/SSO credential sources are STUB. *)
+
+module U = Codex_util
+module Info = Codex_provider_info
+
+(* ---------- HMAC-SHA256 / SigV4 (aws-auth signing.rs) ---------- *)
+
+let hmac_sha256 ~key message =
+  let key =
+    if String.length key > 64 then U.sha256 key else key
+  in
+  let key = key ^ String.make (64 - String.length key) '\000' in
+  let ipad = String.map (fun c -> Char.chr (Char.code c lxor 0x36)) key in
+  let opad = String.map (fun c -> Char.chr (Char.code c lxor 0x5c)) key in
+  U.sha256 (opad ^ U.sha256 (ipad ^ message))
+
+let hex_of_bytes s =
+  let buf = Buffer.create (String.length s * 2) in
+  String.iter
+    (fun c -> Buffer.add_string buf (Printf.sprintf "%02x" (Char.code c)))
+    s;
+  Buffer.contents buf
+
+let sha256_hex s = hex_of_bytes (U.sha256 s)
+
+type aws_access_keys = {
+  access_key_id : string;
+  secret_access_key : string;
+  session_token : string option;
+}
+
+type aws_auth_config = {
+  profile : string option;
+  region : string option;
+  service : string;
+}
+
+type aws_auth_error =
+  | Empty_service
+  | Missing_profile
+  | Missing_credentials_provider
+  | Missing_region
+  | Credentials_error of string
+  | Invalid_url of string
+  | Signing_failure of string
+
+let aws_auth_error_to_string = function
+  | Empty_service -> "AWS service name must not be empty"
+  | Missing_profile -> "AWS profile must be configured"
+  | Missing_credentials_provider ->
+      "AWS SDK config did not resolve a credentials provider"
+  | Missing_region -> "AWS SDK config did not resolve a region"
+  | Credentials_error msg -> "failed to load AWS credentials: " ^ msg
+  | Invalid_url msg -> "request URL is not a valid URL: " ^ msg
+  | Signing_failure msg -> "SigV4 signing failed: " ^ msg
+
+let aws_auth_error_is_retryable = function
+  | Credentials_error _ -> true
+  | _ -> false
+
+(* SigV4 canonical request signing. [amz_date] is YYYYMMDDTHHMMSSZ,
+   [date_stamp] YYYYMMDD. Returns headers to add. *)
+let sigv4_sign ~keys ~region ~service ~meth ~url ~headers ~body ~amz_date
+    ~date_stamp =
+  match Codex_http_client.parse_url url with
+  | None -> Error (Invalid_url url)
+  | Some parsed ->
+      let host =
+        match parsed.host with
+        | Some h -> (
+            match parsed.port with
+            | Some p -> Printf.sprintf "%s:%d" h p
+            | None -> h)
+        | None -> ""
+      in
+      let canonical_uri =
+        if parsed.path = "" then "/" else parsed.path
+      in
+      let canonical_query =
+        match parsed.query with
+        | None -> ""
+        | Some q ->
+            q |> String.split_on_char '&' |> List.sort String.compare
+            |> String.concat "&"
+      in
+      let signed_headers_list =
+        let base =
+          [
+            ("host", host);
+            ("x-amz-content-sha256", sha256_hex body);
+            ("x-amz-date", amz_date);
+          ]
+        in
+        let base =
+          match keys.session_token with
+          | Some token -> ("x-amz-security-token", token) :: base
+          | None -> base
+        in
+        let extra =
+          headers
+          |> List.map (fun (k, v) -> (String.lowercase_ascii k, String.trim v))
+          |> List.filter (fun (k, _) ->
+                 k <> "authorization" && k <> "host"
+                 && not (List.mem_assoc k base))
+        in
+        List.sort (fun (a, _) (b, _) -> String.compare a b) (base @ extra)
+      in
+      let canonical_headers =
+        signed_headers_list
+        |> List.map (fun (k, v) -> k ^ ":" ^ v ^ "\n")
+        |> String.concat ""
+      in
+      let signed_headers =
+        signed_headers_list |> List.map fst |> String.concat ";"
+      in
+      let canonical_request =
+        String.concat "\n"
+          [
+            meth;
+            canonical_uri;
+            canonical_query;
+            canonical_headers;
+            signed_headers;
+            sha256_hex body;
+          ]
+      in
+      let scope =
+        Printf.sprintf "%s/%s/%s/aws4_request" date_stamp region service
+      in
+      let string_to_sign =
+        String.concat "\n"
+          [
+            "AWS4-HMAC-SHA256";
+            amz_date;
+            scope;
+            sha256_hex canonical_request;
+          ]
+      in
+      let k_date =
+        hmac_sha256 ~key:("AWS4" ^ keys.secret_access_key) date_stamp
+      in
+      let k_region = hmac_sha256 ~key:k_date region in
+      let k_service = hmac_sha256 ~key:k_region service in
+      let k_signing = hmac_sha256 ~key:k_service "aws4_request" in
+      let signature =
+        hex_of_bytes (hmac_sha256 ~key:k_signing string_to_sign)
+      in
+      let authorization =
+        Printf.sprintf
+          "AWS4-HMAC-SHA256 Credential=%s/%s, SignedHeaders=%s, \
+           Signature=%s"
+          keys.access_key_id scope signed_headers signature
+      in
+      let out_headers =
+        [
+          ("authorization", authorization);
+          ("x-amz-content-sha256", sha256_hex body);
+          ("x-amz-date", amz_date);
+        ]
+      in
+      let out_headers =
+        match keys.session_token with
+        | Some token -> ("x-amz-security-token", token) :: out_headers
+        | None -> out_headers
+      in
+      Ok out_headers
+
+let amz_date_of_epoch epoch =
+  let tm = Unix.gmtime epoch in
+  ( Printf.sprintf "%04d%02d%02dT%02d%02d%02dZ" (tm.Unix.tm_year + 1900)
+      (tm.Unix.tm_mon + 1) tm.Unix.tm_mday tm.Unix.tm_hour tm.Unix.tm_min
+      tm.Unix.tm_sec,
+    Printf.sprintf "%04d%02d%02d" (tm.Unix.tm_year + 1900)
+      (tm.Unix.tm_mon + 1) tm.Unix.tm_mday )
+
+(* ---------- credential chain (config.rs/discovery.rs) ------- *)
+
+let aws_bearer_token_bedrock_env_var = "AWS_BEARER_TOKEN_BEDROCK"
+let aws_access_key_id_env_var = "AWS_ACCESS_KEY_ID"
+let aws_secret_access_key_env_var = "AWS_SECRET_ACCESS_KEY"
+let aws_session_token_env_var = "AWS_SESSION_TOKEN"
+let aws_region_env_var = "AWS_REGION"
+let aws_default_region_env_var = "AWS_DEFAULT_REGION"
+let aws_profile_env_var = "AWS_PROFILE"
+
+let env_nonempty getenv name =
+  match getenv name with
+  | Some v when String.trim v <> "" -> Some (String.trim v)
+  | _ -> None
+
+let keys_from_env getenv =
+  match
+    ( env_nonempty getenv aws_access_key_id_env_var,
+      env_nonempty getenv aws_secret_access_key_env_var )
+  with
+  | Some access_key_id, Some secret_access_key ->
+      Some
+        {
+          access_key_id;
+          secret_access_key;
+          session_token = env_nonempty getenv aws_session_token_env_var;
+        }
+  | _ -> None
+
+(* Minimal INI parse for ~/.aws/credentials and ~/.aws/config. *)
+let parse_ini_file path =
+  if not (Sys.file_exists path) then []
+  else
+    try
+      let ic = open_in path in
+      let sections = ref [] in
+      let current = ref None in
+      let rec loop () =
+        match input_line ic with
+        | line ->
+            let line = String.trim line in
+            if line = "" || line.[0] = '#' || line.[0] = ';' then loop ()
+            else if line.[0] = '[' then begin
+              let name =
+                String.trim
+                  (String.sub line 1
+                     (max 0 (String.length line - 2)))
+              in
+              let name =
+                if
+                  String.length name > 8
+                  && String.sub name 0 8 = "profile "
+                then String.sub name 8 (String.length name - 8)
+                else name
+              in
+              current := Some name;
+              if not (List.mem_assoc name !sections) then
+                sections := (name, []) :: !sections;
+              loop ()
+            end
+            else begin
+              (match (!current, String.index_opt line '=') with
+              | Some section, Some i ->
+                  let key = String.trim (String.sub line 0 i) in
+                  let value =
+                    String.trim
+                      (String.sub line (i + 1)
+                         (String.length line - i - 1))
+                  in
+                  sections :=
+                    List.map
+                      (fun (s, kvs) ->
+                        if s = section then (s, (key, value) :: kvs)
+                        else (s, kvs))
+                      !sections
+              | _ -> ());
+              loop ()
+            end
+        | exception End_of_file -> close_in ic
+      in
+      loop ();
+      !sections
+    with Sys_error _ -> []
+
+let aws_home_dir getenv =
+  match env_nonempty getenv "HOME" with
+  | Some home -> Filename.concat home ".aws"
+  | None -> ".aws"
+
+type aws_profile = { name : string; region : string option }
+
+let discover_aws_profiles ?(getenv = Sys.getenv_opt) () =
+  let dir = aws_home_dir getenv in
+  let credentials = parse_ini_file (Filename.concat dir "credentials") in
+  let config = parse_ini_file (Filename.concat dir "config") in
+  let names =
+    List.sort_uniq String.compare
+      (List.map fst credentials @ List.map fst config)
+  in
+  List.map
+    (fun name ->
+      let region =
+        match List.assoc_opt name config with
+        | Some kvs -> List.assoc_opt "region" kvs
+        | None -> None
+      in
+      { name; region })
+    names
+
+let keys_from_profile ?(getenv = Sys.getenv_opt) profile =
+  let dir = aws_home_dir getenv in
+  let credentials = parse_ini_file (Filename.concat dir "credentials") in
+  match List.assoc_opt profile credentials with
+  | Some kvs -> (
+      match
+        ( List.assoc_opt "aws_access_key_id" kvs,
+          List.assoc_opt "aws_secret_access_key" kvs )
+      with
+      | Some access_key_id, Some secret_access_key ->
+          Some
+            {
+              access_key_id;
+              secret_access_key;
+              session_token = List.assoc_opt "aws_session_token" kvs;
+            }
+      | _ -> None)
+  | None -> None
+
+(* Chain: env keys, then profile file. STUB: IMDS, ECS task role,
+   SSO, assume-role/web-identity providers.
+   Upstream: aws-auth/src/config.rs (AWS SDK default chain).
+   Reason: SDK chain sources need metadata endpoints/STS calls
+   not yet wired; env+profile cover the managed-key paths. *)
+let load_credentials ?(getenv = Sys.getenv_opt) (config : aws_auth_config) =
+  if String.trim config.service = "" then Error Empty_service
+  else
+    match keys_from_env getenv with
+    | Some keys -> Ok keys
+    | None -> (
+        let profile =
+          match config.profile with
+          | Some _ as p -> p
+          | None -> env_nonempty getenv aws_profile_env_var
+        in
+        match profile with
+        | Some profile -> (
+            match keys_from_profile ~getenv profile with
+            | Some keys -> Ok keys
+            | None -> Error Missing_credentials_provider)
+        | None -> (
+            match keys_from_profile ~getenv "default" with
+            | Some keys -> Ok keys
+            | None -> Error Missing_credentials_provider))
+
+let resolve_region ?(getenv = Sys.getenv_opt) (config : aws_auth_config) =
+  match config.region with
+  | Some region when String.trim region <> "" -> Ok (String.trim region)
+  | _ -> (
+      match env_nonempty getenv aws_region_env_var with
+      | Some region -> Ok region
+      | None -> (
+          match env_nonempty getenv aws_default_region_env_var with
+          | Some region -> Ok region
+          | None -> (
+              let profile =
+                match config.profile with
+                | Some p -> p
+                | None ->
+                    Option.value (env_nonempty getenv aws_profile_env_var)
+                      ~default:"default"
+              in
+              let profiles = discover_aws_profiles ~getenv () in
+              match
+                List.find_opt (fun (p : aws_profile) -> p.name = profile)
+                  profiles
+              with
+              | Some { region = Some region; _ } -> Ok region
+              | _ -> Error Missing_region)))
+
+(* ---------- mantle.rs / runtime.rs ---------- *)
+
+let bedrock_mantle_service_name = "bedrock-mantle"
+let bedrock_runtime_service_name = "bedrock"
+
+let bedrock_mantle_supported_regions =
+  [
+    "us-east-2";
+    "us-east-1";
+    "us-west-2";
+    "ap-southeast-3";
+    "ap-south-1";
+    "ap-northeast-1";
+    "eu-central-1";
+    "eu-west-1";
+    "eu-west-2";
+    "eu-south-1";
+    "eu-north-1";
+    "sa-east-1";
+  ]
+
+let bedrock_gov_cloud_supported_regions = [ "us-gov-east-1"; "us-gov-west-1" ]
+
+let is_amazon_bedrock_gov_cloud_region region =
+  List.mem region bedrock_gov_cloud_supported_regions
+
+let is_supported_amazon_bedrock_region region =
+  List.mem region bedrock_mantle_supported_regions
+  || is_amazon_bedrock_gov_cloud_region region
+
+let bedrock_mantle_base_url region =
+  if is_supported_amazon_bedrock_region region then
+    Ok (Printf.sprintf "https://bedrock-mantle.%s.api.aws/openai/v1" region)
+  else
+    Error
+      (Printf.sprintf "Amazon Bedrock does not support region `%s`" region)
+
+let bedrock_runtime_base_url region =
+  Ok
+    (Printf.sprintf "https://bedrock-runtime.%s.amazonaws.com/openai/v1" region)
+
+type bedrock_endpoint = Mantle | Runtime
+
+let bedrock_service_name = function
+  | Mantle -> bedrock_mantle_service_name
+  | Runtime -> bedrock_runtime_service_name
+
+(* auth.rs BedrockAuthSource / BedrockAuthMethod *)
+type bedrock_auth_source =
+  | Managed_api_key
+  | Managed_access_keys
+  | Aws_sdk_chain
+  | Credential_export_source
+  | Bearer_token_env
+
+let bedrock_auth_source_of_env ?(getenv = Sys.getenv_opt) () =
+  if env_nonempty getenv aws_bearer_token_bedrock_env_var <> None then
+    Bearer_token_env
+  else Aws_sdk_chain
+
+(* error.rs wording *)
+let credential_export_config_error_prefix =
+  "AWS credential export configuration error:"
+
+let bedrock_expired_signature_message =
+  "Amazon Bedrock rejected the request because its AWS signature has \
+   expired. Refresh your AWS credentials and retry. If \
+   `AWS_BEARER_TOKEN_BEDROCK` is set, update or unset it, then restart \
+   Codex"
+
+(* error.rs is_refreshable_auth_error *)
+let is_refreshable_auth_error ~status ~body =
+  if status = 401 then true
+  else if status = 403 then
+    let lower = String.lowercase_ascii body in
+    List.exists
+      (fun code ->
+        let n = String.length lower and m = String.length code in
+        let rec go i =
+          i + m <= n && (String.sub lower i m = code || go (i + 1))
+        in
+        go 0)
+      [ "expiredtoken"; "unrecognizedclientexception"; "invalidclienttokenid" ]
+  else false
+
+(* catalog.rs: bundled slugs mapped to Bedrock model ids,
+   context window override. *)
+let gpt_5_bedrock_context_window = 272_000L
+
+let bedrock_model_id_of_slug slug =
+  List.assoc_opt slug Info.bedrock_model_ids
+
+let bedrock_runtime_model_id_of_slug slug =
+  match List.assoc_opt slug Info.bedrock_runtime_global_model_ids with
+  | Some _ as id -> id
+  | None -> bedrock_model_id_of_slug slug
+
+let bedrock_catalog_slugs =
+  List.map fst Info.bedrock_model_ids
+
+(* credential_export.rs: exported JSON shape
+   {access_key_id, secret_access_key, session_token?}. *)
+let parse_exported_credentials body =
+  match Codex_json.of_string body with
+  | Error e -> Error e
+  | Ok j -> (
+      match
+        ( Codex_json.get_string "access_key_id" j,
+          Codex_json.get_string "secret_access_key" j )
+      with
+      | Some access_key_id, Some secret_access_key ->
+          Ok
+            {
+              access_key_id;
+              secret_access_key;
+              session_token = Codex_json.get_string "session_token" j;
+            }
+      | _ ->
+          Error
+            (credential_export_config_error_prefix
+           ^ "exported credentials missing access_key_id/secret_access_key"))
+
+(* ---------- gcp/mod.rs ---------- *)
+
+let google_cloud_project_env_var = "GOOGLE_CLOUD_PROJECT"
+let google_cloud_location_env_var = "GOOGLE_CLOUD_LOCATION"
+let default_google_cloud_location = "global"
+
+let gcp_capabilities =
+  {
+    Codex_provider_runtime.reasoning_summaries = false;
+    image_generation = false;
+    web_search = false;
+    external_web_access = false;
+    remote_compaction = Info.V2;
+  }
+
+let gcp_approval_review_preferred_model = "gpt-6-luna"
+let gcp_memory_extraction_preferred_model = "gpt-6-luna"
+let gcp_memory_consolidation_preferred_model = "gpt-6.1-terra"
+
+let gcp_catalog_slugs =
+  [
+    "gpt-6-astra";
+    "gpt-6-luna";
+    "gpt-6.1-sol";
+    "gpt-6.1-terra";
+    "gpt-6.2-astra";
+    "gpt-6.2-sol";
+    "gpt-6.3-astra";
+  ]
+
+let gcp_credentials_unavailable_message =
+  "Google Cloud credentials are unavailable or expired. Run `gcloud auth \
+   application-default login` to reauthenticate."
+
+let vertex_base_url (info : Info.t) ~environment_project
+    ~environment_location =
+  let project =
+    match info.project_id with
+    | Some p -> Some (String.trim p)
+    | None -> (
+        match environment_project with
+        | Some p when String.trim p <> "" -> Some (String.trim p)
+        | _ -> None)
+  in
+  match project with
+  | None ->
+      Error
+        (Printf.sprintf
+           "Missing environment variable: `%s`.\nSet \
+            model_providers.gcp.project_id or GOOGLE_CLOUD_PROJECT to \
+            your Google Cloud project ID, or configure \
+            model_providers.gcp.base_url."
+           google_cloud_project_env_var)
+  | Some project ->
+      let location =
+        match info.location with
+        | Some l -> String.trim l
+        | None -> (
+            match environment_location with
+            | Some l when String.trim l <> "" -> String.trim l
+            | _ -> default_google_cloud_location)
+      in
+      let valid value =
+        value <> ""
+        && String.for_all
+             (fun c ->
+               (c >= 'a' && c <= 'z')
+               || (c >= 'A' && c <= 'Z')
+               || (c >= '0' && c <= '9')
+               || c = '-')
+             value
+      in
+      let project_name =
+        if info.project_id <> None then "model_providers.gcp.project_id"
+        else google_cloud_project_env_var
+      in
+      let location_name =
+        if info.location <> None then "model_providers.gcp.location"
+        else google_cloud_location_env_var
+      in
+      if not (valid project) then
+        Error
+          (Printf.sprintf
+             "%s must be non-empty and contain only ASCII letters, \
+              digits, and hyphens"
+             project_name)
+      else if not (valid location) then
+        Error
+          (Printf.sprintf
+             "%s must be non-empty and contain only ASCII letters, \
+              digits, and hyphens"
+             location_name)
+      else
+        Ok
+          (Printf.sprintf
+             "https://aiplatform.googleapis.com/v1/projects/%s/locations/%s/publishers/openai/v1"
+             project location)
+
+(* STUB: GCP ADC token acquisition beyond command auth
+   (gcloud ADC file refresh / metadata server).
+   Upstream: model-provider/src/gcp/mod.rs command-backed auth
+   (config supplies `gcloud auth application-default
+   print-access-token` style command). Command auth itself is
+   real in Codex_auth_modes.bearer_refresher. *)
