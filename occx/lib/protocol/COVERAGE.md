@@ -3266,3 +3266,146 @@ Remaining long tail (honest list):
   source-JSON spawn-parent extraction, same-target/glob/
   enforcement/temp-grant deltas from earlier rounds.
 - IDNA/Ryu/COVER/zstd/ts_number deltas unchanged.
+
+## Owning-crate census + FS facts + model precision (T2 protocol round 26, 2026-12-23; census/transcription only)
+
+File+function census (upstream 52baeae; non-test = not
+tests/, *_tests.rs, tests.rs; fn/pub-fn lexical; absent =
+pub fn name not an identifier in occx/lib/protocol/*.ml at
+round start, 90 files / 133,235 lines; absent is an upper
+bound -- type-prefixed renames, with_* builders and
+trait-impl duplicates counted separately):
+
+| crate | scope | files | non-test | lines | fn | pub fn | absent | prefixed | with_* | dup |
+|---|---|---|---|---|---|---|---|---|---|---|
+| protocol | owning | 97 | 70 | 31,703 | 1,129 | 568 | 159 | 85 | 11 | 16 |
+| history | owning | 19 | 14 | 3,445 | 145 | 84 | 34 | 8 | 0 | 0 |
+| rollout | owning | 52 | 32 | 12,213 | 460 | 228 | 88 | 5 | 16 | 0 |
+| state | owning | 78 | 53 | 25,174 | 689 | 320 | 152 | 7 | 15 | 6 |
+| prompts | owning | 32 | 21 | 2,502 | 116 | 70 | 0 | 0 | 0 | 0 |
+| app-server-protocol | shared | 98 | 77 | 31,584 | 661 | 173 | 44 | 9 | 0 | 12 |
+| utils/absolute-path | owning | 4 | 3 | 1,011 | 80 | 26 | 16 | 2 | 1 | 0 |
+| utils/string | owning | 4 | 3 | 515 | 35 | 15 | 0 | 0 | 0 | 0 |
+| utils/output-truncation | owning | 2 | 1 | 543 | 22 | 13 | 0 | 0 | 0 | 0 |
+| utils/json-equality | owning | 2 | 1 | 249 | 9 | 1 | 0 | 0 | 0 | 0 |
+| utils/path-uri | owning | 14 | 9 | 2,313 | 130 | 71 | 21 | 14 | 1 | 1 |
+| utils/model-facing-id | owning | 4 | 3 | 389 | 28 | 19 | 5 | 0 | 0 | 0 |
+| utils/redacted-string | owning | 1 | 1 | 72 | 8 | 1 | 0 | 0 | 0 | 0 |
+| utils/image | other track | 5 | 4 | 1,008 | 39 | 11 | 9 | 1 | 0 | 0 |
+
+Owning totals: 309 files, 211 non-test, 1,416 pub fns,
+475 absent-name upper bound (mostly prefixed renames /
+builders / record-plan forms; audited named residuals
+below are the semantic remainder). Core 4 crates: 169
+non-test modules, all [x] above. prompts: 0 absent --
+precision cleared by census.
+
+New modules (1,533 lines, each <= 2,000; dune synced):
+- codex_permissions_filesystem_facts (776): permissions
+  FS fact gathering host form -- io ErrorKind naming,
+  metadata/symlink_metadata/is_dir/is_file (regular-file
+  only, correcting the earlier probe)/exists/try_exists
+  + Linux ELOOP drop + PrepareLinuxMounts filter,
+  read_link/canonicalize/read_to_string UTF-8 gate,
+  AbsolutePathBuf construction (home expansion,
+  absolutize, checked wording), canonicalize_preserving_
+  symlinks with upstream preserve-logical semantics
+  (round-14 helper resolves all components; delta
+  registered, old helper untouched), normalize_system_
+  aliases, normalize_effective_absolute_path, Tmpdir/
+  SlashTmp facts, gitdir pointer + log wording, default
+  read-only subpaths host form, ambient nested-project
+  retain facts, host wiring for both injected probes,
+  missing_prefix/physical_path host forms.
+- codex_model_catalog_precision (366): ServiceTier
+  request values, supports_fast_mode, supports_service_
+  tier (Flex always), service_tier_for_request,
+  filter_by_auth, mark_default_by_picker_visibility,
+  SkillCatalogLayout::is_grouped, cost-budget effective
+  refresh, saturating usable context window, legacy
+  base_instructions promotion + error wording,
+  From<ModelInfo> for ModelPreset, test_model fixture.
+- codex_owning_crate_census (301): census table above +
+  residual verdict classification.
+- codex_scan_registry_census_precision (90): 34 new scan
+  entries (291 -> 325 registered surfaces), incl. the
+  standing filename-norm entry. Registration only.
+
+Reuse: Aux path normalization/join/parent, Protected and
+Policy_queries probe record shapes, Path_uri Windows
+device-path normalization, openai_models/config_types
+record types, Codex_json shape (ococ lib/json.ml). No
+dune dependency on ocaml_opencode_lib. Copy-first: error
+wording, log lines, constants, tier spellings verbatim
+(values in code only). Parse sanity only (ocamlc
+-dparsetree, no syntax errors); dune build left to the
+coordinator; no network/login/dialogue testing, no
+differential execution.
+
+Residual verdicts (semantic vs byte-verify):
+- permissions FS facts: semantic done this round;
+  byte/state verify remains.
+- image decoding: semantic done in tools track
+  (Codex_image_decision/Codex_image_pixel_codec);
+  pixel codec host, encoded bytes byte-verify.
+- prompts precision: cleared (70/70 pub fn names).
+- models precision: semantic done this round;
+  byte/state verify remains.
+- IDNA: semantic done; Unicode 15.1.0 vs pinned
+  idna_adapter/icu version delta, oracle byte-verify.
+- Ryu: semantic done + 601 literal split constants +
+  audit fn; audit execution is byte-verify.
+- zstd: decode semantic done; encoder byte-identity
+  with libzstd not claimed (modelled candidate order/
+  price cadence), byte-verify remains.
+- ts_number: semantic done (float + 11-field retype
+  plan); integrator application remains.
+- app-server runtime: other track (shared crate).
+
+Cleared state: zero named semantic residuals remain in
+owning scope (Codex_owning_crate_census.
+semantic_residual_cleared, no Semantic_remaining
+verdict). Remaining classes: byte-verify, host-codec,
+integrator, version-delta, other-track, plus execution
+of 325 registered scan surfaces (not-run). Absent-name
+count (475) is registration data for the differential
+loop, not a semantic backlog claim.
+
+### Differential 差异面扫描清单 (本轮新增 34 条, 只登记不执行)
+
+| 差异面 | 上游来源 | occx 对应模块 | 对拍方法 | 已知版本偏差 |
+|---|---|---|---|---|
+| filename-norm standing scan | occx/lib/protocol/*.ml filenames | Codex_scan_registry_census_precision | golden 文件 | none known |
+| owning crate census counts | owning crates file+pub-fn census | Codex_owning_crate_census | golden 文件 | lexical fn count |
+| residual verdict classification | round-25 honest list | Codex_owning_crate_census | 状态对比 | none known |
+| io error kind naming | std::io::ErrorKind | Codex_permissions_filesystem_facts | oracle 字节 | none known |
+| metadata facts symlink dir file | std::fs metadata/symlink_metadata | Codex_permissions_filesystem_facts | 状态对比 | none known |
+| try exists eloop drop | permissions.rs prepared-entry filter | Codex_permissions_filesystem_facts | 状态对比 | linux arm |
+| prepare mounts exists filter | permissions.rs PrepareLinuxMounts | Codex_permissions_filesystem_facts | 状态对比 | none known |
+| read to string utf8 gate | std::fs::read_to_string | Codex_permissions_filesystem_facts | oracle 字节 | none known |
+| absolutize normalize path | utils/absolute-path absolutize.rs | Codex_permissions_filesystem_facts | oracle 字节 | windows arm data |
+| maybe expand home directory | utils/absolute-path lib.rs | Codex_permissions_filesystem_facts | oracle 字节 | none known |
+| from absolute path checked | utils/absolute-path lib.rs | Codex_permissions_filesystem_facts | oracle 字节 | none known |
+| canonicalize preserving symlinks | utils/absolute-path lib.rs | Codex_permissions_filesystem_facts | 状态对比 | round-14 helper delta |
+| canonicalize existing preserving | utils/absolute-path lib.rs | Codex_permissions_filesystem_facts | 状态对比 | none known |
+| normalize system aliases | utils/absolute-path system_aliases.rs | Codex_permissions_filesystem_facts | 状态对比 | macos alias shape |
+| normalize effective absolute path | permissions.rs | Codex_permissions_filesystem_facts | 状态对比 | none known |
+| tmpdir slash tmp special facts | permissions.rs special path | Codex_permissions_filesystem_facts | 状态对比 | env injected |
+| gitdir pointer host facts | permissions.rs gitdir pointer | Codex_permissions_filesystem_facts | oracle 字节 | log wording |
+| default read only subpaths host | permissions.rs default subpaths | Codex_permissions_filesystem_facts | 状态对比 | none known |
+| ambient nested project facts | permissions.rs ambient retain | Codex_permissions_filesystem_facts | 状态对比 | none known |
+| host probe wiring | protected_targets/policy_queries probes | Codex_permissions_filesystem_facts | 状态对比 | none known |
+| missing prefix physical path host | protected_targets.rs | Codex_permissions_filesystem_facts | 状态对比 | none known |
+| service tier request values | config_types.rs ServiceTier | Codex_model_catalog_precision | oracle 字节 | none known |
+| preset supports fast mode | openai_models.rs ModelPreset | Codex_model_catalog_precision | oracle 字节 | none known |
+| info supports service tier flex | openai_models.rs ModelInfo | Codex_model_catalog_precision | oracle 字节 | none known |
+| service tier for request | openai_models.rs ModelInfo | Codex_model_catalog_precision | oracle 字节 | none known |
+| filter by auth | openai_models.rs ModelPreset | Codex_model_catalog_precision | 状态对比 | none known |
+| mark default picker visibility | openai_models.rs ModelPreset | Codex_model_catalog_precision | 状态对比 | none known |
+| skill catalog layout grouped | openai_models.rs SkillCatalogLayout | Codex_model_catalog_precision | oracle 字节 | none known |
+| cost budget effective refresh | openai_models.rs PersistentCostBudget | Codex_model_catalog_precision | oracle 字节 | none known |
+| usable window saturating | openai_models.rs ModelInfo | Codex_model_catalog_precision | oracle 字节 | wrap delta older helper |
+| legacy base promotion | openai_models.rs deserialize legacy base | Codex_model_catalog_precision | oracle 字节 | none known |
+| preset of model info | openai_models.rs From ModelInfo | Codex_model_catalog_precision | golden 文件 | none known |
+| image decoding verdict | utils/image lib/sanitizer/error | Codex_owning_crate_census | 状态对比 | host codec |
+| idna ryu zstd ts number verdicts | idna/ryu/libzstd/ts_number | Codex_owning_crate_census | 状态对比 | version/byte deltas |

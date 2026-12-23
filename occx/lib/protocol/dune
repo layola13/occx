@@ -90,7 +90,11 @@
   codex_scan_registry_policy_records
   codex_thread_history_builder
   codex_state_runtime_workers
-  codex_scan_registry_thread_workers))
+  codex_scan_registry_thread_workers
+  codex_permissions_filesystem_facts
+  codex_model_catalog_precision
+  codex_owning_crate_census
+  codex_scan_registry_census_precision))
 
 (executable
  (name codex_protocol_selfcheck)
