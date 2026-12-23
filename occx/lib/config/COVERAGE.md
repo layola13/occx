@@ -3136,3 +3136,127 @@ they are not silently claimed here.
 | cfg-241 | rustls required scheme assert | utils/rustls-provider/src/lib.rs | Codex_config_rustls_provider | 状态对比 | harness rustls scheme assert; provider without required scheme on install arm | assert wording, preinstalled arm never asserts |
 
 Method census (241 total): PTY 9, crate golden 60, mock SSE 25, oracle 字节 27, 平台捕获 32, 状态对比 88.  Verdict: all not-run.
+
+## Round 26 T1: config clear-zero census + utility ownership
+
+Census first, no new semantic body transcribed this round:
+the owning surface is already carried, and the named
+config-adjacent utilities belong to other tracks (below).
+New module (<=2000 lines, registered last in dune):
+codex_config_scan_census_ownership.ml (555).  Resident
+cfg-145 filename norm scan re-run first: zero violations
+in this directory; dune module list matches the .ml
+listing (84 library modules + test after this round).
+Counting method: .rs files per crate, wc -l lines, fn
+declarations at line start (optional pub/pub(..), async,
+unsafe, const); inline #[cfg(test)] fns count with their
+src file, *_tests.rs/tests.rs count as test.
+
+Core owning crates (upstream 52baeae):
+
+| Crate | Files (src+test) | Lines (src+test) | fn (src+test) | pub fn |
+|---|---|---|---|---:|
+| config | 126 (78+48) | 42279 (24011+18268) | 1379 (839+540) | 451 |
+| cloud-config | 16 (11+5) | 5403 (2358+3045) | 201 (105+96) | 53 |
+| config-schema | 1 (1+0) | 43 (43+0) | 2 (2+0) | 0 |
+| model-provider-info | 6 (4+2) | 2706 (1383+1323) | 103 (54+49) | 41 |
+| total | 149 (94+55) | 50431 (27795+22636) | 1685 (1000+685) | 545 |
+
+The inventory table at the top of this file has exactly
+149 unique rows, no missing and no extra upstream file;
+its line column is wc -l + 1 per file (50580 vs 50431).
+Src type surface: 281 struct / 97 enum / 100 const /
+4 trait / 30 type-alias declarations; public items are
+inventoried in codex_config_upstream_surface_inventory.ml
+(917 items).  555 of 809 unique src fn names appear
+verbatim as tokens in this directory; the rest are
+semantic renames (e.g. set_plugin_enabled ->
+set_plugin_enabled_text), trait-impl arms (as_ref, deref,
+visit_*) or inline test fns, not untranscribed surface.
+occx side: 85 .ml files in this directory after this
+round, 0 STUB markers in semantic modules (inventory
+header mention only).
+
+Utils partition (31 crates, 148 files, 31321 lines,
+1374 fn): 23 claimed and carried by this line in
+earlier rounds (70 files, 9262 lines, 498 fn):
+absolute-path, approval-presets, cache, cached-str, cli,
+elapsed, fuzzy-match, git-discovery, head-tail-buffer,
+home-dir, json-equality, json-to-toml, model-facing-id,
+oss, path-utils, plugins, process, redacted-string,
+rustls-provider, sandbox-summary, sleep-inhibitor,
+string, template.  8 owned and already carried by
+other tracks (78 files, 22059 lines, 876 fn), not
+claimed here:
+
+- [x] audio (4 files, 1140 lines, 53 fn): tools,
+  codex_utils_cli_audio_body.ml (897).
+- [x] cargo-bin (2, 320, 11): provider,
+  codex_cargo_binary_resources.ml (586).
+- [x] critical-path (4, 1183, 51): tools,
+  codex_timing_terminal_detection_body.ml (865); config
+  keeps only the critical_path_timing feature key.
+- [x] image (5, 1553, 60): tools,
+  codex_image_decision.ml (415) +
+  codex_image_pixel_codec.ml (267).
+- [x] output-truncation (2, 1148, 51): protocol
+  codex_output_truncation_utils.ml (1028) + provider
+  codex_output_truncation_budget.ml (725).
+- [x] pty (39, 10270, 343): sandbox
+  codex_pty_spawn_helper.ml (803) + tools
+  codex_pty_spawn_contract.ml (458).
+- [x] stream-parser (8, 1506, 76): provider
+  codex_assistant_stream_parsing.ml (851) + tools
+  codex_stream_parser_body.ml (850).
+- [x] path-uri (14, 4939, 231): protocol
+  codex_path_uri.ml (1877); config keeps only the
+  native-string boundary in
+  codex_config_path_and_shell_env.ml.
+
+Reuse: no ococ module linked (unix/str only); registry
+types/validation from Codex_config_differential_scan,
+merged registry + filename-norm checker from
+Codex_config_scan_home_json_values via
+Codex_config_scan_plugin_sandbox_discovery, precomputed
+gate from Codex_config_pac_javascript_interpreter.  ococ
+has no census/ownership registry.  照抄登记: no new
+upstream constants this round; census numbers and
+ownership spellings live in code only.
+
+Self-checks: +2 in codex_config_test.ml (compile-checked
+only).  Syntax sanity only per instruction: ocamlc
+-stop-after parsing on the new file and the test file,
+all OK; no dune build, no network testing, no
+login/dialogue testing, no differential execution.  No
+git commit/push.
+
+Remaining long tail, classified: semantic surface for
+the core crates and the 23 claimed utilities is
+transcribed (清零 for this line); what remains is only
+live execution (real fs/cloud/keyring/helper processes
+behind injected facts), integrator wiring (config
+library into the occx binary), platform capture (macOS
+managed preferences, Windows ACL/proxy, pty arms in
+owning tracks) and differential execution itself (253
+surfaces: cfg-01..cfg-241 above + cfg-242..cfg-253
+below), every verdict not-run; resident cfg-145
+filename norm scan re-runs every round.
+
+### Differential scan registry expansion (census/ownership, registration only, verdict not-run)
+
+| ID | 差异面 | 上游来源文件 | occx 对应模块 | 对拍方法 | 命令/输入 | 预期表面 |
+|---|---|---|---|---|---|---|
+| cfg-242 | core crate file census vs inventory | config/cloud-config/config-schema/model-provider-info (149 .rs) | Codex_config_scan_census_ownership | oracle 字节 | harness core file census; upstream listing vs COVERAGE rows | no missing/extra row, line column wc+1 |
+| cfg-243 | core fn and type surface census | core crates (1685 fn, 545 pub fn) | Codex_config_scan_census_ownership | 状态对比 | harness core fn census; src/test/pub counts | counts reproduce, renames not gaps |
+| cfg-244 | claimed utility census partition | utils/* (23 of 31 crates) | Codex_config_scan_census_ownership | 状态对比 | harness utils partition; claimed vs other-track | disjoint complete partition, totals reproduce |
+| cfg-245 | audio ownership verdict | utils/audio (4 files, 53 fn) | Codex_utils_cli_audio_body (tools) | 状态对比 | harness ownership audio | tools carries it, config claims nothing |
+| cfg-246 | cargo-bin ownership verdict | utils/cargo-bin (2 files, 11 fn) | Codex_cargo_binary_resources (provider) | 状态对比 | harness ownership cargo-bin | provider carries it, config claims nothing |
+| cfg-247 | critical-path ownership verdict | utils/critical-path (4 files, 51 fn) | Codex_timing_terminal_detection_body (tools) | 状态对比 | harness ownership critical-path | tools carries it, config feature key only |
+| cfg-248 | image ownership verdict | utils/image (5 files, 60 fn) | Codex_image_decision/Codex_image_pixel_codec (tools) | 状态对比 | harness ownership image | tools carries it, config claims nothing |
+| cfg-249 | output-truncation ownership verdict | utils/output-truncation (2 files, 51 fn) | Codex_output_truncation_utils/Codex_output_truncation_budget | 状态对比 | harness ownership output-truncation | protocol+provider carry it |
+| cfg-250 | pty ownership verdict | utils/pty (39 files, 343 fn) | Codex_pty_spawn_helper/Codex_pty_spawn_contract | 平台捕获 | platform ownership pty | sandbox+tools carry it, platform arms theirs |
+| cfg-251 | stream-parser ownership verdict | utils/stream-parser (8 files, 76 fn) | Codex_assistant_stream_parsing/Codex_stream_parser_body | 状态对比 | harness ownership stream-parser | provider+tools carry it |
+| cfg-252 | path-uri ownership verdict | utils/path-uri (14 files, 231 fn) | Codex_path_uri (protocol) | 状态对比 | harness ownership path-uri | protocol URI form, config native boundary |
+| cfg-253 | filename norm and dune sync re-scan | occx/lib/config listing and dune | Codex_config_scan_census_ownership | 状态对比 | ls occx/lib/config/*.ml; dune module list | zero violations, every module registered |
+
+Method census (253 total): PTY 9, crate golden 60, mock SSE 25, oracle 字节 28, 平台捕获 33, 状态对比 98.  Verdict: all not-run.

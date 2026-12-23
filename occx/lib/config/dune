@@ -83,7 +83,8 @@
   codex_config_git_root_discovery
   codex_config_sleep_inhibition
   codex_config_rustls_provider
-  codex_config_scan_plugin_sandbox_discovery)
+  codex_config_scan_plugin_sandbox_discovery
+  codex_config_scan_census_ownership)
  (libraries unix str))
 
 (test

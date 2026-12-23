@@ -74,6 +74,8 @@ module SleepInhibition = Codex_config.Codex_config_sleep_inhibition
 module RustlsProvider = Codex_config.Codex_config_rustls_provider
 module ScanPluginSandbox =
   Codex_config.Codex_config_scan_plugin_sandbox_discovery
+module ScanCensusOwnership =
+  Codex_config.Codex_config_scan_census_ownership
 
 let failures = ref 0
 let checks = ref 0
@@ -2149,6 +2151,35 @@ code_mode = { enabled = true }
          in
          report.Interp.pr_mismatch = []
          && List.length report.Interp.pr_pending = 8));
+
+  check "core census + utils partition shape"
+    (ScanCensusOwnership.core_census_consistent ()
+     && ScanCensusOwnership.utils_partition_complete ()
+     && ScanCensusOwnership.core_census_totals.census_files
+        = 149
+     && ScanCensusOwnership.core_census_totals.census_fn = 1685
+     && List.length ScanCensusOwnership.claimed_utilities = 23
+     && List.length ScanCensusOwnership.other_track_utilities
+        = 8);
+  check "census ownership scan expansion"
+    (ScanCensusOwnership.scan_expansion_census_ownership_count
+     = 12
+     && ScanCensusOwnership.scan_registry_census_ownership_count
+        = 253
+     && ScanCensusOwnership.scan_registry_census_ownership_validate
+          ()
+        = Ok ()
+     && ScanCensusOwnership.scan_detail_census_ownership_complete
+          ()
+     && List.length
+          ScanCensusOwnership.pending_differentials_census_ownership
+        = 6
+     && (let report =
+           ScanCensusOwnership.precomputed_verify_census_ownership
+             ()
+         in
+         report.Interp.pr_mismatch = []
+         && List.length report.Interp.pr_pending = 6));
 
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1
