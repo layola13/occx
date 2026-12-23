@@ -1,0 +1,352 @@
+(* Layered config loader core for occx (OCCX-006).
+
+   Upstream correspondence (baseline 52baeae):
+   - Layer order / sources: codex-rs/config/src/loader/mod.rs
+     load_config_layers_state (packaged defaults -> MDM -> system ->
+     enterprise cloud -> user -> profile-v2 -> project -> session flags
+     -> legacy managed).  This module implements the local-file subset:
+     packaged defaults, system, user, profile-v2, project, session
+     flags.  MDM / enterprise cloud bundle / legacy managed_config.toml
+     requirements composition are STUBs (see below).
+   - Packaged defaults content: codex-rs/config/defaults.toml (verbatim).
+   - System path: loader/mod.rs SYSTEM_CONFIG_TOML_FILE_UNIX.
+   - Profile-v2 path + legacy-profile conflict error: loader/mod.rs and
+     core/src/config/mod.rs resolve_profile_v2_config_path
+     (suffix ".config.toml"); legacy `profile = "x"` rejection:
+     core/src/config/mod.rs validate_client_config (wording verbatim).
+   - Project layer gating: loader/mod.rs (project .codex/config.toml
+     layers are loaded but disabled when the directory is untrusted;
+     PROJECT_LOCAL_CONFIG_DENYLIST stripping in Codex_config_layer).
+   - Environment: upstream config values do not come from environment
+     variables (CODEX_HOME only locates the user layer; provider env_key
+     etc. are read at use sites).  [env_overrides] below therefore only
+     carries CODEX_HOME resolution input, mirroring occx codex_home.
+
+   Reuse note: layering/diagnostic shape follows ococ lib/config_load.ml
+   precedent (sourced entries + diagnostics); no ococ code is linked. *)
+
+module T = Codex_toml
+module L = Codex_config_layer
+module D = Codex_config_diagnostics
+
+let system_config_toml_file_unix = "/etc/codex/config.toml"
+let config_profile_v2_suffix = ".config.toml"
+
+(* codex-rs/config/defaults.toml, verbatim *)
+let packaged_defaults_toml =
+  {|# Fixed defaults for packaged Codex clients.
+include_permissions_instructions = true
+include_apps_instructions = true
+include_collaboration_mode_instructions = true
+include_environment_context = true
+include_environment_context_time = true
+cli_auth_credentials_store = "file"
+mcp_oauth_credentials_store = "auto"
+project_doc_max_bytes = 32768
+project_doc_fallback_filenames = []
+background_terminal_max_timeout = 300000
+file_opener = "vscode"
+hide_agent_reasoning = false
+chatgpt_base_url = "https://chatgpt.com/backend-api/"
+project_root_markers = [".git"]
+
+[history]
+persistence = "save-all"
+|}
+
+type load_options = {
+  codex_home : string;
+  cwd : string option;
+  (* profile-v2 name selected via --profile, already validated *)
+  profile : string option;
+  (* raw `-c key=value` strings, in order *)
+  cli_overrides : string list;
+  (* additional session-flag overrides already parsed to TOML values
+     (e.g. -m/--model, -s/--sandbox mapped by the CLI layer) *)
+  session_overrides : (string * T.value) list;
+  ignore_user_config : bool;
+  ignore_project_config : bool;
+  strict_config : bool;
+  (* trust decision for [cwd]'s project, from the merged user/system
+     config's [projects] table; None = no decision (untrusted) *)
+  project_trust : Codex_config_types.trust_level option;
+  system_config_path : string;
+  packaged_defaults_path : string option;
+}
+
+let default_options ~codex_home =
+  {
+    codex_home;
+    cwd = None;
+    profile = None;
+    cli_overrides = [];
+    session_overrides = [];
+    ignore_user_config = false;
+    ignore_project_config = false;
+    strict_config = false;
+    project_trust = None;
+    system_config_path = system_config_toml_file_unix;
+    packaged_defaults_path = None;
+  }
+
+type load_result = {
+  layers : L.config_layer list;
+  effective : T.value;
+  config : Codex_config_types.config_toml;
+  warnings : string list;
+}
+
+let read_file path =
+  try
+    let ic = open_in_bin path in
+    let len = in_channel_length ic in
+    let contents = really_input_string ic len in
+    close_in ic;
+    Ok (Some contents)
+  with
+  | Sys_error _ ->
+      if Sys.file_exists path then
+        Error (Printf.sprintf "failed to read config file %s" path)
+      else Ok None
+
+let parse_layer ~path contents =
+  match T.parse contents with
+  | Ok v -> Ok v
+  | Error e ->
+      Error
+        (D.format_config_error (D.config_error_of_toml ~path e) contents)
+
+let load_file_layer source path =
+  match read_file path with
+  | Error e -> Error e
+  | Ok None -> Ok None
+  | Ok (Some contents) -> (
+      match parse_layer ~path contents with
+      | Error e -> Error e
+      | Ok v -> Ok (Some (L.make_layer ~raw_toml:contents source v)))
+
+let resolve_profile_v2_config_path codex_home profile_name =
+  Filename.concat codex_home (profile_name ^ config_profile_v2_suffix)
+
+(* validate_client_config (core/src/config/mod.rs), config-file subset *)
+let validate_client_config (cfg : Codex_config_types.config_toml) =
+  match T.get "experimental_thread_store_endpoint" cfg.raw with
+  | Some _ ->
+      Error
+        "`experimental_thread_store_endpoint` is no longer supported; \
+         remove it from config.toml"
+  | None -> (
+      match cfg.profile with
+      | Some profile ->
+          Error
+            (Printf.sprintf
+               "legacy `profile = \"%s\"` config is no longer supported; \
+                use `--profile %s` with `%s.config.toml` instead"
+               profile profile profile)
+      | None -> Ok ())
+
+let ( let* ) = Result.bind
+
+let load options =
+  let layers = ref [] in
+  let add layer = layers := L.insert_layer_by_precedence !layers layer in
+  (* packaged defaults *)
+  let* () =
+    match T.parse packaged_defaults_toml with
+    | Ok v ->
+        add
+          (L.make_layer ~raw_toml:packaged_defaults_toml
+             (L.Packaged_defaults
+                {
+                  file =
+                    Option.value options.packaged_defaults_path
+                      ~default:"defaults.toml";
+                })
+             v);
+        Ok ()
+    | Error e -> Error e.message
+  in
+  (* STUB: MDM managed preferences (loader/macos.rs) and enterprise
+     cloud config bundle layers (cloud_config_layers.rs) are not
+     transcribed; on Linux upstream has no MDM layer. *)
+  (* system *)
+  let* () =
+    match
+      load_file_layer
+        (L.System { file = options.system_config_path })
+        options.system_config_path
+    with
+    | Ok (Some layer) ->
+        add layer;
+        Ok ()
+    | Ok None -> Ok ()
+    | Error e -> Error e
+  in
+  (* user + profile-v2 *)
+  let base_user_file =
+    Filename.concat options.codex_home L.config_toml_file
+  in
+  let* base_user_layer =
+    if options.ignore_user_config then Ok None
+    else
+      load_file_layer
+        (L.User { file = base_user_file; profile = None })
+        base_user_file
+  in
+  let* () =
+    match (options.profile, base_user_layer) with
+    | Some profile, Some layer ->
+        let legacy_selected =
+          T.get "profile" layer.config = Some (T.String profile)
+        in
+        let legacy_table =
+          match T.get "profiles" layer.config with
+          | Some (T.Table ps) -> List.mem_assoc profile ps
+          | _ -> false
+        in
+        if legacy_selected || legacy_table then
+          Error
+            (Printf.sprintf
+               "--profile `%s` cannot be used while %s contains legacy \
+                `profile = \"%s\"` or `[profiles.%s]` config; move those \
+                settings into %s and remove the legacy profile \
+                selector/table. See \
+                https://developers.openai.com/codex/config-advanced#profiles \
+                for more information."
+               profile base_user_file profile profile
+               (resolve_profile_v2_config_path options.codex_home profile))
+        else Ok ()
+    | _ -> Ok ()
+  in
+  (match base_user_layer with Some layer -> add layer | None -> ());
+  let* () =
+    match options.profile with
+    | None -> Ok ()
+    | Some profile -> (
+        match
+          Codex_config_types.validate_profile_v2_name profile
+        with
+        | Error e -> Error e
+        | Ok _ ->
+            if options.ignore_user_config then Ok ()
+            else
+              let file =
+                resolve_profile_v2_config_path options.codex_home profile
+              in
+              (match
+                 load_file_layer
+                   (L.User { file; profile = Some profile })
+                   file
+               with
+               | Ok (Some layer) ->
+                   add layer;
+                   Ok ()
+               | Ok None -> Ok ()
+               | Error e -> Error e))
+  in
+  (* project: <cwd>/.codex/config.toml, disabled unless trusted.
+     STUB: upstream also discovers .codex/config.toml in every parent
+     directory up to the project root (loader/project_discovery.rs +
+     local.rs) and a bare <cwd>/config.toml; only the cwd layer is
+     implemented here. *)
+  let* () =
+    match (options.cwd, options.ignore_project_config) with
+    | Some cwd, false ->
+        let dot_codex = Filename.concat cwd ".codex" in
+        let file = Filename.concat dot_codex L.config_toml_file in
+        (match
+           load_file_layer (L.Project { dot_codex_folder = dot_codex }) file
+         with
+         | Ok (Some layer) ->
+             let trusted =
+               options.project_trust
+               = Some Codex_config_types.Trusted
+             in
+             let layer =
+               if trusted then
+                 {
+                   layer with
+                   config =
+                     L.strip_project_local_denylist layer.config;
+                 }
+               else
+                 {
+                   layer with
+                   disabled_reason =
+                     Some
+                       (Printf.sprintf
+                          "%s is disabled because the project is not \
+                           trusted"
+                          file);
+                 }
+             in
+             add layer;
+             Ok ()
+         | Ok None -> Ok ()
+         | Error e -> Error e)
+    | _ -> Ok ()
+  in
+  (* session flags: -c overrides + CLI-mapped overrides *)
+  let* cli_parsed =
+    match Codex_config_merge.parse_overrides options.cli_overrides with
+    | Ok v -> Ok v
+    | Error e -> Error e
+  in
+  let session = cli_parsed @ options.session_overrides in
+  if session <> [] then
+    add
+      (L.make_layer L.Session_flags
+         (Codex_config_merge.build_cli_overrides_layer session));
+  (* STUB: legacy managed_config.toml (file/MDM) reinterpreted as
+     requirements + requirements.toml constraint composition
+     (config_requirements.rs / requirements_layers/) not transcribed. *)
+  let layers = L.sort_layers !layers in
+  let effective = L.effective_config layers in
+  (* strict-config unknown-field check, per file layer *)
+  let* () =
+    if not options.strict_config then Ok ()
+    else
+      let rec go = function
+        | [] -> Ok ()
+        | (layer : L.config_layer) :: rest -> (
+            match layer.raw_toml with
+            | None -> go rest
+            | Some contents -> (
+                let path =
+                  L.format_config_layer_source layer.name L.config_toml_file
+                in
+                match
+                  D.unknown_field_error ~path ~contents layer.config
+                with
+                | Some e -> Error (D.format_config_error e contents)
+                | None -> go rest))
+      in
+      go layers
+  in
+  let warnings =
+    let fields =
+      List.concat_map
+        (fun (layer : L.config_layer) ->
+          if L.is_disabled layer then []
+          else
+            List.map
+              (fun path ->
+                ( L.format_config_layer_source layer.name L.config_toml_file,
+                  path ))
+              (D.unknown_field_paths layer.config))
+        layers
+    in
+    match D.ignored_config_warning fields with
+    | Some w -> [ w ]
+    | None -> []
+  in
+  match Codex_config_types.decode effective with
+  | Error e ->
+      Error
+        (Printf.sprintf "%s: %s"
+           (String.concat "." e.path)
+           e.message)
+  | Ok config -> (
+      match validate_client_config config with
+      | Error e -> Error e
+      | Ok () -> Ok { layers; effective; config; warnings })

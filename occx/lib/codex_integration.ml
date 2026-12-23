@@ -5,3 +5,6 @@
    the vertical-slice order in CONTRACT.md section 8. *)
 
 module Cli_parse = Codex_cli_parse
+
+module Config_toml = Codex_config.Codex_toml
+module Config_loader = Codex_config.Codex_config_loader

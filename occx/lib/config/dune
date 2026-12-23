@@ -1,0 +1,17 @@
+(library
+ (name codex_config)
+ (modules
+  codex_toml
+  codex_config_fields
+  codex_config_types
+  codex_config_merge
+  codex_config_layer
+  codex_config_diagnostics
+  codex_config_loader
+  codex_config_schema)
+ (libraries unix))
+
+(test
+ (name codex_config_test)
+ (modules codex_config_test)
+ (libraries codex_config unix))
