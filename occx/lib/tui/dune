@@ -117,7 +117,14 @@
   codex_precision17
   codex_crate_goldens17
   codex_diff_scan17
-  codex_integrator_root17))
+  codex_integrator_root17
+  codex_live_body18
+  codex_clipboard_editor18
+  codex_daemon_remote18
+  codex_precision18
+  codex_diff_scan18
+  codex_crate_goldens18
+  codex_integrator_root18))
 
 (executable
  (name codex_tui_selftest)
