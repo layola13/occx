@@ -1,5 +1,117 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Rmcp OAuth/EMA/perform-login body round (2026-12-23,
+transcription only, no network/tests/build): tools
+library 90,636 -> 94,051 lines .ml (+3,415, four new
+modules, each <=2,000 lines, max 1,350), STUB markers
+stay 0.  Filename self-check: no serial/index/filler
+names in new files; the only grep hit is the pre-existing
+semantic codex_parallel_call_scheduler.  This clears the
+registered semantic item "rmcp oauth/EMA/perform-login
+body precision beyond lifecycle shapes" -- the prior
+Codex_mcp_server_process oauth section was shape-only.
+- codex_rmcp_oauth_store_body.ml (1,350): oauth.rs body
+  (enabled modes + disabled wording, stored-token shape/
+  usability/status, expiry + normalization incl file
+  representation, snapshot contention/reload, direct vs
+  secrets keyring plans, Auto fallback vs store-lock
+  failure, delete tolerance, fallback-file matching/
+  legacy/local/executor/ema-idp rows, conflict guard,
+  write plan 0600/nofollow, store-key payload/separator/
+  16-hex + secret name, OAuthPersistor guard/fresh/
+  changed/persist decisions), credential_store
+  (guard-required mutation, connection validation,
+  rejected-token retirement runtime-only rule),
+  resolved_store (pinned authority, policy resolution),
+  refresh_transaction (45s, adopt-newer, recovery),
+  runtime/transport call-with-auth single 401 retry,
+  store/refresh locks (60s/50ms, filenames, wordings),
+  issuer_binding, enterprise_generation, stored EMA
+  subject/pin/acquire/invalidate, telemetry + refresh
+  outcome classification, refresh mode, auth_status.
+- codex_rmcp_oauth_login_body.ml (788):
+  perform_oauth_login/silent/return-url settings, handle,
+  provider-error display, login_discovery_error
+  sanitization (no signed-URL leakage), callback mode/id
+  (SHA-256 9-byte base64url), client credentials,
+  registration Auto/Cimd/Dcr + native redirect + CIMD
+  URLs, metadata discovery scope handling, callback
+  parse/server responses, redirect/bind resolution,
+  OauthLoginFlow::new order + legacy fallback + bind
+  retry, complete messages, registered start, query
+  append, callback-input validation (64 KiB), oauth
+  http adapter (1 MiB cap, 10 redirects, metadata
+  fallback candidates, scope retry, redirect policy).
+- codex_rmcp_ema_auth_body.ml (942): EMA failure
+  taxonomy + sanitized error detail + token-source
+  display/authentication-required matrix, client-auth
+  resolution, endpoint/resource policy, OIDC claims
+  binding, ID-JAG exchange order/scope subset/failure
+  mapping, protected-resource discovery (30s deadline,
+  16 issuers, 10 same-origin GET redirects, private
+  issuer refusal, modern/legacy probe), AS selection
+  skip/break/error, IdP identity (account + stored),
+  authenticated HTTP client authority/cache/401/
+  redirect, enterprise login staged commit/logout
+  guard/callback settings/URL+body resource stripping,
+  codex-mcp ema_account/ema_auth/ema_token_source.
+- codex_differential_scan_oauth_ema_body.ml (335):
+  scan registry expansion, 44 new detailed entries
+  (tools combined 372), verdict not-run each;
+  registration only.
+  ococ reuse: Codex_plugin_bundle sha256_hex,
+  Codex_fs_helper_image_codec_body base64 encode/decode,
+  Codex_json, Codex_rmcp_oauth_store_body shapes,
+  Codex_differential_scan{,_diagnostics_policy,
+  _mcp_catalog_http} entry/detailed/combined reused
+  unchanged; no ocaml_opencode_lib link; ococ mcp/oauth
+  opencode shapes not reused.  All 1:1 copied first,
+  masking later; credential handling is presence/shape/
+  equality only, no values in code or this record;
+  upstream wordings verbatim.
+
+Registered long tail after this round (semantic vs
+live/byte-verify split): NO remaining registered
+semantic-uncopied item in the rmcp oauth/EMA/login
+area; remaining items are live/byte-verify only --
+actual effect execution by owner lines against the
+wiring registry (keyring/secrets/file/lock/HTTP/browser/
+listener effects now bodied), tree-sitter table data
+extraction + node-types byte-verify, unicode/nucleo/
+regex table byte-verify, legacy_fields + migration
+inventory regeneration byte-verify, miniz_oxide
+byte-identity differential, regex/V8/sqlite/oauth
+precision gaps registered in-module (keyring error
+kinds, token-response serde order, windows locks,
+url normalization, JWT base64url edges, non-public IP
+table, RMCP enterprise wire bodies); byte-verify
+execution post-hard-rule (372-entry tools scan registry
+ready, filename-norm standing entry included).
+
+## Differential scan registry (oauth/ema expansion)
+
+44 surfaces added in
+codex_differential_scan_oauth_ema_body.ml (combined
+372), each with concrete command, input and expected
+surface, verdict not-run.  New surfaces: storage gate,
+token usability/status, expiry/normalization, policy
+fallback, snapshot contention/reload, keyring plans,
+save/delete tolerance, fallback matching/write, store
+key/secret name, persistor, coordinated store, refresh
+transaction, call-with-auth, locks, issuer binding,
+generation file, stored EMA subject, refresh telemetry,
+auth status, provider display, discovery sanitization,
+callback mode/id, client credentials, CIMD decision,
+metadata scopes, callback parse, redirect/bind, flow
+construction, completion messages, callback input,
+oauth http adapter, EMA failure taxonomy, client auth,
+endpoint/resource policy, OIDC binding, ID-JAG
+exchange, resource discovery, AS selection, IdP
+identity, EMA http client, enterprise staged commit,
+URL/body stripping, codex-mcp EMA account/token source.
+Known deviations per entry in code.  No comparison
+executed (hard rule).
+
 MCP elicitation/resource + rmcp HTTP adapter + catalog
 cache round (2026-12-23, transcription only, no network/
 tests/build): tools library +3,471 lines .ml in four new

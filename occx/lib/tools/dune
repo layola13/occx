@@ -111,7 +111,11 @@
   codex_mcp_elicitation_resource_body
   codex_rmcp_http_adapter_body
   codex_mcp_catalog_cache_body
-  codex_differential_scan_mcp_catalog_http)
+  codex_differential_scan_mcp_catalog_http
+  codex_rmcp_oauth_store_body
+  codex_rmcp_oauth_login_body
+  codex_rmcp_ema_auth_body
+  codex_differential_scan_oauth_ema_body)
  (libraries unix)
  (foreign_stubs
   (language c)
