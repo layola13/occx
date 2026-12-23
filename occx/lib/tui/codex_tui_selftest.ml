@@ -230,4 +230,183 @@ let () =
        check "esc cancels" true
    | _ -> check "esc cancels" false);
 
+
+  (* --- second pass: style/text --- *)
+  check "is_light" (Codex_style.is_light (255,255,255)
+                    && not (Codex_style.is_light (0,0,0)));
+  check "blend" (Codex_style.blend (255,0,0) (0,0,255) 0.5 = (127,0,127));
+  check "perceptual self" (Codex_style.perceptual_distance (10,20,30) (10,20,30) = 0.0);
+  check "accent const" (Codex_style.ui_accent = (99,168,248));
+  check "status attention light"
+    ((Codex_style.status_style_for Codex_style.Attention
+        ~terminal_bg:(Some (255,255,255)) ~color_level:Codex_style.True_color).fg
+     = Some Codex_style.Reset);
+  check "ansi sgr" (Codex_style.render_span_ansi
+      (Codex_style.span ~style:(Codex_style.bold Codex_style.default_style) "x")
+    = "\x1b[1mx\x1b[0m");
+  check "downgrade 256" (Codex_style.downgrade Codex_style.Ansi256
+      (Codex_style.Rgb (255,0,0)) = Codex_style.Indexed 196);
+  check "width cjk" (Codex_text.display_width "a\xe4\xb8\xad" = 3);
+  check "truncate" (Codex_text.display_width
+      (Codex_text.truncate_to_width "hello world" 5) = 5);
+  check "wrap" (Codex_text.wrap_line (Codex_text.wrap_options 5) "aa bb cc"
+                = [ "aa bb"; "cc" ]);
+  check "wrap indent" (Codex_text.wrap_line
+      { (Codex_text.wrap_options 6) with initial_indent = "> ";
+        subsequent_indent = "  " } "aa bb cc" = [ "> aa"; "  bb"; "  cc" ]);
+  check "tokens compact" (Codex_text.format_tokens_compact 12300 = "12.3k");
+  check "commas" (Codex_text.format_with_commas 1234567 = "1,234,567");
+  check "elapsed" (Codex_text.format_elapsed 125 = "2m 05s");
+  check "ctx remaining" (Codex_text.percent_context_remaining
+      { Codex_text.zero_usage with total_tokens = 12000 }
+      ~context_window:112000 = 100);
+
+  (* --- markdown / diff --- *)
+  let md = Codex_markdown.render_plain ~width:40
+      "# Hi\n\nSome **bold** and `code`.\n\n- one\n- two\n" in
+  check "md heading" (List.hd md = "# Hi");
+  check "md inline plain" (Codex_markdown.inline_plain "a **b** [x](http://y)"
+                           = "a b x");
+  let tbl = Codex_markdown.render_plain ~width:60
+      "| A | B |\n|---|---|\n| 1 | 22 |\n" in
+  check "md table rows" (List.length tbl >= 3);
+  let diff = "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,2 +1,2 @@\n ctx\n-old\n+new\n" in
+  check "diff counts" (Codex_diff.add_remove_counts diff = (1,1));
+  check "diff parse" (match Codex_diff.parse diff with
+    | [ f ] -> f.new_path = "f" && List.length f.lines = 4 | _ -> false);
+  check "diff summary" (Codex_diff.summary_text
+      (Codex_diff.summarize (Codex_diff.parse diff))
+    = "1 file changed, +1 -1");
+  check "line number width" (Codex_diff.line_number_width 100 = 3);
+
+  (* --- picker / mentions --- *)
+  let pk = Codex_picker.create
+      (List.map Codex_picker.item [ "model"; "memories"; "theme" ]) in
+  let pk = Codex_picker.set_query pk "mem" in
+  check "picker fuzzy" (match Codex_picker.selected_item pk with
+    | Some it -> it.name = "memories" | None -> false);
+  check "picker max rows" (Codex_picker.max_popup_rows = 8);
+  check "mention slash" (match Codex_mentions.detect ~text:"/mod" ~cursor:4 with
+    | Some t -> t.kind = Codex_mentions.Slash_popup && t.query = "mod"
+    | None -> false);
+  check "mention file" (match Codex_mentions.detect ~text:"see @src/ma" ~cursor:11 with
+    | Some t -> t.kind = Codex_mentions.File_popup | None -> false);
+  check "mention none midword"
+    (Codex_mentions.detect ~text:"a@b" ~cursor:3 = None);
+  check "slash entries" (List.exists
+      (fun (c : Codex_slash.command) -> c.command = "model")
+      (Codex_mentions.slash_entries "mod"));
+
+  (* --- slash dispatch: all 68 classify + gating --- *)
+  check "slash 68" (List.length Codex_slash.all = 68);
+  check "slash dispatch 68" (List.length Codex_slash_dispatch.all_actions = 68);
+  let model_cmd = Option.get (Codex_slash.of_string "model") in
+  check "dispatch model picker"
+    (Codex_slash_dispatch.decide Codex_slash_dispatch.default_context model_cmd
+     = Codex_slash_dispatch.Dispatch (Codex_slash_dispatch.Open_picker "model"));
+  let cd_cmd = Option.get (Codex_slash.of_string "cd") in
+  check "dispatch cd disabled running"
+    (match Codex_slash_dispatch.decide
+             { Codex_slash_dispatch.default_context with task_running = true }
+             cd_cmd with
+     | Codex_slash_dispatch.Rejected _ -> true | _ -> false);
+  let compact_cmd = Option.get (Codex_slash.of_string "compact") in
+  check "dispatch compact queues"
+    (match Codex_slash_dispatch.decide
+             { Codex_slash_dispatch.default_context with task_running = true }
+             compact_cmd with
+     | Codex_slash_dispatch.Queue_until_idle _ -> true | _ -> false);
+
+  (* --- approval render / hybrid --- *)
+  let a2 = Codex_approval.enqueue Codex_approval.empty req in
+  let lines = Codex_approval_render.render_lines a2 in
+  check "approval header"
+    (List.hd lines = "Would you like to run the following command?");
+  check "approval option key" (List.exists
+      (fun l -> l = "\xe2\x80\xba 1. Yes, proceed (y)") lines);
+  check "hybrid choices" (List.map fst (Codex_approval_render.hybrid_options req)
+                          = [ Codex_approval_render.Once;
+                              Codex_approval_render.Always;
+                              Codex_approval_render.Reject ]);
+
+  (* --- statusline / title / theme / key hint --- *)
+  let ctx = { Codex_statusline.empty_context with
+              model = Some "gpt-5"; reasoning_effort = Some "high";
+              current_dir = Some "~/proj"; thread_name = Some "t" } in
+  check "statusline default"
+    (Codex_statusline.render ctx Codex_statusline.default_items
+     = "gpt-5 high \xc2\xb7 ~/proj \xc2\xb7 t");
+  check "title items 25" (List.length Codex_statusline.title_items = 25);
+  check "title sanitize"
+    (Codex_statusline.sanitize_title "a\x07  b" = "a b");
+  check "themes 32" (List.length Codex_theme.embedded_theme_names = 32);
+  check "theme adaptive light"
+    (Codex_theme.adaptive_default_theme_name ~terminal_bg:(Some (255,255,255))
+     = "catppuccin-latte");
+  check "key hint ctrl" (Codex_key_hint.display_label
+      (Codex_key.with_ctrl (Char 't')) = "^t");
+  check "transcript hint" (Codex_key_hint.transcript_hint
+                            = "^t to view transcript");
+
+  (* --- terminal / notify / clipboard --- *)
+  check "osc9" (Codex_terminal.osc9_sequence "hi" = "\x1b]9;hi\x07");
+  check "tmux wrap" (Codex_terminal.wrap_tmux "\x1b]9;hi\x07"
+                     = "\x1bPtmux;\x1b\x1b]9;hi\x07\x1b\\");
+  check "osc52" (match Codex_terminal.osc52_copy "hi" with
+    | Codex_terminal.Copied_osc52 s -> s = "\x1b]52;c;aGk=\x07"
+    | _ -> false);
+  check "frame limiter"
+    (Codex_terminal.should_draw Codex_terminal.limiter ~now_ms:0
+     && not (Codex_terminal.should_draw
+               (Codex_terminal.mark_drawn Codex_terminal.limiter ~now_ms:100)
+               ~now_ms:104));
+
+  (* --- paste burst / vim / streaming / exec cell --- *)
+  let pb, d1 = Codex_paste_burst.on_plain_char Codex_paste_burst.empty
+      ~now_ms:0 'a' in
+  check "paste hold first" (d1 = Codex_paste_burst.Hold_first_char);
+  let pb, d2 = Codex_paste_burst.on_plain_char pb ~now_ms:4 'b' in
+  check "paste begin buffer" (d2 = Codex_paste_burst.Begin_buffer_from_pending);
+  let _, flushed = Codex_paste_burst.flush_if_due pb ~now_ms:200 in
+  check "paste flush" (flushed = Codex_paste_burst.Paste "ab");
+  let vim = Codex_vim.create (Codex_textarea.of_text "hello world") in
+  let vim = { vim with editor = { vim.editor with cursor = 0 } } in
+  let vim = Codex_vim.handle_key vim (Codex_key.plain (Char 'w')) in
+  check "vim w" (vim.editor.cursor = 6);
+  let vim = Codex_vim.handle_key vim (Codex_key.plain (Char 'd')) in
+  let vim = Codex_vim.handle_key vim (Codex_key.plain (Char 'd')) in
+  check "vim dd" (vim.editor.text = "");
+  let st, committed = Codex_streaming.feed Codex_streaming.empty
+      "line one\nline tw" in
+  check "streaming commit" (committed = [ "line one" ]);
+  let st, committed2 = Codex_streaming.feed st "o\n| a |\n" in
+  check "streaming table holdback" (committed2 = [ "line two" ]
+                                    && Codex_streaming.live_tail st = "| a |\n");
+  check "exec truncate" (List.length
+      (Codex_exec_cell.truncate_output ~max_lines:5
+         "1\n2\n3\n4\n5\n6\n7") = 6);
+
+  (* --- surfaces / inventory / app events --- *)
+  let ob = Codex_surfaces.onboarding_create
+      [ Codex_surfaces.Welcome; Codex_surfaces.Auth;
+        Codex_surfaces.Trust_directory ] in
+  let ob = Codex_surfaces.onboarding_advance ob in
+  check "onboarding advance" (ob.current = Codex_surfaces.Auth);
+  check "resume page size" (Codex_surfaces.resume_page_size = 25);
+  let pager = Codex_surfaces.pager_create
+      Codex_surfaces.Transcript_overlay ~height:13
+      (List.init 30 (fun i -> string_of_int i)) in
+  check "pager bottom"
+    ((Codex_surfaces.pager_jump_bottom pager).scroll = 20);
+  check "app events" (Codex_app_event.variant_count = 391
+                      && Codex_app_event.is_variant "OpenDiff");
+  check "inventory total" (Codex_inventory.total = 1529);
+  check "inventory split"
+    (Codex_inventory.surface_count + Codex_inventory.stub_count
+     + Codex_inventory.test_count = Codex_inventory.total);
+  check "history render"
+    (Codex_history_render.render_plain
+       (Codex_history_cell.User { message = "hi"; image_count = 0 })
+     = [ "\xe2\x80\xba hi" ]);
+
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks

@@ -11,8 +11,9 @@
    ococ reuse: lib/mini.ml entry model + scrollback,
    lib/tui_message.ml markdown/diff kernel for rendering
    agent/patch cells at wiring time.
-   STUB: styled/wrapped rendering of every cell —
-   upstream history_cell/*.rs display impls + markdown_render.rs. *)
+   Styled/wrapped rendering: Codex_history_render (second
+   pass). STUB: per-cell display details (activity groups,
+   dynamic cells) — history_cell/*.rs. *)
 
 type exec_status = Running | Completed of int | Failed of int
 

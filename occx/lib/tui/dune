@@ -3,17 +3,37 @@
  (libraries unix)
  (modules
   codex_app
+  codex_app_event
   codex_approval
+  codex_approval_render
   codex_chatwidget
   codex_composer
+  codex_diff
+  codex_exec_cell
   codex_history_cell
+  codex_history_render
+  codex_inventory
   codex_key
+  codex_key_hint
   codex_keymap
+  codex_markdown
+  codex_mentions
+  codex_paste_burst
+  codex_picker
   codex_render
   codex_slash
+  codex_slash_dispatch
   codex_status
   codex_status_items
-  codex_textarea))
+  codex_statusline
+  codex_streaming
+  codex_style
+  codex_surfaces
+  codex_terminal
+  codex_text
+  codex_textarea
+  codex_theme
+  codex_vim))
 
 (executable
  (name codex_tui_selftest)

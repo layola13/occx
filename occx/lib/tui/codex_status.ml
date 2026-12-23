@@ -6,7 +6,8 @@
    items (codex_status_items).
    ococ reuse: lib/mini.ml / mini_live.ml footer repaint;
    lib/tui_live.ml status fields.
-   STUB: styled footer rendering + shortcut overlay content
+   Status-line/title rendering: Codex_statusline (second
+   pass). STUB: styled footer + shortcut overlay content
    — upstream footer.rs, shortcut_overlay.rs. *)
 
 type collaboration_mode_indicator = Plan

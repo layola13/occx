@@ -11,9 +11,10 @@
    ctrl-c & esc semantics. Everything else is a named STUB.
    ococ reuse: lib/mini_live.ml + mini_service.ml session
    loop shapes; lib/tui_live.ml footer/status.
-   STUB: pickers (model/permissions/resume/theme), plan
-   mode mask details, multi-agent, voice, pets, realtime —
-   chatwidget/*.rs. *)
+   Pickers: Codex_picker/Codex_theme/Codex_surfaces;
+   slash dispatch: Codex_slash_dispatch (second pass).
+   STUB: plan mode mask details, multi-agent, voice, pets,
+   realtime — chatwidget/*.rs. *)
 
 type collaboration_mode = Default | Plan
 

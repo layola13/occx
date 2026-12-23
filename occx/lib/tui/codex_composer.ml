@@ -11,10 +11,10 @@
    semantics proven there; codex thresholds differ and are
    transcribed here), lib/mini.ml footer prompt rendering at
    wiring time.
-   STUB: popups (@ file / $ skill / slash), image chips,
-   paste-burst detection, vim mode, voice strip —
-   upstream bottom_pane/chat_composer.rs, mentions_v2/,
-   paste_burst.rs. *)
+   Second pass: popups in Codex_mentions, paste-burst in
+   Codex_paste_burst, vim in Codex_vim.
+   STUB: image chips, voice strip —
+   upstream bottom_pane/chat_composer.rs, mentions_v2/. *)
 
 let placeholder = "Ask Codex to do anything"
 let side_placeholder = "Ask a follow-up question"

@@ -167,8 +167,8 @@ let parse_input text =
 
 (* Popup filtering: prefix match on canonical name, enum order
    preserved (bottom_pane/command_popup.rs behaviour, first
-   pass: no fuzzy scoring). STUB: fuzzy/ranked matching and
-   skill/preset entries — upstream bottom_pane/command_popup.rs,
+   Fuzzy/ranked matching: Codex_mentions.slash_entries
+   (second pass). STUB: skill/preset entries —
    bottom_pane/slash_commands.rs. *)
 let filter_prefix ?debug prefix =
   List.filter

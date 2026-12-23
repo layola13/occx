@@ -6,8 +6,10 @@
    + approval keymap defaults (y/a/p/d/esc/n/c/o, ctrl-a).
    ococ reuse: lib/mini_service.ml permission state machine,
    lib/tui_dialog.ml selection mechanism at wiring time.
-   STUB: rendering, network/additional-permissions detail
-   formatting, MCP elicitation form — approval_overlay.rs. *)
+   Rendering + hybrid Once/Always/Reject mapping:
+   Codex_approval_render (second pass).
+   STUB: network/additional-permissions detail formatting,
+   MCP elicitation form — approval_overlay.rs. *)
 
 type exec_decision =
   | Accept

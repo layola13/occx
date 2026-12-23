@@ -1,0 +1,382 @@
+(* Markdown rendering to styled lines.
+   Upstream: codex-rs/tui/src/markdown_render.rs +
+   markdown_render/ (24 files: tables TABLE_COLUMN_GAP=2,
+   TABLE_CELL_PADDING=1, header sep '━', body sep '─'),
+   markdown.rs, markdown_stream.rs, streaming/ (code fence
+   holdback). Block/inline shapes transcribed; pulldown-cmark
+   event stream reduced to a line parser.
+   ococ reuse: lib/tui_message.ml is the proven markdown/diff
+   kernel for opencode rendering (12,966 lines, engine
+   layer) — wiring should delegate inline styling there;
+   new here because codex table/heading/list presentation
+   constants and span shapes differ and need goldens.
+   STUB: syntax highlighting (render/highlight.rs syntect),
+   mermaid/math rendering, link hit-testing, HTML blocks —
+   markdown_render/*.rs, inline_visualization.rs. *)
+
+open Codex_style
+
+let table_column_gap = 2
+let table_cell_padding = 1
+let table_header_separator_char = "\xe2\x94\x81" (* ━ *)
+let table_body_separator_char = "\xe2\x94\x80" (* ─ *)
+
+type block =
+  | Heading of int * string
+  | Paragraph of string
+  | Code_block of string option * string list (* lang, lines *)
+  | Bullet_list of (int * string) list (* depth, text *)
+  | Ordered_list of (int * string) list (* number, text *)
+  | Blockquote of string list
+  | Horizontal_rule
+  | Table of string list * string list list (* header, rows *)
+  | Blank
+
+let starts_with s prefix =
+  let n = String.length prefix in
+  String.length s >= n && String.sub s 0 n = prefix
+
+let trim = String.trim
+
+let heading_level line =
+  let rec count i =
+    if i < String.length line && line.[i] = '#' then count (i + 1) else i
+  in
+  let n = count 0 in
+  if n >= 1 && n <= 6 && String.length line > n && line.[n] = ' ' then
+    Some (n, trim (String.sub line (n + 1) (String.length line - n - 1)))
+  else None
+
+let is_hr line =
+  let t = trim line in
+  let t = String.concat "" (String.split_on_char ' ' t) in
+  String.length t >= 3
+  && (String.for_all (fun c -> c = '-') t
+      || String.for_all (fun c -> c = '*') t
+      || String.for_all (fun c -> c = '_') t)
+
+let fence_info line =
+  let t = trim line in
+  if starts_with t "```" then
+    let info = trim (String.sub t 3 (String.length t - 3)) in
+    Some (if info = "" then None else Some info)
+  else if starts_with t "~~~" then
+    let info = trim (String.sub t 3 (String.length t - 3)) in
+    Some (if info = "" then None else Some info)
+  else None
+
+let bullet_item line =
+  let rec indent i =
+    if i < String.length line && line.[i] = ' ' then indent (i + 1) else i
+  in
+  let i = indent 0 in
+  if
+    i + 1 < String.length line
+    && (line.[i] = '-' || line.[i] = '*' || line.[i] = '+')
+    && line.[i + 1] = ' '
+  then
+    Some
+      ( i / 2,
+        trim (String.sub line (i + 2) (String.length line - i - 2)) )
+  else None
+
+let ordered_item line =
+  let t = trim line in
+  let rec digits i =
+    if i < String.length t && t.[i] >= '0' && t.[i] <= '9' then digits (i + 1)
+    else i
+  in
+  let i = digits 0 in
+  if
+    i > 0 && i + 1 < String.length t
+    && (t.[i] = '.' || t.[i] = ')') && t.[i + 1] = ' '
+  then
+    Some
+      ( int_of_string (String.sub t 0 i),
+        trim (String.sub t (i + 2) (String.length t - i - 2)) )
+  else None
+
+let split_table_row line =
+  let t = trim line in
+  let t =
+    if starts_with t "|" then String.sub t 1 (String.length t - 1) else t
+  in
+  let t =
+    if String.length t > 0 && t.[String.length t - 1] = '|' then
+      String.sub t 0 (String.length t - 1)
+    else t
+  in
+  String.split_on_char '|' t |> List.map trim
+
+let is_table_separator line =
+  let cells = split_table_row line in
+  cells <> []
+  && List.for_all
+       (fun c ->
+         c <> ""
+         && String.for_all (fun ch -> ch = '-' || ch = ':' || ch = ' ') c
+         && String.contains c '-')
+       cells
+
+let parse_blocks text =
+  let lines = String.split_on_char '\n' text in
+  let rec go acc = function
+    | [] -> List.rev acc
+    | line :: rest -> (
+        match fence_info line with
+        | Some lang ->
+            let rec collect body = function
+              | [] -> (List.rev body, [])
+              | l :: r ->
+                  if fence_info l <> None then (List.rev body, r)
+                  else collect (l :: body) r
+            in
+            let body, rest' = collect [] rest in
+            go (Code_block (lang, body) :: acc) rest'
+        | None -> (
+            match heading_level line with
+            | Some (lvl, t) -> go (Heading (lvl, t) :: acc) rest
+            | None ->
+                if trim line = "" then go (Blank :: acc) rest
+                else if is_hr line then go (Horizontal_rule :: acc) rest
+                else if starts_with (trim line) "> " || trim line = ">" then
+                  let rec collect qs = function
+                    | l :: r when starts_with (trim l) ">" ->
+                        let t = trim l in
+                        let body =
+                          if String.length t > 1 then
+                            trim (String.sub t 1 (String.length t - 1))
+                          else ""
+                        in
+                        collect (body :: qs) r
+                    | r -> (List.rev qs, r)
+                  in
+                  let qs, rest' = collect [] (line :: rest) in
+                  go (Blockquote qs :: acc) rest'
+                else if bullet_item line <> None then
+                  let rec collect items = function
+                    | l :: r -> (
+                        match bullet_item l with
+                        | Some it -> collect (it :: items) r
+                        | None -> (List.rev items, l :: r))
+                    | [] -> (List.rev items, [])
+                  in
+                  let items, rest' = collect [] (line :: rest) in
+                  go (Bullet_list items :: acc) rest'
+                else if ordered_item line <> None then
+                  let rec collect items = function
+                    | l :: r -> (
+                        match ordered_item l with
+                        | Some it -> collect (it :: items) r
+                        | None -> (List.rev items, l :: r))
+                    | [] -> (List.rev items, [])
+                  in
+                  let items, rest' = collect [] (line :: rest) in
+                  go (Ordered_list items :: acc) rest'
+                else
+                  match rest with
+                  | sep :: rest2
+                    when String.contains line '|' && is_table_separator sep ->
+                      let header = split_table_row line in
+                      let rec collect rows = function
+                        | l :: r when String.contains l '|' ->
+                            collect (split_table_row l :: rows) r
+                        | r -> (List.rev rows, r)
+                      in
+                      let rows, rest' = collect [] rest2 in
+                      go (Table (header, rows) :: acc) rest'
+                  | _ ->
+                      (* paragraph: join until blank/block start *)
+                      let rec collect parts = function
+                        | l :: r
+                          when trim l <> "" && heading_level l = None
+                               && fence_info l = None
+                               && bullet_item l = None
+                               && ordered_item l = None && not (is_hr l) ->
+                            collect (trim l :: parts) r
+                        | r -> (List.rev parts, r)
+                      in
+                      let parts, rest' = collect [ trim line ] rest in
+                      go (Paragraph (String.concat " " parts) :: acc) rest'))
+  in
+  go [] lines
+
+(* Inline: **bold**, *italic*/_italic_, `code`, [text](url),
+   ~~strike~~. Link destination hidden (markdown_render
+   web_links hide_web_link_destination). *)
+let parse_inline text =
+  let n = String.length text in
+  let find_sub sub start =
+    let m = String.length sub in
+    let rec go i =
+      if i + m > n then None
+      else if String.sub text i m = sub then Some i
+      else go (i + 1)
+    in
+    go start
+  in
+  let rec go i acc =
+    if i >= n then List.rev acc
+    else if i + 1 < n && String.sub text i 2 = "**" then
+      match find_sub "**" (i + 2) with
+      | Some j ->
+          go (j + 2)
+            (span ~style:(bold default_style)
+               (String.sub text (i + 2) (j - i - 2))
+             :: acc)
+      | None -> go (i + 1) (span "*" :: acc)
+    else if i + 1 < n && String.sub text i 2 = "~~" then
+      match find_sub "~~" (i + 2) with
+      | Some j ->
+          go (j + 2)
+            (span
+               ~style:(add Crossed_out default_style)
+               (String.sub text (i + 2) (j - i - 2))
+             :: acc)
+      | None -> go (i + 1) (span "~" :: acc)
+    else if text.[i] = '`' then
+      match String.index_from_opt text (i + 1) '`' with
+      | Some j ->
+          go (j + 1)
+            (span ~style:(fg Cyan default_style)
+               (String.sub text (i + 1) (j - i - 1))
+             :: acc)
+      | None -> go (i + 1) (span "`" :: acc)
+    else if text.[i] = '*' || text.[i] = '_' then
+      let delim = String.make 1 text.[i] in
+      match find_sub delim (i + 1) with
+      | Some j when j > i + 1 ->
+          go (j + 1)
+            (span ~style:(italic default_style)
+               (String.sub text (i + 1) (j - i - 1))
+             :: acc)
+      | _ -> go (i + 1) (span delim :: acc)
+    else if text.[i] = '[' then
+      match
+        ( String.index_from_opt text i ']',
+          String.index_from_opt text i ')' )
+      with
+      | Some rb, Some rp when rb + 1 < n && text.[rb + 1] = '(' && rp > rb ->
+          go (rp + 1)
+            (span
+               ~style:(add Underlined (fg Blue default_style))
+               (String.sub text (i + 1) (rb - i - 1))
+             :: acc)
+      | _ -> go (i + 1) (span "[" :: acc)
+    else
+      (* plain run until next special *)
+      let rec run j =
+        if j >= n then j
+        else
+          match text.[j] with
+          | '*' | '_' | '`' | '[' | '~' -> j
+          | _ -> run (j + 1)
+      in
+      let j = run (i + 1) in
+      go j (span (String.sub text i (j - i)) :: acc)
+  in
+  (* merge adjacent plain spans *)
+  go 0 []
+  |> List.fold_left
+       (fun acc s ->
+         match acc with
+         | prev :: rest when prev.style = s.style ->
+             { prev with text = prev.text ^ s.text } :: rest
+         | _ -> s :: acc)
+       []
+  |> List.rev
+
+let inline_plain text = line_text (parse_inline text)
+
+(* Render blocks to styled lines at [width]. *)
+let render ?(width = 80) text =
+  let wrap_spans indent spans =
+    (* wrap by plain text, restyle is first-pass: keep spans
+       on one line if fits, else wrap plain and re-parse *)
+    let plain = line_text spans in
+    if Codex_text.display_width indent + Codex_text.display_width plain
+       <= width
+    then [ span indent :: spans ]
+    else
+      Codex_text.wrap_line
+        { (Codex_text.wrap_options width) with
+          initial_indent = indent;
+          subsequent_indent = String.make (String.length indent) ' ' }
+        plain
+      |> List.map (fun l -> [ span l ])
+  in
+  let render_block = function
+    | Blank -> [ [] ]
+    | Heading (lvl, t) ->
+        let prefix = String.make lvl '#' ^ " " in
+        [ [ span ~style:(bold (fg Blue default_style)) (prefix ^ t) ] ]
+    | Paragraph t -> wrap_spans "" (parse_inline t)
+    | Code_block (_lang, body) ->
+        List.map
+          (fun l -> [ span ~style:(dim default_style) ("  " ^ l) ])
+          body
+    | Bullet_list items ->
+        List.concat_map
+          (fun (depth, t) ->
+            wrap_spans (String.make (depth * 2) ' ' ^ "- ")
+              (parse_inline t))
+          items
+    | Ordered_list items ->
+        List.concat_map
+          (fun (num, t) ->
+            wrap_spans (Printf.sprintf "%d. " num) (parse_inline t))
+          items
+    | Blockquote qs ->
+        List.concat_map
+          (fun q ->
+            wrap_spans "> "
+              (List.map
+                 (fun s -> { s with style = italic s.style })
+                 (parse_inline q)))
+          qs
+    | Horizontal_rule ->
+        [ [ span ~style:(dim default_style)
+              (String.concat ""
+                 (List.init (max 0 width) (fun _ -> table_body_separator_char))) ] ]
+    | Table (header, rows) ->
+        let cols = List.length header in
+        let cell row i =
+          match List.nth_opt row i with Some c -> inline_plain c | None -> ""
+        in
+        let widths =
+          List.init cols (fun i ->
+              List.fold_left
+                (fun acc row -> max acc (Codex_text.display_width (cell row i)))
+                (Codex_text.display_width (cell header i))
+                rows)
+        in
+        let render_row row style =
+          let parts =
+            List.mapi
+              (fun i w ->
+                String.make table_cell_padding ' '
+                ^ Codex_text.pad_to_width (cell row i) w
+                ^ String.make table_cell_padding ' ')
+              widths
+          in
+          [ [ span ~style
+                (String.concat (String.make table_column_gap ' ') parts) ] ]
+        in
+        let sep ch =
+          [ [ span ~style:(dim default_style)
+                (String.concat (String.make table_column_gap ' ')
+                   (List.map
+                      (fun w ->
+                        String.concat ""
+                          (List.init (w + 2 * table_cell_padding) (fun _ -> ch)))
+                      widths)) ] ]
+        in
+        render_row header (bold default_style)
+        @ sep table_header_separator_char
+        @ List.concat_map
+            (fun row -> render_row row default_style @ sep table_body_separator_char)
+            rows
+  in
+  parse_blocks text |> List.concat_map render_block
+
+let render_plain ?width text = lines_text (render ?width text)

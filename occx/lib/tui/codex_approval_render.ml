@@ -1,0 +1,113 @@
+(* Approval overlay rendering + stage-1 hybrid gate mapping.
+   Upstream: codex-rs/tui/src/bottom_pane/approval_overlay.rs
+   (headers, option rows "› 1. Yes, proceed (y)" shape,
+   reason/command detail lines), approval keymap
+   (y/a/p/d/esc/n/c/o, ctrl-a fullscreen).
+   Stage-1 hybrid (user decision 2026-12-23, CONTRACT.md §9):
+   opencode popup interaction (Once/Always/Reject) with codex
+   wording/keybindings. Mapping: Once = Accept (y),
+   Always = Accept_for_session / prefix amendment (a/p),
+   Reject = Decline/Cancel (d/esc/n).
+   ococ reuse: lib/permission.ml Allow/Deny/Ask ruleset +
+   Once/Always/Reject is the interaction engine (already
+   wired in occx/lib/codex_permission.ml, integrator-owned);
+   this module is the codex-wording render layer over
+   Codex_approval state. New because approval_overlay
+   presentation is codex surface. *)
+
+open Codex_approval
+
+type hybrid_choice = Once | Always | Reject
+
+let hybrid_of_decision = function
+  | Command Accept | File_change Accept
+  | Permissions Grant_for_turn
+  | Permissions Grant_for_turn_with_strict_auto_review
+  | Mcp_elicitation `Accept -> Once
+  | Command Accept_for_session | File_change Accept_for_session
+  | Command (Accept_with_execpolicy_amendment _)
+  | Command (Apply_network_policy_amendment `Allow)
+  | Permissions Grant_for_session -> Always
+  | Command Decline | Command Cancel
+  | Command (Apply_network_policy_amendment `Deny)
+  | File_change Decline | File_change Cancel
+  | File_change (Accept_with_execpolicy_amendment _)
+  | File_change (Apply_network_policy_amendment _)
+  | Permissions Deny_permissions
+  | Mcp_elicitation `Decline | Mcp_elicitation `Cancel -> Reject
+
+let hybrid_label = function
+  | Once -> "Once" | Always -> "Always" | Reject -> "Reject"
+
+(* Shortcut key label per approval keymap action (Linux). *)
+let shortcut_label = function
+  | "approve" -> "y"
+  | "approve_for_session" -> "a"
+  | "approve_for_prefix" -> "p"
+  | "deny" -> "d"
+  | "decline" -> "esc"
+  | "cancel" -> "c"
+  | "strict_auto_review_r" -> "r"
+  | "open_fullscreen" -> "^a"
+  | "open_thread" -> "o"
+  | other -> other
+
+(* Overlay header per request kind. Wording follows
+   approval_overlay.rs titles. *)
+let header = function
+  | Exec { network_host = Some host; _ } ->
+      "Allow network access to " ^ host ^ "?"
+  | Exec _ -> "Would you like to run the following command?"
+  | Permissions_req _ -> "Would you like to grant these permissions?"
+  | Apply_patch _ -> "Would you like to make the following edits?"
+  | Mcp_elicitation_req { server_name; _ } ->
+      "MCP server " ^ server_name ^ " requests input"
+
+let detail_lines = function
+  | Exec { command; reason; _ } ->
+      (match reason with Some r -> [ r ] | None -> [])
+      @ [ "$ " ^ String.concat " " command ]
+  | Permissions_req { reason; _ } ->
+      (match reason with Some r -> [ r ] | None -> [])
+  | Apply_patch { changed_files; reason; _ } ->
+      (match reason with Some r -> [ r ] | None -> [])
+      @ List.map (fun f -> "  " ^ f) changed_files
+  | Mcp_elicitation_req { message; _ } -> [ message ]
+
+(* Render: header, details, numbered options with selected
+   marker and (key) suffix, queue depth note. *)
+let render_lines t =
+  match t.current with
+  | None -> []
+  | Some req ->
+      let options = options_for req in
+      let option_lines =
+        List.mapi
+          (fun i (o : option_) ->
+            let marker = if i = t.selected then "\xe2\x80\xba " else "  " in
+            Printf.sprintf "%s%d. %s (%s)" marker (i + 1) o.label
+              (shortcut_label o.shortcut_action))
+          options
+      in
+      let queue_note =
+        match t.queue with
+        | [] -> []
+        | q ->
+            [ Printf.sprintf "(%d more approval%s queued)"
+                (List.length q)
+                (if List.length q = 1 then "" else "s") ]
+      in
+      [ header req ] @ detail_lines req @ option_lines @ queue_note
+      @ [ Codex_picker.standard_popup_hint_line ]
+
+(* Hybrid three-choice view of the same request: first
+   Once/Always/Reject option each (opencode interaction). *)
+let hybrid_options req =
+  let options = options_for req in
+  List.filter_map
+    (fun choice ->
+      List.find_opt
+        (fun (o : option_) -> hybrid_of_decision o.decision = choice)
+        options
+      |> Option.map (fun o -> (choice, o)))
+    [ Once; Always; Reject ]

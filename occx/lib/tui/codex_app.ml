@@ -7,9 +7,9 @@
    thread/sidebar/overlay surfaces are named STUBs.
    ococ reuse: lib/mini.ml run loop + lib/tui_notty.ml
    terminal probe/render at wiring time.
-   STUB: thread switching, transcript/diff overlays,
-   onboarding, resume picker — app.rs, app/, onboarding/,
-   resume_picker.rs, pager_overlay.rs. *)
+   Surfaces: Codex_surfaces (onboarding/resume/pager),
+   events: Codex_app_event (second pass).
+   STUB: thread switching wiring — app.rs, app/. *)
 
 type overlay = No_overlay | Transcript | Diff | Analytics
 

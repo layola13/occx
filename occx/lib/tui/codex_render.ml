@@ -11,7 +11,8 @@
    - lib/tui_notty.ml: vendored notty image/terminal
    - lib/tui_message.ml: markdown/diff kernel
    - lib/tui_dialog.ml: picker/overlay selection
-   STUB: everything below is interface only. *)
+   Frame paint via Codex_terminal.paint; markdown/diff via
+   Codex_markdown/Codex_diff (second pass). *)
 
 (* A frame is plain lines for now: committed cells are
    append-only scrollback, the footer block repaints. *)
@@ -67,15 +68,25 @@ let frame_of_app (app : Codex_app.t) =
   in
   { scrollback_lines; streaming_lines; composer_lines; footer_line }
 
-(* STUB: paint frame to terminal (inline viewport, cursor
-   placement, styles) — upstream tui.rs/custom_terminal.rs,
-   ococ lib/mini.ml + lib/tui_notty.ml. *)
-let paint _frame = ()
+(* Paint frame to an ANSI string (inline viewport diff via
+   Codex_terminal.paint; tty write is wiring, ococ
+   lib/mini.ml + lib/tui_notty.ml). Scrollback lines are
+   insert-history, streaming+composer+footer the viewport. *)
+let paint ?(prev_viewport_height = 0) frame =
+  Codex_terminal.paint ~prev_viewport_height
+    { Codex_terminal.insert_lines = frame.scrollback_lines;
+      viewport_lines =
+        frame.streaming_lines @ frame.composer_lines
+        @ [ frame.footer_line ];
+      cursor_row =
+        List.length frame.streaming_lines
+        + List.length frame.composer_lines - 1;
+      cursor_col = 2 }
 
-(* STUB: markdown rendering for agent cells — upstream
-   markdown_render.rs, ococ lib/tui_message.ml kernel. *)
-let render_markdown text = String.split_on_char '\n' text
+(* Markdown rendering for agent cells — Codex_markdown
+   (markdown_render.rs surface). *)
+let render_markdown ?width text = Codex_markdown.render_plain ?width text
 
-(* STUB: diff rendering for patch cells / /diff — upstream
-   diff_render.rs, ococ lib/tui_message.ml + tui_feature.ml. *)
-let render_diff text = String.split_on_char '\n' text
+(* Diff rendering for patch cells / /diff — Codex_diff
+   (diff_render.rs surface). *)
+let render_diff text = Codex_diff.render_plain text
