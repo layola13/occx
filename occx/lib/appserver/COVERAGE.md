@@ -640,7 +640,7 @@ Uncopied long tail after round 7: async runtime behind the
 client decisions (tokio workers, websocket dial/TLS,
 in-process MessageProcessor), cloud backend
 (app-server-client cloud.rs + cloud_backend/, represented by
-dispatch decisions/wording only), app-server-test-client,
+dispatch decisions/wording only),
 generated TS/Python schema types (sdk generated/ + protocol
 schema/typescript, derived from the same descriptors),
 serde_as DefaultOnError attribute spelling in descriptors
@@ -648,8 +648,72 @@ serde_as DefaultOnError attribute spelling in descriptors
 live/async backends already listed under Deep/Live rounds.
 
 
+## Semantic round 8 (codex_test_client.ml)
+
+app-server-test-client crate transcribed module by module
+(upstream 3,939 lines across 9 .rs files + shell script +
+README/Cargo/BUILD facts) as pure decisions/state machines/
+harness plans/validation, no live network/process/login run:
+main.rs tokio current_thread entry; lib.rs Cli global args +
+all 21 CliCommand specs (names/args/help/dynamic-tools and
+endpoint kinds), run() dispatch guards (test-login mode
+resolution, codex-bin-only plugin commands, serve default
+bin), Endpoint/shared-websocket resolution, spawn plans
+(PATH augmentation incl. bare-name parent quirk, background
+server ephemeral-port plan + Drop, serve nohup cmdline/log
+lines, kill_listeners lsof/SIGTERM-300ms-SIGKILL plan,
+shell_quote), dynamic-tools arg layer (@file/array-vs-object,
+normalisation reused from Codex_params), CodexClient
+construction (fresh state, stdio spawn plan, websocket
+10s/50ms retry decision + serve hint), initialize params
+(clientInfo, opt-out deltas, initialized notification), all
+12 typed request wrappers, login/thread-list/elicitation/
+text-input params shapes, write_request trace+apiKey
+redaction, span fields, wait_for_response/next_notification/
+read_jsonrpc_message routing, payload framing per transport,
+handle_server_request (command/file-change auto-Accept print
+sequences, unsupported bail), stream_turn reducer (item/
+helper bookkeeping, unknown/undecodable arms), every command
+harness plan (send-message[-v2]/resume/thread-resume/watch/
+trigger approvals/follow-up/login/logout/rate-limits/
+model-list/thread-list/elicitation counters), login
+completion + account/updated waits, with_client/tracing/
+TraceSummary (traceparent go/trace rule), CodexClient Drop
+graceful-shutdown plan; live-elicitation-timeout-pause guards/
+endpoint/helper command+prompt/validation order/cleanup +
+live_elicitation_hold.sh env/trap semantics;
+request_user_input prompt state machine over input lines
+(option/index/label/other/free-form precedence, EOF wording)
++ both upstream golden tests as data;
+loopback_responses_server routing/canned SSE/HTTP framing/
+content-length; plugin_analytics_capture JSONL parsing +
+mutation-event validation (+ test identity facts);
+plugin_analytics_smoke plan/overrides/expected-plugin/
+config-write/usage-retry/event validation;
+plugin_analytics_mutation_smoke confirmation/read/install/
+uninstall/restoration classification, PASS/FAIL-CLEAN/
+FAIL-LOCAL-CACHE/FAIL-DIRTY/FAIL-UNKNOWN verdicts with
+error-propagation rules, recovery command, cleanup variant.
+Reuse: Codex_json/Codex_rpc wire values (ococ mcp/acp
+ancestry), Codex_params dynamic-tool normalisation; ococ
+websocket.ml is a server frame codec, not a tungstenite
+client, and ococ has no test-client harness, hence new write.
+
+Uncopied long tail after round 8: live execution behind the
+test-client plans (actual stdio/websocket transports, child
+processes, interactive terminal prompt, loopback server
+thread, analytics capture file IO/polling against a real
+debug binary), plus the round-7 tail above minus
+app-server-test-client.
+
 ## Verification
 
+Semantic round 8 per user direction (12h hard rule to
+2026-12-24 07:36 CST): transcription only, no network/login/
+dialogue testing, no debugging; minimal build sanity only
+(`dune build -j 2 occx/lib/appserver` and
+`occx/lib/appserver/codex_selftest.exe` compile, no warnings;
+selftest not run).
 Semantic round 7 per user direction (12h hard rule to
 2026-12-24 07:36 CST): transcription only, no network/login/
 dialogue testing, no debugging; minimal build sanity only
