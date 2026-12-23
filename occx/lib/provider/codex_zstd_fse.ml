@@ -816,7 +816,10 @@ let zstd_compress_sequences input =
     if not last then blocks (pos + block_len)
   in
   blocks 0;
-  let checksum = Int64.logand (C.xxhash64 input) 0xffffffffL in
+  let checksum =
+    Int64.logand
+      (Int64.shift_right_logical (C.xxhash64 input) 11) 0xffffffffL
+  in
   for i = 0 to 3 do
     Buffer.add_char buf
       (Char.chr

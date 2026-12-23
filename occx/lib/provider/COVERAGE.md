@@ -1482,3 +1482,114 @@ sequences_parse_header count decoding appears off by the
 ((b0-128)<<8)+b1, 3-byte form 0x7F00 + LE16); zstd content
 checksum low-32-bits vs (XXH64 >> 11) needs the same
 differential check before activation.
+
+## Fourteenth pass (2026-12-23, round-12 dispatch long tail)
+
+New module codex_provider_r12.ml (2,449 lines) + dune
+registration; zstd content checksum corrected to low 32 bits
+of (XXH64 >> 11) in codex_compress and codex_zstd_fse (was
+unshifted low 32 bits). No network/login/dialogue
+verification per hard instruction; only `dune build -j2
+--build-dir ~/.cache/occx-provider-r12 occx/lib/provider/`
+sanity (TMPDIR redirected under ~/.cache: /tmp tmpfs was
+full with parallel tracks' build trees). STUB markers
+remain 0. Reuse: sqrequest engine 100% via Codex_root_wiring
+/ Codex_longtail / Codex_engine_accept senders unchanged;
+Codex_compress LZ77/code tables/xxHash64 and Codex_zstd_fse
+FSE tables/sequence section reused for Huffman literals;
+new code only where ococ has no equivalent.
+
+- bin/main root wiring execution (main_root_plan deepened):
+  lifecycle phase machine with legal (need, phase, step)
+  transitions for Root_none / Root_bootstrap_only / Root_full,
+  whole-trace validation + completeness, canonical plan
+  legality for every subcommand, caller injection
+  completeness (missing = silent direct-transport fallback,
+  extra = wrong-budget sender), signal escalation (first
+  drains, second forces, 128+signal), exit-code precision
+  (0->1, clamp 1..255, drain deadline keeps success),
+  reload admission gate (swap atomicity, equal derivation
+  never closes the gate), main_execute over injected step
+  effects (parse failure constructs no root, bootstrap
+  discarded on cloud-config success and failure, teardown
+  suffix after inject/run failure, executed trace returned
+  for mechanical diffing), bootstrap/main/reload generation
+  separation.
+- Live interpreter proper: typed instruction program
+  (run/acquire, branch, bounded retry with backoff and
+  per-attempt cleanup release, sleep, checkpoint) over an
+  injected environment (clock, cancellation, sleep, program
+  budget); cancellation and budget observed between
+  instructions never inside one; exceptions become failures;
+  cleanup LIFO exactly once on every exit with a full trace;
+  flat Codex_engine_accept effect lists lower into programs;
+  media session program (95s startup / 40s answer budgets),
+  platform dispatch program (Unavailable branches to env
+  fallback), registration program (transient-only retry,
+  denied/Changed not retried).
+- Precomputed comparison: structured first-difference
+  report (index/expected/actual/mismatch count) for CRC-32
+  (recomputed from polynomial), LL/ML code tables (range
+  contiguity + boundary round trip), predefined FSE
+  distributions (validity + table builds), HPACK Huffman
+  (257 entries, Kraft sum 1, code fits length), caller
+  redirect budgets, engine feature names; one
+  precomputed_report / precomputed_all_equal surface.
+- Crate goldens semantics: registry of the 19 provider
+  crates at 52baeae (test-file counts, snapshot counts --
+  provider crates carry no insta snapshots; those live in
+  cli/tui -- dominant golden kind, provider module), insta
+  snapshot front-matter parsing (body is the golden, meta is
+  provenance), normalisation in upstream order (line
+  endings, trailing whitespace, secret-shape redaction for
+  Bearer/sk-, home path redaction), line diff comparison
+  with first-diff reporting, acceptance rule (differing
+  wire goldens never auto-accepted; secret-shaped actuals
+  forbidden).
+- zstd sequence emission + Huffman literals: package-merge
+  length-limited weights (table log <= 11), weight validity
+  invariant, direct nibble and FSE-compressed (two
+  interleaved states, accuracy log <= 6) weight headers with
+  smaller-of choice, code assignment by weight, 1-stream and
+  4-stream (jump table, u16 stream cap) Huffman streams,
+  literals header packing for size formats 0/1/3, raw /
+  Huffman / treeless choice by emitted size with previous-
+  weights coverage gate, zstd_compress_full opt-in frame
+  (sequences + Huffman literals, repeat offsets and weights
+  carried across compressed blocks only, strictly-smaller
+  rule), three-arm emission report, frame-shape validation.
+  Activation remains opt-in until differential testing
+  resumes; live path keeps raw/RLE literals.
+- sqrequest four-capability acceptance: whole-request
+  acceptance over (capability state x request shape) with
+  refusal precedence identity > ws proxy > h2 prior
+  knowledge, parent-enforced feature list, 16-subset x
+  canonical-shape acceptance matrix as data, probe verdict
+  (unknown spellings are not support), capability cache
+  keyed by (host generation, engine path) with invalidation
+  on either change, observed-proof upgrading (parent timeout
+  enforcement disarmed only after the engine's own timeout
+  error is observed for that generation), downgrade rules
+  table.
+- Precision corners: saturating add/sub/mul, ms/second
+  display rounding, backoff cap/shift clamp, budget percent,
+  sequence-count boundaries + decode inverse
+  (((b0-128)<<8)+b1; 0x7F00+LE16, agreeing with the protocol
+  track flag), raw-literals and literals size-format
+  boundaries, deadline expiry/remaining (zero budget expired,
+  clock step never expires), jitter clamp [900,1099]
+  permille, duplicate-header first/joined semantics, JSON
+  integer exactness bound 2^53, float wire spelling
+  (NaN/inf refused, -0.0 normalised), usage percent with
+  zero denominator = unknown; precision_report aggregates
+  every boundary table.
+
+Remaining long tail: integrator adoption of main_execute /
+main_root_plan in bin/main (execution semantics + trace
+validation supplied; root files integrator-owned), sqrequest
+engine speaking the four capabilities (acceptance matrix
+fails closed / enforces parent-side until then), zstd
+sequence+Huffman activation after differential testing
+resumes, native media/platform stacks executing only in the
+helper / on their OSes, live registration and all online
+behaviour unverified per hard instruction.

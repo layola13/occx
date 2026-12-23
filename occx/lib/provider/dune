@@ -56,7 +56,8 @@
   codex_root_wiring
   codex_longtail
   codex_zstd_fse
-  codex_engine_accept))
+  codex_engine_accept
+  codex_provider_r12))
 
 (executable
  (name codex_provider_selftest)
