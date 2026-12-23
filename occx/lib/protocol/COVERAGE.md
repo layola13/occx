@@ -3409,3 +3409,585 @@ loop, not a semantic backlog claim.
 | preset of model info | openai_models.rs From ModelInfo | Codex_model_catalog_precision | golden 文件 | none known |
 | image decoding verdict | utils/image lib/sanitizer/error | Codex_owning_crate_census | 状态对比 | host codec |
 | idna ryu zstd ts number verdicts | idna/ryu/libzstd/ts_number | Codex_owning_crate_census | 状态对比 | version/byte deltas |
+
+## Differential loop first pass verdicts (T2 protocol, 2026-12-23, head 34a5b8f7)
+
+Registration only; true diffs recorded, not fixed. No semantic
+code changed. Machine-readable mirror:
+`codex_differential_verdict_registry.ml` (same verdicts).
+Oracle codex-cli 0.164.0-alpha.9 vs source 52baeae
+(CONTRACT §7); occx binary `_build/default/occx/bin/main.exe`
+as-is (no dune build). Isolated
+`CODEX_HOME=~/workspace/occx-scan-home/protocol`
+(oracle/occx/mock-oracle/mock-occx homes), mock ports
+18201/18202, dummy mock env key only, no real login.
+One unintended oracle exec without mock config attempted
+wss://api.openai.com with empty credentials and got 401;
+not repeated, no credential sent.
+
+Scope note: registry modules hold **326** entries, not 325
+(policy_records 37 vs 36 claimed; filename-norm standing
+scan registered 5x; prompts_state 29 entries have no
+COVERAGE table). All 326 verdicted below.
+
+**Counts: consistent 172 / version-drift 16 / true-diff 128 / blocked-live 10 / total 326.**
+
+### Batch evidence
+
+| batch | evidence | result |
+|---|---|---|
+| E1 binary | --version; features list; login status; debug models/prompt-input; generate-ts/json-schema; oracle captures | version identical; occx captures 3 exact/66 registered/0 fail (oracle reproduces its captures); features/debug/generate/login-status are vertical-slice stubs in occx (oracle: 182 features, 658607B models, 63506B prompt-input, 748 TS + 318 JSON files) |
+| E2 app-server stdio | initialize, thread/list, model/list, unknown method, config/read (stdin held open; EOF races oracle) | occx userAgent `codex_cli_rs/0.0.0-p0` vs oracle `scan/0.164.0-alpha.9 (Ubuntu 24.4.0; x86_64) xterm-256color (scan; 0.1)`; no remoteControl/status/changed; thread/list no readStates; model/list empty vs 8; config/read 26 camelCase keys + layers:null vs 106 snake_case; unknown-method list occx 200 = source vs oracle 177 (drift) |
+| E3 mock SSE | exec --json hi, same SSE golden, request capture | usage + agent_message shape identical; occx request input 1 vs 4 items, tools 1 vs 9, no client_metadata/reasoning, no item_0 metadata error; stdout 351B vs 548B |
+| E4 golden bytes | schema dirs, templates, filename scan | source TS 851/JSON 335 vs oracle-generated 748/318 (673/748 and 241/318 byte-same, rest drift); occx lib type names 849/849, schema stems 335/335; prompt templates 20/20 head-verbatim; filename-norm clean |
+| E5 source static | upstream strings/pub-fns vs occx protocol lib, module resolution | median string presence 0.40 (tests/SQL fragments/format pieces inflate denominator; same-basename over-inclusion) -- used for density, never sole verdict; SQL-body absence is the strong signal (goals 2/72, logs 7/133, threads 23/290, queue 0/12, sections 0/18) |
+| E6 selfcheck | existing codex_protocol_selfcheck.exe | 58 checks pass (uuid/session_meta/response_item/event_msg/rollout/zstd/state migrations 64/6 runtime dbs in lib) |
+| E7 state | homes after E2/E3, sqlite tables/migrations, rollout | oracle creates state_5/logs_2/goals_1/memories_1/queue_1/thread_history_1 sqlite (state migrations 61 vs source 64 = drift; thread_history 8 vs 11); occx binary creates none; rollout occx 5 lines/1093B vs oracle 14/35046B, no ordinal/world_state/turn_context/thread_settings_applied/item_completed/token_count/task_started/task_complete, session_meta missing context_window/runtime_workspace_roots/thread_source |
+
+Verdict rule: consistent = matches source, no probe
+contradicts; version-drift = occx follows source, oracle
+older; true-diff = differs from both (unwired surface,
+modelled/injected approximation, missing bodies, probe
+mismatch); blocked-live = real auth/backend, macOS/
+Windows host, or unpinned host codec/formatter/pydantic.
+
+### True diffs by density (all, descending)
+
+- d120 #0 protocol serde wire types -- E2/E3 config/read camelCase+26 keys vs oracle snake+106; rollout event variants not persisted
+- d114 #8 rollout listing/search/session index -- E2 thread/list missing readStates; E7 no state sqlite
+- d114 #286 thread paginated promotion -- E5 thread SQL bodies largely absent (23/290, fn 17/39)
+- d114 #287 spawn edge graph queries -- E5 spawn-edge SQL absent
+- d114 #288 thread upsert conflict arms -- E5 thread upsert SQL absent
+- d114 #289 thread timestamp allocation -- E5 thread timestamp SQL absent
+- d114 #290 thread delete strict order -- E5 thread delete SQL absent
+- d112 #11 state log db + telemetry shape -- E7 no logs_2.sqlite created by occx binary
+- d103 #7 rollout JSONL envelope -- E3 rollout 5 lines/1093B vs oracle 14/35046B; no ordinal/world_state/turn_context/token_usage_record
+- d100 #298 prepare mounts exists filter -- E5 host FS facts behind injected probes (16/158 strings); wiring #311
+- d100 #309 default read only subpaths host -- E5 host FS facts behind injected probes; wiring #311
+- d100 #310 ambient nested project facts -- E5 host FS facts behind injected probes; wiring #311
+- d95 #10 state sqlite schema + migrations -- E7 occx creates no sqlite (oracle 6 dbs); lib selfcheck only
+- d90 #4 models + openai models -- E3 request input 1 vs 4 items, tools 1 vs 9, no client_metadata/reasoning
+- d72 #39 realtime + request user input/permissions -- E3 request_user_input absent from occx tools array (1 vs 9)
+- d70 #291 memory startup claim scan -- E5 memory claim SQL absent (14/396)
+- d66 #283 log insert prune partitions -- E5 log SQL bodies absent (7/133); E7 no logs db
+- d66 #284 log query filters -- E5 log query SQL absent (7/133)
+- d66 #285 feedback logs assembly -- E5 feedback log SQL absent (7/133)
+- d63 #243 project cursor and list query -- E5 SQL query bodies absent (7/58 strings)
+- d63 #244 project mutation decisions -- E5 SQL mutation bodies absent
+- d63 #246 attachment validation cursors -- E5 attachment SQL/fns absent (3/34, fn 0/5)
+- d61 #133 event mapping dynamic + collab arms -- E2 app-server mapping surface: model/list empty, config/read shape
+- d61 #134 event mapping delta arms -- E2 delta/notification surface: remoteControl/status/changed absent
+- d61 #135 event mapping item started/completed -- E2 item started/completed notifications absent in stdio probe
+- d61 #249 remote enrollment upsert -- E5 remote enrollment SQL absent (3/35, fn 0/4)
+- d60 #160 sqlite config constructors + runtime db paths -- E7 runtime db paths not created by occx binary
+- d60 #162 sqlite pool open plans -- E7 no sqlite pools opened by occx binary
+- d60 #250 rollout migration frontier -- E5 migration frontier fns absent (fn 0/5)
+- d60 #307 tmpdir slash tmp special facts -- explicit modelled/injected delta: env injected
+- d60 #308 gitdir pointer host facts -- explicit modelled/injected delta: log wording
+- d59 #3 config types -- E2 config/read shape (see #0)
+- d59 #166 rollout images standalone entry plans -- E5 SQL bodies absent (0/14 strings); standalone plans only
+- d59 #245 queue reorder and caps -- E5 queue SQL absent (0/12 strings)
+- d59 #247 section ordering arithmetic -- E5 section SQL absent (0/18, fn 0/4)
+- d59 #279 goal replace insert budget -- E5 goal SQL bodies absent (2/72 strings)
+- d59 #280 goal update arms -- E5 goal SQL bodies absent (2/72)
+- d59 #281 goal accounting modes -- E5 goal SQL bodies absent (2/72)
+- d59 #282 goal deferral snapshot -- E5 goal SQL bodies absent (2/72)
+- d57 #5 items -- E3 missing item_0 metadata error item; message id absent in request
+- d56 #42 dynamic tools + plan tool + tool name -- E3 tools array 1 vs 9
+- d56 #138 thread item payload from turn item -- E2 thread item payload via thread/list readStates absent
+- d56 #248 read state publish cas -- E5 read-state CAS body absent (fn 0/3); E2 readStates missing
+- d55 #43 agent path / environment / capabilities -- E5 occx module mapping is Codex_regexp_pydantic_interpreter (wrong-family module); fn 16/101
+- d54 #252 guardian feedback retention -- E5 guardian feedback SQL absent (0/6)
+- d52 #14 precomputed exports -- E1 precomputed export path unwired (generate stub)
+- d52 #98 auth mode wire + backend predicates -- E1 login status unwired stub vs oracle 'Not logged in' exit1
+- d50 #12 app-server TS schema generation -- E1 generate-ts unwired stub exit1 vs oracle 748 files
+- d50 #13 app-server JSON schema generation -- E1 generate-json-schema unwired stub vs oracle 318 files
+- d50 #46 state memories/goals/logs runtime -- E7 state runtime bodies not created/driven by occx binary (no sqlite); SQL bodies absent
+- d50 #47 state thread sections/projects/read state -- E7 thread sections/projects/read-state not in occx binary state; E2 readStates missing
+- d50 #58 mcp tool result truncation -- E3 no mcp/dynamic tools in occx request
+- d50 #61 rollout recorder writer lock + ordinal -- E3 rollout lines have no ordinal field
+- d50 #125 round20 golden suites registration -- registry module field resolves to no occx module; execution deferred
+- d50 #149 live projection observe delta accumulation -- E2 live projection notifications absent (remoteControl/status/changed)
+- d50 #150 live projection retention + eviction -- E2 live projection retention not observable in binary
+- d50 #151 live projection command output cap -- E2 live projection cap not observable in binary
+- d50 #293 owning crate census counts -- E5 registry count mismatch: 326 entries vs claimed 325 (policy_records 37 vs 36)
+- d50 #294 residual verdict classification -- E5 residual classification had all verdicts not-run before this pass
+- d50 #311 host probe wiring -- E5 host probe wiring explicitly not wired
+- d43 #211 approved prefixes formatting limits -- explicit modelled/injected delta: json quoting modelled
+- d43 #241 local image content items -- explicit modelled/injected delta: decoder injected
+- d35 #156 retained saved retention + source identity -- explicit modelled/injected delta: ptr identity modelled
+- d28 #9 rollout compression (zstd frames) -- explicit modelled/injected delta: libzstd via zstd 0.13.3/zstd-safe 7.2.4; encoder byte-identity not claimed
+- d21 #2 permission profiles + intersection -- explicit modelled/injected delta: Windows/glob enforcement modelled
+- d21 #136 event mapping exec/patch/mcp/terminal arms -- explicit modelled/injected delta: utf8-lossy modelled
+- d21 #137 event mapping unsupported event unreachable -- explicit modelled/injected delta: exception vs panic modelled
+- d20 #35 sandbox projection input contract -- explicit modelled/injected delta: bwrap/seatbelt rendering is sandbox track's
+- d20 #109 legacy command begin/end + in-progress decline -- explicit modelled/injected delta: duration wire shape modelled
+- d20 #110 legacy dynamic tool request/response -- explicit modelled/injected delta: duration wire shape modelled
+- d20 #139 rollout list cursor parse/serialize -- explicit modelled/injected delta: offset normalization modelled
+- d20 #142 rollout list cwd/provider/source filters -- explicit modelled/injected delta: path normalization modelled POSIX
+- d20 #146 rollout list traverse pagination + scan cap -- explicit modelled/injected delta: fs traversal injected
+- d20 #147 rollout list find path decision flow -- explicit modelled/injected delta: db/fs/search injected
+- d20 #158 permissions materialize path-uris guard -- explicit modelled/injected delta: home-relative detection modelled
+- d20 #219 grants root write entry form -- explicit modelled/injected delta: same-target modelled
+- d20 #223 workspace write metadata carveouts -- explicit modelled/injected delta: fs probe injected
+- d20 #225 read deny matcher constructors -- explicit modelled/injected delta: glob modelled
+- d20 #229 semantic equivalence signature -- explicit modelled/injected delta: enforcement modelled
+- d20 #230 direct runtime enforcement need -- explicit modelled/injected delta: fs probe injected
+- d20 #233 compatibility sandbox policy -- explicit modelled/injected delta: temp grants modelled
+- d20 #297 try exists eloop drop -- explicit modelled/injected delta: linux arm
+- d18 #155 error constructors + debug/downcast/kind -- explicit modelled/injected delta: debug rendering modelled
+- d17 #277 hook prompt response item -- explicit modelled/injected delta: new id injected
+- d12 #157 image dimensions + externalize/hydrate plans -- explicit modelled/injected delta: store IO injected
+- d11 #53 utils/string metric tag / uuid / markdown suffix -- explicit modelled/injected delta: regex_lite leftmost match modelled by scanner
+- d11 #206 permissions sandbox section rendering -- explicit modelled/injected delta: template parse modelled
+- d10 #16 pydantic error wording + truncation -- explicit modelled/injected delta: pydantic truncation modelled, not core-verified
+- d10 #18 serde_json float rendering (Ryu) -- known delta: literal table vs generated audit registered
+- d10 #19 serde_json error positions -- explicit modelled/injected delta: error column model not core-verified
+- d10 #20 IDNA UTS46 + bidi + CONTEXTJ -- explicit modelled/injected delta: mapping/NFC/joining 15.1.0, bidi/Mc 15.0.0-derived; pinned icu may be newer
+- d10 #21 emoji data + RGI sequences -- explicit modelled/injected delta: table Unicode 17.0
+- d10 #22 redact word-boundary tables -- explicit modelled/injected delta: table Unicode 17.0
+- d10 #27 crate goldens (registered tests) -- explicit modelled/injected delta: execution deferred by hard rule
+- d10 #29 COVER dictionary training -- explicit modelled/injected delta: trainer byte-identity not claimed; tie-break contract in r17 optimal module
+- d10 #30 zstd entropy table selection -- explicit modelled/injected delta: cost model modelled; repeat mode added r17
+- d10 #31 zstd optimal parser (btopt/btultra) -- explicit modelled/injected delta: candidate order + price refresh modelled
+- d10 #48 utils/path-uri goldens (98 tests) -- explicit modelled/injected delta: url-crate IDNA host rewriting modelled (r5)
+- d10 #49 utils/absolute-path goldens (35 tests) -- explicit modelled/injected delta: 1 ignored test upstream
+- d10 #54 utils/json-equality equivalent -- explicit modelled/injected delta: depth-64 decline + repeated-key ambiguity
+- d10 #56 secrets sanitizer + local store goldens (12 tests) -- explicit modelled/injected delta: redact word table Unicode 17.0 (r15)
+- d10 #60 combined protocol-track goldens (1,513 tests) -- explicit modelled/injected delta: execution deferred by hard rule
+- d10 #69 zstd dictionary finalize + shrink -- explicit modelled/injected delta: trainer byte-identity not claimed
+- d10 #70 idna domain_to_ascii checked (bidi+contextj) -- explicit modelled/injected delta: mapping/NFC/joining 15.1.0, bidi/Mc 15.0.0-derived
+- d10 #71 serde strict derive edges -- explicit modelled/injected delta: error columns modelled (r16)
+- d10 #73 turn metadata activity extractor -- explicit modelled/injected delta: trim is ASCII-shape vs Unicode Pattern_White_Space
+- d10 #80 turn metadata MCP display/requires-full-item -- explicit modelled/injected delta: url crate parse modelled
+- d10 #81 turn metadata MCP resources declared + legacy -- explicit modelled/injected delta: url normalization modelled
+- d10 #85 turn metadata drive card -- explicit modelled/injected delta: url crate parse modelled
+- d10 #86 turn metadata site + site schedule cards -- explicit modelled/injected delta: chrono RFC3339 modelled
+- d10 #89 turn metadata list params/entry/page shapes -- explicit modelled/injected delta: paging body is app-server track's
+- d10 #90 extractor golden suites (mcp/activity/agents/attachments/images/extraction) -- explicit modelled/injected delta: execution deferred by hard rule
+- d10 #92 thread_data Thread compat decoder -- explicit modelled/injected delta: turns decode delegated
+- d10 #94 realtime history params/response contract -- known delta: projection read path is app-server/state tracks'
+- d10 #117 rollout policy item-completed legacy keep set -- explicit modelled/injected delta: extension sleep shape modelled
+- d10 #126 command presentation redaction + shlex join -- explicit modelled/injected delta: shlex quoting modelled
+- d10 #127 command actions path-uri projection -- explicit modelled/injected delta: PathUri join modelled lexically
+- d10 #128 file change builders + patch conversion sort -- explicit modelled/injected delta: pathUri qualification modelled
+- d10 #130 guardian item synthesis declines -- explicit modelled/injected delta: execve parse_command classifier modelled
+- d10 #132 file update change display paths/label/diff body -- explicit modelled/injected delta: environment URI rendering modelled
+- d10 #152 turn items view summary projection -- explicit modelled/injected delta: kind is_prompt set modelled
+- d10 #167 protected link paths symlink chains -- explicit modelled/injected delta: fs probes injected
+- d10 #168 metadata link paths + resolve denied path -- explicit modelled/injected delta: fs probes injected
+- d10 #170 ambient metadata protection fallback -- explicit modelled/injected delta: fs probes injected
+- d10 #203 description prefix budget over maps -- explicit modelled/injected delta: unicode trim modelled
+- d10 #212 bounded heading validation -- explicit modelled/injected delta: unicode control modelled
+- d10 #254 build turns from rollout items -- explicit modelled/injected delta: uuid injected
+- d10 #303 canonicalize preserving symlinks -- explicit modelled/injected delta: round-14 helper delta
+
+### Version drift
+
+- #36 experimental API surface -- E2 unknown-method list occx 200 = source 52baeae vs oracle 177 (+23 source-newer)
+- #44 state crate goldens (267 tests) -- E7 oracle state_5 migrations=61 vs source/occx-lib 64; thread_history 8 vs 11
+- #45 state migrations goldens -- E7 migration count drift 61 vs 64 (checksum stamp modelled)
+- #67 app-server protocol experimental derive -- E4 schema surface: oracle TS 748/JSON 318 vs source 851/335; occx lib names 849/849,335/335
+- #202 multi-agent tool by-name selection -- E1/E4 model catalog: source 15 slugs vs oracle 11; occx lib has new slugs, debug models unwired
+- #313 service tier request values -- catalog content drift (source 15 vs oracle 11 slugs)
+- #314 preset supports fast mode -- catalog content drift
+- #315 info supports service tier flex -- catalog content drift
+- #316 service tier for request -- catalog content drift
+- #317 filter by auth -- catalog content drift
+- #318 mark default picker visibility -- catalog content drift
+- #319 skill catalog layout grouped -- catalog content drift
+- #320 cost budget effective refresh -- catalog content drift
+- #321 usable window saturating -- catalog drift + older-helper wrap delta
+- #322 legacy base promotion -- catalog content drift
+- #323 preset of model info -- catalog content drift
+
+### Blocked-live
+
+- #15 python SDK generated types -- delta=pydantic version on oracle machine; needs host/live oracle not available in isolation
+- #28 SDK sample runner -- delta=network/login gates; spawn injected; needs host/live oracle not available in isolation
+- #32 generated-code formatting (prettier/ruff) -- delta=formatter versions on oracle machine; needs host/live oracle not available in isolation
+- #34 macOS ACL / Windows guard predicates -- delta=platform guards modelled on Linux; needs host/live oracle not available in isolation
+- #68 generated python SDK model_dump -- delta=pydantic version on oracle machine; needs host/live oracle not available in isolation
+- #169 seatbelt allows_grant + denial spellings -- delta=macOS-only upstream, modelled; needs host/live oracle not available in isolation
+- #300 absolutize normalize path -- delta=windows arm data; needs host/live oracle not available in isolation
+- #305 normalize system aliases -- delta=macos alias shape; needs host/live oracle not available in isolation
+- #324 image decoding verdict -- delta=host codec; needs host/live oracle not available in isolation
+- #325 idna ryu zstd ts number verdicts -- delta=version/byte deltas; needs host/live oracle not available in isolation
+
+### Per-entry verdicts (grouped by registry batch)
+
+#### codex_differential_scan_registry (44: consistent 12, drift 1, true 27, blocked 4)
+
+| # | surface | verdict | density | evidence |
+|---|---|---|---|---|
+| 0 | protocol serde wire types | true | 120 | E2/E3 config/read camelCase+26 keys vs oracle snake+106; rollout event variants not persisted |
+| 1 | approvals wire types | consistent | 0 | E5 module+upstream resolve; strings 26/32 fn 4/6; batch probe no contrary evidence |
+| 2 | permission profiles + intersection | true | 21 | explicit modelled/injected delta: Windows/glob enforcement modelled |
+| 3 | config types | true | 59 | E2 config/read shape (see #0) |
+| 4 | models + openai models | true | 90 | E3 request input 1 vs 4 items, tools 1 vs 9, no client_metadata/reasoning |
+| 5 | items | true | 57 | E3 missing item_0 metadata error item; message id absent in request |
+| 6 | history compaction + retained context | consistent | 0 | E5 module+upstream resolve; strings 10/34 fn 27/61; batch probe no contrary evidence |
+| 7 | rollout JSONL envelope | true | 103 | E3 rollout 5 lines/1093B vs oracle 14/35046B; no ordinal/world_state/turn_context/token_usage_record |
+| 8 | rollout listing/search/session index | true | 114 | E2 thread/list missing readStates; E7 no state sqlite |
+| 9 | rollout compression (zstd frames) | true | 28 | explicit modelled/injected delta: libzstd via zstd 0.13.3/zstd-safe 7.2.4; encoder byte-identity not claimed |
+| 10 | state sqlite schema + migrations | true | 95 | E7 occx creates no sqlite (oracle 6 dbs); lib selfcheck only |
+| 11 | state log db + telemetry shape | true | 112 | E7 no logs_2.sqlite created by occx binary |
+| 12 | app-server TS schema generation | true | 50 | E1 generate-ts unwired stub exit1 vs oracle 748 files |
+| 13 | app-server JSON schema generation | true | 50 | E1 generate-json-schema unwired stub vs oracle 318 files |
+| 14 | precomputed exports | true | 52 | E1 precomputed export path unwired (generate stub) |
+| 15 | python SDK generated types | blocked | 0 | delta=pydantic version on oracle machine; needs host/live oracle not available in isolation |
+| 16 | pydantic error wording + truncation | true | 10 | explicit modelled/injected delta: pydantic truncation modelled, not core-verified |
+| 17 | record codecs (generated) | consistent | 0 | E5 module+upstream resolve; strings 0/1 fn 0/0; batch probe no contrary evidence |
+| 18 | serde_json float rendering (Ryu) | true | 10 | known delta: literal table vs generated audit registered |
+| 19 | serde_json error positions | true | 10 | explicit modelled/injected delta: error column model not core-verified |
+| 20 | IDNA UTS46 + bidi + CONTEXTJ | true | 10 | explicit modelled/injected delta: mapping/NFC/joining 15.1.0, bidi/Mc 15.0.0-derived; pinned icu may be newer |
+| 21 | emoji data + RGI sequences | true | 10 | explicit modelled/injected delta: table Unicode 17.0 |
+| 22 | redact word-boundary tables | true | 10 | explicit modelled/injected delta: table Unicode 17.0 |
+| 23 | ECMA pattern semantics | consistent | 0 | E5 module+upstream resolve; strings 0/0 fn 0/0; batch probe no contrary evidence |
+| 24 | path URI / absolute path types | consistent | 0 | E5 module+upstream resolve; strings 230/457 fn 30/59; batch probe no contrary evidence |
+| 25 | shell environment + sanitized git url | consistent | 0 | E5 module+upstream resolve; strings 54/79 fn 6/8; batch probe no contrary evidence |
+| 26 | num format + budget units | consistent | 0 | E5 module+upstream resolve; strings 0/4 fn 3/3; batch probe no contrary evidence |
+| 27 | crate goldens (registered tests) | true | 10 | explicit modelled/injected delta: execution deferred by hard rule |
+| 28 | SDK sample runner | blocked | 0 | delta=network/login gates; spawn injected; needs host/live oracle not available in isolation |
+| 29 | COVER dictionary training | true | 10 | explicit modelled/injected delta: trainer byte-identity not claimed; tie-break contract in r17 optimal module |
+| 30 | zstd entropy table selection | true | 10 | explicit modelled/injected delta: cost model modelled; repeat mode added r17 |
+| 31 | zstd optimal parser (btopt/btultra) | true | 10 | explicit modelled/injected delta: candidate order + price refresh modelled |
+| 32 | generated-code formatting (prettier/ruff) | blocked | 0 | delta=formatter versions on oracle machine; needs host/live oracle not available in isolation |
+| 33 | sqlite quick-check + interrupt | consistent | 0 | E5 module+upstream resolve; strings 33/39 fn 23/28; batch probe no contrary evidence |
+| 34 | macOS ACL / Windows guard predicates | blocked | 0 | delta=platform guards modelled on Linux; needs host/live oracle not available in isolation |
+| 35 | sandbox projection input contract | true | 20 | explicit modelled/injected delta: bwrap/seatbelt rendering is sandbox track's |
+| 36 | experimental API surface | drift | 0 | E2 unknown-method list occx 200 = source 52baeae vs oracle 177 (+23 source-newer) |
+| 37 | archive codec | consistent | 0 | E5 module+upstream resolve; strings 0/0 fn 0/0; batch probe no contrary evidence |
+| 38 | ids (thread/session/response-item) | consistent | 0 | E5 module+upstream resolve; strings 6/10 fn 8/16; batch probe no contrary evidence |
+| 39 | realtime + request user input/permissions | true | 72 | E3 request_user_input absent from occx tools array (1 vs 9) |
+| 40 | guardian transcript + review format | consistent | 0 | E5 module+upstream resolve; strings 6/11 fn 2/2; batch probe no contrary evidence |
+| 41 | memory citation + version | consistent | 0 | E5 module+upstream resolve; strings 3/4 fn 0/1; batch probe no contrary evidence |
+| 42 | dynamic tools + plan tool + tool name | true | 56 | E3 tools array 1 vs 9 |
+| 43 | agent path / environment / capabilities | true | 55 | E5 occx module mapping is Codex_regexp_pydantic_interpreter (wrong-family module); fn 16/101 |
+
+#### codex_scan_registry_state_utils (28: consistent 11, drift 3, true 13, blocked 1)
+
+| # | surface | verdict | density | evidence |
+|---|---|---|---|---|
+| 44 | state crate goldens (267 tests) | drift | 0 | E7 oracle state_5 migrations=61 vs source/occx-lib 64; thread_history 8 vs 11 |
+| 45 | state migrations goldens | drift | 0 | E7 migration count drift 61 vs 64 (checksum stamp modelled) |
+| 46 | state memories/goals/logs runtime | true | 50 | E7 state runtime bodies not created/driven by occx binary (no sqlite); SQL bodies absent |
+| 47 | state thread sections/projects/read state | true | 50 | E7 thread sections/projects/read-state not in occx binary state; E2 readStates missing |
+| 48 | utils/path-uri goldens (98 tests) | true | 10 | explicit modelled/injected delta: url-crate IDNA host rewriting modelled (r5) |
+| 49 | utils/absolute-path goldens (35 tests) | true | 10 | explicit modelled/injected delta: 1 ignored test upstream |
+| 50 | utils/output-truncation live body | consistent | 0 | E5 module+upstream resolve; strings 4/8 fn 13/13; batch probe no contrary evidence |
+| 51 | utils/string truncation + approx tokens | consistent | 0 | E5 module+upstream resolve; strings 0/2 fn 7/7; batch probe no contrary evidence |
+| 52 | utils/string json helpers | consistent | 0 | E5 module+upstream resolve; strings 2/11 fn 3/3; batch probe no contrary evidence |
+| 53 | utils/string metric tag / uuid / markdown suffix | true | 11 | explicit modelled/injected delta: regex_lite leftmost match modelled by scanner |
+| 54 | utils/json-equality equivalent | true | 10 | explicit modelled/injected delta: depth-64 decline + repeated-key ambiguity |
+| 55 | utils/model-facing-id goldens (10 tests) | consistent | 0 | E5 module+upstream resolve; strings 0/0 fn 0/0; batch probe no contrary evidence |
+| 56 | secrets sanitizer + local store goldens (12 tests) | true | 10 | explicit modelled/injected delta: redact word table Unicode 17.0 (r15) |
+| 57 | truncation policy budgets | consistent | 0 | E5 module+upstream resolve; strings 230/457 fn 30/59; batch probe no contrary evidence |
+| 58 | mcp tool result truncation | true | 50 | E3 no mcp/dynamic tools in occx request |
+| 59 | error context budget | consistent | 0 | E5 module+upstream resolve; strings 0/0 fn 0/0; batch probe no contrary evidence |
+| 60 | combined protocol-track goldens (1,513 tests) | true | 10 | explicit modelled/injected delta: execution deferred by hard rule |
+| 61 | rollout recorder writer lock + ordinal | true | 50 | E3 rollout lines have no ordinal field |
+| 62 | rollout reverse scanner + seekable reader | consistent | 0 | E5 module+upstream resolve; strings 0/0 fn 0/0; batch probe no contrary evidence |
+| 63 | history guardian checkpoint envelope | consistent | 0 | E5 module+upstream resolve; strings 2/3 fn 0/0; batch probe no contrary evidence |
+| 64 | protocol parse_command + shell environment | consistent | 0 | E5 module+upstream resolve; strings 0/0 fn 0/0; batch probe no contrary evidence |
+| 65 | protocol network policy + request country | consistent | 0 | E5 module+upstream resolve; strings 0/0 fn 0/0; batch probe no contrary evidence |
+| 66 | protocol hooks + guardian transcript | consistent | 0 | E5 module+upstream resolve; strings 0/0 fn 0/0; batch probe no contrary evidence |
+| 67 | app-server protocol experimental derive | drift | 0 | E4 schema surface: oracle TS 748/JSON 318 vs source 851/335; occx lib names 849/849,335/335 |
+| 68 | generated python SDK model_dump | blocked | 0 | delta=pydantic version on oracle machine; needs host/live oracle not available in isolation |
+| 69 | zstd dictionary finalize + shrink | true | 10 | explicit modelled/injected delta: trainer byte-identity not claimed |
+| 70 | idna domain_to_ascii checked (bidi+contextj) | true | 10 | explicit modelled/injected delta: mapping/NFC/joining 15.1.0, bidi/Mc 15.0.0-derived |
+| 71 | serde strict derive edges | true | 10 | explicit modelled/injected delta: error columns modelled (r16) |
+
+#### codex_scan_registry_turn_metadata (26: consistent 17, drift 0, true 9, blocked 0)
+
+| # | surface | verdict | density | evidence |
+|---|---|---|---|---|
+| 72 | turn metadata extract dispatch + FORMAT tag | consistent | 0 | E5 module+upstream resolve; strings 0/1 fn 1/1; batch probe no contrary evidence |
+| 73 | turn metadata activity extractor | true | 10 | explicit modelled/injected delta: trim is ASCII-shape vs Unicode Pattern_White_Space |
+| 74 | turn metadata agents extractor + assignment preview | consistent | 0 | E5 module+upstream resolve; strings 5/6 fn 0/0; batch probe no contrary evidence |
+| 75 | turn metadata attachments/steer extractor | consistent | 0 | E5 module+upstream resolve; strings 1/2 fn 0/0; batch probe no contrary evidence |
+| 76 | turn metadata file edits patch budget + finish | consistent | 0 | E5 module+upstream resolve; strings 6/6 fn 2/2; batch probe no contrary evidence |
+| 77 | turn metadata generated image extractor | consistent | 0 | E5 module+upstream resolve; strings 3/4 fn 0/0; batch probe no contrary evidence |
+| 78 | turn metadata web search extractor | consistent | 0 | E5 module+upstream resolve; strings 4/4 fn 0/0; batch probe no contrary evidence |
+| 79 | turn metadata MCP collect + receipt unwrap | consistent | 0 | E5 module+upstream resolve; strings 59/60 fn 0/0; batch probe no contrary evidence |
+| 80 | turn metadata MCP display/requires-full-item | true | 10 | explicit modelled/injected delta: url crate parse modelled |
+| 81 | turn metadata MCP resources declared + legacy | true | 10 | explicit modelled/injected delta: url normalization modelled |
+| 82 | turn metadata provider credits | consistent | 0 | E5 module+upstream resolve; strings 59/60 fn 0/0; batch probe no contrary evidence |
+| 83 | turn metadata native dynamic cards | consistent | 0 | E5 module+upstream resolve; strings 29/29 fn 0/0; batch probe no contrary evidence |
+| 84 | turn metadata pages cards | consistent | 0 | E5 module+upstream resolve; strings 34/34 fn 0/0; batch probe no contrary evidence |
+| 85 | turn metadata drive card | true | 10 | explicit modelled/injected delta: url crate parse modelled |
+| 86 | turn metadata site + site schedule cards | true | 10 | explicit modelled/injected delta: chrono RFC3339 modelled |
+| 87 | turn metadata browser/computer-use card | consistent | 0 | E5 module+upstream resolve; strings 85/85 fn 0/0; batch probe no contrary evidence |
+| 88 | turn metadata record/card wire shapes | consistent | 0 | E5 module+upstream resolve; strings 11/18 fn 0/0; batch probe no contrary evidence |
+| 89 | turn metadata list params/entry/page shapes | true | 10 | explicit modelled/injected delta: paging body is app-server track's |
+| 90 | extractor golden suites (mcp/activity/agents/attachments/images/extraction) | true | 10 | explicit modelled/injected delta: execution deferred by hard rule |
+| 91 | thread_data SessionSource/ThreadSource/history-mode conversions | consistent | 0 | E5 module+upstream resolve; strings 19/27 fn 1/1; batch probe no contrary evidence |
+| 92 | thread_data Thread compat decoder | true | 10 | explicit modelled/injected delta: turns decode delegated |
+| 93 | thread_data Turn/TurnError + misalignment redaction | consistent | 0 | E5 module+upstream resolve; strings 19/27 fn 1/1; batch probe no contrary evidence |
+| 94 | realtime history params/response contract | true | 10 | known delta: projection read path is app-server/state tracks' |
+| 95 | mappers v1 exec-one-off to v2 command/exec | consistent | 0 | E5 module+upstream resolve; strings 0/0 fn 0/0; batch probe no contrary evidence |
+| 96 | serde helpers empty-path/double-option/nullable schema | consistent | 0 | E5 module+upstream resolve; strings 0/0 fn 4/4; batch probe no contrary evidence |
+| 97 | rollout image reference token gate | consistent | 0 | E5 module+upstream resolve; strings 7/9 fn 4/6; batch probe no contrary evidence |
+
+#### codex_scan_registry_auth_rollout (28: consistent 23, drift 0, true 5, blocked 0)
+
+| # | surface | verdict | density | evidence |
+|---|---|---|---|---|
+| 98 | auth mode wire + backend predicates | true | 52 | E1 login status unwired stub vs oracle 'Not logged in' exit1 |
+| 99 | auth plan from_raw_value aliases + case folding | consistent | 0 | E5 module+upstream resolve; strings 47/54 fn 6/7; batch probe no contrary evidence |
+| 100 | auth plan serde untagged case sensitivity | consistent | 0 | E5 module+upstream resolve; strings 47/54 fn 6/7; batch probe no contrary evidence |
+| 101 | known plan display names | consistent | 0 | E5 module+upstream resolve; strings 47/54 fn 6/7; batch probe no contrary evidence |
+| 102 | account plan family predicates | consistent | 0 | E5 module+upstream resolve; strings 12/31 fn 0/6; batch probe no contrary evidence |
+| 103 | account plan serde other + no aliases | consistent | 0 | E5 module+upstream resolve; strings 12/31 fn 0/6; batch probe no contrary evidence |
+| 104 | auth-to-account plan conversion | consistent | 0 | E5 module+upstream resolve; strings 12/31 fn 0/6; batch probe no contrary evidence |
+| 105 | refresh token failed error display | consistent | 0 | E5 module+upstream resolve; strings 47/54 fn 6/7; batch probe no contrary evidence |
+| 106 | legacy user message flatten + rebased elements | consistent | 0 | E5 module+upstream resolve; strings 21/133 fn 23/30; batch probe no contrary evidence |
+| 107 | legacy agent message parts vs moderation | consistent | 0 | E5 module+upstream resolve; strings 0/0 fn 2/7; batch probe no contrary evidence |
+| 108 | legacy reasoning summary/raw gating | consistent | 0 | E5 module+upstream resolve; strings 0/0 fn 2/7; batch probe no contrary evidence |
+| 109 | legacy command begin/end + in-progress decline | true | 20 | explicit modelled/injected delta: duration wire shape modelled |
+| 110 | legacy dynamic tool request/response | true | 20 | explicit modelled/injected delta: duration wire shape modelled |
+| 111 | legacy collab begin/end matrix | consistent | 0 | E5 module+upstream resolve; strings 0/0 fn 2/7; batch probe no contrary evidence |
+| 112 | legacy file change + mcp begin/end declines | consistent | 0 | E5 module+upstream resolve; strings 0/0 fn 2/7; batch probe no contrary evidence |
+| 113 | legacy turn item + lifecycle dispatch | consistent | 0 | E5 module+upstream resolve; strings 0/0 fn 2/7; batch probe no contrary evidence |
+| 114 | legacy web search/image view/image generation/review | consistent | 0 | E5 module+upstream resolve; strings 0/0 fn 2/7; batch probe no contrary evidence |
+| 115 | rollout policy response item gates | consistent | 0 | E5 module+upstream resolve; strings 5/6 fn 5/5; batch probe no contrary evidence |
+| 116 | rollout policy event durable/legacy/transient sets | consistent | 0 | E5 module+upstream resolve; strings 5/6 fn 5/5; batch probe no contrary evidence |
+| 117 | rollout policy item-completed legacy keep set | true | 10 | explicit modelled/injected delta: extension sleep shape modelled |
+| 118 | rollout policy paginated command output truncation | consistent | 0 | E5 module+upstream resolve; strings 5/6 fn 5/5; batch probe no contrary evidence |
+| 119 | rollout policy mcp arguments projection | consistent | 0 | E5 module+upstream resolve; strings 5/6 fn 5/5; batch probe no contrary evidence |
+| 120 | rollout policy mcp result/error truncation | consistent | 0 | E5 module+upstream resolve; strings 5/6 fn 5/5; batch probe no contrary evidence |
+| 121 | rollout policy envelope filter | consistent | 0 | E5 module+upstream resolve; strings 5/6 fn 5/5; batch probe no contrary evidence |
+| 122 | history heartbeat origin classification | consistent | 0 | E5 module+upstream resolve; strings 9/10 fn 3/4; batch probe no contrary evidence |
+| 123 | history heartbeat envelope parse bounds | consistent | 0 | E5 module+upstream resolve; strings 9/10 fn 3/4; batch probe no contrary evidence |
+| 124 | history compaction checkpoint latest/usable/compatible | consistent | 0 | E5 module+upstream resolve; strings 0/1 fn 4/4; batch probe no contrary evidence |
+| 125 | round20 golden suites registration | true | 50 | registry module field resolves to no occx module; execution deferred |
+
+#### codex_scan_registry_item_projection (33: consistent 10, drift 0, true 23, blocked 0)
+
+| # | surface | verdict | density | evidence |
+|---|---|---|---|---|
+| 126 | command presentation redaction + shlex join | true | 10 | explicit modelled/injected delta: shlex quoting modelled |
+| 127 | command actions path-uri projection | true | 10 | explicit modelled/injected delta: PathUri join modelled lexically |
+| 128 | file change builders + patch conversion sort | true | 10 | explicit modelled/injected delta: pathUri qualification modelled |
+| 129 | command execution begin/end builders | consistent | 0 | E5 module+upstream resolve; strings 2/4 fn 15/15; batch probe no contrary evidence |
+| 130 | guardian item synthesis declines | true | 10 | explicit modelled/injected delta: execve parse_command classifier modelled |
+| 131 | guardian review notification started/completed | consistent | 0 | E5 module+upstream resolve; strings 2/4 fn 15/15; batch probe no contrary evidence |
+| 132 | file update change display paths/label/diff body | true | 10 | explicit modelled/injected delta: environment URI rendering modelled |
+| 133 | event mapping dynamic + collab arms | true | 61 | E2 app-server mapping surface: model/list empty, config/read shape |
+| 134 | event mapping delta arms | true | 61 | E2 delta/notification surface: remoteControl/status/changed absent |
+| 135 | event mapping item started/completed | true | 61 | E2 item started/completed notifications absent in stdio probe |
+| 136 | event mapping exec/patch/mcp/terminal arms | true | 21 | explicit modelled/injected delta: utf8-lossy modelled |
+| 137 | event mapping unsupported event unreachable | true | 21 | explicit modelled/injected delta: exception vs panic modelled |
+| 138 | thread item payload from turn item | true | 56 | E2 thread item payload via thread/list readStates absent |
+| 139 | rollout list cursor parse/serialize | true | 20 | explicit modelled/injected delta: offset normalization modelled |
+| 140 | rollout list anchor skip semantics | consistent | 0 | E5 module+upstream resolve; strings 10/31 fn 18/22; batch probe no contrary evidence |
+| 141 | rollout list filesystem cursor sort keys | consistent | 0 | E5 module+upstream resolve; strings 10/31 fn 18/22; batch probe no contrary evidence |
+| 142 | rollout list cwd/provider/source filters | true | 20 | explicit modelled/injected delta: path normalization modelled POSIX |
+| 143 | rollout list head summary scan | consistent | 0 | E5 module+upstream resolve; strings 10/31 fn 18/22; batch probe no contrary evidence |
+| 144 | rollout list build item gate + head projection | consistent | 0 | E5 module+upstream resolve; strings 10/31 fn 18/22; batch probe no contrary evidence |
+| 145 | rollout list session meta head errors | consistent | 0 | E5 module+upstream resolve; strings 10/31 fn 18/22; batch probe no contrary evidence |
+| 146 | rollout list traverse pagination + scan cap | true | 20 | explicit modelled/injected delta: fs traversal injected |
+| 147 | rollout list find path decision flow | true | 20 | explicit modelled/injected delta: db/fs/search injected |
+| 148 | rollout list filename selection + date parts | consistent | 0 | E5 module+upstream resolve; strings 10/31 fn 18/22; batch probe no contrary evidence |
+| 149 | live projection observe delta accumulation | true | 50 | E2 live projection notifications absent (remoteControl/status/changed) |
+| 150 | live projection retention + eviction | true | 50 | E2 live projection retention not observable in binary |
+| 151 | live projection command output cap | true | 50 | E2 live projection cap not observable in binary |
+| 152 | turn items view summary projection | true | 10 | explicit modelled/injected delta: kind is_prompt set modelled |
+| 153 | thread history projection per line | consistent | 0 | E5 module+upstream resolve; strings 0/1 fn 1/1; batch probe no contrary evidence |
+| 154 | mappers exec one-off params | consistent | 0 | E5 module+upstream resolve; strings 0/0 fn 0/0; batch probe no contrary evidence |
+| 155 | error constructors + debug/downcast/kind | true | 18 | explicit modelled/injected delta: debug rendering modelled |
+| 156 | retained saved retention + source identity | true | 35 | explicit modelled/injected delta: ptr identity modelled |
+| 157 | image dimensions + externalize/hydrate plans | true | 12 | explicit modelled/injected delta: store IO injected |
+| 158 | permissions materialize path-uris guard | true | 20 | explicit modelled/injected delta: home-relative detection modelled |
+
+#### codex_scan_registry_prompts_state (29: consistent 22, drift 0, true 6, blocked 1)
+
+| # | surface | verdict | density | evidence |
+|---|---|---|---|---|
+| 159 | filename-norm standing scan | consistent | 0 | E4 filename scan clean (extractors=semantic, substring false hit) |
+| 160 | sqlite config constructors + runtime db paths | true | 60 | E7 runtime db paths not created by occx binary |
+| 161 | sqlite validate_log_dir conflicts | consistent | 0 | E5 module+upstream resolve; strings 33/39 fn 23/28; batch probe no contrary evidence |
+| 162 | sqlite pool open plans | true | 60 | E7 no sqlite pools opened by occx binary |
+| 163 | db telemetry record bodies | consistent | 0 | E5 module+upstream resolve; strings 32/35 fn 9/9; batch probe no contrary evidence |
+| 164 | db telemetry error classification | consistent | 0 | E5 module+upstream resolve; strings 32/35 fn 9/9; batch probe no contrary evidence |
+| 165 | process db telemetry install-once | consistent | 0 | E5 module+upstream resolve; strings 32/35 fn 9/9; batch probe no contrary evidence |
+| 166 | rollout images standalone entry plans | true | 59 | E5 SQL bodies absent (0/14 strings); standalone plans only |
+| 167 | protected link paths symlink chains | true | 10 | explicit modelled/injected delta: fs probes injected |
+| 168 | metadata link paths + resolve denied path | true | 10 | explicit modelled/injected delta: fs probes injected |
+| 169 | seatbelt allows_grant + denial spellings | blocked | 0 | delta=macOS-only upstream, modelled; needs host/live oracle not available in isolation |
+| 170 | ambient metadata protection fallback | true | 10 | explicit modelled/injected delta: fs probes injected |
+| 171 | executor context path validation | consistent | 0 | E5 module+upstream resolve; strings 2/7 fn 8/8; batch probe no contrary evidence |
+| 172 | unreadable roots with context | consistent | 0 | E5 module+upstream resolve; strings 2/7 fn 8/8; batch probe no contrary evidence |
+| 173 | approved command entries | consistent | 0 | E5 module+upstream resolve; strings 2/7 fn 8/8; batch probe no contrary evidence |
+| 174 | path access matcher precedence | consistent | 0 | E5 module+upstream resolve; strings 1/1 fn 7/7; batch probe no contrary evidence |
+| 175 | metadata write denial + allows reopening | consistent | 0 | E5 module+upstream resolve; strings 1/1 fn 7/7; batch probe no contrary evidence |
+| 176 | prompts templates verbatim | consistent | 0 | E5 module+upstream resolve; strings 0/0 fn 0/0; batch probe no contrary evidence |
+| 177 | resolved model messages accessors | consistent | 0 | E5 module+upstream resolve; strings 0/4 fn 36/36; batch probe no contrary evidence |
+| 178 | description prefix budget validation | consistent | 0 | E5 module+upstream resolve; strings 0/4 fn 36/36; batch probe no contrary evidence |
+| 179 | guardian policy/classifier composition | consistent | 0 | E5 module+upstream resolve; strings 6/12 fn 2/2; batch probe no contrary evidence |
+| 180 | guardian rejection rendering | consistent | 0 | E5 module+upstream resolve; strings 6/12 fn 2/2; batch probe no contrary evidence |
+| 181 | realtime backend prompt preparation | consistent | 0 | E5 module+upstream resolve; strings 2/10 fn 1/1; batch probe no contrary evidence |
+| 182 | review request resolution | consistent | 0 | E5 module+upstream resolve; strings 10/20 fn 3/3; batch probe no contrary evidence |
+| 183 | without update-plan instructions | consistent | 0 | E5 module+upstream resolve; strings 10/11 fn 1/1; batch probe no contrary evidence |
+| 184 | executed tool call metadata bytes | consistent | 0 | E5 module+upstream resolve; strings 18/22 fn 32/36; batch probe no contrary evidence |
+| 185 | bound executed tool calls shedding | consistent | 0 | E5 module+upstream resolve; strings 18/22 fn 32/36; batch probe no contrary evidence |
+| 186 | tool result sources/body bounds | consistent | 0 | E5 module+upstream resolve; strings 18/22 fn 32/36; batch probe no contrary evidence |
+| 187 | mcp content block projection | consistent | 0 | E5 module+upstream resolve; strings 12/13 fn 2/2; batch probe no contrary evidence |
+
+#### codex_scan_registry_message_families (28: consistent 23, drift 1, true 4, blocked 0)
+
+| # | surface | verdict | density | evidence |
+|---|---|---|---|---|
+| 188 | filename-norm standing scan | consistent | 0 | E4 filename scan clean (extractors=semantic, substring false hit) |
+| 189 | apps usage instructions bound | consistent | 0 | E5 module+upstream resolve; strings 0/0 fn 0/0; batch probe no contrary evidence |
+| 190 | collaboration mode resolution + templates | consistent | 0 | E5 module+upstream resolve; strings 0/0 fn 1/1; batch probe no contrary evidence |
+| 191 | auto-review family resolution | consistent | 0 | E5 module+upstream resolve; strings 0/12 fn 2/2; batch probe no contrary evidence |
+| 192 | guardian classifier family selection | consistent | 0 | E5 module+upstream resolve; strings 0/12 fn 2/2; batch probe no contrary evidence |
+| 193 | incremental tool messages bounds | consistent | 0 | E5 module+upstream resolve; strings 7/8 fn 1/1; batch probe no contrary evidence |
+| 194 | plugin generic wording validation | consistent | 0 | E5 module+upstream resolve; strings 16/19 fn 3/3; batch probe no contrary evidence |
+| 195 | plugin selected templates validation | consistent | 0 | E5 module+upstream resolve; strings 16/19 fn 3/3; batch probe no contrary evidence |
+| 196 | plugin recommendations intro | consistent | 0 | E5 module+upstream resolve; strings 16/19 fn 3/3; batch probe no contrary evidence |
+| 197 | multi-agent role/mode resolution | consistent | 0 | E5 module+upstream resolve; strings 0/0 fn 2/2; batch probe no contrary evidence |
+| 198 | multi-agent for-roles V3 gating | consistent | 0 | E5 module+upstream resolve; strings 0/0 fn 2/2; batch probe no contrary evidence |
+| 199 | approval family resolution | consistent | 0 | E5 module+upstream resolve; strings 3/10 fn 1/1; batch probe no contrary evidence |
+| 200 | permission family resolution | consistent | 0 | E5 module+upstream resolve; strings 3/10 fn 1/1; batch probe no contrary evidence |
+| 201 | tool family selectors | consistent | 0 | E5 module+upstream resolve; strings 0/4 fn 36/36; batch probe no contrary evidence |
+| 202 | multi-agent tool by-name selection | drift | 0 | E1/E4 model catalog: source 15 slugs vs oracle 11; occx lib has new slugs, debug models unwired |
+| 203 | description prefix budget over maps | true | 10 | explicit modelled/injected delta: unicode trim modelled |
+| 204 | permissions path byte budget | consistent | 0 | E5 module+upstream resolve; strings 15/28 fn 4/4; batch probe no contrary evidence |
+| 205 | permissions suppressed roots budget refund | consistent | 0 | E5 module+upstream resolve; strings 15/28 fn 4/4; batch probe no contrary evidence |
+| 206 | permissions sandbox section rendering | true | 11 | explicit modelled/injected delta: template parse modelled |
+| 207 | permissions approval section selection | consistent | 0 | E5 module+upstream resolve; strings 15/28 fn 4/4; batch probe no contrary evidence |
+| 208 | permissions full-access never special case | consistent | 0 | E5 module+upstream resolve; strings 15/28 fn 4/4; batch probe no contrary evidence |
+| 209 | permissions catalog prefixes alongside approval | consistent | 0 | E5 module+upstream resolve; strings 15/28 fn 4/4; batch probe no contrary evidence |
+| 210 | granular approval categories | consistent | 0 | E5 module+upstream resolve; strings 15/28 fn 4/4; batch probe no contrary evidence |
+| 211 | approved prefixes formatting limits | true | 43 | explicit modelled/injected delta: json quoting modelled |
+| 212 | bounded heading validation | true | 10 | explicit modelled/injected delta: unicode control modelled |
+| 213 | writable roots sentence rendering | consistent | 0 | E5 module+upstream resolve; strings 1/4 fn 0/0; batch probe no contrary evidence |
+| 214 | denied reads presentation bounds | consistent | 0 | E5 module+upstream resolve; strings 1/6 fn 0/0; batch probe no contrary evidence |
+| 215 | multi-agent composed role body + markers | consistent | 0 | E5 module+upstream resolve; strings 7/11 fn 4/6; batch probe no contrary evidence |
+
+#### codex_scan_registry_policy_records (37: consistent 21, drift 0, true 16, blocked 0)
+
+| # | surface | verdict | density | evidence |
+|---|---|---|---|---|
+| 216 | filename-norm standing scan | consistent | 0 | E4 filename scan clean (extractors=semantic, substring false hit) |
+| 217 | sandbox permissions predicates | consistent | 0 | E5 module+upstream resolve; strings 140/273 fn 75/85; batch probe no contrary evidence |
+| 218 | entry legacy writable path | consistent | 0 | E5 module+upstream resolve; strings 20/44 fn 70/74; batch probe no contrary evidence |
+| 219 | grants root write entry form | true | 20 | explicit modelled/injected delta: same-target modelled |
+| 220 | denied restrictions convention | consistent | 0 | E5 module+upstream resolve; strings 20/44 fn 70/74; batch probe no contrary evidence |
+| 221 | full disk write narrowing | consistent | 0 | E5 module+upstream resolve; strings 20/44 fn 70/74; batch probe no contrary evidence |
+| 222 | workspace write template | consistent | 0 | E5 module+upstream resolve; strings 20/44 fn 70/74; batch probe no contrary evidence |
+| 223 | workspace write metadata carveouts | true | 20 | explicit modelled/injected delta: fs probe injected |
+| 224 | preserve deny restrictions | consistent | 0 | E5 module+upstream resolve; strings 20/44 fn 70/74; batch probe no contrary evidence |
+| 225 | read deny matcher constructors | true | 20 | explicit modelled/injected delta: glob modelled |
+| 226 | local read write matchers | consistent | 0 | E5 module+upstream resolve; strings 20/44 fn 70/74; batch probe no contrary evidence |
+| 227 | additional roots widening | consistent | 0 | E5 module+upstream resolve; strings 20/44 fn 70/74; batch probe no contrary evidence |
+| 228 | legacy policy projection | consistent | 0 | E5 module+upstream resolve; strings 20/44 fn 70/74; batch probe no contrary evidence |
+| 229 | semantic equivalence signature | true | 20 | explicit modelled/injected delta: enforcement modelled |
+| 230 | direct runtime enforcement need | true | 20 | explicit modelled/injected delta: fs probe injected |
+| 231 | profile intersect read only | consistent | 0 | E5 module+upstream resolve; strings 140/273 fn 75/85; batch probe no contrary evidence |
+| 232 | profile legacy label template | consistent | 0 | E5 module+upstream resolve; strings 140/273 fn 75/85; batch probe no contrary evidence |
+| 233 | compatibility sandbox policy | true | 20 | explicit modelled/injected delta: temp grants modelled |
+| 234 | profile snapshot binding | consistent | 0 | E5 module+upstream resolve; strings 0/1 fn 5/8; batch probe no contrary evidence |
+| 235 | response item audio projection | consistent | 0 | E5 module+upstream resolve; strings 140/273 fn 75/85; batch probe no contrary evidence |
+| 236 | response item encrypted clearing | consistent | 0 | E5 module+upstream resolve; strings 140/273 fn 75/85; batch probe no contrary evidence |
+| 237 | response item identity | consistent | 0 | E5 module+upstream resolve; strings 140/273 fn 75/85; batch probe no contrary evidence |
+| 238 | passthrough clearing collapse | consistent | 0 | E5 module+upstream resolve; strings 140/273 fn 75/85; batch probe no contrary evidence |
+| 239 | create time stamping | consistent | 0 | E5 module+upstream resolve; strings 140/273 fn 75/85; batch probe no contrary evidence |
+| 240 | media label tags | consistent | 0 | E5 module+upstream resolve; strings 140/273 fn 75/85; batch probe no contrary evidence |
+| 241 | local image content items | true | 43 | explicit modelled/injected delta: decoder injected |
+| 242 | call tool result payload | consistent | 0 | E5 module+upstream resolve; strings 140/273 fn 75/85; batch probe no contrary evidence |
+| 243 | project cursor and list query | true | 63 | E5 SQL query bodies absent (7/58 strings) |
+| 244 | project mutation decisions | true | 63 | E5 SQL mutation bodies absent |
+| 245 | queue reorder and caps | true | 59 | E5 queue SQL absent (0/12 strings) |
+| 246 | attachment validation cursors | true | 63 | E5 attachment SQL/fns absent (3/34, fn 0/5) |
+| 247 | section ordering arithmetic | true | 59 | E5 section SQL absent (0/18, fn 0/4) |
+| 248 | read state publish cas | true | 56 | E5 read-state CAS body absent (fn 0/3); E2 readStates missing |
+| 249 | remote enrollment upsert | true | 61 | E5 remote enrollment SQL absent (3/35, fn 0/4) |
+| 250 | rollout migration frontier | true | 60 | E5 migration frontier fns absent (fn 0/5) |
+| 251 | external import history records | consistent | 0 | E5 module+upstream resolve; strings 5/7 fn 1/3; batch probe no contrary evidence |
+| 252 | guardian feedback retention | true | 54 | E5 guardian feedback SQL absent (0/6) |
+
+#### codex_scan_registry_thread_workers (39: consistent 24, drift 0, true 15, blocked 0)
+
+| # | surface | verdict | density | evidence |
+|---|---|---|---|---|
+| 253 | filename-norm standing scan | consistent | 0 | E4 filename scan clean (extractors=semantic, substring false hit) |
+| 254 | build turns from rollout items | true | 10 | explicit modelled/injected delta: uuid injected |
+| 255 | builder snapshots positions | consistent | 0 | E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence |
+| 256 | change set accumulator | consistent | 0 | E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence |
+| 257 | collect changes item times | consistent | 0 | E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence |
+| 258 | user message turn routing | consistent | 0 | E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence |
+| 259 | agent message moderation id | consistent | 0 | E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence |
+| 260 | reasoning append merging | consistent | 0 | E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence |
+| 261 | materialized lifecycle gating | consistent | 0 | E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence |
+| 262 | legacy item times idless | consistent | 0 | E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence |
+| 263 | web search begin end | consistent | 0 | E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence |
+| 264 | exec command turn routing | consistent | 0 | E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence |
+| 265 | guardian assessment status | consistent | 0 | E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence |
+| 266 | patch and approval routing | consistent | 0 | E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence |
+| 267 | dynamic tool call lifecycle | consistent | 0 | E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence |
+| 268 | mcp tool call lifecycle | consistent | 0 | E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence |
+| 269 | image generation lifecycle | consistent | 0 | E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence |
+| 270 | collab spawn interaction | consistent | 0 | E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence |
+| 271 | collab wait terminal guard | consistent | 0 | E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence |
+| 272 | collab close resume activity | consistent | 0 | E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence |
+| 273 | review mode upsert | consistent | 0 | E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence |
+| 274 | error turn status gate | consistent | 0 | E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence |
+| 275 | turn aborted complete matching | consistent | 0 | E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence |
+| 276 | thread rollback renumber | consistent | 0 | E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence |
+| 277 | hook prompt response item | true | 17 | explicit modelled/injected delta: new id injected |
+| 278 | turn item index threshold | consistent | 0 | E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence |
+| 279 | goal replace insert budget | true | 59 | E5 goal SQL bodies absent (2/72 strings) |
+| 280 | goal update arms | true | 59 | E5 goal SQL bodies absent (2/72) |
+| 281 | goal accounting modes | true | 59 | E5 goal SQL bodies absent (2/72) |
+| 282 | goal deferral snapshot | true | 59 | E5 goal SQL bodies absent (2/72) |
+| 283 | log insert prune partitions | true | 66 | E5 log SQL bodies absent (7/133); E7 no logs db |
+| 284 | log query filters | true | 66 | E5 log query SQL absent (7/133) |
+| 285 | feedback logs assembly | true | 66 | E5 feedback log SQL absent (7/133) |
+| 286 | thread paginated promotion | true | 114 | E5 thread SQL bodies largely absent (23/290, fn 17/39) |
+| 287 | spawn edge graph queries | true | 114 | E5 spawn-edge SQL absent |
+| 288 | thread upsert conflict arms | true | 114 | E5 thread upsert SQL absent |
+| 289 | thread timestamp allocation | true | 114 | E5 thread timestamp SQL absent |
+| 290 | thread delete strict order | true | 114 | E5 thread delete SQL absent |
+| 291 | memory startup claim scan | true | 70 | E5 memory claim SQL absent (14/396) |
+
+#### codex_scan_registry_census_precision (34: consistent 9, drift 11, true 10, blocked 4)
+
+| # | surface | verdict | density | evidence |
+|---|---|---|---|---|
+| 292 | filename-norm standing scan | consistent | 0 | E4 filename scan clean (extractors=semantic, substring false hit) |
+| 293 | owning crate census counts | true | 50 | E5 registry count mismatch: 326 entries vs claimed 325 (policy_records 37 vs 36) |
+| 294 | residual verdict classification | true | 50 | E5 residual classification had all verdicts not-run before this pass |
+| 295 | io error kind naming | consistent | 0 | E5 module+upstream resolve; strings 0/0 fn 0/0; batch probe no contrary evidence |
+| 296 | metadata facts symlink dir file | consistent | 0 | E5 module+upstream resolve; strings 0/0 fn 0/0; batch probe no contrary evidence |
+| 297 | try exists eloop drop | true | 20 | explicit modelled/injected delta: linux arm |
+| 298 | prepare mounts exists filter | true | 100 | E5 host FS facts behind injected probes (16/158 strings); wiring #311 |
+| 299 | read to string utf8 gate | consistent | 0 | E5 module+upstream resolve; strings 0/0 fn 0/0; batch probe no contrary evidence |
+| 300 | absolutize normalize path | blocked | 0 | delta=windows arm data; needs host/live oracle not available in isolation |
+| 301 | maybe expand home directory | consistent | 0 | E5 module+upstream resolve; strings 0/0 fn 0/0; batch probe no contrary evidence |
+| 302 | from absolute path checked | consistent | 0 | E5 module+upstream resolve; strings 0/0 fn 0/0; batch probe no contrary evidence |
+| 303 | canonicalize preserving symlinks | true | 10 | explicit modelled/injected delta: round-14 helper delta |
+| 304 | canonicalize existing preserving | consistent | 0 | E5 module+upstream resolve; strings 0/0 fn 0/0; batch probe no contrary evidence |
+| 305 | normalize system aliases | blocked | 0 | delta=macos alias shape; needs host/live oracle not available in isolation |
+| 306 | normalize effective absolute path | consistent | 0 | E5 module+upstream resolve; strings 20/44 fn 70/74; batch probe no contrary evidence |
+| 307 | tmpdir slash tmp special facts | true | 60 | explicit modelled/injected delta: env injected |
+| 308 | gitdir pointer host facts | true | 60 | explicit modelled/injected delta: log wording |
+| 309 | default read only subpaths host | true | 100 | E5 host FS facts behind injected probes; wiring #311 |
+| 310 | ambient nested project facts | true | 100 | E5 host FS facts behind injected probes; wiring #311 |
+| 311 | host probe wiring | true | 50 | E5 host probe wiring explicitly not wired |
+| 312 | missing prefix physical path host | consistent | 0 | E5 module+upstream resolve; strings 2/7 fn 4/4; batch probe no contrary evidence |
+| 313 | service tier request values | drift | 0 | catalog content drift (source 15 vs oracle 11 slugs) |
+| 314 | preset supports fast mode | drift | 0 | catalog content drift |
+| 315 | info supports service tier flex | drift | 0 | catalog content drift |
+| 316 | service tier for request | drift | 0 | catalog content drift |
+| 317 | filter by auth | drift | 0 | catalog content drift |
+| 318 | mark default picker visibility | drift | 0 | catalog content drift |
+| 319 | skill catalog layout grouped | drift | 0 | catalog content drift |
+| 320 | cost budget effective refresh | drift | 0 | catalog content drift |
+| 321 | usable window saturating | drift | 0 | catalog drift + older-helper wrap delta |
+| 322 | legacy base promotion | drift | 0 | catalog content drift |
+| 323 | preset of model info | drift | 0 | catalog content drift |
+| 324 | image decoding verdict | blocked | 0 | delta=host codec; needs host/live oracle not available in isolation |
+| 325 | idna ryu zstd ts number verdicts | blocked | 0 | delta=version/byte deltas; needs host/live oracle not available in isolation |

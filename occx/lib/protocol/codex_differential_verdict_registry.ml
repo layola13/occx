@@ -1,0 +1,399 @@
+(* Differential loop first pass verdict registry, T2 protocol
+   (2026-12-23, head 34a5b8f7). Registration only: no semantic
+   code changed, true diffs recorded not fixed.
+
+   Scope: every entry in the ten scan-registry modules
+   (326 entries; COVERAGE claimed 325 -- policy_records has
+   37 entries vs 36 claimed, filename-norm standing scan is
+   registered 5 times). Oracle: codex-cli 0.164.0-alpha.9
+   (/opt/hatch-image/bin/codex); source baseline 52baeae
+   (~/workspace/codex); occx binary
+   _build/default/occx/bin/main.exe (not rebuilt). Isolated
+   CODEX_HOME=~/workspace/occx-scan-home/protocol, mock
+   ports 18201 (oracle) / 18202 (occx). No real login, no
+   credentials beyond a dummy mock env key.
+
+   Evidence codes: E1 oracle/occx binary probes (version,
+   features list, login status, debug models/prompt-input,
+   generate-ts/json-schema, oracle captures 3 exact /
+   66 registered / 0 fail); E2 app-server stdio
+   initialize/thread-list/model-list/unknown-method/
+   config-read; E3 mock SSE exec --json (request capture,
+   stdout JSONL, rollout); E4 golden bytes (TS 851 / JSON
+   335 schema files, templates 20/20 head-verbatim,
+   filename-norm scan); E5 source static compare
+   (upstream string/pub-fn presence in occx protocol lib,
+   module resolution; same-basename upstream files can
+   over-include, so E5 alone never decides); E6 protocol
+   selfcheck exe 58 checks pass; E7 state compare
+   (oracle 6 sqlite dbs vs occx none, rollout lines).
+
+   Verdict rule (CONTRACT section 7): Consistent = occx
+   matches source and no probe contradicts; Version_drift
+   = occx follows source 52baeae, oracle 0.164.0-alpha.9
+   differs; True_diff = occx differs from both (unwired
+   binary surface, modelled/injected approximation,
+   missing SQL/wire bodies, probe mismatch);
+   Blocked_live = needs real auth/backend, macOS/Windows
+   host, or unpinned host codec/formatter/pydantic.
+   Density ranks true diffs: probe impact + missing
+   upstream strings/pub-fns (capped). *)
+
+type verdict = Consistent | Version_drift | True_diff | Blocked_live
+
+let verdict_name = function
+  | Consistent -> "consistent"
+  | Version_drift -> "version-drift"
+  | True_diff -> "true-diff"
+  | Blocked_live -> "blocked-live"
+
+type verdict_entry = {
+  ve_index : int; ve_name : string; ve_registry : string;
+  ve_verdict : verdict; ve_density : int; ve_evidence : string;
+}
+
+let v index name registry verdict density evidence : verdict_entry =
+  { ve_index = index; ve_name = name; ve_registry = registry;
+    ve_verdict = verdict; ve_density = density;
+    ve_evidence = evidence }
+
+let verdict_registry : verdict_entry list =
+  [
+    v 0 "protocol serde wire types" "codex_differential_scan_registry" True_diff 120 "E2/E3 config/read camelCase+26 keys vs oracle snake+106; rollout event variants not persisted";
+    v 1 "approvals wire types" "codex_differential_scan_registry" Consistent 0 "E5 module+upstream resolve; strings 26/32 fn 4/6; batch probe no contrary evidence";
+    v 2 "permission profiles + intersection" "codex_differential_scan_registry" True_diff 21 "explicit modelled/injected delta: Windows/glob enforcement modelled";
+    v 3 "config types" "codex_differential_scan_registry" True_diff 59 "E2 config/read shape (see #0)";
+    v 4 "models + openai models" "codex_differential_scan_registry" True_diff 90 "E3 request input 1 vs 4 items, tools 1 vs 9, no client_metadata/reasoning";
+    v 5 "items" "codex_differential_scan_registry" True_diff 57 "E3 missing item_0 metadata error item; message id absent in request";
+    v 6 "history compaction + retained context" "codex_differential_scan_registry" Consistent 0 "E5 module+upstream resolve; strings 10/34 fn 27/61; batch probe no contrary evidence";
+    v 7 "rollout JSONL envelope" "codex_differential_scan_registry" True_diff 103 "E3 rollout 5 lines/1093B vs oracle 14/35046B; no ordinal/world_state/turn_context/token_usage_record";
+    v 8 "rollout listing/search/session index" "codex_differential_scan_registry" True_diff 114 "E2 thread/list missing readStates; E7 no state sqlite";
+    v 9 "rollout compression (zstd frames)" "codex_differential_scan_registry" True_diff 28 "explicit modelled/injected delta: libzstd via zstd 0.13.3/zstd-safe 7.2.4; encoder byte-identity not claimed";
+    v 10 "state sqlite schema + migrations" "codex_differential_scan_registry" True_diff 95 "E7 occx creates no sqlite (oracle 6 dbs); lib selfcheck only";
+    v 11 "state log db + telemetry shape" "codex_differential_scan_registry" True_diff 112 "E7 no logs_2.sqlite created by occx binary";
+    v 12 "app-server TS schema generation" "codex_differential_scan_registry" True_diff 50 "E1 generate-ts unwired stub exit1 vs oracle 748 files";
+    v 13 "app-server JSON schema generation" "codex_differential_scan_registry" True_diff 50 "E1 generate-json-schema unwired stub vs oracle 318 files";
+    v 14 "precomputed exports" "codex_differential_scan_registry" True_diff 52 "E1 precomputed export path unwired (generate stub)";
+    v 15 "python SDK generated types" "codex_differential_scan_registry" Blocked_live 0 "delta=pydantic version on oracle machine; needs host/live oracle not available in isolation";
+    v 16 "pydantic error wording + truncation" "codex_differential_scan_registry" True_diff 10 "explicit modelled/injected delta: pydantic truncation modelled, not core-verified";
+    v 17 "record codecs (generated)" "codex_differential_scan_registry" Consistent 0 "E5 module+upstream resolve; strings 0/1 fn 0/0; batch probe no contrary evidence";
+    v 18 "serde_json float rendering (Ryu)" "codex_differential_scan_registry" True_diff 10 "known delta: literal table vs generated audit registered";
+    v 19 "serde_json error positions" "codex_differential_scan_registry" True_diff 10 "explicit modelled/injected delta: error column model not core-verified";
+    v 20 "IDNA UTS46 + bidi + CONTEXTJ" "codex_differential_scan_registry" True_diff 10 "explicit modelled/injected delta: mapping/NFC/joining 15.1.0, bidi/Mc 15.0.0-derived; pinned icu may be newer";
+    v 21 "emoji data + RGI sequences" "codex_differential_scan_registry" True_diff 10 "explicit modelled/injected delta: table Unicode 17.0";
+    v 22 "redact word-boundary tables" "codex_differential_scan_registry" True_diff 10 "explicit modelled/injected delta: table Unicode 17.0";
+    v 23 "ECMA pattern semantics" "codex_differential_scan_registry" Consistent 0 "E5 module+upstream resolve; strings 0/0 fn 0/0; batch probe no contrary evidence";
+    v 24 "path URI / absolute path types" "codex_differential_scan_registry" Consistent 0 "E5 module+upstream resolve; strings 230/457 fn 30/59; batch probe no contrary evidence";
+    v 25 "shell environment + sanitized git url" "codex_differential_scan_registry" Consistent 0 "E5 module+upstream resolve; strings 54/79 fn 6/8; batch probe no contrary evidence";
+    v 26 "num format + budget units" "codex_differential_scan_registry" Consistent 0 "E5 module+upstream resolve; strings 0/4 fn 3/3; batch probe no contrary evidence";
+    v 27 "crate goldens (registered tests)" "codex_differential_scan_registry" True_diff 10 "explicit modelled/injected delta: execution deferred by hard rule";
+    v 28 "SDK sample runner" "codex_differential_scan_registry" Blocked_live 0 "delta=network/login gates; spawn injected; needs host/live oracle not available in isolation";
+    v 29 "COVER dictionary training" "codex_differential_scan_registry" True_diff 10 "explicit modelled/injected delta: trainer byte-identity not claimed; tie-break contract in r17 optimal module";
+    v 30 "zstd entropy table selection" "codex_differential_scan_registry" True_diff 10 "explicit modelled/injected delta: cost model modelled; repeat mode added r17";
+    v 31 "zstd optimal parser (btopt/btultra)" "codex_differential_scan_registry" True_diff 10 "explicit modelled/injected delta: candidate order + price refresh modelled";
+    v 32 "generated-code formatting (prettier/ruff)" "codex_differential_scan_registry" Blocked_live 0 "delta=formatter versions on oracle machine; needs host/live oracle not available in isolation";
+    v 33 "sqlite quick-check + interrupt" "codex_differential_scan_registry" Consistent 0 "E5 module+upstream resolve; strings 33/39 fn 23/28; batch probe no contrary evidence";
+    v 34 "macOS ACL / Windows guard predicates" "codex_differential_scan_registry" Blocked_live 0 "delta=platform guards modelled on Linux; needs host/live oracle not available in isolation";
+    v 35 "sandbox projection input contract" "codex_differential_scan_registry" True_diff 20 "explicit modelled/injected delta: bwrap/seatbelt rendering is sandbox track's";
+    v 36 "experimental API surface" "codex_differential_scan_registry" Version_drift 0 "E2 unknown-method list occx 200 = source 52baeae vs oracle 177 (+23 source-newer)";
+    v 37 "archive codec" "codex_differential_scan_registry" Consistent 0 "E5 module+upstream resolve; strings 0/0 fn 0/0; batch probe no contrary evidence";
+    v 38 "ids (thread/session/response-item)" "codex_differential_scan_registry" Consistent 0 "E5 module+upstream resolve; strings 6/10 fn 8/16; batch probe no contrary evidence";
+    v 39 "realtime + request user input/permissions" "codex_differential_scan_registry" True_diff 72 "E3 request_user_input absent from occx tools array (1 vs 9)";
+    v 40 "guardian transcript + review format" "codex_differential_scan_registry" Consistent 0 "E5 module+upstream resolve; strings 6/11 fn 2/2; batch probe no contrary evidence";
+    v 41 "memory citation + version" "codex_differential_scan_registry" Consistent 0 "E5 module+upstream resolve; strings 3/4 fn 0/1; batch probe no contrary evidence";
+    v 42 "dynamic tools + plan tool + tool name" "codex_differential_scan_registry" True_diff 56 "E3 tools array 1 vs 9";
+    v 43 "agent path / environment / capabilities" "codex_differential_scan_registry" True_diff 55 "E5 occx module mapping is Codex_regexp_pydantic_interpreter (wrong-family module); fn 16/101";
+    v 44 "state crate goldens (267 tests)" "codex_scan_registry_state_utils" Version_drift 0 "E7 oracle state_5 migrations=61 vs source/occx-lib 64; thread_history 8 vs 11";
+    v 45 "state migrations goldens" "codex_scan_registry_state_utils" Version_drift 0 "E7 migration count drift 61 vs 64 (checksum stamp modelled)";
+    v 46 "state memories/goals/logs runtime" "codex_scan_registry_state_utils" True_diff 50 "E7 state runtime bodies not created/driven by occx binary (no sqlite); SQL bodies absent";
+    v 47 "state thread sections/projects/read state" "codex_scan_registry_state_utils" True_diff 50 "E7 thread sections/projects/read-state not in occx binary state; E2 readStates missing";
+    v 48 "utils/path-uri goldens (98 tests)" "codex_scan_registry_state_utils" True_diff 10 "explicit modelled/injected delta: url-crate IDNA host rewriting modelled (r5)";
+    v 49 "utils/absolute-path goldens (35 tests)" "codex_scan_registry_state_utils" True_diff 10 "explicit modelled/injected delta: 1 ignored test upstream";
+    v 50 "utils/output-truncation live body" "codex_scan_registry_state_utils" Consistent 0 "E5 module+upstream resolve; strings 4/8 fn 13/13; batch probe no contrary evidence";
+    v 51 "utils/string truncation + approx tokens" "codex_scan_registry_state_utils" Consistent 0 "E5 module+upstream resolve; strings 0/2 fn 7/7; batch probe no contrary evidence";
+    v 52 "utils/string json helpers" "codex_scan_registry_state_utils" Consistent 0 "E5 module+upstream resolve; strings 2/11 fn 3/3; batch probe no contrary evidence";
+    v 53 "utils/string metric tag / uuid / markdown suffix" "codex_scan_registry_state_utils" True_diff 11 "explicit modelled/injected delta: regex_lite leftmost match modelled by scanner";
+    v 54 "utils/json-equality equivalent" "codex_scan_registry_state_utils" True_diff 10 "explicit modelled/injected delta: depth-64 decline + repeated-key ambiguity";
+    v 55 "utils/model-facing-id goldens (10 tests)" "codex_scan_registry_state_utils" Consistent 0 "E5 module+upstream resolve; strings 0/0 fn 0/0; batch probe no contrary evidence";
+    v 56 "secrets sanitizer + local store goldens (12 tests)" "codex_scan_registry_state_utils" True_diff 10 "explicit modelled/injected delta: redact word table Unicode 17.0 (r15)";
+    v 57 "truncation policy budgets" "codex_scan_registry_state_utils" Consistent 0 "E5 module+upstream resolve; strings 230/457 fn 30/59; batch probe no contrary evidence";
+    v 58 "mcp tool result truncation" "codex_scan_registry_state_utils" True_diff 50 "E3 no mcp/dynamic tools in occx request";
+    v 59 "error context budget" "codex_scan_registry_state_utils" Consistent 0 "E5 module+upstream resolve; strings 0/0 fn 0/0; batch probe no contrary evidence";
+    v 60 "combined protocol-track goldens (1,513 tests)" "codex_scan_registry_state_utils" True_diff 10 "explicit modelled/injected delta: execution deferred by hard rule";
+    v 61 "rollout recorder writer lock + ordinal" "codex_scan_registry_state_utils" True_diff 50 "E3 rollout lines have no ordinal field";
+    v 62 "rollout reverse scanner + seekable reader" "codex_scan_registry_state_utils" Consistent 0 "E5 module+upstream resolve; strings 0/0 fn 0/0; batch probe no contrary evidence";
+    v 63 "history guardian checkpoint envelope" "codex_scan_registry_state_utils" Consistent 0 "E5 module+upstream resolve; strings 2/3 fn 0/0; batch probe no contrary evidence";
+    v 64 "protocol parse_command + shell environment" "codex_scan_registry_state_utils" Consistent 0 "E5 module+upstream resolve; strings 0/0 fn 0/0; batch probe no contrary evidence";
+    v 65 "protocol network policy + request country" "codex_scan_registry_state_utils" Consistent 0 "E5 module+upstream resolve; strings 0/0 fn 0/0; batch probe no contrary evidence";
+    v 66 "protocol hooks + guardian transcript" "codex_scan_registry_state_utils" Consistent 0 "E5 module+upstream resolve; strings 0/0 fn 0/0; batch probe no contrary evidence";
+    v 67 "app-server protocol experimental derive" "codex_scan_registry_state_utils" Version_drift 0 "E4 schema surface: oracle TS 748/JSON 318 vs source 851/335; occx lib names 849/849,335/335";
+    v 68 "generated python SDK model_dump" "codex_scan_registry_state_utils" Blocked_live 0 "delta=pydantic version on oracle machine; needs host/live oracle not available in isolation";
+    v 69 "zstd dictionary finalize + shrink" "codex_scan_registry_state_utils" True_diff 10 "explicit modelled/injected delta: trainer byte-identity not claimed";
+    v 70 "idna domain_to_ascii checked (bidi+contextj)" "codex_scan_registry_state_utils" True_diff 10 "explicit modelled/injected delta: mapping/NFC/joining 15.1.0, bidi/Mc 15.0.0-derived";
+    v 71 "serde strict derive edges" "codex_scan_registry_state_utils" True_diff 10 "explicit modelled/injected delta: error columns modelled (r16)";
+    v 72 "turn metadata extract dispatch + FORMAT tag" "codex_scan_registry_turn_metadata" Consistent 0 "E5 module+upstream resolve; strings 0/1 fn 1/1; batch probe no contrary evidence";
+    v 73 "turn metadata activity extractor" "codex_scan_registry_turn_metadata" True_diff 10 "explicit modelled/injected delta: trim is ASCII-shape vs Unicode Pattern_White_Space";
+    v 74 "turn metadata agents extractor + assignment preview" "codex_scan_registry_turn_metadata" Consistent 0 "E5 module+upstream resolve; strings 5/6 fn 0/0; batch probe no contrary evidence";
+    v 75 "turn metadata attachments/steer extractor" "codex_scan_registry_turn_metadata" Consistent 0 "E5 module+upstream resolve; strings 1/2 fn 0/0; batch probe no contrary evidence";
+    v 76 "turn metadata file edits patch budget + finish" "codex_scan_registry_turn_metadata" Consistent 0 "E5 module+upstream resolve; strings 6/6 fn 2/2; batch probe no contrary evidence";
+    v 77 "turn metadata generated image extractor" "codex_scan_registry_turn_metadata" Consistent 0 "E5 module+upstream resolve; strings 3/4 fn 0/0; batch probe no contrary evidence";
+    v 78 "turn metadata web search extractor" "codex_scan_registry_turn_metadata" Consistent 0 "E5 module+upstream resolve; strings 4/4 fn 0/0; batch probe no contrary evidence";
+    v 79 "turn metadata MCP collect + receipt unwrap" "codex_scan_registry_turn_metadata" Consistent 0 "E5 module+upstream resolve; strings 59/60 fn 0/0; batch probe no contrary evidence";
+    v 80 "turn metadata MCP display/requires-full-item" "codex_scan_registry_turn_metadata" True_diff 10 "explicit modelled/injected delta: url crate parse modelled";
+    v 81 "turn metadata MCP resources declared + legacy" "codex_scan_registry_turn_metadata" True_diff 10 "explicit modelled/injected delta: url normalization modelled";
+    v 82 "turn metadata provider credits" "codex_scan_registry_turn_metadata" Consistent 0 "E5 module+upstream resolve; strings 59/60 fn 0/0; batch probe no contrary evidence";
+    v 83 "turn metadata native dynamic cards" "codex_scan_registry_turn_metadata" Consistent 0 "E5 module+upstream resolve; strings 29/29 fn 0/0; batch probe no contrary evidence";
+    v 84 "turn metadata pages cards" "codex_scan_registry_turn_metadata" Consistent 0 "E5 module+upstream resolve; strings 34/34 fn 0/0; batch probe no contrary evidence";
+    v 85 "turn metadata drive card" "codex_scan_registry_turn_metadata" True_diff 10 "explicit modelled/injected delta: url crate parse modelled";
+    v 86 "turn metadata site + site schedule cards" "codex_scan_registry_turn_metadata" True_diff 10 "explicit modelled/injected delta: chrono RFC3339 modelled";
+    v 87 "turn metadata browser/computer-use card" "codex_scan_registry_turn_metadata" Consistent 0 "E5 module+upstream resolve; strings 85/85 fn 0/0; batch probe no contrary evidence";
+    v 88 "turn metadata record/card wire shapes" "codex_scan_registry_turn_metadata" Consistent 0 "E5 module+upstream resolve; strings 11/18 fn 0/0; batch probe no contrary evidence";
+    v 89 "turn metadata list params/entry/page shapes" "codex_scan_registry_turn_metadata" True_diff 10 "explicit modelled/injected delta: paging body is app-server track's";
+    v 90 "extractor golden suites (mcp/activity/agents/attachments/images/extraction)" "codex_scan_registry_turn_metadata" True_diff 10 "explicit modelled/injected delta: execution deferred by hard rule";
+    v 91 "thread_data SessionSource/ThreadSource/history-mode conversions" "codex_scan_registry_turn_metadata" Consistent 0 "E5 module+upstream resolve; strings 19/27 fn 1/1; batch probe no contrary evidence";
+    v 92 "thread_data Thread compat decoder" "codex_scan_registry_turn_metadata" True_diff 10 "explicit modelled/injected delta: turns decode delegated";
+    v 93 "thread_data Turn/TurnError + misalignment redaction" "codex_scan_registry_turn_metadata" Consistent 0 "E5 module+upstream resolve; strings 19/27 fn 1/1; batch probe no contrary evidence";
+    v 94 "realtime history params/response contract" "codex_scan_registry_turn_metadata" True_diff 10 "known delta: projection read path is app-server/state tracks'";
+    v 95 "mappers v1 exec-one-off to v2 command/exec" "codex_scan_registry_turn_metadata" Consistent 0 "E5 module+upstream resolve; strings 0/0 fn 0/0; batch probe no contrary evidence";
+    v 96 "serde helpers empty-path/double-option/nullable schema" "codex_scan_registry_turn_metadata" Consistent 0 "E5 module+upstream resolve; strings 0/0 fn 4/4; batch probe no contrary evidence";
+    v 97 "rollout image reference token gate" "codex_scan_registry_turn_metadata" Consistent 0 "E5 module+upstream resolve; strings 7/9 fn 4/6; batch probe no contrary evidence";
+    v 98 "auth mode wire + backend predicates" "codex_scan_registry_auth_rollout" True_diff 52 "E1 login status unwired stub vs oracle 'Not logged in' exit1";
+    v 99 "auth plan from_raw_value aliases + case folding" "codex_scan_registry_auth_rollout" Consistent 0 "E5 module+upstream resolve; strings 47/54 fn 6/7; batch probe no contrary evidence";
+    v 100 "auth plan serde untagged case sensitivity" "codex_scan_registry_auth_rollout" Consistent 0 "E5 module+upstream resolve; strings 47/54 fn 6/7; batch probe no contrary evidence";
+    v 101 "known plan display names" "codex_scan_registry_auth_rollout" Consistent 0 "E5 module+upstream resolve; strings 47/54 fn 6/7; batch probe no contrary evidence";
+    v 102 "account plan family predicates" "codex_scan_registry_auth_rollout" Consistent 0 "E5 module+upstream resolve; strings 12/31 fn 0/6; batch probe no contrary evidence";
+    v 103 "account plan serde other + no aliases" "codex_scan_registry_auth_rollout" Consistent 0 "E5 module+upstream resolve; strings 12/31 fn 0/6; batch probe no contrary evidence";
+    v 104 "auth-to-account plan conversion" "codex_scan_registry_auth_rollout" Consistent 0 "E5 module+upstream resolve; strings 12/31 fn 0/6; batch probe no contrary evidence";
+    v 105 "refresh token failed error display" "codex_scan_registry_auth_rollout" Consistent 0 "E5 module+upstream resolve; strings 47/54 fn 6/7; batch probe no contrary evidence";
+    v 106 "legacy user message flatten + rebased elements" "codex_scan_registry_auth_rollout" Consistent 0 "E5 module+upstream resolve; strings 21/133 fn 23/30; batch probe no contrary evidence";
+    v 107 "legacy agent message parts vs moderation" "codex_scan_registry_auth_rollout" Consistent 0 "E5 module+upstream resolve; strings 0/0 fn 2/7; batch probe no contrary evidence";
+    v 108 "legacy reasoning summary/raw gating" "codex_scan_registry_auth_rollout" Consistent 0 "E5 module+upstream resolve; strings 0/0 fn 2/7; batch probe no contrary evidence";
+    v 109 "legacy command begin/end + in-progress decline" "codex_scan_registry_auth_rollout" True_diff 20 "explicit modelled/injected delta: duration wire shape modelled";
+    v 110 "legacy dynamic tool request/response" "codex_scan_registry_auth_rollout" True_diff 20 "explicit modelled/injected delta: duration wire shape modelled";
+    v 111 "legacy collab begin/end matrix" "codex_scan_registry_auth_rollout" Consistent 0 "E5 module+upstream resolve; strings 0/0 fn 2/7; batch probe no contrary evidence";
+    v 112 "legacy file change + mcp begin/end declines" "codex_scan_registry_auth_rollout" Consistent 0 "E5 module+upstream resolve; strings 0/0 fn 2/7; batch probe no contrary evidence";
+    v 113 "legacy turn item + lifecycle dispatch" "codex_scan_registry_auth_rollout" Consistent 0 "E5 module+upstream resolve; strings 0/0 fn 2/7; batch probe no contrary evidence";
+    v 114 "legacy web search/image view/image generation/review" "codex_scan_registry_auth_rollout" Consistent 0 "E5 module+upstream resolve; strings 0/0 fn 2/7; batch probe no contrary evidence";
+    v 115 "rollout policy response item gates" "codex_scan_registry_auth_rollout" Consistent 0 "E5 module+upstream resolve; strings 5/6 fn 5/5; batch probe no contrary evidence";
+    v 116 "rollout policy event durable/legacy/transient sets" "codex_scan_registry_auth_rollout" Consistent 0 "E5 module+upstream resolve; strings 5/6 fn 5/5; batch probe no contrary evidence";
+    v 117 "rollout policy item-completed legacy keep set" "codex_scan_registry_auth_rollout" True_diff 10 "explicit modelled/injected delta: extension sleep shape modelled";
+    v 118 "rollout policy paginated command output truncation" "codex_scan_registry_auth_rollout" Consistent 0 "E5 module+upstream resolve; strings 5/6 fn 5/5; batch probe no contrary evidence";
+    v 119 "rollout policy mcp arguments projection" "codex_scan_registry_auth_rollout" Consistent 0 "E5 module+upstream resolve; strings 5/6 fn 5/5; batch probe no contrary evidence";
+    v 120 "rollout policy mcp result/error truncation" "codex_scan_registry_auth_rollout" Consistent 0 "E5 module+upstream resolve; strings 5/6 fn 5/5; batch probe no contrary evidence";
+    v 121 "rollout policy envelope filter" "codex_scan_registry_auth_rollout" Consistent 0 "E5 module+upstream resolve; strings 5/6 fn 5/5; batch probe no contrary evidence";
+    v 122 "history heartbeat origin classification" "codex_scan_registry_auth_rollout" Consistent 0 "E5 module+upstream resolve; strings 9/10 fn 3/4; batch probe no contrary evidence";
+    v 123 "history heartbeat envelope parse bounds" "codex_scan_registry_auth_rollout" Consistent 0 "E5 module+upstream resolve; strings 9/10 fn 3/4; batch probe no contrary evidence";
+    v 124 "history compaction checkpoint latest/usable/compatible" "codex_scan_registry_auth_rollout" Consistent 0 "E5 module+upstream resolve; strings 0/1 fn 4/4; batch probe no contrary evidence";
+    v 125 "round20 golden suites registration" "codex_scan_registry_auth_rollout" True_diff 50 "registry module field resolves to no occx module; execution deferred";
+    v 126 "command presentation redaction + shlex join" "codex_scan_registry_item_projection" True_diff 10 "explicit modelled/injected delta: shlex quoting modelled";
+    v 127 "command actions path-uri projection" "codex_scan_registry_item_projection" True_diff 10 "explicit modelled/injected delta: PathUri join modelled lexically";
+    v 128 "file change builders + patch conversion sort" "codex_scan_registry_item_projection" True_diff 10 "explicit modelled/injected delta: pathUri qualification modelled";
+    v 129 "command execution begin/end builders" "codex_scan_registry_item_projection" Consistent 0 "E5 module+upstream resolve; strings 2/4 fn 15/15; batch probe no contrary evidence";
+    v 130 "guardian item synthesis declines" "codex_scan_registry_item_projection" True_diff 10 "explicit modelled/injected delta: execve parse_command classifier modelled";
+    v 131 "guardian review notification started/completed" "codex_scan_registry_item_projection" Consistent 0 "E5 module+upstream resolve; strings 2/4 fn 15/15; batch probe no contrary evidence";
+    v 132 "file update change display paths/label/diff body" "codex_scan_registry_item_projection" True_diff 10 "explicit modelled/injected delta: environment URI rendering modelled";
+    v 133 "event mapping dynamic + collab arms" "codex_scan_registry_item_projection" True_diff 61 "E2 app-server mapping surface: model/list empty, config/read shape";
+    v 134 "event mapping delta arms" "codex_scan_registry_item_projection" True_diff 61 "E2 delta/notification surface: remoteControl/status/changed absent";
+    v 135 "event mapping item started/completed" "codex_scan_registry_item_projection" True_diff 61 "E2 item started/completed notifications absent in stdio probe";
+    v 136 "event mapping exec/patch/mcp/terminal arms" "codex_scan_registry_item_projection" True_diff 21 "explicit modelled/injected delta: utf8-lossy modelled";
+    v 137 "event mapping unsupported event unreachable" "codex_scan_registry_item_projection" True_diff 21 "explicit modelled/injected delta: exception vs panic modelled";
+    v 138 "thread item payload from turn item" "codex_scan_registry_item_projection" True_diff 56 "E2 thread item payload via thread/list readStates absent";
+    v 139 "rollout list cursor parse/serialize" "codex_scan_registry_item_projection" True_diff 20 "explicit modelled/injected delta: offset normalization modelled";
+    v 140 "rollout list anchor skip semantics" "codex_scan_registry_item_projection" Consistent 0 "E5 module+upstream resolve; strings 10/31 fn 18/22; batch probe no contrary evidence";
+    v 141 "rollout list filesystem cursor sort keys" "codex_scan_registry_item_projection" Consistent 0 "E5 module+upstream resolve; strings 10/31 fn 18/22; batch probe no contrary evidence";
+    v 142 "rollout list cwd/provider/source filters" "codex_scan_registry_item_projection" True_diff 20 "explicit modelled/injected delta: path normalization modelled POSIX";
+    v 143 "rollout list head summary scan" "codex_scan_registry_item_projection" Consistent 0 "E5 module+upstream resolve; strings 10/31 fn 18/22; batch probe no contrary evidence";
+    v 144 "rollout list build item gate + head projection" "codex_scan_registry_item_projection" Consistent 0 "E5 module+upstream resolve; strings 10/31 fn 18/22; batch probe no contrary evidence";
+    v 145 "rollout list session meta head errors" "codex_scan_registry_item_projection" Consistent 0 "E5 module+upstream resolve; strings 10/31 fn 18/22; batch probe no contrary evidence";
+    v 146 "rollout list traverse pagination + scan cap" "codex_scan_registry_item_projection" True_diff 20 "explicit modelled/injected delta: fs traversal injected";
+    v 147 "rollout list find path decision flow" "codex_scan_registry_item_projection" True_diff 20 "explicit modelled/injected delta: db/fs/search injected";
+    v 148 "rollout list filename selection + date parts" "codex_scan_registry_item_projection" Consistent 0 "E5 module+upstream resolve; strings 10/31 fn 18/22; batch probe no contrary evidence";
+    v 149 "live projection observe delta accumulation" "codex_scan_registry_item_projection" True_diff 50 "E2 live projection notifications absent (remoteControl/status/changed)";
+    v 150 "live projection retention + eviction" "codex_scan_registry_item_projection" True_diff 50 "E2 live projection retention not observable in binary";
+    v 151 "live projection command output cap" "codex_scan_registry_item_projection" True_diff 50 "E2 live projection cap not observable in binary";
+    v 152 "turn items view summary projection" "codex_scan_registry_item_projection" True_diff 10 "explicit modelled/injected delta: kind is_prompt set modelled";
+    v 153 "thread history projection per line" "codex_scan_registry_item_projection" Consistent 0 "E5 module+upstream resolve; strings 0/1 fn 1/1; batch probe no contrary evidence";
+    v 154 "mappers exec one-off params" "codex_scan_registry_item_projection" Consistent 0 "E5 module+upstream resolve; strings 0/0 fn 0/0; batch probe no contrary evidence";
+    v 155 "error constructors + debug/downcast/kind" "codex_scan_registry_item_projection" True_diff 18 "explicit modelled/injected delta: debug rendering modelled";
+    v 156 "retained saved retention + source identity" "codex_scan_registry_item_projection" True_diff 35 "explicit modelled/injected delta: ptr identity modelled";
+    v 157 "image dimensions + externalize/hydrate plans" "codex_scan_registry_item_projection" True_diff 12 "explicit modelled/injected delta: store IO injected";
+    v 158 "permissions materialize path-uris guard" "codex_scan_registry_item_projection" True_diff 20 "explicit modelled/injected delta: home-relative detection modelled";
+    v 159 "filename-norm standing scan" "codex_scan_registry_prompts_state" Consistent 0 "E4 filename scan clean (extractors=semantic, substring false hit)";
+    v 160 "sqlite config constructors + runtime db paths" "codex_scan_registry_prompts_state" True_diff 60 "E7 runtime db paths not created by occx binary";
+    v 161 "sqlite validate_log_dir conflicts" "codex_scan_registry_prompts_state" Consistent 0 "E5 module+upstream resolve; strings 33/39 fn 23/28; batch probe no contrary evidence";
+    v 162 "sqlite pool open plans" "codex_scan_registry_prompts_state" True_diff 60 "E7 no sqlite pools opened by occx binary";
+    v 163 "db telemetry record bodies" "codex_scan_registry_prompts_state" Consistent 0 "E5 module+upstream resolve; strings 32/35 fn 9/9; batch probe no contrary evidence";
+    v 164 "db telemetry error classification" "codex_scan_registry_prompts_state" Consistent 0 "E5 module+upstream resolve; strings 32/35 fn 9/9; batch probe no contrary evidence";
+    v 165 "process db telemetry install-once" "codex_scan_registry_prompts_state" Consistent 0 "E5 module+upstream resolve; strings 32/35 fn 9/9; batch probe no contrary evidence";
+    v 166 "rollout images standalone entry plans" "codex_scan_registry_prompts_state" True_diff 59 "E5 SQL bodies absent (0/14 strings); standalone plans only";
+    v 167 "protected link paths symlink chains" "codex_scan_registry_prompts_state" True_diff 10 "explicit modelled/injected delta: fs probes injected";
+    v 168 "metadata link paths + resolve denied path" "codex_scan_registry_prompts_state" True_diff 10 "explicit modelled/injected delta: fs probes injected";
+    v 169 "seatbelt allows_grant + denial spellings" "codex_scan_registry_prompts_state" Blocked_live 0 "delta=macOS-only upstream, modelled; needs host/live oracle not available in isolation";
+    v 170 "ambient metadata protection fallback" "codex_scan_registry_prompts_state" True_diff 10 "explicit modelled/injected delta: fs probes injected";
+    v 171 "executor context path validation" "codex_scan_registry_prompts_state" Consistent 0 "E5 module+upstream resolve; strings 2/7 fn 8/8; batch probe no contrary evidence";
+    v 172 "unreadable roots with context" "codex_scan_registry_prompts_state" Consistent 0 "E5 module+upstream resolve; strings 2/7 fn 8/8; batch probe no contrary evidence";
+    v 173 "approved command entries" "codex_scan_registry_prompts_state" Consistent 0 "E5 module+upstream resolve; strings 2/7 fn 8/8; batch probe no contrary evidence";
+    v 174 "path access matcher precedence" "codex_scan_registry_prompts_state" Consistent 0 "E5 module+upstream resolve; strings 1/1 fn 7/7; batch probe no contrary evidence";
+    v 175 "metadata write denial + allows reopening" "codex_scan_registry_prompts_state" Consistent 0 "E5 module+upstream resolve; strings 1/1 fn 7/7; batch probe no contrary evidence";
+    v 176 "prompts templates verbatim" "codex_scan_registry_prompts_state" Consistent 0 "E5 module+upstream resolve; strings 0/0 fn 0/0; batch probe no contrary evidence";
+    v 177 "resolved model messages accessors" "codex_scan_registry_prompts_state" Consistent 0 "E5 module+upstream resolve; strings 0/4 fn 36/36; batch probe no contrary evidence";
+    v 178 "description prefix budget validation" "codex_scan_registry_prompts_state" Consistent 0 "E5 module+upstream resolve; strings 0/4 fn 36/36; batch probe no contrary evidence";
+    v 179 "guardian policy/classifier composition" "codex_scan_registry_prompts_state" Consistent 0 "E5 module+upstream resolve; strings 6/12 fn 2/2; batch probe no contrary evidence";
+    v 180 "guardian rejection rendering" "codex_scan_registry_prompts_state" Consistent 0 "E5 module+upstream resolve; strings 6/12 fn 2/2; batch probe no contrary evidence";
+    v 181 "realtime backend prompt preparation" "codex_scan_registry_prompts_state" Consistent 0 "E5 module+upstream resolve; strings 2/10 fn 1/1; batch probe no contrary evidence";
+    v 182 "review request resolution" "codex_scan_registry_prompts_state" Consistent 0 "E5 module+upstream resolve; strings 10/20 fn 3/3; batch probe no contrary evidence";
+    v 183 "without update-plan instructions" "codex_scan_registry_prompts_state" Consistent 0 "E5 module+upstream resolve; strings 10/11 fn 1/1; batch probe no contrary evidence";
+    v 184 "executed tool call metadata bytes" "codex_scan_registry_prompts_state" Consistent 0 "E5 module+upstream resolve; strings 18/22 fn 32/36; batch probe no contrary evidence";
+    v 185 "bound executed tool calls shedding" "codex_scan_registry_prompts_state" Consistent 0 "E5 module+upstream resolve; strings 18/22 fn 32/36; batch probe no contrary evidence";
+    v 186 "tool result sources/body bounds" "codex_scan_registry_prompts_state" Consistent 0 "E5 module+upstream resolve; strings 18/22 fn 32/36; batch probe no contrary evidence";
+    v 187 "mcp content block projection" "codex_scan_registry_prompts_state" Consistent 0 "E5 module+upstream resolve; strings 12/13 fn 2/2; batch probe no contrary evidence";
+    v 188 "filename-norm standing scan" "codex_scan_registry_message_families" Consistent 0 "E4 filename scan clean (extractors=semantic, substring false hit)";
+    v 189 "apps usage instructions bound" "codex_scan_registry_message_families" Consistent 0 "E5 module+upstream resolve; strings 0/0 fn 0/0; batch probe no contrary evidence";
+    v 190 "collaboration mode resolution + templates" "codex_scan_registry_message_families" Consistent 0 "E5 module+upstream resolve; strings 0/0 fn 1/1; batch probe no contrary evidence";
+    v 191 "auto-review family resolution" "codex_scan_registry_message_families" Consistent 0 "E5 module+upstream resolve; strings 0/12 fn 2/2; batch probe no contrary evidence";
+    v 192 "guardian classifier family selection" "codex_scan_registry_message_families" Consistent 0 "E5 module+upstream resolve; strings 0/12 fn 2/2; batch probe no contrary evidence";
+    v 193 "incremental tool messages bounds" "codex_scan_registry_message_families" Consistent 0 "E5 module+upstream resolve; strings 7/8 fn 1/1; batch probe no contrary evidence";
+    v 194 "plugin generic wording validation" "codex_scan_registry_message_families" Consistent 0 "E5 module+upstream resolve; strings 16/19 fn 3/3; batch probe no contrary evidence";
+    v 195 "plugin selected templates validation" "codex_scan_registry_message_families" Consistent 0 "E5 module+upstream resolve; strings 16/19 fn 3/3; batch probe no contrary evidence";
+    v 196 "plugin recommendations intro" "codex_scan_registry_message_families" Consistent 0 "E5 module+upstream resolve; strings 16/19 fn 3/3; batch probe no contrary evidence";
+    v 197 "multi-agent role/mode resolution" "codex_scan_registry_message_families" Consistent 0 "E5 module+upstream resolve; strings 0/0 fn 2/2; batch probe no contrary evidence";
+    v 198 "multi-agent for-roles V3 gating" "codex_scan_registry_message_families" Consistent 0 "E5 module+upstream resolve; strings 0/0 fn 2/2; batch probe no contrary evidence";
+    v 199 "approval family resolution" "codex_scan_registry_message_families" Consistent 0 "E5 module+upstream resolve; strings 3/10 fn 1/1; batch probe no contrary evidence";
+    v 200 "permission family resolution" "codex_scan_registry_message_families" Consistent 0 "E5 module+upstream resolve; strings 3/10 fn 1/1; batch probe no contrary evidence";
+    v 201 "tool family selectors" "codex_scan_registry_message_families" Consistent 0 "E5 module+upstream resolve; strings 0/4 fn 36/36; batch probe no contrary evidence";
+    v 202 "multi-agent tool by-name selection" "codex_scan_registry_message_families" Version_drift 0 "E1/E4 model catalog: source 15 slugs vs oracle 11; occx lib has new slugs, debug models unwired";
+    v 203 "description prefix budget over maps" "codex_scan_registry_message_families" True_diff 10 "explicit modelled/injected delta: unicode trim modelled";
+    v 204 "permissions path byte budget" "codex_scan_registry_message_families" Consistent 0 "E5 module+upstream resolve; strings 15/28 fn 4/4; batch probe no contrary evidence";
+    v 205 "permissions suppressed roots budget refund" "codex_scan_registry_message_families" Consistent 0 "E5 module+upstream resolve; strings 15/28 fn 4/4; batch probe no contrary evidence";
+    v 206 "permissions sandbox section rendering" "codex_scan_registry_message_families" True_diff 11 "explicit modelled/injected delta: template parse modelled";
+    v 207 "permissions approval section selection" "codex_scan_registry_message_families" Consistent 0 "E5 module+upstream resolve; strings 15/28 fn 4/4; batch probe no contrary evidence";
+    v 208 "permissions full-access never special case" "codex_scan_registry_message_families" Consistent 0 "E5 module+upstream resolve; strings 15/28 fn 4/4; batch probe no contrary evidence";
+    v 209 "permissions catalog prefixes alongside approval" "codex_scan_registry_message_families" Consistent 0 "E5 module+upstream resolve; strings 15/28 fn 4/4; batch probe no contrary evidence";
+    v 210 "granular approval categories" "codex_scan_registry_message_families" Consistent 0 "E5 module+upstream resolve; strings 15/28 fn 4/4; batch probe no contrary evidence";
+    v 211 "approved prefixes formatting limits" "codex_scan_registry_message_families" True_diff 43 "explicit modelled/injected delta: json quoting modelled";
+    v 212 "bounded heading validation" "codex_scan_registry_message_families" True_diff 10 "explicit modelled/injected delta: unicode control modelled";
+    v 213 "writable roots sentence rendering" "codex_scan_registry_message_families" Consistent 0 "E5 module+upstream resolve; strings 1/4 fn 0/0; batch probe no contrary evidence";
+    v 214 "denied reads presentation bounds" "codex_scan_registry_message_families" Consistent 0 "E5 module+upstream resolve; strings 1/6 fn 0/0; batch probe no contrary evidence";
+    v 215 "multi-agent composed role body + markers" "codex_scan_registry_message_families" Consistent 0 "E5 module+upstream resolve; strings 7/11 fn 4/6; batch probe no contrary evidence";
+    v 216 "filename-norm standing scan" "codex_scan_registry_policy_records" Consistent 0 "E4 filename scan clean (extractors=semantic, substring false hit)";
+    v 217 "sandbox permissions predicates" "codex_scan_registry_policy_records" Consistent 0 "E5 module+upstream resolve; strings 140/273 fn 75/85; batch probe no contrary evidence";
+    v 218 "entry legacy writable path" "codex_scan_registry_policy_records" Consistent 0 "E5 module+upstream resolve; strings 20/44 fn 70/74; batch probe no contrary evidence";
+    v 219 "grants root write entry form" "codex_scan_registry_policy_records" True_diff 20 "explicit modelled/injected delta: same-target modelled";
+    v 220 "denied restrictions convention" "codex_scan_registry_policy_records" Consistent 0 "E5 module+upstream resolve; strings 20/44 fn 70/74; batch probe no contrary evidence";
+    v 221 "full disk write narrowing" "codex_scan_registry_policy_records" Consistent 0 "E5 module+upstream resolve; strings 20/44 fn 70/74; batch probe no contrary evidence";
+    v 222 "workspace write template" "codex_scan_registry_policy_records" Consistent 0 "E5 module+upstream resolve; strings 20/44 fn 70/74; batch probe no contrary evidence";
+    v 223 "workspace write metadata carveouts" "codex_scan_registry_policy_records" True_diff 20 "explicit modelled/injected delta: fs probe injected";
+    v 224 "preserve deny restrictions" "codex_scan_registry_policy_records" Consistent 0 "E5 module+upstream resolve; strings 20/44 fn 70/74; batch probe no contrary evidence";
+    v 225 "read deny matcher constructors" "codex_scan_registry_policy_records" True_diff 20 "explicit modelled/injected delta: glob modelled";
+    v 226 "local read write matchers" "codex_scan_registry_policy_records" Consistent 0 "E5 module+upstream resolve; strings 20/44 fn 70/74; batch probe no contrary evidence";
+    v 227 "additional roots widening" "codex_scan_registry_policy_records" Consistent 0 "E5 module+upstream resolve; strings 20/44 fn 70/74; batch probe no contrary evidence";
+    v 228 "legacy policy projection" "codex_scan_registry_policy_records" Consistent 0 "E5 module+upstream resolve; strings 20/44 fn 70/74; batch probe no contrary evidence";
+    v 229 "semantic equivalence signature" "codex_scan_registry_policy_records" True_diff 20 "explicit modelled/injected delta: enforcement modelled";
+    v 230 "direct runtime enforcement need" "codex_scan_registry_policy_records" True_diff 20 "explicit modelled/injected delta: fs probe injected";
+    v 231 "profile intersect read only" "codex_scan_registry_policy_records" Consistent 0 "E5 module+upstream resolve; strings 140/273 fn 75/85; batch probe no contrary evidence";
+    v 232 "profile legacy label template" "codex_scan_registry_policy_records" Consistent 0 "E5 module+upstream resolve; strings 140/273 fn 75/85; batch probe no contrary evidence";
+    v 233 "compatibility sandbox policy" "codex_scan_registry_policy_records" True_diff 20 "explicit modelled/injected delta: temp grants modelled";
+    v 234 "profile snapshot binding" "codex_scan_registry_policy_records" Consistent 0 "E5 module+upstream resolve; strings 0/1 fn 5/8; batch probe no contrary evidence";
+    v 235 "response item audio projection" "codex_scan_registry_policy_records" Consistent 0 "E5 module+upstream resolve; strings 140/273 fn 75/85; batch probe no contrary evidence";
+    v 236 "response item encrypted clearing" "codex_scan_registry_policy_records" Consistent 0 "E5 module+upstream resolve; strings 140/273 fn 75/85; batch probe no contrary evidence";
+    v 237 "response item identity" "codex_scan_registry_policy_records" Consistent 0 "E5 module+upstream resolve; strings 140/273 fn 75/85; batch probe no contrary evidence";
+    v 238 "passthrough clearing collapse" "codex_scan_registry_policy_records" Consistent 0 "E5 module+upstream resolve; strings 140/273 fn 75/85; batch probe no contrary evidence";
+    v 239 "create time stamping" "codex_scan_registry_policy_records" Consistent 0 "E5 module+upstream resolve; strings 140/273 fn 75/85; batch probe no contrary evidence";
+    v 240 "media label tags" "codex_scan_registry_policy_records" Consistent 0 "E5 module+upstream resolve; strings 140/273 fn 75/85; batch probe no contrary evidence";
+    v 241 "local image content items" "codex_scan_registry_policy_records" True_diff 43 "explicit modelled/injected delta: decoder injected";
+    v 242 "call tool result payload" "codex_scan_registry_policy_records" Consistent 0 "E5 module+upstream resolve; strings 140/273 fn 75/85; batch probe no contrary evidence";
+    v 243 "project cursor and list query" "codex_scan_registry_policy_records" True_diff 63 "E5 SQL query bodies absent (7/58 strings)";
+    v 244 "project mutation decisions" "codex_scan_registry_policy_records" True_diff 63 "E5 SQL mutation bodies absent";
+    v 245 "queue reorder and caps" "codex_scan_registry_policy_records" True_diff 59 "E5 queue SQL absent (0/12 strings)";
+    v 246 "attachment validation cursors" "codex_scan_registry_policy_records" True_diff 63 "E5 attachment SQL/fns absent (3/34, fn 0/5)";
+    v 247 "section ordering arithmetic" "codex_scan_registry_policy_records" True_diff 59 "E5 section SQL absent (0/18, fn 0/4)";
+    v 248 "read state publish cas" "codex_scan_registry_policy_records" True_diff 56 "E5 read-state CAS body absent (fn 0/3); E2 readStates missing";
+    v 249 "remote enrollment upsert" "codex_scan_registry_policy_records" True_diff 61 "E5 remote enrollment SQL absent (3/35, fn 0/4)";
+    v 250 "rollout migration frontier" "codex_scan_registry_policy_records" True_diff 60 "E5 migration frontier fns absent (fn 0/5)";
+    v 251 "external import history records" "codex_scan_registry_policy_records" Consistent 0 "E5 module+upstream resolve; strings 5/7 fn 1/3; batch probe no contrary evidence";
+    v 252 "guardian feedback retention" "codex_scan_registry_policy_records" True_diff 54 "E5 guardian feedback SQL absent (0/6)";
+    v 253 "filename-norm standing scan" "codex_scan_registry_thread_workers" Consistent 0 "E4 filename scan clean (extractors=semantic, substring false hit)";
+    v 254 "build turns from rollout items" "codex_scan_registry_thread_workers" True_diff 10 "explicit modelled/injected delta: uuid injected";
+    v 255 "builder snapshots positions" "codex_scan_registry_thread_workers" Consistent 0 "E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence";
+    v 256 "change set accumulator" "codex_scan_registry_thread_workers" Consistent 0 "E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence";
+    v 257 "collect changes item times" "codex_scan_registry_thread_workers" Consistent 0 "E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence";
+    v 258 "user message turn routing" "codex_scan_registry_thread_workers" Consistent 0 "E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence";
+    v 259 "agent message moderation id" "codex_scan_registry_thread_workers" Consistent 0 "E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence";
+    v 260 "reasoning append merging" "codex_scan_registry_thread_workers" Consistent 0 "E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence";
+    v 261 "materialized lifecycle gating" "codex_scan_registry_thread_workers" Consistent 0 "E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence";
+    v 262 "legacy item times idless" "codex_scan_registry_thread_workers" Consistent 0 "E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence";
+    v 263 "web search begin end" "codex_scan_registry_thread_workers" Consistent 0 "E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence";
+    v 264 "exec command turn routing" "codex_scan_registry_thread_workers" Consistent 0 "E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence";
+    v 265 "guardian assessment status" "codex_scan_registry_thread_workers" Consistent 0 "E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence";
+    v 266 "patch and approval routing" "codex_scan_registry_thread_workers" Consistent 0 "E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence";
+    v 267 "dynamic tool call lifecycle" "codex_scan_registry_thread_workers" Consistent 0 "E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence";
+    v 268 "mcp tool call lifecycle" "codex_scan_registry_thread_workers" Consistent 0 "E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence";
+    v 269 "image generation lifecycle" "codex_scan_registry_thread_workers" Consistent 0 "E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence";
+    v 270 "collab spawn interaction" "codex_scan_registry_thread_workers" Consistent 0 "E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence";
+    v 271 "collab wait terminal guard" "codex_scan_registry_thread_workers" Consistent 0 "E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence";
+    v 272 "collab close resume activity" "codex_scan_registry_thread_workers" Consistent 0 "E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence";
+    v 273 "review mode upsert" "codex_scan_registry_thread_workers" Consistent 0 "E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence";
+    v 274 "error turn status gate" "codex_scan_registry_thread_workers" Consistent 0 "E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence";
+    v 275 "turn aborted complete matching" "codex_scan_registry_thread_workers" Consistent 0 "E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence";
+    v 276 "thread rollback renumber" "codex_scan_registry_thread_workers" Consistent 0 "E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence";
+    v 277 "hook prompt response item" "codex_scan_registry_thread_workers" True_diff 17 "explicit modelled/injected delta: new id injected";
+    v 278 "turn item index threshold" "codex_scan_registry_thread_workers" Consistent 0 "E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence";
+    v 279 "goal replace insert budget" "codex_scan_registry_thread_workers" True_diff 59 "E5 goal SQL bodies absent (2/72 strings)";
+    v 280 "goal update arms" "codex_scan_registry_thread_workers" True_diff 59 "E5 goal SQL bodies absent (2/72)";
+    v 281 "goal accounting modes" "codex_scan_registry_thread_workers" True_diff 59 "E5 goal SQL bodies absent (2/72)";
+    v 282 "goal deferral snapshot" "codex_scan_registry_thread_workers" True_diff 59 "E5 goal SQL bodies absent (2/72)";
+    v 283 "log insert prune partitions" "codex_scan_registry_thread_workers" True_diff 66 "E5 log SQL bodies absent (7/133); E7 no logs db";
+    v 284 "log query filters" "codex_scan_registry_thread_workers" True_diff 66 "E5 log query SQL absent (7/133)";
+    v 285 "feedback logs assembly" "codex_scan_registry_thread_workers" True_diff 66 "E5 feedback log SQL absent (7/133)";
+    v 286 "thread paginated promotion" "codex_scan_registry_thread_workers" True_diff 114 "E5 thread SQL bodies largely absent (23/290, fn 17/39)";
+    v 287 "spawn edge graph queries" "codex_scan_registry_thread_workers" True_diff 114 "E5 spawn-edge SQL absent";
+    v 288 "thread upsert conflict arms" "codex_scan_registry_thread_workers" True_diff 114 "E5 thread upsert SQL absent";
+    v 289 "thread timestamp allocation" "codex_scan_registry_thread_workers" True_diff 114 "E5 thread timestamp SQL absent";
+    v 290 "thread delete strict order" "codex_scan_registry_thread_workers" True_diff 114 "E5 thread delete SQL absent";
+    v 291 "memory startup claim scan" "codex_scan_registry_thread_workers" True_diff 70 "E5 memory claim SQL absent (14/396)";
+    v 292 "filename-norm standing scan" "codex_scan_registry_census_precision" Consistent 0 "E4 filename scan clean (extractors=semantic, substring false hit)";
+    v 293 "owning crate census counts" "codex_scan_registry_census_precision" True_diff 50 "E5 registry count mismatch: 326 entries vs claimed 325 (policy_records 37 vs 36)";
+    v 294 "residual verdict classification" "codex_scan_registry_census_precision" True_diff 50 "E5 residual classification had all verdicts not-run before this pass";
+    v 295 "io error kind naming" "codex_scan_registry_census_precision" Consistent 0 "E5 module+upstream resolve; strings 0/0 fn 0/0; batch probe no contrary evidence";
+    v 296 "metadata facts symlink dir file" "codex_scan_registry_census_precision" Consistent 0 "E5 module+upstream resolve; strings 0/0 fn 0/0; batch probe no contrary evidence";
+    v 297 "try exists eloop drop" "codex_scan_registry_census_precision" True_diff 20 "explicit modelled/injected delta: linux arm";
+    v 298 "prepare mounts exists filter" "codex_scan_registry_census_precision" True_diff 100 "E5 host FS facts behind injected probes (16/158 strings); wiring #311";
+    v 299 "read to string utf8 gate" "codex_scan_registry_census_precision" Consistent 0 "E5 module+upstream resolve; strings 0/0 fn 0/0; batch probe no contrary evidence";
+    v 300 "absolutize normalize path" "codex_scan_registry_census_precision" Blocked_live 0 "delta=windows arm data; needs host/live oracle not available in isolation";
+    v 301 "maybe expand home directory" "codex_scan_registry_census_precision" Consistent 0 "E5 module+upstream resolve; strings 0/0 fn 0/0; batch probe no contrary evidence";
+    v 302 "from absolute path checked" "codex_scan_registry_census_precision" Consistent 0 "E5 module+upstream resolve; strings 0/0 fn 0/0; batch probe no contrary evidence";
+    v 303 "canonicalize preserving symlinks" "codex_scan_registry_census_precision" True_diff 10 "explicit modelled/injected delta: round-14 helper delta";
+    v 304 "canonicalize existing preserving" "codex_scan_registry_census_precision" Consistent 0 "E5 module+upstream resolve; strings 0/0 fn 0/0; batch probe no contrary evidence";
+    v 305 "normalize system aliases" "codex_scan_registry_census_precision" Blocked_live 0 "delta=macos alias shape; needs host/live oracle not available in isolation";
+    v 306 "normalize effective absolute path" "codex_scan_registry_census_precision" Consistent 0 "E5 module+upstream resolve; strings 20/44 fn 70/74; batch probe no contrary evidence";
+    v 307 "tmpdir slash tmp special facts" "codex_scan_registry_census_precision" True_diff 60 "explicit modelled/injected delta: env injected";
+    v 308 "gitdir pointer host facts" "codex_scan_registry_census_precision" True_diff 60 "explicit modelled/injected delta: log wording";
+    v 309 "default read only subpaths host" "codex_scan_registry_census_precision" True_diff 100 "E5 host FS facts behind injected probes; wiring #311";
+    v 310 "ambient nested project facts" "codex_scan_registry_census_precision" True_diff 100 "E5 host FS facts behind injected probes; wiring #311";
+    v 311 "host probe wiring" "codex_scan_registry_census_precision" True_diff 50 "E5 host probe wiring explicitly not wired";
+    v 312 "missing prefix physical path host" "codex_scan_registry_census_precision" Consistent 0 "E5 module+upstream resolve; strings 2/7 fn 4/4; batch probe no contrary evidence";
+    v 313 "service tier request values" "codex_scan_registry_census_precision" Version_drift 0 "catalog content drift (source 15 vs oracle 11 slugs)";
+    v 314 "preset supports fast mode" "codex_scan_registry_census_precision" Version_drift 0 "catalog content drift";
+    v 315 "info supports service tier flex" "codex_scan_registry_census_precision" Version_drift 0 "catalog content drift";
+    v 316 "service tier for request" "codex_scan_registry_census_precision" Version_drift 0 "catalog content drift";
+    v 317 "filter by auth" "codex_scan_registry_census_precision" Version_drift 0 "catalog content drift";
+    v 318 "mark default picker visibility" "codex_scan_registry_census_precision" Version_drift 0 "catalog content drift";
+    v 319 "skill catalog layout grouped" "codex_scan_registry_census_precision" Version_drift 0 "catalog content drift";
+    v 320 "cost budget effective refresh" "codex_scan_registry_census_precision" Version_drift 0 "catalog content drift";
+    v 321 "usable window saturating" "codex_scan_registry_census_precision" Version_drift 0 "catalog drift + older-helper wrap delta";
+    v 322 "legacy base promotion" "codex_scan_registry_census_precision" Version_drift 0 "catalog content drift";
+    v 323 "preset of model info" "codex_scan_registry_census_precision" Version_drift 0 "catalog content drift";
+    v 324 "image decoding verdict" "codex_scan_registry_census_precision" Blocked_live 0 "delta=host codec; needs host/live oracle not available in isolation";
+    v 325 "idna ryu zstd ts number verdicts" "codex_scan_registry_census_precision" Blocked_live 0 "delta=version/byte deltas; needs host/live oracle not available in isolation";
+  ]
+
+let verdict_registry_count = List.length verdict_registry (* 326 *)
+let consistent_count = 172
+let version_drift_count = 16
+let true_diff_count = 128
+let blocked_live_count = 10
+
+let true_diffs_by_density =
+  verdict_registry
+  |> List.filter (fun e -> e.ve_verdict = True_diff)
+  |> List.sort (fun a b -> compare b.ve_density a.ve_density)
