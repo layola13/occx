@@ -61,7 +61,12 @@
   codex_precomputed_compare
   codex_exec_server_body
   codex_mcp_agent_body
-  codex_archive_manifest_body)
+  codex_archive_manifest_body
+  codex_shell_snapshot_body
+  codex_shell_snapshot_literals
+  codex_snapshot_replay_body
+  codex_codec_exec_body
+  codex_git_npm_ps_body)
  (libraries unix)
  (foreign_stubs
   (language c)

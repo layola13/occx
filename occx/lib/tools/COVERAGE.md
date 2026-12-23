@@ -1,5 +1,84 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Snapshot/codec/git-npm/ps-oracle round 14 (2026-12-23,
+transcription only, no network/tests): library 48,667 ->
+54,153 lines .ml (+5,486, five new modules), STUB markers
+stay 0, `dune build -j 2 --build-dir ~/.cache/occx-tools-r14
+occx/lib/tools` OK. Five new modules clear the registered
+long tail item by item:
+- codex_shell_snapshot_body.ml (1,319): shell_snapshot
+  capture body -- startup scripts, posix ENV expansion
+  helper verbatim, exports scripts (bash/zsh/sh record
+  streams), capture script assembly with upstream
+  placeholder substitution order (eval vs source replay,
+  NO_RC_QUOTES alias serialization), CapturedSnapshot::
+  parse (startup marker block, state marker cut, sh bulk
+  environment re-quoting, tied-array extraction,
+  execution-id retention), shlex 1.3 split/try_quote
+  executable, UTF-8 lossy, render/render_script, brokered
+  credential exports restore block.
+- codex_shell_snapshot_literals.ml (1,077): the
+  shell_snapshot literal walk body -- literal_words stack
+  walk over the host CST (rcquotes toggling, backtick
+  escape-layer removal + deferred reparse, heredoc static
+  segments with tab-strip/quote rules, command declaration
+  resolution through noglob/time/builtin/command prefixes,
+  alias + bash array-initializer body reparse with dynamic
+  markers, zsh continuation-gap piece joining, RC_QUOTES
+  raw-string adjacency), literal_word_bytes, ANSI-C
+  decoding incl. zsh \C-/\M- byte modifiers, legacy-bash
+  \u/\c edges, extended UTF-8 emission.
+- codex_snapshot_replay_body.ml (952): prepare_snapshot_
+  credentials full body (alias detection with short-span
+  confirmation, assignment splitting at earliest dummy,
+  tied-array crossing-element rejection, leftover readonly
+  aliases, literal-words final sweep), exec-server cache
+  (16 LRU, retry budget/backoff, protected uncached,
+  availability labels), capture error table + source probe,
+  parse caps (512KiB/4MiB) + environment filtering, replay
+  chunking (60KiB char-boundary, protected :? chunks),
+  flag/startup rewrite, materialize transport, capture
+  process guard, core constants/cleanup decisions.
+- codex_codec_exec_body.ml (1,088): DEFLATE bitstream +
+  RSA verify host codecs made executable -- inflate
+  (stored/fixed/dynamic, canonical Huffman with
+  oversubscribed/incomplete rules, window copies, output
+  cap), gzip single-member decode with CRC/ISIZE verify,
+  deflate encode (greedy LZ77 fixed-Huffman, stored when
+  smaller; miniz byte-identity NOT claimed), SPKI DER
+  parse, base-2^30 bignum modexp, PKCS#1 v1.5 SHA-256 EM
+  compare (2048..8192-bit gate), insta snap render/
+  compare/.snap.new decisions + codec precision edges.
+- codex_git_npm_ps_body.ml (1,050): git/npm process
+  execution bodies -- git policy (safe.bareRepository,
+  automatic env stripping, trusted repository), staging
+  ownership/cleanup batch rules, marketplace source parse
+  (shorthand/ssh/@ref/#ref), add clone plans + run_git
+  shaping + add orchestration order/rollback, upgrade
+  ls-remote/version/alternate-refs reference clone/
+  checkout/rev-parse execution + timeout/ensure-success
+  wording + orchestration + rejection cache, npm pack
+  plan/result/archive-find/50MiB cap/metadata check,
+  powershell_parser process protocol (per-executable
+  cache, retry-once, id desync) + .ps1 AST lowering
+  oracle over injected AST shapes + upstream test cases.
+  ococ reuse: Codex_shell_spawn_env, Codex_tree_sitter CST,
+  Codex_archive_manifest_body gzip/CRC32/DigestInfo,
+  Codex_plugin_bundle sha256, Codex_fs_image_body base64,
+  Codex_json, Codex_crate_goldens reused unchanged; shlex
+  copy-style from the tui line (digit safe-set corrected);
+  windows dangerous RULE predicates stay sandbox-line.
+
+Registered long tail after round 14: actual effect wiring
+by integrator/session lines (real processes/sockets/HTTP/
+SQLite/V8/image codec, shell spawn/source, git/npm spawn,
+PowerShell parser spawn) against the transcribed bodies;
+tree-sitter table data extraction (grammar crates not
+vendored, no-network rule); byte-verify execution
+post-hard-rule (goldens registry + compare + codec
+round-trip/differential vs miniz/aws-lc ready); deflate
+encoder match-choice parity with miniz level 6.
+
 Live-backend body/archive/manifest round 13 (2026-12-23,
 transcription only, no network/tests): library 44,749 ->
 48,667 lines .ml (+3,918, three new modules), STUB markers
