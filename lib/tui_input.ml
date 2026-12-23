@@ -1396,7 +1396,22 @@ let directory_options candidates query =
              (directory ^ sep ^ a ^ sep)
              (directory ^ sep ^ b ^ sep))
     |> List.map (fun name ->
-           let value = prefix ^ name ^ "/" in
+           (* directoryAutocompleteResultValue: the basename + "/"
+              sheds any leading slashes/backslashes, so a POSIX
+              directory whose name starts with a backslash (or is a lone
+              backslash, whose value
+              collapses to the prefix alone) completes without
+              them; the server path keeps the real name *)
+           let leaf = name ^ "/" in
+           let rec strip i =
+             if i < String.length leaf && (leaf.[i] = '/' || leaf.[i] = '\\')
+             then strip (i + 1)
+             else i
+           in
+           let start = strip 0 in
+           let value =
+             prefix ^ String.sub leaf start (String.length leaf - start)
+           in
            completion_option ~is_directory:true ~kind:OFile ~display:value
              ~server_path:(Filename.concat directory name) value)
   in
