@@ -1285,10 +1285,15 @@ let directory_search ~root ~home query =
     | None -> (root, prefix, query)
     | Some separator ->
         let parent = String.sub query 0 (separator + 1) in
+        (* directorySearch resolves with path.resolve(root, parent):
+           an absolute parent discards the root, so "~//etc"
+           searches / (the typed prefix keeps "~/"), not home *)
         search
           (String.sub query (separator + 1)
              (String.length query - separator - 1))
-          (Filename.concat root parent) (prefix ^ parent)
+          (if starts_with "/" parent then parent
+           else Filename.concat root parent)
+          (prefix ^ parent)
   in
   if query = "~" then (home, "~/", "")
   else if starts_with "~/" query then
