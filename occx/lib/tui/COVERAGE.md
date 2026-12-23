@@ -3396,3 +3396,19 @@ views; 265-268 events/requests/reconnect/side;
 269 STANDING filename-norm scan. (Full upstream/
 occx/method/PTY-size+keys/deviation per entry in
 module.)
+
+## Differential scan verdicts (first pass, 2026-12-23)
+
+Executed PTY/source/golden scan of registry entries
+1-269 at head 34a5b8f7: consistent 30, version-drift
+0, true-diff 102, blocked-live 137. Root true-diff:
+interactive TUI not wired in occx binary (stub exit
+1 at all widths vs oracle onboarding/composer/popup/
+picker/mock-turn/approval frames). Hybrid permission
+registered per user decision, not a true diff.
+Full per-entry verdicts, density order, drift notes
+and evidence paths: DIFFERENTIAL_SCAN_VERDICTS.md
+in this directory. Evidence captures:
+~/workspace/occx-scan-home/tui/evidence/ (isolated
+CODEX_HOME, mock provider 127.0.0.1:18701, no real
+login). No semantic code changed; no commit/push.
