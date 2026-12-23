@@ -401,19 +401,40 @@ let is_setting_option item =
    Inside those blocks the number forms still count (the
    superscripts and fractions, roman and circled numerals),
    and the format/space characters outside them do not (a
-   no-break space, a byte-order mark, variation selectors). *)
+   no-break space, a byte-order mark, variation selectors).
+   The letter/number ranges inside the excluded blocks count
+   too: letterlike symbols (double-struck and script letters,
+   alef, information source), negative circled and dingbat
+   numbers, the vertical tilde, iteration and Hangzhou marks
+   in the CJK symbols block, and the digit-full-stop forms;
+   the vertical presentation forms are punctuation and do
+   not. *)
 let is_unicode_alphanumeric cp =
   (cp >= 0x30 && cp <= 0x39)
   || (cp >= 0x41 && cp <= 0x5A)
   || (cp >= 0x61 && cp <= 0x7A)
   || List.mem cp
-       [ 0xB2; 0xB3; 0xB9; 0xBC; 0xBD; 0xBE; 0x2070; 0x2071; 0x207F; 0x24EA ]
+       [ 0xB2; 0xB3; 0xB9; 0xBC; 0xBD; 0xBE; 0x2070; 0x2071; 0x207F; 0x24EA;
+         0x2102; 0x2107; 0x2115; 0x2124; 0x2126; 0x2128; 0x214E; 0x2E2F ]
   || (cp >= 0x2074 && cp <= 0x2079)
   || (cp >= 0x2080 && cp <= 0x2089)
   || (cp >= 0x2090 && cp <= 0x209C)
+  || (cp >= 0x210A && cp <= 0x2113)
+  || (cp >= 0x2119 && cp <= 0x211D)
+  || (cp >= 0x212A && cp <= 0x212D)
+  || (cp >= 0x212F && cp <= 0x2139)
+  || (cp >= 0x213C && cp <= 0x213F)
+  || (cp >= 0x2145 && cp <= 0x2149)
   || (cp >= 0x2150 && cp <= 0x215F)
   || (cp >= 0x2160 && cp <= 0x2189)
   || (cp >= 0x2460 && cp <= 0x249B)
+  || (cp >= 0x24EB && cp <= 0x24FF)
+  || (cp >= 0x2776 && cp <= 0x2793)
+  || (cp >= 0x3005 && cp <= 0x3007)
+  || (cp >= 0x3021 && cp <= 0x3029)
+  || (cp >= 0x3031 && cp <= 0x3035)
+  || (cp >= 0x3038 && cp <= 0x303C)
+  || (cp >= 0x1F100 && cp <= 0x1F10C)
   || (cp >= 0x80
       && not
            (cp = 0xA0
@@ -426,6 +447,7 @@ let is_unicode_alphanumeric cp =
             || (cp >= 0x2E00 && cp <= 0x2E7F)
             || (cp >= 0x3000 && cp <= 0x303F)
             || (cp >= 0xFE00 && cp <= 0xFE0F)
+            || (cp >= 0xFE10 && cp <= 0xFE1F)
             || (cp >= 0xFE30 && cp <= 0xFE6F)
             || cp = 0xFEFF
             || (cp >= 0xFF01 && cp <= 0xFF0F)
