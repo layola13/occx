@@ -226,10 +226,99 @@ type view_image_args = {
   environment_id : string option;
 }
 
-(* STUB: image loading/resizing/data-URL encoding upstream in
-   handlers/view_image.rs; ococ asset lib/tool_read.ml image branch. *)
-let run_view_image _args =
-  stub "view_image" "core/src/tools/handlers/view_image.rs"
+(* Image loading + data-URL encoding (handlers/view_image.rs).
+   ococ reuse: lib/tool_read.ml image branch does the same
+   read+base64 for opencode; the codex error wording differs, so
+   the surface is transcribed here. STUB: resizing/re-encoding
+   to the model budget (utils/image) — bytes pass through. *)
+
+let view_image_not_allowed_message =
+  "view_image is not allowed because you do not support image inputs"
+
+let view_image_unsupported_payload_message =
+  "view_image handler received unsupported payload"
+
+let base64_encode data =
+  let alphabet =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+  in
+  let n = String.length data in
+  let buf = Buffer.create ((n + 2) / 3 * 4) in
+  let rec go i =
+    if i < n then begin
+      let b0 = Char.code data.[i] in
+      let b1 = if i + 1 < n then Char.code data.[i + 1] else 0 in
+      let b2 = if i + 2 < n then Char.code data.[i + 2] else 0 in
+      Buffer.add_char buf alphabet.[b0 lsr 2];
+      Buffer.add_char buf alphabet.[((b0 land 3) lsl 4) lor (b1 lsr 4)];
+      Buffer.add_char buf
+        (if i + 1 < n then alphabet.[((b1 land 15) lsl 2) lor (b2 lsr 6)]
+         else '=');
+      Buffer.add_char buf (if i + 2 < n then alphabet.[b2 land 63] else '=');
+      go (i + 3)
+    end
+  in
+  go 0;
+  Buffer.contents buf
+
+let image_mime_of_bytes data =
+  let starts prefix =
+    String.length data >= String.length prefix
+    && String.sub data 0 (String.length prefix) = prefix
+  in
+  if starts "\x89PNG\r\n\x1a\n" then Some "image/png"
+  else if starts "\xff\xd8\xff" then Some "image/jpeg"
+  else if starts "GIF87a" || starts "GIF89a" then Some "image/gif"
+  else if
+    String.length data >= 12
+    && String.sub data 0 4 = "RIFF"
+    && String.sub data 8 4 = "WEBP"
+  then Some "image/webp"
+  else None
+
+type view_image_output = { image_url : string; detail : string }
+
+let run_view_image ~cwd (args : view_image_args) =
+  match args.detail with
+  | Some detail when detail <> "high" && detail <> "original" ->
+      Error
+        (Printf.sprintf
+           "view_image.detail only supports `high` or `original`; omit \
+            `detail` for default high resized behavior, got `%s`"
+           detail)
+  | _ -> (
+      let path =
+        if Filename.is_relative args.path then Filename.concat cwd args.path
+        else args.path
+      in
+      if not (Sys.file_exists path) then
+        Error
+          (Printf.sprintf "unable to locate image at `%s`: file not found"
+             args.path)
+      else if Sys.is_directory path then
+        Error (Printf.sprintf "image path `%s` is not a file" args.path)
+      else
+        try
+          let ic = open_in_bin path in
+          let data = really_input_string ic (in_channel_length ic) in
+          close_in ic;
+          match image_mime_of_bytes data with
+          | None ->
+              Error "unable to process image: invalid or unsupported image data"
+          | Some mime ->
+              Ok
+                {
+                  image_url =
+                    "data:" ^ mime ^ ";base64," ^ base64_encode data;
+                  detail =
+                    (match args.detail with
+                     | Some detail -> detail
+                     | None -> "high");
+                }
+        with Sys_error error ->
+          Error
+            (Printf.sprintf "unable to read image at `%s`: %s" args.path
+               error))
 
 (* ---- request_user_input (request_user_input_spec.rs) ---- *)
 
@@ -528,9 +617,12 @@ let create_tool_search_tool searchable_sources default_limit source_listing =
 
 type tool_search_args = { query : string; limit : int option }
 
-(* STUB: BM25 deferred-tool index (handlers/tool_search.rs). *)
-let run_tool_search _args =
-  stub "tool_search" "core/src/tools/handlers/tool_search.rs"
+(* BM25 deferred-tool index lives in codex_tool_search.ml
+   (handlers/tool_search.rs); this is the spec-side entry. *)
+let run_tool_search entries (args : tool_search_args) =
+  let index = Codex_tool_search.build_index entries in
+  Codex_tool_search.run_tool_search index
+    { Codex_tool_search.query = args.query; limit = args.limit }
 
 (* ---- get_context_remaining / new_context ---- *)
 
@@ -590,10 +682,36 @@ let create_new_context_window_tool () =
       output_schema = None;
     }
 
-(* STUB: both need session/context-window state
+(* Output rendering is pure and transcribed below; obtaining
+   tokens_left / performing the reset needs session state
    (handlers/get_context_remaining.rs, new_context_window.rs).
    Catalog tool-message overrides (with_catalog_tool_message)
    belong to the models line. *)
+
+(* TokenBudgetRemainingContext::body
+   (core/src/context/token_budget_context.rs) *)
+let render_tokens_left = function
+  | Some tokens_left ->
+      Printf.sprintf "You have %d tokens left in this context window."
+        tokens_left
+  | None -> "You have unknown tokens left in this context window."
+
+let get_context_remaining_unsupported_payload_message =
+  "get_context_remaining handler received unsupported payload"
+
+let run_get_context_remaining tokens_left = Ok (render_tokens_left tokens_left)
+
+let new_context_window_message =
+  "A new context window will start without summarizing conversation history."
+
+let new_context_unsupported_payload_message =
+  "new_context handler received unsupported payload"
+
+let new_context_disabled_message = "Context resets are disabled for this thread."
+
+let run_new_context_window ~resets_enabled =
+  if resets_enabled then Ok new_context_window_message
+  else Error new_context_disabled_message
 
 (* ---- clock.curr_time / clock.sleep ---- *)
 
@@ -729,9 +847,31 @@ let create_environment_info_tool () =
 
 type environment_info_args = { environment_id : string }
 
-(* STUB: needs turn environment state (handlers/environment_info.rs). *)
-let run_environment_info _args =
-  stub "environment_info" "core/src/tools/handlers/environment_info.rs"
+(* EnvironmentInfo rendering (handlers/environment_info.rs);
+   collecting the fields needs turn environment state. *)
+type environment_info = {
+  environment_id : string;
+  status : string;
+  cwd : string;
+  shell : string option;
+  permissions : Json.t;
+}
+
+let environment_info_to_json info =
+  Json.Object
+    [
+      ("environment_id", Json.String info.environment_id);
+      ("status", Json.String info.status);
+      ("cwd", Json.String info.cwd);
+      ( "shell",
+        match info.shell with Some s -> Json.String s | None -> Json.Null );
+      ("permissions", info.permissions);
+    ]
+
+let run_environment_info info = Ok (Json.to_string (environment_info_to_json info))
+
+let environment_info_hook_change_message =
+  "PreToolUse hook cannot change the tool environment (environment_id)"
 
 (* ---- get_additional_context ---- *)
 
@@ -914,3 +1054,81 @@ let core_specs () =
     create_request_user_input_tool
       (request_user_input_tool_description [ Plan_mode ]);
   ]
+
+(* ---- catalog overrides / image detail / tool config
+   (tools/src/{catalog_tool_message,image_detail,tool_config}.rs) ---- *)
+
+type tool_message = {
+  description : string option;
+  parameters : string option;
+}
+
+let with_catalog_tool_message (tool : Spec.responses_api_tool) messages =
+  match messages with
+  | None -> tool
+  | Some messages ->
+      let tool =
+        match messages.description with
+        | Some description -> { tool with Spec.description }
+        | None -> tool
+      in
+      (match messages.parameters with
+       | None -> tool
+       | Some parameters -> (
+           match Codex_json_schema.parse_catalog_tool_parameters parameters with
+           | Error _ -> tool
+           | Ok parsed ->
+               (* encrypted bundled properties must survive *)
+               let encrypted_names =
+                 match tool.Spec.parameters.Spec.properties with
+                 | Some properties ->
+                     List.filter_map
+                       (fun (name, schema) ->
+                         if schema.Spec.encrypted = Some true then Some name
+                         else None)
+                       properties
+                 | None -> []
+               in
+               let parsed_properties =
+                 match parsed.Spec.properties with
+                 | Some properties -> properties
+                 | None -> []
+               in
+               if
+                 List.exists
+                   (fun name -> not (List.mem_assoc name parsed_properties))
+                   encrypted_names
+               then tool
+               else
+                 let properties =
+                   List.map
+                     (fun (name, schema) ->
+                       if List.mem name encrypted_names then
+                         (name, { schema with Spec.encrypted = Some true })
+                       else (name, schema))
+                     parsed_properties
+                 in
+                 {
+                   tool with
+                   Spec.parameters =
+                     { parsed with Spec.properties = Some properties };
+                 }))
+
+type image_detail = Auto | Low | High | Original
+
+let normalize_output_image_detail ~can_request_original detail =
+  match detail with
+  | Some Original when can_request_original -> Some Original
+  | Some Original | None -> None
+  | Some (Auto | Low | High) -> detail
+
+type tool_environment_mode = No_environment | Single_environment | Multiple_environments
+
+let tool_environment_mode_of_count count =
+  if count = 0 then No_environment
+  else if count = 1 then Single_environment
+  else Multiple_environments
+
+let tool_environment_mode_has_environment = function
+  | No_environment -> false
+  | Single_environment | Multiple_environments -> true

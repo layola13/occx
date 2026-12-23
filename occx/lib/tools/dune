@@ -1,3 +1,26 @@
 (library
  (name codex_tools)
- (libraries unix))
+ (modules
+  codex_json
+  codex_tool_spec
+  codex_truncation
+  codex_json_schema
+  codex_tool_search
+  codex_mcp_tools
+  codex_multi_agents
+  codex_code_mode_tools
+  codex_exec_server_surface
+  codex_apply_patch
+  codex_exec
+  codex_extra_tools
+  codex_registry)
+ (libraries unix)
+ (foreign_stubs
+  (language c)
+  (names codex_pty_stubs)
+  (flags -Wall -fPIC)))
+
+(test
+ (name codex_tools_selftest)
+ (modules codex_tools_selftest)
+ (libraries codex_tools unix))

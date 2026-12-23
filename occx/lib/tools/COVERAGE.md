@@ -1,0 +1,128 @@
+# T5 tools coverage (second pass, 2026-12-23)
+
+Upstream baseline: `~/workspace/codex` HEAD 52baeae. Scope counted:
+non-test `.rs` under `core/src/tools/`, `tools/src/`,
+`apply-patch/src/`, `core/src/unified_exec/` = **146 modules**
+(test_sync.rs/test files excluded), plus MCP naming in
+`codex-mcp/src/tools.rs` and the exec-server wire surface in
+`exec-server-protocol/src/protocol.rs`.
+
+Status key: **done** = spec + pure logic transcribed and exercised;
+**surface** = names/types/specs/errors transcribed, execution is
+session/other-line wiring (STUB registered in module header);
+**other** = owned by another track (sandbox/approvals/session/TUI/
+provider), listed so nothing is silently missing.
+
+## tools/src (23 modules)
+
+| Upstream | Status | occx |
+|---|---|---|
+| tool_spec.rs, responses_api.rs, json_schema/types.rs | done | codex_tool_spec.ml |
+| json_schema.rs, json_schema/compaction.rs, traversal.rs | surface (compaction approximated) | codex_json_schema.ml |
+| tool_search.rs, tool_discovery.rs | done | codex_tool_search.ml, codex_mcp_tools.ml |
+| mcp_tool.rs, dynamic_tool.rs, tool_definition.rs | done | codex_mcp_tools.ml |
+| request_plugin_install.rs | surface (elicitation = session) | codex_mcp_tools.ml |
+| goal_spec.rs | surface (persistence OCCX-032) | codex_extra_tools.ml |
+| function_call_error.rs, tool_payload.rs, tool_executor.rs (exposure) | done | codex_registry.ml |
+| catalog_tool_message.rs, image_detail.rs, tool_config.rs | done | codex_extra_tools.ml |
+| code_mode.rs (naming) | surface | codex_code_mode_tools.ml |
+| output_schema.rs | surface (raw JSON kept) | codex_tool_spec.ml |
+| indirect_namespace_prefixes.rs, functions_namespace_function_prefixes.rs | surface/STUB (prefix application in spec_plan) | — |
+| response_history.rs, tool_call.rs, tool_output.rs, lib.rs | other (protocol/session types) | — |
+
+## core/src/tools/handlers (specs + handlers)
+
+Done/surface in codex_exec.ml, codex_extra_tools.ml,
+codex_apply_patch.ml, codex_mcp_tools.ml, codex_multi_agents.ml,
+codex_tool_search.ml, codex_code_mode_tools.ml:
+
+- shell_spec, unified_exec{,/exec_command,/write_stdin} — done
+  incl. real PTY (tty=true, forkpty), UNIFIED_EXEC_ENV, yield clamps.
+- request_permissions — spec + argument preparation done;
+  approval round-trip = session (surface).
+- apply_patch_spec, apply_patch — done (parser/streaming/apply/
+  summary/heredoc extraction); sandbox FS = T6.
+- plan_spec/plan, view_image_spec/view_image (load+data URL done,
+  resize STUB), request_user_input_spec (spec done, TUI channel
+  surface), request_user_input_async/send_message_to_user_async
+  (names/surface), tool_search_spec/tool_search (BM25 done),
+  get_context_remaining{,_spec}, new_context_window{,_spec},
+  current_time, sleep, environment_info, get_additional_context
+  (rendering done; session state surface).
+- mcp_resource_spec + mcp_resource/{list,list_templates,read}
+  specs done; execution = MCP transport surface.
+- list_available_plugins_to_install{,_spec},
+  request_plugin_install_spec — done.
+- multi_agents_spec (v1+v2), multi_agents_common — specs done
+  (model-catalog description block STUB); handlers
+  multi_agents{,_v2}/* execution = agent/session surface.
+- dynamic.rs, extension_tools.rs — definition surface done
+  (codex_mcp_tools parse_dynamic_tool); dispatch surface.
+- mcp.rs — naming/hook-name/spec done; call execution surface.
+- config.rs, list_agent_models.rs, wait_for_environment.rs,
+  handlers/mod.rs — surface/other (config & session lines).
+- test_sync_spec — done (codex_code_mode_tools.ml).
+
+## core/src/tools (non-handler)
+
+- registry.rs — done (collision, exposure tiers, dispatch);
+  hooks/native-review/telemetry STUB.
+- router.rs — surface (model-visible/deferred views done;
+  spec_plan integration other).
+- spec_plan.rs — other/surface (tool planning; ordering subset
+  in codex_extra_tools core_specs).
+- context.rs — surface (exec output header done in codex_exec).
+- hosted_spec.rs — done (web_search/image_generation specs in
+  codex_extra_tools; execution provider-side).
+- hook_names.rs — surface (MCP hook name done).
+- mod.rs — surface (flat_tool_name done).
+- multi_agent_tool.rs — surface (v2 namespace constants).
+- code_mode/{execute_spec,wait_spec} — done;
+  code_mode/{mod,delegate,execute_handler,wait_handler,output,
+  response_adapter,tool_definitions,telemetry} — surface/other
+  (JS runtime line).
+- approvals.rs, network_approval.rs, sandboxing.rs,
+  native_tool_review.rs, orchestrator.rs, parallel.rs,
+  lifecycle.rs, events.rs, executed_tool_calls{,.rs},
+  call_trace.rs, tool_dispatch_trace.rs, metadata_metrics.rs,
+  control_tool_analytics.rs, tool_namespaces_info.rs,
+  user_messaging.rs, runtimes/{mod,apply_patch,unified_exec{,/launch,
+  /snapshot_metrics}} — other (T6 sandbox/approvals, session
+  orchestration) or surface; not silently dropped.
+
+## apply-patch/src (9 modules)
+
+parser, streaming_parser, seek_sequence, text_file, file_update,
+lib — done (codex_apply_patch.ml). invocation — heredoc subset
+done, powershell shapes STUB. standalone_executable/main —
+surface (arg0 dispatch = cli line).
+
+## core/src/unified_exec (11 modules)
+
+mod/errors — done (clamps, chunk id, error wording).
+process/process_manager — pipe+PTY execution done; shell
+snapshot, stdin approval, async watcher, oneshot, output
+head-tail cap, process-group cancellation grace — STUB/other.
+command_sessions/process_state — surface (manager in codex_exec).
+
+## MCP naming + exec-server surface
+
+- codex-mcp/src/tools.rs + mcp/mod.rs sanitize — done
+  (normalize_tools_for_model: prefix, sanitize, SHA1 collision
+  hash, 128-byte budget, sort) in codex_mcp_tools.ml.
+- exec-server-protocol method table (32 methods) — done in
+  codex_exec_server_surface.ml; server/client = OCCX-040 STUB.
+
+## Remaining STUBs (registered in module headers)
+
+1. BM25 stemming parity with the `bm25` crate (ranking approx).
+2. JSON-schema compaction pass ordering / definition pruning.
+3. spawn_agent model-catalog description block.
+4. view_image resize/re-encode to model budget.
+5. apply_patch powershell heredoc shapes; sandbox FS (T6).
+6. exec shell snapshot, output-drain cap, process-group grace.
+7. Session-wired execution: request_permissions approval,
+   request_user_input channel, MCP call/resource execution,
+   multi-agent handlers, goals persistence, code-mode JS runtime,
+   exec-server RPC server/client.
+8. Registry hooks/native review/telemetry/parallel scheduling.

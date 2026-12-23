@@ -6,10 +6,11 @@
    core/src/tools/context.rs (ExecCommandToolOutput header),
    core/src/unified_exec/mod.rs (yield clamps, chunk id,
    DEFAULT_MAX_OUTPUT_TOKENS), unified_exec/errors.rs.
-   ococ reuse note: lib/pty.ml (forkpty sessions) and
-   lib/shell_registry.ml (running-command registry) are the
-   assets to wire for tty=true / persistent sessions; first pass
-   uses plain unix pipes and marks tty as STUB. *)
+   ococ reuse note: tty=true reuses the ococ forkpty engine
+   (lib/pty_stubs.c ocaml_pty_spawn, trimmed copy in
+   codex_pty_stubs.c; lib/pty.ml's daemon/session layer is
+   opencode-shaped and not reused). Pipe sessions are plain
+   unix pipes, mirroring upstream utils/pty pipe.rs. *)
 
 module Json = Codex_json
 module Spec = Codex_tool_spec
@@ -650,12 +651,54 @@ let response_text output =
   done;
   header ^ "\n" ^ !rendered
 
-(* ---- process execution (simple unix implementation) ----
-   STUB: no PTY (tty=true), no sandbox/approval, no shell
-   snapshot, no output-drain cap. Upstream:
-   core/src/unified_exec/{process_manager,process,output}.rs;
-   ococ assets to wire: lib/pty.ml, lib/shell_registry.ml,
-   lib/tool_bash.ml. *)
+(* ---- process execution ----
+   tty=true runs on a real PTY (forkpty, 80x24 default per
+   utils/pty/src/process.rs TerminalSize::default); tty=false
+   runs on pipes with stdin held open only for the interrupt
+   byte. STUB: no sandbox/approval (T6 line), no shell
+   snapshot (core/src/unified_exec/shell_snapshot.rs), no
+   output-drain cap / head-tail buffer
+   (core/src/unified_exec/output.rs), no process-group
+   cancellation grace (utils/pty/src/process_group.rs). *)
+
+external pty_spawn :
+  string array -> string array -> string -> int -> int -> int * Unix.file_descr
+  = "codex_pty_spawn"
+
+external pty_resize : Unix.file_descr -> int -> int -> unit
+  = "codex_pty_resize"
+
+let terminal_size_default = (80, 24)
+
+(* UNIFIED_EXEC_ENV (core/src/unified_exec/process_manager.rs),
+   applied over the inherited environment for every spawn. *)
+let unified_exec_env =
+  [
+    ("NO_COLOR", "1");
+    ("TERM", "dumb");
+    ("LANG", "C.UTF-8");
+    ("LC_CTYPE", "C.UTF-8");
+    ("LC_ALL", "C.UTF-8");
+    ("COLORTERM", "");
+    ("PAGER", "cat");
+    ("GIT_PAGER", "cat");
+    ("GH_PAGER", "cat");
+    ("CODEX_CI", "1");
+  ]
+
+let apply_unified_exec_env env =
+  let overrides = unified_exec_env in
+  let kept =
+    Array.to_list env
+    |> List.filter (fun entry ->
+           match String.index_opt entry '=' with
+           | Some i ->
+               not (List.mem_assoc (String.sub entry 0 i) overrides)
+           | None -> true)
+  in
+  Array.of_list
+    (kept @ List.map (fun (k, v) -> k ^ "=" ^ v) overrides)
+
 
 type session = {
   pid : int;
@@ -672,6 +715,11 @@ type manager = {
 }
 
 let create_manager () = { sessions = Hashtbl.create 16; next_id = 1 }
+
+let close_session_fds session =
+  (try Unix.close session.stdin_fd with _ -> ());
+  if session.stdout_fd <> session.stdin_fd then
+    try Unix.close session.stdout_fd with _ -> ()
 
 type exec_error =
   | Unknown_process_id of int
@@ -714,7 +762,8 @@ let collect session yield_time_ms =
           match Unix.read fd chunk 0 (Bytes.length chunk) with
           | 0 -> eof := true
           | n -> Buffer.add_subbytes buf chunk 0 n
-          | exception Unix.Unix_error (Unix.EAGAIN, _, _) -> ())
+          | exception Unix.Unix_error (Unix.EAGAIN, _, _) -> ()
+          | exception Unix.Unix_error (Unix.EIO, _, _) -> eof := true)
       | _ -> ()
     end
     else
@@ -725,7 +774,8 @@ let collect session yield_time_ms =
           | n ->
               Buffer.add_subbytes buf chunk 0 n;
               loop ()
-          | exception Unix.Unix_error (Unix.EAGAIN, _, _) -> loop ())
+          | exception Unix.Unix_error (Unix.EAGAIN, _, _) -> loop ()
+          | exception Unix.Unix_error (Unix.EIO, _, _) -> eof := true)
       | _ -> ()
   in
   loop ();
@@ -769,11 +819,6 @@ let run_exec_command_with_prefix manager ~cwd ~allow_login_shell ~prefix args =
         | _ -> cwd
       in
       try
-        let stdin_read, stdin_write = Unix.pipe () in
-        let stdout_read, stdout_write = Unix.pipe () in
-        Unix.set_close_on_exec stdin_write;
-        Unix.set_close_on_exec stdout_read;
-        Unix.set_nonblock stdout_read;
         let argv =
           Array.of_list
             (prefix
@@ -781,27 +826,47 @@ let run_exec_command_with_prefix manager ~cwd ~allow_login_shell ~prefix args =
                else [ shell; "-c"; args.cmd ]))
         in
         let prog = match prefix with p :: _ -> p | [] -> shell in
-        let saved_cwd = Sys.getcwd () in
-        let pid =
-          try
-            Sys.chdir workdir;
+        let env = apply_unified_exec_env (Unix.environment ()) in
+        let pid, stdin_fd, stdout_fd =
+          if args.tty then begin
+            (* Real PTY: one master fd is stdin+stdout+stderr in
+               the child (forkpty); write_stdin writes keystrokes
+               (including the \003 interrupt) to the master. *)
+            let cols, rows = terminal_size_default in
+            let pid, master = pty_spawn argv env workdir cols rows in
+            Unix.set_nonblock master;
+            (pid, master, master)
+          end
+          else begin
+            let stdin_read, stdin_write = Unix.pipe () in
+            let stdout_read, stdout_write = Unix.pipe () in
+            Unix.set_close_on_exec stdin_write;
+            Unix.set_close_on_exec stdout_read;
+            Unix.set_nonblock stdout_read;
+            let saved_cwd = Sys.getcwd () in
             let pid =
-              Unix.create_process_env prog argv (Unix.environment ())
-                stdin_read stdout_write stdout_write
+              try
+                Sys.chdir workdir;
+                let pid =
+                  Unix.create_process_env prog argv env stdin_read
+                    stdout_write stdout_write
+                in
+                Sys.chdir saved_cwd;
+                pid
+              with e ->
+                Sys.chdir saved_cwd;
+                raise e
             in
-            Sys.chdir saved_cwd;
-            pid
-          with e ->
-            Sys.chdir saved_cwd;
-            raise e
+            Unix.close stdin_read;
+            Unix.close stdout_write;
+            (pid, stdin_write, stdout_read)
+          end
         in
-        Unix.close stdin_read;
-        Unix.close stdout_write;
         let session =
           {
             pid;
-            stdin_fd = stdin_write;
-            stdout_fd = stdout_read;
+            stdin_fd;
+            stdout_fd;
             tty = args.tty;
             exited = None;
             buffer = "";
@@ -826,8 +891,7 @@ let run_exec_command_with_prefix manager ~cwd ~allow_login_shell ~prefix args =
           match exit_code with
           | Some _ ->
               Hashtbl.remove manager.sessions session_id;
-              (try Unix.close session.stdin_fd with _ -> ());
-              (try Unix.close session.stdout_fd with _ -> ());
+              close_session_fds session;
               None
           | None -> Some session_id
         in
@@ -922,8 +986,7 @@ let run_write_stdin manager args =
           match exit_code with
           | Some _ ->
               Hashtbl.remove manager.sessions args.session_id;
-              (try Unix.close session.stdin_fd with _ -> ());
-              (try Unix.close session.stdout_fd with _ -> ());
+              close_session_fds session;
               None
           | None -> Some args.session_id
         in
@@ -941,3 +1004,153 @@ let run_write_stdin manager args =
               Trunc.Tokens (resolve_max_tokens args.max_output_tokens);
           }
       end
+
+(* ---- request_permissions handler logic
+   (handlers/request_permissions.rs) ----
+   Pure argument preparation; the approval round-trip itself
+   (session.request_permissions_for_environment) is session-line
+   wiring. Path resolution against the environment cwd
+   (resolve_permission_path_strings) is transcribed for the
+   legacy read/write -> entries reshaping; literal-path
+   absolutisation needs the sandbox policy context (T6) and is
+   left to the caller via [resolve_path]. *)
+
+let request_permissions_unsupported_payload_message =
+  "request_permissions handler received unsupported payload"
+
+let request_permissions_cancelled_message =
+  "request_permissions was cancelled before receiving a response"
+
+let request_permissions_empty_message =
+  "request_permissions requires at least one permission"
+
+type request_permissions_args = {
+  reason : string option;
+  environment_id : string option;
+  permissions : additional_permission_profile;
+  (* reshaped permissions JSON (legacy read/write folded into
+     file_system.entries), as upstream forwards to serde *)
+  permissions_json : Json.t;
+}
+
+let profile_is_empty profile =
+  profile.network_enabled = None
+  && (match profile.file_system_read with None | Some [] -> true | _ -> false)
+  && match profile.file_system_write with
+     | None | Some [] -> true
+     | _ -> false
+
+(* resolve_permission_path_strings reshaping half: legacy
+   file_system.read/write string arrays become entries
+   {path:{type:"path",path},access}. *)
+let reshape_legacy_permission_entries permissions_json =
+  match Json.member "file_system" permissions_json with
+  | Some (Json.Object fs_fields) ->
+      let legacy = ref [] in
+      let kept = ref [] in
+      List.iter
+        (fun (name, value) ->
+          if (name = "read" || name = "write") && value <> Json.Null then
+            match value with
+            | Json.Array paths ->
+                List.iter
+                  (fun path ->
+                    legacy :=
+                      Json.Object
+                        [
+                          ( "path",
+                            Json.Object
+                              [
+                                ("type", Json.String "path");
+                                ("path", path);
+                              ] );
+                          ("access", Json.String name);
+                        ]
+                      :: !legacy)
+                  paths
+            | _ -> kept := (name, value) :: !kept
+          else if name = "read" || name = "write" then
+            (* null legacy fields are dropped upstream *)
+            ()
+          else kept := (name, value) :: !kept)
+        fs_fields;
+      if !legacy = [] then Ok permissions_json
+      else
+        let kept = List.rev !kept in
+        let entries =
+          match List.assoc_opt "entries" kept with
+          | Some (Json.Array existing) -> Ok (existing @ List.rev !legacy)
+          | Some _ ->
+              Error
+                "request_permissions file_system.entries must be an array"
+          | None -> Ok (List.rev !legacy)
+        in
+        (match entries with
+         | Error _ as e -> e
+         | Ok entries ->
+             let fs_fields =
+               List.filter (fun (n, _) -> n <> "entries") kept
+               @ [ ("entries", Json.Array entries) ]
+             in
+             (match permissions_json with
+              | Json.Object fields ->
+                  Ok
+                    (Json.Object
+                       (List.map
+                          (fun (n, v) ->
+                            if n = "file_system" then
+                              (n, Json.Object fs_fields)
+                            else (n, v))
+                          fields))
+              | _ -> Ok permissions_json))
+  | _ -> Ok permissions_json
+
+let parse_request_permissions_args arguments =
+  match Json.of_string arguments with
+  | Error err -> Error (parse_arguments_error err)
+  | Ok json -> (
+      (* environmentId alias (with_updated_hook_input): both
+         spellings present is a duplicate-field error. *)
+      let environment_id =
+        match
+          (Json.member "environment_id" json, Json.member "environmentId" json)
+        with
+        | Some _, Some _ -> Error "duplicate field `environment_id`"
+        | Some v, None | None, Some v -> Ok (Json.to_string_opt v)
+        | None, None -> Ok None
+      in
+      match environment_id with
+      | Error _ as e -> e
+      | Ok environment_id -> (
+          match Json.member "permissions" json with
+          | None -> Error (parse_arguments_error "missing field `permissions`")
+          | Some permissions_json -> (
+              match reshape_legacy_permission_entries permissions_json with
+              | Error _ as e -> e
+              | Ok permissions_json ->
+                  let permissions =
+                    parse_additional_permissions permissions_json
+                  in
+                  (* entries-only requests are non-empty even though
+                     the legacy read/write view is empty *)
+                  let has_entries =
+                    match Json.member "file_system" permissions_json with
+                    | Some fs -> (
+                        match Json.member "entries" fs with
+                        | Some (Json.Array (_ :: _)) -> true
+                        | _ -> false)
+                    | None -> false
+                  in
+                  if profile_is_empty permissions && not has_entries then
+                    Error request_permissions_empty_message
+                  else
+                    Ok
+                      {
+                        reason =
+                          (match Json.member "reason" json with
+                           | Some v -> Json.to_string_opt v
+                           | None -> None);
+                        environment_id;
+                        permissions;
+                        permissions_json;
+                      })))

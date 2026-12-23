@@ -4,9 +4,11 @@
    recording, unsupported_tool_call_message),
    codex-rs/tools/src/tool_payload.rs (ToolPayload),
    codex-rs/tools/src/tool_executor.rs (ToolExecutor).
-   STUB: exposure tiers, native review, hooks, parallel-call
-   scheduling and telemetry are not transcribed yet; dispatch is
-   a direct synchronous call. *)
+   Exposure tiers (tools/src/tool_executor.rs ToolExposure) and
+   model-visible/deferred views (router.rs) are transcribed
+   below. STUB: native review, hooks, parallel-call scheduling
+   and telemetry are not transcribed yet; dispatch is a direct
+   synchronous call. *)
 
 module Spec = Codex_tool_spec
 
@@ -27,12 +29,55 @@ type handler = {
   handle : tool_payload -> (tool_output, string) result;
 }
 
+(* ToolExposure (tools/src/tool_executor.rs) *)
+type tool_exposure =
+  | Direct
+  | Deferred
+  | Deferred_model_only
+  | Direct_model_only
+  | Code_mode_only
+  | Hidden
+
+let exposure_is_deferred = function
+  | Deferred | Deferred_model_only -> true
+  | Direct | Direct_model_only | Code_mode_only | Hidden -> false
+
+let exposure_is_model_visible = function
+  | Direct | Direct_model_only -> true
+  | Deferred | Deferred_model_only | Code_mode_only | Hidden -> false
+
+(* FunctionCallError (tools/src/function_call_error.rs) *)
+type function_call_error =
+  | Respond_to_model of string
+  | Failed_before_execution of string
+  | Blocked of string
+  | Fatal of string
+
+let function_call_error_to_string = function
+  | Respond_to_model message
+  | Failed_before_execution message
+  | Blocked message ->
+      message
+  | Fatal message -> "Fatal error: " ^ message
+
 type registry = {
   mutable tools : (Spec.tool_name * handler) list; (* insertion order *)
+  mutable exposures : (Spec.tool_name * tool_exposure) list;
   mutable first_collision : Spec.tool_name option;
 }
 
-let create_registry () = { tools = []; first_collision = None }
+let create_registry () =
+  { tools = []; exposures = []; first_collision = None }
+
+let exposure_of registry name =
+  match List.assoc_opt name registry.exposures with
+  | Some exposure -> exposure
+  | None -> Direct
+
+let set_exposure registry name exposure =
+  registry.exposures <-
+    (name, exposure)
+    :: List.filter (fun (n, _) -> n <> name) registry.exposures
 
 let record_collision registry name =
   if registry.first_collision = None then
@@ -61,6 +106,31 @@ let register_external registry handler =
   | None ->
       registry.tools <- registry.tools @ [ (handler.tool_name, handler) ];
       true
+
+let register_trusted_with_exposure registry handler exposure =
+  register_trusted registry handler;
+  set_exposure registry handler.tool_name exposure
+
+let register_external_with_exposure registry handler exposure =
+  let registered = register_external registry handler in
+  if registered then set_exposure registry handler.tool_name exposure;
+  registered
+
+(* router.rs model_visible_specs / deferred_tools views *)
+let model_visible_specs registry =
+  List.filter_map
+    (fun (name, handler) ->
+      if exposure_is_model_visible (exposure_of registry name) then
+        Some handler.spec
+      else None)
+    registry.tools
+
+let deferred_handlers registry =
+  List.filter
+    (fun (name, _) -> exposure_is_deferred (exposure_of registry name))
+    registry.tools
+
+let exposes_tool registry name = find registry name <> None
 
 let remove registry name =
   match find registry name with

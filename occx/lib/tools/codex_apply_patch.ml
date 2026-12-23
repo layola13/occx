@@ -1107,3 +1107,117 @@ let codex_core_apply_patch_arg1 = "--codex-run-as-apply-patch"
 
 let codex_apply_patch_preserve_line_endings_env_var =
   "CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS"
+
+(* ---- handler error wording (handlers/apply_patch.rs) ---- *)
+
+let apply_patch_tool_name = "apply_patch"
+
+let apply_patch_unsupported_payload_message =
+  "apply_patch handler received unsupported payload"
+
+let apply_patch_expected_input_message = "expected apply_patch input"
+
+let apply_patch_parse_error_message err =
+  Printf.sprintf "failed to parse apply_patch: %s" err
+
+let apply_patch_verification_failed_message err =
+  Printf.sprintf "apply_patch verification failed: %s" err
+
+let apply_patch_environment_mismatch_message =
+  "apply_patch environment does not match the tool environment"
+
+(* ---- standalone invocation (apply-patch/src/invocation.rs) ----
+   APPLY_PATCH_COMMANDS recognized as a shell command whose
+   heredoc body is the patch. Upstream parses with tree-sitter
+   bash/powershell grammars; this is the line-oriented subset:
+   a command line invoking apply_patch/applypatch with a
+   <<[-]['"]DELIM['"] heredoc, body until DELIM alone on a line.
+   STUB: powershell heredoc shapes and quoted-command variants
+   beyond this subset (invocation.rs). *)
+
+let apply_patch_commands = [ "apply_patch"; "applypatch" ]
+
+let trim_end_newlines s =
+  let rec go i =
+    if i > 0 && s.[i - 1] = '\n' then go (i - 1) else i
+  in
+  String.sub s 0 (go (String.length s))
+
+let extract_heredoc_body script =
+  let lines = String.split_on_char '\n' script in
+  let contains_apply_patch line =
+    List.exists
+      (fun cmd ->
+        let rec find i =
+          i + String.length cmd <= String.length line
+          && (String.sub line i (String.length cmd) = cmd || find (i + 1))
+        in
+        find 0)
+      apply_patch_commands
+  in
+  let heredoc_delim line =
+    let rec find i =
+      if i + 1 >= String.length line then None
+      else if line.[i] = '<' && line.[i + 1] = '<' then
+        let j = ref (i + 2) in
+        if !j < String.length line && line.[!j] = '-' then incr j;
+        while
+          !j < String.length line && (line.[!j] = ' ' || line.[!j] = '\t')
+        do
+          incr j
+        done;
+        let quote =
+          if
+            !j < String.length line
+            && (line.[!j] = '\'' || line.[!j] = '"')
+          then begin
+            let q = line.[!j] in
+            incr j;
+            Some q
+          end
+          else None
+        in
+        let start = !j in
+        while
+          !j < String.length line
+          &&
+          let c = line.[!j] in
+          (c >= 'A' && c <= 'Z')
+          || (c >= 'a' && c <= 'z')
+          || (c >= '0' && c <= '9')
+          || c = '_'
+        do
+          incr j
+        done;
+        if !j = start then None
+        else
+          let delim = String.sub line start (!j - start) in
+          (match quote with
+           | Some q when !j < String.length line && line.[!j] = q ->
+               Some delim
+           | Some _ -> None
+           | None -> Some delim)
+      else find (i + 1)
+    in
+    find 0
+  in
+  let rec scan = function
+    | [] -> None
+    | line :: rest ->
+        if contains_apply_patch line then
+          match heredoc_delim line with
+          | Some delim ->
+              let rec collect acc = function
+                | [] -> None
+                | l :: ls ->
+                    if trim l = delim then
+                      Some (String.concat "\n" (List.rev acc))
+                    else collect (l :: acc) ls
+              in
+              collect [] rest
+          | None -> scan rest
+        else scan rest
+  in
+  match scan lines with
+  | Some body -> Some (trim_end_newlines body)
+  | None -> None
