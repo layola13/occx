@@ -1084,3 +1084,147 @@ client certificates, HTTP/2 wire, HPACK Huffman, WebRTC
 media, platform OS primitives, zstd/gzip ratio,
 non-constant-time crypto. No online verification per hard
 instruction.
+
+## Eleventh pass (2026-12-23, root wiring / timeout knob / WS head / client cert / H2+HPACK / runtime registration)
+
+New module codex_root_wiring.ml (3,015 lines) + dune
+registration. No network/login/dialogue verification per
+hard instruction; only `dune build -j 2 occx/lib/provider/`
+sanity (build dir under the workspace root this round:
+the prescribed /tmp build dir was full with parallel
+tracks' build trees). STUB markers remain 0. Reuse:
+sqrequest engine 100% via Codex_live_pipeline host pool /
+one-shot dispatch and Codex_transport / Codex_wire_plan
+frame codecs unchanged, Codex_crypto25519 Ed25519 signing,
+Codex_agent_identity SSH public-key encoding, Codex_json,
+Codex_util SHA-1/base64url. New code only where ococ has no
+equivalent: root injection/lifecycle, timeout-knob frame
+contract, WS accept-head presentation, client-cert material
+handling, H2/HPACK codecs, runtime registration machines.
+
+- Transport host root wiring: lazy root construction (no
+  process until first host dispatch; companion lookup and
+  OCCX_SQREQUEST_HOST read per dispatch, not snapshotted),
+  admission fence + in-flight accounting + generation,
+  idempotent close with ordered steps (stop admitting ->
+  drain -> host stdin under write mutex -> reader EOF fails
+  pending -> reap -> stderr tail unlink -> PSK tickets die
+  with host -> mark closed), sends after close refused
+  rather than respawning, injected-senders record binding
+  root defaults so callers cannot bypass admission.
+  One-shot <-> host switching is per-request: start-mode
+  sticks, pre-head host death / pool-full replays through
+  exactly one one-shot, post-head failure and idle timeout
+  never replay, engine-path change retires then fresh host,
+  env disable leaves in-flight alone, WS never switches.
+- Per-request timeout knob: three upstream shapes kept
+  distinct (reqwest request timeout route+connect+headers,
+  tokio whole-operation incl. body, connect-only; plus the
+  independent SSE idle clock). Named budgets table: OAuth
+  refresh 45s / gateway 20s / code-exchange connect 10s,
+  statsig 10s, bootstrap 5s whole-operation, runtime
+  registration 30s, agent registration 15s / task 30s.
+  Frame contract: additive optional "timeout_ms" meta field
+  (absent = engine connect 30s / phase 60s / chunk 900s
+  unchanged), deadline from frame write / child spawn,
+  knob as ceiling over covered phases only, parent-side
+  enforcement until the engine honors the field (host cancel
+  frame + synthesized timeout, one-shot child kill), expiry
+  never replayed (OAuth POST rule), classification per call
+  site (bootstrap elapsed = system-proxy retry predicate,
+  OAuth transport-redacted no retry, statsig no retry),
+  wakeup ownership vs the idle deadline.
+- WS proxy route + accept-head presentation: route arms
+  (transport-default env resolution, direct, loopback-direct,
+  explicit CONNECT, NO_PROXY-semantics-first with https-proxy
+  UnsupportedProxyScheme retry, Windows 407 curl-auth retry),
+  expressibility decision (proxied route fails closed today
+  rather than dialing direct), additive --ws init extension
+  (proxy_url/no_proxy on stdin only, accept_head flag;
+  direct init byte-identical), ready/error head presentation
+  (status + pair-form headers on accepted AND rejected
+  upgrades), decision order cookie-storage -> accept-value
+  validation -> routing affinity, head-absent reported as
+  not-fired never passed, CONNECT tunnel semantics
+  (non-2xx fails, target SNI, leftover bytes belong to TLS).
+- Client certificates: PEM block parsing (label match,
+  base64), identity assembly (chain in file order, LAST
+  private-key block, "missing private key", encrypted key
+  refused), explicit roots replace system/environment roots,
+  identity forces rustls + https_only (plain http refused,
+  never silent downgrade), Debug presence-only, Windows
+  proxy TLS custom-vs-default arm, build-time install order
+  root-then-identity with last-wins replacement, TLS 1.3
+  client flight (Certificate + CertificateVerify with client
+  context string only when requested and algorithm offered,
+  else empty Certificate), engine-inexpressible reported
+  instead of sending without identity; material held by the
+  root, never serialized into a frame/argv/log.
+- HTTP/2 + HPACK: negotiation decision (ALPN h2 vs prior
+  knowledge forcing rustls vs sqrequest http/1.1-only today),
+  client preface, 9-byte frame codec with max-frame-size
+  gate, all frame types/flags, error-code table, SETTINGS
+  encode/parse/validation (push 0/1, window and frame-size
+  ranges, ACK rules), PING ack + keepalive interval/timeout
+  decision, GOAWAY/RST/WINDOW_UPDATE codecs, stream state
+  machine transitions, flow-control windows (consume,
+  update overflow/zero, initial-window delta incl. negative),
+  DATA/HEADERS padding + priority prefix stripping,
+  header-block CONTINUATION assembly. HPACK: prefix-integer
+  codec, full RFC 7541 Appendix B Huffman table (257
+  symbols incl. EOS, explicit because the code is not
+  canonical; cross-checked against system nghttp2 constants,
+  Kraft sum 1, RFC example encodings reproduced), Huffman
+  encode (EOS-prefix padding) / decode (EOS-in-string,
+  >7-bit and non-ones padding rejected), string literals
+  (Huffman when shorter), static table, dynamic table
+  (entry size name+value+32, eviction, oversize empties,
+  resize), indexed/literal incremental/without/never forms
+  (authorization/cookie never-indexed), table-size-update
+  placement/limit rules, field-list validation (lowercase,
+  connection-specific rejection, TE trailers only,
+  pseudo-header set/order/uniqueness), request field
+  construction (:authority folding).
+- Runtime auth registration surface (runtime-agent-instance
+  + model-provider runtime_auth): actor/host authorization
+  wire shapes (oauth / personal_access_token /
+  platform_api_key with flattened selection, installation-id
+  host), metadata (harness/version/role), actor info decode,
+  registration error taxonomy + Display verbatim (detail
+  omitted by design) and error-code table incl. unknown,
+  endpoint validation (https or loopback http, no
+  credentials/query/fragment), target resolution
+  (explicit vs ChatGPT production/staging, malformed
+  installation id = InvalidRequest), pending registration
+  keeping key + idempotency id across retries, request plan
+  (64KiB body cap, Idempotency-Key, 30s knob, 0 redirects,
+  no request logging), response validation (64KiB cap,
+  non-200 rejected with envelope code, empty ids invalid),
+  v1 assertion signing (fixed protected header, payload
+  shape, outer "1." not in signing input, 8192 cap, fresh
+  per attempt), binding cache machine (pending/ready/denied,
+  invalidation on generation/organization/selection, ready
+  serves other projects same organization, 403 denied
+  cached, 401 unauthorized-recovery retry with actor_auth
+  replaced, late response after credential switch =
+  Changed and never publishes), credential-kind gate
+  (selection requires API key; headers/agent-identity/
+  Bedrock unsupported), AuthError class mapping (policy /
+  transient 429+5xx+transport / build), manager bind /
+  bind_api_key caching (login binding identity, provider vs
+  api-key never alias, constructors never register), header
+  modes (dual-header vs assertion-only, account id, FedRAMP,
+  owned-name replacement, telemetry), detached selection
+  persistence, installation-id file semantics (0644,
+  shared-then-exclusive lock re-read, mode repair, invalid
+  rewrite, flush+sync).
+
+Remaining long tail: integrator wiring of the root record
+into bin/main (this module supplies it; root files are
+integrator-owned), engine acceptance of the timeout_ms
+field / --ws proxy+head extension / client-identity surface
+/ h2 ALPN (all transcribed as contracts with fail-closed
+decisions until sqrequest speaks them), live registration
+execution against a backend, WebRTC media, platform OS
+primitives, zstd/gzip ratio, non-constant-time crypto. No
+online verification per hard instruction.

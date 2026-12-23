@@ -50,7 +50,8 @@
   codex_plugin_fetch
   codex_gateway_discovery
   codex_wire_plan
-  codex_live_pipeline))
+  codex_live_pipeline
+  codex_root_wiring))
 
 (executable
  (name codex_provider_selftest)
