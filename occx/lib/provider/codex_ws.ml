@@ -37,6 +37,97 @@ let websocket_connection_limit_reached_message =
 
 let previous_response_not_found_code = "previous_response_not_found"
 
+let previous_response_not_found_message =
+  "Previous response was not found. Retrying the full request."
+
+let websocket_closed_before_completed_message =
+  "websocket closed by server before response.completed"
+
+let unexpected_binary_websocket_event_message =
+  "unexpected binary websocket event"
+
+(* Wrapped error frame (type=error with status/status_code):
+   connection-limit / previous-response codes become Retryable
+   with the server message or the fallback wording; otherwise a
+   non-success status becomes an HTTP transport error carrying
+   the original payload. Retry-After is read from error.headers
+   first, then top-level headers. *)
+let map_wrapped_websocket_error_event ~now_epoch_ms payload =
+  match J.of_string payload with
+  | Error _ -> None
+  | Ok j when J.get_string "type" j <> Some "error" -> None
+  | Ok j ->
+      let error = J.get "error" j in
+      let headers_of = function
+        | Some h -> Codex_sse.json_headers_to_http_headers h
+        | None -> []
+      in
+      let retry_after_seconds =
+        let candidates =
+          [
+            (match error with
+            | Some e -> headers_of (J.get "headers" e)
+            | None -> []);
+            headers_of (J.get "headers" j);
+          ]
+        in
+        List.find_map
+          (fun headers ->
+            match
+              Codex_retry.retry_after_from_headers ~now_epoch_ms headers
+            with
+            | Some ra ->
+                Some
+                  (Int64.to_float
+                     (Codex_retry.retry_after_remaining_delay_ms
+                        ~now_epoch_ms ra)
+                  /. 1000.0)
+            | None -> None)
+          candidates
+      in
+      let code =
+        match error with Some e -> J.get_string "code" e | None -> None
+      in
+      let fallback =
+        match code with
+        | Some c when c = websocket_connection_limit_reached_code ->
+            Some websocket_connection_limit_reached_message
+        | Some c when c = previous_response_not_found_code ->
+            Some previous_response_not_found_message
+        | _ -> None
+      in
+      (match fallback with
+      | Some fallback_message ->
+          let message =
+            match error with
+            | Some e -> (
+                match J.get_string "message" e with
+                | Some m -> m
+                | None -> fallback_message)
+            | None -> fallback_message
+          in
+          Some
+            (Codex_api_error.Retryable { message; retry_after_seconds })
+      | None -> (
+          let status =
+            match J.get_int "status" j with
+            | Some _ as s -> s
+            | None -> J.get_int "status_code" j
+          in
+          match status with
+          | Some status when status >= 100 && status <= 599 ->
+              if status >= 200 && status < 300 then None
+              else
+                Some
+                  (Codex_api_error.Api
+                     { status; message = payload })
+          | _ -> None))
+
+(* Interrupt acknowledgement kinds (response.interrupt kinds). *)
+let is_interrupt_acknowledgement kind =
+  kind = "response.interrupt.accepted"
+  || kind = "response.interrupt.failed"
+
 let responses_websocket_timing_kind = "responsesapi.websocket_timing"
 let session_id_client_metadata_key = "session_id"
 let thread_id_client_metadata_key = "thread_id"
@@ -189,8 +280,14 @@ let close conn =
 
 (* Send one response.create frame; deliver events until a
    terminal event. Frame JSON is Codex_responses.ws_request_to_json
-   (type=response.create). *)
-let stream_response conn ~request_json ~on_event =
+   (type=response.create). Event order mirrors
+   run_websocket_response_stream: codex.response.metadata hint,
+   turn-state capture, codex.rate_limits snapshot (then continue),
+   engine timing record, deduped ServerModel, metadata events,
+   main event; Completed carries the tracked engine timing and
+   is delivered last. Wrapped error frames map before generic
+   parsing. [turn_state] is set at most once (OnceLock). *)
+let stream_response ?turn_state conn ~request_json ~on_event =
   let frame = J.to_string request_json in
   if String.length frame > Codex_api_endpoints.max_response_message_bytes
   then Error Codex_api_error.Websocket_message_too_large
@@ -206,6 +303,15 @@ let stream_response conn ~request_json ~on_event =
     match sent with
     | Error e -> Error e
     | Ok () ->
+        let received_text = ref false in
+        let last_server_model = ref None in
+        let treatment =
+          ref { Codex_sse.treatment_faster_model = None }
+        in
+        let tracker = Codex_sse.create_engine_timing_tracker () in
+        let now_epoch_ms () =
+          Int64.of_float (Unix.gettimeofday () *. 1000.0)
+        in
         let rec loop () =
           match read_line conn with
           | None -> Error Codex_sse.stream_closed_error
@@ -219,32 +325,121 @@ let stream_response conn ~request_json ~on_event =
           | Some msg -> Error (Codex_api_error.Transport msg)
           | None -> (
               match J.get_int "closed" envelope with
-              | Some _code -> Error Codex_sse.stream_closed_error
+              | Some code ->
+                  (* Close(Size) before any text = message too
+                     large; any other close before completed *)
+                  if code = 1009 && not !received_text then
+                    Error Codex_api_error.Websocket_message_too_large
+                  else
+                    Error
+                      (Codex_api_error.Stream
+                         websocket_closed_before_completed_message)
               | None -> (
                   match J.get_string "frame" envelope with
                   | None -> loop ()
                   | Some payload -> handle_payload payload))
         and handle_payload payload =
+          received_text := true;
           if
             String.length payload
             > Codex_api_endpoints.max_response_message_bytes
           then Error Codex_api_error.Websocket_message_too_large
           else
             match J.of_string payload with
-            | Error e ->
-                Error (Codex_api_error.Stream ("websocket event: " ^ e))
+            | Error _ -> (
+                (* unparseable text is skipped upstream unless it
+                   is a wrapped error frame *)
+                match
+                  map_wrapped_websocket_error_event
+                    ~now_epoch_ms:(now_epoch_ms ()) payload
+                with
+                | Some e -> Error e
+                | None -> loop ())
             | Ok event_json -> (
-                match Codex_sse.stream_event_of_json event_json with
-                | None -> loop ()
-                | Some stream_event -> (
-                    match Codex_sse.process_event stream_event with
-                    | Error e -> Error e
-                    | Ok None -> loop ()
-                    | Ok (Some event) ->
-                        on_event event;
-                        (match event with
-                        | Codex_sse.Completed _ -> Ok ()
-                        | _ -> loop ())))
+                let kind = J.get_string "type" event_json in
+                match
+                  if kind = Some "error" || kind = None then
+                    map_wrapped_websocket_error_event
+                      ~now_epoch_ms:(now_epoch_ms ()) payload
+                  else None
+                with
+                | Some e -> Error e
+                | None -> (
+                    match Codex_sse.stream_event_of_json event_json with
+                    | None -> loop ()
+                    | Some ev -> handle_event payload ev))
+        and handle_event payload ev =
+          (* codex.response.metadata refresh hint *)
+          (if ev.Codex_sse.kind = "codex.response.metadata" then
+             match ev.Codex_sse.headers with
+             | Some headers -> (
+                 match
+                   Codex_sse.model_refresh_hint
+                     (Codex_sse.json_headers_to_http_headers headers)
+                 with
+                 | Some hint -> on_event hint
+                 | None -> ())
+             | None -> ());
+          (match (Codex_sse.turn_state ev, turn_state) with
+          | Some value, Some cell ->
+              if !cell = None then cell := Some value
+          | _ -> ());
+          (* safety treatment updates from event headers *)
+          (match ev.Codex_sse.headers with
+          | Some headers -> (
+              match
+                Codex_api_endpoints.safety_buffering_treatment_from_headers
+                  (Codex_sse.json_headers_to_http_headers headers)
+              with
+              | Some updated ->
+                  treatment :=
+                    {
+                      Codex_sse.treatment_faster_model =
+                        updated.Codex_api_endpoints.faster_model;
+                    }
+              | None -> ())
+          | None -> ());
+          let safety = Codex_sse.safety_buffering_event ev !treatment in
+          let metadata = Codex_sse.metadata_events ev safety in
+          if ev.Codex_sse.kind = "codex.rate_limits" then begin
+            (match Codex_retry.parse_rate_limit_event payload with
+            | Some snapshot -> on_event (Codex_sse.Rate_limits snapshot)
+            | None -> ());
+            loop ()
+          end
+          else begin
+            (match Codex_sse.engine_timing ev with
+            | Some timing -> Codex_sse.tracker_record_timing tracker timing
+            | None -> ());
+            let model = Codex_sse.response_model ev in
+            let main = Codex_sse.process_event ev in
+            (match model with
+            | Some model when !last_server_model <> Some model ->
+                on_event (Codex_sse.Server_model model);
+                last_server_model := Some model
+            | _ -> ());
+            List.iter on_event metadata;
+            match main with
+            | Error e -> Error e
+            | Ok None -> loop ()
+            | Ok (Some (Codex_sse.Created _ as e)) ->
+                Codex_sse.tracker_record_response tracker;
+                on_event e;
+                loop ()
+            | Ok
+                (Some
+                   (Codex_sse.Completed
+                      ({ response_id; _ } as completed))) ->
+                let engine_timing =
+                  Codex_sse.tracker_take_for_response tracker response_id
+                in
+                on_event
+                  (Codex_sse.Completed { completed with engine_timing });
+                Ok ()
+            | Ok (Some e) ->
+                on_event e;
+                loop ()
+          end
         in
         loop ()
 

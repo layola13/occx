@@ -139,6 +139,84 @@ let pat_authapi_base_url () =
       if v = "" then prod_authapi_base_url else v
   | None -> prod_authapi_base_url
 
+(* HTTP status Display (http crate): "401 Unauthorized"; unknown
+   codes render as the bare number. Used by the PAT hydrate
+   error wording. *)
+let http_status_display status =
+  let reason =
+    match status with
+    | 100 -> Some "Continue"
+    | 101 -> Some "Switching Protocols"
+    | 102 -> Some "Processing"
+    | 103 -> Some "Early Hints"
+    | 200 -> Some "OK"
+    | 201 -> Some "Created"
+    | 202 -> Some "Accepted"
+    | 203 -> Some "Non-Authoritative Information"
+    | 204 -> Some "No Content"
+    | 205 -> Some "Reset Content"
+    | 206 -> Some "Partial Content"
+    | 207 -> Some "Multi-Status"
+    | 208 -> Some "Already Reported"
+    | 226 -> Some "IM Used"
+    | 300 -> Some "Multiple Choices"
+    | 301 -> Some "Moved Permanently"
+    | 302 -> Some "Found"
+    | 303 -> Some "See Other"
+    | 304 -> Some "Not Modified"
+    | 305 -> Some "Use Proxy"
+    | 307 -> Some "Temporary Redirect"
+    | 308 -> Some "Permanent Redirect"
+    | 400 -> Some "Bad Request"
+    | 401 -> Some "Unauthorized"
+    | 402 -> Some "Payment Required"
+    | 403 -> Some "Forbidden"
+    | 404 -> Some "Not Found"
+    | 405 -> Some "Method Not Allowed"
+    | 406 -> Some "Not Acceptable"
+    | 407 -> Some "Proxy Authentication Required"
+    | 408 -> Some "Request Timeout"
+    | 409 -> Some "Conflict"
+    | 410 -> Some "Gone"
+    | 411 -> Some "Length Required"
+    | 412 -> Some "Precondition Failed"
+    | 413 -> Some "Payload Too Large"
+    | 414 -> Some "URI Too Long"
+    | 415 -> Some "Unsupported Media Type"
+    | 416 -> Some "Range Not Satisfiable"
+    | 417 -> Some "Expectation Failed"
+    | 418 -> Some "I'm a teapot"
+    | 421 -> Some "Misdirected Request"
+    | 422 -> Some "Unprocessable Entity"
+    | 423 -> Some "Locked"
+    | 424 -> Some "Failed Dependency"
+    | 425 -> Some "Too Early"
+    | 426 -> Some "Upgrade Required"
+    | 428 -> Some "Precondition Required"
+    | 429 -> Some "Too Many Requests"
+    | 431 -> Some "Request Header Fields Too Large"
+    | 451 -> Some "Unavailable For Legal Reasons"
+    | 500 -> Some "Internal Server Error"
+    | 501 -> Some "Not Implemented"
+    | 502 -> Some "Bad Gateway"
+    | 503 -> Some "Service Unavailable"
+    | 504 -> Some "Gateway Timeout"
+    | 505 -> Some "HTTP Version Not Supported"
+    | 506 -> Some "Variant Also Negotiates"
+    | 507 -> Some "Insufficient Storage"
+    | 508 -> Some "Loop Detected"
+    | 510 -> Some "Not Extended"
+    | 511 -> Some "Network Authentication Required"
+    | _ -> None
+  in
+  match reason with
+  | Some reason -> Printf.sprintf "%d %s" status reason
+  | None -> string_of_int status
+
+let pat_metadata_status_error status =
+  Printf.sprintf "personal access token metadata request failed with status %s"
+    (http_status_display status)
+
 (* Hydrate via injected GET (transport wiring in
    Codex_login_flow); error wording verbatim. *)
 let hydrate_personal_access_token ~get ~endpoint ~access_token =
@@ -148,10 +226,7 @@ let hydrate_personal_access_token ~get ~endpoint ~access_token =
         (Printf.sprintf
            "failed to request personal access token metadata: %s" err)
   | Ok (status, _body) when status < 200 || status >= 300 ->
-      Error
-        (Printf.sprintf
-           "personal access token metadata request failed with status %d"
-           status)
+      Error (pat_metadata_status_error status)
   | Ok (_, body) -> (
       match J.of_string body with
       | Error err ->
@@ -1025,3 +1100,148 @@ let same_source previous current =
                   | _ -> false)
             | _ -> false))
   | _ -> false
+
+(* ---------- agent_identity.rs bootstrap (login) ---------- *)
+
+(* agent_identity_endpoint_override: trim, strip trailing
+   slashes, empty is absent. *)
+let agent_identity_endpoint_override ?(getenv = Sys.getenv_opt) name =
+  match getenv name with
+  | Some v ->
+      let v = Codex_retry.trim_end_slashes (String.trim v) in
+      if v = "" then None else Some v
+  | None -> None
+
+let agent_identity_jwks_base_url_matches ~chatgpt_base_url ~jwks_base_url =
+  Codex_retry.trim_end_slashes (String.trim chatgpt_base_url) = jwks_base_url
+
+(* agent_identity_authapi_base_url: an explicit override wins for
+   a known environment; for an unknown environment it is only
+   accepted when the JWKS override exactly matches the ChatGPT
+   base URL (trimmed, no trailing slash). *)
+let agent_identity_authapi_base_url ?(getenv = Sys.getenv_opt)
+    ~chatgpt_base_url () =
+  let environment =
+    match chatgpt_base_url with
+    | Some url -> Codex_agent_identity.environment_of_chatgpt_base_url url
+    | None -> Ok Codex_agent_identity.Production
+  in
+  let authapi_override =
+    agent_identity_endpoint_override ~getenv
+      agent_identity_authapi_base_url_env_var
+  in
+  let jwks_override =
+    agent_identity_endpoint_override ~getenv
+      agent_identity_jwks_base_url_env_var
+  in
+  match (environment, authapi_override) with
+  | Ok _, Some base_url -> Ok base_url
+  | Ok env, None ->
+      Ok (Codex_agent_identity.environment_authapi_base_url env)
+  | Error _, Some base_url
+    when (match (chatgpt_base_url, jwks_override) with
+         | Some chatgpt, Some jwks ->
+             agent_identity_jwks_base_url_matches ~chatgpt_base_url:chatgpt
+               ~jwks_base_url:jwks
+         | _ -> false) ->
+      Ok base_url
+  | Error e, _ -> Error e
+
+let require_agent_identity_authapi_base_url = function
+  | Some url -> Ok url
+  | None ->
+      Error
+        "Agent Identity only supports production and staging ChatGPT \
+         environments"
+
+(* verified_record_from_jwt JWKS base selection: override is
+   used as-is when it matches the ChatGPT base; a mismatched
+   override still wins but the environment must be known. *)
+let agent_identity_jwks_base_url ?(getenv = Sys.getenv_opt)
+    ~chatgpt_base_url () =
+  match
+    agent_identity_endpoint_override ~getenv
+      agent_identity_jwks_base_url_env_var
+  with
+  | Some base_url ->
+      if
+        agent_identity_jwks_base_url_matches ~chatgpt_base_url
+          ~jwks_base_url:base_url
+      then Ok base_url
+      else
+        (match
+           Codex_agent_identity.environment_of_chatgpt_base_url
+             chatgpt_base_url
+         with
+        | Ok _ -> Ok base_url
+        | Error e -> Error e)
+  | None -> Ok chatgpt_base_url
+
+type agent_identity_bootstrap_error = {
+  bootstrap_message : string;
+  retryable_registration : bool;
+}
+
+let retryable_registration_error message =
+  {
+    bootstrap_message =
+      "retryable agent identity registration failure: " ^ message;
+    retryable_registration = true;
+  }
+
+let plain_bootstrap_error message =
+  { bootstrap_message = message; retryable_registration = false }
+
+(* classify_bootstrap_error: retryable failures become
+   BootstrapUnavailable after MAX attempts during [operation]. *)
+let classify_bootstrap_error ~operation error =
+  if error.retryable_registration then
+    {
+      bootstrap_message =
+        Printf.sprintf
+          "agent identity bootstrap unavailable after %d attempts during \
+           %s: %s"
+          max_agent_identity_bootstrap_attempts operation
+          error.bootstrap_message;
+      retryable_registration = false;
+    }
+  else error
+
+(* retry_registration: up to MAX attempts, retrying only
+   retryable registration failures. *)
+let retry_registration operation =
+  let rec go attempt =
+    match operation () with
+    | Ok _ as ok -> ok
+    | Error error
+      when attempt < max_agent_identity_bootstrap_attempts
+           && error.retryable_registration ->
+        go (attempt + 1)
+    | Error _ as err -> err
+  in
+  go 1
+
+let record_needs_task_registration (record : agent_identity_record) =
+  match record.task_id with
+  | None -> true
+  | Some task_id -> String.trim task_id = ""
+
+(* record_matches_managed_chatgpt_binding: account + user match
+   and the stored private key parses (public key derivation). *)
+let record_matches_managed_chatgpt_binding (record : agent_identity_record)
+    ~account_id ~chatgpt_user_id =
+  record.account_id = account_id
+  && record.chatgpt_user_id = chatgpt_user_id
+  &&
+  match
+    Codex_agent_identity.seed_of_pkcs8_base64 record.agent_private_key
+  with
+  | Ok _ -> true
+  | Error _ -> false
+
+(* load_with_cached (PAT): a cached PAT with the same token is
+   reused without a whoami request. *)
+let pat_load_with_cached ~cached ~access_token load =
+  match cached with
+  | Some pat when pat.pat_access_token = access_token -> Ok pat
+  | _ -> load ()

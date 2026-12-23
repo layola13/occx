@@ -703,6 +703,81 @@ let () =
            check "login server exits cancelled"
              (status = Unix.WEXITED 42)));
 
+  (* --- turn assembly / compaction / metadata events --- *)
+  let module TA = P.Codex_turn_assembly in
+  check "personality spellings"
+    (TA.personality_of_string "friendly" = Some TA.Friendly
+     && TA.personality_to_string TA.Pragmatic = "pragmatic");
+  check "without update plan strips section"
+    (TA.without_update_plan_instructions
+       "# A\n\n## `update_plan`\n\nuse it\n\n## B\n\nkeep\n"
+     = "# A\n\n## B\n\nkeep\n");
+  check "configuration update dedup keeps latest"
+    (let item n =
+       J.obj
+         [ ("type", J.str "configuration_update"); ("n", J.int n) ]
+     in
+     TA.dedup_configuration_updates [ item 1; item 2 ]
+     = [ item 2 ]);
+  check "comp hash changed needs both"
+    (TA.comp_hash_changed (Some "a") (Some "b")
+     && not (TA.comp_hash_changed None (Some "b")));
+  check "summary message detection"
+    (TA.is_summary_message (TA.summary_prefix ^ "\nbody"));
+  check "approx tokens ceil bytes/4"
+    (TA.approx_token_count "12345" = 2L);
+  check "pat status display"
+    (P.Codex_auth_modes.pat_metadata_status_error 401
+     = "personal access token metadata request failed with status 401 \
+        Unauthorized");
+  check "bootstrap classify wording"
+    ((P.Codex_auth_modes.classify_bootstrap_error
+        ~operation:"agent identity registration"
+        (P.Codex_auth_modes.retryable_registration_error "boom"))
+       .P.Codex_auth_modes.bootstrap_message
+     = "agent identity bootstrap unavailable after 3 attempts during \
+        agent identity registration: retryable agent identity \
+        registration failure: boom");
+  check "ws wrapped previous response retryable"
+    (match
+       P.Codex_ws.map_wrapped_websocket_error_event ~now_epoch_ms:0L
+         "{\"type\":\"error\",\"error\":{\"code\":\
+          \"previous_response_not_found\"}}"
+     with
+    | Some (P.Codex_api_error.Retryable { message; _ }) ->
+        message = P.Codex_ws.previous_response_not_found_message
+    | _ -> false);
+  check "sse metadata events order"
+    (let ev =
+       P.Codex_sse.stream_event_of_json
+         (match
+            J.of_string
+              "{\"type\":\"response.metadata\",\"response_id\":\"r1\",\
+               \"metadata\":{\"openai_verification_recommendation\":\
+               [\"trusted_access_for_cyber\"],\
+               \"guardian\":{\"item_id\":\"i1\",\"requires_review\":true}}}"
+          with
+         | Ok j -> j
+         | Error _ -> J.null)
+     in
+     match ev with
+     | Some ev ->
+         List.map P.Codex_sse.event_name
+           (P.Codex_sse.metadata_events ev None)
+         = [ "model_verifications"; "guardian_assessment" ]
+     | None -> false);
+  check "rate limit snapshot json skips normal slug"
+    (let snap =
+       P.Codex_retry.parse_default_rate_limit
+         [ ("x-codex-primary-used-percent", "12.5") ]
+     in
+     match snap with
+     | Some snap ->
+         J.get "normal_model_slug"
+           (P.Codex_retry.rate_limit_snapshot_to_json snap)
+         = None
+     | None -> false);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

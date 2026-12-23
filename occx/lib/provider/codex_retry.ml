@@ -694,3 +694,113 @@ let parse_rate_limit_reached_type headers =
       let v = String.trim v in
       if List.mem v rate_limit_reached_type_spellings then Some v else None
   | None -> None
+
+(* RateLimitSnapshot serde shape (protocol.rs): declaration
+   order, normal_model_slug skipped when None, every other
+   Option serialized as null. *)
+let rate_limit_window_to_json w =
+  J.obj
+    [
+      ("used_percent", J.float w.used_percent);
+      ( "window_minutes",
+        match w.window_minutes with
+        | Some n -> J.int64 n
+        | None -> J.null );
+      ("resets_at", match w.resets_at with Some n -> J.int64 n | None -> J.null);
+    ]
+
+let credits_snapshot_to_json c =
+  J.obj
+    [
+      ("has_credits", J.bool c.has_credits);
+      ("unlimited", J.bool c.unlimited);
+      ("balance", match c.balance with Some b -> J.str b | None -> J.null);
+    ]
+
+let rate_limit_snapshot_to_json s =
+  let opt_str = function Some v -> J.str v | None -> J.null in
+  let fields =
+    [
+      ("limit_id", opt_str s.limit_id);
+      ("limit_name", opt_str s.limit_name);
+    ]
+  in
+  let fields =
+    match s.normal_model_slug with
+    | Some slug -> fields @ [ ("normal_model_slug", J.str slug) ]
+    | None -> fields
+  in
+  J.obj
+    (fields
+    @ [
+        ( "primary",
+          match s.primary with
+          | Some w -> rate_limit_window_to_json w
+          | None -> J.null );
+        ( "secondary",
+          match s.secondary with
+          | Some w -> rate_limit_window_to_json w
+          | None -> J.null );
+        ( "credits",
+          match s.credits with
+          | Some c -> credits_snapshot_to_json c
+          | None -> J.null );
+        ( "individual_limit",
+          match s.individual_limit with Some v -> v | None -> J.null );
+        ( "spend_control_reached",
+          match s.spend_control_reached with
+          | Some b -> J.bool b
+          | None -> J.null );
+        ("plan_type", opt_str s.plan_type);
+        ("rate_limit_reached_type", opt_str s.rate_limit_reached_type);
+      ])
+
+let rate_limit_window_of_json j =
+  match J.get "used_percent" j with
+  | Some (J.Num n) -> (
+      match float_of_string_opt n with
+      | Some used_percent ->
+          Some
+            {
+              used_percent;
+              window_minutes = J.get_int64 "window_minutes" j;
+              resets_at = J.get_int64 "resets_at" j;
+            }
+      | None -> None)
+  | _ -> None
+
+let rate_limit_snapshot_of_json j =
+  let window name =
+    match J.get name j with
+    | Some (J.Obj _ as w) -> rate_limit_window_of_json w
+    | _ -> None
+  in
+  {
+    limit_id = J.get_string "limit_id" j;
+    limit_name = J.get_string "limit_name" j;
+    normal_model_slug = J.get_string "normal_model_slug" j;
+    primary = window "primary";
+    secondary = window "secondary";
+    credits =
+      (match J.get "credits" j with
+      | Some c -> (
+          match
+            (J.get_bool "has_credits" c, J.get_bool "unlimited" c)
+          with
+          | Some has_credits, Some unlimited ->
+              Some
+                {
+                  has_credits;
+                  unlimited;
+                  balance = J.get_string "balance" c;
+                }
+          | _ -> None)
+      | None -> None);
+    individual_limit =
+      (match J.get "individual_limit" j with
+      | Some J.Null | None -> None
+      | Some v -> Some v);
+    spend_control_reached = J.get_bool "spend_control_reached" j;
+    plan_type = J.get_string "plan_type" j;
+    rate_limit_reached_type = J.get_string "rate_limit_reached_type" j;
+  }

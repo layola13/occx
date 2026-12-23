@@ -480,3 +480,72 @@ failure wording covers fork failure (exec failure surfaces
 as exit 127). No verification by network/login/dialogue per
 user hard instruction; only `dune build -j 2
 occx/lib/provider/` sanity (selftest compiled, not run).
+
+## Fifth pass (2026-12-23, session wiring; transcription only)
+
+New module codex_turn_assembly.ml (1,368 lines): turn request
+assembly from core/client.rs + client_common.rs +
+responses_metadata.rs -- Prompt record/defaults, image-detail
+normalization (lite drop, original downgrade), service-tier
+filtering (default sentinel, flex unadvertised, Bedrock
+advertised-only), resolve_reasoning_effort (ultra/persistent),
+build_reasoning, configuration_update filter/dedup-keep-latest,
+additional_tools prefix (lite/guardian replay, activation),
+base-instructions splice, non-OpenAI encrypted/metadata
+clearing, stream_options sequential_cutoff gate, include list,
+verbosity warning verbatim, parallel-tool lite gate,
+client_metadata + WS variant keys verbatim, prompt-cache-key
+policy, uses_codex_backend, guardian metadata, WS warmup
+(generate=false)/continuation shaping, sampling_output
+classification. Personality is compatibility-only at this
+baseline (supports_personality=false, instructions_template
+literal, no placeholder substitution);
+without_update_plan_instructions + prompt-base-instructions
+gate transcribed. Compaction trigger semantics:
+context_window_token_status (total/body-after-prefix scopes,
+buffered limit, full-window cap, post-turn percent,
+pending-input policy + input_reaches_limit), pre-turn fallback
+decision, comp_hash_changed, previous-model downshift decision,
+run_auto_compact dispatch (inline/guardian/token-budget/
+remote-v2/local), summarization prompt + summary prefix
+verbatim, summary-text selection, insert-initial-context
+placement, build_compacted_history budget core.
+
+Responses events completed (codex_sse/codex_ws): SafetyBuffering
+/ ModelVerifications / TurnModerationMetadata /
+GuardianAssessment metadata events in upstream delivery order
+(ServerModel dedup first), safety-buffering treatment +
+released form, response_model/turn_state header extraction,
+engine timing parse + tracker correlation, reasoning_removals,
+cyber_access_program on Created/Completed, usage_metadata
+merge, responses_headers json->http conversion + refresh hint;
+WS loop now emits metadata/rate_limits/hint events, captures
+turn state once, maps wrapped error frames (connection-limit /
+previous-response-not-found retryable wording, status HTTP
+error, Retry-After from error.headers then headers), close-size
+vs closed-before-completed wording.
+
+Auth remaining modes: PAT metadata status Display wording
+("401 Unauthorized"), agent-identity endpoint-override
+resolution (known/unknown environment + JWKS match rule),
+JWKS base selection, bootstrap error classification +
+retry_registration (3 attempts, retryable only), record
+task-registration/binding predicates, PAT load-with-cached;
+Bedrock map_api_error classification (credential-export
+prefix, expired-signature 401) + credential-load refreshable
+arm; GCP catalog shaping (slug filter, persistent-effort and
+Fast-tier removal, apply_patch disable, astra audio drop) +
+runtime base URL. Models: ModelPreset derivation,
+filter_by_auth, mark_default_by_picker_visibility,
+supports_fast_mode, legacy migration-prompt keys; rate-limit
+snapshot JSON round-trip (normal_model_slug skip rule).
+
+Known limitations unchanged (platform OS primitives, HPACK
+Huffman, WebRTC media, h2 wire, zstd stored blocks,
+non-constant-time crypto). Guardian replay tool declaration,
+content-addressed item ids, retained-item selection and
+turn-metadata JSON are caller-supplied values at the provider
+boundary (protocol/session tracks own their construction).
+No network/login/dialogue verification per hard instruction;
+only `dune build -j 2 occx/lib/provider/` sanity (selftest
+compiled, not run). STUB markers remain 0.

@@ -40,7 +40,8 @@
   codex_aws_chain
   codex_runtime_auth
   codex_http_engine
-  codex_platform_proxy))
+  codex_platform_proxy
+  codex_turn_assembly))
 
 (executable
  (name codex_provider_selftest)

@@ -668,3 +668,85 @@ let catalog_kind_of_provider info =
   else if Codex_provider_info.is_gcp info then Gcp_catalog
   else if Codex_provider_info.is_openai info then Openai_catalog
   else Custom_catalog
+
+(* ---------- model_presets.rs + ModelPreset (openai_models) ---------- *)
+
+(* Legacy notice keys kept for config compatibility. *)
+let hide_gpt5_1_migration_prompt_config = "hide_gpt5_1_migration_prompt"
+
+let hide_gpt_5_1_codex_max_migration_prompt_config =
+  "hide_gpt-5.1-codex-max_migration_prompt"
+
+type model_preset = {
+  preset_id : string;
+  preset_model : string;
+  preset_display_name : string;
+  preset_description : string;
+  preset_model_specialty : string option;
+  preset_default_reasoning_effort : M.reasoning_effort;
+  preset_supported_reasoning_efforts : M.reasoning_effort_preset list;
+  (* compatibility only; always false from a catalog model *)
+  preset_supports_personality : bool;
+  preset_additional_speed_tiers : string list;
+  preset_service_tiers : M.model_service_tier list;
+  preset_default_service_tier : string option;
+  preset_available_access_programs : J.t option;
+  mutable preset_is_default : bool;
+  preset_upgrade_model : string option;
+  preset_show_in_picker : bool;
+  preset_availability_nux : M.model_availability_nux option;
+  preset_supported_in_api : bool;
+  preset_input_modalities : M.input_modality list;
+}
+
+let model_preset_of_model_info (info : M.model_info) =
+  {
+    preset_id = info.slug;
+    preset_model = info.slug;
+    preset_display_name = info.display_name;
+    preset_description = Option.value info.description ~default:"";
+    preset_model_specialty = info.model_specialty;
+    preset_default_reasoning_effort =
+      Option.value info.default_reasoning_level ~default:M.Effort_none;
+    preset_supported_reasoning_efforts = info.supported_reasoning_levels;
+    preset_supports_personality = false;
+    preset_additional_speed_tiers = info.additional_speed_tiers;
+    preset_service_tiers = info.service_tiers;
+    preset_default_service_tier = info.default_service_tier;
+    preset_available_access_programs = info.available_access_programs;
+    preset_is_default = false;
+    preset_upgrade_model =
+      Option.map
+        (fun (upgrade : M.model_info_upgrade) -> upgrade.model)
+        info.upgrade;
+    preset_show_in_picker = info.visibility = M.List;
+    preset_availability_nux = info.availability_nux;
+    preset_supported_in_api = info.supported_in_api;
+    preset_input_modalities = info.input_modalities;
+  }
+
+let preset_supports_fast_mode preset =
+  List.exists
+    (fun (tier : M.model_service_tier) -> tier.id = "priority")
+    preset.preset_service_tiers
+  || List.exists
+       (fun tier -> tier = M.speed_tier_fast)
+       preset.preset_additional_speed_tiers
+
+(* ChatGPT mode shows every model; otherwise API-supported only. *)
+let filter_presets_by_auth presets ~chatgpt_mode =
+  List.filter
+    (fun preset -> chatgpt_mode || preset.preset_supported_in_api)
+    presets
+
+(* First picker-visible preset wins; else the first preset. *)
+let mark_default_by_picker_visibility presets =
+  List.iter (fun preset -> preset.preset_is_default <- false) presets;
+  match
+    List.find_opt (fun preset -> preset.preset_show_in_picker) presets
+  with
+  | Some preset -> preset.preset_is_default <- true
+  | None -> (
+      match presets with
+      | preset :: _ -> preset.preset_is_default <- true
+      | [] -> ())

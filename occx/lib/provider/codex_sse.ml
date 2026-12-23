@@ -20,8 +20,80 @@ type token_usage = {
   total_tokens : int64;
 }
 
+(* CyberAccessProgram (protocol turn_input.rs): standard /
+   daybreak_blue / daybreak_red on the wire. *)
+type cyber_access_program = Cyber_standard | Daybreak_blue | Daybreak_red
+
+let cyber_access_program_of_string = function
+  | "standard" -> Some Cyber_standard
+  | "daybreak_blue" -> Some Daybreak_blue
+  | "daybreak_red" -> Some Daybreak_red
+  | _ -> None
+
+let cyber_access_program_to_string = function
+  | Cyber_standard -> "standard"
+  | Daybreak_blue -> "daybreak_blue"
+  | Daybreak_red -> "daybreak_red"
+
+(* SafetyBuffering (codex-api common.rs); show_buffering_ui is
+   transport-set (serde skip), faster_model is wire retry_model. *)
+type safety_buffering = {
+  use_cases : string list;
+  reasons : string list;
+  show_buffering_ui : bool;
+  faster_model : string option;
+}
+
+type safety_buffering_treatment = { treatment_faster_model : string option }
+
+(* ModelVerification: only trusted_access_for_cyber is known. *)
+type model_verification = Trusted_access_for_cyber
+
+let trusted_access_for_cyber_verification = "trusted_access_for_cyber"
+
+(* GuardianAssessment (guardian_assessment.rs). *)
+type guardian_assessment = {
+  ga_response_id : string;
+  ga_item_id : string;
+  requires_review : bool;
+}
+
+(* ReasoningRemovalReason counts from input_transformations. *)
+type reasoning_removal_reason =
+  | Organization_mismatch
+  | End_user_mismatch
+  | Model_mismatch
+  | Prefix_mismatch
+  | Turn_boundary
+  | Removal_other
+
+let reasoning_removal_reason_to_string = function
+  | Organization_mismatch -> "organization_mismatch"
+  | End_user_mismatch -> "end_user_mismatch"
+  | Model_mismatch -> "model_mismatch"
+  | Prefix_mismatch -> "prefix_mismatch"
+  | Turn_boundary -> "turn_boundary"
+  | Removal_other -> "other"
+
+(* ResponseEngineTiming (engine_timing.rs): durations in ms. *)
+type engine_durations = { ttft_ms : float; generation_ms : float }
+
+type response_engine_timing = {
+  timing_response_id : string;
+  timing_completed : engine_durations option;
+  (* pre_visible EngineTiming kept as raw JSON (version 1). *)
+  timing_pre_visible : J.t option;
+}
+
 type response_event =
-  | Created of { response_id : string option }
+  | Created of {
+      response_id : string option;
+      cyber_access_program : cyber_access_program option;
+    }
+  | Safety_buffering of safety_buffering
+  | Model_verifications of model_verification list
+  | Turn_moderation_metadata of J.t
+  | Guardian_assessment of guardian_assessment
   | Output_item_added of J.t
   | Output_item_done of J.t
   | Output_text_delta of string
@@ -50,12 +122,20 @@ type response_event =
   | Completed of {
       interrupted : bool;
       response_id : string;
+      cyber_access_program : cyber_access_program option;
+      engine_timing : response_engine_timing option;
       token_usage : token_usage option;
+      usage_metadata : J.t option;
+      reasoning_removals : (reasoning_removal_reason * int64) list option;
       end_turn : bool option;
     }
 
 let event_name = function
   | Created _ -> "created"
+  | Safety_buffering _ -> "safety_buffering"
+  | Model_verifications _ -> "model_verifications"
+  | Turn_moderation_metadata _ -> "turn_moderation_metadata"
+  | Guardian_assessment _ -> "guardian_assessment"
   | Output_item_added _ -> "output_item_added"
   | Output_item_done _ -> "output_item_done"
   | Output_text_delta _ -> "output_text_delta"
@@ -86,6 +166,10 @@ type stream_event = {
   text : string option;
   summary_index : int64 option;
   content_index : int64 option;
+  timing_metrics : J.t option;
+  (* present-value fields: Some Null still counts as present *)
+  safety_buffering : J.t option;
+  daybreak_recovery : J.t option;
 }
 
 let stream_event_of_json j =
@@ -107,7 +191,400 @@ let stream_event_of_json j =
           text = J.get_string "text" j;
           summary_index = J.get_int64 "summary_index" j;
           content_index = J.get_int64 "content_index" j;
+          timing_metrics = J.get "timing_metrics" j;
+          safety_buffering = J.get "safety_buffering" j;
+          daybreak_recovery = J.get "daybreak_recovery" j;
         }
+
+let json_value_as_string = function
+  | J.Str s -> Some s
+  | J.Arr (first :: _) ->
+      let rec go = function
+        | J.Str s -> Some s
+        | J.Arr (f :: _) -> go f
+        | _ -> None
+      in
+      go first
+  | _ -> None
+
+let header_value_from_json names = function
+  | J.Obj fields ->
+      List.find_map
+        (fun (name, value) ->
+          if List.mem (String.lowercase_ascii name) names then
+            json_value_as_string value
+          else None)
+        fields
+  | _ -> None
+
+(* response_model: response.headers wins over top-level headers;
+   openai-model or x-openai-model, case-insensitive. *)
+let response_model ev =
+  let from_response =
+    match ev.response with
+    | Some r -> (
+        match J.get "headers" r with
+        | Some h ->
+            header_value_from_json [ "openai-model"; "x-openai-model" ] h
+        | None -> None)
+    | None -> None
+  in
+  match from_response with
+  | Some _ as m -> m
+  | None -> (
+      match ev.headers with
+      | Some h ->
+          header_value_from_json [ "openai-model"; "x-openai-model" ] h
+      | None -> None)
+
+(* turn_state: response.metadata only, x-codex-turn-state header. *)
+let turn_state ev =
+  if ev.kind <> "response.metadata" then None
+  else
+    match ev.headers with
+    | Some h -> header_value_from_json [ "x-codex-turn-state" ] h
+    | None -> None
+
+let parse_guardian_assessment ~response_id ~metadata =
+  match (response_id, metadata) with
+  | Some rid, Some md when rid <> "" -> (
+      match J.get "guardian" md with
+      | Some g -> (
+          match (J.get_string "item_id" g, J.get_bool "requires_review" g) with
+          | Some item_id, Some requires_review when item_id <> "" ->
+              Some
+                {
+                  ga_response_id = rid;
+                  ga_item_id = item_id;
+                  requires_review;
+                }
+          | _ -> None)
+      | None -> None)
+  | _ -> None
+
+let model_verifications ev =
+  if ev.kind <> "response.metadata" then None
+  else
+    match ev.metadata with
+    | None -> None
+    | Some md -> (
+        match J.get "openai_verification_recommendation" md with
+        | Some (J.Arr items) ->
+            let found =
+              List.fold_left
+                (fun acc item ->
+                  match item with
+                  | J.Str s
+                    when s = trusted_access_for_cyber_verification
+                         && not (List.mem Trusted_access_for_cyber acc) ->
+                      acc @ [ Trusted_access_for_cyber ]
+                  | _ -> acc)
+                [] items
+            in
+            if found = [] then None else Some found
+        | _ -> None)
+
+let turn_moderation_metadata ev =
+  if ev.kind <> "response.metadata" then None
+  else
+    match ev.metadata with
+    | Some md -> J.get "openai_chatgpt_moderation_metadata" md
+    | None -> None
+
+let safety_buffering_of_json value =
+  match
+    ( J.get_list "use_cases" value,
+      J.get_list "reasons" value )
+  with
+  | Some use_cases, Some reasons ->
+      let strings xs =
+        List.fold_right
+          (fun x acc ->
+            match (x, acc) with
+            | J.Str s, Some rest -> Some (s :: rest)
+            | _ -> None)
+          xs (Some [])
+      in
+      (match (strings use_cases, strings reasons) with
+      | Some use_cases, Some reasons ->
+          (* retry_model: Option<String>, absent or null both None;
+             a non-string non-null value fails serde *)
+          (match J.get "retry_model" value with
+          | None | Some J.Null ->
+              Some
+                {
+                  use_cases;
+                  reasons;
+                  show_buffering_ui = false;
+                  faster_model = None;
+                }
+          | Some (J.Str model) ->
+              Some
+                {
+                  use_cases;
+                  reasons;
+                  show_buffering_ui = false;
+                  faster_model = Some model;
+                }
+          | Some _ -> None)
+      | _ -> None)
+  | _ -> None
+
+(* safety_buffering(treatment): top-level field wins; else
+   response.metadata type safety_buffering / _released. *)
+let safety_buffering_event ev treatment =
+  let released =
+    {
+      use_cases = [];
+      reasons = [];
+      show_buffering_ui = false;
+      faster_model = None;
+    }
+  in
+  let value =
+    match ev.safety_buffering with
+    | Some v -> Some v
+    | None ->
+        if ev.kind <> "response.metadata" then None
+        else
+          match ev.metadata with
+          | None -> None
+          | Some md -> (
+              match J.get_string "type" md with
+              | Some "safety_buffering" -> Some md
+              | Some "safety_buffering_released" -> Some J.Null
+              | _ -> None)
+  in
+  match value with
+  | None -> None
+  | Some J.Null -> Some released
+  | Some (J.Obj fields as v) ->
+      let retry_model_present = List.mem_assoc "retry_model" fields in
+      (match safety_buffering_of_json v with
+      | None -> None
+      | Some buffering ->
+          Some
+            {
+              buffering with
+              show_buffering_ui = true;
+              faster_model =
+                (if retry_model_present then buffering.faster_model
+                 else treatment.treatment_faster_model);
+            })
+  | Some _ -> None
+
+(* metadata_events delivery order: verifications, moderation,
+   safety buffering, guardian. *)
+let metadata_events ev safety =
+  let guardian =
+    if ev.kind = "response.metadata" then
+      parse_guardian_assessment
+        ~response_id:
+          (match ev.response_id with
+          | Some (J.Str s) -> Some s
+          | _ -> None)
+        ~metadata:ev.metadata
+    else None
+  in
+  List.filter_map
+    (fun x -> x)
+    [
+      Option.map (fun v -> Model_verifications v) (model_verifications ev);
+      Option.map
+        (fun m -> Turn_moderation_metadata m)
+        (turn_moderation_metadata ev);
+      Option.map (fun s -> Safety_buffering s) safety;
+      Option.map (fun g -> Guardian_assessment g) guardian;
+    ]
+
+let json_float = function
+  | J.Num n -> float_of_string_opt n
+  | _ -> None
+
+let parse_engine_completed path =
+  match
+    ( J.get_string "scope" path,
+      J.get_int64 "num_engine_calls" path,
+      Option.bind (J.get "engine_iapi_total_ms" path) json_float,
+      Option.bind (J.get "sampling_and_stream_total_ms" path) json_float )
+  with
+  | Some "response", Some 1L, Some total_ms, Some generation_ms
+    when Float.is_finite total_ms
+         && generation_ms >= 0.0 && generation_ms <= total_ms ->
+      Some
+        {
+          ttft_ms = total_ms -. generation_ms;
+          generation_ms;
+        }
+  | _ -> None
+
+let parse_engine_pre_visible value =
+  match J.get_int64 "version" value with
+  | Some 1L ->
+      let complete = Option.value (J.get_bool "complete" value) ~default:false in
+      let nonneg_finite name =
+        match Option.bind (J.get name value) json_float with
+        | Some ms -> Float.is_finite ms && ms >= 0.0
+        | None -> false
+      in
+      if
+        complete
+        && (J.get_int64 "num_engine_calls" value = Some 0L
+           || not (nonneg_finite "engine_service_ttft_ms")
+           || not (nonneg_finite "engine_service_sampling_ms"))
+      then None
+      else Some value
+  | _ -> None
+
+let parse_engine_timing value =
+  match J.get_string "response_id" value with
+  | Some response_id when response_id <> "" ->
+      let completed =
+        Option.bind (J.get "critical_path" value) parse_engine_completed
+      in
+      let pre_visible =
+        Option.bind (J.get "pre_visible_inference" value)
+          parse_engine_pre_visible
+      in
+      if completed = None && pre_visible = None then None
+      else
+        Some
+          {
+            timing_response_id = response_id;
+            timing_completed = completed;
+            timing_pre_visible = pre_visible;
+          }
+  | _ -> None
+
+let engine_timing ev =
+  if ev.kind <> "responsesapi.websocket_timing" then None
+  else Option.bind ev.timing_metrics parse_engine_timing
+
+(* ResponseEngineTimingTracker: each scope correlates
+   independently; completed needs exactly one response and one
+   completed timing, pre-visible exactly one pre-visible. *)
+type engine_timing_tracker = {
+  mutable response_count : int;
+  mutable completed_count : int;
+  mutable tracked_completed : (string * engine_durations) option;
+  mutable pre_visible_count : int;
+  mutable tracked_pre_visible : (string * J.t) option;
+}
+
+let create_engine_timing_tracker () =
+  {
+    response_count = 0;
+    completed_count = 0;
+    tracked_completed = None;
+    pre_visible_count = 0;
+    tracked_pre_visible = None;
+  }
+
+let tracker_record_response t = t.response_count <- t.response_count + 1
+
+let tracker_record_timing t timing =
+  (match timing.timing_completed with
+  | Some completed ->
+      t.completed_count <- t.completed_count + 1;
+      t.tracked_completed <- Some (timing.timing_response_id, completed)
+  | None -> ());
+  match timing.timing_pre_visible with
+  | Some pre_visible ->
+      t.pre_visible_count <- t.pre_visible_count + 1;
+      t.tracked_pre_visible <- Some (timing.timing_response_id, pre_visible)
+  | None -> ()
+
+let tracker_take_for_response t response_id =
+  let completed =
+    let held = t.tracked_completed in
+    t.tracked_completed <- None;
+    match held with
+    | Some (id, timing)
+      when t.response_count = 1 && t.completed_count = 1 && id = response_id
+      ->
+        Some timing
+    | _ -> None
+  in
+  let pre_visible =
+    let held = t.tracked_pre_visible in
+    t.tracked_pre_visible <- None;
+    match held with
+    | Some (id, timing) when t.pre_visible_count = 1 && id = response_id ->
+        Some timing
+    | _ -> None
+  in
+  if completed = None && pre_visible = None then None
+  else
+    Some
+      {
+        timing_response_id = response_id;
+        timing_completed = completed;
+        timing_pre_visible = pre_visible;
+      }
+
+(* reasoning_removals: diagnostic only, never fails the response. *)
+let reasoning_removals response =
+  match J.get_list "input_transformations" response with
+  | None -> None
+  | Some transformations ->
+      let counts =
+        List.fold_left
+          (fun acc tr ->
+            if
+              J.get_string "type" tr = Some "reasoning"
+              && J.get_string "action" tr = Some "removed"
+            then
+              let reason =
+                match J.get_string "reason" tr with
+                | Some "organization_mismatch" -> Organization_mismatch
+                | Some "end_user_mismatch" -> End_user_mismatch
+                | Some "model_mismatch" -> Model_mismatch
+                | Some "prefix_mismatch" -> Prefix_mismatch
+                | Some "turn_boundary" -> Turn_boundary
+                | _ -> Removal_other
+              in
+              let prev =
+                Option.value (List.assoc_opt reason acc) ~default:0L
+              in
+              (reason, Int64.add prev 1L)
+              :: List.remove_assoc reason acc
+            else acc)
+          [] transformations
+      in
+      (* BTreeMap order = enum declaration order *)
+      let order =
+        [
+          Organization_mismatch;
+          End_user_mismatch;
+          Model_mismatch;
+          Prefix_mismatch;
+          Turn_boundary;
+          Removal_other;
+        ]
+      in
+      Some
+        (List.filter_map
+           (fun r ->
+             Option.map (fun n -> (r, n)) (List.assoc_opt r counts))
+           order)
+
+(* resolved_cyber_program: envelope id must match response id;
+   access_programs null = Standard, else cyber spelling. *)
+let resolved_cyber_program ~response ~envelope_id =
+  let mismatch =
+    match envelope_id with
+    | Some id -> Some id <> J.get "id" response
+    | None -> false
+  in
+  if mismatch then None
+  else
+    match J.get "access_programs" response with
+    | None -> None
+    | Some J.Null -> Some Cyber_standard
+    | Some programs -> (
+        match J.get_string "cyber" programs with
+        | Some s -> cyber_access_program_of_string s
+        | None -> None)
 
 let usage_of_json usage =
   match
@@ -190,10 +667,16 @@ let process_event ev =
       | _ -> Ok None)
   | "response.created" -> (
       match ev.response with
-      | Some (J.Obj _ as response) ->
+      | Some response when response <> J.Null ->
           Ok
             (Some
-               (Created { response_id = J.get_string "id" response }))
+               (Created
+                  {
+                    response_id = J.get_string "id" response;
+                    cyber_access_program =
+                      resolved_cyber_program ~response
+                        ~envelope_id:ev.response_id;
+                  }))
       | _ -> Ok None)
   | "response.failed" -> Error (Codex_api_error.parse_failed_response ev.response)
   | "response.completed" | "response.incomplete" -> (
@@ -232,10 +715,35 @@ let process_event ev =
                         {
                           interrupted;
                           response_id;
+                          cyber_access_program =
+                            resolved_cyber_program ~response
+                              ~envelope_id:ev.response_id;
+                          engine_timing = None;
                           token_usage =
                             (match J.get "usage" response with
                             | Some usage -> usage_of_json usage
                             | None -> None);
+                          (* usage_metadata.metadata = raw usage
+                             object when non-null (upstream) *)
+                          usage_metadata =
+                            (match J.get "usage_metadata" response with
+                            | Some (J.Obj fields) -> (
+                                match J.get "usage" response with
+                                | Some usage when usage <> J.Null ->
+                                    Some
+                                      (J.obj
+                                         (("metadata", usage)
+                                         :: List.remove_assoc "metadata"
+                                              fields))
+                                | _ -> Some (J.obj fields))
+                            | other -> (
+                                match J.get "usage" response with
+                                | Some usage when usage <> J.Null ->
+                                    Some
+                                      (J.obj [ ("metadata", usage) ])
+                                | _ -> other));
+                          reasoning_removals =
+                            reasoning_removals response;
                           end_turn =
                             (if interrupted then Some false
                              else J.get_bool "end_turn" response);
@@ -272,9 +780,23 @@ let process_event ev =
    process_sse_with_treatment, including skipping unparseable
    events and stopping after Completed. *)
 
-type decoder = { mutable buffer : string; mutable finished : bool }
+type decoder = {
+  mutable buffer : string;
+  mutable finished : bool;
+  mutable last_server_model : string option;
+  mutable treatment : safety_buffering_treatment;
+}
 
-let create_decoder () = { buffer = ""; finished = false }
+let create_decoder () =
+  {
+    buffer = "";
+    finished = false;
+    last_server_model = None;
+    treatment = { treatment_faster_model = None };
+  }
+
+let set_safety_buffering_treatment decoder faster_model =
+  decoder.treatment <- { treatment_faster_model = faster_model }
 
 let split_blocks buffer =
   (* returns (complete blocks, remainder) split on blank lines,
@@ -354,8 +876,22 @@ let feed_counted decoder chunk =
               | Ok json -> (
                   match stream_event_of_json json with
                   | None -> ()
-                  | Some ev -> (
-                      match process_event ev with
+                  | Some ev ->
+                      (* upstream order: deduped ServerModel,
+                         metadata events, then the main event *)
+                      (match response_model ev with
+                      | Some model
+                        when decoder.last_server_model <> Some model ->
+                          results := Ok (Server_model model) :: !results;
+                          decoder.last_server_model <- Some model
+                      | _ -> ());
+                      let safety =
+                        safety_buffering_event ev decoder.treatment
+                      in
+                      List.iter
+                        (fun e -> results := Ok e :: !results)
+                        (metadata_events ev safety);
+                      (match process_event ev with
                       | Ok (Some (Completed _ as e)) ->
                           results := Ok e :: !results;
                           decoder.finished <- true
@@ -380,3 +916,64 @@ let idle_timeout_error =
 let parse_sse_text text =
   let decoder = create_decoder () in
   feed decoder text
+
+(* ---------- responses_headers.rs ---------- *)
+
+(* HeaderName validity: token chars only; HeaderValue: visible
+   ASCII / obs-text, no CR/LF/NUL. Invalid entries are ignored;
+   later duplicates replace earlier (HeaderMap::insert). *)
+let valid_header_name name =
+  name <> ""
+  && String.for_all
+       (fun c ->
+         (c >= 'a' && c <= 'z')
+         || (c >= 'A' && c <= 'Z')
+         || (c >= '0' && c <= '9')
+         || String.contains "!#$%&'*+-.^_`|~" c)
+       name
+
+let valid_header_value value =
+  String.for_all
+    (fun c ->
+      let code = Char.code c in
+      code = 9 || (code >= 32 && code <> 127))
+    value
+
+let json_headers_to_http_headers = function
+  | J.Obj fields ->
+      List.fold_left
+        (fun acc (name, value) ->
+          if not (valid_header_name name) then acc
+          else
+            let text =
+              match value with
+              | J.Str s -> Some s
+              | J.Num n -> Some n
+              | J.Bool b -> Some (if b then "true" else "false")
+              | _ -> None
+            in
+            match text with
+            | Some text when valid_header_value text ->
+                let name = String.lowercase_ascii name in
+                (name, text) :: List.remove_assoc name acc
+            | _ -> acc)
+        [] fields
+      |> List.rev
+  | _ -> []
+
+(* Prefer the full catalog hint when both scopes are sent. *)
+let model_refresh_hint headers =
+  let read name =
+    match
+      List.find_map
+        (fun (k, v) ->
+          if String.lowercase_ascii k = name && v <> "" then Some v
+          else None)
+        headers
+    with
+    | Some _ as v -> v
+    | None -> None
+  in
+  match read "x-models-etag" with
+  | Some etag -> Some (Models_etag etag)
+  | None -> Option.map (fun etag -> Model_etag etag) (read "x-model-etag")

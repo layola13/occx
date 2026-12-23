@@ -578,3 +578,112 @@ let vertex_base_url (info : Info.t) ~environment_project
              project location)
 
 (* Full chain (IMDS/ECS/SSO/STS/process): Codex_aws_chain.load_credentials_chain. *)
+
+(* ---------- error.rs map_api_error (pure classification) ---------- *)
+
+type bedrock_mapped_error =
+  | Bedrock_invalid_request of string
+  | Bedrock_expired_signature of { retry_after_seconds : float option }
+  | Bedrock_other
+
+(* Build errors carrying the credential-export prefix become
+   InvalidRequest verbatim; a 401 whose body contains
+   "Signature expired:" gets the expired-signature user message
+   (retry_after preserved). *)
+let map_bedrock_api_error ~build_message ~status ~body ~retry_after_seconds =
+  match build_message with
+  | Some message
+    when String.length message
+         >= String.length credential_export_config_error_prefix
+         && String.sub message 0
+              (String.length credential_export_config_error_prefix)
+            = credential_export_config_error_prefix ->
+      Bedrock_invalid_request message
+  | _ ->
+      let contains haystack needle =
+        let n = String.length haystack and m = String.length needle in
+        let rec go i =
+          i + m <= n && (String.sub haystack i m = needle || go (i + 1))
+        in
+        go 0
+      in
+      if status = Some 401 && contains body "Signature expired:" then
+        Bedrock_expired_signature { retry_after_seconds }
+      else Bedrock_other
+
+(* is_refreshable_auth_error, Build/Network arm: credential load
+   failures refresh; HTTP arm is is_refreshable_auth_error. *)
+let is_refreshable_credential_load_error message =
+  let prefix = "failed to load AWS credentials:" in
+  String.length message >= String.length prefix
+  && String.sub message 0 (String.length prefix) = prefix
+
+(* ---------- gcp/mod.rs catalog shaping ---------- *)
+
+(* capabilities.rs remove_persistent_effort *)
+let remove_persistent_effort (model : Codex_models.model_info) =
+  {
+    model with
+    Codex_models.supported_reasoning_levels =
+      List.filter
+        (fun (level : Codex_models.reasoning_effort_preset) ->
+          level.effort <> Codex_models.Persistent)
+        model.supported_reasoning_levels;
+    default_reasoning_level =
+      (match model.default_reasoning_level with
+      | Some Codex_models.Persistent -> None
+      | other -> other);
+  }
+
+(* Vertex catalog: bundled models filtered to gcp_catalog_slugs
+   (explicit config catalogs keep their models), then per model:
+   persistent effort removed, Fast tiers (fast/priority) removed
+   from speed + service tiers, fast default tier cleared,
+   apply_patch tool disabled, gpt-6.3-astra loses audio input. *)
+let gcp_shape_model (model : Codex_models.model_info) =
+  let is_fast tier = tier = "fast" || tier = "priority" in
+  let model = remove_persistent_effort model in
+  {
+    model with
+    Codex_models.additional_speed_tiers =
+      List.filter
+        (fun tier -> not (is_fast tier))
+        model.additional_speed_tiers;
+    service_tiers =
+      List.filter
+        (fun (tier : Codex_models.model_service_tier) ->
+          not (is_fast tier.id))
+        model.service_tiers;
+    default_service_tier =
+      (match model.default_service_tier with
+      | Some tier when is_fast tier -> None
+      | other -> other);
+    apply_patch_tool_type = None;
+    input_modalities =
+      (if model.slug = "gpt-6.3-astra" then
+         List.filter
+           (fun modality -> modality <> Codex_models.Audio)
+           model.input_modalities
+       else model.input_modalities);
+  }
+
+let gcp_models_catalog ~explicit_catalog models =
+  let models =
+    if explicit_catalog then models
+    else
+      List.filter
+        (fun (model : Codex_models.model_info) ->
+          List.mem model.slug gcp_catalog_slugs)
+        models
+  in
+  List.map gcp_shape_model models
+
+(* runtime_base_url: explicit base_url wins; else Vertex URL
+   from env project/location. *)
+let gcp_runtime_base_url (info : Info.t) ~environment_project
+    ~environment_location =
+  match info.base_url with
+  | Some base_url -> Ok (Some base_url)
+  | None ->
+      Result.map Option.some
+        (vertex_base_url info ~environment_project ~environment_location)
