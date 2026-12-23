@@ -10498,7 +10498,10 @@ let group_key_of ~level kind entry =
    thread with a smaller stack that can surface as a segfault at
    the C boundary). Group nesting depth is bounded by the path
    length (<= 2), so only the sibling walk needed the loop. *)
-let rec build_nodes ?(level = 0) entries =
+(* group-view.tsx Children: a nested group is completed when
+   its parent is, when a later sibling follows it, or (reasoning)
+   when every thought carries a completion stamp *)
+let rec build_nodes ?(level = 0) ?(parent_completed = false) entries =
   let rec loop acc = function
     | [] -> List.rev acc
     | (entry, []) :: rest -> loop (TEntry entry :: acc) rest
@@ -10509,9 +10512,8 @@ let rec build_nodes ?(level = 0) entries =
           | rest -> (List.rev acc, rest)
         in
         let group, rest = take [] entries in
-        let children = build_nodes ~level:(level + 1) group in
         let completed =
-          rest <> []
+          parent_completed || rest <> []
           ||
           kind = GReasoning
           && List.for_all
@@ -10521,6 +10523,9 @@ let rec build_nodes ?(level = 0) entries =
                      time_completed <> None
                  | _ -> false)
                group
+        in
+        let children =
+          build_nodes ~level:(level + 1) ~parent_completed:completed group
         in
         loop
           (TGroup
