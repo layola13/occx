@@ -1522,14 +1522,26 @@ let answer_form ?(prompt_field = fun _ -> Error "interactive prompt required")
                         else if field.field_type = "string" then
                           Ok (Some (Json.String input))
                         else (
+                          (* auth.rs supplied_answer/form_value (form.ts
+                             decodeAnswer over Form.Value): only a
+                             string, bool, number or array of strings
+                             is a form value; an object, null or an
+                             array holding anything else does not
+                             decode and reads as no JSON value. *)
                           match Json.parse input with
-                          | Ok (Json.Object _ as value) ->
-                              (* form.ts spreads objects into arrays; only
-                                 array-like answers survive that in
-                                 practice, keep the parsed value. *)
+                          | Ok
+                              (( Json.String _ | Json.Bool _ | Json.Number _
+                               | Json.Array _ ) as value)
+                            when (match value with
+                                  | Json.Array items ->
+                                      List.for_all
+                                        (function
+                                          | Json.String _ -> true
+                                          | _ -> false)
+                                        items
+                                  | _ -> true) ->
                               Ok (Some value)
-                          | Ok value -> Ok (Some value)
-                          | Error _ ->
+                          | _ ->
                               Error
                                 (Printf.sprintf
                                    "Expected a JSON value for form field: %s"

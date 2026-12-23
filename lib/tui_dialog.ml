@@ -3002,9 +3002,18 @@ let breaks text =
    (queued prompts carry multi-line titles), plus its details,
    which are separate entries here. *)
 let option_row_height (state : state) (item : item) =
-  let description = Option.value (option_description state item) ~default:"" in
+  (* ui/select.rs option_rows: description spans replace the
+     description, so their breaks count instead of its -- even
+     an empty span list, which counts none. *)
+  let description_breaks =
+    match item.description_spans with
+    | Some spans ->
+        List.fold_left (fun total (part, _) -> total + breaks part) 0 spans
+    | None ->
+        breaks (Option.value (option_description state item) ~default:"")
+  in
   let footer = Option.value (option_footer state item) ~default:"" in
-  1 + max (breaks (shown_title item) + breaks description) (breaks footer)
+  1 + max (breaks (shown_title item) + description_breaks) (breaks footer)
 
 let footer_visible ~active (item : item) =
   (not item.footer_selected_only) || active
