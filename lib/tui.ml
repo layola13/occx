@@ -194,16 +194,21 @@ let metadata_line state =
           Printf.sprintf "%s · %s %s" agent (model_label state)
             (provider_label state)
       in
+      (* metadata.tsx: an empty variant is falsy -- a configured
+         variant of "" (normalizeModelVariant keeps it) shows no
+         separator, in the fit measure or the truncated suffix *)
       let base =
         match state.variant with
-        | Some variant when state.model <> "" -> base ^ " · " ^ variant
+        | Some variant when state.model <> "" && variant <> "" ->
+            base ^ " · " ^ variant
         | _ -> base
       in
       (* metadata.tsx: the limit sits after the variant with a
          gap plus marginLeft, two spaces in text form; it only
          renders inside the model box *)
       match state.limit_label with
-      | Some (text, _) when state.model <> "" -> base ^ "  " ^ text
+      | Some (text, _) when state.model <> "" && text <> "" ->
+          base ^ "  " ^ text
       | _ -> base
 
 (* component/prompt/metadata.tsx promptMetadataLayout: under
@@ -234,10 +239,12 @@ let metadata_layout_text layout =
          [ layout.m_provider ]
        else [])
     @ (match layout.m_variant with
-       | Some variant when layout.m_model <> "" -> [ "\u{00b7}"; variant ]
+       | Some variant when layout.m_model <> "" && variant <> "" ->
+           [ "\u{00b7}"; variant ]
        | _ -> [])
     @ (match layout.m_limit with
-       | Some (text, _) when layout.m_model <> "" -> [ " " ^ text ]
+       | Some (text, _) when layout.m_model <> "" && text <> "" ->
+           [ " " ^ text ]
        | _ -> [])
   in
   String.concat " " parts
@@ -255,11 +262,11 @@ let metadata_measure_text layout =
        else [])
     @ (if layout.m_provider <> "" then [ layout.m_provider ] else [])
     @ (match layout.m_variant with
-       | Some variant -> [ "\u{00b7}"; variant ]
-       | None -> [])
+       | Some variant when variant <> "" -> [ "\u{00b7}"; variant ]
+       | _ -> [])
     @ (match layout.m_limit with
-       | Some (text, _) -> [ " " ^ text ]
-       | None -> [])
+       | Some (text, _) when text <> "" -> [ " " ^ text ]
+       | _ -> [])
   in
   String.concat " " parts
 
@@ -309,9 +316,13 @@ let metadata_layout ~width ~terminal_width state =
           m_auto = state.auto;
           m_model = model;
           m_provider = provider;
-          m_variant = (if state.model = "" then None else state.variant);
+          m_variant =
+            (if state.model = "" || state.variant = Some "" then None
+             else state.variant);
           m_limit =
-            (if state.model = "" then None else state.limit_label);
+            (match state.limit_label with
+             | Some ("", _) -> None
+             | limit -> if state.model = "" then None else limit);
         }
       in
       let candidates =
@@ -627,6 +638,7 @@ let metadata_segments_layout ?color ?(muted = false) state layout =
         match layout.m_variant with
         | None -> ""
         | Some _ when layout.m_model = "" -> ""
+        | Some "" -> ""
         | Some variant ->
             styled ?color state ~fg:theme.text_muted " \u{00b7} "
             ^ styled ?color state ~fg:theme.text_feedback_warning.base
@@ -636,6 +648,7 @@ let metadata_segments_layout ?color ?(muted = false) state layout =
         match layout.m_limit with
         | None -> ""
         | Some _ when layout.m_model = "" -> ""
+        | Some ("", _) -> ""
         | Some (text, danger) ->
             "  "
             ^ styled ?color state
