@@ -95,6 +95,7 @@
   codex_model_catalog_precision
   codex_owning_crate_census
   codex_scan_registry_census_precision
+  codex_binary_protocol_entry
   codex_differential_verdict_registry))
 
 (executable

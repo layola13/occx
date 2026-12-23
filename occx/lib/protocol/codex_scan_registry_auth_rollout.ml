@@ -164,9 +164,9 @@ let scan_registry_auth_rollout : scan_entry list =
       "Codex_history_heartbeat_checkpoint" State_compare
       "none known"
       "drive: malformed newest over valid older, missing id/empty encrypted, hash match/mismatch/empty/missing; expect newest wins, usable/compatible gates";
-    e "round20 golden suites registration"
+    e "auth rollout policy heartbeat golden suites registration"
       "protocol auth/account + rollout policy_tests + history heartbeat/checkpoint tests"
-      "auth/legacy-events/rollout-policy/heartbeat modules" Golden_files
+      "Codex_auth_account_plan_types+Codex_legacy_event_conversion+Codex_rollout_persistence_policy+Codex_history_heartbeat_checkpoint" Golden_files
       "execution deferred by hard rule"
       "drive: upstream test suites for the four areas; expect registered surfaces only, bodies not executed";
   ]

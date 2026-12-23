@@ -114,7 +114,7 @@ let is_delivered_prompt item =
           match J.opt_string item "kind" with
           | Some kind ->
               function_call_output_kind_is_prompt (Some kind)
-              && String.trim text <> ""
+              && J.rust_trim text <> ""
           | None -> (
               match J.opt_string item "namespace" with
               | None -> false
@@ -130,16 +130,16 @@ let is_delivered_prompt item =
                        ("create_thread" | "send_message_to_thread") )
                    | ("codex_app", "handoff_thread")
                    | ("cloud_threads", "send_message") ->
-                       let trimmed = String.trim text in
+                       let trimmed = J.rust_trim text in
                        starts_with "<codex_delegation>" trimmed
                        && has_field "<source_thread_id>"
                             "</source_thread_id>"
                        && has_field "<input>" "</input>"
                        && ends_with "</codex_delegation>" trimmed
                    | ("agent", "automation_run") ->
-                       String.trim text <> ""
+                       J.rust_trim text <> ""
                    | ("codex_app", "automation_update") ->
-                       let trimmed = String.trim text in
+                       let trimmed = J.rust_trim text in
                        (starts_with "Automation: " text
                         && contains text "\nAutomation ID: ")
                        || (starts_with "<heartbeat>" trimmed

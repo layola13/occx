@@ -13,6 +13,8 @@ module Hist = Codex_protocol.Codex_history
 module Fs = Codex_protocol.Codex_rollout_filesystem
 module State = Codex_protocol.Codex_state_db
 module Extra = Codex_protocol.Codex_protocol_auxiliary_types
+module Entry = Codex_protocol.Codex_binary_protocol_entry
+module Stores = Codex_protocol.Codex_state_runtime_record_stores
 
 let failures = ref 0
 
@@ -373,6 +375,56 @@ let () =
   (match State.init_db ~codex_home:tmp State.Db_goals with
    | Ok _ -> check "goals db migrated" true
    | Error e -> check ("goals db: " ^ e) false);
+
+  (* fix round 2: rust trim, numbered placeholders, entry *)
+  check "rust trim NBSP+ideographic"
+    (J.rust_trim "\xc2\xa0\xe3\x80\x80x\xe2\x80\xa8" = "x");
+  check "numbered placeholder reuse"
+    (Stores.render_statement
+       (Stores.stmt "SELECT ?1, ?2, ?1, ?"
+          [ Stores.Bind_text "a"; Stores.Bind_int 7L;
+            Stores.Bind_text "b" ])
+     = "SELECT CAST(x'61' AS TEXT), 7, CAST(x'61' AS TEXT), \
+        CAST(x'62' AS TEXT)");
+  check "login status none"
+    (let st = Entry.login_status_entry None in
+     st.Entry.login_lines = [ "Not logged in" ]
+     && st.Entry.login_exit_code = 1);
+  check "turn sequence order"
+    (let inputs =
+       { Entry.turn_record_inputs_empty with
+         Entry.world_state = Some { Proto.full = true; state = [] };
+         turn_context = None;
+         token_count = Some (None, None) }
+     in
+     List.map Rollout.rollout_item_type
+       (Entry.turn_rollout_sequence inputs)
+     = [ "world_state"; "event_msg" ]);
+  (match
+     Entry.recorder_create ~codex_home:tmp ~thread_id
+       ~meta_line:{ Proto.meta; git = None } ~ephemeral:false ()
+   with
+   | Error e -> check ("recorder_create: " ^ e) false
+   | Ok recorder ->
+       check "recorder next ordinal 1"
+         (Entry.recorder_next_ordinal recorder = Ok (Some 1L));
+       (match
+          Entry.recorder_record_event recorder
+            (Proto.Token_count_event { info = None; rate_limits = None })
+        with
+        | Ok () -> check "recorder append" true
+        | Error e -> check ("recorder append: " ^ e) false);
+       Entry.recorder_close recorder;
+       (match Rollout.read_rollout_lines (Entry.recorder_path recorder) with
+        | [ l1; l2 ], _ ->
+            check "recorder ordinals 0,1"
+              (l1.Rollout.ordinal = Some 0L && l2.Rollout.ordinal = Some 1L
+               && (match l1.Rollout.item with
+                   | Rollout.Item_session_meta line ->
+                       line.Proto.meta.Proto.history_mode
+                       = Proto.History_paginated
+                   | _ -> false))
+        | _ -> check "recorder lines" false));
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

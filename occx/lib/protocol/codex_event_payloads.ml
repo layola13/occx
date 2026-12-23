@@ -2838,11 +2838,11 @@ let format_review_findings_block findings selection =
 
 let render_review_output_text output =
   let sections = ref [] in
-  let explanation = String.trim output.roe_overall_explanation in
+  let explanation = J.rust_trim output.roe_overall_explanation in
   if explanation <> "" then sections := !sections @ [ explanation ];
   if output.roe_findings <> [] then begin
     let trimmed =
-      String.trim (format_review_findings_block output.roe_findings None)
+      J.rust_trim (format_review_findings_block output.roe_findings None)
     in
     if trimmed <> "" then sections := !sections @ [ trimmed ]
   end;

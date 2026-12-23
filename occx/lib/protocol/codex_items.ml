@@ -1578,7 +1578,7 @@ let hook_prompt_fragment_from_single_hook text hook_run_id =
   }
 
 let serialize_hook_prompt_fragment text hook_run_id =
-  if String.trim hook_run_id = "" then None
+  if J.rust_trim hook_run_id = "" then None
   else
     Some
       (Printf.sprintf "<hook_prompt hook_run_id=\"%s\">%s</hook_prompt>"
@@ -1622,7 +1622,7 @@ let build_hook_prompt_message fragments =
          })
 
 let parse_hook_prompt_fragment text =
-  let trimmed = String.trim text in
+  let trimmed = J.rust_trim text in
   let prefix = "<hook_prompt hook_run_id=\"" in
   let suffix = "</hook_prompt>" in
   let n = String.length trimmed in
@@ -1640,7 +1640,7 @@ let parse_hook_prompt_fragment text =
             (String.sub trimmed (String.length prefix)
                (quote_end - String.length prefix))
         in
-        if String.trim hook_run_id = "" then None
+        if J.rust_trim hook_run_id = "" then None
         else
           let body_start = quote_end + 1 in
           if body_start >= n || trimmed.[body_start] <> '>' then None
@@ -1684,8 +1684,8 @@ let strip_user_message_prefix text =
     else find (i + 1)
   in
   match find 0 with
-  | Some idx -> String.trim (String.sub text (idx + m) (n - idx - m))
-  | None -> String.trim text
+  | Some idx -> J.rust_trim (String.sub text (idx + m) (n - idx - m))
+  | None -> J.rust_trim text
 
 let content_item_display_text = function
   | Models.Input_text { text } -> text

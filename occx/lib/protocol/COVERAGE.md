@@ -4040,3 +4040,35 @@ occx/lib/protocol/codex_protocol.cma OK (separate build dir,
 main _build locked by another track). occx/bin/main.exe cold
 build in the separate dir exceeded ~8min and was stopped;
 protocol lib sanity is the verified result.
+
+## Differential fix round 2 (T2 protocol, pass 3 acceptance)
+
+New module codex_binary_protocol_entry: direct-call surface for
+integrator root wiring -- rollout recorder (writer lock, paginated
+ordinal 0..n, session_meta first), turn_rollout_sequence/record_turn
+(oracle exec order: task_started, initial items, world_state,
+turn_context, thread_settings_applied, items+item_completed,
+token_usage_record, token_count, task_complete),
+state_databases_entry (init_all 6 runtime dbs),
+thread_list_response_entry (data+readStates+nextCursor+
+backwardsCursor, read-state plans executed), execute_state_plan,
+write_export_tree_entry (generate-ts/json-schema fs contract),
+login_status_entry (upstream wording/exit codes), host probe
+defaults. Root wiring still pending (verdict #334).
+
+Fixes: Codex_json.rust_trim (Pattern_White_Space) replacing ASCII
+String.trim in event_payloads/items/live_projection/models (#328);
+plan renderer SQLite ?NNN placeholder semantics (#331); scan
+registry golden-suites module field resolves to real modules (#125).
+
+Pass 3 verdicts: 336 total (334 + 2 new findings #334/#335);
+consistent 212 (was 198), version-drift 16, true-diff 98
+(was 110, net -12: 14 flips to consistent, 2 new true),
+blocked-live 10. Flips: SQL-plan audit false positives
+#166/#243-249/#291 (exact plans/executable SQL present, E5
+string match missed formatting; binary wiring remains counted
+in #8/#10/#46/#47), census #293/#294, trim #328, renderer #331,
+delta arms #134 (pass3 probe: remoteControl/status/changed +
+thread/list readStates emitted). Remaining true cluster is root
+binary wiring of the entry surface plus modelled/injected
+long tail (zstd/IDNA/Ryu/pydantic byte identity, platform arms).

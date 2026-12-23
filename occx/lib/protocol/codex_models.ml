@@ -163,7 +163,7 @@ let plaintext_agent_message_content parts =
   let rec go acc = function
     | [] ->
         let text = String.concat "\n" (List.rev acc) in
-        if String.trim text = "" then None else Some text
+        if J.rust_trim text = "" then None else Some text
     | Agent_input_text { text } :: rest -> go (text :: acc) rest
     | Agent_encrypted_content _ :: _ -> None
   in
@@ -385,7 +385,7 @@ let fco_content_items_to_text items =
   let segments =
     List.filter_map
       (function
-        | Fco_input_text { text } when String.trim text <> "" -> Some text
+        | Fco_input_text { text } when J.rust_trim text <> "" -> Some text
         | _ -> None)
       items
   in

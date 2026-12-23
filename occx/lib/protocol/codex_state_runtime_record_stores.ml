@@ -65,19 +65,50 @@ let render_bind = function
   | Bind_int_opt (Some n) -> Int64.to_string n
   | Bind_bool b -> if b then "1" else "0"
 
+(* SQLite placeholder semantics: ?NNN binds parameter NNN
+   (1-based, repeatable, any order -- upstream model_ids.rs
+   ?1..?4 and threads.rs ?1 reuse); a bare ? takes the next
+   index after the largest seen so far. Binds are indexed by
+   parameter number, so a repeated ?1 renders the same bind
+   twice instead of consuming the next one. A placeholder
+   with no bind at its index is left literal. *)
 let render_statement statement =
   let buf = Buffer.create (String.length statement.sql + 64) in
-  let binds = ref statement.binds in
-  String.iter
-    (fun c ->
-      if c = '?' then
-        match !binds with
-        | bind :: rest ->
-            binds := rest;
-            Buffer.add_string buf (render_bind bind)
-        | [] -> Buffer.add_char buf c
-      else Buffer.add_char buf c)
-    statement.sql;
+  let binds = Array.of_list statement.binds in
+  let next_index = ref 1 in
+  let emit index =
+    if index >= 1 && index <= Array.length binds then
+      Buffer.add_string buf (render_bind binds.(index - 1))
+    else Buffer.add_string buf ("?" ^ string_of_int index)
+  in
+  let sql = statement.sql in
+  let n = String.length sql in
+  let i = ref 0 in
+  while !i < n do
+    if sql.[!i] = '?' then begin
+      let j = ref (!i + 1) in
+      while !j < n && sql.[!j] >= '0' && sql.[!j] <= '9' do
+        incr j
+      done;
+      if !j > !i + 1 then begin
+        let index =
+          int_of_string (String.sub sql (!i + 1) (!j - !i - 1))
+        in
+        if index >= !next_index then next_index := index + 1;
+        emit index;
+        i := !j
+      end
+      else begin
+        emit !next_index;
+        incr next_index;
+        incr i
+      end
+    end
+    else begin
+      Buffer.add_char buf sql.[!i];
+      incr i
+    end
+  done;
   Buffer.contents buf
 
 let render_plan plan =
