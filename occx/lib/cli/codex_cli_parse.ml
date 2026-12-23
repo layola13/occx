@@ -34,6 +34,11 @@ module Dispatch = Codex_cli_dispatch
 module Adjacent_artifacts = Codex_cli_adjacent_artifacts
 module Module_rename_registry = Codex_cli_module_rename_registry
 module Scan_registry_artifacts = Codex_cli_scan_registry_artifacts
+module Integration_test_bodies = Codex_cli_integration_test_cases
+module Env_display_goldens = Codex_cli_env_display_goldens
+module Root_wiring_plan = Codex_cli_root_wiring_plan
+module Scan_registry_integration_bodies =
+  Codex_cli_scan_registry_integration_cases
 
 type outcome = Codex_clap.outcome =
   | Parsed of Codex_clap.matches

@@ -2796,3 +2796,124 @@ not a one-off surface.
 | filename-norm-serial-shapes | roundNN/_rNN/partN/vN/precisionNN/liveNN filename shapes | codex_cli_module_rename_registry | format-determined goldens | predicate rejects every serial shape | standing item: re-check every round |
 | filename-norm-nonsemantic-suffixes | longtail/tail/deep/misc/extra/live_* filename suffixes | codex_cli_module_rename_registry | format-determined goldens | predicate rejects every non-semantic suffix | standing item: re-check every round |
 | filename-norm-upstream-tokens | upstream-semantic numeric tokens (p521 curve name) | codex_cli_module_rename_registry | format-determined goldens | semantic numeric tokens accepted, not flagged as index | standing item: re-check every round |
+
+## Integration-test bodies / env-display goldens / root wiring plan (2026-12-23, no-network/no-debug)
+
+Minimum compile sanity only (dune build -j 2 --build-dir
+~/.cache/occx-cli-bodies/build occx/lib/cli/codex_cli_parse.cma,
+ok; TMPDIR under ~/.cache); no tests run, no network,
+login/dialogue or oracle differential work.  bin/main
+untouched (root wiring is a semantic plan module here,
+integrator applies it).
+
+New modules: codex_cli_integration_test_cases.ml
+(525 lines), codex_cli_env_display_goldens.ml (119),
+codex_cli_root_wiring_plan.ml (198),
+codex_cli_scan_registry_integration_cases.ml (172);
+wired into dune + codex_cli_parse; filename inventory in
+codex_cli_module_rename_registry grown 72 -> 76 .ml files;
+every new file <= 2000 lines, STUB markers still 0.
+
+- [x] Integration-test body long tail: the seven
+  cli/tests files whose names were inventoried but bodies
+  untranscribed -- debug_models (40 upstream lines),
+  execpolicy (119), debug_clear_memories (185),
+  exec_mcp_shutdown (107, unix), rollout_trace (352),
+  statsig_startup (243), app_server_daemon_windows (126,
+  windows); 1172 upstream lines total.  Harness argv/env,
+  fixtures, mode arms (mcp shutdown 5, statsig 11),
+  assertions and cleanup tokens transcribed as data +
+  decision functions (statsig endpoint choice executable).
+- [x] format_env_display divergence goldens: body vs the
+  two divergent upstream test expectations pinned side by
+  side (body NAME=***** for every var wins per lion
+  policy; test expects first var NAME=<redacted>), plus
+  agreeing arms and body-derived precision arms
+  (duplicates/order/empty name).  Registered long-tail
+  item closed as goldens; replay decides nothing new.
+- [x] Root wiring semantic plan: 11 ordered bin/main
+  rewiring steps with owners (cli/integrator) and
+  blockers, 8 windows/macos platform arms as named plan
+  steps, 5 scan-replay stages gated on the hard-rule
+  lift.  Plan only -- bin/main actual rewiring remains
+  integrator-owned.
+- [x] Filename-norm standing re-check: 4 new filenames
+  all semantic class names (integration_test_bodies,
+  env_display_goldens, root_wiring_plan,
+  scan_registry_integration_bodies); inventory 76 .ml,
+  zero serial/index/non-semantic residue.
+- [x] Differential scan list expanded by 16 concrete
+  surfaces (294 total in this partition):
+  integration-test-bodies 7, env-display-goldens 3,
+  root-wiring-plan 4, filename-norm 2 (standing).
+  Registry in code:
+  Codex_cli_scan_registry_integration_cases.
+  scan_entries_integration_bodies
+  (render_scan_table_integration_bodies reproduces the
+  table below).  Registration only -- no comparison was
+  run this pass (hard rule).
+
+Reuse this pass: ococ lib/cli.ml, lib/json.ml checked --
+opencode shapes, no codex harness/env-display/root-plan
+wording, nothing carried verbatim per lion criterion;
+no link to ocaml_opencode_lib (copy-style reuse only).
+In-library reuse: Codex_cli_utils_options.
+format_env_display (body under golden test),
+Codex_cli_integration_tests inventory,
+Codex_cli_bin_main_handoff / root interpreter / exit
+router anchors, Codex_cli_scan_registry entry type and
+Codex_cli_scan_registry_artifacts cumulative list.
+New-write share: 100% of the new modules (fixture bytes
+and assertion shapes are upstream data copied 1:1).
+照抄登记: upstream fixture/assertion bytes copied 1:1
+into code (policy fixture, expected JSON, launcher
+protocol facts, statsig mode table, winget layout);
+values stay in code, not in reports; masking decision
+deferred per copy rule.  No credential values involved:
+synthetic fixtures only, Statsig key by env name only.
+
+Remaining long tail: bin/main actual rewiring +
+integrator (non-cli-owned) arm bodies themselves
+(TUI rendering/session, app-server ConfigManager/
+AuthManager/browser OAuth, config/provider/cloud
+bodies, gRPC code-mode transport, Core launch-settings
+consumption), scan/integration/unit replay execution
+(differential round, after the hard rule; stage order
+now planned in codex_cli_root_wiring_plan), miniz
+compressed-block byte identity at the crate's exact
+code-buffer schedule (crate-captured vectors still
+needed), Windows/macOS OS-bound effects (named as
+plan steps, not executable on Linux x64).  Inside the
+cli partition's own and adjacent/flattened directories,
+every inventoried file now has its body transcribed,
+including the seven cli/tests body files above.
+Nothing was run live (hard rule to 2026-12-24 07:36 CST).
+
+### Differential scan list expansion (registered this pass, not executed)
+
+16 new surfaces in 4 categories (integration-test-bodies
+7, env-display-goldens 3, root-wiring-plan 4,
+filename-norm 2 standing); 294 total with the earlier
+registries.  Oracle: codex-cli 0.164.0-alpha.9 captures;
+upstream source baseline 52baeae.  Registration only --
+no comparison was run this pass (hard rule); the
+differential loop executes it after 2026-12-24 07:36 CST.
+
+| surface | upstream | occx module | method | exit/streams | known deviation |
+|---|---|---|---|---|---|
+| itest-debug-models | cli/tests/debug_models.rs bundled/default JSON | codex_cli_integration_test_cases | exit code + stdout/stderr separation | 0, stdout JSON with non-empty models array | none known |
+| itest-execpolicy-check | cli/tests/execpolicy.rs check JSON + justification | codex_cli_integration_test_cases | format-determined goldens | decision forbidden, matchedRules prefixRuleMatch | none known |
+| itest-debug-clear-memories | cli/tests/debug_clear_memories.rs state reset | codex_cli_integration_test_cases | exit code + stdout/stderr separation | 0, stdout contains Cleared memory state; counts 0 | state db absent arm stays absent |
+| itest-exec-mcp-shutdown | cli/tests/exec_mcp_shutdown.rs 5 mode arms (unix) | codex_cli_integration_test_cases | exit code + stdout/stderr separation | exit 0/1 per arm, cleanup token drained/done/empty | unix only; synthetic dummy key fixture |
+| itest-rollout-trace | cli/tests/rollout_trace.rs recording acceptance | codex_cli_integration_test_cases | exit code + stdout/stderr separation | trace-reduce 0, state.json recording_status pinned | mock responses only, no live network |
+| itest-statsig-startup | cli/tests/statsig_startup.rs 11 launch-mode arms | codex_cli_integration_test_cases | exit code + stdout/stderr separation | one statsig POST per arm, endpoint by sign-in/mode | skip gate env name only; key value never transcribed |
+| itest-winget-daemon | cli/tests/app_server_daemon_windows.rs WinGet layout | codex_cli_integration_test_cases | exit code + stdout/stderr separation | daemon start/update/reselect, manifests rewritten | windows only, not executable on linux x64 |
+| env-display-divergence | utils/cli format_env_display body vs 2 test expectations | codex_cli_env_display_goldens | format-determined goldens | body: NAME=***** for every var; test: first var <redacted> | upstream body/test divergence, body wins (lion) |
+| env-display-agreeing | format_env_display empty + sorted pairs | codex_cli_env_display_goldens | format-determined goldens | "-" empty; A=*****, B=***** sorted | none known |
+| env-display-precision | format_env_display duplicates/order/empty-name arms | codex_cli_env_display_goldens | format-determined goldens | vars unsorted, duplicates kept, =***** empty name | derived from body, no upstream test |
+| root-wiring-steps | bin/main rewiring step order + blockers | codex_cli_root_wiring_plan | format-determined goldens | 11 steps, integrator owns bin/main application | bin/main itself integrator-owned, untouched here |
+| root-wiring-platform-arms | windows/macos OS-bound effect arms | codex_cli_root_wiring_plan | format-determined goldens | 8 arms named as plan steps | not executable on linux x64 |
+| root-wiring-replay-stages | scan/integration/unit replay execution order | codex_cli_root_wiring_plan | format-determined goldens | 5 stages gated on hard-rule lift | registration only, not executed |
+| root-wiring-exit-status | cli/src/exit_status.rs unix/windows mapping | codex_cli_root_wiring_plan + codex_cli_root_exit_router | exit code + stdout/stderr separation | code, else 128+signal, else 1 | windows arm has no signal case |
+| filename-norm-new-modules | occx/lib/cli new filenames this pass | codex_cli_module_rename_registry | format-determined goldens | integration_test_bodies/env_display_goldens/root_wiring_plan/scan_registry_integration_bodies all semantic | standing item: re-check every round |
+| filename-norm-inventory-grown | occx/lib/cli .ml inventory after this pass | codex_cli_module_rename_registry | format-determined goldens | 76 .ml files, zero serial/index residue | standing item: re-check every round |

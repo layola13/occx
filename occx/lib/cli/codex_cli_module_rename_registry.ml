@@ -126,6 +126,7 @@ let cli_filenames =
     "codex_cli_ecc_key_exchange.ml";
     "codex_cli_ecdsa_p521.ml";
     "codex_cli_effect_decisions.ml";
+    "codex_cli_env_display_goldens.ml";
     "codex_cli_env_surface.ml";
     "codex_cli_exec_integration_tests.ml";
     "codex_cli_execpolicy_bodies.ml";
@@ -137,6 +138,7 @@ let cli_filenames =
     "codex_cli_handoff_goldens_scan.ml";
     "codex_cli_insta_assertions.ml";
     "codex_cli_insta_snapshots.ml";
+    "codex_cli_integration_test_cases.ml";
     "codex_cli_integration_tests.ml";
     "codex_cli_integrator_handoff.ml";
     "codex_cli_legacy_fields.ml";
@@ -152,11 +154,13 @@ let cli_filenames =
     "codex_cli_root_body_plan.ml";
     "codex_cli_root_exit_router.ml";
     "codex_cli_root_interpreter.ml";
+    "codex_cli_root_wiring_plan.ml";
     "codex_cli_scan_registry.ml";
     "codex_cli_scan_registry_adjacent.ml";
     "codex_cli_scan_registry_artifacts.ml";
     "codex_cli_scan_registry_flattened.ml";
     "codex_cli_scan_registry_help_snapshots.ml";
+    "codex_cli_scan_registry_integration_cases.ml";
     "codex_cli_scan_registry_nested_help.ml";
     "codex_cli_selftest.ml";
     "codex_cli_snapshot_tests_handoff.ml";
