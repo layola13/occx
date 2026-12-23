@@ -2172,6 +2172,166 @@ differential execution against the oracle (registered below,
 deferred past the hard rule), upstream test bodies beyond
 counts/snapshot registry.
 
+## Semantic round 25 (thread/message precision 1,777 + bespoke/outgoing/remote runtime 1,166 lines)
+
+COVERAGE long tail item by item (thread_processor and
+bespoke/message/outgoing bodies beyond the precision already
+registered, remote-control websocket runtime execution,
+upstream test bodies beyond counts/snapshot registry): the
+precision bodies of the four largest app-server dispatch
+files plus the remote-control websocket runtime --
+codex_appserver_thread_message_precision.ml
+(Thread_processor_surface constants/fields/targets,
+Pending_metadata staging and native roots, Resume_mismatches
+thirteen-check collection, Persisted_resume_merge gates and
+merge order, Dynamic_tool_validation identifier/function/
+namespace order with reserved lists, Thread_list_filters id
+cap and config-override mapping, Pagination_cursors turns
+algebra/backwards cursors/items view/background terminals,
+Stored_thread_conversion deferral/title/preview/snapshot
+fields, Thread_store_errors every mapper verbatim,
+Message_gates obsolete permissionProfile rejection and turn
+admission classes, Connection_session OnceLock defaults and
+activation, Message_lifecycle initialize/close/restore
+ordering, Dispatch_routing the full 200-arm initialized
+request routing table in source order, Thread_processor_tests
+44 test bodies registered);
+codex_appserver_bespoke_outgoing_remote_runtime.ml
+(Bespoke_event_routing event-to-notification table and
+state-only arms, Bespoke_turn_completion failed/interrupted/
+token/error semantics, Bespoke_approval_responses reply
+taxonomy and decision maps, Outgoing_request_context
+cancellation scopes and gauges, Outgoing_callback_registry
+human-approval/verification/replay/callback gates,
+Outgoing_notification_routing checked response and optional
+progress, Remote_websocket_constants timing/header constants,
+Bounded_outbound_buffer ack cursor algebra,
+Websocket_client_state chunk observation order,
+Remote_status_publisher publish-if-changed,
+Remote_reconnect_backoff controller-aware jittered backoff,
+Remote_connect_request header order and HTTP outcome
+classification, Remote_writer_reader ping/pong/idle loops,
+Upstream_test_bodies 26 bespoke + 21 outgoing + 30 websocket
+test bodies registered).  Executable pure folds / decision
+functions / ordered plans, nothing run.  Reuse:
+Codex_json/Codex_rpc (ococ json/mcp framing ancestry),
+Codex_appserver_thread_daemon_remote string helpers; the
+processor/bespoke/outgoing/remote bodies are new writes
+(ococ has no equivalents).  Embedded constants and error
+wordings copied verbatim per copy-first rule; the
+authorization header is registered by name/scheme only, no
+credential value materialised.
+
+Uncopied long tail after round 25: live execution behind
+every fold above (thread/message dispatch against a live
+core, bespoke event stream, outgoing channels and callbacks,
+remote-control websocket connection/writer/reader tasks),
+thread_processor inner bodies beyond the helper/pagination/
+error precision registered here (resume/fork/list/search
+inner flows), bin/main subcommand arms + mock-hook
+replacement (integrator-owned), differential execution
+against the oracle (registered below, deferred past the hard
+rule), upstream suite test bodies under app-server/tests
+beyond the unit-test registries above.  Semantic (non-live,
+non-differential) surface in the named long tail is now
+transcribed; what remains is live execution and differential
+execution, not uncopied semantics.
+
+## Differential scan registry extension (thread/message precision, registration only)
+
+38 further entries (441-478), same methods and normalization
+rules as the earlier registry; mirrored in
+codex_appserver_thread_message_precision.ml Differential_scan
+(verdict not-run).  No comparison was executed this round.
+
+| # | Surface | Upstream source | occx module | Method | Known version deviation |
+|---|---|---|---|---|---|
+| 441 | thread processor constants | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_message_precision Thread_processor_surface` | state-compare | filter cap deprecation wordings search term cap |
+| 442 | pending metadata staging | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_message_precision Pending_metadata` | jsonrpc-bytes | empty patch no reserve unsupported sqlite wording |
+| 443 | native runtime roots | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_message_precision Pending_metadata` | jsonrpc-bytes | absolute only first bad root wins |
+| 444 | resume mismatch order | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_message_precision Resume_mismatches` | state-compare | thirteen checks all collected roots error propagates |
+| 445 | resume mismatch sandbox | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_message_precision Resume_mismatches` | state-compare | danger full access also external sandbox label |
+| 446 | resume mismatch ignored overrides | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_message_precision Resume_mismatches` | state-compare | permissions config instructions ignored while running |
+| 447 | persisted resume merge | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_message_precision Persisted_resume_merge` | state-compare | provider filled before model gate reasoning counts |
+| 448 | persisted permission profile | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_message_precision Persisted_resume_merge` | state-compare | sandbox workspace write key blocks unnamed body |
+| 449 | dynamic tool identifier | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_message_precision Dynamic_tool_validation` | jsonrpc-bytes | pattern before length chars not bytes escaped |
+| 450 | dynamic tool function order | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_message_precision Dynamic_tool_validation` | jsonrpc-bytes | duplicate before defer and schema mcp reserved |
+| 451 | dynamic tool namespace order | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_message_precision Dynamic_tool_validation` | jsonrpc-bytes | reserved responses list fresh seen per namespace |
+| 452 | thread list id parsing | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_message_precision Thread_list_filters` | jsonrpc-bytes | cap before parse kind interpolated |
+| 453 | config overrides mapping | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_message_precision Thread_list_filters` | state-compare | permissions to default permissions arg0 sandbox exe |
+| 454 | metadata git field normalize | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_message_precision Thread_list_filters` | jsonrpc-bytes | trim empty rejected clear distinct from absent |
+| 455 | turns pagination algebra | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_message_precision Pagination_cursors` | state-compare | empty skips cursor parse anchor include flags |
+| 456 | backwards cursor sort key | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_message_precision Pagination_cursors` | state-compare | section rank plus minus one timestamp millis offset |
+| 457 | items view projection | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_message_precision Pagination_cursors` | state-compare | full never projects stamp always overwritten |
+| 458 | turn status normalization | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_message_precision Pagination_cursors` | state-compare | active keeps in progress else interrupted |
+| 459 | background terminals paging | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_message_precision Pagination_cursors` | state-compare | i32 cursor unparseable ids skipped in search |
+| 460 | defer item output | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_message_precision Stored_thread_conversion` | state-compare | completed exit zero mcp codex app excluded |
+| 461 | stored thread conversion | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_message_precision Stored_thread_conversion` | state-compare | session id equals id provider fallback cwd warn |
+| 462 | display title rules | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_message_precision Stored_thread_conversion` | state-compare | legacy preview equal drops paginated keeps |
+| 463 | preview from rollout | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_message_precision Stored_thread_conversion` | state-compare | first user message or delivered prompt wins |
+| 464 | thread store error mappers | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_message_precision Thread_store_errors` | jsonrpc-bytes | unsupported method not found conflict invalid |
+| 465 | not materialized wording | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_message_precision Thread_store_errors` | jsonrpc-bytes | turns list vs include turns entry wording |
+| 466 | conversation summary errors | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_message_precision Thread_store_errors` | jsonrpc-bytes | conversation id wording different id internal |
+| 467 | obsolete permission profile | `app-server/src/message_processor.rs` | `codex_appserver_thread_message_precision Message_gates` | jsonrpc-bytes | four methods object params only invalid params |
+| 468 | deserialize order | `app-server/src/message_processor.rs` | `codex_appserver_thread_message_precision Message_gates` | jsonrpc-bytes | obsolete fields before typed conversion |
+| 469 | dispatch gates order | `app-server/src/message_processor.rs` | `codex_appserver_thread_message_precision Message_gates` | jsonrpc-bytes | not initialized then experimental reason |
+| 470 | turn admission classes | `app-server/src/message_processor.rs` | `codex_appserver_thread_message_precision Message_gates` | state-compare | nine no recheck nine recheck rest none |
+| 471 | connection session defaults | `app-server/src/message_processor.rs` | `codex_appserver_thread_message_precision Connection_session` | state-compare | once lock second initialize errors defaults |
+| 472 | connection activation | `app-server/src/message_processor.rs` | `codex_appserver_thread_message_precision Connection_session` | notification-order | router defaults until reply attempt returns |
+| 473 | finish json initialize order | `app-server/src/message_processor.rs` | `codex_appserver_thread_message_precision Message_lifecycle` | notification-order | startup queued before broadcasts open |
+| 474 | connection closed order | `app-server/src/message_processor.rs` | `codex_appserver_thread_message_precision Message_lifecycle` | notification-order | thirty second drain warn only processor order |
+| 475 | daemon restore admission | `app-server/src/message_processor.rs` | `codex_appserver_thread_message_precision Message_lifecycle` | state-compare | permit failure breaks loop exclude turns |
+| 476 | dispatch routing table | `app-server/src/message_processor.rs` | `codex_appserver_thread_message_precision Dispatch_routing` | state-compare | two hundred arms source order inline set |
+| 477 | thread processor test bodies | `app-server/src/request_processors/thread_processor_tests.rs` | `codex_appserver_thread_message_precision Thread_processor_tests` | state-compare | forty four tests registered not run |
+| 478 | filename norm scan thread message | `occx/lib/appserver` | `codex_appserver_thread_message_precision Filename_scan` | file-compare | standing item zero residue |
+
+## Differential scan registry extension (bespoke/outgoing/remote runtime, registration only)
+
+36 further entries (479-514), same methods and normalization
+rules as the earlier registry; mirrored in
+codex_appserver_bespoke_outgoing_remote_runtime.ml
+Differential_scan (verdict not-run).  No comparison was
+executed this round.
+
+| # | Surface | Upstream source | occx module | Method | Known version deviation |
+|---|---|---|---|---|---|
+| 479 | bespoke event routing table | `app-server/src/bespoke_event_handling.rs` | `codex_appserver_bespoke_outgoing_remote_runtime Bespoke_event_routing` | notification-order | finishes latest turn state only arms |
+| 480 | bespoke guardian assessment | `app-server/src/bespoke_event_handling.rs` | `codex_appserver_bespoke_outgoing_remote_runtime Bespoke_event_routing` | notification-order | empty turn id fallback approved silent |
+| 481 | bespoke turn completion | `app-server/src/bespoke_event_handling.rs` | `codex_appserver_bespoke_outgoing_remote_runtime Bespoke_turn_completion` | notification-order | last error fails and drops agent message |
+| 482 | bespoke pending interrupts | `app-server/src/bespoke_event_handling.rs` | `codex_appserver_bespoke_outgoing_remote_runtime Bespoke_turn_completion` | notification-order | only this turn extracted empty response |
+| 483 | bespoke token count | `app-server/src/bespoke_event_handling.rs` | `codex_appserver_bespoke_outgoing_remote_runtime Bespoke_turn_completion` | notification-order | usage then rate limits independent options |
+| 484 | bespoke error recording | `app-server/src/bespoke_event_handling.rs` | `codex_appserver_bespoke_outgoing_remote_runtime Bespoke_turn_completion` | notification-order | will retry false records stream true does not |
+| 485 | bespoke reply taxonomy | `app-server/src/bespoke_event_handling.rs` | `codex_appserver_bespoke_outgoing_remote_runtime Bespoke_approval_responses` | state-compare | turn transition silent per prompt kind |
+| 486 | bespoke user input fallback | `app-server/src/bespoke_event_handling.rs` | `codex_appserver_bespoke_outgoing_remote_runtime Bespoke_approval_responses` | state-compare | empty answers never abort |
+| 487 | bespoke elicitation transition | `app-server/src/bespoke_event_handling.rs` | `codex_appserver_bespoke_outgoing_remote_runtime Bespoke_approval_responses` | state-compare | cancel response meta empty object default |
+| 488 | bespoke permissions strict review | `app-server/src/bespoke_event_handling.rs` | `codex_appserver_bespoke_outgoing_remote_runtime Bespoke_approval_responses` | state-compare | session scoped strict rejected turn scoped kept |
+| 489 | bespoke file change decision | `app-server/src/bespoke_event_handling.rs` | `codex_appserver_bespoke_outgoing_remote_runtime Bespoke_approval_responses` | state-compare | failures deny approval request failed abort op |
+| 490 | bespoke command decision | `app-server/src/bespoke_event_handling.rs` | `codex_appserver_bespoke_outgoing_remote_runtime Bespoke_approval_responses` | state-compare | amendments carried client error wording |
+| 491 | outgoing cancellation scopes | `app-server/src/outgoing_message.rs` | `codex_appserver_bespoke_outgoing_remote_runtime Outgoing_request_context` | state-compare | method name decides scope unavailable default |
+| 492 | outgoing process reply routing | `app-server/src/outgoing_message.rs` | `codex_appserver_bespoke_outgoing_remote_runtime Outgoing_request_context` | notification-order | four process methods separate sender |
+| 493 | outgoing human approval gate | `app-server/src/outgoing_message.rs` | `codex_appserver_bespoke_outgoing_remote_runtime Outgoing_callback_registry` | state-compare | empty intersection unregistered return |
+| 494 | outgoing verification owner | `app-server/src/outgoing_message.rs` | `codex_appserver_bespoke_outgoing_remote_runtime Outgoing_callback_registry` | state-compare | first eligible auth recheck after register |
+| 495 | outgoing replay algebra | `app-server/src/outgoing_message.rs` | `codex_appserver_bespoke_outgoing_remote_runtime Outgoing_callback_registry` | notification-order | receipt on connection skip not return |
+| 496 | outgoing callback gates | `app-server/src/outgoing_message.rs` | `codex_appserver_bespoke_outgoing_remote_runtime Outgoing_callback_registry` | state-compare | human gate keeps verification mismatch removes |
+| 497 | outgoing pending for thread | `app-server/src/outgoing_message.rs` | `codex_appserver_bespoke_outgoing_remote_runtime Outgoing_callback_registry` | state-compare | verification excluded sorted by id |
+| 498 | outgoing checked response | `app-server/src/outgoing_message.rs` | `codex_appserver_bespoke_outgoing_remote_runtime Outgoing_notification_routing` | jsonrpc-bytes | reserve before context and check |
+| 499 | outgoing optional progress | `app-server/src/outgoing_message.rs` | `codex_appserver_bespoke_outgoing_remote_runtime Outgoing_notification_routing` | notification-order | try send leaves required room capacity zero |
+| 500 | outgoing shared timestamp | `app-server/src/outgoing_message.rs` | `codex_appserver_bespoke_outgoing_remote_runtime Outgoing_notification_routing` | notification-order | one envelope all connections same emitted at |
+| 501 | remote websocket constants | `app-server-transport/src/transport/remote_control/websocket.rs` | `codex_appserver_bespoke_outgoing_remote_runtime Remote_websocket_constants` | state-compare | ping ten pong sixty idle thirty derived |
+| 502 | remote outbound ack algebra | `app-server-transport/src/transport/remote_control/websocket.rs` | `codex_appserver_bespoke_outgoing_remote_runtime Bounded_outbound_buffer` | state-compare | segmentless ack whole seq segmented cursor |
+| 503 | remote chunk observation | `app-server-transport/src/transport/remote_control/websocket.rs` | `codex_appserver_bespoke_outgoing_remote_runtime Websocket_client_state` | state-compare | replay then ignore then oversized invalidate |
+| 504 | remote delivery recording | `app-server-transport/src/transport/remote_control/websocket.rs` | `codex_appserver_bespoke_outgoing_remote_runtime Websocket_client_state` | state-compare | cursor any event completed only on delivery |
+| 505 | remote status publisher | `app-server-transport/src/transport/remote_control/websocket.rs` | `codex_appserver_bespoke_outgoing_remote_runtime Remote_status_publisher` | notification-order | no op suppressed environment refused disabled |
+| 506 | remote reconnect backoff | `app-server-transport/src/transport/remote_control/websocket.rs` | `codex_appserver_bespoke_outgoing_remote_runtime Remote_reconnect_backoff` | state-compare | controller five initial jitter half to one cap |
+| 507 | remote auth change wait | `app-server-transport/src/transport/remote_control/websocket.rs` | `codex_appserver_bespoke_outgoing_remote_runtime Remote_reconnect_backoff` | state-compare | server delay slept before auth wait |
+| 508 | remote connect headers | `app-server-transport/src/transport/remote_control/websocket.rs` | `codex_appserver_bespoke_outgoing_remote_runtime Remote_connect_request` | state-compare | header order optional kind and cursor last |
+| 509 | remote connect http outcomes | `app-server-transport/src/transport/remote_control/websocket.rs` | `codex_appserver_bespoke_outgoing_remote_runtime Remote_connect_request` | state-compare | 404 detail replace other preserve 429 503 retry |
+| 510 | remote enrollment cas | `app-server-transport/src/transport/remote_control/websocket.rs` | `codex_appserver_bespoke_outgoing_remote_runtime Remote_connect_request` | state-compare | replace mismatch not found clear mismatch ok |
+| 511 | remote writer loop | `app-server-transport/src/transport/remote_control/websocket.rs` | `codex_appserver_bespoke_outgoing_remote_runtime Remote_writer_reader` | notification-order | ping skip missed per stream seq saturating |
+| 512 | remote reader loop | `app-server-transport/src/transport/remote_control/websocket.rs` | `codex_appserver_bespoke_outgoing_remote_runtime Remote_writer_reader` | notification-order | idle rearm without controller pong sixty |
+| 513 | upstream test bodies bespoke outgoing websocket | `app-server/src` | `codex_appserver_bespoke_outgoing_remote_runtime Upstream_test_bodies` | state-compare | twenty six twenty one thirty registered not run |
+| 514 | filename norm scan bespoke outgoing remote | `occx/lib/appserver` | `codex_appserver_bespoke_outgoing_remote_runtime Filename_scan` | file-compare | standing item zero residue |
+
 ## Differential scan registry extension (client handle + cloud channel, registration only)
 
 37 further entries (367-403), same methods and normalization rules
@@ -2432,4 +2592,10 @@ Semantic round 24 per user direction (12h hard rule to
 2026-12-24 07:36 CST): transcription only, no network/login/
 dialogue testing, no debugging, and no dune build this round;
 scan entries 367-440 registered with verdict not-run, mirrored
+in code.  Nothing in this round is claimed verified.
+
+Semantic round 25 per user direction (12h hard rule to
+2026-12-24 07:36 CST): transcription only, no network/login/
+dialogue testing, no debugging, and no dune build this round;
+scan entries 441-514 registered with verdict not-run, mirrored
 in code.  Nothing in this round is claimed verified.
