@@ -1879,3 +1879,167 @@ round (hard rule); the differential loop executes it after
 | windows-update-path | cli/src/main.rs resolve_windows_update_command_from_path | codex_cli_round16_root | format-determined goldens | n/a | not executable on linux x64 |
 | macos-desktop-plan | cli/src/desktop_app/mac.rs | codex_cli_logic | format-determined goldens | n/a | not executable on linux x64 |
 | wsl-path-normalisation | cli/src/wsl_paths.rs | codex_cli_round15_platform | format-determined goldens | n/a | none known; transcription only |
+
+## Round-18 final handoff / integration tests / insta goldens / scan expansion (2026-12-23, no-network/no-debug)
+
+Minimum compile sanity only (dune build -j 2 --build-dir
+~/.cache/occx-cli-r18/build occx/lib/cli/codex_cli_parse.cma +
+codex_cli_selftest.exe, ok; TMPDIR redirected under ~/.cache);
+selftest cases added but not run (hard rule), no network,
+login/dialogue or oracle differential work.  New modules
+codex_cli_round18_root.ml, codex_cli_round18_live.ml,
+codex_cli_round18_goldens.ml, codex_cli_round18_precision.ml,
+codex_cli_round18_scan.ml + facade codex_cli_round18.ml, wired
+into dune + codex_cli_parse as Round18; every new file
+<= 2000 lines, STUB markers still 0.  bin/main untouched.
+
+- [x] bin/main root wiring semantics (final handoff form,
+  bin/main untouched): exact replacement source text
+  (registry pre-validation + Round13.bin_main_replacement;
+  integrator bodies replace default_effects field-by-field),
+  per-arm effect signatures for all 29 arms (class/owner from
+  the round-17 registry + carrying effect field), canonical
+  root argv smoke set (10 shapes: help/version/help-subcommand/
+  interactive/dispatch-help/clap-error/helper argv1
+  --codex-run-as-apply-patch/helper argv0
+  codex-linux-sandbox/completion/app-absent-on-linux) with
+  stream/exit, ordered integrator verification checklist
+  (10 steps, registered not run), bin_main_plan_v5.
+- [x] Live execution bodies (cli/tests semantics): the
+  previously untranscribed integration-test surface -- 43
+  files, 16,744 lines, 288 tests -- as harness semantics
+  (cargo_bin/copy_executable/find_resource, assert_cmd +
+  predicates, fresh CODEX_HOME tempdir isolation, wiremock
+  mock model with expected request counts, remote fixture
+  real app-server on unix:// with 30s/10ms socket wait and
+  kill_on_drop caller, TERM/NO_PROXY env pins, cfg gates
+  linux arg0_dispatch / windows daemon / debug-only update)
+  plus the full (file, lines, count) and (file, test-name)
+  inventories for differential replay.  Nothing executed.
+- [x] Crate goldens (insta .snap verbatim): all 27 snapshot
+  files under cli/src/snapshots, cli/src/doctor/snapshots and
+  cli/tests/snapshots carried byte-for-byte (33,851 bytes
+  total; header + body, exact rejoin), insta header parsing
+  (source/assertion_line/expression with wrapped
+  continuations), snapshot naming from file stem, exact-body
+  verdict with first-diff offset.  No credential values in
+  the fixtures (flag names, <redacted>, [SECRETS_PATH]/
+  [OS_ERROR] markers only).
+- [x] Precision corners (insta assertion semantics): all 69
+  assert_snapshot sites in cli/exec/arg0 inventoried
+  (file/line/macro/kind: 45 inline, 11 named, 13 unnamed);
+  inline dedent rule implemented, allow_duplicates and
+  with_settings snapshot_path semantics, no registered
+  filters/redactions (all normalisation explicit in the
+  asserted expression: path/error replacement, <ESC>
+  substitution, trim, join), header-drift as its own
+  comparison class, INSTA_UPDATE acceptance reserved to the
+  human differential round.
+- [x] Differential scan list expanded by 57 surfaces
+  (112 total): subcommand-help 29 (per-arm --help byte
+  compare, app cfg-absent on linux), integration-tests 15
+  (cli/tests suite replay: status, stdout/stderr separation,
+  CODEX_HOME state), snapshot-goldens 10 (27 .snap bodies +
+  69 assert sites, exact body after site normalisation),
+  root-wiring 3 (argv smoke set, registry gap report,
+  bin/main replacement source).  Registry in code:
+  Codex_cli_round18_scan.scan_entries_18 (render_scan_table_18
+  reproduces the table below).  Registration only -- no
+  comparison was run this round (hard rule).
+
+Reuse this pass: ococ lib/cli.ml, lib/json.ml, lib/platform.ml,
+sqrequest/ checked -- opencode/Bun semantics, no codex
+harness/insta/dispatch wording, nothing carried verbatim per
+lion criterion; no link to ocaml_opencode_lib.  In-library
+reuse: Codex_cli_dispatch (inventory/names),
+Codex_cli_round17_root (registry/classes/plan v4),
+Codex_cli_round17_scan (entry type/methods),
+Codex_cli_round17_goldens (verdict rules), Codex_cli_round13
+(driver/effects).  New-write share: 100% of the new modules
+(fixture/inventory bytes are upstream data copied 1:1).
+照抄登记: upstream wording/constants copied 1:1 into code
+(27 .snap files verbatim, 288 test names, harness env/flag
+names, subcommand inventory); no credential values involved
+this round.
+
+Remaining long tail: bin/main actual rewiring to
+bin_main_source + integrator (non-cli-owned) arm bodies
+themselves (driver, registry, signatures, smoke set and
+checklist are in place), integration-test and scan replay
+execution (differential round, after the hard rule), miniz
+compressed-block byte identity at the crate's exact
+code-buffer schedule (format-determined goldens + verdict/
+masking machinery pinned; crate-captured vectors still
+needed), Windows/macOS OS-bound effects (named as plan
+steps, not executable on Linux x64).  Nothing was run live
+(hard rule to 2026-12-24 07:36 CST).
+
+### Differential scan list expansion (registered round-18, not executed)
+
+57 new surfaces in 4 categories (subcommand-help 29,
+integration-tests 15, snapshot-goldens 10, root-wiring 3);
+112 total with round-17.  Oracle: codex-cli
+0.164.0-alpha.9 captures; upstream source baseline 52baeae.
+Registration only -- no comparison was run this round
+(hard rule); the differential loop executes it after
+2026-12-24 07:36 CST.
+
+| surface | upstream | occx module | method | exit/streams | known deviation |
+|---|---|---|---|---|---|
+| help-agents | cli/src/main.rs Subcommand::agents | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-tcp-tunnel | cli/src/main.rs Subcommand::tcp-tunnel | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-exec | cli/src/main.rs Subcommand::exec | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-review | cli/src/main.rs Subcommand::review | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-mcp | cli/src/main.rs Subcommand::mcp | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-plugin | cli/src/main.rs Subcommand::plugin | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-app-server | cli/src/main.rs Subcommand::app-server | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-remote-control | cli/src/main.rs Subcommand::remote-control | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-app | cli/src/main.rs Subcommand::app | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | cfg absent on linux: unknown subcommand exit 2 |
+| help-resume | cli/src/main.rs Subcommand::resume | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-archive | cli/src/main.rs Subcommand::archive | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-queue | cli/src/main.rs Subcommand::queue | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-delete | cli/src/main.rs Subcommand::delete | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-migrate-rollouts | cli/src/main.rs Subcommand::migrate-rollouts | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-migrate-nfs-db | cli/src/main.rs Subcommand::migrate-nfs-db | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-unarchive | cli/src/main.rs Subcommand::unarchive | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-fork | cli/src/main.rs Subcommand::fork | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-git-credential | cli/src/main.rs Subcommand::git-credential | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-login | cli/src/main.rs Subcommand::login | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-logout | cli/src/main.rs Subcommand::logout | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-completion | cli/src/main.rs Subcommand::completion | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-update | cli/src/main.rs Subcommand::update | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-doctor | cli/src/main.rs Subcommand::doctor | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-sandbox | cli/src/main.rs Subcommand::sandbox | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-debug | cli/src/main.rs Subcommand::debug | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-execpolicy | cli/src/main.rs Subcommand::execpolicy | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-responses-api-proxy | cli/src/main.rs Subcommand::responses-api-proxy | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-exec-server | cli/src/main.rs Subcommand::exec-server | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-features | cli/src/main.rs Subcommand::features | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| integration-app-server | cli/tests/app_server.rs | codex_cli_round18_live | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | none known; transcription only, replay after hard rule |
+| integration-daemon | cli/tests/app_server_daemon.rs + daemon_startup.rs | codex_cli_round18_live | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | none known; transcription only, replay after hard rule |
+| integration-cloud-config | cli/tests/cloud_config.rs | codex_cli_round18_live | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | none known; transcription only, replay after hard rule |
+| integration-doctor | cli/tests/doctor_enterprise_network.rs + doctor_path_safety.rs | codex_doctor | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | none known; transcription only, replay after hard rule |
+| integration-exec-server | cli/tests/exec_server.rs + exec_server_websocket_auth.rs | codex_cli_round18_live | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | none known; transcription only, replay after hard rule |
+| integration-features | cli/tests/features.rs | codex_cli_logic | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | none known; transcription only, replay after hard rule |
+| integration-login | cli/tests/login.rs | codex_cli_logic | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | none known; transcription only, replay after hard rule |
+| integration-marketplace | cli/tests/marketplace_add.rs + marketplace_remove.rs + marketplace_upgrade.rs | codex_cli_effects | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | none known; transcription only, replay after hard rule |
+| integration-mcp | cli/tests/mcp_add_remove.rs + mcp_list.rs + mcp_login.rs | codex_cli_logic | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | none known; transcription only, replay after hard rule |
+| integration-plugin | cli/tests/plugin_cli.rs | codex_cli_effects | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | none known; transcription only, replay after hard rule |
+| integration-queue | cli/tests/queue.rs | codex_cli_logic | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | none known; transcription only, replay after hard rule |
+| integration-remote-exec | cli/tests/remote_exec.rs + common/remote_exec.rs | codex_exec_logic | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | none known; transcription only, replay after hard rule |
+| integration-sandbox | cli/tests/sandbox_cloud_config.rs + sandbox_network_proxy.rs + sandbox_tty.rs + sandbox_uninstall.rs + shared_sandbox_launcher.rs | codex_cli_logic | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | none known; transcription only, replay after hard rule |
+| integration-worktree | cli/tests/worktree.rs | codex_cli_dispatch | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | none known; transcription only, replay after hard rule |
+| integration-arg0-delete-update | cli/tests/arg0_dispatch.rs + delete.rs + update.rs | codex_arg0 + codex_cli_round16_root | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | none known; transcription only, replay after hard rule |
+| snap-doctor-human | cli/src/snapshots doctor dumb/terminfo/websocket | codex_doctor | format-determined goldens | n/a, exact body after site normalisation | header drift is its own class, round-18 precision |
+| snap-doctor-output | cli/src/doctor/snapshots output copyable/env rows | codex_doctor | format-determined goldens | n/a, exact body after site normalisation | header drift is its own class, round-18 precision |
+| snap-doctor-background-git-fs | cli/src/doctor/snapshots background/git/filesystem_paths | codex_doctor | format-determined goldens | n/a, exact body after site normalisation | header drift is its own class, round-18 precision |
+| snap-exec-server-help | cli/src/snapshots exec_server_help_documents_remote_options | codex_cli_spec + codex_clap | format-determined goldens | n/a, exact body after site normalisation | header drift is its own class, round-18 precision |
+| snap-worktree-errors | cli/src/snapshots unsupported_worktree_commands | codex_cli_dispatch | format-determined goldens | n/a, exact body after site normalisation | header drift is its own class, round-18 precision |
+| snap-login-storage | cli/src/snapshots login storage fallback/error | codex_cli_logic | format-determined goldens | n/a, exact body after site normalisation | header drift is its own class, round-18 precision |
+| snap-daemon-startup | cli/tests/snapshots daemon_startup agents/launcher | codex_cli_round18_live | format-determined goldens | n/a, exact body after site normalisation | header drift is its own class, round-18 precision |
+| snap-doctor-enterprise-path | cli/tests/snapshots doctor_enterprise_network + doctor_path_safety | codex_doctor | format-determined goldens | n/a, exact body after site normalisation | header drift is its own class, round-18 precision |
+| snap-features | cli/tests/snapshots features mcp-list/remote-add-dir | codex_cli_logic | format-determined goldens | n/a, exact body after site normalisation | header drift is its own class, round-18 precision |
+| snap-inline-sites | 69 assert_snapshot sites cli/exec/arg0 | codex_cli_round18_precision | format-determined goldens | n/a, exact body after site normalisation | header drift is its own class, round-18 precision |
+| root-argv-smoke-set | cli/src/main.rs main + arg0/src/lib.rs | codex_cli_round18_root | exit code + stdout/stderr separation | per-example stream/exit | none known; transcription only |
+| arm-registry-gap-report | cli/src/main.rs dispatch_cli inventory | codex_cli_round17_root | exit code + stdout/stderr separation | 1, stderr on gaps | none known; transcription only |
+| bin-main-replacement-source | cli/src/main.rs main | codex_cli_round18_root | format-determined goldens | n/a, source text | none known; transcription only |

@@ -1314,5 +1314,25 @@ let () =
   check "arm registry complete"
     (Round17.registry_complete Round17.expected_registry);
 
+  (* round-18: bin/main final handoff, integration-test
+     live semantics, insta snap goldens, insta precision,
+     scan registry expansion.
+     Added under the no-debug hard rule; not run this round. *)
+  check "root18 goldens all match"
+    (List.for_all snd (Round18.root18_goldens_check ()));
+  check "live18 goldens all match"
+    (List.for_all snd (Round18.live18_check ()));
+  check "goldens18 all match"
+    (List.for_all snd (Round18.goldens18_check ()));
+  check "precision18 goldens all match"
+    (List.for_all snd (Round18.precision18_check ()));
+  check "scan18 goldens all match"
+    (List.for_all snd (Round18.scan18_goldens_check ()));
+  check "scan registry 112 entries"
+    (Round18.scan_entry_count_all = 112);
+  check "snap goldens 27 files" (Round18.snap_golden_count = 27);
+  check "integration tests 288"
+    (Round18.integration_test_count = 288);
+
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1
