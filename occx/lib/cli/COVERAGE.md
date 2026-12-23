@@ -1448,3 +1448,83 @@ miniz byte identity at the crate's exact code-buffer schedule
 not crate-captured), Windows/macOS arms transcribed not
 executable on Linux x64.  Nothing was run live (hard rule to
 2026-12-24 07:36 CST).
+
+## Round-14 record protection / ECC links / cli-owned arms (2026-12-23, no-network/no-debug)
+
+Minimum compile sanity only (dune build -j 2 --build-dir
+~/.cache/occx-cli-r14/build occx/lib/cli/codex_cli_parse.cma +
+codex_cli_selftest.exe, ok; TMPDIR redirected under ~/.cache);
+selftest cases added but not run (hard rule), no network,
+login/dialogue or oracle work.  New modules
+codex_cli_round14_crypto.ml (787 lines),
+codex_cli_round14_ecc.ml (506), codex_cli_round14_live.ml (790),
+codex_cli_round14_root.ml (456) + facade codex_cli_round14.ml
+(30), wired into dune + codex_cli_parse as Round14; every new
+file <= 2000 lines, STUB markers still 0.  bin/main untouched.
+
+- [x] bin/main root wiring semantics (cli driver/plan):
+  cli-owned dispatch_cli arms executed over effect records --
+  features list (remote gate, --search web_search="live"
+  override append before load, audience filter, sorted padded
+  rows), features enable/disable (validate, policy gate on
+  enable only, find-home, edit, print, under-development
+  warning asymmetry), update/doctor/execpolicy/debug/sandbox
+  sequencing with exact reject-remote display names, sandbox
+  unknown-OS bail; FeatureToggles::to_overrides validation
+  order, stage_str, exec-server strict-config OR,
+  prepend_config_flags order, loader_overrides_for_profile
+  shape; integrator wiring manifest for all 29 arms (owner,
+  entry, required effects, gap vs round-12 bin/main model:
+  7 cli-owned, 2 wired-in-model, 20 integrator-effect) +
+  bin_main_plan one-expression wiring as data.
+- [x] Live body: SHA-512/384 (constants derived by integer
+  roots of primes, no transcribed table), generic HMAC/HKDF
+  over SHA-256/384/512, AES-128/192/256 block (generated
+  S-box) + AES-GCM AEAD, ChaCha20 + Poly1305 +
+  ChaCha20-Poly1305 AEAD, X25519 ladder with small-order
+  rejection, ECDSA P-256/P-384 verify (Jacobian, DER sig
+  parse, hash truncation), Ed25519 verify (extended
+  coordinates, canonical-y and S<L checks); TLS 1.3 record
+  protection/unprotection for all three rustls suites
+  (traffic key/iv derivation, seq nonce, inner type +
+  padding strip, alert mapping), stateful record layer with
+  key update, SPKI parse for EC/Ed25519/RSA, chain links v2
+  (ECDSA-SHA256/384/512, Ed25519, RSA-PSS, RSA PKCS#1
+  SHA-384/512) + verify_chain2, CertificateVerify checking
+  for ecdsa/ed25519/rsa-pss/pkcs1 schemes (P-521 classified).
+- [x] Crate goldens: published vectors as hand-derived
+  goldens -- FIPS 180-4 SHA-384/512 "abc", FIPS 197 AES
+  zero blocks, SP 800-38D AES-128-GCM empty tag, RFC 8439
+  ChaCha20-Poly1305 ciphertext/tag, RFC 7748 X25519 shared
+  secret, RFC 8032 Ed25519 TEST 1, HKDF agreement with
+  round-13 expand-label; checked via crypto_goldens_check
+  in selftest (not run this round, hard rule).
+- [x] Precision corners: reject-remote wording + per-arm
+  display names (nested debug/features forms), completion
+  stdout shape, handle_app_exit step order (fatal ERROR,
+  warnings vs exit messages, flush+exit(1) before update),
+  daemon-update missing-exe/start/done wording + handoff
+  env name, GCM/ChaCha tag failure = bad_record_mac (20),
+  inner-type/padding decode errors, PSS top-bits/PS/salt
+  checks, ECDSA non-minimal DER integer rejection.
+
+Reuse this pass: ococ lib/cli.ml, lib/platform.ml,
+lib/http_server.ml and sqrequest/ checked -- opencode/Bun
+semantics, no codex TLS/AEAD/ECC/dispatch wording, nothing
+carried verbatim per lion criterion.  In-library reuse:
+Codex_cli_live_primitives (Bignum core, Sha256, RSA SPKI,
+DER), Codex_cli_round13 (record framing, X.509 parse, chain
+rules, run_main/root_effects), Codex_cli_dispatch
+(inventory), Codex_cli_logic (features wording/rows).
+New-write share: 100% of the new modules.
+
+Remaining long tail: bin/main actual rewiring to
+bin_main_plan + integrator effect bodies for
+tui/provider/tools/sandbox/appserver/protocol arms (cli-side
+driver, cli-owned arms, manifest and gap table are in
+place), ECDSA P-521 chain/CertificateVerify signatures
+(provider track; scheme classified), miniz byte identity at
+the crate's exact code-buffer schedule (goldens
+hand-derived not crate-captured), Windows/macOS arms
+transcribed not executable on Linux x64.  Nothing was run
+live (hard rule to 2026-12-24 07:36 CST).

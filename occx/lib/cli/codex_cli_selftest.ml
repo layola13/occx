@@ -1197,5 +1197,73 @@ let () =
     (Round13.miniz_flushed_roundtrip ~level:6
        (String.make 5000 'a' ^ "hello hello hello"));
 
+  (* round-14: TLS record protection + ECDSA/Ed25519 links,
+     published-vector goldens, cli-owned root arms.
+     Added under the no-debug hard rule; not run this round. *)
+  check "crypto goldens all match"
+    (List.for_all snd (Round14.crypto_goldens_check ()));
+  check "tls13 record protect/unprotect roundtrip"
+    (let layer =
+       Round14.record_layer_create Round14.Tls_aes_128_gcm_sha256
+         ~send_secret:(String.make 32 '\x02')
+         ~recv_secret:(String.make 32 '\x02')
+     in
+     match
+       Round14.record_layer_send layer Round13.Ct_application_data "hello"
+     with
+     | Ok wire -> (
+         match Round14.record_layer_recv layer wire with
+         | Ok (Round13.Ct_application_data, "hello") -> true
+         | _ -> false)
+     | Error _ -> false);
+  check "tls13 chacha record padding stripped"
+    (let keys =
+       Round14.traffic_keys_of_secret Round14.Tls_chacha20_poly1305_sha256
+         (String.make 32 '\x03')
+     in
+     match
+       Round14.protect_record Round14.Tls_chacha20_poly1305_sha256 keys
+         ~seq:0L ~padding:8 Round13.Ct_handshake "abc"
+     with
+     | Ok wire -> (
+         match
+           Round14.unprotect_record Round14.Tls_chacha20_poly1305_sha256
+             keys ~seq:0L wire
+         with
+         | Ok (Round13.Ct_handshake, "abc") -> true
+         | _ -> false)
+     | Error _ -> false);
+  check "ecdsa p256 generator-key verify"
+    (let curve = Round14.curve_p256 in
+     let digest = Live_primitives.Sha256.digest "occx" in
+     (* d = 1, k = 1: r = Gx mod n, s = e + r (mod n). *)
+     let r =
+       Round14.bn_mod curve.Round14.ec_gx curve.Round14.ec_n
+     in
+     let e = Live_primitives.Bignum.of_bytes_be digest in
+     let s = Round14.bn_addmod e r curve.Round14.ec_n in
+     Round14.ecdsa_verify curve
+       ~public_key:(Round14.ec_generator curve) ~digest ~r ~s);
+  check "x25519 small-order rejected"
+    (Round14.x25519 ~scalar:(String.make 32 '\x01')
+       ~u_coordinate:(String.make 32 '\x00')
+     = None);
+  check "reject remote wording"
+    (match
+       Round14.reject_remote_mode ~remote:(Some "ws://h:1")
+         ~remote_auth_token_env:None ~subcommand:"doctor"
+     with
+     | Error e ->
+         e.Round13.ae_message
+         = "`--remote ws://h:1` is only supported for interactive TUI \
+            commands, not `codex doctor`"
+     | Ok () -> false);
+  check "feature toggles order"
+    (Round14.feature_toggles_to_overrides ~known_feature:(fun _ -> true)
+       ~enable:[ "a" ] ~disable:[ "b" ]
+     = Ok [ "features.a=true"; "features.b=false" ]);
+  check "wiring manifest covers all arms"
+    (List.length Round14.wiring_manifest = 29);
+
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1
