@@ -59,7 +59,13 @@
   codex_chatwidget_flow
   codex_history_display
   codex_elicitation_form
-  codex_realtime_voice))
+  codex_realtime_voice
+  codex_dispatch_bodies
+  codex_history_paint
+  codex_buffer_depth
+  codex_nucleo_fold
+  codex_elicitation_exec
+  codex_realtime_transport))
 
 (executable
  (name codex_tui_selftest)

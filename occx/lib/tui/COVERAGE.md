@@ -445,3 +445,85 @@ transport, elicitation form execution/validation bodies,
 history-cell styled painting bodies. Not verified
 (deferred by instruction): pty capture, byte-exact
 goldens, selftest run, login/dialogue flows.
+
+## Handler-body round 4 (2026-12-23 night, T7 continuation 4)
+
+Transcription only per user hard rule (until 2026-12-24
+07:36 CST: no online/network testing, no login/dialogue
+testing, no debugging, no pty capture). Only
+`occx/lib/tui/` touched; no git commit/push by this round.
+Build sanity: `dune build -j 2 occx/lib/tui/` passes clean
+first try. No tests run.
+
+Result: 6 new modules, 6,113 lines; lib/tui now 65 .ml
+files, 45,868 lines. All 8 remaining-long-tail items from
+round 3 addressed:
+
+- codex_dispatch_bodies (2,023): dispatch handler bodies
+  -- 14 handler fns + 382 match-arm bodies from
+  app/event_dispatch.rs + legacy.rs, per body the ordered
+  cond/effect/text sequence (decisions + early returns,
+  send/send_when_ready/submit_op/spawn/await async wiring
+  order, verbatim wording); Dispatch Done/Legacy +
+  SHUTDOWN_FIRST_EXIT_TIMEOUT=2s semantics in header.
+- codex_history_paint (745): history-cell styled painting
+  bodies -- 111 paint fns across history_cell/*.rs
+  (non-test), ordered verbatim Span/Line/style/prefix/
+  set_string lines.
+- codex_buffer_depth (820): diff_iter substrate exact
+  (to_skip continuation skip + invalidated forced repaint,
+  codex Skip/AlwaysUpdate/ForcedWidth extensions),
+  grapheme clustering in set_stringn (whole-cluster symbol,
+  zero-width cluster skipped, covered cells reset),
+  set_spans, emoji/ZWJ sequence width (ZWJ pictographic,
+  RI pair/lone, keycap, VS16/VS15, skin-tone, tag flag)
+  over codex_unicode_width char widths + FF9E/FF9F.
+- codex_nucleo_fold (1,527): nucleo fold full table --
+  1,426 simple-fold pairs generated from local Unicode
+  15.0.0 data (multi-char full folds = identity, ß/ligatures
+  unexpanded), fold_char with U+0130 expansion, matcher
+  over full fold with codex_fuzzy_match exact scoring.
+- codex_elicitation_exec (577, hand): elicitation form
+  execution/validation bodies -- approval option
+  construction (verbatim labels/descriptions/order),
+  parse_field shapes, numeric_answer (i64/u64/JSON number,
+  min/max, verbatim errors), reset/save-draft committed
+  rules, field_value, required_unanswered_count,
+  submit_answers decision+persist mapping, dismiss/
+  go_next_or_submit, placeholders, footer tips, option
+  rows, display-param formatting (limit 3, 60 graphemes).
+- codex_realtime_transport (421, hand): realtime WebRTC/
+  audio transport semantic surface -- toggle/start/offer/
+  accept/activate/connected/stop/stop-submitted decision
+  order + verbatim wording, attempt guards, bounds,
+  audio-meter segments (floor 512/full 8192/5), transcript
+  caps, transport crate handle/client/protocol API surface
+  as driven by the TUI. Media IO itself is the
+  codex-realtime-webrtc crate track, not TUI.
+
+ococ reuse (header-named, no dune dep per CONTRACT
+section 6): codex_buffer_depth carries lib/tui_util.ml
+UAX #29 grapheme engine verbatim (in_ranges + extend/
+spacing-mark/prepend/extended-pictographic tables,
+is_control, virama, jamo, graphemes GB1-GB13, ~660 of its
+820 lines = moved engine); elicitation approval values map
+onto permission.ml hybrid Once/Always/Reject; mini/
+mini_live scrollback+footer+loop, tui_notty paint,
+tui_message markdown/diff kernel, tui_dialog picker,
+tui_input editor, ai_speech shape are wiring targets.
+New-written (codex surface per lion criterion): dispatch
+bodies, history painting, elicitation execution, realtime
+decisions, nucleo table, emoji-width/set_stringn/diff_iter
+deltas. Estimate: ~11% moved ococ engine lines, ~89%
+codex-surface transcription (generated sequences/tables
+included).
+
+Remaining long tail (depth, not stub-registered): actual
+async execution of dispatch arms (app-server calls),
+ratatui painting execution vs Buffer goldens, WebRTC media
+IO (realtime-webrtc crate), elicitation overlay rendering
+execution, nucleo fold vs crate table byte-diff (Unicode
+version skew), grapheme/width vs unicode-segmentation/
+unicode_width crate goldens. Not verified (deferred by
+instruction): pty capture, byte-exact goldens, selftest
+run, login/dialogue flows, network/audio behavior.
