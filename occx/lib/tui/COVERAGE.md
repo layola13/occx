@@ -2590,3 +2590,138 @@ mouse, tab overflow/styles, directory list;
 114-120 file action/viewer/macos/linux/windows,
 image paint/decode. (Full upstream/occx/method/
 PTY-size+keys/deviation per entry in codex_diff_scan20.)
+
+## App/sidebar orchestration round 21 (2026-12-23 night, T7 continuation 21)
+
+Transcription + registration only (hard rule until
+2026-12-24 07:36 CST; no network/login/debug/pty/
+differential). Only `occx/lib/tui/`; no commit/push.
+Build sanity: `TMPDIR=~/.cache/tmp dune build -j 2
+--build-dir ~/.cache/occx-tui-r21 occx/lib/tui` passes
+clean. Inventory unchanged (936/593/0); closes r20
+remainder app/sidebar*.rs orchestration bodies
+(document/subagents/visibility/loading/input).
+Result: 7 new modules, 3,900 lines; lib/tui 143 .ml,
+93,700 lines incl selftest. Cap review: r21_document
+1131 (max), r21_sidebar 1116, r21_input 693,
+r21_subagents 469, diff_scan21 214, r21_goldens 162,
+r21_integrator 115 -- all <= 2000; stock untouched.
+
+New modules:
+- codex_tui_r21_sidebar (1116): sidebar.rs +
+  sidebar_visibility.rs + sidebar_close.rs +
+  sidebar_model_documents.rs. Pane state (content/
+  focus/hidden/tabs/visits/choices/discovery/opening/
+  creation/close/documents), show vs restore_content,
+  reset/restore choice, set/invalidate discovery,
+  update_saved_chats order, document_title depth +
+  collision numbering, hide/dismiss/remove_chat/
+  remove_choice/chat_ready, parent/focus/panel gates,
+  paint/content layout decisions (MIN_SPLIT_WIDTH
+  100, GAP 1), link follow origin/settle + return
+  steps, hide/restore decisions, model-document
+  queue gate, close/archive losses + confirmation
+  geometry/keys + execute destination + notification
+  reconciliation, defer-side-startup + title tracking.
+- codex_tui_r21_document (1131): sidebar_document.rs
+  + desktop_request/diff/footer/image_actions/
+  open_error/path_actions/watch. Document/source/
+  access/state, navigate folder visits/back, loaded
+  limits (1MiB, 10000 lines, MAX_MODEL_DOCUMENTS 8),
+  source_target, decode/model-load decisions, open
+  existing/compatible/cap/remember, refresh snapshot,
+  paint plan + footer rows, reading hints, image
+  unavailable layout (BUTTON_WIDTH 21), open-error
+  headings/hints, desktop request deadline/advance
+  (10s/4s), diff chunks (128 lines) + reuse/finish,
+  path actions copy feedback (5s)/labels/guards,
+  watch status/folder caps (2048, 1MiB, 3s)/cloud/
+  windows poll (5s/3s), document input dispatch order.
+- codex_tui_r21_subagents (469): sidebar_subagents.rs
+  + sidebar_agent_status.rs. State active/done/
+  supersedes/labels, thread/turn/collab mapping,
+  observe + visit_item, parked child confirmation,
+  chooser_rows sort/selectable/status, docked input,
+  close/open rollback, link root, register/confirm,
+  restore outcomes, seed discovered, discovery queue,
+  collab receiver decisions.
+- codex_tui_r21_input (693): sidebar_input.rs +
+  sidebar_input_chooser.rs + sidebar_files.rs +
+  sidebar_loading.rs. Pointer press/release equality
+  + strip wheel + target actions, chooser decode
+  (wheel +-3, p path, waiting gate) + execute guards
+  (invisible/stale revision+choice) + open target
+  resolution + creation execute, files inventory
+  (LINK_SCAN_WIDTH 100, page limit 100, valid path
+  4096, extend/promote/merge_history confirmed/cached,
+  patch/image rows, preview-unavailable wording,
+  scan/notice gates), saved-chat flights (cap 2,
+  preparing/created/abandon/observe, wants/waiting,
+  open/finish/close-check/release decisions).
+- codex_tui_r21_goldens (162): 26 deciding cases,
+  7 recomputed pins, upstream test counts
+  (agent_status 4, document 9, files 9,
+  open_in_codex 1, windows_preview 2, cloud 2,
+  diff 2, path_actions 8, chooser_hover 1,
+  file_path 7).
+- codex_diff_scan21 (214): 24 NEW scan entries
+  (121-144 cumulative), PTY size/keys named per TUI
+  entry, validators incl disjoint from r17-20.
+- codex_tui_r21_integrator (115): cumulative aliases
+  rounds 11-21 (+7) validated as data, stage 21
+  Tui_sidebar_app_document_subagents_input_scan,
+  effect notes, scan/golden aggregation, checklist
+  (4 done tui-side / 4 awaiting integrator /
+  3 post-hard-rule).
+
+照抄登记 (copied 1:1, masking later per user rule):
+MIN_SPLIT_WIDTH/GAP, close/archive loss + message
+wording + labels + hints, model-document warning,
+document limits + Snapshot/open-live/back/close/
+refreshing wording, image unavailable messages +
+button width, open-error headings/hints + fs method
+names, desktop/copy error + feedback wording +
+timeouts, diff empty/not-repo/runner wording + chunk
+size, agent state glyphs/labels + loading/unavailable
+wording, file preview-unavailable wording + scan
+width/page limit/path cap, saved-chat closing/
+switching/failed wording + flight cap, upstream test
+counts. No credential values in this round's sources.
+
+ococ reuse (header-named, no dune dep per CONTRACT
+section 6): mini/mini_live loop+footer+scrollback,
+tui_notty paint/events/mouse/image lifecycle,
+tui_input editor/selection/search, tui_dialog
+picker, permission.ml hybrid Once/Always/Reject
+confirmation shape, tui_util width/grapheme,
+tui_message markdown/diff kernel. ococ has no
+per-parent sidebar pane/link history/document tab/
+watch/desktop request/subagent overview/file
+inventory/saved-chat flights; new-written codex
+surface reusing sidebar20/precision20 shapes.
+Estimate: 0 lines moved. Registered approximations:
+ThreadId/Uuid/BackendId/PathUri as strings, Style
+as tags, PaneMotion/TranscriptView/navigation/
+markdown-link extraction injected, async fs/watch/
+desktop/app-server calls as decision plans, textwrap
+greedy approximation, grapheme column via UTF-8
+lead bytes.
+
+Remaining long tail: captures behind deciding cases/
+scan entries (post-hard-rule), integrator root edits
+(data in r21_integrator), daemon/app-server/other
+app orchestration bodies beyond sidebar (other
+tracks / later rounds), selftest, login/dialogue
+-- deferred.
+
+## Differential scan registry additions (round 21, registered not executed)
+
+Method/deviations as r17. 24 new (121-144), in scan21:
+121-129 pane show/visits/title/discovery, link
+follow/hide-restore, model queue, close confirm/
+archive; 130-138 document loaded/folder/open-cap/
+paint/input/path-copy/desktop/diff/watch/open-error;
+139-140 subagent status/overview; 141-144 pointer,
+chooser execute, files+flights. (Full upstream/occx/
+method/PTY-size+keys/deviation per entry in
+codex_diff_scan21.)

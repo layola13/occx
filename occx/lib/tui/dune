@@ -136,7 +136,14 @@
   codex_precision20
   codex_crate_goldens20
   codex_diff_scan20
-  codex_integrator_root20))
+  codex_integrator_root20
+  codex_tui_r21_sidebar
+  codex_tui_r21_document
+  codex_tui_r21_subagents
+  codex_tui_r21_input
+  codex_diff_scan21
+  codex_tui_r21_goldens
+  codex_tui_r21_integrator))
 
 (executable
  (name codex_tui_selftest)
