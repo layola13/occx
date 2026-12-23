@@ -1,5 +1,90 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Live-effect/pipeline/goldens round 11 (2026-12-23,
+transcription only, no network/tests): library 39,810 ->
+42,289 lines .ml (+2,479: three new modules 2,478 +
+keepalive fix net +1), STUB markers stay 0, `dune build
+-j 2 occx/lib/tools` OK (TMPDIR redirected: /tmp full of
+other tracks' build dirs). Keepalive fix:
+codex_host_wiring ws_ping_interval was inverted vs
+upstream connection.rs -- 30s ping belongs to the axum
+server socket (from_axum_websocket), client/direct get
+None. Three new modules:
+- codex_live_effect_exec.ml (1,452): live-effect execution
+  state machines beneath round 10's plans (injected
+  results; nothing spawned/connected/queried/decoded/run).
+  (1) process IO pumps -- 8192 chunk readers (pipe/unix
+  break on error incl. EIO, portable WouldBlock 5ms
+  retry), writer pumps (pipe/portable write+flush ignore
+  errors, unix readiness write_all/WriteZero/EOF
+  newline+VEOF), PtyIo nonblock/AsyncFd error, pipe/pty
+  spawn step order, ProcessHandle resize/signal/
+  terminate_gracefully (50ms, semaphore) / terminate /
+  drop, combine broadcast(256), driver forwarder
+  (no post-exit timer, Lagged continue). (2) socket tasks
+  -- stdio reader loop (CRLF lookahead, blank skip,
+  malformed continue, cap wording), writer close-outgoing-
+  before-disconnect, websocket 3-arm select (unbiased),
+  ping Skip missed ticks, keepalive/cap ownership per
+  socket kind, frame parse. (3) HTTP execution --
+  Retry-After capture order/parse, route-aware redirect
+  hops (10, method/body rewrite, sensitive strip, Referer
+  rules), transport execute/stream error-body semantics,
+  bounded body stream (declared-length precheck, whole-
+  chunk cap), send steps, PolicyBody revocation poll.
+  (4) SQLite execution -- sqlx fetch modes, tx lifecycle,
+  logs maintenance sweep + prune halving loop (10d/64MiB),
+  reclamation pass (admission, checkpoint complete,
+  reserve/batch, data_version contention, error mask).
+  (5) image codec execution -- legacy stage order, resize
+  execution, encode plans (jpeg85/webp lossless/png
+  RGBA8, metadata order), sanitizer steps (79MiB,
+  10,240,000px, catch_unwind wording, alpha drop, Fast/
+  Adaptive, q90), ICC layout gate, data-url caps, cache
+  cost. (6) V8 execution -- spawn/run step order, module
+  evaluate (exec_main.mjs), completion state, command
+  loop + Pending/control gating, resolve_tool_response,
+  timers (normalize/clear/invoke wording).
+- codex_root_pipeline.ml (676): root-engine pipeline,
+  tools side -- router ToolCall/direct_source/log
+  redaction, exposes_tool full order, build_tool_call
+  (namespace alternates request/mcp-resource tables,
+  trusted-only rewrite, native-call retention, tool_search
+  client gate), code-mode-only async-send gate, worker
+  self-stop, registration metrics, built_tools suggest
+  candidates + step-store insertion, build_prompt hosted-
+  only filter, inference_tools_changed,
+  handle_output_item_done branches (trace/mailbox/record/
+  admission, empty-call_id error output), sampling wiring
+  (metrics once, step-context swap), in-flight
+  FuturesOrdered + analytics 256 cap + diff consumer,
+  mailbox preemption, stopping/drain/lineage/retry
+  outcomes.
+- codex_crate_goldens.ml (350): precision byte-verify
+  registry -- insta 1.46.3 snapshot format + header/body
+  parsers, measured counts at 52baeae (1,991 .snap total;
+  core 264 = suite 241 + world_state 15 + unified_exec 4
+  + guardian 3 + session 1; tools dir 0), suite category
+  hits, 18 precision surfaces with occx module/oracle/
+  tolerance/normalization, verify procedure + CONTRACT
+  section 7 diff classification + known-diff registration.
+  ococ reuse: registry/spec/naming/decision types reused
+  unchanged; ococ lib/{pty,sqlite_store,image_resize,
+  ai_http_runtime,codemode_exec,ai_loop}.ml opencode
+  shapes not reused; real PTY still ococ forkpty via
+  codex_exec.ml.
+
+Registered long tail after round 11: actual effect wiring
+by integrator/session lines (same as round 10, now against
+execution machines); byte-verify execution post-hard-rule
+(registry ready); tar/gzip codec + FS effects, git/npm
+process execution, bundle HTTP + signature verification,
+manifest full parse/resolve, command_migration rendering,
+remote catalog fetch, reconcile async orchestration,
+windows dangerous RULE predicates (sandbox line),
+powershell_parser.ps1 test oracle, shell_snapshot literal
+walk body, tree-sitter table data extraction.
+
 Host-wiring body round 10 (2026-12-23, transcription only, no
 network/tests): library 38,253 -> 39,810 lines .ml (+1,557:
 new module 1,553 + Gif fix net +4), STUB markers stay 0,

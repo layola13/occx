@@ -653,8 +653,9 @@ let client_inbound_exceeded ~len ~is_request =
 (* websocket reader: Text/Binary both parse as JSON-RPC,
    Close disconnects, Ping/Pong/Frame ignored (tungstenite
    auto-pong); writer sends Text frames; keepalive Ping
-   (empty payload) every 30s on client/direct sockets, none
-   on axum server sockets (ping_interval None). *)
+   (empty payload) every 30s on axum server sockets only
+   (from_axum_websocket), none on client/direct sockets
+   (ping_interval None; round-11 correction). *)
 type ws_inbound_action =
   | Ws_parse_jsonrpc | Ws_disconnect | Ws_ignore
 
@@ -667,7 +668,7 @@ let ws_outbound_frame = Frame_text
 let ws_keepalive_ping_payload_len = 0
 
 let ws_ping_interval ~axum_server =
-  if axum_server then None else Some websocket_keepalive_interval_secs
+  if axum_server then Some websocket_keepalive_interval_secs else None
 
 (* Client websocket config: WebSocketConfig::default()
    (tungstenite defaults: 64MiB max message, 16MiB max
