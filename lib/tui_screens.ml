@@ -3670,17 +3670,19 @@ type error_details = {
   diagnostic_ref : string option;
 }
 
-(* util/error-details.ts: empty context / diagnosticRef are
-   falsy and omitted, not blank lines *)
+(* dialogs/error_details.rs details(): context and
+   diagnostic_ref are Options, so a present-but-empty value
+   still contributes its line (a blank context line, a bare
+   "Reference: "), where the TS util/error-details.ts read
+   them as falsy and omitted them; the pixel renderer
+   already kept the empty reference/source lines *)
 let error_details_text details =
   [ details.error_title ]
-  @ (match details.context with
-     | Some context when context <> "" -> [ context ]
-     | _ -> [])
+  @ (match details.context with Some context -> [ context ] | None -> [])
   @ [ "Error: " ^ details.error ]
   @ (match details.diagnostic_ref with
-     | Some ref_ when ref_ <> "" -> [ "Reference: " ^ ref_ ]
-     | _ -> [])
+     | Some ref_ -> [ "Reference: " ^ ref_ ]
+     | None -> [])
   |> String.concat "\n"
 
 let error_details_prompt details =
@@ -3689,7 +3691,7 @@ let error_details_prompt details =
     error_details_text details;
   ]
   @ (match details.diagnostic_ref with
-     | Some ref_ when ref_ <> "" ->
+     | Some ref_ ->
          [
            "Find the server log entry matching reference " ^ ref_
            ^ " and inspect its original cause. If the server logs are not accessible from this session, say so and ask for the matching log entry; do not infer the cause from the reference alone.";
@@ -3718,15 +3720,17 @@ let error_panel ?theme ?color_enabled ?(new_designs = true)
   let _, shown = scroll_window ~max_height:error_max_height ~offset body in
   let source_lines =
     match details.source with
-    (* dialog-error-details.tsx FilePath: segment-aware
-       truncation, as the pixel renderer already does *)
-    | Some source when source <> "" -> [ truncate_file_path inner source ]
-    | _ -> []
+    (* dialogs/error_details.rs view(): a present source
+       draws its (possibly empty) muted line under the
+       header, segment-aware truncation, as the pixel
+       renderer already does *)
+    | Some source -> [ truncate_file_path inner source ]
+    | None -> []
   in
   let reference_lines =
     match details.diagnostic_ref with
-    | Some ref_ when ref_ <> "" -> [ "Reference: " ^ ref_ ]
-    | _ -> []
+    | Some ref_ -> [ "Reference: " ^ ref_ ]
+    | None -> []
   in
   let lines = source_lines @ shown @ reference_lines in
   let muted_lines =
