@@ -2334,6 +2334,77 @@ let media_percent_decode_opt text =
       in
       if valid 0 then Some bytes else None
 
+(* WHATWG URL path normalization for an absolute pathname, as
+   URL.parse and the pathname setter both run it: "." segments
+   drop (a trailing one leaves the slash), ".." segments pop
+   the previous segment -- except a lone Windows drive letter,
+   which ".." cannot pop ("/C:/../a" is "/C:/a", not "/a") --
+   and empty segments stay ("/a//b" keeps its double slash;
+   only a ".." pops an empty segment).  Dot segments include
+   their %2e spellings. *)
+let media_url_normalize_path pathname =
+  let is_dot segment =
+    let lower = String.lowercase_ascii segment in
+    lower = "." || lower = "%2e"
+  in
+  let is_dotdot segment =
+    let lower = String.lowercase_ascii segment in
+    lower = ".." || lower = ".%2e" || lower = "%2e."
+    || lower = "%2e%2e"
+  in
+  let is_drive segment =
+    String.length segment = 2
+    && ((segment.[0] >= 'a' && segment.[0] <= 'z')
+       || (segment.[0] >= 'A' && segment.[0] <= 'Z'))
+    && (segment.[1] = ':' || segment.[1] = '|')
+  in
+  let segments =
+    match String.split_on_char '/' pathname with
+    | "" :: rest -> rest
+    | segments -> segments
+  in
+  let count = List.length segments in
+  let stack =
+    List.fold_left
+      (fun (index, stack) segment ->
+        let last = index = count - 1 in
+        let stack =
+          if is_dotdot segment then
+            let stack =
+              match stack with
+              | [ drive ] when is_drive drive -> stack
+              | _ :: rest -> rest
+              | [] -> []
+            in
+            if last then "" :: stack else stack
+          else if is_dot segment then
+            if last then "" :: stack else stack
+          else segment :: stack
+        in
+        (index + 1, stack))
+      (0, []) segments
+    |> snd
+  in
+  "/" ^ String.concat "/" (List.rev stack)
+
+(* A leading Windows drive segment, spelled "C:" or "C|", is
+   normalized to "C:" and a bare one gains its slash
+   (file:///c: is /c:/); a longer first segment such as
+   "/c|a.png" is no drive and stays verbatim. *)
+let media_url_drive_path pathname =
+  let len = String.length pathname in
+  if
+    len >= 3 && pathname.[0] = '/'
+    && ((pathname.[1] >= 'a' && pathname.[1] <= 'z')
+       || (pathname.[1] >= 'A' && pathname.[1] <= 'Z'))
+    && (pathname.[2] = ':' || pathname.[2] = '|')
+    && (len = 3 || pathname.[3] = '/')
+  then
+    String.sub pathname 0 2 ^ ":"
+    ^ String.sub pathname 3 (len - 3)
+    ^ if len = 3 then "/" else ""
+  else pathname
+
 (* A file: URL as URL.parse reads it: (host, pathname), the
    pathname absolute with dot segments resolved and backslashes
    as separators (a special scheme), localhost as no host, and
@@ -2369,76 +2440,37 @@ let media_file_url_parts url =
     in
     if
       String.contains host '@'
-      || (String.contains host ':' && not (String.length host > 0 && host.[0] = '['))
+      || (String.contains host ':'
+         && not
+              (String.length host >= 2 && host.[0] = '['
+              && host.[String.length host - 1] = ']'))
     then None
     else
       let pathname =
         if pathname <> "" && pathname.[0] = '/' then pathname
         else "/" ^ pathname
       in
-      (* dot segments, including their %2e spellings *)
-      let is_dot segment =
-        let lower = String.lowercase_ascii segment in
-        lower = "." || lower = "%2e"
-      in
-      let is_dotdot segment =
-        let lower = String.lowercase_ascii segment in
-        lower = ".." || lower = ".%2e" || lower = "%2e." || lower = "%2e%2e"
-      in
-      let segments = String.split_on_char '/' pathname in
-      let stack, trailing =
-        List.fold_left
-          (fun (stack, _) segment ->
-            if is_dot segment then (stack, true)
-            else if is_dotdot segment then
-              ( (match stack with _ :: rest -> rest | [] -> []),
-                true )
-            else if segment = "" then (stack, true)
-            else (segment :: stack, false))
-          ([], false) segments
-      in
       let pathname =
-        "/" ^ String.concat "/" (List.rev stack)
-        ^ if trailing && stack <> [] then "/" else ""
-      in
-      let pathname =
-        (* a bare drive letter gains its slash: file:///c: is /c:/ *)
-        if
-          String.length pathname = 3
-          && pathname.[0] = '/'
-          && ((pathname.[1] >= 'a' && pathname.[1] <= 'z')
-             || (pathname.[1] >= 'A' && pathname.[1] <= 'Z'))
-          && (pathname.[2] = ':' || pathname.[2] = '|')
-        then pathname ^ "/"
-        else pathname
-      in
-      (* a windows drive letter may be spelled C| *)
-      let pathname =
-        if
-          String.length pathname >= 3
-          && pathname.[0] = '/'
-          && ((pathname.[1] >= 'a' && pathname.[1] <= 'z')
-             || (pathname.[1] >= 'A' && pathname.[1] <= 'Z'))
-          && pathname.[2] = '|'
-        then
-          String.sub pathname 0 2 ^ ":"
-          ^ String.sub pathname 3 (String.length pathname - 3)
-        else pathname
+        media_url_drive_path (media_url_normalize_path pathname)
       in
       Some (host, pathname)
 
 (* model.ts fileURL: the file:// URL of a POSIX or Windows
    server path; % and (on POSIX) backslash are escaped first,
-   then the URL path encode set *)
+   then the result is assigned to a fresh file:/// URL's
+   pathname, so the pathname setter's own reading applies:
+   dot segments resolve ("/tmp/../etc/a.mp4" names
+   file:///etc/a.mp4, a drive letter cannot be popped), a
+   leading "//" names a host (a UNC path, or a POSIX
+   "//server/share" generated image, is file://server/share,
+   and "//localhost/..." is hostless), and a host the setter
+   rejects (a port, credentials, a forbidden domain code
+   point such as the space in "//my server/...", escaped to
+   %20 before the assignment) leaves the URL untouched at
+   file:///. *)
 let media_file_url file =
   let windows = media_path_flavor file = Codemode_path.Win32 in
   let buffer = Buffer.create (String.length file + 8) in
-  Buffer.add_string buffer "file://";
-  if
-    file = ""
-    || (file.[0] <> '/'
-       && not (windows && String.length file >= 2 && file.[1] = '\\'))
-  then Buffer.add_char buffer '/';
   String.iter
     (fun c ->
       let code = Char.code c in
@@ -2451,7 +2483,45 @@ let media_file_url file =
       then Buffer.add_string buffer (Printf.sprintf "%%%02X" code)
       else Buffer.add_char buffer c)
     file;
-  Buffer.contents buffer
+  let assigned = Buffer.contents buffer in
+  let starts_with prefix =
+    String.length assigned >= String.length prefix
+    && String.sub assigned 0 (String.length prefix) = prefix
+  in
+  if starts_with "//" then
+    let after =
+      String.sub assigned 2 (String.length assigned - 2)
+    in
+    let authority, path =
+      match String.index_opt after '/' with
+      | Some i ->
+          ( String.sub after 0 i,
+            String.sub after i (String.length after - i) )
+      | None -> (after, "/")
+    in
+    let bracketed =
+      String.length authority >= 2
+      && authority.[0] = '['
+      && authority.[String.length authority - 1] = ']'
+    in
+    if
+      String.contains authority '%'
+      || String.contains authority '@'
+      || String.contains authority '|'
+      || (String.contains authority ':' && not bracketed)
+      || ((String.contains authority '['
+          || String.contains authority ']')
+         && not bracketed)
+    then "file:///"
+    else
+      let host = String.lowercase_ascii authority in
+      let host = if host = "localhost" then "" else host in
+      "file://" ^ host ^ media_url_drive_path (media_url_normalize_path path)
+  else
+    let path =
+      if starts_with "/" then assigned else "/" ^ assigned
+    in
+    "file://" ^ media_url_drive_path (media_url_normalize_path path)
 
 (* model.ts mediaPath: local path, else the file: URL's path
    (uri first, then source); a Windows drive or UNC host keeps
