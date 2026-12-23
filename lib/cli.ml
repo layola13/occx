@@ -12428,19 +12428,51 @@ and stream_turn_depth ?ask ?on_retry ctx ~depth ~overflow_recovered ~session
       events := [];
       output_started := false;
       match
-        (try
-           Runner_routing.stream ~on_event:emit_step
-             (runner_config ~session ~tools ctx)
-             { request with attempt; history }
-         with Provider_transport.Interrupted_stream ->
-           Error
-             (Session_runner.provider_error
-                {
-                  Message.type_ = "aborted";
-                  message = "Step interrupted";
-                  status = None;
-                  retryAfterMs = None; response_body = None;
-                }))
+        (match
+           (try
+              Runner_routing.stream ~on_event:emit_step
+                (runner_config ~session ~tools ctx)
+                { request with attempt; history }
+            with Provider_transport.Interrupted_stream ->
+              Error
+                (Session_runner.provider_error
+                   {
+                     Message.type_ = "aborted";
+                     message = "Step interrupted";
+                     status = None;
+                     retryAfterMs = None; response_body = None;
+                   }))
+         with
+         | Error _ as error -> error
+         | Ok _ as ok -> (
+             (* step.ts: a stream that ends without a terminal
+                finish (or with an unknown finish) is an
+                incomplete-stream provider failure inside the
+                retry loop, not a success the caller settles
+                unretried. Content-filter keeps its settle path
+                below. *)
+             match Turn.complete (Turn.fold (List.rev !events)) with
+             | Error message ->
+                 Error
+                   (Session_runner.provider_error ~retryable:true
+                      {
+                        Message.type_ = "incomplete-stream";
+                        message;
+                        status = None;
+                        retryAfterMs = None; response_body = None;
+                      })
+             | Ok turn when turn.finish.reason = Turn.Unknown ->
+                 Error
+                   (Session_runner.provider_error ~retryable:true
+                      {
+                        Message.type_ = "incomplete-stream";
+                        message =
+                          "The provider response ended with an unknown \
+                           finish reason.";
+                        status = None;
+                        retryAfterMs = None; response_body = None;
+                      })
+             | Ok _ -> ok))
       with
       | Error error -> (
           last_attempt_output := !output_started;

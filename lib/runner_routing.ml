@@ -3738,7 +3738,11 @@ let stream_vertex_messages ?include_raw transport_request ~on_event =
           | Error e -> raise (Provider_failure e))
     with
     | Error e -> Error (RP.error_of_transport e)
-    | Ok _ -> Ok ()
+    | Ok _ ->
+        (* requireTerminalEvent: EOF before message_stop retries
+           as incomplete-stream instead of settling finish-less. *)
+        if parser.finished then Ok ()
+        else Error (incomplete_stream ())
   with Provider_failure e -> Error (error_of_provider e)
 
 let google_error_of (e : Provider_google_inter.error) : Provider_openai.error =
