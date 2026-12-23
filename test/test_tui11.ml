@@ -46,7 +46,10 @@ let () =
   in
   let lines =
     Tui_message.message_lines ~color:false
-      ~model_name:"Muse Ember 1.1 Free" ~width:80 message
+      ~model_name:"Muse Ember 1.1 Free"
+      ~model_names:
+        [ ("opencode", "muse-ember-1.1-free", "Muse Ember 1.1 Free") ]
+      ~width:80 message
   in
   let joined = String.concat "\n" lines in
   assert (contains joined "You've used today's free messages.");
