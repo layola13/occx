@@ -94,7 +94,12 @@
   codex_crate_goldens
   codex_golden_interpreter
   codex_integrator_steps
-  codex_precision_corners))
+  codex_precision_corners
+  codex_paint_live
+  codex_daemon_present
+  codex_remote_control
+  codex_backend_banner
+  codex_precision13))
 
 (executable
  (name codex_tui_selftest)

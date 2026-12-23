@@ -1491,3 +1491,143 @@ integrator root edits (inject config domain_to_ascii,
 add aliases/stage, connect mini/notty/permission
 effects to the trace contract), selftest run,
 login/dialogue flows -- deferred by instruction.
+
+## Long-tail semantics round 13 (2026-12-23 night, T7 continuation 13)
+
+Transcription only per user hard rule (until 2026-12-24
+07:36 CST: no online/network testing, no login/dialogue
+testing, no debugging, no pty capture). Only
+`occx/lib/tui/` touched; no git commit/push by this round.
+Build sanity: `TMPDIR=~/.cache/occx-tui-r13-tmp dune build
+-j 2 --build-dir ~/.cache/occx-tui-r13 occx/lib/tui` passes
+clean. No tests run. Inventory unchanged (936 surface /
+593 test / 0 stub); this round transcribes the live
+execution backend body, daemon/remote-control presentation,
+backend banners, and bidi/width/emoji precision corners
+with crate-golden deciding cases.
+
+Result: 5 new modules, 2,593 lines; lib/tui now 99 .ml
+files, 70,692 lines.
+
+New modules (task area -> semantics):
+- codex_paint_live (767): live painting/frame本体.
+  custom_terminal.rs Terminal state machine as a value:
+  construction (size fatal, CPR probe failure defaults to
+  origin with warning, supplied cursor never re-probed,
+  viewport anchored (0,cursor.y) zero-size), get_frame
+  defaults, cursor primitives with state flipping only on
+  backend success, first-override style latch +
+  STDOUT_CURSOR_STYLED, Drop restore order (style then
+  show, stderr on failure, both attempted),
+  invalidate_cursor_state, JediTerm cursor repair
+  (cursor.rs: anchor search stepping by cell width over
+  non-Skip positive-width fitting cells, unchanged style
+  no-op, hide/move/DECSCUSR/repaint anchor, no anchor =
+  command omitted), resize records size only,
+  set_viewport_area (cursor invalidation on change, both
+  buffers resize, history clamp), saturating history rows,
+  pet placeholders, clear family state effects + empty-
+  viewport gates, macOS fd winsize fallback, flush_updates
+  last-Put cursor belief before write, image retention
+  algorithm in exact order (virtual truncate, exact-match
+  adoption or viewport invalidate, native-kitty move
+  detection, kitty delete/sixel invalidate drain, free-id
+  assignment skipping in-frame ids, redraw on text touch),
+  executable draw_with_size with failure short-circuit
+  order (failed flush leaves buffers unswapped, swap
+  before final flush), clear_frame_images, frame-plan
+  projection agreement with Codex_paint_exec.
+- codex_daemon_present (645): daemon呈现语义.
+  daemon_menu.rs: verify_managed_daemon probe gate (online
+  + local + unverified, only on view open, managed =
+  probe ok + backend reported), menu status/unavailable
+  precedence (remote/cloud beats missing CLI), header
+  order, update items (policy removes, unavailable
+  disables, ThisCli no-package reason-without-disable
+  quirk), restart item gating + unverified reason,
+  confirm restart/update guards and exact wording,
+  execution ordering (restart reconnects, update after
+  terminal restore). daemon_startup.rs: exclusion
+  precedence + wording constants, config_exclusion
+  override shapes, WSL DrvFS predicate (0x01021997),
+  compatibility requested-feature filtering
+  (PreferSearchMcp/removed dropped, managed layers retain,
+  unreported = disabled), mismatch reason + restart map,
+  fallback downgrades only without restart features.
+  daemon_recovery.rs: recovery view (3-feature cap + "and
+  N more", Cancel initial selection, recommended suffix,
+  disabled reasons), selection mapping (run-without /
+  restart+exactly-one-recheck / fail), non-tty gate.
+  daemon_telemetry.rs: record-once Launch, outcome tags,
+  codex.daemon.start counter tags.
+- codex_remote_control (509): remote-control呈现语义.
+  backend_id.rs identity (process-local BackendId,
+  ThreadKey, ThreadViewId allocation equality + parked
+  return address, FOREIGN_SESSION). Action/Outcome with
+  Debug redaction (pairing/info/error payloads never in
+  diagnostics). pairing/menu views (enabled, retry_disable
+  saved-preference logic, Enable (disabled) label,
+  subtitle variants, 1-item truncation without connection,
+  Add-device reason). local_daemon resolution (LocalDaemon
+  selected backend, Cloud searches settings, Unix socket +
+  live session required). handle dispatch: finished clears
+  pending always but presents only on backend match,
+  no-daemon wording split Menu vs actions, pending gate.
+  bounded 30s timeout wordings. verified_daemon_session
+  gate order (probe, protected socket, endpoint equality,
+  connect, version 0.0.0 or >=0.163.0-alpha.2 with
+  DaemonUpdates-dependent guidance, settings path).
+  run() request mapping + outcome mapping, mutation_error
+  dedicated wordings, saved-preference reconciliation
+  (expected true/false, settings read rules, may-revert
+  error), verification-failure Menu->Unavailable split.
+- codex_backend_banner (294): backend banner呈现语义.
+  Payload + bounded parse (byte/line caps, valid_slug,
+  fallback cap 16, CTA cap 8, defaults), CTA action
+  resolution in exact order (notify/contact, request_
+  increase URL gate with reserialization and no fallback
+  on invalid URL, reset_usage, destination table with
+  workspace/member-usage/pricing-dialog variants,
+  /admin/ account_id append-or-drop), render scrub
+  (control chars except newline, {time} replace-all only
+  with valid reset timestamp), CTA label filter,
+  dismissal mapping, fallback order preservation.
+- codex_precision13 (378): 精度边角 + crate goldens扩展.
+  21 checkable corners over transcribed tables: width
+  control None boundaries, FF9E/FF9F bonus, ambiguous
+  widening guards (box/block never widen), sequence atoms,
+  physical rows, no u16 wrap; emoji RGI width 2 (flag/
+  keycap/tone/heart), qualification distinctness, skin
+  tones, RI/tag parity, VS15/VS16/keycap bases, property
+  nesting samples, longest-prefix; bidi paragraph level,
+  number levels, X9 removed set exactness, level cap,
+  byte levels, P1 paragraphs, bracket pairs. 20 deciding
+  cases (width 4, emoji 4, bidi 3, presentation 9) with
+  capture source, probe, pinned expectation, alternative;
+  upstream snapshot names copied from tree (daemon_menu
+  x6, rc_menu), pty cases for cursor repair / image
+  retention.
+
+ococ reuse (header-named, no dune dep per CONTRACT
+section 6): mini/mini_live live loop, tui_notty paint
+engine, tui_dialog picker, permission.ml hybrid popup,
+tui_util width/grapheme engine -- ococ has no daemon,
+remote control, or backend banners, so those presentation
+state machines are new-written. Reused in code:
+Codex_buffer cells/diff, Codex_paint_exec frame ops/
+resize/invalidate/image redraw, Codex_url_whatwg parse/
+serialize, Codex_fuzzy_match codepoints/encode,
+Codex_unicode_width, Codex_emoji_rgi, Codex_grapheme_
+emoji_corners, Codex_bidi_paragraph. Estimate: 0 lines
+moved this round.
+
+Remaining long tail (depth, not stub-registered):
+actual captures behind every deciding case (crate sources,
+oracle pty frames for cursor repair/image retention,
+upstream snapshot diffs -- all post-hard-rule; inputs,
+expectations and classifiers registered), integrator root
+edits (aliases/stage for round-13 modules, inject config
+domain_to_ascii, connect mini/notty/permission effects),
+daemon lifecycle + app-server session bodies (other
+tracks' surfaces; tui presentation pinned here), selftest
+run, login/dialogue flows -- deferred by instruction.
