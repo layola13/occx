@@ -359,18 +359,19 @@ let data_url_byte_caps = function
   | Legacy_decoder ->
       (max_prompt_image_input_bytes, max_prompt_image_input_bytes)
   | Sanitizer_decoder ->
-      (max_sanitized_image_bytes * 4 / 3 + 4, max_sanitized_image_bytes)
+      (* upstream: MAX_SANITIZED_IMAGE_BYTES.div_ceil(3) * 4 *)
+      (((max_sanitized_image_bytes + 2) / 3) * 4, max_sanitized_image_bytes)
 
 let check_data_url_sizes decoder ~encoded_len ~decoded_len =
   let max_encoded, max_decoded = data_url_byte_caps decoder in
   if encoded_len > max_encoded then
     Error
       (Too_large
-         { representation = "base64"; size = encoded_len; max = max_encoded })
+         { representation = "base64 payload"; size = encoded_len; max = max_encoded })
   else if decoded_len > max_decoded then
     Error
       (Too_large
-         { representation = "input"; size = decoded_len; max = max_decoded })
+         { representation = "decoded input"; size = decoded_len; max = max_decoded })
   else Ok ()
 
 (* ---- cache ---- *)

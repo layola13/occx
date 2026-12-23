@@ -1,5 +1,78 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Interpreter/fs-image/precomputed round 12 (2026-12-23,
+transcription only, no network/tests): library 42,289 ->
+44,749 lines .ml (+2,460: three new modules 2,459 +
+image_decision precision fix net +1), STUB markers stay 0,
+`dune build -j 2 --build-dir ~/.cache/occx-tools-r12
+occx/lib/tools` OK (TMPDIR redirected, /tmp full). Precision
+fix: codex_image_decision sanitizer base64 cap was
+max*4/3+4, upstream is div_ceil(79MiB,3)*4; representations
+corrected to "base64 payload"/"decoded input". Three new
+modules:
+- codex_interpreter_body.ml (1,283): live interpreter body
+  -- cell_actor CellState linearization table (terminate/
+  commit/deliver/route/finish/tombstone), run_cell biased
+  select arm order + per-arm outcomes (cancel drain, observe
+  busy/pending-frontier, yield, pending auto-continue,
+  terminal path, cleanup order), callbacks panic/drain
+  policy; session_runtime registry/id allocation (from 1,
+  checked), start_cell order, shutdown/drop, delegate host;
+  service InProcess session (heap cap forced None, yield
+  grace 10s+1s, catalog revision rules + wording, pending/
+  runtime/missing mapping); output collector (client/server,
+  64KiB diagnostic capacity rule, omission saturating gaps),
+  event channel capacity 4; runtime spawn/run order, module
+  loader (exec_main.mjs, import rejection wording split),
+  completion_state, timers normalize/clear; v8_init OnceLock
+  JIT conflict; ui sandbox isolate (queues, watchdog, 32
+  rejections, packet wording); disabled provider, catalog
+  admission (checked revision, clear-before-ack), host entry
+  + grpc validation/waits (64 filters, wait-id reuse, caps
+  2048/4096/4).
+- codex_fs_image_body.ml (739): fs-helper body -- request/
+  payload/response wire encode/decode, is_read_only set,
+  expect_* + plugin-changed special case, map_fs_error,
+  run_direct defaults (follow/recursive/force true, copy
+  passthrough, open handoff wording), base64 STANDARD codec,
+  metadata batch; serve loop (mount '!' handshake/recheck,
+  reusable = newline+read-only, parse-failure aborts, fd
+  before response, windows ack); pool (capacity
+  min(64,nofile/16) floor 1, slots reserve/checkout/admit,
+  cold 2s/warm 250ms wait, negative-entry reprobe every 64,
+  store-back rule); image codec body -- cache key/resolve/
+  cost (capacity not len)/evict, data-url parse wording +
+  caps per decoder, header dimensions bound + orientation
+  swap, legacy prepare/encode order + ICC RGB gate,
+  sanitizer stage order + output-format gate + ICC layout
+  gate, error Display + decode_error split.
+- codex_precomputed_compare.ml (437): precomputed比对 --
+  export sets/archives, BTreeMap order, GENERATED header +
+  index rules, path validation, prettier step, trailing-
+  whitespace trim (CR kept), compare outcomes (diff/missing/
+  stale in map order), canonical JSON compare (key sort,
+  dup last-wins, int/float unify) + first-diff path; crate
+  goldens filename grammar + .snap.new pending + body
+  compare over round-11 registry; precision edges (f64->u64
+  saturate, yield clamps, grace inclusivity, patch counts,
+  f32 dot rounding, token estimate, counter policies
+  saturating vs checked, at-cap admitted, deadline >=).
+  ococ reuse: Codex_json, Codex_image_decision,
+  Codex_crate_goldens reused unchanged; ococ codemode_exec
+  (Bun host), image_resize (ffmpeg) not reused.
+
+Registered long tail after round 12: actual effect wiring by
+integrator/session lines (real V8 isolate, fs-helper spawn/
+fd transfer, image crate codec) against the transcribed
+bodies; byte-verify execution post-hard-rule (compare engine
+ready); tar/gzip codec + FS effects, git/npm process
+execution, bundle HTTP + signature verification, manifest
+full parse/resolve, command_migration rendering, remote
+catalog fetch, reconcile async orchestration, windows
+dangerous RULE predicates (sandbox line), powershell_parser.ps1
+test oracle, shell_snapshot literal walk body, tree-sitter
+table data extraction.
+
 Live-effect/pipeline/goldens round 11 (2026-12-23,
 transcription only, no network/tests): library 39,810 ->
 42,289 lines .ml (+2,479: three new modules 2,478 +

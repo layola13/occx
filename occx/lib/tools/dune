@@ -55,7 +55,10 @@
   codex_host_wiring
   codex_live_effect_exec
   codex_root_pipeline
-  codex_crate_goldens)
+  codex_crate_goldens
+  codex_interpreter_body
+  codex_fs_image_body
+  codex_precomputed_compare)
  (libraries unix)
  (foreign_stubs
   (language c)
