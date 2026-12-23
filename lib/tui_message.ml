@@ -622,10 +622,16 @@ let turn_metrics_map_uncached messages =
     (fun message ->
       match message with
       | Message.Idle _ ->
-          if not legacy then begin
-            input_time := None;
-            reset ()
-          end
+          (* session-turn.ts inputIndex: an idle marker with no
+             input after it returns -1, so turnSteps slices from
+             the start of history and tokensPerSecond aggregates
+             every assistant step so far (an unstreamed earlier
+             step still poisons it).  The aggregate therefore
+             survives the marker; the next input resets it below,
+             which is also what excludes steps between the marker
+             and that input from the new turn.  Only the duration
+             anchor clears, falling back to the step's creation. *)
+          if not legacy then input_time := None
       | Message.User _ | Message.Synthetic _ ->
           (* session-turn.ts inputIndex: marker-era turns anchor
              on the first input after idle; a steer does not reset
@@ -7469,13 +7475,17 @@ let execute_view_of_part (part : Message.assistant_content) =
             | "" -> None
             | text -> Some text)
         | Message.Completed { content; _ } -> (
+            (* dialogs/execute.rs Shown::new: ANSI stripped first,
+               then Rust trim -- whitespace the codes wrapped
+               ("\x1b[31m  hi  \x1b[0m") goes too, U+0085 trims
+               and U+FEFF stays; the TS dialog trimmed first *)
             let text =
               content
               |> filter_map_tail (function
                    | Message.ToolText { text } -> Some text
                    | Message.ToolFile _ -> None)
-              |> String.concat "\n" |> js_trim
-              |> Tui_util.strip_ansi
+              |> String.concat "\n" |> Tui_util.strip_ansi
+              |> Fuzzy.trim_rust
             in
             match text with "" -> None | text -> Some text)
         | _ -> None

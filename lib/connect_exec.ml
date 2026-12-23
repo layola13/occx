@@ -392,7 +392,7 @@ let poll t state =
         with
         | Ok (Auth_login.Command_pending output) ->
             ( Tui_app.set_connect_command_output state
-                ~output:(Option.value output ~default:"")
+                ~output:(Connect.command_output_text output)
                 ~message:Connect.waiting_command,
               true )
         | Ok Auth_login.Command_complete ->

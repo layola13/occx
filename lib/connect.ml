@@ -546,6 +546,13 @@ let authorization_expired = "Authorization expired"
 let authentication_expired = "Authentication expired"
 let starting_command = "Starting command\xe2\x80\xa6"
 let waiting_command = "Waiting for command to finish\xe2\x80\xa6"
+
+(* dialogs/integration Command::poll: the pending message shows
+   trimmed (Rust str::trim -- U+0085 goes, U+FEFF stays), a
+   missing message as the empty output; the TS dialog kept the
+   raw text, cli-rs is the reference here as elsewhere. *)
+let command_output_text output =
+  Fuzzy.trim_rust (Option.value output ~default:"")
 let connecting_external = "Connecting\xe2\x80\xa6"
 let copied_to_clipboard = "Copied to clipboard"
 let could_not_open_browser =
