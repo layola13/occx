@@ -2529,8 +2529,10 @@ let footer_status state =
          [
            mini.Mini.model
            ^ match mini.Mini.variant with
-             | Some variant -> " " ^ variant
-             | None -> "";
+             (* footer.view.tsx: variant ? "model variant" --
+                an empty variant is falsy, no trailing space *)
+             | Some variant when variant <> "" -> " " ^ variant
+             | _ -> "";
          ]
        else [])
     @ (match state.usage.Mini.tracker_last with

@@ -2770,7 +2770,12 @@ let split_patch_hunks patch =
      .* stops at any LineTerminator and $ sits before it, so the
      header proper is all that must match at a js_line_starts
      offset; the header field below still runs to the next \n,
-     \r tail included, as patch.slice(start, indexOf("\n")) *)
+     \r tail included, as patch.slice(start, indexOf("\n")) --
+     the indexOf is over the whole patch, not the hunk slice, so
+     when the next header starts after a bare LineTerminator
+     before any \n, this hunk's header field runs through that
+     header too, up to the \n after it (only a patch with no
+     later \n at all falls back to the hunk end) *)
   let starts =
     List.filter
       (fun offset -> parse_hunk_header_at patch offset <> None)
@@ -2789,8 +2794,8 @@ let split_patch_hunks patch =
         (fun (start, stop) ->
           let slice = String.sub patch start (stop - start) in
           let header =
-            match String.index_opt slice '\n' with
-            | Some i -> String.sub slice 0 i
+            match String.index_from_opt patch start '\n' with
+            | Some i -> String.sub patch start (i - start)
             | None -> slice
           in
           {

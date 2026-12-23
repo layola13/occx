@@ -433,10 +433,21 @@ let user_image_entries files =
            | Some uri
              when String.length uri > 11
                   && String.sub uri 0 11 = "data:image/" ->
+               (* the mediatype runs to the first ';' or ','
+                  ("data:image/gif,.." is gif, not the png
+                  default a ';'-only scan fell back to) *)
                let mime =
-                 match String.index_opt uri ';' with
-                 | Some i -> String.sub uri 5 (i - 5)
-                 | None -> "image/png"
+                 let stop =
+                   match
+                     ( String.index_opt uri ';',
+                       String.index_opt uri ',' )
+                   with
+                   | Some a, Some b -> min a b
+                   | Some a, None -> a
+                   | None, Some b -> b
+                   | None, None -> String.length uri
+                 in
+                 String.sub uri 5 (stop - 5)
                in
                let mention =
                  match file with
@@ -446,25 +457,35 @@ let user_image_entries files =
                      | None -> None)
                  | _ -> None
                in
-               Some (mime, file_json_string file "name", mention, uri)
+               Some
+                 ( mime,
+                   file_json_string file "name",
+                   file_json_string file "description",
+                   mention,
+                   uri )
            | _ -> None)
   in
   let deduped =
     List.fold_left
-      (fun acc ((mime, name, mention, uri) as image) ->
-        (* deduplicateVisibleImages: only mention-carrying inline
-           images dedupe, on mime+name+mention+payload *)
+      (fun acc ((mime, name, description, mention, uri) as image) ->
+        (* prompt/attachment.ts deduplicateVisibleImages: only
+           inline images whose mention text is truthy dedupe,
+           on [mime, name ?? null, description ?? null,
+           mention.text] + payload -- a differing description
+           or an empty mention text keeps both copies *)
         if
-          mention <> None
+          (match mention with Some text -> text <> "" | None -> false)
           && List.exists
-               (fun (m, n, t, u) -> m = mime && n = name && t = mention && u = uri)
+               (fun (m, n, d, t, u) ->
+                 m = mime && n = name && d = description && t = mention
+                 && u = uri)
                acc
         then acc
         else acc @ [ image ])
       [] images
   in
   List.mapi
-    (fun index (_mime, name, mention, _uri) ->
+    (fun index (_mime, name, _description, mention, _uri) ->
       {
         kind = User;
         text =
@@ -1687,8 +1708,11 @@ let footer_statusline_policy ~width ~mono ?status ?escape ?(work = [])
           (mk_group Group_model
              (text
              ^ match variant with
-               | Some variant -> " [" ^ variant ^ "]"
-               | None -> "")
+               (* footer.width.ts identity: variant ? [variant]
+                  -- an empty variant is falsy, no brackets *)
+               | Some variant when variant <> "" ->
+                   " [" ^ variant ^ "]"
+               | _ -> "")
              Tone_text)
   in
   let replace selected stage =
