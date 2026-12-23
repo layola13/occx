@@ -479,8 +479,25 @@ let permission_presentation ?(base = "") ?home
              ^ match position with
                | Some position -> ":" ^ position
                | None -> ""),
-        (if field "operation" = "" then []
-         else [ "Operation: " ^ operation ])
+        (* util/permission.ts: the Operation line gates on the
+           raw input.operation truthiness, not on its text -- a
+           non-string truthy value (123, true, {}) still shows
+           the line, reading the "request" fallback, while 0,
+           false, null and "" hide it *)
+        (let operation_truthy =
+           match input with
+           | Message.Object fields -> (
+               match List.assoc_opt "operation" fields with
+               | Some (Message.String text) -> text <> ""
+               | Some (Message.Bool value) -> value
+               | Some (Message.Int value) -> value <> 0
+               | Some (Message.Float value) ->
+                   value <> 0. && not (Float.is_nan value)
+               | Some (Message.Array _ | Message.Object _) -> true
+               | Some Message.Null | None -> false)
+           | _ -> false
+         in
+         if operation_truthy then [ "Operation: " ^ operation ] else [])
         @ (if path = "" then [] else [ "Path: " ^ fmt path ])
         @ match position with
           | Some position -> [ "Position: " ^ position ]
