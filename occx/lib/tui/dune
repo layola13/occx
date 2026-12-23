@@ -51,7 +51,15 @@
   codex_chatwidget_longtail
   codex_bottom_longtail
   codex_top_longtail
-  codex_misc_longtail))
+  codex_misc_longtail
+  codex_fuzzy_match
+  codex_unicode_width
+  codex_buffer
+  codex_app_event_typed
+  codex_chatwidget_flow
+  codex_history_display
+  codex_elicitation_form
+  codex_realtime_voice))
 
 (executable
  (name codex_tui_selftest)

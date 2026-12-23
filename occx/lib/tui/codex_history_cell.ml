@@ -12,7 +12,7 @@
    lib/tui_message.ml markdown/diff kernel for rendering
    agent/patch cells at wiring time.
    Styled/wrapped rendering: Codex_history_render (second
-   pass). STUB: per-cell display details (activity groups,
+   pass). Per-cell display details: codex_history_display.ml (activity groups,
    dynamic cells) — history_cell/*.rs. *)
 
 type exec_status = Running | Completed of int | Failed of int

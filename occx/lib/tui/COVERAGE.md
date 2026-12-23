@@ -369,3 +369,79 @@ literals (escapes only \" and \\). Parent/integrator
 should run the dune build where the toolchain exists.
 Not verified (deferred by instruction): pty capture,
 byte-exact goldens, selftest run, login/dialogue flows.
+
+## Surface-depth round 3 (2026-12-23 night, T7 continuation 3)
+
+Transcription only per user hard rule (until 2026-12-24
+07:36 CST: no online/network testing, no login/dialogue
+testing, no debugging, no pty capture). Only
+`occx/lib/tui/` touched; no git commit/push by this round.
+Build sanity: `dune build -j 2 occx/lib/tui/` passes clean
+(toolchain present this round; one syntax fix: empty
+event-sequence lists in codex_chatwidget_flow).
+
+Result: 8 new modules, 4,994 lines; lib/tui now 59 .ml
+files, 39,755 lines. All 5 named STUB markers eliminated
+(`STUB:` count 5 -> 0; headers in codex_app_event /
+codex_approval / codex_history_cell / codex_picker /
+codex_text now point at the depth modules). Inventory
+unchanged (936 surface / 593 test / 0 stub).
+
+New modules (task area -> semantics):
+- codex_app_event_typed (1,102): async wiring — all 391
+  AppEvent variants with verbatim payload specs (unit /
+  tuple types / struct fields) + 682 dispatch arms
+  (file:handler_fn -> variant, source order) from
+  app/event_dispatch.rs + legacy.rs.
+- codex_chatwidget_flow (~595): chatwidget event-flow
+  order — fn/enum/match-arm order + event-variant
+  first-use sequences for chatwidget.rs, protocol (105
+  sequence entries), interaction, input_flow,
+  input_submission, streaming, notifications,
+  protocol_requests.
+- codex_buffer (~330, hand): Buffer/cell model +
+  diff_buffers 1:1 from custom_terminal.rs (VS16 pair
+  repaint, clear-to-end tail rules, wide-overwrite exposed
+  blanks, ForcedWidth shrink, bullet swap, last-nonblank
+  filter) over ratatui diff_iter substrate (Skip /
+  AlwaysUpdate / multi-width invalidation).
+- codex_history_display (1,417): history_cell/* per-cell
+  display fns/enums/structs/verbatim display strings +
+  activity_groups/activity_presentation/dynamic_activity.
+- codex_realtime_voice (340): realtime.rs + realtime/*
+  + realtime_navigation + bottom_pane/voice_strip —
+  bounds consts, phase/end/origin enums, UI-state
+  structs, fn/transition order, wording.
+- codex_elicitation_form (310): mcp_server_elicitation
+  required-fields form — consts (approval field/values,
+  F6 decline, placeholders, limits), field/answer structs,
+  response modes, fn/key order, wording; approval values
+  mapped to hybrid Once/Always/Reject gate.
+- codex_fuzzy_match (~170, hand): utils/fuzzy-match 1:1
+  exact weights — window score, -100 prefix bonus, empty
+  needle i32::MAX, lowered->original index mapping,
+  fold_char (İ expansion, ſ/Σ/ς folds, ß unexpanded).
+- codex_unicode_width (763): full table generated from
+  local Unicode data (121 wide + 359 zero-width + 179
+  ambiguous ranges, binary-search lookup) + width.rs
+  semantics (AmbiguousWidth widens excl. U+2500..259F,
+  FF9E/FF9F +1, physical_row_count).
+
+ococ reuse (header-named, no dune dep per CONTRACT
+section 6): mini/mini_live/mini_service scrollback+
+footer+loop, tui_notty paint/events/OSC, tui_input
+editor/grapheme kernel, tui_message markdown/diff
+kernel, tui_dialog picker, tui_util width engine,
+permission.ml hybrid Once/Always/Reject interaction.
+Codex-surface semantics/wording transcribed new.
+
+Remaining long tail (depth, not stub-registered):
+dispatch handler bodies (async wiring execution),
+diff_iter substrate byte-exactness vs ratatui, grapheme
+clustering in set_stringn (codepoints only), emoji/ZWJ
+sequence width rules vs unicode_width crate, full nucleo
+fold table in fuzzy_match, realtime WebRTC/audio
+transport, elicitation form execution/validation bodies,
+history-cell styled painting bodies. Not verified
+(deferred by instruction): pty capture, byte-exact
+goldens, selftest run, login/dialogue flows.

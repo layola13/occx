@@ -171,7 +171,7 @@ let options_for = function
   | Permissions_req _ -> permissions_options
   | Apply_patch _ -> apply_patch_options
   | Mcp_elicitation_req _ ->
-      (* labels verbatim; STUB: required-fields form,
+      (* labels verbatim; required-fields form: codex_elicitation_form.ml,
          approval_overlay.rs mcp_elicitation_options *)
       [
         { label = "Accept without optional fields";

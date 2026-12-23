@@ -12,7 +12,7 @@
    wrapping/truncation semantics as pure functions so goldens
    can pin them before wiring. Width table below is the
    common East-Asian Wide/Fullwidth + combining ranges, not
-   the full unicode-width table: STUB full table —
+   the full unicode-width table: codex_unicode_width.ml —
    upstream width.rs (unicode_width crate). *)
 
 (* --- UTF-8 codepoints --- *)

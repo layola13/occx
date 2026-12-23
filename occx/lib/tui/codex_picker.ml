@@ -53,7 +53,7 @@ let create ?title ?subtitle ?(search_mode = Search_enabled)
 (* Fuzzy subsequence score: exact prefix > word-boundary >
    subsequence; None = no match. Case-insensitive. This is
    the command/file popup ranking shape (command_popup.rs);
-   upstream scoring weights are in fuzzy-matcher (STUB exact
+   upstream scoring weights in codex_fuzzy_match.ml (exact
    weights — bottom_pane/command_popup.rs). *)
 let fuzzy_score query candidate =
   let q = String.lowercase_ascii query in

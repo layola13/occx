@@ -7,7 +7,7 @@
    on baseline bumps; do not hand-edit order.
    ococ reuse: none (codex-internal bus; lib/bus.ml is
    opencode event semantics).
-   STUB: payload types + dispatch handlers — app_event.rs,
+   payload types + dispatch handlers: codex_app_event_typed.ml — app_event.rs,
    app/event_dispatch.rs. *)
 
 let variant_names = [
