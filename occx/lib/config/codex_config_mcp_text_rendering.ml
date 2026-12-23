@@ -1,0 +1,302 @@
+(* `codex mcp list` / `codex mcp get` text rendering
+   (cli/src/mcp_cmd.rs run_list/run_get, utils/cli
+   format_env_display.rs, protocol McpAuthStatus Display),
+   transcribed as library decisions for the cli/root dispatch
+   (cfg-263).  JSON forms already byte-match; this module owns
+   the text forms: Auth column Display spelling and padding,
+   env values masked as KEY=*****, the http_headers_helper and
+   remove: lines in get output. *)
+
+(* format_env_display: env pairs sorted by key, then env_vars in
+   order, every value masked; "-" when empty. *)
+let format_env_display ~env ~env_vars =
+  let parts =
+    (match env with
+    | None -> []
+    | Some pairs ->
+        List.map
+          (fun (key, _) -> key ^ "=*****")
+          (List.sort
+             (fun (a, _) (b, _) -> String.compare a b)
+             pairs))
+    @ List.map (fun var -> var ^ "=*****") env_vars
+  in
+  match parts with [] -> "-" | _ -> String.concat ", " parts
+
+(* McpAuthStatus Display (protocol.rs); input is the serde
+   snake_case spelling used in --json output. *)
+let auth_status_display = function
+  | "unknown" -> "Unknown"
+  | "unsupported" -> "Unsupported"
+  | "not_logged_in" -> "Not logged in"
+  | "bearer_token" -> "Bearer token"
+  | "oauth" -> "OAuth"
+  | other -> other
+
+(* format_mcp_status *)
+let mcp_status_display ~enabled ~disabled_reason =
+  if enabled then "enabled"
+  else
+    match disabled_reason with
+    | Some reason -> "disabled: " ^ reason
+    | None -> "disabled"
+
+type stdio_row = {
+  stdio_name : string;
+  stdio_command : string;
+  stdio_args : string list;
+  stdio_env : (string * string) list option;
+  stdio_env_vars : string list;
+  stdio_cwd : string option;
+  stdio_enabled : bool;
+  stdio_disabled_reason : string option;
+  stdio_auth_status : string;
+}
+
+type http_row = {
+  http_name : string;
+  http_url : string;
+  http_bearer_token_env_var : string option;
+  http_enabled : bool;
+  http_disabled_reason : string option;
+  http_auth_status : string;
+}
+
+(* Column widths are the max byte length of header and cells
+   (Rust str::len); every cell is left-padded to its width and
+   columns are joined by two spaces, including a padded final
+   column. *)
+let render_table headers rows =
+  let widths =
+    Array.of_list (List.map String.length headers)
+  in
+  List.iter
+    (fun row ->
+      List.iteri
+        (fun i cell ->
+          widths.(i) <- max widths.(i) (String.length cell))
+        row)
+    rows;
+  let render_row row =
+    String.concat "  "
+      (List.mapi
+         (fun i cell ->
+           cell
+           ^ String.make
+               (max 0 (widths.(i) - String.length cell))
+               ' ')
+         row)
+  in
+  String.concat "\n" (List.map render_row (headers :: rows))
+
+let dash_if_empty = function "" -> "-" | text -> text
+
+let render_mcp_list ~stdio ~http =
+  if stdio = [] && http = [] then
+    "No MCP servers configured yet. Try `codex mcp add my-tool \
+     -- my-command`."
+  else
+    let stdio_table =
+      match stdio with
+      | [] -> None
+      | rows ->
+          Some
+            (render_table
+               [ "Name"; "Command"; "Args"; "Env"; "Cwd";
+                 "Status"; "Auth" ]
+               (List.map
+                  (fun row ->
+                    [
+                      row.stdio_name;
+                      row.stdio_command;
+                      (match row.stdio_args with
+                      | [] -> "-"
+                      | args -> String.concat " " args);
+                      format_env_display ~env:row.stdio_env
+                        ~env_vars:row.stdio_env_vars;
+                      dash_if_empty
+                        (Option.value row.stdio_cwd ~default:"");
+                      mcp_status_display
+                        ~enabled:row.stdio_enabled
+                        ~disabled_reason:
+                          row.stdio_disabled_reason;
+                      auth_status_display row.stdio_auth_status;
+                    ])
+                  rows))
+    in
+    let http_table =
+      match http with
+      | [] -> None
+      | rows ->
+          Some
+            (render_table
+               [ "Name"; "Url"; "Bearer Token Env Var";
+                 "Status"; "Auth" ]
+               (List.map
+                  (fun row ->
+                    [
+                      row.http_name;
+                      row.http_url;
+                      Option.value row.http_bearer_token_env_var
+                        ~default:"-";
+                      mcp_status_display ~enabled:row.http_enabled
+                        ~disabled_reason:row.http_disabled_reason;
+                      auth_status_display row.http_auth_status;
+                    ])
+                  rows))
+    in
+    String.concat "\n\n"
+      (List.filter_map Fun.id [ stdio_table; http_table ])
+
+type get_transport =
+  | Get_stdio of {
+      command : string;
+      args : string list;
+      env : (string * string) list option;
+      env_vars : string list;
+      cwd : string option;
+    }
+  | Get_http of {
+      url : string;
+      bearer_token_env_var : string option;
+      http_headers : (string * string) list option;
+      env_http_headers : (string * string) list option;
+      http_headers_helper : bool;
+      http_headers_helper_env_vars : string list;
+    }
+
+type get_server = {
+  get_name : string;
+  get_enabled : bool;
+  get_disabled_reason : string option;
+  get_enabled_tools : string list option;
+  get_disabled_tools : string list option;
+  get_transport : get_transport;
+  get_startup_timeout_sec : float option;
+  get_tool_timeout_sec : float option;
+  get_default_tools_approval_mode : string option;
+  (* active user profile layer file when the server is defined
+     there; switches the remove: line to the profile note *)
+  get_profile_settings_file : string option;
+}
+
+(* Rust f64 Display: integral values print without a fraction. *)
+let format_timeout_sec value =
+  if value = Float.floor value && Float.abs value < 1e15 then
+    string_of_int (int_of_float value)
+  else
+    let text = string_of_float value in
+    if String.ends_with ~suffix:"." text then
+      String.sub text 0 (String.length text - 1)
+    else text
+
+let render_mcp_get server =
+  if not server.get_enabled then
+    match server.get_disabled_reason with
+    | Some reason ->
+        Printf.sprintf "%s (disabled: %s)" server.get_name reason
+    | None -> server.get_name ^ " (disabled)"
+  else
+    let lines = ref [ server.get_name ] in
+    let add line = lines := line :: !lines in
+    add
+      (Printf.sprintf "  enabled: %s"
+         (string_of_bool server.get_enabled));
+    let format_tool_list = function
+      | Some [] -> "[]"
+      | Some tools -> String.concat ", " tools
+      | None -> "-"
+    in
+    (match server.get_enabled_tools with
+    | Some _ ->
+        add
+          ("  enabled_tools: "
+          ^ format_tool_list server.get_enabled_tools)
+    | None -> ());
+    (match server.get_disabled_tools with
+    | Some _ ->
+        add
+          ("  disabled_tools: "
+          ^ format_tool_list server.get_disabled_tools)
+    | None -> ());
+    (match server.get_transport with
+    | Get_stdio { command; args; env; env_vars; cwd } ->
+        add "  transport: stdio";
+        add ("  command: " ^ command);
+        add
+          ("  args: "
+          ^ match args with
+            | [] -> "-"
+            | _ -> String.concat " " args);
+        add
+          ("  cwd: "
+          ^ dash_if_empty (Option.value cwd ~default:""));
+        add ("  env: " ^ format_env_display ~env ~env_vars)
+    | Get_http
+        {
+          url;
+          bearer_token_env_var;
+          http_headers;
+          env_http_headers;
+          http_headers_helper;
+          http_headers_helper_env_vars;
+        } ->
+        add "  transport: streamable_http";
+        add ("  url: " ^ url);
+        add
+          ("  bearer_token_env_var: "
+          ^ Option.value bearer_token_env_var ~default:"-");
+        let masked_pairs = function
+          | Some pairs when pairs <> [] ->
+              String.concat ", "
+                (List.map
+                   (fun (key, _) -> key ^ "=*****")
+                   (List.sort
+                      (fun (a, _) (b, _) -> String.compare a b)
+                      pairs))
+          | _ -> "-"
+        in
+        add ("  http_headers: " ^ masked_pairs http_headers);
+        let env_pairs = function
+          | Some pairs when pairs <> [] ->
+              String.concat ", "
+                (List.map
+                   (fun (key, var) -> key ^ "=" ^ var)
+                   (List.sort
+                      (fun (a, _) (b, _) -> String.compare a b)
+                      pairs))
+          | _ -> "-"
+        in
+        add
+          ("  env_http_headers: " ^ env_pairs env_http_headers);
+        add
+          ("  http_headers_helper: "
+          ^ if http_headers_helper then "<redacted>" else "-");
+        if http_headers_helper then
+          add
+            ("  http_headers_helper_env_vars: "
+            ^ match http_headers_helper_env_vars with
+              | [] -> "-"
+              | names -> String.concat ", " names));
+    (match server.get_startup_timeout_sec with
+    | Some timeout ->
+        add
+          ("  startup_timeout_sec: "
+          ^ format_timeout_sec timeout)
+    | None -> ());
+    (match server.get_tool_timeout_sec with
+    | Some timeout ->
+        add ("  tool_timeout_sec: " ^ format_timeout_sec timeout)
+    | None -> ());
+    (match server.get_default_tools_approval_mode with
+    | Some mode -> add ("  default_tools_approval_mode: " ^ mode)
+    | None -> ());
+    (match server.get_profile_settings_file with
+    | Some file ->
+        add ("  profile settings: " ^ file);
+        add
+          "  removal scope: `codex mcp remove` only edits the \
+           global config."
+    | None ->
+        add ("  remove: codex mcp remove " ^ server.get_name));
+    String.concat "\n" (List.rev !lines)

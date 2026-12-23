@@ -79,6 +79,7 @@ module ScanCensusOwnership =
   Codex_config.Codex_config_scan_census_ownership
 module Origins = Codex_config.Codex_config_origins_read_write
 module LayerSource = Codex_config.Codex_config_layer_source
+module McpText = Codex_config.Codex_config_mcp_text_rendering
 
 let failures = ref 0
 let checks = ref 0
@@ -2667,6 +2668,145 @@ code_mode = { enabled = true }
                  "MCP server may or may not require login. Run `codex \
                   mcp login r2` to login."
          | Error _ -> false));
+  (* Fix round 4: mcp add --env alphabetical write-back with
+     last-value dedup (oracle-probed), regex_lite span widths,
+     forced_login_method stored-auth visibility, and mcp
+     list/get text rendering. *)
+  (let base =
+       Filename.concat (Filename.get_temp_dir_name ())
+         ("occx-config-fix4-" ^ string_of_int (Unix.getpid ()))
+     in
+     let home = Filename.concat base "home" in
+     let rec mkdir_p dir =
+       if dir <> "/" && dir <> "." && not (Sys.file_exists dir)
+       then begin
+         mkdir_p (Filename.dirname dir);
+         Unix.mkdir dir 0o755
+       end
+     in
+     mkdir_p home;
+     let read path =
+       let ic = open_in_bin path in
+       let s = really_input_string ic (in_channel_length ic) in
+       close_in ic;
+       s
+     in
+     check "mcp add --env sorted, repeated key last wins"
+       (match
+          Edit.add_mcp_server_full ~codex_home:home ~name:"t"
+            ~command:"cmd" ~args:[]
+            ~env:
+              [ ("ZULU", "1"); ("ALPHA", "2"); ("ZULU", "3") ]
+        with
+       | Ok _ ->
+           read (Filename.concat home "config.toml")
+           = "[mcp_servers.t]\ncommand = \"cmd\"\n\n\
+              [mcp_servers.t.env]\nALPHA = \"2\"\nZULU = \"3\"\n"
+       | Error _ -> false);
+     let regex_error expression =
+       match
+         Mcp.validate_value_matcher (Mcp.Regex { expression })
+       with
+       | Error e -> e
+       | Ok () -> ""
+     in
+     check "regex_lite look-around span width"
+       (regex_error "(?=a)"
+        = "invalid regex `(?=a)`: regex parse error:\n    (?=a)\n    ^^^\nerror: look-around, including look-ahead and look-behind, is not supported");
+     check "regex_lite look-behind span width"
+       (regex_error "x(?<!a)"
+        = "invalid regex `x(?<!a)`: regex parse error:\n    x(?<!a)\n     ^^^^\nerror: look-around, including look-ahead and look-behind, is not supported");
+     check "regex_lite unclosed group/class opener caret"
+       (regex_error "(a"
+        = "invalid regex `(a`: regex parse error:\n    (a\n    ^\nerror: unclosed group"
+        && regex_error "[a"
+           = "invalid regex `[a`: regex parse error:\n    [a\n    ^\nerror: unclosed character class");
+     check "regex_lite escape and range span widths"
+       (regex_error "\\y"
+        = "invalid regex `\\y`: regex parse error:\n    \\y\n    ^^\nerror: unrecognized escape sequence"
+        && regex_error "[z-a]"
+           = "invalid regex `[z-a]`: regex parse error:\n    [z-a]\n     ^^^\nerror: invalid character class range, the start must be <= the end");
+     check "regex_lite counted repetition span and wording"
+       (regex_error "a{2,1}"
+        = "invalid regex `a{2,1}`: regex parse error:\n    a{2,1}\n     ^^^^^\nerror: the range start is greater than the range end in a counted repetition");
+     check "regex_lite unicode class span width"
+       (regex_error "\\p{Nope}"
+        = "invalid regex `\\p{Nope}`: regex parse error:\n    \\p{Nope}\n    ^^^^^^^^\nerror: unrecognized Unicode property name");
+     let policy =
+       {
+         Ext.allowed_login_methods = None;
+         Ext.allowed_chatgpt_workspaces = None;
+       }
+     in
+     check "forced_login_method hides stored api key"
+       (not
+          (Ext.stored_auth_visible policy
+             ~forced_login_method:(Some "chatgpt")
+             ~forced_workspaces:None ~mode:"apikey")
+        && Ext.stored_auth_visible policy
+             ~forced_login_method:(Some "chatgpt")
+             ~forced_workspaces:None ~mode:"chatgpt"
+        && Ext.stored_auth_visible policy
+             ~forced_login_method:(Some "api")
+             ~forced_workspaces:None ~mode:"bedrockApiKey"
+        && not
+             (Ext.stored_auth_visible policy
+                ~forced_login_method:(Some "api")
+                ~forced_workspaces:None
+                ~mode:"personalAccessToken")
+        && Ext.forced_login_method_violation
+             ~forced_login_method:(Some "chatgpt") ~mode:"apikey"
+           = Some
+               "ChatGPT login is required, but an API key is \
+                currently being used. Logging out.");
+     check "mcp list text rendering"
+       (McpText.render_mcp_list
+          ~stdio:
+            [
+              {
+                McpText.stdio_name = "t";
+                stdio_command = "cmd";
+                stdio_args = [];
+                stdio_env = None;
+                stdio_env_vars = [ "FOO" ];
+                stdio_cwd = None;
+                stdio_enabled = true;
+                stdio_disabled_reason = None;
+                stdio_auth_status = "unsupported";
+              };
+            ]
+          ~http:[]
+        = "Name  Command  Args  Env        Cwd  Status   Auth       \n\
+           t     cmd      -     FOO=*****  -    enabled  Unsupported");
+     check "mcp get text rendering"
+       (McpText.render_mcp_get
+          {
+            McpText.get_name = "t";
+            get_enabled = true;
+            get_disabled_reason = None;
+            get_enabled_tools = None;
+            get_disabled_tools = None;
+            get_transport =
+              McpText.Get_http
+                {
+                  url = "https://example.com/mcp";
+                  bearer_token_env_var = Some "TOK";
+                  http_headers = None;
+                  env_http_headers = None;
+                  http_headers_helper = false;
+                  http_headers_helper_env_vars = [];
+                };
+            get_startup_timeout_sec = None;
+            get_tool_timeout_sec = None;
+            get_default_tools_approval_mode = None;
+            get_profile_settings_file = None;
+          }
+        = "t\n  enabled: true\n  transport: streamable_http\n  \
+           url: https://example.com/mcp\n  \
+           bearer_token_env_var: TOK\n  http_headers: -\n  \
+           env_http_headers: -\n  http_headers_helper: -\n  \
+           remove: codex mcp remove t"));
+
 
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

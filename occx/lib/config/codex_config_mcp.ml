@@ -1999,11 +1999,19 @@ let rl_parse expression =
   let pos = ref 0 in
   let groups = ref 0 in
   let group_names = ref [] in
+  (* Parse errors carry a regex-syntax span: (message, start,
+     width) in codepoint offsets.  [fail] is the single-caret
+     default at the current position; [fail_span] records the
+     whole construct (look-around opener, escape, counted
+     repetition, class range, \p{..}) the way regex-lite's
+     Display underlines it (cfg-14). *)
   let error = ref None in
-  let fail message =
-    if !error = None then error := Some (message, !pos);
+  let fail_span message start width =
+    if !error = None then
+      error := Some (message, start, max 1 width);
     raise Exit
   in
+  let fail message = fail_span message !pos 1 in
   let peek () = if !pos < n then Some cps.(!pos) else None in
   let peek_at offset =
     if !pos + offset < n then Some cps.(!pos + offset) else None
@@ -2083,7 +2091,10 @@ let rl_parse expression =
   (* \p{..} / \P{..} name: normalized to lowercase with '_',
      '-' and spaces removed; gc=/sc= (also long key spellings)
      become gc:/sc: prefixes.  Single-letter form \pL too. *)
-  let parse_unicode_class negated =
+  let parse_unicode_class ~start negated =
+    let fail_here message =
+      fail_span message start (!pos - start)
+    in
     let raw =
       match peek () with
       | Some 0x7b ->
@@ -2096,14 +2107,16 @@ let rl_parse expression =
                 ignore (bump ());
                 if cp < 0x80 then Buffer.add_char buf (Char.chr cp);
                 go ()
-            | None -> fail "unclosed Unicode character class"
+            | None -> fail_here "unclosed Unicode character class"
           in
           go ();
           Buffer.contents buf
       | Some cp when is_alpha cp ->
           ignore (bump ());
           String.make 1 (Char.chr cp)
-      | _ -> fail "Unicode class must be a single letter or braced"
+      | _ ->
+          fail_here
+            "Unicode class must be a single letter or braced"
     in
     let lowered = String.lowercase_ascii raw in
     let key, value =
@@ -2140,11 +2153,11 @@ let rl_parse expression =
           match squash value with
           | "true" | "t" | "yes" | "y" -> "prop:" ^ property
           | "false" | "f" | "no" | "n" -> "prop:!" ^ property
-          | _ -> fail "unrecognized Unicode property value")
-      | _ -> fail "unrecognized Unicode property name"
+          | _ -> fail_here "unrecognized Unicode property value")
+      | _ -> fail_here "unrecognized Unicode property name"
     in
     if not (rl_unicode_name_known name) then
-      fail
+      fail_here
         (if key = "" then "unrecognized Unicode property name"
          else "unrecognized Unicode property value");
     Rl_unicode (name, negated)
@@ -2152,8 +2165,13 @@ let rl_parse expression =
   (* escape after backslash: returns a node, or a class item when
      [in_class] (signalled via the variant) *)
   let parse_escape flags =
+    (* the backslash was consumed by the caller *)
+    let escape_start = !pos - 1 in
     match peek () with
-    | None -> fail "incomplete escape sequence, end of pattern reached"
+    | None ->
+        fail_span
+          "incomplete escape sequence, end of pattern reached"
+          escape_start 1
     | Some cp -> (
         ignore (bump ());
         match cp with
@@ -2163,8 +2181,8 @@ let rl_parse expression =
         | 0x57 -> `Class (Rl_word (true, flags.rl_unicode))
         | 0x73 -> `Class (Rl_space (false, flags.rl_unicode))
         | 0x53 -> `Class (Rl_space (true, flags.rl_unicode))
-        | 0x70 -> `Class (parse_unicode_class false)
-        | 0x50 -> `Class (parse_unicode_class true)
+        | 0x70 -> `Class (parse_unicode_class ~start:escape_start false)
+        | 0x50 -> `Class (parse_unicode_class ~start:escape_start true)
         | 0x62 -> (
             (* word boundary, plain or braced start/end/half *)
             match peek () with
@@ -2197,8 +2215,10 @@ let rl_parse expression =
                     `Node
                       (Rl_word_boundary_end_half flags.rl_unicode)
                 | _ ->
+                    let width = !pos - escape_start in
                     pos := save;
-                    fail "unrecognized word boundary assertion")
+                    fail_span "unrecognized word boundary assertion"
+                      escape_start width)
             | _ ->
                 `Node
                   (Rl_word_boundary (true, flags.rl_unicode)))
@@ -2254,8 +2274,11 @@ let rl_parse expression =
                       (Rl_backref
                          (index, flags.rl_case_insensitive))
                 | None ->
-                    fail "unrecognized capture group name")
-            | _ -> fail "unrecognized escape sequence")
+                    fail_span "unrecognized capture group name"
+                      escape_start (!pos - escape_start))
+            | _ ->
+                fail_span "unrecognized escape sequence" escape_start
+                  2)
         | 0x78 -> (
             match peek () with
             | Some 0x7b ->
@@ -2270,7 +2293,7 @@ let rl_parse expression =
             | _ -> `Char (hex_value 4))
         | 0x55 -> `Char (hex_value 8)
         | cp when is_alpha cp ->
-            fail "unrecognized escape sequence"
+            fail_span "unrecognized escape sequence" escape_start 2
         | cp -> `Char cp)
   in
   (* Character class: union of items/ranges/POSIX/\p/nested
@@ -2278,7 +2301,7 @@ let rl_parse expression =
      subtraction is [a&&[^b]]).  A '[' that does not start a
      well-formed nested class or POSIX class is a literal, so
      [[] keeps working.  Returns a node. *)
-  let rec parse_class flags =
+  let rec parse_class ~start flags =
     (* [ already consumed *)
     let negated =
       match peek () with
@@ -2291,7 +2314,7 @@ let rl_parse expression =
     let first = ref true in
     let class_atom () =
       match peek () with
-      | None -> fail "unclosed character class"
+      | None -> fail_span "unclosed character class" start 1
       | Some 0x5c -> (
           ignore (bump ());
           match peek () with
@@ -2338,7 +2361,9 @@ let rl_parse expression =
             then
               `Item
                 (Rl_posix (name, posix_negated, flags.rl_unicode))
-            else fail "invalid POSIX character class"
+            else
+              fail_span "invalid POSIX character class" save
+                (!pos - save)
           end
           else begin
             pos := save;
@@ -2350,7 +2375,7 @@ let rl_parse expression =
           let saved_error = !error in
           ignore (bump ());
           (try
-             match parse_class flags with
+             match parse_class ~start:save flags with
              | Rl_class_expr expr -> `Item (Rl_subclass expr)
              | _ -> fail "nested character class is not supported"
            with Exit ->
@@ -2361,7 +2386,7 @@ let rl_parse expression =
     in
     let rec loop () =
       match peek () with
-      | None -> fail "unclosed character class"
+      | None -> fail_span "unclosed character class" start 1
       | Some 0x5d when not !first ->
           ignore (bump ());
           `Done
@@ -2376,11 +2401,11 @@ let rl_parse expression =
             match peek () with
             | Some 0x5b ->
                 ignore (bump ());
-                (match parse_class flags with
+                (match parse_class ~start:(!pos - 1) flags with
                 | Rl_class_expr expr -> expr
                 | _ -> fail "nested character class is not supported")
             | _ -> (
-                match parse_class_rest flags with
+                match parse_class_rest ~start flags with
                 | Rl_class_expr expr -> expr
                 | _ -> fail "nested character class is not supported")
           in
@@ -2411,9 +2436,10 @@ let rl_parse expression =
                 ];
               first := false;
               loop ()
-          | _ -> fail "unclosed character class")
+          | _ -> fail_span "unclosed character class" start 1)
       | _ -> (
           first := false;
+          let atom_start = !pos in
           match class_atom () with
           | `Item item ->
               items := item :: !items;
@@ -2427,10 +2453,16 @@ let rl_parse expression =
                   (match class_atom () with
                   | `Char hi ->
                       if hi < lo then
-                        fail "invalid character class range, the start must be <= the end";
+                        fail_span
+                          "invalid character class range, the \
+                           start must be <= the end"
+                          atom_start (!pos - atom_start);
                       items := Rl_range (lo, hi) :: !items
                   | `Item _ ->
-                      fail "invalid character class range, the start must be <= the end");
+                      fail_span
+                        "invalid character class range, the start \
+                         must be <= the end"
+                        atom_start (!pos - atom_start));
                   loop ()
               | _ ->
                   items := Rl_range (lo, lo) :: !items;
@@ -2439,12 +2471,12 @@ let rl_parse expression =
     match loop () with `Done expr -> Rl_class_expr expr
   (* bare union after && without brackets: items to the closing
      ] of the enclosing class (consumed by the caller) *)
-  and parse_class_rest flags =
+  and parse_class_rest ~start flags =
     (* parse as if a fresh class body, stopping before ] *)
     let save_items = ref [] in
     let rec loop () =
       match peek () with
-      | None -> fail "unclosed character class"
+      | None -> fail_span "unclosed character class" start 1
       | Some 0x5d ->
           Rl_class_expr
             (Rl_union
@@ -2461,12 +2493,13 @@ let rl_parse expression =
           | `Node _ -> fail "unrecognized escape sequence")
       | Some 0x5b ->
           ignore (bump ());
-          (match parse_class flags with
+          (match parse_class ~start:(!pos - 1) flags with
           | Rl_class_expr expr ->
               save_items := Rl_subclass expr :: !save_items;
               loop ()
           | _ -> fail "nested character class is not supported")
       | Some lo ->
+          let atom_start = !pos in
           ignore (bump ());
           (match (peek (), peek_at 1) with
           | Some 0x2d, Some next when next <> 0x5d ->
@@ -2475,9 +2508,12 @@ let rl_parse expression =
               | Some hi ->
                   ignore (bump ());
                   if hi < lo then
-                    fail "invalid character class range, the start must be <= the end";
+                    fail_span
+                      "invalid character class range, the start \
+                       must be <= the end"
+                      atom_start (!pos - atom_start);
                   save_items := Rl_range (lo, hi) :: !save_items
-              | None -> fail "unclosed character class");
+              | None -> fail_span "unclosed character class" start 1);
               loop ()
           | _ ->
               save_items := Rl_range (lo, lo) :: !save_items;
@@ -2616,8 +2652,10 @@ let rl_parse expression =
                   in
                   (match max with
                   | Some max when max < low ->
-                      fail
-                        "the range start is greater than the range end in counted repetition"
+                      fail_span
+                        "the range start is greater than the range \
+                         end in a counted repetition"
+                        save (!pos - save)
                   | _ -> ());
                   Some (low, max)
               | _ ->
@@ -2643,6 +2681,7 @@ let rl_parse expression =
     match peek () with
     | None -> `Node Rl_empty
     | Some 0x28 -> (
+        let group_start = !pos in
         ignore (bump ());
         match peek () with
         | Some 0x3f -> (
@@ -2651,13 +2690,13 @@ let rl_parse expression =
             | Some 0x3a ->
                 ignore (bump ());
                 let inner = parse_alternation flags in
-                expect_close ();
+                expect_close ~start:group_start ();
                 `Node (Rl_group (None, inner))
             | Some 0x3e ->
                 (* (?>...) atomic group *)
                 ignore (bump ());
                 let inner = parse_alternation flags in
-                expect_close ();
+                expect_close ~start:group_start ();
                 `Node (Rl_atomic inner)
             | Some 0x50 -> (
                 ignore (bump ());
@@ -2668,7 +2707,7 @@ let rl_parse expression =
                     let index = !groups in
                     group_names := (name, index) :: !group_names;
                     let inner = parse_alternation flags in
-                    expect_close ();
+                    expect_close ~start:group_start ();
                     `Node (Rl_group (Some index, inner))
                 | Some 0x3d ->
                     (* (?P=name) named backreference *)
@@ -2682,7 +2721,8 @@ let rl_parse expression =
                           if c < 0x80 then
                             Buffer.add_char buf (Char.chr c);
                           go ()
-                      | None -> fail "unclosed group"
+                      | None ->
+                          fail_span "unclosed group" group_start 1
                     in
                     go ();
                     let name = Buffer.contents buf in
@@ -2698,7 +2738,11 @@ let rl_parse expression =
                 let save = !pos in
                 ignore (bump ());
                 match peek () with
-                | Some (0x3d | 0x21) -> fail "look-around, including look-ahead and look-behind, is not supported"
+                | Some (0x3d | 0x21) ->
+                    fail_span
+                      "look-around, including look-ahead and \
+                       look-behind, is not supported"
+                      group_start 4
                 | _ ->
                     pos := save;
                     let name = read_group_name () in
@@ -2706,31 +2750,35 @@ let rl_parse expression =
                     let index = !groups in
                     group_names := (name, index) :: !group_names;
                     let inner = parse_alternation flags in
-                    expect_close ();
+                    expect_close ~start:group_start ();
                     `Node (Rl_group (Some index, inner)))
-            | Some (0x3d | 0x21) -> fail "look-around, including look-ahead and look-behind, is not supported"
+            | Some (0x3d | 0x21) ->
+                fail_span
+                  "look-around, including look-ahead and \
+                   look-behind, is not supported"
+                  group_start 3
             | Some _ ->
                 let scoped = parse_flags flags in
                 (match peek () with
                 | Some 0x3a ->
                     ignore (bump ());
                     let inner = parse_alternation scoped in
-                    expect_close ();
+                    expect_close ~start:group_start ();
                     `Node (Rl_group (None, inner))
                 | Some 0x29 ->
                     ignore (bump ());
                     `Flags scoped
                 | _ -> fail "unrecognized flag")
-            | None -> fail "unclosed group")
+            | None -> fail_span "unclosed group" group_start 1)
         | _ ->
             incr groups;
             let index = !groups in
             let inner = parse_alternation flags in
-            expect_close ();
+            expect_close ~start:group_start ();
             `Node (Rl_group (Some index, inner)))
     | Some 0x5b ->
         ignore (bump ());
-        `Node (parse_class flags)
+        `Node (parse_class ~start:(!pos - 1) flags)
     | Some 0x2e ->
         ignore (bump ());
         `Node (Rl_any flags.rl_dot_all)
@@ -2752,10 +2800,10 @@ let rl_parse expression =
     | Some cp ->
         ignore (bump ());
         `Node (Rl_char (cp, flags.rl_case_insensitive))
-  and expect_close () =
+  and expect_close ~start () =
     match peek () with
     | Some 0x29 -> ignore (bump ())
-    | _ -> fail "unclosed group"
+    | _ -> fail_span "unclosed group" start 1
   and read_group_name () =
     (* current char is '<' *)
     ignore (bump ());
@@ -2792,15 +2840,70 @@ let rl_parse expression =
     | None -> ());
     Ok { rl_root = root; rl_groups = !groups }
   with Exit ->
-    (* regex_lite Error Display: pattern, caret at the span,
-       then the message *)
-    let message, at =
-      Option.value !error ~default:("invalid regex", 0)
+    (* regex_lite Error Display: the pattern line containing the
+       span, carets underlining the whole span, then the message.
+       Columns count codepoints; a tab in the pattern is
+       reproduced in the caret prefix so the carets align. *)
+    let message, at, width =
+      Option.value !error ~default:("invalid regex", 0, 1)
+    in
+    let at = max 0 (min at n) in
+    let line_start =
+      let rec go i =
+        if i <= 0 then 0
+        else if cps.(i - 1) = 0x0a then i
+        else go (i - 1)
+      in
+      go at
+    in
+    let line_end =
+      let rec go i =
+        if i >= n || cps.(i) = 0x0a then i else go (i + 1)
+      in
+      go at
+    in
+    let encode lo hi =
+      let buf = Buffer.create (hi - lo) in
+      for i = lo to hi - 1 do
+        let cp = cps.(i) in
+        if cp < 0x80 then Buffer.add_char buf (Char.chr cp)
+        else if cp < 0x800 then begin
+          Buffer.add_char buf (Char.chr (0xc0 lor (cp lsr 6)));
+          Buffer.add_char buf
+            (Char.chr (0x80 lor (cp land 0x3f)))
+        end
+        else if cp < 0x10000 then begin
+          Buffer.add_char buf (Char.chr (0xe0 lor (cp lsr 12)));
+          Buffer.add_char buf
+            (Char.chr (0x80 lor ((cp lsr 6) land 0x3f)));
+          Buffer.add_char buf
+            (Char.chr (0x80 lor (cp land 0x3f)))
+        end
+        else begin
+          Buffer.add_char buf (Char.chr (0xf0 lor (cp lsr 18)));
+          Buffer.add_char buf
+            (Char.chr (0x80 lor ((cp lsr 12) land 0x3f)));
+          Buffer.add_char buf
+            (Char.chr (0x80 lor ((cp lsr 6) land 0x3f)));
+          Buffer.add_char buf
+            (Char.chr (0x80 lor (cp land 0x3f)))
+        end
+      done;
+      Buffer.contents buf
+    in
+    let caret_prefix =
+      String.init (at - line_start) (fun i ->
+          if cps.(line_start + i) = 0x09 then '\t' else ' ')
+    in
+    let caret_width =
+      max 1 (min width (max 1 (line_end - at)))
     in
     Error
-      (Printf.sprintf
-         "regex parse error:\n    %s\n    %s^\nerror: %s"
-         expression (String.make at ' ') message)
+      (Printf.sprintf "regex parse error:\n    %s\n    %s%s\nerror: %s"
+         (encode line_start line_end)
+         caret_prefix
+         (String.make caret_width '^')
+         message)
 
 (* Backtracking match: [match_node node pos k] tries to match
    [node] at [pos], calling continuation [k] with the end

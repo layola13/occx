@@ -2791,8 +2791,18 @@ let add_mcp_server_entry ~codex_home ~name ~entry ~login_hint =
   | Error e -> Error e
 
 (* Stdio add, including `--env KEY=VALUE` pairs (written as the
-   [mcp_servers.<name>.env] sub-table, in flag order). *)
+   [mcp_servers.<name>.env] sub-table; upstream
+   document_helpers::table_from_pairs sorts pairs by key, so the
+   written order is alphabetical, not flag order -- oracle-probed
+   fix round 4). *)
 let add_mcp_server_full ~codex_home ~name ~command ~args ~env =
+  (* upstream collects --env pairs into a HashMap first: a repeated
+     key keeps the last value *)
+  let env =
+    List.fold_left
+      (fun acc (k, v) -> (k, v) :: List.remove_assoc k acc)
+      [] env
+  in
   let entry =
     T.Table
       ((("command", T.String command)
@@ -2808,7 +2818,11 @@ let add_mcp_server_full ~codex_home ~name ~command ~args ~env =
         [
           ( "env",
             T.Table
-              (List.map (fun (k, v) -> (k, T.String v)) env) );
+              (List.map
+                 (fun (k, v) -> (k, T.String v))
+                 (List.sort
+                    (fun (a, _) (b, _) -> String.compare a b)
+                    env)) );
         ])
   in
   add_mcp_server_entry ~codex_home ~name ~entry ~login_hint:None

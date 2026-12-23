@@ -286,6 +286,69 @@ let allowed_login_methods policy ~forced_login_method ~forced_workspaces =
         ~forced_workspaces)
     [ "api"; "chatgpt" ]
 
+(* AuthMode::uses_codex_backend (protocol/src/auth.rs); mode names
+   are the serde spellings stored in auth.json. *)
+let auth_mode_uses_codex_backend mode =
+  match mode with
+  | "chatgpt" | "chatgptAuthTokens" | "headers" | "agentIdentity"
+  | "personalAccessToken" ->
+      true
+  | _ -> false (* apikey, bedrockApiKey, bedrockAccessKeys *)
+
+(* login/src/auth/manager.rs auth_mode_is_allowed: a mode maps to
+   the chatgpt method when it uses the Codex backend, else api. *)
+let auth_mode_is_allowed ~allowed_login_methods ~mode =
+  let method_ =
+    if auth_mode_uses_codex_backend mode then "chatgpt" else "api"
+  in
+  match allowed_login_methods with
+  | None -> true
+  | Some allowed -> List.mem method_ allowed
+
+(* validate_auth_restrictions, method arm: the error wording when
+   the stored mode is not among the allowed login methods. *)
+let auth_restriction_error ~allowed_login_methods ~mode =
+  if auth_mode_is_allowed ~allowed_login_methods ~mode then None
+  else
+    match allowed_login_methods with
+    | Some allowed when List.mem "api" allowed ->
+        Some "API key login is required"
+    | Some _ -> Some "ChatGPT login is required"
+    | None -> None
+
+(* AuthConfig::load_auth filtering (cfg-26): the stored auth is
+   visible to `login status` only when its mode passes the allowed
+   login methods derived from forced_login_method + managed
+   policy; otherwise load_auth returns None and the CLI prints
+   "Not logged in" with exit 1.  Workspace restrictions are the
+   caller's arm (they need the account id). *)
+let stored_auth_visible policy ~forced_login_method ~forced_workspaces
+    ~mode =
+  let allowed =
+    allowed_login_methods policy ~forced_login_method
+      ~forced_workspaces
+  in
+  auth_mode_is_allowed ~allowed_login_methods:(Some allowed) ~mode
+
+(* enforce_login_restrictions method violation wording
+   (manager.rs): Some message means log out with that message. *)
+let forced_login_method_violation ~forced_login_method ~mode =
+  match forced_login_method with
+  | None -> None
+  | Some "api" ->
+      if auth_mode_uses_codex_backend mode then
+        Some
+          "API key login is required, but ChatGPT is currently \
+           being used. Logging out."
+      else None
+  | Some "chatgpt" ->
+      if auth_mode_uses_codex_backend mode then None
+      else
+        Some
+          "ChatGPT login is required, but an API key is currently \
+           being used. Logging out."
+  | Some _ -> None
+
 (* ---------- browser / computer use ---------- *)
 
 type allow_deny = Allow | Deny

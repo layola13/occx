@@ -3588,3 +3588,82 @@ Self-check: 217 checks, 0 failures (+8 fix-round checks).
   the OAuth login hint, list Auth column lowercase/unpadded
   vs `Unsupported`, get missing `remove:` line. JSON forms
   byte-consistent.
+
+## Fix round 4 / fifth-pass acceptance (2026-12-24)
+
+Verdict ledger: 265 -> 266 rows; consistent 211, version-drift
+11, true-diff 12 -> 13 (no flips; 1 new true-diff cfg-266),
+blocked-live 31 unchanged.
+Self-check: 227 checks, 0 failures (+10 fix-round checks);
+dune build occx/lib/config passes.  Remaining true-diff is almost all
+root/cli/appserver wiring; this round narrowed the library side
+of cfg-13/14/26/263 and re-probed every true-diff entry at the
+HEAD 721ecc94 binary vs oracle.
+
+### Library fixes
+
+- mcp add --env order (cfg-13): add_mcp_server_full writes the
+  env sub-table alphabetically with last-value dedup
+  (upstream table_from_pairs sorts; --env pairs collect into a
+  HashMap first).  Oracle-probed: ZULU/ALPHA/MIKE/BRAVO flags
+  write ALPHA/BRAVO/MIKE/ZULU.  Root still drops --env and
+  rejects --url at the binary.
+- regex_lite span widths (cfg-14): rl_parse errors carry
+  (message, start, width) codepoint spans; look-around opener
+  3/4 carets, unrecognized escape 2, class range whole
+  construct, counted repetition whole {..} (wording corrected
+  to "in a counted repetition"), \p{..} whole construct,
+  unclosed group/class caret on the opener, POSIX class and
+  capture-name spans.  Renderer underlines the span on the
+  containing pattern line (tab-aware prefix).  No binary
+  surface byte-probes this (requirements regex loads only from
+  managed /etc/codex/requirements.toml); crate golden still
+  pending, entry stays true-diff.
+- forced_login_method visibility (cfg-26):
+  codex_config_extensions gains auth_mode_uses_codex_backend,
+  auth_mode_is_allowed, auth_restriction_error,
+  stored_auth_visible (AuthConfig::load_auth filtering: stored
+  api key under forced chatgpt is invisible, login status
+  prints Not logged in rc1) and forced_login_method_violation
+  logout wordings, transcribed from login/src/auth/manager.rs.
+  Root login status still shows the API key.
+- mcp text rendering (cfg-263): new
+  codex_config_mcp_text_rendering.ml renders mcp list/get text
+  byte-exact vs oracle probes -- McpAuthStatus Display
+  (Unsupported/Not logged in/Bearer token/OAuth), padded
+  columns incl. final column, format_env_display masking
+  (KEY=*****, env sorted then env_vars), http_headers_helper
+  and remove:/profile-settings lines, disabled get form.
+  Binary still renders lowercase unpadded Auth, unmasked
+  env_vars, and omits helper/remove lines; cli/root must call
+  the library renderer and the login_hint decision.
+
+### Fifth-pass binary probes (root-wiring acceptance)
+
+- cfg-63 plugin list --json flipped: {installed,available}
+  object byte-consistent; plugin/marketplace list text
+  consistent.  Marketplace add/remove still stub rc1 vs oracle
+  "failed to resolve local marketplace source path" /
+  "marketplace `x` is not configured or installed".
+- cfg-259 config/read (params {}): origins consistent,
+  features expanded (19 keys vs oracle 12, source-newer),
+  config keys 109 vs 106 (code_mode/responses/rollout_trace).
+  Remaining: approval_policy/sandbox_mode/model_provider
+  defaults materialized vs oracle null (source effective
+  ConfigToml leaves unset; appserver shaping).
+- cfg-266 new: config/read includeLayers=true hangs at the
+  binary (no response in 25s, empty and populated home;
+  params {} answers, oracle answers both).  Appserver
+  dispatch; library origins/layers ready.
+- Still true-diff unchanged at binary: cfg-10 mock request
+  shape (provider/cli), cfg-13/263 above, cfg-15/165 hybrid
+  approval deviation, cfg-26 above, cfg-146/147 CODEX_HOME
+  bare message on features list and ignored on mcp list
+  (library renderer ready), cfg-181 doctor 44 vs 153 lines
+  (cli-owned sections).
+- Fresh scan, no new diffs beyond cfg-263 extensions: mcp
+  get --json, mcp get/remove missing, plugin list text,
+  plugin marketplace list, -c unknown key, -c model int,
+  reasoning/approval/sandbox enum decode (approval variant
+  list is cfg-02 drift), tui keymap, shell-env inherit, mcp
+  env_vars/disabled/url list+get.
