@@ -58,3 +58,23 @@ module Sandbox_live_spawn = Codex_sandbox.Codex_live_spawn_wiring
 module Tui_bidi_paragraph = Codex_tui.Codex_bidi_paragraph
 module Tui_emoji_rgi = Codex_tui.Codex_emoji_rgi
 module Appserver_test_client = Codex_appserver.Codex_test_client
+
+(* Round 9 long-tail modules, reachable from occx_lib.  Root
+   pipeline order: config live facts -> provider transport host
+   root -> appserver host/daemon -> cli installer/helper dispatch
+   -> tools live objects -> sandbox platform host -> tui paint;
+   protocol JSON Schema/codec generation feeds appserver
+   Codec_gen/Schema_ref.  Live execution behind these semantics
+   stays post-transcription per hard rule. *)
+module Config_live = Codex_config.Codex_config_live
+module Protocol_json_schema = Codex_protocol.Codex_json_schema
+module Protocol_schema_semantics = Codex_protocol.Codex_schema_semantics
+module Cli_live_bodies = Codex_cli_parse.Live_bodies
+module Provider_root_wiring = Codex_provider.Codex_root_wiring
+module Tools_live_approvals = Codex_tools.Codex_live_approvals
+module Tools_live_mcp_process = Codex_tools.Codex_live_mcp_process
+module Sandbox_platform_host = Codex_sandbox.Codex_platform_host
+module Tui_bidi_masking = Codex_tui.Codex_bidi_masking
+module Tui_paint_exec = Codex_tui.Codex_paint_exec
+module Tui_ucd_delta = Codex_tui.Codex_ucd_delta
+module Appserver_host = Codex_appserver.Codex_host
