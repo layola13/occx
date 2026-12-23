@@ -1355,3 +1355,139 @@ and classifiers are registered), integrator steps
 add proposed aliases/stage, connect mini/notty effects),
 selftest run, login/dialogue flows -- deferred by
 instruction.
+
+## Long-tail semantics round 12 (2026-12-23 night, T7 continuation 12)
+
+Transcription only per user hard rule (until 2026-12-24
+07:36 CST: no online/network testing, no login/dialogue
+testing, no debugging, no pty capture). Only
+`occx/lib/tui/` touched; no git commit/push by this round.
+Build sanity: `TMPDIR=~/.cache/occx-tui-r12-tmp dune build
+-j2 --build-dir ~/.cache/occx-tui-r12 occx/lib/tui` passes
+clean (/tmp tmpfs full with other tracks' build dirs, left
+untouched). No tests run. Inventory unchanged (936 surface
+/ 593 test / 0 stub); this round turns round 11's
+registrations into executable semantics: live interpreter
+body, precomputed comparison, crate-golden deciding-case
+matrices, integrator steps, precision corners.
+
+Result: 5 new modules, 1,963 lines, plus url
+parameterisation (+33 net in codex_url_whatwg); lib/tui
+now 94 .ml files, 68,099 lines.
+
+New modules (task area -> semantics):
+- codex_precomputed_compare (416): precomputed比对语义.
+  Byte comparison with first-diff offset/common
+  prefix+suffix, escaped diff context (ESC/space never
+  raw in a report), fingerprint for dedup only,
+  normalisation pipeline (fixed order, applied steps
+  recorded, forbidden rules -- strip DECSET 2026,
+  collapse SGR, trim raw trailing spaces -- rejected at
+  construction against the round-11 registry), BidiTest
+  'x' level projection comparison, level constraints
+  (Exactly/Greater_than/At_most/Unconstrained; PDF
+  pre-pop stays a constraint, never upgraded), frame
+  comparison gated on last-marker-End completeness
+  (incomplete = inconclusive, never different), frame
+  sequence splitting at End markers (uncounted nesting),
+  verdict summary, CONTRACT three-way diff
+  classification (version skew only with complete
+  oracle provenance).
+- codex_crate_goldens (411): crate goldens deciding
+  cases深化. X9 matrix 16 cells (initiator x paragraph
+  direction x nesting, PDF matched/unmatched, BN
+  plain/in-embedding/after-pop; deciding computed by
+  the transcribed engine, non-deciding cells kept and
+  labelled; isolate initiators RLI/LRI/FSI/PDI
+  registered as not X9-removed), L1 matrix 11 cells
+  (rule2/rule3 WS scans x BN/initiator/PDF interrupters
+  plus visible-ON and direct-separator controls, RTL
+  paragraph form), UCD cell per delta-registry surface,
+  sync_update full 4 alternatives x 5 injections matrix
+  (flush-skipped byte-invisible in every cell, routed
+  to write trace), shortcode intake deciding cases
+  (timing gate, UCD-cannot-register, colon/space alias,
+  duplicate same-emoji idempotent vs other-emoji
+  rejected, absent emoji; synthetic records labelled,
+  no alias invented), coverage proof (3 X9 alternatives
+  + 2 L1 scan sub-rules each with a deciding cell, UCD
+  surfaces complete, sync 20 cells), all deciding cases
+  aggregated with unique ids.
+- codex_golden_interpreter (386): live interpreter本体.
+  Pure state machine over precomputed captures: payload
+  families (levels/bytes/observation/intake) checked
+  against case family, gating (hard-rule deadline,
+  decided_by source, own-binary never oracle,
+  provenance completeness, known-diff cases not
+  decidable), per-family classification reusing round
+  10/11 classifiers (X9/L1 levels, sync byte templates,
+  UCD observation intake with surface derived from case
+  id, intake counts), decide-at-most-once with replay
+  semantics (agreeing replay no-op, disagreeing replay
+  reopens as Resolution_delta), unknown case ids
+  collected not dropped, refusals recorded with reasons,
+  run summary/completeness/cleanliness, replay
+  determinism over stored capture sets.
+- codex_integrator_steps (440): integrator steps语义.
+  (1) url parse参数化 done tui-side: Codex_url_whatwg
+  parse_with/parse_host_with/web_destination_with/
+  osc8_hyperlink_with/trusted_file_destination_with
+  take ~domain_to_ascii; unparameterised names are the
+  subset by construction. Injection record +
+  injection_of_config via Codex_idna_wiring.adapt;
+  invariants for any injected function (empty-host /
+  file:/// preserved, hostile output still passes
+  forbidden-domain post-check, subset equivalence
+  probes). (2) aliases: round-11 proposed aliases +
+  5 round-12 aliases validated as data (uniqueness,
+  Tui_ shape, Codex_tui. target in module list), body11
+  stage insertion order predicate. (3) mini/notty
+  effects: effect program over the round-11 boundary
+  with ococ engine per effect, recording interpreter
+  with scripted stdin/size/clock/approval inputs and
+  failure injection; frames sync-wrapped, history
+  flush unwrapped, OSC 52/9 byte shapes, restore
+  unconditional via guard on injected failure with
+  original failure precedence, trace well-formedness
+  (restore last, frames complete, stdout = trace
+  bytes), startup program from round-11 pipeline.
+  Checklist state per integrator step.
+- codex_precision_corners (310): 精度边角, 18 corners as
+  checkable predicates: frame limiter 8_333_334 ns
+  (rounds up, never exceeds 120 fps; ms model 333_334
+  ns early; due boundary exact; clock step-back not
+  due), 8 KiB destination cap boundary + pre-strip
+  byte counting, port 65535/65536/default-elision/0/
+  leading-zero decimal, IPv4 256.x / 2^32-1 / 2^32,
+  bidi level cap 125 with capped least-odd/even raise
+  (overflow, never wrap), u16 coordinate saturation,
+  max-cells fits 64-bit int, token count and percent
+  truncation (never rounding), heartbeat lifetime
+  boundary (>= expires), sync marker split across
+  chunks, label 63/64 boundary, width sums without
+  u16 wrap.
+
+ococ reuse (header-named, no dune dep per CONTRACT
+section 6): mini/mini_live scrollback+footer+loop,
+tui_notty paint/events/OSC/winsize, tui_input editor/
+grapheme kernel, tui_dialog picker, permission.ml
+hybrid Once/Always/Reject popup, tui_util engine under
+Codex_buffer_depth. Reused in code: Codex_golden_
+registry classifiers/gates/normalisation, Codex_bidi_
+paragraph levels, Codex_bidi_conventions alternatives,
+Codex_ucd_delta registry, Codex_emoji_registration
+intake, Codex_url_whatwg parser/caps, Codex_idna_
+wiring adapt, Codex_root_wiring aliases/effects/
+approval, Codex_frame_sync markers/wrap, Codex_
+terminal limiter. Estimate: 0 lines moved this round.
+
+Remaining long tail (depth, not stub-registered):
+actual captures behind every deciding case (crate
+sources for X9/L1/UCD/shortcode/newer-RGI data,
+sync_update write-trace, oracle pty byte-exact frames
+-- all post-hard-rule by instruction; interpreter,
+comparison and matrices are ready to consume them),
+integrator root edits (inject config domain_to_ascii,
+add aliases/stage, connect mini/notty/permission
+effects to the trace contract), selftest run,
+login/dialogue flows -- deferred by instruction.

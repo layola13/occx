@@ -89,7 +89,12 @@
   codex_golden_registry
   codex_emoji_registration
   codex_idna_wiring
-  codex_root_wiring))
+  codex_root_wiring
+  codex_precomputed_compare
+  codex_crate_goldens
+  codex_golden_interpreter
+  codex_integrator_steps
+  codex_precision_corners))
 
 (executable
  (name codex_tui_selftest)

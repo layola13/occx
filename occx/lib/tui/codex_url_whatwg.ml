@@ -842,7 +842,7 @@ let parse_ipv6 input =
 
 (* ---- host parser ---- *)
 
-let parse_host ~is_special_scheme ~is_file input =
+let parse_host_with ~domain_to_ascii ~is_special_scheme ~is_file input =
   if String.length input > 0 && input.[0] = '[' then begin
     if input.[String.length input - 1] <> ']' then
       Error Invalid_ipv6_address
@@ -968,7 +968,7 @@ let parse_path ~special ~is_file rest =
   flush_segment ~at_end:true;
   List.rev !segments
 
-let parse input =
+let parse_with ~domain_to_ascii input =
   if String.length input > 0x7fffffff then Error Overflow
   else begin
     let input, trim_errors = trim_and_strip input in
@@ -1088,7 +1088,8 @@ let parse input =
               if is_file && port <> None then Error Invalid_port
               else begin
                 match
-                  parse_host ~is_special_scheme:special ~is_file host_input
+                  parse_host_with ~domain_to_ascii ~is_special_scheme:special
+                    ~is_file host_input
                 with
                 | Error e -> Error e
                 | Ok host ->
@@ -1206,6 +1207,26 @@ let parse input =
     end
   end
 
+(* Round 12 integrator step 1 (Codex_idna_wiring): the
+   parser is parameterised over domain_to_ascii so the
+   root can inject config's full UTS #46 implementation
+   through Codex_idna_wiring.adapt.  The unparameterised
+   names keep the round-10 subset semantics exactly:
+   parse = parse_with the subset, by construction, so
+   every existing consumer and golden is unchanged.
+   Injection changes only the domain-to-ASCII step of
+   parse_host_with; percent-decode, strict UTF-8, the
+   empty-host rule, the forbidden-domain post-check and
+   ends-in-a-number IPv4 stay here, in upstream order,
+   for any injected function -- including a hostile one:
+   its output still passes the post-checks, and its
+   Error is propagated verbatim (adapt maps config's
+   unit error to Idna_error; nothing here reclassifies). *)
+let parse_host ~is_special_scheme ~is_file input =
+  parse_host_with ~domain_to_ascii ~is_special_scheme ~is_file input
+
+let parse input = parse_with ~domain_to_ascii input
+
 (* ---- web_destination (terminal_hyperlinks.rs) ---- *)
 
 let max_hyperlink_destination_bytes = 8 * 1024
@@ -1233,11 +1254,11 @@ let sanitized_destination destination =
    returned verbatim; userinfo, IPv4 shorthand
    (http://127.1), hex IPv4 (http://0x7f.1) and
    percent-encoded hosts accept. *)
-let web_destination destination =
+let web_destination_with ~domain_to_ascii destination =
   match sanitized_destination destination with
   | None -> None
   | Some safe ->
-      (match parse safe with
+      (match parse_with ~domain_to_ascii safe with
        | Ok url
          when (url.scheme = "http" || url.scheme = "https")
               && host_str url <> None ->
@@ -1246,11 +1267,17 @@ let web_destination destination =
 
 (* markdown_destination minus the thread-id arm (that
    check lives in thread_links, protocol surface). *)
+let web_destination destination =
+  web_destination_with ~domain_to_ascii destination
+
+let markdown_destination_with ~domain_to_ascii destination =
+  web_destination_with ~domain_to_ascii destination
+
 let markdown_destination destination = web_destination destination
 
 (* osc8_hyperlink: wrap or return the text plain. *)
-let osc8_hyperlink destination text =
-  match web_destination destination with
+let osc8_hyperlink_with ~domain_to_ascii destination text =
+  match web_destination_with ~domain_to_ascii destination with
   | Some safe -> "\x1b]8;;" ^ safe ^ "\x07" ^ text ^ "\x1b]8;;\x07"
   | None -> text
 
@@ -1259,13 +1286,19 @@ let osc8_hyperlink destination text =
    localhost already normalised to empty by the parser;
    a non-empty host is a UNC path on Windows and an
    error on Unix, where codex runs). *)
-let trusted_file_destination destination =
+let osc8_hyperlink destination text =
+  osc8_hyperlink_with ~domain_to_ascii destination text
+
+let trusted_file_destination_with ~domain_to_ascii destination =
   match sanitized_destination destination with
   | None -> None
   | Some safe ->
-      (match parse safe with
+      (match parse_with ~domain_to_ascii safe with
        | Ok url when url.scheme = "file" ->
            (match url.host with
             | Some Empty_host_value -> Some safe
             | _ -> None)
        | _ -> None)
+
+let trusted_file_destination destination =
+  trusted_file_destination_with ~domain_to_ascii destination
