@@ -66,7 +66,12 @@
   codex_shell_snapshot_literals
   codex_snapshot_replay_body
   codex_codec_exec_body
-  codex_git_npm_ps_body)
+  codex_git_npm_ps_body
+  codex_live_spawn_socket_body
+  codex_live_http_sqlite_body
+  codex_live_image_v8_body
+  codex_tree_sitter_table_exec
+  codex_goldens_precision_body)
  (libraries unix)
  (foreign_stubs
   (language c)

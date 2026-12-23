@@ -1,5 +1,106 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Live-body/table-exec/goldens round 15 (2026-12-23,
+transcription only, no network/tests): library 54,153 ->
+57,957 lines .ml (+3,804, five new modules), STUB markers
+stay 0, `dune build -j 2 --build-dir ~/.cache/occx-tools-r15
+occx/lib/tools` OK (TMPDIR redirected, /tmp full). Five new
+modules deepen the registered long tail item by item:
+- codex_live_spawn_socket_body.ml (979): spawn/socket live
+  bodies -- websocket-client connector (TLS modes, nodelay,
+  account binding, connect_with_route order: URL parse ->
+  permit -> cookie-if-absent -> route -> dial -> cookie
+  capture on Ok AND rejected upgrade -> affinity; loopback
+  gate + resolved-address filter; Stream/Sink revocation
+  incl. poll_close Ok-on-dropped), dialer proxy-route
+  dispatch (TransportDefault/Direct/Proxy +/- NO_PROXY,
+  windows 407 explicit retry, https-proxy port preservation,
+  redacted invalid config), Happy Eyeballs executable
+  (family interleave, 250ms stagger, error acceleration,
+  last-error), uds private dir (0700 exact, symlink
+  not-a-dir wording, windows DACL reject), stale-path
+  platform split, InvalidInput canonicalize-retry, windows
+  flush+Shutdown::Write; wait-status decode, group signal
+  escalation, PATH search (EACCES memory), env build/dedup,
+  fd plan; tungstenite frame header encode/decode, masking,
+  control-frame rules, fragmentation reassembly, close
+  codes.
+- codex_live_http_sqlite_body.ml (936): HTTP/SQLite live
+  bodies -- outbound_proxy full resolution (policy/route,
+  per-scheme env order incl. wss HTTPS>HTTP>ALL, ws->http
+  resolution rewrite, origin parse, system-decision cache
+  60s/5s TTL + 256 cap + earliest-expiry eviction + SHA-256
+  domain-prefixed key + single-flight/try_lock, factory
+  reuse-key + macOS partial-override rule, builder action,
+  NO_PROXY wildcard matching, PAC proxy-list parse incl.
+  socks unsupported/key=value), Retry-After/status/body-cap
+  edges; goals SQLite statement bodies (column order, SQL
+  shapes + bind order for get/snapshot+deferral tx/replace/
+  complete-only insert/four update shapes + CASE transition
+  executable/pause-usage-limit/delete/accounting filters +
+  binds, rows_affected->None, busy-retry write paths).
+- codex_live_image_v8_body.ml (779): image/V8 live bodies --
+  Triangle resize executable (support scaling, span weights
+  normalized after clip, separable H-then-V u8-rounded, no
+  alpha premultiplication), fit dimensions, EXIF orientation
+  1-8 pixel transforms, PNG five filters + Paeth + MSAD
+  adaptive choice, JPEG IJG quality scaling + quant tables,
+  alpha drop; V8 value body (JS value model, ToString,
+  JSON.stringify drop/null/throw rules, serialize_output_
+  text, v8_value_to_json termination/undefined/reserved-key
+  guard, error-text stack/exit rules, throw guard),
+  image/audio/content helper normalization executable
+  (scheme gates, detail validation, MCP mimeType alias,
+  25ms audio omission, encrypted refusal), promise/
+  microtask/timer ordering.
+- codex_tree_sitter_table_exec.ml (671): tree-sitter table
+  execution -- GLR version graph (fork per action, condense
+  by state+position, error-cost/dynamic-precedence/node-
+  count comparison, cap, reduce-chain driving over tokens),
+  error-cost charging, InputEdit reuse decisions + subtree
+  shift + changed ranges coalescing, query cursor (node/
+  alternation/quantifier/anchor matching, #eq?/#match?/
+  #any-of? predicates, byte-range prune, match limit),
+  bash scanner state serialize/deserialize, node navigation
+  + tree cursor + byte<->point. Table DATA still not
+  vendored/fetchable under hard rule; extractor + landing
+  checklist from round 8 unchanged.
+- codex_goldens_precision_body.ml (439): crate goldens +
+  precision -- insta Settings as codex uses them
+  (clone_current, snapshots path, prepend off, explicit
+  names, bind stack), INSTA_UPDATE modes + CI/force-pass
+  effective mode + assertion decision table, pending
+  accept/reject, assertion-kind rendering (JSON pretty +
+  sort_maps), filter/redaction order (codex registers
+  none), guardian path normalization, exact inventory
+  (suite 241/world_state 15/unified_exec 4/guardian 3/
+  session 1, unified+guardian names verbatim), filename
+  grammar, precision edges (serde_json escaping, float
+  render classes, f64 exact-integer limit, saturating vs
+  checked, Duration Debug, percent clamp).
+  ococ reuse: Codex_host_wiring/Codex_live_effect_exec/
+  Codex_pty_edges, Codex_plugin_bundle sha256, Codex_goals
+  store, Codex_live_goals_pool busy retry, Codex_image_
+  decision/Codex_live_image_codec/Codex_code_mode_v8,
+  Codex_tree_sitter{,_grammar,_lr}, Codex_crate_goldens/
+  Codex_codec_exec_body/Codex_precomputed_compare,
+  Codex_json reused unchanged; ococ websocket/http_engine/
+  ai_http_runtime/sqlite_store/image_resize/codemode_exec
+  opencode shapes not reused; no credential-shaped
+  constants (cookie/proxy handling is presence/redaction
+  only).
+
+Registered long tail after round 15: actual effect wiring
+by integrator/session lines (real spawn/bind/connect/DNS,
+reqwest-equivalent HTTP, sqlx driver, image crate codec,
+rusty_v8 isolate) against the transcribed bodies;
+tree-sitter table data extraction + node-types byte-verify
+(grammar crates not vendored, no-network rule); byte-verify
+execution post-hard-rule (goldens registry + settings +
+compare ready); deflate encoder match-choice parity with
+miniz level 6; ryu shortest-float reimplementation if the
+verify pass shows drift (classification transcribed).
+
 Snapshot/codec/git-npm/ps-oracle round 14 (2026-12-23,
 transcription only, no network/tests): library 48,667 ->
 54,153 lines .ml (+5,486, five new modules), STUB markers
