@@ -12,7 +12,9 @@
      history.append: no model restores the draft (normal,
      shell, queue, blank-Enter promotion) and records nothing
    - /secret never lands in prompt history
-   - mentionless agent/skill/file parts survive composer edits
+   - mentionless file parts survive composer edits (agent/skill
+     do not: par466, syncExtmarksWithPromptParts rebuilds those
+     lists from extmarks alone)
    - decodeFileURL follows WHATWG URL: LOCALHOST is local,
      backslashes separate, dot segments fold, tabs/newlines go *)
 
@@ -146,7 +148,7 @@ let () =
   let state, _action = Tui_app.step_input state Tui_input.Enter in
   check "secret not in history" (state.input.history = []);
 
-  (* --- mentionless parts survive edits --- *)
+  (* --- mentionless file survives edits; agent does not --- *)
   let input = Tui_input.of_text "hello world" in
   let input =
     {
@@ -178,8 +180,8 @@ let () =
     }
   in
   let input = Tui_input.delete_range input 0 11 in
-  check "mentionless agent survives delete-all"
-    (List.length input.mentions = 1);
+  check "mentionless agent drops on delete-all (par466)"
+    (input.mentions = []);
   check "mentionless file survives delete-all"
     (List.length input.files = 1);
 

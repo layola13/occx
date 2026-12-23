@@ -416,24 +416,35 @@ let adjust_range a b len (start, stop) =
     Some (start + shift, stop + shift)
   else None
 
+(* syncExtmarksWithPromptParts (onContentChange) rebuilds the
+   agents/skills/pasted lists from extmarks alone, and
+   restoreExtmarksFromPrompt only marks a part whose mention
+   text is non-empty -- so a mentionless (or empty-text)
+   agent/skill and an empty-label pasted part, restored from
+   history/the stash/a projected prompt, survive a submit made
+   without editing but drop on the first content edit, wherever
+   it lands. Files are the exception:
+   preserveMentionlessPromptAttachments keeps a mentionless
+   attachment in place through any edit. *)
+let sync_keeps_mention (m : mention) =
+  not (m.text = "" && (m.kind = Agent || m.kind = Skill))
+
 let adjust_chips state a b len =
   let pasted =
     List.filter_map
       (fun (p : pasted) ->
-        match adjust_range a b len (p.start, p.stop) with
-        | Some (start, stop) -> Some { p with start; stop }
-        | None -> None)
+        if p.label = "" then None
+        else
+          match adjust_range a b len (p.start, p.stop) with
+          | Some (start, stop) -> Some { p with start; stop }
+          | None -> None)
       state.pasted
   in
-  (* A mentionless agent/skill (empty mention text) and a
-     mentionless attachment (empty label) carry no extmark:
-     syncExtmarksWithPromptParts keeps them through any edit
-     (attachment.ts preserveMentionlessPromptAttachments), so an
-     edit spanning their placeholder range never drops them. *)
   let mentions =
     List.filter_map
       (fun (m : mention) ->
-        if m.text = "" then Some m
+        if not (sync_keeps_mention m) then None
+        else if m.text = "" then Some m
         else
           match adjust_range a b len (m.start, m.stop) with
           | Some (start, stop) -> Some { m with start; stop }
@@ -2632,8 +2643,17 @@ let step state key =
                   state with
                   text = snap.snap_text;
                   cursor = snap.snap_cursor;
-                  pasted = snap.snap_pasted;
-                  mentions = snap.snap_mentions;
+                  (* undo/redo fire onContentChange too: the sync
+                     rebuilds from extmarks, so a mentionless
+                     agent/skill or empty-label pasted part the
+                     edit dropped does not come back with the
+                     text; mentionless files ride along *)
+                  pasted =
+                    List.filter
+                      (fun (p : pasted) -> p.label <> "")
+                      snap.snap_pasted;
+                  mentions =
+                    List.filter sync_keeps_mention snap.snap_mentions;
                   files = snap.snap_files;
                   anchor = None;
                   undo;
@@ -2650,8 +2670,17 @@ let step state key =
                   state with
                   text = snap.snap_text;
                   cursor = snap.snap_cursor;
-                  pasted = snap.snap_pasted;
-                  mentions = snap.snap_mentions;
+                  (* undo/redo fire onContentChange too: the sync
+                     rebuilds from extmarks, so a mentionless
+                     agent/skill or empty-label pasted part the
+                     edit dropped does not come back with the
+                     text; mentionless files ride along *)
+                  pasted =
+                    List.filter
+                      (fun (p : pasted) -> p.label <> "")
+                      snap.snap_pasted;
+                  mentions =
+                    List.filter sync_keeps_mention snap.snap_mentions;
                   files = snap.snap_files;
                   anchor = None;
                   redo;
