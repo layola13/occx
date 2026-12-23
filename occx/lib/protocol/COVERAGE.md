@@ -806,3 +806,123 @@ fresh_start returns (runtime_db_backup list, string) result
 returns [] on invalid UTF-8 (split_lines_result carries the
 error); compress_rollout_file on an existing .zst returns it
 unchanged instead of overwriting.
+
+## Round 6 (T2 protocol, 2026-12-23; transcription only, hard rule)
+
+Protocol library 34,200 -> 37,931 lines .ml (+3,731: new
+codex_zstd_entropy.ml 1,967 + codex_rollout_typed.ml 1,764; dune
+module list +2). `dune build -j 2 occx/lib/protocol` OK incl.
+selfcheck executable (compile sanity only; not run, no network,
+no debugging). STUB markers in new modules: 0. Only
+occx/lib/protocol/ touched; no commit/push.
+
+Task areas cleared:
+- [x] rollout/src/compression.rs + compression/{read_diagnostics,
+  read_metrics,blocking_reader}.rs + seekable_reader.rs (zstd
+  crate 0.13 / RFC 8878 entropy layer) -> codex_zstd_entropy:
+  forward/reverse bitstreams (sentinel), FSE normalized-count
+  header parse/write (accuracy log 4-bit stored-5, threshold
+  variable-length counts, zero repeat flags, remaining=1 stop,
+  per-table accuracy-log caps LL/ML 9, OF 8, Huffman weights 6),
+  FSE decode-table build (low-probability tail, step spread,
+  rank/nbBits/base), FSE state init/peek/decode/update, FSE
+  sequence encode as decode-table inverse (last symbol by peek,
+  no transition bits), frequency normalization to a valid
+  distribution (low-probability -1 cells, largest remainder;
+  encoder choice, not libzstd rounding), Huffman weights
+  (direct nibbles and FSE-compressed two-state interleaved,
+  implied last weight via weight_total/table_log recovery,
+  Kraft power-of-two check), Huffman code assignment by
+  increasing weight/symbol order over consecutive decode slots,
+  length-limited weights from frequencies (package-merge),
+  1X1 and 4X1 stream decode/encode (jump table, segment
+  rounding), literals section header (raw/RLE/compressed/
+  treeless, all size formats) + literals decode carrying the
+  Huffman table forward, sequences section header (count forms,
+  modes byte reserved-bit rejection) + table resolution in
+  LL/OF/ML order (RLE/FSE/repeat; LL predefined distribution
+  accuracy log 6 transcribed), literal-length code base/extra
+  table 0..35 and inverse, offset value/repeat-offset semantics
+  (values 1..3 by literal-length-zero table, rotation, initial
+  1/4/8), sequence execution against dictionary prefix with
+  overlapping match copy and offset bound, dictionary format
+  (magic 0xEC30A437, ID, entropy tables in Huffman/offset/
+  match-length/literal-length order, three LE32 repeat offsets
+  bounded by content, raw-content dictionary, frame dictionary
+  ID satisfaction), frame/block precision (window descriptor
+  exponent/mantissa, window log 10..31, block maximum
+  min(window,128KiB), FCS field widths and 2-byte +256 bias,
+  dictionary-ID field widths, skippable magic range), XXH64
+  full implementation + frame checksum low-32 verify with
+  libzstd error wording.
+- [x] history/src/rollout_payload.rs + lib.rs
+  (CodexHarnessMetadata, ResponseItemEnvelope, GuardianMcpHandoff,
+  RealtimeHandoff/SessionInputMetadata, ImageReplaySource) +
+  retained_context.rs/retained_source.rs/sender_user_messages.rs/
+  guardian_history.rs (strict forms) -> codex_rollout_typed:
+  strict serde helpers (missing/duplicate field, invalid type,
+  u64/i64/f64/u8 ranges, BTreeMap sorted last-wins, BTreeSet
+  sorted dedup), CodexHarnessMetadata all 30 wire fields in
+  declaration order with skip rules (serde(skip) fields ignored,
+  client_authored always serializes, fallback_token_limit_override
+  rename), confirmed_delivery/mark_retained_sources_incomplete,
+  RetainedContext checkpoint strict defaults (verified_answers +
+  incomplete required, user_messages_incomplete default true,
+  Ordered flattening, message_retention flattened policy),
+  RetainedContextEvent strict variants, CompactedItem assembled
+  typed (ItemPayload id_allocation strip/reattach only beside an
+  id, replacement-history metadata parallel-list presence and
+  length errors verbatim, guardian-history typed envelopes,
+  retained context, MCP origins, legacy numeric window_id ->
+  window_number get-or-insert, compaction_response_id /
+  latest_token_usage_record always serialize), RolloutItemWire
+  strict encode/decode all 13 classes (unknown-variant wording
+  with variant list, payload required, metadata only on
+  response_item, delivered-assistant-message rewrite both
+  directions, rejected-audio injection only into failed
+  TurnComplete with "audio rejection requires a failed turn",
+  extraction only for TurnComplete, turn_context compatibility
+  sandbox_policy/file_system_sandbox_policy appending).
+- [x] protocol/src/security_risk.rs (scores BTreeMap, call_id,
+  opaque action Value, sampled_at RFC3339 validation),
+  protocol/src/realtime.rs strict RealtimeItem (required fields,
+  flattened content variants, enum spellings), protocol/src/mcp.rs
+  McpResourceOriginCheckpoint + McpResourceOrigin typed.
+
+Reuse (iron rule): ococ has no zstd/FSE/Huffman code (bulk decode
+stays with the system zstd CLI child in Codex_rollout_fs, the
+ococ sqlite_store engine pattern); typed payloads reuse
+Codex_history/Codex_event_payloads/Codex_models shapes unchanged
+(retained source, sender messages, guardian omissions, resume
+metadata, realtime content, response items). No dune dependency
+on the ococ library; module headers note upstream paths and why.
+
+Remaining long tail (honest list):
+- Predefined match-length and offset FSE distributions and the
+  match-length code base/extra-bits table are NOT transcribed
+  (not derivable from the codex tree; the zstd crate delegates to
+  libzstd). Mode_predefined for ML/OF therefore errors explicitly
+  in sequences_parse_tables; LL predefined is transcribed.
+  Sequence FSE bitstream initial-state/extra-bit reading order
+  and full compressed-block decode wiring remain with the CLI
+  child; sequence execution takes decoded triples.
+- FSE-compressed Huffman weight stream termination follows the
+  pair-decode loop; a tail of zero-bit FSE transitions after the
+  last nonzero bit is not distinguished. Dictionary training
+  (COVER) is libzstd surface codex never calls; not transcribed.
+  FSE/Huffman encoder output is spec-valid, not byte-identical
+  to libzstd's encoder choices.
+- Rollout envelope layer (Codex_rollout) still preserves
+  security_risk/retained/realtime/compacted subfields raw for
+  unknown-future tolerance; codex_rollout_typed is the strict
+  layer integrators call. Resume metadata decode still goes
+  through the lenient Codex_history codec. Inter-agent
+  id_allocation is parsed and dropped when the communication id
+  is absent, but not reattached to the string id representation.
+- Prior long tail unchanged: permissions Windows/glob +
+  enforcement projection, compression true async concurrency,
+  IDNA UTS46 tables, Retry-After RFC850/asctime, redact Unicode
+  word table, SQLite execution_time/quick-check interrupt,
+  Op CodexResult string wording.
+None verified beyond compile sanity (hard rule until
+2026-12-24 07:36 CST).

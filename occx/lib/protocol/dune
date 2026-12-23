@@ -18,7 +18,9 @@
   codex_state_migrations
   codex_state_db
   codex_protocol_extra
-  codex_protocol_semantics))
+  codex_protocol_semantics
+  codex_zstd_entropy
+  codex_rollout_typed))
 
 (executable
  (name codex_protocol_selfcheck)
