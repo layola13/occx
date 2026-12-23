@@ -1,5 +1,81 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Host-wiring body round 10 (2026-12-23, transcription only, no
+network/tests): library 38,253 -> 39,810 lines .ml (+1,557:
+new module 1,553 + Gif fix net +4), STUB markers stay 0,
+`dune build -j 2 occx/lib/tools` OK. Gif fix:
+codex_image_decision can_preserve_source_bytes no longer
+includes Gif (upstream utils/image/src/lib.rs preserves only
+Png/Jpeg/WebP; non-animated GIF docs note) -- Gif legacy
+sources now re-encode to Png, closing the round-9 flag.
+One new module transcribes the host wiring bodies beneath
+round 9's live objects (plans/sequences/state machines over
+injected results; nothing spawned/opened/connected/run):
+- codex_host_wiring.ml (1,553): (1) process spawn body --
+  child_command defaults (env_clear/kill_on_drop/piped/
+  CREATE_NO_WINDOW), saw_nul validation, preserve/inherit fd
+  rules, native-vs-Tokio gate per platform, posix_spawn
+  file actions/attrs (addchdir, dup2 0/1/2, addinherit_np,
+  SETPGROUP/SETSID 0x0400, SIGPIPE sigdefault, macOS
+  CLOEXEC_DEFAULT), manual child-PATH search (default
+  /usr/bin:/bin, PATH_MAX, continue-errno sets), Compatible
+  fallback classification (ENOEXEC/search/NewSession
+  EINVAL|EPERM), pre_exec hook order, process-group/pidfd
+  termination, NativeChild wait/kill/drop + shared reaper
+  (batch 64, 10ms), fs-helper + rmcp stdio spawn call sites.
+  (2) sockets -- axum listener bind/announce/routes/readyz/
+  Origin 403, upgrade order (auth, 64 noise permits/503,
+  256KiB caps, x-request-id echo), noise 20s auth race,
+  JsonRpcConnection stdio (64MiB+1 read limit, 8KiB client
+  request cap, flush-per-line) + websocket frame mapping/
+  30s keepalive, stdio child supervisor (2s grace, taskkill
+  /T /F), parent_socket unix auth (0700 dir, peer_cred).
+  (3) HTTP -- reqwest builder step order (proxy/unix-socket/
+  pool-idle/h2/TLS backends/root cert/identity https_only/
+  redirect/connect-timeout/cookies), mcp_redirect_policy
+  Stop conditions, oauth same-origin replay + 10 cap,
+  30s/120s adapter timeouts. (4) SQLite driver -- sqlx
+  options per pool variant (rw/memory/ro/legacy), connect_
+  once pool shapes (5s/5 vs 60s/2/120s), after_connect
+  journal/EXTRA + first-init-error channel, one-time init
+  PRAGMA sequence (empty check, fresh-WAL NORMAL,
+  auto_vacuum INCREMENTAL/FULL, journal adopt, synchronous
+  match, return_to_pool, close-on-error), open order
+  (NFS probe, migration lock, quick_check 100ms, corruption
+  backup/rebuild), busy_retry (100/200ms, codes
+  5/261/517/773, BEGIN IMMEDIATE, decode-before-commit).
+  (5) image codec body -- legacy stage order, ICC RGB
+  signature filter bytes 16..20, encode steps/qualities,
+  format_to_mime default png, sanitizer stage order
+  (pixel cap pre-decode, catch_unwind wording, alpha drop,
+  Fast/Adaptive, q90), resize bodies, header dimensions.
+  (6) V8 host -- OnceLock JIT-mode init + conflict wording,
+  ICU 78, sort-bug flags, --jitless, platform(0,false),
+  spawn_runtime channels/supervised thread/panic wording,
+  isolate lifecycle (default CreateParams, no heap limits,
+  handle-first, dynamic-import callback, slot ids from 1),
+  command loop (Pending/control gating, microtask
+  checkpoint per command), exit-suppressed result,
+  terminate paths.
+  ococ reuse: codex_exec.ml forkpty engine (ococ) already
+  carries real execution; Codex_image_decision format/
+  preserve reused unchanged; ococ sqlite_store (sqlite3 CLI),
+  image_resize (ffmpeg), http_engine/websocket (opencode
+  shapes) not reused.
+
+Registered long tail after round 10: actual effect wiring by
+integrator/session lines (posix_spawn/fork exec, socket
+bind/accept, reqwest-equivalent HTTP, sqlx-equivalent SQLite
+driver, image crate codec, rusty_v8 isolate) against the
+transcribed bodies; tar/gzip codec + FS effects, git/npm
+process execution, bundle HTTP + signature verification,
+manifest full parse/resolve, command_migration rendering,
+remote catalog fetch, reconcile async orchestration, windows
+dangerous RULE predicates (sandbox line), powershell_parser.ps1
+test oracle, shell_snapshot literal walk body, tree-sitter
+table data extraction post-hard-rule; precision byte-verify
+vs upstream post-hard-rule.
+
 Tree-sitter LR-table round 8 (2026-12-23, transcription only, no
 network/tests): library 33,464 -> 35,400 lines .ml (+1,936, all
 handwritten; generated table data +0 -- see below), STUB markers
@@ -611,5 +687,5 @@ Remaining long tail: actual host wiring of these objects
 (process spawn, sockets, HTTP, SQLite driver, image codec,
 V8) by the integrator/session lines; precision byte-verify
 vs upstream post-hard-rule. Note: codex_image_decision
-can_preserve_source_bytes includes Gif; upstream lib.rs
-preserves only Png/Jpeg/WebP — flagged, not changed this round.
+can_preserve_source_bytes included Gif vs upstream
+Png/Jpeg/WebP only — flagged round 9, fixed round 10.

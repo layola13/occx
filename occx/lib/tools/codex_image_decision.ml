@@ -210,10 +210,14 @@ let display_dimensions orientation (width, height) =
 
 (* ---- preserve / encode decisions ---- *)
 
-(* can_preserve_source_bytes: only safe pass-through formats. *)
+(* can_preserve_source_bytes (utils/image/src/lib.rs): preserve
+   byte-for-byte only for formats safely passed through; public
+   API docs call out non-animated GIF support only, so Gif is
+   NOT preserved (round 10 fix: earlier transcription wrongly
+   included Gif; a Gif source re-encodes to Png). *)
 let can_preserve_source_bytes = function
-  | Png | Jpeg | Gif | Webp -> true
-  | Bmp | Other_format _ -> false
+  | Png | Jpeg | Webp -> true
+  | Gif | Bmp | Other_format _ -> false
 
 (* encode_image target: jpeg stays jpeg, webp stays webp,
    everything else png. JPEG quality 85 legacy / 90 sanitizer;

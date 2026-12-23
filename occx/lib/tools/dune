@@ -51,7 +51,8 @@
   codex_live_goals_pool
   codex_live_exec_server
   codex_live_image_codec
-  codex_live_apply_patch_fs)
+  codex_live_apply_patch_fs
+  codex_host_wiring)
  (libraries unix)
  (foreign_stubs
   (language c)
