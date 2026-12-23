@@ -1310,9 +1310,21 @@ let titlecase s =
     s;
   Buffer.contents buf
 
-(* JS Number.prototype.toFixed(1): an exact tie rounds away from
-   zero ((1.25).toFixed(1) = "1.3"), where printf %.1f rounds to
-   even ("1.2"). Non-ties keep printf's exact-binary rounding. *)
+(* JS Number.prototype.toFixed(1): rounds the exact binary value
+   to one fraction digit, an exact tie away from zero
+   ((1.25).toFixed(1) = "1.3"), where printf %.1f rounds to even
+   ("1.2"). Detecting the tie by scaling in double is wrong: the
+   product abs num *. 10. itself rounds to an exact .5 for many
+   non-tie doubles ending in decimal 5 (0.05 is above its tie,
+   2.05 below, both scale to an exact .5), which bumped printf's
+   already-correct digit a second time ("0.2" / "2.1", and
+   locale_number 1050 printed "1.2K" for "1.1K"). Below 2^52 the
+   scaled rounding is exact Int64 arithmetic on the mantissa
+   (m * 10 fits Int64, shifted by the exponent with a
+   half-expand remainder, as in Tui_message.locale_int); at and
+   above 2^52 the value is already an integer and %.1f prints
+   its exact digits. The sign is num < 0 alone, so -0 prints
+   "0.0" while a negative rounding to zero prints "-0.0". *)
 let js_to_fixed_1 num =
   (* JS toFixed: NaN/Infinity keep their names, and |num| >= 1e21
      falls back to Number::toString (exponential), not %f digits *)
@@ -1321,21 +1333,35 @@ let js_to_fixed_1 num =
   else if num = Float.neg_infinity then "-Infinity"
   else if abs_float num >= 1e21 then Json.js_number_text num
   else
-  let text = Printf.sprintf "%.1f" num in
-  let scaled = abs_float num *. 10. in
-  (* printf already rounded an odd-digit tie up to even, which is
-     what JS does; only an even-digit tie was rounded down *)
-  if
-    scaled -. floor scaled = 0.5
-    && int_of_float (mod_float (floor scaled) 10.) mod 2 = 0
-  then
-    let len = String.length text in
-    let last = text.[len - 1] in
-    if last >= '0' && last < '9' then
-      String.sub text 0 (len - 1)
-      ^ String.make 1 (Char.chr (Char.code last + 1))
-    else text
-  else text
+    let magnitude = abs_float num in
+    if magnitude >= 4503599627370496. (* 2^52 *) then
+      Printf.sprintf "%.1f" num
+    else
+      let scaled =
+        if magnitude = 0. then 0L
+        else
+          let mantissa, exponent = Float.frexp magnitude in
+          let scaled_mantissa =
+            Int64.mul
+              (Int64.of_float (mantissa *. 9007199254740992.))
+              10L
+          in
+          let shift = 53 - exponent in
+          if shift >= 64 then 0L
+          else
+            let quotient =
+              Int64.shift_right_logical scaled_mantissa shift
+            in
+            let remainder =
+              Int64.sub scaled_mantissa
+                (Int64.shift_left quotient shift)
+            in
+            let half = Int64.shift_left 1L (shift - 1) in
+            if remainder >= half then Int64.succ quotient else quotient
+      in
+      Printf.sprintf "%s%Ld.%Ld"
+        (if num < 0. then "-" else "")
+        (Int64.div scaled 10L) (Int64.rem scaled 10L)
 
 (* util/locale.ts number: below 1000 it is num.toString() verbatim
    (fractions, small exponentials, negative magnitudes and NaN

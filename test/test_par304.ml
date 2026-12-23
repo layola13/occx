@@ -185,7 +185,9 @@ let () =
   check "empty identity hides add account"
     (not (Connect.adding_account [ integration ] choices));
 
-  (* --- error details: empty fields omitted --- *)
+  (* --- error details: empty fields stand (par523: the Rust
+     dialogs/error_details.rs Option reading supersedes the
+     TS falsy omission pinned here originally) --- *)
   let details : Tui_screens.error_details =
     {
       error_title = "MCP server: x";
@@ -195,13 +197,13 @@ let () =
       diagnostic_ref = Some "";
     }
   in
-  check "error details text omits empty context/ref"
-    (Tui_screens.error_details_text details = "MCP server: x\nError: boom");
-  check "error details prompt omits empty ref"
-    (not
-       (String.split_on_char '\n' (Tui_screens.error_details_prompt details)
-        |> List.exists (fun line ->
-               String.length line >= 4 && String.sub line 0 4 = "Find")));
+  check "error details text keeps empty context/ref"
+    (Tui_screens.error_details_text details
+     = "MCP server: x\n\nError: boom\nReference: ");
+  check "error details prompt keeps empty ref"
+    (String.split_on_char '\n' (Tui_screens.error_details_prompt details)
+     |> List.exists (fun line ->
+            String.length line >= 4 && String.sub line 0 4 = "Find"));
 
   (* --- LinkRows --- *)
   let url = "https://example.com/" ^ String.make 80 'a' in
