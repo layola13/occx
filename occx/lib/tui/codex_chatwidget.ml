@@ -1,0 +1,260 @@
+(* ChatWidget core state + turn lifecycle transitions.
+   Upstream: codex-rs/tui/src/chatwidget.rs (ChatWidget
+   fields: bottom_pane, transcript, current_collaboration_mode
+   + active mask, turn_lifecycle, input_queue, interrupts,
+   reasoning_buffer, status_state, thread_id/name,
+   active_side_conversation, raw_output_mode, placeholders)
+   + chatwidget/{input_flow,input_queue,interrupts,
+   turn_lifecycle,streaming,slash_dispatch}.rs.
+   First pass: the OCCX-020 minimal closed loop — submit /
+   queue / interrupt / streaming cells / approval overlay /
+   ctrl-c & esc semantics. Everything else is a named STUB.
+   ococ reuse: lib/mini_live.ml + mini_service.ml session
+   loop shapes; lib/tui_live.ml footer/status.
+   STUB: pickers (model/permissions/resume/theme), plan
+   mode mask details, multi-agent, voice, pets, realtime —
+   chatwidget/*.rs. *)
+
+type collaboration_mode = Default | Plan
+
+type turn_state =
+  | Idle
+  | Running (* task in progress, streaming *)
+  | Interrupting (* interrupt requested, awaiting turn end *)
+
+type queued_message = {
+  text : string;
+  action : Codex_composer.queued_action;
+}
+
+type t = {
+  composer : Codex_composer.t;
+  transcript : Codex_history_cell.transcript;
+  turn : turn_state;
+  input_queue : queued_message list;
+  collaboration_mode : collaboration_mode;
+  raw_output_mode : bool;
+  active_side_conversation : bool;
+  thread_id : string option;
+  thread_name : string option;
+  model : string option;
+  reasoning_buffer : string;
+  approval : Codex_approval.t;
+  footer_mode : Codex_status.footer_mode;
+  (* double-press quit arming (ctrl-c/ctrl-d): first press
+     clears draft / shows reminder, second quits *)
+  quit_armed : bool;
+  esc_armed : bool;
+  status_line_items : string list;
+}
+
+let create () =
+  {
+    composer = Codex_composer.create ();
+    transcript = Codex_history_cell.empty_transcript;
+    turn = Idle;
+    input_queue = [];
+    collaboration_mode = Default;
+    raw_output_mode = false;
+    active_side_conversation = false;
+    thread_id = None;
+    thread_name = None;
+    model = None;
+    reasoning_buffer = "";
+    approval = Codex_approval.empty;
+    footer_mode = Codex_status.Composer_empty;
+    quit_armed = false;
+    esc_armed = false;
+    status_line_items = Codex_status_items.default_ids;
+  }
+
+let is_task_running t = t.turn = Running
+
+(* Effects the app layer must perform (Op/AppEvent upstream). *)
+type effect =
+  | Start_turn of string
+  | Queue_message of queued_message
+  | Interrupt_turn
+  | Dispatch_slash of Codex_slash.command * string
+  | Run_shell of string
+  | Quit
+  | Approval_decided of Codex_approval.request * Codex_approval.decision
+  | Redraw
+
+let sync_composer t =
+  {
+    t with
+    composer =
+      {
+        t.composer with
+        is_task_running = is_task_running t;
+        queue_submissions = is_task_running t;
+      };
+  }
+
+(* Submit path: idle -> start turn + user cell; running ->
+   queue (Tab semantics / during-task Queue commands);
+   slash dispatch honours during_task: Disable commands are
+   rejected while running, Queue commands enqueue. *)
+let handle_input_result t result =
+  match result with
+  | Codex_composer.None_ | Codex_composer.Parent_owned_input_blocked ->
+      (t, [])
+  | Codex_composer.Submitted text ->
+      if is_task_running t then
+        let q = { text; action = Codex_composer.Plain } in
+        ({ t with input_queue = t.input_queue @ [ q ] }, [ Queue_message q ])
+      else
+        ( {
+            t with
+            turn = Running;
+            transcript =
+              Codex_history_cell.commit t.transcript
+                (Codex_history_cell.User { message = text; image_count = 0 });
+          }
+          |> sync_composer,
+          [ Start_turn text ] )
+  | Codex_composer.Queued (text, action) ->
+      let q = { text; action } in
+      ({ t with input_queue = t.input_queue @ [ q ] }, [ Queue_message q ])
+  | Codex_composer.Command c -> (
+      match (is_task_running t, c.Codex_slash.during_task) with
+      | true, Codex_slash.Disable -> (t, [ Redraw ])
+      | true, Codex_slash.Queue ->
+          let q =
+            { text = "/" ^ c.command; action = Codex_composer.Parse_slash }
+          in
+          ({ t with input_queue = t.input_queue @ [ q ] },
+           [ Queue_message q ])
+      | _ -> (t, [ Dispatch_slash (c, "") ]))
+  | Codex_composer.Command_with_args (c, args) -> (
+      match (is_task_running t, c.Codex_slash.during_task) with
+      | true, Codex_slash.Disable -> (t, [ Redraw ])
+      | true, Codex_slash.Queue ->
+          let q =
+            {
+              text = "/" ^ c.command ^ " " ^ args;
+              action = Codex_composer.Parse_slash;
+            }
+          in
+          ({ t with input_queue = t.input_queue @ [ q ] },
+           [ Queue_message q ])
+      | _ -> (t, [ Dispatch_slash (c, args) ]))
+
+(* Turn completion: finalize streaming cell, drain one queued
+   message into the next turn. *)
+let on_turn_complete t =
+  let t =
+    {
+      t with
+      turn = Idle;
+      transcript = Codex_history_cell.finalize_stream t.transcript;
+      reasoning_buffer = "";
+    }
+  in
+  match t.input_queue with
+  | [] -> (sync_composer t, [])
+  | q :: rest ->
+      ( {
+          t with
+          turn = Running;
+          input_queue = rest;
+          transcript =
+            Codex_history_cell.commit t.transcript
+              (Codex_history_cell.User
+                 { message = q.text; image_count = 0 });
+        }
+        |> sync_composer,
+        [ Start_turn q.text ] )
+
+let on_agent_delta t delta =
+  {
+    t with
+    transcript = Codex_history_cell.stream_delta t.transcript delta;
+  }
+
+let on_reasoning_delta t delta =
+  { t with reasoning_buffer = t.reasoning_buffer ^ delta }
+
+(* Interrupt (Esc while running, chat.interrupt_turn):
+   Running -> Interrupting; completion then lands in
+   on_turn_interrupted which commits the notice cell. *)
+let request_interrupt t =
+  match t.turn with
+  | Running -> ({ t with turn = Interrupting }, [ Interrupt_turn ])
+  | Idle | Interrupting -> (t, [])
+
+let on_turn_interrupted t =
+  let t =
+    {
+      t with
+      turn = Idle;
+      transcript =
+        Codex_history_cell.commit
+          (Codex_history_cell.discard_stream t.transcript)
+          (Codex_history_cell.Interruption_notice None);
+      reasoning_buffer = "";
+    }
+  in
+  (sync_composer t, [])
+
+(* Ctrl+C: approval overlay first (bottom pane routing),
+   then clear non-empty draft, then arm quit; second press
+   quits. While running, first press interrupts upstream
+   in some paths — first pass: interrupt takes precedence
+   over quit-arming. *)
+let handle_ctrl_c t =
+  if Codex_approval.is_active t.approval then (t, [])
+  else if is_task_running t then request_interrupt t
+  else if not (Codex_composer.is_empty t.composer) then
+    let composer, _ = Codex_composer.clear_for_ctrl_c t.composer in
+    ({ t with composer; quit_armed = false }, [ Redraw ])
+  else if t.quit_armed then (t, [ Quit ])
+  else
+    ( {
+        t with
+        quit_armed = true;
+        footer_mode = Codex_status.Quit_shortcut_reminder;
+      },
+      [ Redraw ] )
+
+(* Esc: interrupt while running; idle first press arms
+   backtrack hint, second edits previous message (STUB:
+   app_backtrack restore — upstream app_backtrack.rs). *)
+let handle_esc t =
+  if is_task_running t then request_interrupt t
+  else if t.esc_armed then ({ t with esc_armed = false }, [ Redraw ])
+  else
+    ( { t with esc_armed = true; footer_mode = Codex_status.Esc_hint },
+      [ Redraw ] )
+
+let handle_key t (ev : Codex_key.event) =
+  let open Codex_key in
+  if Codex_approval.is_active t.approval then
+    match Codex_approval.handle_key t.approval ev with
+    | Codex_approval.Decided (req, decision, approval) ->
+        ({ t with approval }, [ Approval_decided (req, decision) ])
+    | Codex_approval.Moved approval -> ({ t with approval }, [ Redraw ])
+    | Codex_approval.Ignored approval -> ({ t with approval }, [])
+  else if ev = with_ctrl (Char 'c') || ev = with_ctrl (Char 'd') then
+    handle_ctrl_c t
+  else if action_pressed "chat" "interrupt_turn" ev then handle_esc t
+  else if ev.code = Back_tab then
+    (* shift-tab cycles collaboration mode *)
+    let collaboration_mode =
+      match t.collaboration_mode with Default -> Plan | Plan -> Default
+    in
+    ({ t with collaboration_mode }, [ Redraw ])
+  else if action_pressed "composer" "toggle_shortcuts" ev
+          && Codex_composer.is_empty t.composer
+  then
+    ( {
+        t with
+        footer_mode =
+          Codex_status.toggle_shortcut_mode t.footer_mode
+            ~ctrl_c_hint:t.quit_armed ~is_empty:true;
+      },
+      [ Redraw ] )
+  else
+    let composer, result = Codex_composer.handle_key t.composer ev in
+    handle_input_result { t with composer; quit_armed = false } result

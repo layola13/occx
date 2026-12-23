@@ -1,0 +1,21 @@
+(library
+ (name codex_tui)
+ (libraries unix)
+ (modules
+  codex_app
+  codex_approval
+  codex_chatwidget
+  codex_composer
+  codex_history_cell
+  codex_key
+  codex_keymap
+  codex_render
+  codex_slash
+  codex_status
+  codex_status_items
+  codex_textarea))
+
+(executable
+ (name codex_tui_selftest)
+ (libraries codex_tui)
+ (modules codex_tui_selftest))
