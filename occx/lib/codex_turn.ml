@@ -4,9 +4,11 @@
    Provider/auth resolution transcribed from upstream
    model-provider-info + login manager behaviour at baseline
    52baeae; transport reuse is sqrequest (no opencode semantics,
-   see Codex_transport).  Still STUB, labelled at call sites:
-   base instructions / AGENTS.md assembly (OCCX-019), compaction,
-   retry/refresh policy, multi-agent. *)
+   see Codex_transport).  Base instructions / AGENTS.md assembly,
+   compaction, retry/refresh policy and multi-agent semantics are
+   transcribed in the provider/tools tracks (semantic rounds 1-4);
+   wiring them into this vertical-slice engine is post-transcription
+   integration, deferred under the 12h hard rule. *)
 
 module Cfg = Codex_config.Codex_config_types
 module Resp = Codex_provider.Codex_responses

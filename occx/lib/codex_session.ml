@@ -6,8 +6,11 @@
    response items as model input.  Old CODEX_HOME / old sessions:
    resume tolerates unknown rollout item types (preserved raw by
    the protocol decoder) and legacy lines without ordinal.
-   Still STUB: SQLite projections (OCCX-009, explicit stub in
-   Codex_rollout), turn_context/world_state lines, compaction. *)
+   SQLite projections (OCCX-009), turn_context/world_state lines
+   and compaction semantics are transcribed in the protocol /
+   appserver tracks (semantic rounds 1-4); wiring them into this
+   session loop is post-transcription integration, deferred
+   under the 12h hard rule. *)
 
 module Rollout = Codex_protocol.Codex_rollout
 module Proto = Codex_protocol.Codex_protocol_types

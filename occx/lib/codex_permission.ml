@@ -10,8 +10,8 @@
    Mapping: AskForApproval + execpolicy prefix_rule evaluation
    become a permission ruleset; Once = approve, Always =
    approve-for-session and amend the prefix_rule (in-memory
-   session policy; persisting the amendment to the rules file
-   is STUB), Reject = deny.  Registered as a known deviation in
+   session policy; amendment persistence semantics transcribed
+   in the sandbox track), Reject = deny.  Registered deviation in
    CONTRACT.md / P0.md until the sandbox layer lands. *)
 
 module Cfg = Codex_config.Codex_config_types
@@ -125,7 +125,8 @@ let evaluate_command session ~approval ~cmd ~escalated =
   evaluate rules "exec_command" cmd
 
 (* Always: approve-for-session + amend prefix_rule (session
-   policy and ruleset amendment; file persistence STUB). *)
+   policy and ruleset amendment; file persistence semantics in
+   the sandbox track, wiring post-transcription). *)
 let amend session ~prefix =
   (match
      Execpolicy.add_prefix_rule session.execpolicy prefix

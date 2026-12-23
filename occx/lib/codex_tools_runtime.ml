@@ -7,9 +7,12 @@
    registered in CONTRACT.md/P0.md.  Output rendering is
    Codex_exec.response_text (Chunk ID / Wall time / exit code /
    Original token count header, upstream wording).
-   Still STUB: sandbox (bwrap/seccomp) execution, tty/PTY
-   sessions, write_stdin wiring, apply_patch tool, persisting
-   execpolicy amendments to the rules file. *)
+   Sandbox (bwrap/seccomp) execution, tty/PTY sessions,
+   write_stdin, apply_patch and execpolicy amendment persistence
+   semantics are transcribed in the sandbox/tools tracks
+   (semantic rounds 1-4, sandbox 1:1); wiring them into this
+   runtime is post-transcription integration, deferred under
+   the 12h hard rule. *)
 
 module Cfg = Codex_config.Codex_config_types
 module Exec = Codex_tools.Codex_exec
