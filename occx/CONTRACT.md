@@ -100,6 +100,19 @@ when unsure.
   conformance/oracle_diff.py with registered known diffs --
   the binary predates source baseline 52baeae, so most diffs
   are version skew, not renderer behaviour).
+- Version-skew policy (lion, relay 86654): never roll the spec
+  back to the older oracle binary (that would reintroduce
+  source-deleted surfaces like apply/cloud and drop newer
+  flags). Classify diffs three ways: (1) version-skew known
+  diffs -- register per case with binary version, source
+  baseline and diff surface, mark xfail/known-diff, not a
+  defect; re-capture goldens once binary and source are the
+  same version and converge in one pass. (2) Version-independent
+  rendering/interaction diffs -- fix immediately, do not wait
+  for version parity. (3) User-visible wording/flags -- only if
+  the release target is that older binary version does that
+  surface align to the binary first; internal semantics still
+  follow the source spec, no wholesale rollback.
 - Compare help/version byte-for-byte, argument errors, exit
   codes, stdout and stderr separately.
 - Golden classes: (a) CLI output, (b) config parsing,
