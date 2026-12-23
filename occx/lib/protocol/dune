@@ -47,7 +47,11 @@
   codex_protocol_r15_idna
   codex_protocol_r15_smart_generator
   codex_protocol_r15_ryu_cover
-  codex_protocol_r15_longtail))
+  codex_protocol_r15_longtail
+  codex_protocol_r16_bidi_contextj
+  codex_protocol_r16_ryu_pow10
+  codex_protocol_r16_cover_zstd_live
+  codex_protocol_r16_goldens_live))
 
 (executable
  (name codex_protocol_selfcheck)

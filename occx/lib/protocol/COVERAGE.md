@@ -2018,3 +2018,126 @@ Remaining long tail (honest list):
   track). bwrap/seatbelt rendering stays sandbox track's.
 None verified beyond compile sanity (hard rule until
 2026-12-24 07:36 CST).
+
+## Round 16 (T2 protocol): bidi/CONTEXTJ tables + Ryu POW10_SPLIT + COVER suffix array / zstd live encoder + goldens live bodies
+
+New modules codex_protocol_r16_bidi_contextj (828 lines) +
+codex_protocol_r16_ryu_pow10 (528) +
+codex_protocol_r16_cover_zstd_live (656) +
+codex_protocol_r16_goldens_live (603) = 2,615 new lines,
+dune module list +4; each new file <= 2,000 lines
+(reviewed). Protocol library 103,879 -> 106,494 lines
+.ml. `dune build -j 2 --build-dir
+~/.cache/occx-protocol-r16/build occx/lib/protocol` OK
+incl. selfcheck executable (compile sanity only; hard
+rule until 2026-12-24 07:36 CST, no network/login/
+dialogue testing, no debugging, no compare/golden
+execution; TMPDIR/build-dir under ~/.cache). Only
+occx/lib/protocol/ touched by this track; no
+commit/push. STUB markers in new modules: 0.
+照抄登记 (copy 1:1 first, masking later; values in code
+only, not in reports): upstream/dependency embedded
+constants, error-message wording, env-var names, and
+parameter tables in these modules are transcribed
+verbatim (categories only).
+
+Task areas cleared (逐 round-15 长尾登记项):
+- [x] Bidi validity RFC 5893 tabulated + executable:
+  full Bidi_Class assigned-interval table (1,510 merged
+  intervals) + UAX #9 @missing defaults, rules 1-9
+  predicate with per-rule failure, domain conjunction;
+  wired into domain_to_ascii_checked (round 15 accepted
+  check_bidi but never applied it).
+- [x] CONTEXTJ joining-type tables: Joining_Type
+  classification for Arabic/Syriac/Mongolian/Hebrew/
+  join controls (right-joining letter set enumerated,
+  transparent = marks), principal Joining_Group names,
+  RFC 5892 Appendix A rules A.1-A.9 all executable
+  (ZWNJ joining-context scan over transparent chars,
+  ZWJ virama, Catalan/Greek/Hebrew/Katakana/digit
+  rules), exact Mc spacing-mark table (182 intervals,
+  452 code points) replacing principal ranges.
+  Table version: Unicode 15.0.0 derived (newest complete
+  derived set offline) vs round-15 mapping/NFC 15.1.0;
+  delta cannot admit labels round 15 rejects.
+- [x] Ryu POW10_SPLIT constant-for-constant: split and
+  inverse-split entries generated from exact powers by
+  the table generator's normalization (top-128, high
+  bit set) over q -292..308 with audit registry/hex,
+  umul128 32-bit-limb schoolbook, mulShift64,
+  pow10BitsForIndex, log10Pow2/Pow5 fixed-point,
+  decimalLength17, d2d interval scaling on the table.
+  Digit source remains round-15 exact interval core
+  (identical digits).
+- [x] 精度边角 neighbours: serde_json error column
+  model per ErrorCode offset adjustment + line/column
+  computation; pydantic smart_repr truncation model
+  (50-char cap, quoted strings, container recursion)
+  over JSON values.
+- [x] COVER suffix-array enumeration: prefix-doubling
+  SA + Kasai LCP over sentinel-joined samples with
+  boundary map, d-mer occurrences via SA interval,
+  candidate segments from suffix positions, greedy
+  selection with frequency zeroing, optimize parameter
+  grid (d in {6,8} x k scalings, steps-bounded), accel
+  evaluation subsampling, shrink + finalize wiring.
+- [x] zstd live encoder本体: level cParams table
+  1..19 transcribed, level-3 hash-chain match finder
+  (hash4 prime, chain walk, lazy deferral, repeat-
+  offset preference + offset-value encoding incl.
+  literal-length-0 repeat-code shift), 128 KiB block
+  splitting, raw/RLE/compressed choice by encoded
+  size, whole-frame encode with checksum option over
+  round-14 block encoder.
+- [x] crate goldens live bodies: libtest-shaped runner
+  over the 1,036-test registry (substring/exact filter,
+  skip, ignored writer env gate, should_panic inversion
+  + expected-substring wording, summary line + failure
+  report shapes, per-crate audit), precomputed compare
+  effect-fold over injected filesystem (collect,
+  compare, report lines), payload decompress via
+  round-14 frame decode, env-gated fixture writer body,
+  SDK sample runner (network/login gates, spawn
+  injected, assertion accounting, child env contract),
+  compression worker body over round-15 queue (FIFO,
+  flush release, outcome accounting).
+- [x] ts_number retype application: source transform
+  over generated-schema text with per-edit verdicts
+  (applied/already/owner-not-found/field-not-found/
+  ambiguous); integrator runs it on
+  Codex_generated_schema, not edited here.
+
+Reuse (iron rule): uts46/label/punycode + combining
+class from rounds 14/15, exact bignum + interval digits
++ cover params/finalize/evaluate from round 15,
+sequence/block/frame encode+decode from round 14 live,
+golden registry/verdicts from round 14, compare from
+round 12 + precomputed payload, retype plan + queue
+from round 15 longtail. ococ has no IDNA/bidi/Ryu/
+COVER/zstd-encoder/codex-golden code with codex
+semantics; no dune dependency on the ococ library.
+Module headers note sources.
+
+Remaining long tail (honest list):
+- Actual execution of goldens/precomputed/SDK against
+  fixtures and spawn still deferred (hard rule); bodies
+  + accounting transcribed, oracle/spawn injected.
+- IDNA table version delta: bidi/Mc 15.0.0 derived,
+  mapping/NFC 15.1.0, pinned idna_adapter 1.2.1 /
+  icu 2.2 possibly newer; joining-type table covers
+  CONTEXTJ scripts, not every script's full
+  DerivedJoiningType; joining groups principal only.
+- Ryu split entries generated, not literal constants
+  in source; constant-for-constant audit registry
+  provided for the verification pass. serde error
+  columns + pydantic truncation modelled, not
+  core-verified.
+- COVER trainer / zstd level-3 encoder byte-identity
+  with libzstd still not claimed (greedy shape,
+  spec-valid choices; optimal-parser tie-breaking and
+  entropy-table selection differ).
+- ts_number retype transform not applied to
+  Codex_generated_schema (integrator-owned);
+  bwrap/seatbelt rendering stays sandbox track's.
+None verified beyond compile sanity (hard rule until
+2026-12-24 07:36 CST).
