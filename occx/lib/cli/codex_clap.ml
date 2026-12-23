@@ -77,6 +77,10 @@ type value_parser =
   | Tcp_upstream_proxy (* network-proxy TcpUpstreamProxy::from_str *)
   | Request_dispatch_mode (* exec-server RequestDispatchMode::from_str *)
   | Client_info_json (* app-server startup_config serde_json ClientInfo *)
+  | Linux_pid_namespace
+      (* sandboxing LinuxSandboxPidNamespace::from_str: a FromStr
+         parser, not a ValueEnum, so help/completion carry no
+         possible values and the error is the FromStr wording *)
 
 type arg = {
   id : string; (* clap arg id (Rust field name) *)
@@ -303,6 +307,28 @@ type outcome =
 
 let exit_code = function Parsed _ | Help _ | Version -> 0 | Error _ -> 2
 
+(* clap version display name for the command whose --version
+   fired: root bin name is codex-cli, subcommands append
+   -<name> (codex-cli-exec, codex-cli-resume); the standalone
+   app-server binary keeps its own name.  Recorded here
+   because [Version] carries no payload (bin API). *)
+let last_version_name = ref "codex-cli"
+
+let version_name_of_bin_path bin_path =
+  if bin_path = "codex" then "codex-cli"
+  else if
+    String.length bin_path > 6 && String.sub bin_path 0 6 = "codex "
+  then
+    "codex-cli-"
+    ^ String.map
+        (fun c -> if c = ' ' then '-' else c)
+        (String.sub bin_path 6 (String.length bin_path - 6))
+  else bin_path
+
+let note_version cmd =
+  last_version_name := version_name_of_bin_path cmd.bin_path;
+  Version
+
 (* ---------- did-you-mean (clap: Jaro-Winkler > 0.7, strsim) ---------- *)
 
 let jaro s1 s2 =
@@ -395,28 +421,98 @@ let positional_usage p =
     else base ^ "..."
   else base
 
+(* Arg ids reachable from [seeds] through [requires] (seeds
+   included), resolving against [available].  Clap treats the
+   requires of a required (or present) arg as required too,
+   transitively: exec-server forward's --connect requires
+   --remote, which requires --environment-id, and usage /
+   missing-required name all three.  A requirement naming an
+   ArgGroup is satisfied by any member and displays as the
+   group; it does not expand to the members here. *)
+let requires_closure_ids ~available cmd seeds =
+  let rec go seen = function
+    | [] -> seen
+    | id :: rest ->
+        if List.mem id seen then go seen rest
+        else
+          let next =
+            match List.find_opt (fun a -> a.id = id) available with
+            | Some a -> a.requires
+            | None -> []
+          in
+          go (seen @ [ id ]) (rest @ next)
+  in
+  ignore cmd;
+  go [] seeds
+
+(* Declaration-order key for usage displays: inherited globals
+   in propagation order, then own args, then positionals.
+   Group displays sort before positionals. *)
+let usage_display_key ~inherited cmd display =
+  let rec find i = function
+    | [] -> None
+    | a :: rest ->
+        if arg_display a = display then Some i else find (i + 1) rest
+  in
+  match find 0 inherited with
+  | Some i -> i
+  | None -> (
+      match find 0 cmd.args with
+      | Some i -> 1000 + i
+      | None ->
+          let rec find_pos i = function
+            | [] -> 3000
+            | p :: rest ->
+                if
+                  positional_usage p = display
+                  || "<" ^ p.pvalue_name ^ ">" = display
+                  || "<" ^ p.pvalue_name ^ ">..." = display
+                then 2000 + i
+                else find_pos (i + 1) rest
+          in
+          find_pos 0 cmd.positionals)
+
+let sort_usage_displays ~inherited cmd displays =
+  displays
+  |> List.mapi (fun i d -> (usage_display_key ~inherited cmd d, i, d))
+  |> List.sort (fun (k1, i1, _) (k2, i2, _) -> compare (k1, i1) (k2, i2))
+  |> List.map (fun (_, _, d) -> d)
+
 (* Full clap usage (help pages and most parse errors): [OPTIONS]
    whenever the command has options of its own or inherited
    globals -- in this tree that is every command except the
-   synthetic help command -- then required options, then
-   positionals, then [COMMAND]/<COMMAND>.  A command with
-   subcommands and a trailing positional (sandbox) shows both,
-   as clap does. *)
-let usage_line ?(has_options = true) cmd =
+   synthetic help command -- then required options (with their
+   requires closure), then positionals, then
+   [COMMAND]/<COMMAND>.  A command with subcommands and a
+   trailing positional (sandbox) shows both, as clap does. *)
+let usage_line ?(has_options = true) ?(inherited = []) cmd =
   match cmd.override_usage with
   | Some u -> "Usage: " ^ u
   | None ->
       let buf = Buffer.create 64 in
       Buffer.add_string buf "Usage: ";
       Buffer.add_string buf cmd.bin_path;
-      let required_args =
-        List.filter (fun a -> a.required && not a.hidden) cmd.args
+      let available = inherited @ cmd.args in
+      let required_ids =
+        requires_closure_ids ~available cmd
+          (List.filter_map
+             (fun a -> if a.required then Some a.id else None)
+             cmd.args)
       in
-      if has_options && (cmd.args <> [] || required_args = []) then
+      let required_displays =
+        List.filter_map
+          (fun id ->
+            match List.find_opt (fun a -> a.id = id) available with
+            | Some a when not a.hidden -> Some (arg_display a)
+            | _ -> None)
+          required_ids
+        |> sort_usage_displays ~inherited cmd
+      in
+      if has_options && (cmd.args <> [] || required_displays = []) then
         Buffer.add_string buf " [OPTIONS]";
       List.iter
-        (fun a -> Buffer.add_string buf (" " ^ arg_display a))
-        required_args;
+        (fun d -> Buffer.add_string buf (" " ^ d))
+        required_displays;
       List.iter
         (fun p -> Buffer.add_string buf (" " ^ positional_usage p))
         cmd.positionals;
@@ -429,8 +525,9 @@ let usage_line ?(has_options = true) cmd =
 (* Clap "smart usage" for missing-required and conflict errors:
    only the required args/positionals (plus [extra] displays the
    caller names, e.g. the conflict subject or a requires target),
-   no [OPTIONS].  override_usage still wins (root, exec, mcp add). *)
-let smart_usage_line ?(extra = []) cmd =
+   in declaration order, no [OPTIONS].  override_usage still
+   wins (root, exec, mcp add). *)
+let smart_usage_line ?(inherited = []) ?(extra = []) cmd =
   match cmd.override_usage with
   | Some u -> "Usage: " ^ u
   | None ->
@@ -446,7 +543,9 @@ let smart_usage_line ?(extra = []) cmd =
         (fun p -> if p.prequired then push (positional_usage p))
         cmd.positionals;
       "Usage: " ^ cmd.bin_path
-      ^ String.concat "" (List.map (fun d -> " " ^ d) !parts)
+      ^ String.concat ""
+          (List.map (fun d -> " " ^ d)
+             (sort_usage_displays ~inherited cmd !parts))
 
 (* Help display order: sort by display_order (explicit, else
    position in the owning list scaled x10), inherited globals
@@ -607,10 +706,19 @@ let possible_values_long a =
   in
   "Possible values:\n" ^ String.concat "\n" lines
 
+(* Clap derive doc comments: a single-paragraph comment is both
+   help and long_help with the trailing period stripped; a
+   multi-paragraph long_help keeps its final period (the -c /
+   --remote pages).  Explicit help/long_help attributes in the
+   spec tables are transcribed in the same shape, so the rule
+   is applied by paragraph count. *)
+let long_help_text lh =
+  if String.contains lh '\n' then lh else strip_trailing_period lh
+
 let help_body ~long a =
   let base =
     match (long, a.long_help) with
-    | true, Some lh -> lh
+    | true, Some lh -> long_help_text lh
     | _ -> short_help_text a.help a.long_help
   in
   let extras = ref [] in
@@ -655,25 +763,27 @@ let render_help ?width ?(long = false) ?(globals = []) cmd =
   let add s = Buffer.add_string buf s in
   let about =
     match (long, cmd.long_about) with
-    | true, Some la -> la
+    | true, Some la -> long_help_text la
     | _ -> strip_trailing_period (first_paragraph cmd.about)
   in
   if about <> "" then (
     List.iter (fun l -> add l; add "\n") (wrap_text ~width about);
     add "\n");
-  add (usage_line cmd);
+  add (usage_line ~inherited:globals cmd);
   add "\n";
   (* One section of (term, body) entries.  Long help is always
      next-line at indent 10; short help is two-column when the
-     longest term fits in 40% of the width (clap's next_line_help
-     rule), else next-line.  Term indent: 2 with a short flag,
+     help column (longest term + 2) fits in 40% of the width
+     (clap's next_line_help rule: agents/queue at width 100 are
+     next-line with a 39-char term, two-column from ~103),
+     else next-line.  Term indent: 2 with a short flag,
      6 for long-only (aligned under the long flag column). *)
   let render_entries entries =
     let term_width (indent, term, _) = indent + String.length term in
     let longest =
       List.fold_left (fun m e -> max m (term_width e)) 0 entries
     in
-    let two_column = (not long) && longest * 5 <= width * 2 in
+    let two_column = (not long) && (longest + 2) * 5 <= width * 2 in
     let help_col = if two_column then longest + 2 else 10 in
     List.iteri
       (fun i (indent, term, body) ->
@@ -756,7 +866,7 @@ let render_help ?width ?(long = false) ?(globals = []) cmd =
            let term = positional_usage p in
            let base =
              match (long, p.plong_help) with
-             | true, Some lh -> lh
+             | true, Some lh -> long_help_text lh
              | _ -> short_help_text p.phelp p.plong_help
            in
            let extras =
@@ -834,7 +944,9 @@ let render_help ?width ?(long = false) ?(globals = []) cmd =
   (match cmd.after_help with
   | Some ah ->
       add "\n";
-      List.iter (fun l -> add l; add "\n") (String.split_on_char '\n' ah)
+      List.iter
+        (fun l -> add l; add "\n")
+        (wrap_text ~width ah)
   | None -> ());
   Buffer.contents buf
 
@@ -851,18 +963,19 @@ let render_help_help cmd =
 
 (* ---------- clap error rendering (exit code 2) ---------- *)
 
-let error_footer cmd =
-  "\n\n" ^ usage_line cmd ^ "\n\nFor more information, try '--help'.\n"
+let error_footer ?(inherited = []) cmd =
+  "\n\n" ^ usage_line ~inherited cmd
+  ^ "\n\nFor more information, try '--help'.\n"
 
-let err_unexpected_argument cmd ~arg_str ?tip () =
+let err_unexpected_argument ?inherited cmd ~arg_str ?tip () =
   let tip_part =
     match tip with Some t -> "\n\n  tip: " ^ t | None -> ""
   in
   Error
     (Printf.sprintf "error: unexpected argument '%s' found%s%s" arg_str
-       tip_part (error_footer cmd))
+       tip_part (error_footer ?inherited cmd))
 
-let err_unrecognized_subcommand cmd name =
+let err_unrecognized_subcommand ?inherited cmd name =
   let candidates =
     List.concat_map
       (fun c -> c.name :: Option.to_list c.alias)
@@ -877,7 +990,7 @@ let err_unrecognized_subcommand cmd name =
   in
   Error
     (Printf.sprintf "error: unrecognized subcommand '%s'%s%s" name tip
-       (error_footer cmd))
+       (error_footer ?inherited cmd))
 
 let err_missing_value a =
   let possible =
@@ -922,23 +1035,22 @@ let err_invalid_positional_value p v =
        (String.concat ", " p.ppossible_values)
        (similar_value_tip p.ppossible_values v))
 
-let smart_error_footer ?extra cmd =
-  "\n\n" ^ smart_usage_line ?extra cmd
+let smart_error_footer ?inherited ?extra cmd =
+  "\n\n" ^ smart_usage_line ?inherited ?extra cmd
   ^ "\n\nFor more information, try '--help'.\n"
 
 (* Conflict: [a] is the argument that appeared first in argv,
    [b] the later one (clap's subject order); smart usage names
    the subject. *)
-let err_conflict cmd a b =
+let err_conflict ?inherited cmd a b =
   Error
     (Printf.sprintf "error: the argument '%s' cannot be used with '%s'%s"
        (arg_display a) (arg_display b)
-       (smart_error_footer ~extra:[ arg_display a ] cmd))
+       (smart_error_footer ?inherited ~extra:[ arg_display a ] cmd))
 
-(* Smart usage order: required args in declaration order, then
-   the missing displays, then already-present args/positionals
-   the caller names, then required positionals. *)
-let err_required ?(present = []) cmd displays =
+(* Smart usage names missing + present + required displays in
+   declaration order (smart_usage_line sorts). *)
+let err_required ?inherited ?(present = []) cmd displays =
   let required_displays =
     List.filter_map
       (fun a -> if a.required then Some (arg_display a) else None)
@@ -948,25 +1060,25 @@ let err_required ?(present = []) cmd displays =
     (Printf.sprintf
        "error: the following required arguments were not provided:\n%s%s"
        (String.concat "\n" (List.map (fun d -> "  " ^ d) displays))
-       (smart_error_footer
+       (smart_error_footer ?inherited
           ~extra:(required_displays @ displays @ present)
           cmd))
 
-let err_multiple cmd a =
+let err_multiple ?inherited cmd a =
   Error
     (Printf.sprintf
        "error: the argument '%s' cannot be used multiple times%s"
-       (arg_display a) (error_footer cmd))
+       (arg_display a) (error_footer ?inherited cmd))
 
 (* clap num_args = N shortfall: values are consumed greedily, so a
    following flag (or end of argv) leaves the occurrence short. *)
-let err_wrong_number_of_values cmd a ~expected ~provided =
+let err_wrong_number_of_values ?inherited cmd a ~expected ~provided =
   Error
     (Printf.sprintf
        "error: %d values required for '%s' but %d %s provided%s" expected
        (arg_display a) provided
        (if provided = 1 then "was" else "were")
-       (error_footer cmd))
+       (error_footer ?inherited cmd))
 
 (* ---------- value_parser validation (clap ValueValidation) ---------- *)
 
@@ -1240,20 +1352,27 @@ let validate_url v : (string, string) result =
 let validate_client_info_json v : (string, string) result =
   let n = String.length v in
   let pos = ref 0 in
+  (* serde_json column: 1-based column of the byte at [i]
+     (errors after consuming a token report the token's last
+     byte, e.g. missing-field at the closing brace). *)
   let line_col i =
     let line = ref 1 and col = ref 1 in
     for k = 0 to min i (n - 1) do
-      if v.[k] = '\n' then (
+      if k = i then ()
+      else if v.[k] = '\n' then (
         incr line;
         col := 1)
       else incr col
     done;
     (!line, !col)
   in
-  let fail : type a. string -> (a, string) result =
-   fun msg ->
-    let line, col = line_col !pos in
+  let fail_at : type a. int -> string -> (a, string) result =
+   fun i msg ->
+    let line, col = line_col i in
     Stdlib.Error (Printf.sprintf "%s at line %d column %d" msg line col)
+  in
+  let fail : type a. string -> (a, string) result =
+   fun msg -> fail_at !pos msg
   in
   let skip_ws () =
     while
@@ -1366,26 +1485,56 @@ let validate_client_info_json v : (string, string) result =
   skip_ws ();
   if !pos >= n then fail "EOF while parsing a value"
   else if v.[!pos] <> '{' then
-    (* serde: invalid type for struct ClientInfo *)
-    let kind =
+    (* serde: a bare ident that is not true/false/null fails in
+       the ident parser ("expected ident", column of the first
+       mismatching byte); other values reach the struct visitor
+       as an invalid type reported at the second byte. *)
+    let start = !pos in
+    let ident_expected =
       match v.[!pos] with
-      | '"' -> "string"
-      | '[' -> "sequence"
-      | 't' | 'f' -> "boolean"
-      | 'n' -> "null"
-      | _ -> "number"
+      | 't' -> Some "true"
+      | 'f' -> Some "false"
+      | 'n' -> Some "null"
+      | _ -> None
     in
-    fail
-      (Printf.sprintf "invalid type: %s, expected struct ClientInfo" kind)
+    match ident_expected with
+    | Some expected
+      when String.length v - start < String.length expected
+           || String.sub v start (String.length expected) <> expected ->
+        let rec mismatch k =
+          if
+            start + k >= n
+            || v.[start + k] <> expected.[k]
+          then start + k
+          else mismatch (k + 1)
+        in
+        fail_at (mismatch 0) "expected ident"
+    | _ ->
+        let kind =
+          match v.[!pos] with
+          | '"' -> "string"
+          | '[' -> "sequence"
+          | 't' | 'f' -> "boolean"
+          | 'n' -> "unit value"
+          | c when is_digit c || c = '-' -> "number"
+          | _ -> ""
+        in
+        if kind = "" then fail "expected value"
+        else
+          fail_at (start + 1)
+            (Printf.sprintf "invalid type: %s, expected struct ClientInfo"
+               kind)
   else (
     incr pos;
     let seen = ref [] in
     let rec fields () : (unit, string) result =
       skip_ws ();
       if !pos < n && v.[!pos] = '}' then (
+        (* struct MapAccess also ends on a trailing comma *)
         incr pos;
         Stdlib.Ok ())
-      else if !pos >= n || v.[!pos] <> '"' then fail "key must be a string"
+      else if !pos >= n || v.[!pos] <> '"' then
+        fail_at (!pos + 1) "key must be a string"
       else
         match parse_string () with
         | Stdlib.Error e -> Stdlib.Error e
@@ -1407,13 +1556,34 @@ let validate_client_info_json v : (string, string) result =
                   pos := !pos + 4;
                   Stdlib.Ok ())
                 else
-                  fail
-                    (Printf.sprintf
-                       "invalid type: %s, expected a string"
-                       (if !pos < n && is_digit v.[!pos] then "integer"
-                        else if !pos < n && v.[!pos] = '[' then "sequence"
-                        else if !pos < n && v.[!pos] = '{' then "map"
-                        else "boolean"))
+                  (* serde type errors: integer carries its value
+                     and reports after the digits; other kinds
+                     report at the second byte of the value. *)
+                  let start = !pos in
+                  if
+                    start < n
+                    && (is_digit v.[start]
+                       || (v.[start] = '-' && start + 1 < n
+                          && is_digit v.[start + 1]))
+                  then
+                    let stop = ref start in
+                    while
+                      !stop < n
+                      && (is_digit v.[!stop] || v.[!stop] = '-')
+                    do
+                      incr stop
+                    done;
+                    fail_at (!stop - 1)
+                      (Printf.sprintf
+                         "invalid type: integer `%s`, expected a string"
+                         (String.sub v start (!stop - start)))
+                  else
+                    fail_at (start + 1)
+                      (Printf.sprintf
+                         "invalid type: %s, expected a string"
+                         (if start < n && v.[start] = '[' then "sequence"
+                          else if start < n && v.[start] = '{' then "map"
+                          else "boolean"))
               in
               let r =
                 if List.mem key [ "name"; "title"; "version" ] then (
@@ -1444,7 +1614,8 @@ let validate_client_info_json v : (string, string) result =
               (fun req -> not (List.mem req !seen))
               [ "name"; "version" ]
           with
-          | Some req -> fail (Printf.sprintf "missing field `%s`" req)
+          | Some req ->
+              fail_at (!pos - 1) (Printf.sprintf "missing field `%s`" req)
           | None -> Stdlib.Ok v))
 
 (* Returns canonical stored value or parser error wording. *)
@@ -1610,6 +1781,9 @@ let validate_value parser v : (string, string) result =
          Semaphore::MAX_PERMITS (cap applied by integrator) *)
       parse_rust_int ~bits:64 ~signed:false ~nonzero:true v
   | Client_info_json -> validate_client_info_json v
+  | Linux_pid_namespace ->
+      if v = "isolate" || v = "inherit" then Stdlib.Ok v
+      else Error "expected 'isolate' or 'inherit'"
 
 (* ---------- parser ---------- *)
 
@@ -1650,7 +1824,7 @@ let parse root argv =
           if
             List.exists (fun o -> o.arg_id = a.id) !occurrences
             && not (List.mem a.id a.overrides_with)
-          then raise_err (err_multiple cmd a)
+          then raise_err (err_multiple ~inherited:inherited_globals cmd a)
       | Append | Multi | Fixed_values _ -> ());
       occurrences := !occurrences @ [ { arg_id = a.id; values } ]
     in
@@ -1729,7 +1903,7 @@ let parse root argv =
                 Some (Printf.sprintf "a similar subcommand exists: '%s'" s)
             | _ -> None
           in
-          raise_err (err_unexpected_argument cmd ~arg_str:v ?tip ())
+          raise_err (err_unexpected_argument ~inherited:inherited_globals cmd ~arg_str:v ?tip ())
     in
     let find_sub name =
       List.find_opt
@@ -1827,16 +2001,15 @@ let parse root argv =
                       else
                         match find_sub name with
                         | Some sub ->
-                            let rec descend c = function
+                            (* inherited globals accumulate down
+                               the help path (exec shared globals
+                               reach exec resume help). *)
+                            let rec descend inherited c = function
                               | [] ->
                                   raise_err
                                     (Help
                                        (render_help ~long:true
-                                          ~globals:
-                                            (List.filter
-                                               (fun a -> a.global_)
-                                               available)
-                                          c))
+                                          ~globals:inherited c))
                               | [ "help" ] ->
                                   raise_err (Help (render_help_help c))
                               | n :: tl -> (
@@ -1846,19 +2019,27 @@ let parse root argv =
                                         s.name = n || s.alias = Some n)
                                       c.subcommands
                                   with
-                                  | Some s -> descend s tl
+                                  | Some s ->
+                                      descend
+                                        (inherited
+                                        @ List.filter
+                                            (fun a -> a.global_)
+                                            c.args)
+                                        s tl
                                   | None ->
                                       raise_err
                                         (err_unrecognized_subcommand c n))
                             in
-                            descend sub deeper
+                            descend
+                              (List.filter (fun a -> a.global_) available)
+                              sub deeper
                         | None ->
-                            raise_err (err_unrecognized_subcommand cmd name)))
+                            raise_err (err_unrecognized_subcommand ~inherited:inherited_globals cmd name)))
                 else if
                   cmd.subcommands <> [] && (not cmd.positional_fallback)
                   && !seen_positional = 0
                   && cmd.positionals = []
-                then raise_err (err_unrecognized_subcommand cmd tok)
+                then raise_err (err_unrecognized_subcommand ~inherited:inherited_globals cmd tok)
                 else (
                   add_positional tok;
                   loop rest false))
@@ -1879,7 +2060,7 @@ let parse root argv =
                  (Printf.sprintf
                     "error: unexpected value '%s' for '--help' found; no \
                      more were expected%s"
-                    v (error_footer cmd)))
+                    v (error_footer ~inherited:inherited_globals cmd)))
         | None ->
             raise_err
               (Help
@@ -1894,8 +2075,8 @@ let parse root argv =
                  (Printf.sprintf
                     "error: unexpected value '%s' for '--version' found; \
                      no more were expected%s"
-                    v (error_footer cmd)))
-        | None -> raise_err Version)
+                    v (error_footer ~inherited:inherited_globals cmd)))
+        | None -> raise_err (note_version cmd))
       else
         match find_long available name with
         | None ->
@@ -1919,7 +2100,7 @@ let parse root argv =
                   else None
             in
             raise_err
-              (err_unexpected_argument cmd ~arg_str:("--" ^ name) ?tip ())
+              (err_unexpected_argument ~inherited:inherited_globals cmd ~arg_str:("--" ^ name) ?tip ())
         | Some a -> (
             match a.kind with
             | Flag -> (
@@ -1930,7 +2111,7 @@ let parse root argv =
                          (Printf.sprintf
                             "error: unexpected value '%s' for '--%s' found; \
                              no more were expected%s"
-                            v name (error_footer cmd)))
+                            v name (error_footer ~inherited:inherited_globals cmd)))
                 | None ->
                     record a [];
                     loop rest false)
@@ -1974,7 +2155,7 @@ let parse root argv =
                 let values, rest = take first (n - List.length first) rest in
                 if List.length values < n then
                   raise_err
-                    (err_wrong_number_of_values cmd a ~expected:n
+                    (err_wrong_number_of_values ~inherited:inherited_globals cmd a ~expected:n
                        ~provided:(List.length values))
                 else (
                   record_values a values;
@@ -2013,7 +2194,7 @@ let parse root argv =
                     cmd))
           else if c = 'V' && cmd.version_flag
                   && find_short available 'V' = None
-          then raise_err Version
+          then raise_err (note_version cmd)
           else
             match find_short available c with
             | None ->
@@ -2025,7 +2206,7 @@ let parse root argv =
                   else None
                 in
                 raise_err
-                  (err_unexpected_argument cmd
+                  (err_unexpected_argument ~inherited:inherited_globals cmd
                      ~arg_str:(Printf.sprintf "-%c" c) ?tip ())
             | Some a -> (
                 match a.kind with
@@ -2055,7 +2236,7 @@ let parse root argv =
                           let values, rest' = take [ attached ] (n - 1) rest in
                           if List.length values < n then
                             raise_err
-                              (err_wrong_number_of_values cmd a ~expected:n
+                              (err_wrong_number_of_values ~inherited:inherited_globals cmd a ~expected:n
                                  ~provided:(List.length values))
                           else (
                             record_values a values;
@@ -2107,7 +2288,7 @@ let parse root argv =
                             let values, rest'' = take first (n - 1) rest' in
                             if List.length values < n then
                               raise_err
-                                (err_wrong_number_of_values cmd a ~expected:n
+                                (err_wrong_number_of_values ~inherited:inherited_globals cmd a ~expected:n
                                    ~provided:(List.length values))
                             else (
                               record_values a values;
@@ -2198,19 +2379,22 @@ let parse root argv =
       in
       go 0 present_ids
     in
-    (* Displays of this command's own present args (argv order)
-       and present positionals, for smart usage. *)
+    (* Displays of present args (own, inherited, and parent-level)
+       and present positionals, for smart usage.  A present
+       positional displays in required form (<COMMAND>...). *)
     let present_displays =
       List.filter_map
-        (fun o ->
-          match List.find_opt (fun a -> a.id = o.arg_id) cmd.args with
+        (fun id ->
+          match List.find_opt (fun a -> a.id = id) available with
           | Some a -> Some (arg_display a)
           | None -> None)
-        occurrences
+        present_ids
       @ List.filter_map
           (fun p ->
             if List.mem_assoc p.pid positional_values then
-              Some (positional_usage p)
+              Some
+                ("<" ^ p.pvalue_name ^ ">"
+                ^ if p.ptrailing_var_arg then "..." else "")
             else None)
           cmd.positionals
     in
@@ -2225,86 +2409,116 @@ let parse root argv =
       in
       "<" ^ String.concat "|" (List.map display_of_id members) ^ ">"
     in
+    let requirement_met r =
+      is_present r
+      || List.mem_assoc r positional_values
+      ||
+      match
+        List.find_opt (fun (name, _, _, _) -> name = r) cmd.arg_groups
+      with
+      | Some (_, members, _, _) ->
+          List.exists
+            (fun m -> is_present m || List.mem_assoc m positional_values)
+            members
+      | None -> false
+    in
+    (* How a missing requirement displays: a requirement on a
+       member of an unsatisfied required group is reported as
+       the group (mcp add --bearer-token-env-var requires url,
+       reported as <COMMAND|--url <URL>>); a requirement on a
+       group itself (startup_client_info requires startup_mode)
+       displays as the group; otherwise the arg display. *)
+    let display_of_requirement r =
+      match
+        List.find_opt (fun (name, _, _, _) -> name = r) cmd.arg_groups
+      with
+      | Some (_, members, _, _) -> group_display members
+      | None -> (
+          match
+            List.find_opt
+              (fun (_, members, required, _) ->
+                required && List.mem r members
+                && not
+                     (List.exists
+                        (fun m ->
+                          is_present m
+                          || List.mem_assoc m positional_values)
+                        members))
+              cmd.arg_groups
+          with
+          | Some (_, members, _, _) -> group_display members
+          | None -> (
+              match List.find_opt (fun x -> x.id = r) available with
+              | Some b -> arg_display b
+              | None -> r))
+    in
+    let missing_displays_of ids =
+      ids
+      |> List.filter (fun r -> not (requirement_met r))
+      |> List.map display_of_requirement
+      |> sort_usage_displays ~inherited:inherited_globals cmd
+    in
+    (* Conflicts first (clap subject = first in argv). *)
     List.iter
       (fun a ->
-        if is_present a.id || a.requires_if <> [] then (
-          if is_present a.id then
-            List.iter
-              (fun other_id ->
-                if is_present other_id then
-                  match List.find_opt (fun x -> x.id = other_id) available with
-                  | Some b ->
-                      (* clap subject = first in argv *)
-                      if present_index a.id <= present_index b.id then
-                        raise_err (err_conflict cmd a b)
-                      else raise_err (err_conflict cmd b a)
-                  | None -> ())
-              a.conflicts_with;
-          let requirement_met r =
-            is_present r
-            ||
-            match
-              List.find_opt (fun (name, _, _, _) -> name = r) cmd.arg_groups
-            with
-            | Some (_, members, _, _) -> List.exists is_present members
-            | None -> false
-          in
-          let effective_values =
-            let vs =
-              List.concat_map
-                (fun o -> if o.arg_id = a.id then o.values else [])
-                occurrences
-            in
-            match (vs, a.kind, a.default_value) with
-            | [], Flag, _ -> [ if is_present a.id then "true" else "false" ]
-            | [], _, Some d -> [ d ]
-            | vs, _, _ -> vs
-          in
-          let conditional_missing =
-            List.filter_map
-              (fun (trigger, r) ->
-                if List.mem trigger effective_values && not (requirement_met r)
-                then Some r
-                else None)
-              a.requires_if
-          in
-          let missing =
-            (if is_present a.id then
-               List.filter (fun r -> not (requirement_met r)) a.requires
-             else [])
-            @ conditional_missing
-          in
-          if missing <> [] then
-            raise_err
-              (err_required ~present:present_displays cmd
-                 (List.map
-                    (fun r ->
-                      (* a requirement on a member of an unsatisfied
-                         required group is reported as the group
-                         (mcp add --bearer-token-env-var requires
-                         url, reported as <COMMAND|--url <URL>>) *)
-                      match
-                        List.find_opt
-                          (fun (_, members, required, _) ->
-                            required && List.mem r members
-                            && not
-                                 (List.exists
-                                    (fun m ->
-                                      is_present m
-                                      || List.mem_assoc m
-                                           positional_values)
-                                    members))
-                          cmd.arg_groups
-                      with
-                      | Some (_, members, _, _) -> group_display members
-                      | None -> (
-                          match
-                            List.find_opt (fun x -> x.id = r) available
-                          with
-                          | Some b -> arg_display b
-                          | None -> r))
-                    missing))))
-      cmd.args;
+        if is_present a.id then
+          List.iter
+            (fun other_id ->
+              if is_present other_id then
+                match List.find_opt (fun x -> x.id = other_id) available with
+                | Some b ->
+                    if present_index a.id <= present_index b.id then
+                      raise_err
+                        (err_conflict ~inherited:inherited_globals cmd a b)
+                    else
+                      raise_err
+                        (err_conflict ~inherited:inherited_globals cmd b a)
+                | None -> ())
+            a.conflicts_with)
+      available;
+    (* Present args' requires, transitively, plus requires_if
+       conditional requirements: clap aggregates every missing
+       requirement into one error. *)
+    let present_requirement_ids =
+      let seeds =
+        List.filter_map
+          (fun a -> if is_present a.id then Some a.id else None)
+          available
+      in
+      let closure =
+        requires_closure_ids ~available:(inherited_globals @ cmd.args) cmd
+          seeds
+      in
+      let conditional =
+        List.concat_map
+          (fun a ->
+            if a.requires_if = [] then []
+            else
+              let vs =
+                List.concat_map
+                  (fun o -> if o.arg_id = a.id then o.values else [])
+                  occurrences
+              in
+              let effective_values =
+                match (vs, a.kind, a.default_value) with
+                | [], Flag, _ ->
+                    [ if is_present a.id then "true" else "false" ]
+                | [], _, Some d -> [ d ]
+                | vs, _, _ -> vs
+              in
+              List.filter_map
+                (fun (trigger, r) ->
+                  if List.mem trigger effective_values then Some r else None)
+                a.requires_if)
+          available
+      in
+      closure @ conditional
+    in
+    let present_missing = missing_displays_of present_requirement_ids in
+    if present_missing <> [] then
+      raise_err
+        (err_required ~inherited:inherited_globals
+           ~present:present_displays cmd present_missing);
     (* positional conflicts (clap mut_arg conflicts_with, e.g. resume/fork
        prompt vs --last): positional display is <VALUE_NAME>. *)
     List.iter
@@ -2319,14 +2533,24 @@ let parse root argv =
                       (Error
                          (Printf.sprintf
                             "error: the argument '<%s>' cannot be used with                              '%s'%s"
-                            p.pvalue_name (arg_display b) (error_footer cmd)))
+                            p.pvalue_name (arg_display b) (error_footer ~inherited:inherited_globals cmd)))
                 | None -> ())
             p.pconflicts_with)
       cmd.positionals;
     if !sub_result = None then (
-      (* required args / positionals / subcommand *)
-      let missing_args =
-        List.filter (fun a -> a.required && not (is_present a.id)) cmd.args
+      (* required args / positionals / subcommand; a required
+         arg's requires closure is required too (forward) *)
+      let missing_arg_ids =
+        requires_closure_ids
+          ~available:(inherited_globals @ cmd.args)
+          cmd
+          (List.filter_map
+             (fun a -> if a.required then Some a.id else None)
+             cmd.args)
+        |> List.filter (fun r -> not (requirement_met r))
+      in
+      let missing_arg_displays =
+        List.map display_of_requirement missing_arg_ids
       in
       let missing_pos =
         List.filter
@@ -2356,12 +2580,14 @@ let parse root argv =
       in
       let missing_displays =
         missing_groups
-        @ List.map arg_display (missing_args @ missing_unless)
+        @ sort_usage_displays ~inherited:inherited_globals cmd
+            (missing_arg_displays
+             @ List.map arg_display missing_unless)
         @ List.map positional_usage missing_pos
       in
       if missing_displays <> [] then
         raise_err
-          (err_required ~present:present_displays cmd missing_displays);
+          (err_required ~inherited:inherited_globals ~present:present_displays cmd missing_displays);
       (* ArgGroup non-multiple validation: two distinct members
          present is a conflict. *)
       let display_of_id id =
@@ -2382,7 +2608,7 @@ let parse root argv =
                     "error: the argument '%s' cannot be used with '%s'%s"
                     (display_of_id (List.nth present 1))
                     (display_of_id (List.hd present))
-                    (error_footer cmd))))
+                    (error_footer ~inherited:inherited_globals cmd))))
         cmd.arg_groups;
       if cmd.subcommand_required && cmd.subcommands <> [] then
         (* clap derive required subcommand: bare group prints short
@@ -2406,7 +2632,7 @@ let parse root argv =
                      (List.map (fun c -> c.name)
                         (List.filter (fun c -> not c.hidden) cmd.subcommands)
                      @ [ "help" ]))
-                  (error_footer cmd))));
+                  (error_footer ~inherited:inherited_globals cmd))));
     {
       command_path = final_path;
       occurrences;

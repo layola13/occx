@@ -429,17 +429,21 @@ let root_guards effects (m : Clap.matches) subcommand =
     else effects.re_capture_override_usage m
   in
   let* () =
-    (* -c syntax is validated before dispatch; upstream prints
-       "Error parsing -c overrides: ..." bare and exits 1. *)
+    (* -c syntax surfaces per arm (Dispatch table); arms that
+       never load config ignore it here. *)
     match
       Codex_cli_utils_options.parse_overrides
         (Clap.get_all m "raw_overrides")
     with
     | Ok _ -> effects.re_expand_flags m
-    | Error err ->
-        Error
-          (bare_error
-             (Codex_cli_subcommand_logic.error_parsing_overrides err))
+    | Error err -> (
+        match
+          D.overrides_error_line
+            (D.overrides_error_style_of_path m.Clap.command_path)
+            err
+        with
+        | None -> effects.re_expand_flags m
+        | Some line -> Error (bare_error line))
   in
   let* () =
     match D.session_remote_command subcommand with
@@ -575,7 +579,15 @@ let run_main effects ~argv0 ~args =
               effects.re_print_out text;
               finish 0 None remote_control_disabled
           | Clap.Version ->
-              effects.re_print_out (effects.re_version_line ^ "\n");
+              let line =
+                match String.index_opt effects.re_version_line ' ' with
+                | Some i ->
+                    !Clap.last_version_name
+                    ^ String.sub effects.re_version_line i
+                        (String.length effects.re_version_line - i)
+                | None -> effects.re_version_line
+              in
+              effects.re_print_out (line ^ "\n");
               finish 0 None remote_control_disabled
           | Clap.Error msg ->
               effects.re_print_err msg;

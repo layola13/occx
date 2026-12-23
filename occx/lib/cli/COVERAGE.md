@@ -3387,3 +3387,34 @@ is the coordinator's (see verdict file fix-round
 section for the arm list and remaining gaps:
 completion global insertion order, apply_patch argv0
 helper body, guard/driver wiring in bin/main).
+
+## Differential fix round 3 (2026-12-24, T3 cli)
+
+Pass-4 acceptance of the root wiring (guards/effects/exec
+startup) against oracle 0.164.0-alpha.9, plus cli-side
+residual fixes.  Full evidence and verdict deltas in
+DIFFERENTIAL_SCAN_VERDICTS.md (fix round 3 section): cli
+true differences 143 -> 122 net (17 to 一致, 6 to 版本漂移,
+2 new true findings), help tree 107/150 pages drift-only.
+
+Modules touched: codex_clap (long-help period rule, short-
+help layout threshold, after_help wrap, help-descend globals,
+requires closure + aggregated missing-required, group
+requirement display, ClientInfo serde columns, version
+display name), codex_cli_spec (exec global shared args +
+hidden worktree shadows, remote-control --json order,
+sandbox uninstall after_help, pid-namespace FromStr,
+resume/fork --version), codex_cli_dispatch (per-arm -c
+override wording table), codex_cli_subcommand_driver
+(remote-reject names/acceptance, guard order, root tty
+guard, plugin/marketplace json empty shapes, session
+force/UUID/queue validation, --remote session connect
+probe, remote-control stop json shape),
+codex_cli_main_driver (-c style table, version name),
+codex_cli_selftest (regression checks for the above).
+
+Reuse: no ococ code carried verbatim this round; fixes are
+transcriptions of upstream clap/serde/session-command
+behaviour verified byte-wise against the oracle and, where
+the oracle is older, against source 52baeae per CONTRACT
+section 7 (drift registered, spec not rolled back).

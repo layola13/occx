@@ -1241,6 +1241,67 @@ let () =
         o.exit_code = 1
         && contains o.stderr "No active session found matching 'abc'."
     | None -> false);
+  check "archive uuid not found wording"
+    (match
+       driver_outcome "archive uuid parse"
+         [ "archive"; "00000000-0000-0000-0000-000000000000" ]
+     with
+     | Some o ->
+         o.exit_code = 1 && o.stderr = "Error: failed to archive session\n"
+     | None -> false);
+  check "delete force name guard"
+    (match
+       driver_outcome "delete force parse" [ "delete"; "abc"; "--force" ]
+     with
+     | Some o ->
+         o.exit_code = 1 && contains o.stderr "--force requires a session UUID"
+     | None -> false);
+  check "plugin list json empty shape"
+    (match
+       driver_outcome "plugin list json parse"
+         [ "plugin"; "list"; "--json" ]
+     with
+     | Some o ->
+         o.exit_code = 0
+         && o.stdout = "{\n  \"installed\": [],\n  \"available\": []\n}\n"
+     | None -> false);
+  check "marketplace list json empty shape"
+    (match
+       driver_outcome "marketplace list json parse"
+         [ "plugin"; "marketplace"; "list"; "--json" ]
+     with
+     | Some o ->
+         o.exit_code = 0 && o.stdout = "{\n  \"marketplaces\": []\n}\n"
+     | None -> false);
+  check "queue image restricted"
+    (match
+       driver_outcome "queue image parse"
+         [ "queue"; "--thread"; "abc"; "--message"; "hi"; "--image"; "x.png" ]
+     with
+     | Some o ->
+         o.exit_code = 1
+         && contains o.stderr "does not support image attachments"
+     | None -> false);
+  expect_error "forward requires closure"
+    [ "exec-server"; "forward" ]
+    "--remote <URL>\n  --environment-id <ID>\n  --connect <URL>";
+  expect_error "client info missing field column"
+    [ "app-server"; "--startup-client-info"; "{\"name\":\"x\"}" ]
+    "missing field `version` at line 1 column 12";
+  expect_error "pid namespace fromstr wording"
+    [ "exec-server"; "--linux-sandbox-pid-namespace"; "bogus" ]
+    "expected 'isolate' or 'inherit'";
+  check "exec resume worktree parses hidden"
+    (Clap.get_flag
+       (expect_parsed "exec resume worktree parse"
+          [ "exec"; "resume"; "--worktree"; "--last" ])
+       "worktree");
+  check "exec resume model global parses"
+    (Clap.get_one
+       (expect_parsed "exec resume model parse"
+          [ "exec"; "resume"; "--model"; "o3"; "--last" ])
+       "model"
+     = Some "o3");
   check "app-server ws token guard"
     (match
        driver_outcome "app-server ws parse"
@@ -1266,15 +1327,43 @@ let () =
         o.exit_code = 1
         && contains o.stderr "only supported for interactive TUI commands"
     | None -> false);
-  check "root guard -c bare prefix"
+  check "root guard -c features anyhow"
     (match
        Subcommand_driver.root_guard_outcome
-         (expect_parsed "bad override parse" [ "-c"; "badpair"; "doctor" ])
+         (expect_parsed "bad override parse"
+            [ "-c"; "badpair"; "features"; "list" ])
      with
     | Some o ->
         o.exit_code = 1
-        && contains o.stderr "Error parsing -c overrides:"
+        && contains o.stderr "Error: Invalid override (missing '='): badpair"
     | None -> false);
+  check "root guard -c doctor ignored"
+    (Subcommand_driver.root_guard_outcome
+       (expect_parsed "bad override doctor parse" [ "-c"; "badpair"; "doctor" ])
+     = None);
+  check "root guard -c archive failed-to-parse"
+    (match
+       Subcommand_driver.root_guard_outcome
+         (expect_parsed "bad override archive parse"
+            [ "-c"; "badpair"; "archive"; "nope" ])
+     with
+    | Some o ->
+        o.exit_code = 1
+        && contains o.stderr "Error: failed to parse -c overrides:"
+    | None -> false);
+  check "root guard remote features list name"
+    (match
+       Subcommand_driver.root_guard_outcome
+         (expect_parsed "remote features parse"
+            [ "--remote"; "ws://x"; "features"; "list" ])
+     with
+    | Some o -> contains o.stderr "not `codex features list`"
+    | None -> false);
+  check "root guard remote archive accepted"
+    (Subcommand_driver.root_guard_outcome
+       (expect_parsed "remote archive parse"
+          [ "--remote"; "ws://x"; "archive"; "nope" ])
+     = None);
   (* exec startup driver: stdin notice, then trust, auth last. *)
   let exec_log = ref [] in
   let exec_fx : Subcommand_driver.exec_effects =

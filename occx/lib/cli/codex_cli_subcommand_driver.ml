@@ -388,14 +388,24 @@ let remote_control_name_of_path = function
 
 (* Arms that reject root --remote/--remote-auth-token-env
    (reject_remote_mode_for_subcommand call sites in main.rs).
-   Interactive surfaces (root, agents, resume, fork) accept it. *)
+   Interactive surfaces (root, agents, resume, fork) and the
+   session commands (archive/delete/unarchive/queue, explicit
+   remote app-server clients) accept it.  Nested arms name the
+   full subcommand path (features list, debug models,
+   execpolicy check). *)
 let remote_reject_name path subcommand =
   match subcommand with
-  | None | Some (Dispatch.Agents | Dispatch.Resume | Dispatch.Fork) -> None
+  | None
+  | Some
+      ( Dispatch.Agents | Dispatch.Resume | Dispatch.Fork | Dispatch.Archive
+      | Dispatch.Delete | Dispatch.Unarchive | Dispatch.Queue ) ->
+      None
   | Some Dispatch.App_server ->
       Some
         (Dispatch.app_server_subcommand_name (app_server_sub_of_path path))
   | Some Dispatch.Remote_control -> Some (remote_control_name_of_path path)
+  | Some (Dispatch.Features | Dispatch.Debug | Dispatch.Execpolicy) ->
+      Some (String.concat " " (List.tl path))
   | Some sub -> Some (Dispatch.subcommand_name sub)
 
 let root_guard_outcome (m : Clap.matches) =
@@ -435,23 +445,6 @@ let root_guard_outcome (m : Clap.matches) =
              ~fork_session_id:(Clap.get_positional m "session_id" <> None)
              ~fork_last:(Clap.get_flag m "last") ~exec_kind));
       (fun () ->
-        (* -c syntax validated pre-dispatch for every arm;
-           upstream prints the bare line and exits 1.  App-server
-           server-override validation is the appserver track's
-           effect in main_driver; syntax still checked here. *)
-        match
-          Codex_cli_utils_options.parse_overrides
-            (Clap.get_all m "raw_overrides")
-        with
-        | Ok _ -> None
-        | Error err ->
-            Some
-              {
-                exit_code = 1;
-                stdout = "";
-                stderr = Logic.error_parsing_overrides err ^ "\n";
-              });
-      (fun () ->
         match Dispatch.session_remote_command subcommand with
         | None -> None
         | Some command ->
@@ -486,6 +479,35 @@ let root_guard_outcome (m : Clap.matches) =
                  ~remote_auth_token_env:
                    (Clap.get_one m "remote_auth_token_env" <> None)
                  ~subcommand:name));
+      (fun () ->
+        (* -c syntax surfaces in the arm body, after the dispatch
+           guards above, with per-arm wording (see Dispatch). *)
+        match
+          Codex_cli_utils_options.parse_overrides
+            (Clap.get_all m "raw_overrides")
+        with
+        | Ok _ -> None
+        | Error err -> (
+            match
+              Dispatch.overrides_error_line
+                (Dispatch.overrides_error_style_of_path path)
+                err
+            with
+            | None -> None
+            | Some line ->
+                Some { exit_code = 1; stdout = ""; stderr = line ^ "\n" }));
+      (fun () ->
+        (* Root interactive entry: stdin must be a terminal
+           (tui run_main guard; agents/resume/fork carry their
+           own in run_tui_entry_guard).  After -c parsing. *)
+        if path = [ "codex" ] && not (Unix.isatty Unix.stdin) then
+          Some
+            {
+              exit_code = 1;
+              stdout = "";
+              stderr = "Error: stdin is not a terminal\n";
+            }
+        else None);
     ]
 
 (* ---- cli-owned arms ---- *)
@@ -626,19 +648,36 @@ let run_mcp (effects : effects) (m : Clap.matches) =
         | Error msg -> anyhow_error msg)
   | _ -> Not_cli_owned
 
+(* JsonPluginListOutput {installed, available} pretty JSON and
+   the marketplace list {"marketplaces": [...]} shape are
+   cli-owned (plugin_cmd.rs / marketplace_cmd.rs); an effect
+   returning a bare [] for the empty state is normalised. *)
+let plugin_list_empty_json =
+  "{\n  \"installed\": [],\n  \"available\": []\n}\n"
+
+let marketplace_list_empty_json = "{\n  \"marketplaces\": []\n}\n"
+
 let run_plugin (effects : effects) (m : Clap.matches) =
   match m.Clap.command_path with
   | [ "codex"; "plugin"; "list" ] -> (
+      let json = Clap.get_flag m "json" in
       match
         effects.plugin_list_output
           ~available:(Clap.get_flag m "available")
-          ~json:(Clap.get_flag m "json")
+          ~json
       with
-      | Ok out -> ran ~stdout:out 0
+      | Ok out ->
+          ran
+            ~stdout:
+              (if json && String.trim out = "[]" then
+                 plugin_list_empty_json
+               else out)
+            0
       | Error msg -> anyhow_error msg)
   | [ "codex"; "plugin"; "marketplace"; "list" ] ->
       if effects.marketplace_names () = [] then
-        if Clap.get_flag m "json" then Not_cli_owned
+        if Clap.get_flag m "json" then
+          ran ~stdout:marketplace_list_empty_json 0
         else ran ~stdout:(Logic.marketplace_list_empty_message ^ "\n") 0
       else (
         match effects.marketplace_list_output ~json:(Clap.get_flag m "json") with
@@ -646,15 +685,193 @@ let run_plugin (effects : effects) (m : Clap.matches) =
         | Error msg -> anyhow_error msg)
   | _ -> Not_cli_owned
 
-let session_not_found action target =
-  match action with
-  | Archive | Queue ->
-      Printf.sprintf "No active session found matching '%s'." target
-  | Unarchive ->
-      Printf.sprintf "No archived session found matching '%s'." target
-  | Delete ->
-      Printf.sprintf "No active or archived session found matching '%s'."
-        target
+(* Session target wording (session_archive_commands.rs /
+   session_queue_commands.rs): a UUID target skips name lookup
+   and the RPC failure surfaces as "failed to <action> session"
+   (queue: the thread/queue/add chain); a name target that does
+   not resolve is "No <scope> session found matching '<name>'." *)
+let is_uuid_target target =
+  match Clap.validate_value Clap.Thread_id_uuid target with
+  | Ok _ -> true
+  | Error _ -> false
+
+let session_not_found ?(force = false) action target =
+  if is_uuid_target target then
+    match action with
+    | Archive -> "failed to archive session"
+    | Delete ->
+        if force then "failed to delete session"
+        else
+          Printf.sprintf
+            "No active or archived session found matching '%s'." target
+    | Unarchive -> "failed to unarchive session"
+    | Queue ->
+        Printf.sprintf
+          "failed to queue session message: thread/queue/add failed: \
+           failed to read thread: invalid thread-store request: no \
+           rollout found for thread id %s (code -32603)"
+          target
+  else
+    match action with
+    | Archive | Queue ->
+        Printf.sprintf "No active session found matching '%s'." target
+    | Unarchive ->
+        Printf.sprintf "No archived session found matching '%s'." target
+    | Delete ->
+        Printf.sprintf "No active or archived session found matching '%s'."
+          target
+
+(* Explicit --remote session commands connect to the remote app
+   server before resolving the target; a refused/unreachable
+   endpoint is cli-owned wording (archive/delete/unarchive: the
+   wrap context only; queue: the full chain).  A reachable
+   endpoint delegates to the session effect (live remote
+   execution is the appserver/tui tracks'). *)
+let remote_connect_failure action endpoint =
+  let parse_endpoint () =
+    let strip_prefix prefix =
+      if
+        String.length endpoint >= String.length prefix
+        && String.sub endpoint 0 (String.length prefix) = prefix
+      then
+        Some
+          (String.sub endpoint (String.length prefix)
+             (String.length endpoint - String.length prefix))
+      else None
+    in
+    match strip_prefix "unix://" with
+    | Some path -> `Unix path
+    | None -> (
+        let authority =
+          match strip_prefix "ws://" with
+          | Some rest -> Some rest
+          | None -> strip_prefix "wss://"
+        in
+        match authority with
+        | None -> `Unknown
+        | Some rest ->
+            let host_port =
+              match String.index_opt rest '/' with
+              | Some i -> String.sub rest 0 i
+              | None -> rest
+            in
+            (match String.rindex_opt host_port ':' with
+            | Some i ->
+                let host = String.sub host_port 0 i in
+                let port =
+                  int_of_string_opt
+                    (String.sub host_port (i + 1)
+                       (String.length host_port - i - 1))
+                in
+                (match port with
+                | Some port -> `Tcp (host, port)
+                | None -> `Unknown)
+            | None -> `Unknown))
+  in
+  let connect sockaddr =
+    let sock =
+      Unix.socket
+        (match sockaddr with
+        | Unix.ADDR_UNIX _ -> Unix.PF_UNIX
+        | Unix.ADDR_INET _ -> Unix.PF_INET)
+        Unix.SOCK_STREAM 0
+    in
+    Unix.set_nonblock sock;
+    let result =
+      try
+        Unix.connect sock sockaddr;
+        Ok ()
+      with
+      | Unix.Unix_error (Unix.EINPROGRESS, _, _) -> (
+          match Unix.select [] [ sock ] [] 5.0 with
+          | _, _ :: _, _ -> (
+              match Unix.getsockopt_error sock with
+              | None -> Ok ()
+              | Some err -> Error err)
+          | _ -> Error Unix.ETIMEDOUT)
+      | Unix.Unix_error (err, _, _) -> Error err
+    in
+    (try Unix.close sock with _ -> ());
+    result
+  in
+  let failure =
+    match parse_endpoint () with
+    | `Unknown -> None
+    | `Unix "" -> None
+    | `Unix path -> (
+        match connect (Unix.ADDR_UNIX path) with
+        | Ok () -> None
+        | Error err -> Some err)
+    | `Tcp (host, port) -> (
+        let addr =
+          try
+            (Unix.gethostbyname host).Unix.h_addr_list.(0)
+          with _ -> Unix.inet_addr_of_string "127.0.0.1"
+        in
+        match connect (Unix.ADDR_INET (addr, port)) with
+        | Ok () -> None
+        | Error err -> Some err)
+  in
+  match failure with
+  | None -> None
+  | Some err ->
+      let io_error =
+        Printf.sprintf "IO error: %s (os error %d)"
+          (Unix.error_message err)
+          (match err with
+          | Unix.ECONNREFUSED -> 111
+          | Unix.ENOENT -> 2
+          | Unix.ETIMEDOUT -> 110
+          | Unix.EHOSTUNREACH -> 113
+          | Unix.ECONNRESET -> 104
+          | Unix.EACCES -> 13
+          | _ -> 1)
+      in
+      Some
+        (match action with
+        | Queue ->
+            let url =
+              if
+                String.length endpoint > 0
+                && endpoint.[String.length endpoint - 1] = '/'
+              then endpoint
+              else if
+                (* ws://host:port with no path normalises to / *)
+                match String.index_opt endpoint '/' with
+                | Some i ->
+                    String.index_from_opt endpoint (i + 2) '/' = None
+                | None -> true
+              then endpoint ^ "/"
+              else endpoint
+            in
+            Printf.sprintf
+              "failed to connect to remote app server: failed to \
+               connect to remote app server at `%s`: %s"
+              url io_error
+        | Archive | Delete | Unarchive ->
+            "failed to connect to remote app server")
+
+(* queue_cmd.rs validate_options over supplied longs (root +
+   queue scopes, argv order). *)
+let queue_supplied_longs (m : Clap.matches) =
+  let long_of_id = function
+    | "raw_overrides" -> Some "config"
+    | "images" -> Some "image"
+    | "cwd" -> Some "cd"
+    | "config_profile_v2" -> Some "profile"
+    | "sandbox_mode" -> Some "sandbox"
+    | "oss_provider" -> Some "local-provider"
+    | "auto_review" -> Some "approve-for-me"
+    | "dangerously_bypass_approvals_and_sandbox" ->
+        Some "dangerously-bypass-approvals-and-sandbox"
+    | "bypass_hook_trust" -> Some "dangerously-bypass-hook-trust"
+    | "add_dir" -> Some "add-dir"
+    | "approval_policy" -> Some "ask-for-approval"
+    | "web_search" -> Some "search"
+    | "thread" | "message" | "resume" -> None
+    | id -> Some (String.map (fun c -> if c = '_' then '-' else c) id)
+  in
+  List.filter_map (fun o -> long_of_id o.Clap.arg_id) m.Clap.occurrences
 
 let run_session_action (effects : effects) action (m : Clap.matches) =
   let target =
@@ -662,10 +879,59 @@ let run_session_action (effects : effects) action (m : Clap.matches) =
     | Queue -> Option.value (Clap.get_one m "thread") ~default:""
     | _ -> Option.value (Clap.get_positional m "target") ~default:""
   in
-  match effects.session_action action ~target ~message:(Clap.get_one m "message") with
-  | Ok out -> ran ~stdout:out 0
-  | Error `Not_found -> anyhow_error (session_not_found action target)
-  | Error (`Error msg) -> anyhow_error msg
+  (* delete_action: --force requires a UUID, before connecting. *)
+  if
+    action = Delete && Clap.get_flag m "force"
+    && not (is_uuid_target target)
+  then
+    anyhow_error
+      "--force requires a session UUID; names must be confirmed \
+       interactively"
+  else
+    let queue_validation =
+      if action <> Queue then Ok ()
+      else
+        Logic.queue_validate_args
+          ~supplied_longs:(queue_supplied_longs m)
+          ~has_remote:(Clap.get_one m "remote" <> None)
+          ~has_positional_prompt:(Clap.get_positional m "prompt" <> None)
+          ~config_override_keys:
+            (List.filter_map
+               (fun raw ->
+                 match String.index_opt raw '=' with
+                 | Some i -> Some (String.sub raw 0 i)
+                 | None -> None)
+               (Clap.get_all m "raw_overrides"))
+    in
+    match queue_validation with
+    | Error msg -> anyhow_error msg
+    | Ok () -> (
+        match Clap.get_one m "remote" with
+        | Some endpoint -> (
+            match remote_connect_failure action endpoint with
+            | Some msg -> anyhow_error msg
+            | None -> (
+                match
+                  effects.session_action action ~target
+                    ~message:(Clap.get_one m "message")
+                with
+                | Ok out -> ran ~stdout:out 0
+                | Error `Not_found ->
+                    anyhow_error
+                      (session_not_found ~force:(Clap.get_flag m "force")
+                         action target)
+                | Error (`Error msg) -> anyhow_error msg))
+        | None -> (
+            match
+              effects.session_action action ~target
+                ~message:(Clap.get_one m "message")
+            with
+            | Ok out -> ran ~stdout:out 0
+            | Error `Not_found ->
+                anyhow_error
+                      (session_not_found ~force:(Clap.get_flag m "force")
+                         action target)
+            | Error (`Error msg) -> anyhow_error msg))
 
 (* Daemon control socket: <codex_home>/app-server-control/
    app-server-control.sock; connect failure is the anyhow chain
@@ -678,11 +944,51 @@ let daemon_connect_error (effects : effects) =
     ("failed to connect to " ^ daemon_socket_path (effects.codex_home ()))
     "No such file or directory (os error 2)"
 
+(* LifecycleOutput JSON shape is cli-owned: status, backend?,
+   pid?, managedCodexPath, managedCodexVersion, socketPath,
+   cliVersion?, appServerVersion?.  An effect returning only
+   status/cliVersion for the not-running state is completed
+   from CODEX_HOME (managed install + control socket paths). *)
+let remote_control_stop_json (effects : effects) out =
+  let contains needle =
+    let n = String.length needle and h = String.length out in
+    let rec go i = i + n <= h && (String.sub out i n = needle || go (i + 1)) in
+    go 0
+  in
+  if contains "\"managedCodexPath\"" then out
+  else
+    let cli_version =
+      let marker = "\"cliVersion\":\"" in
+      let n = String.length marker and h = String.length out in
+      let rec find i =
+        if i + n > h then None
+        else if String.sub out i n = marker then
+          match String.index_from_opt out (i + n) '"' with
+          | Some j -> Some (String.sub out (i + n) (j - i - n))
+          | None -> None
+        else find (i + 1)
+      in
+      find 0
+    in
+    let home = effects.codex_home () in
+    Printf.sprintf
+      "{\"status\":\"notRunning\",\"managedCodexPath\":\"%s\",\
+       \"managedCodexVersion\":null,\"socketPath\":\"%s\"%s}\n"
+      (Filename.concat home "packages/app-server-daemon/current/bin/codex")
+      (daemon_socket_path home)
+      (match cli_version with
+      | Some v -> Printf.sprintf ",\"cliVersion\":\"%s\"" v
+      | None -> "")
+
 let run_remote_control (effects : effects) (m : Clap.matches) =
   match m.Clap.command_path with
   | [ "codex"; "remote-control"; "stop" ] -> (
-      match effects.remote_control_stop ~json:(Clap.get_flag m "json") with
-      | Ok out -> ran ~stdout:out 0
+      let json = Clap.get_flag m "json" in
+      match effects.remote_control_stop ~json with
+      | Ok out ->
+          ran
+            ~stdout:(if json then remote_control_stop_json effects out else out)
+            0
       | Error msg -> anyhow_error msg)
   | [ "codex"; "remote-control"; "pair" ] ->
       if effects.daemon_socket_reachable () then Not_cli_owned
@@ -908,7 +1214,8 @@ let default_effects =
       (fun ~name:_ -> Error "mcp oauth not wired yet (owner: provider)");
     plugin_list_output =
       (fun ~available:_ ~json ->
-        if json then Ok "[]\n" else Ok "No marketplace plugins found.\n");
+        if json then Ok plugin_list_empty_json
+        else Ok "No marketplace plugins found.\n");
     marketplace_names = (fun () -> []);
     marketplace_list_output =
       (fun ~json:_ ->

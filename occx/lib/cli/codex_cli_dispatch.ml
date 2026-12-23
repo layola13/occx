@@ -641,6 +641,68 @@ let failed_to_initialize_environment_manager =
 let failed_to_parse_overrides_error err =
   Printf.sprintf "failed to parse -c overrides: %s" err
 
+(* -c override syntax errors surface per arm, not pre-dispatch:
+   exec/login/logout/root interactive print the bare
+   "Error parsing -c overrides: ..." line; config-loading arms
+   (features list, mcp, plugin, debug, migrate, sandbox) return
+   it as an anyhow error; session commands wrap it as
+   "failed to parse -c overrides: ..."; arms that never load
+   config (completion, update, remote-control, sandbox
+   uninstall, debug models, execpolicy check, features
+   enable/disable, responses-api-proxy, doctor, app-server)
+   ignore the syntax at this layer -- doctor/app-server report
+   it through their own surfaces.  Dispatch guards
+   (remote/strict-config/profile) fire before the arm body
+   parses overrides. *)
+type overrides_error_style =
+  | Overrides_bare
+  | Overrides_anyhow
+  | Overrides_failed_to_parse
+  | Overrides_ignored
+
+let overrides_error_style_of_path = function
+  | [ "codex" ]
+  | [ "codex"; "exec" ]
+  | "codex" :: "exec" :: _
+  | [ "codex"; "review" ]
+  | [ "codex"; "resume" ]
+  | [ "codex"; "fork" ]
+  | [ "codex"; "app" ]
+  | [ "codex"; "login" ]
+  | [ "codex"; "login"; "status" ]
+  | [ "codex"; "logout" ]
+  | [ "codex"; "git-credential" ] ->
+      Overrides_bare
+  | [ "codex"; "archive" ]
+  | [ "codex"; "delete" ]
+  | [ "codex"; "unarchive" ]
+  | [ "codex"; "queue" ] ->
+      Overrides_failed_to_parse
+  | [ "codex"; "completion" ]
+  | [ "codex"; "update" ]
+  | "codex" :: "remote-control" :: _
+  | [ "codex"; "sandbox"; "uninstall" ]
+  | [ "codex"; "debug"; "models" ]
+  | "codex" :: "execpolicy" :: _
+  | [ "codex"; "features"; "enable" ]
+  | [ "codex"; "features"; "disable" ]
+  | [ "codex"; "responses-api-proxy" ]
+  | [ "codex"; "doctor" ]
+  | "codex" :: "app-server" :: _
+  | [ "codex"; "agents" ]
+  | "codex" :: "exec-server" :: _
+  | [ "codex"; "tcp-tunnel" ] ->
+      Overrides_ignored
+  | _ -> Overrides_anyhow
+
+let overrides_error_line style err =
+  match style with
+  | Overrides_bare -> Some ("Error parsing -c overrides: " ^ err)
+  | Overrides_anyhow -> Some ("Error: " ^ err)
+  | Overrides_failed_to_parse ->
+      Some ("Error: " ^ failed_to_parse_overrides_error err)
+  | Overrides_ignored -> None
+
 (* Unarchive success name: the unarchived thread's name wins over the
    resolved name. *)
 let unarchive_session_name ~thread_name ~resolved_name =

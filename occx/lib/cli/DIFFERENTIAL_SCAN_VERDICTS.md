@@ -635,3 +635,132 @@ app-server-startup-guards, ws-auth-no-mode-flags,
 login-status, logout, features-list, mcp-list-and-add-
 validation, doctor-human-report, doctor-json-report,
 debug-models-bundled, exec-tests-* (7), queue-validation.
+
+## Fix round 3 (2026-12-24, T3 cli) + pass-4 acceptance
+
+Baseline: pass-3 cli true differences 143 (net).  Root wiring
+(e68162df) landed root guards/effects/exec startup in bin/main;
+this round measured that wiring against oracle
+0.164.0-alpha.9 and fixed the cli-side residuals.  Probes:
+isolated CODEX_HOME under ~/workspace/occx-scan-home/cli3,
+stdin closed, dead proxy, TERM=xterm-256color; effects matrix
+30 cases against the head binary (21 exact before fixes),
+guards/exec 25, remote-reject 19, -c wording 16, session 9,
+queue 10, required-args 7, value-validation 12, misc 13,
+help tree 150 pages + completion/version.  Post-fix re-probes
+ran against a cli-library probe executable (parse +
+root_guard_outcome + driver default effects) because the
+shared main.exe rebuild is blocked by a sibling track's
+uncommitted tools breakage (codex_mcp_http_client.ml type
+error) and the shared _build lock; bin-effect cases measured
+pre-fix at head are marked as such.  Cli library + selftest
+build clean (@occx/lib/cli/all, separate build dir).
+
+Cli-side fixes this round:
+
+- Clap renderer: single-paragraph long_help/long_about strips
+  the trailing period (doc-comment rule; multi-paragraph keeps
+  it); short-help two-column threshold is help_col <= 40% of
+  width (agents/queue next-line at 100); after_help wraps at
+  help width (sandbox uninstall); help-subcommand descend
+  accumulates ancestor globals (help exec resume ==
+  exec resume --help byte-identical internally).
+- Clap validation: requires closure in usage + missing-required
+  (exec-server forward names --remote/--environment-id/
+  --connect), missing aggregated transitively, present
+  positional displays <COMMAND>..., smart-usage declaration
+  order, group requirement display
+  <--startup-oauth|--print-startup-config>, conflicts over
+  inherited args.  ClientInfo serde columns/messages exact
+  (missing-field, integer value, ident, trailing comma,
+  key-must-be-string).
+- Spec: exec shared model/bypass-approvals/bypass-hook-trust/
+  worktree are global (mark_exec_global_args) with hidden
+  worktree shadows on exec resume/review; remote-control
+  --json display_order 5; sandbox uninstall text is after_help;
+  exec-server --linux-sandbox-pid-namespace is FromStr
+  ("expected 'isolate' or 'inherit'"), not ValueEnum;
+  resume/fork carry --version (TuiCli flatten), version display
+  name recorded (codex-cli-resume/-fork/-exec) and applied in
+  main_driver.
+- Dispatch/driver: per-arm -c override wording table (bare /
+  anyhow Invalid override / failed to parse / ignored arms),
+  guard order remote/profile/strict before -c; remote-reject
+  names nested (codex features list) and archive/delete/
+  unarchive/queue accept root --remote; root tty guard
+  ("Error: stdin is not a terminal") after -c; plugin list
+  --json empty shape {"installed":[],"available":[]} and
+  marketplace list --json {"marketplaces": []} normalised
+  cli-side (root-wiring regression); session arms: delete
+  --force requires UUID, UUID-target not-found wording
+  (failed to archive/delete/unarchive session; delete without
+  --force keeps name-style message), queue UUID RPC chain,
+  queue restricted-option validation (source; oracle
+  acceptance of --model/--sandbox/--oss/-c model/--cd+--remote/
+  --resume is version drift), explicit --remote session
+  connect probe with per-arm failure wording (queue full
+  chain, others short); remote-control stop --json completed
+  to full LifecycleOutput shape cli-side.
+
+Verdict flips measured (pass-4):
+
+- 真不同 -> 一致 (17): login-status, logout,
+  mcp-list-and-add-validation (empty/not-found arms),
+  ws-auth-no-mode-flags, ws-auth-sha256-arg, startup-print-ok,
+  sandbox-unsupported-os, update-refusals, marketplace-list,
+  archive-delete-messages, remote-reject-names,
+  strict-config-reject, worktree-reject-table,
+  agents-launch-guards, app-server-startup-guards,
+  queue-validation, plugin-list-json (regressed by root
+  wiring to bare [], fixed cli-side; populated plugin state
+  remains effects).
+- 真不同 -> 版本漂移 (6): profile-v2-guard (migrate-nfs-db
+  wording added in source), cloud-exec-guard (oracle has no
+  --cloud; root tty guard now exact), features-list +
+  features-list-default-effects (registry drift, format
+  identical), debug-models-bundled + itest-debug-models
+  (catalog drift: 15 vs 11 models, schema keys; key order
+  otherwise same).
+- Expected ~20 root-wiring flips vs measured: 23 entries left
+  真不同 (17 to 一致, 6 to 版本漂移).  doctor-human-report /
+  doctor-json-report stay 真不同 (root effect runs a subset
+  of checks: 2331B vs 8895B human, 3450B vs 14310B json;
+  full assembly is the root effect's, producers exist in
+  codex_doctor).  exec-tests-* (7) stay 真不同: exec startup
+  sequencing now correct (only the stdin-notice wording
+  drift remains pre-turn), but turn/event surfaces are not
+  reachable byte-exact yet.
+
+Help tree pass-4: 150 pages, 3 byte-exact, 107 drift-only
+after stripping registered drift lines (-c Deprecated wording,
+--enable/--disable Equivalent sentence, cloud/apply/
+migrate-nfs-db/git-credential command-set, new flags);
+remaining 43 are drift-contaminated reorder residuals
+(exec/exec-resume/fork/review, queue, app-server,
+exec-server, cloud/apply/migrate-nfs-db pages absent or
+smaller in oracle).  No true help residual found in the
+small-residual pages.  Completion 5 shells stay 真不同
+(completion-5-shells, completion-arg-ordering,
+completion-global-insertion-order): diffs are drift +
+mut_arg/insertion ordering, cannot flip before version
+parity; not reworked this round.
+
+New findings registered this round (4):
+
+| entry | verdict | category | evidence |
+|---|---|---|---|
+| app-server-proxy-stub | 真不同 | subcommand-output | app-server proxy --sock relative.sock: oracle connect-error chain, occx bin stub (driver Not_cli_owned) |
+| bin-version-name | 真不同 | help-version | bin prints root version line for exec/resume/fork --version; cli records codex-cli-<sub> name, main_driver applies it, bin direct Version arm does not |
+| exec-resume-stdin-notice-drift | 版本漂移 | exec-startup | exec resume --last with piped stdin: source prints stdin notice (OptionalAppend), oracle does not |
+| startup-mode-group-display-drift | 版本漂移 | clap-error | valid --startup-client-info: occx missing <--startup-oauth\|--print-startup-config> (source group), oracle missing --print-startup-config only |
+
+Counts: cli true 143 -> 122 net (-17 to 一致, -6 to 版本漂移,
++2 new true), drift +8 (6 flips + 2 new), blocked-live
+unchanged.  Selftest: new checks pass (forward closure,
+client-info column, pid-namespace, exec globals, session
+wording, plugin/marketplace json, -c arms); pre-existing
+failures unchanged (daemon json order, store fallback,
+sha256, blake3, byte goldens, miniz Char.chr crash;
+selftest-miniz-crash already registered).  Registry .ml
+tables not synced this round (verdict md is the record, as
+in rounds 1-2).

@@ -318,6 +318,10 @@ let exec_resume_command =
             ~display_order:25
             ~help:"Optional image(s) to attach to the prompt sent after resuming."
             ();
+          (* defer(hide_worktree): parses for the targeted guard
+             error, hidden in help; shadows the inherited global *)
+          flag ~id:"worktree" ~long:"worktree" ~hidden:true
+            ~help:"Run the session in a new managed Git worktree." ();
         ])
     ~positionals:
       [
@@ -376,7 +380,14 @@ let exec_fork_command =
 let exec_review_command =
   command ~name:"review" ~bin_path:"codex exec review"
     ~about:"Run a code review against the current repository."
-    ~args:review_args
+    ~args:
+      (review_args
+      @ [
+          (* defer(hide_worktree): parses for the targeted guard
+             error, hidden in help; shadows the inherited global *)
+          flag ~id:"worktree" ~long:"worktree" ~hidden:true
+            ~help:"Run the session in a new managed Git worktree." ();
+        ])
     ~positionals:
       [
         prompt_positional
@@ -429,7 +440,21 @@ let exec_command =
             ();
           { strict_config_arg with global_ = true };
         ]
-      @ shared_args ()
+      (* mark_exec_global_args: model / bypass / hook-trust /
+         worktree propagate to resume/fork/review *)
+      @ List.map
+          (fun a ->
+            if
+              List.mem a.id
+                [
+                  "model";
+                  "dangerously_bypass_approvals_and_sandbox";
+                  "bypass_hook_trust";
+                  "worktree";
+                ]
+            then { a with global_ = true }
+            else a)
+          (shared_args ())
       @ [
           value ~id:"thread_source" ~long:"thread-source"
             ~value_name:"SOURCE" ~global_:true
@@ -712,10 +737,8 @@ let sandbox_command =
           ~about:
             "Remove the legacy Windows sandbox's machine-wide accounts and \
              network rules"
-          ~long_about:
-            "Remove the legacy Windows sandbox's machine-wide accounts and \
-             network rules\n\n\
-             Run as administrator after stopping apps using the legacy \
+          ~after_help:
+            "Run as administrator after stopping apps using the legacy \
              sandbox and its provisioning service, if installed.\n\
              Preserves Codex home, including sandbox directories and \
              filesystem permissions."
@@ -799,7 +822,7 @@ let session_id_positional ~help ~long_help =
   positional ~id:"session_id" ~value_name:"SESSION_ID" ~help ~long_help ()
 
 let resume_command =
-  command ~name:"resume" ~bin_path:"codex resume"
+  command ~name:"resume" ~bin_path:"codex resume" ~version_flag:true
     ~about:
       "Resume a previous interactive session (picker by default; use --last \
        to continue the most recent)."
@@ -832,7 +855,7 @@ let resume_command =
     ()
 
 let fork_command =
-  command ~name:"fork" ~bin_path:"codex fork"
+  command ~name:"fork" ~bin_path:"codex fork" ~version_flag:true
     ~about:
       "Fork a previous interactive session (picker by default; use --last to \
        fork the most recent)."
@@ -1670,7 +1693,7 @@ let remote_control_command =
        enabled."
     ~args:
       [
-        flag ~id:"json" ~long:"json" ~global_:true
+        flag ~id:"json" ~long:"json" ~global_:true ~display_order:5
           ~help:"Emit machine-readable JSON." ();
         flag ~id:"no_daemon" ~long:"no-daemon"
           ~help:"Run an embedded app-server in the foreground until Ctrl-C." ();
@@ -1701,7 +1724,7 @@ let exec_server_command =
            ();
          value ~id:"linux_sandbox_pid_namespace"
            ~long:"linux-sandbox-pid-namespace" ~value_name:"MODE"
-           ~possible_values:[ "isolate"; "inherit" ]
+           ~value_parser:Linux_pid_namespace
            ~default_value:"isolate" ~global_:true
            ~help:
              "Linux PID namespace: isolate (default) or inherit. Inherit \
