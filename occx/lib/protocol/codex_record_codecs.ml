@@ -30,7 +30,7 @@
    unions report union_tag_not_found / union_tag_invalid,
    Field(ge=) style bounds report greater_than_equal etc.
    Reuse (iron rule): plans and presence semantics from
-   Codex_schema_semantics, mapping tables from rounds 8/9,
+   Codex_json_schema_validator_codecs, mapping tables from rounds 8/9,
    Codex_json.t (ococ lib/json.ml shape, source-text numbers
    keep int64/uint64 exact). ococ has no pydantic equivalent.
    No dune dependency on the ococ library. *)
@@ -39,7 +39,7 @@ module J = Codex_json
 module S = Codex_generated_schema
 module P = Codex_generated_python
 module R = Codex_json_schema
-module Sem = Codex_schema_semantics
+module Sem = Codex_json_schema_validator_codecs
 
 (* ---------- pydantic v2 error catalog ----------
    (error type, message template with {ctx} placeholders).

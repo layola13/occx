@@ -21,7 +21,7 @@
 module J = Codex_json
 module P = Codex_protocol_types
 module E = Codex_event_payloads
-module T = Codex_protocol_r19_turn_metadata
+module T = Codex_turn_metadata_records
 
 let get = T.get
 let opt_str = T.opt_str

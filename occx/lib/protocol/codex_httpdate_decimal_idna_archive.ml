@@ -30,20 +30,20 @@
      integrator can stamp.
    - Op CodexResult typed wording: round 5 registered that
      codex_protocol_types carries the error as a string while
-     the typed CodexErr lives in Codex_protocol_semantics;
+     the typed CodexErr lives in Codex_protocol_error_state_decisions;
      the typed wrapper and both conversions live here so the
      integrator rewire is mechanical.
 
    Reuse (iron rule): punycode encode and UTF-8 decoding from
-   Codex_protocol_semantics, decimal tuple shape from
-   Codex_protocol_r12, tar/gzip record shapes from
+   Codex_protocol_error_state_decisions, decimal tuple shape from
+   Codex_regexp_pydantic_interpreter, tar/gzip record shapes from
    Codex_archive_codec, CodexErr from
-   Codex_protocol_semantics. ococ has no httpdate/decimal/
+   Codex_protocol_error_state_decisions. ococ has no httpdate/decimal/
    IDNA code with codex semantics; no dune dependency on the
    ococ library. *)
 
-module Sem = Codex_protocol_semantics
-module R12 = Codex_protocol_r12
+module Sem = Codex_protocol_error_state_decisions
+module Regexp_pydantic = Codex_regexp_pydantic_interpreter
 
 let ( >>= ) r f = match r with Ok v -> f v | Error e -> Error e
 let ( >>| ) r f = match r with Ok v -> Ok (f v) | Error e -> Error e
@@ -349,8 +349,8 @@ type rounding_mode =
   | Round_floor (* ROUND_FLOOR: toward -inf *)
   | Round_05up (* ROUND_05UP: away from zero if last kept digit 0/5 *)
 
-let decimal_of_parts (parts : R12.decimal_parts) =
-  (* R12 tuple: sign, digits, exponent as parsed *)
+let decimal_of_parts (parts : Regexp_pydantic.decimal_parts) =
+  (* Regexp_pydantic tuple: sign, digits, exponent as parsed *)
   {
     dec_negative = parts.dec_negative;
     dec_coefficient =
@@ -583,7 +583,7 @@ let uts46_map_codepoint ~transitional cp =
   | _ -> Map_valid
 
 (* Punycode decode (RFC 3492), inverse of the round-5
-   encoder in Codex_protocol_semantics. Input is the label
+   encoder in Codex_protocol_error_state_decisions. Input is the label
    after the xn-- prefix. *)
 let punycode_decode_label encoded =
   let base = 36 and tmin = 1 and tmax = 26 and skew = 38 in

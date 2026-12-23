@@ -20,13 +20,13 @@
 
    Reuse (iron rule): uint128 + generated entries +
    mulShift64 from round 16
-   (Codex_protocol_r16_ryu_pow10); digit generation stays
+   (Codex_ryu_power_table); digit generation stays
    round 15. ococ has no Ryu code; no dune dependency on
    the ococ library. Embedded constants transcribed
    verbatim per the copy-first rule; values live in code
    only, not in reports. *)
 
-module R16 = Codex_protocol_r16_ryu_pow10
+module Ryu_power = Codex_ryu_power_table
 
 let ryu_literal_q_min = -292
 let ryu_literal_q_max = 308
@@ -295,19 +295,19 @@ let parse_hex64 s offset =
   done;
   !acc
 
-let pow10_split_literal q : R16.uint128 * int =
+let pow10_split_literal q : Ryu_power.uint128 * int =
   if q < ryu_literal_q_min || q > ryu_literal_q_max then
     invalid_arg "pow10_split_literal: q out of range";
   let i = q - ryu_literal_q_min in
   let s = pow10_split_literals.(i) in
-  ( { R16.hi = parse_hex64 s 0; lo = parse_hex64 s 16 },
+  ( { Ryu_power.hi = parse_hex64 s 0; lo = parse_hex64 s 16 },
     pow10_split_literal_bits.(i) )
 
 (* mulShift64 scaling on the literal entry, same shape as
    round 16's table path. *)
 let mul_pow10_literal m q =
   let entry, _bits = pow10_split_literal q in
-  R16.mul_shift64 m entry 0
+  Ryu_power.mul_shift64 m entry 0
 
 (* Constant-for-constant audit vs round 16 generation:
    list of q whose literal (hi, lo, bits) differs.
@@ -316,7 +316,7 @@ let pow10_split_literal_audit () =
   let bad = ref [] in
   for q = ryu_literal_q_min to ryu_literal_q_max do
     let lit, lit_bits = pow10_split_literal q in
-    let gen, gen_bits = R16.pow10_split q in
+    let gen, gen_bits = Ryu_power.pow10_split q in
     if lit <> gen || lit_bits <> gen_bits then bad := q :: !bad
   done;
   List.rev !bad

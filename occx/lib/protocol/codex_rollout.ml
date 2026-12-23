@@ -11,7 +11,7 @@
    Images envelope (rollout/src/images.rs): lines may carry an "images"
    field; preserved raw here, externalize/hydrate in Codex_state_db
    (BLAKE3 digest + rollout_images DB). Round 2: zstd in
-   Codex_rollout_fs, SQLite projection in Codex_state_db. Depth:
+   Codex_rollout_filesystem, SQLite projection in Codex_state_db. Depth:
    legacy ghost_snapshot strip + load_stored_items tolerance. *)
 
 module J = Codex_json
@@ -953,7 +953,7 @@ let session_index_entry_of_json j =
   | Some id, Some thread_name, Some updated_at -> Ok { id; thread_name; updated_at }
   | _ -> Error "session_index_entry: missing fields"
 
-(* Locked append: Codex_rollout_fs.append_thread_name_locked
+(* Locked append: Codex_rollout_filesystem.append_thread_name_locked
    (session_index.rs with_session_index_lock, round 2). This unlocked
    append remains for single-process callers. *)
 let append_session_index_entry codex_home entry =

@@ -42,12 +42,12 @@ let crate_count files crate =
   List.fold_left
     (fun a f -> if f.gf_crate = crate then a + file_test_count f else a)
     0 files
-let to_test_cases files : Codex_protocol_r16_goldens_live.test_case list =
+let to_test_cases files : Codex_goldens_runner_sdk_samples.test_case list =
   List.concat_map
     (fun f ->
       List.map
         (fun name ->
-          { Codex_protocol_r16_goldens_live.tc_crate = f.gf_crate;
+          { Codex_goldens_runner_sdk_samples.tc_crate = f.gf_crate;
             tc_file = f.gf_path; tc_name = name })
         f.gf_tests)
     files
@@ -483,7 +483,7 @@ let state_test_cases = to_test_cases state_golden_files
    1,036 (rounds 14/16) + 267 (state) = 1,303 before the
    utils-adjacent registry in part 3. *)
 let owned_crate_total_with_state =
-  Codex_protocol_r14_goldens.crate_golden_total + state_test_total
+  Codex_crate_goldens_registry.crate_golden_total + state_test_total
 
 (* State test environment contract: the only CODEX_* env
    name the state crate reads is the sqlite home override;
@@ -558,5 +558,5 @@ let shard_state_files shards =
    semantics with an injected verdict oracle; not run
    this round (hard rule). *)
 let run_state_goldens options oracle =
-  Codex_protocol_r16_goldens_live.run_test_suite options oracle
+  Codex_goldens_runner_sdk_samples.run_test_suite options oracle
     state_test_cases

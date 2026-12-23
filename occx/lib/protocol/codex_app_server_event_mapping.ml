@@ -44,7 +44,7 @@
 
 module J = Codex_json
 module P = Codex_event_payloads
-module B = Codex_protocol_r21_item_builders
+module B = Codex_app_server_item_builders
 
 exception Unsupported_item_event of string
 

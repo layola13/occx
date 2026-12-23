@@ -1,5 +1,5 @@
 (* Protocol round 13, part 4/5: generated codecs + precomputed compare (T2 protocol, 2026-12-23;
-   transcription only; see codex_protocol_r13.ml facade
+   transcription only; see codex_schema_generator_facade.ml facade
    header for the full round-13 upstream source note).
 
    Upstream source for this part: generated schema codec bodies (TS/Python/JSON
@@ -11,17 +11,17 @@
 
 (* File-size split (2026-12-23, user rule: no source file
    over 2000 lines): the original 6,513-line
-   codex_protocol_r13.ml is split at its section boundaries
-   into five codex_protocol_r13_*.ml modules, code moved
+   codex_schema_generator_facade.ml is split at its section boundaries
+   into five codex_schema_generator_*.ml modules, code moved
    verbatim with no semantic change. Later parts [open]
    earlier parts (sequential dependency, as in the original
-   single file); codex_protocol_r13.ml remains as a facade
+   single file); codex_schema_generator_facade.ml remains as a facade
    re-exporting all five parts via [include], so existing
-   references to Codex_protocol_r13 are unchanged. *)
+   references to Codex_schema_generator_facade are unchanged. *)
 
-open Codex_protocol_r13_experimental
-open Codex_protocol_r13_export
-open Codex_protocol_r13_python_sdk
+open Codex_experimental_api_registry
+open Codex_app_server_export_generator
+open Codex_python_sdk_artifact_generator
 
 (* ============================================================
    5. Generated schema codec bodies
@@ -804,13 +804,13 @@ let int_in_range type_ text =
   | None -> true
   | Some (lo, hi) -> (
       match
-        ( R12.parse_exact_number text, R12.parse_exact_number lo,
-          R12.parse_exact_number hi )
+        ( Regexp_pydantic.parse_exact_number text, Regexp_pydantic.parse_exact_number lo,
+          Regexp_pydantic.parse_exact_number hi )
       with
       | Some v, Some lo_v, Some hi_v ->
-          R12.exact_number_compare v lo_v >= 0
-          && R12.exact_number_compare v hi_v <= 0
-          && R12.exact_number_is_integer v
+          Regexp_pydantic.exact_number_compare v lo_v >= 0
+          && Regexp_pydantic.exact_number_compare v hi_v <= 0
+          && Regexp_pydantic.exact_number_is_integer v
       | _ -> false)
 
 let rec codec_decode_type registry type_ value =

@@ -11,7 +11,7 @@
    and trim_trailing_default_image_details).
 
    Earlier rounds registered only the legacy event type
-   NAME table (codex_protocol_extra); the conversion
+   NAME table (codex_protocol_auxiliary_types); the conversion
    bodies were unnamed in this track (round-20 pub-fn
    census). Representation: wire JSON (Codex_json),
    because TurnItem/EventMsg are serde internally

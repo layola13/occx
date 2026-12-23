@@ -12,7 +12,7 @@
    the sequence FSE bitstream itself (initial-state order,
    extra-bit order, state-update order), so compressed-block
    decode still went through the system zstd CLI child in
-   Codex_rollout_fs. This module closes that gap as a live
+   Codex_rollout_filesystem. This module closes that gap as a live
    in-process interpreter: sequences-section decode/encode,
    compressed-block decode, whole-frame decode (raw/RLE/
    compressed blocks, skippable frames, concatenated frames,
@@ -33,14 +33,14 @@
    Codex_zstd_entropy (FSE tables/states, reverse bitstream,
    literals decode, repeat offsets, sequence execution,
    dictionary parse, XXH64); frame-header parsing is
-   Codex_rollout_fs.zstd_parse_frame_header (the ococ
+   Codex_rollout_filesystem.zstd_parse_frame_header (the ococ
    sqlite_store CLI-child engine pattern's sibling). ococ has
    no zstd code to copy; no dune dependency on the ococ
    library. Encoder table/mode choices are spec-valid, not
    claimed byte-identical to libzstd at level 3. *)
 
 module ZE = Codex_zstd_entropy
-module Fs = Codex_rollout_fs
+module Fs = Codex_rollout_filesystem
 
 let ( >>= ) r f = match r with Ok v -> f v | Error e -> Error e
 let ( >>| ) r f = match r with Ok v -> Ok (f v) | Error e -> Error e
@@ -804,7 +804,7 @@ let live_zstd_registry =
     ("dictionary-seeded decode", "live: frame_decode ?dictionary");
     ("frame encode raw/compressed", "live: frame_encode_*");
     ( "rollout bulk decompress (production)",
-      "CLI child in Codex_rollout_fs (unchanged; live body is \
+      "CLI child in Codex_rollout_filesystem (unchanged; live body is \
        the semantic reference)" );
     ( "dictionary training (COVER)",
       "not transcribed: libzstd surface codex never calls" );

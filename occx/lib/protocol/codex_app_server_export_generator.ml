@@ -1,5 +1,5 @@
 (* Protocol round 13, part 2/5: export.rs generator body (T2 protocol, 2026-12-23;
-   transcription only; see codex_protocol_r13.ml facade
+   transcription only; see codex_schema_generator_facade.ml facade
    header for the full round-13 upstream source note).
 
    Upstream source for this part: app-server-protocol/src/export.rs (cfg(test)
@@ -10,15 +10,15 @@
 
 (* File-size split (2026-12-23, user rule: no source file
    over 2000 lines): the original 6,513-line
-   codex_protocol_r13.ml is split at its section boundaries
-   into five codex_protocol_r13_*.ml modules, code moved
+   codex_schema_generator_facade.ml is split at its section boundaries
+   into five codex_schema_generator_*.ml modules, code moved
    verbatim with no semantic change. Later parts [open]
    earlier parts (sequential dependency, as in the original
-   single file); codex_protocol_r13.ml remains as a facade
+   single file); codex_schema_generator_facade.ml remains as a facade
    re-exporting all five parts via [include], so existing
-   references to Codex_protocol_r13 are unchanged. *)
+   references to Codex_schema_generator_facade are unchanged. *)
 
-open Codex_protocol_r13_experimental
+open Codex_experimental_api_registry
 
 (* ============================================================
    2. export.rs generator body: constants + TS filtering
@@ -550,7 +550,7 @@ let filter_experimental_ts_tree tree =
       (fun (path, content) ->
         let content =
           if file_stem path = "McpServerElicitationRequestParams"
-          then R12.filter_ts content
+          then Regexp_pydantic.filter_ts content
           else content
         in
         match List.assoc_opt (file_stem path) fields_by_type with
@@ -1312,7 +1312,7 @@ let rewrite_named_ref_to_namespace value ns name =
 let insert_definition definitions name schema location =
   match List.assoc_opt name definitions with
   | Some existing ->
-      if R12.serde_value_equal existing schema then Ok definitions
+      if Regexp_pydantic.serde_value_equal existing schema then Ok definitions
       else
         let title_of v =
           Option.value (variant_title v) ~default:"<untitled>"
@@ -1819,7 +1819,7 @@ let filter_experimental_schema bundle =
           bundle
     | _ -> bundle
   in
-  R12.filter_json bundle
+  Regexp_pydantic.filter_json bundle
 
 (* generate_json_with_experimental plan shape: envelope
    emitters in order, then v2 extras, then client/server

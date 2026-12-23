@@ -162,7 +162,7 @@ let pragma_sql_for ~busy_timeout_ms ~synchronous =
 let journal_mode_cache : (string, string) Hashtbl.t = Hashtbl.create 16
 
 let exec_sql_raw db_path sql =
-  Codex_rollout_fs.run_capture
+  Codex_rollout_filesystem.run_capture
     [| sqlite_bin (); "-batch"; "-noheader"; db_path |]
     (Some sql)
 
@@ -1165,7 +1165,7 @@ let metadata_from_items ~rollout_path ?(default_provider = "openai") items =
         match
           R.parse_rollout_file_name
             (Filename.basename
-               (Codex_rollout_fs.plain_rollout_path rollout_path))
+               (Codex_rollout_filesystem.plain_rollout_path rollout_path))
         with
         | Some f -> (
             (* filename timestamp YYYY-MM-DDTHH-MM-SS, UTC *)
@@ -1291,7 +1291,7 @@ let upsert_thread db_path (t : thread_metadata) =
   |> Result.map ignore
 
 let file_mtime_ms path =
-  match Codex_rollout_fs.existing_rollout_path path with
+  match Codex_rollout_filesystem.existing_rollout_path path with
   | None -> None
   | Some p -> (
       try
@@ -1309,7 +1309,7 @@ let reconcile_rollout ~codex_home ?(default_provider = "openai") rollout_path =
   match init_db ~codex_home Db_state with
   | Error e -> Error e
   | Ok db -> (
-      match Codex_rollout_fs.read_rollout_lines rollout_path with
+      match Codex_rollout_filesystem.read_rollout_lines rollout_path with
       | Error e -> Error e
       | Ok lines -> (
           match R.load_stored_items_of_lines lines with
@@ -1345,8 +1345,8 @@ let reconcile_rollout ~codex_home ?(default_provider = "openai") rollout_path =
                       with
                       | Ok ([ Some existing ] :: _)
                         when existing <> rollout_path
-                             && Codex_rollout_fs.plain_rollout_path existing
-                                <> Codex_rollout_fs.plain_rollout_path
+                             && Codex_rollout_filesystem.plain_rollout_path existing
+                                <> Codex_rollout_filesystem.plain_rollout_path
                                      rollout_path ->
                           Ok ()
                       | _ -> upsert_thread db t))))
@@ -1496,7 +1496,7 @@ let apply_rollout_items ~codex_home ?(default_provider = "openai")
    rollout line is already durable when it is reported. *)
 let append_and_project ~codex_home ?(default_provider = "openai") rollout_path
     item =
-  match Codex_rollout_fs.append_rollout_item rollout_path item with
+  match Codex_rollout_filesystem.append_rollout_item rollout_path item with
   | Error e -> Error e
   | Ok () ->
       if rollout_item_affects_thread_metadata item then
@@ -1504,7 +1504,7 @@ let append_and_project ~codex_home ?(default_provider = "openai") rollout_path
       else
         (* still advance updated_at for an existing row *)
         (match
-           Codex_rollout_fs.extract_metadata_from_rollout rollout_path
+           Codex_rollout_filesystem.extract_metadata_from_rollout rollout_path
          with
          | Ok summary -> (
              match summary.thread_id with
@@ -1548,7 +1548,7 @@ let list_threads ~codex_home ~archived ~limit =
                  | [ Some id ] -> (
                      match get_thread_row db id with
                      | Ok (Some t)
-                       when Codex_rollout_fs.existing_rollout_path
+                       when Codex_rollout_filesystem.existing_rollout_path
                               t.rollout_path
                             <> None ->
                          Some t
@@ -1579,7 +1579,7 @@ let find_rollout_path_by_id ~codex_home id =
     with
     | Ok ([ Some p ] :: _) -> (
         (* resolve .zst sibling like list_threads_db does *)
-        match Codex_rollout_fs.existing_rollout_path p with
+        match Codex_rollout_filesystem.existing_rollout_path p with
         | Some existing -> Ok (Some existing)
         | None -> Ok (Some p))
     | Ok _ -> Ok None
@@ -1890,11 +1890,11 @@ let image_reference_token ~digest ~prefix ?dimensions () =
         | None -> None );
     ]
   in
-  Codex_rollout_fs.image_reference_prefix ^ J.to_string (J.obj fields)
+  Codex_rollout_filesystem.image_reference_prefix ^ J.to_string (J.obj fields)
 
 let parse_image_reference_token value =
   match
-    strip_prefix Codex_rollout_fs.image_reference_prefix value
+    strip_prefix Codex_rollout_filesystem.image_reference_prefix value
   with
   | None -> None
   | Some json -> (
@@ -1940,7 +1940,7 @@ let store_rollout_image ~codex_home ~owner ~prefix bytes =
 
 (* externalize an inline data URL / bare base64 field value *)
 let externalize_image_value ~codex_home ~owner value =
-  if Codex_rollout_fs.is_rollout_image_reference value then Ok value
+  if Codex_rollout_filesystem.is_rollout_image_reference value then Ok value
   else
     let prefix, encoded =
       match String.index_opt value ',' with
@@ -1958,7 +1958,7 @@ let externalize_image_value ~codex_home ~owner value =
 let load_rollout_image ~codex_home ~owner token =
   match parse_image_reference_token token with
   | None ->
-      if Codex_rollout_fs.is_rollout_image_reference token then
+      if Codex_rollout_filesystem.is_rollout_image_reference token then
         Error "invalid rollout image reference"
       else Ok (Some token)
   | Some (digest, prefix, _dimensions) -> (

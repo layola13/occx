@@ -41,21 +41,21 @@
    section 1 registers the boundary semantics here.
 
    Reuse (iron rule): Codex_json.t (ococ lib/json.ml shape,
-   source-text numbers), Codex_schema_semantics utf8_decode/
+   source-text numbers), Codex_json_schema_validator_codecs utf8_decode/
    re_class_matches/codec plans/precomputed decode,
    Codex_pattern_ecma property tables + flags, round-11
-   Codex_protocol_longtail class-set/field-bounds/ts_number
+   Codex_precomputed_export_pydantic_plans class-set/field-bounds/ts_number
    registry, Codex_record_codecs validate_type/catalog,
    Codex_precomputed_payload compare/normalize. ococ has no
    codex precomputed/pydantic/ECMA-v/golden semantics; no
    dune dependency on the ococ library. *)
 
 module J = Codex_json
-module Sem = Codex_schema_semantics
+module Sem = Codex_json_schema_validator_codecs
 module PP = Codex_precomputed_payload
 module RC = Codex_record_codecs
 module EC = Codex_pattern_ecma
-module LT = Codex_protocol_longtail
+module LT = Codex_precomputed_export_pydantic_plans
 module ZE = Codex_zstd_entropy
 
 (* ============================================================

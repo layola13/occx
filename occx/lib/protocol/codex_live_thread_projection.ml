@@ -33,7 +33,7 @@
    dependency on the ococ library. *)
 
 module J = Codex_json
-module M = Codex_protocol_r21_event_mapping
+module M = Codex_app_server_event_mapping
 
 let command_output_char_limit = 20_000
 let truncated_output_prefix = "[output truncated]\n"

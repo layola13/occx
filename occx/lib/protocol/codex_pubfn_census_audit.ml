@@ -10,7 +10,7 @@
    - error.rs taxonomy/Display/retry/to_codex_protocol_
      error/http_status/get_error_message_ui/
      is_runtime_auth_denial/usage-limit copy live in
-     Codex_protocol_semantics (round 5+); missing were
+     Codex_protocol_error_state_decisions (round 5+); missing were
      only the compatibility constructors, Debug shape,
      downcast_ref and From<&CodexErr> for CodexErrKind
      -- transcribed below.
@@ -21,28 +21,28 @@
      RetainedInputSource::from(metadata), and the
      ptr-identity source() lookup -- below.
    - rollout image_fields.rs/images.rs/image_envelope.rs
-     live in Codex_rollout_fs (slots/collect/replace/
+     live in Codex_rollout_filesystem (slots/collect/replace/
      encode/decode/discard) + Codex_state_db
      (externalize/hydrate store); missing were
      rollout_image_dimensions and the pure batching/
      hydration decision cores -- below.
-   - permissions materialize_*: Codex_protocol_extra
+   - permissions materialize_*: Codex_protocol_auxiliary_types
      has the workspace-roots form; the path-uri form's
      glob expansion + legacy home-relative deny guard
      (clear-all-grants) is below.
    Census tables at the end map every audited upstream
    pub fn to its occx name (registration data).
 
-   Reuse (iron rule): Codex_protocol_semantics error
+   Reuse (iron rule): Codex_protocol_error_state_decisions error
    types, Codex_history retained types, Codex_rollout_
    fs image slots/representations, Codex_json (ococ
    lib/json.ml shape). No dune dependency on the ococ
    library. Constants verbatim (copy-first). *)
 
 module J = Codex_json
-module Sem = Codex_protocol_semantics
+module Sem = Codex_protocol_error_state_decisions
 module H = Codex_history
-module Fs = Codex_rollout_fs
+module Fs = Codex_rollout_filesystem
 
 (* ================= error.rs constructors ================= *)
 
@@ -557,22 +557,22 @@ type census_entry = {
 
 let census_error_rs =
   [ { ce_upstream = "CodexErr::new/details/subreason/with_subreason";
-      ce_occx = "Codex_protocol_semantics.codex_err_new/ce_*";
+      ce_occx = "Codex_protocol_error_state_decisions.codex_err_new/ce_*";
       ce_status = "transcribed" };
     { ce_upstream = "requires_http_fallback/retry_delay/retry_after/server_retry_delay/with_retry_after";
-      ce_occx = "Codex_protocol_semantics.codex_err_*";
+      ce_occx = "Codex_protocol_error_state_decisions.codex_err_*";
       ce_status = "transcribed" };
     { ce_upstream = "to_codex_protocol_error/to_error_event/http_status_code_value";
-      ce_occx = "Codex_protocol_semantics.codex_err_*";
+      ce_occx = "Codex_protocol_error_state_decisions.codex_err_*";
       ce_status = "transcribed" };
     { ce_upstream = "is_runtime_auth_denial/extract_error_message/get_error_message_ui";
-      ce_occx = "Codex_protocol_semantics";
+      ce_occx = "Codex_protocol_error_state_decisions";
       ce_status = "transcribed" };
     { ce_upstream = "unit/tuple constructors + InvalidImageRequest()";
-      ce_occx = "Codex_protocol_r21_census_delta.err_*";
+      ce_occx = "Codex_pubfn_census_audit.err_*";
       ce_status = "transcribed" };
     { ce_upstream = "Debug/Display/downcast_ref/From<&CodexErr> kind";
-      ce_occx = "r21_census_delta.codex_err_debug/downcast/kind";
+      ce_occx = "codex_pubfn_census_audit.codex_err_debug/downcast/kind";
       ce_status = "modelled" } ]
 
 let census_retained =
@@ -598,39 +598,39 @@ let census_retained =
       ce_occx = "Codex_history.reconciled_*";
       ce_status = "transcribed" };
     { ce_upstream = "MessageRetention::saved";
-      ce_occx = "r21_census_delta.message_retention_saved";
+      ce_occx = "codex_pubfn_census_audit.message_retention_saved";
       ce_status = "transcribed" };
     { ce_upstream = "RetainedInputSource::acceptance_order/From<metadata>";
       ce_occx = "Codex_history.retained_source_acceptance_order + r21 delta";
       ce_status = "transcribed" };
     { ce_upstream = "RetainedContext::source (ptr identity)";
-      ce_occx = "r21_census_delta.retained_context_source";
+      ce_occx = "codex_pubfn_census_audit.retained_context_source";
       ce_status = "modelled" } ]
 
 let census_rollout_image =
   [ { ce_upstream = "RolloutImageFields::{data_urls,base64,rollout,function_output}";
-      ce_occx = "Codex_rollout_fs.*_image_slots";
+      ce_occx = "Codex_rollout_filesystem.*_image_slots";
       ce_status = "transcribed" };
     { ce_upstream = "UnavailableRolloutImages::{is_empty,replace_in_rollout}";
-      ce_occx = "Codex_rollout_fs.unavailable_images_*/replace_unavailable_*";
+      ce_occx = "Codex_rollout_filesystem.unavailable_images_*/replace_unavailable_*";
       ce_status = "transcribed" };
     { ce_upstream = "rollout_image_references/rollout_items_contain_externalizable_images";
-      ce_occx = "Codex_rollout_fs.rollout_image_reference_slots/rollout_items_contain_externalizable_images";
+      ce_occx = "Codex_rollout_filesystem.rollout_image_reference_slots/rollout_items_contain_externalizable_images";
       ce_status = "transcribed" };
     { ce_upstream = "encode_rollout_line/decode/discard_untrusted_references";
-      ce_occx = "Codex_rollout_fs.encode/decode_rollout_line_images";
+      ce_occx = "Codex_rollout_filesystem.encode/decode_rollout_line_images";
       ce_status = "transcribed" };
     { ce_upstream = "externalize_rollout_images/hydrate_rollout_image_fields (store IO)";
       ce_occx = "Codex_state_db store + r21 externalize/hydrate_plan";
       ce_status = "modelled" };
     { ce_upstream = "rollout_image_dimensions";
-      ce_occx = "r21_census_delta.rollout_image_dimensions";
+      ce_occx = "codex_pubfn_census_audit.rollout_image_dimensions";
       ce_status = "transcribed" } ]
 
 let census_permissions_materialize =
   [ { ce_upstream = "materialize_project_roots_with_workspace_roots";
-      ce_occx = "Codex_protocol_extra.materialize_project_roots";
+      ce_occx = "Codex_protocol_auxiliary_types.materialize_project_roots";
       ce_status = "transcribed" };
     { ce_upstream = "materialize_project_roots_with_path_uris";
-      ce_occx = "r21_census_delta.materialize_project_roots_with_path_uris";
+      ce_occx = "codex_pubfn_census_audit.materialize_project_roots_with_path_uris";
       ce_status = "modelled" } ]

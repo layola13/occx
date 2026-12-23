@@ -3,7 +3,7 @@
    regular expression; no upstream schema document uses it
    (round-9 census: 0), so this is completeness of the
    validator surface, transcribed from ECMA-262 RegExp
-   semantics. Round 9 (Codex_schema_semantics.pattern_matches)
+   semantics. Round 9 (Codex_json_schema_validator_codecs.pattern_matches)
    covered literals, '.', anchors, classes, \d\D\w\W\s\S,
    greedy/lazy quantifiers, (?:...) groups, alternation.
    This module completes: capturing groups with backreferences
@@ -16,7 +16,7 @@
    general categories and common binary properties, and the
    i (case-insensitive, simple case folding), m (multiline
    ^/$), s (dotAll) and y (sticky) flags. Matching is over
-   Unicode code points (Codex_schema_semantics.utf8_decode,
+   Unicode code points (Codex_json_schema_validator_codecs.utf8_decode,
    reused). \w and \b keep the ECMA ASCII definition
    [A-Za-z0-9_] even in unicode mode. Step budget as round 9.
    Honest subset: property tables cover the major general
@@ -28,7 +28,7 @@
    has no ECMA regexp engine (lib/ regex use is opencode
    tool semantics). *)
 
-module Sem = Codex_schema_semantics
+module Sem = Codex_json_schema_validator_codecs
 
 type flags = {
   fl_ignore_case : bool;

@@ -14,7 +14,7 @@
    kept, and when extraction must decline (None) so the
    turn stays unavailable. That live semantics is here;
    MCP/pages/tool-cards/native are part 2
-   (Codex_protocol_r19_extractors_mcp).
+   (Codex_turn_metadata_extractors_mcp).
 
    Item input is the wire JSON of ThreadItemPayload
    (serde tag "type", camelCase variants/fields), reusing
@@ -1207,7 +1207,7 @@ type file_patch = {
 
 (* utils/string serialized_json_bytes (round 18 live). *)
 let serialized_json_bytes j =
-  Codex_protocol_r18_utils_live.serialized_json_bytes j
+  Codex_output_truncation_utils.serialized_json_bytes j
 
 let file_patch_new item ordinal cwd : file_patch option =
   (* item = ThreadItem envelope {payload, startedAtMs,

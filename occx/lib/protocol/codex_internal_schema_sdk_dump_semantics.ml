@@ -40,17 +40,17 @@
       input contract registry.
 
    Reuse (iron rule): Codex_json.t shapes, codec plans from
-   Codex_schema_semantics, ts_number migrations from
+   Codex_json_schema_validator_codecs, ts_number migrations from
    Codex_record_codecs, RolloutItem variant list from
-   Codex_protocol_longtail, projection types from round 14
-   (Codex_protocol_r14_permissions). No dune dependency on
+   Codex_precomputed_export_pydantic_plans, projection types from round 14
+   (Codex_permissions_enforcement). No dune dependency on
    the ococ library. *)
 
 module J = Codex_json
-module Sem = Codex_schema_semantics
+module Sem = Codex_json_schema_validator_codecs
 module RC = Codex_record_codecs
-module LT = Codex_protocol_longtail
-module Perm = Codex_protocol_r14_permissions
+module LT = Codex_precomputed_export_pydantic_plans
+module Perm = Codex_permissions_enforcement
 
 (* ============================================================
    1. RolloutLine payload definition schemas.

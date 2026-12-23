@@ -34,7 +34,7 @@
    input, plain strings otherwise (modelled delta).
 
    Reuse (iron rule): Codex_json (ococ lib/json.ml
-   shape), Codex_protocol_semantics.redact_secrets,
+   shape), Codex_protocol_error_state_decisions.redact_secrets,
    Codex_event_payloads review fallback/render +
    duration + guardian action shapes, Codex_approvals
    parsed_command/file_change JSON. ococ has no
@@ -43,7 +43,7 @@
 
 module J = Codex_json
 module P = Codex_event_payloads
-module Sem = Codex_protocol_semantics
+module Sem = Codex_protocol_error_state_decisions
 
 let sandbox_retry_approval_prefix = "sandbox-retry:"
 let move_prefix = "\n\nMoved to: "

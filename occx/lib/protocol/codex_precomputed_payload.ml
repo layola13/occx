@@ -27,7 +27,7 @@
    semantics transcribed as executable plans (below), to be
    run when verification is allowed: load_exports
    (zstd::stream::decode_all + serde_json::from_slice,
-   contexts in Codex_schema_semantics), then per-map
+   contexts in Codex_json_schema_validator_codecs), then per-map
    comparison against the tree registry / a collected tree
    map with upstream test shapes
    (precomputed_exports_tests.rs
@@ -70,14 +70,14 @@
    typescript/ and json/; read_schema_fixture_subtree label
    context "read schema fixture subtree {path}".
    Reuse (iron rule): Codex_json.t (ococ lib/json.ml shape)
-   for canonical JSON; Codex_schema_semantics
+   for canonical JSON; Codex_json_schema_validator_codecs
    precomputed_exports / load / write plans and
-   Codex_rollout_fs zstd CLI child for bulk decode; ococ
+   Codex_rollout_filesystem zstd CLI child for bulk decode; ococ
    has no precomputed/schema-fixture semantics. No dune
    dependency on the ococ library. *)
 
 module J = Codex_json
-module Sem = Codex_schema_semantics
+module Sem = Codex_json_schema_validator_codecs
 module R = Codex_json_schema
 
 (* ---------- zstd frame block structure (header-only) ---------- *)

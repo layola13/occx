@@ -4257,7 +4257,7 @@ let event_of_json j =
    tokio send Err), watch::Receiver<bool> = unit -> bool,
    mpsc Receiver/Sender<String> = unit -> string option / string -> bool.
    CodexResult<T> = (T, string) result (CodexErr wording carried as
-   text; taxonomy in Codex_protocol_extra). Reuse: none from ococ
+   text; taxonomy in Codex_protocol_auxiliary_types). Reuse: none from ococ
    (opencode submission shapes carry opencode semantics). *)
 
 type 'a oneshot_sender = 'a -> bool
@@ -4319,7 +4319,7 @@ let windows_sandbox_level_of_string = function
 let windows_sandbox_level_default = Windows_sandbox_disabled
 
 (* config_types.rs ShellEnvironmentPolicy + EnvironmentVariablePattern
-   (WildMatchPattern<'*','?'>); populate_env in Codex_protocol_extra *)
+   (WildMatchPattern<'*','?'>); populate_env in Codex_protocol_auxiliary_types *)
 type environment_variable_pattern = {
   evp_pattern : string;
   evp_case_insensitive : bool;

@@ -20,7 +20,7 @@
    precision, and the XXH64 content checksum.
    Reuse (iron rule): ococ has no zstd/FSE/Huffman code at all (the
    CLI-child engine pattern from ococ sqlite_store stays in
-   Codex_rollout_fs for bulk decode); nothing here carries opencode
+   Codex_rollout_filesystem for bulk decode); nothing here carries opencode
    names or semantics, so every surface is re-transcribed from the
    format specification the upstream crate implements. Encoder
    choices that the format leaves open (normalized-count rounding,

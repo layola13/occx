@@ -61,18 +61,18 @@
      modelled, not core-verified -- hard rule; registered.)
 
    Reuse (iron rule): codec plans from
-   Codex_schema_semantics, validate_type + py_error from
+   Codex_json_schema_validator_codecs, validate_type + py_error from
    Codex_record_codecs, exactness tiers + branch_tier +
-   plan_discriminator from round 12 (Codex_protocol_r12),
+   plan_discriminator from round 12 (Codex_regexp_pydantic_interpreter),
    descriptor AST + renderers from round 13
-   (Codex_protocol_r13). ococ schema modules are opencode
+   (Codex_schema_generator_facade). ococ schema modules are opencode
    semantics; no dune dependency on the ococ library. *)
 
 module J = Codex_json
-module Sem = Codex_schema_semantics
+module Sem = Codex_json_schema_validator_codecs
 module RC = Codex_record_codecs
-module R12 = Codex_protocol_r12
-module R13 = Codex_protocol_r13
+module Regexp_pydantic = Codex_regexp_pydantic_interpreter
+module Generator_facade = Codex_schema_generator_facade
 
 (* ============================================================
    1. Attribute census at 52baeae (app-server-protocol/src +
@@ -361,33 +361,33 @@ let rec rust_type_of_expr expr =
     else None
   in
   match t with
-  | "bool" -> R13.RT_bool
-  | "String" | "str" | "&str" -> R13.RT_string
-  | "char" -> R13.RT_char
-  | "i8" -> R13.RT_i8
-  | "i16" -> R13.RT_i16
-  | "i32" -> R13.RT_i32
-  | "i64" -> R13.RT_i64
-  | "u8" -> R13.RT_u8
-  | "u16" -> R13.RT_u16
-  | "u32" -> R13.RT_u32
-  | "u64" -> R13.RT_u64
-  | "usize" -> R13.RT_usize
-  | "isize" -> R13.RT_isize
-  | "f32" -> R13.RT_f32
-  | "f64" -> R13.RT_f64
-  | "()" -> R13.RT_unit
-  | "serde_json::Value" | "Value" -> R13.RT_value
-  | "serde_json::Number" | "Number" -> R13.RT_number
+  | "bool" -> Generator_facade.RT_bool
+  | "String" | "str" | "&str" -> Generator_facade.RT_string
+  | "char" -> Generator_facade.RT_char
+  | "i8" -> Generator_facade.RT_i8
+  | "i16" -> Generator_facade.RT_i16
+  | "i32" -> Generator_facade.RT_i32
+  | "i64" -> Generator_facade.RT_i64
+  | "u8" -> Generator_facade.RT_u8
+  | "u16" -> Generator_facade.RT_u16
+  | "u32" -> Generator_facade.RT_u32
+  | "u64" -> Generator_facade.RT_u64
+  | "usize" -> Generator_facade.RT_usize
+  | "isize" -> Generator_facade.RT_isize
+  | "f32" -> Generator_facade.RT_f32
+  | "f64" -> Generator_facade.RT_f64
+  | "()" -> Generator_facade.RT_unit
+  | "serde_json::Value" | "Value" -> Generator_facade.RT_value
+  | "serde_json::Number" | "Number" -> Generator_facade.RT_number
   | _ -> (
       match generic "Option" with
-      | Some inner -> R13.RT_option (rust_type_of_expr inner)
+      | Some inner -> Generator_facade.RT_option (rust_type_of_expr inner)
       | None -> (
           match generic "Vec" with
-          | Some inner -> R13.RT_vec (rust_type_of_expr inner)
+          | Some inner -> Generator_facade.RT_vec (rust_type_of_expr inner)
           | None -> (
               match generic "Box" with
-              | Some inner -> R13.RT_box (rust_type_of_expr inner)
+              | Some inner -> Generator_facade.RT_box (rust_type_of_expr inner)
               | None -> (
                   match
                     (generic "HashMap", generic "BTreeMap",
@@ -397,9 +397,9 @@ let rec rust_type_of_expr expr =
                   | _, _, Some inner -> (
                       match RC.split_top "," inner with
                       | [ k; v ] ->
-                          R13.RT_map
+                          Generator_facade.RT_map
                             (rust_type_of_expr k, rust_type_of_expr v)
-                      | _ -> R13.RT_named t)
+                      | _ -> Generator_facade.RT_named t)
                   | None, None, None ->
                       if String.length t >= 2 && t.[0] = '['
                          && t.[String.length t - 1] = ']'
@@ -411,13 +411,13 @@ let rec rust_type_of_expr expr =
                         | [ elem; count ] -> (
                             match int_of_string_opt (trim count) with
                             | Some n ->
-                                R13.RT_array (rust_type_of_expr elem, n)
-                            | None -> R13.RT_named t)
-                        | _ -> R13.RT_named t
+                                Generator_facade.RT_array (rust_type_of_expr elem, n)
+                            | None -> Generator_facade.RT_named t)
+                        | _ -> Generator_facade.RT_named t
                       else if String.length t >= 2 && t.[0] = '('
                               && t.[String.length t - 1] = ')'
                       then
-                        R13.RT_tuple
+                        Generator_facade.RT_tuple
                           (List.map rust_type_of_expr
                              (RC.split_top ","
                                 (String.sub t 1
@@ -434,7 +434,7 @@ let rec rust_type_of_expr expr =
                                    (String.length s - i - 2))
                           | _ -> s
                         in
-                        R13.RT_named (last_segment t)))))
+                        Generator_facade.RT_named (last_segment t)))))
 
 (* ============================================================
    5. Per-field attribute application. A field's generator
@@ -473,9 +473,9 @@ type field_fate = {
   ff_in_schema : bool;
   ff_in_ts : bool;
   ff_ts_type_override : string option;
-  ff_ts_as_type : R13.rust_type option;
+  ff_ts_as_type : Generator_facade.rust_type option;
   ff_ts_inline : bool;
-  ff_schema_with_type : R13.rust_type option;
+  ff_schema_with_type : Generator_facade.rust_type option;
   ff_aliases : string list;
   ff_flatten : bool;
   ff_codec_route : string option;
@@ -521,7 +521,7 @@ let field_fate_of_attributes attrs =
 
 (* TS field render with attributes applied: type override
    verbatim, as-type re-derived, optional forms as round 13. *)
-let ts_field_render_with_attrs attrs (f : R13.field_descriptor) =
+let ts_field_render_with_attrs attrs (f : Generator_facade.field_descriptor) =
   let fate = field_fate_of_attributes attrs in
   if not fate.ff_in_ts then None
   else
@@ -544,11 +544,11 @@ let ts_field_render_with_attrs attrs (f : R13.field_descriptor) =
             if f.fd_optional_ts && not f.fd_optional_nullable_ts
             then
               match base_type with
-              | R13.RT_option t -> t
+              | Generator_facade.RT_option t -> t
               | t -> t
             else base_type
           in
-          R13.ts_type_of_rust base_type)
+          Generator_facade.ts_type_of_rust base_type)
     in
     Some
       (f.fd_wire_name ^ (if optional then "?" else "") ^ ": "
@@ -559,7 +559,7 @@ let ts_field_render_with_attrs attrs (f : R13.field_descriptor) =
    skip_serializing_if/default drop required-ness (round 13
    object schema already encodes the required rule; here the
    per-field schema fragment). *)
-let schema_field_with_attrs attrs (f : R13.field_descriptor) =
+let schema_field_with_attrs attrs (f : Generator_facade.field_descriptor) =
   let fate = field_fate_of_attributes attrs in
   if not fate.ff_in_schema then None
   else
@@ -576,7 +576,7 @@ let schema_field_with_attrs attrs (f : R13.field_descriptor) =
           | None -> f.fd_wire_name)
       | None -> f.fd_wire_name
     in
-    Some (name, R13.schemars_schema_of_type schema_type)
+    Some (name, Generator_facade.schemars_schema_of_type schema_type)
 
 (* Per-type attributes: export_to (file layout), concrete
    (generic parameter substitution), optional_fields (every
@@ -587,7 +587,7 @@ type type_attributes = {
   ta_export_to : string option;
   ta_concrete : (string * string) list;
   ta_optional_fields : bool;
-  ta_tagging : R13.enum_tagging option;
+  ta_tagging : Generator_facade.enum_tagging option;
   ta_rename_all : rename_rule option;
   ta_rename_all_fields : rename_rule option;
   ta_deny_unknown : bool;
@@ -609,13 +609,13 @@ let type_attributes_of attrs =
   in
   let tagging =
     if flag serde "untagged" || flag ts "untagged" then
-      Some R13.Tag_untagged
+      Some Generator_facade.Tag_untagged
     else
       match (str serde "tag", str ts "tag") with
       | Some tag, _ | _, Some tag -> (
           match str serde "content" with
-          | Some content -> Some (R13.Tag_adjacent (tag, content))
-          | None -> Some (R13.Tag_internal tag))
+          | Some content -> Some (Generator_facade.Tag_adjacent (tag, content))
+          | None -> Some (Generator_facade.Tag_internal tag))
       | None, None -> None
   in
   let rename_all =
@@ -774,7 +774,7 @@ let constraint_holds fc value =
   | Fc_pattern pattern -> (
       match value with
       | J.String s -> (
-          match R12.re_matches ~flags_text:"" pattern s with
+          match Regexp_pydantic.re_matches ~flags_text:"" pattern s with
           | Ok hit -> hit
           | Error _ -> false)
       | _ -> true)
@@ -819,7 +819,7 @@ let constraint_holds fc value =
 
 type named_branch_score = {
   nbs_name : string;
-  nbs_tier : R12.exactness_tier;
+  nbs_tier : Regexp_pydantic.exactness_tier;
   nbs_missing_required : int;
   nbs_unknown_fields : int;
   nbs_demoted_fields : int;
@@ -847,26 +847,26 @@ let field_value (f : Sem.codec_field) fields =
 
 let score_named_branch name value =
   let base =
-    { nbs_name = name; nbs_tier = R12.Tier_no_match;
+    { nbs_name = name; nbs_tier = Regexp_pydantic.Tier_no_match;
       nbs_missing_required = 0; nbs_unknown_fields = 0;
       nbs_demoted_fields = 0; nbs_discriminator = `None }
   in
   match (plan_of_name name, value) with
-  | None, _ -> { base with nbs_tier = R12.Tier_coerced }
+  | None, _ -> { base with nbs_tier = Regexp_pydantic.Tier_coerced }
   | Some plan, J.String s
     when plan.cp_kind = "enum" || plan.cp_kind = "open_enum" ->
       (* closed enum: membership decides; open enum: member is
          exact, non-member falls back (near) *)
       let members = plan.cp_methods in
       if members = [] || List.mem s members then
-        { base with nbs_tier = R12.Tier_exact }
+        { base with nbs_tier = Regexp_pydantic.Tier_exact }
       else if plan.cp_kind = "open_enum" then
-        { base with nbs_tier = R12.Tier_near }
+        { base with nbs_tier = Regexp_pydantic.Tier_near }
       else base
   | Some plan, J.Object fields
     when plan.cp_kind = "base_model" || plan.cp_kind = "ts_type" ->
       let discriminator =
-        match R12.plan_discriminator plan with
+        match Regexp_pydantic.plan_discriminator plan with
         | None -> `None
         | Some (wire, tag) -> (
             match List.assoc_opt wire fields with
@@ -907,17 +907,17 @@ let score_named_branch name value =
                  match field_value f fields with
                  | None -> false
                  | Some v ->
-                     R12.branch_tier f.cf_type v = R12.Tier_no_match)
+                     Regexp_pydantic.branch_tier f.cf_type v = Regexp_pydantic.Tier_no_match)
                plan.cp_fields)
         in
         let tier =
           if missing_required = 0 && demoted_fields = 0
              && (unknown_fields = 0
                  || plan.cp_extra <> Sem.Extra_forbid)
-          then R12.Tier_exact
-          else if discriminator = `Match then R12.Tier_near
-          else if missing_required = 0 then R12.Tier_near
-          else R12.Tier_coerced
+          then Regexp_pydantic.Tier_exact
+          else if discriminator = `Match then Regexp_pydantic.Tier_near
+          else if missing_required = 0 then Regexp_pydantic.Tier_near
+          else Regexp_pydantic.Tier_coerced
         in
         { nbs_name = name; nbs_tier = tier;
           nbs_missing_required = missing_required;
@@ -928,12 +928,12 @@ let score_named_branch name value =
       (* root kind decides: score by the root field's type *)
       (match plan.cp_fields with
        | [ root ] ->
-           { base with nbs_tier = R12.branch_tier root.cf_type value }
-       | _ -> { base with nbs_tier = R12.Tier_coerced })
+           { base with nbs_tier = Regexp_pydantic.branch_tier root.cf_type value }
+       | _ -> { base with nbs_tier = Regexp_pydantic.Tier_coerced })
   | Some _, _ -> base
 
 let score_order a b =
-  match compare (R12.tier_rank a.nbs_tier) (R12.tier_rank b.nbs_tier) with
+  match compare (Regexp_pydantic.tier_rank a.nbs_tier) (Regexp_pydantic.tier_rank b.nbs_tier) with
   | 0 -> (
       match compare a.nbs_missing_required b.nbs_missing_required with
       | 0 -> (
@@ -970,8 +970,8 @@ let smart_union_choose_named ~depth ~loc names value =
         match result with
         | Ok v ->
             let score =
-              if score.nbs_tier = R12.Tier_no_match then
-                { score with nbs_tier = R12.Tier_coerced }
+              if score.nbs_tier = Regexp_pydantic.Tier_no_match then
+                { score with nbs_tier = Regexp_pydantic.Tier_coerced }
               else score
             in
             Some (i, name, score, v)
@@ -1015,7 +1015,7 @@ let discriminator_dispatch names =
       (fun name ->
         match plan_of_name name with
         | Some plan -> (
-            match R12.plan_discriminator plan with
+            match Regexp_pydantic.plan_discriminator plan with
             | Some (wire, tag) -> Some (wire, tag, name)
             | None -> None)
         | None -> None)

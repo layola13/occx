@@ -48,7 +48,7 @@
    Reuse (iron rule): Codex_json.t is the ococ lib/json.ml value
    shape (numbers keep source text, so int64/uint64 codec paths
    stay exact); bulk zstd decompression reuses
-   Codex_rollout_fs.zstd_decompress (system CLI child, the ococ
+   Codex_rollout_filesystem.zstd_decompress (system CLI child, the ococ
    sqlite_store engine pattern; ococ has no zstd code). ococ
    lib/codemode_schema.ml / lib/schema_contracts.ml carry
    opencode schema semantics, not codex app-server JSON Schema
@@ -1359,7 +1359,7 @@ let decode_precomputed_exports_json text =
    CLI child, dictionary-free as the frame header requires no
    dictionary) then JSON-decode. *)
 let load_precompressed_exports compressed =
-  match Codex_rollout_fs.zstd_decompress compressed with
+  match Codex_rollout_filesystem.zstd_decompress compressed with
   | Error _ -> Error "decompress precomputed app-server protocol exports"
   | Ok text -> decode_precomputed_exports_json text
 

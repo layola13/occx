@@ -45,16 +45,16 @@
      registered remainder).
 
    Reuse (iron rule): pretty rendering + f32 rounding from
-   round 13 (Codex_protocol_r13.ryu_render_digits /
+   round 13 (Codex_schema_generator_facade.ryu_render_digits /
    round_to_f32), entropy table writers + dictionary format
    + XXH64 from Codex_zstd_entropy, match-length/offset code
-   tables from round 14 (Codex_protocol_r14_live). ococ has
+   tables from round 14 (Codex_zstd_frame_codec). ococ has
    no Ryu or dictionary-training code; no dune dependency
    on the ococ library. *)
 
 module ZE = Codex_zstd_entropy
-module R13 = Codex_protocol_r13
-module Live = Codex_protocol_r14_live
+module Generator_facade = Codex_schema_generator_facade
+module Zstd_frame = Codex_zstd_frame_codec
 
 (* ============================================================
    1. Exact bignum (base 2^30 limbs, little-endian) -- the
@@ -310,7 +310,7 @@ let ryu_format_f64_table f =
   else if f = 0.0 then if copysign 1.0 f < 0.0 then "-0.0" else "0.0"
   else
     let digits, exponent = ryu_digits_f64 (abs_float f) in
-    R13.ryu_render_digits ~negative:(f < 0.0) digits exponent
+    Generator_facade.ryu_render_digits ~negative:(f < 0.0) digits exponent
 
 let serde_json_float_table f =
   if Float.is_nan f || Float.is_infinite f then "null"
@@ -335,7 +335,7 @@ let ryu_digits_f32_bits bits =
       ~lower_closer:(mantissa = 0L && exponent_field > 1)
 
 let ryu_format_f32_table f =
-  let f = R13.round_to_f32 f in
+  let f = Generator_facade.round_to_f32 f in
   if Float.is_nan f then "NaN"
   else if f = infinity then "inf"
   else if f = neg_infinity then "-inf"
@@ -356,7 +356,7 @@ let ryu_format_f32_table f =
     in
     ignore exp10;
     let digits, exponent10 = (digits, exp10) in
-    R13.ryu_render_digits ~negative:(f < 0.0) digits exponent10
+    Generator_facade.ryu_render_digits ~negative:(f < 0.0) digits exponent10
 
 (* Scientific form d.dddE<exp> (ryu Buffer::format shape):
    always a decimal point, exponent without plus or leading
@@ -794,7 +794,7 @@ let sequence_statistics ~dict_content samples =
     let code = ref 0 in
     Array.iteri
       (fun c base -> if base <= len then code := c)
-      Live.ml_base;
+      Zstd_frame.ml_base;
     !code
   in
   List.iter

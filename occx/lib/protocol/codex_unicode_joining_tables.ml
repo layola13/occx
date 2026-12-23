@@ -22,15 +22,15 @@
 
    Reuse (iron rule): joining_type variant + context rules
    A.3-A.9 + virama predicate from round 16
-   (Codex_protocol_r16_bidi_contextj), combining class
+   (Codex_idna_bidi_contextj), combining class
    beneath it from round 15. ococ has no IDNA/joining code
    with codex semantics; no dune dependency on the ococ
    library. Embedded constants transcribed verbatim per
    the copy-first rule; values live in code only. *)
 
-module R16 = Codex_protocol_r16_bidi_contextj
+module Bidi_contextj = Codex_idna_bidi_contextj
 
-type joining_type = R16.joining_type
+type joining_type = Bidi_contextj.joining_type
 
 let joining_table_version = "15.1.0"
 let joining_type_interval_count = 506
@@ -189,12 +189,12 @@ let lookup_interval table cp =
 
 let joining_type_of_codepoint_exact cp : joining_type =
   match lookup_interval joining_type_intervals cp with
-  | Some 1 -> R16.Jt_C
-  | Some 2 -> R16.Jt_D
-  | Some 3 -> R16.Jt_R
-  | Some 4 -> R16.Jt_L
-  | Some 5 -> R16.Jt_T
-  | _ -> R16.Jt_U
+  | Some 1 -> Bidi_contextj.Jt_C
+  | Some 2 -> Bidi_contextj.Jt_D
+  | Some 3 -> Bidi_contextj.Jt_R
+  | Some 4 -> Bidi_contextj.Jt_L
+  | Some 5 -> Bidi_contextj.Jt_T
+  | _ -> Bidi_contextj.Jt_U
 
 let joining_group_of_codepoint_exact cp =
   match lookup_interval joining_group_intervals cp with
@@ -202,7 +202,7 @@ let joining_group_of_codepoint_exact cp =
   | None -> "No_Joining_Group"
 
 let joining_type_name_exact cp =
-  R16.joining_type_name (joining_type_of_codepoint_exact cp)
+  Bidi_contextj.joining_type_name (joining_type_of_codepoint_exact cp)
 
 (* Per-class code-point census of the exact table, for the
    scan registry / audit (computed from the table, not
@@ -225,29 +225,29 @@ let context_rule_ok_exact cps index =
   else
     match arr.(index) with
     | 0x200C ->
-        if index > 0 && R16.is_virama arr.(index - 1) then true
+        if index > 0 && Bidi_contextj.is_virama arr.(index - 1) then true
         else
           let rec scan_back i =
             if i < 0 then None
             else
               match joining_type_of_codepoint_exact arr.(i) with
-              | R16.Jt_T -> scan_back (i - 1)
+              | Bidi_contextj.Jt_T -> scan_back (i - 1)
               | jt -> Some jt
           in
           let rec scan_fwd i =
             if i >= n then None
             else
               match joining_type_of_codepoint_exact arr.(i) with
-              | R16.Jt_T -> scan_fwd (i + 1)
+              | Bidi_contextj.Jt_T -> scan_fwd (i + 1)
               | jt -> Some jt
           in
           (match (scan_back (index - 1), scan_fwd (index + 1)) with
-           | Some (R16.Jt_R | R16.Jt_D | R16.Jt_C),
-             Some (R16.Jt_L | R16.Jt_D | R16.Jt_C) ->
+           | Some (Bidi_contextj.Jt_R | Bidi_contextj.Jt_D | Bidi_contextj.Jt_C),
+             Some (Bidi_contextj.Jt_L | Bidi_contextj.Jt_D | Bidi_contextj.Jt_C) ->
                true
            | _ -> false)
-    | 0x200D -> index > 0 && R16.is_virama arr.(index - 1)
-    | _ -> R16.context_rule_ok cps index
+    | 0x200D -> index > 0 && Bidi_contextj.is_virama arr.(index - 1)
+    | _ -> Bidi_contextj.context_rule_ok cps index
 
 let contextj_check_label_exact cps =
   let rec go i = function
@@ -270,7 +270,7 @@ let joining_type_delta_vs_r16 () =
   let acc = ref [] in
   for cp = 0 to 0x10FFFF do
     let exact = joining_type_of_codepoint_exact cp in
-    let principal = R16.joining_type_of_codepoint cp in
+    let principal = Bidi_contextj.joining_type_of_codepoint cp in
     if exact <> principal then
       acc := (cp, exact, principal) :: !acc
   done;
@@ -280,7 +280,7 @@ let joining_group_delta_vs_r16 () =
   let acc = ref [] in
   for cp = 0 to 0x10FFFF do
     let exact = joining_group_of_codepoint_exact cp in
-    let principal = R16.joining_group_of_codepoint cp in
+    let principal = Bidi_contextj.joining_group_of_codepoint cp in
     if exact <> principal then
       acc := (cp, exact, principal) :: !acc
   done;

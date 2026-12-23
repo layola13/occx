@@ -8,7 +8,7 @@
    protected_targets}.rs, plus utils/absolute-path
    system_aliases.rs and utils/path-uri PathConvention.
    Rounds 2-5 transcribed the POSIX path-policy engine in
-   Codex_protocol_extra (resolved entries, deepest-root +
+   Codex_protocol_auxiliary_types (resolved entries, deepest-root +
    deny>write>read precedence, deny-read globs, metadata
    write denial, intersection) and registered as long tail:
    "permissions Windows convention/glob + enforcement
@@ -35,7 +35,7 @@
    canonicalize_preserving_symlinks).
 
    Reuse (iron rule): the POSIX engine, glob matcher, entry
-   types and policy context are Codex_protocol_extra /
+   types and policy context are Codex_protocol_auxiliary_types /
    Codex_models unchanged; ococ's sandbox code is opencode
    approval semantics with no codex permission-profile
    surface, so nothing is copied from it and there is no dune
@@ -44,7 +44,7 @@
    touched on this Linux host. *)
 
 module Models = Codex_models
-module Extra = Codex_protocol_extra
+module Extra = Codex_protocol_auxiliary_types
 
 let ( >>= ) r f = match r with Ok v -> f v | Error e -> Error e
 

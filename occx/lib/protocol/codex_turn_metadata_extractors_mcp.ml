@@ -12,13 +12,13 @@
    (requires_full_item) instead of summarizing.
 
    Reuse: record/card types + JSON helpers from part 1
-   (Codex_protocol_r19_turn_metadata), Codex_json.
+   (Codex_turn_metadata_records), Codex_json.
    ococ has no MCP card extraction with codex semantics;
    no dune dependency on the ococ library. Embedded
    connector ids / meta keys / wording verbatim
    (copy-first, masking later; values in code only). *)
 
-module T = Codex_protocol_r19_turn_metadata
+module T = Codex_turn_metadata_records
 module J = Codex_json
 
 open T

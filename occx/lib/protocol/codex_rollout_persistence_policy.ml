@@ -30,7 +30,7 @@
 
 module J = Codex_json
 module P = Codex_event_payloads
-module U = Codex_protocol_r18_utils_live
+module U = Codex_output_truncation_utils
 
 (* Persisted-size constants + markers verbatim. *)
 let persisted_mcp_arguments_max_bytes = 256 * 1024

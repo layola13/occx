@@ -35,15 +35,15 @@
    remaining tail).
 
    Reuse (iron rule): punycode encode from
-   Codex_protocol_semantics, punycode decode + label/domain
-   shape from round 14 (Codex_protocol_r14_precision), NFC
-   from part 1 (Codex_protocol_r15_unicode). ococ has no IDNA
+   Codex_protocol_error_state_decisions, punycode decode + label/domain
+   shape from round 14 (Codex_httpdate_decimal_idna_archive), NFC
+   from part 1 (Codex_unicode_emoji_tables). ococ has no IDNA
    code with codex semantics; no dune dependency on the ococ
    library. *)
 
-module Sem = Codex_protocol_semantics
-module R14 = Codex_protocol_r14_precision
-module Uni = Codex_protocol_r15_unicode
+module Sem = Codex_protocol_error_state_decisions
+module Httpdate_idna = Codex_httpdate_decimal_idna_archive
+module Uni = Codex_unicode_emoji_tables
 
 type idna_status =
   | Idna_valid
@@ -1639,7 +1639,7 @@ let uts46_map_codepoint_full options cp =
    on U+002E. A trailing empty label (root dot) is preserved
    as a flag, as in round 14. *)
 let uts46_process options domain =
-  let cps = R14.utf8_codepoints domain in
+  let cps = Httpdate_idna.utf8_codepoints domain in
   let rec map_all acc = function
     | [] -> Some (List.rev acc)
     | cp :: rest -> (
@@ -1709,7 +1709,7 @@ let is_ascii_label cps = List.for_all (fun cp -> cp < 0x80) cps
 
 (* One label to its A-label (ASCII) form. *)
 let idna_label_to_ascii_full options label =
-  let cps = R14.utf8_codepoints label in
+  let cps = Httpdate_idna.utf8_codepoints label in
   if cps = [] then Error "empty label"
   else if Uni.nfc_codepoints cps <> cps then
     Error "label is not in NFC"
@@ -1741,11 +1741,11 @@ let idna_label_to_ascii_full options label =
       (* an A-label input must decode to a valid U-label and
          re-encode identically *)
       match
-        R14.punycode_decode_label (String.sub ascii_form 4 (len - 4))
+        Httpdate_idna.punycode_decode_label (String.sub ascii_form 4 (len - 4))
       with
       | None -> Error "invalid punycode label"
       | Some decoded ->
-          let decoded_cps = R14.utf8_codepoints decoded in
+          let decoded_cps = Httpdate_idna.utf8_codepoints decoded in
           if is_ascii_label decoded_cps then
             Error "punycode label decodes to ASCII"
           else if Sem.punycode_encode_label decoded <> ascii_form then
@@ -1784,13 +1784,13 @@ let domain_to_unicode options domain =
   let convert label =
     if String.length label >= 4 && String.sub label 0 4 = "xn--" then
       match
-        R14.punycode_decode_label
+        Httpdate_idna.punycode_decode_label
           (String.sub label 4 (String.length label - 4))
       with
       | Some decoded
         when Sem.punycode_encode_label decoded = label
              && label_all_valid options
-                  (R14.utf8_codepoints decoded) ->
+                  (Httpdate_idna.utf8_codepoints decoded) ->
           decoded
       | _ -> label
     else label

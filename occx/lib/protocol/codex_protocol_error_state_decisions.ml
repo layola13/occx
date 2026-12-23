@@ -11,7 +11,7 @@
    wording here is codex semantics with no opencode equivalent.
    Engine patterns only: the sqlite3/zstd CLI-child pattern and the
    JSON source-text number shape already established in
-   Codex_state_db/Codex_rollout_fs/Codex_json; this module adds the
+   Codex_state_db/Codex_rollout_filesystem/Codex_json; this module adds the
    pure decision tables those engines must obey, plus the typed
    CodexErr taxonomy the string-carrying CodexResult lacked.
    Why a new module: it depends on every earlier protocol module
@@ -21,7 +21,7 @@
 module J = Codex_json
 module P = Codex_event_payloads
 module Proto = Codex_protocol_types
-module Fs = Codex_rollout_fs
+module Fs = Codex_rollout_filesystem
 module Db = Codex_state_db
 module Path_uri = Codex_path_uri
 
@@ -276,7 +276,7 @@ let serde_skip_if_zero_i64 i = i = 0L
    order. regex crate semantics preserved: leftmost match, greedy
    quantifiers, \b is a Unicode word boundary, (?i) folds ASCII
    plus the Kelvin sign / long s for k/s. No ococ equivalent: the
-   shell-environment name excludes in Codex_protocol_extra are a
+   shell-environment name excludes in Codex_protocol_auxiliary_types are a
    different surface (env names, not secret values). *)
 
 let redact_placeholder = "[REDACTED_SECRET]"

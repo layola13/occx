@@ -22,7 +22,7 @@
      \p{M} \p{Nd} \p{Pc} \p{Join_Control}] (UTS #18
      RL1.4 / regex-syntax unicode-perl word class). Round 5
      approximated it with broad ranges in
-     Codex_protocol_semantics.is_unicode_word_cp; the exact
+     Codex_protocol_error_state_decisions.is_unicode_word_cp; the exact
      802-interval union table (Unicode 17.0) is below, with
      word-boundary predicates over code points and over UTF-8
      byte offsets in the same shape the sanitizer scanners use.
@@ -36,15 +36,15 @@
      composition per UAX #15.
 
    Reuse (iron rule): UTF-8 decoding shape from
-   Codex_schema_semantics.utf8_decode / sanitizer
-   utf8_decode_at (Codex_protocol_semantics); RGI sequence
-   structure from round 12 (Codex_protocol_r12). ococ has no
+   Codex_json_schema_validator_codecs.utf8_decode / sanitizer
+   utf8_decode_at (Codex_protocol_error_state_decisions); RGI sequence
+   structure from round 12 (Codex_regexp_pydantic_interpreter). ococ has no
    emoji-data / Unicode word / NFC tables with codex
    semantics; the tables are new transcription, no dune
    dependency on the ococ library. *)
 
-module Sem = Codex_schema_semantics
-module San = Codex_protocol_semantics
+module Sem = Codex_json_schema_validator_codecs
+module San = Codex_protocol_error_state_decisions
 
 (* Binary search over a sorted, disjoint interval table. *)
 let in_interval_table (table : (int * int) array) cp =
@@ -333,7 +333,7 @@ let property_of_strings_matches pos subject =
    \w = [\p{Alphabetic} \p{M} \p{Nd} \p{Pc}
    \p{Join_Control}], Unicode 17.0: 802 intervals,
    149366 code points. This replaces the round-5 broad-range
-   approximation in Codex_protocol_semantics for any scanner
+   approximation in Codex_protocol_error_state_decisions for any scanner
    that adopts it; the sanitizer boundary semantics (\b at a
    position iff exactly one side is a word character, invalid
    UTF-8 bytes are non-word one-byte units) are unchanged. *)

@@ -42,10 +42,10 @@
      dictionary/block precision tables.
 
    Reuse (iron rule): Codex_json.t (ococ lib/json.ml value
-   shape, source-text numbers), Codex_protocol_r12 scan/
+   shape, source-text numbers), Codex_regexp_pydantic_interpreter scan/
    filter helpers and golden verdict shapes,
    Codex_precomputed_payload registry/compare,
-   Codex_schema_semantics plans, Codex_zstd_entropy frame
+   Codex_json_schema_validator_codecs plans, Codex_zstd_entropy frame
    primitives. ococ has no codex export/python-codegen/
    precomputed semantics (its codemode_schema/schema_
    contracts are opencode schema semantics), so the
@@ -55,20 +55,20 @@
 
 (* File-size split (2026-12-23, user rule: no source file
    over 2000 lines): the original 6,513-line
-   codex_protocol_r13.ml is split at its section boundaries
-   into five codex_protocol_r13_*.ml modules, code moved
+   codex_schema_generator_facade.ml is split at its section boundaries
+   into five codex_schema_generator_*.ml modules, code moved
    verbatim with no semantic change. Later parts [open]
    earlier parts (sequential dependency, as in the original
-   single file); codex_protocol_r13.ml remains as a facade
+   single file); codex_schema_generator_facade.ml remains as a facade
    re-exporting all five parts via [include], so existing
-   references to Codex_protocol_r13 are unchanged. *)
+   references to Codex_schema_generator_facade are unchanged. *)
 
 module J = Codex_json
-module Sem = Codex_schema_semantics
+module Sem = Codex_json_schema_validator_codecs
 module PP = Codex_precomputed_payload
-module R12 = Codex_protocol_r12
+module Regexp_pydantic = Codex_regexp_pydantic_interpreter
 module ZE = Codex_zstd_entropy
-module LT = Codex_protocol_longtail
+module LT = Codex_precomputed_export_pydantic_plans
 
 (* ============================================================
    0. String / JSON object helpers (serde_json::Map shape)

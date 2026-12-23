@@ -10,9 +10,9 @@ module Models = Codex_protocol.Codex_models
 module Proto = Codex_protocol.Codex_protocol_types
 module Rollout = Codex_protocol.Codex_rollout
 module Hist = Codex_protocol.Codex_history
-module Fs = Codex_protocol.Codex_rollout_fs
+module Fs = Codex_protocol.Codex_rollout_filesystem
 module State = Codex_protocol.Codex_state_db
-module Extra = Codex_protocol.Codex_protocol_extra
+module Extra = Codex_protocol.Codex_protocol_auxiliary_types
 
 let failures = ref 0
 
@@ -309,7 +309,7 @@ let () =
        | Error e -> check ("history json: " ^ e) false)
    | _ -> check "history lines" false);
 
-  (* ---- round 2: history / rollout_fs / state / protocol_extra ---- *)
+  (* ---- round 2: history / rollout filesystem / state / protocol auxiliary types ---- *)
   check "heartbeat kind" (Hist.heartbeat_content_kind = "user.heartbeat");
   check "origin trigger" (Hist.user_input_origin_from_turn_trigger (Some "heartbeat") = Hist.Origin_heartbeat);
   check "init spelling" (Hist.history_initialization_to_string Hist.Init_cold_resume = "cold_resume");

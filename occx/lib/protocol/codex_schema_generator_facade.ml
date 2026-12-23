@@ -42,10 +42,10 @@
      dictionary/block precision tables.
 
    Reuse (iron rule): Codex_json.t (ococ lib/json.ml value
-   shape, source-text numbers), Codex_protocol_r12 scan/
+   shape, source-text numbers), Codex_regexp_pydantic_interpreter scan/
    filter helpers and golden verdict shapes,
    Codex_precomputed_payload registry/compare,
-   Codex_schema_semantics plans, Codex_zstd_entropy frame
+   Codex_json_schema_validator_codecs plans, Codex_zstd_entropy frame
    primitives. ococ has no codex export/python-codegen/
    precomputed semantics (its codemode_schema/schema_
    contracts are opencode schema semantics), so the
@@ -55,19 +55,19 @@
 
 (* File-size split (2026-12-23, user rule: no source file
    over 2000 lines): the original 6,513-line
-   codex_protocol_r13.ml is split at its section boundaries
-   into five codex_protocol_r13_*.ml modules, code moved
+   codex_schema_generator_facade.ml is split at its section boundaries
+   into five codex_schema_generator_*.ml modules, code moved
    verbatim with no semantic change. Later parts [open]
    earlier parts (sequential dependency, as in the original
-   single file); codex_protocol_r13.ml remains as a facade
+   single file); codex_schema_generator_facade.ml remains as a facade
    re-exporting all five parts via [include], so existing
-   references to Codex_protocol_r13 are unchanged. *)
+   references to Codex_schema_generator_facade are unchanged. *)
 
 (* Facade: re-export every part in original section order;
    later definitions shadow earlier ones exactly as in the
    original single file. *)
-include Codex_protocol_r13_experimental
-include Codex_protocol_r13_export
-include Codex_protocol_r13_python_sdk
-include Codex_protocol_r13_codecs_precomputed
-include Codex_protocol_r13_goldens_precision
+include Codex_experimental_api_registry
+include Codex_app_server_export_generator
+include Codex_python_sdk_artifact_generator
+include Codex_schema_codecs_precomputed
+include Codex_export_goldens_number_rendering

@@ -33,7 +33,7 @@
      decimal_parts exact number comparison).
 
    Reuse (iron rule): truncate_middle_chars and
-   utf8_decode_at from Codex_protocol_semantics (round 5,
+   utf8_decode_at from Codex_protocol_error_state_decisions (round 5,
    itself the utils/string body); JSON value/printer from
    Codex_json (ococ lib/json.ml shape); FCO item types
    from Codex_models; CallToolResult + plain_output_text
@@ -44,7 +44,7 @@
    verbatim (copy-first). *)
 
 module J = Codex_json
-module Sem = Codex_protocol_semantics
+module Sem = Codex_protocol_error_state_decisions
 module M = Codex_models
 module P = Codex_event_payloads
 

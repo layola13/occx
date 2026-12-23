@@ -14,67 +14,72 @@
   codex_openai_models
   codex_rollout
   codex_history
-  codex_rollout_fs
+  codex_rollout_filesystem
   codex_state_migrations
   codex_state_db
-  codex_protocol_extra
-  codex_protocol_semantics
+  codex_protocol_auxiliary_types
+  codex_protocol_error_state_decisions
   codex_zstd_entropy
-  codex_rollout_typed
+  codex_rollout_typed_payloads
   codex_archive_codec
   codex_generated_schema
   codex_generated_python
   codex_sdk_types
   codex_json_schema
-  codex_schema_semantics
+  codex_json_schema_validator_codecs
   codex_precomputed_payload
   codex_pattern_ecma
   codex_record_codecs
-  codex_sdk_surface
-  codex_protocol_longtail
-  codex_protocol_r12
-  codex_protocol_r13_experimental
-  codex_protocol_r13_export
-  codex_protocol_r13_python_sdk
-  codex_protocol_r13_codecs_precomputed
-  codex_protocol_r13_goldens_precision
-  codex_protocol_r13
-  codex_protocol_r14_live
-  codex_protocol_r14_permissions
-  codex_protocol_r14_precision
-  codex_protocol_r14_goldens
-  codex_protocol_r15_unicode
-  codex_protocol_r15_idna
-  codex_protocol_r15_smart_generator
-  codex_protocol_r15_ryu_cover
-  codex_protocol_r15_longtail
-  codex_protocol_r16_bidi_contextj
-  codex_protocol_r16_ryu_pow10
-  codex_protocol_r16_cover_zstd_live
-  codex_protocol_r16_goldens_live
-  codex_protocol_r17_joining_full
-  codex_protocol_r17_ryu_literals
-  codex_protocol_r17_zstd_optimal
-  codex_protocol_r17_scan_registry
-  codex_protocol_r18_state_goldens
-  codex_protocol_r18_utils_live
-  codex_protocol_r18_utils_goldens
-  codex_protocol_r18_scan_registry
-  codex_protocol_r19_turn_metadata
-  codex_protocol_r19_extractors_mcp
-  codex_protocol_r19_thread_data
-  codex_protocol_r19_scan_registry
-  codex_protocol_r20_auth_account
-  codex_protocol_r20_legacy_events
-  codex_protocol_r20_rollout_policy
-  codex_protocol_r20_history_heartbeat
-  codex_protocol_r20_scan_registry
-  codex_protocol_r21_item_builders
-  codex_protocol_r21_event_mapping
-  codex_protocol_r21_rollout_list
-  codex_protocol_r21_projection
-  codex_protocol_r21_census_delta
-  codex_protocol_r21_scan_registry))
+  codex_sdk_samples_tests_registry
+  codex_precomputed_export_pydantic_plans
+  codex_regexp_pydantic_interpreter
+  codex_experimental_api_registry
+  codex_app_server_export_generator
+  codex_python_sdk_artifact_generator
+  codex_schema_codecs_precomputed
+  codex_export_goldens_number_rendering
+  codex_schema_generator_facade
+  codex_zstd_frame_codec
+  codex_permissions_enforcement
+  codex_httpdate_decimal_idna_archive
+  codex_crate_goldens_registry
+  codex_unicode_emoji_tables
+  codex_idna_mapping_table
+  codex_pydantic_smart_union_generator
+  codex_ryu_table_cover_trainer
+  codex_internal_schema_sdk_dump_semantics
+  codex_idna_bidi_contextj
+  codex_ryu_power_table
+  codex_cover_suffix_zstd_encoder
+  codex_goldens_runner_sdk_samples
+  codex_unicode_joining_tables
+  codex_ryu_split_literals
+  codex_zstd_optimal_parser
+  codex_differential_scan_registry
+  codex_state_crate_goldens
+  codex_output_truncation_utils
+  codex_utils_crate_goldens
+  codex_scan_registry_state_utils
+  codex_turn_metadata_records
+  codex_turn_metadata_extractors_mcp
+  codex_thread_data_realtime_mappers
+  codex_scan_registry_turn_metadata
+  codex_auth_account_plan_types
+  codex_legacy_event_conversion
+  codex_rollout_persistence_policy
+  codex_history_heartbeat_checkpoint
+  codex_scan_registry_auth_rollout
+  codex_app_server_item_builders
+  codex_app_server_event_mapping
+  codex_rollout_thread_list
+  codex_live_thread_projection
+  codex_pubfn_census_audit
+  codex_scan_registry_item_projection
+  codex_state_sqlite_telemetry
+  codex_permissions_protected_targets
+  codex_executed_tool_calls_metadata
+  codex_prompts_model_messages
+  codex_scan_registry_prompts_state))
 
 (executable
  (name codex_protocol_selfcheck)

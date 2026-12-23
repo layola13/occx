@@ -3,7 +3,7 @@
 Non-test .rs modules; [x]=surface transcribed (types/constants/pure logic/entry points), deep STUBs noted in module headers.
 
 
-## protocol (70 modules) -> codex_ids/config_types/models/approvals/protocol_types/openai_models (r1) + codex_protocol_extra (r2)
+## protocol (70 modules) -> codex_ids/config_types/models/approvals/protocol_types/openai_models (r1) + codex_protocol_auxiliary_types (r2)
 - [x] account.rs
 - [x] agent_error.rs
 - [x] agent_path.rs
@@ -91,7 +91,7 @@ Non-test .rs modules; [x]=surface transcribed (types/constants/pure logic/entry 
 - [x] rollout_payload.rs
 - [x] sender_user_messages.rs
 
-## rollout (32 modules) -> codex_rollout (r1) + codex_rollout_fs/codex_state_db (r2)
+## rollout (32 modules) -> codex_rollout (r1) + codex_rollout_filesystem/codex_state_db (r2)
 - [x] compression.rs
 - [x] compression/access_metadata.rs
 - [x] compression/blocking_reader.rs
@@ -274,7 +274,7 @@ rule; no tests, no network, no debugging).
   inherited adoption, record/restore/rollback/retain, sender
   deliveries, source revision restore, checkpoint JSON),
   retained_source/sender_user_messages/heartbeat parse typed.
-- codex_protocol_extra: permissions path-policy engine (resolved
+- codex_protocol_auxiliary_types: permissions path-policy engine (resolved
   entries, deepest-root + deny>write>read precedence, deny-read
   roots/globs fail-closed, metadata write denial, full-disk
   read/write, readable/writable/unreadable roots, materialize
@@ -284,7 +284,7 @@ rule; no tests, no network, no debugging).
   tmpdir, deny union, inherited-metadata boundaries); protected
   metadata names fixed to include .aws (exact match); items display
   + CodexErr wording/retryability tables.
-- codex_rollout_fs: compression worker pass (maintenance lock,
+- codex_rollout_filesystem: compression worker pass (maintenance lock,
   6h run-marker cooldown + publish, stale locked-temp cleanup,
   archived->sessions scan, 7d cold eligibility, outcome stats,
   5h budget) + compression/persistence/sqlite/read metrics as data
@@ -464,7 +464,7 @@ Cleared registered items:
   read allocation ordinal from typed values; latest_disabled_
   plugin_ids reads typed snapshot; approvals environment_cwd typed
   RegisteredPath (canonical in codex_approvals, payloads alias).
-- codex_protocol_extra approximations corrected to aliases of the
+- codex_protocol_auxiliary_types approximations corrected to aliases of the
   canonical typed forms: memory_citation, turn_item_kinds,
   is_safe_plugin_relative_path, realtime_handoff_mode (start|steer),
   session_input_reason (chunk|session_end), permission_grant_scope,
@@ -508,7 +508,7 @@ Remaining long tail (not STUB-marked, honest list):
 - EnvironmentPathUri full parse/validation + RegisteredPath
   resolve_uri/path-convention depth (utils/path-uri); only
   supports_owner/supports_remote_owner transcribed.
-- request_user_input_question in codex_protocol_extra remains the
+- request_user_input_question in codex_protocol_auxiliary_types remains the
   simplified legacy record (options as label/description pairs);
   canonical typed form is Codex_event_payloads.
   request_user_input_question. No in-repo callers of the extra one.
@@ -591,9 +591,9 @@ Cleared registered long-tail items:
   as_i64/as_f64/is_i64/is_u64/is_f64, from_f64 None on NaN/inf);
   the four cost fields are json_number (was bare string).
   BudgetUnitsSum corrected to compensated f64 checked_add verbatim
-  (was int64 placeholder) in codex_protocol_extra.
+  (was int64 placeholder) in codex_protocol_auxiliary_types.
 - request_user_input_question canonical typed form in
-  codex_protocol_extra is now an alias of Codex_event_payloads
+  codex_protocol_auxiliary_types is now an alias of Codex_event_payloads
   (is_other/is_secret/options typed; was label/description pairs).
   Also ItemRetention/CyberFallback/PromptCacheTtl corrected there
   and aliased to protocol_types canonical forms; RequestCountry and
@@ -674,7 +674,7 @@ nonregular/missing representation upstream Option).
 ## Round 5 (T2 protocol long tail, 2026-12-23; transcription only, hard rule)
 
 Protocol library 30,352 -> 34,064+ lines .ml (incl. new
-codex_protocol_semantics.ml, 3,300+ lines). `dune build -j 2
+codex_protocol_error_state_decisions.ml, 3,300+ lines). `dune build -j 2
 occx/lib/protocol` OK incl. selfcheck executable (compile sanity
 only; not run, no network, no debugging). STUB markers: 0.
 
@@ -730,7 +730,7 @@ Task areas cleared:
   path_uri_parse_strict over the base parser.
 - zstd codec semantics: frame/block/dictionary structure
   validation (reserved descriptor bit now rejected in
-  Codex_rollout_fs, reserved block type, Block_Maximum_Size
+  Codex_rollout_filesystem, reserved block type, Block_Maximum_Size
   min(window,128KiB), pledged-size mismatch, checksum length,
   skippable frames, concatenated streams, dictionary-ID
   requirement/mismatch, dictionary header magic), streaming
@@ -796,7 +796,7 @@ Remaining long tail (not STUB-marked, honest list):
   Windows private-directory guards are predicate-only on Linux.
 - Op CodexResult still carries wording as string in
   codex_protocol_types; the typed CodexErr now exists in
-  codex_protocol_semantics for the integrator to rewire.
+  codex_protocol_error_state_decisions for the integrator to rewire.
 None verified beyond compile sanity (hard rule until
 2026-12-24 07:36 CST). Integrator follow-ups:
 read_bounded_rollout_lines second argument is now max BYTES
@@ -810,7 +810,7 @@ unchanged instead of overwriting.
 ## Round 6 (T2 protocol, 2026-12-23; transcription only, hard rule)
 
 Protocol library 34,200 -> 37,931 lines .ml (+3,731: new
-codex_zstd_entropy.ml 1,967 + codex_rollout_typed.ml 1,764; dune
+codex_zstd_entropy.ml 1,967 + codex_rollout_typed_payloads.ml 1,764; dune
 module list +2). `dune build -j 2 occx/lib/protocol` OK incl.
 selfcheck executable (compile sanity only; not run, no network,
 no debugging). STUB markers in new modules: 0. Only
@@ -859,7 +859,7 @@ Task areas cleared:
   (CodexHarnessMetadata, ResponseItemEnvelope, GuardianMcpHandoff,
   RealtimeHandoff/SessionInputMetadata, ImageReplaySource) +
   retained_context.rs/retained_source.rs/sender_user_messages.rs/
-  guardian_history.rs (strict forms) -> codex_rollout_typed:
+  guardian_history.rs (strict forms) -> codex_rollout_typed_payloads:
   strict serde helpers (missing/duplicate field, invalid type,
   u64/i64/f64/u8 ranges, BTreeMap sorted last-wins, BTreeSet
   sorted dedup), CodexHarnessMetadata all 30 wire fields in
@@ -890,7 +890,7 @@ Task areas cleared:
   McpResourceOriginCheckpoint + McpResourceOrigin typed.
 
 Reuse (iron rule): ococ has no zstd/FSE/Huffman code (bulk decode
-stays with the system zstd CLI child in Codex_rollout_fs, the
+stays with the system zstd CLI child in Codex_rollout_filesystem, the
 ococ sqlite_store engine pattern); typed payloads reuse
 Codex_history/Codex_event_payloads/Codex_models shapes unchanged
 (retained source, sender messages, guardian omissions, resume
@@ -914,7 +914,7 @@ Remaining long tail (honest list):
   to libzstd's encoder choices.
 - Rollout envelope layer (Codex_rollout) still preserves
   security_risk/retained/realtime/compacted subfields raw for
-  unknown-future tolerance; codex_rollout_typed is the strict
+  unknown-future tolerance; codex_rollout_typed_payloads is the strict
   layer integrators call. Resume metadata decode still goes
   through the lenient Codex_history codec. Inter-agent
   id_allocation is parsed and dropped when the communication id
@@ -1144,7 +1144,7 @@ None verified beyond compile sanity (hard rule until
 
 ## Round 9 (T2 protocol): JSON Schema 335 docs + precomputed + codec generator
 
-New modules codex_json_schema (4,154 lines) + codex_schema_semantics
+New modules codex_json_schema (4,154 lines) + codex_json_schema_validator_codecs
 (1,463 lines), dune module list +2. `dune build -j 2 occx/lib/protocol`
 OK incl. selfcheck executable (compile sanity only; hard rule until
 2026-12-24 07:36 CST, no network/login/dialogue testing, no debugging;
@@ -1174,7 +1174,7 @@ occx/lib/protocol/ touched; no commit/push.
   definitions, not a schema node); v2 bundle 758 definitions.
   $ref graph as generated edge table (3,578 doc->target edges over
   all 335 docs) + reachability/reverse-lookup/description-index
-  queries in codex_schema_semantics.
+  queries in codex_json_schema_validator_codecs.
 - [x] Draft-07 validator executing the used keyword set ($ref
   resolution incl. definitions.v2, const/enum numeric-value
   equality, type incl. integer spelling, schemars format ranges
@@ -1194,7 +1194,7 @@ occx/lib/protocol/ touched; no commit/push.
   8 MiB) + precomputed_exports.rs semantics: PrecomputedExports
   {typescript,json_schema,internal_json_schema} BTreeMap decode,
   load error contexts verbatim, decompression via
-  Codex_rollout_fs.zstd_decompress CLI child, validated_relative_
+  Codex_rollout_filesystem.zstd_decompress CLI child, validated_relative_
   path wording, write_typescript_exports index/header-strip plan,
   trim_trailing_line_whitespace, GenerateTsOptions defaults,
   stable/experimental selection per entry point. Payloads were
@@ -1227,7 +1227,7 @@ occx/lib/protocol/ touched; no commit/push.
 
 Reuse (iron rule): Codex_json.t (ococ lib/json.ml value shape,
 source-text numbers keep int64/uint64 exact); zstd bulk decode
-reuses Codex_rollout_fs CLI-child pattern (ococ has no zstd);
+reuses Codex_rollout_filesystem CLI-child pattern (ococ has no zstd);
 shared types/plans reuse round-8 mapping tables, no duplication.
 ococ lib/codemode_schema.ml / lib/schema_contracts.ml are opencode
 schema semantics, not codex app-server JSON Schema/pydantic, so
@@ -1264,7 +1264,7 @@ None verified beyond compile sanity (hard rule until
 
 New modules codex_precomputed_payload (1,708 lines) +
 codex_pattern_ecma (753) + codex_record_codecs (2,296) +
-codex_sdk_surface (131) = 4,888 new lines, dune module list
+codex_sdk_samples_tests_registry (131) = 4,888 new lines, dune module list
 +4. `dune build -j 2 occx/lib/protocol` OK (compile sanity
 only; hard rule until 2026-12-24 07:36 CST, no network/
 login/dialogue testing, no debugging; TMPDIR was a
@@ -1391,7 +1391,7 @@ None verified beyond compile sanity (hard rule until
 
 ## Round 11 (T2 protocol): long-tail clearing
 
-New module codex_protocol_longtail (1,689 lines), dune
+New module codex_precomputed_export_pydantic_plans (1,689 lines), dune
 module list +1. `dune build -j 2 occx/lib/protocol` OK
 (compile sanity only; hard rule until 2026-12-24 07:36
 CST, no network/login/dialogue testing, no debugging, no
@@ -1513,7 +1513,7 @@ None verified beyond compile sanity (hard rule until
 
 ## Round 12 (T2 protocol): live interpreter + goldens + zstd flag fixes
 
-New module codex_protocol_r12 (3,443 lines), dune module
+New module codex_regexp_pydantic_interpreter (3,443 lines), dune module
 list +1; codex_zstd_entropy +54 net. `dune build -j 2
 --build-dir ~/.cache/occx-protocol-r12 occx/lib/protocol`
 OK incl. selfcheck executable (compile sanity only; hard
@@ -1622,7 +1622,7 @@ None verified beyond compile sanity (hard rule until
 
 ## Round 13 (T2 protocol): generator bodies + precomputed + goldens + precision
 
-New module codex_protocol_r13 (6,513 lines), dune module
+New module codex_schema_generator_facade (6,513 lines), dune module
 list +1; protocol *.ml total 93,615 lines. `dune build -j 2
 --build-dir ~/.cache/occx-protocol-r13/build
 occx/lib/protocol` OK incl. selfcheck executable (compile
@@ -1780,10 +1780,10 @@ None verified beyond compile sanity (hard rule until
 
 ## Round 14 (T2 protocol): live body + permissions Windows/enforcement + precision + crate goldens
 
-New modules codex_protocol_r14_live (811 lines) +
-codex_protocol_r14_permissions (930) +
-codex_protocol_r14_precision (949) +
-codex_protocol_r14_goldens (1,387) = 4,077 new lines, dune
+New modules codex_zstd_frame_codec (811 lines) +
+codex_permissions_enforcement (930) +
+codex_httpdate_decimal_idna_archive (949) +
+codex_crate_goldens_registry (1,387) = 4,077 new lines, dune
 module list +4; each new file <= 2,000 lines (reviewed).
 `dune build -j 2 --build-dir ~/.cache/occx-protocol-r14/build
 occx/lib/protocol` OK incl. selfcheck executable (compile
@@ -1852,11 +1852,11 @@ Task areas cleared (逐 COVERAGE 长尾登记项):
 
 Reuse (iron rule): entropy primitives from
 Codex_zstd_entropy (r6/r7), frame header from
-Codex_rollout_fs, POSIX policy engine/glob from
-Codex_protocol_extra, entry types from Codex_models,
+Codex_rollout_filesystem, POSIX policy engine/glob from
+Codex_protocol_auxiliary_types, entry types from Codex_models,
 punycode encode/UTF-8/CodexErr from
-Codex_protocol_semantics, decimal tuple from
-Codex_protocol_r12. ococ has no zstd/permissions-profile/
+Codex_protocol_error_state_decisions, decimal tuple from
+Codex_regexp_pydantic_interpreter. ococ has no zstd/permissions-profile/
 httpdate/decimal/IDNA code with codex semantics; no dune
 dependency on the ococ library.
 
@@ -1886,11 +1886,11 @@ None verified beyond compile sanity (hard rule until
 
 ## Round 15 (T2 protocol): emoji/IDNA/redact tables + smart-union/generator attributes + Ryu table algorithm + zstd COVER + remaining tail
 
-New modules codex_protocol_r15_unicode (1,351 lines) +
-codex_protocol_r15_idna (1,841) +
-codex_protocol_r15_smart_generator (1,148) +
-codex_protocol_r15_ryu_cover (978) +
-codex_protocol_r15_longtail (689) = 6,007 new lines, dune
+New modules codex_unicode_emoji_tables (1,351 lines) +
+codex_idna_mapping_table (1,841) +
+codex_pydantic_smart_union_generator (1,148) +
+codex_ryu_table_cover_trainer (978) +
+codex_internal_schema_sdk_dump_semantics (689) = 6,007 new lines, dune
 module list +5; each new file <= 2,000 lines (reviewed).
 `dune build -j 2 --build-dir ~/.cache/occx-protocol-r15/build
 occx/lib/protocol` OK incl. selfcheck executable (compile
@@ -1980,7 +1980,7 @@ Task areas cleared (逐 COVERAGE 长尾登记项):
   resolved permissions.
 
 Reuse (iron rule): UTF-8 decode shapes from
-Codex_schema_semantics/Codex_protocol_semantics, RGI
+Codex_json_schema_validator_codecs/Codex_protocol_error_state_decisions, RGI
 structure from round 12, punycode encode/decode + label
 shape from semantics/round 14, codec plans + validate_type
 + py_error + ts_number migrations from
@@ -2021,10 +2021,10 @@ None verified beyond compile sanity (hard rule until
 
 ## Round 16 (T2 protocol): bidi/CONTEXTJ tables + Ryu POW10_SPLIT + COVER suffix array / zstd live encoder + goldens live bodies
 
-New modules codex_protocol_r16_bidi_contextj (828 lines) +
-codex_protocol_r16_ryu_pow10 (528) +
-codex_protocol_r16_cover_zstd_live (656) +
-codex_protocol_r16_goldens_live (603) = 2,615 new lines,
+New modules codex_idna_bidi_contextj (828 lines) +
+codex_ryu_power_table (528) +
+codex_cover_suffix_zstd_encoder (656) +
+codex_goldens_runner_sdk_samples (603) = 2,615 new lines,
 dune module list +4; each new file <= 2,000 lines
 (reviewed). Protocol library 103,879 -> 106,494 lines
 .ml. `dune build -j 2 --build-dir
@@ -2144,10 +2144,10 @@ None verified beyond compile sanity (hard rule until
 
 ## Round 17 (T2 protocol): joining 全表 + Ryu 字面常量 + zstd optimal/entropy 选择 + differential 扫描清单登记
 
-New modules codex_protocol_r17_joining_full (287 lines) +
-codex_protocol_r17_ryu_literals (327) +
-codex_protocol_r17_zstd_optimal (576) +
-codex_protocol_r17_scan_registry (302) = 1,492 new lines,
+New modules codex_unicode_joining_tables (287 lines) +
+codex_ryu_split_literals (327) +
+codex_zstd_optimal_parser (576) +
+codex_differential_scan_registry (302) = 1,492 new lines,
 dune module list +4; each new file <= 2,000 lines
 (reviewed). `dune build -j 2 --build-dir
 ~/.cache/occx-protocol-r17/build occx/lib/protocol` OK
@@ -2193,7 +2193,7 @@ Task areas cleared (逐 round-16 长尾登记项):
   NOT claimed (candidate enumeration order + price
   refresh cadence modelled).
 - [x] differential 扫描清单登记: 44 surfaces in
-  codex_protocol_r17_scan_registry, mirrored in the
+  codex_differential_scan_registry, mirrored in the
   table below; verdict accounting shapes (pass/diff/
   blocked/not-run). Registration only -- no comparison
   executed (hard rule).
@@ -2219,48 +2219,48 @@ files vs upstream goldens/fixtures.
 |---|---|---|---|---|
 | protocol serde wire types | codex-rs/protocol/src/protocol.rs | Codex_protocol_types + Codex_event_payloads | oracle 字节 | none known |
 | approvals wire types | codex-rs/protocol/src/approvals.rs | Codex_approvals | oracle 字节 | none known |
-| permission profiles + intersection | codex-rs/protocol/src/permissions.rs + permission_profile_intersection.rs | Codex_protocol_r14_permissions | 状态对比 | Windows/glob enforcement modelled |
+| permission profiles + intersection | codex-rs/protocol/src/permissions.rs + permission_profile_intersection.rs | Codex_permissions_enforcement | 状态对比 | Windows/glob enforcement modelled |
 | config types | codex-rs/protocol/src/config_types.rs | Codex_config_types | oracle 字节 | none known |
 | models + openai models | codex-rs/protocol/src/models.rs + openai_models.rs | Codex_models + Codex_openai_models | mock SSE | none known |
 | items | codex-rs/protocol/src/items.rs + items/ | Codex_items | mock SSE | none known |
 | history compaction + retained context | codex-rs/history/src/lib.rs + retained_context.rs | Codex_history | 状态对比 | none known |
-| rollout JSONL envelope | codex-rs/rollout/src/lib.rs + recorder.rs | Codex_rollout + Codex_rollout_typed | golden 文件 | none known |
-| rollout listing/search/session index | codex-rs/rollout/src/list.rs + search.rs + session_index.rs | Codex_rollout_fs | 状态对比 | none known |
-| rollout compression (zstd frames) | codex-rs/rollout/src/compression.rs | Codex_protocol_r16_cover_zstd_live + Codex_protocol_r17_zstd_optimal | oracle 字节 | libzstd via zstd 0.13.3/zstd-safe 7.2.4; encoder byte-identity not claimed |
+| rollout JSONL envelope | codex-rs/rollout/src/lib.rs + recorder.rs | Codex_rollout + Codex_rollout_typed_payloads | golden 文件 | none known |
+| rollout listing/search/session index | codex-rs/rollout/src/list.rs + search.rs + session_index.rs | Codex_rollout_filesystem | 状态对比 | none known |
+| rollout compression (zstd frames) | codex-rs/rollout/src/compression.rs | Codex_cover_suffix_zstd_encoder + Codex_zstd_optimal_parser | oracle 字节 | libzstd via zstd 0.13.3/zstd-safe 7.2.4; encoder byte-identity not claimed |
 | state sqlite schema + migrations | codex-rs/state/src/migrations.rs + runtime.rs | Codex_state_migrations + Codex_state_db | 状态对比 | sqlite version on oracle machine |
 | state log db + telemetry shape | codex-rs/state/src/log_db.rs + telemetry.rs | Codex_state_db | 状态对比 | none known |
 | app-server TS schema generation | codex-rs/app-server-protocol/schema/typescript/ | Codex_generated_schema | golden 文件 | ts_number retype not yet applied (integrator-owned) |
-| app-server JSON schema generation | codex-rs/app-server-protocol/schema/json/ | Codex_json_schema + Codex_schema_semantics | golden 文件 | none known |
-| precomputed exports | codex-rs/app-server-protocol/src/precomputed_exports.rs + schema/precomputed/ | Codex_precomputed_payload + Codex_protocol_r13_codecs_precomputed | golden 文件 | zstd payloads: see compression delta |
+| app-server JSON schema generation | codex-rs/app-server-protocol/schema/json/ | Codex_json_schema + Codex_json_schema_validator_codecs | golden 文件 | none known |
+| precomputed exports | codex-rs/app-server-protocol/src/precomputed_exports.rs + schema/precomputed/ | Codex_precomputed_payload + Codex_schema_codecs_precomputed | golden 文件 | zstd payloads: see compression delta |
 | python SDK generated types | sdk/python/src/openai_codex/ | Codex_generated_python + Codex_sdk_types | golden 文件 | pydantic version on oracle machine |
-| pydantic error wording + truncation | sdk/python (pydantic runtime) | Codex_protocol_r15_smart_generator + Codex_protocol_r16_ryu_pow10 | oracle 字节 | pydantic truncation modelled, not core-verified |
+| pydantic error wording + truncation | sdk/python (pydantic runtime) | Codex_pydantic_smart_union_generator + Codex_ryu_power_table | oracle 字节 | pydantic truncation modelled, not core-verified |
 | record codecs (generated) | codex-rs/app-server-protocol/src/lib.rs | Codex_record_codecs | oracle 字节 | none known |
-| serde_json float rendering (Ryu) | Cargo.lock ryu 1.0.22 via serde_json 1.0.157 | Codex_protocol_r15_ryu_cover + Codex_protocol_r16_ryu_pow10 + Codex_protocol_r17_ryu_literals | oracle 字节 | literal table vs generated audit registered |
-| serde_json error positions | Cargo.lock serde_json 1.0.157 | Codex_protocol_r16_ryu_pow10 | oracle 字节 | error column model not core-verified |
-| IDNA UTS46 + bidi + CONTEXTJ | Cargo.lock idna_adapter 1.2.1 / icu_normalizer 2.2.0 | Codex_protocol_r15_idna + Codex_protocol_r16_bidi_contextj + Codex_protocol_r17_joining_full | oracle 字节 | mapping/NFC/joining 15.1.0, bidi/Mc 15.0.0-derived; pinned icu may be newer |
-| emoji data + RGI sequences | unicode emoji-data (UTS #51) | Codex_protocol_r15_unicode | oracle 字节 | table Unicode 17.0 |
-| redact word-boundary tables | Cargo.lock regex 1.12.3 unicode word class | Codex_protocol_r15_unicode | oracle 字节 | table Unicode 17.0 |
+| serde_json float rendering (Ryu) | Cargo.lock ryu 1.0.22 via serde_json 1.0.157 | Codex_ryu_table_cover_trainer + Codex_ryu_power_table + Codex_ryu_split_literals | oracle 字节 | literal table vs generated audit registered |
+| serde_json error positions | Cargo.lock serde_json 1.0.157 | Codex_ryu_power_table | oracle 字节 | error column model not core-verified |
+| IDNA UTS46 + bidi + CONTEXTJ | Cargo.lock idna_adapter 1.2.1 / icu_normalizer 2.2.0 | Codex_idna_mapping_table + Codex_idna_bidi_contextj + Codex_unicode_joining_tables | oracle 字节 | mapping/NFC/joining 15.1.0, bidi/Mc 15.0.0-derived; pinned icu may be newer |
+| emoji data + RGI sequences | unicode emoji-data (UTS #51) | Codex_unicode_emoji_tables | oracle 字节 | table Unicode 17.0 |
+| redact word-boundary tables | Cargo.lock regex 1.12.3 unicode word class | Codex_unicode_emoji_tables | oracle 字节 | table Unicode 17.0 |
 | ECMA pattern semantics | codex-rs/protocol (pattern fields) | Codex_pattern_ecma | oracle 字节 | none known |
 | path URI / absolute path types | codex-rs/protocol/src/protocol.rs (AbsolutePathBuf) | Codex_path_uri | oracle 字节 | none known |
-| shell environment + sanitized git url | codex-rs/protocol/src/shell_environment.rs + sanitized_git_url.rs | Codex_protocol_extra | oracle 字节 | none known |
-| num format + budget units | codex-rs/protocol/src/num_format.rs + budget_units.rs | Codex_protocol_longtail | oracle 字节 | none known |
-| crate goldens (registered tests) | codex-rs/protocol + history + rollout + state test suites | Codex_protocol_r14_goldens + Codex_protocol_r16_goldens_live | golden 文件 | execution deferred by hard rule |
-| SDK sample runner | sdk/python + sdk/typescript samples | Codex_protocol_r16_goldens_live | 状态对比 | network/login gates; spawn injected |
-| COVER dictionary training | zstd dictBuilder (COVER/fastCover) | Codex_protocol_r15_ryu_cover + Codex_protocol_r16_cover_zstd_live | oracle 字节 | trainer byte-identity not claimed; tie-break contract in r17 optimal module |
-| zstd entropy table selection | libzstd FSE/HUF selection | Codex_protocol_r17_zstd_optimal + Codex_protocol_r14_live | oracle 字节 | cost model modelled; repeat mode added r17 |
-| zstd optimal parser (btopt/btultra) | libzstd optimal parsing | Codex_protocol_r17_zstd_optimal | oracle 字节 | candidate order + price refresh modelled |
-| generated-code formatting (prettier/ruff) | sdk + schema generation pipeline | Codex_protocol_r15_longtail | golden 文件 | formatter versions on oracle machine |
-| sqlite quick-check + interrupt | codex-rs/state/src/sqlite.rs | Codex_protocol_r15_longtail | 状态对比 | none known |
-| macOS ACL / Windows guard predicates | codex-rs/protocol/src/permissions/ | Codex_protocol_r15_longtail + Codex_protocol_r14_permissions | 状态对比 | platform guards modelled on Linux |
-| sandbox projection input contract | codex-rs/protocol/src/permissions.rs | Codex_protocol_r15_longtail | 状态对比 | bwrap/seatbelt rendering is sandbox track's |
-| experimental API surface | codex-rs/app-server-protocol (experimental exports) | Codex_protocol_r13_experimental | golden 文件 | none known |
+| shell environment + sanitized git url | codex-rs/protocol/src/shell_environment.rs + sanitized_git_url.rs | Codex_protocol_auxiliary_types | oracle 字节 | none known |
+| num format + budget units | codex-rs/protocol/src/num_format.rs + budget_units.rs | Codex_precomputed_export_pydantic_plans | oracle 字节 | none known |
+| crate goldens (registered tests) | codex-rs/protocol + history + rollout + state test suites | Codex_crate_goldens_registry + Codex_goldens_runner_sdk_samples | golden 文件 | execution deferred by hard rule |
+| SDK sample runner | sdk/python + sdk/typescript samples | Codex_goldens_runner_sdk_samples | 状态对比 | network/login gates; spawn injected |
+| COVER dictionary training | zstd dictBuilder (COVER/fastCover) | Codex_ryu_table_cover_trainer + Codex_cover_suffix_zstd_encoder | oracle 字节 | trainer byte-identity not claimed; tie-break contract in r17 optimal module |
+| zstd entropy table selection | libzstd FSE/HUF selection | Codex_zstd_optimal_parser + Codex_zstd_frame_codec | oracle 字节 | cost model modelled; repeat mode added r17 |
+| zstd optimal parser (btopt/btultra) | libzstd optimal parsing | Codex_zstd_optimal_parser | oracle 字节 | candidate order + price refresh modelled |
+| generated-code formatting (prettier/ruff) | sdk + schema generation pipeline | Codex_internal_schema_sdk_dump_semantics | golden 文件 | formatter versions on oracle machine |
+| sqlite quick-check + interrupt | codex-rs/state/src/sqlite.rs | Codex_internal_schema_sdk_dump_semantics | 状态对比 | none known |
+| macOS ACL / Windows guard predicates | codex-rs/protocol/src/permissions/ | Codex_internal_schema_sdk_dump_semantics + Codex_permissions_enforcement | 状态对比 | platform guards modelled on Linux |
+| sandbox projection input contract | codex-rs/protocol/src/permissions.rs | Codex_internal_schema_sdk_dump_semantics | 状态对比 | bwrap/seatbelt rendering is sandbox track's |
+| experimental API surface | codex-rs/app-server-protocol (experimental exports) | Codex_experimental_api_registry | golden 文件 | none known |
 | archive codec | codex-rs/rollout + state archive paths | Codex_archive_codec | oracle 字节 | none known |
 | ids (thread/session/response-item) | codex-rs/protocol/src/thread_id.rs + session_id.rs + response_item_id.rs | Codex_ids | oracle 字节 | none known |
-| realtime + request user input/permissions | codex-rs/protocol/src/realtime.rs + request_user_input.rs + request_permissions.rs | Codex_protocol_types + Codex_protocol_extra | mock SSE | none known |
-| guardian transcript + review format | codex-rs/protocol/src/guardian_transcript.rs + review_format.rs | Codex_protocol_longtail | oracle 字节 | none known |
-| memory citation + version | codex-rs/protocol/src/memory_citation.rs + memory_version.rs | Codex_protocol_extra | oracle 字节 | none known |
-| dynamic tools + plan tool + tool name | codex-rs/protocol/src/dynamic_tools.rs + plan_tool.rs + tool_name.rs | Codex_protocol_extra | mock SSE | none known |
-| agent path / environment / capabilities | codex-rs/protocol/src/agent_path.rs + environment.rs + capabilities.rs | Codex_protocol_r12 | 状态对比 | none known |
+| realtime + request user input/permissions | codex-rs/protocol/src/realtime.rs + request_user_input.rs + request_permissions.rs | Codex_protocol_types + Codex_protocol_auxiliary_types | mock SSE | none known |
+| guardian transcript + review format | codex-rs/protocol/src/guardian_transcript.rs + review_format.rs | Codex_precomputed_export_pydantic_plans | oracle 字节 | none known |
+| memory citation + version | codex-rs/protocol/src/memory_citation.rs + memory_version.rs | Codex_protocol_auxiliary_types | oracle 字节 | none known |
+| dynamic tools + plan tool + tool name | codex-rs/protocol/src/dynamic_tools.rs + plan_tool.rs + tool_name.rs | Codex_protocol_auxiliary_types | mock SSE | none known |
+| agent path / environment / capabilities | codex-rs/protocol/src/agent_path.rs + environment.rs + capabilities.rs | Codex_regexp_pydantic_interpreter | 状态对比 | none known |
 
 Remaining long tail (honest list):
 - Actual execution of goldens/precomputed/SDK/scan
@@ -2286,10 +2286,10 @@ None verified beyond compile sanity (hard rule until
 
 ## Round 18 (T2 protocol): state/utils goldens 登记 + utils live 本体 + 扫描清单扩充
 
-New modules codex_protocol_r18_state_goldens (562 lines) +
-codex_protocol_r18_utils_live (1,028) +
-codex_protocol_r18_utils_goldens (390) +
-codex_protocol_r18_scan_registry (197) = 2,177 new lines,
+New modules codex_state_crate_goldens (562 lines) +
+codex_output_truncation_utils (1,028) +
+codex_utils_crate_goldens (390) +
+codex_scan_registry_state_utils (197) = 2,177 new lines,
 dune module list +4; each new file <= 2,000 lines
 (reviewed). `dune build -j 2 --build-dir
 ~/.cache/occx-protocol-r18/build occx/lib/protocol` OK
@@ -2340,12 +2340,12 @@ Task areas cleared (逐 round-17 长尾登记项 + 登记缺口):
   insensitive, sign-of-zero, repeated-key ambiguity
   decline, decimal_parts exact numbers, depth 64).
 - [x] differential 扫描清单扩充: +28 surfaces in
-  codex_protocol_r18_scan_registry (72 total with r17),
+  codex_scan_registry_state_utils (72 total with r17),
   mirrored in the table below; verdicts all not-run.
   Registration only -- no comparison executed.
 
 Reuse (iron rule): truncate_middle_chars/utf8_decode_at
-from Codex_protocol_semantics (r5), JSON value/printer
+from Codex_protocol_error_state_decisions (r5), JSON value/printer
 from Codex_json (ococ lib/json.ml shape), FCO items from
 Codex_models, CallToolResult/plain_output_text from
 Codex_event_payloads, TruncationPolicyConfig from
@@ -2360,33 +2360,33 @@ OCaml max_int (63-bit) vs Rust usize (64-bit), same shape.
 
 | 差异面 | 上游来源 | occx 对应模块 | 对拍方法 | 已知版本偏差 |
 |---|---|---|---|---|
-| state crate goldens (267 tests) | codex-rs/state/src/ (36 test files) | Codex_protocol_r18_state_goldens + Codex_state_db | 状态对比 | sqlite version; 231 tokio bodies |
+| state crate goldens (267 tests) | codex-rs/state/src/ (36 test files) | Codex_state_crate_goldens + Codex_state_db | 状态对比 | sqlite version; 231 tokio bodies |
 | state migrations goldens | codex-rs/state/src/migrations_tests.rs + 84 SQL | Codex_state_migrations | 状态对比 | execution_time stamp modelled |
 | state memories/goals/logs runtime | codex-rs/state/src/runtime/{memories,goals,logs}.rs | Codex_state_db | 状态对比 | none known |
 | state thread sections/projects/read state | codex-rs/state/src/runtime/ | Codex_state_db | 状态对比 | none known |
 | utils/path-uri goldens (98) | codex-rs/utils/path-uri/src/ | Codex_path_uri | oracle 字节 | IDNA host rewriting modelled |
-| utils/absolute-path goldens (35) | codex-rs/utils/absolute-path/src/ | Codex_path_uri + r14_permissions | oracle 字节 | 1 ignored upstream |
-| utils/output-truncation live body | codex-rs/utils/output-truncation/src/lib.rs | Codex_protocol_r18_utils_live | oracle 字节 | none known |
-| utils/string truncation + approx tokens | codex-rs/utils/string/src/truncate.rs | r18_utils_live + semantics | oracle 字节 | none known |
-| utils/string json helpers | codex-rs/utils/string/src/json.rs | Codex_protocol_r18_utils_live | oracle 字节 | none known |
-| utils/string metric tag/uuid/markdown suffix | codex-rs/utils/string/src/lib.rs | Codex_protocol_r18_utils_live | oracle 字节 | regex_lite scanner modelled |
-| utils/json-equality equivalent | codex-rs/utils/json-equality/src/lib.rs | Codex_protocol_r18_utils_live | oracle 字节 | depth-64/repeated-key decline |
+| utils/absolute-path goldens (35) | codex-rs/utils/absolute-path/src/ | Codex_path_uri + codex_permissions_enforcement | oracle 字节 | 1 ignored upstream |
+| utils/output-truncation live body | codex-rs/utils/output-truncation/src/lib.rs | Codex_output_truncation_utils | oracle 字节 | none known |
+| utils/string truncation + approx tokens | codex-rs/utils/string/src/truncate.rs | codex_output_truncation_utils + semantics | oracle 字节 | none known |
+| utils/string json helpers | codex-rs/utils/string/src/json.rs | Codex_output_truncation_utils | oracle 字节 | none known |
+| utils/string metric tag/uuid/markdown suffix | codex-rs/utils/string/src/lib.rs | Codex_output_truncation_utils | oracle 字节 | regex_lite scanner modelled |
+| utils/json-equality equivalent | codex-rs/utils/json-equality/src/lib.rs | Codex_output_truncation_utils | oracle 字节 | depth-64/repeated-key decline |
 | utils/model-facing-id goldens (10) | codex-rs/utils/model-facing-id/ | Codex_event_payloads + Codex_history | oracle 字节 | none known |
-| secrets sanitizer/local goldens (12) | codex-rs/secrets/src/ | Codex_protocol_semantics | oracle 字节 | redact table Unicode 17.0 |
-| truncation policy budgets | protocol.rs TruncationPolicy | Codex_protocol_r18_utils_live | oracle 字节 | none known |
-| mcp tool result truncation | output-truncation truncate_mcp_tool_result | Codex_protocol_r18_utils_live | mock SSE | none known |
-| error context budget | output-truncation ErrorContextBudget | Codex_protocol_r18_utils_live | oracle 字节 | none known |
-| combined protocol-track goldens (1,513) | protocol+history+rollout+app-server-protocol+state+utils | r18_utils_goldens + r16_goldens_live | golden 文件 | execution deferred (hard rule) |
-| rollout recorder writer lock + ordinal | codex-rs/rollout/src/{recorder,writer_lock,ordinal}.rs | Codex_rollout_fs | 状态对比 | none known |
-| rollout reverse scanner + seekable reader | codex-rs/rollout/src/{reverse_jsonl_scanner,seekable_reader}.rs | Codex_rollout_fs | oracle 字节 | none known |
-| history guardian checkpoint envelope | codex-rs/history/src/guardian_history.rs | Codex_history + Codex_rollout_typed | golden 文件 | none known |
-| protocol parse_command + shell environment | codex-rs/protocol/src/{parse_command,shell_environment}.rs | Codex_approvals + Codex_protocol_extra | oracle 字节 | none known |
+| secrets sanitizer/local goldens (12) | codex-rs/secrets/src/ | Codex_protocol_error_state_decisions | oracle 字节 | redact table Unicode 17.0 |
+| truncation policy budgets | protocol.rs TruncationPolicy | Codex_output_truncation_utils | oracle 字节 | none known |
+| mcp tool result truncation | output-truncation truncate_mcp_tool_result | Codex_output_truncation_utils | mock SSE | none known |
+| error context budget | output-truncation ErrorContextBudget | Codex_output_truncation_utils | oracle 字节 | none known |
+| combined protocol-track goldens (1,513) | protocol+history+rollout+app-server-protocol+state+utils | codex_utils_crate_goldens + codex_goldens_runner_sdk_samples | golden 文件 | execution deferred (hard rule) |
+| rollout recorder writer lock + ordinal | codex-rs/rollout/src/{recorder,writer_lock,ordinal}.rs | Codex_rollout_filesystem | 状态对比 | none known |
+| rollout reverse scanner + seekable reader | codex-rs/rollout/src/{reverse_jsonl_scanner,seekable_reader}.rs | Codex_rollout_filesystem | oracle 字节 | none known |
+| history guardian checkpoint envelope | codex-rs/history/src/guardian_history.rs | Codex_history + Codex_rollout_typed_payloads | golden 文件 | none known |
+| protocol parse_command + shell environment | codex-rs/protocol/src/{parse_command,shell_environment}.rs | Codex_approvals + Codex_protocol_auxiliary_types | oracle 字节 | none known |
 | protocol network policy + request country | codex-rs/protocol/src/{network_policy,request_country}.rs | Codex_protocol_types | oracle 字节 | none known |
 | protocol hooks + guardian transcript | codex-rs/protocol/src/{hooks,guardian_transcript}.rs | Codex_event_payloads + longtail | oracle 字节 | none known |
-| app-server experimental derive | codex-rs/app-server-protocol (experimental_api) | Codex_protocol_r13_experimental | golden 文件 | none known |
-| generated python SDK model_dump | sdk/python (pydantic) | r15_longtail + generated_python | oracle 字节 | pydantic version |
-| zstd dictionary finalize + shrink | zstd dictBuilder COVER | r15_ryu_cover + r16_cover_zstd_live | oracle 字节 | trainer byte-identity not claimed |
-| idna domain_to_ascii checked | idna_adapter 1.2.1 / icu 2.2.0 | r16_bidi_contextj + r17_joining_full | oracle 字节 | bidi/Mc 15.0.0-derived |
+| app-server experimental derive | codex-rs/app-server-protocol (experimental_api) | Codex_experimental_api_registry | golden 文件 | none known |
+| generated python SDK model_dump | sdk/python (pydantic) | codex_internal_schema_sdk_dump_semantics + generated_python | oracle 字节 | pydantic version |
+| zstd dictionary finalize + shrink | zstd dictBuilder COVER | codex_ryu_table_cover_trainer + codex_cover_suffix_zstd_encoder | oracle 字节 | trainer byte-identity not claimed |
+| idna domain_to_ascii checked | idna_adapter 1.2.1 / icu 2.2.0 | codex_idna_bidi_contextj + codex_unicode_joining_tables | oracle 字节 | bidi/Mc 15.0.0-derived |
 | serde strict derive edges | serde derive | semantics + rollout_typed | oracle 字节 | error columns modelled |
 
 Remaining long tail (honest list):
@@ -2414,10 +2414,10 @@ None verified beyond compile sanity (hard rule until
 
 ## Round 19 (T2 protocol): turn-metadata extractors 本体 + thread_data/realtime/mappers/serde_helpers + 扫描清单扩充
 
-New modules codex_protocol_r19_turn_metadata (1,341
-lines) + codex_protocol_r19_extractors_mcp (1,681) +
-codex_protocol_r19_thread_data (744) +
-codex_protocol_r19_scan_registry (79) = 3,845 new
+New modules codex_turn_metadata_records (1,341
+lines) + codex_turn_metadata_extractors_mcp (1,681) +
+codex_thread_data_realtime_mappers (744) +
+codex_scan_registry_turn_metadata (79) = 3,845 new
 lines, dune module list +4; each new file <= 2,000
 lines (reviewed). No build this round per task
 instruction (also no commit/push/relay; hard rule
@@ -2483,7 +2483,7 @@ had generated types only, no live bodies):
   command/exec mapper (timeout overflow default),
   empty-path/double-option/nullable-schema helpers.
 - [x] differential 扫描清单扩充: +26 surfaces in
-  codex_protocol_r19_scan_registry (98 total with
+  codex_scan_registry_turn_metadata (98 total with
   r17+r18), mirrored in the table below; verdicts
   all not-run. Registration only.
 
@@ -2505,32 +2505,32 @@ state tracks'.
 
 | 差异面 | 上游来源 | occx 对应模块 | 对拍方法 | 已知版本偏差 |
 |---|---|---|---|---|
-| turn metadata extract dispatch + FORMAT | turn_metadata_extractors/mod.rs | r19_extractors_mcp | golden 文件 | none known |
-| turn metadata activity extractor | turn_metadata_extractors/activity.rs | r19_turn_metadata | golden 文件 | Unicode trim modelled |
-| turn metadata agents + assignment preview | turn_metadata_extractors/agents.rs | r19_turn_metadata | golden 文件 | none known |
-| turn metadata attachments/steer | turn_metadata_extractors/attachments.rs | r19_turn_metadata | golden 文件 | none known |
-| turn metadata file edits budget + finish | turn_metadata_extractors/file_edits.rs | r19_turn_metadata | golden 文件 | none known |
-| turn metadata generated image | turn_metadata_extractors/images.rs | r19_turn_metadata | golden 文件 | none known |
-| turn metadata web search | turn_metadata_extractors/web_search.rs | r19_turn_metadata | golden 文件 | none known |
-| turn metadata MCP collect + receipt unwrap | turn_metadata_extractors/mcp.rs | r19_extractors_mcp | golden 文件 | none known |
-| turn metadata MCP display/requires-full-item | mcp.rs display | r19_extractors_mcp | golden 文件 | url parse modelled |
-| turn metadata MCP resources declared+legacy | mcp.rs resources | r19_extractors_mcp | golden 文件 | url normalization modelled |
-| turn metadata provider credits | mcp.rs provider_credits | r19_extractors_mcp | golden 文件 | none known |
-| turn metadata native dynamic cards | turn_metadata_extractors/native.rs | r19_extractors_mcp | golden 文件 | none known |
-| turn metadata pages cards | turn_metadata_extractors/pages.rs | r19_extractors_mcp | golden 文件 | none known |
-| turn metadata drive card | tool_cards.rs drive | r19_extractors_mcp | golden 文件 | url parse modelled |
-| turn metadata site + site schedule cards | tool_cards.rs site* | r19_extractors_mcp | golden 文件 | chrono RFC3339 modelled |
-| turn metadata browser/computer-use card | tool_cards.rs browser | r19_extractors_mcp | golden 文件 | none known |
-| turn metadata record/card wire shapes | protocol/v2/turn_metadata.rs | r19_turn_metadata | oracle 字节 | none known |
-| turn metadata list params/entry/page | turn_metadata.rs list types | r19_turn_metadata | golden 文件 | paging is app-server track's |
+| turn metadata extract dispatch + FORMAT | turn_metadata_extractors/mod.rs | codex_turn_metadata_extractors_mcp | golden 文件 | none known |
+| turn metadata activity extractor | turn_metadata_extractors/activity.rs | codex_turn_metadata_records | golden 文件 | Unicode trim modelled |
+| turn metadata agents + assignment preview | turn_metadata_extractors/agents.rs | codex_turn_metadata_records | golden 文件 | none known |
+| turn metadata attachments/steer | turn_metadata_extractors/attachments.rs | codex_turn_metadata_records | golden 文件 | none known |
+| turn metadata file edits budget + finish | turn_metadata_extractors/file_edits.rs | codex_turn_metadata_records | golden 文件 | none known |
+| turn metadata generated image | turn_metadata_extractors/images.rs | codex_turn_metadata_records | golden 文件 | none known |
+| turn metadata web search | turn_metadata_extractors/web_search.rs | codex_turn_metadata_records | golden 文件 | none known |
+| turn metadata MCP collect + receipt unwrap | turn_metadata_extractors/mcp.rs | codex_turn_metadata_extractors_mcp | golden 文件 | none known |
+| turn metadata MCP display/requires-full-item | mcp.rs display | codex_turn_metadata_extractors_mcp | golden 文件 | url parse modelled |
+| turn metadata MCP resources declared+legacy | mcp.rs resources | codex_turn_metadata_extractors_mcp | golden 文件 | url normalization modelled |
+| turn metadata provider credits | mcp.rs provider_credits | codex_turn_metadata_extractors_mcp | golden 文件 | none known |
+| turn metadata native dynamic cards | turn_metadata_extractors/native.rs | codex_turn_metadata_extractors_mcp | golden 文件 | none known |
+| turn metadata pages cards | turn_metadata_extractors/pages.rs | codex_turn_metadata_extractors_mcp | golden 文件 | none known |
+| turn metadata drive card | tool_cards.rs drive | codex_turn_metadata_extractors_mcp | golden 文件 | url parse modelled |
+| turn metadata site + site schedule cards | tool_cards.rs site* | codex_turn_metadata_extractors_mcp | golden 文件 | chrono RFC3339 modelled |
+| turn metadata browser/computer-use card | tool_cards.rs browser | codex_turn_metadata_extractors_mcp | golden 文件 | none known |
+| turn metadata record/card wire shapes | protocol/v2/turn_metadata.rs | codex_turn_metadata_records | oracle 字节 | none known |
+| turn metadata list params/entry/page | turn_metadata.rs list types | codex_turn_metadata_records | golden 文件 | paging is app-server track's |
 | extractor golden suites | turn_metadata_extractors/*_tests.rs | r19 modules | golden 文件 | execution deferred |
-| thread_data source conversions | protocol/v2/thread_data.rs | r19_thread_data | oracle 字节 | none known |
-| thread_data Thread compat decoder | thread_data.rs ThreadCompatibility | r19_thread_data | oracle 字节 | turns decode delegated |
-| thread_data Turn/TurnError + redaction | protocol/v2/thread_data.rs | r19_thread_data | oracle 字节 | none known |
-| realtime history params/response | protocol/v2/realtime_history.rs | r19_thread_data | 状态对比 | projection is app-server/state tracks' |
-| mappers v1->v2 command exec | protocol/mappers.rs | r19_thread_data | oracle 字节 | none known |
-| serde helpers | protocol/serde_helpers.rs | r19_thread_data | oracle 字节 | none known |
-| rollout image reference token gate | rollout/src/lib.rs | r19_turn_metadata | oracle 字节 | none known |
+| thread_data source conversions | protocol/v2/thread_data.rs | codex_thread_data_realtime_mappers | oracle 字节 | none known |
+| thread_data Thread compat decoder | thread_data.rs ThreadCompatibility | codex_thread_data_realtime_mappers | oracle 字节 | turns decode delegated |
+| thread_data Turn/TurnError + redaction | protocol/v2/thread_data.rs | codex_thread_data_realtime_mappers | oracle 字节 | none known |
+| realtime history params/response | protocol/v2/realtime_history.rs | codex_thread_data_realtime_mappers | 状态对比 | projection is app-server/state tracks' |
+| mappers v1->v2 command exec | protocol/mappers.rs | codex_thread_data_realtime_mappers | oracle 字节 | none known |
+| serde helpers | protocol/serde_helpers.rs | codex_thread_data_realtime_mappers | oracle 字节 | none known |
+| rollout image reference token gate | rollout/src/lib.rs | codex_turn_metadata_records | oracle 字节 | none known |
 
 Remaining long tail (honest list):
 - Actual execution of the 1,513 registered tests,
@@ -2562,11 +2562,11 @@ None verified beyond manual review (hard rule until
 
 ## Round 20 (T2 protocol): auth/account 谓词 + legacy_events 本体 + rollout policy + heartbeat/checkpoint + 扫描清单扩充
 
-New modules codex_protocol_r20_auth_account (475 lines) +
-codex_protocol_r20_legacy_events (970) +
-codex_protocol_r20_rollout_policy (434) +
-codex_protocol_r20_history_heartbeat (270) +
-codex_protocol_r20_scan_registry (181) = 2,330 new lines,
+New modules codex_auth_account_plan_types (475 lines) +
+codex_legacy_event_conversion (970) +
+codex_rollout_persistence_policy (434) +
+codex_history_heartbeat_checkpoint (270) +
+codex_scan_registry_auth_rollout (181) = 2,330 new lines,
 dune module list +5; each new file <= 2,000 lines
 (reviewed, max 970). `dune build -j 2 --build-dir
 ~/.cache/occx-protocol-r20/build occx/lib/protocol` OK
@@ -2627,7 +2627,7 @@ whose bodies were genuinely absent:
   latest/from_item/is_usable/is_compatible_with
   (malformed newest stays visible).
 - [x] differential 扫描清单扩充: +28 surfaces in
-  codex_protocol_r20_scan_registry (126 total with
+  codex_scan_registry_auth_rollout (126 total with
   r17+r18+r19), mirrored below; verdicts all not-run,
   each entry names concrete drive input + expected
   surface. Registration only.
@@ -2649,33 +2649,33 @@ typed-record) item/event representation.
 
 | 差异面 | 上游来源 | occx 对应模块 | 对拍方法 | 已知版本偏差 |
 |---|---|---|---|---|
-| auth mode wire + backend predicates | protocol/src/auth.rs AuthMode | r20_auth_account | oracle 字节 | none known |
-| auth plan from_raw_value aliases/case | auth.rs PlanType::from_raw_value | r20_auth_account | oracle 字节 | none known |
-| auth plan serde untagged case sensitivity | auth.rs PlanType/KnownPlan | r20_auth_account | oracle 字节 | none known |
-| known plan display names | auth.rs display_name | r20_auth_account | oracle 字节 | none known |
-| account plan family predicates | protocol/src/account.rs | r20_auth_account | oracle 字节 | none known |
-| account plan serde other, no aliases | account.rs PlanType | r20_auth_account | oracle 字节 | none known |
-| auth-to-account plan conversion | account.rs From impls | r20_auth_account | oracle 字节 | none known |
-| refresh token failed display | auth.rs RefreshTokenFailedError | r20_auth_account | oracle 字节 | none known |
-| legacy user message flatten/rebasing | legacy_events.rs + items.rs | r20_legacy_events | golden 文件 | none known |
-| legacy agent message vs moderation | legacy_events.rs | r20_legacy_events | golden 文件 | none known |
-| legacy reasoning raw gate | legacy_events.rs | r20_legacy_events | golden 文件 | none known |
-| legacy command begin/end declines | legacy_events.rs | r20_legacy_events | golden 文件 | duration wire modelled |
-| legacy dynamic tool request/response | legacy_events.rs | r20_legacy_events | golden 文件 | duration wire modelled |
-| legacy collab begin/end matrix | legacy_events.rs | r20_legacy_events | golden 文件 | none known |
-| legacy file-change/MCP declines | legacy_events.rs | r20_legacy_events | golden 文件 | none known |
-| legacy TurnItem/lifecycle dispatch | legacy_events.rs HasLegacyEvent | r20_legacy_events | golden 文件 | none known |
-| legacy web/image/review items | legacy_events.rs | r20_legacy_events | golden 文件 | none known |
-| rollout policy response-item gates | rollout/src/policy.rs | r20_rollout_policy | oracle 字节 | none known |
-| rollout policy event three sets | policy.rs persisted_event_msg | r20_rollout_policy | 状态对比 | none known |
-| rollout policy legacy keep set | policy.rs item-completed | r20_rollout_policy | 状态对比 | sleep shape modelled |
-| rollout policy command truncation | policy.rs | r20_rollout_policy | oracle 字节 | none known |
-| rollout policy MCP arguments projection | policy.rs truncate_mcp_tool_call | r20_rollout_policy | oracle 字节 | none known |
-| rollout policy MCP result/error truncation | policy.rs | r20_rollout_policy | oracle 字节 | none known |
-| rollout policy envelope filter | policy.rs persisted_rollout_item | r20_rollout_policy | 状态对比 | none known |
-| history heartbeat origin | history/src/heartbeat.rs | r20_history_heartbeat | oracle 字节 | none known |
-| history heartbeat envelope bounds | heartbeat.rs parse | r20_history_heartbeat | oracle 字节 | none known |
-| history compaction checkpoint | history/src/compaction_checkpoint.rs | r20_history_heartbeat | 状态对比 | none known |
+| auth mode wire + backend predicates | protocol/src/auth.rs AuthMode | codex_auth_account_plan_types | oracle 字节 | none known |
+| auth plan from_raw_value aliases/case | auth.rs PlanType::from_raw_value | codex_auth_account_plan_types | oracle 字节 | none known |
+| auth plan serde untagged case sensitivity | auth.rs PlanType/KnownPlan | codex_auth_account_plan_types | oracle 字节 | none known |
+| known plan display names | auth.rs display_name | codex_auth_account_plan_types | oracle 字节 | none known |
+| account plan family predicates | protocol/src/account.rs | codex_auth_account_plan_types | oracle 字节 | none known |
+| account plan serde other, no aliases | account.rs PlanType | codex_auth_account_plan_types | oracle 字节 | none known |
+| auth-to-account plan conversion | account.rs From impls | codex_auth_account_plan_types | oracle 字节 | none known |
+| refresh token failed display | auth.rs RefreshTokenFailedError | codex_auth_account_plan_types | oracle 字节 | none known |
+| legacy user message flatten/rebasing | legacy_events.rs + items.rs | codex_legacy_event_conversion | golden 文件 | none known |
+| legacy agent message vs moderation | legacy_events.rs | codex_legacy_event_conversion | golden 文件 | none known |
+| legacy reasoning raw gate | legacy_events.rs | codex_legacy_event_conversion | golden 文件 | none known |
+| legacy command begin/end declines | legacy_events.rs | codex_legacy_event_conversion | golden 文件 | duration wire modelled |
+| legacy dynamic tool request/response | legacy_events.rs | codex_legacy_event_conversion | golden 文件 | duration wire modelled |
+| legacy collab begin/end matrix | legacy_events.rs | codex_legacy_event_conversion | golden 文件 | none known |
+| legacy file-change/MCP declines | legacy_events.rs | codex_legacy_event_conversion | golden 文件 | none known |
+| legacy TurnItem/lifecycle dispatch | legacy_events.rs HasLegacyEvent | codex_legacy_event_conversion | golden 文件 | none known |
+| legacy web/image/review items | legacy_events.rs | codex_legacy_event_conversion | golden 文件 | none known |
+| rollout policy response-item gates | rollout/src/policy.rs | codex_rollout_persistence_policy | oracle 字节 | none known |
+| rollout policy event three sets | policy.rs persisted_event_msg | codex_rollout_persistence_policy | 状态对比 | none known |
+| rollout policy legacy keep set | policy.rs item-completed | codex_rollout_persistence_policy | 状态对比 | sleep shape modelled |
+| rollout policy command truncation | policy.rs | codex_rollout_persistence_policy | oracle 字节 | none known |
+| rollout policy MCP arguments projection | policy.rs truncate_mcp_tool_call | codex_rollout_persistence_policy | oracle 字节 | none known |
+| rollout policy MCP result/error truncation | policy.rs | codex_rollout_persistence_policy | oracle 字节 | none known |
+| rollout policy envelope filter | policy.rs persisted_rollout_item | codex_rollout_persistence_policy | 状态对比 | none known |
+| history heartbeat origin | history/src/heartbeat.rs | codex_history_heartbeat_checkpoint | oracle 字节 | none known |
+| history heartbeat envelope bounds | heartbeat.rs parse | codex_history_heartbeat_checkpoint | oracle 字节 | none known |
+| history compaction checkpoint | history/src/compaction_checkpoint.rs | codex_history_heartbeat_checkpoint | 状态对比 | none known |
 | round20 golden suites | auth/account/policy/heartbeat tests | r20 modules | golden 文件 | execution deferred |
 
 Remaining long tail (honest list):
@@ -2719,12 +2719,12 @@ None verified beyond compile sanity (hard rule until
 Pub-fn census remainder audit, cluster by cluster.
 Headline finding: most of the ~600 "unnamed" pub fns
 were already transcribed under other names (error.rs
-in Codex_protocol_semantics, retained-context in
+in Codex_protocol_error_state_decisions, retained-context in
 Codex_history, rollout image fields in
-Codex_rollout_fs/Codex_state_db, permissions
-materialize in Codex_protocol_extra). Round 21
+Codex_rollout_filesystem/Codex_state_db, permissions
+materialize in Codex_protocol_auxiliary_types). Round 21
 transcribes the genuinely missing bodies and records
-the census mapping in codex_protocol_r21_census_delta.
+the census mapping in codex_pubfn_census_audit.
 
 - [x] item_builders.rs (471 lines): presentation
   (redact + shlex_join), review_output_text, file-
@@ -2758,7 +2758,7 @@ the census mapping in codex_protocol_r21_census_delta.
   hydrate decision cores, materialize_project_roots_
   with_path_uris glob + home-relative deny guard.
 - [x] differential 扫描清单扩充: +33 surfaces in
-  codex_protocol_r21_scan_registry (159 total with
+  codex_scan_registry_item_projection (159 total with
   r17-r20), mirrored below; verdicts all not-run.
 
 Reuse (iron rule): Codex_json (ococ lib/json.ml
@@ -2780,39 +2780,39 @@ FS/DB/store effects injected.
 
 | 差异面 | 上游来源 | occx 对应模块 | 对拍方法 | 已知版本偏差 |
 |---|---|---|---|---|
-| command presentation redaction/shlex | item_builders.rs from_raw | r21_item_builders | oracle 字节 | shlex modelled |
-| command actions path-uri | item_builders.rs | r21_item_builders | oracle 字节 | join modelled |
-| file change builders/patch sort | item_builders.rs | r21_item_builders | golden 文件 | qualify modelled |
-| command execution builders | item_builders.rs | r21_item_builders | golden 文件 | none known |
-| guardian item declines | item_builders.rs | r21_item_builders | oracle 字节 | parse_command modelled |
-| guardian review notification | item_builders.rs | r21_item_builders | oracle 字节 | none known |
-| file change display paths | item_builders.rs | r21_item_builders | oracle 字节 | URI modelled |
-| event mapping dynamic/collab | event_mapping.rs | r21_event_mapping | golden 文件 | none known |
-| event mapping deltas | event_mapping.rs | r21_event_mapping | oracle 字节 | none known |
-| event mapping item lifecycle | event_mapping.rs | r21_event_mapping | golden 文件 | renames modelled |
-| event mapping exec/patch/mcp | event_mapping.rs | r21_event_mapping | oracle 字节 | utf8-lossy modelled |
-| event mapping unreachable | event_mapping.rs | r21_event_mapping | oracle 字节 | exception modelled |
-| TurnItem to ThreadItemPayload | v2/item.rs From | r21_event_mapping | golden 文件 | renames modelled |
-| rollout list cursor | list.rs parse_cursor | r21_rollout_list | oracle 字节 | offset modelled |
-| rollout list anchor skip | list.rs AnchorState | r21_rollout_list | 状态对比 | none known |
-| rollout list filesystem cursor | list.rs | r21_rollout_list | oracle 字节 | none known |
-| rollout list filters | list.rs SummaryFilters | r21_rollout_list | oracle 字节 | normalization modelled |
-| rollout list head summary | list.rs read_head_summary | r21_rollout_list | golden 文件 | none known |
-| rollout list build gate/head | list.rs | r21_rollout_list | golden 文件 | none known |
-| rollout list session meta errors | list.rs read_session_meta_* | r21_rollout_list | oracle 字节 | none known |
-| rollout list traverse/cap | list.rs traverse_* | r21_rollout_list | 状态对比 | fs injected |
-| rollout list find decision | list.rs find_thread_path_* | r21_rollout_list | 状态对比 | db/fs injected |
-| rollout list filename selection | list.rs find_*/date_parts | r21_rollout_list | oracle 字节 | none known |
-| live projection observe | live_thread_projection.rs | r21_projection | 状态对比 | none known |
-| live projection retention | live_thread_projection.rs | r21_projection | 状态对比 | none known |
-| live projection output cap | live_thread_projection.rs | r21_projection | oracle 字节 | none known |
-| turn items view summary | turn_items_view.rs | r21_projection | oracle 字节 | kind set modelled |
-| thread history projection | thread_history_projection.rs | r21_projection | golden 文件 | none known |
-| mappers exec one-off | mappers.rs | r21_projection | oracle 字节 | none known |
-| error constructors/debug | error.rs | r21_census_delta | oracle 字节 | debug modelled |
-| retained saved/source | retained_context.rs | r21_census_delta | 状态对比 | ptr modelled |
-| image dimensions/plans | images.rs | r21_census_delta | 状态对比 | store injected |
-| materialize path-uris guard | permissions.rs | r21_census_delta | oracle 字节 | home-relative modelled |
+| command presentation redaction/shlex | item_builders.rs from_raw | codex_app_server_item_builders | oracle 字节 | shlex modelled |
+| command actions path-uri | item_builders.rs | codex_app_server_item_builders | oracle 字节 | join modelled |
+| file change builders/patch sort | item_builders.rs | codex_app_server_item_builders | golden 文件 | qualify modelled |
+| command execution builders | item_builders.rs | codex_app_server_item_builders | golden 文件 | none known |
+| guardian item declines | item_builders.rs | codex_app_server_item_builders | oracle 字节 | parse_command modelled |
+| guardian review notification | item_builders.rs | codex_app_server_item_builders | oracle 字节 | none known |
+| file change display paths | item_builders.rs | codex_app_server_item_builders | oracle 字节 | URI modelled |
+| event mapping dynamic/collab | event_mapping.rs | codex_app_server_event_mapping | golden 文件 | none known |
+| event mapping deltas | event_mapping.rs | codex_app_server_event_mapping | oracle 字节 | none known |
+| event mapping item lifecycle | event_mapping.rs | codex_app_server_event_mapping | golden 文件 | renames modelled |
+| event mapping exec/patch/mcp | event_mapping.rs | codex_app_server_event_mapping | oracle 字节 | utf8-lossy modelled |
+| event mapping unreachable | event_mapping.rs | codex_app_server_event_mapping | oracle 字节 | exception modelled |
+| TurnItem to ThreadItemPayload | v2/item.rs From | codex_app_server_event_mapping | golden 文件 | renames modelled |
+| rollout list cursor | list.rs parse_cursor | codex_rollout_thread_list | oracle 字节 | offset modelled |
+| rollout list anchor skip | list.rs AnchorState | codex_rollout_thread_list | 状态对比 | none known |
+| rollout list filesystem cursor | list.rs | codex_rollout_thread_list | oracle 字节 | none known |
+| rollout list filters | list.rs SummaryFilters | codex_rollout_thread_list | oracle 字节 | normalization modelled |
+| rollout list head summary | list.rs read_head_summary | codex_rollout_thread_list | golden 文件 | none known |
+| rollout list build gate/head | list.rs | codex_rollout_thread_list | golden 文件 | none known |
+| rollout list session meta errors | list.rs read_session_meta_* | codex_rollout_thread_list | oracle 字节 | none known |
+| rollout list traverse/cap | list.rs traverse_* | codex_rollout_thread_list | 状态对比 | fs injected |
+| rollout list find decision | list.rs find_thread_path_* | codex_rollout_thread_list | 状态对比 | db/fs injected |
+| rollout list filename selection | list.rs find_*/date_parts | codex_rollout_thread_list | oracle 字节 | none known |
+| live projection observe | live_thread_projection.rs | codex_live_thread_projection | 状态对比 | none known |
+| live projection retention | live_thread_projection.rs | codex_live_thread_projection | 状态对比 | none known |
+| live projection output cap | live_thread_projection.rs | codex_live_thread_projection | oracle 字节 | none known |
+| turn items view summary | turn_items_view.rs | codex_live_thread_projection | oracle 字节 | kind set modelled |
+| thread history projection | thread_history_projection.rs | codex_live_thread_projection | golden 文件 | none known |
+| mappers exec one-off | mappers.rs | codex_live_thread_projection | oracle 字节 | none known |
+| error constructors/debug | error.rs | codex_pubfn_census_audit | oracle 字节 | debug modelled |
+| retained saved/source | retained_context.rs | codex_pubfn_census_audit | 状态对比 | ptr modelled |
+| image dimensions/plans | images.rs | codex_pubfn_census_audit | 状态对比 | store injected |
+| materialize path-uris guard | permissions.rs | codex_pubfn_census_audit | oracle 字节 | home-relative modelled |
 
 Remaining long tail (honest list, round 21):
 - Actual execution of registered tests/goldens/scan
@@ -2833,3 +2833,101 @@ Remaining long tail (honest list, round 21):
   deltas from earlier rounds unchanged.
 None verified beyond compile sanity (hard rule until
 2026-12-24 07:36 CST).
+
+## Semantic rename + prompts/state/permissions long tail (T2 protocol, 2026-12-23; transcription only)
+
+User hard rule: no serial/index filenames. All 43
+codex_protocol_rNN[_suffix].ml files renamed via git mv to
+semantic class names (module references, aliases,
+scan_registry_* variables, dune modules and this file
+updated in-directory; only semantic change is naming).
+Also renamed vague names: codex_protocol_extra ->
+codex_protocol_auxiliary_types, codex_protocol_longtail ->
+codex_precomputed_export_pydantic_plans,
+codex_protocol_semantics -> codex_protocol_error_state_decisions,
+codex_schema_semantics -> codex_json_schema_validator_codecs,
+codex_sdk_surface -> codex_sdk_samples_tests_registry,
+codex_rollout_fs -> codex_rollout_filesystem,
+codex_rollout_typed -> codex_rollout_typed_payloads,
+codex_generated_artifact_semantics (interim) ->
+codex_internal_schema_sdk_dump_semantics,
+codex_precomputed_export_semantics (interim) ->
+codex_precomputed_export_pydantic_plans,
+codex_auth_account_semantics (interim) ->
+codex_auth_account_plan_types,
+codex_output_truncation_semantics (interim) ->
+codex_output_truncation_utils, codex_pubfn_census_remainder
+(interim) -> codex_pubfn_census_audit,
+codex_export_goldens_number_semantics (interim) ->
+codex_export_goldens_number_rendering,
+codex_protocol_crate_surface (interim) ->
+codex_protocol_auxiliary_types.
+Cross-track note: occx/lib/codex_integration.ml referenced
+Codex_protocol.Codex_schema_semantics; integrator must
+rewire to Codex_json_schema_validator_codecs. No other
+out-of-directory references to renamed protocol modules
+were found by grep at rename time.
+Standing scan entry (every round): filename-norm scan --
+zero serial/index/round/part/tail/longtail/deep/misc/extra
+filenames in occx/lib/protocol; semantic class names only.
+Registered as first entry of
+codex_scan_registry_prompts_state.
+
+New modules (3,742 lines, each <= 2,000):
+- codex_state_sqlite_telemetry (666): state/src/sqlite.rs
+  SqliteConfig constructors/paths/RuntimeDbSpec table/
+  validate_log_dir/journal policy/pool-open plans,
+  telemetry.rs DbTelemetry/install-once/record_*/
+  classify_error + lib.rs metric constants,
+  sqlite/rollout_images.rs entry plans.
+- codex_permissions_protected_targets (869):
+  permissions/protected_targets.rs (Protection,
+  protected_link_paths, metadata_link_paths,
+  resolve_denied_path, SeatbeltEntries allows_grant,
+  ambient fallback), target.rs executor-context ops
+  (validate_context_paths, unreadable roots, approved
+  entries, shadowed wording), path_access.rs matcher/
+  metadata denial/allows_reopening, local_aliases/
+  deny_read_validator/windows_glob types. FS probes injected.
+- codex_executed_tool_calls_metadata (845):
+  models/executed_tool_calls.rs metadata byte accounting,
+  inventory/completeness, bound shedding order,
+  ToolResultMetadata/Body/Sources/Truncation, ResponseItem
+  mutators; models/mcp_content.rs McpToolOutput projection,
+  is_json_fallback, convert_mcp_content_to_items.
+- codex_prompts_model_messages (1,197): prompts crate
+  resolution/rendering bodies + templates/** embedded
+  verbatim (22 template files); guardian composition,
+  realtime/review/update-plan rendering, description
+  prefix budget, bounded guidance fallbacks.
+- codex_scan_registry_prompts_state (165): 29 new scan
+  entries (159 -> 188 registered surfaces), incl. the
+  standing filename-norm entry. Registration only.
+
+Reuse: Codex_state_db filenames/busy shapes,
+Codex_permissions_enforcement writable-root shape,
+Codex_protocol_types protected metadata names,
+Codex_models executed-call shape/constants, Codex_json
+value shape (ococ lib/json.ml), json equality from
+Codex_output_truncation_utils. No dune dependency on
+ocaml_opencode_lib. Copy-first: metric names, phase
+labels, error wording, prompt templates verbatim.
+
+Remaining long tail (honest list):
+- Actual execution of registered tests/goldens/scan
+  registry (188 surfaces) still deferred (hard rule);
+  verdicts not-run.
+- thread_history.rs builder (app-server/state tracks),
+  prompts model_messages subfamily record bodies beyond
+  resolution accessors (apps/collaboration/incremental/
+  plugins field-level records), permissions_instructions
+  full composition, state runtime worker bodies already
+  registered earlier -- partial/named, not all live.
+- Modelled deltas: FS-probe injection in protected
+  targets, pool-open plans vs sqlx pools, guardian
+  transcript-json constant owned by guardian-context
+  track, template render placeholder spellings.
+- IDNA/Ryu/COVER/zstd/ts_number deltas unchanged.
+None verified beyond compile sanity (hard rule until
+2026-12-24 07:36 CST): dune build -j 2
+occx/lib/protocol/codex_protocol.cma OK.

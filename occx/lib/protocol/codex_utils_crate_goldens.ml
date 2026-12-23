@@ -15,9 +15,9 @@
    (absolute-path). Every name registered by file below;
    the pure bodies for output-truncation / string /
    json-equality are transcribed live in part 2
-   (codex_protocol_r18_utils_live), path-uri bodies in
+   (codex_output_truncation_utils), path-uri bodies in
    Codex_path_uri (round 4), secrets sanitizer in
-   Codex_protocol_semantics (round 5).
+   Codex_protocol_error_state_decisions (round 5).
 
    Reuse (iron rule): runner/verdict shapes from rounds
    14/16, registry shape from part 1; ococ has no codex
@@ -44,12 +44,12 @@ let crate_count files crate =
   List.fold_left
     (fun a f -> if f.gf_crate = crate then a + file_test_count f else a)
     0 files
-let to_test_cases files : Codex_protocol_r16_goldens_live.test_case list =
+let to_test_cases files : Codex_goldens_runner_sdk_samples.test_case list =
   List.concat_map
     (fun f ->
       List.map
         (fun name ->
-          { Codex_protocol_r16_goldens_live.tc_crate = f.gf_crate;
+          { Codex_goldens_runner_sdk_samples.tc_crate = f.gf_crate;
             tc_file = f.gf_path; tc_name = name })
         f.gf_tests)
     files
@@ -360,12 +360,12 @@ let utils_crate_audit =
    1,036 owned crates (r14) + 267 state (part 1)
    + 210 utils-adjacent (here) = 1,513 tests. *)
 let protocol_track_test_total =
-  Codex_protocol_r18_state_goldens.owned_crate_total_with_state
+  Codex_state_crate_goldens.owned_crate_total_with_state
   + utils_test_total
 
 let all_protocol_track_cases =
-  Codex_protocol_r16_goldens_live.all_test_cases
-  @ Codex_protocol_r18_state_goldens.state_test_cases
+  Codex_goldens_runner_sdk_samples.all_test_cases
+  @ Codex_state_crate_goldens.state_test_cases
   @ utils_test_cases
 
 (* Combined runner body: round-16 libtest semantics over
@@ -382,9 +382,9 @@ let utils_ignored_names =
     utils_golden_files
 
 let run_all_protocol_track_goldens options oracle =
-  Codex_protocol_r16_goldens_live.run_test_suite options oracle
+  Codex_goldens_runner_sdk_samples.run_test_suite options oracle
     all_protocol_track_cases
 
 let run_utils_goldens options oracle =
-  Codex_protocol_r16_goldens_live.run_test_suite options oracle
+  Codex_goldens_runner_sdk_samples.run_test_suite options oracle
     utils_test_cases

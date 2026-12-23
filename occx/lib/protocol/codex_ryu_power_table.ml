@@ -29,12 +29,12 @@
    (hi, lo) pair for constant-for-constant audit.
 
    Reuse (iron rule): exact bignum + interval digit
-   generation from round 15 (Codex_protocol_r15_ryu_cover),
+   generation from round 15 (Codex_ryu_table_cover_trainer),
    pretty rendering from round 13. ococ has no Ryu code;
    no dune dependency on the ococ library. *)
 
-module R15 = Codex_protocol_r15_ryu_cover
-module R13 = Codex_protocol_r13
+module Ryu_cover = Codex_ryu_table_cover_trainer
+module Generator_facade = Codex_schema_generator_facade
 
 (* ============================================================
    1. 128-bit unsigned arithmetic on (hi, lo) int64 pairs.
@@ -126,7 +126,7 @@ let u128_to_hex (v : uint128) =
    Exact arithmetic via the round-15 bignum (base 2^30
    limbs); conversion to (hi, lo) by limb folding. *)
 
-let bn_bit_length (a : R15.bignum) =
+let bn_bit_length (a : Ryu_cover.bignum) =
   let n = Array.length a in
   if n = 0 then 0
   else
@@ -140,7 +140,7 @@ let bn_bit_length (a : R15.bignum) =
 
 (* Top 128 bits of bignum [a] as uint128, plus the total
    bit length. *)
-let bn_top128 (a : R15.bignum) =
+let bn_top128 (a : Ryu_cover.bignum) =
   let bits = bn_bit_length a in
   let shifted =
     if bits > 128 then
@@ -159,8 +159,8 @@ let bn_top128 (a : R15.bignum) =
         in
         out.(i) <- low lor high
       done;
-      R15.bn_normalize out
-    else if bits < 128 then R15.bn_shift_left a (128 - bits)
+      Ryu_cover.bn_normalize out
+    else if bits < 128 then Ryu_cover.bn_shift_left a (128 - bits)
     else a
   in
   (* fold limbs into hi/lo *)
@@ -180,12 +180,12 @@ let bn_top128 (a : R15.bignum) =
 
 let pow10_bn q =
   (* 10^q for q >= 0 as bignum *)
-  R15.bn_mul_pow10 (R15.bn_of_int64 1L) q
+  Ryu_cover.bn_mul_pow10 (Ryu_cover.bn_of_int64 1L) q
 
 (* Bignum division: floor(a / b) for the inverse table,
    by binary long division on bit length (table
    generation only, exponents are small). *)
-let bn_compare = R15.bn_compare
+let bn_compare = Ryu_cover.bn_compare
 
 let bn_add a b =
   let n = max (Array.length a) (Array.length b) in
@@ -199,24 +199,24 @@ let bn_add a b =
     carry := s lsr 30
   done;
   out.(n) <- !carry;
-  R15.bn_normalize out
+  Ryu_cover.bn_normalize out
 
 let bn_divmod a b =
-  if bn_compare a b < 0 then (R15.bn_zero, a)
+  if bn_compare a b < 0 then (Ryu_cover.bn_zero, a)
   else
     let shift = bn_bit_length a - bn_bit_length b in
     let rec loop i quotient remainder =
       if i < 0 then (quotient, remainder)
       else
-        let divisor = R15.bn_shift_left b i in
+        let divisor = Ryu_cover.bn_shift_left b i in
         if bn_compare remainder divisor >= 0 then
           loop (i - 1)
             (bn_add quotient
-               (R15.bn_shift_left (R15.bn_of_int64 1L) i))
-            (R15.bn_sub remainder divisor)
+               (Ryu_cover.bn_shift_left (Ryu_cover.bn_of_int64 1L) i))
+            (Ryu_cover.bn_sub remainder divisor)
         else loop (i - 1) quotient remainder
     in
-    loop shift R15.bn_zero a
+    loop shift Ryu_cover.bn_zero a
 
 (* POW10_SPLIT entry for q >= 0 and its bit length. *)
 let pow10_split_entry q =
@@ -234,7 +234,7 @@ let pow10_inv_split_entry q =
   (* numerator = 2^(127 + bits - 1); quotient then has
      bit length 127 or 128; normalize to top-128. *)
   let numerator =
-    R15.bn_shift_left (R15.bn_of_int64 1L) (127 + bits - 1)
+    Ryu_cover.bn_shift_left (Ryu_cover.bn_of_int64 1L) (127 + bits - 1)
   in
   let quotient, _ = bn_divmod numerator denom in
   bn_top128 quotient
@@ -384,11 +384,11 @@ let format_f64_via_table f =
      interval core (identical digits); rendering is
      round 13/15 pretty form. The table path above is
      the scaling audit, not a second digit source. *)
-  R15.ryu_format_f64_table f
+  Ryu_cover.ryu_format_f64_table f
 
-let format_f32_via_table f = R15.ryu_format_f32_table f
+let format_f32_via_table f = Ryu_cover.ryu_format_f32_table f
 
-let serde_json_float_via_table f = R15.serde_json_float_table f
+let serde_json_float_via_table f = Ryu_cover.serde_json_float_table f
 
 (* ============================================================
    4. Precision neighbours registered with Ryu in

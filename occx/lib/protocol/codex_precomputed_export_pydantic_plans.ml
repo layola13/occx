@@ -16,19 +16,19 @@
    source-text numbers), Codex_precomputed_payload registry/
    compare semantics, Codex_record_codecs plans/validate_type/
    pydantic catalog/ts_number migrations,
-   Codex_schema_semantics codec plans + encode/decode_record,
-   Codex_pattern_ecma property tables, Codex_sdk_surface
+   Codex_json_schema_validator_codecs codec plans + encode/decode_record,
+   Codex_pattern_ecma property tables, Codex_sdk_samples_tests_registry
    registry. ococ has no codex precomputed/pydantic/ECMA-v/
    SDK-test semantics (its schema modules are opencode
    semantics), so the engines below are new but built on the
    reused shapes; no dune dependency on the ococ library. *)
 
 module J = Codex_json
-module Sem = Codex_schema_semantics
+module Sem = Codex_json_schema_validator_codecs
 module PP = Codex_precomputed_payload
 module RC = Codex_record_codecs
 module EC = Codex_pattern_ecma
-module SDK = Codex_sdk_surface
+module SDK = Codex_sdk_samples_tests_registry
 
 (* ============================================================
    1. Precomputed decompress-compare plan semantics

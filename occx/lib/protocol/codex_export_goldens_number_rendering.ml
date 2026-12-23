@@ -1,5 +1,5 @@
 (* Protocol round 13, part 5/5: crate goldens + precision corners (T2 protocol, 2026-12-23;
-   transcription only; see codex_protocol_r13.ml facade
+   transcription only; see codex_schema_generator_facade.ml facade
    header for the full round-13 upstream source note).
 
    Upstream source for this part: export.rs / experimental_api.rs unit tests as
@@ -11,18 +11,18 @@
 
 (* File-size split (2026-12-23, user rule: no source file
    over 2000 lines): the original 6,513-line
-   codex_protocol_r13.ml is split at its section boundaries
-   into five codex_protocol_r13_*.ml modules, code moved
+   codex_schema_generator_facade.ml is split at its section boundaries
+   into five codex_schema_generator_*.ml modules, code moved
    verbatim with no semantic change. Later parts [open]
    earlier parts (sequential dependency, as in the original
-   single file); codex_protocol_r13.ml remains as a facade
+   single file); codex_schema_generator_facade.ml remains as a facade
    re-exporting all five parts via [include], so existing
-   references to Codex_protocol_r13 are unchanged. *)
+   references to Codex_schema_generator_facade are unchanged. *)
 
-open Codex_protocol_r13_experimental
-open Codex_protocol_r13_export
-open Codex_protocol_r13_python_sdk
-open Codex_protocol_r13_codecs_precomputed
+open Codex_experimental_api_registry
+open Codex_app_server_export_generator
+open Codex_python_sdk_artifact_generator
+open Codex_schema_codecs_precomputed
 
 (* ============================================================
    7. Crate goldens: export.rs tests + experimental_api tests

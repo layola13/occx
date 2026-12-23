@@ -38,8 +38,8 @@
    dune dependency on the ococ library. *)
 
 module ZE = Codex_zstd_entropy
-module Live = Codex_protocol_r14_live
-module R15 = Codex_protocol_r15_ryu_cover
+module Zstd_frame = Codex_zstd_frame_codec
+module Ryu_cover = Codex_ryu_table_cover_trainer
 
 (* ============================================================
    1. Suffix array over concatenated samples. Samples are
@@ -192,7 +192,7 @@ let dmer_occurrences_sa (sa : suffix_array) ~d dmer =
 
 let cover_select_segments_sa ~dict_capacity ~k ~d samples =
   let sa = build_suffix_array samples in
-  let freq = R15.dmer_frequencies ~d samples in
+  let freq = Ryu_cover.dmer_frequencies ~d samples in
   let sample_arr = Array.of_list samples in
   let candidates = ref [] in
   Array.iter
@@ -221,7 +221,7 @@ let cover_select_segments_sa ~dict_capacity ~k ~d samples =
     let best = ref None in
     List.iter
       (fun (_, _, segment) ->
-        let score = R15.segment_score freq ~d segment in
+        let score = Ryu_cover.segment_score freq ~d segment in
         match !best with
         | Some (_, best_score) when score <= best_score -> ()
         | _ -> best := Some (segment, score))
@@ -245,11 +245,11 @@ let cover_select_segments_sa ~dict_capacity ~k ~d samples =
 
 let cover_dictionary_content_sa ~dict_capacity params samples =
   let params =
-    R15.resolve_cover_params ~dict_capacity params
+    Ryu_cover.resolve_cover_params ~dict_capacity params
   in
   let segments =
-    cover_select_segments_sa ~dict_capacity ~k:params.R15.cp_k
-      ~d:params.R15.cp_d samples
+    cover_select_segments_sa ~dict_capacity ~k:params.Ryu_cover.cp_k
+      ~d:params.Ryu_cover.cp_d samples
   in
   String.concat "" (List.rev segments)
 
@@ -261,29 +261,29 @@ let cover_dictionary_content_sa ~dict_capacity params samples =
    accuracy for speed; split_point partitions train vs
    evaluation by sample count. *)
 let cover_parameter_grid ~dict_capacity params =
-  let base = R15.resolve_cover_params ~dict_capacity params in
+  let base = Ryu_cover.resolve_cover_params ~dict_capacity params in
   let k_values =
-    [ base.R15.cp_k / 2; base.R15.cp_k; base.R15.cp_k * 2;
-      base.R15.cp_k * 4 ]
-    |> List.map (max base.R15.cp_d)
+    [ base.Ryu_cover.cp_k / 2; base.Ryu_cover.cp_k; base.Ryu_cover.cp_k * 2;
+      base.Ryu_cover.cp_k * 4 ]
+    |> List.map (max base.Ryu_cover.cp_d)
     |> List.sort_uniq compare
   in
   let grid =
     List.concat_map
       (fun d ->
         List.map
-          (fun k -> { base with R15.cp_d = d; R15.cp_k = max d k })
+          (fun k -> { base with Ryu_cover.cp_d = d; Ryu_cover.cp_k = max d k })
           k_values)
       [ 6; 8 ]
   in
-  if base.R15.cp_steps <= 0 then [ base ]
+  if base.Ryu_cover.cp_steps <= 0 then [ base ]
   else
     let rec take n = function
       | [] -> []
       | _ :: _ when n = 0 -> []
       | x :: rest -> x :: take (n - 1) rest
     in
-    take base.R15.cp_steps grid
+    take base.Ryu_cover.cp_steps grid
 
 let cover_evaluate_accel ~accel ~dict_content samples =
   let subset =
@@ -291,19 +291,19 @@ let cover_evaluate_accel ~accel ~dict_content samples =
     else
       List.filteri (fun i _ -> i mod accel = 0) samples
   in
-  R15.cover_evaluate ~dict_content subset
+  Ryu_cover.cover_evaluate ~dict_content subset
 
 let cover_optimize_sa ~dict_capacity params samples =
   let resolved =
-    R15.resolve_cover_params ~dict_capacity params
+    Ryu_cover.resolve_cover_params ~dict_capacity params
   in
-  if resolved.R15.cp_steps = 0 || List.length samples < 2 then
+  if resolved.Ryu_cover.cp_steps = 0 || List.length samples < 2 then
     resolved
   else
     let split =
       max 1
         (int_of_float
-           (resolved.R15.cp_split_point
+           (resolved.Ryu_cover.cp_split_point
             *. float_of_int (List.length samples)))
     in
     let train = List.filteri (fun i _ -> i < split) samples in
@@ -319,7 +319,7 @@ let cover_optimize_sa ~dict_capacity params samples =
             train
         in
         let cost =
-          cover_evaluate_accel ~accel:resolved.R15.cp_accel
+          cover_evaluate_accel ~accel:resolved.Ryu_cover.cp_accel
             ~dict_content:content evaluate
         in
         if cost < snd !best then best := (candidate, cost))
@@ -329,15 +329,15 @@ let cover_optimize_sa ~dict_capacity params samples =
 let train_cover_sa ~dict_capacity params samples =
   let params = cover_optimize_sa ~dict_capacity params samples in
   let capacity =
-    if params.R15.cp_shrink_dict then
-      R15.cover_shrink ~dict_capacity params samples
+    if params.Ryu_cover.cp_shrink_dict then
+      Ryu_cover.cover_shrink ~dict_capacity params samples
     else dict_capacity
   in
   let content =
     cover_dictionary_content_sa ~dict_capacity:capacity params
       samples
   in
-  R15.finalize_dictionary ~dict_id:0L ~content samples
+  Ryu_cover.finalize_dictionary ~dict_id:0L ~content samples
 
 (* ============================================================
    3. zstd level-3 parameters + live match finder.
@@ -568,7 +568,7 @@ let zstd_frame_encode_live ?(level = 3) ?(checksum = false)
     ?(dictionary_content = "") content =
   let cparams = zstd_level_cparams level in
   match
-    Live.frame_header_encode
+    Zstd_frame.frame_header_encode
       ~content_size:(String.length content) ~checksum
   with
   | Error e -> Error e
@@ -578,7 +578,7 @@ let zstd_frame_encode_live ?(level = 3) ?(checksum = false)
       let n = String.length content in
       if n = 0 then
         Buffer.add_string buf
-          (Live.block_header_encode ~last:true ~block_type:0
+          (Zstd_frame.block_header_encode ~last:true ~block_type:0
              ~block_size:0)
       else begin
         let pos = ref 0 in
@@ -603,7 +603,7 @@ let zstd_frame_encode_live ?(level = 3) ?(checksum = false)
             if sequences = [] then None
             else
               match
-                Live.compressed_block_encode ~literals sequences
+                Zstd_frame.compressed_block_encode ~literals sequences
               with
               | Ok encoded
                 when String.length encoded < chunk ->
@@ -617,19 +617,19 @@ let zstd_frame_encode_live ?(level = 3) ?(checksum = false)
           (match compressed with
            | Some encoded ->
                Buffer.add_string buf
-                 (Live.block_header_encode ~last ~block_type:2
+                 (Zstd_frame.block_header_encode ~last ~block_type:2
                     ~block_size:(String.length encoded));
                Buffer.add_string buf encoded
            | None ->
                if is_rle then begin
                  Buffer.add_string buf
-                   (Live.block_header_encode ~last ~block_type:1
+                   (Zstd_frame.block_header_encode ~last ~block_type:1
                       ~block_size:chunk);
                  Buffer.add_char buf block.[0]
                end
                else begin
                  Buffer.add_string buf
-                   (Live.block_header_encode ~last ~block_type:0
+                   (Zstd_frame.block_header_encode ~last ~block_type:0
                       ~block_size:chunk);
                  Buffer.add_string buf block
                end);

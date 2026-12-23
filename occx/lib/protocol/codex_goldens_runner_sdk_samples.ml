@@ -39,12 +39,12 @@
    credential-shaped values, where upstream tests name
    them, stay in code only and out of reports. *)
 
-module G = Codex_protocol_r14_goldens
-module R12 = Codex_protocol_r12
+module G = Codex_crate_goldens_registry
+module Regexp_pydantic = Codex_regexp_pydantic_interpreter
 module PP = Codex_precomputed_payload
-module Sem = Codex_schema_semantics
-module LT15 = Codex_protocol_r15_longtail
-module Live = Codex_protocol_r14_live
+module Sem = Codex_json_schema_validator_codecs
+module LT15 = Codex_internal_schema_sdk_dump_semantics
+module Zstd_frame = Codex_zstd_frame_codec
 
 (* ============================================================
    1. libtest runner semantics over the crate registry.
@@ -271,11 +271,11 @@ let collect_tree effects root =
       go [] (List.sort compare paths)
 
 type precomputed_run_report = {
-  prr_verdict : R12.precomputed_compare_verdict;
+  prr_verdict : Regexp_pydantic.precomputed_compare_verdict;
   prr_report_lines : string list;
 }
 
-let compare_report_lines (verdict : R12.precomputed_compare_verdict) =
+let compare_report_lines (verdict : Regexp_pydantic.precomputed_compare_verdict) =
   let summary_lines label (s : PP.compare_summary) =
     [ Printf.sprintf "%s: %d identical" label s.cs_identical ]
     @ List.map
@@ -309,7 +309,7 @@ let run_precomputed_compare effects ~experimental ~compressed
       with
       | Ok typescript_tree, Ok json_tree ->
           let verdict =
-            R12.compare_precomputed_live ~experimental exports
+            Regexp_pydantic.compare_precomputed_live ~experimental exports
               ~typescript_tree ~json_tree ~internal_tree:None
           in
           Ok
@@ -322,15 +322,15 @@ let run_precomputed_compare effects ~experimental ~compressed
    decode is the in-process body, the CLI child remains
    production. *)
 let decompress_precomputed_payload compressed =
-  match Live.frame_decode compressed with
-  | Ok result -> Ok result.Live.fdr_output
+  match Zstd_frame.frame_decode compressed with
+  | Ok result -> Ok result.Zstd_frame.fdr_output
   | Error e -> Error e
 
 (* Fixture writer body (env-gated): validated write plan
    applied through injected write effect, in BTreeMap
    order, first failure stops with upstream context. *)
 let run_fixture_writer effects_write entries =
-  match R12.validated_write_plan entries with
+  match Regexp_pydantic.validated_write_plan entries with
   | Error e -> Error e
   | Ok plan ->
       let rec go written = function
@@ -529,7 +529,7 @@ let apply_ts_number_retype source =
    the remainder; outcome accounting per job (compressed
    / skipped / failed with reason). The compress effect
    is injected (production: CLI child in
-   Codex_rollout_fs; semantic reference: round-16 live
+   Codex_rollout_filesystem; semantic reference: round-16 live
    frame encoder). *)
 
 type compression_outcome =
@@ -588,7 +588,7 @@ let run_compression_worker ~batch_size compress state =
   let final_state = loop state batch_size in
   (final_state, !report)
 
-(* Live-body registry for the deferred verification
+(* Zstd_frame-body registry for the deferred verification
    pass: what now has an executable body vs what still
    needs the real environment. *)
 let live_body_registry =

@@ -23,17 +23,17 @@
    the oracle comparison that will settle it.
 
    Reuse (iron rule): cParams table + hash4 + match
-   length from round 16 (Codex_protocol_r16_cover_zstd_live),
+   length from round 16 (Codex_cover_suffix_zstd_encoder),
    sequence codes + table choice shape from round 14
-   (Codex_protocol_r14_live), FSE/Huffman tables from
+   (Codex_zstd_frame_codec), FSE/Huffman tables from
    Codex_zstd_entropy. ococ has no zstd encoder with
    codex semantics; no dune dependency on the ococ
    library. Embedded constants transcribed verbatim per
    the copy-first rule; values live in code only. *)
 
 module ZE = Codex_zstd_entropy
-module R14 = Codex_protocol_r14_live
-module R16 = Codex_protocol_r16_cover_zstd_live
+module Zstd_frame = Codex_zstd_frame_codec
+module Cover_encoder = Codex_cover_suffix_zstd_encoder
 
 (* ============================================================
    1. Strategy registry: which parser each level runs.
@@ -80,7 +80,7 @@ let strategy_is_optimal = function
   | _ -> false
 
 let strategy_of_level level =
-  strategy_of_name (R16.zstd_level_cparams level).R16.zcp_strategy
+  strategy_of_name (Cover_encoder.zstd_level_cparams level).Cover_encoder.zcp_strategy
 
 (* btultra2 differs from btultra by also pricing literal
    runs with the Huffman table (litLength statistics
@@ -158,19 +158,19 @@ let literal_run_price stats literals =
 let sequence_price stats ~literal_length ~match_length ~offset_value
     ~is_repeat =
   let ll_code, ll_extra =
-    match R14.codes_of_sequence
+    match Zstd_frame.codes_of_sequence
             { ZE.seq_literal_length = literal_length;
               seq_match_length = match_length;
               seq_offset_value = offset_value } with
-    | Ok sc -> (sc.R14.sc_ll_code, ZE.ll_extra_bits.(sc.R14.sc_ll_code))
+    | Ok sc -> (sc.Zstd_frame.sc_ll_code, ZE.ll_extra_bits.(sc.Zstd_frame.sc_ll_code))
     | Error _ -> (0, 0)
   in
   let ml_code, ml_extra =
-    match R14.codes_of_sequence
+    match Zstd_frame.codes_of_sequence
             { ZE.seq_literal_length = literal_length;
               seq_match_length = match_length;
               seq_offset_value = offset_value } with
-    | Ok sc -> (sc.R14.sc_ml_code, R14.ml_extra_bits.(sc.R14.sc_ml_code))
+    | Ok sc -> (sc.Zstd_frame.sc_ml_code, Zstd_frame.ml_extra_bits.(sc.Zstd_frame.sc_ml_code))
     | Error _ -> (0, 0)
   in
   let of_price =
@@ -223,24 +223,24 @@ let optimal_parse_block ~cparams ~stats ~prefix ~reps block =
   let base = String.length prefix in
   let n = String.length block in
   let limit = base + n in
-  let hash_log = min cparams.R16.zcp_hash_log 20 in
+  let hash_log = min cparams.Cover_encoder.zcp_hash_log 20 in
   let head = Array.make (1 lsl hash_log) (-1) in
   let chain = Array.make (max 1 limit) (-1) in
   let insert pos =
     if pos + 4 <= limit then begin
-      let h = R16.hash4 text pos hash_log in
+      let h = Cover_encoder.hash4 text pos hash_log in
       chain.(pos) <- head.(h);
       head.(h) <- pos
     end
   in
   for pos = 0 to base - 1 do insert pos done;
   for pos = base to limit - 1 do insert pos done;
-  let window = 1 lsl cparams.R16.zcp_window_log in
-  let max_chain = 1 lsl cparams.R16.zcp_search_log in
-  let min_match = max 3 cparams.R16.zcp_min_match in
+  let window = 1 lsl cparams.Cover_encoder.zcp_window_log in
+  let max_chain = 1 lsl cparams.Cover_encoder.zcp_search_log in
+  let min_match = max 3 cparams.Cover_encoder.zcp_min_match in
   let target_cap =
-    if cparams.R16.zcp_target_length > 0
-    then cparams.R16.zcp_target_length
+    if cparams.Cover_encoder.zcp_target_length > 0
+    then cparams.Cover_encoder.zcp_target_length
     else n
   in
   (* price.(i) = cheapest price to reach block offset i;
@@ -285,7 +285,7 @@ let optimal_parse_block ~cparams ~stats ~prefix ~reps block =
             candidates := (rep, true) :: !candidates)
         reps;
       if abs_pos + 4 <= limit then begin
-        let h = R16.hash4 text abs_pos hash_log in
+        let h = Cover_encoder.hash4 text abs_pos hash_log in
         let cand = ref head.(h) in
         let tried = ref 0 in
         while !cand >= 0 && !tried < max_chain * 64 do
@@ -299,7 +299,7 @@ let optimal_parse_block ~cparams ~stats ~prefix ~reps block =
       List.iter
         (fun (offset, is_repeat) ->
           let longest =
-            R16.match_length_at text (abs_pos - offset) abs_pos limit
+            Cover_encoder.match_length_at text (abs_pos - offset) abs_pos limit
           in
           let longest = min longest target_cap in
           if longest >= min_match then

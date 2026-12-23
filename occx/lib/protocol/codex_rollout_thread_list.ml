@@ -35,7 +35,7 @@
    Reuse (iron rule): Codex_json (ococ lib/json.ml
    shape), Codex_rollout parse_rollout_file_name +
    reject_unknown_history_mode + subdir constants,
-   Codex_rollout_fs rollout_image_reference_slots,
+   Codex_rollout_filesystem rollout_image_reference_slots,
    Codex_state_db guardian preview/source + user_
    message_preview + delivered_prompt_preview,
    Codex_ids Thread_id validation. ococ has no codex
@@ -44,7 +44,7 @@
 
 module J = Codex_json
 module R = Codex_rollout
-module Fs = Codex_rollout_fs
+module Fs = Codex_rollout_filesystem
 module Db = Codex_state_db
 module Ids = Codex_ids
 

@@ -42,9 +42,9 @@
    Embedded constants/wording transcribed verbatim per
    the copy-first rule; values live in code only. *)
 
-module Idna = Codex_protocol_r15_idna
-module Uni = Codex_protocol_r15_unicode
-module R14 = Codex_protocol_r14_precision
+module Idna = Codex_idna_mapping_table
+module Uni = Codex_unicode_emoji_tables
+module Httpdate_idna = Codex_httpdate_decimal_idna_archive
 
 (* ============================================================
    1. Bidi_Class table. Codes: 0 L, 1 R, 2 AL, 3 EN, 4 AN,
@@ -769,7 +769,7 @@ let contextj_check_label cps =
    detailed reason retained in the *_detailed form. *)
 
 let label_checks_detailed (options : Idna.uts46_options) label =
-  let cps = R14.utf8_codepoints label in
+  let cps = Httpdate_idna.utf8_codepoints label in
   if starts_with_combining_mark_exact cps then
     Error "label starts with a combining mark"
   else if options.check_bidi then
