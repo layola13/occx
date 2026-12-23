@@ -838,13 +838,17 @@ let apply_allocated_thread_recency_at_plan thread_id ~recency_at_seconds
    New wall-clock advances and is used as-is; older than one second
    behind the mark passes unchanged (backfill/repair mtimes); same
    hot bucket allocates mark+1. Returns (allocated, new_mark). *)
+let saturating_add_int64 a b =
+  if b > 0L && a > Int64.sub Int64.max_int b then Int64.max_int
+  else if b < 0L && a < Int64.sub Int64.min_int b then Int64.min_int
+  else Int64.add a b
 let allocate_thread_timestamp high_water_mark candidate_millis =
   if candidate_millis > high_water_mark then
     (candidate_millis, candidate_millis)
-  else if Int64.add candidate_millis 1000L <= high_water_mark then
-    (candidate_millis, high_water_mark)
+  else if saturating_add_int64 candidate_millis 1000L <= high_water_mark
+  then (candidate_millis, high_water_mark)
   else
-    let bumped = Int64.succ high_water_mark in
+    let bumped = saturating_add_int64 high_water_mark 1L in
     (bumped, bumped)
 let update_thread_git_info_plan thread_id git_sha git_branch
     git_origin_url =
@@ -962,8 +966,23 @@ let delete_thread_step_statement = function
            [ text id ])
   | Delete_thread_row id ->
       Some (stmt "DELETE FROM threads WHERE id = ?" [ text id ])
-  | Delete_thread_queue _ | Delete_thread_memory _
-  | Delete_thread_goal _ | Delete_thread_model_session _ ->
+  | Delete_thread_queue id ->
+      Some
+        (stmt "DELETE FROM queued_items WHERE thread_id = ?" [ text id ])
+  | Delete_thread_goal id ->
+      Some
+        (stmt
+           ("DELETE FROM thread_goals WHERE thread_id = ? RETURNING "
+            ^ goal_columns)
+           [ text id ])
+  | Delete_thread_model_session id ->
+      Some
+        (stmt "DELETE FROM session_model_ids WHERE session_id = ?"
+           [ text id ])
+  | Delete_thread_memory _ ->
+      (* Versioned memories live in separate DBs; the statement is
+         Codex_state_db.delete_thread_memory per existing version
+         (see memories_for_version_decision below). *)
       None
 (* list_threads_matching page folding: fetch page_size+1, overflow
    item pops (and its parent mapping), next anchor from the last
@@ -1050,3 +1069,623 @@ let stage1_startup_claim_decision ~scan_limit ~max_claimed ~claimed_so_far
     ~needs_update ~claim_outcome_claimed =
   scan_limit > 0 && max_claimed > 0 && claimed_so_far < max_claimed
   && needs_update && claim_outcome_claimed
+
+(* ---------- differential fix round 1 (T2 protocol) ----------
+   Upstream bodies the first scan found absent as SQL (threads
+   list/filter/order query builder, spawn with-status arms,
+   exact-title/ids/by-parent listings, observed-metadata upsert,
+   recency allocation; runtime/model_ids.rs session aliases;
+   audit.rs read-only rows; logs legacy feedback wrapper;
+   memory_versions.rs version selection). Exact SQL + ordered
+   binds + decision arithmetic in the plan representation above.
+   Numbered SQLite placeholders (?1..?4 in model_ids.rs) are
+   written as repeated plain ? with binds duplicated in textual
+   order: same statement semantics, and the record-stores
+   renderer substitutes plain ? left-to-right. *)
+
+type thread_sort_key =
+  | Sort_created_at
+  | Sort_updated_at
+  | Sort_recency_at
+  | Sort_section_position
+
+type thread_sort_direction = Sort_asc | Sort_desc
+
+type thread_relation_filter =
+  | Include_attached
+  | Direct_children_of of string
+  | Descendants_of of string
+  | Attached_threads_of of string
+
+type thread_anchor = { anchor_ts_millis : int64; anchor_id : string option }
+
+type thread_filter_options = {
+  included_thread_ids : string list option;
+  archived_only : bool;
+  allowed_sources : string list;
+  model_providers : string list option;
+  cwd_filters : string list option;
+  section : string option option;
+  project_id : string option option;
+  anchor : thread_anchor option;
+  sort_key : thread_sort_key;
+  sort_direction : thread_sort_direction;
+  search_term : string option;
+}
+
+let thread_sort_column = function
+  | Sort_created_at -> "threads.created_at_ms"
+  | Sort_updated_at -> "threads.updated_at_ms"
+  | Sort_recency_at -> "threads.recency_at_ms"
+  | Sort_section_position -> "threads.section_position"
+
+let thread_sort_direction_sql = function
+  | Sort_asc -> "ASC"
+  | Sort_desc -> "DESC"
+
+(* push_thread_filters_with_preview: returns (sql, binds) appended
+   after the FROM clause. Preview arm: unarchived listings hide
+   empty-preview threads unless a named section is selected;
+   relation listings keep them, IncludeAttached keeps attached
+   rows even with empty preview. *)
+let push_thread_filters_with_preview options ~include_thread_id_tiebreaker
+    ~relation_filter =
+  let sql = Buffer.create 256 in
+  let binds = ref [] in
+  let push s = Buffer.add_string sql s in
+  let push_bind b =
+    push "?";
+    binds := b :: !binds
+  in
+  let push_in values =
+    push " (";
+    List.iteri
+      (fun i value ->
+        (if i > 0 then push ", ");
+        push_bind (text value))
+      values;
+    push ")"
+  in
+  push " WHERE 1 = 1";
+  if options.archived_only then push " AND threads.archived = 1"
+  else push " AND threads.archived = 0";
+  let named_section =
+    match options.section with Some (Some _) -> true | _ -> false
+  in
+  (if (not options.archived_only) && not named_section then
+     match relation_filter with
+    | None -> push " AND threads.preview <> ''"
+    | Some Include_attached ->
+        push
+          " AND (threads.preview <> '' OR \
+           threads.attached_thread_parent_id IS NOT NULL)"
+     | Some _ -> ());
+  (match options.section with
+   | Some (Some section) ->
+       push " AND threads.thread_section_id = ";
+       push_bind (text section)
+   | Some None -> push " AND threads.thread_section_id IS NULL"
+   | None -> ());
+  (match options.project_id with
+   | Some (Some project_id) ->
+       push " AND threads.project_id = ";
+       push_bind (text project_id)
+   | Some None -> push " AND threads.project_id IS NULL"
+   | None -> ());
+  (if options.allowed_sources <> [] then (
+     push " AND threads.source IN";
+     push_in options.allowed_sources));
+  (match options.model_providers with
+   | Some providers when providers <> [] ->
+       push " AND threads.model_provider IN";
+       push_in providers
+   | _ -> ());
+  (match options.cwd_filters with
+   | Some [] -> push " AND 1 = 0"
+   | Some cwds ->
+       push " AND threads.cwd IN";
+       push_in cwds
+   | None -> ());
+  (match options.search_term with
+   | Some term ->
+       push " AND (instr(COALESCE(threads.name, ''), ";
+       push_bind (text term);
+       push ") > 0 OR instr(threads.title, ";
+       push_bind (text term);
+       push ") > 0 OR instr(threads.preview, ";
+       push_bind (text term);
+       push ") > 0)"
+   | None -> ());
+  (match options.anchor with
+   | Some anchor ->
+       let column = thread_sort_column options.sort_key in
+       let operator =
+         match options.sort_direction with Sort_asc -> ">" | Sort_desc -> "<"
+       in
+       (if include_thread_id_tiebreaker && anchor.anchor_id <> None then (
+          push (Printf.sprintf " AND %s %s= " column operator);
+          push_bind (int anchor.anchor_ts_millis)));
+       push " AND (";
+       push column;
+       push " ";
+       push operator;
+       push " ";
+       push_bind (int anchor.anchor_ts_millis);
+       (match anchor.anchor_id with
+        | Some anchor_id when include_thread_id_tiebreaker ->
+            push " OR (";
+            push column;
+            push " = ";
+            push_bind (int anchor.anchor_ts_millis);
+            push " AND threads.id ";
+            push operator;
+            push " ";
+            push_bind (text anchor_id);
+            push ")"
+        | _ -> ());
+       push ")"
+   | None -> ());
+  (Buffer.contents sql, List.rev !binds)
+
+let push_thread_filters options ~include_thread_id_tiebreaker =
+  push_thread_filters_with_preview options ~include_thread_id_tiebreaker
+    ~relation_filter:None
+
+(* push_thread_order_and_limit: Disabled adds unary + to the
+   ordered column (same sort, index cannot satisfy ORDER BY). *)
+let push_thread_order_and_limit ~sort_key ~sort_direction ~order_by_index
+    ~include_thread_id_tiebreaker ~limit =
+  let direction = thread_sort_direction_sql sort_direction in
+  let sql =
+    " ORDER BY "
+    ^ (if order_by_index then "" else "+")
+    ^ thread_sort_column sort_key ^ " " ^ direction
+    ^ (if include_thread_id_tiebreaker then
+         ", threads.id " ^ direction
+       else "")
+    ^ " LIMIT ?"
+  in
+  (sql, [ int (Int64.of_int limit) ])
+
+(* Indexed interactive sources (migration 0063 partial index):
+   literal IN list, in this order, only for the default
+   unarchived, unscoped listing whose allowed set is exactly
+   these four. *)
+let indexed_interactive_sources =
+  [ "cli"; "vscode"; "{\"custom\":\"atlas\"}"; "{\"custom\":\"chatgpt\"}" ]
+
+(* push_list_threads_query: full list statement. *)
+let push_list_threads_query options relation_filter limit =
+  let sql = Buffer.create 512 in
+  let binds = ref [] in
+  let push s = Buffer.add_string sql s in
+  let push_bind b =
+    push "?";
+    binds := b :: !binds
+  in
+  let push_fragment (fragment, fragment_binds) =
+    push fragment;
+    binds := List.rev_append fragment_binds !binds
+  in
+  (match options.included_thread_ids with
+   | Some ids ->
+       push
+         "WITH threads AS MATERIALIZED (SELECT * FROM main.threads \
+          WHERE id IN (";
+       List.iteri
+         (fun i id ->
+           (if i > 0 then push ", ");
+           push_bind (text id))
+         ids;
+       push ")) "
+   | None -> (
+       match relation_filter with
+       | Some (Descendants_of ancestor) ->
+           push
+             "WITH RECURSIVE subtree(child_thread_id, parent_thread_id) \
+              AS ( SELECT child_thread_id, parent_thread_id FROM \
+              thread_spawn_edges WHERE parent_thread_id = ";
+           push_bind (text ancestor);
+           push
+             " UNION SELECT edge.child_thread_id, \
+              edge.parent_thread_id FROM thread_spawn_edges AS edge \
+              JOIN subtree ON edge.parent_thread_id = \
+              subtree.child_thread_id ) "
+       | _ -> ()));
+  push ("SELECT " ^ thread_select_columns);
+  (match relation_filter with
+   | Some (Direct_children_of _ | Descendants_of _)
+     when options.included_thread_ids <> None ->
+       push
+         ", listed_edge.parent_thread_id AS parent_thread_id\n\
+          FROM threads\n\
+          CROSS JOIN thread_spawn_edges AS listed_edge ON \
+          listed_edge.child_thread_id = threads.id"
+   | Some (Direct_children_of _) ->
+       push
+         ", listed_edge.parent_thread_id AS parent_thread_id\n\
+          FROM thread_spawn_edges AS listed_edge\n\
+          CROSS JOIN threads ON threads.id = \
+          listed_edge.child_thread_id"
+   | Some (Descendants_of _) ->
+       push
+         ", subtree.parent_thread_id AS parent_thread_id\n\
+          FROM subtree\n\
+          CROSS JOIN threads ON threads.id = subtree.child_thread_id"
+   | Some (Attached_threads_of _ | Include_attached) ->
+       push ", NULL AS parent_thread_id\nFROM threads"
+   | None -> push " FROM threads");
+  let use_interactive_source_literals =
+    relation_filter = None && not options.archived_only
+    && options.cwd_filters = None && options.section = None
+    && options.project_id = None && options.search_term = None
+    && List.length options.allowed_sources
+       = List.length indexed_interactive_sources
+    && List.for_all
+         (fun source -> List.mem source options.allowed_sources)
+         indexed_interactive_sources
+  in
+  let filter_options =
+    if use_interactive_source_literals then
+      { options with allowed_sources = [] }
+    else options
+  in
+  push_fragment
+    (push_thread_filters_with_preview filter_options
+       ~include_thread_id_tiebreaker:true ~relation_filter);
+  (if use_interactive_source_literals then
+     push
+       (" AND threads.source IN ("
+       ^ String.concat ", "
+           (List.map
+              (fun source -> "'" ^ source ^ "'")
+              indexed_interactive_sources)
+        ^ ")"));
+  (match relation_filter with
+   | Some (Attached_threads_of _ | Include_attached) -> ()
+   | _ -> push exclude_attached_threads);
+  (match relation_filter with
+   | Some (Direct_children_of parent) ->
+       push " AND listed_edge.parent_thread_id = ";
+       push_bind (text parent)
+   | Some (Descendants_of ancestor) ->
+       (if options.included_thread_ids <> None then (
+          push
+           " AND EXISTS (WITH RECURSIVE ancestors(id) AS ( SELECT \
+            listed_edge.parent_thread_id UNION SELECT \
+            edge.parent_thread_id FROM ancestors JOIN \
+            thread_spawn_edges AS edge ON edge.child_thread_id = \
+            ancestors.id ) SELECT 1 FROM ancestors WHERE id = ";
+          push_bind (text ancestor);
+          push ")"));
+       push " AND threads.id != ";
+       push_bind (text ancestor)
+   | Some (Attached_threads_of parent) ->
+       push " AND threads.attached_thread_parent_id = ";
+       push_bind (text parent)
+   | Some Include_attached | None -> ());
+  let order_by_index =
+    match (relation_filter, options.cwd_filters) with
+    | Some relation, _ when relation <> Include_attached -> false
+    | _, Some cwds when List.length cwds > 1 -> false
+    | _ -> true
+  in
+  push_fragment
+    (push_thread_order_and_limit ~sort_key:options.sort_key
+       ~sort_direction:options.sort_direction ~order_by_index
+       ~include_thread_id_tiebreaker:true ~limit);
+  stmt (Buffer.contents sql) (List.rev !binds)
+
+let saturating_succ_int n = if n = max_int then max_int else n + 1
+
+(* list_threads / list_threads_by_parent / list_threads_by_relation:
+   fetch page_size+1, fold with fold_threads_page. *)
+let list_threads_plan ~page_size options =
+  plan Stores.Read_only
+    [ push_list_threads_query options None (saturating_succ_int page_size) ]
+
+let list_threads_by_relation_plan ~page_size relation_filter options =
+  plan Stores.Read_only
+    [ push_list_threads_query options (Some relation_filter)
+        (saturating_succ_int page_size) ]
+
+let list_threads_by_parent_plan ~page_size parent options =
+  list_threads_by_relation_plan ~page_size (Direct_children_of parent)
+    options
+
+(* find_thread_by_exact_title: newest exact-title match, attached
+   excluded, no id tiebreaker, limit 1. *)
+let find_thread_by_exact_title_plan ~title ~allowed_sources
+    ~model_providers ~archived_only ~cwd =
+  let options =
+    { included_thread_ids = None; archived_only; allowed_sources;
+      model_providers; cwd_filters = None; section = None;
+      project_id = None; anchor = None; sort_key = Sort_updated_at;
+      sort_direction = Sort_desc; search_term = None }
+  in
+  let filters_sql, filter_binds =
+    push_thread_filters options ~include_thread_id_tiebreaker:false
+  in
+  let cwd_sql, cwd_binds =
+    match cwd with
+    | Some cwd -> (" AND threads.cwd = ?", [ text cwd ])
+    | None -> ("", [])
+  in
+  let order_sql, order_binds =
+    push_thread_order_and_limit ~sort_key:Sort_updated_at
+      ~sort_direction:Sort_desc ~order_by_index:true
+      ~include_thread_id_tiebreaker:false ~limit:1
+  in
+  plan Stores.Read_only
+    [ stmt
+        ("SELECT " ^ thread_select_columns ^ " FROM threads" ^ filters_sql
+         ^ exclude_attached_threads ^ " AND threads.title = ?" ^ cwd_sql
+         ^ order_sql)
+        (filter_binds @ [ text title ] @ cwd_binds @ order_binds) ]
+
+(* list_thread_ids: ids only; tiebreaker for created/recency/
+   section sorts, not updated. *)
+let list_thread_ids_plan ~limit ~anchor ~sort_key ~allowed_sources
+    ~model_providers ~archived_only =
+  let tiebreaker =
+    match sort_key with
+    | Sort_created_at | Sort_recency_at | Sort_section_position -> true
+    | Sort_updated_at -> false
+  in
+  let options =
+    { included_thread_ids = None; archived_only; allowed_sources;
+      model_providers; cwd_filters = None; section = None;
+      project_id = None; anchor; sort_key; sort_direction = Sort_desc;
+      search_term = None }
+  in
+  let filters_sql, filter_binds =
+    push_thread_filters options ~include_thread_id_tiebreaker:tiebreaker
+  in
+  let order_sql, order_binds =
+    push_thread_order_and_limit ~sort_key ~sort_direction:Sort_desc
+      ~order_by_index:true ~include_thread_id_tiebreaker:tiebreaker
+      ~limit
+  in
+  plan Stores.Read_only
+    [ stmt
+        ("SELECT threads.id FROM threads" ^ filters_sql
+         ^ exclude_attached_threads ^ order_sql)
+        (filter_binds @ order_binds) ]
+
+let list_thread_spawn_children_with_status_plan parent status =
+  list_thread_spawn_children_plan parent (Some status)
+
+let list_thread_spawn_descendants_with_status_plan root status =
+  list_thread_spawn_descendants_plan root (Some status)
+
+(* allocate_thread_recency_at / allocate_thread_updated_at: each
+   owns a process-local high-water mark; same arithmetic. *)
+let allocate_thread_recency_at = allocate_thread_timestamp
+let allocate_thread_updated_at = allocate_thread_timestamp
+
+(* build_thread_metadata: builder.build(default_provider). *)
+let build_thread_metadata = Db.builder_build
+
+(* upsert_thread_with_observed_metadata: memory_mode is both the
+   creation mode and the conflict-arm mode; recency allocated by
+   the caller; spawn edge from source inserted if absent after
+   the upsert, in that order. *)
+let upsert_thread_with_observed_metadata_plan metadata ~memory_mode
+    ~recency_at_seconds ~recency_at_millis =
+  let upsert =
+    upsert_thread_metadata_plan metadata ~recency_at_seconds
+      ~recency_at_millis ~memory_mode
+  in
+  let edge_statements =
+    match
+      insert_thread_spawn_edge_from_source_if_absent_plan metadata.id
+        metadata.source
+    with
+    | Some edge -> edge.Stores.statements
+    | None -> []
+  in
+  plan Stores.Pool_write (upsert.Stores.statements @ edge_statements)
+
+(* ---------- runtime/model_ids.rs ---------- *)
+let model_id_lookup_plan ~session_id ~kind ~external_key =
+  plan Stores.Read_only
+    [ stmt
+        "SELECT first.initial_state, b.ordinal FROM session_model_ids b \
+         JOIN session_model_ids first USING (session_id, kind) WHERE \
+         b.session_id = ? AND b.kind = ? AND b.external_key = ? AND \
+         first.ordinal = 0"
+        [ text session_id; text kind; text external_key ] ]
+
+let model_id_initial_state_plan ~session_id ~kind =
+  plan Stores.Read_only
+    [ stmt
+        "SELECT initial_state FROM session_model_ids WHERE session_id = \
+         ? AND kind = ? AND ordinal = 0"
+        [ text session_id; text kind ] ]
+
+(* initial_state_json is Some only for the first assignment in a
+   kind (first.then_some); ordinal = COALESCE(MAX(ordinal)+1, 0)
+   inside the caller's immediate transaction. *)
+let model_id_insert_plan ~session_id ~kind ~external_key
+    ~initial_state_json =
+  plan Stores.Immediate
+    [ stmt
+        "INSERT INTO session_model_ids (session_id, kind, \
+         external_key, ordinal, initial_state) SELECT ?, ?, ?, \
+         COALESCE(MAX(ordinal) + 1, 0), ? FROM session_model_ids \
+         WHERE session_id = ? AND kind = ? RETURNING ordinal"
+        [ text session_id; text kind; text external_key;
+          text_opt initial_state_json; text session_id; text kind ] ]
+
+let model_id_snapshot_plan session_id =
+  plan Stores.Read_only
+    [ stmt
+        "SELECT MAX(initial_state), json_group_array(external_key \
+         ORDER BY ordinal) FROM session_model_ids WHERE session_id = \
+         ? GROUP BY kind ORDER BY kind"
+        [ text session_id ] ]
+
+(* initialize: one statement per map, immediate transaction;
+   kind bind is the initial state's salt spelling, keys bind is
+   the JSON array text; only ordinal 0 carries initial_state. *)
+let model_id_initialize_plan ~session_id maps =
+  plan Stores.Immediate
+    (List.map
+       (fun (kind, initial_state_json, keys_json) ->
+         stmt
+           "INSERT INTO session_model_ids (session_id, kind, \
+            external_key, ordinal, initial_state) SELECT ?, ?, \
+            value, key, CASE WHEN key = 0 THEN ? END FROM \
+            json_each(?)"
+           [ text session_id; text kind; text initial_state_json;
+             text keys_json ])
+       maps)
+
+let model_id_delete_session_plan session_id =
+  plan Stores.Immediate
+    [ stmt "DELETE FROM session_model_ids WHERE session_id = ?"
+        [ text session_id ] ]
+
+(* get_or_assign flow: pool lookup; on miss, immediate
+   transaction re-lookup, initial-state probe, insert, commit.
+   The alias is initial.id_at(ordinal) in the caller. *)
+type model_id_assign_step =
+  | Model_id_pool_lookup of plan
+  | Model_id_tx_relookup of plan
+  | Model_id_tx_initial_state of plan
+  | Model_id_tx_insert of plan
+
+let model_id_get_or_assign_steps ~session_id ~kind ~external_key
+    ~initial_state_json =
+  [ Model_id_pool_lookup
+      (model_id_lookup_plan ~session_id ~kind ~external_key);
+    Model_id_tx_relookup
+      (model_id_lookup_plan ~session_id ~kind ~external_key);
+    Model_id_tx_initial_state
+      (model_id_initial_state_plan ~session_id ~kind);
+    Model_id_tx_insert
+      (model_id_insert_plan ~session_id ~kind ~external_key
+         ~initial_state_json) ]
+
+(* MemoryModelIdStore: session -> per-kind (initial, keys in
+   ordinal order); same namespace/fork semantics in memory. *)
+type memory_model_id_map = {
+  mm_kind : string;
+  mm_initial : string;
+  mm_keys : string list;
+}
+
+type memory_model_id_store = (string * memory_model_id_map list) list
+
+let memory_model_id_remove store session_id =
+  List.filter (fun (session, _) -> session <> session_id) store
+
+let memory_model_id_snapshot store session_id =
+  match List.assoc_opt session_id store with
+  | Some maps -> maps
+  | None -> []
+
+let memory_model_id_initialize store session_id maps =
+  if maps = [] then store
+  else (session_id, maps) :: memory_model_id_remove store session_id
+
+let memory_model_id_lookup store session_id kind external_key =
+  match
+    List.find_opt
+      (fun map -> map.mm_kind = kind)
+      (memory_model_id_snapshot store session_id)
+  with
+  | None -> None
+  | Some map ->
+      let rec find ordinal = function
+        | [] -> None
+        | key :: _ when key = external_key -> Some ordinal
+        | _ :: rest -> find (ordinal + 1) rest
+      in
+      find 0 map.mm_keys
+
+(* Returns (store, ordinal, is_new); a new kind starts from the
+   caller-minted initial state, an existing kind ignores it. *)
+let memory_model_id_get_or_assign store session_id kind external_key
+    ~mint_initial =
+  match memory_model_id_lookup store session_id kind external_key with
+  | Some ordinal -> (store, ordinal, false)
+  | None ->
+      let maps = memory_model_id_snapshot store session_id in
+      let maps =
+        match List.find_opt (fun map -> map.mm_kind = kind) maps with
+        | Some _ ->
+            List.map
+              (fun map ->
+                if map.mm_kind = kind then
+                  { map with mm_keys = map.mm_keys @ [ external_key ] }
+                else map)
+              maps
+        | None ->
+            maps
+            @ [ { mm_kind = kind; mm_initial = mint_initial ();
+                  mm_keys = [ external_key ] } ]
+      in
+      let ordinal =
+        match memory_model_id_lookup [ (session_id, maps) ] session_id kind
+                external_key with
+        | Some ordinal -> ordinal
+        | None -> 0
+      in
+      (memory_model_id_initialize store session_id maps, ordinal, true)
+
+(* ---------- audit.rs ---------- *)
+type thread_state_audit_row = {
+  audit_id : string;
+  audit_rollout_path : string;
+  audit_archived : bool;
+  audit_source : string;
+  audit_model_provider : string;
+}
+
+let read_thread_state_audit_rows_plan =
+  plan Stores.Read_only
+    [ stmt
+        "SELECT id, rollout_path, archived, source, model_provider \
+         FROM threads"
+        [] ]
+
+let thread_state_audit_row_of_cells ~id ~rollout_path ~archived ~source
+    ~model_provider =
+  { audit_id = id; audit_rollout_path = rollout_path;
+    audit_archived = archived <> 0L; audit_source = source;
+    audit_model_provider = model_provider }
+
+(* busy_timeout is zero here: migration can scan rollout headers
+   immediately if the index is locked. *)
+let read_thread_rollout_paths_plan =
+  plan Stores.Read_only
+    [ stmt "SELECT id, rollout_path FROM threads" [] ]
+
+let read_thread_rollout_paths_busy_timeout_zero = true
+
+(* ---------- logs.rs legacy feedback + memory_versions.rs ---------- *)
+(* query_legacy_feedback_logs_for_threads: no legacy path, empty
+   thread list, or missing file all yield empty bytes (None). *)
+let query_legacy_feedback_logs_plan ~legacy_path ~thread_ids
+    ~legacy_exists =
+  match legacy_path with
+  | None -> None
+  | Some _ ->
+      if thread_ids = [] || not legacy_exists then None
+      else query_feedback_logs_plan thread_ids
+
+type memory_version = Memory_v1 | Memory_v2
+
+type memories_for_version_decision =
+  | Use_primary_memories
+  | Open_memories_v2_on_demand
+
+let memories_for_version_decision = function
+  | Memory_v1 -> Use_primary_memories
+  | Memory_v2 -> Open_memories_v2_on_demand
+
+(* clear_all_memory_data / delete_versioned_thread_memory: v2 is
+   covered only when its DB file already exists. *)
+let memory_versions_to_cover ~memories_v2_exists =
+  if memories_v2_exists then [ Memory_v1; Memory_v2 ] else [ Memory_v1 ]

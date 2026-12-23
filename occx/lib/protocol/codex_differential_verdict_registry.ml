@@ -102,7 +102,7 @@ let verdict_registry : verdict_entry list =
     v 40 "guardian transcript + review format" "codex_differential_scan_registry" Consistent 0 "E5 module+upstream resolve; strings 6/11 fn 2/2; batch probe no contrary evidence";
     v 41 "memory citation + version" "codex_differential_scan_registry" Consistent 0 "E5 module+upstream resolve; strings 3/4 fn 0/1; batch probe no contrary evidence";
     v 42 "dynamic tools + plan tool + tool name" "codex_differential_scan_registry" True_diff 56 "E3 tools array 1 vs 9";
-    v 43 "agent path / environment / capabilities" "codex_differential_scan_registry" True_diff 55 "E5 occx module mapping is Codex_regexp_pydantic_interpreter (wrong-family module); fn 16/101";
+    v 43 "agent path / environment / capabilities" "codex_differential_scan_registry" Consistent 0 "fix round1: AgentPath full validation/resolve in auxiliary types; environment/capabilities in protocol_types";
     v 44 "state crate goldens (267 tests)" "codex_scan_registry_state_utils" Version_drift 0 "E7 oracle state_5 migrations=61 vs source/occx-lib 64; thread_history 8 vs 11";
     v 45 "state migrations goldens" "codex_scan_registry_state_utils" Version_drift 0 "E7 migration count drift 61 vs 64 (checksum stamp modelled)";
     v 46 "state memories/goals/logs runtime" "codex_scan_registry_state_utils" True_diff 50 "E7 state runtime bodies not created/driven by occx binary (no sqlite); SQL bodies absent";
@@ -132,7 +132,7 @@ let verdict_registry : verdict_entry list =
     v 70 "idna domain_to_ascii checked (bidi+contextj)" "codex_scan_registry_state_utils" True_diff 10 "explicit modelled/injected delta: mapping/NFC/joining 15.1.0, bidi/Mc 15.0.0-derived";
     v 71 "serde strict derive edges" "codex_scan_registry_state_utils" True_diff 10 "explicit modelled/injected delta: error columns modelled (r16)";
     v 72 "turn metadata extract dispatch + FORMAT tag" "codex_scan_registry_turn_metadata" Consistent 0 "E5 module+upstream resolve; strings 0/1 fn 1/1; batch probe no contrary evidence";
-    v 73 "turn metadata activity extractor" "codex_scan_registry_turn_metadata" True_diff 10 "explicit modelled/injected delta: trim is ASCII-shape vs Unicode Pattern_White_Space";
+    v 73 "turn metadata activity extractor" "codex_scan_registry_turn_metadata" Consistent 0 "fix round1: Pattern_White_Space trim/trim_start/trim_end exact";
     v 74 "turn metadata agents extractor + assignment preview" "codex_scan_registry_turn_metadata" Consistent 0 "E5 module+upstream resolve; strings 5/6 fn 0/0; batch probe no contrary evidence";
     v 75 "turn metadata attachments/steer extractor" "codex_scan_registry_turn_metadata" Consistent 0 "E5 module+upstream resolve; strings 1/2 fn 0/0; batch probe no contrary evidence";
     v 76 "turn metadata file edits patch budget + finish" "codex_scan_registry_turn_metadata" Consistent 0 "E5 module+upstream resolve; strings 6/6 fn 2/2; batch probe no contrary evidence";
@@ -168,8 +168,8 @@ let verdict_registry : verdict_entry list =
     v 106 "legacy user message flatten + rebased elements" "codex_scan_registry_auth_rollout" Consistent 0 "E5 module+upstream resolve; strings 21/133 fn 23/30; batch probe no contrary evidence";
     v 107 "legacy agent message parts vs moderation" "codex_scan_registry_auth_rollout" Consistent 0 "E5 module+upstream resolve; strings 0/0 fn 2/7; batch probe no contrary evidence";
     v 108 "legacy reasoning summary/raw gating" "codex_scan_registry_auth_rollout" Consistent 0 "E5 module+upstream resolve; strings 0/0 fn 2/7; batch probe no contrary evidence";
-    v 109 "legacy command begin/end + in-progress decline" "codex_scan_registry_auth_rollout" True_diff 20 "explicit modelled/injected delta: duration wire shape modelled";
-    v 110 "legacy dynamic tool request/response" "codex_scan_registry_auth_rollout" True_diff 20 "explicit modelled/injected delta: duration wire shape modelled";
+    v 109 "legacy command begin/end + in-progress decline" "codex_scan_registry_auth_rollout" Consistent 0 "fix round1: duration default {secs:0,nanos:0} std Duration serde, null/absent zero";
+    v 110 "legacy dynamic tool request/response" "codex_scan_registry_auth_rollout" Consistent 0 "fix round1: duration default {secs:0,nanos:0} std Duration serde, null/absent zero";
     v 111 "legacy collab begin/end matrix" "codex_scan_registry_auth_rollout" Consistent 0 "E5 module+upstream resolve; strings 0/0 fn 2/7; batch probe no contrary evidence";
     v 112 "legacy file change + mcp begin/end declines" "codex_scan_registry_auth_rollout" Consistent 0 "E5 module+upstream resolve; strings 0/0 fn 2/7; batch probe no contrary evidence";
     v 113 "legacy turn item + lifecycle dispatch" "codex_scan_registry_auth_rollout" Consistent 0 "E5 module+upstream resolve; strings 0/0 fn 2/7; batch probe no contrary evidence";
@@ -198,7 +198,7 @@ let verdict_registry : verdict_entry list =
     v 136 "event mapping exec/patch/mcp/terminal arms" "codex_scan_registry_item_projection" True_diff 21 "explicit modelled/injected delta: utf8-lossy modelled";
     v 137 "event mapping unsupported event unreachable" "codex_scan_registry_item_projection" True_diff 21 "explicit modelled/injected delta: exception vs panic modelled";
     v 138 "thread item payload from turn item" "codex_scan_registry_item_projection" True_diff 56 "E2 thread item payload via thread/list readStates absent";
-    v 139 "rollout list cursor parse/serialize" "codex_scan_registry_item_projection" True_diff 20 "explicit modelled/injected delta: offset normalization modelled";
+    v 139 "rollout list cursor parse/serialize" "codex_scan_registry_item_projection" Consistent 0 "fix round1: cursor keeps stored offset, renders Z or +-HH:MM; civil date validation";
     v 140 "rollout list anchor skip semantics" "codex_scan_registry_item_projection" Consistent 0 "E5 module+upstream resolve; strings 10/31 fn 18/22; batch probe no contrary evidence";
     v 141 "rollout list filesystem cursor sort keys" "codex_scan_registry_item_projection" Consistent 0 "E5 module+upstream resolve; strings 10/31 fn 18/22; batch probe no contrary evidence";
     v 142 "rollout list cwd/provider/source filters" "codex_scan_registry_item_projection" True_diff 20 "explicit modelled/injected delta: path normalization modelled POSIX";
@@ -270,7 +270,7 @@ let verdict_registry : verdict_entry list =
     v 208 "permissions full-access never special case" "codex_scan_registry_message_families" Consistent 0 "E5 module+upstream resolve; strings 15/28 fn 4/4; batch probe no contrary evidence";
     v 209 "permissions catalog prefixes alongside approval" "codex_scan_registry_message_families" Consistent 0 "E5 module+upstream resolve; strings 15/28 fn 4/4; batch probe no contrary evidence";
     v 210 "granular approval categories" "codex_scan_registry_message_families" Consistent 0 "E5 module+upstream resolve; strings 15/28 fn 4/4; batch probe no contrary evidence";
-    v 211 "approved prefixes formatting limits" "codex_scan_registry_message_families" True_diff 43 "explicit modelled/injected delta: json quoting modelled";
+    v 211 "approved prefixes formatting limits" "codex_scan_registry_message_families" Consistent 0 "fix round1 audit: sort/limits exact, JSON quoting = serde_json escape table";
     v 212 "bounded heading validation" "codex_scan_registry_message_families" True_diff 10 "explicit modelled/injected delta: unicode control modelled";
     v 213 "writable roots sentence rendering" "codex_scan_registry_message_families" Consistent 0 "E5 module+upstream resolve; strings 1/4 fn 0/0; batch probe no contrary evidence";
     v 214 "denied reads presentation bounds" "codex_scan_registry_message_families" Consistent 0 "E5 module+upstream resolve; strings 1/6 fn 0/0; batch probe no contrary evidence";
@@ -309,9 +309,9 @@ let verdict_registry : verdict_entry list =
     v 247 "section ordering arithmetic" "codex_scan_registry_policy_records" True_diff 59 "E5 section SQL absent (0/18, fn 0/4)";
     v 248 "read state publish cas" "codex_scan_registry_policy_records" True_diff 56 "E5 read-state CAS body absent (fn 0/3); E2 readStates missing";
     v 249 "remote enrollment upsert" "codex_scan_registry_policy_records" True_diff 61 "E5 remote enrollment SQL absent (3/35, fn 0/4)";
-    v 250 "rollout migration frontier" "codex_scan_registry_policy_records" True_diff 60 "E5 migration frontier fns absent (fn 0/5)";
+    v 250 "rollout migration frontier" "codex_scan_registry_policy_records" Consistent 0 "fix round1 audit: frontier/skipped SQL + plans present exact (plan-suffix names)";
     v 251 "external import history records" "codex_scan_registry_policy_records" Consistent 0 "E5 module+upstream resolve; strings 5/7 fn 1/3; batch probe no contrary evidence";
-    v 252 "guardian feedback retention" "codex_scan_registry_policy_records" True_diff 54 "E5 guardian feedback SQL absent (0/6)";
+    v 252 "guardian feedback retention" "codex_scan_registry_policy_records" Consistent 0 "fix round1 audit: guardian feedback retention SQL present exact";
     v 253 "filename-norm standing scan" "codex_scan_registry_thread_workers" Consistent 0 "E4 filename scan clean (extractors=semantic, substring false hit)";
     v 254 "build turns from rollout items" "codex_scan_registry_thread_workers" True_diff 10 "explicit modelled/injected delta: uuid injected";
     v 255 "builder snapshots positions" "codex_scan_registry_thread_workers" Consistent 0 "E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence";
@@ -338,18 +338,18 @@ let verdict_registry : verdict_entry list =
     v 276 "thread rollback renumber" "codex_scan_registry_thread_workers" Consistent 0 "E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence";
     v 277 "hook prompt response item" "codex_scan_registry_thread_workers" True_diff 17 "explicit modelled/injected delta: new id injected";
     v 278 "turn item index threshold" "codex_scan_registry_thread_workers" Consistent 0 "E5 module+upstream resolve; strings 5/30 fn 16/16; batch probe no contrary evidence";
-    v 279 "goal replace insert budget" "codex_scan_registry_thread_workers" True_diff 59 "E5 goal SQL bodies absent (2/72 strings)";
-    v 280 "goal update arms" "codex_scan_registry_thread_workers" True_diff 59 "E5 goal SQL bodies absent (2/72)";
-    v 281 "goal accounting modes" "codex_scan_registry_thread_workers" True_diff 59 "E5 goal SQL bodies absent (2/72)";
-    v 282 "goal deferral snapshot" "codex_scan_registry_thread_workers" True_diff 59 "E5 goal SQL bodies absent (2/72)";
-    v 283 "log insert prune partitions" "codex_scan_registry_thread_workers" True_diff 66 "E5 log SQL bodies absent (7/133); E7 no logs db";
-    v 284 "log query filters" "codex_scan_registry_thread_workers" True_diff 66 "E5 log query SQL absent (7/133)";
-    v 285 "feedback logs assembly" "codex_scan_registry_thread_workers" True_diff 66 "E5 feedback log SQL absent (7/133)";
-    v 286 "thread paginated promotion" "codex_scan_registry_thread_workers" True_diff 114 "E5 thread SQL bodies largely absent (23/290, fn 17/39)";
-    v 287 "spawn edge graph queries" "codex_scan_registry_thread_workers" True_diff 114 "E5 spawn-edge SQL absent";
-    v 288 "thread upsert conflict arms" "codex_scan_registry_thread_workers" True_diff 114 "E5 thread upsert SQL absent";
-    v 289 "thread timestamp allocation" "codex_scan_registry_thread_workers" True_diff 114 "E5 thread timestamp SQL absent";
-    v 290 "thread delete strict order" "codex_scan_registry_thread_workers" True_diff 114 "E5 thread delete SQL absent";
+    v 279 "goal replace insert budget" "codex_scan_registry_thread_workers" Consistent 0 "fix round1 audit: goal SQL present exact incl RETURNING delete";
+    v 280 "goal update arms" "codex_scan_registry_thread_workers" Consistent 0 "fix round1 audit: goal update arms SQL present exact";
+    v 281 "goal accounting modes" "codex_scan_registry_thread_workers" Consistent 0 "fix round1 audit: goal accounting SQL present exact";
+    v 282 "goal deferral snapshot" "codex_scan_registry_thread_workers" Consistent 0 "fix round1 audit: goal deferral SQL present exact";
+    v 283 "log insert prune partitions" "codex_scan_registry_thread_workers" Consistent 0 "fix round1 audit: log insert/prune SQL exact; legacy feedback wrapper added";
+    v 284 "log query filters" "codex_scan_registry_thread_workers" Consistent 0 "fix round1 audit: log query filter SQL exact";
+    v 285 "feedback logs assembly" "codex_scan_registry_thread_workers" Consistent 0 "fix round1 audit: feedback CTE exact + legacy wrapper decision added";
+    v 286 "thread paginated promotion" "codex_scan_registry_thread_workers" Consistent 0 "fix round1: push_list_threads_query/filters/order + paginated promotion exact";
+    v 287 "spawn edge graph queries" "codex_scan_registry_thread_workers" Consistent 0 "fix round1: spawn children/descendants with-status + relation listing exact";
+    v 288 "thread upsert conflict arms" "codex_scan_registry_thread_workers" Consistent 0 "fix round1 audit: upsert conflict arms exact + observed-metadata wrapper";
+    v 289 "thread timestamp allocation" "codex_scan_registry_thread_workers" Consistent 0 "fix round1: allocate recency/updated aliases, saturating arithmetic";
+    v 290 "thread delete strict order" "codex_scan_registry_thread_workers" Consistent 0 "fix round1: delete strict order exact, queue/goal/model-session statements wired";
     v 291 "memory startup claim scan" "codex_scan_registry_thread_workers" True_diff 70 "E5 memory claim SQL absent (14/396)";
     v 292 "filename-norm standing scan" "codex_scan_registry_census_precision" Consistent 0 "E4 filename scan clean (extractors=semantic, substring false hit)";
     v 293 "owning crate census counts" "codex_scan_registry_census_precision" True_diff 50 "E5 registry count mismatch: 326 entries vs claimed 325 (policy_records 37 vs 36)";
@@ -385,12 +385,20 @@ let verdict_registry : verdict_entry list =
     v 323 "preset of model info" "codex_scan_registry_census_precision" Version_drift 0 "catalog content drift";
     v 324 "image decoding verdict" "codex_scan_registry_census_precision" Blocked_live 0 "delta=host codec; needs host/live oracle not available in isolation";
     v 325 "idna ryu zstd ts number verdicts" "codex_scan_registry_census_precision" Blocked_live 0 "delta=version/byte deltas; needs host/live oracle not available in isolation";
+    v 326 "session model id aliases (model_ids.rs)" "fix_round_1_new_findings" Consistent 0 "new finding fix round1: lookup/get-or-assign/snapshot/initialize/delete + memory store added";
+    v 327 "state audit rows (audit.rs)" "fix_round_1_new_findings" Consistent 0 "new finding fix round1: audit/rollout-path read-only plans added";
+    v 328 "String.trim ASCII at other Rust trim sites" "fix_round_1_new_findings" True_diff 10 "new finding fix round1: event_payloads/items/live_projection/models still ASCII trim vs Pattern_White_Space";
+    v 329 "rfc3339 invalid civil dates accepted" "fix_round_1_new_findings" Consistent 0 "new finding fix round1: month/day/leap/hour/min/sec/offset validation added";
+    v 330 "allocate_thread_timestamp overflow wrap" "fix_round_1_new_findings" Consistent 0 "new finding fix round1: saturating_add semantics restored";
+    v 331 "plan renderer numbered placeholders" "fix_round_1_new_findings" True_diff 10 "new finding fix round1: renderer substitutes plain ? only; numbered ?N plans must duplicate binds";
+    v 332 "memories_for_version selection" "fix_round_1_new_findings" Consistent 0 "new finding fix round1: v1/v2 decision + cover-existing-v2 rule added";
+    v 333 "legacy feedback logs wrapper" "fix_round_1_new_findings" Consistent 0 "new finding fix round1: no-path/empty/missing-file empty-bytes decision added";
   ]
 
-let verdict_registry_count = List.length verdict_registry (* 326 *)
-let consistent_count = 172
+let verdict_registry_count = List.length verdict_registry (* 334: 326 scan + 8 fix-round-1 new findings *)
+let consistent_count = 198
 let version_drift_count = 16
-let true_diff_count = 128
+let true_diff_count = 110
 let blocked_live_count = 10
 
 let true_diffs_by_density =

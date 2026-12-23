@@ -33,6 +33,12 @@ module J = Codex_json
 
 let get j k = J.find k j
 let get_or j k default = Option.value (J.find k j) ~default
+(* std::time::Duration serde shape {secs, nanos};
+   Option<Duration>::unwrap_or_default is zero. *)
+let duration_or_zero item =
+  match J.find "duration" item with
+  | Some (J.Object _ as duration) -> duration
+  | _ -> J.Object [ ("secs", J.int64 0L); ("nanos", J.int64 0L) ]
 let str_or j k default =
   Option.value (J.opt_string j k) ~default
 let arr_or j k = J.array_or j k
@@ -438,7 +444,7 @@ let command_execution_as_legacy_end_event item turn_id
              );
              ("exit_code", some (int_default item "exit_code"));
              ( "duration",
-               some (get_or item "duration" (J.String "0s")) );
+               some (duration_or_zero item) );
              ("status", some (J.String status)) ])
   | _ -> None
 
@@ -472,7 +478,7 @@ let dynamic_tool_call_as_legacy_response_event item turn_id
              some (J.Bool (J.bool_or item "success" false)) );
            ("error", null_field item "error");
            ( "duration",
-             some (get_or item "duration" (J.String "0s")) )
+             some (duration_or_zero item) )
          ])
 
 (* Collab: v2-private tools (send_message/followup_task/

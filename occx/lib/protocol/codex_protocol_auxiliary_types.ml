@@ -121,10 +121,111 @@ let tool_name_qualified t =
   if t.namespace = default_function_namespace then t.name
   else t.namespace ^ "." ^ t.name
 
-(* agent_path.rs: /root/... style paths *)
+(* agent_path.rs: AgentPath, serde try_from/into String.
+   /root[/segment...] or exactly /morpheus; segments are
+   lowercase letters, digits, underscores; `root`, `.`, `..`
+   reserved as names. Error wording verbatim. *)
+type agent_path = string
+
+let agent_path_root = "/root"
+let agent_path_morpheus = "/morpheus"
+let agent_path_root_segment = "root"
+
+let validate_agent_name agent_name =
+  if agent_name = "" then Error "agent_name must not be empty"
+  else if agent_name = agent_path_root_segment then
+    Error "agent_name `root` is reserved"
+  else if agent_name = "." || agent_name = ".." then
+    Error (Printf.sprintf "agent_name `%s` is reserved" agent_name)
+  else if String.contains agent_name '/' then
+    Error "agent_name must not contain `/`"
+  else if
+    not
+      (String.for_all
+         (fun ch ->
+           (ch >= 'a' && ch <= 'z')
+           || (ch >= '0' && ch <= '9')
+           || ch = '_')
+         agent_name)
+  then
+    Error
+      "agent_name must use only lowercase letters, digits, and \
+       underscores"
+  else Ok ()
+
+let validate_absolute_agent_path path =
+  if path = agent_path_morpheus then Ok ()
+  else if String.length path = 0 || path.[0] <> '/' then
+    Error "absolute agent paths must start with `/root` or be `/morpheus`"
+  else
+    let stripped = String.sub path 1 (String.length path - 1) in
+    match String.split_on_char '/' stripped with
+    | [] -> Error "absolute agent path must not be empty"
+    | root :: segments ->
+        if root <> agent_path_root_segment then
+          Error
+            "absolute agent paths must start with `/root` or be \
+             `/morpheus`"
+        else if
+          String.length stripped > 0
+          && stripped.[String.length stripped - 1] = '/'
+        then Error "absolute agent path must not end with `/`"
+        else
+          let rec check = function
+            | [] -> Ok ()
+            | segment :: rest -> (
+                match validate_agent_name segment with
+                | Ok () -> check rest
+                | Error _ as error -> error)
+          in
+          check segments
+
+let agent_path_from_string path =
+  match validate_absolute_agent_path path with
+  | Ok () -> Ok path
+  | Error _ as error -> error
+
 let agent_path_is_valid p =
-  String.length p > 0 && p.[0] = '/'
-  && not (String.contains p ' ')
+  match agent_path_from_string p with Ok _ -> true | Error _ -> false
+
+let agent_path_is_root p = p = agent_path_root
+
+let agent_path_name p =
+  if agent_path_is_root p then agent_path_root_segment
+  else
+    match String.rindex_opt p '/' with
+    | Some i when i + 1 < String.length p ->
+        String.sub p (i + 1) (String.length p - i - 1)
+    | _ -> agent_path_root_segment
+
+let agent_path_join p agent_name =
+  match validate_agent_name agent_name with
+  | Error _ as error -> error
+  | Ok () -> agent_path_from_string (p ^ "/" ^ agent_name)
+
+let validate_relative_agent_reference reference =
+  if
+    String.length reference > 0
+    && reference.[String.length reference - 1] = '/'
+  then Error "relative agent path must not end with `/`"
+  else
+    let rec check = function
+      | [] -> Ok ()
+      | segment :: rest -> (
+          match validate_agent_name segment with
+          | Ok () -> check rest
+          | Error _ as error -> error)
+    in
+    check (String.split_on_char '/' reference)
+
+let agent_path_resolve p reference =
+  if reference = "" then Error "agent path must not be empty"
+  else if reference = agent_path_root then Ok agent_path_root
+  else if reference.[0] = '/' then agent_path_from_string reference
+  else
+    match validate_relative_agent_reference reference with
+    | Error _ as error -> error
+    | Ok () -> agent_path_from_string (p ^ "/" ^ reference)
 
 let agent_path_parent p =
   match String.rindex_opt p '/' with

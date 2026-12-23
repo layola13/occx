@@ -3991,3 +3991,52 @@ Windows host, or unpinned host codec/formatter/pydantic.
 | 323 | preset of model info | drift | 0 | catalog content drift |
 | 324 | image decoding verdict | blocked | 0 | delta=host codec; needs host/live oracle not available in isolation |
 | 325 | idna ryu zstd ts number verdicts | blocked | 0 | delta=version/byte deltas; needs host/live oracle not available in isolation |
+
+## Differential fix round 1 (T2 protocol, 2026-12-24)
+
+Static audit + fixes in protocol lib only; binary-unwired
+verdicts (E1/E2/E3/E7 evidence) stay true-diff until the
+integrator wires the lib into the binary and re-probes.
+Verdict registry: 326 scan entries + 8 new findings = 334;
+consistent 198 / version-drift 16 / true-diff 110 /
+blocked-live 10 (was 172/16/128/10). 20 true-diffs flipped
+to consistent, 8 new findings registered (6 fixed in-round,
+2 remain true: ASCII String.trim at other Rust-trim sites;
+plan renderer plain-? only, numbered ?N needs duplicated
+binds).
+
+Fixed:
+- state SQL bodies (density 114 cluster): push_list_threads_
+  query + push_thread_filters(_with_preview) +
+  push_thread_order_and_limit exact (materialized included
+  ids, descendants CTE, CROSS JOIN arms, indexed interactive
+  source literals, preview/section/project/source/provider/
+  cwd/search/anchor arms, unary-+ order-by-index), list_
+  threads/by_parent/by_relation, find_thread_by_exact_title,
+  list_thread_ids, spawn children/descendants with-status,
+  allocate_thread_recency_at/updated_at (saturating),
+  build_thread_metadata, upsert_thread_with_observed_
+  metadata (+ spawn edge), delete_threads queue/goal/
+  model-session statements wired. Goals/logs/rollout-
+  migration/guardian-feedback SQL audited exact (scan
+  string-presence was a false negative: plan-suffix names,
+  line-continuation formatting).
+- New findings fixed: runtime/model_ids.rs session aliases
+  (lookup/get-or-assign steps/snapshot/initialize/delete +
+  MemoryModelIdStore), audit.rs read-only rows, logs legacy
+  feedback wrapper, memory_versions selection, rfc3339
+  invalid civil dates, allocate overflow wrap.
+- protocol serde: legacy duration default "0s" -> {secs:0,
+  nanos:0} (std Duration), null/absent zero.
+- rollout cursor: stored offset preserved and rendered
+  (Z or +-HH:MM), civil-date validation.
+- agent_path: full AgentPath validation/join/resolve/name
+  with verbatim errors (was starts-with-/ approximation).
+- turn metadata trim: Unicode Pattern_White_Space exact.
+- approved prefixes audited exact (serde_json escape table).
+
+Build: toolchain restored mid-round; dune build -j 2
+occx/lib/protocol/codex_protocol.cma OK (separate build dir,
+main _build locked by another track). occx/bin/main.exe cold
+build in the separate dir exceeded ~8min and was stopped;
+protocol lib sanity is the verified result.

@@ -55,18 +55,63 @@ let eq_num j n =
 let parse_json s =
   match J.of_string_result s with Ok v -> Some v | Error _ -> None
 
-(* Rust str::trim is Unicode Pattern_White_Space; OCaml
-   String.trim is ASCII whitespace. ASCII shape kept;
-   delta registered in the round-19 scan list. *)
-let trim = String.trim
+(* Rust str::trim / trim_start: Unicode Pattern_White_Space
+   (U+0009-U+000D, U+0020, U+0085, U+00A0, U+1680,
+   U+2000-U+200A, U+2028, U+2029, U+202F, U+205F, U+3000).
+   Invalid UTF-8 bytes are not whitespace and stop the trim,
+   matching Rust's char-boundary behaviour on &str inputs. *)
+let pattern_white_space_at s i =
+  let n = String.length s in
+  let byte j = if j < n then Char.code s.[j] else -1 in
+  match byte i with
+  | 0x09 | 0x0A | 0x0B | 0x0C | 0x0D | 0x20 -> Some 1
+  | 0xC2 when byte (i + 1) = 0x85 || byte (i + 1) = 0xA0 -> Some 2
+  | 0xE1 when byte (i + 1) = 0x9A && byte (i + 2) = 0x80 -> Some 3
+  | 0xE2
+    when byte (i + 1) = 0x80
+         && ((byte (i + 2) >= 0x80 && byte (i + 2) <= 0x8A)
+             || byte (i + 2) = 0xA8 || byte (i + 2) = 0xA9
+             || byte (i + 2) = 0xAF) ->
+      Some 3
+  | 0xE2 when byte (i + 1) = 0x81 && byte (i + 2) = 0x9F -> Some 3
+  | 0xE3 when byte (i + 1) = 0x80 && byte (i + 2) = 0x80 -> Some 3
+  | _ -> None
+
 let trim_start s =
   let n = String.length s in
   let i = ref 0 in
-  while !i < n
-        && (match s.[!i] with ' ' | '\t' | '\n' | '\r' | '\012' -> true
-            | _ -> false)
-  do incr i done;
+  let rec loop () =
+    if !i < n then
+      match pattern_white_space_at s !i with
+      | Some len ->
+          i := !i + len;
+          loop ()
+      | None -> ()
+  in
+  loop ();
   String.sub s !i (n - !i)
+
+let trim_end s =
+  let rec last_start i =
+    (* Start of the last UTF-8 sequence at or before i. *)
+    if i <= 0 then 0
+    else if Char.code s.[i] land 0xC0 = 0x80 then last_start (i - 1)
+    else i
+  in
+  let j = ref (String.length s) in
+  let rec loop () =
+    if !j > 0 then
+      let start = last_start (!j - 1) in
+      match pattern_white_space_at s start with
+      | Some len when start + len = !j ->
+          j := start;
+          loop ()
+      | _ -> ()
+  in
+  loop ();
+  String.sub s 0 !j
+
+let trim s = trim_end (trim_start s)
 
 let starts_with s prefix =
   let lp = String.length prefix in

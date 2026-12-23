@@ -100,8 +100,22 @@ let int_sub s off len =
     in
     go off 0
 
-(* RFC3339: YYYY-MM-DDTHH:MM:SS[.frac](Z|+HH:MM|-HH:MM) *)
-let parse_rfc3339 s =
+let valid_civil_datetime y mo d h mi sec =
+  let leap = y mod 4 = 0 && (y mod 100 <> 0 || y mod 400 = 0) in
+  let month_days =
+    match mo with
+    | 1 | 3 | 5 | 7 | 8 | 10 | 12 -> 31
+    | 4 | 6 | 9 | 11 -> 30
+    | 2 -> if leap then 29 else 28
+    | _ -> 0
+  in
+  mo >= 1 && mo <= 12 && d >= 1 && d <= month_days && h <= 23 && mi <= 59
+  && sec <= 59
+
+(* RFC3339: YYYY-MM-DDTHH:MM:SS[.frac](Z|+HH:MM|-HH:MM);
+   returns the instant and the stored offset (time crate
+   OffsetDateTime keeps it; Cursor serialize renders it). *)
+let parse_rfc3339_with_offset s =
   let len = String.length s in
   if len < 20 then None
   else
@@ -111,7 +125,8 @@ let parse_rfc3339 s =
     with
     | Some y, Some mo, Some d, Some h, Some mi, Some sec
       when s.[4] = '-' && s.[7] = '-' && (s.[10] = 'T' || s.[10] = 't')
-           && s.[13] = ':' && s.[16] = ':' ->
+           && s.[13] = ':' && s.[16] = ':'
+           && valid_civil_datetime y mo d h mi sec ->
         let idx = ref 19 in
         let nanos = ref 0 in
         (if !idx < len && s.[!idx] = '.' then begin
@@ -140,7 +155,7 @@ let parse_rfc3339 s =
             && s.[!idx + 3] = ':'
           then
             match (int_sub s (!idx + 1) 2, int_sub s (!idx + 4) 2) with
-            | Some oh, Some om ->
+            | Some oh, Some om when oh <= 23 && om <= 59 ->
                 let v = (oh * 3600) + (om * 60) in
                 Some (if s.[!idx] = '-' then -v else v)
             | _ -> None
@@ -153,9 +168,12 @@ let parse_rfc3339 s =
               Int64.of_int
                 ((days * 86400) + (h * 3600) + (mi * 60) + sec - offset)
             in
-            { ts_secs = secs; ts_nanos = !nanos })
+            ({ ts_secs = secs; ts_nanos = !nanos }, offset))
           offset_secs
     | _ -> None
+
+let parse_rfc3339 s =
+  Option.map fst (parse_rfc3339_with_offset s)
 
 (* Legacy cursor/filename format: [year]-[month]-[day]T[hour]-[minute]-[second], UTC *)
 let parse_legacy_timestamp s =
@@ -167,7 +185,7 @@ let parse_legacy_timestamp s =
     with
     | Some y, Some mo, Some d, Some h, Some mi, Some sec
       when s.[4] = '-' && s.[7] = '-' && s.[10] = 'T' && s.[13] = '-'
-           && s.[16] = '-' ->
+           && s.[16] = '-' && valid_civil_datetime y mo d h mi sec ->
         let days = days_from_civil y mo d in
         Some
           { ts_secs =
@@ -177,11 +195,10 @@ let parse_legacy_timestamp s =
     | _ -> None
 
 (* time crate Rfc3339 formatting: fractional digits in
-   groups of 3, omitted when zero; UTC rendered as Z
-   (modelled: upstream keeps the stored offset, which
-   for parsed cursors round-trips; ours normalizes). *)
-let format_rfc3339 ts =
-  let secs = Int64.to_int ts.ts_secs in
+   groups of 3, omitted when zero; zero offset rendered Z,
+   otherwise the stored +-HH:MM offset. *)
+let format_rfc3339_with_offset ts offset_secs =
+  let secs = Int64.to_int ts.ts_secs + offset_secs in
   let days = if secs >= 0 then secs / 86400 else -((-secs + 86399) / 86400) in
   let rem = secs - (days * 86400) in
   let y, mo, d = civil_from_days days in
@@ -193,8 +210,18 @@ let format_rfc3339 ts =
       Printf.sprintf ".%06d" (ts.ts_nanos / 1_000)
     else Printf.sprintf ".%09d" ts.ts_nanos
   in
-  Printf.sprintf "%04d-%02d-%02dT%02d:%02d:%02d%sZ" y mo d
-    (rem / 3600) (rem mod 3600 / 60) (rem mod 60) frac
+  let offset_text =
+    if offset_secs = 0 then "Z"
+    else
+      let sign = if offset_secs < 0 then '-' else '+' in
+      let magnitude = abs offset_secs in
+      Printf.sprintf "%c%02d:%02d" sign (magnitude / 3600)
+        (magnitude mod 3600 / 60)
+  in
+  Printf.sprintf "%04d-%02d-%02dT%02d:%02d:%02d%s%s" y mo d
+    (rem / 3600) (rem mod 3600 / 60) (rem mod 60) frac offset_text
+
+let format_rfc3339 ts = format_rfc3339_with_offset ts 0
 
 let truncate_to_millis ts =
   { ts with ts_nanos = ts.ts_nanos / 1_000_000 * 1_000_000 }
@@ -205,9 +232,14 @@ type thread_sort_key = Created_at | Updated_at | Recency_at
 type sort_direction = Asc | Desc
 type thread_list_layout = Nested_by_date | Flat
 
-type cursor = { cursor_ts : timestamp; cursor_id : string option }
+type cursor = {
+  cursor_ts : timestamp;
+  cursor_offset_secs : int;
+  cursor_id : string option;
+}
 
-let cursor_with_thread_id ts id = { cursor_ts = ts; cursor_id = Some id }
+let cursor_with_thread_id ts id =
+  { cursor_ts = ts; cursor_offset_secs = 0; cursor_id = Some id }
 
 (* parse_cursor: rsplit_once('|') -- the id is the LAST
    segment; ThreadId parse failure fails the whole token;
@@ -233,18 +265,23 @@ let parse_cursor token =
   if not id_ok then None
   else
     match
-      match parse_rfc3339 timestamp_str with
+      match parse_rfc3339_with_offset timestamp_str with
       | Some _ as v -> v
-      | None -> parse_legacy_timestamp timestamp_str
+      | None ->
+          Option.map
+            (fun ts -> (ts, 0))
+            (parse_legacy_timestamp timestamp_str)
     with
     | None -> None
-    | Some ts -> Some { cursor_ts = ts; cursor_id = id }
+    | Some (ts, offset_secs) ->
+        Some
+          { cursor_ts = ts; cursor_offset_secs = offset_secs;
+            cursor_id = id }
 
 (* Cursor Serialize: "{rfc3339}|{id}" or bare timestamp *)
 let cursor_to_string c =
-  match c.cursor_id with
-  | Some id -> format_rfc3339 c.cursor_ts ^ "|" ^ id
-  | None -> format_rfc3339 c.cursor_ts
+  let ts = format_rfc3339_with_offset c.cursor_ts c.cursor_offset_secs in
+  match c.cursor_id with Some id -> ts ^ "|" ^ id | None -> ts
 
 let cursor_of_json = function
   | J.String s -> parse_cursor s
@@ -259,7 +296,7 @@ let cursor_of_anchor nanos id =
       timestamp_epoch
     else { ts_secs = secs; ts_nanos = Int64.to_int rem }
   in
-  { cursor_ts = ts; cursor_id = id }
+  { cursor_ts = ts; cursor_offset_secs = 0; cursor_id = id }
 
 (* AnchorState::should_skip: descending scan; skip until
    strictly past the anchor (ts,id); a legacy cursor
