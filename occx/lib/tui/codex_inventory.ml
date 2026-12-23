@@ -90,7 +90,7 @@ let entries = [
   { path = "src/app/agent_center/rows.rs"; occx_module = "codex_app_event_thread_session"; status = "surface" };
   { path = "src/app/agent_center_tests.rs"; occx_module = "-"; status = "test" };
   { path = "src/app/agent_message_consolidation.rs"; occx_module = "codex_app_agent_status_message"; status = "surface" };
-  { path = "src/app/agent_navigation.rs"; occx_module = "codex_app_event_thread_session"; status = "surface" };
+  { path = "src/app/agent_navigation.rs"; occx_module = "codex_app_agent_navigation_workspace"; status = "surface" };
   { path = "src/app/agent_picker.rs"; occx_module = "codex_analytics_agent_panels"; status = "surface" };
   { path = "src/app/agent_status_feed.rs"; occx_module = "codex_app_agent_status_message"; status = "surface" };
   { path = "src/app/agent_status_feed_tests.rs"; occx_module = "-"; status = "test" };
@@ -125,7 +125,7 @@ let entries = [
   { path = "src/app/backend_events.rs"; occx_module = "codex_analytics_agent_panels"; status = "surface" };
   { path = "src/app/backend_preferences.rs"; occx_module = "codex_app_account_activity"; status = "surface" };
   { path = "src/app/backend_registry.rs"; occx_module = "codex_analytics_agent_panels"; status = "surface" };
-  { path = "src/app/backend_selection.rs"; occx_module = "codex_app_event_thread_session"; status = "surface" };
+  { path = "src/app/backend_selection.rs"; occx_module = "codex_app_backend_selection_switch"; status = "surface" };
   { path = "src/app/backend_sessions.rs"; occx_module = "codex_analytics_agent_panels"; status = "surface" };
   { path = "src/app/backend_threads.rs"; occx_module = "codex_app_event_thread_session"; status = "surface" };
   { path = "src/app/background_requests.rs"; occx_module = "codex_app_event_thread_session"; status = "surface" };
@@ -141,13 +141,13 @@ let entries = [
   { path = "src/app/cloud_task_reads_tests.rs"; occx_module = "-"; status = "test" };
   { path = "src/app/composer_hints.rs"; occx_module = "codex_app_account_activity"; status = "surface" };
   { path = "src/app/composer_hints_tests.rs"; occx_module = "-"; status = "test" };
-  { path = "src/app/config_panel.rs"; occx_module = "codex_analytics_agent_panels"; status = "surface" };
+  { path = "src/app/config_panel.rs"; occx_module = "codex_app_config_panel_preferences"; status = "surface" };
   { path = "src/app/config_panel_tests.rs"; occx_module = "-"; status = "test" };
   { path = "src/app/config_persistence.rs"; occx_module = "codex_app_event_thread_session"; status = "surface" };
   { path = "src/app/config_toggles.rs"; occx_module = "codex_app_config_feedback"; status = "surface" };
   { path = "src/app/connector_mentions.rs"; occx_module = "codex_app_state"; status = "surface" };
   { path = "src/app/connector_mentions_tests.rs"; occx_module = "-"; status = "test" };
-  { path = "src/app/conversation_workspace.rs"; occx_module = "codex_app_event_thread_session"; status = "surface" };
+  { path = "src/app/conversation_workspace.rs"; occx_module = "codex_app_agent_navigation_workspace"; status = "surface" };
   { path = "src/app/daemon_menu.rs"; occx_module = "codex_app_state"; status = "surface" };
   { path = "src/app/daemon_menu_tests.rs"; occx_module = "-"; status = "test" };
   { path = "src/app/daybreak.rs"; occx_module = "codex_app_state"; status = "surface" };

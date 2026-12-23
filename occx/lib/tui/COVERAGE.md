@@ -2855,3 +2855,137 @@ agent status/consolidation; 164 rename aliases; 165
 STANDING filename-norm scan (every round); 166-169
 goldens/registry disjointness.  (Full upstream/occx/
 method/PTY-size+keys/deviation per entry in module.)
+
+## Navigation/workspace/backend/config (round 23)
+
+Transcription + registration only (hard rule until
+2026-12-24 07:36 CST; no network/login/debug/pty/
+differential). Only `occx/lib/tui/`; no commit/push.
+Build sanity: `TMPDIR=~/.cache/tmp dune build -j 2
+--build-dir ~/.cache/occx-tui-navigation occx/lib/tui`
+passes clean. Inventory: 4 upstream app files remapped
+(agent_navigation, conversation_workspace,
+config_panel, backend_selection; status surface
+unchanged). Result: 6 new modules, 1,938 lines;
+lib/tui 155 .ml, 96,964 lines incl selftest.
+Cap review: app_agent_navigation_workspace 657 (max),
+app_backend_selection_switch 486,
+app_config_panel_preferences 283,
+diff_scan_navigation_backend_config 226,
+goldens_navigation_backend_config 170,
+integrator_navigation_stage 116 -- all <= 2000;
+stock over-cap untouched. Filename-norm standing
+scan rechecked: no digit/round/index/longtail/misc/
+depth/corners/live/areas/body/wiring/steps filename.
+
+New modules:
+- codex_app_agent_navigation_workspace (657):
+  agent_navigation.rs + conversation_workspace.rs +
+  multi_agents naming/shortcuts slice. Spawn-order
+  state (threads/order/stopped/parent-owned/excluded/
+  pending approvals/refresh), begin_visit/refresh
+  coalesce+stale finish, upsert path/running carry,
+  activity no-revive, mark running/stopped/closed,
+  remove/clear, visible/path-backed/pending threads,
+  visibility hidden tracking, adjacent wrap-skip,
+  active label + picker subtitle; workspace split
+  (CENTER 36, GUTTER 2, MIN_CHAT 48, MIN_SPLIT 86,
+  center clamp 24..), draft command center, divider
+  area, hide-sidebars gate, areas/chat-area fallback,
+  key dispatch order (voice, focus, hide, view),
+  view-key ctrl-c/select/complete, mouse press-owner,
+  paint center plan.
+- codex_app_config_panel_preferences (283):
+  config_panel.rs. Local-settings cwd (remote launch
+  dir), prefer_search_mcp carry-over, raw-reasoning
+  opt-out guard, reasoning summary (5s, offline/
+  unsupported/timeout wording, batch-write-then-read,
+  launch-layer projection, overridden/cached/saved
+  notices, error clear+fallback), preference save
+  order + failure notices, adoption effects
+  (notifications clear, status colors, condition
+  push), effective matrix per preference kind,
+  save notice/refresh plan, notification test
+  (5s, wrapping generation, stale no-op, focused
+  notice, panel/info fallback).
+- codex_app_backend_selection_switch (486):
+  backend_selection.rs. Blank-release readiness/
+  queue/guards/discard clears, host-project remember,
+  host/cloud preference lookups, blank-editor/draft,
+  switch gates in order, responsive-cloud/carry-draft/
+  fresh payload plans, clipboard handoff, bootstrap
+  environment, trust failure, cloud start, claim/
+  handoff, adopt presentation, staged settings move,
+  draft restore, replaced-blank discard, default
+  host/cloud-environment edit paths + mirror/prune,
+  wrapper finish-failed, claim/accept, switch-context
+  effect order + staging/bind-pending, bind-account
+  statusline policy, inventory-refresh cancel, resume
+  gates/warm-root/bootstrap-cancel/docked selection.
+- codex_goldens_navigation_backend_config (170):
+  30 deciding cases, 6 recomputed pins, upstream
+  test counts (agent_navigation 6 inline,
+  config_panel_tests 44 fns by grep).
+- codex_diff_scan_navigation_backend_config (226):
+  25 NEW scan entries (170-194 cumulative, incl.
+  standing filename-norm entry), PTY size/keys named
+  per TUI entry, validators disjoint from prior 169.
+- codex_integrator_navigation_stage (116): cumulative
+  aliases (+6) validated as data, stage 23
+  Tui_navigation_workspace_backend_config_scan,
+  effect notes, scan/golden aggregation, checklist
+  (6 done tui-side / 2 awaiting integrator /
+  3 post-hard-rule).
+
+照抄登记 (copied 1:1, masking later per user rule):
+picker naming (Main [default]/Agent), alt+Left/Right
+subtitle + no-agents wording, workspace widths
+36/2/48/86/24, config-panel notices (overridden/
+cached/new chats/new composers/could-not-save/reload),
+reasoning-summary key + offline/unsupported/timeout
+wording, notification-test title/wording + 5s,
+backend unavailable/voice/settings/prepare/defaults/
+start/open/save-default wording + warn strings,
+default host/cloud-environment edit paths, upstream
+test counts. No credential values in this round's
+sources.
+
+ococ reuse (header-named, no dune dep per CONTRACT
+section 6): mini/mini_live loop+footer+scrollback,
+tui_notty paint/events/mouse/notifications, tui_input
+editor/draft/selection, tui_dialog picker,
+permission.ml hybrid Once/Always/Reject shape,
+tui_util width/grapheme. ococ has no spawn-order
+agent picker, docked Command Center, config-panel
+preference adoption, multi-backend registry, cloud
+switch handoff, or blank-session release; new-written
+codex surface. Estimate: 0 lines moved. Registered
+approximations: ThreadId/BackendId/Uuid strings,
+Rect tuples, key/mouse tags, async app-server/config/
+cloud calls as decision plans, settings injected,
+Style tags, error formatting injected.
+
+Remaining long tail: captures behind deciding cases/
+scan entries (post-hard-rule), integrator root edits
+(aliases/stage/grapheme retarget in
+integrator_navigation_stage), daemon/app-server/other
+app orchestration bodies beyond sidebar + account/
+config/agent + navigation/workspace/backend/config
+slices (agents_overview*, backend_registry/sessions/
+threads/events, cloud_*, config_persistence,
+background_requests and peers; other tracks / later
+rounds), selftest, login/dialogue -- deferred.
+
+## Differential scan registry additions (round 23, registered not executed)
+
+Method/deviations as registry. 25 new (170-194), in
+codex_diff_scan_navigation_backend_config: 170-172
+agent navigation order/refresh/adjacent; 173-177
+workspace split/key/view-key/mouse/draft; 178-182
+config cwd/summary/save/effective/notification test;
+183-191 blank release/discard, switch gates, carry
+draft, fresh trust, adopt/restore, defaults, switch
+context, resume; 192 aliases; 193 STANDING
+filename-norm scan; 194 goldens/disjointness.
+(Full upstream/occx/method/PTY-size+keys/deviation
+per entry in module.)

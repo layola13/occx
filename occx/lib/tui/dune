@@ -149,7 +149,13 @@
   codex_app_agent_status_message
   codex_goldens_app_orchestration
   codex_diff_scan_app_orchestration
-  codex_integrator_app_stage))
+  codex_integrator_app_stage
+  codex_app_agent_navigation_workspace
+  codex_app_config_panel_preferences
+  codex_app_backend_selection_switch
+  codex_goldens_navigation_backend_config
+  codex_diff_scan_navigation_backend_config
+  codex_integrator_navigation_stage))
 
 (executable
  (name codex_tui_selftest)
