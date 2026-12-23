@@ -781,7 +781,8 @@ let form_field_active (field : Auth_login.form_field) answer =
                     | Some a, Some b -> a = b
                     | _ -> actual = want)
                 | _ -> false)
-            | _ -> Json.equal value expected
+            | Json.String _ | Json.Bool _ -> Json.equal value expected
+            | _ -> false (* form.rs: other shapes never match *)
           in
           if op = "eq" then matches else not matches)
     field.when_
