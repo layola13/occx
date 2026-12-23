@@ -841,6 +841,7 @@ let execute ~authorize ~cwd ?session_id ?(extra_env = []) ?shell
     ?(codemode_timeout = false) ?(wait = false)
     ?max_lines ?max_bytes
     ?(on_interrupted = fun _ -> ())
+    ?(on_started = fun _ -> ())
     ?(cancelled = fun () -> false) (input : input) =
   if subagent_join && automation && persistent then
     Error persistent_automation_error
@@ -1097,6 +1098,11 @@ let execute ~authorize ~cwd ?session_id ?(extra_env = []) ?shell
           | None -> ()
         in
         if not automation then register_shell_job ~backgrounded:background;
+        (* shell.ts: context.progress({shellID}) at spawn, so the
+           running part carries the ID ShellDisplay polls
+           shell.output with; without it the transcript cannot
+           show live output until the call settles. *)
+        (try on_started shell_id with _ -> ());
         let background_result timed_out =
           (* Moving to the background flips the job registered at
              spawn (assigning its notification id + durable row);

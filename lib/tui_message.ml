@@ -7539,6 +7539,243 @@ let detail_value_lines ~color ~theme ~width value =
          |> mapi_tail (fun i line ->
                 if i = 0 then String.make indent ' ' ^ line else line))
 
+(* ShellDisplay live output (routes/session/index.tsx): while a
+   shell is in the running store, shell.output is polled every
+   1s with an incremental cursor and the accumulated text is
+   tail-capped at SHELL_DISPLAY_LIMIT (1MiB), prefixing
+   "[earlier output omitted]" once capped.  A background call
+   (completed part, metadata status still running) does not
+   poll while collapsed; expanding polls immediately and then
+   every 1s.  When the shell leaves the running store the
+   output drains once so the final lines land.  Here the job
+   registry is in-process and the output streams to job.path,
+   so the poll is an incremental file read at the cursor.
+
+   The cache is keyed by shell ID (the original component state
+   is per part; two parts sharing an ID share the output).
+   [lines] counts newlines in the retained text so a collapsed
+   preview can slice only the tail bytes yet still label the
+   true "(N earlier lines)" count. *)
+let shell_display_limit = 1024 * 1024
+
+type shell_live = {
+  mutable live_path : string;
+  mutable live_cursor : int;
+  mutable live_text : string;
+  mutable live_lines : int;
+  mutable live_truncated : bool;
+  mutable live_last_poll : float;
+  mutable live_was_running : bool;
+  mutable live_polled : bool;
+  mutable live_expanded : bool;
+}
+
+let shell_live_cache : (string, shell_live) Hashtbl.t = Hashtbl.create 16
+
+let count_newlines s =
+  let n = ref 0 in
+  String.iter (fun c -> if c = '\n' then incr n) s;
+  !n
+
+(* Lines in the JS-trimmed text, which is what the collapse
+   counts: trailing/leading blank lines do not add lines. *)
+let trimmed_line_count s =
+  let len = String.length s in
+  let lo = ref 0 in
+  while !lo < len && (s.[!lo] = ' ' || s.[!lo] = '\t' || s.[!lo] = '\r' || s.[!lo] = '\n') do
+    incr lo
+  done;
+  let hi = ref len in
+  while
+    !hi > !lo
+    && (s.[!hi - 1] = ' ' || s.[!hi - 1] = '\t' || s.[!hi - 1] = '\r'
+        || s.[!hi - 1] = '\n')
+  do
+    decr hi
+  done;
+  if !hi <= !lo then 0
+  else count_newlines (String.sub s !lo (!hi - !lo)) + 1
+
+(* Drop a partial UTF-8 sequence at the cut, like TextBoundary.tail *)
+let utf8_tail s limit =
+  let len = String.length s in
+  if len <= limit then s
+  else
+    let start = ref (len - limit) in
+    while
+      !start < len
+      && Char.code s.[!start] >= 0x80
+      && Char.code s.[!start] < 0xc0
+    do
+      incr start
+    done;
+    String.sub s !start (len - !start)
+
+let shell_live_poll entry path =
+  entry.live_last_poll <- Unix.gettimeofday ();
+  entry.live_polled <- true;
+  try
+    let fd = Unix.openfile path [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 in
+    Fun.protect
+      ~finally:(fun () -> Unix.close fd)
+      (fun () ->
+        let size = (Unix.fstat fd).Unix.st_size in
+        if entry.live_path <> path || size < entry.live_cursor then begin
+          (* a reused ID / replaced file starts over *)
+          entry.live_path <- path;
+          entry.live_cursor <- 0;
+          entry.live_text <- "";
+          entry.live_lines <- 0;
+          entry.live_truncated <- false
+        end;
+        if size > entry.live_cursor then begin
+          (* first read of an already-huge output (or a burst
+             bigger than the cap) seeks to the tail instead of
+             replaying megabytes the cap would drop anyway *)
+          let start =
+            if size - entry.live_cursor > shell_display_limit then begin
+              entry.live_truncated <- true;
+              size - shell_display_limit
+            end
+            else entry.live_cursor
+          in
+          let want = size - start in
+          ignore (Unix.lseek fd start Unix.SEEK_SET);
+          let buffer = Bytes.create want in
+          let rec fill offset =
+            if offset < want then
+              let read = Unix.read fd buffer offset (want - offset) in
+              if read > 0 then fill (offset + read) else offset
+            else offset
+          in
+          let length = fill 0 in
+          if length > 0 then begin
+            let chunk = Bytes.sub_string buffer 0 length in
+            let next = entry.live_text ^ chunk in
+            let kept = utf8_tail next shell_display_limit in
+            if String.length kept < String.length next then
+              entry.live_truncated <- true;
+            entry.live_text <- kept;
+            entry.live_lines <- trimmed_line_count kept;
+            entry.live_cursor <- start + length
+          end
+        end)
+  with Unix.Unix_error _ -> ()
+
+(* Returns (job_running, output, earlier_lines): [output] is
+   [None] when the caller should fall back to the part's stored
+   output (no live job, or a collapsed background call, which
+   the original does not poll and paints empty).  A collapsed
+   preview returns only the tail slice; [earlier_lines] is how
+   many retained lines precede the slice, for the label. *)
+let shell_live_output ~shell_id ~background ~expanded =
+  match Background_jobs.find_any shell_id with
+  | Some job
+    when job.Background_jobs.kind = Background_jobs.Shell
+         && not job.Background_jobs.quiet_cancelled -> (
+      let running = job.Background_jobs.status = Background_jobs.Running in
+      match job.Background_jobs.path with
+      | None -> (running, None, 0)
+      | Some path ->
+          let entry =
+            match Hashtbl.find_opt shell_live_cache shell_id with
+            | Some entry -> entry
+            | None ->
+                let entry =
+                  {
+                    live_path = path;
+                    live_cursor = 0;
+                    live_text = "";
+                    live_lines = 0;
+                    live_truncated = false;
+                    live_last_poll = 0.;
+                    live_was_running = false;
+                    live_polled = false;
+                    live_expanded = false;
+                  }
+                in
+                (* bounded: finished shells' entries are only a
+                   drain cache; a long session must not grow it
+                   without limit *)
+                if Hashtbl.length shell_live_cache >= 64 then
+                  Hashtbl.clear shell_live_cache;
+                Hashtbl.replace shell_live_cache shell_id entry;
+                entry
+          in
+          let just_expanded = expanded && not entry.live_expanded in
+          entry.live_expanded <- expanded;
+          if background && not expanded then begin
+            entry.live_was_running <- running;
+            (running, None, 0)
+          end
+          else begin
+            let now = Unix.gettimeofday () in
+            let drain = entry.live_was_running && not running in
+            if
+              (not entry.live_polled) || just_expanded || drain
+              || (running && now -. entry.live_last_poll >= 1.0)
+            then shell_live_poll entry path;
+            entry.live_was_running <- running;
+            let text =
+              if entry.live_truncated then
+                "[earlier output omitted]\n" ^ entry.live_text
+              else entry.live_text
+            in
+            if expanded then (running, Some text, 0)
+            else
+              (* collapsed: slice the last ~16 lines / 16KiB;
+                 collapse_shell_output only keeps the tail, and
+                 [earlier] restores the label count *)
+              let len = String.length text in
+              let start = ref len in
+              let newlines = ref 0 in
+              while
+                !start > 0 && len - !start < 16384 && !newlines < 16
+              do
+                decr start;
+                if text.[!start] = '\n' then incr newlines
+              done;
+              if !start = 0 then (running, Some text, 0)
+              else
+                let slice = String.sub text !start (len - !start) in
+                let total_lines =
+                  entry.live_lines
+                  + if entry.live_truncated then 1 else 0
+                in
+                let earlier =
+                  max 0 (total_lines - trimmed_line_count slice)
+                in
+                (running, Some slice, earlier)
+          end)
+  | _ -> (false, None, 0)
+
+(* Restore the true earlier-line count in a collapsed live
+   preview's "(N earlier lines)" label (the preview sliced the
+   tail before collapsing). *)
+let fix_earlier_label earlier collapsed =
+  if earlier <= 0 then collapsed
+  else
+    match
+      ( String.length collapsed > 2 && collapsed.[0] = '(',
+        String.index_opt collapsed ' ' )
+    with
+    | true, Some space -> (
+        match int_of_string_opt (String.sub collapsed 1 (space - 1)) with
+        | Some count ->
+            Printf.sprintf "(%d%s" (count + earlier)
+              (String.sub collapsed space
+                 (String.length collapsed - space))
+        | None -> collapsed)
+    | _ -> collapsed
+
+let shell_job_running shell_id =
+  match Background_jobs.find_any shell_id with
+  | Some job ->
+      job.Background_jobs.kind = Background_jobs.Shell
+      && job.Background_jobs.status = Background_jobs.Running
+      && not job.Background_jobs.quiet_cancelled
+  | None -> false
+
 let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
     ?(animations = not (Gc_policy.minimal_ui ())) ?(frame = 0) ?(error_expanded = false)
     ?(diff_view = Auto) ?(diff_wrap = Wrap_word)
@@ -7639,7 +7876,29 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
            let shell_expanded =
              List.mem (tool_shell_key part_id) expanded_keys
            in
-           let running = status = "running" in
+           (* ShellDisplay: background = completed part whose
+              metadata status is still running; isRunning =
+              part running or the shell still in the running
+              store (backgroundRunning), so a backgrounded call
+              keeps its spinner (and no "$" prefix) after the
+              turn ends, until the shell itself exits. *)
+           let background =
+             status = "completed"
+             && json_string metadata "status" = Some "running"
+           in
+           let shell_id =
+             match json_string metadata "shellID" with
+             | Some shell_id when shell_id <> "" -> Some shell_id
+             | _ -> None
+           in
+           let live_running, live_output, live_earlier =
+             match shell_id with
+             | Some shell_id when status = "running" || background ->
+                 shell_live_output ~shell_id ~background
+                   ~expanded:shell_expanded
+             | _ -> (false, None, 0)
+           in
+           let running = status = "running" || live_running in
            let stopped =
              match error_message with
              | Some message
@@ -7680,15 +7939,12 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
               (an empty one is falsy in the original) the
               printed output shows as usual. *)
            let shown_output =
-             if
-               status = "completed"
-               && json_string metadata "status" = Some "running"
-               && (match json_string metadata "shellID" with
-                   | Some shell_id -> shell_id <> ""
-                   | None -> false)
-               && not shell_expanded
-             then ""
-             else shown_output
+             match live_output with
+             | Some live -> live
+             | None ->
+                 if background && shell_id <> None && not shell_expanded
+                 then ""
+                 else shown_output
            in
            let body =
              match command with
@@ -7728,6 +7984,10 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                    else
                      Tui_util.collapse_shell_output shown out 10 max_chars
                  in
+                 let collapsed_output =
+                   if shell_expanded then collapsed_output
+                   else fix_earlier_label live_earlier collapsed_output
+                 in
                  let command_lines =
                    (if shell_expanded then
                       wrap (max 1 (width - if running then 7 else 5))
@@ -7756,10 +8016,7 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                  append_tail command_lines output_lines
            in
            let body =
-             if
-               status = "completed"
-               && json_string metadata "status" = Some "running"
-             then
+             if background then
                (* StatusBadge raised: " Background " *)
                append_tail body
                  [
@@ -9337,10 +9594,20 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
       (* SessionSkillMessage: InlineToolRow icon ->, muted *)
       inline_tool_row ~color ~theme ~width ~icon:"\xe2\x86\x92" ~pending:"Skill"
         ~complete:true ("Skill " ^ name)
-  | Message.Shell { base; command; status; exit; output; _ } ->
+  | Message.Shell { base; command; status; exit; output; shellID; _ } ->
       (* ShellMessage -> ShellDisplay: command block, output
-         collapsed, status error line *)
-      let running = status = "running" in
+         collapsed, status error line; while running the output
+         polls live by shell ID like the tool part *)
+      let shell_expanded =
+        List.mem ("shellmsg " ^ base.id) expanded_groups
+      in
+      let live_running, live_output, live_earlier =
+        if status = "running" && shellID <> "" then
+          shell_live_output ~shell_id:shellID ~background:false
+            ~expanded:shell_expanded
+        else (false, None, 0)
+      in
+      let running = status = "running" || live_running in
       let error =
         if status = "killed" then Some (I18n.tr "Command cancelled")
         else if status = "timeout" then Some "Command timed out"
@@ -9359,19 +9626,24 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
       let out =
         normalize_line_endings
           (Tui_util.strip_ansi
-             (js_trim (match output with Some o -> o.output | None -> "")))
+             (js_trim
+                (match live_output with
+                 | Some live -> live
+                 | None -> (
+                     match output with Some o -> o.output | None -> ""))))
       in
       (* ShellMessage -> ShellDisplay: always expandable (it
          carries a shell ID); clicking toggles the full
          command/output, word-wrapped, like the shell tool *)
-      let shell_expanded =
-        List.mem ("shellmsg " ^ base.id) expanded_groups
-      in
       let collapsed_input, collapsed_output, _overflow =
         if shell_expanded then (shown, out, false)
         else
           Tui_util.collapse_shell_output shown out 10
             (10 * max 20 (width - 8 - if running then 2 else 0))
+      in
+      let collapsed_output =
+        if shell_expanded then collapsed_output
+        else fix_earlier_label live_earlier collapsed_output
       in
       let command_lines =
         if writing then
@@ -11823,7 +12095,18 @@ let message_static = function
         (function
           | Message.Tool { state; _ } -> (
               match state with
-              | Message.Completed _ | Message.Error _ -> true
+              | Message.Completed { metadata; _ } -> (
+                  (* a background shell call keeps spinning and
+                     streaming output after its part completed;
+                     caching its lines froze both at turn end *)
+                  let metadata = Option.value metadata ~default:[] in
+                  if json_string metadata "status" = Some "running" then
+                    match json_string metadata "shellID" with
+                    | Some shell_id when shell_id <> "" ->
+                        not (shell_job_running shell_id)
+                    | _ -> true
+                  else true)
+              | Message.Error _ -> true
               | Message.Streaming _ | Message.Running _ -> false)
           | Message.Reasoning { time_completed = tc; _ } ->
               tc <> None || time_completed <> None

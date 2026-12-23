@@ -225,6 +225,27 @@ let find session_id id =
   List.iter refresh mine;
   List.find_opt (fun j -> j.id = id) mine
 
+(* Cheap running-shell probe for the TUI animation loop: no
+   refresh (the watch thread / foreground waiter settles the
+   status), so calling it every tick cannot reap or block. *)
+let has_running_shell session_id =
+  with_lock (fun () ->
+      List.exists
+        (fun j ->
+          j.session_id = session_id && j.kind = Shell
+          && j.status = Running && not j.quiet_cancelled)
+        !jobs)
+
+(* ShellDisplay's data.shell.get(id): the shell store is global,
+   not session-scoped, so a part rendered in a parent/split view
+   still finds its running shell.  Refresh only that job. *)
+let find_any id =
+  let job =
+    with_lock (fun () -> List.find_opt (fun j -> j.id = id) !jobs)
+  in
+  Option.iter refresh job;
+  job
+
 (* Job.cancel quiet (243b76b9): a quiet cancel settles the job
    with no background-result notice and drops it from job.list /
    pending claims; a non-quiet cancel leaves quiet_cancelled

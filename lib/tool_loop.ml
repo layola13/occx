@@ -1420,6 +1420,12 @@ let execute_shell context call input =
                     limits)
                ~on_interrupted:(fun metadata ->
                  interrupted_metadata := Some metadata)
+               ~on_started:(fun shell_id ->
+                 match context.progress with
+                 | Some progress ->
+                     progress ~id:call.id
+                       [ ("shellID", Message.String shell_id) ]
+                 | None -> ())
                ~cancelled:(fun () ->
                  Provider_transport.interrupted ()
                  || Session_execution.is_interrupted context.session_id)
