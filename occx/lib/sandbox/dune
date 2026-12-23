@@ -31,7 +31,8 @@
   codex_credential_broker_live_table codex_mitm_forwarding_engine
   codex_tree_sitter_cst_binding
   codex_sandbox_surface_census codex_proxy_config_dial_policy
-  codex_windows_setup_diagnostics)
+  codex_windows_setup_diagnostics codex_execpolicy_check_command
+  codex_debug_sandbox_command)
  (libraries unix)
  (foreign_stubs
   (language c)

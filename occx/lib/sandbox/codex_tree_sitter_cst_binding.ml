@@ -1,7 +1,13 @@
 (* Tree-sitter CST binding semantics (sandbox side).
-   Transcription only: no grammar is compiled and no parser.c
-   table is extracted here; this module is the executable
-   binding contract the C grammar plugs into -- Parser lifecycle,
+   The grammar is compiled as the OCaml recursive-descent parsers
+   at the end of this module (bash_grammar_parse /
+   powershell_grammar_parse): they project the same CST node
+   kinds, byte ranges, named/anonymous children and fields the
+   upstream consumers read, with ERROR nodes fail-closed on
+   syntax the subset cannot shape. No parser.c table is
+   extracted; full-grammar error-recovery tree shapes outside
+   the consumer subset are registered in VERDICT.md. Parser
+   lifecycle,
    Tree/Node/Cursor surface, byte ranges, named/anonymous
    children, fields, ERROR/missing-node fail-closed rule, and
    the two upstream consumers' walks over that surface.
@@ -420,6 +426,860 @@ let try_parse_powershell_commands ~grammar ~lower_command_text script =
   match lower_with_tree_sitter ~grammar ~lower_command_text script with
   | Ok commands -> Some commands
   | Error _ -> None
+(* ---- compiled grammars (tree-sitter-bash / tree-sitter-powershell
+   CST projection, consumer subset) ----
+
+   Recursive-descent equivalents of the two grammars for the
+   shapes the upstream consumers read: literal word-only command
+   sequences, literal-command extraction, and the PowerShell
+   allowlist/coverage walk. Dynamic constructs (expansions,
+   substitutions, redirects, assignments, variables, script
+   blocks) produce their upstream node kinds, which the
+   allowlists reject / literal extraction omits; syntax outside
+   the subset produces ERROR nodes, fail-closed exactly as
+   has_error requires. Byte ranges are source offsets. *)
+
+type grammar_cursor = { g_source : string; g_pos : int ref }
+
+let g_peek cur =
+  if !(cur.g_pos) < String.length cur.g_source then
+    Some cur.g_source.[!(cur.g_pos)]
+  else None
+
+let g_starts cur text =
+  let n = String.length text in
+  !(cur.g_pos) + n <= String.length cur.g_source
+  && String.sub cur.g_source !(cur.g_pos) n = text
+
+let g_node kind start_byte end_byte children =
+  make_node ~kind ~start_byte ~end_byte ~children ()
+
+let g_anon kind start_byte end_byte =
+  make_node ~kind ~named:false ~start_byte ~end_byte ()
+
+let g_error cur start_byte =
+  g_node "ERROR" start_byte !(cur.g_pos) []
+
+let g_skip_inline_space cur =
+  while
+    match g_peek cur with Some (' ' | '\t' | '\r') -> true | _ -> false
+  do
+    incr cur.g_pos
+  done
+
+(* ---- bash grammar ---- *)
+
+let bash_is_word_char c =
+  not
+    (List.mem c
+       [ ' '; '\t'; '\n'; '\r'; '|'; '&'; ';'; '('; ')'; '<'; '>' ])
+
+let bash_is_name_start c =
+  (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c = '_'
+
+let bash_is_name_char c =
+  bash_is_name_start c || (c >= '0' && c <= '9')
+
+let rec bash_parse_program cur terminators =
+  let start = !(cur.g_pos) in
+  let children = ref [] in
+  let rec loop () =
+    g_skip_inline_space cur;
+    match g_peek cur with
+    | None -> ()
+    | Some c when List.mem c terminators -> ()
+    | Some (('\n' | ';' | '&') as c) ->
+        let at = !(cur.g_pos) in
+        incr cur.g_pos;
+        (* && is a list operator, handled inside a statement; a
+           bare & here is the background terminator. *)
+        children :=
+          g_anon (String.make 1 c) at !(cur.g_pos) :: !children;
+        loop ()
+    | Some _ ->
+        let before = !(cur.g_pos) in
+        let statement = bash_parse_list cur terminators in
+        if !(cur.g_pos) = before then incr cur.g_pos;
+        children := statement :: !children;
+        loop ()
+  in
+  loop ();
+  g_node "program" start !(cur.g_pos) (List.rev !children)
+
+and bash_parse_list cur terminators =
+  let start = !(cur.g_pos) in
+  let first = bash_parse_pipeline cur terminators in
+  let children = ref [ first ] in
+  let rec loop () =
+    let save = !(cur.g_pos) in
+    g_skip_inline_space cur;
+    if g_starts cur "&&" || g_starts cur "||" then begin
+      let op = String.sub cur.g_source !(cur.g_pos) 2 in
+      let at = !(cur.g_pos) in
+      cur.g_pos := !(cur.g_pos) + 2;
+      g_skip_inline_space cur;
+      (match g_peek cur with Some '\n' -> incr cur.g_pos | _ -> ());
+      children := g_anon op at (at + 2) :: !children;
+      children := bash_parse_pipeline cur terminators :: !children;
+      loop ()
+    end
+    else cur.g_pos := save
+  in
+  loop ();
+  match List.rev !children with
+  | [ single ] -> single
+  | many -> g_node "list" start !(cur.g_pos) many
+
+and bash_parse_pipeline cur terminators =
+  let start = !(cur.g_pos) in
+  let first = bash_parse_command cur terminators in
+  let children = ref [ first ] in
+  let rec loop () =
+    let save = !(cur.g_pos) in
+    g_skip_inline_space cur;
+    if g_starts cur "|" && not (g_starts cur "||") then begin
+      let at = !(cur.g_pos) in
+      incr cur.g_pos;
+      g_skip_inline_space cur;
+      (match g_peek cur with Some '\n' -> incr cur.g_pos | _ -> ());
+      children := g_anon "|" at (at + 1) :: !children;
+      children := bash_parse_command cur terminators :: !children;
+      loop ()
+    end
+    else cur.g_pos := save
+  in
+  loop ();
+  match List.rev !children with
+  | [ single ] -> single
+  | many -> g_node "pipeline" start !(cur.g_pos) many
+
+and bash_at_statement_end cur terminators =
+  match g_peek cur with
+  | None -> true
+  | Some c ->
+      List.mem c terminators
+      || List.mem c [ '\n'; ';'; '|'; '&'; ')'; '}' ]
+
+and bash_parse_command cur terminators =
+  let start = !(cur.g_pos) in
+  (* Compound keywords and test brackets are outside the literal
+     subset: one ERROR node for the statement, fail-closed. *)
+  let keyword =
+    List.find_opt
+      (fun kw ->
+        g_starts cur kw
+        &&
+        let after = !(cur.g_pos) + String.length kw in
+        after >= String.length cur.g_source
+        || List.mem cur.g_source.[after] [ ' '; '\t'; '\n'; ';'; '(' ])
+      [ "if"; "for"; "while"; "until"; "case"; "function"; "select";
+        "time"; "[["; "!" ]
+  in
+  match keyword with
+  | Some _ ->
+      while not (bash_at_statement_end cur terminators) do
+        incr cur.g_pos
+      done;
+      g_error cur start
+  | None -> (
+      match g_peek cur with
+      | Some '(' ->
+          incr cur.g_pos;
+          let inner = bash_parse_program cur [ ')' ] in
+          (match g_peek cur with
+           | Some ')' -> incr cur.g_pos
+           | _ -> ());
+          g_node "subshell" start !(cur.g_pos) [ inner ]
+      | Some '{' ->
+          incr cur.g_pos;
+          let inner = bash_parse_program cur [ '}' ] in
+          (match g_peek cur with
+           | Some '}' -> incr cur.g_pos
+           | _ -> ());
+          g_node "compound_statement" start !(cur.g_pos) [ inner ]
+      | _ ->
+          let elements = ref [] in
+          let seen_name = ref false in
+          let rec loop () =
+            g_skip_inline_space cur;
+            if bash_at_statement_end cur terminators then ()
+            else begin
+              let element =
+                bash_parse_command_element cur ~seen_name:!seen_name
+              in
+              (match element.node_kind with
+               | "variable_assignment" | "file_redirect"
+               | "heredoc_redirect" | "comment" ->
+                   ()
+               | _ ->
+                   if not !seen_name then begin
+                     seen_name := true;
+                     elements :=
+                       g_node "command_name" element.node_start_byte
+                         element.node_end_byte [ element ]
+                       :: !elements
+                   end
+                   else elements := element :: !elements);
+              if
+                List.mem element.node_kind
+                  [ "variable_assignment"; "file_redirect";
+                    "heredoc_redirect"; "comment" ]
+              then elements := element :: !elements;
+              loop ()
+            end
+          in
+          loop ();
+          if !elements = [] then begin
+            (* Empty command position (leading operator etc.). *)
+            (match g_peek cur with
+             | Some _ when not (bash_at_statement_end cur terminators) ->
+                 incr cur.g_pos
+             | _ -> ());
+            g_error cur start
+          end
+          else
+            g_node "command" start !(cur.g_pos) (List.rev !elements))
+
+and bash_parse_command_element cur ~seen_name =
+  let start = !(cur.g_pos) in
+  match g_peek cur with
+  | Some '#' ->
+      while
+        match g_peek cur with Some '\n' | None -> false | Some _ -> true
+      do
+        incr cur.g_pos
+      done;
+      g_node "comment" start !(cur.g_pos) []
+  | Some ('<' | '>') when bash_redirect_ahead cur ->
+      bash_parse_redirect cur
+  | Some c when c >= '0' && c <= '9' && bash_fd_redirect_ahead cur ->
+      bash_parse_redirect cur
+  | Some c when (not seen_name) && bash_is_name_start c
+                && bash_assignment_ahead cur ->
+      bash_parse_assignment cur
+  | _ -> bash_parse_word cur
+
+and bash_redirect_ahead cur =
+  g_starts cur ">" || g_starts cur "<"
+
+and bash_fd_redirect_ahead cur =
+  let rec digits i =
+    if
+      i < String.length cur.g_source
+      && cur.g_source.[i] >= '0' && cur.g_source.[i] <= '9'
+    then digits (i + 1)
+    else i
+  in
+  let after = digits !(cur.g_pos) in
+  after < String.length cur.g_source
+  && (cur.g_source.[after] = '>' || cur.g_source.[after] = '<')
+
+and bash_assignment_ahead cur =
+  let rec name i =
+    if i < String.length cur.g_source && bash_is_name_char cur.g_source.[i]
+    then name (i + 1)
+    else i
+  in
+  let after = name !(cur.g_pos) in
+  after < String.length cur.g_source
+  && (cur.g_source.[after] = '='
+      || (cur.g_source.[after] = '+'
+          && after + 1 < String.length cur.g_source
+          && cur.g_source.[after + 1] = '='))
+
+and bash_parse_assignment cur =
+  let start = !(cur.g_pos) in
+  while
+    match g_peek cur with
+    | Some c when bash_is_name_char c -> true
+    | _ -> false
+  do
+    incr cur.g_pos
+  done;
+  let name =
+    g_node "variable_name" start !(cur.g_pos) []
+  in
+  let op_start = !(cur.g_pos) in
+  if g_starts cur "+=" then cur.g_pos := !(cur.g_pos) + 2
+  else incr cur.g_pos;
+  let children = ref [ name; g_anon "=" op_start !(cur.g_pos) ] in
+  (match g_peek cur with
+   | Some c when bash_is_word_char c || c = '\'' || c = '"' || c = '$' ->
+       children := bash_parse_word cur :: !children
+   | _ -> ());
+  g_node "variable_assignment" start !(cur.g_pos) (List.rev !children)
+
+and bash_parse_redirect cur =
+  let start = !(cur.g_pos) in
+  while
+    match g_peek cur with
+    | Some c when c >= '0' && c <= '9' -> true
+    | _ -> false
+  do
+    incr cur.g_pos
+  done;
+  let heredoc = g_starts cur "<<" && not (g_starts cur "<<<") in
+  let op_start = !(cur.g_pos) in
+  let ops = [ "<<<"; "<<-"; "<<"; ">>"; ">&"; "<&"; ">|"; ">"; "<" ] in
+  (match List.find_opt (g_starts cur) ops with
+   | Some op -> cur.g_pos := !(cur.g_pos) + String.length op
+   | None -> incr cur.g_pos);
+  let children = ref [ g_anon ">" op_start !(cur.g_pos) ] in
+  g_skip_inline_space cur;
+  (match g_peek cur with
+   | Some c when bash_is_word_char c || c = '\'' || c = '"' || c = '$' ->
+       let dest = bash_parse_word cur in
+       children := dest :: !children;
+       if heredoc then begin
+         (* Consume to end of line, then body lines up to the
+            delimiter word. *)
+         let delimiter =
+           match utf8_text cur.g_source dest with
+           | Some raw ->
+               String.concat ""
+                 (String.split_on_char '\'' raw
+                  |> List.concat_map (String.split_on_char '"'))
+           | None -> ""
+         in
+         while
+           match g_peek cur with
+           | Some '\n' | None -> false
+           | Some _ -> true
+         do
+           incr cur.g_pos
+         done;
+         let rec body () =
+           match g_peek cur with
+           | None -> ()
+           | Some '\n' ->
+               incr cur.g_pos;
+               let line_start = !(cur.g_pos) in
+               while
+                 match g_peek cur with
+                 | Some '\n' | None -> false
+                 | Some _ -> true
+               do
+                 incr cur.g_pos
+               done;
+               let line =
+                 String.trim
+                   (String.sub cur.g_source line_start
+                      (!(cur.g_pos) - line_start))
+               in
+               if line <> delimiter then body ()
+           | Some _ -> ()
+         in
+         body ()
+       end
+   | _ -> ());
+  g_node
+    (if heredoc then "heredoc_redirect" else "file_redirect")
+    start !(cur.g_pos) (List.rev !children)
+
+and bash_parse_word cur =
+  let start = !(cur.g_pos) in
+  let parts = ref [] in
+  let rec loop () =
+    match g_peek cur with
+    | Some '\'' ->
+        parts := bash_parse_raw_string cur :: !parts;
+        loop ()
+    | Some '"' ->
+        parts := bash_parse_string cur :: !parts;
+        loop ()
+    | Some '$' ->
+        parts := bash_parse_expansion cur :: !parts;
+        loop ()
+    | Some '`' ->
+        parts := bash_parse_backquote cur :: !parts;
+        loop ()
+    | Some ('<' | '>') when g_starts cur "<(" || g_starts cur ">(" ->
+        parts := bash_parse_process_substitution cur :: !parts;
+        loop ()
+    | Some c when bash_is_word_char c ->
+        parts := bash_parse_plain_run cur :: !parts;
+        loop ()
+    | _ -> ()
+  in
+  loop ();
+  match List.rev !parts with
+  | [] ->
+      incr cur.g_pos;
+      g_error cur start
+  | [ single ] -> single
+  | many -> g_node "concatenation" start !(cur.g_pos) many
+
+and bash_parse_plain_run cur =
+  let start = !(cur.g_pos) in
+  let rec loop () =
+    match g_peek cur with
+    | Some '\\' ->
+        cur.g_pos := min (String.length cur.g_source) (!(cur.g_pos) + 2);
+        loop ()
+    | Some c
+      when bash_is_word_char c && c <> '\'' && c <> '"' && c <> '$'
+           && c <> '`' ->
+        incr cur.g_pos;
+        loop ()
+    | _ -> ()
+  in
+  loop ();
+  let text =
+    String.sub cur.g_source start (!(cur.g_pos) - start)
+  in
+  let all_digits =
+    text <> ""
+    && String.for_all (fun c -> c >= '0' && c <= '9') text
+  in
+  g_node (if all_digits then "number" else "word") start !(cur.g_pos) []
+
+and bash_parse_raw_string cur =
+  let start = !(cur.g_pos) in
+  incr cur.g_pos;
+  while
+    match g_peek cur with Some '\'' | None -> false | Some _ -> true
+  do
+    incr cur.g_pos
+  done;
+  match g_peek cur with
+  | Some '\'' ->
+      incr cur.g_pos;
+      g_node "raw_string" start !(cur.g_pos)
+        [ g_anon "'" start (start + 1);
+          g_anon "'" (!(cur.g_pos) - 1) !(cur.g_pos) ]
+  | _ -> g_error cur start
+
+and bash_parse_string cur =
+  let start = !(cur.g_pos) in
+  incr cur.g_pos;
+  let children = ref [ g_anon "\"" start (start + 1) ] in
+  let rec loop () =
+    match g_peek cur with
+    | None -> false
+    | Some '"' ->
+        let at = !(cur.g_pos) in
+        incr cur.g_pos;
+        children := g_anon "\"" at !(cur.g_pos) :: !children;
+        true
+    | Some '$' ->
+        children := bash_parse_expansion cur :: !children;
+        loop ()
+    | Some '`' ->
+        children := bash_parse_backquote cur :: !children;
+        loop ()
+    | Some _ ->
+        let content_start = !(cur.g_pos) in
+        while
+          match g_peek cur with
+          | Some ('"' | '$' | '`') | None -> false
+          | Some '\\' ->
+              cur.g_pos :=
+                min (String.length cur.g_source) (!(cur.g_pos) + 2);
+              true
+          | Some _ ->
+              incr cur.g_pos;
+              true
+        do
+          ()
+        done;
+        children :=
+          g_node "string_content" content_start !(cur.g_pos) []
+          :: !children;
+        loop ()
+  in
+  if loop () then
+    g_node "string" start !(cur.g_pos) (List.rev !children)
+  else g_error cur start
+
+and bash_parse_expansion cur =
+  let start = !(cur.g_pos) in
+  if g_starts cur "$((" then begin
+    cur.g_pos := !(cur.g_pos) + 3;
+    bash_skip_balanced cur '(' ')';
+    g_node "arithmetic_expansion" start !(cur.g_pos) []
+  end
+  else if g_starts cur "$(" then begin
+    cur.g_pos := !(cur.g_pos) + 2;
+    let inner = bash_parse_program cur [ ')' ] in
+    (match g_peek cur with Some ')' -> incr cur.g_pos | _ -> ());
+    g_node "command_substitution" start !(cur.g_pos) [ inner ]
+  end
+  else if g_starts cur "${" then begin
+    cur.g_pos := !(cur.g_pos) + 2;
+    bash_skip_balanced cur '{' '}';
+    g_node "expansion" start !(cur.g_pos) []
+  end
+  else if g_starts cur "$\"" || g_starts cur "$'" then begin
+    incr cur.g_pos;
+    if g_peek cur = Some '"' then bash_parse_string cur
+    else bash_parse_raw_string cur
+  end
+  else begin
+    incr cur.g_pos;
+    (match g_peek cur with
+     | Some c when bash_is_name_start c ->
+         while
+           match g_peek cur with
+           | Some c when bash_is_name_char c -> true
+           | _ -> false
+         do
+           incr cur.g_pos
+         done
+     | Some _ -> incr cur.g_pos
+     | None -> ());
+    g_node "simple_expansion" start !(cur.g_pos)
+      [ g_node "variable_name" (start + 1) !(cur.g_pos) [] ]
+  end
+
+and bash_skip_balanced cur open_c close_c =
+  let depth = ref 1 in
+  while !depth > 0 && !(cur.g_pos) < String.length cur.g_source do
+    let c = cur.g_source.[!(cur.g_pos)] in
+    if c = open_c then incr depth
+    else if c = close_c then decr depth;
+    incr cur.g_pos
+  done
+
+and bash_parse_backquote cur =
+  let start = !(cur.g_pos) in
+  incr cur.g_pos;
+  while
+    match g_peek cur with Some '`' | None -> false | Some _ -> true
+  do
+    incr cur.g_pos
+  done;
+  (match g_peek cur with Some '`' -> incr cur.g_pos | _ -> ());
+  g_node "command_substitution" start !(cur.g_pos) []
+
+and bash_parse_process_substitution cur =
+  let start = !(cur.g_pos) in
+  cur.g_pos := !(cur.g_pos) + 2;
+  let inner = bash_parse_program cur [ ')' ] in
+  (match g_peek cur with Some ')' -> incr cur.g_pos | _ -> ());
+  g_node "process_substitution" start !(cur.g_pos) [ inner ]
+
+let bash_grammar_parse source =
+  let cur = { g_source = source; g_pos = ref 0 } in
+  Some (bash_parse_program cur [])
+
+let try_parse_shell_default source =
+  try_parse_shell ~grammar:bash_grammar_parse source
+
+(* ---- PowerShell grammar ---- *)
+
+let ps_is_separator c = List.mem c [ ' '; '\t'; '\r'; '\n'; ';'; '|' ]
+
+let rec ps_parse_program cur =
+  let start = !(cur.g_pos) in
+  let statements = ps_parse_statement_list cur [] in
+  g_node "program" start !(cur.g_pos) [ statements ]
+
+and ps_parse_statement_list cur terminators =
+  let start = !(cur.g_pos) in
+  let children = ref [] in
+  let rec loop () =
+    g_skip_inline_space cur;
+    match g_peek cur with
+    | None -> ()
+    | Some c when List.mem c terminators -> ()
+    | Some ('\n' | ';') ->
+        incr cur.g_pos;
+        loop ()
+    | Some '#' ->
+        children := ps_parse_comment cur :: !children;
+        loop ()
+    | Some _ ->
+        let before = !(cur.g_pos) in
+        children := ps_parse_pipeline_chain cur terminators :: !children;
+        if !(cur.g_pos) = before then incr cur.g_pos;
+        loop ()
+  in
+  loop ();
+  g_node "statement_list" start !(cur.g_pos) (List.rev !children)
+
+and ps_parse_comment cur =
+  let start = !(cur.g_pos) in
+  while
+    match g_peek cur with Some '\n' | None -> false | Some _ -> true
+  do
+    incr cur.g_pos
+  done;
+  g_node "comment" start !(cur.g_pos) []
+
+and ps_parse_pipeline_chain cur terminators =
+  let start = !(cur.g_pos) in
+  let first = ps_parse_pipeline cur terminators in
+  let children = ref [ first ] in
+  let rec loop () =
+    let save = !(cur.g_pos) in
+    g_skip_inline_space cur;
+    if g_starts cur "&&" || g_starts cur "||" then begin
+      let at = !(cur.g_pos) in
+      cur.g_pos := !(cur.g_pos) + 2;
+      g_skip_inline_space cur;
+      let tail_start = !(cur.g_pos) in
+      let tail = ps_parse_pipeline cur terminators in
+      children :=
+        g_node "pipeline_chain_tail" tail_start !(cur.g_pos) [ tail ]
+        :: g_anon "&&" at (at + 2) :: !children;
+      loop ()
+    end
+    else cur.g_pos := save
+  in
+  loop ();
+  match List.rev !children with
+  | [ single ] -> single
+  | many -> g_node "pipeline_chain" start !(cur.g_pos) many
+
+and ps_parse_pipeline cur terminators =
+  let start = !(cur.g_pos) in
+  let first = ps_parse_command cur terminators in
+  let children = ref [ first ] in
+  let rec loop () =
+    let save = !(cur.g_pos) in
+    g_skip_inline_space cur;
+    if g_starts cur "|" && not (g_starts cur "||") then begin
+      let at = !(cur.g_pos) in
+      incr cur.g_pos;
+      g_skip_inline_space cur;
+      children := g_anon "|" at (at + 1) :: !children;
+      children := ps_parse_command cur terminators :: !children;
+      loop ()
+    end
+    else cur.g_pos := save
+  in
+  loop ();
+  match List.rev !children with
+  | [ single ] -> single
+  | many -> g_node "pipeline" start !(cur.g_pos) many
+
+and ps_at_command_end cur terminators =
+  match g_peek cur with
+  | None -> true
+  | Some c ->
+      List.mem c terminators
+      || List.mem c [ '\n'; ';'; '|'; '}'; ')' ]
+      || g_starts cur "&&" || g_starts cur "||"
+
+and ps_parse_command cur terminators =
+  let start = !(cur.g_pos) in
+  let elements = ref [] in
+  let rec loop () =
+    g_skip_inline_space cur;
+    if ps_at_command_end cur terminators then ()
+    else if g_peek cur = Some '#' then begin
+      elements := ps_parse_comment cur :: !elements;
+      loop ()
+    end
+    else begin
+      elements := ps_parse_element cur terminators :: !elements;
+      loop ()
+    end
+  in
+  loop ();
+  match List.rev !elements with
+  | [] -> g_error cur start
+  | first :: rest ->
+      (* Assignment shape: name = value... is not a literal
+         command; its kind is outside the allowlist. *)
+      if
+        first.node_kind = "generic_token"
+        &&
+        match rest with
+        | eq :: _ ->
+            (match utf8_text cur.g_source eq with
+             | Some "=" -> true
+             | _ -> false)
+        | [] -> false
+      then
+        g_node "assignment_expression" start !(cur.g_pos)
+          (first :: rest)
+      else
+        let name =
+          g_node "command_name" first.node_start_byte first.node_end_byte
+            [ first ]
+        in
+        let children =
+          if rest = [] then [ name ]
+          else
+            [ name;
+              g_node "command_elements"
+                (List.hd rest).node_start_byte !(cur.g_pos) rest ]
+        in
+        g_node "command" start !(cur.g_pos) children
+
+and ps_parse_element cur terminators =
+  let start = !(cur.g_pos) in
+  let element =
+    match g_peek cur with
+    | Some '\'' -> ps_parse_string_literal cur
+    | Some '"' -> ps_parse_expandable_string cur
+    | Some '$' -> ps_parse_variable cur
+    | Some '@' when g_starts cur "@(" || g_starts cur "@{" ->
+        ps_parse_array_or_hashtable cur
+    | Some '{' ->
+        incr cur.g_pos;
+        let inner = ps_parse_statement_list cur [ '}' ] in
+        (match g_peek cur with Some '}' -> incr cur.g_pos | _ -> ());
+        g_node "script_block" start !(cur.g_pos) [ inner ]
+    | Some '(' ->
+        incr cur.g_pos;
+        let inner = ps_parse_statement_list cur [ ')' ] in
+        (match g_peek cur with Some ')' -> incr cur.g_pos | _ -> ());
+        g_node "parenthesized_expression" start !(cur.g_pos) [ inner ]
+    | Some '-' when ps_parameter_ahead cur -> ps_parse_parameter cur
+    | Some c when c >= '0' && c <= '9' -> ps_parse_number cur
+    | _ -> ps_parse_generic_token cur
+  in
+  (* a,b array literal (no intervening space). *)
+  if g_peek cur = Some ',' then begin
+    let items = ref [ element ] in
+    while g_peek cur = Some ',' do
+      incr cur.g_pos;
+      g_skip_inline_space cur;
+      items := ps_parse_element cur terminators :: !items
+    done;
+    g_node "array_literal_expression" start !(cur.g_pos)
+      (List.rev !items)
+  end
+  else element
+
+and ps_parameter_ahead cur =
+  let after = !(cur.g_pos) + 1 in
+  after < String.length cur.g_source
+  && (bash_is_name_start cur.g_source.[after]
+      || cur.g_source.[after] = '-')
+
+and ps_parse_parameter cur =
+  let start = !(cur.g_pos) in
+  while
+    match g_peek cur with
+    | Some c when bash_is_name_char c || c = '-' -> true
+    | _ -> false
+  do
+    incr cur.g_pos
+  done;
+  (* -Name:value and -Name=value stay one parameter token. *)
+  (match g_peek cur with
+   | Some (':' | '=') ->
+       incr cur.g_pos;
+       ignore (ps_parse_generic_token cur)
+   | _ -> ());
+  g_node "command_parameter" start !(cur.g_pos) []
+
+and ps_parse_number cur =
+  let start = !(cur.g_pos) in
+  while
+    match g_peek cur with
+    | Some c when (c >= '0' && c <= '9') || c = '.' -> true
+    | _ -> false
+  do
+    incr cur.g_pos
+  done;
+  g_node "integer_literal" start !(cur.g_pos)
+    [ g_node "decimal_integer_literal" start !(cur.g_pos) [] ]
+
+and ps_parse_string_literal cur =
+  let start = !(cur.g_pos) in
+  incr cur.g_pos;
+  let content_start = !(cur.g_pos) in
+  let rec loop () =
+    match g_peek cur with
+    | None -> false
+    | Some '\'' ->
+        if g_starts cur "''" then begin
+          cur.g_pos := !(cur.g_pos) + 2;
+          loop ()
+        end
+        else true
+    | Some _ ->
+        incr cur.g_pos;
+        loop ()
+  in
+  if loop () then begin
+    let content_end = !(cur.g_pos) in
+    incr cur.g_pos;
+    g_node "string_literal" start !(cur.g_pos)
+      [ g_node "verbatim_string_characters" content_start content_end [] ]
+  end
+  else g_error cur start
+
+and ps_parse_expandable_string cur =
+  let start = !(cur.g_pos) in
+  incr cur.g_pos;
+  let rec loop () =
+    match g_peek cur with
+    | None -> false
+    | Some '"' -> true
+    | Some '`' ->
+        cur.g_pos := min (String.length cur.g_source) (!(cur.g_pos) + 2);
+        loop ()
+    | Some _ ->
+        incr cur.g_pos;
+        loop ()
+  in
+  if loop () then begin
+    incr cur.g_pos;
+    g_node "expandable_string_literal" start !(cur.g_pos) []
+  end
+  else g_error cur start
+
+and ps_parse_variable cur =
+  let start = !(cur.g_pos) in
+  incr cur.g_pos;
+  (match g_peek cur with
+   | Some '{' ->
+       incr cur.g_pos;
+       bash_skip_balanced cur '{' '}'
+   | Some '(' ->
+       incr cur.g_pos;
+       bash_skip_balanced cur '(' ')'
+   | _ ->
+       while
+         match g_peek cur with
+         | Some c when bash_is_name_char c || c = ':' -> true
+         | _ -> false
+       do
+         incr cur.g_pos
+       done);
+  g_node "variable" start !(cur.g_pos) []
+
+and ps_parse_array_or_hashtable cur =
+  let start = !(cur.g_pos) in
+  let kind = if g_starts cur "@{" then "hashtable" else "array_expression" in
+  cur.g_pos := !(cur.g_pos) + 2;
+  bash_skip_balanced cur '(' ')';
+  g_node kind start !(cur.g_pos) []
+
+and ps_parse_generic_token cur =
+  let start = !(cur.g_pos) in
+  let rec loop () =
+    match g_peek cur with
+    | Some '`' ->
+        cur.g_pos := min (String.length cur.g_source) (!(cur.g_pos) + 2);
+        loop ()
+    | Some c
+      when not (ps_is_separator c) && c <> ',' && c <> '{' && c <> '}'
+           && c <> '(' && c <> ')' ->
+        incr cur.g_pos;
+        loop ()
+    | _ -> ()
+  in
+  loop ();
+  if !(cur.g_pos) = start then begin
+    incr cur.g_pos;
+    g_error cur start
+  end
+  else g_node "generic_token" start !(cur.g_pos) []
+
+let powershell_grammar_parse source =
+  let cur = { g_source = source; g_pos = ref 0 } in
+  Some (ps_parse_program cur)
+
+let lower_with_tree_sitter_default ~lower_command_text script =
+  lower_with_tree_sitter ~grammar:powershell_grammar_parse
+    ~lower_command_text script
+
 (* ---- differential scan registry extension 390-399 ---- *)
 type differential_surface = {
   surface_id : int;

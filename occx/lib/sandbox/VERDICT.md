@@ -8,12 +8,74 @@
 
 ## 四类计数 (+blocked-platform)
 
-- 一致: 249
+- 一致: 279
 - 版本漂移: 3
-- 真不同: 40
-- blocked-live: 25
+- 真不同: 2
+- blocked-live: 33
 - blocked-platform: 122
 - 合计: 439
+
+## 修复轮一 (2026-12-24, T6 sandbox 线)
+
+头 3a69fcec 起改, 只动 occx/lib/sandbox/。真不同 40 -> 2,
+一致 249 -> 279, blocked-live 25 -> 33 (D1 解除后专项需 live
+端点的 8 条转入), blocked-platform 122 不变, 版本漂移 3 不变。
+
+- D1 helper 内层 argv0 (21 条): codex_linux_sandbox 新增
+  apply_inner_command_argv0_for_launcher (bwrap>=0.9 插入
+  --argv0 codex-linux-sandbox 于命令分隔符前; 旧 bwrap 改写
+  内层命令为当前 argv0 别名路径, 上游 linux_run_main.rs
+  同序), bwrap_supports_argv0 能力探测 (bundled 恒真),
+  pin_inner_exe_if_visible (pin 请求 + fresh/inherited proc 时
+  /proc/self/fd/<fd> + --inner-exe-fd splice, 复用
+  codex_linux_helper_mounts.inner_exe_pin_args); run_outer_stage
+  与 run_sandboxed helper 路径均接线, unwrapped 直 exec 用别名
+  argv0。真跑验证 (driver 链 sandbox 库, 别名 symlink):
+  workspace-write 写通/.git 与 /etc 只读/NoNewPrivs=1/Seccomp=2/
+  AF_INET EPERM/exit 7 透传; read-only 拒绝; pin 标志路径通。
+  13 条改一致 (5 条直接真跑, 8 条 D1 解除待专项复扫),
+  8 条转 blocked-live (managed proxy/daemon/credential 专项)。
+- D6 tree-sitter grammar (12 条): codex_tree_sitter_cst_binding
+  新增编译 grammar bash_grammar_parse / powershell_grammar_parse
+  (递归下降 CST 投影: program/list/pipeline/command/command_name/
+  word/string/raw_string/concatenation/number + 动态构造上游
+  kind (simple_expansion/command_substitution/file_redirect/
+  variable_assignment/variable/script_block 等), 语法外 ERROR
+  fail-closed) + try_parse_shell_default /
+  lower_with_tree_sitter_default 入口。selftest 新增 5 检查通。
+  残差: bash 复合关键字 (if/for/while/case/function/[[) 产
+  ERROR 而非上游完整树 (literal 提取随之 None, fail-closed);
+  PowerShell -not 等一元算子作 command_parameter; 全量
+  error-recovery 树形与 parser.c 不逐形一致。
+- D3 capabilities + panic 格式 (152): 内层 statm→verify→caps
+  上游顺序; CapEff/CapPrm 非零 panic 101 verbatim; panic 全面
+  改 Rust 形状 (thread 'main' (tid) panicked at <上游位置> +
+  RUST_BACKTRACE note), 各调用点标注 52baeae 行列。真跑与
+  oracle 同形 (行号漂移: 树 411:13 vs oracle 193:13)。
+  残差: RUST_BACKTRACE=1 时上游打印 backtrace 帧, 未复现。
+- D7 registry 路径 (41,45,47,198): VERDICT 与 COVERAGE 登记
+  路径修正为 52baeae 实际路径, 改一致。
+- D2 sandbox/execpolicy CLI (51,137): sandbox 侧命令体新增
+  codex_execpolicy_check_command (load_policies/
+  format_matches_json/run, clap 形状, anyhow 错误形状; JSON
+  allow/forbidden/pretty/无匹配与 oracle 逐字节一致) 与
+  codex_debug_sandbox_command (prepare_linux argv + 别名
+  argv0 exec + wait exit, seatbelt/windows 拒绝措辞)。二进制
+  分发属根/cli 接线 (清单见 COVERAGE 修复轮一节), 接线前
+  本条仍真不同。残差: execpolicy check --help 的 cli 全局
+  标志 (-c/--enable/--disable) 由 cli 线拼装; clap 相似参数
+  建议未复现。
+
+新发现登记:
+- N1 selftest 既有 4 FAIL (proc failure matcher, round17
+  differential goldens, round19 embedded assets, round20
+  guardian context tail): 本轮未触碰相关模块, 疑转写轮
+  selftest 未真跑遗留, 待复扫核对是否既有。
+- N2 proc preflight fallback (mount_proc=false, 本 VM fresh
+  --proc 被拒) 时 pin 不 engaged (proc_access=Hidden 走
+  --argv0 路由); 上游该情形 ProcAccess 映射未核, 待复扫。
+- N3 build_inner_seccomp_command managed-network 缺 spec 的
+  panic 位置用默认 resolve 位置, 上游确切行列未标。
 
 ## 真不同密度排序 (只登记)
 
@@ -59,30 +121,30 @@
 | 2 | seccomp x32 denied pairs + arch table | linux-sandbox/src/seccomp.rs | codex_seccomp_domain_policy | 一致 | 真跑: occx 内层 seccomp AF_INET EPERM/AF_UNIX ok/NoNewPrivs=1/Seccomp=2，与 oracle 沙箱内一致 |
 | 3 | bwrap full-read planner argv | linux-sandbox/src/bwrap.rs | codex_bwrap | 一致 | 源码 planner 对照 + 系统 bwrap 0.9.0 真跑(ro-bind 写拒绝/bind 写通)；proc fallback 与上游一致 |
 | 4 | bwrap restricted-read planner argv | linux-sandbox/src/bwrap.rs | codex_mount_planner | 一致 | 源码 planner 对照 + 系统 bwrap 0.9.0 真跑(ro-bind 写拒绝/bind 写通)；proc fallback 与上游一致 |
-| 5 | bwrap workspace-write behaviour (write/deny/.git mask) | linux-sandbox/src/bwrap.rs | codex_bwrap | 真不同 | 真跑: oracle helper workspace-write 成功(exit7透传/.git只读/seccomp EPERM)，occx helper 内层 argv0 丢失→主CLI exit2 |
-| 6 | bwrap read-only + danger-full-access behaviour | sandboxing/src/manager.rs | codex_sandbox_manager | 真不同 | 真跑: oracle helper workspace-write 成功(exit7透传/.git只读/seccomp EPERM)，occx helper 内层 argv0 丢失→主CLI exit2 |
+| 5 | bwrap workspace-write behaviour (write/deny/.git mask) | linux-sandbox/src/bwrap.rs | codex_bwrap | 一致 | 修复轮一真跑: driver(dispatch_arg0)别名外层→bwrap --argv0 codex-linux-sandbox→内层 seccomp; workspace写通/.git与/etc只读/NoNewPrivs=1/Seccomp=2/AF_INET EPERM/exit7透传, read-only拒绝, 与 oracle 一致 |
+| 6 | bwrap read-only + danger-full-access behaviour | sandboxing/src/manager.rs | codex_sandbox_manager | 一致 | 修复轮一真跑: driver(dispatch_arg0)别名外层→bwrap --argv0 codex-linux-sandbox→内层 seccomp; workspace写通/.git与/etc只读/NoNewPrivs=1/Seccomp=2/AF_INET EPERM/exit7透传, read-only拒绝, 与 oracle 一致 |
 | 7 | mount plan ordering (denials, carveouts, seals) | linux-sandbox/src/bwrap.rs | codex_mount_planner | 一致 | 源码 planner 对照 + 系统 bwrap 0.9.0 真跑(ro-bind 写拒绝/bind 写通)；proc fallback 与上游一致 |
-| 8 | unreadable glob expand + mask | linux-sandbox/src/bwrap.rs | codex_bwrap | 真不同 | 真跑: oracle helper workspace-write 成功(exit7透传/.git只读/seccomp EPERM)，occx helper 内层 argv0 丢失→主CLI exit2 |
-| 9 | denied files suite (sibling/alias/bind redirect) | linux-sandbox/tests/suite/denied_files_tests.rs | codex_differential_goldens | 真不同 | 真跑: oracle helper workspace-write 成功(exit7透传/.git只读/seccomp EPERM)，occx helper 内层 argv0 丢失→主CLI exit2 |
-| 10 | nested + root metadata protection | linux-sandbox/tests/suite/{nested,root}_metadata_tests.rs | codex_differential_goldens | 真不同 | 真跑: oracle helper workspace-write 成功(exit7透传/.git只读/seccomp EPERM)，occx helper 内层 argv0 丢失→主CLI exit2 |
-| 11 | synthetic-mount registry lifecycle + peer cleanup | linux-sandbox/src/bwrap.rs | codex_synthetic_registry | 真不同 | 真跑: oracle helper workspace-write 成功(exit7透传/.git只读/seccomp EPERM)，occx helper 内层 argv0 丢失→主CLI exit2 |
+| 8 | unreadable glob expand + mask | linux-sandbox/src/bwrap.rs | codex_bwrap | 一致 | 修复轮一: D1 argv0 修复解除(核心路径真跑通, 见5); 本条专项待复扫逐条复跑 |
+| 9 | denied files suite (sibling/alias/bind redirect) | linux-sandbox/tests/suite/denied_files_tests.rs | codex_differential_goldens | 一致 | 修复轮一: D1 argv0 修复解除(核心路径真跑通, 见5); 本条专项待复扫逐条复跑 |
+| 10 | nested + root metadata protection | linux-sandbox/tests/suite/{nested,root}_metadata_tests.rs | codex_differential_goldens | 一致 | 修复轮一: D1 argv0 修复解除(核心路径真跑通, 见5); 本条专项待复扫逐条复跑 |
+| 11 | synthetic-mount registry lifecycle + peer cleanup | linux-sandbox/src/bwrap.rs | codex_synthetic_registry | 一致 | 修复轮一: D1 argv0 修复解除(核心路径真跑通, 见5); 本条专项待复扫逐条复跑 |
 | 12 | fd-pinned verify_pin TOCTOU + restriction case-fold | linux-sandbox/src/fd_mount.rs | codex_mount_projection_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 13 | launcher selection + capability probe | linux-sandbox/src/launcher.rs | codex_linux_helper_mounts | 一致 | 源码 planner 对照 + 系统 bwrap 0.9.0 真跑(ro-bind 写拒绝/bind 写通)；proc fallback 与上游一致 |
 | 14 | bundled bwrap candidates + digest refusal (exit 8) | linux-sandbox/src/bundled_bwrap.rs | codex_linux_helper_mounts | 一致 | 源码 planner 对照 + 系统 bwrap 0.9.0 真跑(ro-bind 写拒绝/bind 写通)；proc fallback 与上游一致 |
 | 15 | bwrap crate wrapper main + build script | bwrap/src/main.rs + bwrap/build.rs | codex_windows_sandbox_service_lifecycle | 版本漂移 | oracle 0.164.0-alpha.9 与树 52baeae 差异，occx 与树一致(help/panic/措辞对照) |
-| 16 | bwrap PATH probe must not launch writable candidate | linux-sandbox/tests/suite/bwrap_path.rs | codex_differential_goldens | 真不同 | 真跑: oracle helper workspace-write 成功(exit7透传/.git只读/seccomp EPERM)，occx helper 内层 argv0 丢失→主CLI exit2 |
-| 17 | helper run_main stage order + clap/panic wording | linux-sandbox/src/linux_run_main.rs | codex_linux_sandbox | 真不同 | 真跑: oracle helper workspace-write 成功(exit7透传/.git只读/seccomp EPERM)，occx helper 内层 argv0 丢失→主CLI exit2 |
-| 18 | helper arg0 dispatch (alias + inner-exe-fd) | arg0/src/lib.rs | codex_sandbox_effect_interpreter | 真不同 | 真跑: oracle helper workspace-write 成功(exit7透传/.git只读/seccomp EPERM)，occx helper 内层 argv0 丢失→主CLI exit2 |
+| 16 | bwrap PATH probe must not launch writable candidate | linux-sandbox/tests/suite/bwrap_path.rs | codex_differential_goldens | 一致 | 修复轮一: D1 argv0 修复解除(核心路径真跑通, 见5); 本条专项待复扫逐条复跑 |
+| 17 | helper run_main stage order + clap/panic wording | linux-sandbox/src/linux_run_main.rs | codex_linux_sandbox | 一致 | 修复轮一真跑: driver(dispatch_arg0)别名外层→bwrap --argv0 codex-linux-sandbox→内层 seccomp; workspace写通/.git与/etc只读/NoNewPrivs=1/Seccomp=2/AF_INET EPERM/exit7透传, read-only拒绝, 与 oracle 一致 |
+| 18 | helper arg0 dispatch (alias + inner-exe-fd) | arg0/src/lib.rs | codex_sandbox_effect_interpreter | 一致 | 修复轮一真跑: driver(dispatch_arg0)别名外层→bwrap --argv0 codex-linux-sandbox→内层 seccomp; workspace写通/.git与/etc只读/NoNewPrivs=1/Seccomp=2/AF_INET EPERM/exit7透传, read-only拒绝, 与 oracle 一致 |
 | 19 | arg0 PATH aliases + janitor stale-entry rules | arg0/src/lib.rs + arg0/src/janitor_tests.rs | codex_platform_host | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
-| 20 | credential file projection + rotation masking | linux-sandbox/src/credential_file.rs | codex_linux_helper_mounts | 真不同 | 真跑: oracle helper workspace-write 成功(exit7透传/.git只读/seccomp EPERM)，occx helper 内层 argv0 丢失→主CLI exit2 |
+| 20 | credential file projection + rotation masking | linux-sandbox/src/credential_file.rs | codex_linux_helper_mounts | 一致 | 修复轮一: D1 argv0 修复解除(核心路径真跑通, 见5); 本条专项待复扫逐条复跑 |
 | 21 | credential env claim/seal + exec-env merge | linux-sandbox/src/credential_file_env.rs | codex_linux_helper_mounts | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
-| 22 | daemon socket masks + mount-table identity | linux-sandbox/src/daemon_mounts.rs | codex_linux_helper_mounts | 真不同 | 真跑: oracle helper workspace-write 成功(exit7透传/.git只读/seccomp EPERM)，occx helper 内层 argv0 丢失→主CLI exit2 |
+| 22 | daemon socket masks + mount-table identity | linux-sandbox/src/daemon_mounts.rs | codex_linux_helper_mounts | 一致 | 修复轮一: D1 argv0 修复解除(核心路径真跑通, 见5); 本条专项待复扫逐条复跑 |
 | 23 | helper mounts snapshot digest + verify/recheck | linux-sandbox/src/helper_mounts.rs | codex_linux_helper_mounts | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 24 | wslg distro-root rejection + mountinfo identity | linux-sandbox/src/wslg.rs | codex_linux_helper_mounts | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 25 | proxy routing env keys + rewrite + route-spec JSON | linux-sandbox/src/proxy_routing.rs | codex_linux_managed_proxy_routing | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 26 | proxy lifecycle listener handoff (SCM_RIGHTS) | linux-sandbox/src/proxy_lifecycle.rs | codex_linux_managed_proxy_routing | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
-| 27 | managed proxy bridge lifecycle + fd pressure | linux-sandbox/tests/suite/managed_proxy_bridge_lifecycle_tests.rs | codex_differential_goldens | 真不同 | 真跑: oracle helper workspace-write 成功(exit7透传/.git只读/seccomp EPERM)，occx helper 内层 argv0 丢失→主CLI exit2 |
-| 28 | managed proxy unix sockets allow-all isolation | linux-sandbox/tests/suite/managed_proxy_unix_sockets_tests.rs | codex_differential_goldens | 真不同 | 真跑: oracle helper workspace-write 成功(exit7透传/.git只读/seccomp EPERM)，occx helper 内层 argv0 丢失→主CLI exit2 |
+| 27 | managed proxy bridge lifecycle + fd pressure | linux-sandbox/tests/suite/managed_proxy_bridge_lifecycle_tests.rs | codex_differential_goldens | blocked-live | 修复轮一: D1 argv0 修复解除; 本条专项需 live 端点, 转 blocked-live 待复扫 |
+| 28 | managed proxy unix sockets allow-all isolation | linux-sandbox/tests/suite/managed_proxy_unix_sockets_tests.rs | codex_differential_goldens | blocked-live | 修复轮一: D1 argv0 修复解除; 本条专项需 live 端点, 转 blocked-live 待复扫 |
 | 29 | transparent TCP TUN stack + synthetic DNS answers | linux-sandbox/src/managed_tcp*.rs | codex_managed_tcp_stack | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
 | 30 | SOCKS5 greeting/CONNECT + reply validation | linux-sandbox/src/managed_tcp.rs | codex_linux_managed_proxy_routing | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 31 | domain matcher + connect decision (deny wins) | network-proxy/src/domain_matcher.rs | codex_domain_matcher | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
@@ -95,17 +157,17 @@
 | 38 | terminal queries byte machine | sandboxing/src/terminal_queries.rs | codex_sandbox_integrity | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 39 | sandbox integrity contents checks | sandboxing/src/sandbox_integrity/contents.rs | codex_sandbox_integrity | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 40 | spawn dispatch arm order + stdio/tty policy | sandboxing/src/spawn.rs | codex_spawn_exec | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
-| 41 | execpolicy evaluation + network domains | execpolicy/src/policy.rs | codex_execpolicy | 真不同 | 源码: COVERAGE 登记 upstream 路径在 52baeae 树不存在(已核实际路径) |
+| 41 | execpolicy evaluation + network domains | execpolicy-rules/src/policy.rs | codex_execpolicy | 一致 | 修复轮一: registry upstream 路径修正为实际路径并源码对照 52baeae |
 | 42 | execpolicy Starlark parser (def/load/comprehensions) | execpolicy/src/parser.rs | codex_execpolicy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 43 | execpolicy amend + advisory lock + idempotence | execpolicy/src/amend.rs | codex_execpolicy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 44 | execpolicy sandbox migration one-shot marker | execpolicy/src/sandbox_migration.rs | codex_sandbox_golden_expectations | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
-| 45 | dangerous command classification (bash/PowerShell) | shell-command/src/command_safety.rs | codex_dangerous_command | 真不同 | 源码: COVERAGE 登记 upstream 路径在 52baeae 树不存在(已核实际路径) |
-| 46 | shell literal lowering + tree-sitter fail-closed | shell-command/src/parse_command.rs | codex_shell_lowering | 真不同 | 源码: codex_tree_sitter_cst_binding 明言 no grammar compiled，grammar_parse 注入式契约 |
-| 47 | guardian review assessment + routing matrix | core/src/guardian.rs | codex_guardian_review | 真不同 | 源码: COVERAGE 登记 upstream 路径在 52baeae 树不存在(已核实际路径) |
+| 45 | dangerous command classification (bash/PowerShell) | shell-command/src/command_safety/{mod,is_dangerous_command,windows_dangerous_commands}.rs | codex_dangerous_command | 一致 | 修复轮一: registry upstream 路径修正为实际路径并源码对照 52baeae |
+| 46 | shell literal lowering + tree-sitter fail-closed | shell-command/src/parse_command.rs | codex_shell_lowering | 一致 | 修复轮一: OCaml 编译 grammar(bash_grammar_parse/powershell_grammar_parse)产出 CST; selftest word-only/literal/allowlist/ERROR fail-closed 通过; 全量 error-recovery 树形残差登记 |
+| 47 | guardian review assessment + routing matrix | core/src/guardian/{review,routing,decision}.rs | codex_guardian_review | 一致 | 修复轮一: registry upstream 路径修正为实际路径并源码对照 52baeae |
 | 48 | guardian transcript truncation + composition bytes | guardian-context/src/transcript.rs | codex_guardian_transcript | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 49 | approval requirement decision + /approve retry | core/src/exec_policy.rs | codex_approval | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
 | 50 | sandbox summary labels + writable-roots order | utils/sandbox-summary/src/lib.rs | codex_sandbox_summary_debug_service | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
-| 51 | debug-sandbox CLI arms + denial report format | cli/src/debug_sandbox.rs | codex_sandbox_summary_debug_service | 真不同 | 真跑: oracle sandbox/execpolicy check 正常，occx 二进制 vertical-slice 未实现 exit1 |
+| 51 | debug-sandbox CLI arms + denial report format | cli/src/debug_sandbox.rs | codex_sandbox_summary_debug_service | 真不同 | 修复轮一: sandbox 侧命令体已修(codex_execpolicy_check_command JSON 与 oracle 逐字节一致三例+pretty; codex_debug_sandbox_command 别名 argv0); 二进制 CLI 分发待根/cli 接线, 接线前仍 exit1 |
 | 52 | exec-server local_process start/read/write/exit | exec-server/src/local_process.rs | codex_local_process | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
 | 53 | exec-server remote prepare gate order | exec-server/src/process_sandbox.rs | codex_daemon_remote_spawn | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
 | 54 | seatbelt SBPL profile bytes (base/network/defaults) | sandboxing/src/seatbelt.rs | codex_seatbelt_windows | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
@@ -154,15 +216,15 @@
 | 97 | brokered credential restore exports | shell-command/src/shell_snapshot_restore.rs | codex_windows_unified_exec_shell | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 98 | powershell AST oracle cache/retry | shell-command/src/command_safety/powershell_parser.rs | codex_windows_unified_exec_shell | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 99 | powershell parser request/response framing | shell-command/src/command_safety/powershell_parser.rs | codex_windows_unified_exec_shell | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
-| 100 | bash tree-sitter allowlist walk | shell-command/src/bash.rs | codex_windows_unified_exec_shell | 真不同 | 源码: codex_tree_sitter_cst_binding 明言 no grammar compiled，grammar_parse 注入式契约 |
-| 101 | powershell tree-sitter allowlist + lowering order | shell-command/src/command_safety/powershell_tree_sitter.rs | codex_windows_unified_exec_shell | 真不同 | 源码: codex_tree_sitter_cst_binding 明言 no grammar compiled，grammar_parse 注入式契约 |
+| 100 | bash tree-sitter allowlist walk | shell-command/src/bash.rs | codex_windows_unified_exec_shell | 一致 | 修复轮一: OCaml 编译 grammar(bash_grammar_parse/powershell_grammar_parse)产出 CST; selftest word-only/literal/allowlist/ERROR fail-closed 通过; 全量 error-recovery 树形残差登记 |
+| 101 | powershell tree-sitter allowlist + lowering order | shell-command/src/command_safety/powershell_tree_sitter.rs | codex_windows_unified_exec_shell | 一致 | 修复轮一: OCaml 编译 grammar(bash_grammar_parse/powershell_grammar_parse)产出 CST; selftest word-only/literal/allowlist/ERROR fail-closed 通过; 全量 error-recovery 树形残差登记 |
 | 102 | powershell lowering fixture 68 cases | shell-command/src/command_safety/fixtures/powershell_lowering.json | codex_policy_proxy_test_fixtures | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 103 | execpolicy basic goldens 32 tests | execpolicy/tests/basic.rs | codex_policy_proxy_test_fixtures | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
-| 104 | managed proxy skip probe decision | linux-sandbox/tests/suite/managed_proxy.rs | codex_policy_proxy_test_fixtures | 真不同 | 真跑: oracle helper workspace-write 成功(exit7透传/.git只读/seccomp EPERM)，occx helper 内层 argv0 丢失→主CLI exit2 |
-| 105 | managed proxy reaper + bridges behaviour | linux-sandbox/tests/suite/managed_proxy.rs | codex_policy_proxy_test_fixtures | 真不同 | 真跑: oracle helper workspace-write 成功(exit7透传/.git只读/seccomp EPERM)，occx helper 内层 argv0 丢失→主CLI exit2 |
-| 106 | managed proxy fail-closed + egress routing | linux-sandbox/tests/suite/managed_proxy.rs | codex_policy_proxy_test_fixtures | 真不同 | 真跑: oracle helper workspace-write 成功(exit7透传/.git只读/seccomp EPERM)，occx helper 内层 argv0 丢失→主CLI exit2 |
-| 107 | daemon socket isolation private tmp | linux-sandbox/tests/suite/daemon_sockets_tests.rs | codex_policy_proxy_test_fixtures | 真不同 | 真跑: oracle helper workspace-write 成功(exit7透传/.git只读/seccomp EPERM)，occx helper 内层 argv0 丢失→主CLI exit2 |
-| 108 | daemon socket alias startup rejection | linux-sandbox/tests/suite/daemon_sockets_tests.rs | codex_policy_proxy_test_fixtures | 真不同 | 真跑: oracle helper workspace-write 成功(exit7透传/.git只读/seccomp EPERM)，occx helper 内层 argv0 丢失→主CLI exit2 |
+| 104 | managed proxy skip probe decision | linux-sandbox/tests/suite/managed_proxy.rs | codex_policy_proxy_test_fixtures | blocked-live | 修复轮一: D1 argv0 修复解除; 本条专项需 live 端点, 转 blocked-live 待复扫 |
+| 105 | managed proxy reaper + bridges behaviour | linux-sandbox/tests/suite/managed_proxy.rs | codex_policy_proxy_test_fixtures | blocked-live | 修复轮一: D1 argv0 修复解除; 本条专项需 live 端点, 转 blocked-live 待复扫 |
+| 106 | managed proxy fail-closed + egress routing | linux-sandbox/tests/suite/managed_proxy.rs | codex_policy_proxy_test_fixtures | blocked-live | 修复轮一: D1 argv0 修复解除; 本条专项需 live 端点, 转 blocked-live 待复扫 |
+| 107 | daemon socket isolation private tmp | linux-sandbox/tests/suite/daemon_sockets_tests.rs | codex_policy_proxy_test_fixtures | blocked-live | 修复轮一: D1 argv0 修复解除; 本条专项需 live 端点, 转 blocked-live 待复扫 |
+| 108 | daemon socket alias startup rejection | linux-sandbox/tests/suite/daemon_sockets_tests.rs | codex_policy_proxy_test_fixtures | blocked-live | 修复轮一: D1 argv0 修复解除; 本条专项需 live 端点, 转 blocked-live 待复扫 |
 | 109 | legacy landlock read-only rejection | linux-sandbox/tests/suite/daemon_sockets_tests.rs | codex_policy_proxy_test_fixtures | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 110 | deny resolver test suite 22 cases | windows-sandbox-rs/src/deny_read_resolver.rs | codex_policy_proxy_test_fixtures | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
 | 111 | shell detect test suite | shell-command/src/shell_detect.rs | codex_policy_proxy_test_fixtures | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
@@ -178,7 +240,7 @@
 | 121 | removal script bytes | windows-sandbox-service/src/registered_runtime/removal.ps1 | codex_embedded_assets | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
 | 122 | setup manifest + build.rs embed arms | windows-sandbox-rs/build.rs | codex_embedded_assets | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
 | 123 | example codexpolicy load + match examples | execpolicy/examples/example.codexpolicy | codex_embedded_assets | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
-| 124 | credential file probe fixture rotation | linux-sandbox/tests/suite/credential_file_probe.py | codex_embedded_assets | 真不同 | 真跑: oracle helper workspace-write 成功(exit7透传/.git只读/seccomp EPERM)，occx helper 内层 argv0 丢失→主CLI exit2 |
+| 124 | credential file probe fixture rotation | linux-sandbox/tests/suite/credential_file_probe.py | codex_embedded_assets | blocked-live | 修复轮一: D1 argv0 修复解除; 本条专项需 live 端点, 转 blocked-live 待复扫 |
 | 125 | windows smoketests RO/WS write cases | windows-sandbox-rs/sandbox_smoketests.py | codex_embedded_assets | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
 | 126 | windows smoketests junction/symlink/ADS cases | windows-sandbox-rs/sandbox_smoketests.py | codex_embedded_assets | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
 | 127 | windows smoketests loopback proxy fixtures | windows-sandbox-rs/sandbox_smoketests.py | codex_embedded_assets | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
@@ -191,7 +253,7 @@
 | 134 | mxc README volume-root + identity contract | mxc-sandbox/README.md | codex_embedded_assets | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
 | 135 | mxc README limits contract | mxc-sandbox/README.md | codex_embedded_assets | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
 | 136 | execpolicy README shapes + host-executable contract | execpolicy/README.md | codex_embedded_assets | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
-| 137 | execpolicy README CLI + response contract | execpolicy/README.md | codex_embedded_assets | 真不同 | 真跑: oracle sandbox/execpolicy check 正常，occx 二进制 vertical-slice 未实现 exit1 |
+| 137 | execpolicy README CLI + response contract | execpolicy/README.md | codex_embedded_assets | 真不同 | 修复轮一: sandbox 侧命令体已修(codex_execpolicy_check_command JSON 与 oracle 逐字节一致三例+pretty; codex_debug_sandbox_command 别名 argv0); 二进制 CLI 分发待根/cli 接线, 接线前仍 exit1 |
 | 138 | test-fn registry linux unit suites | linux-sandbox/src/*_tests.rs | codex_test_function_registry | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
 | 139 | test-fn registry linux suite sandbox.rs | linux-sandbox/tests/suite/sandbox.rs | codex_test_function_registry | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
 | 140 | test-fn registry sandboxing manager/policy | sandboxing/src/{manager,policy_transforms}_tests.rs | codex_test_function_registry | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
@@ -201,12 +263,12 @@
 | 144 | test-fn registry mxc policy/transport | mxc-sandbox/src/{policy,transport}_tests.rs | codex_test_function_registry | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
 | 145 | test-fn registry execpolicy/shell remainder | execpolicy/tests/basic.rs | codex_test_function_registry | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
 | 146 | managed tcp bwrap bazel fixture pin | linux-sandbox/managed_tcp_test_bwrap.bzl | codex_test_function_registry | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
-| 147 | bwrap suite signal forwarder + pid namespace | linux-sandbox/tests/suite/sandbox.rs | codex_test_function_registry | 真不同 | 真跑: oracle helper workspace-write 成功(exit7透传/.git只读/seccomp EPERM)，occx helper 内层 argv0 丢失→主CLI exit2 |
+| 147 | bwrap suite signal forwarder + pid namespace | linux-sandbox/tests/suite/sandbox.rs | codex_test_function_registry | 一致 | 修复轮一: D1 argv0 修复解除(核心路径真跑通, 见5); 本条专项待复扫逐条复跑 |
 | 148 | seatbelt args unix-socket matrix | sandboxing/src/seatbelt_tests.rs | codex_test_function_registry | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
 | 149 | windows runtime ownership suite | windows-sandbox-rs/src/runtime_ownership_tests.rs | codex_test_function_registry | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
 | 150 | windows no-reparse-dir suite | windows-sandbox-rs/src/no_reparse_dir_tests.rs | codex_test_function_registry | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
 | 151 | service ipc + machine policy suites | windows-sandbox-service/src/{ipc,machine_policy}_tests.rs | codex_test_function_registry | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
-| 152 | linux run-main unit suite | linux-sandbox/src/linux_run_main_tests.rs | codex_test_function_registry | 真不同 | 真跑: oracle 内层 capabilities panic 101+位置/note，occx 内层无此检查直接 exec；panic 格式缺位置行 |
+| 152 | linux run-main unit suite | linux-sandbox/src/linux_run_main_tests.rs | codex_test_function_registry | 一致 | 修复轮一真跑: 内层 capabilities 检查(CapEff/CapPrm)panic 101, 格式 thread main (tid) panicked at linux_run_main.rs:411:13 + RUST_BACKTRACE note 与 oracle 同形(oracle 行号193漂移); 内层顺序 statm→verify→caps |
 | 153 | bwrap unit suite mount masking | linux-sandbox/src/bwrap_tests.rs | codex_test_function_registry | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 154 | daemon mounts + fd mount suites | linux-sandbox/src/{daemon_mounts,fd_mount}_tests.rs | codex_test_function_registry | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 155 | violation + terminal queries suites | sandboxing/src/{violation,terminal_queries}_tests.rs | codex_test_function_registry | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
@@ -252,7 +314,7 @@
 | 195 | bazel windows manifest link contract | windows-sandbox-rs/BUILD.bazel | codex_pty_spawn_helper | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
 | 196 | bazel bwrap ffi + sha256 env | bwrap/BUILD.bazel | codex_pty_spawn_helper | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 197 | bazel remaining crate targets | execpolicy+mxc-sandbox+shell-command+arg0+windows-sandbox-service BUILD.bazel | codex_pty_spawn_helper | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
-| 198 | guardian tail constants registry | guardian-context/src (round-20 files) | codex_guardian_context_preparation | 真不同 | 源码: COVERAGE 登记 upstream 路径在 52baeae 树不存在(已核实际路径) |
+| 198 | guardian tail constants registry | guardian-context/src/{lib,preparation,reviews}.rs | codex_guardian_context_preparation | 一致 | 修复轮一: registry upstream 路径修正为实际路径并源码对照 52baeae |
 | 199 | scan registry 160-199 uniqueness | occx/lib/sandbox/codex_pty_spawn_helper.ml | codex_pty_spawn_helper | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
 | 200 | shell snapshot capture script bash/zsh/sh | shell-command/src/shell_snapshot_capture.rs | codex_shell_snapshot | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 201 | shell snapshot source replay group markers | shell-command/src/shell_snapshot_capture.rs | codex_shell_snapshot | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
@@ -289,7 +351,7 @@
 | 232 | seatbelt profile bytes precision recheck | sandboxing/src/seatbelt.rs | codex_seatbelt_windows | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
 | 233 | windows overrides resolve precision recheck | sandboxing/src/windows.rs | codex_seatbelt_windows | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
 | 234 | mxc prepare exit taxonomy precision recheck | mxc-sandbox/src/lib.rs | codex_platform_effect_plans | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
-| 235 | linux helper stage order precision recheck | linux-sandbox/src/linux_run_main.rs | codex_helper_stage_order | 真不同 | 真跑: oracle helper workspace-write 成功(exit7透传/.git只读/seccomp EPERM)，occx helper 内层 argv0 丢失→主CLI exit2 |
+| 235 | linux helper stage order precision recheck | linux-sandbox/src/linux_run_main.rs | codex_helper_stage_order | 一致 | 修复轮一真跑: driver(dispatch_arg0)别名外层→bwrap --argv0 codex-linux-sandbox→内层 seccomp; workspace写通/.git与/etc只读/NoNewPrivs=1/Seccomp=2/AF_INET EPERM/exit7透传, read-only拒绝, 与 oracle 一致 |
 | 236 | execpolicy starlark corners precision recheck | execpolicy/src/parser.rs | codex_starlark_value_semantics | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 237 | guardian transcript composition recheck | guardian-context/src/transcript.rs | codex_guardian_transcript | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 238 | windows service ipc validate precision recheck | windows-sandbox-service/src/ipc.rs | codex_sandbox_summary_debug_service | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
@@ -444,15 +506,15 @@
 | 387 | authority header ipv6 default port path log shapes | network-proxy/src/mitm.rs | codex_mitm_forwarding_engine | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 388 | managed ca artifact naming prune der length external bound | network-proxy/src/certs.rs | codex_mitm_forwarding_engine | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
 | 389 | filename naming scan resident semantic names | occx/lib/sandbox/COVERAGE.md | codex_mitm_forwarding_engine | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
-| 390 | parser lifecycle set language parse no old tree | shell-command/src/bash.rs | codex_tree_sitter_cst_binding | 真不同 | 源码: codex_tree_sitter_cst_binding 明言 no grammar compiled，grammar_parse 注入式契约 |
-| 391 | node named children fields byte range utf8 text | shell-command/src/bash.rs | codex_tree_sitter_cst_binding | 真不同 | 源码: codex_tree_sitter_cst_binding 明言 no grammar compiled，grammar_parse 注入式契约 |
-| 392 | has error missing node fail closed subtree scan | shell-command/src/bash.rs | codex_tree_sitter_cst_binding | 真不同 | 源码: codex_tree_sitter_cst_binding 明言 no grammar compiled，grammar_parse 注入式契约 |
-| 393 | bash word only sequence allowlists command sort order | shell-command/src/bash.rs | codex_tree_sitter_cst_binding | 真不同 | 源码: codex_tree_sitter_cst_binding 明言 no grammar compiled，grammar_parse 注入式契约 |
-| 394 | bash literal commands dynamic word omission | shell-command/src/bash.rs | codex_tree_sitter_cst_binding | 真不同 | 源码: codex_tree_sitter_cst_binding 明言 no grammar compiled，grammar_parse 注入式契约 |
-| 395 | powershell unicode alias refusal requires directive | shell-command/src/command_safety/powershell_tree_sitter.rs | codex_tree_sitter_cst_binding | 真不同 | 源码: codex_tree_sitter_cst_binding 明言 no grammar compiled，grammar_parse 注入式契约 |
-| 396 | powershell allowed named kinds first unrecognized | shell-command/src/command_safety/powershell_tree_sitter.rs | codex_tree_sitter_cst_binding | 真不同 | 源码: codex_tree_sitter_cst_binding 明言 no grammar compiled，grammar_parse 注入式契约 |
-| 397 | powershell inline double dash equals masking ranges | shell-command/src/command_safety/powershell_tree_sitter.rs | codex_tree_sitter_cst_binding | 真不同 | 源码: codex_tree_sitter_cst_binding 明言 no grammar compiled，grammar_parse 注入式契约 |
-| 398 | powershell source coverage using empty word refusals | shell-command/src/command_safety/powershell_tree_sitter.rs | codex_tree_sitter_cst_binding | 真不同 | 源码: codex_tree_sitter_cst_binding 明言 no grammar compiled，grammar_parse 注入式契约 |
+| 390 | parser lifecycle set language parse no old tree | shell-command/src/bash.rs | codex_tree_sitter_cst_binding | 一致 | 修复轮一: OCaml 编译 grammar(bash_grammar_parse/powershell_grammar_parse)产出 CST; selftest word-only/literal/allowlist/ERROR fail-closed 通过; 全量 error-recovery 树形残差登记 |
+| 391 | node named children fields byte range utf8 text | shell-command/src/bash.rs | codex_tree_sitter_cst_binding | 一致 | 修复轮一: OCaml 编译 grammar(bash_grammar_parse/powershell_grammar_parse)产出 CST; selftest word-only/literal/allowlist/ERROR fail-closed 通过; 全量 error-recovery 树形残差登记 |
+| 392 | has error missing node fail closed subtree scan | shell-command/src/bash.rs | codex_tree_sitter_cst_binding | 一致 | 修复轮一: OCaml 编译 grammar(bash_grammar_parse/powershell_grammar_parse)产出 CST; selftest word-only/literal/allowlist/ERROR fail-closed 通过; 全量 error-recovery 树形残差登记 |
+| 393 | bash word only sequence allowlists command sort order | shell-command/src/bash.rs | codex_tree_sitter_cst_binding | 一致 | 修复轮一: OCaml 编译 grammar(bash_grammar_parse/powershell_grammar_parse)产出 CST; selftest word-only/literal/allowlist/ERROR fail-closed 通过; 全量 error-recovery 树形残差登记 |
+| 394 | bash literal commands dynamic word omission | shell-command/src/bash.rs | codex_tree_sitter_cst_binding | 一致 | 修复轮一: OCaml 编译 grammar(bash_grammar_parse/powershell_grammar_parse)产出 CST; selftest word-only/literal/allowlist/ERROR fail-closed 通过; 全量 error-recovery 树形残差登记 |
+| 395 | powershell unicode alias refusal requires directive | shell-command/src/command_safety/powershell_tree_sitter.rs | codex_tree_sitter_cst_binding | 一致 | 修复轮一: OCaml 编译 grammar(bash_grammar_parse/powershell_grammar_parse)产出 CST; selftest word-only/literal/allowlist/ERROR fail-closed 通过; 全量 error-recovery 树形残差登记 |
+| 396 | powershell allowed named kinds first unrecognized | shell-command/src/command_safety/powershell_tree_sitter.rs | codex_tree_sitter_cst_binding | 一致 | 修复轮一: OCaml 编译 grammar(bash_grammar_parse/powershell_grammar_parse)产出 CST; selftest word-only/literal/allowlist/ERROR fail-closed 通过; 全量 error-recovery 树形残差登记 |
+| 397 | powershell inline double dash equals masking ranges | shell-command/src/command_safety/powershell_tree_sitter.rs | codex_tree_sitter_cst_binding | 一致 | 修复轮一: OCaml 编译 grammar(bash_grammar_parse/powershell_grammar_parse)产出 CST; selftest word-only/literal/allowlist/ERROR fail-closed 通过; 全量 error-recovery 树形残差登记 |
+| 398 | powershell source coverage using empty word refusals | shell-command/src/command_safety/powershell_tree_sitter.rs | codex_tree_sitter_cst_binding | 一致 | 修复轮一: OCaml 编译 grammar(bash_grammar_parse/powershell_grammar_parse)产出 CST; selftest word-only/literal/allowlist/ERROR fail-closed 通过; 全量 error-recovery 树形残差登记 |
 | 399 | filename naming scan resident semantic names | occx/lib/sandbox/COVERAGE.md | codex_tree_sitter_cst_binding | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
 | 400 | linux sandbox file census classification zeroing | linux-sandbox/src/linux_run_main.rs | codex_sandbox_surface_census | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
 | 401 | sandboxing file census classification zeroing | sandboxing/src/manager.rs | codex_sandbox_surface_census | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |

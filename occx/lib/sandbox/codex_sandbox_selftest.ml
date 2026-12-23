@@ -1372,6 +1372,134 @@ let () =
      && Codex_windows_setup_diagnostics
           .differential_windows_diagnostics_count
         = 10);
+  (* Differential fix round 1 (T6): argv0 helper identity, inner
+     capability emptiness, execpolicy check command, debug
+     sandbox argv, compiled tree-sitter grammars. *)
+  check "argv0 splice before separator (bwrap --argv0)"
+    (Codex_linux_sandbox.apply_inner_command_argv0_for_launcher
+       [ "--ro-bind"; "/"; "/"; "--"; "/opt/codex/main.exe";
+         "--apply-seccomp-then-exec" ]
+       ~supports_argv0:true
+       ~argv0_fallback_command:"/tmp/alias/codex-linux-sandbox"
+     = [ "--ro-bind"; "/"; "/"; "--argv0"; "codex-linux-sandbox";
+         "--"; "/opt/codex/main.exe"; "--apply-seccomp-then-exec" ]);
+  check "argv0 fallback rewrites inner command path"
+    (Codex_linux_sandbox.apply_inner_command_argv0_for_launcher
+       [ "--ro-bind"; "/"; "/"; "--"; "/opt/codex/main.exe";
+         "--apply-seccomp-then-exec" ]
+       ~supports_argv0:false
+       ~argv0_fallback_command:"/tmp/alias/codex-linux-sandbox"
+     = [ "--ro-bind"; "/"; "/"; "--";
+         "/tmp/alias/codex-linux-sandbox";
+         "--apply-seccomp-then-exec" ]);
+  check "retained capabilities parse"
+    (Codex_linux_sandbox.retained_capabilities_of_status
+       "Name:\tcodex\nCapPrm:\t000001ffffb7cfff\nCapEff:\t0000000000000000\n"
+     = Some (0L, 0x1ffffb7cfffL));
+  check "execpolicy check json shapes"
+    (let policy =
+       match
+         Codex_execpolicy.parse_policy ~policy_identifier:"t.rules"
+           "prefix_rule(pattern=[\"git\", \"status\"], decision=\"allow\")\n\
+            prefix_rule(pattern=[\"rm\"], decision=\"forbidden\", \
+            justification=\"no\")\n"
+       with
+       | Ok policy -> policy
+       | Error _ -> Codex_execpolicy.empty_policy
+     in
+     let run command pretty =
+       Codex_execpolicy_check_command.format_matches_json
+         (Codex_execpolicy.matches_for_command policy command
+            ~heuristics_fallback:None)
+         pretty
+     in
+     run [ "git"; "status" ] false
+     = "{\"matchedRules\":[{\"prefixRuleMatch\":{\"matchedPrefix\":[\"git\",\"status\"],\"decision\":\"allow\"}}],\"decision\":\"allow\"}"
+     && run [ "ls" ] false = "{\"matchedRules\":[]}"
+     && run [ "rm"; "-rf"; "x" ] true
+        = "{\n  \"matchedRules\": [\n    {\n      \"prefixRuleMatch\": {\n        \"matchedPrefix\": [\n          \"rm\"\n        ],\n        \"decision\": \"forbidden\",\n        \"justification\": \"no\"\n      }\n    }\n  ],\n  \"decision\": \"forbidden\"\n}");
+  check "execpolicy check arg parse"
+    (match
+       Codex_execpolicy_check_command.parse_args
+         [ "-r"; "a.rules"; "--pretty"; "--"; "git"; "-c"; "x" ]
+     with
+     | Codex_execpolicy_check_command.Parsed cmd ->
+         cmd.rules = [ "a.rules" ] && cmd.pretty
+         && cmd.command = [ "git"; "-c"; "x" ]
+     | _ -> false);
+  check "debug sandbox helper argv carries alias argv0"
+    (match
+       Codex_debug_sandbox_command.linux_helper_argv
+         { sandbox_exe = Some "/opt/codex/main.exe";
+           sandbox_policy_cwd = "/ws"; command_cwd = "/ws";
+           permission_profile_json = "{\"type\":\"read-only\"}";
+           transparent_tcp = false; use_legacy_landlock = false;
+           managed_network_json = None; expected_cwd_identity = None;
+           inherit_pid_namespace = false; command = [ "/bin/true" ] }
+     with
+     | Ok (exe, argv) ->
+         exe = "/opt/codex/main.exe"
+         && List.hd argv = "codex-linux-sandbox"
+     | Error _ -> false);
+  check "bash grammar word-only sequence"
+    (match
+       Codex_tree_sitter_cst_binding.try_parse_shell_default
+         "git status && ls -la 'a b' | wc -l; echo \"hi there\""
+     with
+     | Some root ->
+         Codex_tree_sitter_cst_binding
+           .try_parse_word_only_commands_sequence
+           "git status && ls -la 'a b' | wc -l; echo \"hi there\""
+           root
+         = Some
+             [ [ "git"; "status" ]; [ "ls"; "-la"; "a b" ];
+               [ "wc"; "-l" ]; [ "echo"; "hi there" ] ]
+     | None -> false);
+  check "bash grammar dynamic word rejects word-only, literal omits"
+    (match
+       Codex_tree_sitter_cst_binding.try_parse_shell_default
+         "echo $HOME $(pwd) > out.txt; ls"
+     with
+     | Some root ->
+         Codex_tree_sitter_cst_binding
+           .try_parse_word_only_commands_sequence
+           "echo $HOME $(pwd) > out.txt; ls" root
+         = None
+         && Codex_tree_sitter_cst_binding.literal_commands
+              "echo $HOME $(pwd) > out.txt; ls" root
+            = Some [ [ "echo" ]; [ "pwd" ]; [ "ls" ] ]
+     | None -> false);
+  check "bash grammar syntax error fail-closed"
+    (match
+       Codex_tree_sitter_cst_binding.try_parse_shell_default
+         "echo 'unterminated"
+     with
+     | Some root -> Codex_tree_sitter_cst_binding.has_error root
+     | None -> false);
+  check "powershell grammar allowlist + command collection"
+    (match
+       Codex_tree_sitter_cst_binding.powershell_grammar_parse
+         "Get-ChildItem -Path . | Select-Object Name; echo 'hi'"
+     with
+     | Some root ->
+         (not (Codex_tree_sitter_cst_binding.has_error root))
+         && Codex_tree_sitter_cst_binding
+              .first_unrecognized_named_kind root
+            = None
+         && List.length
+              (Codex_tree_sitter_cst_binding.collect_command_nodes root)
+            = 3
+     | None -> false);
+  check "powershell grammar variable unrecognized"
+    (match
+       Codex_tree_sitter_cst_binding.powershell_grammar_parse
+         "echo $env:PATH"
+     with
+     | Some root ->
+         Codex_tree_sitter_cst_binding
+              .first_unrecognized_named_kind root
+            = Some "variable"
+     | None -> false);
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

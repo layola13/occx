@@ -1685,7 +1685,7 @@ Executable copy: codex_differential_goldens.differential_surfaces.
 
 | 40 | spawn dispatch arm order + stdio/tty policy | sandboxing/src/spawn.rs | codex_spawn_exec | state-compare | oracle 0.164.0-alpha.9 vs tree 52baeae HEAD; diff vs tree first |
 
-| 41 | execpolicy evaluation + network domains | execpolicy/src/policy.rs | codex_execpolicy | golden-bytes | none known at 52baeae |
+| 41 | execpolicy evaluation + network domains | execpolicy-rules/src/policy.rs | codex_execpolicy | golden-bytes | none known at 52baeae |
 
 | 42 | execpolicy Starlark parser (def/load/comprehensions) | execpolicy/src/parser.rs | codex_execpolicy | golden-bytes | none known at 52baeae |
 
@@ -1693,12 +1693,12 @@ Executable copy: codex_differential_goldens.differential_surfaces.
 
 | 44 | execpolicy sandbox migration one-shot marker | execpolicy/src/sandbox_migration.rs | codex_sandbox_golden_expectations | state-compare | none known at 52baeae |
 
-| 45 | dangerous command classification (bash/PowerShell) | shell-command/src/command_safety.rs | codex_dangerous_command | golden-bytes | none known at 52baeae |
+| 45 | dangerous command classification (bash/PowerShell) | shell-command/src/command_safety/{mod,is_dangerous_command,windows_dangerous_commands}.rs | codex_dangerous_command | golden-bytes | none known at 52baeae |
 
 | 46 | shell literal lowering + tree-sitter fail-closed | shell-command/src/parse_command.rs | codex_shell_lowering | golden-bytes | grammar tables not yet extracted; opaque \
                     classification is the upstream fallback |
 
-| 47 | guardian review assessment + routing matrix | core/src/guardian.rs | codex_guardian_review | golden-bytes | oracle 0.164.0-alpha.9 vs tree 52baeae HEAD; diff vs tree first |
+| 47 | guardian review assessment + routing matrix | core/src/guardian/{review,routing,decision}.rs | codex_guardian_review | golden-bytes | oracle 0.164.0-alpha.9 vs tree 52baeae HEAD; diff vs tree first |
 
 | 48 | guardian transcript truncation + composition bytes | guardian-context/src/transcript.rs | codex_guardian_transcript | golden-bytes | none known at 52baeae |
 
@@ -2092,7 +2092,7 @@ Registration only.
 | 196 | bazel bwrap ffi + sha256 env | bwrap/BUILD.bazel | codex_pty_spawn_helper |
 | 197 | bazel remaining crate targets | execpolicy/mxc-sandbox/shell-command/arg0/windows-sandbox-service \
        BUILD.bazel | codex_pty_spawn_helper |
-| 198 | guardian tail constants registry | guardian-context/src (round-20 files) | codex_guardian_context_preparation |
+| 198 | guardian tail constants registry | guardian-context/src/{lib,preparation,reviews}.rs | codex_guardian_context_preparation |
 | 199 | scan registry 160-199 uniqueness | occx/lib/sandbox/codex_pty_spawn_helper.ml | codex_pty_spawn_helper |
 
 ## Round 21 (2026-12-23, transcription only, 12h hard rule)
@@ -2966,3 +2966,88 @@ codex_windows_setup_diagnostics
 | 437 | bwrap warning wsl1 probe failure markers | sandboxing/src/bwrap.rs | codex_windows_setup_diagnostics |
 | 438 | execpolicy migration marker strip banned allow | execpolicy/src/sandbox_migration.rs | codex_windows_setup_diagnostics |
 | 439 | filename naming scan resident semantic names | occx/lib/sandbox/COVERAGE.md | codex_windows_setup_diagnostics |
+
+## Differential fix round 1 (2026-12-24, T6 sandbox line)
+Head 3a69fcec; only occx/lib/sandbox/ touched. Verdicts:
+true-diff 40 -> 2, consistent 249 -> 279, blocked-live
+25 -> 33, blocked-platform 122, drift 3 (VERDICT.md detail).
+
+- codex_linux_sandbox.ml: inner helper identity fixed.
+  apply_inner_command_argv0_for_launcher (bwrap >= 0.9:
+  --argv0 codex-linux-sandbox spliced before the command
+  separator; older bwrap: inner command rewritten to the
+  current argv0 alias path), bwrap_supports_argv0 capability
+  probe (bundled always true), pin_inner_exe_if_visible
+  (/proc/self/fd/<fd> + --inner-exe-fd splice via
+  Codex_linux_helper_mounts.inner_exe_pin_args when pinning was
+  requested and proc is fresh/inherited), wired into
+  run_outer_stage and run_sandboxed's helper path; unwrapped
+  plans exec the helper under the alias argv0. Inner stage
+  order restored to statm -> fd-mount verify -> capability
+  emptiness (CapEff/CapPrm from /proc/self/status, panic 101
+  verbatim) -> proxy/seccomp. Panic rendering is the Rust
+  shape (thread 'main' (tid) panicked at <52baeae location>
+  + RUST_BACKTRACE note) with per-site locations. Real-run
+  verified with a driver linking the sandbox library through
+  a codex-linux-sandbox alias symlink: workspace-write
+  write-ok/.git+/etc read-only/NoNewPrivs=1/Seccomp=2/
+  AF_INET EPERM/exit 7, read-only denied, pin flag path,
+  caps + missing-profile panic shape vs oracle (line drift).
+- codex_execpolicy_check_command.ml (new, 265 lines):
+  execpolicycheck.rs body -- load_policies (one parser, anyhow
+  context wording), format_matches_json (matchedRules +
+  max decision, compact/pretty serde shapes), clap arg parse
+  (-r/--rules repeatable, --pretty, --resolve-host-executables,
+  trailing command), run : string list -> int. JSON verified
+  byte-identical to oracle (allow/forbidden+pretty/no-match).
+- codex_debug_sandbox_command.ml (new, 99 lines):
+  debug_sandbox.rs linux arm body -- linux_helper_argv
+  (prepare_linux argv + codex-linux-sandbox argv0),
+  run_command_under_linux_sandbox (fork/exec/wait, 128+signal),
+  seatbelt/windows off-platform refusal wording.
+- codex_tree_sitter_cst_binding.ml: compiled grammars
+  bash_grammar_parse / powershell_grammar_parse (recursive
+  descent CST projection for the consumer subset; dynamic
+  constructs produce upstream kinds the allowlists reject,
+  out-of-subset syntax produces ERROR fail-closed) +
+  try_parse_shell_default / lower_with_tree_sitter_default.
+  Residuals registered in VERDICT.md (compound keywords ERROR,
+  PowerShell unary as parameter, error-recovery tree shapes).
+- codex_sandbox_selftest.ml: 11 checks appended (argv0 splice/
+  fallback, caps parse, execpolicy JSON/arg parse, debug argv,
+  bash word-only/literal/ERROR, PowerShell allowlist/variable);
+  all pass. 4 pre-existing FAILs remain (proc failure matcher,
+  round17/19/20 goldens; untouched modules, registered N1).
+- dune: two new modules added. Build: dune build
+  occx/lib/sandbox/codex_sandbox.cma + selftest exe pass
+  (TMPDIR under ~/.cache); main.exe sanity see report.
+
+Root/cli wiring list (integrator, not done here):
+1. bin/main first line: Codex_sandbox.Codex_linux_sandbox
+   .dispatch_arg0 () before CLI parsing/dotenv/threads
+   (alias + inner-exe-fd dispatch; never returns for helper).
+2. Spawning sandboxed commands: helper exe = codex binary,
+   argv0 codex-linux-sandbox (prepare_linux already builds
+   both; Codex_debug_sandbox_command.linux_helper_argv is
+   the ready pair), or run_sandboxed ~helper_program:<exe>.
+   Arg0 PATH alias creation (arg0 janitor) stays root/cli;
+   without --argv0-capable bwrap the fallback needs the alias
+   path as argv0.
+3. `codex execpolicy check ...` dispatch:
+   exit (Codex_sandbox.Codex_execpolicy_check_command.run
+   args_after_check); cli line splices its global flags
+   (-c/--enable/--disable) out before the call and owns the
+   long --help text.
+4. `codex sandbox ...` dispatch: resolve config/profile in
+   cli/core, then Codex_sandbox.Codex_debug_sandbox_command
+   .run_command_under_linux_sandbox { sandbox_exe = Some
+   <codex exe>; sandbox_policy_cwd; command_cwd;
+   permission_profile_json; transparent_tcp;
+   use_legacy_landlock; managed_network_json;
+   expected_cwd_identity; inherit_pid_namespace; command }
+   and exit with its code; seatbelt/windows arms call the
+   refusal entries on Linux.
+5. Dangerous-command / shell-lowering callers that inject a
+   grammar: pass Codex_sandbox.Codex_tree_sitter_cst_binding
+   .bash_grammar_parse / .powershell_grammar_parse (or the
+   *_default entries) instead of an absent grammar.

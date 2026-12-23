@@ -694,6 +694,30 @@ let validate_command cmd =
   then Error "credential projection requires a sealed command environment"
   else Ok ()
 
+(* Panic site of each validate_command refusal in the 52baeae tree,
+   so run_main renders the upstream location line. *)
+let validate_panic_location message =
+  let prefix = "linux-sandbox/src/linux_run_main.rs:" in
+  prefix
+  ^
+  match message with
+  | "inner route socket and bundled bubblewrap require distinct \
+     descriptors" ->
+      "280:9"
+  | "transparent TCP requires managed networking, bubblewrap, and \
+     procfs" ->
+      "318:9"
+  | "invalid transparent TCP namespace handoff" -> "321:9"
+  | "No command specified to execute." -> "325:9"
+  | "--verify-fd-mount is only supported in the inner sandbox stage" ->
+      "328:9"
+  | "--apply-seccomp-then-exec is incompatible with \
+     --use-legacy-landlock" ->
+      "705:9"
+  | "credential projection requires a sealed command environment" ->
+      "351:9"
+  | _ -> "343:77"
+
 (* ---- permission profile resolution (protocol models.rs
    PermissionProfile / ManagedFileSystemPermissions,
    permissions.rs FileSystemSandboxEntry; linux_run_main.rs
@@ -1028,11 +1052,26 @@ let resolve_permission_profile ~sandbox_policy_cwd profile_json =
 
 (* ---- process plumbing (linux_run_main.rs) ---- *)
 
-(* Rust panic rendering: message on stderr, exit 101. The panic
-   location line is not reproduced (it names upstream source
-   lines); the message wording is verbatim. *)
-let panic message =
-  Printf.eprintf "\nthread 'main' panicked:\n%s\n%!" message;
+(* Rust panic rendering (std panic hook): blank line, thread name
+   and tid, upstream source location, message, and the
+   RUST_BACKTRACE note when backtraces are off; exit 101.
+   Locations name the panic! site in the 52baeae tree
+   (linux-sandbox/src/linux_run_main.rs unless noted); the oracle
+   binary's line numbers drift with its newer tree, the shape and
+   column do not. A set RUST_BACKTRACE=1/full upstream prints a
+   stack backtrace instead of the note; that frame list is not
+   reproduced (registered in VERDICT.md). *)
+let panic ?(location = "linux-sandbox/src/linux_run_main.rs:343:77")
+    message =
+  let backtrace_note =
+    match Sys.getenv_opt "RUST_BACKTRACE" with
+    | Some ("1" | "full") -> ""
+    | _ ->
+        "note: run with `RUST_BACKTRACE=1` environment variable to \
+         display a backtrace\n"
+  in
+  Printf.eprintf "\nthread 'main' (%d) panicked at %s:\n%s\n%s%!"
+    (Unix.getpid ()) location message backtrace_note;
   exit 101
 
 let exit_with_bwrap_build_error message =
@@ -1129,11 +1168,11 @@ let reset_forwarded_signal_handlers_to_default () =
 (* exec_or_panic *)
 let exec_or_panic command =
   match command with
-  | [] -> panic "No command specified to execute."
+  | [] -> panic ~location:"linux-sandbox/src/linux_run_main.rs:325:9" "No command specified to execute."
   | program :: _ -> (
       try Unix.execvp program (Array.of_list command)
       with Unix.Unix_error (error, _, _) ->
-        panic
+        panic ~location:"linux-sandbox/src/linux_run_main.rs:1826:5"
           (Printf.sprintf "Failed to execvp %s: %s" program
              (Unix.error_message error)))
 
@@ -1178,17 +1217,76 @@ let apply_seccomp_then_exec policy ~managed_network ~proxy_routing command =
     ~proxy_routing ();
   exec_or_panic command
 
+(* rustix::thread::capabilities(None) equivalent: the effective
+   and permitted sets from /proc/self/status (CapEff/CapPrm, the
+   same kernel values capget reports). [None] when the status
+   cannot be read or parsed. *)
+let retained_capabilities_of_status text =
+  let field name =
+    let prefix = name ^ ":\t" in
+    let lp = String.length prefix in
+    List.find_map
+      (fun line ->
+        if
+          String.length line > lp
+          && String.sub line 0 lp = prefix
+        then
+          let hex =
+            String.trim
+              (String.sub line lp (String.length line - lp))
+          in
+          Int64.of_string_opt ("0x" ^ hex)
+        else None)
+      (String.split_on_char '\n' text)
+  in
+  match (field "CapEff", field "CapPrm") with
+  | Some effective, Some permitted -> Some (effective, permitted)
+  | _ -> None
+
+let verify_no_retained_capabilities () =
+  let status =
+    try
+      let ic =
+        Unix.in_channel_of_descr
+          (Unix.openfile "/proc/self/status" [ Unix.O_RDONLY ] 0)
+      in
+      let buf = Buffer.create 4096 in
+      (try
+         while true do
+           Buffer.add_channel buf ic 4096
+         done
+       with End_of_file -> ());
+      close_in ic;
+      Ok (Buffer.contents buf)
+    with Unix.Unix_error (error, _, _) ->
+      Error
+        (Printf.sprintf "%s (os error %d)" (Unix.error_message error)
+           (Obj.magic error : int))
+  in
+  let caps =
+    match status with
+    | Ok text -> (
+        match retained_capabilities_of_status text with
+        | Some caps -> Ok caps
+        | None -> Error "Invalid argument (os error 22)")
+    | Error _ as e -> e
+  in
+  match caps with
+  | Error e ->
+      panic ~location:"linux-sandbox/src/linux_run_main.rs:409:35"
+        ("failed to verify Linux sandbox capabilities: " ^ e)
+  | Ok (effective, permitted) ->
+      if effective <> 0L || permitted <> 0L then
+        panic ~location:"linux-sandbox/src/linux_run_main.rs:411:13"
+          "Linux sandbox retained effective or permitted capabilities"
+
 (* The inner stage of run_main: verify fd mounts, apply seccomp
    after bubblewrap established the filesystem view, then fork the
    supervisor/command pair so signals forward and the wait status
    propagates. Never returns. *)
 let run_inner_stage cmd effective managed_network =
-  (match verify_fd_mounts cmd.verify_fd_mounts with
-   | Ok () -> ()
-   | Error e ->
-       panic
-         (Printf.sprintf
-            "failed to verify descriptor-backed bubblewrap mount: %s" e));
+  (* Upstream inner order: launcher statm handoff, fd-mount
+     verification, capability emptiness, then proxy/seccomp. *)
   (* Launcher statm handoff: a zero size means the launcher is gone. *)
   List.iter
     (fun fd ->
@@ -1212,6 +1310,13 @@ let run_inner_stage cmd effective managed_network =
           Printf.eprintf "failed to read launcher statm: %s\n%!" e;
           exit 1)
     cmd.launcher_statm_fds;
+  (match verify_fd_mounts cmd.verify_fd_mounts with
+   | Ok () -> ()
+   | Error e ->
+       panic ~location:"linux-sandbox/src/linux_run_main.rs:405:13"
+         (Printf.sprintf
+            "failed to verify descriptor-backed bubblewrap mount: %s" e));
+  verify_no_retained_capabilities ();
   let allow_network_for_proxy = managed_network <> None in
   let routing =
     if cmd.transparent_tcp then Codex_seccomp.Transparent_tcp
@@ -1227,7 +1332,7 @@ let run_inner_stage cmd effective managed_network =
     | None -> None
     | Some context ->
         if cmd.proxy_route_spec = None then
-          panic "managed proxy mode requires --proxy-route-spec";
+          panic ~location:"linux-sandbox/src/linux_run_main.rs:422:36" "managed proxy mode requires --proxy-route-spec";
         let use_proxy_seccomp =
           context.allow_local_binding || context.loopback_ports <> []
           || context.dangerously_allow_all_unix_sockets
@@ -1243,7 +1348,7 @@ let run_inner_stage cmd effective managed_network =
           | None -> false)
        ()
    with Unix.Unix_error (error, fn, _) ->
-     panic
+     panic ~location:"linux-sandbox/src/linux_run_main.rs:440:13"
        (Printf.sprintf "error applying Linux sandbox restrictions: %s: %s"
           fn (Unix.error_message error)));
   let previous_mask = block_forwarded_signals () in
@@ -1301,6 +1406,89 @@ let current_exe () =
   try Unix.readlink "/proc/self/exe"
   with _ -> Sys.executable_name
 
+(* current_process_argv0 (linux_run_main.rs): the fallback inner
+   command path when bubblewrap cannot override argv[0]; the
+   arg0 PATH alias makes its basename codex-linux-sandbox. *)
+let current_process_argv0 () =
+  if Array.length Sys.argv > 0 then Sys.argv.(0)
+  else
+    panic ~location:"linux-sandbox/src/linux_run_main.rs:952:17"
+      "failed to resolve current process argv[0]"
+
+(* bwrap_command_separator + apply_inner_command_argv0_for_launcher
+   (linux_run_main.rs): bubblewrap >= 0.9 takes --argv0, inserted
+   immediately before the command separator so the inner helper
+   re-enters through the codex-linux-sandbox alias dispatch;
+   older bubblewrap gets the inner command path rewritten to the
+   current argv[0] alias path instead. Without either, the inner
+   stage execs the codex binary under its own name and falls into
+   the main CLI. *)
+let apply_inner_command_argv0_for_launcher argv ~supports_argv0
+    ~argv0_fallback_command =
+  let rec separator_index i = function
+    | [] -> None
+    | "--" :: _ -> Some i
+    | _ :: rest -> separator_index (i + 1) rest
+  in
+  match separator_index 0 argv with
+  | None ->
+      panic ~location:"linux-sandbox/src/linux_run_main.rs:924:28"
+        "bubblewrap argv is missing command separator '--'"
+  | Some separator ->
+      if supports_argv0 then
+        List.filteri (fun i _ -> i < separator) argv
+        @ [ "--argv0"; codex_linux_sandbox_arg0 ]
+        @ List.filteri (fun i _ -> i >= separator) argv
+      else if separator + 1 >= List.length argv then
+        panic ~location:"linux-sandbox/src/linux_run_main.rs:944:9"
+          "bubblewrap argv is missing inner command after '--'"
+      else
+        List.mapi
+          (fun i arg ->
+            if i = separator + 1 then argv0_fallback_command else arg)
+          argv
+
+(* launcher.rs preferred_bwrap_supports_argv0: bundled/sealed
+   bubblewrap always supports --argv0; a system bubblewrap is
+   probed through its --help text. *)
+let bwrap_supports_argv0 ~bundled program =
+  if bundled then true
+  else
+    match Codex_bwrap.probe_system_bwrap_capabilities program with
+    | Some caps -> caps.Codex_bwrap.supports_argv0
+    | None -> false
+
+(* inner_exe.rs pin_if_visible, host side: pin the running
+   executable on an inheritable descriptor above stdio and let
+   Codex_linux_helper_mounts.inner_exe_pin_args decide/splice.
+   Returns the possibly rewritten argv and whether it pinned;
+   the descriptor stays open for bubblewrap to inherit. *)
+let pin_inner_exe_if_visible argv ~proc_access =
+  match proc_access with
+  | Codex_linux_helper_mounts.Proc_hidden -> (argv, false)
+  | Proc_fresh | Proc_inherited -> (
+      let fd =
+        Codex_bwrap.move_fd_above_stdio
+          (Codex_linux_helper_mounts.open_path_nofollow "/proc/self/exe")
+      in
+      let identity path =
+        try Some (Codex_linux_helper_mounts.identity_of_path path)
+        with _ -> None
+      in
+      match
+        Codex_linux_helper_mounts.inner_exe_pin_args ~proc_access ~fd
+          ~fd_path_identity:
+            (identity (Printf.sprintf "/proc/self/fd/%d" fd))
+          ~exe_identity:(identity "/proc/self/exe") argv
+      with
+      | Ok (argv, true) ->
+          Codex_bwrap.clear_cloexec fd;
+          (argv, true)
+      | Ok (argv, false) ->
+          close_fd fd;
+          (argv, false)
+      | Error e -> exit_with_bwrap_build_error e)
+
 (* run_bwrap_with_proc_fallback, transcribed sequence: select the
    bwrap launcher (system PATH candidate the policy cannot modify,
    else bundled next to the executable, else the unavailable
@@ -1336,7 +1524,7 @@ let run_outer_stage cmd effective managed_network =
   let permission_profile_json =
     match cmd.permission_profile_json with
     | Some json -> json
-    | None -> panic "missing permission profile configuration"
+    | None -> panic ~location:"linux-sandbox/src/linux_run_main.rs:343:77" "missing permission profile configuration"
   in
   let inner =
     build_inner_seccomp_command ~program
@@ -1370,7 +1558,7 @@ let run_outer_stage cmd effective managed_network =
           (get_writable_roots_with_cwd effective.policy
              ~cwd:cmd.sandbox_policy_cwd)
   in
-  let bwrap_program =
+  let bwrap_program, bwrap_bundled =
     match
       Codex_bwrap.find_executable_in_path_for_policy
         ~program:Codex_bwrap.system_bwrap_program
@@ -1379,13 +1567,16 @@ let run_outer_stage cmd effective managed_network =
         ~full_disk_write:(has_full_disk_write_access effective.policy)
         ()
     with
-    | Some path -> path
+    | Some path -> (path, false)
     | None -> (
         match Codex_bwrap.find_bundled_bwrap_for_exe ~exe:(current_exe ()) with
-        | Some path -> path
+        | Some path -> (path, true)
         | None ->
             exit_with_bwrap_build_error
               Codex_bwrap.bubblewrap_unavailable_message)
+  in
+  let supports_argv0 =
+    bwrap_supports_argv0 ~bundled:bwrap_bundled bwrap_program
   in
   let run_once options =
     match
@@ -1395,8 +1586,40 @@ let run_outer_stage cmd effective managed_network =
     with
     | Error e -> exit_with_bwrap_build_error e
     | Ok args ->
-        let argv =
-          Codex_bwrap.insert_as_pid_1 (bwrap_program :: args)
+        (* Inner re-entry identity (linux_run_main.rs outer tail):
+           a pinned inner executable dispatches through
+           /proc/self/fd/<fd> + --inner-exe-fd; otherwise the
+           inner command must carry the codex-linux-sandbox
+           argv0 alias (--argv0, or the alias path rewrite on
+           bubblewrap without --argv0). An unwrapped plan execs
+           the helper directly under the alias argv0. *)
+        let exec_program, argv =
+          if args = inner then
+            match inner with
+            | prog :: rest -> (prog, codex_linux_sandbox_arg0 :: rest)
+            | [] -> (bwrap_program, [])
+          else
+            let proc_access =
+              if options.Codex_bwrap.mount_proc then
+                Codex_linux_helper_mounts.Proc_fresh
+              else if options.Codex_bwrap.inherit_pid_namespace then
+                Codex_linux_helper_mounts.Proc_inherited
+              else Codex_linux_helper_mounts.Proc_hidden
+            in
+            let args, pinned =
+              if cmd.pin_inner_helper_with_fallback <> None then
+                pin_inner_exe_if_visible args ~proc_access
+              else (args, false)
+            in
+            let args =
+              if pinned then args
+              else
+                apply_inner_command_argv0_for_launcher args
+                  ~supports_argv0
+                  ~argv0_fallback_command:(current_process_argv0 ())
+            in
+            ( bwrap_program,
+              Codex_bwrap.insert_as_pid_1 (bwrap_program :: args) )
         in
         let previous_mask = block_forwarded_signals () in
         (match Unix.fork () with
@@ -1404,7 +1627,12 @@ let run_outer_stage cmd effective managed_network =
              reset_forwarded_signal_handlers_to_default ();
              restore_signal_mask previous_mask;
              (try Unix.chdir command_cwd with _ -> ());
-             exec_or_panic argv
+             (try
+                Unix.execvp exec_program (Array.of_list argv)
+              with Unix.Unix_error (error, _, _) ->
+                panic ~location:"linux-sandbox/src/linux_run_main.rs:1826:5"
+                  (Printf.sprintf "Failed to execvp %s: %s" exec_program
+                     (Unix.error_message error)))
          | pid ->
              let previous_handlers = install_signal_forwarders pid in
              restore_signal_mask previous_mask;
@@ -1519,7 +1747,7 @@ let run_main () =
    | None -> ());
   (match validate_command cmd with
    | Ok () -> ()
-   | Error e -> panic e);
+   | Error e -> panic ~location:(validate_panic_location e) e);
   let managed_network =
     match cmd.managed_network_json with
     | None -> None
@@ -1541,13 +1769,13 @@ let run_main () =
         cmd.permission_profile_json
     with
     | Ok effective -> effective
-    | Error e -> panic e
+    | Error e -> panic ~location:"linux-sandbox/src/linux_run_main.rs:343:77" e
   in
   if
     cmd.use_legacy_landlock
     && not (has_full_disk_write_access effective.policy)
   then
-    panic
+    panic ~location:"linux-sandbox/src/linux_run_main.rs:345:9"
       "filesystem-restricted execution requires bubblewrap to isolate \
        app-server sockets";
   if cmd.apply_seccomp_then_exec then
@@ -1560,7 +1788,7 @@ let run_main () =
        Codex_seccomp.apply_to_current_thread effective.policy
          ~managed_network:false ~proxy_routing:None ()
      with Unix.Unix_error (error, fn, _) ->
-       panic
+       panic ~location:"linux-sandbox/src/linux_run_main.rs:552:13"
          (Printf.sprintf
             "error applying Linux sandbox restrictions: %s: %s" fn
             (Unix.error_message error)));
@@ -1575,7 +1803,7 @@ let run_main () =
          ~managed_network:(managed_network <> None) ~proxy_routing:None
          ()
      with Unix.Unix_error (error, fn, _) ->
-       panic
+       panic ~location:"linux-sandbox/src/linux_run_main.rs:647:9"
          (Printf.sprintf
             "error applying legacy Linux sandbox restrictions: %s: %s"
             fn (Unix.error_message error)));
@@ -1702,13 +1930,41 @@ let run_sandboxed ?bwrap_program ?helper_program ~policy
                 Codex_bwrap.clear_cloexec fd;
                 ([ "--seccomp"; string_of_int fd ], Some fd)
         in
+        (* Inner helper identity, as in run_outer_stage: --argv0
+           alias inside bubblewrap (alias-path rewrite without
+           --argv0 support), alias argv0 on direct exec. *)
+        let args =
+          if unwrapped || helper_program = None then args
+          else
+            apply_inner_command_argv0_for_launcher args
+              ~supports_argv0:
+                (bwrap_supports_argv0 ~bundled:false program)
+              ~argv0_fallback_command:
+                (match helper_program with
+                 | Some helper
+                   when basename helper = codex_linux_sandbox_arg0 ->
+                     helper
+                 | _ -> current_process_argv0 ())
+        in
         let argv =
-          if unwrapped then command
+          if unwrapped then
+            match helper_program with
+            | Some _ -> (
+                match inner_command with
+                | _ :: rest -> codex_linux_sandbox_arg0 :: rest
+                | [] -> command)
+            | None -> command
           else
             Codex_bwrap.insert_as_pid_1
               (program :: (seccomp_args @ args))
         in
-        let prog = if unwrapped then List.hd command else program in
+        let prog =
+          if unwrapped then
+            match helper_program with
+            | Some helper -> helper
+            | None -> List.hd command
+          else program
+        in
         let out_r, out_w = Unix.pipe () in
         let err_r, err_w = Unix.pipe () in
         let pid =
