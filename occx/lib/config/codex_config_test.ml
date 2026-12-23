@@ -51,6 +51,9 @@ module Gold19 = Codex_config.Codex_config_r19_goldens
 module Prec20 = Codex_config.Codex_config_r20_precision
 module Live20 = Codex_config.Codex_config_r20_live
 module Gold20 = Codex_config.Codex_config_r20_goldens
+module Live21 = Codex_config.Codex_config_r21_live
+module Prec21 = Codex_config.Codex_config_r21_precision
+module Gold21 = Codex_config.Codex_config_r21_goldens
 
 let failures = ref 0
 let checks = ref 0
@@ -1949,6 +1952,26 @@ code_mode = { enabled = true }
      && Gold20.scan_detail_r20_complete ()
      && List.length Gold20.pending_differentials_r20 = 8
      && (let report = Gold20.precomputed_verify_r20 () in
+         report.Interp.pr_mismatch = []
+         && List.length report.Interp.pr_pending = 8));
+
+  check "r21 features registry + apply_map shape"
+    (Live21.features21_registry_count = 265
+     && Live21.feature21_for_key "connectors"
+        |> Option.map fst = Some "Apps"
+     && Live21.is_known21_feature_key "tool_registry");
+  check "r21 precision census + sanitizer shape"
+    (List.length Prec21.feature_config_structs21 = 24
+     && Prec21.redact_secrets21 ("Bearer " ^ String.make 16 'a')
+        = "Bearer [REDACTED_SECRET]"
+     && Prec21.model_environment_id21_parse "env731" = Ok 731L);
+  check "r21 goldens + scan expansion"
+    (Gold21.scan_expansion_r21_count = 24
+     && Gold21.scan_registry_r21_count = 144
+     && Gold21.scan_registry_r21_validate () = Ok ()
+     && Gold21.scan_detail_r21_complete ()
+     && List.length Gold21.pending_differentials_r21 = 8
+     && (let report = Gold21.precomputed_verify_r21 () in
          report.Interp.pr_mismatch = []
          && List.length report.Interp.pr_pending = 8));
 

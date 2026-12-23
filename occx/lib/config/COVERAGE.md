@@ -2255,3 +2255,169 @@ cfg-97..cfg-120 below).
 | cfg-120 | thread config remote auth + capabilities | config/src/thread_config/remote.rs | Codex_config_thread | mock SSE | capability/auth variants | wire fields + domain mapping |
 
 Method census (120 total): PTY 6, crate golden 24, mock SSE 22, oracle 字节 14, 平台捕获 17, 状态对比 37.
+
+## Round 21 T1: features本体 / feature_configs census / network-policy / sanitizer / install-context / model-facing-id + 扫描扩充
+
+New modules (each <=2000 lines, registered last in dune in
+order): codex_config_r21_live.ml (1092),
+codex_config_r21_precision.ml (1787),
+codex_config_r21_goldens.ml (805).  Closing
+config-adjacent crates earlier rounds only touched
+through schema generation, injected shapes or scan
+rows; per-module checklists live in-code
+(live21_coverage, precision21_coverage,
+goldens21_coverage).
+
+- [x] features本体 (lib.rs 3227 + legacy.rs 115 +
+  feature_policy.rs 38 + runtime_auth.rs 31): Stage
+  accessors (empty announcement = None), full FEATURES
+  registry (265 specs id/key/stage/audience/default,
+  enum declaration order kept for BTreeSet iteration,
+  stage census under-development 116 / stable 88 /
+  removed 53 / deprecated 4 / experimental 4 incl. the
+  one platform-conditional arm, two non-literal
+  defaults resolved from injected build facts),
+  with_defaults (default && General audience),
+  derived gates (service tier, apps-for-auth, plugin
+  recommendations, persistent execution, image
+  generation, legacy landlock), apply_map every
+  special-key arm in upstream order (silent-ignored,
+  record-and-continue, record-then-toggle, imagegenext
+  shadowing, TuiAppServer never toggles, unknown-key
+  warning), legacy_usage_notice all arms, 10 legacy
+  aliases + log wording, FeaturesToml entries()
+  (daemon_updates drop, typed fields over flatten map,
+  guardian side entries), apply_toml send-message side
+  fields, from_sources order + overrides + normalize,
+  feature_for_key/canonical/toggle-field/known-key,
+  FeaturePolicy allows/first_disallowed, RuntimeAuthMode.
+- [x] feature_configs census (777 lines): 24 structs
+  (field/type/required, deny_unknown_fields all) + 9
+  enums with serde rename spellings, FeatureConfig
+  enabled-field map (root_agent / experimental_mode /
+  enabled / none), FeatureToml untagged enabled(),
+  table unknown/missing checks, schemars constraint
+  notes, guardian v2 custom deserializer validation
+  order+wording (threshold, positive limit, seven
+  100..=100000 token fields, recent-entries, entry<=
+  total) and v3 shadow split sum (u8 overflow fails).
+- [x] network-policy-types本体 (199): Environment
+  NetworkPolicy camelCase serde shape (skip false/
+  empty, null options, required keys), domain
+  permission precedence + effective_entries (first-
+  seen order, deny wins) + map-sorted wire, unix
+  socket map, decision/source as_str tables,
+  CredentialProviderConfig shape + auth spellings.
+- [x] secrets sanitizer本体 (131): redact_secrets
+  four passes in order (bearer, key, AWS id,
+  assignment) and redact_command_history (whole-text
+  gate, bearer/AWS pass, fast-path early return,
+  URL-userinfo / token-prefix / assignment-to-EOL
+  matcher with capture preservation) as hand scanners;
+  regex Unicode boundary approximated at byte level.
+- [x] install-context本体 (376): package layout arms
+  (bin/resources/MacOS bundle/WinGet metadata),
+  standalone-under-codex-home + macOS brew + other,
+  env override precedence, rg/bundled-resource/host
+  fallback chains, package manifest version gate,
+  executable stamp match; filesystem facts injected,
+  unix-separator path algebra.
+- [x] environment-id + model-facing-id本体 (37+386):
+  pair/registered/model ids (env prefix, padded
+  digits, exact-width case-insensitive parse),
+  generator (BLAKE3 seed derivation, pool walk,
+  four-round Feistel + cycle-walking, wrapping
+  ordinal), snapshot/restore/id_at RestoreError
+  wording, ModelIdMap lookup/get_or_assign; BLAKE3
+  single-chunk本体 with XOF.
+- [x] Crate goldens语义 r21: 13 computed (registry
+  census, defaults, apply_map arms, entries/sources,
+  legacy notices, config census, guardian validation,
+  network policy, sanitizer, install context,
+  blake3/model-id, model-id map, scan expansion) + 8
+  pending differentials (oracle census skew, cfg arms
+  platform, guardian decode path, sanitizer unicode +
+  matcher backtracking, install windows paths, model
+  id sequence, semver manifest), each pending mapped
+  to a scan-registry id; pending never passes.
+- [x] Differential scan registry expansion:
+  cfg-121..cfg-144 (24 new surfaces, table below with
+  concrete command/input/expected per entry; code
+  mirror differential_scan_expansion_r21 +
+  differential_scan_detail_r21 in
+  codex_config_r21_goldens.ml, merged registry 144
+  entries validated unique/non-empty, detail
+  completeness checked).  Registration only, no
+  comparison executed.
+
+Reuse (copy-style, not linked; config links only
+unix/str): sorted-map/set ordering style from
+Codex_config_merge, [features] census style from
+Codex_config_fields, redaction shape from
+Codex_config_r20_live, path algebra from
+Codex_config_longtail, registry types/validation from
+Codex_config_r17_goldens, merged registry from
+Codex_config_r20_goldens, precomputed gate from
+Codex_config_interp.  ococ has no feature registry,
+typed feature-config census, network policy types,
+secret sanitizer, install-context classifier,
+model-facing ID generator or BLAKE3; those bodies are
+new, transcribed from upstream.  照抄登记: feature
+keys/stage strings/aliases, deprecation and validation
+wordings, serde key spellings, redaction patterns and
+replacement text, directory/file/env names, ID
+prefixes and error wordings, compile-time default
+arms; values live in code only.
+
+Self-checks: +3 in codex_config_test.ml (compile-checked
+only).  Build sanity only: dune build -j 2 (separate
+--build-dir ~/.cache/occx-config-r21, TMPDIR=~/.cache/tmp)
+codex_config.cma + codex_config_test.exe OK.  No network
+testing, no login/dialogue testing, no debugging, per hard
+instruction.  No git commit/push.
+
+Remaining long tail: oracle-vs-52baeae registry skew
+classification, cfg stage/default arms on real
+platforms, serde/toml decode path prefixes on guardian
+custom errors, regex-crate Unicode boundary/fold +
+matcher backtracking byte shape, install-context
+Windows separators/canonicalize + semver prerelease
+detail, model-facing-id sequence vs pinned crate,
+feature_configs per-field TOML value decode (census +
+table checks here), BLAKE3 multi-chunk (unreachable
+from model-facing-id), experimental menu rendering
+(TUI track), statsig gate evaluation (provider track;
+all platform/crate capture, pending r21-*); differential
+scan execution itself (144 surfaces: cfg-01..cfg-120
+above + cfg-121..cfg-144 below).
+
+### Differential scan registry expansion (round 21, registration only)
+
+| ID | 差异面 | 上游来源文件 | occx 对应模块 | 对拍方法 | 命令/输入 | 预期表面 |
+|---|---|---|---|---|---|---|
+| cfg-121 | features registry census + defaults | features/src/lib.rs (FEATURES) | Codex_config_r21_live | oracle 字节 | oracle config dump with empty [features]; default config; --enable/--disable probes per key | 265 keys, stage/default per registry, enum order |
+| cfg-122 | features apply_map special-key arms | features/src/lib.rs (apply_map) | Codex_config_r21_live | 状态对比 | oracle with [features] special keys; silent, record-continue, record-toggle, unknown keys | toggle state + legacy usage records per arm |
+| cfg-123 | legacy feature aliases + notices | features/src/legacy.rs, lib.rs (legacy_usage_notice) | Codex_config_r21_live | oracle 字节 | oracle with legacy alias keys; each of 10 aliases true/false | canonical toggle + deprecation summary/details |
+| cfg-124 | FeaturesToml entries + from_sources order | features/src/lib.rs (entries, from_sources) | Codex_config_r21_live | 状态对比 | oracle base+profile feature tables; typed tables over flatten entries, daemon_updates key | entries merge order, profile wins, normalize |
+| cfg-125 | experimental menu stage strings | features/src/lib.rs (Stage) | Codex_config_r21_live | PTY | PTY /experimental menu; experimental-stage features present | menu name/description, announcement or none |
+| cfg-126 | platform-conditional stage + windows default | features/src/lib.rs (cfg arms) | Codex_config_r21_live | 平台捕获 | windows/macos/linux oracle feature dump; prevent-idle-sleep stage, secret-auth-storage default | stage/default flip exactly on cfg arms |
+| cfg-127 | feature_configs typed table decode | features/src/feature_configs.rs | Codex_config_r21_precision | crate golden | pinned serde/toml decode of typed tables; each struct: valid, unknown field, missing required | decode or unknown/missing field wording |
+| cfg-128 | guardian v2/v3 custom deserializer errors | features/src/feature_configs.rs | Codex_config_r21_precision | crate golden | pinned decode guardianv2/guardianv3 tables; threshold, token bounds, entry>total, split sums | custom error wording in validation order |
+| cfg-129 | network policy types serde shape | network-policy-types/src/lib.rs | Codex_config_r21_precision | crate golden | pinned serde_json round-trip policy; all fields, false/empty skip arms, null options | camelCase keys, skip rules, required keys |
+| cfg-130 | network domain effective entries precedence | network-policy-types/src/lib.rs | Codex_config_r21_precision | 状态对比 | harness effective_entries duplicates; allow/deny/none duplicates in mixed order | first-seen order, deny wins, map-sorted wire |
+| cfg-131 | secrets redact_secrets patterns | secrets/src/sanitizer.rs | Codex_config_r21_precision | crate golden | pinned regex crate redact_secrets; bearer/key/aws/assignment positives and near-misses | redacted text byte-exact, order of passes |
+| cfg-132 | secrets redact_command_history gate + matcher | secrets/src/sanitizer.rs | Codex_config_r21_precision | crate golden | pinned regex crate redact_command_history; gate triggers, url userinfo, token prefixes, env lines | whole-text vs per-match redaction bytes |
+| cfg-133 | install-context package layout arms | install-context/src/lib.rs | Codex_config_r21_precision | 状态对比 | temp package trees + oracle rg/host lookup; bin/resources/MacOS layouts, missing metadata | layout recognized or none per arm |
+| cfg-134 | install-context method + env override precedence | install-context/src/lib.rs | Codex_config_r21_precision | 状态对比 | env override matrix launch; managed-by env combos, standalone release tree, brew path | method precedence vite>pnpm>npm>bun, standalone, brew |
+| cfg-135 | install-context rg/host fallback chains | install-context/src/lib.rs | Codex_config_r21_precision | 状态对比 | temp trees with/without bundled helpers; path dir, resources dir, exe dir helper presence | rg/host program path fallback order |
+| cfg-136 | install-context WinGet + macOS bundle arms | install-context/src/lib.rs | Codex_config_r21_precision | 平台捕获 | windows WinGet + macOS bundle capture; metadata layoutVersion/entrypoint variants, .app tree | layout recognition per platform arm |
+| cfg-137 | model-facing id generator sequence | utils/model-facing-id/src/lib.rs | Codex_config_r21_precision | crate golden | pinned generator sequence capture; fixed seed/salt, ordinals across pool boundary 999/1000 | shuffled ids byte-exact, padding groups of three |
+| cfg-138 | model environment id parse/display | environment-id/src/lib.rs, utils/model-facing-id/src/environment.rs | Codex_config_r21_precision | crate golden | pinned parse/display env ids; env731, ENV731, env0731, env0, overflow digits | accept/reject + error wording |
+| cfg-139 | model id map assignment + restore | utils/model-facing-id/src/bindings.rs | Codex_config_r21_precision | 状态对比 | harness map assign/lookup/restore; two namespaces, repeat keys, bad version/salt state | stable assignment order, RestoreError wording |
+| cfg-140 | feature policy audience gate | features/src/feature_policy.rs | Codex_config_r21_live | 状态对比 | harness policy check over enabled set; production policy, all-general registry | allows all, first_disallowed none |
+| cfg-141 | runtime auth mode + instances table | features/src/runtime_auth.rs | Codex_config_r21_live | mock SSE | mock backend runtime-auth headers; dual_header vs assertion_only, instances table | header shape per mode, enabled resolution |
+| cfg-142 | service tier / apps / plugin derived gates | features/src/lib.rs (derived gates) | Codex_config_r21_live | mock SSE | mock backend tier/apps/plugin surfaces; flex/ultrafast/other tiers, apps+auth combos | derived gate truth table |
+| cfg-143 | unknown feature key warning surface | features/src/lib.rs (apply_map warn) | Codex_config_r21_live | oracle 字节 | oracle stderr with unknown feature key; unknown key true and false | warning wording once per key, no toggle |
+| cfg-144 | credential provider config shape | network-policy-types/src/lib.rs (CredentialProviderConfig) | Codex_config_r21_precision | mock SSE | mock proxy credential provider config; env/patterns/url prefixes/auth methods/header/prefix | config decode, deny-unknown, injection shape |
+
+Method census (144 total): PTY 7, crate golden 31, mock SSE 25, oracle 字节 17, 平台捕获 19, 状态对比 45.
