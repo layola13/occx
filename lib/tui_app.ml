@@ -627,6 +627,10 @@ type state = {
      "Creating session" / "Submitting prompt" while a staged
      or immediate selection is being created *)
   move_progress : string option;
+  (* prompt/move.tsx creatingDots: 3 at create start, then
+     (dots % 3) + 1 every second while creating; reset to 3
+     when creating stops, so the footer dots cycle 3,1,2,3 *)
+  move_progress_since : float option;
   (* prompt footer location hover (opens Working directory) *)
   location_hovered : bool;
   (* execute.rs show_given: (title, label) over Execute_panel,
@@ -1020,6 +1024,20 @@ let toast_active state = state.toast_queue.Tui_screens.current <> None
 
 let width state = state.live.app.width
 let height state = state.live.app.height
+
+(* prompt/move.tsx creatingDots + component/prompt/index.tsx
+   footer progress: ".".repeat(creatingDots), 3 for the first
+   second of creating, then 1, 2, 3, ... ((dots % 3) + 1 on a
+   1000ms interval; Worktree.creating_dots_next). No start
+   recorded (a progress row restored without one) reads as the
+   initial 3. *)
+let move_progress_dots ~now since =
+  let elapsed =
+    match since with
+    | None -> 0
+    | Some start -> max 0 (int_of_float (now -. start))
+  in
+  String.make [| 3; 1; 2 |].(elapsed mod 3) '.'
 
 (* config diffs.view (routes/session Edit + permission): the
    string setting, plus the transcript enum form *)
@@ -3628,6 +3646,7 @@ let create ?(width = 80) ?(height = 24) ?sidebar ?tabs ?composer
       pending_directory = None;
       move_destination = None;
       move_progress = None;
+      move_progress_since = None;
       location_hovered = false;
       execute_given = None;
       execute_part = None;
@@ -11286,6 +11305,7 @@ and dispatch_command state command =
         ( {
             (sync_input { state with input }) with
             move_progress = Some Worktree.move_progress_creating_worktree;
+            move_progress_since = Some (Unix.gettimeofday ());
           },
           Workspace_staged_submit
             {
@@ -15643,6 +15663,7 @@ and step_input_inner state key =
         ( {
             (drop_appended state) with
             move_progress = Some Worktree.move_progress_creating_worktree;
+            move_progress_since = Some (Unix.gettimeofday ());
           },
           Workspace_staged_submit
             {
@@ -15713,6 +15734,7 @@ let staged_submit_restore state staged =
       input;
       move_destination = None;
       move_progress = None;
+      move_progress_since = None;
     }
 
 let complete_staged_submit state staged =
@@ -19227,11 +19249,15 @@ let content_lines_inner ?color ?terminal_width ?terminal_height ~width
                        mod List.length Tui_sidebar.tab_spinner_frames)
                   else "⋯"
                 in
+                let dots =
+                  move_progress_dots ~now:(Unix.gettimeofday ())
+                    state.move_progress_since
+                in
                 Some
-                  ( "   " ^ glyph ^ " " ^ progress ^ "...",
+                  ( "   " ^ glyph ^ " " ^ progress ^ dots,
                     "   "
                     ^ styled ?color state ~fg:accent (glyph ^ " " ^ progress)
-                    ^ styled ?color state ~fg:theme.text_muted "..." )
+                    ^ styled ?color state ~fg:theme.text_muted dots )
             | None -> (
                 match state.move_destination with
                 | Some (Worktree.New _) ->
@@ -27134,6 +27160,8 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                             state with
                             move_progress =
                               Some Worktree.move_progress_creating_worktree;
+                            move_progress_since =
+                              Some (Unix.gettimeofday ());
                           },
                           Workspace_selected selection )
                     else if panel_kind = Btw_prompt then

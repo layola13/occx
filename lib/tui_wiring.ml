@@ -6206,6 +6206,7 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
                         Tui_app.workspace_recovery = false;
                         move_destination = None;
                         move_progress = None;
+                        move_progress_since = None;
                       }
                       session
               | Error message ->
@@ -6220,6 +6221,7 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
                         !state with
                         Tui_app.move_destination = None;
                         move_progress = None;
+                        move_progress_since = None;
                       }
                       (Tui_screens.toast_make ~title
                          ~variant:Tui_screens.Toast_error message));
