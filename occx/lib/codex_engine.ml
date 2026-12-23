@@ -232,3 +232,97 @@ let compaction_decision ~used_tokens ~context_window ~speculative_ratio
     if ratio >= hard_ratio then Required_compaction
     else if ratio >= speculative_ratio then Speculative_compaction
     else No_compaction
+
+(* ---- Round 6 wiring order semantics (integrator-owned) ----
+
+   Pure ordering transcription connecting the round-6 track
+   semantics into the root engine.  No execution: each stage is
+   a decision value the post-transcription wiring consumes in
+   exactly this order (upstream core/app-server dispatch order
+   at baseline 52baeae). *)
+
+(* App-server request pipeline (T8 typed params): removed
+   permission-profile rejection precedes typed deserialization;
+   malformed params are -32600 before initialize/experimental
+   gates; the experimentalApi method gate beats params
+   inspection; field-level inspect_params runs on the
+   normalized typed value, in declaration order. *)
+type appserver_stage =
+  | Reject_removed_permission_profile
+  | Typed_params_deserialize
+  | Initialize_gate
+  | Experimental_method_gate
+  | Inspect_params_fields
+  | Dispatch_handler
+
+let appserver_pipeline =
+  [ Reject_removed_permission_profile; Typed_params_deserialize;
+    Initialize_gate; Experimental_method_gate; Inspect_params_fields;
+    Dispatch_handler ]
+
+(* Provider selection pipeline (T1/T4 gateway discovery):
+   requirements enrollment expansion, then discovery resolution
+   reuse only for the identical registered server, explicit
+   OAuth wins with zero discovery traffic, IDNA UTS46 host
+   validation on the ASCII result, then model_providers merge
+   (validate first, custom insert-only). *)
+type provider_stage =
+  | Gateway_enrollment_expand
+  | Discovery_resolution_reuse
+  | Explicit_oauth_wins
+  | Idna_host_validate
+  | Model_providers_validate
+  | Model_providers_merge
+
+let provider_pipeline =
+  [ Gateway_enrollment_expand; Discovery_resolution_reuse;
+    Explicit_oauth_wins; Idna_host_validate;
+    Model_providers_validate; Model_providers_merge ]
+
+(* Tool execution pipeline (T5/T6): tree-sitter lowering and
+   dangerous-command classification precede the hybrid
+   permission popup; approval precedes sandbox spawn; guardian
+   transcript recording brackets the review; plugin bundle
+   materialization completes before plugin tools register. *)
+type tool_stage =
+  | Tree_sitter_lower
+  | Dangerous_command_classify
+  | Permission_popup
+  | Guardian_transcript_record
+  | Sandbox_spawn
+  | Plugin_bundle_materialize
+  | Plugin_tools_register
+
+let tool_pipeline =
+  [ Tree_sitter_lower; Dangerous_command_classify; Permission_popup;
+    Guardian_transcript_record; Sandbox_spawn ]
+
+let plugin_pipeline =
+  [ Plugin_bundle_materialize; Plugin_tools_register ]
+
+(* Feedback archive pipeline (T3/T7/T8): consent disclosure
+   precedes staging; staging (1 MiB log tail, omission note)
+   precedes archive write (report.json, attachments, manifest);
+   rollout tar.gz with zstd-typed payloads (T2) is an
+   attachment, never the archive itself. *)
+type feedback_stage =
+  | Consent_disclosure
+  | Delivery_staging
+  | Archive_write
+  | Receipt_cell
+
+let feedback_pipeline =
+  [ Consent_disclosure; Delivery_staging; Archive_write; Receipt_cell ]
+
+(* Rollout persistence points gain the typed layer (T2):
+   envelope stays lenient for future unknown items; the strict
+   typed codec validates at resume/checkpoint boundaries;
+   zstd entropy tables back dictionary-compressed segments. *)
+type rollout_stage =
+  | Envelope_append_lenient
+  | Typed_validate_at_boundary
+  | Zstd_dictionary_segment
+
+let rollout_pipeline =
+  [ Envelope_append_lenient; Typed_validate_at_boundary;
+    Zstd_dictionary_segment ]
