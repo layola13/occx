@@ -123,11 +123,21 @@ let turn ~history ~active ~snapshot ?from ?to_ ?context () =
                   | _ -> None)
                 indexed
             in
+            (* diff.ts picks by truthiness (steps.find(step =>
+               step.start), findLast(step => step.end)), so an
+               empty-string snapshot id in stored data counts as
+               unrecorded, not as a tree to diff against *)
+            let recorded_id = function
+              | Some "" | None -> None
+              | Some _ as found -> found
+            in
             let snapshot_start snapshot =
-              Option.bind snapshot (fun snapshot -> snapshot.Message.start)
+              recorded_id
+                (Option.bind snapshot (fun snapshot -> snapshot.Message.start))
             in
             let snapshot_end snapshot =
-              Option.bind snapshot (fun snapshot -> snapshot.Message.end_)
+              recorded_id
+                (Option.bind snapshot (fun snapshot -> snapshot.Message.end_))
             in
             match
               ( steps,
