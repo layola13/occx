@@ -1702,269 +1702,8 @@ let rl_is_other cp =
   || rl_in_ranges rl_ranges_cs cp || rl_in_ranges rl_ranges_co cp
   || rl_in_ranges rl_ranges_cn cp
 
-(* Alphabetic derived property: L + Nl + Other_Alphabetic
-   (combining vowel signs and letter numbers in the main blocks) *)
-let rl_is_alphabetic cp =
-  rl_is_letter cp || rl_in_ranges rl_ranges_nl cp
-  || (cp >= 0x0345 && cp <= 0x0345)
-  || (cp >= 0x05b0 && cp <= 0x05bd)
-  || cp = 0x05bf || (cp >= 0x05c1 && cp <= 0x05c2)
-  || (cp >= 0x05c4 && cp <= 0x05c7)
-  || (cp >= 0x064b && cp <= 0x0652) || cp = 0x0670
-  || (cp >= 0x06d6 && cp <= 0x06dc)
-  || (cp >= 0x06df && cp <= 0x06e4)
-  || (cp >= 0x06e7 && cp <= 0x06e8)
-  || (cp >= 0x06ea && cp <= 0x06ed)
-  || (cp >= 0x0711 && cp <= 0x0711)
-  || (cp >= 0x0730 && cp <= 0x074a)
-  || (cp >= 0x07a6 && cp <= 0x07b0)
-  || (cp >= 0x07eb && cp <= 0x07f3)
-  || (cp >= 0x0816 && cp <= 0x0819)
-  || (cp >= 0x081b && cp <= 0x0823)
-  || (cp >= 0x0825 && cp <= 0x0827)
-  || (cp >= 0x0829 && cp <= 0x082d)
-  || (cp >= 0x0859 && cp <= 0x085b)
-  || (cp >= 0x08e3 && cp <= 0x0902)
-  || (cp >= 0x093a && cp <= 0x093c)
-  || (cp >= 0x0941 && cp <= 0x0948)
-  || (cp >= 0x094d && cp <= 0x094d)
-  || (cp >= 0x0951 && cp <= 0x0957)
-  || (cp >= 0x0962 && cp <= 0x0963)
-  || (cp >= 0x0981 && cp <= 0x0981)
-  || (cp >= 0x09bc && cp <= 0x09bc)
-  || (cp >= 0x09c1 && cp <= 0x09c4)
-  || (cp >= 0x09cd && cp <= 0x09cd)
-  || (cp >= 0x09e2 && cp <= 0x09e3)
-  || (cp >= 0x0a01 && cp <= 0x0a02)
-  || (cp >= 0x0a3c && cp <= 0x0a3c)
-  || (cp >= 0x0a41 && cp <= 0x0a42)
-  || (cp >= 0x0a47 && cp <= 0x0a48)
-  || (cp >= 0x0a4b && cp <= 0x0a4d)
-  || (cp >= 0x0a51 && cp <= 0x0a51)
-  || (cp >= 0x0a70 && cp <= 0x0a71)
-  || (cp >= 0x0a75 && cp <= 0x0a75)
-  || (cp >= 0x0a81 && cp <= 0x0a82)
-  || (cp >= 0x0abc && cp <= 0x0abc)
-  || (cp >= 0x0ac1 && cp <= 0x0ac5)
-  || (cp >= 0x0ac7 && cp <= 0x0ac8)
-  || (cp >= 0x0acd && cp <= 0x0acd)
-  || (cp >= 0x0ae2 && cp <= 0x0ae3)
-  || (cp >= 0x0b01 && cp <= 0x0b01)
-  || (cp >= 0x0b3c && cp <= 0x0b3c)
-  || (cp >= 0x0b3f && cp <= 0x0b3f)
-  || (cp >= 0x0b41 && cp <= 0x0b44)
-  || (cp >= 0x0b4d && cp <= 0x0b4d)
-  || (cp >= 0x0b56 && cp <= 0x0b56)
-  || (cp >= 0x0b62 && cp <= 0x0b63)
-  || (cp >= 0x0b82 && cp <= 0x0b82)
-  || (cp >= 0x0bc0 && cp <= 0x0bc0)
-  || (cp >= 0x0bcd && cp <= 0x0bcd)
-  || (cp >= 0x0c3e && cp <= 0x0c40)
-  || (cp >= 0x0c46 && cp <= 0x0c48)
-  || (cp >= 0x0c4a && cp <= 0x0c4d)
-  || (cp >= 0x0c55 && cp <= 0x0c56)
-  || (cp >= 0x0c62 && cp <= 0x0c63)
-  || (cp >= 0x0c81 && cp <= 0x0c81)
-  || (cp >= 0x0cbc && cp <= 0x0cbc)
-  || (cp >= 0x0cbf && cp <= 0x0cbf)
-  || (cp >= 0x0cc6 && cp <= 0x0cc6)
-  || (cp >= 0x0ccc && cp <= 0x0ccd)
-  || (cp >= 0x0ce2 && cp <= 0x0ce3)
-  || (cp >= 0x0d01 && cp <= 0x0d01)
-  || (cp >= 0x0d41 && cp <= 0x0d44)
-  || (cp >= 0x0d4d && cp <= 0x0d4d)
-  || (cp >= 0x0d62 && cp <= 0x0d63)
-  || (cp >= 0x0dca && cp <= 0x0dca)
-  || (cp >= 0x0dd2 && cp <= 0x0dd4)
-  || (cp >= 0x0dd6 && cp <= 0x0dd6)
-  || (cp >= 0x0e31 && cp <= 0x0e31)
-  || (cp >= 0x0e34 && cp <= 0x0e3a)
-  || (cp >= 0x0e47 && cp <= 0x0e4e)
-  || (cp >= 0x0eb1 && cp <= 0x0eb1)
-  || (cp >= 0x0eb4 && cp <= 0x0eb9)
-  || (cp >= 0x0ebb && cp <= 0x0ebc)
-  || (cp >= 0x0ec8 && cp <= 0x0ecd)
-  || (cp >= 0x0f18 && cp <= 0x0f19)
-  || (cp >= 0x0f35 && cp <= 0x0f35)
-  || (cp >= 0x0f37 && cp <= 0x0f37)
-  || (cp >= 0x0f39 && cp <= 0x0f39)
-  || (cp >= 0x0f71 && cp <= 0x0f7e)
-  || (cp >= 0x0f80 && cp <= 0x0f84)
-  || (cp >= 0x0f86 && cp <= 0x0f87)
-  || (cp >= 0x0f8d && cp <= 0x0f97)
-  || (cp >= 0x0f99 && cp <= 0x0fbc)
-  || (cp >= 0x0fbe && cp <= 0x0fc5)
-  || cp = 0x0fc7 || cp = 0x0fc9
-  || (cp >= 0x102d && cp <= 0x1030)
-  || (cp >= 0x1032 && cp <= 0x1037)
-  || (cp >= 0x1039 && cp <= 0x103a)
-  || (cp >= 0x103d && cp <= 0x103e)
-  || (cp >= 0x1058 && cp <= 0x1059)
-  || (cp >= 0x105e && cp <= 0x1060)
-  || (cp >= 0x1071 && cp <= 0x1074)
-  || cp = 0x1082 || (cp >= 0x1085 && cp <= 0x1086)
-  || cp = 0x108d || cp = 0x109d
-  || (cp >= 0x135d && cp <= 0x135f)
-  || (cp >= 0x1712 && cp <= 0x1714)
-  || (cp >= 0x1732 && cp <= 0x1734)
-  || (cp >= 0x1752 && cp <= 0x1753)
-  || (cp >= 0x1772 && cp <= 0x1773)
-  || (cp >= 0x17b4 && cp <= 0x17b5)
-  || (cp >= 0x17b7 && cp <= 0x17bd)
-  || cp = 0x17c6 || (cp >= 0x17c9 && cp <= 0x17d3)
-  || cp = 0x17dd
-  || (cp >= 0x180b && cp <= 0x180e)
-  || (cp >= 0x18a9 && cp <= 0x18a9)
-  || (cp >= 0x1920 && cp <= 0x1922)
-  || (cp >= 0x1927 && cp <= 0x1928)
-  || cp = 0x1932 || (cp >= 0x1939 && cp <= 0x193b)
-  || (cp >= 0x1a17 && cp <= 0x1a18)
-  || (cp >= 0x1a1b && cp <= 0x1a1b)
-  || (cp >= 0x1a56 && cp <= 0x1a56)
-  || (cp >= 0x1a58 && cp <= 0x1a5e)
-  || cp = 0x1a60 || cp = 0x1a62
-  || (cp >= 0x1a65 && cp <= 0x1a6c)
-  || (cp >= 0x1a73 && cp <= 0x1a7c)
-  || cp = 0x1a7f
-  || (cp >= 0x1b00 && cp <= 0x1b03)
-  || cp = 0x1b34 || (cp >= 0x1b36 && cp <= 0x1b3a)
-  || cp = 0x1b3c || cp = 0x1b42
-  || (cp >= 0x1b6b && cp <= 0x1b73)
-  || (cp >= 0x1b80 && cp <= 0x1b81)
-  || (cp >= 0x1ba2 && cp <= 0x1ba5)
-  || (cp >= 0x1ba8 && cp <= 0x1ba9)
-  || cp = 0x1bab
-  || (cp >= 0x1be6 && cp <= 0x1be6)
-  || (cp >= 0x1be8 && cp <= 0x1be9)
-  || (cp >= 0x1bed && cp <= 0x1bed)
-  || (cp >= 0x1bef && cp <= 0x1bf1)
-  || (cp >= 0x1c2c && cp <= 0x1c33)
-  || (cp >= 0x1c36 && cp <= 0x1c37)
-  || (cp >= 0x1cd0 && cp <= 0x1cd2)
-  || (cp >= 0x1cd4 && cp <= 0x1ce0)
-  || (cp >= 0x1ce2 && cp <= 0x1ce8)
-  || (cp >= 0x1ced && cp <= 0x1ced)
-  || cp = 0x1cf4 || (cp >= 0x1cf8 && cp <= 0x1cf9)
-  || (cp >= 0x1dc0 && cp <= 0x1df5)
-  || (cp >= 0x1dfc && cp <= 0x1dff)
-  || (cp >= 0x20d0 && cp <= 0x20f0)
-  || (cp >= 0x2cef && cp <= 0x2cf1)
-  || (cp >= 0x2d7f && cp <= 0x2d7f)
-  || (cp >= 0x2de0 && cp <= 0x2dff)
-  || (cp >= 0x302a && cp <= 0x302f)
-  || (cp >= 0x3099 && cp <= 0x309a)
-  || (cp >= 0xa66f && cp <= 0xa672)
-  || (cp >= 0xa674 && cp <= 0xa67d)
-  || cp = 0xa69e || cp = 0xa69f
-  || (cp >= 0xa6f0 && cp <= 0xa6f1)
-  || (cp >= 0xa802 && cp <= 0xa802)
-  || cp = 0xa806 || cp = 0xa80b
-  || (cp >= 0xa825 && cp <= 0xa826)
-  || (cp >= 0xa8c4 && cp <= 0xa8c4)
-  || (cp >= 0xa8e0 && cp <= 0xa8f1)
-  || (cp >= 0xa926 && cp <= 0xa92d)
-  || cp = 0xa947 || (cp >= 0xa951 && cp <= 0xa953)
-  || (cp >= 0xa980 && cp <= 0xa982)
-  || (cp >= 0xa9b3 && cp <= 0xa9b3)
-  || (cp >= 0xa9b6 && cp <= 0xa9b9)
-  || cp = 0xa9bc || cp = 0xa9e5
-  || (cp >= 0xaa29 && cp <= 0xaa2e)
-  || (cp >= 0xaa31 && cp <= 0xaa32)
-  || cp = 0xaa35 || cp = 0xaa36
-  || cp = 0xaa43 || cp = 0xaa4c
-  || (cp >= 0xaa7c && cp <= 0xaa7c)
-  || (cp >= 0xaab0 && cp <= 0xaab0)
-  || (cp >= 0xaab2 && cp <= 0xaab4)
-  || (cp >= 0xaab7 && cp <= 0xaab8)
-  || (cp >= 0xaabe && cp <= 0xaabf)
-  || cp = 0xaac1
-  || (cp >= 0xaaec && cp <= 0xaaed)
-  || cp = 0xaaf6
-  || (cp >= 0xabe5 && cp <= 0xabe5)
-  || (cp >= 0xabe8 && cp <= 0xabe8)
-  || cp = 0xabed
-  || (cp >= 0xfb1e && cp <= 0xfb1e)
-  || (cp >= 0xfe00 && cp <= 0xfe0f)
-  || (cp >= 0xfe20 && cp <= 0xfe2f)
-  || (cp >= 0x101fd && cp <= 0x101fd)
-  || cp = 0x102e0
-  || (cp >= 0x10376 && cp <= 0x1037a)
-  || (cp >= 0x10a01 && cp <= 0x10a03)
-  || (cp >= 0x10a05 && cp <= 0x10a06)
-  || cp = 0x10a0c || (cp >= 0x10a0f && cp <= 0x10a0f)
-  || (cp >= 0x10a38 && cp <= 0x10a3a)
-  || cp = 0x10a3f
-  || (cp >= 0x10ae5 && cp <= 0x10ae6)
-  || (cp >= 0x11001 && cp <= 0x11001)
-  || (cp >= 0x11038 && cp <= 0x11046)
-  || (cp >= 0x1107f && cp <= 0x11081)
-  || (cp >= 0x110b3 && cp <= 0x110b6)
-  || (cp >= 0x110b9 && cp <= 0x110ba)
-  || (cp >= 0x11100 && cp <= 0x11102)
-  || (cp >= 0x11127 && cp <= 0x1112b)
-  || (cp >= 0x1112d && cp <= 0x11134)
-  || (cp >= 0x11173 && cp <= 0x11173)
-  || (cp >= 0x11180 && cp <= 0x11181)
-  || (cp >= 0x111b6 && cp <= 0x111be)
-  || (cp >= 0x111ca && cp <= 0x111cc)
-  || (cp >= 0x1122f && cp <= 0x11231)
-  || cp = 0x11234
-  || (cp >= 0x11236 && cp <= 0x11237)
-  || cp = 0x112df
-  || (cp >= 0x112e3 && cp <= 0x112ea)
-  || (cp >= 0x11300 && cp <= 0x11301)
-  || cp = 0x1133c
-  || (cp >= 0x11340 && cp <= 0x11340)
-  || (cp >= 0x11366 && cp <= 0x1136c)
-  || (cp >= 0x11370 && cp <= 0x11374)
-  || (cp >= 0x11438 && cp <= 0x1143f)
-  || (cp >= 0x11442 && cp <= 0x11444)
-  || cp = 0x11446
-  || (cp >= 0x114b3 && cp <= 0x114b8)
-  || cp = 0x114ba || cp = 0x114bf || cp = 0x114c0
-  || cp = 0x114c2 || cp = 0x114c3
-  || (cp >= 0x115b2 && cp <= 0x115b5)
-  || (cp >= 0x115bc && cp <= 0x115bd)
-  || cp = 0x115bf || cp = 0x115c0
-  || (cp >= 0x115dc && cp <= 0x115dd)
-  || (cp >= 0x11633 && cp <= 0x1163a)
-  || cp = 0x1163d
-  || (cp >= 0x1163f && cp <= 0x11640)
-  || cp = 0x116ab
-  || (cp >= 0x116ad && cp <= 0x116ad)
-  || (cp >= 0x116b0 && cp <= 0x116b5)
-  || cp = 0x116b7
-  || (cp >= 0x1171d && cp <= 0x1171f)
-  || (cp >= 0x11722 && cp <= 0x11725)
-  || (cp >= 0x11727 && cp <= 0x1172b)
-  || (cp >= 0x11c30 && cp <= 0x11c36)
-  || (cp >= 0x11c38 && cp <= 0x11c3d)
-  || cp = 0x11c3f
-  || (cp >= 0x11c92 && cp <= 0x11ca7)
-  || (cp >= 0x11caa && cp <= 0x11cb0)
-  || (cp >= 0x11cb2 && cp <= 0x11cb3)
-  || cp = 0x11cb5 || cp = 0x11cb6
-  || (cp >= 0x16af0 && cp <= 0x16af4)
-  || (cp >= 0x16b30 && cp <= 0x16b36)
-  || (cp >= 0x16f8f && cp <= 0x16f92)
-  || (cp >= 0x1bc9d && cp <= 0x1bc9e)
-  || (cp >= 0x1d167 && cp <= 0x1d169)
-  || (cp >= 0x1d173 && cp <= 0x1d182)
-  || (cp >= 0x1d185 && cp <= 0x1d18b)
-  || (cp >= 0x1d1aa && cp <= 0x1d1ad)
-  || (cp >= 0x1d242 && cp <= 0x1d244)
-  || (cp >= 0x1da00 && cp <= 0x1da36)
-  || (cp >= 0x1da3b && cp <= 0x1da6c)
-  || cp = 0x1da75 || cp = 0x1da84
-  || (cp >= 0x1da9b && cp <= 0x1da9f)
-  || (cp >= 0x1daa1 && cp <= 0x1daaf)
-  || (cp >= 0x1e000 && cp <= 0x1e006)
-  || (cp >= 0x1e008 && cp <= 0x1e018)
-  || (cp >= 0x1e01b && cp <= 0x1e021)
-  || (cp >= 0x1e023 && cp <= 0x1e024)
-  || (cp >= 0x1e026 && cp <= 0x1e02a)
-  || (cp >= 0x1e8d0 && cp <= 0x1e8d6)
-  || (cp >= 0x1e944 && cp <= 0x1e94a)
+(* Alphabetic is the exact derived property in
+   Codex_config_unicode (property_matches "alphabetic") *)
 
 let rl_is_digit cp = rl_in_ranges rl_ranges_nd cp
 
@@ -1979,7 +1718,8 @@ let rl_is_space cp =
 
 (* \w (Unicode): Alphabetic + M + Nd + Pc + Join_Control *)
 let rl_is_word cp =
-  rl_is_alphabetic cp || rl_is_mark cp || rl_is_digit cp
+  Codex_config_unicode.property_matches "alphabetic" cp
+  || rl_is_mark cp || rl_is_digit cp
   || rl_in_ranges rl_ranges_pc cp
   || cp = 0x200c || cp = 0x200d
 
@@ -1994,6 +1734,12 @@ let rl_word_test unicode cp =
 
 (* POSIX classes: Unicode-aware unless (?-u), as in the regex
    crate ([[:alpha:]] is Alphabetic, [[:word:]] is \w, ...) *)
+(* POSIX classes: Unicode-aware unless (?-u), as in the regex
+   crate ([[:alpha:]] is Alphabetic, [[:upper:]] Uppercase,
+   [[:lower:]] Lowercase, [[:word:]] is \w, [[:graph:]] excludes
+   White_Space and the C/Z categories, [[:print:]] is graph plus
+   space separators); derived properties from the exact
+   Unicode 15.1 tables in Codex_config_unicode. *)
 let rl_posix_matches name unicode cp =
   if not unicode then
     match name with
@@ -2001,8 +1747,7 @@ let rl_posix_matches name unicode cp =
         (cp >= 0x30 && cp <= 0x39)
         || (cp >= 0x41 && cp <= 0x5a)
         || (cp >= 0x61 && cp <= 0x7a)
-    | "alpha" ->
-        (cp >= 0x41 && cp <= 0x5a) || (cp >= 0x61 && cp <= 0x7a)
+    | "alpha" -> (cp >= 0x41 && cp <= 0x5a) || (cp >= 0x61 && cp <= 0x7a)
     | "ascii" -> cp < 0x80
     | "blank" -> cp = 0x20 || cp = 0x09
     | "cntrl" -> cp < 0x20 || cp = 0x7f
@@ -2027,72 +1772,30 @@ let rl_posix_matches name unicode cp =
         || (cp >= 0x61 && cp <= 0x66)
     | _ -> false
   else
+    let prop = Codex_config_unicode.property_matches in
+    let cat = Codex_config_unicode.category_matches in
     match name with
-    | "alnum" -> rl_is_alphabetic cp || rl_is_number cp
-    | "alpha" -> rl_is_alphabetic cp
+    | "alnum" -> prop "alphabetic" cp || rl_is_number cp
+    | "alpha" -> prop "alphabetic" cp
     | "ascii" -> cp < 0x80
     | "blank" -> cp = 0x20 || cp = 0x09
-    | "cntrl" -> rl_in_ranges rl_ranges_cc cp
+    | "cntrl" -> cat "cc" cp
     | "digit" -> rl_is_digit cp
     | "graph" ->
         not
-          (rl_is_space cp || rl_in_ranges rl_ranges_cc cp
-          || rl_in_ranges rl_ranges_cf cp
-          || rl_in_ranges rl_ranges_cs cp
-          || rl_in_ranges rl_ranges_cn cp
-          || rl_is_separator cp)
-    | "lower" ->
-        rl_in_ranges rl_ranges_ll cp
-        || (cp >= 0x00aa && cp <= 0x00aa)
-        || cp = 0x00ba || cp = 0x02b0 || cp = 0x02b1
-        || (cp >= 0x02b2 && cp <= 0x02b8)
-        || cp = 0x02c0 || cp = 0x02c1
-        || (cp >= 0x02e0 && cp <= 0x02e4)
-        || cp = 0x0345 || cp = 0x037a || cp = 0x1d2c
-        || (cp >= 0x1d2e && cp <= 0x1d2e)
-        || (cp >= 0x1d30 && cp <= 0x1d3a)
-        || (cp >= 0x1d3c && cp <= 0x1d3c)
-        || (cp >= 0x1d3e && cp <= 0x1d3f)
-        || (cp >= 0x1d47 && cp <= 0x1d47)
-        || (cp >= 0x1d48 && cp <= 0x1d49)
-        || cp = 0x1d4b || cp = 0x1d4d
-        || (cp >= 0x1d4f && cp <= 0x1d4f)
-        || (cp >= 0x1d52 && cp <= 0x1d52)
-        || cp = 0x1d56 || cp = 0x1d58 || cp = 0x1d5c
-        || cp = 0x1d62 || (cp >= 0x1d65 && cp <= 0x1d65)
-        || (cp >= 0x1d9b && cp <= 0x1dbf)
-        || (cp >= 0x2071 && cp <= 0x2071)
-        || (cp >= 0x207f && cp <= 0x207f)
-        || (cp >= 0x2090 && cp <= 0x209c)
-        || (cp >= 0x2c7c && cp <= 0x2c7c)
-        || (cp >= 0xa69c && cp <= 0xa69c)
-        || (cp >= 0xa770 && cp <= 0xa770)
-        || (cp >= 0xa7f8 && cp <= 0xa7f8)
-        || (cp >= 0xab53 && cp <= 0xab53)
+          (rl_is_space cp || cat "cc" cp || cat "cf" cp
+          || cat "cs" cp || cat "cn" cp || rl_is_separator cp)
+    | "lower" -> prop "lowercase" cp
     | "print" ->
         rl_is_space cp
         || not
-             (rl_in_ranges rl_ranges_cc cp
-             || rl_in_ranges rl_ranges_cf cp
-             || rl_in_ranges rl_ranges_cs cp
-             || rl_in_ranges rl_ranges_cn cp
-             || rl_in_ranges rl_ranges_zl cp
-             || rl_in_ranges rl_ranges_zp cp)
+             (cat "cc" cp || cat "cf" cp || cat "cs" cp
+             || cat "cn" cp || cat "zl" cp || cat "zp" cp)
     | "punct" -> rl_is_punct cp
     | "space" -> rl_is_space cp
-    | "upper" ->
-        rl_in_ranges rl_ranges_lu cp
-        || rl_in_ranges rl_ranges_lt cp
-        || (cp >= 0x2160 && cp <= 0x216f)
-        || (cp >= 0x24b6 && cp <= 0x24cf)
+    | "upper" -> prop "uppercase" cp
     | "word" -> rl_is_word cp
-    | "xdigit" ->
-        (cp >= 0x30 && cp <= 0x39)
-        || (cp >= 0x41 && cp <= 0x46)
-        || (cp >= 0x61 && cp <= 0x66)
-        || (cp >= 0xff10 && cp <= 0xff19)
-        || (cp >= 0xff21 && cp <= 0xff26)
-        || (cp >= 0xff41 && cp <= 0xff46)
+    | "xdigit" -> prop "hexdigit" cp
     | _ -> false
 
 let rl_fold cp =
@@ -2100,69 +1803,49 @@ let rl_fold cp =
   | Some folded -> folded
   | None -> cp
 
-(* script block ranges for \p{sc=..} common scripts *)
-let rl_script_matches name cp =
-  let in_range lo hi = cp >= lo && cp <= hi in
+(* \p{..} classes over the full Unicode 15.1 tables in
+   Codex_config_unicode: every script (long name, ISO 15924 code
+   and PropertyValueAliases aliases), script extensions,
+   general categories (short/long/alias, major classes), blocks,
+   age, and every derived/binary property (DerivedCoreProperties,
+   PropList, emoji-data, DerivedBinaryProperties), plus the
+   regex crate's Any/ASCII/Assigned and Perl-class aliases.
+   [name] is normalized by parse_unicode_class to one of
+   gc:/sc:/scx:/blk:/age:/prop: prefixes (prop:! for =false),
+   or a bare squashed name resolved category, then script, then
+   property, then Perl alias, as regex-syntax resolves it. *)
+module U = Codex_config_unicode
+
+let rl_script_matches name cp = U.script_matches name cp
+
+let rl_perl_alias_matches name cp =
   match name with
-  | "latin" ->
-      in_range 0x41 0x5a || in_range 0x61 0x7a
-      || in_range 0xaa 0xaa || in_range 0xba 0xba
-      || in_range 0xc0 0xff || in_range 0x100 0x24f
-      || in_range 0x1e00 0x1eff || in_range 0x2c60 0x2c7f
-      || in_range 0xa720 0xa7ff || in_range 0xab30 0xab6f
-      || in_range 0xff21 0xff3a || in_range 0xff41 0xff5a
-  | "greek" ->
-      in_range 0x370 0x3ff || in_range 0x1f00 0x1fff
-  | "cyrillic" ->
-      in_range 0x400 0x4ff || in_range 0x500 0x52f
-      || in_range 0x2de0 0x2dff || in_range 0xa640 0xa69f
-      || in_range 0x1c80 0x1c8f
-  | "armenian" -> in_range 0x530 0x58f || in_range 0xfb13 0xfb17
-  | "hebrew" -> in_range 0x590 0x5ff || in_range 0xfb1d 0xfb4f
-  | "arabic" ->
-      in_range 0x600 0x6ff || in_range 0x750 0x77f
-      || in_range 0x8a0 0x8ff || in_range 0xfb50 0xfdff
-      || in_range 0xfe70 0xfeff
-  | "devanagari" -> in_range 0x900 0x97f || in_range 0xa8e0 0xa8ff
-  | "thai" -> in_range 0xe00 0xe7f
-  | "georgian" ->
-      in_range 0x10a0 0x10ff || in_range 0x1c90 0x1cbf
-      || in_range 0x2d00 0x2d2f
-  | "hangul" ->
-      in_range 0x1100 0x11ff || in_range 0x3130 0x318f
-      || in_range 0xa960 0xa97f || in_range 0xac00 0xd7af
-      || in_range 0xd7b0 0xd7ff
-  | "hiragana" -> in_range 0x3040 0x309f || in_range 0x1b001 0x1b11f
-  | "katakana" ->
-      in_range 0x30a0 0x30ff || in_range 0x31f0 0x31ff
-      || in_range 0xff66 0xff9d
-  | "han" ->
-      in_range 0x4e00 0x9fff || in_range 0x3400 0x4dbf
-      || in_range 0x20000 0x2a6df || in_range 0x2a700 0x2ebef
-      || in_range 0xf900 0xfaff || in_range 0x2f800 0x2fa1f
-  | "bopomofo" -> in_range 0x3100 0x312f || in_range 0x31a0 0x31bf
-  | "ethiopic" -> in_range 0x1200 0x137f || in_range 0x1380 0x139f
-  | "mongolian" -> in_range 0x1800 0x18af
-  | "tibetan" -> in_range 0xf00 0xfff
-  | "sinhala" -> in_range 0xd80 0xdff
-  | "malayalam" -> in_range 0xd00 0xd7f
-  | "telugu" -> in_range 0xc00 0xc7f
-  | "kannada" -> in_range 0xc80 0xcff
-  | "gujarati" -> in_range 0xa80 0xaff
-  | "gurmukhi" -> in_range 0xa00 0xa7f
-  | "bengali" -> in_range 0x980 0x9ff
-  | "tamil" -> in_range 0xb80 0xbff
-  | "oriya" -> in_range 0xb00 0xb7f
-  | "lao" -> in_range 0xe80 0xeff
-  | "myanmar" -> in_range 0x1000 0x109f
-  | "khmer" -> in_range 0x1780 0x17ff
-  | "common" ->
-      not (rl_is_letter cp) && not (rl_is_mark cp)
-  | "inherited" -> rl_is_mark cp
+  | "alpha" -> U.property_matches "alphabetic" cp
+  | "alnum" -> U.property_matches "alphabetic" cp || rl_is_number cp
+  | "ascii" -> cp < 0x80
+  | "blank" -> cp = 0x20 || cp = 0x09
+  | "cntrl" -> U.category_matches "cc" cp
+  | "digit" -> rl_is_digit cp
+  | "graph" -> rl_posix_matches "graph" true cp
+  | "lower" -> U.property_matches "lowercase" cp
+  | "print" -> rl_posix_matches "print" true cp
+  | "punct" -> rl_is_punct cp
+  | "space" -> rl_is_space cp
+  | "upper" -> U.property_matches "uppercase" cp
+  | "word" -> rl_is_word cp
+  | "xdigit" -> U.property_matches "hexdigit" cp
+  | "any" -> true
+  | "assigned" -> U.property_matches "assigned" cp
   | _ -> false
 
-(* \p{..} property test; [name] is normalized (lowercase, with
-   '_', '-' and spaces removed, gc=/sc= prefixes kept as gc:/sc:) *)
+let rl_perl_alias_known name =
+  List.mem name
+    [
+      "alpha"; "alnum"; "ascii"; "blank"; "cntrl"; "digit";
+      "graph"; "lower"; "print"; "punct"; "space"; "upper";
+      "word"; "xdigit"; "any"; "assigned";
+    ]
+
 let rl_unicode_matches name cp =
   let strip_prefix prefix =
     let n = String.length prefix in
@@ -2170,127 +1853,68 @@ let rl_unicode_matches name cp =
       Some (String.sub name n (String.length name - n))
     else None
   in
-  match strip_prefix "sc:" with
-  | Some script -> rl_script_matches script cp
+  match strip_prefix "gc:" with
+  | Some value -> U.category_matches value cp
   | None -> (
-      let name =
-        Option.value (strip_prefix "gc:") ~default:name
-      in
-      match name with
-      | "l" | "letter" -> rl_is_letter cp
-      | "lu" | "uppercaseletter" -> rl_in_ranges rl_ranges_lu cp
-      | "ll" | "lowercaseletter" -> rl_in_ranges rl_ranges_ll cp
-      | "lt" | "titlecaseletter" -> rl_in_ranges rl_ranges_lt cp
-      | "lm" | "modifierletter" -> rl_in_ranges rl_ranges_lm cp
-      | "lo" | "otherletter" -> rl_in_ranges rl_ranges_lo cp
-      | "m" | "mark" | "combiningmark" -> rl_is_mark cp
-      | "mn" | "nonspacingmark" -> rl_in_ranges rl_ranges_mn cp
-      | "mc" | "spacingmark" -> rl_in_ranges rl_ranges_mc cp
-      | "me" | "enclosingmark" -> rl_in_ranges rl_ranges_me cp
-      | "n" | "number" -> rl_is_number cp
-      | "nd" | "decimalnumber" | "digit" -> rl_is_digit cp
-      | "nl" | "letternumber" -> rl_in_ranges rl_ranges_nl cp
-      | "no" | "othernumber" -> rl_in_ranges rl_ranges_no cp
-      | "p" | "punctuation" -> rl_is_punct cp
-      | "pc" | "connectorpunctuation" ->
-          rl_in_ranges rl_ranges_pc cp
-      | "pd" | "dashpunctuation" -> rl_in_ranges rl_ranges_pd cp
-      | "ps" | "openpunctuation" -> rl_in_ranges rl_ranges_ps cp
-      | "pe" | "closepunctuation" -> rl_in_ranges rl_ranges_pe cp
-      | "pi" | "initialpunctuation" ->
-          rl_in_ranges rl_ranges_pi cp
-      | "pf" | "finalpunctuation" -> rl_in_ranges rl_ranges_pf cp
-      | "po" | "otherpunctuation" -> rl_in_ranges rl_ranges_po cp
-      | "s" | "symbol" -> rl_is_symbol cp
-      | "sm" | "mathsymbol" -> rl_in_ranges rl_ranges_sm cp
-      | "sc" | "currencysymbol" -> rl_in_ranges rl_ranges_sc cp
-      | "sk" | "modifiersymbol" -> rl_in_ranges rl_ranges_sk cp
-      | "so" | "othersymbol" -> rl_in_ranges rl_ranges_so cp
-      | "z" | "separator" -> rl_is_separator cp
-      | "zs" | "spaceseparator" -> rl_in_ranges rl_ranges_zs cp
-      | "zl" | "lineseparator" -> rl_in_ranges rl_ranges_zl cp
-      | "zp" | "paragraphseparator" ->
-          rl_in_ranges rl_ranges_zp cp
-      | "c" | "other" -> rl_is_other cp
-      | "cc" | "control" | "cntrl" -> rl_in_ranges rl_ranges_cc cp
-      | "cf" | "format" -> rl_in_ranges rl_ranges_cf cp
-      | "cs" | "surrogate" -> rl_in_ranges rl_ranges_cs cp
-      | "co" | "privateuse" -> rl_in_ranges rl_ranges_co cp
-      | "cn" | "unassigned" | "notassigned" ->
-          rl_in_ranges rl_ranges_cn cp
-      | "alphabetic" | "alpha" -> rl_is_alphabetic cp
-      | "uppercase" -> rl_posix_matches "upper" true cp
-      | "lowercase" -> rl_posix_matches "lower" true cp
-      | "whitespace" | "space" -> rl_is_space cp
-      | "ascii" -> cp < 0x80
-      | "asciihexdigit" | "xdigit" ->
-          rl_posix_matches "xdigit" false cp
-      | "hexdigit" -> rl_posix_matches "xdigit" true cp
-      | "alphanumeric" | "alnum" ->
-          rl_is_alphabetic cp || rl_is_number cp
-      | "word" -> rl_is_word cp
-      | "joincontrol" -> cp = 0x200c || cp = 0x200d
-      | "noncharactercodepoint" ->
-          (cp >= 0xfdd0 && cp <= 0xfdef)
-          || cp land 0xfffe = 0xfffe
-      | "graphemeextend" -> rl_is_mark cp || cp = 0x200c
-      | "idstart" -> rl_is_alphabetic cp || cp = 0x5f
-      | "idcontinue" ->
-          rl_is_alphabetic cp || rl_is_mark cp || rl_is_digit cp
-          || rl_in_ranges rl_ranges_pc cp
-          || cp = 0xb7 || cp = 0x387 || cp = 0x1369
-          || (cp >= 0x136a && cp <= 0x1371)
-          || cp = 0x19da
-      | "xidstart" -> rl_is_alphabetic cp || cp = 0x5f
-      | "xidcontinue" ->
-          rl_is_alphabetic cp || rl_is_mark cp || rl_is_digit cp
-          || rl_in_ranges rl_ranges_pc cp
-      | _ -> rl_script_matches name cp)
+      match strip_prefix "scx:" with
+      | Some value -> U.script_extension_matches value cp
+      | None -> (
+          match strip_prefix "sc:" with
+          | Some value -> U.script_matches value cp
+          | None -> (
+              match strip_prefix "blk:" with
+              | Some value -> U.block_matches value cp
+              | None -> (
+                  match strip_prefix "age:" with
+                  | Some value -> U.age_matches value cp
+                  | None -> (
+                      match strip_prefix "prop:!" with
+                      | Some value ->
+                          not (U.property_matches value cp)
+                      | None -> (
+                          match strip_prefix "prop:" with
+                          | Some value ->
+                              U.property_matches value cp
+                          | None ->
+                              (* bare name: category, script,
+                                 property, Perl alias *)
+                              U.category_matches name cp
+                              || U.script_matches name cp
+                              || U.property_matches name cp
+                              || rl_perl_alias_matches name cp))))))
 
 let rl_unicode_name_known name =
-  (* known iff it is a category/property/script name we carry;
-     script names checked against the table above *)
-  let known =
-    [
-      "l"; "letter"; "lu"; "uppercaseletter"; "ll";
-      "lowercaseletter"; "lt"; "titlecaseletter"; "lm";
-      "modifierletter"; "lo"; "otherletter"; "m"; "mark";
-      "combiningmark"; "mn"; "nonspacingmark"; "mc";
-      "spacingmark"; "me"; "enclosingmark"; "n"; "number"; "nd";
-      "decimalnumber"; "digit"; "nl"; "letternumber"; "no";
-      "othernumber"; "p"; "punctuation"; "pc";
-      "connectorpunctuation"; "pd"; "dashpunctuation"; "ps";
-      "openpunctuation"; "pe"; "closepunctuation"; "pi";
-      "initialpunctuation"; "pf"; "finalpunctuation"; "po";
-      "otherpunctuation"; "s"; "symbol"; "sm"; "mathsymbol";
-      "currencysymbol"; "sc"; "sk"; "modifiersymbol"; "so";
-      "othersymbol"; "z"; "separator"; "zs"; "spaceseparator";
-      "zl"; "lineseparator"; "zp"; "paragraphseparator"; "c";
-      "other"; "cc"; "control"; "cntrl"; "cf"; "format"; "cs";
-      "surrogate"; "co"; "privateuse"; "cn"; "unassigned";
-      "notassigned"; "alphabetic"; "alpha"; "uppercase";
-      "lowercase"; "whitespace"; "space"; "ascii";
-      "asciihexdigit"; "xdigit"; "hexdigit"; "alphanumeric";
-      "alnum"; "word"; "joincontrol"; "noncharactercodepoint";
-      "graphemeextend"; "idstart"; "idcontinue"; "xidstart";
-      "xidcontinue"; "latin"; "greek"; "cyrillic"; "armenian";
-      "hebrew"; "arabic"; "devanagari"; "thai"; "georgian";
-      "hangul"; "hiragana"; "katakana"; "han"; "bopomofo";
-      "ethiopic"; "mongolian"; "tibetan"; "sinhala"; "malayalam";
-      "telugu"; "kannada"; "gujarati"; "gurmukhi"; "bengali";
-      "tamil"; "oriya"; "lao"; "myanmar"; "khmer"; "common";
-      "inherited";
-    ]
-  in
   let strip_prefix prefix =
     let n = String.length prefix in
     if String.length name > n && String.sub name 0 n = prefix then
-      String.sub name n (String.length name - n)
-    else name
+      Some (String.sub name n (String.length name - n))
+    else None
   in
-  List.mem (strip_prefix "sc:") known
-  || List.mem (strip_prefix "gc:") known
-
+  match strip_prefix "gc:" with
+  | Some value -> U.category_known value
+  | None -> (
+      match strip_prefix "scx:" with
+      | Some value -> U.script_extension_known value
+      | None -> (
+          match strip_prefix "sc:" with
+          | Some value -> U.script_known value
+          | None -> (
+              match strip_prefix "blk:" with
+              | Some value -> U.block_known value
+              | None -> (
+                  match strip_prefix "age:" with
+                  | Some value -> U.age_known value
+                  | None -> (
+                      match strip_prefix "prop:!" with
+                      | Some value -> U.property_known value
+                      | None -> (
+                          match strip_prefix "prop:" with
+                          | Some value -> U.property_known value
+                          | None ->
+                              U.category_known name
+                              || U.script_known name
+                              || U.property_known name
+                              || rl_perl_alias_known name))))))
 let rec rl_class_item_matches case_insensitive item cp =
   match item with
   | Rl_range (lo, hi) ->
@@ -2472,7 +2096,7 @@ let rl_parse expression =
                 ignore (bump ());
                 if cp < 0x80 then Buffer.add_char buf (Char.chr cp);
                 go ()
-            | None -> fail "unclosed Unicode class"
+            | None -> fail "unclosed Unicode character class"
           in
           go ();
           Buffer.contents buf
@@ -2498,15 +2122,31 @@ let rl_parse expression =
              else Some (String.make 1 c))
            (List.init (String.length text) (String.get text)))
     in
-    let prefix =
+    (* key spellings per regex-syntax Unicode classes:
+       gc/general_category, sc/script, scx/script_extensions,
+       blk/block, age, or a boolean property name with a
+       true/false value; a bare value resolves as category,
+       script, property or Perl alias.  Error texts are
+       regex-syntax's, which regex_lite mirrors. *)
+    let name =
       match squash key with
-      | "" | "gc" | "generalcategory" -> "gc:"
-      | "sc" | "script" | "scriptsextensions" | "scx" -> "sc:"
-      | _ -> fail ("unrecognized Unicode class key " ^ key)
+      | "" -> squash value
+      | "gc" | "generalcategory" -> "gc:" ^ squash value
+      | "sc" | "script" -> "sc:" ^ squash value
+      | "scx" | "scriptextensions" -> "scx:" ^ squash value
+      | "blk" | "block" -> "blk:" ^ squash value
+      | "age" -> "age:" ^ String.trim value
+      | property when U.property_known property -> (
+          match squash value with
+          | "true" | "t" | "yes" | "y" -> "prop:" ^ property
+          | "false" | "f" | "no" | "n" -> "prop:!" ^ property
+          | _ -> fail "unrecognized Unicode property value")
+      | _ -> fail "unrecognized Unicode property name"
     in
-    let name = prefix ^ squash value in
     if not (rl_unicode_name_known name) then
-      fail ("unrecognized Unicode class " ^ raw);
+      fail
+        (if key = "" then "unrecognized Unicode property name"
+         else "unrecognized Unicode property value");
     Rl_unicode (name, negated)
   in
   (* escape after backslash: returns a node, or a class item when
@@ -2558,7 +2198,7 @@ let rl_parse expression =
                       (Rl_word_boundary_end_half flags.rl_unicode)
                 | _ ->
                     pos := save;
-                    fail "unrecognized word boundary")
+                    fail "unrecognized word boundary assertion")
             | _ ->
                 `Node
                   (Rl_word_boundary (true, flags.rl_unicode)))
@@ -2614,8 +2254,8 @@ let rl_parse expression =
                       (Rl_backref
                          (index, flags.rl_case_insensitive))
                 | None ->
-                    fail ("unknown capture group name " ^ name))
-            | _ -> fail "unrecognized escape sequence \\k")
+                    fail "unrecognized capture group name")
+            | _ -> fail "unrecognized escape sequence")
         | 0x78 -> (
             match peek () with
             | Some 0x7b ->
@@ -2630,9 +2270,7 @@ let rl_parse expression =
             | _ -> `Char (hex_value 4))
         | 0x55 -> `Char (hex_value 8)
         | cp when is_alpha cp ->
-            fail
-              (Printf.sprintf "unrecognized escape sequence \\%c"
-                 (Char.chr cp))
+            fail "unrecognized escape sequence"
         | cp -> `Char cp)
   in
   (* Character class: union of items/ranges/POSIX/\p/nested
@@ -2665,7 +2303,7 @@ let rl_parse expression =
               | `Class item -> `Item item
               | `Char cp -> `Char cp
               | `Node _ ->
-                  fail "unsupported escape in character class"))
+                  fail "unrecognized escape sequence"))
       | Some 0x5b when peek_at 1 = Some 0x3a ->
           (* POSIX class [:name:] / [:^name:] *)
           let save = !pos in
@@ -2700,7 +2338,7 @@ let rl_parse expression =
             then
               `Item
                 (Rl_posix (name, posix_negated, flags.rl_unicode))
-            else fail ("invalid POSIX character class " ^ name)
+            else fail "invalid POSIX character class"
           end
           else begin
             pos := save;
@@ -2714,7 +2352,7 @@ let rl_parse expression =
           (try
              match parse_class flags with
              | Rl_class_expr expr -> `Item (Rl_subclass expr)
-             | _ -> fail "nested character class"
+             | _ -> fail "nested character class is not supported"
            with Exit ->
              pos := save;
              error := saved_error;
@@ -2740,11 +2378,11 @@ let rl_parse expression =
                 ignore (bump ());
                 (match parse_class flags with
                 | Rl_class_expr expr -> expr
-                | _ -> fail "nested character class")
+                | _ -> fail "nested character class is not supported")
             | _ -> (
                 match parse_class_rest flags with
                 | Rl_class_expr expr -> expr
-                | _ -> fail "nested character class")
+                | _ -> fail "nested character class is not supported")
           in
           (* after an intersection operand the class must close,
              unless another && follows *)
@@ -2789,10 +2427,10 @@ let rl_parse expression =
                   (match class_atom () with
                   | `Char hi ->
                       if hi < lo then
-                        fail "invalid character class range";
+                        fail "invalid character class range, the start must be <= the end";
                       items := Rl_range (lo, hi) :: !items
                   | `Item _ ->
-                      fail "invalid character class range");
+                      fail "invalid character class range, the start must be <= the end");
                   loop ()
               | _ ->
                   items := Rl_range (lo, lo) :: !items;
@@ -2820,14 +2458,14 @@ let rl_parse expression =
           | `Char cp ->
               save_items := Rl_range (cp, cp) :: !save_items;
               loop ()
-          | `Node _ -> fail "unsupported escape in character class")
+          | `Node _ -> fail "unrecognized escape sequence")
       | Some 0x5b ->
           ignore (bump ());
           (match parse_class flags with
           | Rl_class_expr expr ->
               save_items := Rl_subclass expr :: !save_items;
               loop ()
-          | _ -> fail "nested character class")
+          | _ -> fail "nested character class is not supported")
       | Some lo ->
           ignore (bump ());
           (match (peek (), peek_at 1) with
@@ -2837,7 +2475,7 @@ let rl_parse expression =
               | Some hi ->
                   ignore (bump ());
                   if hi < lo then
-                    fail "invalid character class range";
+                    fail "invalid character class range, the start must be <= the end";
                   save_items := Rl_range (lo, hi) :: !save_items
               | None -> fail "unclosed character class");
               loop ()
@@ -2978,7 +2616,8 @@ let rl_parse expression =
                   in
                   (match max with
                   | Some max when max < low ->
-                      fail "repetition quantifier expects a valid decimal"
+                      fail
+                        "the range start is greater than the range end in counted repetition"
                   | _ -> ());
                   Some (low, max)
               | _ ->
@@ -3053,13 +2692,13 @@ let rl_parse expression =
                           (Rl_backref
                              (index, flags.rl_case_insensitive))
                     | None ->
-                        fail ("unknown capture group name " ^ name))
+                        fail "unrecognized capture group name")
                 | _ -> fail "unrecognized flag")
             | Some 0x3c -> (
                 let save = !pos in
                 ignore (bump ());
                 match peek () with
-                | Some (0x3d | 0x21) -> fail "look-around is not supported"
+                | Some (0x3d | 0x21) -> fail "look-around, including look-ahead and look-behind, is not supported"
                 | _ ->
                     pos := save;
                     let name = read_group_name () in
@@ -3069,7 +2708,7 @@ let rl_parse expression =
                     let inner = parse_alternation flags in
                     expect_close ();
                     `Node (Rl_group (Some index, inner)))
-            | Some (0x3d | 0x21) -> fail "look-around is not supported"
+            | Some (0x3d | 0x21) -> fail "look-around, including look-ahead and look-behind, is not supported"
             | Some _ ->
                 let scoped = parse_flags flags in
                 (match peek () with

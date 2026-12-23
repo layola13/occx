@@ -231,6 +231,12 @@ type proto_field = {
   wire_type : int;
   varint : int64 option;
   bytes : string option;
+  (* exact wire bytes of this field, tag included: unknown-field
+     preservation re-emits these verbatim, so non-canonical
+     varints and field order survive a round trip byte for byte
+     (prost itself drops unknown fields; this is the occx
+     forward-compatibility surface) *)
+  raw : string;
 }
 
 let proto_decode_fields payload =
@@ -253,6 +259,7 @@ let proto_decode_fields payload =
   let rec go pos acc =
     if pos >= n then Ok (List.rev acc)
     else
+      let field_start = pos in
       match read_varint pos with
       | Error e -> Error e
       | Ok (tag, pos) ->
@@ -271,6 +278,9 @@ let proto_decode_fields payload =
                          wire_type;
                          varint = Some value;
                          bytes = None;
+                         raw =
+                           String.sub payload field_start
+                             (pos - field_start);
                        }
                       :: acc))
             | 2 -> (
@@ -287,6 +297,9 @@ let proto_decode_fields payload =
                            wire_type;
                            varint = None;
                            bytes = Some (String.sub payload pos length);
+                           raw =
+                             String.sub payload field_start
+                               (pos + length - field_start);
                          }
                         :: acc))
             | 1 ->
@@ -298,6 +311,9 @@ let proto_decode_fields payload =
                        wire_type;
                        varint = None;
                        bytes = Some (String.sub payload pos 8);
+                       raw =
+                         String.sub payload field_start
+                           (pos + 8 - field_start);
                      }
                     :: acc)
             | 5 ->
@@ -309,8 +325,85 @@ let proto_decode_fields payload =
                        wire_type;
                        varint = None;
                        bytes = Some (String.sub payload pos 4);
+                       raw =
+                         String.sub payload field_start
+                           (pos + 4 - field_start);
                      }
                     :: acc)
+            | 3 ->
+                (* start-group: unknown groups are skipped whole
+                   by prost; capture the raw span (nested groups
+                   of any field number) for preservation *)
+                let rec scan pos depth =
+                  if pos >= n then
+                    Error "unterminated protobuf group"
+                  else
+                    match read_varint pos with
+                    | Error e -> Error e
+                    | Ok (tag, pos) -> (
+                        let num =
+                          Int64.to_int
+                            (Int64.shift_right_logical tag 3)
+                        in
+                        let wt =
+                          Int64.to_int (Int64.logand tag 7L)
+                        in
+                        match wt with
+                        | 3 -> scan pos (depth + 1)
+                        | 4 ->
+                            if depth = 1 && num = number then
+                              Ok pos
+                            else if depth > 1 then
+                              scan pos (depth - 1)
+                            else
+                              Error
+                                "mismatched protobuf end-group tag"
+                        | 0 -> (
+                            match read_varint pos with
+                            | Error e -> Error e
+                            | Ok (_, pos) -> scan pos depth)
+                        | 2 -> (
+                            match read_varint pos with
+                            | Error e -> Error e
+                            | Ok (length, pos) ->
+                                let length = Int64.to_int length in
+                                if length < 0 || pos + length > n
+                                then
+                                  Error
+                                    "protobuf length-delimited field overruns message"
+                                else scan (pos + length) depth)
+                        | 1 ->
+                            if pos + 8 > n then
+                              Error "truncated 64-bit field"
+                            else scan (pos + 8) depth
+                        | 5 ->
+                            if pos + 4 > n then
+                              Error "truncated 32-bit field"
+                            else scan (pos + 4) depth
+                        | _ ->
+                            Error
+                              (Printf.sprintf
+                                 "unsupported protobuf wire type %d"
+                                 wt))
+                in
+                (match scan pos 1 with
+                | Error e -> Error e
+                | Ok end_pos ->
+                    go end_pos
+                      ({
+                         number;
+                         wire_type;
+                         varint = None;
+                         bytes =
+                           Some
+                             (String.sub payload pos
+                                (end_pos - pos));
+                         raw =
+                           String.sub payload field_start
+                             (end_pos - field_start);
+                       }
+                      :: acc))
+            | 4 -> Error "unexpected protobuf end-group tag"
             | _ ->
                 Error
                   (Printf.sprintf "unsupported protobuf wire type %d"
@@ -669,39 +762,174 @@ let decode_load_thread_config_response payload =
       in
       go [] (proto_all_bytes fields 1)
 
-
 (* ---- unknown-field preservation ----
    prost drops unknown fields on decode; for round-trip fidelity
    (forward-compatible peers) these variants retain the raw
    unknown fields per message and re-emit them after the known
-   fields on encode.  Known field numbers per
-   codex.thread_config.v1.proto. *)
-let proto_unknown_fields known_numbers payload =
+   fields on encode.  A field is known only as a (number,
+   wire_type) pair: a known number arriving with the wrong wire
+   type is skipped by prost's match and is therefore unknown
+   here too.  Unknown fields keep their exact wire bytes
+   ([proto_field.raw]: non-canonical varints, group spans and
+   relative order all survive).  Nested messages carry their
+   own unknown sets, extracted recursively below; the
+   *_preserved variants additionally return the full ordered
+   field list, whose re-encode is byte-identical to the input. *)
+let proto_field_is_known known_specs field =
+  List.mem (field.number, field.wire_type) known_specs
+
+let proto_unknown_fields_of known_specs fields =
+  List.filter
+    (fun f -> not (proto_field_is_known known_specs f))
+    fields
+
+let proto_unknown_fields known_specs payload =
   match proto_decode_fields payload with
   | Error e -> Error (thread_config_parse_error e)
-  | Ok fields ->
-      Ok
-        (List.filter
-           (fun f -> not (List.mem f.number known_numbers))
-           fields)
+  | Ok fields -> Ok (proto_unknown_fields_of known_specs fields)
 
 let proto_encode_field field =
-  match (field.wire_type, field.varint, field.bytes) with
-  | 0, Some value, _ -> proto_tag field.number 0 ^ proto_encode_varint value
-  | (1 | 2 | 5), _, Some bytes ->
-      if field.wire_type = 2 then
-        proto_length_delimited field.number bytes
-      else proto_tag field.number field.wire_type ^ bytes
-  | _ -> ""
+  if field.raw <> "" then field.raw
+  else
+    match (field.wire_type, field.varint, field.bytes) with
+    | 0, Some value, _ ->
+        proto_tag field.number 0 ^ proto_encode_varint value
+    | (1 | 2 | 5), _, Some bytes ->
+        if field.wire_type = 2 then
+          proto_length_delimited field.number bytes
+        else proto_tag field.number field.wire_type ^ bytes
+    | _ -> ""
 
 let proto_encode_unknown_fields fields =
   String.concat "" (List.map proto_encode_field fields)
+
+(* ordered preservation: every field, known and unknown, in
+   wire order; encode is the identity on well-formed input *)
+let proto_encode_preserved fields =
+  String.concat "" (List.map proto_encode_field fields)
+
+let proto_decode_preserved payload =
+  match proto_decode_fields payload with
+  | Error e -> Error (thread_config_parse_error e)
+  | Ok fields -> Ok fields
+
+(* known (number, wire_type) specs per
+   codex.thread_config.v1.proto message *)
+let load_thread_config_request_known = [ (1, 2); (2, 2) ]
+let load_thread_config_response_known = [ (1, 2) ]
+let thread_config_source_known = [ (1, 2); (2, 2) ]
+let user_thread_config_known = []
+let session_thread_config_known = [ (1, 2); (2, 2); (3, 2) ]
+
+let model_provider_known =
+  [
+    (1, 2); (2, 2); (3, 2); (4, 2); (5, 2); (6, 2); (7, 2);
+    (8, 0); (9, 2); (10, 2); (11, 2); (12, 0); (13, 0);
+    (14, 0); (15, 0); (16, 0); (17, 0); (18, 0); (19, 2);
+    (20, 2); (21, 2); (22, 2); (23, 2); (24, 2);
+  ]
+
+let model_provider_auth_known =
+  [ (1, 2); (2, 2); (3, 0); (4, 0); (5, 2) ]
+
+let model_provider_capabilities_known = [ (1, 0) ]
+let string_map_known = [ (1, 2) ]
+let map_entry_known = [ (1, 2); (2, 2) ]
+let features_entry_known = [ (1, 2); (2, 0) ]
+
+(* nested unknown extraction: (path, unknown fields) for every
+   nested message instance, path naming the field chain with
+   occurrence indices, e.g. "sources[0].session.model_providers[1].auth" *)
+type proto_nested_unknown = {
+  path : string;
+  unknown : proto_field list;
+}
+
+let proto_nested_unknowns payload =
+  let acc = ref [] in
+  let record path known_specs payload =
+    match proto_decode_fields payload with
+    | Error _ -> []
+    | Ok fields ->
+        let unknown = proto_unknown_fields_of known_specs fields in
+        if unknown <> [] then
+          acc := { path; unknown } :: !acc;
+        fields
+  in
+  let rec string_map path payload =
+    let fields = record path string_map_known payload in
+    List.iteri
+      (fun i entry ->
+        ignore
+          (record
+             (Printf.sprintf "%s.values[%d]" path i)
+             map_entry_known entry))
+      (proto_all_bytes fields 1)
+  and provider path payload =
+    let fields = record path model_provider_known payload in
+    List.iter
+      (fun auth ->
+        ignore
+          (record (path ^ ".auth") model_provider_auth_known auth))
+      (proto_all_bytes fields 7);
+    List.iter
+      (fun caps ->
+        ignore
+          (record (path ^ ".capabilities")
+             model_provider_capabilities_known caps))
+      (proto_all_bytes fields 23);
+    List.iter
+      (fun (number, name) ->
+        List.iter
+          (fun map -> string_map (path ^ "." ^ name) map)
+          (proto_all_bytes fields number))
+      [
+        (9, "query_params");
+        (10, "http_headers");
+        (11, "env_http_headers");
+      ]
+  and session path payload =
+    let fields = record path session_thread_config_known payload in
+    List.iteri
+      (fun i entry ->
+        provider
+          (Printf.sprintf "%s.model_providers[%d]" path i)
+          entry)
+      (proto_all_bytes fields 2);
+    List.iteri
+      (fun i entry ->
+        ignore
+          (record
+             (Printf.sprintf "%s.features[%d]" path i)
+             features_entry_known entry))
+      (proto_all_bytes fields 3)
+  and source path payload =
+    let fields = record path thread_config_source_known payload in
+    List.iter
+      (fun payload -> session (path ^ ".session") payload)
+      (proto_all_bytes fields 1);
+    List.iter
+      (fun payload ->
+        ignore
+          (record (path ^ ".user") user_thread_config_known payload))
+      (proto_all_bytes fields 2)
+  in
+  let fields =
+    record "" load_thread_config_response_known payload
+  in
+  List.iteri
+    (fun i entry ->
+      source (Printf.sprintf "sources[%d]" i) entry)
+    (proto_all_bytes fields 1);
+  List.rev !acc
 
 let decode_load_thread_config_request_with_unknown payload =
   match decode_load_thread_config_request payload with
   | Error e -> Error e
   | Ok context -> (
-      match proto_unknown_fields [ 1; 2 ] payload with
+      match
+        proto_unknown_fields load_thread_config_request_known payload
+      with
       | Error e -> Error e
       | Ok unknown -> Ok (context, unknown))
 
@@ -713,7 +941,9 @@ let decode_session_thread_config_with_unknown payload =
   match decode_session_thread_config payload with
   | Error e -> Error e
   | Ok session -> (
-      match proto_unknown_fields [ 1; 2; 3 ] payload with
+      match
+        proto_unknown_fields session_thread_config_known payload
+      with
       | Error e -> Error e
       | Ok unknown -> Ok (session, unknown))
 
@@ -725,11 +955,7 @@ let decode_model_provider_with_unknown payload =
   match decode_model_provider payload with
   | Error e -> Error e
   | Ok provider -> (
-      match
-        proto_unknown_fields
-          (List.init 24 (fun i -> i + 1))
-          payload
-      with
+      match proto_unknown_fields model_provider_known payload with
       | Error e -> Error e
       | Ok unknown -> Ok (provider, unknown))
 
@@ -741,13 +967,35 @@ let decode_load_thread_config_response_with_unknown payload =
   match decode_load_thread_config_response payload with
   | Error e -> Error e
   | Ok sources -> (
-      match proto_unknown_fields [ 1 ] payload with
+      match
+        proto_unknown_fields load_thread_config_response_known
+          payload
+      with
       | Error e -> Error e
       | Ok unknown -> Ok (sources, unknown))
 
 let encode_load_thread_config_response_with_unknown sources unknown =
   encode_load_thread_config_response sources
   ^ proto_encode_unknown_fields unknown
+
+(* full-fidelity variants: decoded value plus the ordered field
+   list; proto_encode_preserved of the fields is the input *)
+let decode_load_thread_config_response_preserved payload =
+  match decode_load_thread_config_response payload with
+  | Error e -> Error e
+  | Ok sources -> (
+      match proto_decode_preserved payload with
+      | Error e -> Error e
+      | Ok fields -> Ok (sources, fields))
+
+let decode_session_thread_config_preserved payload =
+  match decode_session_thread_config payload with
+  | Error e -> Error e
+  | Ok session -> (
+      match proto_decode_preserved payload with
+      | Error e -> Error e
+      | Ok fields -> Ok (session, fields))
+
 
 (* ---- gzip decompression for compressed gRPC frames ----
    Engine tables (Huffman construction, length/distance bases)

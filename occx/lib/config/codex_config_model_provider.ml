@@ -1276,54 +1276,15 @@ let url_nfc_compose_table =
 
 (* canonical combining class for the common combining blocks,
    enough to order marks before NFC composition *)
+(* canonical combining class and mark test: exact Unicode
+   15.1 tables (Codex_config_unicode) *)
 let url_combining_class cp =
-  if cp >= 0x0300 && cp <= 0x036f then
-    match cp with
-    | 0x0316 | 0x0317 | 0x0318 | 0x0319 | 0x031c | 0x031d | 0x031e
-    | 0x031f | 0x0320 | 0x0324 | 0x0325 | 0x0326 | 0x0329 | 0x032a
-    | 0x032b | 0x032c | 0x032d | 0x032e | 0x032f | 0x0330 | 0x0331
-    | 0x0332 | 0x0333 | 0x0339 | 0x033a | 0x033b | 0x033c | 0x0345
-    | 0x0347 | 0x0348 | 0x0349 | 0x034d | 0x034e | 0x0353 | 0x0354
-    | 0x0355 | 0x0356 | 0x0359 | 0x035a | 0x035c | 0x035d | 0x035e
-    | 0x035f | 0x0360 | 0x0361 | 0x0362 ->
-        220
-    | 0x0327 | 0x0328 -> 202
-    | 0x031b -> 216
-    | 0x034f -> 0
-    | _ -> 230
-  else if cp >= 0x0483 && cp <= 0x0489 then 230
-  else if cp >= 0x0591 && cp <= 0x05bd then 230
-  else if cp >= 0x0610 && cp <= 0x061a then 230
-  else if cp >= 0x064b && cp <= 0x065f then 230
-  else if cp = 0x0670 then 35
-  else if cp >= 0x06d6 && cp <= 0x06dc then 230
-  else if cp >= 0x0e31 && cp <= 0x0e3a then 107
-  else if cp >= 0x0e47 && cp <= 0x0e4e then 107
-  else if cp >= 0x1ab0 && cp <= 0x1aff then 230
-  else if cp >= 0x1dc0 && cp <= 0x1dff then 230
-  else if cp >= 0x20d0 && cp <= 0x20f0 then 230
-  else if cp >= 0xfe00 && cp <= 0xfe0f then 0
-  else if cp >= 0xfe20 && cp <= 0xfe2f then 230
-  else 0
+  Codex_config_unicode.combining_class cp
 
 let url_is_combining_mark cp =
-  url_combining_class cp > 0
-  || (cp >= 0x0900 && cp <= 0x097f
-     && List.mem cp
-          [
-            0x0900; 0x0901; 0x0902; 0x0903; 0x093a; 0x093b; 0x093c;
-            0x093e; 0x093f; 0x0940; 0x0941; 0x0942; 0x0943; 0x0944;
-            0x0945; 0x0946; 0x0947; 0x0948; 0x0949; 0x094a; 0x094b;
-            0x094c; 0x094d; 0x094e; 0x094f; 0x0951; 0x0952; 0x0953;
-            0x0954; 0x0955; 0x0956; 0x0957; 0x0962; 0x0963;
-          ])
-  || (cp >= 0x0e31 && cp <= 0x0e3a)
-  || (cp >= 0x0e47 && cp <= 0x0e4e)
-  || (cp >= 0xeb1 && cp <= 0xebc)
-  || (cp >= 0xec8 && cp <= 0xecd)
+  Codex_config_unicode.category_matches "m" cp
 
-(* NFC: canonical ordering of combining sequences, then
-   composition of starter + mark pairs *)
+
 let url_nfc cps =
   let rec order acc = function
     | [] -> List.rev acc
@@ -1465,51 +1426,69 @@ let url_uts46_map_cp cp =
 let url_uts46_map cps =
   url_nfc (List.concat_map url_uts46_map_cp cps)
 
-(* IDNA2008 derived-property classification, approximated by
-   block: PVALID letters/marks/numbers of the assigned scripts,
-   CONTEXTJ/CONTEXTO handled separately, everything else
-   (symbols, punctuation, separators, controls, private use,
-   unassigned planes, noncharacters) DISALLOWED *)
-let url_idna_disallowed cp =
-  if cp < 0x80 then
-    (* ASCII: UseSTD3ASCIIRules=false, so printable ASCII passes
-       IDNA; the WHATWG forbidden-domain check runs at the host
-       layer.  In a non-ASCII label, ASCII punctuation other
-       than hyphen/underscore is DISALLOWED (checked by the
-       caller, which knows whether the label is mixed). *)
-    cp <= 0x20 || cp = 0x7f
-  else if cp >= 0x80 && cp <= 0xa0 then true
-  else if cp = 0x00b7 || cp = 0x0375 || cp = 0x05f3 || cp = 0x05f4
-          || cp = 0x30fb || cp = 0x200c || cp = 0x200d
-  then false (* CONTEXTO / CONTEXTJ, checked in context *)
-  else if
-    (cp >= 0xa1 && cp <= 0xbf && cp <> 0xaa && cp <> 0xb5
-     && cp <> 0xba)
-    || cp = 0xd7 || cp = 0xf7
-    || (cp >= 0x2000 && cp <= 0x2bff)
-    || (cp >= 0x2e00 && cp <= 0x2fff && not (cp >= 0x2e80 && cp <= 0x2fdf))
-    || (cp >= 0x3000 && cp <= 0x303f && cp <> 0x3005 && cp <> 0x3007
-        && not (cp >= 0x3021 && cp <= 0x3029)
-        && not (cp >= 0x3038 && cp <= 0x303a))
-    || (cp >= 0xd800 && cp <= 0xdfff)
-    || (cp >= 0xe000 && cp <= 0xf8ff)
-    || (cp >= 0xf900 && cp <= 0xfaff && cp > 0xfa6d && cp < 0xfa70)
-    || (cp >= 0xfb00 && cp <= 0xfeff
-        && not (cp >= 0xfb1d && cp <= 0xfb4f)
-        && not (cp >= 0xfe00 && cp <= 0xfe0f)
-        && not (cp >= 0xfe20 && cp <= 0xfe2f)
-        && not (cp >= 0xfe70 && cp <= 0xfefc))
-    || (cp >= 0xff01 && cp <= 0xff65)
-    || (cp >= 0xffe0 && cp <= 0xffff)
-    || (cp >= 0xf0000 && cp <= 0xffffd)
-    || (cp >= 0x100000 && cp <= 0x10fffd)
-    || cp land 0xfffe = 0xfffe
-    || (cp >= 0xfdd0 && cp <= 0xfdef)
-    || cp > 0x10ffff
-  then true
-  else false
+(* IDNA2008 derived property (RFC 5892 section 2 + Appendix
+   exceptions), classified exactly over Unicode 15.1 general
+   categories and binary properties (Codex_config_unicode),
+   which is the classification the idna crate's UTS46 validity
+   check implements:
+   - exceptions table below wins first (PVALID / CONTEXTJ /
+     CONTEXTO / DISALLOWED spellings);
+   - Join_Control is CONTEXTJ (checked in context);
+   - unassigned (Cn, incl. noncharacters) is UNASSIGNED, hence
+     disallowed in a label;
+   - ASCII letters/digits/hyphen are PVALID (UseSTD3ASCIIRules
+     is off in WHATWG domainToASCII, so other printable ASCII
+     passes here and is rejected, if at all, by the forbidden
+     domain code point check at the host layer; in a non-ASCII
+     label the caller rejects ASCII punctuation);
+   - Default_Ignorable_Code_Point, White_Space and
+     Noncharacter_Code_Point are DISALLOWED;
+   - Ll/Lu/Lt/Lm/Lo/Mn/Mc/Nd are PVALID;
+   - everything else (Me, Nl, No, P, S, Z, Cc/Cf/Cs/Co) is
+     DISALLOWED.  No block approximation: an unassigned code
+     point inside an assigned block is Cn and rejected. *)
+type url_idna_property =
+  | Idna_pvalid
+  | Idna_contextj
+  | Idna_contexto
+  | Idna_disallowed
+  | Idna_unassigned
 
-(* bidi class approximation for RFC 5893 *)
+let url_idna_property cp =
+  let module U = Codex_config_unicode in
+  match cp with
+  (* RFC 5892 Appendix A exceptions *)
+  | 0x00df | 0x03c2 | 0x06fd | 0x06fe | 0x0f0b | 0x3007 ->
+      Idna_pvalid
+  | 0x200c | 0x200d -> Idna_contextj
+  | 0x00b7 | 0x0375 | 0x05f3 | 0x05f4 | 0x30fb -> Idna_contexto
+  | cp when cp >= 0x0660 && cp <= 0x0669 -> Idna_contexto
+  | cp when cp >= 0x06f0 && cp <= 0x06f9 -> Idna_contexto
+  | 0x0640 | 0x07fd | 0x302e | 0x302f | 0x3099 | 0x309a ->
+      Idna_disallowed
+  | cp when cp < 0x80 ->
+      if cp <= 0x20 || cp = 0x7f then Idna_disallowed
+      else Idna_pvalid
+  | cp when U.property_matches "joincontrol" cp -> Idna_contextj
+  | cp when U.category_matches "cn" cp -> Idna_unassigned
+  | cp
+    when U.property_matches "defaultignorablecodepoint" cp
+         || U.property_matches "whitespace" cp
+         || U.property_matches "noncharactercodepoint" cp ->
+      Idna_disallowed
+  | cp
+    when List.mem (U.general_category cp)
+           [ "ll"; "lu"; "lt"; "lm"; "lo"; "mn"; "mc"; "nd" ] ->
+      Idna_pvalid
+  | _ -> Idna_disallowed
+
+let url_idna_disallowed cp =
+  match url_idna_property cp with
+  | Idna_pvalid | Idna_contextj | Idna_contexto -> false
+  | Idna_disallowed | Idna_unassigned -> true
+
+(* bidi class: DerivedBidiClass exact table, including the
+   @missing defaults for unassigned ranges *)
 type url_bidi_class =
   | Bidi_l
   | Bidi_r
@@ -1522,38 +1501,22 @@ type url_bidi_class =
   | Bidi_on
   | Bidi_bn
   | Bidi_nsm
+  | Bidi_other
 
 let url_bidi_class cp =
-  if cp >= 0x30 && cp <= 0x39 then Bidi_en
-  else if cp = 0x2d || cp = 0x2b then Bidi_es
-  else if cp = 0x2c || cp = 0x2e || cp = 0x2f || cp = 0x3a then
-    Bidi_cs
-  else if cp = 0x23 || cp = 0x24 || cp = 0x25 || cp = 0x40 then
-    Bidi_et
-  else if cp = 0x5f then Bidi_on
-  else if url_is_combining_mark cp then Bidi_nsm
-  else if cp = 0x200c || cp = 0x200d then Bidi_bn
-  else if cp >= 0x590 && cp <= 0x5ff then
-    if cp >= 0x5d0 && cp <= 0x5ea then Bidi_r
-    else if cp >= 0x5f0 && cp <= 0x5f2 then Bidi_r
-    else Bidi_on
-  else if
-    (cp >= 0x600 && cp <= 0x6ff)
-    || (cp >= 0x750 && cp <= 0x77f)
-    || (cp >= 0x8a0 && cp <= 0x8ff)
-    || (cp >= 0xfb50 && cp <= 0xfdff)
-    || (cp >= 0xfe70 && cp <= 0xfeff)
-  then
-    if cp >= 0x660 && cp <= 0x669 then Bidi_an
-    else if cp >= 0x6f0 && cp <= 0x6f9 then Bidi_en
-    else if cp >= 0x600 && cp <= 0x605 then Bidi_bn
-    else if cp = 0x6dd || cp = 0x70f then Bidi_bn
-    else Bidi_al
-  else if cp >= 0x700 && cp <= 0x74a then Bidi_r
-  else if cp >= 0x800 && cp <= 0x83f then Bidi_r
-  else if cp >= 0x840 && cp <= 0x85f then Bidi_r
-  else if cp >= 0xfb1d && cp <= 0xfb4f then Bidi_r
-  else Bidi_l
+  match Codex_config_unicode.bidi_class cp with
+  | "L" -> Bidi_l
+  | "R" -> Bidi_r
+  | "AL" -> Bidi_al
+  | "EN" -> Bidi_en
+  | "AN" -> Bidi_an
+  | "ES" -> Bidi_es
+  | "CS" -> Bidi_cs
+  | "ET" -> Bidi_et
+  | "ON" -> Bidi_on
+  | "BN" -> Bidi_bn
+  | "NSM" -> Bidi_nsm
+  | _ -> Bidi_other
 
 (* RFC 5893 bidi rules for one label (CheckBidi) *)
 let url_bidi_valid cps =
@@ -1597,27 +1560,16 @@ let url_bidi_valid cps =
           && List.mem last [ Bidi_l; Bidi_en; Bidi_nsm ]
       | _ -> false)
 
+(* virama: Indic_Syllabic_Category=Virama, exact table *)
 let url_is_virama cp =
-  List.mem cp
-    [
-      0x094d; 0x09cd; 0x0a4d; 0x0acd; 0x0b4d; 0x0bcd; 0x0c4d;
-      0x0ccd; 0x0d4d; 0x0dca; 0x0e48; 0x0eb9; 0x1039; 0x103a;
-      0x10a3f; 0x11002; 0x110b9; 0x11133; 0x111c0; 0x11241;
-      0x11722; 0x11932; 0x11a47; 0x11c3f; 0x16af5; 0x1b45;
-      0x1baa; 0xa98b; 0xa9c0; 0xeb48; 0xeb49;
-    ]
+  Codex_config_unicode.indic_syllabic_matches "virama" cp
 
-(* Arabic-script joining type approximation: dual-joining
-   letters for the CONTEXTJ ZWNJ rule *)
+(* joining context for the CONTEXTJ ZWNJ rule: DerivedJoiningType
+   D (dual-joining) on both sides, transparent marks skipped by
+   the caller; exact table, not an Arabic-block approximation *)
 let url_joining_dual cp =
-  (cp >= 0x626 && cp <= 0x64a)
-  || (cp >= 0x66e && cp <= 0x6d3)
-  || (cp >= 0x6fa && cp <= 0x6fc)
-  || cp = 0x6ff
-  || (cp >= 0x750 && cp <= 0x77f)
-  || (cp >= 0x8a0 && cp <= 0x8ff)
-  || (cp >= 0xfb50 && cp <= 0xfdff)
-  || (cp >= 0xfe70 && cp <= 0xfefc)
+  Codex_config_unicode.joining_type cp = "D"
+
 
 (* CONTEXTJ (RFC 5892 Appendix A): ZWJ needs a preceding
    virama; ZWNJ needs a preceding virama or a joining context
@@ -1677,17 +1629,23 @@ let url_contexto_valid cps =
               i > 0 && i + 1 < n && arr.(i - 1) = 0x6c
               && arr.(i + 1) = 0x6c
           | 0x0375 ->
-              i + 1 < n && arr.(i + 1) >= 0x370
-              && arr.(i + 1) <= 0x3ff
+              (* following char must be Greek script *)
+              i + 1 < n
+              && Codex_config_unicode.script_matches "greek"
+                   arr.(i + 1)
           | 0x05f3 | 0x05f4 ->
-              i > 0 && arr.(i - 1) >= 0x590 && arr.(i - 1) <= 0x5ff
+              (* preceding char must be Hebrew script *)
+              i > 0
+              && Codex_config_unicode.script_matches "hebrew"
+                   arr.(i - 1)
           | 0x30fb ->
               (* katakana middle dot needs Japanese context *)
               List.exists
                 (fun cp ->
-                  (cp >= 0x3040 && cp <= 0x30ff)
-                  || (cp >= 0x4e00 && cp <= 0x9fff)
-                  || (cp >= 0x3400 && cp <= 0x4dbf))
+                  Codex_config_unicode.script_matches "hiragana" cp
+                  || Codex_config_unicode.script_matches "katakana"
+                       cp
+                  || Codex_config_unicode.script_matches "han" cp)
                 cps
           | 0x0660 | 0x0661 | 0x0662 | 0x0663 | 0x0664 | 0x0665
           | 0x0666 | 0x0667 | 0x0668 | 0x0669

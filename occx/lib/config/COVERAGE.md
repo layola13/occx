@@ -373,21 +373,101 @@ tests run, per instruction): dune build -j 2 with a separate
 --build-dir (other tracks hold the default build lock)
 occx/lib/config/codex_config.cma OK.
 
+## Depth pass 5 (2026-12-23, T1 config, transcription window)
+
+Long-tail precision transcribed as real logic:
+
+- Unicode tables (new codex_config_unicode.ml, 8,418 lines):
+  full Unicode 15.1.0 UCD transcribed as merged sorted ranges
+  (24,812 ranges) -- general categories incl. major classes and
+  Cn complement, all 163 scripts (long name + ISO 15924 code +
+  PropertyValueAliases aliases), script extensions, all 64
+  derived/binary properties (DerivedCoreProperties, PropList,
+  emoji-data, DerivedBinaryProperties) plus Any/ASCII/Assigned,
+  328 blocks, DerivedAge, DerivedBidiClass (with @missing
+  defaults), DerivedJoiningType, IndicSyllabicCategory and
+  canonical combining class.  Binary-search lookup API.
+- regex_lite \p{..}: bare names resolve category -> script ->
+  property -> Perl alias; gc=/sc=/scx=/blk=/age= keys and
+  boolean-property keys with true/false values; POSIX
+  alpha/alnum/upper/lower and \w now use the exact Alphabetic /
+  Uppercase / Lowercase derived properties (the approximated
+  Other_Alphabetic table and block-range script table are
+  deleted).  Error texts aligned to regex-syntax wording
+  (unrecognized Unicode property name/value, look-around...,
+  invalid character class range..., counted-repetition range,
+  unrecognized capture group name, unclosed Unicode character
+  class, invalid POSIX character class).
+- IDNA derived property: exact RFC 5892 classification over
+  general categories + Default_Ignorable/White_Space/
+  Noncharacter/Join_Control properties with the Appendix A
+  exception table (PVALID/CONTEXTJ/CONTEXTO/DISALLOWED),
+  replacing the block approximation -- unassigned code points
+  inside assigned blocks are Cn/UNASSIGNED and rejected.
+  Bidi class, joining type (CONTEXTJ ZWNJ), virama
+  (Indic_Syllabic_Category=Virama), combining class/mark and
+  CONTEXTO script contexts (Greek/Hebrew/Hiragana/Katakana/Han)
+  all use the exact tables.
+- Thread proto unknown fields: raw wire bytes retained per
+  field (non-canonical varints and relative order survive),
+  group wire type 3 captured whole (nested, mismatched
+  end-group rejected), known-ness is (number, wire_type) so a
+  known number with the wrong wire type is unknown as in
+  prost, nested unknown extraction for every message instance
+  (sources/session/providers/auth/capabilities/string maps/
+  map entries/features/user) with paths, and *_preserved
+  variants whose re-encode is byte-identical to the input.
+- Injection-point semantics (new codex_config_injection.ml):
+  NetworkPolicyDenied + DestinationPolicy::allows,
+  TransportError shapes/wording, Retry-After delay-seconds and
+  IMF-fixdate parsing, backend RequestError status/unauthorized
+  with is_runtime_auth_denial terminal codes, bundle-fetch
+  classification wiring, OAuthSessionError wording + io-kind
+  classification + session-manager callback shape, KeyringStore
+  callback shape with NoEntry mapping, CredentialStoreError
+  failure_reason tags and native io-kind classification
+  (macOS Security / Linux secret-service / Windows codes),
+  CoreFoundation forced-string probe shape over
+  load_managed_preference_with, Windows trusted-owner labels +
+  TrustedInstaller SID, standard-user mutation mask, generic
+  mask mapping, DACL allow-ACE scope semantics
+  (effective/explicit/child-file, null DACL allows, invalid
+  DACL errors verbatim), owner-fetch error wording, and the
+  Linux inert arms for both platform probes.
+- Schema generation: features_schema now also skips Artifact
+  and GuardianThreadContext/GuardianV3Shadow keys per
+  schema.rs; draft07 settings record (option_add_null_type =
+  false), config-schema CLI argument shape and help text,
+  default_out_path resolution (CARGO_MANIFEST_DIR, cwd
+  ancestor checkout search, bail wording verbatim) and
+  run_write_config_schema wiring.
+
+Reuse: no ococ module is linked into occx config (unix/str
+only).  ococ lib/unicode_norm.ml has no script/property/bidi/
+joining tables (table style followed, UCD data transcribed);
+sqrequest's transport carries opencode gateway semantics and
+stays the provider track's to inject behind the callback
+shapes; ococ platform/auth code has no CoreFoundation, Windows
+ACL or keyring probes.  Classification logic reuses
+Codex_config_cloud / Codex_config_state decision functions.
+
+STUB markers in semantic modules: 0.  Build sanity only (no
+tests run, per instruction): dune build -j 2 with a separate
+--build-dir occx/lib/config/codex_config.cma OK.
+
 ## Remaining long tail (not STUB-registered in code)
 
 - Actual HTTP/OAuth/keyring/HTTP-2 sockets behind the injected
   callbacks (provider/auth/exec-server tracks); CoreFoundation
-  FFI and Windows owner/ACL checks behind injected probes
+  FFI and Windows owner/ACL syscalls behind injected probes
   (platform modules are inert on Linux upstream as well).
-- regex_lite: scripts beyond the common set carried here and
-  derived properties beyond those listed are rejected as
-  unrecognized classes rather than approximated; exact error
-  message texts follow regex_lite wording where known but are
-  not byte-verified against the crate (no-network window).
-- IDNA: derived-property classification is block-approximated
-  for rare/unassigned planes (assigned-script labels validate
-  fully; exotic unassigned code points in otherwise-valid
-  blocks may pass where the idna crate would reject).
-- Thread proto unknown fields: plain decode/encode drops them
-  (prost semantics); the *_with_unknown variants preserve them
-  after known fields by design (round-trip only).
+- regex_lite error texts follow regex-syntax wording, which
+  regex_lite mirrors, but are not byte-verified against the
+  regex-lite 0.1.8 crate source (not vendored locally,
+  no-network window); span widths are single-caret.
+- UTS46 mapping table itself (IdnaMappingTable) is still the
+  transcribed mapping rules of earlier passes; the derived
+  property/bidi/joining classification behind it is now exact.
+- Thread proto: plain decode/encode drops unknown fields
+  (prost semantics); preservation is via the *_with_unknown /
+  *_preserved variants by design.

@@ -559,7 +559,16 @@ let features_schema =
               else type_schema "boolean"
         in
         (key, schema))
-      (F.feature_keys @ F.legacy_feature_keys @ [ "tool_registry" ])
+      (* schema.rs skips Artifact (not a config feature) and
+         GuardianThreadContext / GuardianV3Shadow (their settings
+         already belong to the Guardian feature tables) *)
+      (List.filter
+         (fun key ->
+           key <> "artifact"
+           && key <> "guardianv2.thread_context"
+           && key <> "guardianv3.shadow_enabled")
+         F.feature_keys
+      @ F.legacy_feature_keys @ [ "tool_registry" ])
   in
   Obj
     [
@@ -4449,3 +4458,107 @@ let write_config_schema path =
   close_out oc
 
 let default_schema_out_path = "core/config.schema.json"
+
+(* ---------- schema generation semantics (schema.rs +
+   config-schema/src/main.rs) ---------- *)
+
+(* SchemaSettings::draft07 with option_add_null_type = false:
+   Option<T> fields render as T (no "null" type added) and are
+   simply not required *)
+type schema_settings = {
+  draft : string;
+  option_add_null_type : bool;
+}
+
+let config_schema_settings =
+  { draft = "draft07"; option_add_null_type = false }
+
+let schema_draft07_uri = "http://json-schema.org/draft-07/schema#"
+
+(* config-schema CLI (clap): codex-write-config-schema
+   [--out PATH]; help text verbatim from the derive doc *)
+let write_config_schema_program_name = "codex-write-config-schema"
+
+let write_config_schema_about =
+  "Generate the JSON Schema for `config.toml` and write it to `config.schema.json`."
+
+type write_config_schema_args = { out : string option }
+
+let parse_write_config_schema_args argv =
+  let rec go out = function
+    | [] -> Ok { out }
+    | ("-o" | "--out") :: path :: rest -> go (Some path) rest
+    | [ ("-o" | "--out") ] ->
+        Error "error: a value is required for '--out <PATH>' but none was supplied"
+    | arg :: rest
+      when String.length arg > 6 && String.sub arg 0 6 = "--out=" ->
+        go (Some (String.sub arg 6 (String.length arg - 6))) rest
+    | arg :: _ ->
+        Error
+          (Printf.sprintf
+             "error: unexpected argument '%s' found" arg)
+  in
+  go None argv
+
+(* default_out_path (config-schema/src/main.rs): CARGO_MANIFEST_DIR
+   wins (Cargo supplies it even outside the checkout); otherwise
+   walk cwd ancestors looking for a directory (or its codex-rs
+   child) holding both config-schema/Cargo.toml and
+   core/Cargo.toml; bail wording verbatim *)
+let default_out_path_with ~manifest_dir ~cwd ~is_file =
+  match manifest_dir with
+  | Some dir -> Ok (dir ^ "/../core/config.schema.json")
+  | None ->
+      let rec ancestors dir =
+        dir
+        ::
+        (let parent = Filename.dirname dir in
+         if parent = dir then [] else ancestors parent)
+      in
+      let is_checkout dir =
+        is_file (dir ^ "/config-schema/Cargo.toml")
+        && is_file (dir ^ "/core/Cargo.toml")
+      in
+      let rec search = function
+        | [] ->
+            Error
+              "could not locate the Codex checkout; specify the schema output with --out"
+        | dir :: rest ->
+            if is_checkout dir then
+              Ok (dir ^ "/core/config.schema.json")
+            else if is_checkout (dir ^ "/codex-rs") then
+              Ok (dir ^ "/codex-rs/core/config.schema.json")
+            else search rest
+      in
+      search (ancestors cwd)
+
+let default_out_path () =
+  default_out_path_with
+    ~manifest_dir:(Sys.getenv_opt "CARGO_MANIFEST_DIR")
+    ~cwd:(Sys.getcwd ())
+    ~is_file:(fun path ->
+      try
+        let stat = Unix.stat path in
+        stat.Unix.st_kind = Unix.S_REG
+      with _ -> false)
+
+(* write_config_schema with the CLI's path resolution: explicit
+   --out wins, otherwise default_out_path; the file content is
+   config_schema_json (canonicalized, pretty, trailing newline
+   from serde_json::to_vec_pretty + the fixture convention) *)
+let run_write_config_schema argv =
+  match parse_write_config_schema_args argv with
+  | Error message -> Error message
+  | Ok { out } -> (
+      let path =
+        match out with
+        | Some path -> Ok path
+        | None -> default_out_path ()
+      in
+      match path with
+      | Error message -> Error message
+      | Ok path -> (
+          try
+            write_config_schema path;
+            Ok path
+          with Sys_error message -> Error message))
