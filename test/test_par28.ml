@@ -23,8 +23,8 @@ let () =
     List.find (fun (name, _, _) -> name = "question") Tool_wire.overrides
   in
   let _, description, schema = question in
-  assert (contains description "genuinely need a decision or clarification");
-  assert (contains description "Only ask when the answer cannot be resolved");
+  assert (contains description "when you need to ask the user questions during execution");
+  assert (contains description "Get decisions on implementation choices as you work");
   assert (contains (render schema) "Allow selecting multiple choices");
   (* tool_wire: shell timeout description names default and cap *)
   let shell =
