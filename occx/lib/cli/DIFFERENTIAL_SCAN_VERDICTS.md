@@ -1,0 +1,490 @@
+# T3 cli differential scan verdicts (pass 1, 2026-12-23)
+
+Head 34a5b8f7.  Registry: 356 entries in
+codex_cli_scan_registry*.ml (10 files, no duplicate names).
+Oracle: /opt/hatch-image/bin/codex codex-cli 0.164.0-alpha.9.
+Occx: _build/default/occx/bin/main.exe (built 2026-12-23 15:21 UTC,
+same minute as head commit; no dune build run this pass).
+Source baseline: ~/workspace/codex 52baeae.
+Isolation: CODEX_HOME under ~/workspace/occx-scan-home/cli
+(oracle-home/occx-home, reset per probe), TERM=xterm-256color,
+stdin closed unless noted, credential env stripped, dead proxy
+127.0.0.1:18301 so no traffic leaves the machine (assigned port
+range 18301-18320; oracle exec-server self-bound an ephemeral port
+once and printed it, not reused).
+
+Evidence: 412 binary probes (help tree BFS 74 paths x --help/-h/
+help-subcommand, version, completion 5 shells, clap errors,
+dispatch guards, subcommand outputs, arg0 helpers, app-server
+stdio, generate-ts/schema), 29 byte-exact; existing
+occx/conformance/oracle_diff.py baseline re-run: 3 exact /
+66 registered / 0 failures / 69 cases (exact: version,
+err-unknown-flag, err-exec-unknown-flag).  Plus source audit
+(owning module exists for all 356; upstream paths present;
+doctor wording spot-check 7/8 phrases in lib; artifact byte
+counts, 89 .ml inventory, dune module list verified).
+Probe scripts + raw captures: ~/workspace/occx-scan-home/cli/work/
+(probe.py, probe_help.py, probe_errors.py, probe_output.py,
+probe_dispatch.py, probe_arg0.py, probe_extra.py, verdicts.py,
+probes_*.json, raw/).
+
+Verdict rules: per registered surface.  Mixed drift+true counts as
+真不同 with drift noted.  一致 splits into byte-exact (7 entries:
+version, unknown-flag, unexpected-value-help-version,
+version-exec-server-standalone, tui-approval-conflict-auto-review,
+tui-skip-fields-absent, bench-codex-help exit-only) and
+source-level (module/case-table/wording transcribed, not executed;
+literal verbatim rate is low because registry modules carry
+paraphrase strings, so source-level 一致 is not byte proof).
+Cross-cutting -h layout diff is counted once in
+root-long-help/subcommand-help-tree, not per help page.
+
+## Counts (356)
+
+| verdict | count |
+|---|---:|
+| 一致 | 124 |
+| 版本漂移 | 23 |
+| 真不同 | 155 |
+| blocked-live | 54 |
+
+## True-diff density ranking (registered only, not fixed)
+
+1. bin/main vertical-slice stub execution (~56 entries): nearly
+   every subcommand prints `occx vertical slice: '<cmd>' parsed
+   and config loaded (N layers), execution not yet implemented`
+   exit 1 stderr, where oracle executes (features list 11951B,
+   debug models 658607B, doctor 8899B/JSON 14285B, execpolicy
+   check JSON, mcp/plugin/login/logout/archive/delete/queue/
+   sandbox echo/update refusal/migrate-rollouts/generate-ts...).
+   Dispatch guards (remote/profile/worktree/strict-config/cloud)
+   likewise unwired.  Lib logic is transcribed; wiring is the gap.
+2. Global-arg help ordering (40/74 help pages + completion):
+   clap interleaves -c/--enable/--disable with own args by
+   display_order; occx renders globals contiguous (first, or last
+   in exec subcommands).  E.g. doctor oracle
+   -c,--enable,--json,--disable,--summary vs occx
+   -c,--enable,--disable,--json,...
+3. Clap usage generation: required args omitted from usage
+   (queue --thread/--message, tcp-tunnel, execpolicy check
+   --rules/<COMMAND>... rendered [COMMAND]...), [OPTIONS]
+   present/absent inverted vs clap smart usage (mcp get/archive/
+   plugin add vs completion/features/mcp/debug), mcp-add group
+   rendering `<<COMMAND>...|--url <URL>>`, missing-required list
+   omits the transport group.
+4. Short-help rendering: occx always next-line layout (oracle
+   two-column when it fits), first-sentence truncation (oracle
+   wraps full first paragraph), COLUMNS=80 ignored (oracle
+   5769->5979B, occx unchanged 5455B).
+5. Long-help text rules: trailing period kept (clap strips doc
+   trailing period), Possible-values expansion with per-value
+   help missing for --ask-for-approval (inline list instead).
+6. Conflict errors: argument order reversed vs clap
+   (approval/bypass, app-server listen/stdio); conflict smart
+   usage missing.
+7. Completion generator: arg ordering (class 2), fish `-f` added
+   to subcommand lines, invalid shell `[SHELL]` vs `<SHELL>` +
+   missing similar-value tip.  Default shell (no arg) = bash both.
+8. Exec entry ordering/wording: occx auth-first
+   `not logged in: run codex login...`; oracle trust-check /
+   stdin prompt handling first.  -c missing '=' lacks `Error: `
+   prefix (anyhow chain).
+9. Crashes/gaps: `mcp add -h` and `sandbox -h` Fatal error
+   Bytes.create exit 2; `help help` error exit 2 tip 'e';
+   apply_patch argv0 not dispatched; broken pipe SIGPIPE 141
+   (oracle panics 101 in clap_complete, neither exit 0).
+10. Guard wiring: app-server --ws-token-file/--ws-token-sha256
+    accepted silently exit 0 (oracle guard errors);
+    --print-startup-config empty stdout exit 0; initialize
+    userAgent codex_cli_rs/0.0.0-p0; code-mode-host error echoes
+    credential URL (oracle bare redacted error).
+11. Registered approximations/stale registry: miniz schedule
+    unclaimed, serde-json ClientInfo grammar, filename-norm
+    counts 76/81 vs current 89 .ml.
+
+## Version drift (oracle 0.164.0-alpha.9 vs source 52baeae)
+
+Command set: apply/cloud (+cloud subcommands, alias a) removed;
+migrate-nfs-db, git-credential, queue --resume, root/exec
+--cloud/--env added; stdio-to-uds removed.  Wording: -c
+Deprecated legacy text, --enable/--disable Equivalent sentence
+dropped, agents about, auto-review extra sentences, update long
+about, doctor --network-only, sandbox --transparent-tcp,
+exec new flags (--web-search/--effort/--trust/...), app-server
+new flags (--startup-oauth/--auth-credentials-store/...),
+--worktree hidden on resume/fork/archive/delete/unarchive
+(mut_arg hide in source), queue restricted options.  All verified
+against 52baeae source; spec not rolled back.  23 entries are
+drift-only; many true-diff entries also carry drift components.
+
+## Blocked-live (54)
+
+Other-OS arms (windows/macos/seatbelt/winget), daemon/cloud/
+remote live harnesses, mock registry/responses/statsig,
+startup-oauth session surface (provider track), seeded-session
+resolution, app-server pagination, real-ssh harness, unit-test
+replay (build excluded), standalone oracle binaries absent
+(execpolicy/exec-server standalone help), env-injection and
+deprecation scenarios, update-check fatal path.  Listed per
+entry in the table below.
+
+## Per-entry verdicts (356)
+
+| entry | verdict | category | evidence |
+|---|---|---|---|
+| root-help | 真不同 | help-version | drift command-set/wording + possible-values expansion missing + trailing-period rule |
+| root-long-help | 真不同 | help-version | same as root-help; -h layout/first-sentence truncation also differs |
+| subcommand-help-tree | 真不同 | help-version | 40/74 pages global-order diff; 2 pages -h crash; usage-required missing |
+| help-subcommand | 真不同 | help-version | help help: occx error exit2 tip 'e'; oracle prints help-help 151B |
+| version | 一致 | help-version | --version/-V byte-exact both 26B exit0 (oracle_diff ok) |
+| completion-5-shells | 真不同 | help-version | drift command-set + arg ordering + fish -f on subcommands; sizes bash 239174/232192 |
+| unknown-subcommand | 真不同 | clap-error | root fallback matches; nested help-unknown usage lacks [OPTIONS] |
+| unknown-flag | 一致 | clap-error | unknown flag and --flag=1 byte-exact exit2 (274B) |
+| invalid-value | 真不同 | clap-error | approval/sandbox exact; completion shell: [SHELL] vs <SHELL> + missing similar-value tip |
+| missing-required | 真不同 | clap-error | queue/mcp-add usage omits required; mcp-add group rendering <<COMMAND>...\|..> |
+| argument-conflict | 真不同 | clap-error | conflict argument order reversed vs clap (approval/bypass, listen/stdio) |
+| unexpected-value-help-version | 一致 | clap-error | --help=x/--version=x byte-exact exit2 |
+| did-you-mean-suggestion | 真不同 | clap-error | flag typo exact; similar-value tip missing (completion tcsh), help help tip 'e' |
+| execpolicy-trailing-command | 真不同 | clap-error | occx stub; oracle reads policy then errors anyhow chain |
+| env-injection-error | blocked-live | clap-error | env-arg injection surface needs exec-server live session |
+| remote-reject-names | 真不同 | dispatch | dispatch guard not wired in occx bin (stub/auth error); oracle guard wording |
+| strict-config-reject | 真不同 | dispatch | dispatch guard not wired in occx bin (stub/auth error); oracle guard wording |
+| worktree-reject-table | 真不同 | dispatch | dispatch guard not wired in occx bin (stub/auth error); oracle guard wording |
+| profile-v2-guard | 真不同 | dispatch | dispatch guard not wired in occx bin (stub/auth error); oracle guard wording |
+| cloud-exec-guard | 真不同 | dispatch | cloud removed (drift) but occx accepts --cloud/--env with no guard (stub) |
+| agents-launch-guards | 真不同 | dispatch | dispatch guard not wired in occx bin (stub/auth error); oracle guard wording |
+| app-server-startup-guards | 真不同 | dispatch | dispatch guard not wired in occx bin (stub/auth error); oracle guard wording |
+| sandbox-unsupported-os | 真不同 | dispatch | sandbox uninstall stub; oracle Windows-only error exit1 |
+| features-list | 真不同 | subcommand-output | occx bin vertical-slice stub, exit1 stderr; oracle executes |
+| mcp-list-and-add-validation | 真不同 | subcommand-output | occx bin vertical-slice stub, exit1 stderr; oracle executes |
+| login-status | 真不同 | subcommand-output | occx bin vertical-slice stub, exit1 stderr; oracle executes |
+| logout | 真不同 | subcommand-output | occx bin vertical-slice stub, exit1 stderr; oracle executes |
+| doctor-human-report | 真不同 | subcommand-output | occx stub; oracle 8899B report exit1 (dead proxy) |
+| doctor-json-report | 真不同 | subcommand-output | occx stub; oracle 14285B JSON, 21 checks, overallStatus fail |
+| debug-models-bundled | 真不同 | subcommand-output | occx bin vertical-slice stub, exit1 stderr; oracle executes |
+| debug-prompt-input | 真不同 | subcommand-output | occx bin vertical-slice stub, exit1 stderr; oracle executes |
+| update-refusals | 真不同 | subcommand-output | occx bin vertical-slice stub, exit1 stderr; oracle executes |
+| plugin-list-json | 真不同 | subcommand-output | occx bin vertical-slice stub, exit1 stderr; oracle executes |
+| marketplace-list | 真不同 | subcommand-output | occx bin vertical-slice stub, exit1 stderr; oracle executes |
+| queue-validation | 真不同 | subcommand-output | usage required missing, empty-message wording, restricted-option guard unwired |
+| archive-delete-messages | 真不同 | subcommand-output | occx bin vertical-slice stub, exit1 stderr; oracle executes |
+| git-credential-protocol | 真不同 | subcommand-output | command added in 52baeae (drift) but occx execution stub |
+| exec-jsonl-events | 真不同 | subcommand-output | exec auth wording/order; oracle JSONL turn unreachable offline |
+| exec-human-events | 真不同 | subcommand-output | exec trust-check vs occx auth-first wording |
+| anyhow-error-chain | 真不同 | exit-streams | -c missing '=': occx lacks 'Error: ' prefix |
+| doctor-fail-silent-exit | 真不同 | exit-streams | exit/stream behaviour differs at binary level |
+| debug-sandbox-child-status | 真不同 | exit-streams | exit/stream behaviour differs at binary level |
+| broken-pipe-success | 真不同 | exit-streams | completion\|head: oracle panic 101, occx SIGPIPE 141, neither exit0 |
+| handle-app-exit-fatal | blocked-live | exit-streams | needs update-check live path |
+| arg0-helper-dispatch | 真不同 | exit-streams | apply_patch argv0 not dispatched (root help); linux-sandbox exact |
+| miniz-levels | 真不同 | crate-goldens | registered deviation: compressed-block schedule unclaimed |
+| gzip-zlib-framing | 一致 | crate-goldens | source-level format goldens transcribed |
+| serde-json-pretty | 真不同 | crate-goldens | registered deviation: ClientInfo grammar approximation |
+| uuid-forms | 一致 | crate-goldens | source-level format goldens transcribed |
+| base64-launcher | 一致 | crate-goldens | source-level format goldens transcribed |
+| completion-arg-ordering | 真不同 | crate-goldens | ordering model (globals contiguous) != clap interleave, help+completion evidence |
+| app-absent-on-linux | 版本漂移 | platform | app absent both on linux; root-help fallback diff is drift text only |
+| windows-update-path | blocked-live | platform | not executable on linux x64 |
+| macos-desktop-plan | blocked-live | platform | not executable on linux x64 |
+| wsl-path-normalisation | 一致 | platform | source-level path normalisation transcribed |
+| help-execpolicy-standalone | blocked-live | adjacent-help | standalone binary not available as oracle |
+| help-execpolicy-check | 真不同 | adjacent-help | usage required --rules/<COMMAND>... rendered [COMMAND]... |
+| help-exec-server-standalone | blocked-live | adjacent-help | standalone binary not available as oracle |
+| version-exec-server-standalone | 一致 | adjacent-help | argv0 --version byte-exact 26B |
+| help-tcp-tunnel-arm | 真不同 | adjacent-help | usage required args omitted; about text drift |
+| help-ws-auth-flags | 真不同 | adjacent-help | ws flag group present; global ordering diff on app-server/exec-server pages |
+| utils-env-display-empty | 一致 | utils-cli | source-level utils semantics transcribed |
+| utils-env-display-sorted | 一致 | utils-cli | source-level utils semantics transcribed |
+| utils-env-display-vars | 一致 | utils-cli | source-level utils semantics transcribed |
+| utils-sanitize-csi-osc8 | 一致 | utils-cli | source-level utils semantics transcribed |
+| utils-resume-command-quoting | 一致 | utils-cli | source-level utils semantics transcribed |
+| utils-legacy-keys-unknown | 真不同 | utils-cli | occx warning+stub; source legacy-key error path not wired in bin |
+| utils-legacy-keys-masked | 一致 | utils-cli | source-level utils semantics transcribed |
+| utils-guardian-positions | 一致 | utils-cli | source-level utils semantics transcribed |
+| utils-override-usage-record | 一致 | utils-cli | source-level utils semantics transcribed |
+| utils-deprecation-warnings | blocked-live | utils-cli | needs config-file deprecation scenario replay |
+| execpolicy-check-allow | 真不同 | execpolicy | occx stub; oracle JSON decision allow 112B |
+| execpolicy-check-no-match | 真不同 | execpolicy | occx stub; oracle {matchedRules:[]} 20B |
+| execpolicy-check-pretty | 真不同 | execpolicy | occx stub; oracle pretty JSON 200B |
+| execpolicy-check-missing-rules | 真不同 | execpolicy | usage [OPTIONS] [COMMAND]... vs oracle --rules <PATH> <COMMAND>... |
+| execpolicy-check-missing-file | 真不同 | execpolicy | occx stub; oracle anyhow failed-to-read chain |
+| execpolicy-check-parse-error | 真不同 | execpolicy | occx stub; oracle anyhow failed-to-parse chain |
+| execpolicy-append-allow | 一致 | execpolicy | source-level append/migration filesystem semantics transcribed |
+| execpolicy-append-dedupe | 一致 | execpolicy | source-level append/migration filesystem semantics transcribed |
+| execpolicy-append-network | 一致 | execpolicy | source-level append/migration filesystem semantics transcribed |
+| execpolicy-sandbox-migration | 一致 | execpolicy | source-level append/migration filesystem semantics transcribed |
+| ws-auth-capability-guards | 一致 | tunnel-auth | source-level guard/401 wording tables transcribed; synthetic fixtures only |
+| ws-auth-signed-guards | 一致 | tunnel-auth | source-level guard/401 wording tables transcribed; synthetic fixtures only |
+| ws-auth-no-mode-flags | 真不同 | tunnel-auth | occx app-server accepts --ws-token-file silently exit0; oracle guard error |
+| ws-auth-sha256-arg | 真不同 | tunnel-auth | occx accepts bad sha256 silently exit0; oracle digest error |
+| ws-authorize-capability | 一致 | tunnel-auth | source-level guard/401 wording tables transcribed; synthetic fixtures only |
+| ws-authorize-jwt-claims | 一致 | tunnel-auth | source-level guard/401 wording tables transcribed; synthetic fixtures only |
+| ws-secret-file-rules | 一致 | tunnel-auth | source-level guard/401 wording tables transcribed; synthetic fixtures only |
+| ws-nonloopback-gate | 一致 | tunnel-auth | source-level guard/401 wording tables transcribed; synthetic fixtures only |
+| tunnel-proxy-target-parse | 一致 | tunnel-auth | source-level guard/401 wording tables transcribed; synthetic fixtures only |
+| tunnel-connect-rejection | 一致 | tunnel-auth | source-level guard/401 wording tables transcribed; synthetic fixtures only |
+| tunnel-ssh-destination | 一致 | tunnel-auth | source-level guard/401 wording tables transcribed; synthetic fixtures only |
+| tunnel-token-file-private | 一致 | tunnel-auth | source-level guard/401 wording tables transcribed; synthetic fixtures only |
+| exec-server-standalone-order | 真不同 | exec-server-cli | exec-server execution stub; oracle binds ws and serves |
+| exec-server-api-key-host | blocked-live | exec-server-cli | needs registration live session |
+| exec-server-credential-frame | blocked-live | exec-server-cli | needs credential frame live session, synthetic only |
+| exec-server-chatgpt-stdin | blocked-live | exec-server-cli | needs stdin token live session, synthetic only |
+| exec-server-telemetry-defaults | 一致 | exec-server-cli | source-level standalone semantics transcribed |
+| adjacent-inventory | 一致 | exec-server-cli | inventory registry source-level; counts as registered |
+| root-plan-standalone-entries | 真不同 | root-standalone-entries | standalone entry smoke: stub/fallback in occx bin |
+| root-adjacent-argv-smoke | 真不同 | root-standalone-entries | standalone entry smoke: stub/fallback in occx bin |
+| root-standalone-exit-models | 真不同 | root-standalone-entries | standalone entry smoke: stub/fallback in occx bin |
+| adjacent-unit-tests-replay | 真不同 | root-standalone-entries | standalone entry smoke: stub/fallback in occx bin |
+| execpolicy-basic-evaluations | 一致 | execpolicy-test-bodies | source-level case tables transcribed; rules engine integrator-owned |
+| execpolicy-network-domains | 一致 | execpolicy-test-bodies | source-level case tables transcribed; rules engine integrator-owned |
+| execpolicy-alias-expansion | 一致 | execpolicy-test-bodies | source-level case tables transcribed; rules engine integrator-owned |
+| execpolicy-host-resolution | blocked-live | execpolicy-test-bodies | windows .exe arm not executable on linux |
+| execpolicy-canonical-matching | 一致 | execpolicy-test-bodies | source-level case tables transcribed; rules engine integrator-owned |
+| exec-server-registration-bearer | blocked-live | exec-server-standalone-tests | needs mock registry/service harness |
+| exec-server-stdio-helpers | 真不同 | exec-server-standalone-tests | exec-server stub vs oracle ws listen line |
+| exec-server-plugin-reconcile | blocked-live | exec-server-standalone-tests | needs mock registry/service harness |
+| exec-server-account-switch | blocked-live | exec-server-standalone-tests | needs mock registry/service harness |
+| websocket-auth-unit-cases | 一致 | adjacent-unit-test-bodies | source-level case tables transcribed |
+| tcp-tunnel-ssh-unit-cases | 一致 | adjacent-unit-test-bodies | source-level case tables transcribed |
+| tcp-tunnel-peer-cases | blocked-live | adjacent-unit-test-bodies | real-ssh case env-gated upstream |
+| utils-cli-unit-cases | 一致 | adjacent-unit-test-bodies | source-level case tables transcribed |
+| execpolicy-migration-unit-case | 一致 | adjacent-unit-test-bodies | source-level case tables transcribed |
+| exec-server-config-unit-cases | 一致 | exec-server-unit-test-bodies | source-level case tables transcribed |
+| exec-server-args-unit-cases | 一致 | exec-server-unit-test-bodies | source-level case tables transcribed |
+| exec-server-credential-unit-cases | 一致 | exec-server-unit-test-bodies | source-level case tables transcribed |
+| exec-server-auth-rotation-cases | 一致 | exec-server-unit-test-bodies | source-level case tables transcribed |
+| exec-server-auth-concurrency-cases | blocked-live | exec-server-unit-test-bodies | mock whoami/refresh harness |
+| exec-server-sigv4-unit-cases | 一致 | exec-server-unit-test-bodies | source-level case tables transcribed |
+| filename-norm-adjacent-test-modules | 一致 | filename-norm | filesystem verified this pass: semantic names, zero serial shapes |
+| filename-norm-inventory-adjacent-tests | 真不同 | filename-norm | registered 81 .ml, current 89 (stale registry count) |
+| artifact-standalone-help-snap | 一致 | adjacent-artifacts | snap registered 137 lines/4308B; source snap present |
+| artifact-standalone-help-options | 一致 | adjacent-artifacts | artifact byte/line counts verified vs upstream files |
+| artifact-tcp-tunnel-readme | 一致 | adjacent-artifacts | artifact byte/line counts verified vs upstream files |
+| artifact-execpolicy-readme | 一致 | adjacent-artifacts | artifact byte/line counts verified vs upstream files |
+| artifact-execpolicy-example | 一致 | adjacent-artifacts | artifact byte/line counts verified vs upstream files |
+| artifact-real-ssh-harness | blocked-live | adjacent-artifacts | opt-in real-ssh harness not executed |
+| rename-mapping-complete | 一致 | module-rename | dune lists all 89 modules; rename registry targets present |
+| rename-dune-sync | 一致 | module-rename | dune lists all 89 modules; rename registry targets present |
+| rename-parse-aliases | 一致 | module-rename | dune lists all 89 modules; rename registry targets present |
+| rename-coverage-sync | 一致 | module-rename | dune lists all 89 modules; rename registry targets present |
+| filename-norm-inventory | 一致 | filename-norm | 89 .ml semantic, zero serial residue verified |
+| filename-norm-serial-shapes | 一致 | filename-norm | filesystem verified this pass: semantic names, zero serial shapes |
+| filename-norm-nonsemantic-suffixes | 一致 | filename-norm | filesystem verified this pass: semantic names, zero serial shapes |
+| filename-norm-upstream-tokens | 一致 | filename-norm | filesystem verified this pass: semantic names, zero serial shapes |
+| census-owning-files | 一致 | census-recheck | census counts rechecked against tree (89 .ml) |
+| census-adjacent-files | 一致 | census-recheck | census counts rechecked against tree (89 .ml) |
+| census-function-names | 一致 | census-recheck | name census only as registered; not semantic proof |
+| census-artifacts | 一致 | census-recheck | census counts rechecked against tree (89 .ml) |
+| residual-logs-filter | 一致 | residual-semantics | source-level residual semantics transcribed |
+| residual-doctor-title-color | 一致 | residual-semantics | source-level residual semantics transcribed |
+| residual-state-db-migrate | 真不同 | residual-semantics | migrate-nfs-db stub in occx bin |
+| residual-exec-warnings-filter | blocked-live | residual-semantics | needs exec turn warnings live |
+| residual-conversation-launch | 一致 | residual-semantics | source-level residual semantics transcribed |
+| residual-adjacent-pure | 一致 | residual-semantics | source-level residual semantics transcribed |
+| classify-bin-main-integrator | 一致 | residual-classification | classification registry matches source census |
+| classify-live-integrator | blocked-live | residual-classification | live bodies integrator/other-track, not run |
+| classify-platform-os | blocked-live | residual-classification | cfg arms not executable on linux x64 |
+| classify-test-and-decision | 一致 | residual-classification | classification registry matches source census |
+| filename-norm-census-modules | 一致 | filename-norm | filesystem verified this pass: semantic names, zero serial shapes |
+| filename-norm-inventory-census | 一致 | filename-norm | 89 .ml matches current tree |
+| tui-field-inventory | 一致 | tui-cli | source-level TuiCli field/conflict semantics |
+| tui-approval-conflict-bypass | 真不同 | tui-cli | conflict argument order reversed |
+| tui-approval-conflict-auto-review | 一致 | tui-cli | conflict error byte-exact 226B exit2 |
+| tui-auto-review-help | 真不同 | tui-cli | auto-review text drift + trailing-period rendering |
+| tui-no-alt-screen-long-help | 真不同 | tui-cli | short-help first-sentence truncation + layout |
+| tui-skip-fields-absent | 一致 | tui-cli | --fork-show-all unknown-arg error byte-exact 232B |
+| tui-entry-mode-classification | 一致 | tui-cli | source-level TuiCli field/conflict semantics |
+| tui-deref-wrapper | 一致 | tui-cli | source-level TuiCli field/conflict semantics |
+| startup-args-relations | 真不同 | startup-config | app-server help ordering + startup flag guards unwired |
+| startup-mode-conflicts | 真不同 | startup-config | listen/stdio conflict order+usage reversed |
+| startup-client-info-requires | blocked-live | startup-config | requires startup_mode live session to observe |
+| startup-print-ok | 真不同 | startup-config | occx --print-startup-config empty stdout exit0; oracle JSON line |
+| startup-print-error | blocked-live | startup-config | needs bad-config startup scenario |
+| startup-sign-out-external-auth | blocked-live | startup-config | synthetic env auth scenario not run |
+| startup-bootstrap-fallback | blocked-live | startup-config | cloud body provider-track |
+| startup-relogin-recovery | 一致 | startup-config | source-level startup config semantics transcribed |
+| startup-config-server-auth | 一致 | startup-config | source-level startup config semantics transcribed |
+| startup-error-data | 一致 | startup-config | source-level startup config semantics transcribed |
+| startup-manager-identity | 真不同 | startup-config | initialize userAgent codex_cli_rs/0.0.0-p0 vs oracle clientInfo-derived |
+| startup-logout-routing | blocked-live | startup-config | auth body provider-track |
+| startup-oauth-unknown-method | 真不同 | startup-oauth | --startup-oauth accepted by occx (drift flag) but oauth method surface unwired |
+| startup-oauth-manager-error | blocked-live | startup-oauth | needs app-server startup-oauth live session (provider track) |
+| startup-oauth-login-guards | blocked-live | startup-oauth | needs app-server startup-oauth live session (provider track) |
+| startup-oauth-in-progress | blocked-live | startup-oauth | needs app-server startup-oauth live session (provider track) |
+| startup-oauth-not-configured | blocked-live | startup-oauth | needs app-server startup-oauth live session (provider track) |
+| startup-oauth-handoff | blocked-live | startup-oauth | needs app-server startup-oauth live session (provider track) |
+| startup-oauth-cancel | blocked-live | startup-oauth | needs app-server startup-oauth live session (provider track) |
+| startup-oauth-cancel-idle | blocked-live | startup-oauth | needs app-server startup-oauth live session (provider track) |
+| startup-oauth-read-resolution | blocked-live | startup-oauth | needs app-server startup-oauth live session (provider track) |
+| startup-oauth-eof-malformed | blocked-live | startup-oauth | needs app-server startup-oauth live session (provider track) |
+| host-accept-endpoints | 一致 | code-mode-host | source-level endpoint validation transcribed |
+| host-credentials-redacted | 真不同 | code-mode-host | occx echoes credential URL in clap error; oracle bare redacted error |
+| host-reject-table | 真不同 | code-mode-host | reject wording present but clap invalid-value framing differs |
+| host-transport-selection | blocked-live | code-mode-host | grpc body integrator-owned |
+| host-nonutf8 | blocked-live | code-mode-host | non-UTF8 argv scenario not run |
+| launch-compose | 一致 | plugin-launch | source-level launch composition/validation transcribed |
+| launch-duplicates | 一致 | plugin-launch | source-level launch composition/validation transcribed |
+| launch-invalid-inputs | 一致 | plugin-launch | source-level launch composition/validation transcribed |
+| launch-windows-env-casefold | blocked-live | plugin-launch | windows arm not executable on linux |
+| launch-root-plan-flattened | 一致 | plugin-launch | source-level launch composition/validation transcribed |
+| help-agents | 真不同 | subcommand-help | help residual beyond drift (see evidence classes) |
+| help-tcp-tunnel | 真不同 | subcommand-help | help residual beyond drift (see evidence classes) |
+| help-exec | 真不同 | subcommand-help | help residual beyond drift (see evidence classes) |
+| help-review | 真不同 | subcommand-help | help residual beyond drift (see evidence classes) |
+| help-mcp | 版本漂移 | subcommand-help | only -c Deprecated + --enable/--disable wording (52baeae source verified) |
+| help-plugin | 版本漂移 | subcommand-help | only -c Deprecated + --enable/--disable wording (52baeae source verified) |
+| help-app-server | 真不同 | subcommand-help | help residual beyond drift (see evidence classes) |
+| help-remote-control | 真不同 | subcommand-help | help residual beyond drift (see evidence classes) |
+| help-app | 真不同 | subcommand-help | help residual beyond drift (see evidence classes) |
+| help-resume | 真不同 | subcommand-help | help residual beyond drift (see evidence classes) |
+| help-archive | 真不同 | subcommand-help | help residual beyond drift (see evidence classes) |
+| help-queue | 真不同 | subcommand-help | help residual beyond drift (see evidence classes) |
+| help-delete | 真不同 | subcommand-help | help residual beyond drift (see evidence classes) |
+| help-migrate-rollouts | 真不同 | subcommand-help | help residual beyond drift (see evidence classes) |
+| help-migrate-nfs-db | 真不同 | subcommand-help | help residual beyond drift (see evidence classes) |
+| help-unarchive | 真不同 | subcommand-help | help residual beyond drift (see evidence classes) |
+| help-fork | 真不同 | subcommand-help | help residual beyond drift (see evidence classes) |
+| help-git-credential | 真不同 | subcommand-help | help residual beyond drift (see evidence classes) |
+| help-login | 真不同 | subcommand-help | help residual beyond drift (see evidence classes) |
+| help-logout | 版本漂移 | subcommand-help | only -c Deprecated + --enable/--disable wording (52baeae source verified) |
+| help-completion | 版本漂移 | subcommand-help | only -c Deprecated + --enable/--disable wording (52baeae source verified) |
+| help-update | 真不同 | subcommand-help | help residual beyond drift (see evidence classes) |
+| help-doctor | 真不同 | subcommand-help | help residual beyond drift (see evidence classes) |
+| help-sandbox | 真不同 | subcommand-help | occx -h crashes Fatal error Bytes.create exit2; --help also global-order diff |
+| help-debug | 版本漂移 | subcommand-help | only -c Deprecated + --enable/--disable wording (52baeae source verified) |
+| help-execpolicy | 真不同 | subcommand-help | help residual beyond drift (see evidence classes) |
+| help-responses-api-proxy | 真不同 | subcommand-help | help residual beyond drift (see evidence classes) |
+| help-exec-server | 真不同 | subcommand-help | help residual beyond drift (see evidence classes) |
+| help-features | 版本漂移 | subcommand-help | only -c Deprecated + --enable/--disable wording (52baeae source verified) |
+| integration-app-server | 真不同 | integration-tests | suite surface stubbed in occx bin; would fail replay |
+| integration-daemon | blocked-live | integration-tests | daemon lifecycle live harness |
+| integration-cloud-config | blocked-live | integration-tests | cloud config live harness |
+| integration-doctor | 真不同 | integration-tests | suite surface stubbed in occx bin; would fail replay |
+| integration-exec-server | 真不同 | integration-tests | suite surface stubbed in occx bin; would fail replay |
+| integration-features | 真不同 | integration-tests | suite surface stubbed in occx bin; would fail replay |
+| integration-login | 真不同 | integration-tests | suite surface stubbed in occx bin; would fail replay |
+| integration-marketplace | 真不同 | integration-tests | suite surface stubbed in occx bin; would fail replay |
+| integration-mcp | 真不同 | integration-tests | suite surface stubbed in occx bin; would fail replay |
+| integration-plugin | 真不同 | integration-tests | suite surface stubbed in occx bin; would fail replay |
+| integration-queue | 真不同 | integration-tests | suite surface stubbed in occx bin; would fail replay |
+| integration-remote-exec | blocked-live | integration-tests | remote exec live harness |
+| integration-sandbox | 真不同 | integration-tests | suite surface stubbed in occx bin; would fail replay |
+| integration-worktree | 真不同 | integration-tests | suite surface stubbed in occx bin; would fail replay |
+| integration-arg0-delete-update | 真不同 | integration-tests | suite surface stubbed in occx bin; would fail replay |
+| snap-doctor-human | 一致 | snapshot-goldens | source-level: snapshot bodies transcribed in occx module; not executed |
+| snap-doctor-output | 一致 | snapshot-goldens | source-level: snapshot bodies transcribed in occx module; not executed |
+| snap-doctor-background-git-fs | 一致 | snapshot-goldens | source-level: snapshot bodies transcribed in occx module; not executed |
+| snap-exec-server-help | 一致 | snapshot-goldens | source-level: snapshot bodies transcribed in occx module; not executed |
+| snap-worktree-errors | 一致 | snapshot-goldens | source-level: snapshot bodies transcribed in occx module; not executed |
+| snap-login-storage | 一致 | snapshot-goldens | source-level: snapshot bodies transcribed in occx module; not executed |
+| snap-daemon-startup | 一致 | snapshot-goldens | source-level: snapshot bodies transcribed in occx module; not executed |
+| snap-doctor-enterprise-path | 一致 | snapshot-goldens | source-level: snapshot bodies transcribed in occx module; not executed |
+| snap-features | 一致 | snapshot-goldens | source-level: snapshot bodies transcribed in occx module; not executed |
+| snap-inline-sites | 一致 | snapshot-goldens | source-level: snapshot bodies transcribed in occx module; not executed |
+| root-argv-smoke-set | 真不同 | root-wiring | root argv smoke: stub execution in occx bin |
+| arm-registry-gap-report | blocked-live | root-wiring | gap report runner not wired in bin |
+| bin-main-replacement-source | 一致 | root-wiring | source-text registry; bin/main still vertical slice (counted in smoke) |
+| itest-debug-models | 真不同 | integration-test-bodies | debug models stub; oracle 658607B JSON |
+| itest-execpolicy-check | 真不同 | integration-test-bodies | execpolicy check stub; oracle decision JSON |
+| itest-debug-clear-memories | 真不同 | integration-test-bodies | stub; oracle Cleared memory state 183B |
+| itest-exec-mcp-shutdown | blocked-live | integration-test-bodies | needs mock responses/daemon harness |
+| itest-rollout-trace | blocked-live | integration-test-bodies | needs mock responses/daemon harness |
+| itest-statsig-startup | blocked-live | integration-test-bodies | needs mock responses/daemon harness |
+| itest-winget-daemon | blocked-live | integration-test-bodies | windows only |
+| env-display-divergence | 一致 | env-display-goldens | upstream body wins over test (lion); body transcribed |
+| env-display-agreeing | 一致 | env-display-goldens | upstream body wins over test (lion); body transcribed |
+| env-display-precision | 一致 | env-display-goldens | upstream body wins over test (lion); body transcribed |
+| root-wiring-steps | 一致 | root-wiring-plan | plan registry matches source; bin/main application integrator-owned |
+| root-wiring-platform-arms | blocked-live | root-wiring-plan | platform arms not executable on linux |
+| root-wiring-replay-stages | blocked-live | root-wiring-plan | replay stages not executed this pass |
+| root-wiring-exit-status | 真不同 | root-wiring-plan | sandbox child/panic exit shapes differ (101 vs stub 1) |
+| filename-norm-new-modules | 一致 | filename-norm | filesystem verified this pass: semantic names, zero serial shapes |
+| filename-norm-inventory-grown | 真不同 | filename-norm | registered 76 .ml, current 89 (stale registry count) |
+| help-login-status | 版本漂移 | nested-help | only -c Deprecated + --enable/--disable wording (52baeae source verified) |
+| help-sandbox-uninstall | 真不同 | nested-help | help residual beyond drift (see evidence classes) |
+| help-debug-models | 真不同 | nested-help | help residual beyond drift (see evidence classes) |
+| help-debug-app-server | 版本漂移 | nested-help | only -c Deprecated + --enable/--disable wording (52baeae source verified) |
+| help-debug-app-server-send-message-v2 | 版本漂移 | nested-help | only -c Deprecated + --enable/--disable wording (52baeae source verified) |
+| help-debug-prompt-input | 真不同 | nested-help | help residual beyond drift (see evidence classes) |
+| help-debug-trace-reduce | 真不同 | nested-help | help residual beyond drift (see evidence classes) |
+| help-debug-clear-memories | 真不同 | nested-help | help residual beyond drift (see evidence classes) |
+| help-app-server-daemon | 版本漂移 | nested-help | only -c Deprecated + --enable/--disable wording (52baeae source verified) |
+| help-app-server-daemon-bootstrap | 真不同 | nested-help | help residual beyond drift (see evidence classes) |
+| help-app-server-daemon-start | 版本漂移 | nested-help | only -c Deprecated + --enable/--disable wording (52baeae source verified) |
+| help-app-server-daemon-restart | 版本漂移 | nested-help | only -c Deprecated + --enable/--disable wording (52baeae source verified) |
+| help-app-server-daemon-update | 真不同 | nested-help | help residual beyond drift (see evidence classes) |
+| help-app-server-daemon-enable-remote-control | 版本漂移 | nested-help | only -c Deprecated + --enable/--disable wording (52baeae source verified) |
+| help-app-server-daemon-disable-remote-control | 版本漂移 | nested-help | only -c Deprecated + --enable/--disable wording (52baeae source verified) |
+| help-app-server-daemon-stop | 版本漂移 | nested-help | only -c Deprecated + --enable/--disable wording (52baeae source verified) |
+| help-app-server-daemon-version | 版本漂移 | nested-help | only -c Deprecated + --enable/--disable wording (52baeae source verified) |
+| help-app-server-daemon-pid-update-loop | 真不同 | nested-help | help residual beyond drift (see evidence classes) |
+| help-app-server-proxy | 真不同 | nested-help | help residual beyond drift (see evidence classes) |
+| help-app-server-generate-ts | 真不同 | nested-help | help residual beyond drift (see evidence classes) |
+| help-app-server-generate-json-schema | 真不同 | nested-help | help residual beyond drift (see evidence classes) |
+| help-app-server-generate-internal-json-schema | 真不同 | nested-help | help residual beyond drift (see evidence classes) |
+| help-features-list | 版本漂移 | nested-help | only -c Deprecated + --enable/--disable wording (52baeae source verified) |
+| help-features-enable | 版本漂移 | nested-help | only -c Deprecated + --enable/--disable wording (52baeae source verified) |
+| help-features-disable | 版本漂移 | nested-help | only -c Deprecated + --enable/--disable wording (52baeae source verified) |
+| help-mcp-list | 真不同 | nested-help | help residual beyond drift (see evidence classes) |
+| help-mcp-get | 真不同 | nested-help | help residual beyond drift (see evidence classes) |
+| help-mcp-add | 真不同 | nested-help | occx -h crashes Fatal error Bytes.create exit2; --help also global-order diff |
+| help-mcp-remove | 版本漂移 | nested-help | only -c Deprecated + --enable/--disable wording (52baeae source verified) |
+| help-mcp-login | 真不同 | nested-help | help residual beyond drift (see evidence classes) |
+| help-mcp-logout | 版本漂移 | nested-help | only -c Deprecated + --enable/--disable wording (52baeae source verified) |
+| help-plugin-add | 真不同 | nested-help | help residual beyond drift (see evidence classes) |
+| help-plugin-list | 真不同 | nested-help | help residual beyond drift (see evidence classes) |
+| help-plugin-marketplace | 版本漂移 | nested-help | only -c Deprecated + --enable/--disable wording (52baeae source verified) |
+| help-plugin-marketplace-add | 真不同 | nested-help | help residual beyond drift (see evidence classes) |
+| help-plugin-marketplace-list | 真不同 | nested-help | help residual beyond drift (see evidence classes) |
+| help-plugin-marketplace-upgrade | 真不同 | nested-help | help residual beyond drift (see evidence classes) |
+| help-plugin-marketplace-remove | 真不同 | nested-help | help residual beyond drift (see evidence classes) |
+| help-plugin-remove | 真不同 | nested-help | help residual beyond drift (see evidence classes) |
+| help-remote-control-start | 真不同 | nested-help | help residual beyond drift (see evidence classes) |
+| help-remote-control-stop | 真不同 | nested-help | help residual beyond drift (see evidence classes) |
+| help-remote-control-pair | 真不同 | nested-help | help residual beyond drift (see evidence classes) |
+| help-exec-resume | 真不同 | nested-help | help residual beyond drift (see evidence classes) |
+| help-exec-fork | 真不同 | nested-help | help residual beyond drift (see evidence classes) |
+| help-exec-review | 真不同 | nested-help | help residual beyond drift (see evidence classes) |
+| exec-tests-suite-replay | 真不同 | exec-tests | exec auth/trust ordering + wording differs; turn not reachable |
+| exec-tests-json-output | 真不同 | exec-tests | exec auth/trust ordering + wording differs; turn not reachable |
+| exec-tests-resume | 真不同 | exec-tests | exec auth/trust ordering + wording differs; turn not reachable |
+| exec-tests-apply-patch | 真不同 | exec-tests | exec auth/trust ordering + wording differs; turn not reachable |
+| exec-tests-auth-env | 真不同 | exec-tests | exec auth/trust ordering + wording differs; turn not reachable |
+| exec-tests-sandbox | 真不同 | exec-tests | exec auth/trust ordering + wording differs; turn not reachable |
+| exec-tests-seatbelt | blocked-live | exec-tests | macos seatbelt not executable on linux |
+| exec-tests-worktree | 真不同 | exec-tests | exec auth/trust ordering + wording differs; turn not reachable |
+| manifest-cli-targets | 一致 | manifests | source-level manifest tables transcribed |
+| manifest-exec-arg0-targets | 一致 | manifests | source-level manifest tables transcribed |
+| manifest-dependencies | 一致 | manifests | source-level manifest tables transcribed |
+| manifest-bazel | 一致 | manifests | source-level manifest tables transcribed |
+| build-rs-macos-link | blocked-live | build-bench | macos arm not executable on linux |
+| bench-codex-help | 一致 | build-bench | --help exit0 both; byte diff counted in help entries |
+| env-inventory | 一致 | env-surface | source-level env name/filter tables; values never transcribed |
+| env-dotenv-filter | 一致 | env-surface | source-level env name/filter tables; values never transcribed |
+| env-proxy-both-cases | 真不同 | env-surface | doctor proxy diagnostics stubbed in occx bin |
+| env-credential-classification | 一致 | env-surface | source-level env name/filter tables; values never transcribed |
+| unit-tests-replay | blocked-live | unit-tests | selftest replay requires build (excluded this pass) |
+| doctor-reachability-plan | 一致 | doctor-probe-plans | source-level probe plan/wording tables transcribed |
+| doctor-reachability-mode | 一致 | doctor-probe-plans | source-level probe plan/wording tables transcribed |
+| doctor-stored-auth-issues | 一致 | doctor-probe-plans | source-level probe plan/wording tables transcribed |
+| doctor-route-probe-outcome | 一致 | doctor-probe-plans | source-level probe plan/wording tables transcribed |
+| doctor-probe-fallbacks | blocked-live | doctor-probe-plans | mock endpoint harness not run |
+| doctor-rollout-stats-stdio | 一致 | doctor-probe-plans | source-level; windows PATHEXT arm blocked noted |
+| exec-thread-start-params | 一致 | exec-thread-resolution | source-level resolution logic transcribed |
+| exec-inherited-permissions | 一致 | exec-thread-resolution | source-level resolution logic transcribed |
+| exec-thread-resume-params | 一致 | exec-thread-resolution | source-level resolution logic transcribed |
+| exec-resume-last-resolution | 真不同 | exec-thread-resolution | exec resume --last wording/order differs at binary |
+| exec-resume-named-resolution | blocked-live | exec-thread-resolution | needs seeded sessions |
+| exec-turn-backfill | blocked-live | exec-thread-resolution | needs app-server pagination live |
+| sandbox-launch-entries | 真不同 | debug-sandbox-launch | sandbox execution stub; oracle runs echo + panic on empty |
+| sandbox-launch-profile | 一致 | debug-sandbox-launch | source-level launch plan semantics transcribed |
+| sandbox-launch-backend | 一致 | debug-sandbox-launch | source-level matrix; windows arm blocked noted |
+| sandbox-launch-credentials | 真不同 | debug-sandbox-launch | sandbox credential arms stubbed in bin |
+| sandbox-launch-config | 一致 | debug-sandbox-launch | source-level launch plan semantics transcribed |
+| remote-control-dispatch | 真不同 | remote-control-foreground | remote-control stop/pair stub; oracle executes |
+| remote-control-daemon-eligible | 一致 | remote-control-foreground | source-level; windows elevated arm blocked noted |
+| remote-control-foreground-setup | 一致 | remote-control-foreground | source-level foreground semantics transcribed |
+| remote-control-startup-race | blocked-live | remote-control-foreground | daemon race live harness |
+| remote-control-json-shapes | 一致 | remote-control-foreground | source-level foreground semantics transcribed |
+| filename-norm-probe-body-modules | 一致 | filename-norm | filesystem verified this pass: semantic names, zero serial shapes |
+| filename-norm-inventory-probe-bodies | 一致 | filename-norm | filesystem verified this pass: semantic names, zero serial shapes |
