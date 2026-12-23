@@ -33,7 +33,13 @@
   codex_goals
   codex_exec_server_rpc
   codex_bm25_precision
-  codex_image_decision)
+  codex_image_decision
+  codex_code_mode_v8
+  codex_tool_search_rank
+  codex_pty_edges
+  codex_apply_patch_edges
+  codex_mcp_name_approval
+  codex_shell_spawn_env)
  (libraries unix)
  (foreign_stubs
   (language c)

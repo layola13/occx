@@ -1,5 +1,40 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Long-tail round 5 (2026-12-23, transcription only, no
+network/tests): library 24,773 -> 27,913 lines .ml
+(+3,140), STUB markers stay 0, `dune build -j 2
+occx/lib/tools` OK. Six new modules:
+- codex_code_mode_v8.ml (915): V8 host surface —
+  globals install order/deletions, lazy tools/ALL_TOOLS,
+  preload binding/ambiguity, timers normalization, import
+  rejection, tool bridge ids/exit-drop, output helper
+  validation (image/audio/content/generatedImage/notify/
+  store/load), value serialization + reserved-key guard,
+  MCP fallback omission, settled/content helper semantics,
+  bounded-output media/text retention. No JS engine run.
+- codex_tool_search_rank.ml (494): BM25 ranking edges —
+  args validation, limit-after-select, tie order, handler
+  cache identity, lazy index errors, model-only gate,
+  agent-plugin 64k budget charging, code-mode nested
+  expansion, source-listing rendering + 512KiB budget.
+- codex_pty_edges.ml (458): ProcessHandle/terminator
+  state machines, group signal semantics, spawn contract
+  defaults, reader classification, Windows ConPTY input
+  normalizer, child reaper, yield clamps.
+- codex_apply_patch_edges.ml (331): seek pass
+  classification (exact>rstrip>trim>normalise over whole
+  range), EOF anchoring, gap replacements, line-ending
+  matrix, streaming modes, delta exactness, diff grouping.
+- codex_mcp_name_approval.ml (358): naming budget/hash
+  edges, description/schema caps, request-meta hook match,
+  approval resolution ordering + decision mapping, MCP
+  user-approval routing/question ids.
+- codex_shell_spawn_env.ml (584): shell detection order +
+  fallbacks, Store-PowerShell filter, pwsh extraction/
+  UTF-8 prefix, startup scripts, shell_environment
+  populate_env 7-step order, exec-env injections,
+  unified-exec env + exec-server overlay, signal numbers.
+
 Live-backend semantics round 4 (2026-12-23, transcription only,
 no network/tests): library 20,227 -> 24,773 lines .ml
 (+4,546), STUB markers stay 0, `dune build -j 2
