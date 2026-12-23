@@ -2931,3 +2931,114 @@ Remaining long tail (honest list):
 None verified beyond compile sanity (hard rule until
 2026-12-24 07:36 CST): dune build -j 2
 occx/lib/protocol/codex_protocol.cma OK.
+
+## Message families + permissions composition (T2 protocol, 2026-12-23; transcription only)
+
+Field-level bodies for the prompts/model_messages subfamilies
+and the permissions_instructions composition that the previous
+round left partial/named (flattened resolver + constants).
+New modules (2,070 lines, each <= 2,000):
+
+- codex_model_message_families (1,040): prompts/src/
+  model_messages.rs tool-family selectors (history/notes/
+  context-management/confirmation/send-message/mcp-resources/
+  code-mode/indirect + functions-namespace prefixes,
+  persistent turn budget), validate_description_prefix_budget
+  over the four prefix maps, MultiAgentToolMessages::by_name
+  (16 names); model_messages/apps.rs (800-byte bound, empty
+  override), collaboration.rs + collaboration-mode-templates
+  default/plan templates embedded verbatim, guardian.rs
+  (auto-review record + classifier selection),
+  incremental_tools.rs (11 fields, 512-byte bound, blank
+  direct-namespace rejection), plugins.rs (generic/selected/
+  recommendations, literal + single-placeholder template
+  validation, marker/control rejection), multi_agent.rs
+  (V2/V3 role defaults, mode/hint, for_roles V3 gating),
+  permissions.rs (resolved approval + permission records,
+  source identity, trim_end approved-prefixes). Unicode
+  White_Space trim and Cc control helpers (UTF-8 codepoints).
+- codex_permissions_instructions_composition (700):
+  permissions_instructions.rs from_resolved (32KiB shared
+  displayed-path budget, whole-entry omission, suppressed-
+  roots refund, section order, trailing newline),
+  sandbox_text, approval_text (catalog vs bundled, catalog
+  prefixes alongside on-request approval, auto-review suffix,
+  danger-full-access+enabled+never bundled special case),
+  granular_instructions categories; approval_instructions.rs
+  bounded headings (500 bytes, control/brace/separator/marker
+  rejection, saved-prefix heading); path_warnings.rs denied-
+  reads/omitted presentation bounds; writable_roots.rs
+  singular/plural + override validation; protocol models.rs
+  format_allow_prefixes (sort, 100 cap, 5000-char cut,
+  truncation marker); fact preparation (sandbox-mode/network
+  derivation, sort/dedup) and with/without approved-prefixes
+  pair. FS-policy fact gathering injected as prepared facts.
+- codex_multi_agent_role_instructions (169):
+  multi_agent_instructions.rs composed body (update-plan
+  omission, wait-agent, V2 direct-only, V2/V3 shared,
+  concurrency guidance, model-override hint),
+  concurrency_only, marker selection (already-marked
+  configured body unmarked), context-fragments
+  matches_marked_text/render.
+- codex_scan_registry_message_families (161): 28 new scan
+  entries (188 -> 216 registered surfaces), incl. the
+  standing filename-norm entry. Registration only.
+
+Reuse: Codex_openai_models catalog records,
+Codex_prompts_model_messages templates/constants/resolved-
+message identity/without_update_plan_instructions,
+Codex_protocol_types multi-agent version, Codex_config_types
+sandbox/reviewer/approval/granular/network shapes, Codex_json
+string quoting (ococ lib/json.ml shape). No dune dependency
+on ocaml_opencode_lib. Copy-first: all wording, templates,
+markers, limits verbatim.
+
+### Differential 差异面扫描清单 (本轮新增 28 条, 只登记不执行)
+
+| 差异面 | 上游来源 | occx 对应模块 | 对拍方法 | 已知版本偏差 |
+|---|---|---|---|---|
+| filename-norm standing scan | occx/lib/protocol/*.ml | codex_scan_registry_message_families | golden 文件 | none known |
+| apps usage bound | model_messages/apps.rs | codex_model_message_families | oracle 字节 | none known |
+| collaboration resolution/templates | collaboration.rs + templates crate | codex_model_message_families | golden 文件 | none known |
+| auto-review family | model_messages/guardian.rs | codex_model_message_families | oracle 字节 | none known |
+| guardian classifier selection | model_messages/guardian.rs | codex_model_message_families | oracle 字节 | none known |
+| incremental tools bounds | model_messages/incremental_tools.rs | codex_model_message_families | oracle 字节 | none known |
+| plugin generic validation | model_messages/plugins.rs | codex_model_message_families | oracle 字节 | none known |
+| plugin selected templates | model_messages/plugins.rs | codex_model_message_families | oracle 字节 | none known |
+| plugin recommendations | model_messages/plugins.rs | codex_model_message_families | oracle 字节 | none known |
+| multi-agent role/mode | model_messages/multi_agent.rs | codex_model_message_families | oracle 字节 | none known |
+| multi-agent for-roles V3 gate | model_messages/multi_agent.rs | codex_model_message_families | 状态对比 | none known |
+| approval family resolution | model_messages/permissions.rs | codex_model_message_families | oracle 字节 | none known |
+| permission family resolution | model_messages/permissions.rs | codex_model_message_families | oracle 字节 | none known |
+| tool family selectors | model_messages.rs | codex_model_message_families | 状态对比 | none known |
+| multi-agent tool by-name | openai_models.rs by_name | codex_model_message_families | oracle 字节 | none known |
+| prefix budget over maps | model_messages.rs validate | codex_model_message_families | oracle 字节 | unicode trim modelled |
+| permissions path budget | permissions_instructions.rs | codex_permissions_instructions_composition | oracle 字节 | none known |
+| suppressed roots refund | permissions_instructions.rs | codex_permissions_instructions_composition | 状态对比 | none known |
+| sandbox section rendering | permissions_instructions.rs | codex_permissions_instructions_composition | oracle 字节 | template parse modelled |
+| approval section selection | permissions_instructions.rs | codex_permissions_instructions_composition | oracle 字节 | none known |
+| full-access never special case | permissions_instructions.rs | codex_permissions_instructions_composition | oracle 字节 | none known |
+| catalog prefixes alongside | permissions_instructions.rs | codex_permissions_instructions_composition | oracle 字节 | none known |
+| granular categories | permissions_instructions.rs | codex_permissions_instructions_composition | oracle 字节 | none known |
+| approved prefixes formatting | protocol models.rs | codex_permissions_instructions_composition | oracle 字节 | json quoting modelled |
+| bounded heading validation | approval_instructions.rs | codex_permissions_instructions_composition | oracle 字节 | unicode control modelled |
+| writable roots sentence | writable_roots.rs | codex_permissions_instructions_composition | oracle 字节 | none known |
+| denied reads presentation | path_warnings.rs | codex_permissions_instructions_composition | oracle 字节 | none known |
+| multi-agent composed body/markers | multi_agent_instructions.rs + fragment.rs | codex_multi_agent_role_instructions | golden 文件 | none known |
+
+Remaining long tail (honest list):
+- Actual execution of registered tests/goldens/scan
+  registry (216 surfaces) still deferred (hard rule);
+  verdicts not-run.
+- thread_history.rs builder (1,974 lines, app-server/state
+  tracks), state runtime worker bodies, permissions FS-policy
+  fact gathering behind the injected facts (resolved entries,
+  unreadable roots/globs per entry, exec-policy prefixes),
+  guardian transcript-json constant owned by guardian-context
+  track -- partial/named, not all live.
+- Modelled deltas: Unicode trim/control vs Rust char
+  semantics on invalid UTF-8, sandbox template parse/cache,
+  JSON quoting escape spellings, FS/DB effects injected.
+- IDNA/Ryu/COVER/zstd/ts_number deltas unchanged.
+None verified beyond compile sanity (hard rule until
+2026-12-24 07:36 CST).

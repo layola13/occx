@@ -79,7 +79,11 @@
   codex_permissions_protected_targets
   codex_executed_tool_calls_metadata
   codex_prompts_model_messages
-  codex_scan_registry_prompts_state))
+  codex_scan_registry_prompts_state
+  codex_model_message_families
+  codex_permissions_instructions_composition
+  codex_multi_agent_role_instructions
+  codex_scan_registry_message_families))
 
 (executable
  (name codex_protocol_selfcheck)
