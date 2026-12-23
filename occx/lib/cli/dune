@@ -1,8 +1,9 @@
 (library
  (name codex_cli_parse)
  (modules codex_clap codex_cli_spec codex_exec_events codex_completion
-  codex_arg0 codex_exec_logic codex_doctor codex_cli_logic codex_cli_dispatch codex_cli_effects codex_cli_feedback_bundle codex_cli_bundle_update codex_cli_live_exec codex_cli_live_bodies codex_cli_live_primitives codex_cli_longtail codex_cli_round12 codex_cli_round13
-  codex_cli_parse)
+  codex_arg0 codex_exec_logic codex_doctor codex_cli_logic codex_cli_dispatch codex_cli_effects codex_cli_feedback_bundle codex_cli_bundle_update codex_cli_live_exec codex_cli_live_bodies codex_cli_live_primitives codex_cli_longtail codex_cli_round12
+  codex_cli_round13_main codex_cli_round13_tls codex_cli_round13_miniz
+  codex_cli_round13 codex_cli_parse)
  (foreign_stubs (language c) (names codex_arg0_stubs codex_doctor_stubs))
  (libraries unix))
 
