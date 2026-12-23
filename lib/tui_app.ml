@@ -21335,7 +21335,11 @@ let expand_pasted_labels state text =
    dialog, panel, form, permission, find, composer picker,
    location-missing screen, or a focused right pane puts the
    selected text on the clipboard verbatim, even when it
-   happens to contain a paste label. *)
+   happens to contain a paste label. A copy that is exactly
+   the composer editor selection expands the pastes it holds
+   by offset, so a repeated label maps to its own paste (and
+   a typed label or partly covered chip stays as written);
+   any other copy falls back to the placeholder search. *)
 let clipboard_text state text =
   if
     state.dialog <> None || state.panel <> None
@@ -21345,6 +21349,10 @@ let clipboard_text state text =
     || location_unavailable state <> None
     || composer_visible state || right_pane_focused state
   then text
+  else if
+    Tui_input.selection_range state.input <> None
+    && text = Tui_input.selected_text state.input
+  then Tui_input.selected_text_expanded state.input
   else expand_pasted_labels state text
 
 let selection_copy_text state selection =
