@@ -31,6 +31,7 @@ module Store = Codex_thread_store
 module Processors = Codex_processors
 module Transport = Codex_transport
 module Sem5 = Codex_semantics5
+module Params = Codex_params
 
 type config = {
   codex_home : string;
@@ -526,16 +527,9 @@ let reject_removed_permission_profile method_ params =
   else None
 
 (* Unknown method: serde unknown-variant message with the full
-   expected list (common.rs client_request_definitions!). *)
-let unknown_method_error method_ =
-  let expected =
-    M.client_requests
-    |> List.map (fun (r : M.client_request) -> "`" ^ r.M.wire ^ "`")
-    |> String.concat ", "
-  in
-  R.invalid_request
-    (Printf.sprintf "Invalid request: unknown variant `%s`, expected one of %s"
-       method_ expected)
+   expected list (common.rs client_request_definitions!;
+   codex_params). *)
+let unknown_method_error = Params.unknown_method_error
 
 let processors_context session =
   match session.processors with
@@ -552,19 +546,20 @@ let processors_context session =
       session.processors <- Some ctx;
       ctx
 
-let dispatch_initialized session id method_ params =
-  match M.find_client_request method_ with
-  | None -> [ respond_error id (unknown_method_error method_) ]
-  | Some entry -> (
-      (* experimental gate: method reason wins, else field-level
-         reasons for inspect_params methods (codex_semantics5) *)
-      match Sem5.client_request_experimental_reason entry params with
-      | Some reason when not (experimental_api_enabled session) ->
-          [
-            respond_error id
-              (R.invalid_request (R.experimental_required_message reason));
-          ]
-      | _ -> (
+(* [spec] / [normalized] come from Params.decode_client_params
+   in handle_message (deserialize_client_request): typed params
+   are already validated before the Not-initialized check and
+   this experimental gate, upstream order.  Handlers still read
+   the raw params JSON; the gate walks the normalized typed
+   value (codex_params experimental_reason). *)
+let dispatch_initialized session id method_ params spec normalized =
+      match
+        Params.experimental_gate
+          ~experimental_api_enabled:(experimental_api_enabled session)
+          spec normalized
+      with
+      | Error error -> [ respond_error id error ]
+      | Ok () -> (
           match method_ with
           | "thread/start" -> handle_thread_start session id params
           | "thread/resume" -> handle_thread_resume session id params
@@ -575,7 +570,7 @@ let dispatch_initialized session id method_ params =
           | "config/read" -> handle_config_read session id params
           | wire ->
               Processors.dispatch (processors_context session) id wire
-                params))
+                params)
 
 let handle_message session (message : R.message) : outcome =
   let messages =
@@ -583,20 +578,29 @@ let handle_message session (message : R.message) : outcome =
     | R.Request { id; method_; params; trace = _ } -> (
         match reject_removed_permission_profile method_ params with
         | Some error -> [ respond_error id error ]
-        | None ->
-            (* deserialize_client_request runs before the
-               initialized gate upstream: an unknown method is
-               "Invalid request: unknown variant ..." even on an
-               uninitialized connection (codex_semantics5
+        | None -> (
+            (* deserialize_client_request (typed params for all
+               200 methods, codex_params) runs before the
+               initialized gate upstream: an unknown method or
+               malformed params is "Invalid request: ..." even
+               on an uninitialized connection, and before the
+               experimentalApi gate (codex_semantics5
                dispatch_decision order) *)
-            if M.find_client_request method_ = None then
-              [ respond_error id (unknown_method_error method_) ]
-            else if method_ = "initialize" then
-              handle_initialize session id params
-            else if session.initialized = None then
-              (* dispatch_initialized_client_request gate, verbatim *)
-              [ respond_error id (R.invalid_request "Not initialized") ]
-            else dispatch_initialized session id method_ params)
+            match Params.decode_client_params method_ params with
+            | Error err ->
+                [
+                  respond_error id
+                    (R.invalid_request ("Invalid request: " ^ err));
+                ]
+            | Ok (spec, normalized) ->
+                if method_ = "initialize" then
+                  handle_initialize session id params
+                else if session.initialized = None then
+                  (* dispatch_initialized_client_request gate, verbatim *)
+                  [ respond_error id (R.invalid_request "Not initialized") ]
+                else
+                  dispatch_initialized session id method_ params spec
+                    normalized))
     | R.Notification { method_; params = _ } ->
         (* process_notification: log-only upstream.  The single
            client notification is "initialized"

@@ -21,6 +21,7 @@ module Mcp = Codex_mcp
 module Mcp_client = Codex_mcp_client
 module Backends = Codex_backends
 module Deep = Codex_deep
+module Archive = Codex_feedback_archive
 
 
 type command_session = {
@@ -848,96 +849,9 @@ let scan_skills roots =
 (* ---------- stub register ---------- *)
 
 
-(* ---------- feedback/save (feedback_processor.rs) ---------- *)
-
-(* Stored (uncompressed) ZIP writer: local headers + central
-   directory, CRC-32 (IEEE).  Upstream save_feedback writes the
-   feedback snapshot archive (codex-feedback); attachment set
-   fidelity (logs/rollout/sqlite) is the feedback backend,
-   the archive container + validation + response are real. *)
-let crc32 data =
-  let table =
-    Array.init 256 (fun n ->
-        let c = ref n in
-        for _ = 1 to 8 do
-          c :=
-            if !c land 1 <> 0 then 0xEDB88320 lxor (!c lsr 1)
-            else !c lsr 1
-        done;
-        !c)
-  in
-  let crc = ref 0xFFFFFFFF in
-  String.iter
-    (fun ch ->
-      crc :=
-        table.((!crc lxor Char.code ch) land 0xFF) lxor (!crc lsr 8))
-    data;
-  !crc lxor 0xFFFFFFFF
-
-let write_zip_stored path entries =
-  let oc = open_out_bin path in
-  let put16 n =
-    output_byte oc (n land 0xFF);
-    output_byte oc ((n lsr 8) land 0xFF)
-  in
-  let put32 n =
-    put16 (n land 0xFFFF);
-    put16 ((n lsr 16) land 0xFFFF)
-  in
-  let offset = ref 0 in
-  let central = ref [] in
-  List.iter
-    (fun (name, data) ->
-      let crc = crc32 data in
-      let size = String.length data in
-      central := (name, crc, size, !offset) :: !central;
-      put32 0x04034b50;
-      put16 20;
-      put16 0;
-      put16 0;
-      put16 0;
-      put16 0x21;
-      put32 crc;
-      put32 size;
-      put32 size;
-      put16 (String.length name);
-      put16 0;
-      output_string oc name;
-      output_string oc data;
-      offset := !offset + 30 + String.length name + size)
-    entries;
-  let central_start = !offset in
-  List.iter
-    (fun (name, crc, size, local_offset) ->
-      put32 0x02014b50;
-      put16 20;
-      put16 20;
-      put16 0;
-      put16 0;
-      put16 0;
-      put16 0x21;
-      put32 crc;
-      put32 size;
-      put32 size;
-      put16 (String.length name);
-      put16 0;
-      put16 0;
-      put16 0;
-      put16 0;
-      put32 0;
-      put32 local_offset;
-      output_string oc name;
-      offset := !offset + 46 + String.length name)
-    (List.rev !central);
-  put32 0x06054b50;
-  put16 0;
-  put16 0;
-  put16 (List.length entries);
-  put16 (List.length entries);
-  put32 (!offset - central_start);
-  put32 central_start;
-  put16 0;
-  close_out oc
+(* feedback/save archive container lives in
+   codex_feedback_archive (feedback/src/archive.rs semantics);
+   the arm is in dispatch below. *)
 
 let stub_reason _wire =
   (* No stub-registered methods remain: account/login/start and
@@ -1994,50 +1908,101 @@ let dispatch ctx id wire raw_params =
          behaviour on this platform; setupStart stays stubbed. *)
       ok id (J.Object [ ("status", J.String "notConfigured") ])
   | "feedback/save" -> (
-      (* feedback_processor.rs feedback_save: savePath must be
-         absolute (wording verbatim); writes the snapshot ZIP to
-         the caller-owned path; response FeedbackSaveResponse
-         { savedPath, threadId, promptHash }. *)
+      (* feedback_processor.rs feedback_save + feedback_response
+         save path (codex_feedback_archive): savePath absolute
+         check + normalization, thread-id parse, report.json
+         event, logs/extraLogFiles attachments, atomic
+         no-clobber ZIP with manifest; collection of rollout /
+         thread-index / doctor attachments is the feedback
+         backend behind this arm.  Typed params (flatten
+         FeedbackParams + savePath) already validated by
+         codex_params in codex_server dispatch. *)
       match str_field params "savePath" with
       | None -> invalid id "missing field `savePath`"
-      | Some save_path
-        when not (Filename.is_relative save_path = false) ->
-          invalid id "feedback savePath must be an absolute host path"
       | Some save_path -> (
-          let thread_id =
-            Option.value (str_field params "threadId") ~default:""
-          in
-          let feedback_json =
-            J.Object
-              [
-                ( "classification",
-                  J.String
-                    (Option.value
-                       (str_field params "classification")
-                       ~default:"") );
-                ("reason", J.opt_string (str_field params "reason"));
-                ("threadId", J.opt_string (str_field params "threadId"));
-                ( "includeLogs",
-                  J.Bool
-                    (Option.value (bool_field params "includeLogs")
-                       ~default:false) );
-                ( "tags",
-                  Option.value (J.find "tags" params)
-                    ~default:(J.Object []) );
-                ("cliVersion", J.String ctx.cli_version);
-              ]
-          in
-          try
-            write_zip_stored save_path
-              [ ("feedback.json", J.to_string feedback_json) ];
-            ok id
-              (J.Object
-                 [
-                   ("savedPath", J.String save_path);
-                   ("threadId", J.String thread_id);
-                   ("promptHash", J.Null);
-                 ])
-          with exn -> invalid id (Printexc.to_string exn)))
+          match Archive.validate_save_path save_path with
+          | Error error -> [ respond_error id error ]
+          | Ok saved_path -> (
+              match
+                Archive.validate_thread_id (str_field params "threadId")
+              with
+              | Error error -> [ respond_error id error ]
+              | Ok () ->
+                  let classification =
+                    Option.value (str_field params "classification")
+                      ~default:""
+                  in
+                  let reason = str_field params "reason" in
+                  let thread_id =
+                    match str_field params "threadId" with
+                    | Some thread_id -> thread_id
+                    | None ->
+                        (* snapshot thread_id fallback upstream:
+                           "no-active-thread-{new ThreadId}" *)
+                        "no-active-thread-" ^ Store.fresh_id ctx.store "fb"
+                  in
+                  let include_logs =
+                    Option.value (bool_field params "includeLogs")
+                      ~default:false
+                  in
+                  let client_tags =
+                    match J.find "tags" params with
+                    | Some (J.Object fields) ->
+                        List.filter_map
+                          (fun (k, v) ->
+                            match v with
+                            | J.String value -> Some (k, value)
+                            | _ -> None)
+                          fields
+                    | _ -> []
+                  in
+                  let tags =
+                    Archive.upload_tags ~thread_id ~classification
+                      ~cli_version:ctx.cli_version ~session_source:None
+                      ~reason ~client_tags ~snapshot_tags:[]
+                  in
+                  let event_json =
+                    Archive.feedback_event_json
+                      ~event_id:(Store.fresh_id ctx.store "fb")
+                      ~thread_id ~classification ~reason ~tags
+                  in
+                  let extra_attachment_paths =
+                    match J.find "extraLogFiles" params with
+                    | Some (J.Array items) ->
+                        List.filter_map
+                          (function
+                            | J.String path ->
+                                Some
+                                  {
+                                    Archive.path;
+                                    filename_override = None;
+                                  }
+                            | _ -> None)
+                          items
+                    | _ -> []
+                  in
+                  let extra_attachments =
+                    if include_logs then
+                      Archive.daemon_log_attachments
+                        ~codex_home:ctx.codex_home
+                    else []
+                  in
+                  (match
+                     Archive.save_feedback ~path:saved_path ~event_json
+                       ~include_logs
+                       ~logs_attachment:
+                         (Archive.log_attachment ~logs_override:None
+                            ~snapshot_bytes:"")
+                       ~diagnostics_text:None ~extra_attachments
+                       ~extra_attachment_paths
+                       ~rollouts:Archive.empty_rollouts
+                   with
+                  | Ok _plan ->
+                      ok id
+                        (Archive.save_response_json ~saved_path ~thread_id
+                           ~prompt_hash:None)
+                  | Error err ->
+                      [ respond_error id (Archive.save_error err) ]))))
   | wire when Backends.handles wire -> (
       let env : Backends.env =
         {

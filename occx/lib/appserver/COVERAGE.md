@@ -453,12 +453,126 @@ Uncopied long tail after round 5: the async runtime behind
 the decisions (tokio task spawning per queue/connection,
 concurrent multi-connection writer loop in lib.rs,
 listener task + replay execution, watchdog/signal threads),
-typed params deserialization for the 200 methods (raw JSON
-presence checks stand in for field gating), and the live
-backends already listed under Deep/Live rounds.
+typed params deserialization for the 200 methods (landed in
+round 6 below), and the live backends already listed under
+Deep/Live rounds.
+
+## Semantic round 6 (codex_params_table.ml + codex_params.ml + codex_feedback_archive.ml)
+
+Typed params deserialization for all 200 client methods
+(+ 10 server requests params/response), wired into
+codex_server dispatch in upstream order:
+reject_removed_permission_profile -> deserialize_client_request
+(unknown method / malformed params = invalid_request
+"Invalid request: {serde err}", -32600) -> initialize /
+Not initialized -> experimentalApi gate -> handlers.
+codex_params_table.ml is machine-extracted from
+app-server-protocol/src/protocol/{common,v1}.rs + v2/*.rs
+(client_request_definitions! / server_request_definitions!,
+wire order asserted against codex_methods.ml), following the
+params closure into codex-protocol (config_types,
+openai_models, dynamic_tools, capabilities, models + models/*,
+items, protocol, account, approvals, sandbox, mcp,
+parse_command, response_item_id) and utils/model-facing-id:
+400 type definitions (281 struct / 110 enum / 7 alias /
+2 tuple-struct), 1,185 fields (499 required / 451
+optional-implicit / 220 default / 10 flatten / 5 skipped)
+with per-field wire name
+(serde rename/rename_all via heck), aliases, requirement
+(required / Option-implicit-optional / #[serde(default)] /
+default = "fn" / flatten / skipped; deserialize_with disables
+the implicit Option default, so e.g. ThreadSectionMoveParams
+sectionId and McpResourceReadTarget linkId are
+required-but-nullable), deserialize_with, and experimental
+annotations.  Method specs carry params type spelling,
+params presence (184 required / 11 Option<()> implicit /
+5 #[serde(default)] Nullable*), inspect_params (15) and
+method experimental reason (83).  Unknown-field policy is
+per type: ignore by default, 28 deny_unknown_fields types,
+flatten fields collect the rest (FeedbackUpload/SaveParams,
+UserInput image/audio).  codex_params.ml is the serde-derive
+decoder over the descriptors: normalized params out (defaults
+filled, aliases resolved, unknown dropped, flatten merged,
+double-option missing-vs-null preserved), serde_json::
+from_value error wording (missing/duplicate/unknown field,
+unknown variant with expected list, invalid type/value with
+Unexpected formatting, untagged "data did not match any
+variant", internally/adjacently/externally tagged enums,
+#[serde(other)], integer range checks by decimal text,
+set dedupe, map key decode).  deserialize_with specials:
+double_option, empty_path_as_none, deserialize_patch_name
+(null is an error), Option::deserialize,
+deserialize_dynamic_tool_specs (legacy flat specs group by
+namespace, legacy+canonical mix error verbatim).
+Custom Deserialize types: ThreadId/Uuid (uuid parse forms),
+ReasoningEffort (empty-string error, custom values pass),
+ThreadSource (any string), AbsolutePathBuf (~ expansion +
+absolutize), LegacyAppPathString/PathBuf/RedactedString/
+GitSha/EnvironmentPathUri/PathUri (string), RequestId
+(untagged string|i64), SandboxPolicy via the
+SandboxPolicyDeserialize shape + restricted-access
+post-check wording verbatim.  Experimental gate now walks
+the normalized typed params (method reason wins, params not
+inspected; inspect_params field-level in declaration order,
+presence by type shape, nested recursion incl. AskForApproval
+granular and LoginAccountParams variants) -- same semantics
+as codex_semantics5's raw-JSON table, typed wiring.
+Client response types are name-only in the table (params
+closure); server response types are registered
+(response_from_result decode).
+
+Feedback archive RPC (codex_feedback_archive.ml):
+feedback/save validation/response (savePath absolute
+invalid_request, normalized savedPath, thread-id parse,
+3-permit overload -32001 wording, save does not check
+feedback_enabled, collection errors internal_error
+"failed to save feedback: ..."), report.json event
+(classification level/title, feedback_title fingerprint,
+exception, upload_tags reserved/vacant merge + reason
+preview), archive::save semantics (report.json ->
+attachments/NNNN/basename -> manifest.json, BudgetWriter
+uncompressed accounting over report+buffers+manifest,
+128-attachment cap, required vs optional images/omissions
+with imageOmissions manifest note and all-images-omitted
+fallback, path-input read errors verbatim, deflated ZIP,
+tempfile-in-parent + fsync + persist_noclobber, existing
+path rejected), save_feedback attachment order (logs ->
+extra -> diagnostics -> paths, 1MiB event cap),
+rollout_archive upload tar.gz (GNU tar mode 0600/mtime 0,
+gzip, filename safety + custom-rollout rename, envelope
+ensure, retry without images, individual fallback),
+daemon log tails (2x256KiB, .previous fallback),
+read_attachment (regular-file + budget skip semantics,
+content-type by extension), normalized prompt hash.
+codex_processors feedback/save arm now runs this archive
+(extraLogFiles + daemon logs wired; rollout/thread-index/
+doctor/guardian collection remains the feedback backend
+behind the arm, promptHash null until rollout metadata is
+collected there).
+
+Uncopied long tail after round 6: client response type
+descriptors (name-only), rollout .jsonl.zst decoding inside
+read_attachment (rollout codec track), sentry Event fields
+beyond feedback_event's set (sdk/platform defaults),
+mime_guess full table (common extensions mapped), ZIP64
+extra fields past 4GiB and zip-crate streaming data
+descriptors/timestamps (container semantics, not bytes),
+uuid error position text, feedback collection backends
+(rollout selection/thread index/doctor/guardian/model-share)
+behind the save/upload arms, and the async/live backends
+already listed under Deep/Live rounds.
+
 
 ## Verification
 
+Semantic round 6 per user direction (12h hard rule to
+2026-12-24 07:36 CST): transcription only, no network/login/
+dialogue testing, no debugging; minimal build sanity only
+(`dune build -j 2 occx/lib/appserver` and
+`occx/lib/appserver/codex_selftest.exe` compile, no warnings;
+selftest not run).  Extraction asserted 200 client + 10
+server method wires in codex_methods.ml order, 0 unknown
+type names in the params closure.
 Live round per user direction (12h hard rule to
 2026-12-24 07:36 CST): transcription only, no network/login/
 dialogue testing, no debugging; minimal build sanity only
