@@ -389,8 +389,12 @@ let rec decode (ty : T.ty) (json : J.t) : (J.t, string) result =
       | J.Number _ -> Ok json
       | _ -> Error (invalid_type json name))
   | T.T_unit -> (
+      (* serde () from a JSON value: null and the empty map both
+         decode (Option<()> params sent as {} reach the handler
+         upstream); a non-empty map is the invalid-type error. *)
       match json with
-      | J.Null -> Ok json
+      | J.Null -> Ok J.Null
+      | J.Object [] -> Ok J.Null
       | _ -> Error (invalid_type json "unit"))
   | T.T_number -> (
       match json with

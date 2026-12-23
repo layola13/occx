@@ -14,6 +14,19 @@ module Surf = Codex_appserver.Codex_protocol_surface
 module Mcp_client = Codex_appserver.Codex_mcp_client
 module Transport = Codex_appserver.Codex_transport
 module Store = Codex_appserver.Codex_thread_store
+module Adapter = Codex_appserver.Codex_appserver_core_turn_adapter
+
+(* Isolated CODEX_HOME: thread/turn persistence and the
+   installation_id file must not touch the real home. *)
+let test_home =
+  let dir =
+    Filename.concat (Filename.get_temp_dir_name ())
+      (Printf.sprintf "occx-appserver-selftest-%d" (Unix.getpid ()))
+  in
+  (try Unix.mkdir dir 0o755 with Unix.Unix_error _ -> ());
+  dir
+
+let test_config = { S.default_config with codex_home = test_home }
 
 let failures = ref 0
 let checks = ref 0
@@ -69,7 +82,7 @@ let () =
   check_eq "client wire names unique" "200"
     (string_of_int (List.length (List.sort_uniq String.compare wires)));
 
-  let session = S.create_session S.default_config in
+  let session = S.create_session test_config in
   (* request before initialize -> -32600 "Not initialized" *)
   (match feed session {|{"id":0,"method":"model/list","params":{}}|} with
   | [ line ] ->
@@ -103,9 +116,13 @@ let () =
         (Option.value (J.string_field "platformOs" result) ~default:"?")
   | _ -> check "initialize single response" false);
 
-  (* initialized notification: no response *)
-  check "initialized notification silent"
-    (feed session {|{"method":"initialized"}|} = []);
+  (* initialized notification -> remoteControl/status/changed *)
+  (match feed session {|{"method":"initialized"}|} with
+  | [ line ] ->
+      check_eq "initialized remote status" "remoteControl/status/changed"
+        (Option.value (J.string_field "method" (parse_exn line))
+           ~default:"?")
+  | _ -> check "initialized remote status single" false);
   check "initialized flag set" session.S.received_initialized_notification;
 
   (* second initialize -> Already initialized *)
@@ -146,7 +163,8 @@ let () =
       let error = Option.get (J.find "error" (parse_exn line)) in
       check_eq "login missing type code" "-32600"
         (match J.find "code" error with Some (J.Number n) -> n | _ -> "?");
-      check_eq "login missing type wording" "missing field `type`"
+      check_eq "login missing type wording"
+        "Invalid request: missing field `type`"
         (Option.value (J.string_field "message" error) ~default:"?")
   | _ -> check "stub single" false);
 
@@ -179,20 +197,23 @@ let () =
           {|{"id":7,"method":"turn/start","params":{"threadId":"%s","input":[{"type":"text","text":"hi"}]}}|}
           !thread_id)
    with
-  | [ notification; response ] ->
-      let n = parse_exn notification in
-      check_eq "turn/started notification" "turn/started"
-        (Option.value (J.string_field "method" n) ~default:"?");
+  | response :: notifications ->
       let result = Option.get (J.find "result" (parse_exn response)) in
       let turn = Option.get (J.find "turn" result) in
       turn_id := Option.value (J.string_field "id" turn) ~default:"";
       check_eq "turn status" "inProgress"
-        (Option.value (J.string_field "status" turn) ~default:"?")
-  | lines ->
-      check
-        (Printf.sprintf "turn/start notification+response got %d"
-           (List.length lines))
-        false);
+        (Option.value (J.string_field "status" turn) ~default:"?");
+      check_eq "turn/start response itemsView" "notLoaded"
+        (Option.value (J.string_field "itemsView" turn) ~default:"?");
+      check "turn/start response startedAt null"
+        (J.find "startedAt" turn = Some J.Null);
+      check_eq "turn/start notification order"
+        "thread/status/changed,turn/started,item/started,item/completed"
+        (String.concat ","
+           (List.filter_map
+              (fun l -> J.string_field "method" (parse_exn l))
+              notifications))
+  | [] -> check "turn/start response first" false);
 
   (* turn/interrupt -> turn/completed + {} *)
   (match
@@ -201,13 +222,17 @@ let () =
           {|{"id":8,"method":"turn/interrupt","params":{"threadId":"%s","turnId":"%s"}}|}
           !thread_id !turn_id)
    with
-  | [ notification; response ] ->
+  | [ response; status; notification ] ->
+      check_eq "interrupt result {}" "{}"
+        (J.to_string (Option.get (J.find "result" (parse_exn response))));
+      check_eq "interrupt status before completed"
+        "thread/status/changed"
+        (Option.value (J.string_field "method" (parse_exn status))
+           ~default:"?");
       check_eq "turn/completed notification" "turn/completed"
         (Option.value
            (J.string_field "method" (parse_exn notification))
-           ~default:"?");
-      check_eq "interrupt result {}" "{}"
-        (J.to_string (Option.get (J.find "result" (parse_exn response))))
+           ~default:"?")
   | _ -> check "turn/interrupt shape" false);
 
   (* model/list + config/read shapes *)
@@ -278,7 +303,7 @@ let () =
   close_out oc;
   let ic = open_in in_path in
   let oc = open_out out_path in
-  S.run_stdio (S.create_session S.default_config) ic oc;
+  S.run_stdio (S.create_session test_config) ic oc;
   close_in ic;
   close_out oc;
   let ic = open_in out_path in
@@ -293,9 +318,9 @@ let () =
   close_in ic;
   Sys.remove in_path;
   Sys.remove out_path;
-  check_eq "stdio response lines" "2" (string_of_int (List.length lines));
+  check_eq "stdio response lines" "3" (string_of_int (List.length lines));
   (match lines with
-  | [ initialize_line; error_line ] ->
+  | [ initialize_line; _remote_status_line; error_line ] ->
       let result =
         Option.get (J.find "result" (parse_exn initialize_line))
       in
@@ -439,7 +464,7 @@ let () =
     | _ -> "?");
 
   (* ---- core hook turn completion ---- *)
-  let session2 = S.create_session S.default_config in
+  let session2 = S.create_session test_config in
   session2.S.store.Store.core <-
     { Store.run_turn = (fun _ _ -> Store.core_text "hello from core") };
   ignore
@@ -468,6 +493,131 @@ let () =
   check "core turn emits delta+completed"
     (List.mem "item/agentMessage/delta" methods
     && List.mem "turn/completed" methods);
+  check_eq "core turn notification order"
+    "thread/status/changed,turn/started,item/started,item/completed,\
+     item/started,item/agentMessage/delta,item/completed,\
+     thread/status/changed,turn/completed"
+    (String.concat "," methods);
+  (* rollout persisted under the isolated home *)
+  check "rollout persisted"
+    (Store.find_rollout_path ~codex_home:test_home tid2 <> None);
+  (* adapter: runner deltas + usage -> trailing tokenUsage *)
+  let session3 = S.create_session test_config in
+  session3.S.store.Store.core <-
+    Adapter.core_hook_of_runner (fun ~thread_id:_ ~input:_ ~on_text_delta ->
+        on_text_delta "Hel";
+        on_text_delta "lo";
+        Ok
+          {
+            Adapter.text = "Hello";
+            output_items =
+              [
+                J.Object
+                  [
+                    ("type", J.String "message");
+                    ("id", J.String "msg_1");
+                    ( "content",
+                      J.Array
+                        [
+                          J.Object
+                            [
+                              ("type", J.String "output_text");
+                              ("text", J.String "Hello");
+                            ];
+                        ] );
+                  ];
+              ];
+            usage =
+              Some
+                {
+                  Adapter.total_tokens = 16;
+                  input_tokens = 11;
+                  cached_input_tokens = 3;
+                  cache_write_input_tokens = 0;
+                  output_tokens = 5;
+                  reasoning_output_tokens = 2;
+                  model_context_window = Some 258400;
+                };
+            response_id = Some "resp_1";
+          });
+  ignore
+    (feed session3
+       {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"t","version":"1"}}}|});
+  let started3 =
+    result_of "adapter thread/start" session3
+      {|{"id":2,"method":"thread/start","params":{"approvalPolicy":"never","sandbox":"workspace-write"}}|}
+  in
+  check_eq "thread/start approvalPolicy override" "never"
+    (Option.value (J.string_field "approvalPolicy" started3)
+       ~default:"?");
+  check "thread/start sandbox workspaceWrite shape"
+    (match J.find "sandbox" started3 with
+    | Some sandbox ->
+        J.string_field "type" sandbox = Some "workspaceWrite"
+        && J.find "writableRoots" sandbox = Some (J.Array [])
+    | None -> false);
+  let tid3 =
+    match J.find "thread" started3 with
+    | Some thread ->
+        check_eq "thread historyMode paginated" "paginated"
+          (Option.value (J.string_field "historyMode" thread)
+             ~default:"?");
+        Option.value (J.string_field "id" thread) ~default:""
+    | None -> ""
+  in
+  let adapter_lines =
+    feed session3
+      (Printf.sprintf
+         {|{"id":3,"method":"turn/start","params":{"threadId":"%s","input":[{"type":"text","text":"hi"}]}}|}
+         tid3)
+  in
+  let adapter_methods =
+    List.filter_map
+      (fun l -> J.string_field "method" (parse_exn l))
+      adapter_lines
+  in
+  check_eq "adapter turn notification order"
+    "thread/status/changed,turn/started,item/started,item/completed,\
+     item/started,item/agentMessage/delta,item/agentMessage/delta,\
+     item/completed,thread/tokenUsage/updated,\
+     thread/status/changed,turn/completed"
+    (String.concat "," adapter_methods);
+  (* Option<()> params accept {} *)
+  let requirements =
+    result_of "configRequirements/read {}" session3
+      {|{"id":4,"method":"configRequirements/read","params":{}}|}
+  in
+  check "configRequirements supportsIndependentSpeedModes"
+    (J.find "supportsIndependentSpeedModes" requirements
+    = Some (J.Bool true));
+  (* thread/name/set blank rejected *)
+  (match
+     feed session3
+       (Printf.sprintf
+          {|{"id":5,"method":"thread/name/set","params":{"threadId":"%s","name":"   "}}|}
+          tid3)
+   with
+  | [ line ] ->
+      let error = Option.get (J.find "error" (parse_exn line)) in
+      check_eq "blank thread name wording"
+        "thread name must not be empty"
+        (Option.value (J.string_field "message" error) ~default:"?")
+  | _ -> check "blank thread name single" false);
+  (* fs/readFile missing -> -32603 os error wording *)
+  (match
+     feed session3
+       {|{"id":6,"method":"fs/readFile","params":{"path":"/nonexistent-occx/nope.txt"}}|}
+   with
+  | [ line ] ->
+      let error = Option.get (J.find "error" (parse_exn line)) in
+      check_eq "fs/readFile missing code" "-32603"
+        (match J.find "code" error with
+        | Some (J.Number n) -> n
+        | _ -> "?");
+      check_eq "fs/readFile missing wording"
+        "No such file or directory (os error 2)"
+        (Option.value (J.string_field "message" error) ~default:"?")
+  | _ -> check "fs/readFile missing single" false);
 
   (* ---- MCP client against a fake stdio server ---- *)
   let fake_path = Filename.temp_file "occx-mcp-fake" ".py" in
@@ -600,7 +750,7 @@ for line in sys.stdin:
   let ws_port = 18765 in
   (match Unix.fork () with
   | 0 ->
-      let session3 = S.create_session S.default_config in
+      let session3 = S.create_session test_config in
       ignore
         (Transport.run_websocket
            (fun m -> (S.handle_message session3 m).S.messages)
@@ -658,7 +808,7 @@ for line in sys.stdin:
   in
   (match Unix.fork () with
   | 0 ->
-      let session4 = S.create_session S.default_config in
+      let session4 = S.create_session test_config in
       Transport.run_unix_socket
         (fun m -> (S.handle_message session4 m).S.messages)
         unix_path;

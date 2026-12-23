@@ -1023,9 +1023,21 @@ let create_state () =
     external_auth_active = false;
   }
 
+(* Login ids are UUIDs upstream (cancel parses Uuid). *)
 let fresh_login_id state =
   state.login_counter <- state.login_counter + 1;
-  Printf.sprintf "login-%d-%Ld" state.login_counter (now_ms ())
+  Codex_thread_store.uuid_v7 ()
+
+let is_uuid_shape s =
+  String.length s = 36
+  && s.[8] = '-' && s.[13] = '-' && s.[18] = '-' && s.[23] = '-'
+  && String.for_all
+       (fun c ->
+         (c >= '0' && c <= '9')
+         || (c >= 'a' && c <= 'f')
+         || (c >= 'A' && c <= 'F')
+         || c = '-')
+       s
 
 (* ---------- auth detection (account_processor.rs) ---------- *)
 
@@ -1469,7 +1481,7 @@ let login_start env state params =
         let streamlined =
           bool params "codexStreamlinedLogin" = Some true
         in
-        let login_id = random_token state "login" in
+        let login_id = fresh_login_id state in
         let verifier = random_token state "verifier" in
         let oauth_state = random_token state "state" in
         let redirect_uri =
@@ -2124,7 +2136,10 @@ let dispatch env state wire params : dispatch_result =
       match str params "loginId" with
       | None -> no_notify (missing "loginId")
       | Some login_id ->
-          if state.active_login_id = Some login_id then begin
+          if not (is_uuid_shape login_id) then
+            no_notify
+              (invalid (Printf.sprintf "invalid login id: %s" login_id))
+          else if state.active_login_id = Some login_id then begin
             state.active_login_id <- None;
             no_notify
               (ok (J.Object [ ("status", J.String "canceled") ]))

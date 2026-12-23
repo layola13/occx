@@ -30,8 +30,15 @@ let turn_status_string = function
 
 type turn = {
   id : string;
+  client_turn_id : string option;
+  root_turn_id : string option;
+  (* Rollout ordinal of this turn's turn_started line once
+     persisted (thread-store HistoryCursor anchor); -1 until
+     then.  Session_meta is ordinal 0, first turn 1. *)
+  mutable ordinal : int;
   mutable status : turn_status;
   started_at : int option;
+  started_ms : float;
   mutable completed_at : int option;
   mutable duration_ms : int option;
   mutable items : J.t list; (* ThreadItem JSON, insertion order *)
@@ -69,6 +76,7 @@ type thread = {
   mutable queue : queued list;
   mutable attachments : J.t list;
   mutable section_id : string option;
+  mutable section_name : string option;
   mutable metadata : (string * J.t) list;
   mutable settings : J.t option;
   mutable memory_mode : string;
@@ -76,6 +84,24 @@ type thread = {
   mutable subscribed : bool;
   forked_from_id : string option;
   parent_thread_id : string option;
+  (* Resolved per-thread settings echoed in the start/resume/fork
+     response tail (config_snapshot upstream): thread/start
+     overrides land here instead of being dropped. *)
+  mutable approval_policy : J.t;
+  mutable approvals_reviewer : string;
+  mutable sandbox_policy : J.t;
+  history_mode : string; (* "paginated" | "legacy" *)
+  originator : string option;
+  mutable loaded : bool;
+  mutable rollout_path : string option;
+  mutable next_rollout_ordinal : int;
+  mutable persisted_turns : int;
+  mutable recency_at : int;
+  (* Durable read receipt (ThreadReadState): firstUnread position
+     JSON or None when read; revision is an opaque uuid rotated
+     on every change. *)
+  mutable read_first_unread : J.t option;
+  mutable read_revision : string;
 }
 
 type section = { section_id : string; mutable section_name : string }
@@ -114,17 +140,57 @@ type core_turn_result = {
   notifications : (string * J.t) list;
   items : J.t list;
   final_text : string option;
+  (* Streamed agent-message deltas in arrival order; when
+     non-empty they are emitted as item/agentMessage/delta
+     chunks instead of one delta carrying the whole text
+     (bespoke_event_handling delta arms). *)
+  deltas : string list;
+  (* Notifications emitted after the agent item completes and
+     before thread/status/changed + turn/completed, upstream
+     order (thread/tokenUsage/updated, account/rateLimits/
+     updated). *)
+  trailing_notifications : (string * J.t) list;
+  (* The final agentMessage ThreadItem as produced by core
+     (provider item id preserved, e.g. msg_...); None lets the
+     server synthesize one from final_text. *)
+  final_item : J.t option;
   error : string option;
 }
 
 let core_pending =
-  { notifications = []; items = []; final_text = None; error = None }
+  {
+    notifications = [];
+    items = [];
+    final_text = None;
+    deltas = [];
+    trailing_notifications = [];
+    final_item = None;
+    error = None;
+  }
 
-let core_text ?(notifications = []) ?(items = []) text =
-  { notifications; items; final_text = Some text; error = None }
+let core_text ?(notifications = []) ?(items = []) ?(deltas = [])
+    ?(trailing_notifications = []) ?final_item text =
+  {
+    notifications;
+    items;
+    final_text = Some text;
+    deltas;
+    trailing_notifications;
+    final_item;
+    error = None;
+  }
 
-let core_error ?(notifications = []) ?(items = []) message =
-  { notifications; items; final_text = None; error = Some message }
+let core_error ?(notifications = []) ?(items = [])
+    ?(trailing_notifications = []) message =
+  {
+    notifications;
+    items;
+    final_text = None;
+    deltas = [];
+    trailing_notifications;
+    final_item = None;
+    error = Some message;
+  }
 
 type core_hook = { run_turn : thread -> turn -> core_turn_result }
 
@@ -205,8 +271,34 @@ let add_thread store thread =
     store.order <- store.order @ [ thread.id ];
   thread
 
+(* SandboxPolicy wire shape (v2/permissions.rs, tag "type"
+   camelCase): workspaceWrite carries all four fields (serde
+   defaults are still serialized), readOnly networkAccess,
+   dangerFullAccess/externalSandbox bare-ish.  SandboxMode
+   (thread/start "sandbox" param) maps onto these. *)
+let sandbox_policy_of_mode = function
+  | "read-only" ->
+      J.Object
+        [ ("type", J.String "readOnly"); ("networkAccess", J.Bool false) ]
+  | "danger-full-access" ->
+      J.Object [ ("type", J.String "dangerFullAccess") ]
+  | _ ->
+      J.Object
+        [
+          ("type", J.String "workspaceWrite");
+          ("writableRoots", J.Array []);
+          ("networkAccess", J.Bool false);
+          ("excludeTmpdirEnvVar", J.Bool false);
+          ("excludeSlashTmp", J.Bool false);
+        ]
+
+let default_sandbox_policy = sandbox_policy_of_mode "workspace-write"
+
 let create_thread store ~model ~model_provider ~cwd ~ephemeral
-    ?forked_from_id ?parent_thread_id () =
+    ?forked_from_id ?parent_thread_id
+    ?(approval_policy = J.String "on-request")
+    ?(approvals_reviewer = "user") ?sandbox_policy ?history_mode
+    ?originator () =
   let id = fresh_id store "thread" in
   let now = now_seconds () in
   add_thread store
@@ -228,6 +320,7 @@ let create_thread store ~model ~model_provider ~cwd ~ephemeral
       queue = [];
       attachments = [];
       section_id = None;
+      section_name = None;
       metadata = [];
       settings = None;
       memory_mode = "enabled";
@@ -235,6 +328,24 @@ let create_thread store ~model ~model_provider ~cwd ~ephemeral
       subscribed = true;
       forked_from_id;
       parent_thread_id;
+      approval_policy;
+      approvals_reviewer;
+      sandbox_policy =
+        Option.value sandbox_policy ~default:default_sandbox_policy;
+      (* thread_start_task: history_mode.or(paginated when not
+         ephemeral and the store supports paginated lists) *)
+      history_mode =
+        (match history_mode with
+        | Some mode -> mode
+        | None -> if ephemeral then "legacy" else "paginated");
+      originator;
+      loaded = true;
+      rollout_path = None;
+      next_rollout_ordinal = 0;
+      persisted_turns = 0;
+      recency_at = now;
+      read_first_unread = None;
+      read_revision = uuid_v7 ();
     }
 
 let find store id = Hashtbl.find_opt store.threads id
@@ -252,82 +363,204 @@ let list_threads store ~archived =
   |> List.rev (* newest first, upstream thread/list default sort *)
 
 let thread_status_json thread =
-  if thread.active_turn_id <> None then
+  if not thread.loaded then P.thread_status_not_loaded
+  else if thread.active_turn_id <> None then
     J.Object
       [ ("type", J.String "active"); ("activeFlags", J.Array []) ]
   else P.thread_status_idle
 
-let thread_json ~cli_version thread =
-  let base =
-    P.thread_to_json ~id:thread.id ~session_id:thread.session_id
-      ~model_provider:thread.model_provider ~model:thread.model
-      ~cwd:thread.cwd ~cli_version ~created_at:thread.created_at
-      ~updated_at:thread.updated_at ~status:(thread_status_json thread)
-      ~ephemeral:thread.ephemeral ~preview:thread.preview
-  in
-  match base with
-  | J.Object fields ->
-      let set key value fields =
-        (key, value) :: List.remove_assoc key fields
-      in
-      let fields =
-        fields
-        |> set "name" (J.opt_string thread.name)
-        |> set "forkedFromId" (J.opt_string thread.forked_from_id)
-        |> set "parentThreadId" (J.opt_string thread.parent_thread_id)
-        |> set "turns"
-             (J.Array
-                (List.map
-                   (fun (turn : turn) ->
-                     P.turn_to_json ~id:turn.id
-                       ~status:
-                         (match turn.status with
-                         | In_progress -> `In_progress
-                         | Completed -> `Completed
-                         | Interrupted -> `Interrupted
-                         | Failed -> `Failed)
-                       ~started_at:turn.started_at)
-                   thread.turns))
-      in
-      J.Object fields
-  | other -> other
+(* TurnItemsView (thread_data.rs): notLoaded (no items),
+   summary (first user + final agent item, the stored summary
+   projection), full (every item). *)
+type items_view = Not_loaded | Summary | Full
 
-let turn_json (turn : turn) =
-  let base =
-    P.turn_to_json ~id:turn.id
-      ~status:
-        (match turn.status with
-        | In_progress -> `In_progress
-        | Completed -> `Completed
-        | Interrupted -> `Interrupted
-        | Failed -> `Failed)
-      ~started_at:turn.started_at
-  in
-  match base with
-  | J.Object fields ->
-      let set key value fields =
-        (key, value) :: List.remove_assoc key fields
-      in
-      J.Object
-        (fields
-        |> set "items" (J.Array turn.items)
-        |> set "error" (Option.value turn.error ~default:J.Null)
-        |> set "completedAt"
-             (match turn.completed_at with
-             | Some n -> J.int n
-             | None -> J.Null)
-        |> set "durationMs"
-             (match turn.duration_ms with
-             | Some n -> J.int n
-             | None -> J.Null))
-  | other -> other
+let items_view_string = function
+  | Not_loaded -> "notLoaded"
+  | Summary -> "summary"
+  | Full -> "full"
 
-let start_turn store thread input =
+let summary_items (turn : turn) =
+  let first_user =
+    List.find_opt
+      (fun item -> J.string_field "type" item = Some "userMessage")
+      turn.items
+  in
+  let last_agent =
+    List.fold_left
+      (fun acc item ->
+        if J.string_field "type" item = Some "agentMessage" then
+          Some item
+        else acc)
+      None turn.items
+  in
+  match (first_user, last_agent) with
+  | Some user, Some agent -> [ user; agent ]
+  | Some user, None -> [ user ]
+  | None, Some agent -> [ agent ]
+  | None, None -> []
+
+let last_agent_item (turn : turn) =
+  List.fold_left
+    (fun acc item ->
+      if J.string_field "type" item = Some "agentMessage" then Some item
+      else acc)
+    None turn.items
+
+(* Turn object in declaration order (thread_data.rs Turn).
+   [started_at_override] lets the turn/start response carry
+   startedAt:null while turn/started carries the real value. *)
+let turn_json ?(view = Full) ?started_at_override (turn : turn) =
+  let items =
+    match view with
+    | Not_loaded -> []
+    | Summary -> summary_items turn
+    | Full -> turn.items
+  in
+  let started_at =
+    match started_at_override with
+    | Some value -> value
+    | None -> turn.started_at
+  in
+  J.Object
+    [
+      ("id", J.String turn.id);
+      ("clientTurnId", J.opt_string turn.client_turn_id);
+      ("rootTurnId", J.opt_string turn.root_turn_id);
+      ("items", J.Array items);
+      ("itemsView", J.String (items_view_string view));
+      ("status", J.String (turn_status_string turn.status));
+      ("error", Option.value turn.error ~default:J.Null);
+      ( "startedAt",
+        match started_at with Some n -> J.int n | None -> J.Null );
+      ( "completedAt",
+        match turn.completed_at with Some n -> J.int n | None -> J.Null );
+      ( "durationMs",
+        match turn.duration_ms with Some n -> J.int n | None -> J.Null );
+    ]
+
+(* turn/completed notification turn (bespoke_event_handling
+   turn_completed_notification): summary view carrying only the
+   last agent message, or notLoaded with no items. *)
+let turn_completed_json (turn : turn) =
+  match last_agent_item turn with
+  | Some item ->
+      let base = turn_json ~view:Summary turn in
+      (match base with
+      | J.Object fields ->
+          J.Object
+            (List.map
+               (fun (k, v) -> if k = "items" then (k, J.Array [ item ]) else (k, v))
+               fields)
+      | other -> other)
+  | None -> turn_json ~view:Not_loaded turn
+
+(* Thread object in declaration order (thread_data.rs Thread).
+   Loaded threads expose environments/canAcceptDirectInput;
+   stored (notLoaded) threads carry null for both
+   (thread_from_stored_thread).  [include_turns] false empties
+   turns (thread/list, metadata reads). *)
+let thread_json ~cli_version ?(include_turns = true) thread =
+  let environments =
+    if thread.loaded then
+      J.Array
+        [
+          J.Object
+            [
+              ("environmentId", J.String "local");
+              ("cwd", J.String thread.cwd);
+              ( "runtimeWorkspaceRoots",
+                J.Array [ J.String thread.cwd ] );
+            ];
+        ]
+    else J.Null
+  in
+  J.Object
+    [
+      ("id", J.String thread.id);
+      ("environments", environments);
+      ("extra", J.Null);
+      ("sessionId", J.String thread.session_id);
+      ("forkedFromId", J.opt_string thread.forked_from_id);
+      ("attachedToThreadId", J.Null);
+      ("parentThreadId", J.opt_string thread.parent_thread_id);
+      ("preview", J.String thread.preview);
+      ("ephemeral", J.Bool thread.ephemeral);
+      ( "section",
+        match thread.section_id with
+        | Some section_id ->
+            J.Object
+              [
+                ("id", J.String section_id);
+                ( "name",
+                  J.String
+                    (Option.value thread.section_name ~default:"") );
+                ("appearance", J.Null);
+              ]
+        | None -> J.Null );
+      ("sectionEnteredAt", J.Null);
+      ("projectId", J.Null);
+      ("historyMode", J.String thread.history_mode);
+      ("modelProvider", J.String thread.model_provider);
+      ("model", J.opt_string thread.model);
+      ("reasoningEffort", J.Null);
+      ("createdAt", J.int thread.created_at);
+      ("updatedAt", J.int thread.updated_at);
+      ("recencyAt", J.int thread.recency_at);
+      ("status", thread_status_json thread);
+      ("path", J.opt_string thread.rollout_path);
+      ("cwd", J.String thread.cwd);
+      ("cliVersion", J.String cli_version);
+      ("originator", J.opt_string thread.originator);
+      ("source", J.String "vscode");
+      ( "canAcceptDirectInput",
+        if thread.loaded then J.Bool true else J.Null );
+      ("threadSource", J.Null);
+      ("agentNickname", J.Null);
+      ("agentRole", J.Null);
+      ("gitInfo", J.Null);
+      ("name", J.opt_string thread.name);
+      ("daybreakEnabled", J.Null);
+      ("daybreakProgramPropagationEnrolled", J.Null);
+      ( "turns",
+        J.Array
+          (if include_turns then
+             List.map (turn_json ~view:Full) thread.turns
+           else []) );
+    ]
+
+(* ThreadReadState JSON + receipt rotation.  A completed turn
+   the client has not read marks firstUnread at that turn
+   (thread_read_state.rs); thread/readState/update read clears
+   it, unread marks threadStart. *)
+let read_state_json thread =
+  J.Object
+    [
+      ( "firstUnread",
+        Option.value thread.read_first_unread ~default:J.Null );
+      ("revision", J.String thread.read_revision);
+    ]
+
+let mark_unread_turn thread turn_id =
+  thread.read_first_unread <-
+    Some
+      (J.Object
+         [ ("type", J.String "turn"); ("turnId", J.String turn_id) ]);
+  thread.read_revision <- uuid_v7 ()
+
+let start_turn store thread ?client_turn_id ?root_turn_id input =
+  let id = fresh_id store "turn" in
   let turn =
     {
-      id = fresh_id store "turn";
+      id;
+      client_turn_id;
+      (* rootTurnId defaults to the turn's own id for a fresh
+         chain (turn_processor submission mapping) *)
+      root_turn_id =
+        (match root_turn_id with Some _ as r -> r | None -> Some id);
+      ordinal = -1;
       status = In_progress;
       started_at = Some (now_seconds ());
+      started_ms = Unix.gettimeofday () *. 1000.0;
       completed_at = None;
       duration_ms = None;
       items = [];
@@ -343,10 +576,10 @@ let start_turn store thread input =
 let finish_turn thread (turn : turn) status =
   turn.status <- status;
   turn.completed_at <- Some (now_seconds ());
-  (match turn.started_at with
-  | Some started ->
-      turn.duration_ms <- Some ((now_seconds () - started) * 1000)
-  | None -> ());
+  turn.duration_ms <-
+    Some
+      (max 0
+         (int_of_float (Unix.gettimeofday () *. 1000.0 -. turn.started_ms)));
   if thread.active_turn_id = Some turn.id then
     thread.active_turn_id <- None;
   thread.updated_at <- now_seconds ()
@@ -542,9 +775,7 @@ let session_meta_payload ~thread ~cli_version ~originator =
       ("originator", J.String originator);
       ("cli_version", J.String cli_version);
       ("source", P.session_source_to_json P.default_session_source);
-      ( "history_mode",
-        J.String
-          (P.thread_history_mode_to_string P.default_thread_history_mode) );
+      ("history_mode", J.String thread.history_mode);
       ("model_provider", J.String thread.model_provider);
     ]
   in
@@ -560,61 +791,118 @@ let session_meta_payload ~thread ~cli_version ~originator =
   in
   J.Object fields
 
-(* Persist a thread: session_meta line first, then one event_msg
-   line per turn boundary + response_item lines for turn items.
-   Ephemeral threads are never persisted upstream. *)
+(* The rollout path a thread will materialize at; thread/start
+   reports it in Thread.path before the file exists (fresh
+   threads have no rollout until their first turn). *)
+let rollout_path_for ~codex_home thread =
+  if thread.ephemeral then None
+  else
+    Some
+      (rollout_path ~codex_home ~archived:thread.archived
+         ~thread_id:thread.id thread.created_at)
+
+(* Persist finished turns incrementally: session_meta first
+   (ordinal 0), then per turn turn_started (its HistoryCursor
+   ordinal) + response_item lines + terminal event_msg.
+   Already-persisted turns are never re-appended.  Ephemeral
+   threads are never persisted upstream. *)
 let persist_thread ~codex_home ~cli_version ~originator thread =
   if thread.ephemeral then None
   else
     let path =
-      rollout_path ~codex_home ~archived:thread.archived
-        ~thread_id:thread.id thread.created_at
+      match thread.rollout_path with
+      | Some path -> path
+      | None ->
+          let path =
+            rollout_path ~codex_home ~archived:thread.archived
+              ~thread_id:thread.id thread.created_at
+          in
+          thread.rollout_path <- Some path;
+          path
     in
-    let ordinal = ref 0 in
     let emit tag payload =
+      let ordinal = thread.next_rollout_ordinal in
       append_rollout_line path
         (rollout_line_json
            ~timestamp:(rfc3339_of_epoch (now_seconds ()))
-           ~ordinal:!ordinal ~tag payload);
-      incr ordinal
+           ~ordinal ~tag payload);
+      thread.next_rollout_ordinal <- ordinal + 1;
+      ordinal
     in
-    emit "session_meta"
-      (session_meta_payload ~thread ~cli_version ~originator);
-    List.iter
-      (fun (turn : turn) ->
-        emit "event_msg"
-          (J.Object
-             [
-               ("type", J.String "turn_started");
-               ("turn_id", J.String turn.id);
-               ( "started_at",
-                 match turn.started_at with
-                 | Some n -> J.int n
-                 | None -> J.Null );
-             ]);
-        List.iter (fun item -> emit "response_item" item) turn.items;
-        emit "event_msg"
-          (J.Object
-             [
-               ( "type",
-                 J.String
-                   (match turn.status with
-                   | Completed -> "turn_complete"
-                   | Interrupted -> "turn_aborted"
-                   | Failed -> "error"
-                   | In_progress -> "turn_started") );
-               ("turn_id", J.String turn.id);
-               ( "completed_at",
-                 match turn.completed_at with
-                 | Some n -> J.int n
-                 | None -> J.Null );
-               ( "duration_ms",
-                 match turn.duration_ms with
-                 | Some n -> J.int n
-                 | None -> J.Null );
-             ]))
-      thread.turns;
+    if not (Sys.file_exists path) then
+      ignore
+        (emit "session_meta"
+           (session_meta_payload ~thread ~cli_version ~originator));
+    let rec persist_from index = function
+      | [] -> ()
+      | (turn : turn) :: rest ->
+          if index < thread.persisted_turns then
+            persist_from (index + 1) rest
+          else if turn.status = In_progress then ()
+          else begin
+            turn.ordinal <-
+              emit "event_msg"
+                (J.Object
+                   [
+                     ("type", J.String "turn_started");
+                     ("turn_id", J.String turn.id);
+                     ( "started_at",
+                       match turn.started_at with
+                       | Some n -> J.int n
+                       | None -> J.Null );
+                   ]);
+            List.iter
+              (fun item -> ignore (emit "response_item" item))
+              turn.items;
+            ignore
+              (emit "event_msg"
+                 (J.Object
+                    [
+                      ( "type",
+                        J.String
+                          (match turn.status with
+                          | Completed -> "turn_complete"
+                          | Interrupted -> "turn_aborted"
+                          | Failed -> "error"
+                          | In_progress -> "turn_started") );
+                      ("turn_id", J.String turn.id);
+                      ( "completed_at",
+                        match turn.completed_at with
+                        | Some n -> J.int n
+                        | None -> J.Null );
+                      ( "duration_ms",
+                        match turn.duration_ms with
+                        | Some n -> J.int n
+                        | None -> J.Null );
+                    ]));
+            thread.persisted_turns <- index + 1;
+            persist_from (index + 1) rest
+          end
+    in
+    persist_from 0 thread.turns;
     Some path
+
+(* Archive/unarchive move the rollout between sessions/ and
+   archived_sessions/ (thread_processor archive subtree). *)
+let move_rollout ~codex_home thread ~archived =
+  match thread.rollout_path with
+  | Some old_path when Sys.file_exists old_path ->
+      let new_path =
+        rollout_path ~codex_home ~archived ~thread_id:thread.id
+          thread.created_at
+      in
+      if new_path <> old_path then begin
+        mkdir_p_rollout (Filename.dirname new_path);
+        (try Sys.rename old_path new_path with Sys_error _ -> ());
+        thread.rollout_path <- Some new_path
+      end
+  | _ ->
+      thread.rollout_path <-
+        (if thread.ephemeral then None
+         else
+           Some
+             (rollout_path ~codex_home ~archived
+                ~thread_id:thread.id thread.created_at))
 
 (* Read a rollout file back: undecodable lines are skipped like
    upstream's tolerant reader, unknown tags are an error only
@@ -680,6 +968,7 @@ let thread_of_rollout_lines lines : (thread, string) result =
               queue = [];
               attachments = [];
               section_id = None;
+              section_name = None;
               metadata = [];
               settings = None;
               memory_mode = "enabled";
@@ -688,6 +977,20 @@ let thread_of_rollout_lines lines : (thread, string) result =
               forked_from_id = J.string_field "forked_from_id" payload;
               parent_thread_id =
                 J.string_field "parent_thread_id" payload;
+              approval_policy = J.String "on-request";
+              approvals_reviewer = "user";
+              sandbox_policy = default_sandbox_policy;
+              history_mode =
+                Option.value (J.string_field "history_mode" payload)
+                  ~default:"legacy";
+              originator = J.string_field "originator" payload;
+              loaded = false;
+              rollout_path = None;
+              next_rollout_ordinal = 0;
+              persisted_turns = 0;
+              recency_at = now_seconds ();
+              read_first_unread = None;
+              read_revision = uuid_v7 ();
             }
           in
           let current = ref None in
@@ -703,11 +1006,17 @@ let thread_of_rollout_lines lines : (thread, string) result =
                             Option.value
                               (J.string_field "turn_id" line.payload)
                               ~default:"";
+                          client_turn_id = None;
+                          root_turn_id =
+                            J.string_field "turn_id" line.payload;
+                          ordinal =
+                            Option.value line.ordinal ~default:(-1);
                           status = In_progress;
                           started_at =
                             (match J.find "started_at" line.payload with
                             | Some v -> J.as_int v
                             | None -> None);
+                          started_ms = 0.0;
                           completed_at = None;
                           duration_ms = None;
                           items = [];
@@ -743,6 +1052,12 @@ let thread_of_rollout_lines lines : (thread, string) result =
                   | None -> ())
               | _ -> ())
             lines;
+          thread.persisted_turns <- List.length thread.turns;
+          thread.next_rollout_ordinal <-
+            List.fold_left
+              (fun acc line ->
+                max acc (Option.value line.ordinal ~default:(-1) + 1))
+              0 lines;
           Ok thread)
 
 (* Find a rollout file by thread id under sessions/ then
@@ -804,3 +1119,129 @@ let find_thread_name ~codex_home thread_id =
        with End_of_file -> ());
       close_in ic;
       !found
+
+(* ---------- paginated history cursors ----------
+   thread-store HistoryCursor {requestedThreadId, rolloutOrdinal,
+   includeAnchor, scope:{kind:turns|itemsByCreatedAtOrdinal|
+   itemsByUpdatedAtOrdinal}} serialized as compact JSON
+   (thread_history/read.rs serialize_cursor/parse_cursor).
+   A turn's anchor ordinal is its turn_started rollout ordinal;
+   unpersisted turns anchor at their 1-based position (session_
+   meta is ordinal 0), matching the first-turn ordinal 1. *)
+
+let turn_anchor_ordinal index (turn : turn) =
+  if turn.ordinal >= 0 then turn.ordinal else index + 1
+
+let history_cursor_json ~thread_id ~ordinal ~include_anchor ~scope =
+  J.to_string
+    (J.Object
+       [
+         ("requestedThreadId", J.String thread_id);
+         ("rolloutOrdinal", J.int ordinal);
+         ("includeAnchor", J.Bool include_anchor);
+         ("scope", J.Object [ ("kind", J.String scope) ]);
+       ])
+
+let parse_history_cursor ~thread_id ~scope cursor =
+  match J.parse cursor with
+  | Ok json
+    when J.string_field "requestedThreadId" json = Some thread_id
+         && (match J.find "scope" json with
+            | Some scope_json ->
+                J.string_field "kind" scope_json = Some scope
+            | None -> false) -> (
+      match J.find "rolloutOrdinal" json with
+      | Some value -> (
+          match J.as_int value with
+          | Some ordinal ->
+              Ok
+                ( ordinal,
+                  J.bool_field "includeAnchor" json = Some true )
+          | None -> Error cursor)
+      | None -> Error cursor)
+  | _ -> Error cursor
+
+(* thread/turns/list page algebra (paginate_thread_turns +
+   paginated store page): sortDirection desc is the default
+   newest-first; backwardsCursor anchors the first row of the
+   page (includeAnchor true), nextCursor the last row
+   (includeAnchor false) when more remain.  Page size clamps
+   to 1..=100, default 25 (thread_turns_page_size). *)
+let turns_page thread ~cursor ~limit ~sort_direction =
+  let page_size =
+    match limit with
+    | Some n -> max 1 (min 100 n)
+    | None -> 25
+  in
+  let keyed =
+    List.mapi
+      (fun index turn -> (turn_anchor_ordinal index turn, turn))
+      thread.turns
+  in
+  let anchor =
+    match cursor with
+    | None -> Ok None
+    | Some cursor -> (
+        match
+          parse_history_cursor ~thread_id:thread.id ~scope:"turns"
+            cursor
+        with
+        | Ok (ordinal, include_anchor) ->
+            if
+              List.exists
+                (fun (o, _) -> o = ordinal)
+                keyed
+            then Ok (Some (ordinal, include_anchor))
+            else
+              Error
+                "invalid cursor: anchor turn is no longer present"
+        | Error _ ->
+            Error
+              (Printf.sprintf "invalid cursor: %s" cursor))
+  in
+  match anchor with
+  | Error _ as e -> e
+  | Ok anchor ->
+      let ordered =
+        match sort_direction with
+        | Some "asc" -> keyed
+        | _ -> List.rev keyed
+      in
+      let retained =
+        match anchor with
+        | None -> ordered
+        | Some (ordinal, include_anchor) ->
+            List.filter
+              (fun (o, _) ->
+                match sort_direction with
+                | Some "asc" ->
+                    if include_anchor then o >= ordinal else o > ordinal
+                | _ ->
+                    if include_anchor then o <= ordinal else o < ordinal)
+              ordered
+      in
+      let more = List.length retained > page_size in
+      let rec take n = function
+        | [] -> []
+        | x :: xs -> if n <= 0 then [] else x :: take (n - 1) xs
+      in
+      let page = take page_size retained in
+      let backwards_cursor =
+        match page with
+        | (ordinal, _) :: _ ->
+            Some
+              (history_cursor_json ~thread_id:thread.id ~ordinal
+                 ~include_anchor:true ~scope:"turns")
+        | [] -> None
+      in
+      let next_cursor =
+        if more then
+          match List.rev page with
+          | (ordinal, _) :: _ ->
+              Some
+                (history_cursor_json ~thread_id:thread.id ~ordinal
+                   ~include_anchor:false ~scope:"turns")
+          | [] -> None
+        else None
+      in
+      Ok (List.map snd page, next_cursor, backwards_cursor)

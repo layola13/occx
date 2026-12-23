@@ -11,11 +11,30 @@ Head 34a5b8f7; scan total 2,758; this line 577 entries (COVERAGE.md registry 1-5
 
 ## Counts
 
-- 一致 326
-- 真不同 96
+- 一致 342
+- 真不同 89
 - 版本漂移 6
 - blocked-live 149
-- total 577
+- total 586
+
+Fix round 1 (see COVERAGE.md "Differential fix round 1"):
+entries 5, 10, 13, 47, 455, 456, 564 flipped 真不同 -> 一致
+(params unit/fs/login-cancel precision, ws banner, turns
+pagination cursor, thread name blank, pagination algebra,
+backwards cursor); entries 578-586 are new findings from this
+round, fixed in the same round.  Cluster 1 entries
+(12,16-18,40,45,53,54,80,481,483) stay 真不同 only for the
+bin-owned remainder: mock_core_hook not yet swapped for
+codex_appserver_core_turn_adapter (agent text, tokenUsage,
+rateLimits), cliVersion 0.0.0-p0 stamp, sqlite projections
+(41).  Thread/turn/item order, shapes, approval/sandbox/
+historyMode, readStates, rollout persistence, name/read/
+resume wording are fixed in-partition.  Cluster 3 stays
+partial (config origins/flattened keys/write digest are
+config-track), cluster 2 unchanged (bin stubs), cluster 4
+catalogs unchanged except permissionProfile allowed,
+capabilities, account/read, hooks/list per-cwd entry.
+blocked-live unchanged at 149.
 
 ## True differences, density-sorted (clusters, not 96 independent bugs)
 
@@ -113,15 +132,15 @@ the registry surface is a decision/wording/algebra, per-entry below.
 | 2 | unknown method before initialize | jsonrpc-bytes | 版本漂移 | E1-未知方法表200 vs oracle177(23新方法) |
 | 3 | experimental method gate | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
 | 4 | experimental field gate | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
-| 5 | params deserialize errors | jsonrpc-bytes | 真不同 | E1-live探针+E2源码 |
+| 5 | params deserialize errors | jsonrpc-bytes | 一致 | E1-live探针+E2源码 |
 | 6 | response encode skip rules | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
 | 7 | error code table | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
 | 8 | overload backpressure | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
 | 9 | stdio framing + watchdog | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
-| 10 | websocket upgrade + origin | jsonrpc-bytes | 真不同 | E1-live探针+E2源码 |
+| 10 | websocket upgrade + origin | jsonrpc-bytes | 一致 | E1-live探针+E2源码 |
 | 11 | unix control socket | state-compare | 一致 | E2源码+E4登记对照,无反证 |
 | 12 | thread start/resume/fork | notification-order | 真不同 | E1-live探针+E2源码 |
-| 13 | thread turns pagination | jsonrpc-bytes | 真不同 | E1-live探针+E2源码 |
+| 13 | thread turns pagination | jsonrpc-bytes | 一致 | E1-live探针+E2源码 |
 | 14 | thread items deferral | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
 | 15 | thread metadata update | notification-order | 一致 | E2源码纯逻辑对照 |
 | 16 | thread revert reload | notification-order | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
@@ -155,7 +174,7 @@ the registry surface is a decision/wording/algebra, per-entry below.
 | 44 | thread unsubscribe teardown | notification-order | 一致 | E2源码+E4登记对照,无反证 |
 | 45 | thread archive subtree | notification-order | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
 | 46 | elicitation counters | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
-| 47 | thread set name + memory mode | jsonrpc-bytes | 真不同 | E1-live探针+E2源码 |
+| 47 | thread set name + memory mode | jsonrpc-bytes | 一致 | E1-live探针+E2源码 |
 | 48 | memory reset order | state-compare | 一致 | E2源码纯逻辑对照 |
 | 49 | thread shell command guards | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
 | 50 | guardian approve event decode | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
@@ -563,8 +582,8 @@ the registry surface is a decision/wording/algebra, per-entry below.
 | 452 | thread list id parsing | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
 | 453 | config overrides mapping | state-compare | 真不同 | E1-live探针+E2源码 |
 | 454 | metadata git field normalize | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
-| 455 | turns pagination algebra | state-compare | 真不同 | E1-live探针+E2源码 |
-| 456 | backwards cursor sort key | state-compare | 真不同 | E1-live探针+E2源码 |
+| 455 | turns pagination algebra | state-compare | 一致 | E1-live探针+E2源码 |
+| 456 | backwards cursor sort key | state-compare | 一致 | E1-live探针+E2源码 |
 | 457 | items view projection | state-compare | 一致 | E2源码+E4登记对照,无反证 |
 | 458 | turn status normalization | state-compare | 一致 | E2源码+E4登记对照,无反证 |
 | 459 | background terminals paging | state-compare | 一致 | E2源码+E4登记对照,无反证 |
@@ -672,7 +691,7 @@ the registry surface is a decision/wording/algebra, per-entry below.
 | 561 | thread search term gates | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
 | 562 | thread search batch dedupe | state-compare | 一致 | E2源码纯逻辑对照 |
 | 563 | thread search cancel mapping | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
-| 564 | thread read inner wording | jsonrpc-bytes | 真不同 | E1-live探针+E2源码 |
+| 564 | thread read inner wording | jsonrpc-bytes | 一致 | E1-live探针+E2源码 |
 | 565 | thread revert gates | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
 | 566 | thread revert shutdown drain | notification-order | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
 | 567 | thread revert receipt retire | state-compare | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
@@ -686,3 +705,12 @@ the registry surface is a decision/wording/algebra, per-entry below.
 | 575 | clear-out differential classification | state-compare | 一致 | E2源码+E4登记对照,无反证 |
 | 576 | clear-out uncopied empty | state-compare | 一致 | E2源码+E4登记对照,无反证 |
 | 577 | filename norm scan thread inner suite | file-compare | 一致 | E4-suite/文件登记对照 |
+| 578 | item notification startedAtMs shape | jsonrpc-bytes | 一致 | E1-live探针+E2源码,修复轮一 |
+| 579 | agent item started empty text | notification-order | 一致 | E1-live探针+E2源码,修复轮一 |
+| 580 | remoteControl status after initialized | notification-order | 一致 | E1-live探针+E2源码,修复轮一 |
+| 581 | thread search result row shape | jsonrpc-bytes | 一致 | E2源码,修复轮一 |
+| 582 | thread items list entry rows | jsonrpc-bytes | 一致 | E2源码,修复轮一 |
+| 583 | login id uuid shape | jsonrpc-bytes | 一致 | E2源码,修复轮一 |
+| 584 | config read layers skip | jsonrpc-bytes | 一致 | E1-live探针+E2源码,修复轮一 |
+| 585 | model list pagination algebra | jsonrpc-bytes | 一致 | E2源码,修复轮一 |
+| 586 | deprecation notice paginated hydration | notification-order | 一致 | E1-live探针+E2源码,修复轮一 |

@@ -45,6 +45,7 @@ type context = {
   cli_version : string;
   default_model_provider : string;
   notify : string -> J.t -> R.message list;
+  originator : string option;
   mcp_registry : Mcp_client.registry;
   watches : (string, string) Hashtbl.t;
   fuzzy_sessions : (string, string list) Hashtbl.t;
@@ -62,7 +63,7 @@ type context = {
 }
 
 let create_context ~store ~codex_home ~cwd ~cli_version
-    ~default_model_provider ~notify ~mcp_registry =
+    ~default_model_provider ~notify ~mcp_registry ?originator () =
   {
     store;
     codex_home;
@@ -70,6 +71,7 @@ let create_context ~store ~codex_home ~cwd ~cli_version
     cli_version;
     default_model_provider;
     notify;
+    originator;
     mcp_registry;
     watches = Hashtbl.create 4;
     fuzzy_sessions = Hashtbl.create 4;
@@ -112,6 +114,18 @@ let with_thread ctx id params f =
   match thread_of ctx params with
   | Error message -> invalid id message
   | Ok thread -> f thread
+
+(* Per-method missing-thread wording (thread_processor):
+   thread/read + turn arms "thread not loaded: {id}",
+   thread/resume + paginated lists "no rollout found for
+   thread id {id}", most others "thread not found: {id}". *)
+let with_thread_missing ctx id params missing f =
+  match str_field params "threadId" with
+  | None -> invalid id "missing field `threadId`"
+  | Some thread_id -> (
+      match Store.find ctx.store thread_id with
+      | Some thread -> f thread
+      | None -> invalid id (missing thread_id))
 
 let thread_json ctx thread =
   Store.thread_json ~cli_version:ctx.cli_version thread
@@ -157,11 +171,17 @@ let base64_decode s =
   Buffer.contents buf
 
 let read_file_bytes path =
-  let ic = open_in_bin path in
-  let len = in_channel_length ic in
-  let data = really_input_string ic len in
-  close_in ic;
-  data
+  let fd = Unix.openfile path [ Unix.O_RDONLY ] 0 in
+  let len = (Unix.fstat fd).Unix.st_size in
+  let buf = Bytes.create len in
+  let rec fill offset =
+    if offset < len then
+      let n = Unix.read fd buf offset (len - offset) in
+      if n > 0 then fill (offset + n)
+  in
+  fill 0;
+  Unix.close fd;
+  Bytes.to_string buf
 
 let write_file_bytes path data =
   let oc = open_out_bin path in
@@ -183,6 +203,33 @@ let rec remove_tree path =
   end
   else Sys.remove path
 
+(* map_fs_error (fs_processor.rs): InvalidInput -> invalid
+   request, everything else internal error; io::Error Display is
+   "{strerror} (os error {errno})". *)
+let errno_of_unix_error = function
+  | Unix.EPERM -> 1
+  | Unix.ENOENT -> 2
+  | Unix.EIO -> 5
+  | Unix.EACCES -> 13
+  | Unix.EEXIST -> 17
+  | Unix.ENOTDIR -> 20
+  | Unix.EISDIR -> 21
+  | Unix.EINVAL -> 22
+  | Unix.ENOSPC -> 28
+  | Unix.EPIPE -> 32
+  | Unix.ENAMETOOLONG -> 36
+  | Unix.ENOTEMPTY -> 39
+  | Unix.ELOOP -> 40
+  | _ -> 5
+
+let fs_error id err =
+  let message =
+    Printf.sprintf "%s (os error %d)" (Unix.error_message err)
+      (errno_of_unix_error err)
+  in
+  if err = Unix.EINVAL then invalid id message
+  else [ respond_error id (R.internal_error message) ]
+
 let fs_dispatch ctx id wire params =
   let path = str_field params "path" in
   match (wire, path) with
@@ -191,7 +238,9 @@ let fs_dispatch ctx id wire params =
         ok id
           (J.Object
              [ ("dataBase64", J.String (base64_encode (read_file_bytes path))) ])
-      with Sys_error message -> invalid id message)
+      with
+      | Unix.Unix_error (err, _, _) -> fs_error id err
+      | Sys_error _ -> fs_error id Unix.ENOENT)
   | "fs/writeFile", Some path -> (
       match str_field params "dataBase64" with
       | None -> invalid id "missing field `dataBase64`"
@@ -199,7 +248,9 @@ let fs_dispatch ctx id wire params =
           try
             write_file_bytes path (base64_decode data);
             empty id
-          with Sys_error message -> invalid id message))
+          with
+          | Unix.Unix_error (err, _, _) -> fs_error id err
+          | Sys_error _ -> fs_error id Unix.ENOENT))
   | "fs/createDirectory", Some path ->
       if bool_field params "recursive" = Some true then mkdir_p path
       else (try Unix.mkdir path 0o755 with Unix.Unix_error _ -> ());
@@ -238,7 +289,7 @@ let fs_dispatch ctx id wire params =
                    (Int64.to_string
                       (Int64.of_float (st.Unix.st_mtime *. 1000.0))) );
              ])
-      with Unix.Unix_error (err, _, _) -> invalid id (Unix.error_message err))
+      with Unix.Unix_error (err, _, _) -> fs_error id err)
   | "fs/readDirectory", Some path -> (
       try
         let entries =
@@ -256,19 +307,25 @@ let fs_dispatch ctx id wire params =
                    ])
         in
         ok id (J.Object [ ("entries", J.Array entries) ])
-      with Sys_error message -> invalid id message)
+      with
+      | Unix.Unix_error (err, _, _) -> fs_error id err
+      | Sys_error _ -> fs_error id Unix.ENOENT)
   | "fs/remove", Some path -> (
       try
         remove_tree path;
         empty id
-      with Sys_error message -> invalid id message)
+      with
+      | Unix.Unix_error (err, _, _) -> fs_error id err
+      | Sys_error _ -> fs_error id Unix.ENOENT)
   | "fs/copy", _ -> (
       match (str_field params "sourcePath", str_field params "destinationPath") with
       | Some src, Some dst -> (
           try
             write_file_bytes dst (read_file_bytes src);
             empty id
-          with Sys_error message -> invalid id message)
+          with
+          | Unix.Unix_error (err, _, _) -> fs_error id err
+          | Sys_error _ -> fs_error id Unix.ENOENT)
       | _ -> invalid id "missing field `sourcePath`/`destinationPath`")
   | "fs/watch", Some path ->
       let watch_id =
@@ -875,41 +932,108 @@ let dispatch ctx id wire raw_params =
             Store.create_thread ctx.store ~model:thread.Store.model
               ~model_provider:thread.Store.model_provider
               ~cwd:thread.Store.cwd ~ephemeral:thread.Store.ephemeral
-              ~forked_from_id:thread.Store.id ()
+              ~forked_from_id:thread.Store.id
+              ~approval_policy:thread.Store.approval_policy
+              ~approvals_reviewer:thread.Store.approvals_reviewer
+              ~sandbox_policy:thread.Store.sandbox_policy
+              ~history_mode:thread.Store.history_mode
+              ?originator:thread.Store.originator ()
           in
-          fork.Store.turns <- thread.Store.turns;
+          fork.Store.turns <-
+            List.map
+              (fun (turn : Store.turn) -> { turn with items = turn.Store.items })
+              thread.Store.turns;
+          fork.Store.persisted_turns <- 0;
           fork.Store.preview <- thread.Store.preview;
-          ctx.notify "thread/started"
-            (J.Object [ ("thread", thread_json ctx fork) ])
+          fork.Store.name <- thread.Store.name;
+          fork.Store.rollout_path <-
+            Store.rollout_path_for ~codex_home:ctx.codex_home fork;
+          ignore
+            (Store.persist_thread ~codex_home:ctx.codex_home
+               ~cli_version:ctx.cli_version
+               ~originator:
+                 (Option.value ctx.originator ~default:"codex_cli_rs")
+               fork);
+          let exclude_turns =
+            bool_field params "excludeTurns" = Some true
+          in
+          (* paginated full-history deprecation precedes the
+             response; response precedes thread/started *)
+          (if
+             (not exclude_turns)
+             && thread.Store.history_mode = "paginated"
+           then
+             ctx.notify "deprecationNotice"
+               (J.Object
+                  [
+                    ( "summary",
+                      J.String
+                        "Full-history hydration is deprecated for \
+                         paginated threads; use `excludeTurns: true`, \
+                         then page with `thread/turns/list` and \
+                         `thread/items/list`." );
+                    ("details", J.Null);
+                  ])
+           else [])
           @ ok id
               (J.Object
-                 [
-                   ("thread", thread_json ctx fork);
-                   ("model", J.String (Option.value fork.Store.model ~default:""));
-                   ("modelProvider", J.String fork.Store.model_provider);
-                   ("cwd", J.String fork.Store.cwd);
-                   ("approvalPolicy", J.String "on-request");
-                   ("approvalsReviewer", J.String "user");
-                   ("sandbox", J.Object [ ("type", J.String "workspace-write") ]);
-                 ]))
+                 ([
+                    ( "thread",
+                      Store.thread_json ~cli_version:ctx.cli_version
+                        ~include_turns:(not exclude_turns) fork );
+                    ( "model",
+                      J.String
+                        (Option.value fork.Store.model ~default:"") );
+                    ("modelProvider", J.String fork.Store.model_provider);
+                    ("serviceTier", J.Null);
+                    ("disabledPluginIds", J.Array []);
+                    ("cwd", J.String fork.Store.cwd);
+                    ( "runtimeWorkspaceRoots",
+                      J.Array [ J.String fork.Store.cwd ] );
+                    ("instructionSources", J.Array []);
+                    ("approvalPolicy", fork.Store.approval_policy);
+                    ( "approvalsReviewer",
+                      J.String fork.Store.approvals_reviewer );
+                    ("sandbox", fork.Store.sandbox_policy);
+                    ("activePermissionProfile", J.Null);
+                    ("reasoningEffort", J.Null);
+                    ("multiAgentMode", J.String "explicitRequestOnly");
+                  ]))
+          @ ctx.notify "thread/started"
+              (J.Object [ ("thread", thread_json ctx fork) ]))
   | "thread/archive" ->
       with_thread ctx id params (fun thread ->
+          (* materialize before archiving, then move the rollout
+             under archived_sessions/; response precedes the
+             thread/archived notification *)
+          ignore
+            (Store.persist_thread ~codex_home:ctx.codex_home
+               ~cli_version:ctx.cli_version
+               ~originator:
+                 (Option.value ctx.originator ~default:"codex_cli_rs")
+               thread);
           thread.Store.archived <- true;
-          ctx.notify "thread/archived"
-            (J.Object [ ("threadId", J.String thread.Store.id) ])
-          @ empty id)
+          thread.Store.loaded <- false;
+          Store.move_rollout ~codex_home:ctx.codex_home thread
+            ~archived:true;
+          empty id
+          @ ctx.notify "thread/archived"
+              (J.Object [ ("threadId", J.String thread.Store.id) ]))
   | "thread/unarchive" ->
       with_thread ctx id params (fun thread ->
           thread.Store.archived <- false;
-          ctx.notify "thread/unarchived"
-            (J.Object [ ("threadId", J.String thread.Store.id) ])
-          @ ok id (J.Object [ ("thread", thread_json ctx thread) ]))
+          Store.move_rollout ~codex_home:ctx.codex_home thread
+            ~archived:false;
+          (* restored thread is notLoaded until resumed *)
+          ok id (J.Object [ ("thread", thread_json ctx thread) ])
+          @ ctx.notify "thread/unarchived"
+              (J.Object [ ("threadId", J.String thread.Store.id) ]))
   | "thread/delete" ->
       with_thread ctx id params (fun thread ->
           ignore (Store.remove ctx.store thread.Store.id);
-          ctx.notify "thread/deleted"
-            (J.Object [ ("threadId", J.String thread.Store.id) ])
-          @ empty id)
+          empty id
+          @ ctx.notify "thread/deleted"
+              (J.Object [ ("threadId", J.String thread.Store.id) ]))
   | "thread/unsubscribe" ->
       with_thread ctx id params (fun thread ->
           thread.Store.subscribed <- false;
@@ -928,14 +1052,24 @@ let dispatch ctx id wire raw_params =
             (J.Object [ ("count", J.int thread.Store.elicitation_count) ]))
   | "thread/name/set" ->
       with_thread ctx id params (fun thread ->
-          thread.Store.name <- str_field params "name";
-          ctx.notify "thread/name/updated"
-            (J.Object
-               [
-                 ("threadId", J.String thread.Store.id);
-                 ("threadName", J.opt_string thread.Store.name);
-               ])
-          @ empty id)
+          (* normalize_thread_name: trim, empty is invalid *)
+          let name =
+            Option.value (str_field params "name") ~default:""
+            |> String.trim
+          in
+          if name = "" then invalid id "thread name must not be empty"
+          else begin
+            thread.Store.name <- Some name;
+            Store.append_thread_name ~codex_home:ctx.codex_home
+              ~thread_id:thread.Store.id ~thread_name:name;
+            empty id
+            @ ctx.notify "thread/name/updated"
+                (J.Object
+                   [
+                     ("threadId", J.String thread.Store.id);
+                     ("threadName", J.String name);
+                   ])
+          end)
   | "thread/goal/set" ->
       with_thread ctx id params (fun thread ->
           let now = Store.now_seconds () in
@@ -953,14 +1087,14 @@ let dispatch ctx id wire raw_params =
             }
           in
           thread.Store.goal <- Some goal;
-          ctx.notify "thread/goal/updated"
-            (J.Object
-               [
-                 ("threadId", J.String thread.Store.id);
-                 ("goal", Store.goal_json thread.Store.id goal);
-               ])
-          @ ok id
-              (J.Object [ ("goal", Store.goal_json thread.Store.id goal) ]))
+          ok id
+            (J.Object [ ("goal", Store.goal_json thread.Store.id goal) ])
+          @ ctx.notify "thread/goal/updated"
+              (J.Object
+                 [
+                   ("threadId", J.String thread.Store.id);
+                   ("goal", Store.goal_json thread.Store.id goal);
+                 ]))
   | "thread/goal/get" ->
       with_thread ctx id params (fun thread ->
           ok id
@@ -975,9 +1109,9 @@ let dispatch ctx id wire raw_params =
       with_thread ctx id params (fun thread ->
           let cleared = thread.Store.goal <> None in
           thread.Store.goal <- None;
-          ctx.notify "thread/goal/cleared"
-            (J.Object [ ("threadId", J.String thread.Store.id) ])
-          @ ok id (J.Object [ ("cleared", J.Bool cleared) ]))
+          ok id (J.Object [ ("cleared", J.Bool cleared) ])
+          @ ctx.notify "thread/goal/cleared"
+              (J.Object [ ("threadId", J.String thread.Store.id) ]))
   | "thread/queue/add" ->
       with_thread ctx id params (fun thread ->
           let item : Store.queued =
@@ -1024,13 +1158,26 @@ let dispatch ctx id wire raw_params =
           | item :: rest ->
               thread.Store.queue <- rest;
               let turn = Store.start_turn ctx.store thread item.Store.input in
-              ctx.notify "turn/started"
+              ok id
                 (J.Object
                    [
-                     ("threadId", J.String thread.Store.id);
-                     ("turn", Store.turn_json turn);
+                     ( "turn",
+                       Store.turn_json ~view:Store.Not_loaded
+                         ~started_at_override:None turn );
                    ])
-              @ ok id (J.Object [ ("turn", Store.turn_json turn) ]))
+              @ ctx.notify "thread/status/changed"
+                  (J.Object
+                     [
+                       ("threadId", J.String thread.Store.id);
+                       ("status", Store.thread_status_json thread);
+                     ])
+              @ ctx.notify "turn/started"
+                  (J.Object
+                     [
+                       ("threadId", J.String thread.Store.id);
+                       ( "turn",
+                         Store.turn_json ~view:Store.Not_loaded turn );
+                     ]))
   | "thread/metadata/update" ->
       with_thread ctx id params (fun thread ->
           (match J.find "metadata" params with
@@ -1112,50 +1259,158 @@ let dispatch ctx id wire raw_params =
       let archived = bool_field params "archived" = Some true in
       let threads = Store.list_threads ctx.store ~archived in
       let threads, next = page threads (int_field params "limit") in
+      (* backwardsCursor anchors the first row: RFC3339 millis
+         of its recency timestamp offset by 1ms against the sort
+         direction (thread_backwards_cursor_for_sort_key, desc
+         default); readStates carries each row's receipt *)
+      let backwards_cursor =
+        match threads with
+        | [] -> J.Null
+        | first :: _ ->
+            let ms = (first.Store.recency_at * 1000) - 1 in
+            let epoch = ms / 1000 and millis = ms mod 1000 in
+            let y, mo, d, hh, mm, ss = Store.civil_of_epoch epoch in
+            J.String
+              (Printf.sprintf "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ" y
+                 mo d hh mm ss millis)
+      in
       ok id
         (J.Object
            [
-             ("data", J.Array (List.map (thread_json ctx) threads));
+             ( "data",
+               J.Array
+                 (List.map
+                    (Store.thread_json ~cli_version:ctx.cli_version
+                       ~include_turns:false)
+                    threads) );
+             ( "readStates",
+               J.Object
+                 (List.map
+                    (fun thread ->
+                      (thread.Store.id, Store.read_state_json thread))
+                    threads) );
              ("nextCursor", J.opt_string next);
-             ("backwardsCursor", J.Null);
+             ("backwardsCursor", backwards_cursor);
            ])
   | "thread/loaded/list" ->
       let ids =
         Store.list_threads ctx.store ~archived:false
+        |> List.filter (fun t -> t.Store.loaded)
         |> List.map (fun t -> J.String t.Store.id)
       in
       ok id
         (J.Object [ ("data", J.Array ids); ("nextCursor", J.Null) ])
   | "thread/read" ->
-      with_thread ctx id params (fun thread ->
-          ok id
-            (J.Object
-               [
-                 ("thread", thread_json ctx thread);
-                 ("readState", J.Null);
-               ]))
-  | "thread/readState/update" -> empty id
-  | "thread/turns/list" ->
-      with_thread ctx id params (fun thread ->
-          let turns, next =
-            page thread.Store.turns (int_field params "limit")
+      with_thread_missing ctx id params
+        (fun thread_id ->
+          Printf.sprintf "thread not loaded: %s" thread_id)
+        (fun thread ->
+          let include_turns =
+            bool_field params "includeTurns" = Some true
           in
-          ok id
-            (J.Object
-               [
-                 ("data", J.Array (List.map Store.turn_json turns));
-                 ("nextCursor", J.opt_string next);
-                 ("backwardsCursor", J.Null);
-               ]))
-  | "thread/items/list" ->
+          (if include_turns && thread.Store.history_mode = "paginated"
+           then
+             ctx.notify "deprecationNotice"
+               (J.Object
+                  [
+                    ( "summary",
+                      J.String
+                        "Full-history hydration is deprecated for \
+                         paginated threads; omit `includeTurns` or \
+                         set it to `false`, then page with \
+                         `thread/turns/list` and `thread/items/list`." );
+                    ("details", J.Null);
+                  ])
+           else [])
+          @ ok id
+              (J.Object
+                 [
+                   ( "thread",
+                     Store.thread_json ~cli_version:ctx.cli_version
+                       ~include_turns thread );
+                   ("readState", Store.read_state_json thread);
+                 ]))
+  | "thread/readState/update" ->
       with_thread ctx id params (fun thread ->
+          let operation =
+            match J.find "operation" params with
+            | Some op -> J.string_field "type" op
+            | None -> None
+          in
+          (match operation with
+          | Some "read" -> thread.Store.read_first_unread <- None
+          | Some "unread" ->
+              thread.Store.read_first_unread <-
+                Some (J.Object [ ("type", J.String "threadStart") ])
+          | _ -> ());
+          thread.Store.read_revision <- Store.uuid_v7 ();
+          ok id
+            (J.Object [ ("readState", Store.read_state_json thread) ])
+          @ ctx.notify "thread/readState/changed"
+              (J.Object
+                 [
+                   ("threadId", J.String thread.Store.id);
+                   ("readState", Store.read_state_json thread);
+                 ]))
+  | "thread/turns/list" ->
+      with_thread_missing ctx id params
+        (fun thread_id ->
+          Printf.sprintf "no rollout found for thread id %s" thread_id)
+        (fun thread ->
+          let view =
+            match str_field params "itemsView" with
+            | Some "full" -> Store.Full
+            | Some "notLoaded" -> Store.Not_loaded
+            | _ -> Store.Summary
+          in
+          match
+            Store.turns_page thread
+              ~cursor:(str_field params "cursor")
+              ~limit:(int_field params "limit")
+              ~sort_direction:(str_field params "sortDirection")
+          with
+          | Error message -> invalid id message
+          | Ok (turns, next_cursor, backwards_cursor) ->
+              ok id
+                (J.Object
+                   [
+                     ( "data",
+                       J.Array
+                         (List.map (Store.turn_json ~view) turns) );
+                     ("itemsRevision", J.Null);
+                     ("nextCursor", J.opt_string next_cursor);
+                     ( "backwardsCursor",
+                       J.opt_string backwards_cursor );
+                   ]))
+  | "thread/items/list" ->
+      with_thread_missing ctx id params
+        (fun thread_id ->
+          Printf.sprintf "no rollout found for thread id %s" thread_id)
+        (fun thread ->
+          (* ThreadItemEntry { turnId, item, startedAtMs,
+             completedAtMs } *)
           let items =
             List.concat_map
-              (fun (turn : Store.turn) -> turn.Store.items)
+              (fun (turn : Store.turn) ->
+                List.map
+                  (fun item ->
+                    J.Object
+                      [
+                        ("turnId", J.String turn.Store.id);
+                        ("item", item);
+                        ("startedAtMs", J.Null);
+                        ("completedAtMs", J.Null);
+                      ])
+                  turn.Store.items)
               thread.Store.turns
           in
           ok id
-            (J.Object [ ("data", J.Array items); ("nextCursor", J.Null) ]))
+            (J.Object
+               [
+                 ("data", J.Array items);
+                 ("nextCursor", J.Null);
+                 ("backwardsCursor", J.Null);
+               ]))
   | "thread/items/read" ->
       with_thread ctx id params (fun _ ->
           ok id (J.Object [ ("items", J.Array []) ]))
@@ -1184,12 +1439,36 @@ let dispatch ctx id wire raw_params =
                    in
                    contains 0))
       in
+      (* ThreadSearchResult { thread, snippet } rows *)
       ok id
         (J.Object
            [
-             ("data", J.Array (List.map (thread_json ctx) matches));
+             ( "data",
+               J.Array
+                 (List.map
+                    (fun thread ->
+                      J.Object
+                        [
+                          ( "thread",
+                            Store.thread_json
+                              ~cli_version:ctx.cli_version
+                              ~include_turns:false thread );
+                          ("snippet", J.String thread.Store.preview);
+                        ])
+                    matches) );
              ("nextCursor", J.Null);
-             ("backwardsCursor", J.Null);
+             ( "backwardsCursor",
+               match matches with
+               | [] -> J.Null
+               | first :: _ ->
+                   let ms = (first.Store.recency_at * 1000) - 1 in
+                   let y, mo, d, hh, mm, ss =
+                     Store.civil_of_epoch (ms / 1000)
+                   in
+                   J.String
+                     (Printf.sprintf
+                        "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ" y mo d
+                        hh mm ss (ms mod 1000)) );
            ])
   | "thread/search/cancel" | "thread/search/stream/cancel" -> empty id
   | "thread/searchOccurrences" ->
@@ -1429,7 +1708,32 @@ let dispatch ctx id wire raw_params =
       | _ -> ());
       empty id
   | "skills/config/write" -> empty id
-  | "hooks/list" -> ok id (J.Object [ ("data", J.Array []) ])
+  | "hooks/list" ->
+      (* one entry per requested cwd (hooks_processor list) *)
+      let cwds =
+        match J.find "cwds" params with
+        | Some (J.Array items) ->
+            List.filter_map
+              (function J.String s -> Some s | _ -> None)
+              items
+        | _ -> [ ctx.cwd ]
+      in
+      ok id
+        (J.Object
+           [
+             ( "data",
+               J.Array
+                 (List.map
+                    (fun cwd ->
+                      J.Object
+                        [
+                          ("cwd", J.String cwd);
+                          ("hooks", J.Array []);
+                          ("warnings", J.Array []);
+                          ("errors", J.Array []);
+                        ])
+                    cwds) );
+           ])
   | "plugin/list" ->
       ok id
         (J.Object
@@ -1481,6 +1785,7 @@ let dispatch ctx id wire raw_params =
                         [
                           ("id", J.String profile_id);
                           ("description", J.Null);
+                          ("allowed", J.Bool true);
                         ])
                     [ ":read-only"; ":workspace"; ":danger-full-access" ]) );
              ("nextCursor", J.Null);
@@ -1508,12 +1813,13 @@ let dispatch ctx id wire raw_params =
              ("canChangeDefault", J.Bool false);
            ])
   | "modelProvider/capabilities/read" ->
+      (* ProviderCapabilities::default: image_generation and
+         web_search both true (model-provider capabilities.rs) *)
       ok id
         (J.Object
            [
-             ("namespaceTools", J.Bool false);
-             ("imageGeneration", J.Bool false);
-             ("webSearch", J.Bool false);
+             ("imageGeneration", J.Bool true);
+             ("webSearch", J.Bool true);
            ])
   | "modelProvider/config/write" | "modelProvider/default/set" -> empty id
   (* --- config writes (in-memory overlay; config track owns files) --- *)
@@ -1552,7 +1858,7 @@ let dispatch ctx id wire raw_params =
       ok id
         (J.Object
            [
-             ("supportsIndependentSpeedModes", J.Null);
+             ("supportsIndependentSpeedModes", J.Bool true);
              ("requirements", J.Null);
            ])
   | "config/mcpServer/reload" ->
@@ -1721,12 +2027,16 @@ let dispatch ctx id wire raw_params =
              ("gauges", J.Array []);
            ])
   | "account/read" ->
+      (* requires_openai_auth comes from the active provider:
+         built-in openai true, custom providers default false
+         (model-provider-info) *)
       ok id
         (J.Object
            [
              ("account", J.Null);
              ("userId", J.Null);
-             ("requiresOpenaiAuth", J.Bool true);
+             ( "requiresOpenaiAuth",
+               J.Bool (ctx.default_model_provider = "openai") );
              ("workspaceRouting", J.Null);
            ])
   | "account/logout" -> empty id
@@ -1736,7 +2046,8 @@ let dispatch ctx id wire raw_params =
            [
              ("authMethod", J.Null);
              ("authToken", J.Null);
-             ("requiresOpenaiAuth", J.Bool true);
+             ( "requiresOpenaiAuth",
+               J.Bool (ctx.default_model_provider = "openai") );
            ])
   | "getConversationSummary" -> (
       match str_field params "threadId" with
@@ -1849,17 +2160,26 @@ let dispatch ctx id wire raw_params =
               let turn =
                 Store.start_turn ctx.store thread target_json
               in
-              ctx.notify "turn/started"
+              ok id
                 (J.Object
                    [
-                     ("threadId", J.String thread.Store.id);
-                     ("turn", Store.turn_json turn);
+                     ( "turn",
+                       Store.turn_json ~view:Store.Not_loaded
+                         ~started_at_override:None turn );
+                     ("reviewThreadId", J.String thread.Store.id);
                    ])
-              @ ok id
+              @ ctx.notify "thread/status/changed"
                   (J.Object
                      [
-                       ("turn", Store.turn_json turn);
-                       ("reviewThreadId", J.String thread.Store.id);
+                       ("threadId", J.String thread.Store.id);
+                       ("status", Store.thread_status_json thread);
+                     ])
+              @ ctx.notify "turn/started"
+                  (J.Object
+                     [
+                       ("threadId", J.String thread.Store.id);
+                       ( "turn",
+                         Store.turn_json ~view:Store.Not_loaded turn );
                      ]))
   | "thread/realtime/listVoices" ->
       (* turn_processor.rs thread_realtime_list_voices:

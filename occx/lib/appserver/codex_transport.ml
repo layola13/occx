@@ -563,6 +563,22 @@ let run_websocket handler ip port : (unit, string) result =
     Unix.setsockopt sock Unix.SO_REUSEADDR true;
     Unix.bind sock addr;
     Unix.listen sock 16;
+    (* print_websocket_startup_banner (transport/websocket.rs):
+       plain text when stderr is not a tty (owo-colors
+       if_supports_color) *)
+    let bound_port =
+      match Unix.getsockname sock with
+      | Unix.ADDR_INET (_, p) -> p
+      | _ -> port
+    in
+    Printf.eprintf "codex app-server (WebSockets)\n";
+    Printf.eprintf "  listening on: ws://%s:%d\n" ip bound_port;
+    Printf.eprintf "  readyz: http://%s:%d/readyz\n" ip bound_port;
+    Printf.eprintf "  healthz: http://%s:%d/healthz\n" ip bound_port;
+    Printf.eprintf
+      "  note: binds localhost only (use SSH port-forwarding for \
+       remote access)\n";
+    flush stderr;
     let rec accept_loop () =
       let client, _ = Unix.accept sock in
       let ic = Unix.in_channel_of_descr client in

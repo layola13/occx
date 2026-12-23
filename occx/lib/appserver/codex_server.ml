@@ -75,7 +75,7 @@ let default_config =
     model_catalog = [];
     approval_policy = "on-request";
     approvals_reviewer = "user";
-    sandbox_policy = J.Object [ ("type", J.String "workspace-write") ];
+    sandbox_policy = Store.default_sandbox_policy;
   }
 
 type thread_state = Store.thread
@@ -87,6 +87,7 @@ type session = {
   store : Store.store;
   mutable processors : Processors.context option;
   pending_server_responses : (string, (J.t, R.error) result) Hashtbl.t;
+  mutable remote_status_sent : bool;
   mutable next_server_request_id : int;
   mutable mcp_registry : Codex_mcp_client.registry;
 }
@@ -99,6 +100,7 @@ let create_session config =
     store = Store.create ();
     processors = None;
     pending_server_responses = Hashtbl.create 16;
+    remote_status_sent = false;
     next_server_request_id = 0;
     mcp_registry = Codex_mcp_client.create_registry [];
   }
@@ -155,6 +157,136 @@ let server_notification session wire params =
    verbatim from initialize_processor.rs. *)
 let valid_header_value = Dispatch_semantics.valid_header_value
 
+(* get_codex_user_agent (login/src/auth/default_client.rs):
+   "{originator}/{version} ({os} {os_version}; {arch}) {term}"
+   + " ({client_name}; {client_version})" suffix, originator =
+   clientInfo.name for originating clients.  OS from
+   /etc/os-release (os_info crate: NAME + VERSION_ID normalized
+   to x.y.z), arch from uname -m, term from TERM_PROGRAM[/_VERSION]
+   else TERM (terminal-detection user_agent_token). *)
+let os_release_field key =
+  match open_in "/etc/os-release" with
+  | exception Sys_error _ -> None
+  | ic ->
+      let found = ref None in
+      (try
+         while !found = None do
+           let line = input_line ic in
+           match String.index_opt line '=' with
+           | Some i when String.sub line 0 i = key ->
+               let value =
+                 String.sub line (i + 1) (String.length line - i - 1)
+               in
+               let value =
+                 if
+                   String.length value >= 2
+                   && value.[0] = '"'
+                   && value.[String.length value - 1] = '"'
+                 then String.sub value 1 (String.length value - 2)
+                 else value
+               in
+               found := Some value
+           | _ -> ()
+         done
+       with End_of_file -> ());
+      close_in ic;
+      !found
+
+let normalize_os_version version =
+  let parts =
+    String.split_on_char '.' version
+    |> List.map (fun part ->
+           match int_of_string_opt part with
+           | Some n -> string_of_int n
+           | None -> part)
+  in
+  let parts =
+    match parts with
+    | [ a ] -> [ a; "0"; "0" ]
+    | [ a; b ] -> [ a; b; "0" ]
+    | a :: b :: c :: _ -> [ a; b; c ]
+    | [] -> [ "0"; "0"; "0" ]
+  in
+  String.concat "." parts
+
+let machine_arch () =
+  match
+    Unix.open_process_args_in "uname" [| "uname"; "-m" |]
+  with
+  | exception Unix.Unix_error _ -> "unknown"
+  | ic ->
+      let arch =
+        match input_line ic with
+        | line -> String.trim line
+        | exception End_of_file -> "unknown"
+      in
+      ignore (Unix.close_process_in ic);
+      if arch = "" then "unknown" else arch
+
+let terminal_token () =
+  match Sys.getenv_opt "TERM_PROGRAM" with
+  | Some program when program <> "" -> (
+      match Sys.getenv_opt "TERM_PROGRAM_VERSION" with
+      | Some version when version <> "" -> program ^ "/" ^ version
+      | _ -> program)
+  | _ -> (
+      match Sys.getenv_opt "TERM" with
+      | Some term when term <> "" -> term
+      | _ -> "unknown")
+
+let codex_user_agent session (parsed : P.initialize_params) =
+  if session.config.user_agent <> default_config.user_agent then
+    session.config.user_agent
+  else
+    let os_name =
+      Option.value (os_release_field "NAME") ~default:"Linux"
+    in
+    let os_version =
+      normalize_os_version
+        (Option.value (os_release_field "VERSION_ID") ~default:"0")
+    in
+    Printf.sprintf "%s/%s (%s %s; %s) %s (%s; %s)"
+      parsed.P.client_info.P.name session.config.cli_version os_name
+      os_version (machine_arch ()) (terminal_token ())
+      parsed.P.client_info.P.name parsed.P.client_info.P.version
+
+(* RemoteControlStatusChangedNotification queued by
+   finish_json_initialize after the initialized notification:
+   status disabled until remote control enrolls, serverName is
+   the hostname, installationId persists in
+   CODEX_HOME/installation_id (uuid, created on first use). *)
+let installation_id codex_home =
+  let path = Filename.concat codex_home "installation_id" in
+  match open_in path with
+  | ic ->
+      let id =
+        match input_line ic with
+        | line -> String.trim line
+        | exception End_of_file -> ""
+      in
+      close_in ic;
+      if id <> "" then id else Store.uuid_v7 ()
+  | exception Sys_error _ ->
+      let id = Store.uuid_v7 () in
+      (try
+         Store.mkdir_p_rollout codex_home;
+         let oc = open_out path in
+         output_string oc id;
+         output_char oc '\n';
+         close_out oc
+       with Sys_error _ -> ());
+      id
+
+let remote_control_status_notification session =
+  J.Object
+    [
+      ("status", J.String "disabled");
+      ("serverName", J.String (Unix.gethostname ()));
+      ( "installationId",
+        J.String (installation_id session.config.codex_home) );
+      ("environmentId", J.Null);
+    ]
+
 let handle_initialize session id params =
   (* deserialize first (message_processor), then Already, then
      clientInfo.name header validation (initialize_processor) *)
@@ -179,7 +311,7 @@ let handle_initialize session id params =
             session.initialized <- Some parsed;
             let response : P.initialize_response =
               {
-                user_agent = session.config.user_agent;
+                user_agent = codex_user_agent session parsed;
                 codex_home = session.config.codex_home;
                 platform_family = "unix";
                 platform_os = "linux";
@@ -201,7 +333,12 @@ let thread_json session (thread : thread_state) =
    default fields skipped), multiAgentMode "explicitRequestOnly"
    (MultiAgentMode default).  Values must come from resolved
    config (OCCX-006/023), not constants. *)
+(* ThreadStartResponse / ThreadResumeResponse shared tail, in
+   declaration order.  Values come from the thread's resolved
+   settings (thread/start overrides over session config), the
+   config_snapshot upstream. *)
 let thread_response_tail session (thread : thread_state) =
+  ignore session;
   [
     ("model", J.String (Option.value thread.Store.model ~default:""));
     ("modelProvider", J.String thread.Store.model_provider);
@@ -210,61 +347,127 @@ let thread_response_tail session (thread : thread_state) =
     ("cwd", J.String thread.Store.cwd);
     ("runtimeWorkspaceRoots", J.Array [ J.String thread.Store.cwd ]);
     ("instructionSources", J.Array []);
-    ("approvalPolicy", J.String session.config.approval_policy);
-    ("approvalsReviewer", J.String session.config.approvals_reviewer);
-    ("sandbox", session.config.sandbox_policy);
+    ("approvalPolicy", thread.Store.approval_policy);
+    ("approvalsReviewer", J.String thread.Store.approvals_reviewer);
+    ("sandbox", thread.Store.sandbox_policy);
     ("activePermissionProfile", J.Null);
     ("reasoningEffort", J.Null);
   ]
-  |> fun fields -> fields
+
+let originator_of_session session =
+  match session.initialized with
+  | Some parsed -> Some parsed.P.client_info.P.name
+  | None -> None
 
 let handle_thread_start session id params =
   let p = P.thread_start_params_of_json params in
-  let thread =
-    Store.create_thread session.store
-      ~model:
-        (match p.P.model with
-        | Some _ as m -> m
-        | None -> session.config.default_model)
-      ~model_provider:
-        (Option.value p.P.model_provider
-           ~default:session.config.default_model_provider)
-      ~cwd:(Option.value p.P.cwd ~default:session.config.cwd)
-      ~ephemeral:(Option.value p.P.ephemeral ~default:false)
-      ()
-  in
-  let result =
-    J.Object
-      ([
-         ("isolatedDynamicTools", J.Bool false);
-         ("thread", thread_json session thread);
-       ]
-      @ thread_response_tail session thread
-      @ [ ("multiAgentMode", J.String "explicitRequestOnly") ])
-  in
-  server_notification session "thread/started"
-    (J.Object [ ("thread", thread_json session thread) ])
-  @ [ respond id result ]
+  let raw = match params with Some json -> json | None -> J.Object [] in
+  (* sandbox + permissions conflict, verbatim (thread_start_inner) *)
+  if
+    J.find "sandbox" raw <> None
+    && J.find "permissions" raw <> None
+    && J.find "sandbox" raw <> Some J.Null
+    && J.find "permissions" raw <> Some J.Null
+  then
+    [
+      respond_error id
+        (R.invalid_request "`permissions` cannot be combined with `sandbox`");
+    ]
+  else
+    let approval_policy =
+      match J.find "approvalPolicy" raw with
+      | Some (J.String _ as policy) -> policy
+      | Some (J.Object _ as policy) -> policy
+      | _ -> J.String session.config.approval_policy
+    in
+    let approvals_reviewer =
+      Option.value (J.string_field "approvalsReviewer" raw)
+        ~default:session.config.approvals_reviewer
+    in
+    let sandbox_policy =
+      match J.string_field "sandbox" raw with
+      | Some mode -> Store.sandbox_policy_of_mode mode
+      | None -> session.config.sandbox_policy
+    in
+    let thread =
+      Store.create_thread session.store
+        ~model:
+          (match p.P.model with
+          | Some _ as m -> m
+          | None -> session.config.default_model)
+        ~model_provider:
+          (Option.value p.P.model_provider
+             ~default:session.config.default_model_provider)
+        ~cwd:(Option.value p.P.cwd ~default:session.config.cwd)
+        ~ephemeral:(Option.value p.P.ephemeral ~default:false)
+        ~approval_policy ~approvals_reviewer ~sandbox_policy
+        ?history_mode:(J.string_field "historyMode" raw)
+        ?originator:(originator_of_session session)
+        ()
+    in
+    thread.Store.rollout_path <-
+      Store.rollout_path_for ~codex_home:session.config.codex_home
+        thread;
+    let result =
+      J.Object
+        ([ ("thread", thread_json session thread) ]
+        @ thread_response_tail session thread
+        @ [ ("multiAgentMode", J.String "explicitRequestOnly") ])
+    in
+    (* send_response before ThreadStarted (thread_start_task) *)
+    [ respond id result ]
+    @ server_notification session "thread/started"
+        (J.Object [ ("thread", thread_json session thread) ])
 
 let handle_thread_resume session id params =
   match P.thread_resume_params_of_json params with
   | Error err ->
       [ respond_error id (R.invalid_request ("Invalid request: " ^ err)) ]
   | Ok p -> (
-      match Store.find session.store p.P.thread_id with
+      let loaded =
+        match Store.find session.store p.P.thread_id with
+        | Some _ as found -> found
+        | None -> (
+            (* resume from rollout storage (thread_processor
+               read_stored_thread_for_resume) *)
+            match
+              Store.find_rollout_path
+                ~codex_home:session.config.codex_home p.P.thread_id
+            with
+            | None -> None
+            | Some path -> (
+                match Store.read_rollout_lines path with
+                | Error _ -> None
+                | Ok (lines, _skipped) -> (
+                    match Store.thread_of_rollout_lines lines with
+                    | Error _ -> None
+                    | Ok thread ->
+                        thread.Store.rollout_path <- Some path;
+                        thread.Store.name <-
+                          Store.find_thread_name
+                            ~codex_home:session.config.codex_home
+                            thread.Store.id;
+                        Some (Store.add_thread session.store thread))))
+      in
+      match loaded with
       | None ->
-          (* upstream loads from rollout storage;
-          codex_thread_store.thread_of_rollout_lines reconstructs
-             (thread_processor.rs); in-memory miss only. *)
           [
             respond_error id
               (R.invalid_request
-                 (Printf.sprintf "thread not found: %s" p.P.thread_id));
+                 (Printf.sprintf "no rollout found for thread id %s"
+                    p.P.thread_id));
           ]
       | Some thread ->
+          thread.Store.loaded <- true;
+          let include_turns = not p.P.exclude_turns in
           let result =
             J.Object
-              ([ ("thread", thread_json session thread) ]
+              ([
+                 ( "thread",
+                   Store.thread_json
+                     ~cli_version:session.config.cli_version
+                     ~include_turns thread );
+               ]
               @ thread_response_tail session thread
               @ [
                   ("collaborationMode", J.Null);
@@ -275,24 +478,65 @@ let handle_thread_resume session id params =
                   ("itemsRevision", J.Null);
                 ])
           in
-          [ respond id result ])
+          (* paginated full-history hydration deprecation notice
+             precedes the response (thread_resume) *)
+          (if include_turns && thread.Store.history_mode = "paginated"
+           then
+             server_notification session "deprecationNotice"
+               (J.Object
+                  [
+                    ( "summary",
+                      J.String
+                        "Full-history hydration is deprecated for \
+                         paginated threads; use `excludeTurns: true`, \
+                         then page with `thread/turns/list` and \
+                         `thread/items/list`." );
+                    ("details", J.Null);
+                  ])
+           else [])
+          @ [ respond id result ])
 
-(* turn/start (depth pass, real core path): creates the turn,
-   emits turn/started, the userMessage item (item/started +
-   item/completed, v2/item.rs UserMessage { id, clientId,
-   content }), the response, then runs the core hook
-   synchronously (integrator wires codex_turn provider+tools;
-   see run_entry / COVERAGE.md wiring).  Hook result mapping:
-   notifications -> server notifications in order; items ->
-   item/started+item/completed each, appended to turn.items;
-   final_text -> agentMessage item/started ->
-   item/agentMessage/delta -> item/completed -> turn/completed
-   (completed); error -> "error" notification
-   (ErrorNotification { error: TurnError { message,
-   codexErrorInfo, additionalDetails }, willRetry, threadId,
-   turnId }) + turn/completed (failed).  All-empty hook result
-   (no core wired) leaves the turn inProgress for
-   turn/steer|interrupt. *)
+(* Item lifecycle notifications (v2/item.rs
+   ItemStarted/CompletedNotification { item, threadId, turnId,
+   startedAtMs/completedAtMs }). *)
+let now_ms () = Int64.of_float (Unix.gettimeofday () *. 1000.0)
+
+let item_event session thread_id turn_id wire item =
+  let stamp_field =
+    if wire = "item/started" then "startedAtMs" else "completedAtMs"
+  in
+  server_notification session wire
+    (J.Object
+       [
+         ("item", item);
+         ("threadId", J.String thread_id);
+         ("turnId", J.String turn_id);
+         (stamp_field, J.Number (Int64.to_string (now_ms ())));
+       ])
+
+let thread_status_changed session thread =
+  server_notification session "thread/status/changed"
+    (J.Object
+       [
+         ("threadId", J.String thread.Store.id);
+         ("status", Store.thread_status_json thread);
+       ])
+
+(* turn/start upstream order (turn_processor submission +
+   bespoke_event_handling fan-out): response first (turn
+   notLoaded, items [], startedAt null), then
+   thread/status/changed active, turn/started (notLoaded,
+   startedAt set), userMessage item/started+completed, hook
+   notifications, hook items, agentMessage item/started (text
+   "") -> item/agentMessage/delta chunks -> item/completed,
+   trailing notifications (tokenUsage/rateLimits),
+   thread/status/changed idle, turn/completed (summary view,
+   last agent item only).  Error: "error" notification then
+   status idle + turn/completed (failed).  All-empty hook
+   result (no core wired) leaves the turn inProgress after
+   turn/started + user item, for turn/steer|interrupt.
+   The finished turn is persisted to rollout and marked unread
+   before turn/completed is emitted. *)
 let handle_turn_start session id params =
   match P.turn_start_params_of_json params with
   | Error err ->
@@ -303,7 +547,7 @@ let handle_turn_start session id params =
           [
             respond_error id
               (R.invalid_request
-                 (Printf.sprintf "thread not found: %s" p.P.thread_id));
+                 (Printf.sprintf "thread not loaded: %s" p.P.thread_id));
           ]
       | Some thread ->
           let input_json =
@@ -316,38 +560,52 @@ let handle_turn_start session id params =
           in
           if thread.Store.preview = "" then
             thread.Store.preview <- Store.preview_of_input input_json;
-          let turn = Store.start_turn session.store thread input_json in
-          let item_event wire item =
-            server_notification session wire
-              (J.Object
-                 [
-                   ("threadId", J.String p.P.thread_id);
-                   ("turnId", J.String turn.Store.id);
-                   ("item", item);
-                 ])
+          let client_turn_id =
+            match params with
+            | Some json -> J.string_field "clientUserMessageId" json
+            | None -> None
+          in
+          let root_turn_id =
+            match params with
+            | Some json -> J.string_field "rootTurnId" json
+            | None -> None
+          in
+          let turn =
+            Store.start_turn session.store thread ?client_turn_id
+              ?root_turn_id input_json
           in
           let user_item =
             J.Object
               [
                 ("type", J.String "userMessage");
                 ("id", J.String (fresh_id session "item"));
-                ("clientId", J.Null);
+                ("clientId", J.opt_string client_turn_id);
                 ("content", input_json);
               ]
           in
           turn.Store.items <- turn.Store.items @ [ user_item ];
-          let started =
-            server_notification session "turn/started"
+          let response =
+            respond id
               (J.Object
                  [
-                   ("threadId", J.String p.P.thread_id);
-                   ("turn", Store.turn_json turn);
+                   ( "turn",
+                     Store.turn_json ~view:Store.Not_loaded
+                       ~started_at_override:None turn );
                  ])
-            @ item_event "item/started" user_item
-            @ item_event "item/completed" user_item
           in
-          let response =
-            respond id (J.Object [ ("turn", Store.turn_json turn) ])
+          let started =
+            thread_status_changed session thread
+            @ server_notification session "turn/started"
+                (J.Object
+                   [
+                     ("threadId", J.String p.P.thread_id);
+                     ( "turn",
+                       Store.turn_json ~view:Store.Not_loaded turn );
+                   ])
+            @ item_event session p.P.thread_id turn.Store.id
+                "item/started" user_item
+            @ item_event session p.P.thread_id turn.Store.id
+                "item/completed" user_item
           in
           let result =
             try session.store.Store.core.Store.run_turn thread turn
@@ -363,17 +621,28 @@ let handle_turn_start session id params =
             List.concat_map
               (fun item ->
                 turn.Store.items <- turn.Store.items @ [ item ];
-                item_event "item/started" item
-                @ item_event "item/completed" item)
+                item_event session p.P.thread_id turn.Store.id
+                  "item/started" item
+                @ item_event session p.P.thread_id turn.Store.id
+                    "item/completed" item)
               result.Store.items
           in
-          let turn_completed () =
-            server_notification session "turn/completed"
-              (J.Object
-                 [
-                   ("threadId", J.String p.P.thread_id);
-                   ("turn", Store.turn_json turn);
-                 ])
+          let trailing_messages =
+            List.concat_map
+              (fun (wire, payload) ->
+                server_notification session wire payload)
+              result.Store.trailing_notifications
+          in
+          let finish_and_persist () =
+            ignore
+              (Store.persist_thread
+                 ~codex_home:session.config.codex_home
+                 ~cli_version:session.config.cli_version
+                 ~originator:
+                   (Option.value (originator_of_session session)
+                      ~default:"codex_cli_rs")
+                 thread);
+            Store.mark_unread_turn thread turn.Store.id
           in
           let completion =
             match (result.Store.error, result.Store.final_text) with
@@ -388,6 +657,7 @@ let handle_turn_start session id params =
                 in
                 turn.Store.error <- Some turn_error;
                 Store.finish_turn thread turn Store.Failed;
+                finish_and_persist ();
                 server_notification session "error"
                   (J.Object
                      [
@@ -396,34 +666,71 @@ let handle_turn_start session id params =
                        ("threadId", J.String p.P.thread_id);
                        ("turnId", J.String turn.Store.id);
                      ])
-                @ turn_completed ()
-            | None, Some text ->
-                let item_id = fresh_id session "item" in
-                let item =
-                  J.Object
-                    [
-                      ("type", J.String "agentMessage");
-                      ("id", J.String item_id);
-                      ("text", J.String text);
-                      ("phase", J.Null);
-                      ("memoryCitation", J.Null);
-                    ]
-                in
-                turn.Store.items <- turn.Store.items @ [ item ];
-                Store.finish_turn thread turn Store.Completed;
-                item_event "item/started" item
-                @ server_notification session "item/agentMessage/delta"
+                @ trailing_messages
+                @ thread_status_changed session thread
+                @ server_notification session "turn/completed"
                     (J.Object
                        [
                          ("threadId", J.String p.P.thread_id);
-                         ("turnId", J.String turn.Store.id);
-                         ("itemId", J.String item_id);
-                         ("delta", J.String text);
+                         ("turn", Store.turn_completed_json turn);
                        ])
-                @ item_event "item/completed" item @ turn_completed ()
+            | None, Some text ->
+                let item =
+                  match result.Store.final_item with
+                  | Some item -> item
+                  | None ->
+                      Codex_appserver_core_turn_adapter
+                      .agent_message_item
+                        ~id:(fresh_id session "item") ~text ~phase:None
+                in
+                let item_id =
+                  Option.value (J.string_field "id" item) ~default:""
+                in
+                let started_item =
+                  match item with
+                  | J.Object fields ->
+                      J.Object
+                        (List.map
+                           (fun (k, v) ->
+                             if k = "text" then (k, J.String "")
+                             else (k, v))
+                           fields)
+                  | other -> other
+                in
+                turn.Store.items <- turn.Store.items @ [ item ];
+                Store.finish_turn thread turn Store.Completed;
+                finish_and_persist ();
+                let deltas =
+                  if result.Store.deltas = [] then [ text ]
+                  else result.Store.deltas
+                in
+                item_event session p.P.thread_id turn.Store.id
+                  "item/started" started_item
+                @ List.concat_map
+                    (fun delta ->
+                      server_notification session
+                        "item/agentMessage/delta"
+                        (J.Object
+                           [
+                             ("threadId", J.String p.P.thread_id);
+                             ("turnId", J.String turn.Store.id);
+                             ("itemId", J.String item_id);
+                             ("delta", J.String delta);
+                           ]))
+                    deltas
+                @ item_event session p.P.thread_id turn.Store.id
+                    "item/completed" item
+                @ trailing_messages
+                @ thread_status_changed session thread
+                @ server_notification session "turn/completed"
+                    (J.Object
+                       [
+                         ("threadId", J.String p.P.thread_id);
+                         ("turn", Store.turn_completed_json turn);
+                       ])
             | None, None -> []
           in
-          started @ [ response ] @ hook_messages @ item_messages
+          [ response ] @ started @ hook_messages @ item_messages
           @ completion)
 
 let handle_turn_steer session id params =
@@ -432,11 +739,54 @@ let handle_turn_steer session id params =
       [ respond_error id (R.invalid_request ("Invalid request: " ^ err)) ]
   | Ok p -> (
       match Store.find session.store p.P.thread_id with
-      | Some thread
-        when thread.Store.active_turn_id = Some p.P.expected_turn_id ->
-          [ respond id (J.Object [ ("turnId", J.String p.P.expected_turn_id) ]) ]
-      | _ ->
-          [ respond_error id (R.invalid_request "no active turn to steer") ])
+      | Some thread -> (
+          match thread.Store.active_turn_id with
+          | Some active when active = p.P.expected_turn_id ->
+              let input_json =
+                match params with
+                | Some json -> (
+                    match J.find "input" json with
+                    | Some input -> input
+                    | None -> J.Array [])
+                | None -> J.Array []
+              in
+              let user_item =
+                J.Object
+                  [
+                    ("type", J.String "userMessage");
+                    ("id", J.String (fresh_id session "item"));
+                    ("clientId", J.Null);
+                    ("content", input_json);
+                  ]
+              in
+              (match Store.find_turn thread active with
+              | Some turn ->
+                  turn.Store.items <- turn.Store.items @ [ user_item ]
+              | None -> ());
+              [ respond id (J.Object [ ("turnId", J.String active) ]) ]
+              @ item_event session p.P.thread_id active "item/started"
+                  user_item
+              @ item_event session p.P.thread_id active
+                  "item/completed" user_item
+          | Some active ->
+              [
+                respond_error id
+                  (R.invalid_request
+                     (Printf.sprintf
+                        "expected active turn id `%s` but found `%s`"
+                        p.P.expected_turn_id active));
+              ]
+          | None ->
+              [
+                respond_error id
+                  (R.invalid_request "no active turn to steer");
+              ])
+      | None ->
+          [
+            respond_error id
+              (R.invalid_request
+                 (Printf.sprintf "thread not loaded: %s" p.P.thread_id));
+          ])
 
 let handle_turn_interrupt session id params =
   match P.turn_interrupt_params_of_json params with
@@ -444,66 +794,181 @@ let handle_turn_interrupt session id params =
       [ respond_error id (R.invalid_request ("Invalid request: " ^ err)) ]
   | Ok p -> (
       match Store.find session.store p.P.thread_id with
-      | Some thread when thread.Store.active_turn_id = Some p.P.turn_id -> (
-          match Store.find_turn thread p.P.turn_id with
-          | Some turn ->
-              Store.finish_turn thread turn Store.Interrupted;
-              server_notification session "turn/completed"
-                (J.Object
-                   [
-                     ("threadId", J.String p.P.thread_id);
-                     ("turn", Store.turn_json turn);
-                   ])
-              @ [ respond id (J.Object []) ]
+      | Some thread -> (
+          match thread.Store.active_turn_id with
+          | Some active when active <> p.P.turn_id && p.P.turn_id <> "" ->
+              [
+                respond_error id
+                  (R.invalid_request
+                     (Printf.sprintf
+                        "expected active turn id %s but found %s"
+                        p.P.turn_id active));
+              ]
+          | Some active -> (
+              match Store.find_turn thread active with
+              | Some turn ->
+                  Store.finish_turn thread turn Store.Interrupted;
+                  ignore
+                    (Store.persist_thread
+                       ~codex_home:session.config.codex_home
+                       ~cli_version:session.config.cli_version
+                       ~originator:
+                         (Option.value
+                            (originator_of_session session)
+                            ~default:"codex_cli_rs")
+                       thread);
+                  (* interrupt reply precedes the TurnAborted
+                     fan-out: status idle, then turn/completed *)
+                  [ respond id (J.Object []) ]
+                  @ thread_status_changed session thread
+                  @ server_notification session "turn/completed"
+                      (J.Object
+                         [
+                           ("threadId", J.String p.P.thread_id);
+                           ("turn", Store.turn_completed_json turn);
+                         ])
+              | None ->
+                  [
+                    respond_error id
+                      (R.invalid_request "no active turn to interrupt");
+                  ])
           | None ->
-              [ respond_error id (R.invalid_request "no active turn to interrupt") ])
-      | _ ->
-          [ respond_error id (R.invalid_request "no active turn to interrupt") ])
+              if p.P.turn_id = "" then
+                (* startup interrupt: acknowledged on submission *)
+                [ respond id (J.Object []) ]
+              else
+                [
+                  respond_error id
+                    (R.invalid_request "no active turn to interrupt");
+                ])
+      | None ->
+          [
+            respond_error id
+              (R.invalid_request
+                 (Printf.sprintf "thread not loaded: %s" p.P.thread_id));
+          ])
 
 let handle_model_list session id params =
-  let _p = P.model_list_params_of_json params in
+  let p = P.model_list_params_of_json params in
   (* Model catalog entries are integrator-supplied
      (config.model_catalog, v2/model.rs Model JSON from the
-     provider track's models.json); pagination cursor is not
-     honoured yet (single page, nextCursor null). *)
-  [
-    respond id
-      (J.Object
-         [
-           ("data", J.Array session.config.model_catalog);
-           ("nextCursor", J.Null);
-         ]);
-  ]
+     provider track's models.json).  Pagination algebra
+     transcribed from catalog_processor list_models: cursor is
+     a decimal start offset, limit defaults to total (min 1),
+     includeHidden filters hidden models. *)
+  let models =
+    if p.P.include_hidden = Some true then session.config.model_catalog
+    else
+      List.filter
+        (fun model -> J.bool_field "hidden" model <> Some true)
+        session.config.model_catalog
+  in
+  let total = List.length models in
+  if total = 0 then
+    [
+      respond id
+        (J.Object [ ("data", J.Array []); ("nextCursor", J.Null) ]);
+    ]
+  else
+    let effective_limit =
+      min total (max 1 (Option.value p.P.limit ~default:total))
+    in
+    let start =
+      match p.P.cursor with
+      | None -> Ok 0
+      | Some cursor -> (
+          match int_of_string_opt cursor with
+          | Some n when n >= 0 -> Ok n
+          | _ ->
+              Error
+                (Printf.sprintf "invalid cursor: %s" cursor))
+    in
+    match start with
+    | Error message ->
+        [ respond_error id (R.invalid_request message) ]
+    | Ok start ->
+        if start > total then
+          [
+            respond_error id
+              (R.invalid_request
+                 (Printf.sprintf
+                    "cursor %d exceeds total models %d" start total));
+          ]
+        else
+          let end_ = min total (start + effective_limit) in
+          let items =
+            models
+            |> List.filteri (fun i _ -> i >= start && i < end_)
+          in
+          [
+            respond id
+              (J.Object
+                 [
+                   ("data", J.Array items);
+                   ( "nextCursor",
+                     if end_ < total then J.String (string_of_int end_)
+                     else J.Null );
+                 ]);
+          ]
 
 let handle_config_read session id params =
   let p = P.config_read_params_of_json params in
-  (* ConfigReadResponse { config, origins, layers }: every
-     Config field null (v2/config.rs) overlaid with the
+  (* ConfigReadResponse { config, origins, layers? }: Config is
+     snake_case (v2/config.rs); typed fields null unless the
+     session resolved them (model/provider/approval/sandbox from
+     entry options), overlaid in declaration order with the
      integrator-supplied resolved config (config.resolved_config,
-     built by bin/main from the config track's loader result).
-     origins/layers stay empty until the config track exposes
-     layer metadata in wire shape. *)
+     built by bin/main from the config track's loader result;
+     extra flattened keys append after the typed prefix).
+     layers is skip_serializing_if None: present only when
+     includeLayers is true.  origins stay empty until the config
+     track exposes layer metadata in wire shape. *)
+  let sandbox_mode =
+    match J.string_field "type" session.config.sandbox_policy with
+    | Some "workspaceWrite" -> "workspace-write"
+    | Some "readOnly" -> "read-only"
+    | Some "dangerFullAccess" -> "danger-full-access"
+    | _ -> "workspace-write"
+  in
+  let session_values =
+    [
+      ("model", J.opt_string session.config.default_model);
+      ("model_provider", J.String session.config.default_model_provider);
+      ("approval_policy", J.String session.config.approval_policy);
+      ("sandbox_mode", J.String sandbox_mode);
+    ]
+  in
   let base =
-    List.map (fun field -> (field, J.Null)) P.config_fields
+    List.map
+      (fun field ->
+        ( field,
+          Option.value (List.assoc_opt field session_values)
+            ~default:J.Null ))
+      P.config_fields
   in
   let config =
     match session.config.resolved_config with
     | Some (J.Object fields) ->
-        J.Object
-          (List.fold_left
-             (fun acc (key, value) ->
-               (key, value) :: List.remove_assoc key acc)
-             base fields)
+        let merged =
+          List.map
+            (fun (key, value) ->
+              ( key,
+                Option.value (List.assoc_opt key fields) ~default:value ))
+            base
+          @ List.filter
+              (fun (key, _) -> not (List.mem_assoc key base))
+              fields
+        in
+        J.Object merged
     | _ -> J.Object base
   in
   [
     respond id
       (J.Object
-         [
-           ("config", config);
-           ("origins", J.Object []);
-           ("layers", if p.P.include_layers then J.Array [] else J.Null);
-         ]);
+         ([ ("config", config); ("origins", J.Object []) ]
+         @
+         if p.P.include_layers then [ ("layers", J.Array []) ]
+         else []));
   ]
 
 (* ---------- dispatch ---------- *)
@@ -542,6 +1007,7 @@ let processors_context session =
           ~default_model_provider:session.config.default_model_provider
           ~notify:(server_notification session)
           ~mcp_registry:session.mcp_registry
+          ?originator:(originator_of_session session) ()
       in
       session.processors <- Some ctx;
       ctx
@@ -605,9 +1071,16 @@ let handle_message session (message : R.message) : outcome =
         (* process_notification: log-only upstream.  The single
            client notification is "initialized"
            (client_notification_definitions!). *)
-        if method_ = "initialized" then
+        if method_ = "initialized" then begin
           session.received_initialized_notification <- true;
-        []
+          if session.remote_status_sent then []
+          else begin
+            session.remote_status_sent <- true;
+            server_notification session "remoteControl/status/changed"
+              (remote_control_status_notification session)
+          end
+        end
+        else []
     | R.Response { id; result } ->
         Hashtbl.replace session.pending_server_responses
           (R.request_id_to_string id) (Ok result);
@@ -738,7 +1211,7 @@ let default_entry_options =
     model_catalog = [];
     approval_policy = "on-request";
     approvals_reviewer = "user";
-    sandbox_policy = J.Object [ ("type", J.String "workspace-write") ];
+    sandbox_policy = Store.default_sandbox_policy;
     mcp_servers = [];
     core_hook = None;
     connect_mcp = true;

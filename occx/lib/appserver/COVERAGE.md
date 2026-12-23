@@ -2725,3 +2725,84 @@ only, no network/login/dialogue testing, no debugging, and no
 dune build this round; scan entries 515-577 registered with
 verdict not-run, mirrored in code.  Nothing in this round is
 claimed verified.
+
+## Differential fix round 1 (T8)
+
+Against DIFFERENTIAL-SCAN.md pass 1 (577 verdicts: 326
+consistent / 96 true / 6 drift / 149 blocked-live), fixing the
+in-partition true differences; bin/main, root files and
+CONTRACT untouched.
+
+- Core wiring: new `codex_appserver_core_turn_adapter.ml`
+  (semantic name, <400 lines) -- the real mock->core adapter.
+  codex_appserver is a leaf library (unix only) and occx_lib
+  links it, so the adapter takes an injected `runner` with the
+  exact codex_turn.run_turn shape (thread_id, Responses input,
+  on_text_delta) and returns a Store.core_hook: UserInput ->
+  Responses input, streamed deltas in arrival order, output
+  items -> ThreadItems (message/reasoning/function_call, final
+  agent item id preserved), usage -> trailing
+  thread/tokenUsage/updated.  Integrator one-line swap in
+  bin/main: `core_hook = Some (Adapter.core_hook_of_runner
+  runner)` replacing `Server.mock_core_hook ()` (root-owned;
+  until then the mock echo remains the only live difference in
+  agent text / tokenUsage / rateLimits).
+- Thread/turn/item order + shapes (bespoke_event_handling /
+  thread_start_task): response before thread/started (start,
+  fork), archive/unarchive/delete/name/goal/section response
+  before notification, deprecationNotice before response for
+  paginated full-history read/fork/resume; turn/start response
+  turn notLoaded/items []/startedAt null, then
+  thread/status/changed active -> turn/started -> user item ->
+  hook items -> agent item/started (text "") -> delta chunks ->
+  item/completed -> trailing notifications -> status idle ->
+  turn/completed summary (last agent item only); item events
+  carry {item,threadId,turnId,startedAtMs/completedAtMs};
+  interrupt/steer mismatch wordings verbatim, interrupt reply
+  before status/completed.
+- Thread record: approvalPolicy/approvalsReviewer/sandbox
+  overrides honored and stored per thread (sandbox full
+  workspaceWrite shape), historyMode paginated default for
+  non-ephemeral, environments/canAcceptDirectInput loaded vs
+  notLoaded, recencyAt, originator from clientInfo, rollout
+  path reported at start, field order = declaration order.
+- Persistence wired: finished turns append incrementally to
+  sessions/YYYY/MM/DD rollout JSONL (session_meta ordinal 0,
+  turn_started ordinal = HistoryCursor anchor), archive moves
+  to archived_sessions/, name/set appends session_index.jsonl,
+  resume reconstructs from rollout, missing-thread wordings
+  per method (not loaded / no rollout found / not found).
+- Read state + pagination: ThreadReadState receipts on
+  thread/list (readStates + backwardsCursor RFC3339-millis
+  anchor) and thread/read, readState/update read/unread +
+  changed notification; thread/turns/list HistoryCursor
+  {requestedThreadId,rolloutOrdinal,includeAnchor,scope}
+  algebra (desc default, page clamp 1..100 default 25,
+  itemsView summary/full/notLoaded, itemsRevision null);
+  thread/items/list ThreadItemEntry rows.
+- JSON-RPC precision: Option<()> params accept {} (serde unit
+  from empty map); fs errors map_fs_error (-32603
+  "No such file or directory (os error 2)", EINVAL invalid);
+  account/login/cancel invalid login id + UUID login ids;
+  thread/name/set blank rejected + trim; permissionProfile/list
+  allowed; modelProvider/capabilities true/true without
+  namespaceTools; configRequirements supportsIndependentSpeedModes
+  true; account/read + getAuthStatus requiresOpenaiAuth by
+  provider; hooks/list per-cwd entries; config/read snake_case
+  typed prefix + session values + layers omitted unless
+  includeLayers; initialize userAgent constructed
+  ({client}/{cliVersion} ({os} {version}; {arch}) {term}
+  ({client}; {version})); remoteControl/status/changed after
+  initialized (disabled, hostname, persisted installation_id);
+  websocket startup banner on stderr.
+
+Remaining true differences after this round are integrator /
+other-track owned: bin mock->adapter swap + cliVersion/
+userAgent version stamp, daemon + generate-schema subcommand
+stubs (bin), model/feature/skills catalogs (provider/skills
+tracks + entry wiring), config origins/full flattened keys +
+config write version digest (config track), sqlite
+projections (OCCX-009).  Blocked-live unchanged (149): no
+live backend was run this round beyond the local stdio
+replay; cloud/remote/realtime/guardian/account-network
+surfaces stay blocked.

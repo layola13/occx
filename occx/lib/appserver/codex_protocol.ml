@@ -249,17 +249,21 @@ let model_fields =
 let config_read_params_fields = [ "includeLayers"; "excludeOrigins"; "cwd" ]
 let config_read_response_fields = [ "config"; "origins"; "layers" ]
 
-(* v2/config.rs Config (flattened [additional] map follows these) *)
+(* v2/config.rs Config: #[serde(rename_all = "snake_case")] --
+   the typed prefix is snake_case on the wire, then the flattened
+   [additional] map (config.toml keys verbatim) follows. *)
 let config_fields =
   [
-    "model"; "reviewModel"; "modelContextWindow";
-    "modelAutoCompactTokenLimit"; "modelAutoCompactTokenLimitScope";
-    "modelProvider"; "approvalPolicy"; "approvalsReviewer";
-    "sandboxMode"; "sandboxWorkspaceWrite"; "forcedChatgptWorkspaceId";
-    "forcedLoginMethod"; "webSearch"; "tools"; "instructions";
-    "developerInstructions"; "compactPrompt"; "modelReasoningEffort";
-    "modelReasoningSummary"; "modelVerbosity"; "serviceTier";
-    "analytics"; "apps"; "browserUse"; "computerUse"; "desktop";
+    "model"; "review_model"; "model_context_window";
+    "model_auto_compact_token_limit";
+    "model_auto_compact_token_limit_scope"; "model_provider";
+    "approval_policy"; "approvals_reviewer"; "sandbox_mode";
+    "sandbox_workspace_write"; "forced_chatgpt_workspace_id";
+    "forced_login_method"; "web_search"; "tools"; "instructions";
+    "developer_instructions"; "compact_prompt";
+    "model_reasoning_effort"; "model_reasoning_summary";
+    "model_verbosity"; "service_tier"; "analytics"; "apps";
+    "browser_use"; "computer_use"; "desktop";
   ]
 
 (* ---------- UserInput (v2/turn.rs, #[serde(tag="type",
