@@ -649,5 +649,54 @@ let () =
           ~version:"1" Feedback_bundle.Signature_mismatch)
        "failed archive verification: archive signature does not verify");
 
+  (* round-8 live-exec semantics (compiled, not run under hard rule) *)
+  check "helper role launcher after arg0"
+    (Live_exec.resolve_helper_role ~os:"linux" ~argv0:"codex"
+       ~args:[ "--codex-run-as-sandbox-launcher" ]
+     = Live_exec.Role_sandbox_launcher
+     && Live_exec.resolve_helper_role ~os:"linux"
+          ~argv0:"/x/codex-linux-sandbox"
+          ~args:[ "--codex-run-as-sandbox-launcher" ]
+        = Live_exec.Role_linux_sandbox
+     && Live_exec.resolve_helper_role ~os:"windows" ~argv0:"codex"
+          ~args:[ "--codex-run-as-arg0-exec-helper" ]
+        = Live_exec.Role_main);
+  check "installer guards order"
+    (Live_exec.check_installer_guards ~script:"CODEX_INSTALL_DAEMON_ONLY"
+       ~guard:"CODEX_INSTALL_IF_LATEST" ~daemon_owned_root:true
+     = Error
+         "standalone installer does not support CODEX_INSTALL_IF_LATEST \
+          guarded updates");
+  check "stderr tail ring"
+    (let tail = Live_exec.stderr_tail_create () in
+     Live_exec.stderr_tail_push tail (String.make 3000 'a');
+     Live_exec.stderr_tail_push tail "bc";
+     String.length (Live_exec.stderr_tail_contents tail) = 2048
+     && Live_exec.stderr_tail_contents tail
+        = String.make 2046 'a' ^ "bc");
+  check "tar checked path"
+    (Live_exec.checked_tar_output_path ~os:"linux" ~destination:"/d"
+       "./a/b.txt"
+     = Ok "/d/a/b.txt"
+     && (match
+           Live_exec.checked_tar_output_path ~os:"linux" ~destination:"/d"
+             "../evil"
+         with
+        | Error (Live_exec.Unpack_invalid _) -> true
+        | _ -> false));
+  check "bundle limit clamp"
+    (Live_exec.bundle_effective_limit (Some (200 * 1024 * 1024))
+     = 100 * 1024 * 1024);
+  check "daemon skip priority"
+    (Live_exec.daemon_skip_gate ~workload_identity:true
+       ~access_token_present:true ~exec_server_url_present:true
+     = Live_exec.Skip_workload_identity);
+  check "manual frames same length"
+    (String.length Live_exec.manual_update_frame
+     = String.length Live_exec.manual_check_frame);
+  check "platform target"
+    (Live_exec.platform_target ~os:"linux" ~arch:"x86_64" ~gnu:true
+     = Ok "x86_64-unknown-linux-gnu");
+
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1

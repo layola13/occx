@@ -841,3 +841,106 @@ Windows/macOS arms transcribed, not executable on Linux x64;
 completion byte identity vs the older oracle remains
 version-skew registered.  Nothing was run live (hard rule to
 2026-12-24 07:36 CST).
+
+## Round-8 live execution wiring semantics (2026-12-23, no-network/no-debug)
+
+Minimum compile sanity only (dune build -j 2
+occx/lib/cli/codex_cli_parse.cma and codex_cli_selftest.exe, ok
+after waiting out sibling build locks); selftest cases added but
+not run (hard rule), no network, login/dialogue or oracle
+differential work.  New module codex_cli_live_exec.ml (2,519
+lines, wired into dune + codex_cli_parse as Live_exec), STUB
+markers still 0.  Pipelines are real drivers over injected
+effect records: order/guards/retry/cancellation/error precedence
+live here, HTTP/process/socket/store bodies stay with the
+integrator/owning tracks.  Tar unpack writes for real to a
+caller-owned staging directory.
+
+- [x] Helper dispatch (arg0/src/lib.rs, linux_startup_env.rs,
+  cli/src/main.rs main + sandbox-launcher arm): full startup
+  driver -- build-info, resume-token copy, remote-control flag,
+  per-key scrub+remove, linux spawn-helper init, pre-runtime
+  role resolution (inner-exe-fd, exe_name, argv1 markers, cfg
+  fallthrough), apply-patch-arg1 sub-order (UTF-8 PATCH, cwd,
+  runtime, exit codes), dotenv, PATH aliases + package-PATH
+  fallback decision, current_exe, bwrap seal + self-helper
+  registration, codex-main thread (16 MiB) with runtime built
+  inside, Arg0DispatchPaths construction, sandbox-launcher
+  check inside the closure (linux/macos, exactly one arg),
+  guard drop after main_fn.  Step trace returned for
+  differential comparison.
+- [x] Installer fetch/run (app-server-daemon update_loop.rs,
+  backend/windows.rs job contract): InstallerHttp boundary
+  (exact bytes on success, status-only otherwise, fetch/read
+  contexts), guard-substring checks in order (mode guard, then
+  daemon-only), child plan (unix /bin/sh -s own process group,
+  windows PowerShell + SystemRoot guards, Cli-trigger tempdir
+  cwd/TMPDIR isolation, env table from Bundle_update), real
+  2 KiB stderr tail ring with upstream chunking, spawn ->
+  stderr take -> drain start -> windows job -> stdin take ->
+  write (cancel race) -> close -> wait (cancel race) order,
+  success aborts drain, failure drains 1s then trimmed-tail
+  bail, cancel_installer step table (TERM group, 2s, KILL
+  group, owner-checked lock-dir removal, reap).
+- [x] Update pipeline (update_loop.rs, manual_update.rs,
+  migration.rs, cli/src/main.rs update arms, daemon_install.rs):
+  update_once driver with both guard passes, unstable gates,
+  restore expected-release check, fetch/run cancellation,
+  stable recheck, package_selected diagnostic, restart-mode
+  selection and Busy/AlreadyCurrent/NotReady outcome table;
+  CliUpdate pending/allowed (NotFound silent, diagnostic
+  reasons, windows elevated skip) + skipped-error swallow;
+  update_cli_and_daemon capture-before/mask-error order with
+  skip-gate priority; run_update_action spawn order (daemon
+  handoff env, package-manager cwd isolation); handle_app_exit
+  decision; manual socket protocol steps (7-byte frames, 16 KiB
+  cap, replacement deadline, unsupported-updater replacement),
+  handle_request disposition table, manual run
+  unsupported/updated/message rules; migration step table +
+  error inventory + cutover order; background-check gate/backoff;
+  scheduled-loop startup/timer decisions; adopt/reexec decision.
+- [x] Prepare/install (prepare_install.rs, install_lock.rs):
+  install-lock tool probe, directory-lock atomic publish +
+  600s stale steal, file-lock retry classes, deadline/poll;
+  prepare_from_package step table (Missing/Replace arms),
+  error inventory, platform_target, stable_version,
+  validate_package names/messages, package_tree visit order +
+  node errors, confirm_install decision.
+- [x] Tar unpack to filesystem (plugin_bundle_archive.rs):
+  real ustar/GNU-longname/longlink/pax-path entry stream over
+  injected gzip inflation; destination created before archive
+  open; checked component path (escape/empty/windows-colon)
+  before type dispatch; directory create uncharged; file size
+  charged (checked_add, overflow = u64::MAX) before parent
+  creation and write; mode+mtime applied; links and other
+  types rejected with upstream wording; partial extraction
+  left in place on failure; npm wrapper (fresh extracted dir,
+  250 MiB, package/ requirement); pack guards/messages.
+- [x] Bundle pipeline (remote_bundle.rs, plugin_cmd.rs order):
+  download driver (final-URL scheme before status, host-only
+  errors, 8 KiB error body with truncation/read-error suffixes,
+  content-length precheck, chunk limit before extend, 100 MiB
+  clamp), stage/install/checkout step tables (backup cleanup
+  only on Applied(Some)), full resolve->validate->download->
+  verify->blocking-install->telemetry order, join errors.
+
+Reuse this pass: ococ lib/cli.ml, lib/json.ml, lib/blob_store.ml,
+lib/fs_util.ml, lib/platform.ml, sqrequest/ and
+lib/catalog_fetch.ml checked -- opencode/Bun shapes, no codex
+installer/arg0/bundle order or wording, nothing carried verbatim
+per lion criterion.  In-library reuse: Codex_arg0
+decide/scrub/alias layout, Codex_cli_bundle_update installer
+env/messages, Codex_cli_feedback_bundle bundle limits.
+New-write share: 100% of the new module.
+
+Remaining long tail: live bodies behind the effect records
+(HTTP transport, child process/socket/daemon lifecycle, store
+replace/cleanup, RSA verify, gzip DEFLATE codec from the
+protocol track, blake3 package digest, bwrap sealing, helper
+mains from sandbox/tools/appserver tracks) enter as classified
+inputs for the integrator/owning tracks; tar header checksum
+validation and sparse-file entries are reduced to the entry
+stream the bundle unpacker can observe; Windows/macOS arms
+transcribed, not executable on Linux x64; completion byte
+identity vs the older oracle remains version-skew registered.
+Nothing was run live (hard rule to 2026-12-24 07:36 CST).
