@@ -76,7 +76,12 @@
   codex_live_exec_client_body
   codex_deflate_miniz_body
   codex_ryu_precision_body
-  codex_crate_goldens_body)
+  codex_crate_goldens_body
+  codex_file_search_watcher_body
+  codex_utils_text_body
+  codex_stream_parser_body
+  codex_live_tunnel_uds_body
+  codex_differential_scan_body)
  (libraries unix)
  (foreign_stubs
   (language c)

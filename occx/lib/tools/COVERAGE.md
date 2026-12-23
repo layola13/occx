@@ -1,5 +1,135 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+File-search/watcher/utils/stream/tunnel round 17
+(2026-12-23, transcription only, no network/tests):
+library 62,336 -> 66,791 lines .ml (+4,455, five new
+modules, each <=2,000 lines), STUB markers stay 0,
+`dune build -j 2 --build-dir ~/.cache/occx-tools-r17
+occx/lib/tools` OK (TMPDIR redirected). Five new
+modules clear previously untranscribed tools-adjacent
+crates item by item:
+- codex_file_search_watcher_body.ml (1,409):
+  file-search lib/snapshot/cli (options + CLI defaults
+  split, override "!exclude" patterns, deepest-root
+  resolution, walker config/admission incl. nested-root
+  seen sets + ascii/unicode columns, nucleo atom parse
+  fuzzy/exact/prefix/suffix/equal/negative + smart
+  normalization + scoring structure, name-bonus
+  ranking 3x/2x/1x with first-exact-folder rule,
+  top-limit selection, grapheme/scalar index collect,
+  matcher worker signal/notify state machine 10ms tick
+  + 100ms cancel poll, RunReporter) and file-watcher
+  lib (receiver coalescing + sender count, throttle,
+  fixed-window debounce, ref-count effective mode,
+  dedupe, actual/matched/fallback watch resolution,
+  excluded-root remapping, changed-path mapping both
+  namespaces + last_exists rules, notify routing +
+  sticky fallback + actual moves, reconfigure plan,
+  registration_succeeded). Nucleo score tables and
+  extended-grapheme segmentation are approximated and
+  registered as differential surfaces below.
+- codex_utils_text_body.ml (1,062): utils/fuzzy-match
+  (subsequence, original-index mapping, prefix bonus,
+  empty-needle i32::MAX), head-tail-buffer (symmetric
+  budgets, omission marker, push_buffer displacement),
+  utils/cache BlockingLruCache (runtime-gated no-op
+  semantics, throwaway unbounded with_mut, OnceLock
+  get_or_init) + pure SHA-1, utils/string (metric-tag
+  sanitize, find_uuids, markdown hash location, JSON
+  byte count / ASCII \uXXXX escaping / bounded
+  WriteZero), cached-str/redacted-string/elapsed,
+  output-truncation remainder (ErrorContextBudget
+  256/512, truncate_middle_with_marker, token plan
+  edit + rendered_offset, MCP result truncation with
+  auth-challenge strip + link half-budget + preview
+  shrink loop, mixed-item budget/boundaries/omission
+  notices, formatted merge + boundary remap).
+- codex_stream_parser_body.ml (850): utils/stream-
+  parser whole crate (inline hidden tags earliest/
+  longest/spec-order + partial-delimiter holdback,
+  citation wrapper, tagged-line parser detect/disprove
+  + auto-close, proposed-plan segments + last-block
+  extract, assistant-text citation-then-plan order,
+  UTF-8 stream wrapper rollback + error shapes) and
+  utils/template (escapes, placeholder parse errors
+  with byte offsets, duplicate/missing/extra render
+  order).
+- codex_live_tunnel_uds_body.ml (844): tcp-tunnel
+  bodies (setup-error classification incl. intermediary
+  403 rule, ProxyTarget validation order, trusted-
+  origin gate + gateway constants copied verbatim into
+  code only, ssh destination/env-id/token-file privacy
+  + one-use removal, bearer validation presence-only,
+  transport race QUIC head start 250ms + system-proxy
+  skip + blocked-CONNECT websocket retry + terminal
+  classification, ALPN ready gate, tcp dial outcome +
+  proxy scheme, http2 handshake readiness/admit/bridge
+  contexts, websocket native gate + half-close relay
+  state machine), uds private/daemon directory plans,
+  sleep-inhibitor (turn gating, linux backend order/
+  argv/probe/warning set, platform mechanisms),
+  rustls-provider once-install outcomes.
+- codex_differential_scan_body.ml (290): differential
+  scan registry as code (51 entries, see scan section
+  below) reusing crate-goldens classification.
+  ococ reuse: Codex_truncation/Codex_json/
+  Codex_crate_goldens{,_body} reused unchanged; ococ
+  lib/fs_search+fuzzy(+accents)/config_watch/
+  location_watcher_policy semantic reference only,
+  opencode shapes not carried; no ococ nucleo/notify/
+  LRU/SHA-1/template/tunnel equivalent. Credential
+  handling is validation/presence/redaction only;
+  upstream constants/endpoints copied into code, not
+  into this record.
+
+Registered long tail after round 17: actual effect
+wiring by integrator/session lines (real
+spawn/bind/connect/DNS, reqwest-equivalent HTTP, sqlx
+driver, image crate codec, rusty_v8 isolate, clatter
+Noise crypto, notify backend, nucleo matcher threads,
+QUIC/H3 tunnel) against the transcribed bodies;
+tree-sitter table data extraction + node-types
+byte-verify (grammar crates not vendored, no-network
+rule); nucleo score-table + unicode fold/grapheme
+table precision; byte-verify execution post-hard-rule
+(scan registry below ready); miniz_oxide byte-identity
+differential.
+
+## Differential scan registry (round 17, registration only)
+
+51 surfaces registered in
+codex_differential_scan_body.ml (name, upstream
+source, occx module, compare method, known deviation;
+classification per CONTRACT section 7, oracle binary
+predates source baseline 52baeae). Method counts:
+state-compare 21, wire-bytes 9, render-bytes 7,
+tool-round-bytes 6, score-order 4, golden-snapshot 3,
+error-wording 1 (= 51; scan_method_counts in code). Surfaces: unified-exec output,
+exec truncation/omission, apply_patch, tool-spec
+schema, tool-search BM25, file-search nucleo scores,
+file-search name-bonus, file-watcher routing,
+fuzzy-match score, shell snapshot capture/replay,
+shell literals, tree-sitter bash, tree-sitter
+powershell, dangerous-command, MCP dispatch, MCP
+naming/approval, rmcp framing, multi-agent items,
+code-mode cells, V8 serialization, request_permissions,
+request_user_input, guardian elicitation, goals
+SQLite, exec-server RPC, exec-server client/noise,
+http-client decisions, outbound proxy, websocket
+frames, spawn env/PATH/wait, image codec, plugin
+bundle, tar/gzip+signature, deflate vs miniz, inflate,
+ryu/serde_json, crate goldens, core suite goldens,
+unified_exec+guardian goldens, git/npm execution,
+powershell parser oracle, stream-parser tags,
+template errors, MCP truncation preview, mixed-output
+boundaries, tcp-tunnel race, uds directories, sleep
+inhibitor, parallel scheduling, root pipeline, spec
+plan. Known deviations registered per entry in code
+(oracle-skew, host-injection boundaries, approximated
+nucleo/fold/grapheme tables, hybrid approval popup,
+miniz byte-identity not claimed). No comparison was
+executed this round (hard rule).
+
 Live-client/miniz/ryu/goldens round 16 (2026-12-23,
 transcription only, no network/tests): library 57,957 ->
 62,336 lines .ml (+4,379, five new modules, each
