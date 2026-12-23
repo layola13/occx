@@ -9,7 +9,7 @@
    tool input arrives via output_item.done. Transcribed as-is. *)
 
 module J = Codex_json
-module U = Codex_util
+module U = Codex_encoding_utilities
 
 type token_usage = {
   input_tokens : int64;

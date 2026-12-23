@@ -9,7 +9,7 @@
    Huffman-coded strings are rejected as unavailable). *)
 
 module J = Codex_json
-module U = Codex_util
+module U = Codex_encoding_utilities
 module T = Codex_transport
 
 let max_assertion_bytes = 16 * 1024

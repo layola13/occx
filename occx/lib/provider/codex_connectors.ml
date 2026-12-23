@@ -6,7 +6,7 @@
    by caller (Codex_provider_runtime). *)
 
 module J = Codex_json
-module U = Codex_util
+module U = Codex_encoding_utilities
 module T = Codex_transport
 
 let directory_connectors_timeout_seconds = 60

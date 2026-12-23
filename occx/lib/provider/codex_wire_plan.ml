@@ -63,7 +63,7 @@
    silently dialing direct. *)
 
 module J = Codex_json
-module U = Codex_util
+module U = Codex_encoding_utilities
 module T = Codex_transport
 
 (* ---------- shared small helpers ---------- *)
@@ -90,7 +90,7 @@ let ends_with ~suffix s =
   l >= ls && String.sub s (l - ls) ls = suffix
 
 (* Standard base64 with padding (sqrequest ws_base64 and the
-   RFC 6455 accept value); Codex_util carries the url-safe
+   RFC 6455 accept value); Codex_encoding_utilities carries the url-safe
    no-pad spelling used by JWT/PKCE, which is a different
    alphabet and must not be substituted here. *)
 let base64_encode s =

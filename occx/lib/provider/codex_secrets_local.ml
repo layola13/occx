@@ -3,12 +3,12 @@
    Codex_backend), keyring-store via Codex_keyring.
    Reuse: Codex_age for the age scrypt file format (Rust `age`
    crate upstream), Codex_keyring secret-tool store (ococ
-   credential mechanism), Codex_util.sha256 for cache/account
+   credential mechanism), Codex_encoding_utilities.sha256 for cache/account
    hashes. Error stages/messages verbatim from local_error.rs /
    local.rs `at(stage, message)` contexts. *)
 
 module J = Codex_json
-module U = Codex_util
+module U = Codex_encoding_utilities
 module K = Codex_keyring
 module B = Codex_backend
 

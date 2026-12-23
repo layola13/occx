@@ -7,7 +7,7 @@
    redacted in dumps). *)
 
 module J = Codex_json
-module U = Codex_util
+module U = Codex_encoding_utilities
 module T = Codex_transport
 
 let openai_responses_url = "https://api.openai.com/v1/responses"

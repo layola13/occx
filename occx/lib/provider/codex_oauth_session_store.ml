@@ -8,7 +8,7 @@
    Browser/device login execution stays in Codex_login_flow. *)
 
 module J = Codex_json
-module U = Codex_util
+module U = Codex_encoding_utilities
 module A = Codex_auth
 module P = Codex_provider_info
 module S = Codex_secrets_local

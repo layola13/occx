@@ -15,7 +15,7 @@
 
 module A = Codex_auth
 module J = Codex_json
-module U = Codex_util
+module U = Codex_encoding_utilities
 module T = Codex_transport
 
 (* ---------- shared HTTP send via sqrequest ---------- *)

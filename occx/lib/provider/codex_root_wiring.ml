@@ -44,13 +44,13 @@
    Reuse (iron rule): the transport engine is ococ sqrequest
    100%. The resident-host pool, one-shot sender, frame codecs,
    redirect budgets and error classification are reused from
-   Codex_live_pipeline / Codex_transport / Codex_wire_plan
+   Codex_request_execution_pipelines / Codex_transport / Codex_wire_plan
    unchanged; ococ lib/provider_responses.ml and
    lib/responses_ws.ml remain the Responses/WS mechanism
-   references behind Codex_responses / Codex_ws. Ed25519
+   references behind Codex_responses / Codex_responses_websocket. Ed25519
    signing reuses Codex_crypto25519, the SSH public-key
    encoding Codex_agent_identity, JSON Codex_json, SHA-1 /
-   base64url / UUID helpers Codex_util. New code here is only
+   base64url / UUID helpers Codex_encoding_utilities. New code here is only
    what ococ has no equivalent for: the root injection record
    and its lifecycle, the timeout-knob frame contract, the WS
    head presentation, client-cert material handling, the H2 /
@@ -62,10 +62,10 @@
    never faked by dialing direct or dropping the knob. *)
 
 module J = Codex_json
-module U = Codex_util
+module U = Codex_encoding_utilities
 module T = Codex_transport
 module W = Codex_wire_plan
-module L = Codex_live_pipeline
+module L = Codex_request_execution_pipelines
 
 let starts_with = U.starts_with
 let ends_with = U.ends_with
@@ -84,7 +84,7 @@ let lowercase = String.lowercase_ascii
    host/one-shot dispatch, so callers never spawn children or
    touch the pool themselves. Construction is lazy: building
    the root starts no process. The resident host starts on the
-   first HTTP dispatch that selects it (Codex_live_pipeline
+   first HTTP dispatch that selects it (Codex_request_execution_pipelines
    host_acquire), exactly as upstream builds route clients on
    first use; a root that only ever serves WebSocket or
    one-shot traffic never pays for a host process, and a root
@@ -211,7 +211,7 @@ let root_release root =
   Mutex.unlock root.mutex
 
 (* Close order, transcribed from the host pool's own teardown
-   (Codex_live_pipeline host_died) lifted to the root:
+   (Codex_request_execution_pipelines host_died) lifted to the root:
    1. stop admitting new sends (state -> closing);
    2. let in-flight sends finish or be cancelled by their own
       idle/timeout knobs -- close never cancels a request that
@@ -345,7 +345,7 @@ let switch_action_to_string = function
    left them unset. Admission, in-flight accounting and the
    host/one-shot counters live here so every caller observes
    the same lifecycle; the wire work itself is
-   Codex_live_pipeline.host_send* unchanged. *)
+   Codex_request_execution_pipelines.host_send* unchanged. *)
 let effective_redirects root caller =
   match caller with Some _ -> caller | None -> root.config.root_redirects
 
@@ -1008,7 +1008,7 @@ let parse_pem_blocks pem =
            (fun part -> part <> "")
            (List.map String.trim (String.split_on_char '\n' body)))
     in
-    (* Codex_util's decoder accepts both alphabets and
+    (* Codex_encoding_utilities's decoder accepts both alphabets and
        tolerates padding, which is exactly PEM's shape. *)
     match U.base64url_decode clean with
     | Ok der -> Some der

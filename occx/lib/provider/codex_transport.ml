@@ -16,7 +16,7 @@
    Request shaping (headers, body, URL) is codex semantics built
    by the caller; nothing opencode-shaped crosses this boundary.
    ococ lib/responses_ws.ml is the WS mechanism reference
-   (Codex_ws); ococ lib/provider_responses.ml the Responses
+   (Codex_responses_websocket); ococ lib/provider_responses.ml the Responses
    mechanism reference (Codex_responses / Codex_sse). *)
 
 type http_request = {

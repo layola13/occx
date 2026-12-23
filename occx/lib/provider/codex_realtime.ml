@@ -4,13 +4,13 @@
    protocol_v1,protocol_v2,protocol_frameless_bidi,methods,
    methods_common,methods_v1,methods_v2,methods_frameless_bidi,
    methods/sideband}.rs; protocol RealtimeEvent/Voice types.
-   Reuse: Codex_ws sqrequest --ws transport for socket sessions,
+   Reuse: Codex_responses_websocket sqrequest --ws transport for socket sessions,
    Codex_transport for call creation. Audio capture/playback and
    the WebRTC peer connection itself are consumer-side (core/TUI),
    as upstream; SDP offer/answer exchange is here. *)
 
 module J = Codex_json
-module U = Codex_util
+module U = Codex_encoding_utilities
 module T = Codex_transport
 
 let realtime_audio_sample_rate = 24000

@@ -6,10 +6,10 @@
    Reuse: ChaCha20-Poly1305 mechanism mirrors ococ
    sqrequest/bear_chacha.ml (bear ocaml-sci, RFC 8439) re-expressed
    here because provider lib has no sqrequest dune dependency;
-   SHA-256 is Codex_util.sha256. Not constant-time, same caveat as
+   SHA-256 is Codex_encoding_utilities.sha256. Not constant-time, same caveat as
    ococ native crypto cores. *)
 
-module U = Codex_util
+module U = Codex_encoding_utilities
 
 (* ---------- base64 standard, no padding (age header encoding) ---------- *)
 

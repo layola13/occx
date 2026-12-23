@@ -9,10 +9,10 @@
    response/call side. Reuse: Codex_json for payload parsing.
    No ococ guardian equivalent exists, so semantics are
    transcribed new; the reviewer inference itself travels the
-   ordinary Responses transport (Codex_transport/Codex_ws). *)
+   ordinary Responses transport (Codex_transport/Codex_responses_websocket). *)
 
 module J = Codex_json
-module U = Codex_util
+module U = Codex_encoding_utilities
 
 let max_review_attempts = 3
 

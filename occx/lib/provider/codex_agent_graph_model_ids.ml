@@ -1,4 +1,4 @@
-(* Provider long-tail, twenty-first continuation round (part a).
+(* Provider agent graph model ids semantics.
    Scope: agent-graph-store crate bodies (lib/types/error/store/
    local, plus the state-crate SQL/migration they delegate to)
    and utils/model-facing-id bodies (lib/environment/bindings).
@@ -14,7 +14,7 @@
    (values live in code only). Transcription only: no network/
    login/dialogue verification. *)
 module J = Codex_json
-module U = Codex_util
+module U = Codex_encoding_utilities
 
 (* ================================================================== *)
 (* 1. BLAKE3 (blake3 crate: Hasher::new/update/finalize_xof,        *)

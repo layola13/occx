@@ -43,13 +43,13 @@
    header names survive. Frame codecs, error classification
    and redirect budgets come from Codex_wire_plan; the
    one-shot sender and companion lookup from Codex_transport;
-   JSON from Codex_json; URL/percent helpers from Codex_util.
+   JSON from Codex_json; URL/percent helpers from Codex_encoding_utilities.
    New code here is only what ococ has no equivalent for:
    backend-client endpoint semantics, the generated-model
    schema, and the three pipeline orderings. *)
 
 module J = Codex_json
-module U = Codex_util
+module U = Codex_encoding_utilities
 module T = Codex_transport
 module W = Codex_wire_plan
 module B = Codex_backend

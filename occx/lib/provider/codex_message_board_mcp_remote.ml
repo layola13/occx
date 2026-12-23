@@ -1,12 +1,12 @@
-(* Provider long-tail, twentieth continuation round (part a).
+(* Provider message board mcp remote semantics.
    Scope: message-board-mcp crate bodies (lib/http/local/
    app_server/persisted/main) and app-server-remote-client
    shared bodies (lib/event_queue/websocket_compression/
    remote_websocket). The board semantics behind the MCP
-   adapter are r19; the remote worker is r20b.
+   adapter are message_board; the remote worker is remote_home.
    Reuse (iron rule, copy-style): no ocaml_opencode_lib link;
-   Codex_json wire shapes and Codex_util helpers executed,
-   not re-derived; r19 tool catalog (DISCUSSION order, spec
+   Codex_json wire shapes and Codex_encoding_utilities helpers executed,
+   not re-derived; message_board tool catalog (DISCUSSION order, spec
    table, notification_text) executed. rmcp/axum/tokio/zstd
    engines stay behind verdict records; every limit, wording,
    ordering and state transition below is transcribed 1:1.
@@ -14,8 +14,8 @@
    code only). Transcription only: no network/login/dialogue
    verification. *)
 module J = Codex_json
-module U = Codex_util
-module R19 = Codex_provider_r19
+module U = Codex_encoding_utilities
+module Message_board = Codex_message_board
 
 (* ================================================================== *)
 (* 0. URL decomposition shared by the loopback/auth gates below.     *)
@@ -222,7 +222,7 @@ let mbmcp_server_info_json =
    scope is a fresh UUIDv7 string per adapter (connection-local
    JSON-RPC ids are scoped by it). *)
 type mbmcp_server = {
-  mbmcp_tools : R19.mb_tool list;
+  mbmcp_tools : Message_board.mb_tool list;
   mbmcp_invocation_scope : string;
 }
 
@@ -247,9 +247,9 @@ let mbmcp_list_tools ~cursor tools =
         (List.map
            (fun tool ->
              let description, fields, required =
-               R19.mb_tool_spec_table tool
+               Message_board.mb_tool_spec_table tool
              in
-             { mbmcp_listing_name = R19.mb_tool_name tool;
+             { mbmcp_listing_name = Message_board.mb_tool_name tool;
                mbmcp_listing_description = description;
                mbmcp_listing_fields = fields;
                mbmcp_listing_required = required })
@@ -263,7 +263,7 @@ let mbmcp_list_tools ~cursor tools =
    (TruncationPolicy::Bytes(usize::MAX) here), source Direct,
    model empty, ephemeral false, no environments. *)
 type mbmcp_call_plan = {
-  mbmcp_plan_tool : R19.mb_tool;
+  mbmcp_plan_tool : Message_board.mb_tool;
   mbmcp_plan_turn_id : string;
   mbmcp_plan_call_id : string;
   mbmcp_plan_arguments : string;
@@ -275,7 +275,7 @@ type mbmcp_call_plan = {
 
 let mbmcp_call_plan server ~name ~request_id_json ~arguments =
   match
-    List.find_opt (fun tool -> R19.mb_tool_name tool = name)
+    List.find_opt (fun tool -> Message_board.mb_tool_name tool = name)
       server.mbmcp_tools
   with
   | None -> Error (mbmcp_invalid_params mbmcp_unknown_tool_message)
@@ -372,7 +372,7 @@ let mbmcp_bind_verdict ~cancelled ~session_scope ~caller_thread_id
         Mbmcp_bind_ready (session_scope ^ ":" ^ caller_thread_id)
 
 let mbmcp_http_list_tools ~cursor =
-  mbmcp_list_tools ~cursor R19.mb_tools_discussion
+  mbmcp_list_tools ~cursor Message_board.mb_tools_discussion
 
 (* Shutdown ordering: cancel token -> HTTP graceful drain ->
    cancel again -> take all sessions and close each (close
@@ -1004,7 +1004,7 @@ let rc_fragment_opcodes count =
   List.init count (fun i -> if i = 0 then "binary" else "continue")
 
 (* Stack aggregate for the root adoption trace. *)
-let r20_stack =
+let board_mcp_stack =
   [ "message_board_mcp_adapter";
     "message_board_mcp_http";
     "message_board_mcp_local";

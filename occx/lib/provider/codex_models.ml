@@ -9,7 +9,7 @@
    strategy/cache/etag logic here is transcribed. *)
 
 module J = Codex_json
-module U = Codex_util
+module U = Codex_encoding_utilities
 
 let model_specialty_cyber = "cyber"
 let speed_tier_fast = "fast"

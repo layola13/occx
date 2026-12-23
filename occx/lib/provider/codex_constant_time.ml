@@ -109,7 +109,7 @@ let eq_32 a b =
    authorize_upgrade, CapabilityToken arm): hash the presented
    token, compare digests in constant time, one wording for
    every failure so the response does not oracle which part
-   mismatched. SHA-256 itself is Codex_util's; the caller
+   mismatched. SHA-256 itself is Codex_encoding_utilities's; the caller
    supplies the digest so this module stays dependency-free. *)
 let capability_token_authorized ~expected_sha256 ~presented_sha256 =
   eq_32 expected_sha256 presented_sha256

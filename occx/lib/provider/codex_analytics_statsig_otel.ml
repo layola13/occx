@@ -1,4 +1,4 @@
-(* Provider long-tail, fourteenth continuation round.
+(* Provider analytics statsig otel semantics.
 
    Scope (COVERAGE.md remaining long tail, item by item; the
    telemetry/provider-adjacent crates whose live bodies had not
@@ -45,18 +45,18 @@
    Reuse (iron rule, copy-style): occx does not link
    ocaml_opencode_lib. Sending stays the sqrequest subprocess
    engine through Codex_transport / Codex_root_wiring /
-   Codex_longtail senders (ococ mechanism); JSON parsing is
-   Codex_json, base64 is Codex_util.base64url_decode (its
+   Codex_root_contract_bodies senders (ococ mechanism); JSON parsing is
+   Codex_json, base64 is Codex_encoding_utilities.base64url_decode (its
    alphabet table accepts the standard '+'/'/' spellings, so
    x-error-json decodes through it), capability/root state is
-   Codex_engine_accept / Codex_provider_r12 / _r13 executed,
+   Codex_engine_acceptance / Codex_live_interpreter / _cloud_oauth executed,
    not re-derived. The built-in Statsig API key constant in
    otel/src/config.rs is a credential-shaped value and is NOT
    transcribed; only its header name and endpoint are.
    Transcription only: no network, login or dialogue testing. *)
 
-module R13 = Codex_provider_r13
-module R12 = Codex_provider_r12
+module Cloud_oauth = Codex_cloud_oauth_feedback
+module Live_interpreter = Codex_live_interpreter
 
 let starts_with s prefix =
   let n = String.length s and m = String.length prefix in
@@ -1384,7 +1384,7 @@ let headers_helper_valid_value value =
       code = 9 || (code >= 32 && code <> 127))
 
 let headers_helper_parse output =
-  if not (Codex_util.utf8_is_valid output) then
+  if not (Codex_encoding_utilities.utf8_is_valid output) then
     Headers_helper_error "headers helper wrote non-UTF-8 data"
   else
     match Codex_json.of_string (trim output) with
@@ -1493,7 +1493,7 @@ let debug_first_header headers name =
     | [] -> None
     | (n, value) :: rest ->
         if lowercase n = name then
-          if Codex_util.utf8_is_valid value then Some value else None
+          if Codex_encoding_utilities.utf8_is_valid value then Some value else None
         else go rest
   in
   go headers
@@ -1535,7 +1535,7 @@ let debug_auth_error_code headers =
   match debug_first_header headers "x-error-json" with
   | None -> None
   | Some encoded -> (
-      match Codex_util.base64url_decode encoded with
+      match Codex_encoding_utilities.base64url_decode encoded with
       | Error _ -> None
       | Ok decoded -> (
           match Codex_json.of_string decoded with
@@ -1708,7 +1708,7 @@ let telemetry_crate_golden_lookup crate =
   List.find_opt (fun (name, _, _, _, _, _) -> name = crate)
     telemetry_crate_goldens
 
-(* Golden decision layered on r12 acceptance: unknown crate is
+(* Golden decision layered on live_interpreter acceptance: unknown crate is
    distinct from a differing golden, and a differing telemetry
    golden is never auto-accepted (it pins wording/bounds). *)
 let telemetry_golden_decision ~crate ~differs =
@@ -1805,6 +1805,6 @@ let precision_r14_report =
 
 let precision_r14_all_ok = List.for_all snd precision_r14_checks
 
-(* Keep the r12/r13 surfaces reachable so the integrator binds
+(* Keep the live_interpreter/cloud_oauth surfaces reachable so the integrator binds
    one module for the whole long-tail stack. *)
-let r14_stack () = (R12.precision_report (), R13.precision_r13_report ())
+let analytics_otel_stack () = (Live_interpreter.precision_report (), Cloud_oauth.precision_r13_report ())

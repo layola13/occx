@@ -1,17 +1,17 @@
-(* Provider long-tail, nineteenth continuation round (part a).
+(* Provider message board semantics.
    Scope: message-board crate bodies (api/types/permissions/
    host/tools/in_memory/local) and agent-message-board-host
-   install/host verdicts. The remote client half was r18b;
+   install/host verdicts. The remote client half was agent_registration;
    this round is the shared board semantics behind it.
    Reuse (iron rule, copy-style): no ocaml_opencode_lib link;
-   Codex_json for wire shapes, Codex_util base64url/UTF-8/
+   Codex_json for wire shapes, Codex_encoding_utilities base64url/UTF-8/
    substring executed, not re-derived. SQLite execution and
    host runtime objects stay behind verdict records; every
    limit, wording, ordering and state transition below is
    transcribed 1:1. Transcription only: no network/login/
    dialogue verification. *)
 module J = Codex_json
-module U = Codex_util
+module U = Codex_encoding_utilities
 
 (* ================================================================== *)
 (* 1. message-board api/types (api.rs, types.rs, host.rs)             *)

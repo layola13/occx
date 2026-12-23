@@ -1,4 +1,4 @@
-(* Provider long-tail, fifteenth continuation round.
+(* Provider analytics events traces semantics.
    Scope (COVERAGE.md remaining long tail, item by item):
    1. Analytics reducer/facts/events wire schema (analytics/src/
       {facts,events,reducer,model_fallback,thread_hint,
@@ -43,21 +43,21 @@
       the helper / on its OS), macOS rustls transport arm,
       hostname normalisation, runtime-flavour client choice.
    6. Telemetry root wiring adoption: provider construction/
-      shutdown order bound to the r14 root plan, checkable list.
+      shutdown order bound to the analytics_otel root plan, checkable list.
    7. Crate goldens registry extension measured at 52baeae.
    8. Precision corners, fourth table.
    Reuse (iron rule, copy-style): occx does not link
    ocaml_opencode_lib. Sending stays the sqrequest subprocess
    engine through Codex_transport / Codex_root_wiring /
-   Codex_longtail senders (ococ mechanism); JSON is Codex_json,
-   base64/UTF-8 helpers are Codex_util, r12/r13/r14 precision
+   Codex_root_contract_bodies senders (ococ mechanism); JSON is Codex_json,
+   base64/UTF-8 helpers are Codex_encoding_utilities, live_interpreter/cloud_oauth/analytics_otel precision
    surfaces are executed, not re-derived. Credential-shaped
    constants (Statsig API key, gateway tokens) are NOT
    transcribed; only header names, endpoints and shapes are.
    Transcription only: no network, login or dialogue testing. *)
-module R14 = Codex_provider_r14
-module R13 = Codex_provider_r13
-module R12 = Codex_provider_r12
+module Analytics_otel = Codex_analytics_statsig_otel
+module Cloud_oauth = Codex_cloud_oauth_feedback
+module Live_interpreter = Codex_live_interpreter
 let starts_with s prefix =
   let n = String.length s and m = String.length prefix in
   n >= m && String.sub s 0 m = prefix

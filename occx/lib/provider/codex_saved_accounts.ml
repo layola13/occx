@@ -14,7 +14,7 @@
 
 module A = Codex_auth
 module J = Codex_json
-module U = Codex_util
+module U = Codex_encoding_utilities
 module T = Codex_transport
 
 (* io::ErrorKind + message, wording verbatim upstream. *)

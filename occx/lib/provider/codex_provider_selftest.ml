@@ -188,7 +188,7 @@ let () =
   in
   Printf.printf "authorize url: %s\n" url;
   check "authorize url params"
-    (P.Codex_util.starts_with
+    (P.Codex_encoding_utilities.starts_with
        ~prefix:"https://auth.openai.com/oauth/authorize?response_type=code&"
        url);
 
@@ -453,7 +453,7 @@ let () =
       check "sigv4 known vector"
         (match List.assoc_opt "authorization" headers with
         | Some auth ->
-            P.Codex_util.ends_with
+            P.Codex_encoding_utilities.ends_with
               ~suffix:
                 "Signature=726c5c4879a6b4ccbbd3b24edbd6b8826d34f87450fbbf4e85546fc7ba9c1642"
               auth
@@ -503,7 +503,7 @@ let () =
        P.Codex_api_endpoints.Realtime_v1 "/v1"
     = "/v1/realtime");
   check "ws url swap"
-    (P.Codex_ws.to_websocket_url "https://api.openai.com/v1/responses"
+    (P.Codex_responses_websocket.to_websocket_url "https://api.openai.com/v1/responses"
     = Some "wss://api.openai.com/v1/responses");
   check "models refresh strategy gate"
     (not
@@ -655,7 +655,7 @@ let () =
    | Error e -> check ("login server bind: " ^ e) false
    | Ok server ->
        check "login server auth url"
-         (P.Codex_util.starts_with
+         (P.Codex_encoding_utilities.starts_with
             ~prefix:"https://auth.openai.com/oauth/authorize?"
             server.auth_url);
        (match Unix.fork () with
@@ -690,15 +690,15 @@ let () =
            in
            let not_found = http_get "/nope" in
            check "login server 404"
-             (P.Codex_util.starts_with ~prefix:"HTTP/1.1 404" not_found);
+             (P.Codex_encoding_utilities.starts_with ~prefix:"HTTP/1.1 404" not_found);
            let mismatch =
              http_get "/auth/callback?code=x&state=wrong"
            in
            check "login server state mismatch 400"
-             (P.Codex_util.starts_with ~prefix:"HTTP/1.1 400" mismatch);
+             (P.Codex_encoding_utilities.starts_with ~prefix:"HTTP/1.1 400" mismatch);
            let cancelled = http_get "/cancel" in
            check "login server cancel body"
-             (P.Codex_util.ends_with ~suffix:"Login cancelled" cancelled);
+             (P.Codex_encoding_utilities.ends_with ~suffix:"Login cancelled" cancelled);
            let _, status = Unix.waitpid [] pid in
            check "login server exits cancelled"
              (status = Unix.WEXITED 42)));
@@ -740,12 +740,12 @@ let () =
         registration failure: boom");
   check "ws wrapped previous response retryable"
     (match
-       P.Codex_ws.map_wrapped_websocket_error_event ~now_epoch_ms:0L
+       P.Codex_responses_websocket.map_wrapped_websocket_error_event ~now_epoch_ms:0L
          "{\"type\":\"error\",\"error\":{\"code\":\
           \"previous_response_not_found\"}}"
      with
     | Some (P.Codex_api_error.Retryable { message; _ }) ->
-        message = P.Codex_ws.previous_response_not_found_message
+        message = P.Codex_responses_websocket.previous_response_not_found_message
     | _ -> false);
   check "sse metadata events order"
     (let ev =
@@ -796,7 +796,7 @@ let () =
           ~refresh_reason:(Some P.Codex_auth.Refresh_forced))
      = "{\"client_id\":\"c\",\"grant_type\":\"refresh_token\",\"refresh_reason\":\"forced\",\"refresh_token\":\"r\"}");
   check "sanitize url redacts code"
-    (P.Codex_util.sanitize_url_for_logging
+    (P.Codex_encoding_utilities.sanitize_url_for_logging
        "https://user:pw@example.com/cb?code=abc&x=1#frag"
      = "https://example.com/cb?code=%3Credacted%3E&x=1");
   check "guardian replay retains called function only"
@@ -833,7 +833,7 @@ let () =
      in
      match P.Codex_guardian_reviewer.turn_metadata_json tm with
      | Some json ->
-         P.Codex_util.contains_substring json
+         P.Codex_encoding_utilities.contains_substring json
            "\"turn_trigger\":\"guardian_review\""
      | None -> false);
   check "rate limit snapshot strict rejects missing field"
@@ -936,8 +936,8 @@ let () =
          ~error_code:(Some "code&value")
          ~error_description:(Some "\"quoted\"")
      in
-     P.Codex_util.contains_substring page "&lt;bad&gt;"
-     && P.Codex_util.contains_substring page "code&amp;value");
+     P.Codex_encoding_utilities.contains_substring page "&lt;bad&gt;"
+     && P.Codex_encoding_utilities.contains_substring page "code&amp;value");
 
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;

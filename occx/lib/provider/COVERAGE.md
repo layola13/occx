@@ -75,9 +75,9 @@ noted STUB in the module), [~] STUB registered with reason,
 - [x] `codex-api/src/endpoint/realtime_websocket/protocol_v1.rs` -> codex_realtime (call/session/protocol; peer-connection media consumer-side)
 - [x] `codex-api/src/endpoint/realtime_websocket/protocol_v2.rs` -> codex_realtime (call/session/protocol; peer-connection media consumer-side)
 - [x] `codex-api/src/endpoint/responses.rs` -> codex_responses + codex_transport
-- [x] `codex-api/src/endpoint/responses_websocket.rs` -> codex_ws (sqrequest --ws real)
-- [x] `codex-api/src/endpoint/responses_websocket/connector.rs` -> codex_ws (sqrequest --ws real)
-- [x] `codex-api/src/endpoint/responses_websocket_probe.rs` -> codex_ws (sqrequest --ws real)
+- [x] `codex-api/src/endpoint/responses_websocket.rs` -> codex_responses_websocket (sqrequest --ws real)
+- [x] `codex-api/src/endpoint/responses_websocket/connector.rs` -> codex_responses_websocket (sqrequest --ws real)
+- [x] `codex-api/src/endpoint/responses_websocket_probe.rs` -> codex_responses_websocket (sqrequest --ws real)
 - [x] `codex-api/src/endpoint/search.rs` -> codex_api_endpoints
 - [x] `codex-api/src/endpoint/session.rs` -> codex_api_endpoints
 - [x] `codex-api/src/endpoint/usage.rs` -> codex_api_endpoints
@@ -291,12 +291,12 @@ noted STUB in the module), [~] STUB registered with reason,
 
 ## websocket-auth
 
-- [x] `websocket-auth/src/lib.rs` -> codex_ws
+- [x] `websocket-auth/src/lib.rs` -> codex_responses_websocket
 
 ## websocket-client
 
-- [x] `websocket-client/src/dialer.rs` -> codex_ws
-- [x] `websocket-client/src/lib.rs` -> codex_ws
+- [x] `websocket-client/src/dialer.rs` -> codex_responses_websocket
+- [x] `websocket-client/src/lib.rs` -> codex_responses_websocket
 
 ## workload-identity
 
@@ -511,7 +511,7 @@ remote-v2/local), summarization prompt + summary prefix
 verbatim, summary-text selection, insert-initial-context
 placement, build_compacted_history budget core.
 
-Responses events completed (codex_sse/codex_ws): SafetyBuffering
+Responses events completed (codex_sse/codex_responses_websocket): SafetyBuffering
 / ModelVerifications / TurnModerationMetadata /
 GuardianAssessment metadata events in upstream delivery order
 (ServerModel dedup first), safety-buffering treatment +
@@ -583,7 +583,7 @@ and the stdlib threads library for the AWS refresh mutex).
   wording, oauth_session detail 512-char (not byte) cap and
   diagnostic_url sanitization.
 - PAT metadata: status Display via shared
-  Codex_util.http_status_display, strict email typing,
+  Codex_encoding_utilities.http_status_display, strict email typing,
   Debug redaction format, plan_type mapping, load_with_cached.
 - Agent identity: endpoint-override/JWKS/bootstrap/
   retry_registration retained; registration HTTP error now
@@ -889,7 +889,7 @@ remain 0. Reuse: sqrequest engine 100% (host / --curl-compat
 / --ws frame contracts transcribed as codecs), Codex_login_
 flow endpoint presets, Codex_sentry_feedback envelope/send
 state machine, Codex_webrtc_signaling exchanges,
-Codex_util SHA-1 for the RFC 6455 accept value.
+Codex_encoding_utilities SHA-1 for the RFC 6455 accept value.
 
 - Dial order (websocket-client lib.rs/dialer.rs): policy
   permit -> cookie injection -> route resolution -> DNS ->
@@ -977,7 +977,7 @@ crypto. No online verification per hard instruction.
 
 ## Tenth pass (2026-12-23, live execution wiring semantics)
 
-New module codex_live_pipeline.ml (3,906 lines) + dune
+New module codex_request_execution_pipelines.ml (3,906 lines) + dune
 registration. No network/login/dialogue verification per
 hard instruction; only `dune build -j 2 occx/lib/provider/`
 sanity. STUB markers remain 0. Reuse: ococ
@@ -1093,11 +1093,11 @@ hard instruction; only `dune build -j 2 occx/lib/provider/`
 sanity (build dir under the workspace root this round:
 the prescribed /tmp build dir was full with parallel
 tracks' build trees). STUB markers remain 0. Reuse:
-sqrequest engine 100% via Codex_live_pipeline host pool /
+sqrequest engine 100% via Codex_request_execution_pipelines host pool /
 one-shot dispatch and Codex_transport / Codex_wire_plan
 frame codecs unchanged, Codex_crypto25519 Ed25519 signing,
 Codex_agent_identity SSH public-key encoding, Codex_json,
-Codex_util SHA-1/base64url. New code only where ococ has no
+Codex_encoding_utilities SHA-1/base64url. New code only where ococ has no
 equivalent: root injection/lifecycle, timeout-knob frame
 contract, WS accept-head presentation, client-cert material
 handling, H2/HPACK codecs, runtime registration machines.
@@ -1231,15 +1231,15 @@ online verification per hard instruction.
 
 ## Twelfth pass (2026-12-23, COVERAGE long-tail semantics)
 
-Three new modules (2,629 lines: codex_ct 262, codex_compress
-634, codex_longtail 1,733) + dune registration; codex_http_
+Three new modules (2,629 lines: codex_constant_time 262, codex_compress
+634, codex_root_contract_bodies 1,733) + dune registration; codex_http_
 engine zstd and codex_sentry_feedback gzip now delegate to
 Codex_compress (stored-block copies deleted). No network/
 login/dialogue verification per hard instruction; only
 `dune build -j 2 occx/lib/provider/` sanity (separate build
 dir, parallel tracks held the default lock). STUB markers
 remain 0. Reuse: sqrequest engine 100% via Codex_root_wiring
-/ Codex_live_pipeline / Codex_transport / Codex_wire_plan
+/ Codex_request_execution_pipelines / Codex_transport / Codex_wire_plan
 unchanged; new code only where ococ has no equivalent
 (compression, constant-time primitives, long-tail bodies).
 
@@ -1340,13 +1340,13 @@ unchanged; new code only where ococ has no equivalent
   FSE emission is not emitted yet: its byte-exactness cannot
   be established by transcription alone under the no-testing
   rule, and a corrupt frame is worse than a stored/RLE one.
-- Constant-time crypto (Codex_ct): mask select/cswap,
+- Constant-time crypto (Codex_constant_time): mask select/cswap,
   whole-fold byte equality + eq_32 (websocket capability
   token), MAC verify, limb compare/select/conditional-negate
   with no early exit, Montgomery ladder swap-bit schedule +
   clamp, Ed25519 equation/scalar-range checks, ct table
   lookup, zeroize, redacted secret debug; application points
-  wired in codex_longtail (token/MAC/wipe, root-close wipe
+  wired in codex_root_contract_bodies (token/MAC/wipe, root-close wipe
   step). OCaml gives no machine-level timing guarantee;
   algorithmic leaks (early exit, secret branches) are removed.
 
@@ -1362,7 +1362,7 @@ all online behaviour unverified per hard instruction.
 ## Thirteenth pass (2026-12-23, engine acceptance / FSE emission)
 
 Two new modules (2,055 lines: codex_zstd_fse 843,
-codex_engine_accept 1,212) + dune registration; one-byte
+codex_engine_acceptance 1,212) + dune registration; one-byte
 frame-descriptor fix in codex_compress (0x24 -> 0xA4: the
 old byte spelled FCS flag 0 / 1-byte content size while the
 encoder writes 4 bytes; 0xA4 is FCS flag 2 + single-segment
@@ -1372,13 +1372,13 @@ occx/lib/provider/` sanity (separate build dir under the
 workspace root + TMPDIR redirect: /tmp was full with
 parallel tracks, default build dir locked; build dir
 removed after). STUB markers remain 0. Reuse: sqrequest
-engine 100% via Codex_root_wiring / Codex_longtail senders
+engine 100% via Codex_root_wiring / Codex_root_contract_bodies senders
 unchanged; Codex_compress LZ77 parse, LL/ML/OF code tables,
-repeat-offset state, xxHash64; Codex_longtail dial/flight/
+repeat-offset state, xxHash64; Codex_root_contract_bodies dial/flight/
 ALPN/root/registration bodies executed, not re-derived.
 
 - Root record -> bin/main semantic plan
-  (codex_engine_accept section 6; bin/main itself is
+  (codex_engine_acceptance section 6; bin/main itself is
   integrator-owned and untouched): per-subcommand root need
   (none for local-only commands -- completion/sandbox/
   execpolicy/features/archive family must not spawn the
@@ -1408,7 +1408,7 @@ ALPN/root/registration bodies executed, not re-derived.
 - timeout_ms acceptance execution (section 2): phase
   machine (route/dns/tcp/proxy-tunnel/tls/request-write/
   response-head/response-body/redirect-hop) mapped onto
-  Codex_longtail coverage, deadline armed at frame write /
+  Codex_root_contract_bodies coverage, deadline armed at frame write /
   child spawn, expiry once with phase, zero budget already
   expired, redirect hops share the deadline except
   connect-only which re-arms per hop, timeout error frame
@@ -1464,7 +1464,7 @@ ALPN/root/registration bodies executed, not re-derived.
   proactive refresh five minutes before expiry, denied
   pinned to credential generation, transient backoff
   1s..60s capped, Changed clears backoff, ready resets
-  attempts; the POST itself remains Codex_longtail's
+  attempts; the POST itself remains Codex_root_contract_bodies's
   executor.
 
 Remaining long tail: integrator adoption of main_root_plan
@@ -1483,18 +1483,18 @@ sequences_parse_header count decoding appears off by the
 checksum low-32-bits vs (XXH64 >> 11) needs the same
 differential check before activation.
 
-## Fourteenth pass (2026-12-23, round-12 dispatch long tail)
+## Fourteenth pass (2026-12-23, live-interpreter dispatch)
 
-New module codex_provider_r12.ml (2,449 lines) + dune
+New module codex_live_interpreter.ml (2,449 lines) + dune
 registration; zstd content checksum corrected to low 32 bits
 of (XXH64 >> 11) in codex_compress and codex_zstd_fse (was
 unshifted low 32 bits). No network/login/dialogue
 verification per hard instruction; only `dune build -j2
---build-dir ~/.cache/occx-provider-r12 occx/lib/provider/`
+--build-dir ~/.cache/occx-provider-live_interpreter occx/lib/provider/`
 sanity (TMPDIR redirected under ~/.cache: /tmp tmpfs was
 full with parallel tracks' build trees). STUB markers
 remain 0. Reuse: sqrequest engine 100% via Codex_root_wiring
-/ Codex_longtail / Codex_engine_accept senders unchanged;
+/ Codex_root_contract_bodies / Codex_engine_acceptance senders unchanged;
 Codex_compress LZ77/code tables/xxHash64 and Codex_zstd_fse
 FSE tables/sequence section reused for Huffman literals;
 new code only where ococ has no equivalent.
@@ -1522,7 +1522,7 @@ new code only where ococ has no equivalent.
   budget); cancellation and budget observed between
   instructions never inside one; exceptions become failures;
   cleanup LIFO exactly once on every exit with a full trace;
-  flat Codex_engine_accept effect lists lower into programs;
+  flat Codex_engine_acceptance effect lists lower into programs;
   media session program (95s startup / 40s answer budgets),
   platform dispatch program (Unavailable branches to env
   fallback), registration program (transient-only retry,
@@ -1594,18 +1594,18 @@ resumes, native media/platform stacks executing only in the
 helper / on their OSes, live registration and all online
 behaviour unverified per hard instruction.
 
-## Fifteenth pass (2026-12-23, round-13 dispatch long tail)
+## Fifteenth pass (2026-12-23, cloud-oauth-feedback dispatch)
 
-New module codex_provider_r13.ml (1,564 lines) + dune
+New module codex_cloud_oauth_feedback.ml (1,564 lines) + dune
 registration. No network/login/dialogue verification per hard
 instruction; only `dune build -j 2 --build-dir
-~/.cache/occx-provider-r13 occx/lib/provider/` sanity (passed;
+~/.cache/occx-provider-cloud_oauth occx/lib/provider/` sanity (passed;
 TMPDIR redirected under ~/.cache). STUB markers remain 0.
 Reuse: sqrequest engine 100% via Codex_transport /
-Codex_root_wiring / Codex_longtail senders unchanged; ococ
+Codex_root_wiring / Codex_root_contract_bodies senders unchanged; ococ
 lib/oauth_exec.ml loopback mechanism reference for the OAuth
-session body; Codex_provider_r12 main_execute / golden
-acceptance and Codex_engine_accept capability state executed,
+session body; Codex_live_interpreter main_execute / golden
+acceptance and Codex_engine_acceptance capability state executed,
 not re-derived; new code only where ococ has no equivalent
 (cloud-client gRPC, Sentry attachments, WebRTC helper).
 
@@ -1680,7 +1680,7 @@ not re-derived; new code only where ococ has no equivalent
 - Crate goldens registry measured at 52baeae: 26 provider
   crates, 516 .rs files, 172 test files, 0 .snap files;
   duplicate/lookup determinism checks; golden diff decision
-  layered on r12 acceptance (unknown crate distinct, differs
+  layered on live_interpreter acceptance (unknown crate distinct, differs
   never auto-accepted).
 - Precision corners II: gRPC code spelling 0..16, correlation
   boundaries, bounded-body at/over MAX, tail seek, refresh
@@ -1698,17 +1698,17 @@ protobuf wire bodies beyond the transcribed bounds/codes,
 live registration and all online behaviour unverified per
 hard instruction.
 
-## Sixteenth pass (2026-12-23, round-14 dispatch long tail)
+## Sixteenth pass (2026-12-23, analytics-statsig-otel dispatch)
 
-New module codex_provider_r14.ml (1,805 lines) + dune
+New module codex_analytics_statsig_otel.ml (1,805 lines) + dune
 registration. No network/login/dialogue verification per hard
 instruction; only `dune build -j 2 --build-dir
-~/.cache/occx-provider-r14 occx/lib/provider/` sanity (passed;
+~/.cache/occx-provider-analytics_otel occx/lib/provider/` sanity (passed;
 TMPDIR redirected under ~/.cache, /tmp tmpfs full). STUB
 markers remain 0. Reuse: sqrequest engine 100% via
-Codex_transport / Codex_root_wiring / Codex_longtail senders
+Codex_transport / Codex_root_wiring / Codex_root_contract_bodies senders
 unchanged; Codex_json for headers-helper/x-error-json parsing,
-Codex_util base64/UTF-8, r12/r13 precision surfaces executed;
+Codex_encoding_utilities base64/UTF-8, live_interpreter/cloud_oauth precision surfaces executed;
 new code only where ococ has no equivalent (telemetry crates).
 The built-in Statsig API key constant is credential-shaped
 and deliberately not transcribed (header name + endpoint only).
@@ -1801,19 +1801,19 @@ encoding, statsig SDK internals (statsig_client), native
 media/platform stacks, live registration and all online
 behaviour unverified per hard instruction.
 
-## Seventeenth pass (2026-12-23, round-15 dispatch long tail)
+## Seventeenth pass (2026-12-23, analytics-events-traces dispatch)
 
-New modules codex_provider_r15.ml (1,859 lines) +
-codex_provider_r15b.ml (256 lines) + dune registration; both
+New modules codex_analytics_events_traces.ml (1,859 lines) +
+codex_statsig_native_boundary.ml (256 lines) + dune registration; both
 new files rechecked <= 2000 lines, pre-existing over-cap files
 untouched. No network/login/dialogue verification per hard
 instruction; only `dune build -j 2 --build-dir
-~/.cache/occx-provider-r15 occx/lib/provider/` sanity (passed;
+~/.cache/occx-provider-analytics_events occx/lib/provider/` sanity (passed;
 TMPDIR redirected under ~/.cache, /tmp tmpfs full) plus an
 offline precision-report run (0 failures). STUB markers 0.
 Reuse: sqrequest engine 100% via Codex_transport /
-Codex_root_wiring / Codex_longtail senders unchanged; Codex_json
-/ Codex_util surfaces and r12/r13/r14 precision reports executed,
+Codex_root_wiring / Codex_root_contract_bodies senders unchanged; Codex_json
+/ Codex_encoding_utilities surfaces and live_interpreter/cloud_oauth/analytics_otel precision reports executed,
 not re-derived; new code only where ococ has no equivalent
 (analytics reducer schema, OTEL provider, OTLP protobuf).
 Credential-shaped constants (Statsig API key, gateway tokens)
@@ -1913,7 +1913,7 @@ not transcribed; header names/endpoints/shapes only.
   tracestate grammar/merge, auth-storage fallback, protobuf
   varint/tag/default/AnyValue, severity/kind/status numbers,
   statsig key/reason, goldens totals); precision_r15_report
-  aggregates, r15_stack binds r12-r15.
+  aggregates, analytics_events_stack binds live_interpreter-analytics_events.
 
 Remaining long tail: integrator adoption of the telemetry
 root plan in bin/main (checklist supplied; root files
@@ -1928,30 +1928,30 @@ behaviour unverified per hard instruction.
 
 Addendum (2026-12-23, user decision): the built-in Statsig
 client key is now transcribed verbatim from upstream
-otel/src/config.rs into codex_provider_r14.ml
+otel/src/config.rs into codex_analytics_statsig_otel.ml
 (otel_statsig_api_key + otel_statsig_headers), with endpoint
 and header name aligned; the value lives only in code and is
 not repeated here. This supersedes the earlier
 not-transcribed notes for that one constant.
 
-## Eighteenth pass (2026-12-23, round-16 dispatch long tail)
+## Eighteenth pass (2026-12-23, cloud-wire-tcp-tunnel dispatch)
 
-New modules codex_provider_r16.ml (1,880 lines) +
-codex_provider_r16b.ml (1,118 lines) + dune registration; both
+New modules codex_cloud_wire_tcp_tunnel.ml (1,880 lines) +
+codex_attachment_diagnostics_timing.ml (1,118 lines) + dune registration; both
 new files rechecked <= 2000 lines, pre-existing over-cap files
 untouched. No network/login/dialogue verification per hard
 instruction; only `dune build -j 2 --build-dir
-~/.cache/occx-provider-r16 occx/lib/provider/` sanity (passed;
+~/.cache/occx-provider-cloud_wire occx/lib/provider/` sanity (passed;
 TMPDIR redirected under ~/.cache; apt OCaml/dune toolchain had
 vanished from the image layer and was restored offline from
 the local apt cache, no network). STUB markers 0. Reuse:
 sqrequest engine 100% via Codex_transport / Codex_root_wiring
-/ Codex_longtail senders unchanged; Codex_json and the r15
-pb_* protobuf core executed/extended, r12-r15 precision
-surfaces aggregated in r16_stack. Embedded upstream constants
+/ Codex_root_contract_bodies senders unchanged; Codex_json and the analytics_events
+pb_* protobuf core executed/extended, live_interpreter-analytics_events precision
+surfaces aggregated in cloud_wire_stack. Embedded upstream constants
 copied 1:1 (public gateway origin, header names, endpoints,
 protocol strings). Statsig client key: verified already
-transcribed verbatim in codex_provider_r14.ml against
+transcribed verbatim in codex_analytics_statsig_otel.ml against
 upstream otel/src/config.rs (equality checked programmatically;
 the value lives only in code and is not repeated here or in
 any report/log).
@@ -2036,7 +2036,7 @@ any report/log).
   (Parallel->writer, Exclusive->latest, ended-after-start
   join, finish-before-lock-release drop order).
 - bin/main root wiring semantics, provider side: 14-step
-  adoption trace binding r16 surfaces into the r12-r15 plans
+  adoption trace binding cloud_wire surfaces into the live_interpreter-analytics_events plans
   with forbidden shortcuts, trace validator (unknown/
   duplicate/out-of-order/missing), equal-derivation reuse vs
   replace-and-drain. bin/main untouched.
@@ -2054,7 +2054,7 @@ any report/log).
   retention, gauge/statm, batch tie, duplicate-id, precedence,
   finish-once, gate dependency, root trace, goldens totals,
   statsig header presence); precision_r16_report aggregates,
-  r16_stack binds r12-r16.
+  cloud_wire_stack binds live_interpreter-cloud_wire.
 
 Remaining long tail: integrator adoption of the root plans in
 bin/main (checklists supplied; root files integrator-owned),
@@ -2067,20 +2067,20 @@ executing only in their engines/helpers/OSes, connectors
 runtime persistence bodies, live registration and all online
 behaviour unverified per hard instruction.
 
-## Nineteenth pass (2026-12-23, round-17 dispatch long tail)
+## Nineteenth pass (2026-12-23, connector-runtime dispatch)
 
-New modules codex_provider_r17.ml (1,795 lines) +
-codex_provider_r17b.ml (1,828 lines) + codex_provider_r17c.ml
+New modules codex_connector_runtime.ml (1,795 lines) +
+codex_statsig_cloud_config_webrtc.ml (1,828 lines) + codex_connector_goldens_adoption.ml
 (480 lines) + dune registration; all new files rechecked
 <= 2000 lines, pre-existing over-cap files untouched. No
 network/login/dialogue verification per hard instruction;
-only `dune build -j 2 --build-dir ~/.cache/occx-provider-r17
+only `dune build -j 2 --build-dir ~/.cache/occx-provider-connector_runtime
 occx/lib/provider/` sanity (passed; TMPDIR redirected under
 ~/.cache). STUB markers 0. Reuse: sqrequest engine 100% via
-Codex_transport / Codex_root_wiring / Codex_longtail senders
-unchanged; Codex_json, Codex_util SHA-1/SHA-256, Codex_connectors
-app records/slug/install-url executed, r12-r16 precision
-surfaces aggregated in r17_stack. Embedded upstream constants
+Codex_transport / Codex_root_wiring / Codex_root_contract_bodies senders
+unchanged; Codex_json, Codex_encoding_utilities SHA-1/SHA-256, Codex_connectors
+app records/slug/install-url executed, live_interpreter-cloud_wire precision
+surfaces aggregated in connector_runtime_stack. Embedded upstream constants
 copied 1:1 (cache dirs/schema versions, metric names,
 endpoints, wording, signed-cache key material in code only,
 never in comments/logs/reports).
@@ -2195,7 +2195,7 @@ never in comments/logs/reports).
   voice frame/deny-unknown/bootstrap/exit gaps/reader/env/
   drain/lock paths, headers duplicates/sensitive, debug id,
   telemetry, goldens, root trace); precision_r17_report
-  aggregates, r17_stack binds r12-r17.
+  aggregates, connector_runtime_stack binds live_interpreter-connector_runtime.
 
 Remaining long tail: integrator adoption of the root plans in
 bin/main (checklists supplied; root files integrator-owned),
@@ -2208,22 +2208,22 @@ executing only in their engines/helpers/OSes, live
 registration and all online behaviour unverified per hard
 instruction.
 
-## Twentieth pass (2026-12-23, round-18 dispatch long tail)
+## Twentieth pass (2026-12-23, local-providers-websocket dispatch)
 
-New modules codex_provider_r18.ml (1,709 lines) +
-codex_provider_r18b.ml (1,775 lines) + codex_provider_r18c.ml
+New modules codex_local_providers_websocket.ml (1,709 lines) +
+codex_agent_registration_verification.ml (1,775 lines) + codex_backend_openapi_models.ml
 (683 lines) + dune registration; all new files rechecked
 <= 2000 lines, pre-existing over-cap files untouched. No
 network/login/dialogue verification per hard instruction;
-only `dune build -j 2 --build-dir ~/.cache/occx-provider-r18
+only `dune build -j 2 --build-dir ~/.cache/occx-provider-local_providers
 occx/lib/provider/` sanity (passed; TMPDIR redirected under
 ~/.cache) plus an offline precision-report run (42 checks,
 0 failures). STUB markers 0. Reuse: sqrequest engine 100%
-via Codex_transport / Codex_root_wiring / Codex_longtail
-senders unchanged; Codex_json, Codex_util SHA-256/base64url/
-UTF-8/status display, r17b HMAC-SHA256, Codex_crypto25519
+via Codex_transport / Codex_root_wiring / Codex_root_contract_bodies
+senders unchanged; Codex_json, Codex_encoding_utilities SHA-256/base64url/
+UTF-8/status display, statsig_cloud HMAC-SHA256, Codex_crypto25519
 Ed25519 sign, Codex_agent_identity SSH public-key encoding
-executed, r12-r17 precision surfaces aggregated in r18_stack.
+executed, live_interpreter-connector_runtime precision surfaces aggregated in local_providers_stack.
 Embedded upstream constants copied 1:1 (endpoints, header
 names, wording, limits, algorithm/namespace strings); no
 credential values in this round's sources beyond names.
@@ -2359,8 +2359,8 @@ credential values in this round's sources beyond names.
   assertion/cache/denied/installation-id, uv namespace/guard/
   classify/status, board token/decode/skip/SSE counter,
   openapi counts/double-option/unknown plan, goldens, root
-  trace); precision_r18_report aggregates, r18_stack binds
-  r12-r18.
+  trace); precision_r18_report aggregates, local_providers_stack binds
+  live_interpreter-local_providers.
 
 Remaining long tail: integrator adoption of the root plans in
 bin/main (checklists supplied; root files integrator-owned),
@@ -2373,20 +2373,20 @@ executing only in their engines/helpers/OSes, macOS Secure
 Enclave/LocalAuthentication execution, live registration and
 all online behaviour unverified per hard instruction.
 
-## Twenty-first pass (2026-12-23, round-19 dispatch long tail)
+## Twenty-first pass (2026-12-23, message-board dispatch)
 
-New modules codex_provider_r19.ml (1,643 lines) +
-codex_provider_r19b.ml (761 lines) + codex_provider_r19c.ml
+New modules codex_message_board.ml (1,643 lines) +
+codex_voice_host_install_context.ml (761 lines) + codex_message_board_goldens_adoption.ml
 (402 lines) + dune registration; all new files <= 2000
 lines, pre-existing over-cap files untouched. No network/
 login/dialogue verification and no build per hard
 instruction; precision corners VIII registered as 43 checks
-in codex_provider_r19c (not executed this round). STUB
+in codex_message_board_goldens_adoption (not executed this round). STUB
 markers 0. Reuse: sqrequest engine 100% via Codex_transport /
-Codex_root_wiring / Codex_longtail senders unchanged;
-Codex_json wire shapes, Codex_util base64url/UTF-8/substring,
-r18 semver for the package manifest, r12-r18 precision
-surfaces aggregated in r19_stack. Embedded upstream
+Codex_root_wiring / Codex_root_contract_bodies senders unchanged;
+Codex_json wire shapes, Codex_encoding_utilities base64url/UTF-8/substring,
+local_providers semver for the package manifest, live_interpreter-local_providers precision
+surfaces aggregated in message_board_stack. Embedded upstream
 constants copied 1:1 (limits, schema SQL, wording, pipeline
 properties, env names); no credential values in this
 round's sources.
@@ -2466,19 +2466,19 @@ internals (external crate, boundary transcribed), live
 registration and all online behaviour unverified per hard
 instruction.
 
-## Twenty-second pass (2026-12-23, round-20 dispatch long tail)
+## Twenty-second pass (2026-12-23, message-board-mcp-remote dispatch)
 
-New modules codex_provider_r20.ml (1,017 lines) +
-codex_provider_r20b.ml (834 lines) + codex_provider_r20c.ml
+New modules codex_message_board_mcp_remote.ml (1,017 lines) +
+codex_remote_client_home.ml (834 lines) + codex_remote_mcp_goldens_adoption.ml
 (370 lines) + dune registration; all new files <= 2000
 lines, pre-existing over-cap files untouched. No network/
 login/dialogue verification per hard instruction; build
 sanity `dune build -j 2 occx/lib/provider/` passed (TMPDIR
 redirected under ~/.cache); precision corners IX registered
-as 36 checks in codex_provider_r20c (not executed this
-round). STUB markers 0. Reuse: r19 board tool catalog/
+as 36 checks in codex_remote_mcp_goldens_adoption (not executed this
+round). STUB markers 0. Reuse: message_board board tool catalog/
 DISCUSSION order/notification semantics executed, Codex_json
-wire shapes, Codex_util sha256/trim executed, r18 semver
+wire shapes, Codex_encoding_utilities sha256/trim executed, local_providers semver
 executed for BuildInfo; sqrequest engine unchanged behind
 the verdict records. Embedded upstream constants copied 1:1
 (limits, SQL, wording, headers, env names); no credential
@@ -2584,21 +2584,21 @@ internals (external crate, boundary transcribed), live
 registration and all online behaviour unverified per hard
 instruction.
 
-## Twenty-third pass (2026-12-23, round-21 dispatch long tail)
+## Twenty-third pass (2026-12-23, agent-graph-model-ids dispatch)
 
-New modules codex_provider_r21.ml (874 lines) +
-codex_provider_r21b.ml (1,051 lines) + codex_provider_r21c.ml
+New modules codex_agent_graph_model_ids.ml (874 lines) +
+codex_json_cache_utilities.ml (1,051 lines) + codex_agent_graph_goldens_adoption.ml
 (323 lines) + dune registration; all new files <= 2000
 lines, pre-existing over-cap files untouched. No network/
 login/dialogue verification per hard instruction; build
 sanity `dune build -j 2 occx/lib/provider/` passed (TMPDIR
 redirected under ~/.cache); precision corners X registered
-as 28 checks in codex_provider_r21c (not executed this
+as 28 checks in codex_agent_graph_goldens_adoption (not executed this
 round). STUB markers 0. Reuse: BLAKE3 engine carried in the
 cli track's codex_cli_live_primitives shape (copy-style, no
 library link), Codex_json wire shapes and sort_all_objects
-key encoding, Codex_util UTF-8/SHA-1 executed, provider-info
-OSS ids and r18 OSS default models executed; sqrequest
+key encoding, Codex_encoding_utilities UTF-8/SHA-1 executed, provider-info
+OSS ids and local_providers OSS default models executed; sqrequest
 engine unchanged behind the verdict records. Embedded
 upstream constants copied 1:1 (SQL, limits, wording, preset
 table, env names); no credential values in this round's
@@ -2656,7 +2656,7 @@ sources.
   (outside-runtime no-ops per operation, with_mut on a fresh
   unbounded cache, try_with_capacity zero refusal),
   get_or_init OnceLock sharing with eviction re-init note,
-  sha1_digest via Codex_util; OSS default-model dispatch and
+  sha1_digest via Codex_encoding_utilities; OSS default-model dispatch and
   ensure-ready plan with the upstream error-kind asymmetry
   (Ollama base_url errors unwrapped, LM Studio wrapped as
   Other, unknown provider noop).
@@ -2712,21 +2712,21 @@ entries below note surface-specific deviations on top of that.
 | 13 | Unauthorized recovery sequence | login/src/unauthorized* | codex_unauthorized_recovery | state compare (mock 401s) | none known |
 | 14 | Backend client endpoints | backend-client/src/client/* | codex_backend | request bytes | statsig bootstrap shape |
 | 15 | ChatGPT connectors directory | chatgpt/src/connectors.rs, connectors/src/lib.rs | codex_connectors | request bytes + state compare | directory cache TTL |
-| 16 | Connector runtime disk cache | connectors/src/connector_runtime/disk_persistence.rs | codex_provider_r17 | state compare (temp home, file bytes) | pretty-JSON spacing |
-| 17 | Connector publish/generation order | connectors/src/connector_runtime/mod.rs | codex_provider_r17 | state compare | timing interleavings sampled |
-| 18 | App tool policy evaluation | connectors/src/app_tool_policy.rs | codex_provider_r17 | golden diff (policy tests) | config decode is config-track |
-| 19 | Statsig bootstrap/evaluation defaults | statsig/src/evaluations.rs, backend-client statsig.rs | codex_provider_r17b, codex_backend | request bytes (mock) + state compare | external SDK internals not diffable |
-| 20 | Statsig HTTP adapter limits | statsig/src/lib.rs | codex_provider_r17b | state compare (mock chunks) | none known |
-| 21 | Cloud config bundle fetch/retry | cloud-config/src/service.rs, backend.rs | codex_provider_r17b | request bytes (mock) + state compare | backoff jitter |
-| 22 | Cloud config signed cache file | cloud-config/src/cache.rs | codex_provider_r17b | state compare (file bytes) | RFC3339 spelling of timestamps |
-| 23 | Config-server OAuth discovery | cloud-config/src/discovery.rs, config_server.rs | codex_provider_r17b | request bytes (mock discovery) | RMCP discovery internals |
+| 16 | Connector runtime disk cache | connectors/src/connector_runtime/disk_persistence.rs | codex_connector_runtime | state compare (temp home, file bytes) | pretty-JSON spacing |
+| 17 | Connector publish/generation order | connectors/src/connector_runtime/mod.rs | codex_connector_runtime | state compare | timing interleavings sampled |
+| 18 | App tool policy evaluation | connectors/src/app_tool_policy.rs | codex_connector_runtime | golden diff (policy tests) | config decode is config-track |
+| 19 | Statsig bootstrap/evaluation defaults | statsig/src/evaluations.rs, backend-client statsig.rs | codex_statsig_cloud_config_webrtc, codex_backend | request bytes (mock) + state compare | external SDK internals not diffable |
+| 20 | Statsig HTTP adapter limits | statsig/src/lib.rs | codex_statsig_cloud_config_webrtc | state compare (mock chunks) | none known |
+| 21 | Cloud config bundle fetch/retry | cloud-config/src/service.rs, backend.rs | codex_statsig_cloud_config_webrtc | request bytes (mock) + state compare | backoff jitter |
+| 22 | Cloud config signed cache file | cloud-config/src/cache.rs | codex_statsig_cloud_config_webrtc | state compare (file bytes) | RFC3339 spelling of timestamps |
+| 23 | Config-server OAuth discovery | cloud-config/src/discovery.rs, config_server.rs | codex_statsig_cloud_config_webrtc | request bytes (mock discovery) | RMCP discovery internals |
 | 24 | Realtime websocket protocol v1/v2 | codex-api/src/endpoint/realtime_websocket/* | codex_realtime | mock SSE/WS replay | media path excluded |
 | 25 | Realtime call SDP exchange | codex-api/src/endpoint/realtime_call.rs | codex_realtime, codex_webrtc_signaling | request bytes (mock) | ICE credentials volatile |
-| 26 | Voice helper frame protocol | realtime-webrtc/src/protocol.rs, message_reader.rs | codex_provider_r17b | state compare (frame bytes) | helper binary absent |
-| 27 | Responses websocket connector | codex-api/src/endpoint/responses_websocket/* | codex_ws | mock WS replay | sqrequest --ws framing |
+| 26 | Voice helper frame protocol | realtime-webrtc/src/protocol.rs, message_reader.rs | codex_statsig_cloud_config_webrtc | state compare (frame bytes) | helper binary absent |
+| 27 | Responses websocket connector | codex-api/src/endpoint/responses_websocket/* | codex_responses_websocket | mock WS replay | sqrequest --ws framing |
 | 28 | HTTP client proxy/TLS policy | http-client/src/client*.rs | codex_http_client, codex_http_engine, codex_platform_proxy | request bytes (local mock + CONNECT) | TLS fingerprint is sqrequest surface |
-| 29 | Headers helper execution | http-headers-helper/src/lib.rs | codex_provider_r17b | state compare (local helper script) | none known |
-| 30 | Response debug context extraction | response-debug-context/src/lib.rs, http-client header_map.rs | codex_provider_r17b | golden diff | none known |
+| 29 | Headers helper execution | http-headers-helper/src/lib.rs | codex_statsig_cloud_config_webrtc | state compare (local helper script) | none known |
+| 30 | Response debug context extraction | response-debug-context/src/lib.rs, http-client header_map.rs | codex_statsig_cloud_config_webrtc | golden diff | none known |
 | 31 | AWS/Bedrock signing chain | aws-auth/src/* | codex_bedrock, codex_aws_chain | request bytes (fixed clock/creds) | IMDS/ECS endpoints mocked |
 | 32 | Agent identity sealed box/JWKS | agent-identity/src/lib.rs | codex_agent_identity, codex_crypto25519 | state compare (fixed keys) | randomness seeded |
 | 33 | Workload identity token exchange | workload-identity/src/* | codex_workload_identity | request bytes (mock) | none known |
@@ -2734,76 +2734,169 @@ entries below note surface-specific deviations on top of that.
 | 35 | Images/search/memories endpoints | codex-api/src/endpoint/{images,search,memories}.rs | codex_api_endpoints | request bytes | none known |
 | 36 | Guardian reviewer call | codex-api guardian + core guardian | codex_guardian_call, codex_guardian_reviewer | mock SSE replay | prompt text versioned |
 | 37 | Sentry/feedback upload shape | feedback/src/* | codex_sentry_feedback | request bytes (mock) | rollout archive packing |
-| 38 | OTEL export payloads | otel/src/* | codex_provider_r14, codex_provider_r15 | state compare (protobuf bytes) | external SDK byte-exactness pending |
-| 39 | Cloud gRPC wire bodies | cloud-client/src/*_wire.rs | codex_provider_r16 | state compare (protobuf bytes) | prost unknown-field retention |
-| 40 | TCP tunnel admission/relay | tcp-tunnel/src/* | codex_provider_r16 | state compare (mock gateway) | QUIC/HTTP3 engine excluded |
-| 41 | Attachment store/diagnostics | attachment-store, diagnostics | codex_provider_r16b | state compare | /proc statm platform shape |
-| 42 | Direct tool timing segments | direct-tool-timing/src/* | codex_provider_r16b | state compare (fixed clock) | none known |
+| 38 | OTEL export payloads | otel/src/* | codex_analytics_statsig_otel, codex_analytics_events_traces | state compare (protobuf bytes) | external SDK byte-exactness pending |
+| 39 | Cloud gRPC wire bodies | cloud-client/src/*_wire.rs | codex_cloud_wire_tcp_tunnel | state compare (protobuf bytes) | prost unknown-field retention |
+| 40 | TCP tunnel admission/relay | tcp-tunnel/src/* | codex_cloud_wire_tcp_tunnel | state compare (mock gateway) | QUIC/HTTP3 engine excluded |
+| 41 | Attachment store/diagnostics | attachment-store, diagnostics | codex_attachment_diagnostics_timing | state compare | /proc statm platform shape |
+| 42 | Direct tool timing segments | direct-tool-timing/src/* | codex_attachment_diagnostics_timing | state compare (fixed clock) | none known |
 | 43 | Zstd request compression | codex-api compression path | codex_compress, codex_zstd_fse | request bytes | sequence+Huffman not yet activated |
 | 44 | Secrets/age local store | secrets/src/* | codex_secrets_local, codex_age | state compare (temp home) | none known |
 | 45 | Plugin fetch/materialization calls | plugin-host fetch path | codex_plugin_fetch | request bytes (mock) | archive verification is plugin track |
 | 46 | Gateway discovery | login gateway discovery | codex_gateway_discovery | request bytes (mock) | none known |
 | 47 | Remote control pairing/session | remote-control path | codex_remote_control | state compare (mock) | none known |
-| 48 | Crate goldens (all provider-adjacent) | */src/*_tests.rs, *.snap | codex_provider_r12-r17c registries | golden diff | 0 .snap in r17 crates; never auto-accept |
+| 48 | Crate goldens (all provider-adjacent) | */src/*_tests.rs, *.snap | codex_live_interpreter-connector_goldens registries | golden diff | 0 .snap in connector_runtime crates; never auto-accept |
 
-| 49 | LM Studio OSS ready flow | lmstudio/src/{lib,client}.rs | codex_provider_r18 | request bytes (local mock) + state compare | lms CLI download excluded |
-| 50 | Ollama probe/models/version | ollama/src/{lib,client,url}.rs | codex_provider_r18 | request bytes (local mock) | semver prerelease spelling |
-| 51 | Ollama pull NDJSON stream | ollama/src/{client,parser,pull,line_buffer}.rs | codex_provider_r18 | mock SSE/NDJSON replay | double Success emission is upstream behaviour |
-| 52 | Websocket auth upgrade gate | websocket-auth/src/lib.rs | codex_provider_r18 | state compare (fixed clock/secret) | JWT library error collapse |
-| 53 | Websocket client proxy dial | websocket-client/src/{lib,dialer}.rs | codex_provider_r18 | request bytes (local mock + CONNECT) | TLS fingerprint is sqrequest surface; Windows 407 arm untestable in VM |
-| 54 | Happy-eyeballs address race | websocket-client/src/dialer.rs | codex_provider_r18 | state compare (mock dialers, fixed clock) | timing sampled |
-| 55 | Network policy types serde | network-policy-types/src/lib.rs | codex_provider_r18b | golden diff (serde fixtures) | proxy enforcement is sandbox track |
-| 56 | Turn milestone watches | turn-milestones/src/lib.rs | codex_provider_r18b | state compare | predicate timing races sampled |
-| 57 | Runtime registration request/response | runtime-agent-instance/src/{bootstrap,registration}.rs | codex_provider_r18b | request bytes (mock register endpoint) | idempotency/seed volatile, masked |
-| 58 | Runtime assertion headers | runtime-agent-instance/src/{runtime,auth}.rs | codex_provider_r18b | request bytes (fixed seed/clock) | assertion id volatile |
-| 59 | Runtime binding cache/recovery | runtime-agent-instance/src/{binding,manager}.rs | codex_provider_r18b | state compare (mock 401/403) | refresh is login-track surface |
-| 60 | Installation id file | runtime-agent-instance/src/installation_id.rs | codex_provider_r18b | state compare (temp home, file bytes+mode) | lock contention sampled |
-| 61 | User verification status/guard | user-verification/src/{lib,guard,unsupported}.rs | codex_provider_r18b | state compare | macOS provider excluded |
-| 62 | User verification key encoding | user-verification/src/{credential,key_namespace}.rs | codex_provider_r18b | golden diff (fixed P-256 points) | compressed-point expansion |
-| 63 | Message board calls | agent-message-board-client/src/{protocol,client}.rs | codex_provider_r18b | request bytes (mock board service) | timestamp clock injected |
-| 64 | Message board notifications SSE | agent-message-board-client/src/{client,notifications}.rs | codex_provider_r18b | mock SSE replay | preview bound in chars |
-| 65 | Backend OpenAPI models decode | codex-backend-openapi-models/src/models/*.rs | codex_provider_r18c | golden diff (recorded payloads) | generated models drift with backend schema |
-| 66 | Message-board tool schemas/budgets | message-board/src/tools.rs, tools/{spec,selection,arguments}.rs | codex_provider_r19 | golden diff (schema JSON) + state compare | catalog description overrides |
-| 67 | Message-board in-memory board ops | message-board/src/in_memory.rs, in_memory/queries.rs | codex_provider_r19 | state compare (scripted ops) | uuid v7/clock injected |
-| 68 | Message-board local board storage | message-board/src/local.rs, local/*.rs | codex_provider_r19 | state compare (temp sqlite, file bytes) | SQLite version page layout |
-| 69 | Message-board JSON search | message-board/src/local/json_search.rs | codex_provider_r19 | state compare (seeded posts) | case-fold table depth |
-| 70 | Message-board export | message-board/src/local/export.rs | codex_provider_r19 | state compare (seeded board) | concurrent writes sampled |
-| 71 | Board host install/notify | agent-message-board-host/src/lib.rs | codex_provider_r19 | state compare (mock host) | core runtime surfaces |
-| 72 | Voice helper control/hello | voice-host/src/main.rs | codex_provider_r19b | state compare (frame bytes) | build commit stamp |
-| 73 | Voice ingress/playback bounds | voice-host/src/{incoming,playback,device_buffers}.rs | codex_provider_r19b | state compare (mock packets/clock) | native device timing excluded |
-| 74 | Voice processing deadlines | voice-host/src/processing.rs | codex_provider_r19b | state compare (fixed clock) | APM/resampler internals external |
-| 75 | Voice track pacing/playout shape | voice-host/src/{audio_track,playout}.rs | codex_provider_r19b | state compare (mock RTP) | GStreamer element versions |
-| 76 | Install context resolution | install-context/src/lib.rs | codex_provider_r19b | state compare (temp package trees) | canonicalization symlinks |
-| 77 | Crate goldens (r19 crates) | message-board/voice-host/install-context tests | codex_provider_r19c registry | golden diff | 0 .snap; never auto-accept |
+| 49 | LM Studio OSS ready flow | lmstudio/src/{lib,client}.rs | codex_local_providers_websocket | request bytes (local mock) + state compare | lms CLI download excluded |
+| 50 | Ollama probe/models/version | ollama/src/{lib,client,url}.rs | codex_local_providers_websocket | request bytes (local mock) | semver prerelease spelling |
+| 51 | Ollama pull NDJSON stream | ollama/src/{client,parser,pull,line_buffer}.rs | codex_local_providers_websocket | mock SSE/NDJSON replay | double Success emission is upstream behaviour |
+| 52 | Websocket auth upgrade gate | websocket-auth/src/lib.rs | codex_local_providers_websocket | state compare (fixed clock/secret) | JWT library error collapse |
+| 53 | Websocket client proxy dial | websocket-client/src/{lib,dialer}.rs | codex_local_providers_websocket | request bytes (local mock + CONNECT) | TLS fingerprint is sqrequest surface; Windows 407 arm untestable in VM |
+| 54 | Happy-eyeballs address race | websocket-client/src/dialer.rs | codex_local_providers_websocket | state compare (mock dialers, fixed clock) | timing sampled |
+| 55 | Network policy types serde | network-policy-types/src/lib.rs | codex_agent_registration_verification | golden diff (serde fixtures) | proxy enforcement is sandbox track |
+| 56 | Turn milestone watches | turn-milestones/src/lib.rs | codex_agent_registration_verification | state compare | predicate timing races sampled |
+| 57 | Runtime registration request/response | runtime-agent-instance/src/{bootstrap,registration}.rs | codex_agent_registration_verification | request bytes (mock register endpoint) | idempotency/seed volatile, masked |
+| 58 | Runtime assertion headers | runtime-agent-instance/src/{runtime,auth}.rs | codex_agent_registration_verification | request bytes (fixed seed/clock) | assertion id volatile |
+| 59 | Runtime binding cache/recovery | runtime-agent-instance/src/{binding,manager}.rs | codex_agent_registration_verification | state compare (mock 401/403) | refresh is login-track surface |
+| 60 | Installation id file | runtime-agent-instance/src/installation_id.rs | codex_agent_registration_verification | state compare (temp home, file bytes+mode) | lock contention sampled |
+| 61 | User verification status/guard | user-verification/src/{lib,guard,unsupported}.rs | codex_agent_registration_verification | state compare | macOS provider excluded |
+| 62 | User verification key encoding | user-verification/src/{credential,key_namespace}.rs | codex_agent_registration_verification | golden diff (fixed P-256 points) | compressed-point expansion |
+| 63 | Message board calls | agent-message-board-client/src/{protocol,client}.rs | codex_agent_registration_verification | request bytes (mock board service) | timestamp clock injected |
+| 64 | Message board notifications SSE | agent-message-board-client/src/{client,notifications}.rs | codex_agent_registration_verification | mock SSE replay | preview bound in chars |
+| 65 | Backend OpenAPI models decode | codex-backend-openapi-models/src/models/*.rs | codex_backend_openapi_models | golden diff (recorded payloads) | generated models drift with backend schema |
+| 66 | Message-board tool schemas/budgets | message-board/src/tools.rs, tools/{spec,selection,arguments}.rs | codex_message_board | golden diff (schema JSON) + state compare | catalog description overrides |
+| 67 | Message-board in-memory board ops | message-board/src/in_memory.rs, in_memory/queries.rs | codex_message_board | state compare (scripted ops) | uuid v7/clock injected |
+| 68 | Message-board local board storage | message-board/src/local.rs, local/*.rs | codex_message_board | state compare (temp sqlite, file bytes) | SQLite version page layout |
+| 69 | Message-board JSON search | message-board/src/local/json_search.rs | codex_message_board | state compare (seeded posts) | case-fold table depth |
+| 70 | Message-board export | message-board/src/local/export.rs | codex_message_board | state compare (seeded board) | concurrent writes sampled |
+| 71 | Board host install/notify | agent-message-board-host/src/lib.rs | codex_message_board | state compare (mock host) | core runtime surfaces |
+| 72 | Voice helper control/hello | voice-host/src/main.rs | codex_voice_host_install_context | state compare (frame bytes) | build commit stamp |
+| 73 | Voice ingress/playback bounds | voice-host/src/{incoming,playback,device_buffers}.rs | codex_voice_host_install_context | state compare (mock packets/clock) | native device timing excluded |
+| 74 | Voice processing deadlines | voice-host/src/processing.rs | codex_voice_host_install_context | state compare (fixed clock) | APM/resampler internals external |
+| 75 | Voice track pacing/playout shape | voice-host/src/{audio_track,playout}.rs | codex_voice_host_install_context | state compare (mock RTP) | GStreamer element versions |
+| 76 | Install context resolution | install-context/src/lib.rs | codex_voice_host_install_context | state compare (temp package trees) | canonicalization symlinks |
+| 77 | Crate goldens (message_board crates) | message-board/voice-host/install-context tests | codex_message_board_goldens_adoption registry | golden diff | 0 .snap; never auto-accept |
 
-| 78 | Message-board MCP adapter calls | message-board-mcp/src/lib.rs | codex_provider_r20 | state compare (scripted tool calls) | rmcp transport framing |
-| 79 | Message-board MCP HTTP auth/metadata | message-board-mcp/src/http.rs | codex_provider_r20 | request bytes (local mock) + state compare | axum/rmcp session internals |
-| 80 | Message-board MCP local registry | message-board-mcp/src/local.rs | codex_provider_r20 | state compare (scripted binds) | uuid token masked |
-| 81 | Board app-server notification inject | message-board-mcp/src/app_server.rs | codex_provider_r20 | request bytes (mock app-server) | request id volatile, masked |
-| 82 | Persisted board membership | message-board-mcp/src/persisted.rs | codex_provider_r20 | state compare (temp sqlite) | SQLite version page layout |
-| 83 | Remote client initialize handshake | app-server-remote-client/src/remote.rs | codex_provider_r20b | mock WS replay | metadata fields versioned |
-| 84 | Remote client worker routing | app-server-remote-client/src/remote.rs | codex_provider_r20b | mock WS replay (scripted commands) | timing interleavings sampled |
-| 85 | Remote client progress coalescing | app-server-remote-client/src/event_queue.rs | codex_provider_r20 | state compare (scripted events) | none known |
-| 86 | WS compression negotiation/framing | app-server-remote-client/src/{websocket_compression,remote_websocket}.rs | codex_provider_r20 | state compare (frame bytes) | zstd stream bytes engine-bound |
-| 87 | Codex home instructions provider | codex-home/src/instructions/mod.rs, utils/home-dir/src/lib.rs | codex_provider_r20b | state compare (temp home, file bytes) | canonicalization symlinks |
-| 88 | Build info / redacted string / rustls gate | build-info/src/lib.rs, utils/redacted-string/src/lib.rs, utils/rustls-provider/src/lib.rs | codex_provider_r20b | golden diff (fixed inputs) | build target stamp |
-| 89 | Crate goldens (r20 crates) | message-board-mcp/app-server-remote-client/codex-home/build-info/utils tests | codex_provider_r20c registry | golden diff | 0 .snap; never auto-accept |
-| 90 | Agent graph store edges/descendants | agent-graph-store/src/*, state threads.rs | codex_provider_r21 | state compare (temp sqlite) | cycle recursion upstream-identical |
-| 91 | Model-facing ID sequence | utils/model-facing-id/src/lib.rs | codex_provider_r21 | golden diff (fixed seed/salt) | none known |
-| 92 | Model ID bindings/env parse | utils/model-facing-id/src/{bindings,environment}.rs | codex_provider_r21 | state compare (scripted assigns) | none known |
-| 93 | JSON equality comparison | utils/json-equality/src/lib.rs | codex_provider_r21b | golden diff (raw fixtures) | repeated-key decline cases |
-| 94 | JSON to TOML conversion | utils/json-to-toml/src/lib.rs | codex_provider_r21b | golden diff | u64-above-i64 float rounding |
-| 95 | Cached str interning | utils/cached-str/src/lib.rs | codex_provider_r21b | state compare (pointer sharing) | inline threshold engine-bound |
-| 96 | Head-tail buffer summaries | utils/head-tail-buffer/src/lib.rs | codex_provider_r21b | golden diff (scripted chunks) | none known |
-| 97 | Fuzzy match indices/scores | utils/fuzzy-match/src/lib.rs | codex_provider_r21b | golden diff (unicode fixtures) | full fold tables engine-bound |
-| 98 | Approval presets table | utils/approval-presets/src/lib.rs | codex_provider_r21b | golden diff | profile bodies protocol-track |
-| 99 | Elapsed formatting | utils/elapsed/src/lib.rs | codex_provider_r21b | golden diff | none known |
-| 100 | Blocking LRU cache gate | utils/cache/src/lib.rs | codex_provider_r21b | state compare (runtime on/off) | tokio block_in_place timing |
-| 101 | OSS ready dispatch | utils/oss/src/lib.rs | codex_provider_r21b | request bytes (mock lmstudio/ollama) | error-kind asymmetry pinned |
-| 102 | Crate goldens (r21 crates) | agent-graph-store/utils tests | codex_provider_r21c registry | golden diff | 0 .snap; never auto-accept |
+| 78 | Message-board MCP adapter calls | message-board-mcp/src/lib.rs | codex_message_board_mcp_remote | state compare (scripted tool calls) | rmcp transport framing |
+| 79 | Message-board MCP HTTP auth/metadata | message-board-mcp/src/http.rs | codex_message_board_mcp_remote | request bytes (local mock) + state compare | axum/rmcp session internals |
+| 80 | Message-board MCP local registry | message-board-mcp/src/local.rs | codex_message_board_mcp_remote | state compare (scripted binds) | uuid token masked |
+| 81 | Board app-server notification inject | message-board-mcp/src/app_server.rs | codex_message_board_mcp_remote | request bytes (mock app-server) | request id volatile, masked |
+| 82 | Persisted board membership | message-board-mcp/src/persisted.rs | codex_message_board_mcp_remote | state compare (temp sqlite) | SQLite version page layout |
+| 83 | Remote client initialize handshake | app-server-remote-client/src/remote.rs | codex_remote_client_home | mock WS replay | metadata fields versioned |
+| 84 | Remote client worker routing | app-server-remote-client/src/remote.rs | codex_remote_client_home | mock WS replay (scripted commands) | timing interleavings sampled |
+| 85 | Remote client progress coalescing | app-server-remote-client/src/event_queue.rs | codex_message_board_mcp_remote | state compare (scripted events) | none known |
+| 86 | WS compression negotiation/framing | app-server-remote-client/src/{websocket_compression,remote_websocket}.rs | codex_message_board_mcp_remote | state compare (frame bytes) | zstd stream bytes engine-bound |
+| 87 | Codex home instructions provider | codex-home/src/instructions/mod.rs, utils/home-dir/src/lib.rs | codex_remote_client_home | state compare (temp home, file bytes) | canonicalization symlinks |
+| 88 | Build info / redacted string / rustls gate | build-info/src/lib.rs, utils/redacted-string/src/lib.rs, utils/rustls-provider/src/lib.rs | codex_remote_client_home | golden diff (fixed inputs) | build target stamp |
+| 89 | Crate goldens (board_mcp crates) | message-board-mcp/app-server-remote-client/codex-home/build-info/utils tests | codex_remote_mcp_goldens_adoption registry | golden diff | 0 .snap; never auto-accept |
+| 90 | Agent graph store edges/descendants | agent-graph-store/src/*, state threads.rs | codex_agent_graph_model_ids | state compare (temp sqlite) | cycle recursion upstream-identical |
+| 91 | Model-facing ID sequence | utils/model-facing-id/src/lib.rs | codex_agent_graph_model_ids | golden diff (fixed seed/salt) | none known |
+| 92 | Model ID bindings/env parse | utils/model-facing-id/src/{bindings,environment}.rs | codex_agent_graph_model_ids | state compare (scripted assigns) | none known |
+| 93 | JSON equality comparison | utils/json-equality/src/lib.rs | codex_json_cache_utilities | golden diff (raw fixtures) | repeated-key decline cases |
+| 94 | JSON to TOML conversion | utils/json-to-toml/src/lib.rs | codex_json_cache_utilities | golden diff | u64-above-i64 float rounding |
+| 95 | Cached str interning | utils/cached-str/src/lib.rs | codex_json_cache_utilities | state compare (pointer sharing) | inline threshold engine-bound |
+| 96 | Head-tail buffer summaries | utils/head-tail-buffer/src/lib.rs | codex_json_cache_utilities | golden diff (scripted chunks) | none known |
+| 97 | Fuzzy match indices/scores | utils/fuzzy-match/src/lib.rs | codex_json_cache_utilities | golden diff (unicode fixtures) | full fold tables engine-bound |
+| 98 | Approval presets table | utils/approval-presets/src/lib.rs | codex_json_cache_utilities | golden diff | profile bodies protocol-track |
+| 99 | Elapsed formatting | utils/elapsed/src/lib.rs | codex_json_cache_utilities | golden diff | none known |
+| 100 | Blocking LRU cache gate | utils/cache/src/lib.rs | codex_json_cache_utilities | state compare (runtime on/off) | tokio block_in_place timing |
+| 101 | OSS ready dispatch | utils/oss/src/lib.rs | codex_json_cache_utilities | request bytes (mock lmstudio/ollama) | error-kind asymmetry pinned |
+| 102 | Crate goldens (agent_graph crates) | agent-graph-store/utils tests | codex_agent_graph_goldens_adoption registry | golden diff | 0 .snap; never auto-accept |
 
 Scan order suggestion for the loop: request-bytes surfaces
 first (1, 7, 8, 14, 15), then mock SSE replay (2, 3, 36),
 then state compare with temp homes (12, 16, 22, 44), then
 golden diffs (18, 30, 48); engine-bound surfaces (28, 38,
 39, 40, 43) last because they need sqrequest/helper support.
+
+## Semantic naming pass + string utilities (2026-12-23)
+
+Rename-first pass per user order: every serial/index/filler
+module filename in this directory renamed to a semantic
+class/module name via git mv, with dune, in-directory module
+references, module aliases, serial identifiers and this
+file synced; no semantics changed. Renamed: the ten
+continuation modules formerly suffixed with round numbers
+(live interpreter, cloud/oauth/feedback, analytics/statsig/
+otel, analytics events/traces, statsig native boundary,
+cloud wire/tcp tunnel, attachment/diagnostics/timing,
+connector runtime, statsig/cloud-config/webrtc, connector
+goldens adoption, local providers/websocket, agent
+registration/verification, backend OpenAPI models, message
+board, voice host/install context, message-board goldens
+adoption, message-board MCP/remote, remote client/home,
+remote MCP goldens adoption, agent graph/model ids, JSON/
+cache utilities, agent-graph goldens adoption) plus
+codex_longtail -> codex_root_contract_bodies,
+codex_live_pipeline -> codex_request_execution_pipelines,
+codex_engine_accept -> codex_engine_acceptance,
+codex_ct -> codex_constant_time,
+codex_ws -> codex_responses_websocket,
+codex_util -> codex_encoding_utilities. Directory-external
+references needing integrator sync: codex_integration.ml
+Provider_live_pipeline (now Codex_request_execution_pipelines);
+appserver/tui same-named modules are their own libraries.
+Build sanity `dune build -j 2 occx/lib/provider/` passed
+after the rename and again after the new modules (TMPDIR
+under ~/.cache). STUB markers 0.
+
+New modules (all <= 2000 lines; pre-existing over-cap files
+untouched): codex_string_truncation.ml (400 lines,
+utils/string lib/truncate/json bodies in full:
+take_bytes_at_char_boundary, sanitize_metric_tag_value,
+find_uuids, markdown hash-location normalization,
+TextTruncation/plan_token_truncation/truncate_middle_*,
+approx token counting, serialized_json_bytes,
+to_ascii_json_string, to_json_string_bounded over
+Codex_json values), codex_unicode_case_folding.ml (351
+lines, full simple-case-fold + char::to_lowercase delta-run
+tables deepening the fuzzy-match fold; Unicode 15.0.0 data,
+codepoints assigned later are the deviation surface),
+codex_string_utilities_goldens_adoption.ml (195 lines,
+goldens registry for utils/string + utils/fuzzy-match,
+root adoption trace, precision checks, standing filename
+scan). Reuse: Codex_json / Codex_encoding_utilities /
+Codex_json_cache_utilities executed, copy-style, no
+ocaml_opencode_lib link; sqrequest engine unchanged.
+Embedded upstream constants copied 1:1 (marker wording,
+bytes-per-token, tag bound, error wording); no credential
+values in this pass.
+
+Remaining long tail: integrator adoption of the root plans
+in bin/main (checklists supplied; root files integrator-
+owned), directory-external rename sync noted above, SQLite
+execution behind the graph-store/board SQL verdicts,
+string_cache atom internals behind cached-str, tokio
+runtime detection behind the cache gate, sqrequest engine
+speaking the four capabilities, OTLP/cloud protobuf
+byte-exact differential vs the external SDKs, statsig SDK
+internals (external crate, boundary transcribed), native
+media/platform stacks in their helpers/OSes, live
+registration and all online behaviour unverified per hard
+instruction.
+
+### Differential scan registry additions (register only)
+
+| # | Surface | Upstream source | occx module | Method | Known deviation |
+|---|---|---|---|---|---|
+| 103 | Middle truncation markers/budgets | utils/string/src/truncate.rs | codex_string_truncation | golden diff (truncate tests) | none known |
+| 104 | Token-budget truncation plan | utils/string/src/truncate.rs | codex_string_truncation | golden diff | approx ratio pinned |
+| 105 | UUID finding / markdown location | utils/string/src/lib.rs | codex_string_truncation | golden diff | regex engine is hand walk |
+| 106 | Metric tag sanitization | utils/string/src/lib.rs | codex_string_truncation | golden diff | agrees with otel arm |
+| 107 | Bounded/ascii JSON serialization | utils/string/src/json.rs | codex_string_truncation | golden diff (recorded payloads) | Value shape only, no generic Serialize |
+| 108 | Unicode simple case fold | nucleo fold + CaseFolding | codex_unicode_case_folding | golden diff (unicode fixtures) | Unicode version drift |
+| 109 | char lowercase expansion | Rust char::to_lowercase | codex_unicode_case_folding | golden diff | final-sigma context not in char API |
+| 110 | Crate goldens (string utilities) | utils/string, utils/fuzzy-match tests | codex_string_utilities_goldens_adoption registry | golden diff | 0 .snap; never auto-accept |
+
+### Standing scan item: filename naming (every round)
+
+Permanent registry item, re-checked every round: scan all
+filenames in this directory; no serial-number, round,
+index-suffixed or filler-component names may remain
+(roundNN, _rNN, precisionNN, liveNN, _2, part1, v2, tail,
+longtail, deep, misc, extra and similar). Every filename
+must be a true semantic class/module name; algorithm names
+with inherent digits (crypto25519) and protocol names
+(sse, age, json) are semantic. Executable form:
+Codex_string_utilities_goldens_adoption.filename_is_semantic
+over provider_module_registry; violations must be empty
+before a round reports.

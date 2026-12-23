@@ -1,16 +1,16 @@
-(* Provider long-tail, fifteenth continuation round, part B.
+(* Provider statsig native boundary semantics.
    Statsig SDK boundary, native media/platform boundary,
    telemetry root adoption, crate goldens and precision
-   corners IV. See codex_provider_r15.ml for scope and the
+   corners IV. See codex_analytics_events_traces.ml for scope and the
    copy-style reuse note (sqrequest subprocess engine, no
    ocaml_opencode_lib link, credential-shaped constants not
    transcribed, transcription only). *)
-module R15 = Codex_provider_r15
-module R14 = Codex_provider_r14
-module R13 = Codex_provider_r13
-module R12 = Codex_provider_r12
-let starts_with = R15.starts_with
-let lowercase = R15.lowercase
+module Analytics_events = Codex_analytics_events_traces
+module Analytics_otel = Codex_analytics_statsig_otel
+module Cloud_oauth = Codex_cloud_oauth_feedback
+module Live_interpreter = Codex_live_interpreter
+let starts_with = Analytics_events.starts_with
+let lowercase = Analytics_events.lowercase
 (* ================================================================== *)
 (* 10. Statsig SDK boundary (external statsig_client crate)           *)
 (* ================================================================== *)
@@ -88,7 +88,7 @@ let statsig_auth_changed_error =
   "Codex authentication changed during Statsig setup"
 (* HttpClient trait boundary (lib.rs): the SDK calls the codex
    adapter with NetworkOptions; identity Accept-Encoding is
-   forced and non-identity responses refused (r14). Exposure
+   forced and non-identity responses refused (analytics_otel). Exposure
    logging toggles with_disable_all_logging(!enabled). *)
 let statsig_exposure_logging_option ~enabled = not enabled
 (* ================================================================== *)
@@ -109,10 +109,10 @@ let native_platform_arms =
     ("linux", "realtime-webrtc linux_alsa audio backend");
     ("windows", "voice-host windows_capture_clock");
     ("all", "gethostname -> host.name (logs resource only)") ]
-(* Telemetry root adoption (extends r14 checklist): provider
+(* Telemetry root adoption (extends analytics_otel checklist): provider
    construction/shutdown order above is the root contract;
    bin/main remains integrator-owned and untouched. *)
-let telemetry_root_adoption_r15 =
+let telemetry_root_adoption_analytics_events =
   [ "build provider via scope admission, never ad-hoc exporters";
     "validate attributes/tracestate before global installation";
     "install global tracer+propagator only on successful build";
@@ -126,17 +126,17 @@ let telemetry_root_adoption_r15 =
 (* ================================================================== *)
 (* 12. Crate goldens registry extension (measured at 52baeae)         *)
 (* ================================================================== *)
-let goldens_registry_r15 =
+let goldens_registry_analytics_events =
   [ ("analytics", 36, 20554, 0); ("otel", 59, 14409, 0);
     ("statsig", 5, 959, 0); ("voice-host", 36, 6692, 0);
     ("realtime-webrtc", 15, 2377, 0) ]
-let goldens_totals_r15 =
+let goldens_totals_analytics_events =
   List.fold_left
     (fun (files, lines, snaps) (_, f, l, s) -> (files + f, lines + l, snaps + s))
-    (0, 0, 0) goldens_registry_r15
+    (0, 0, 0) goldens_registry_analytics_events
 (* Differing goldens in these crates are never auto-accepted
-   (r12 acceptance rule, executed not re-derived). *)
-let golden_diff_decision_r15 = R12.precision_report
+   (live_interpreter acceptance rule, executed not re-derived). *)
+let golden_diff_decision_analytics_events = Live_interpreter.precision_report
 (* ================================================================== *)
 (* 13. Precision corners, fourth table                                 *)
 (* ================================================================== *)
@@ -144,113 +144,113 @@ let precision_r15_checks =
   [ ("wire tables non-empty spellings",
      List.for_all
        (fun t -> List.for_all (fun (_, w) -> w <> "" && w = lowercase w) t)
-       R15.all_wire_tables);
-    ("fact variants", List.length R15.analytics_fact_variants = 15);
-    ("custom fact variants", List.length R15.custom_analytics_fact_variants = 29);
-    ("event schemas", List.length R15.event_schemas = 37);
-    ("skill event_type", R15.event_type_of_variant "SkillInvocation"
+       Analytics_events.all_wire_tables);
+    ("fact variants", List.length Analytics_events.analytics_fact_variants = 15);
+    ("custom fact variants", List.length Analytics_events.custom_analytics_fact_variants = 29);
+    ("event schemas", List.length Analytics_events.event_schemas = 37);
+    ("skill event_type", Analytics_events.event_type_of_variant "SkillInvocation"
                          = Some "skill_invocation");
     ("isolated only accepted-lines",
-     R15.should_send_in_isolated_request "AcceptedLineFingerprints"
-     && not (R15.should_send_in_isolated_request "TurnEvent"));
+     Analytics_events.should_send_in_isolated_request "AcceptedLineFingerprints"
+     && not (Analytics_events.should_send_in_isolated_request "TurnEvent"));
     ("api-key gate option vs empty",
-     R15.can_send_with_api_key_auth ~variant:"PluginUsed" ~plugin_id:(Some "")
+     Analytics_events.can_send_with_api_key_auth ~variant:"PluginUsed" ~plugin_id:(Some "")
      && not
-          (R15.can_send_with_api_key_auth ~variant:"ArtifactOperation"
+          (Analytics_events.can_send_with_api_key_auth ~variant:"ArtifactOperation"
              ~plugin_id:(Some "")));
     ("measurement identifier bounds",
-     R15.valid_plugin_measurement_identifier "a"
-     && not (R15.valid_plugin_measurement_identifier "1a")
-     && not (R15.valid_plugin_measurement_identifier (String.make 65 'a')));
+     Analytics_events.valid_plugin_measurement_identifier "a"
+     && not (Analytics_events.valid_plugin_measurement_identifier "1a")
+     && not (Analytics_events.valid_plugin_measurement_identifier (String.make 65 'a')));
     ("voice window inclusive",
-     R15.voice_session_id_at ~active:None
+     Analytics_events.voice_session_id_at ~active:None
        ~recent:[ { session_id = Some "s"; started_at = 10; closed_at = Some 20 } ]
        20
      = Some "s");
     ("tool counts dedupe",
-     (R15.record_tool_item
-        (R15.record_tool_item R15.empty_tool_counts (`Collab_agent_tool_call "x"))
+     (Analytics_events.record_tool_item
+        (Analytics_events.record_tool_item Analytics_events.empty_tool_counts (`Collab_agent_tool_call "x"))
         (`Collab_agent_tool_call "x"))
        .total
      = 1);
     ("duration skew none",
-     R15.observed_duration_ms ~started_at_ms:10 ~completed_at_ms:9 = None);
+     Analytics_events.observed_duration_ms ~started_at_ms:10 ~completed_at_ms:9 = None);
     ("sandbox managed split",
-     R15.sandbox_policy_mode ~profile:`Managed ~full_disk_write:true
+     Analytics_events.sandbox_policy_mode ~profile:`Managed ~full_disk_write:true
        ~network_enabled:false ~writable_roots_empty:false
      = "external_sandbox");
     ("provider scope rejects logs",
-     R15.provider_admission (List.nth R15.exporter_scopes 1) ~log_configured:true
+     Analytics_events.provider_admission (List.nth Analytics_events.exporter_scopes 1) ~log_configured:true
        ~trace_configured:true ~metrics_configured:false
        ~metrics_resolved_none:true
-     = R15.Unsupported_signal);
+     = Analytics_events.Unsupported_signal);
     ("resource host logs only",
      List.mem "host.name"
-       (R15.resource_attribute_keys ~kind:`Logs ~host_name:(Some " h ")
+       (Analytics_events.resource_attribute_keys ~kind:`Logs ~host_name:(Some " h ")
           ~exporter_is_otlp:true ~configured_keys:[])
      && not
           (List.mem "host.name"
-             (R15.resource_attribute_keys ~kind:`Traces ~host_name:(Some "h")
+             (Analytics_events.resource_attribute_keys ~kind:`Traces ~host_name:(Some "h")
                 ~exporter_is_otlp:true ~configured_keys:[])));
     ("reserved resource keys protected",
      let keys =
-       R15.resource_attribute_keys ~kind:`Traces ~host_name:None
+       Analytics_events.resource_attribute_keys ~kind:`Traces ~host_name:None
          ~exporter_is_otlp:true ~configured_keys:[ "env"; "team" ]
      in
      List.length (List.filter (fun k -> k = "env") keys) = 1
      && List.mem "team" keys);
     ("log filter excludes trace-safe",
-     R15.is_log_export_target "codex_otel.log_only"
-     && not (R15.is_log_export_target "codex_otel.trace_safe.x"));
+     Analytics_events.is_log_export_target "codex_otel.log_only"
+     && not (Analytics_events.is_log_export_target "codex_otel.trace_safe.x"));
     ("trace span filter h2",
-     not (R15.trace_export_filter ~is_span:true ~target:"h2::codec")
-     && R15.trace_export_filter ~is_span:true ~target:"codex_core::turn");
+     not (Analytics_events.trace_export_filter ~is_span:true ~target:"h2::codec")
+     && Analytics_events.trace_export_filter ~is_span:true ~target:"codex_core::turn");
     ("timeout env fallthrough",
-     R15.resolve_otlp_timeout_ms ~signal:(Some "-5") ~generic:(Some "250") = 250
-     && R15.resolve_otlp_timeout_ms ~signal:(Some "0") ~generic:None = 0);
+     Analytics_events.resolve_otlp_timeout_ms ~signal:(Some "-5") ~generic:(Some "250") = 250
+     && Analytics_events.resolve_otlp_timeout_ms ~signal:(Some "0") ~generic:None = 0);
     ("gateway admission order",
-     R15.gateway_send_admission ~delivery_is_header:false ~uri_matches:false
+     Analytics_events.gateway_send_admission ~delivery_is_header:false ~uri_matches:false
        ~has_delivery_header:true ~has_authorization:true ~has_host:true
-     = Error (List.nth R15.gateway_errors 0));
+     = Error (List.nth Analytics_events.gateway_errors 0));
     ("traceparent wire widths",
-     R15.traceparent_wire_valid
+     Analytics_events.traceparent_wire_valid
        "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
      && not
-          (R15.traceparent_wire_valid
+          (Analytics_events.traceparent_wire_valid
              "00-4BF92F3577B34DA6A3CE929D0E0E4736-00f067aa0ba902b7-01")
      && not
-          (R15.traceparent_wire_valid
+          (Analytics_events.traceparent_wire_valid
              "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01-extra"));
     ("tracestate field grammar",
-     R15.tracestate_field_key_valid "k1" && not (R15.tracestate_field_key_valid "k:1")
-     && R15.tracestate_field_value_valid "a b"
-     && not (R15.tracestate_field_value_valid "a;b"));
+     Analytics_events.tracestate_field_key_valid "k1" && not (Analytics_events.tracestate_field_key_valid "k:1")
+     && Analytics_events.tracestate_field_value_valid "a b"
+     && not (Analytics_events.tracestate_field_value_valid "a;b"));
     ("tracestate merge replace-in-place",
-     R15.merge_tracestate_member_fields ~existing:(Some "a:1;b:2;opaque")
+     Analytics_events.merge_tracestate_member_fields ~existing:(Some "a:1;b:2;opaque")
        ~configured:[ ("b", "9"); ("c", "3") ]
      = "a:1;b:9;opaque;c:3");
     ("auth storage fallback",
-     R15.auth_storage_fallback_reason ~mode:"auto" ~phase:"policy"
+     Analytics_events.auth_storage_fallback_reason ~mode:"auto" ~phase:"policy"
        ~actual_store:"file" ~secure_outcome:"not_found"
      = "secure_entry_missing");
-    ("protobuf varint 300", R15.pb_varint 300L = [ 0xac; 0x02 ]);
-    ("protobuf default omitted", R15.pb_field_varint 1 0L = "" && R15.pb_field_len 1 "" = "");
-    ("protobuf tag field 16 varint", R15.pb_tag 16 0 = [ 0x80; 0x01 ]);
-    ("anyvalue string", R15.pb_any_value (R15.Av_string "x") = "\x0a\x01x");
-    ("log record severity", R15.severity_number_base "ERROR" = Some 17);
-    ("span kind/status", R15.span_kind_number "client" = Some 3
-                         && R15.status_code_number "error" = Some 2);
+    ("protobuf varint 300", Analytics_events.pb_varint 300L = [ 0xac; 0x02 ]);
+    ("protobuf default omitted", Analytics_events.pb_field_varint 1 0L = "" && Analytics_events.pb_field_len 1 "" = "");
+    ("protobuf tag field 16 varint", Analytics_events.pb_tag 16 0 = [ 0x80; 0x01 ]);
+    ("anyvalue string", Analytics_events.pb_any_value (Analytics_events.Av_string "x") = "\x0a\x01x");
+    ("log record severity", Analytics_events.severity_number_base "ERROR" = Some 17);
+    ("span kind/status", Analytics_events.span_kind_number "client" = Some 3
+                         && Analytics_events.status_code_number "error" = Some 2);
     ("statsig key shape", statsig_sdk_key_shape_valid "client-x"
                           && not (statsig_sdk_key_shape_valid "client-"));
     ("statsig reason mapping",
      statsig_sdk_reason "Network:Unrecognized" = "unrecognized"
      && statsig_sdk_reason "NoValues" = "no_values"
      && statsig_sdk_reason "Network" = "evaluated");
-    ("goldens totals", goldens_totals_r15 = (151, 44991, 0)) ]
+    ("goldens totals", goldens_totals_analytics_events = (151, 44991, 0)) ]
 let precision_r15_report () =
   List.filter_map
     (fun (name, ok) -> if ok then None else Some name)
     precision_r15_checks
-let r15_stack () =
-  (R12.precision_report (), R13.precision_r13_report (),
-   R14.precision_r14_report, precision_r15_report ())
+let analytics_events_stack () =
+  (Live_interpreter.precision_report (), Cloud_oauth.precision_r13_report (),
+   Analytics_otel.precision_r14_report, precision_r15_report ())

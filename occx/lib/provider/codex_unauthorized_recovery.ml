@@ -234,7 +234,7 @@ let refresh_managed t =
             Error
               (Transient
                (Printf.sprintf "Failed to refresh token: %s"
-                  (Codex_util.http_status_display status)))
+                  (Codex_encoding_utilities.http_status_display status)))
       | Error (Codex_login_flow.Transport_error msg) -> Error (Transient msg)
       | Error Codex_login_flow.Invalid_response ->
           Error

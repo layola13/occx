@@ -1,14 +1,14 @@
-(* Provider long-tail, twenty-first continuation round (part c).
+(* Provider agent graph goldens adoption semantics.
    Goldens registry extension, root adoption trace, and the
-   precision-corner checks for r21/r21b. Register only: no
+   precision-corner checks for agent_graph/json_cache. Register only: no
    differential execution, no network/login/dialogue. *)
 module J = Codex_json
-module R21 = Codex_provider_r21
-module R21b = Codex_provider_r21b
+module Agent_graph = Codex_agent_graph_model_ids
+module Json_cache = Codex_json_cache_utilities
 
 (* (crate, .rs files, lines, .snap files, test files),
    measured at 52baeae. Differing goldens never auto-accepted. *)
-let goldens_registry_r21 =
+let goldens_registry_agent_graph =
   [ ("agent-graph-store", 5, 481, 0, 2);
     ("utils/model-facing-id", 4, 593, 0, 1);
     ("utils/json-equality", 2, 334, 0, 2);
@@ -21,18 +21,18 @@ let goldens_registry_r21 =
     ("utils/cache", 3, 272, 0, 2);
     ("utils/oss", 1, 114, 0, 1) ]
 
-let goldens_totals_r21 =
+let goldens_totals_agent_graph =
   List.fold_left
     (fun (files, lines, snaps) (_, f, l, s, _) ->
       (files + f, lines + l, snaps + s))
-    (0, 0, 0) goldens_registry_r21
+    (0, 0, 0) goldens_registry_agent_graph
 
 let goldens_registry_r21_valid =
-  goldens_totals_r21 = (22, 2579, 0)
+  goldens_totals_agent_graph = (22, 2579, 0)
   && List.for_all
        (fun (_, files, lines, snaps, tests) ->
          files > 0 && lines > 0 && snaps = 0 && tests <= files)
-       goldens_registry_r21
+       goldens_registry_agent_graph
 
 let root_adoption_r21_phases =
   [ "agent_graph_store_local";
@@ -63,8 +63,8 @@ let root_trace_r21_validate phases =
   go root_adoption_r21_phases phases
 
 let precision_r21_checks =
-  let open R21 in
-  let open R21b in
+  let open Agent_graph in
+  let open Json_cache in
   [ ( "blake3 empty vector and xof prefix",
       Blake3.to_hex (Blake3.hash "")
       = "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"

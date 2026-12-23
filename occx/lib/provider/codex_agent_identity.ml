@@ -8,7 +8,7 @@
    policy. Credentials never logged. *)
 
 module J = Codex_json
-module U = Codex_util
+module U = Codex_encoding_utilities
 module T = Codex_transport
 module C = Codex_crypto25519
 

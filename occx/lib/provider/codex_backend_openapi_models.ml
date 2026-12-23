@@ -1,19 +1,19 @@
-(* Provider long-tail, eighteenth continuation round (part c).
+(* Provider backend openapi models semantics.
    Scope: generated backend OpenAPI models
    (codex-backend-openapi-models/src/models/*.rs), crate
    goldens registry extension, root adoption trace, and the
-   precision-corner checks for r18/r18b/r18c.
+   precision-corner checks for local_providers/agent_registration/backend_openapi.
    Reuse (iron rule, copy-style): no ocaml_opencode_lib link;
-   Codex_json / Codex_util and the r12-r17 precision surfaces
+   Codex_json / Codex_encoding_utilities and the live_interpreter-connector_runtime precision surfaces
    executed, not re-derived. The struct/enum registry below
    is transcribed field-by-field from the generated upstream
    models (wire name, Rust type spelling, serde presence
    regime). Transcription only: no network/login/dialogue. *)
 module J = Codex_json
-module U = Codex_util
-module R18 = Codex_provider_r18
-module R18b = Codex_provider_r18b
-module R17c = Codex_provider_r17c
+module U = Codex_encoding_utilities
+module Local_providers = Codex_local_providers_websocket
+module Agent_registration = Codex_agent_registration_verification
+module Connector_goldens = Codex_connector_goldens_adoption
 
 (* ================================================================== *)
 (* 10. Backend OpenAPI models (generated; lib.rs has no hand types)   *)
@@ -251,7 +251,7 @@ let openapi_rate_limit_payload_arms json =
 
 (* (crate, .rs files, lines, .snap files, test files).
    Differing goldens are never auto-accepted. *)
-let goldens_registry_r18 =
+let goldens_registry_local_providers =
   [ ("lmstudio", 2, 463, 0, 0);
     ("ollama", 7, 1056, 0, 1);
     ("websocket-auth", 2, 769, 0, 1);
@@ -263,18 +263,18 @@ let goldens_registry_r18 =
     ("agent-message-board-client", 5, 982, 0, 0);
     ("codex-backend-openapi-models", 22, 1267, 0, 0) ]
 
-let goldens_totals_r18 =
+let goldens_totals_local_providers =
   List.fold_left
     (fun (files, lines, snaps) (_, f, l, s, _) ->
       (files + f, lines + l, snaps + s))
-    (0, 0, 0) goldens_registry_r18
+    (0, 0, 0) goldens_registry_local_providers
 
 let goldens_registry_r18_valid =
-  goldens_totals_r18 = (81, 11346, 0)
+  goldens_totals_local_providers = (81, 11346, 0)
   && List.for_all
        (fun (_, files, lines, snaps, tests) ->
          files > 0 && lines > 0 && snaps = 0 && tests <= files)
-       goldens_registry_r18
+       goldens_registry_local_providers
 
 (* ================================================================== *)
 (* Root adoption trace (provider side; bin/main untouched)            *)
@@ -318,14 +318,14 @@ let jwt_test_token ~secret payload_json =
   let payload = U.base64url_encode payload_json in
   let signature =
     U.base64url_encode
-      (Codex_provider_r17b.hmac_sha256 ~key:secret
+      (Codex_statsig_cloud_config_webrtc.hmac_sha256 ~key:secret
          (header ^ "." ^ payload))
   in
   header ^ "." ^ payload ^ "." ^ signature
 
 let precision_r18_checks =
-  let open R18 in
-  let open R18b in
+  let open Local_providers in
+  let open Agent_registration in
   [ ("lmstudio check transport collapse",
      lmstudio_check_server_verdict (Error "boom")
      = Error lmstudio_connection_error);
@@ -666,7 +666,7 @@ let precision_r18_checks =
     ("openapi plan unknown collapses",
      openapi_enum_decode "PlanType" "future_plan" = Some "unknown"
      && openapi_enum_decode "PlanType" "guest" = Some "guest");
-    ("goldens totals", goldens_totals_r18 = (81, 11346, 0)
+    ("goldens totals", goldens_totals_local_providers = (81, 11346, 0)
      && goldens_registry_r18_valid);
     ("root trace validator",
      root_trace_r18_validate root_adoption_r18_phases = Ok ()
@@ -679,5 +679,5 @@ let precision_r18_report () =
     (fun (name, ok) -> if ok then None else Some name)
     precision_r18_checks
 
-let r18_stack () =
-  (R17c.r17_stack (), precision_r18_report ())
+let local_providers_stack () =
+  (Connector_goldens.connector_runtime_stack (), precision_r18_report ())

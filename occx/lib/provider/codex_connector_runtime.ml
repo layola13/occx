@@ -1,4 +1,4 @@
-(* Provider long-tail, seventeenth continuation round.
+(* Provider connector runtime semantics.
    Scope (COVERAGE.md remaining long tail, item by item):
    1. Connectors runtime persistence bodies (connectors/src/
       connector_runtime/{mod,catalog_persistence,
@@ -19,10 +19,10 @@
       config overlay ordering and origin projection.
    Reuse (iron rule, copy-style): occx does not link
    ocaml_opencode_lib. JSON is Codex_json, SHA-1/SHA-256 are
-   Codex_util (ococ mechanism copied in shape there), app
+   Codex_encoding_utilities (ococ mechanism copied in shape there), app
    records and slug/install-url are Codex_connectors, sending
    stays the sqrequest subprocess engine through
-   Codex_transport / Codex_root_wiring / Codex_longtail
+   Codex_transport / Codex_root_wiring / Codex_root_contract_bodies
    senders (unchanged). Embedded upstream constants are
    copied 1:1 (cache dirs, schema versions, metric names,
    wording); credential values live only in code where
@@ -30,18 +30,18 @@
    logs or reports. Transcription only: no network, login
    or dialogue testing. *)
 module J = Codex_json
-module U = Codex_util
+module U = Codex_encoding_utilities
 module C = Codex_connectors
-module R16 = Codex_provider_r16
-module R16b = Codex_provider_r16b
-module R15 = Codex_provider_r15
-module R15b = Codex_provider_r15b
-module R14 = Codex_provider_r14
-module R13 = Codex_provider_r13
-module R12 = Codex_provider_r12
+module Cloud_wire = Codex_cloud_wire_tcp_tunnel
+module Attachment_timing = Codex_attachment_diagnostics_timing
+module Analytics_events = Codex_analytics_events_traces
+module Statsig_boundary = Codex_statsig_native_boundary
+module Analytics_otel = Codex_analytics_statsig_otel
+module Cloud_oauth = Codex_cloud_oauth_feedback
+module Live_interpreter = Codex_live_interpreter
 
 let trim = String.trim
-let starts_with = R15.starts_with
+let starts_with = Analytics_events.starts_with
 
 let hex_of_bytes s =
   let buf = Buffer.create (String.length s * 2) in

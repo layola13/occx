@@ -20,7 +20,7 @@
    (core/src/client.rs prefix splice). *)
 
 module J = Codex_json
-module U = Codex_util
+module U = Codex_encoding_utilities
 module M = Codex_models
 
 (* ---------- provider endpoints / defaults ---------- *)

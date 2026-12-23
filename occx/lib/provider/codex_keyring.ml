@@ -216,7 +216,7 @@ let compute_store_key codex_home =
   let canonical =
     try Unix.realpath codex_home with Unix.Unix_error _ -> codex_home
   in
-  let digest = Codex_util.sha256 canonical in
+  let digest = Codex_encoding_utilities.sha256 canonical in
   let hex =
     let buf = Buffer.create 64 in
     String.iter

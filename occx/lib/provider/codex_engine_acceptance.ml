@@ -1,9 +1,9 @@
 (* Engine acceptance + root/main + live-effect semantics,
-   provider side, eleventh continuation round.
+   provider side.
 
    Previous rounds transcribed the contracts (Codex_root_wiring:
    timeout knob, --ws proxy+head extension, client identity,
-   HTTP/2+HPACK; Codex_longtail: contract bodies, root
+   HTTP/2+HPACK; Codex_root_contract_bodies: contract bodies, root
    derivation/injection, registration execution, media/platform
    bounds). This module transcribes the acceptance layer above
    them: how the provider side decides, per sqrequest engine
@@ -13,17 +13,17 @@
    plan by which bin/main (integrator-owned) adopts the root
    record; the live-effect executor for native media/platform
    primitives; and the registration scheduler above
-   Codex_longtail's auth_once/select_auth.
+   Codex_root_contract_bodies's auth_once/select_auth.
 
    No network is touched here: every effect is an injected
    function, every clock an injected reading. Reuse (iron
    rule): sqrequest remains the transport engine through
-   Codex_root_wiring/Codex_longtail senders; this module adds
+   Codex_root_wiring/Codex_root_contract_bodies senders; this module adds
    no second transport. *)
 
 module J = Codex_json
 module R = Codex_root_wiring
-module L = Codex_longtail
+module L = Codex_root_contract_bodies
 module T = Codex_transport
 
 (* ================================================================= *)
@@ -220,7 +220,7 @@ let capability_state_on_probe_response line =
 
 (* Phase machine for one request under a budget. Phases in
    wire order; which of them a shape covers is
-   Codex_longtail.timeout_covers. The deadline is armed when
+   Codex_root_contract_bodies.timeout_covers. The deadline is armed when
    the frame is written (host) or the child spawned
    (one-shot); redirect hops share the one deadline for
    request/whole-operation shapes (reqwest's timeout spans
@@ -262,9 +262,9 @@ let phase_index phase =
   in
   go 0 phase_order
 
-(* Map onto Codex_longtail's coarser phase vocabulary for the
+(* Map onto Codex_root_contract_bodies's coarser phase vocabulary for the
    coverage table. *)
-let longtail_phase = function
+let contract_phase = function
   | Phase_route | Phase_dns -> L.Phase_dns
   | Phase_tcp | Phase_proxy_tunnel -> L.Phase_connect
   | Phase_tls -> L.Phase_tls
@@ -308,7 +308,7 @@ let timeout_advance exec ~now_ms phase =
       if phase = Phase_response_head then exec.exec_head_seen <- true;
       let covered =
         L.timeout_covers exec.exec_budget.R.budget_shape
-          (longtail_phase phase)
+          (contract_phase phase)
       in
       if covered && now_ms >= exec.exec_deadline_ms then begin
         exec.exec_expired <- Some (phase, now_ms);
@@ -370,7 +370,7 @@ let parse_timeout_error_frame json =
 let timeout_next_wakeup exec ~now_ms ~idle_deadline_ms =
   let covered =
     L.timeout_covers exec.exec_budget.R.budget_shape
-      (longtail_phase exec.exec_phase)
+      (contract_phase exec.exec_phase)
   in
   let request_deadline =
     if covered && exec.exec_expired = None then
@@ -388,7 +388,7 @@ let timeout_next_wakeup exec ~now_ms ~idle_deadline_ms =
 (* ================================================================= *)
 
 (* Dial executor over injected primitives, following
-   Codex_longtail.ws_dial_sequence. Each primitive returns
+   Codex_root_contract_bodies.ws_dial_sequence. Each primitive returns
    unit or an error string; the executor stops at the first
    failure, names the step, and never falls through to a
    direct dial. The 407 arm retries the CONNECT exactly once
@@ -553,7 +553,7 @@ let parse_ws_init_extension json =
    or environment (both are world-readable on Linux), and the
    engine copy is zeroized at connection close. The parent
    copy lives in the root record and is wiped at root close
-   (Codex_longtail.root_close_order_with_wipe). *)
+   (Codex_root_contract_bodies.root_close_order_with_wipe). *)
 type identity_transfer =
   | Transfer_none
   | Transfer_stdin_once of { transfer_bytes : int }
@@ -569,7 +569,7 @@ let identity_transfer_plan caps ~identity_held ~scheme
       else Transfer_none
 
 (* Flight execution over injected primitives, following
-   Codex_longtail.client_flight_sequence: empty Certificate
+   Codex_root_contract_bodies.client_flight_sequence: empty Certificate
    when unrequested-material or scheme mismatch, chain +
    CertificateVerify (client context string,
    Codex_root_wiring.certificate_verify_context_client) only
@@ -617,13 +617,13 @@ let identity_flight_execute primitives ~certificate_requested
 (* 5. HTTP/2 ALPN acceptance execution                               *)
 (* ================================================================= *)
 
-(* Offer/selection/fallback over Codex_longtail.alpn_offer and
+(* Offer/selection/fallback over Codex_root_contract_bodies.alpn_offer and
    alpn_outcome: h2 is offered only when the engine accepts
    it; an unexpected ALPN selection is named, never silently
    treated as h1; fallback to http/1.1 is legal only before
    the client preface is sent (after that the connection is
    h2 or dead). GOAWAY retry follows
-   Codex_longtail.h2_retryable_after_goaway. *)
+   Codex_root_contract_bodies.h2_retryable_after_goaway. *)
 type alpn_execution =
   | Alpn_h2 of L.h2_connection
   | Alpn_h1_fallback of string (* reason, for logging *)
@@ -651,7 +651,7 @@ let alpn_offer_for caps ~prior_knowledge =
    connection is not draining (GOAWAY received), the stream
    count is below the peer SETTINGS limit, and both windows
    admit the first DATA frame. Stream ids are odd and
-   monotonic (Codex_longtail.h2_allocate_stream). *)
+   monotonic (Codex_root_contract_bodies.h2_allocate_stream). *)
 type h2_admission =
   | H2_admit of int (* stream id *)
   | H2_refuse_draining
@@ -681,7 +681,7 @@ let h2_admit_stream conn ~peer_max_streams ~active_streams
    session config whose http_client_factory derives from
    respect-system-proxy / network policy / gateway-OAuth
    sensitive-header protection / SystemProxyFallback gate /
-   PSP cookie (Codex_longtail.derive_root), hand factory
+   PSP cookie (Codex_root_contract_bodies.derive_root), hand factory
    clones to every caller class, and let process exit reap
    the rest. The occx root record adds what a resident
    sqrequest host needs on top: lazy spawn, admission fence,
@@ -767,7 +767,7 @@ let root_need = function
    any caller is constructed; re-derivation (config reload,
    provider switch) replaces the record wholesale with a
    generation bump while in-flight work finishes under the
-   old derivation (Codex_longtail.rederive_root); shutdown
+   old derivation (Codex_root_contract_bodies.rederive_root); shutdown
    stops admission first, drains, then closes the host and
    wipes identity material. Signals map to the same drain:
    first SIGINT/SIGTERM drains, second forces. *)
@@ -822,11 +822,11 @@ let main_lifecycle_plan subcommand =
         Step_exit ]
 
 (* The record bin/main fills once and passes down. Senders
-   come from Codex_longtail.inject_root so redirect budgets
+   come from Codex_root_contract_bodies.inject_root so redirect budgets
    and admission cannot be bypassed; capabilities are the
    probed state of the current host generation; the drain
    deadline bounds shutdown (deadline expiry never cancels
-   post-head streams, Codex_longtail.close_provider_root). *)
+   post-head streams, Codex_root_contract_bodies.close_provider_root). *)
 type main_root_plan = {
   plan_subcommand : main_subcommand;
   plan_root : L.provider_root option;
@@ -903,7 +903,7 @@ let main_integration_checklist =
     "discard the bootstrap root before deriving the main root";
     "derive the main root from settled config, once";
     "probe capabilities per host generation, never per request";
-    "inject senders only through Codex_longtail.inject_root";
+    "inject senders only through Codex_root_contract_bodies.inject_root";
     "bind caller redirect budgets at injection, not call sites";
     "re-derive wholesale on reload/provider switch";
     "stop admission before draining on shutdown and signals";
@@ -917,7 +917,7 @@ let main_integration_checklist =
 
 (* Live effects for the helper-side stacks (WebRTC media,
    GStreamer/CPAL/Opus, macOS/Windows proxy primitives): the
-   decision logic is transcribed in Codex_longtail sections
+   decision logic is transcribed in Codex_root_contract_bodies sections
    4-5 and Codex_platform_proxy; execution is an effect list
    interpreted over injected primitives with three guarantees
    upstream gets from RAII and the provider must reproduce
@@ -1011,7 +1011,7 @@ let execute_effects ~now_ms ~cancelled effects =
    runtime, claim, transport/offer, answer+bootstrap,
    devices, controls; close runs as cleanup so every exit
    after helper contact closes the session
-   (Codex_live_pipeline ordering). Budgets are the exchange
+   (Codex_request_execution_pipelines ordering). Budgets are the exchange
    budgets transcribed in Codex_webrtc_signaling. *)
 type media_primitives = {
   media_claim_lock : unit -> (unit, string) result;
@@ -1045,7 +1045,7 @@ let media_session_effects primitives =
     timed "controls" 5_000 primitives.media_controls ]
 
 (* Platform primitive effect list: acquire/release pairs from
-   Codex_longtail's primitive records, executed with the same
+   Codex_root_contract_bodies's primitive records, executed with the same
    LIFO discipline. Off-platform dispatch reports Unavailable
    before any effect runs, driving the env fallback. *)
 let platform_effects primitives =
@@ -1071,7 +1071,7 @@ let platform_dispatch_execute ~platform ~resolve_macos
 (* ================================================================= *)
 
 (* Scheduling/coalescing layer above
-   Codex_longtail.registration_select_auth: concurrent
+   Codex_root_contract_bodies.registration_select_auth: concurrent
    selectors for one credential source coalesce onto a single
    in-flight registration (upstream serializes per source;
    waiters observe the same outcome), a ready binding is
@@ -1081,7 +1081,7 @@ let platform_dispatch_execute ~platform ~resolve_macos
    below instead of hammering the registration endpoint.
    The executor itself (one POST, 64KiB/30s/0 redirects,
    idempotency key kept across retries, late-response
-   Changed) is Codex_longtail's; nothing here re-implements
+   Changed) is Codex_root_contract_bodies's; nothing here re-implements
    it. *)
 type registration_schedule =
   | Schedule_now
@@ -1183,7 +1183,7 @@ let registration_record_outcome scheduler ~now_ms ~generation
   Mutex.unlock scheduler.sched_mutex;
   next
 
-(* Run one scheduled attempt through the longtail executor,
+(* Run one scheduled attempt through the contract executor,
    coalescing concurrent callers: the first caller runs,
    later callers get Schedule_coalesced immediately rather
    than queueing a second POST. *)

@@ -1,4 +1,4 @@
-(* Provider long-tail, eighteenth continuation round.
+(* Provider local providers websocket semantics.
    Scope (COVERAGE.md remaining long tail, item by item; live
    execution bodies transcribed as decision/state semantics, the
    actual sockets/processes stay in the sqrequest engine):
@@ -14,21 +14,21 @@
    6. Turn milestones (turn-milestones/src/lib.rs).
    Reuse (iron rule, copy-style): occx does not link
    ocaml_opencode_lib. JSON is Codex_json, SHA-256/base64url/
-   UTF-8 helpers are Codex_util, HMAC-SHA256 is the r17b body,
+   UTF-8 helpers are Codex_encoding_utilities, HMAC-SHA256 is the statsig_cloud body,
    sending stays the sqrequest subprocess engine through
-   Codex_transport / Codex_root_wiring / Codex_longtail senders
+   Codex_transport / Codex_root_wiring / Codex_root_contract_bodies senders
    (unchanged). Embedded upstream constants are copied 1:1
    (endpoints, wording, limits); credential values live only
    in code where upstream embeds them and are never repeated
    in comments, logs or reports. Transcription only: no
    network, login or dialogue testing. *)
 module J = Codex_json
-module U = Codex_util
-module R15 = Codex_provider_r15
-module R17b = Codex_provider_r17b
+module U = Codex_encoding_utilities
+module Analytics_events = Codex_analytics_events_traces
+module Statsig_cloud = Codex_statsig_cloud_config_webrtc
 
-let starts_with = R15.starts_with
-let contains_sub = R15.contains_sub
+let starts_with = Analytics_events.starts_with
+let contains_sub = Analytics_events.contains_sub
 let trim = String.trim
 
 let ends_with s suffix =
@@ -57,7 +57,7 @@ let trim_start_matches_char c s =
 let is_success_status status = status >= 200 && status < 300
 
 (* http::StatusCode Display is "404 Not Found" style; the reason
-   table is Codex_util.http_status_display (ococ mechanism). *)
+   table is Codex_encoding_utilities.http_status_display (ococ mechanism). *)
 let status_display = U.http_status_display
 
 (* ================================================================== *)
@@ -1128,7 +1128,7 @@ let ws_auth_decode_jwt_claims ~secret token =
                 | _ -> false
               in
               let expected =
-                R17b.hmac_sha256 ~key:secret
+                Statsig_cloud.hmac_sha256 ~key:secret
                   (header_b64 ^ "." ^ payload_b64)
               in
               if (not alg_ok) || not (constant_time_eq_32 expected signature)

@@ -1,10 +1,10 @@
-(* Provider long-tail, twenty-first continuation round (part b).
+(* Provider json cache utilities semantics.
    Scope: utils/{json-equality,json-to-toml,cached-str,
    head-tail-buffer,fuzzy-match,approval-presets,elapsed,cache,
    oss} crate bodies.
    Reuse (iron rule, copy-style): no ocaml_opencode_lib link;
-   Codex_json values/wire shapes, Codex_util UTF-8/SHA-1,
-   Codex_provider_info OSS provider ids and r18 OSS default
+   Codex_json values/wire shapes, Codex_encoding_utilities UTF-8/SHA-1,
+   Codex_provider_info OSS provider ids and local_providers OSS default
    models / ensure plans executed, not re-derived. Tokio/LRU/
    string_cache/nucleo engines stay behind the state machines
    transcribed here; every limit, wording, ordering and state
@@ -12,9 +12,9 @@
    (values live in code only). Transcription only: no network/
    login/dialogue verification. *)
 module J = Codex_json
-module U = Codex_util
+module U = Codex_encoding_utilities
 module Info = Codex_provider_info
-module R18 = Codex_provider_r18
+module Local_providers = Codex_local_providers_websocket
 
 (* ================================================================== *)
 (* 1. utils/json-equality: compare validated JSON without rounding   *)
@@ -992,7 +992,7 @@ let blc_get_or_init cache key value =
       entry.ol_value <- Some v;
       v
 
-(* sha1_digest: Codex_util SHA-1 executed (20-byte digest). *)
+(* sha1_digest: Codex_encoding_utilities SHA-1 executed (20-byte digest). *)
 let sha1_digest bytes = U.sha1 bytes
 
 (* ================================================================== *)
@@ -1001,9 +1001,9 @@ let sha1_digest bytes = U.sha1 bytes
 
 let get_default_model_for_oss_provider provider_id =
   if provider_id = Info.lmstudio_oss_provider_id then
-    Some R18.lmstudio_default_oss_model
+    Some Local_providers.lmstudio_default_oss_model
   else if provider_id = Info.ollama_oss_provider_id then
-    Some R18.ollama_default_oss_model
+    Some Local_providers.ollama_default_oss_model
   else None
 
 (* ensure_oss_provider_ready verdicts. Error-kind asymmetry is

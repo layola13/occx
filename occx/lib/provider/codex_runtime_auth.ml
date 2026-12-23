@@ -5,9 +5,9 @@
    shared_state,models_identity,auth}.rs,
    http-client/src/openai_endpoints.rs.
    Reuse: Codex_agent_identity assertion signing,
-   Codex_provider_runtime surfaces, Codex_util SHA-256. *)
+   Codex_provider_runtime surfaces, Codex_encoding_utilities SHA-256. *)
 
-module U = Codex_util
+module U = Codex_encoding_utilities
 module Info = Codex_provider_info
 
 let account_routing_header = "x-openai-account-routing-override"

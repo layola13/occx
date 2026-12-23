@@ -12,7 +12,7 @@
    HTTP-dates. No ococ remote-control equivalent exists. *)
 
 module J = Codex_json
-module U = Codex_util
+module U = Codex_encoding_utilities
 module T = Codex_transport
 
 (* ---------- base64 STANDARD (segment chunks, x-codex-name) -- *)

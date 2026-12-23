@@ -1,4 +1,4 @@
-(* Provider long-tail, thirteenth continuation round.
+(* Provider cloud oauth feedback semantics.
 
    Scope (COVERAGE.md remaining long tail, item by item):
    1. Live execution backend semantics: the cloud backend proper
@@ -25,7 +25,7 @@
       GET bound + retry arms, no-redirect credential clients,
       bounded transcribe response, share-feedback redirect gate.
    6. Transport host root wiring + bin/main adoption plan:
-      main_execute (Codex_provider_r12) adoption as a checkable
+      main_execute (Codex_live_interpreter) adoption as a checkable
       step list with forbidden patterns; bin/main itself stays
       integrator-owned and untouched.
    7. Crate goldens semantics: measured registry at 52baeae
@@ -38,7 +38,7 @@
    Reuse (iron rule, copy-style): occx does not link
    ocaml_opencode_lib. The sqrequest subprocess engine remains
    the transport through Codex_transport / Codex_root_wiring /
-   Codex_longtail senders (ococ mechanism, no opencode
+   Codex_root_contract_bodies senders (ococ mechanism, no opencode
    semantics); ococ lib/oauth_exec.ml is the loopback-login
    mechanism reference for section 2 (1455/1457 ports live in
    Codex_login_flow). No ococ equivalent exists for cloud-client
@@ -46,8 +46,8 @@
    those semantics are transcribed new. Transcription only:
    no network, login or dialogue testing this round. *)
 
-module R12 = Codex_provider_r12
-module E = Codex_engine_accept
+module Live_interpreter = Codex_live_interpreter
+module E = Codex_engine_acceptance
 
 let starts_with s prefix =
   let n = String.length s and m = String.length prefix in
@@ -1187,7 +1187,7 @@ let backend_headers_merge ~auth_headers ~caller_headers =
 (* 6. Transport host root + bin/main adoption plan              *)
 (* ============================================================ *)
 
-(* Adoption of Codex_provider_r12.main_execute by the
+(* Adoption of Codex_live_interpreter.main_execute by the
    integrator, as checkable steps. Each step names the
    provider surface it binds and the forbidden shortcut.
    bin/main remains integrator-owned; this is the plan the
@@ -1202,12 +1202,12 @@ let main_adoption_steps =
   [
     {
       adoption_id = "parse-before-root";
-      adoption_binds = "Codex_provider_r12.main_execute parse effect";
+      adoption_binds = "Codex_live_interpreter.main_execute parse effect";
       adoption_forbidden = "constructing any root before CLI parse succeeds";
     };
     {
       adoption_id = "local-only-no-engine";
-      adoption_binds = "Codex_engine_accept.root_need = Root_none arms";
+      adoption_binds = "Codex_engine_acceptance.root_need = Root_none arms";
       adoption_forbidden =
         "spawning sqrequest or reading proxy config for completion / \
          sandbox / execpolicy / features / archive";
@@ -1229,7 +1229,7 @@ let main_adoption_steps =
     };
     {
       adoption_id = "probe-capabilities";
-      adoption_binds = "Codex_engine_accept capability probe per generation";
+      adoption_binds = "Codex_engine_acceptance capability probe per generation";
       adoption_forbidden = "assuming timeout_ms / ws / identity / h2 support";
     };
     {
@@ -1250,12 +1250,12 @@ let main_adoption_steps =
     };
     {
       adoption_id = "close-host-wipe";
-      adoption_binds = "host close + identity zeroize (Codex_ct)";
+      adoption_binds = "host close + identity zeroize (Codex_constant_time)";
       adoption_forbidden = "exiting with identity material un-wiped";
     };
     {
       adoption_id = "exit-code";
-      adoption_binds = "Codex_provider_r12.main_exit_code_precise";
+      adoption_binds = "Codex_live_interpreter.main_exit_code_precise";
       adoption_forbidden = "mapping fatal shutdown to exit 0";
     };
   ]
@@ -1308,7 +1308,7 @@ let main_adoption_validate ~require_complete trace =
    with equal derivation reuses (pool warmth), changed
    derivation swaps senders atomically behind the admission
    gate and resets capabilities to unprobed
-   (Codex_engine_accept.capability_state_on_host_restart). *)
+   (Codex_engine_acceptance.capability_state_on_host_restart). *)
 type host_root_binding = {
   host_generation : int;
   host_capabilities : E.capability_state;
@@ -1334,7 +1334,7 @@ let host_root_reload binding ~derivation_equal ~new_generation =
 
 (* Fork safety: host pipes never inherited; a child whose pid
    differs from the stamp must re-derive, never reuse senders
-   (Codex_longtail fork-safety, restated as the host rule). *)
+   (Codex_root_contract_bodies fork-safety, restated as the host rule). *)
 let host_root_usable_in_pid ~stamp_pid ~current_pid = stamp_pid = current_pid
 
 (* ============================================================ *)
@@ -1398,11 +1398,11 @@ let registry_is_sorted =
 let registry_lookup name =
   List.find_opt (fun (n, _, _, _) -> n = name) provider_crate_registry
 
-(* Golden acceptance deepening over Codex_provider_r12: a
+(* Golden acceptance deepening over Codex_live_interpreter: a
    differing golden in a crate with zero snapshots is a unit
    assertion diff -- never auto-accepted, and the first-diff
    report must name the crate. Secret-shaped actuals remain
-   forbidden (r12 golden_acceptance_decision). *)
+   forbidden (live_interpreter golden_acceptance_decision). *)
 type golden_diff_verdict =
   | Golden_equal
   | Golden_differs_never_auto_accept of string (* crate *)
@@ -1413,10 +1413,10 @@ let golden_diff_decision ~crate ~home_dir expected actual =
   | None -> Golden_unknown_crate crate
   | Some _ -> (
       match
-        R12.golden_acceptance_decision ~crate ~home_dir expected actual
+        Live_interpreter.golden_acceptance_decision ~crate ~home_dir expected actual
       with
-      | R12.Accept_no_change -> Golden_equal
-      | R12.Accept_requires_review _ | R12.Accept_forbidden_secret_shape ->
+      | Live_interpreter.Accept_no_change -> Golden_equal
+      | Live_interpreter.Accept_requires_review _ | Live_interpreter.Accept_forbidden_secret_shape ->
           Golden_differs_never_auto_accept crate)
 
 (* ============================================================ *)

@@ -1,4 +1,4 @@
-(* Provider long-tail, nineteenth continuation round (part b).
+(* Provider voice host install context semantics.
    Scope: voice-host pure decision/state bodies (device
    buffers, incoming RTP ingress, playback writer, processing
    deadlines, audio track pacing, playout pipeline shape,
@@ -6,12 +6,12 @@
    and install-context crate bodies. Native audio/GStreamer/
    WebRTC execution stays in the helper engine; every bound,
    epoch rule, wording and ordering is transcribed 1:1.
-   Reuse: Codex_json/Codex_util executed; r18 ollama semver
+   Reuse: Codex_json/Codex_encoding_utilities executed; local_providers ollama semver
    is the package-manifest version parser. No network/login/
    dialogue verification. *)
 module J = Codex_json
-module U = Codex_util
-module R18 = Codex_provider_r18
+module U = Codex_encoding_utilities
+module Local_providers = Codex_local_providers_websocket
 
 (* ================================================================== *)
 (* 1. service_failure.rs + devices_unavailable.rs                     *)
@@ -659,7 +659,7 @@ let ic_matches_stamp stored current =
   | _ -> None
 (* package_manifest: read {package}/codex-package.json,
    parse {version: semver}; any failure is None. Version
-   parsing reuses the r18 ollama semver body. *)
+   parsing reuses the local_providers ollama semver body. *)
 let ic_package_manifest_version ~layout ~read_file =
   match layout with
   | None -> None
@@ -676,7 +676,7 @@ let ic_package_manifest_version ~layout ~read_file =
           | Ok json -> (
               match J.get_string "version" json with
               | None -> None
-              | Some version -> R18.semver_parse version)))
+              | Some version -> Local_providers.semver_parse version)))
 (* rg_command: package path_dir rg, then standalone
    resources rg, then bare default; bundled only if file. *)
 let ic_rg_command ~layout ~method_ ~is_file ~windows =

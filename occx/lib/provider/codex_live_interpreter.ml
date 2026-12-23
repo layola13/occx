@@ -1,13 +1,13 @@
-(* Provider long-tail, twelfth continuation round.
+(* Provider live interpreter semantics.
 
    Scope (COVERAGE.md remaining long tail, item by item):
    1. bin/main root wiring execution semantics: the
-      [main_root_plan] of Codex_engine_accept deepened into an
+      [main_root_plan] of Codex_engine_acceptance deepened into an
       executable, validated lifecycle state machine (bin/main
       itself stays integrator-owned and untouched).
    2. The live interpreter proper: a typed instruction program
       over injected primitives, generalising the flat effect
-      list of Codex_engine_accept section 7 with branching,
+      list of Codex_engine_acceptance section 7 with branching,
       bounded retry, budgets, cancellation and exactly-once
       LIFO cleanup, instantiated for media / platform /
       registration programs.
@@ -38,7 +38,7 @@
       track emits, exit-code/signal mapping edges.
 
    Reuse (iron rule): sqrequest remains the transport through
-   Codex_root_wiring / Codex_longtail / Codex_engine_accept
+   Codex_root_wiring / Codex_root_contract_bodies / Codex_engine_acceptance
    senders; compression reuses Codex_compress (LZ77 parse,
    code tables, xxHash64) and Codex_zstd_fse (FSE tables,
    sequence section) unchanged. No network is touched: every
@@ -47,10 +47,10 @@
 module J = Codex_json
 module C = Codex_compress
 module F = Codex_zstd_fse
-module L = Codex_longtail
+module L = Codex_root_contract_bodies
 module R = Codex_root_wiring
-module E = Codex_engine_accept
-module U = Codex_util
+module E = Codex_engine_acceptance
+module U = Codex_encoding_utilities
 
 (* ================================================================= *)
 (* 0. Precision primitives (used by every section below)             *)
@@ -96,7 +96,7 @@ let seconds_to_ms seconds = sat_mul seconds 1000
    and a negative attempt is attempt 0 (callers that decrement
    a retry counter past zero must not get a shorter-than-base
    sleep). Mirrors the retry tables in Codex_retry and the
-   registration scheduler in Codex_engine_accept. *)
+   registration scheduler in Codex_engine_acceptance. *)
 let backoff_ms ~base_ms ~cap_ms attempt =
   let attempt = max 0 attempt in
   let shift = min attempt 30 in
@@ -126,7 +126,7 @@ let size_tier_of tiers size =
 (* 1. bin/main root wiring: execution semantics                      *)
 (* ================================================================= *)
 
-(* Codex_engine_accept supplies the plan (root need per
+(* Codex_engine_acceptance supplies the plan (root need per
    subcommand, lifecycle step order, main_root_plan record,
    reload, shutdown, checklist). This section deepens it into
    the execution semantics the integrator's main.ml must
@@ -249,7 +249,7 @@ let main_trace_complete need steps =
   | Ok Phase_exited -> true
   | _ -> false
 
-(* The canonical plan of Codex_engine_accept must itself be a
+(* The canonical plan of Codex_engine_acceptance must itself be a
    legal complete trace for every subcommand; this is the
    precomputed-vs-computed check for section 1 (see section 3
    for the table form). *)
@@ -493,7 +493,7 @@ let main_generations_separated ~bootstrap_generation
 (* ================================================================= *)
 
 (* A typed instruction program over injected primitives. The
-   flat effect list of Codex_engine_accept section 7 covers
+   flat effect list of Codex_engine_acceptance section 7 covers
    straight-line acquire/run sequences; the live stacks
    (WebRTC helper session, platform proxy resolution,
    registration) also need branching on a primitive's outcome,
@@ -767,7 +767,7 @@ let live_interpret env program =
       Live_cancelled
         { cancelled_at = name; cancelled_trace = trace }
 
-(* Lower the flat effect list of Codex_engine_accept into a
+(* Lower the flat effect list of Codex_engine_acceptance into a
    program, so existing callers keep their semantics through
    the interpreter (cleanup LIFO, budget observed after the
    effect, cancellation between effects). *)
@@ -826,7 +826,7 @@ let platform_program ~platform ~resolve_macos ~resolve_windows
         instr_else = [ live_run "env proxy fallback" env_fallback ] } ]
 
 (* Registration program: one bounded attempt through the
-   longtail executor, retried only on transient wording, with
+   contract executor, retried only on transient wording, with
    the scheduler's backoff table; denied and Changed are not
    retried here (the scheduler pins / clears them). *)
 let registration_program ~attempts run_once =
@@ -1149,10 +1149,10 @@ let provider_crate_goldens =
       crate_provider_module = "codex_keyring" };
     { crate_name = "websocket-client"; crate_test_files = 4;
       crate_snapshots = 0; crate_kind = Golden_wire_bytes;
-      crate_provider_module = "codex_ws" };
+      crate_provider_module = "codex_responses_websocket" };
     { crate_name = "websocket-auth"; crate_test_files = 1;
       crate_snapshots = 0; crate_kind = Golden_unit_assertions;
-      crate_provider_module = "codex_ws" };
+      crate_provider_module = "codex_responses_websocket" };
     { crate_name = "backend-client"; crate_test_files = 12;
       crate_snapshots = 0; crate_kind = Golden_integration;
       crate_provider_module = "codex_backend" };
@@ -2052,7 +2052,7 @@ let zstd_frame_shape frame =
 (* 6. sqrequest four-capability acceptance semantics                 *)
 (* ================================================================= *)
 
-(* Codex_engine_accept decides acceptance per feature. This
+(* Codex_engine_acceptance decides acceptance per feature. This
    section is the acceptance semantics over a whole request:
    the matrix of (capability state x request shape) outcomes,
    probe transcript validation, generation invalidation, and

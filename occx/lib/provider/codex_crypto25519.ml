@@ -772,7 +772,7 @@ let rsa_verify_pkcs1_sha256 ~modulus_be ~exponent_be ~message ~signature =
     let prefix =
       "\x30\x31\x30\x0d\x06\x09\x60\x86\x48\x01\x65\x03\x04\x02\x01\x05\x00\x04\x20"
     in
-    let digest = Codex_util.sha256 message in
+    let digest = Codex_encoding_utilities.sha256 message in
     let t = prefix ^ digest in
     if k < String.length t + 11 then false
     else

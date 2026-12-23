@@ -15,7 +15,7 @@
    codex_transport.ml. Credentials are never logged here. *)
 
 module J = Codex_json
-module U = Codex_util
+module U = Codex_encoding_utilities
 
 (* ---------- constants, verbatim from upstream ---------- *)
 

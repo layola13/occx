@@ -142,7 +142,7 @@ let pat_authapi_base_url () =
 (* HTTP status Display (http crate): "401 Unauthorized"; unknown
    codes render as the bare number. Used by the PAT hydrate
    error wording. *)
-let http_status_display = Codex_util.http_status_display
+let http_status_display = Codex_encoding_utilities.http_status_display
 
 let pat_metadata_status_error status =
   Printf.sprintf "personal access token metadata request failed with status %s"

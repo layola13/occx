@@ -9,7 +9,7 @@
    are re-transcribed; SigV4/HMAC mechanics follow the same
    standard algorithm. IMDS/SSO sources in Codex_aws_chain. *)
 
-module U = Codex_util
+module U = Codex_encoding_utilities
 module Info = Codex_provider_info
 
 (* ---------- HMAC-SHA256 / SigV4 (aws-auth signing.rs) ---------- *)

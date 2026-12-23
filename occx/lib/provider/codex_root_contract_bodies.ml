@@ -1,4 +1,4 @@
-(* COVERAGE long-tail semantics, tenth round, provider side.
+(* Provider root contract bodies semantics.
 
    Transcription only (user hard instruction to 2026-12-24
    07:36 CST): no network, login or dialogue testing; nothing
@@ -44,13 +44,13 @@
      sequences execute only on those OSes.
 
    Reuse (iron rule): sqrequest is the transport engine 100%
-   via Codex_root_wiring / Codex_live_pipeline /
+   via Codex_root_wiring / Codex_request_execution_pipelines /
    Codex_transport / Codex_wire_plan unchanged; compression
-   is Codex_compress, constant-time Codex_ct. New code is
+   is Codex_compress, constant-time Codex_constant_time. New code is
    only the long-tail semantics ococ has no equivalent for. *)
 
 module J = Codex_json
-module U = Codex_util
+module U = Codex_encoding_utilities
 module T = Codex_transport
 module W = Codex_wire_plan
 module R = Codex_root_wiring
@@ -441,7 +441,7 @@ let ws_head_frame_json ~accepted head =
    The identity material never crosses the frame boundary in
    plaintext logs: the engine receives it on the same stdin
    channel as the request, holds it for the connection, and
-   zeroizes its copy at close (Codex_ct). *)
+   zeroizes its copy at close (Codex_constant_time). *)
 type client_flight_step =
   | Flight_empty_certificate
   | Flight_certificate_chain
@@ -1705,7 +1705,7 @@ let system_proxy_primitive ~platform ~resolve_macos ~resolve_windows
 (* 6. Constant-time application points                               *)
 (* ================================================================= *)
 
-(* Where Codex_ct lands in provider semantics: websocket
+(* Where Codex_constant_time lands in provider semantics: websocket
    capability token (digest compare), signed-bearer MAC,
    sealed-box tag, age MAC, Ed25519 equation + scalar range,
    X25519 ladder swaps, runtime assertion verification, and
@@ -1713,16 +1713,16 @@ let system_proxy_primitive ~platform ~resolve_macos ~resolve_windows
    fold with one final branch, upstream's shape. *)
 let verify_capability_token ~expected_sha256 ~presented_sha256 =
   if
-    Codex_ct.capability_token_authorized ~expected_sha256
+    Codex_constant_time.capability_token_authorized ~expected_sha256
       ~presented_sha256
   then Ok ()
-  else Error Codex_ct.capability_token_error
+  else Error Codex_constant_time.capability_token_error
 
 let verify_mac_tag ~expected ~presented ~error =
-  if Codex_ct.mac_verify ~expected ~presented then Ok ()
+  if Codex_constant_time.mac_verify ~expected ~presented then Ok ()
   else Error error
 
-let wipe_secret_buffer buf = Codex_ct.zeroize_bytes buf
+let wipe_secret_buffer buf = Codex_constant_time.zeroize_bytes buf
 
 (* Root close wipes held identity material: the close order
    from Codex_root_wiring gains the wipe before mark-closed,

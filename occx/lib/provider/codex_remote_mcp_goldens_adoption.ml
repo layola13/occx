@@ -1,15 +1,15 @@
-(* Provider long-tail, twentieth continuation round (part c).
+(* Provider remote mcp goldens adoption semantics.
    Goldens registry extension, root adoption trace, and the
-   precision-corner checks for r20/r20b. Register only: no
+   precision-corner checks for board_mcp/remote_home. Register only: no
    differential execution, no network/login/dialogue. *)
 module J = Codex_json
-module R19 = Codex_provider_r19
-module R20 = Codex_provider_r20
-module R20b = Codex_provider_r20b
+module Message_board = Codex_message_board
+module Board_mcp = Codex_message_board_mcp_remote
+module Remote_home = Codex_remote_client_home
 
 (* (crate, .rs files, lines, .snap files, test files),
    measured at 52baeae. Differing goldens never auto-accepted. *)
-let goldens_registry_r20 =
+let goldens_registry_board_mcp =
   [ ("message-board-mcp", 8, 1167, 0, 2);
     ("app-server-remote-client", 6, 1923, 0, 1);
     ("codex-home", 3, 325, 0, 1);
@@ -18,18 +18,18 @@ let goldens_registry_r20 =
     ("utils/rustls-provider", 3, 81, 0, 2);
     ("utils/home-dir", 1, 134, 0, 0) ]
 
-let goldens_totals_r20 =
+let goldens_totals_board_mcp =
   List.fold_left
     (fun (files, lines, snaps) (_, f, l, s, _) ->
       (files + f, lines + l, snaps + s))
-    (0, 0, 0) goldens_registry_r20
+    (0, 0, 0) goldens_registry_board_mcp
 
 let goldens_registry_r20_valid =
-  goldens_totals_r20 = (25, 4061, 0)
+  goldens_totals_board_mcp = (25, 4061, 0)
   && List.for_all
        (fun (_, files, lines, snaps, tests) ->
          files > 0 && lines > 0 && snaps = 0 && tests <= files)
-       goldens_registry_r20
+       goldens_registry_board_mcp
 
 let root_adoption_r20_phases =
   [ "message_board_mcp_http_serve";
@@ -58,17 +58,17 @@ let root_trace_r20_validate phases =
   go root_adoption_r20_phases phases
 
 let precision_r20_checks =
-  let open R20 in
-  let open R20b in
+  let open Board_mcp in
+  let open Remote_home in
   [ ( "mcp list tools cursor refused",
-      (match mbmcp_list_tools ~cursor:(Some "x") R19.mb_tools_discussion with
+      (match mbmcp_list_tools ~cursor:(Some "x") Message_board.mb_tools_discussion with
        | Error e -> e.mbmcp_message = mbmcp_pagination_message
        | Ok _ -> false)
       && (match mbmcp_http_list_tools ~cursor:None with
           | Ok tools -> List.length tools = 9
           | Error _ -> false) );
     ( "mcp call plan identity and defaults",
-      let server = mbmcp_server_new R19.mb_tools_discussion "scope-1" in
+      let server = mbmcp_server_new Message_board.mb_tools_discussion "scope-1" in
       (match
          mbmcp_call_plan server ~name:"post" ~request_id_json:(J.int 7)
            ~arguments:None

@@ -1,19 +1,19 @@
-(* Provider long-tail, sixteenth continuation round, part B.
+(* Provider attachment diagnostics timing semantics.
    Attachment store, diagnostics, direct tool timing, bin/main
    root wiring semantics (provider side), crate goldens and
-   precision corners V. See codex_provider_r16.ml for scope and
+   precision corners V. See codex_cloud_wire_tcp_tunnel.ml for scope and
    the copy-style reuse note (sqrequest subprocess engine, no
    ocaml_opencode_lib link, embedded constants copied 1:1 with
    credential values only in code, transcription only). *)
-module R16 = Codex_provider_r16
-module R15 = Codex_provider_r15
-module R15b = Codex_provider_r15b
-module R14 = Codex_provider_r14
-module R13 = Codex_provider_r13
-module R12 = Codex_provider_r12
+module Cloud_wire = Codex_cloud_wire_tcp_tunnel
+module Analytics_events = Codex_analytics_events_traces
+module Statsig_boundary = Codex_statsig_native_boundary
+module Analytics_otel = Codex_analytics_statsig_otel
+module Cloud_oauth = Codex_cloud_oauth_feedback
+module Live_interpreter = Codex_live_interpreter
 module J = Codex_json
 
-let starts_with = R16.starts_with
+let starts_with = Cloud_wire.starts_with
 
 (* ================================================================== *)
 (* 4. Attachment store (attachment-store/src/lib.rs)                  *)
@@ -724,26 +724,26 @@ let admitted_tool_drop timings gate ~call_id ~identity ~admission ~now =
 (* ================================================================== *)
 
 (* Adoption executor trace binding this round's surfaces into
-   the r12 main_execute / r13 transport-host / r14 telemetry /
-   r15 provider plans. bin/main stays integrator-owned; this is
+   the live_interpreter main_execute / cloud_oauth transport-host / analytics_otel telemetry /
+   analytics_events provider plans. bin/main stays integrator-owned; this is
    the checkable provider-side contract it adopts. Each step:
    (phase, provider surface, forbidden shortcut). *)
-let root_adoption_r16 =
-  [ ("cloud_wire_encode", "R16.cloud_add_request/cloud_turns_request",
+let root_adoption_cloud_wire =
+  [ ("cloud_wire_encode", "Cloud_wire.cloud_add_request/cloud_turns_request",
      "hand-rolled JSON for gRPC envelopes");
-    ("cloud_wire_decode", "R16.cloud_notification_select+merge",
+    ("cloud_wire_decode", "Cloud_wire.cloud_notification_select+merge",
      "decoding every notification variant eagerly");
-    ("cloud_raw_preserve", "R16.pb_decode_fields pf_raw",
+    ("cloud_raw_preserve", "Cloud_wire.pb_decode_fields pf_raw",
      "re-encoding raw rows and dropping unknown fields");
-    ("tunnel_admit", "R16.tunnel_open_execute over injected dialers",
+    ("tunnel_admit", "Cloud_wire.tunnel_open_execute over injected dialers",
      "dialling direct when a system proxy is configured");
-    ("tunnel_credentials", "R16.tunnel_request_poll_rule",
+    ("tunnel_credentials", "Cloud_wire.tunnel_request_poll_rule",
      "polling the token before gateway TLS verification");
-    ("tunnel_token_file", "R16.tunnel_token_file_plan",
+    ("tunnel_token_file", "Cloud_wire.tunnel_token_file_plan",
      "reading the token before removing the one-use file");
-    ("trace_bridge_start", "R16.trace_ws_start_plan",
+    ("trace_bridge_start", "Cloud_wire.trace_ws_start_plan",
      "binding only one listener before reporting startup");
-    ("trace_bridge_drop", "R16.trace_ws_drop_semantics",
+    ("trace_bridge_drop", "Cloud_wire.trace_ws_drop_semantics",
      "draining queued batches on drop");
     ("attachment_store", "inline_store_upload/resolve defaults",
      "returning file references the store cannot resolve");
@@ -753,12 +753,12 @@ let root_adoption_r16 =
      "attributing by call id after reuse");
     ("tool_timing_gate", "tool_gate_admit/admitted_tool_drop",
      "releasing the execution lock before finishing timing");
-    ("telemetry_root", "R14/R15 telemetry root plan",
+    ("telemetry_root", "Analytics_otel/Analytics_events telemetry root plan",
      "constructing statsig before metrics install");
-    ("transport_root", "R12 main_execute + R13 host root",
+    ("transport_root", "Live_interpreter main_execute + Cloud_oauth host root",
      "bypassing sqrequest with a second HTTP engine") ]
 
-let root_adoption_r16_phases = List.map (fun (p, _, _) -> p) root_adoption_r16
+let root_adoption_r16_phases = List.map (fun (p, _, _) -> p) root_adoption_cloud_wire
 
 (* Trace validator: unknown / duplicate / out-of-order / missing
    phases against the adoption order. *)
@@ -789,8 +789,8 @@ let root_trace_validate trace =
   go (-1) [] trace
 
 (* Root derivation reuse: equal derivation reuses the live root,
-   changed derivation replaces and drains the old one (r13 host
-   root + r14 telemetry root rule, restated for r16 surfaces). *)
+   changed derivation replaces and drains the old one (cloud_oauth host
+   root + analytics_otel telemetry root rule, restated for cloud_wire surfaces). *)
 let root_derivation_decision ~previous ~next =
   if previous = next then `Reuse else `Replace_and_drain
 
@@ -800,8 +800,8 @@ let root_derivation_decision ~previous ~next =
 
 (* (crate, .rs files, test files, .snap files, total .rs lines,
    golden kind). Measured from the upstream tree this round;
-   differing goldens are never auto-accepted (r12 rule). *)
-let goldens_registry_r16 =
+   differing goldens are never auto-accepted (live_interpreter rule). *)
+let goldens_registry_cloud_wire =
   [ ("cloud-client", 28, 7, 0, 8635, "unit_assertions");
     ("tcp-tunnel", 10, 4, 0, 2165, "unit_assertions");
     ("otel-trace-websocket", 1, 0, 0, 179, "none");
@@ -810,24 +810,24 @@ let goldens_registry_r16 =
     ("direct-tool-timing", 5, 2, 0, 942, "unit_assertions");
     ("connectors", 22, 6, 0, 6324, "unit_assertions") ]
 
-let goldens_totals_r16 =
+let goldens_totals_cloud_wire =
   List.fold_left
     (fun (files, lines, snaps) (_, f, _, s, l, _) ->
       (files + f, lines + l, snaps + s))
-    (0, 0, 0) goldens_registry_r16
+    (0, 0, 0) goldens_registry_cloud_wire
 
 let goldens_registry_r16_valid =
-  let names = List.map (fun (n, _, _, _, _, _) -> n) goldens_registry_r16 in
+  let names = List.map (fun (n, _, _, _, _, _) -> n) goldens_registry_cloud_wire in
   List.length names = List.length (List.sort_uniq String.compare names)
   && List.for_all
        (fun (_, files, tests, snaps, lines, _) ->
          files > 0 && tests <= files && snaps = 0 && lines > 0)
-       goldens_registry_r16
+       goldens_registry_cloud_wire
 
-(* Golden diff decision layered on r12 acceptance: unknown crate
+(* Golden diff decision layered on live_interpreter acceptance: unknown crate
    is distinct, differs never auto-accepted. *)
-let goldens_diff_decision_r16 ~crate ~differs =
-  if not (List.exists (fun (n, _, _, _, _, _) -> n = crate) goldens_registry_r16)
+let goldens_diff_decision_cloud_wire ~crate ~differs =
+  if not (List.exists (fun (n, _, _, _, _, _) -> n = crate) goldens_registry_cloud_wire)
   then `Unknown_crate
   else if differs then `Reject_never_auto_accept
   else `Accept_identical
@@ -838,155 +838,155 @@ let goldens_diff_decision_r16 ~crate ~differs =
 
 let precision_r16_checks =
   [ ("optional empty string encodes",
-     R16.pb_enc_opt_string 3 (Some "") = "\x1a\x00"
-     && R16.pb_enc_plain_string 3 "" = "");
+     Cloud_wire.pb_enc_opt_string 3 (Some "") = "\x1a\x00"
+     && Cloud_wire.pb_enc_plain_string 3 "" = "");
     ("optional false encodes",
-     R16.pb_enc_opt_bool 7 (Some false) = "\x38\x00"
-     && R16.pb_enc_plain_bool 7 false = "");
+     Cloud_wire.pb_enc_opt_bool 7 (Some false) = "\x38\x00"
+     && Cloud_wire.pb_enc_plain_bool 7 false = "");
     ("oneof empty bytes encodes",
-     R16.pb_enc_oneof_len 2 "" = "\x12\x00");
+     Cloud_wire.pb_enc_oneof_len 2 "" = "\x12\x00");
     ("negative int32 ten-byte varint",
-     R16.pb_varint_len (-1L) = 10
-     && String.length (R16.pb_enc_opt_int32 4 (Some (-1))) = 11);
+     Cloud_wire.pb_varint_len (-1L) = 10
+     && String.length (Cloud_wire.pb_enc_opt_int32 4 (Some (-1))) = 11);
     ("varint non-canonical accepted",
-     R16.pb_decode_varint_at "\x80\x00" 0 = Ok (0L, 2));
+     Cloud_wire.pb_decode_varint_at "\x80\x00" 0 = Ok (0L, 2));
     ("varint overflow rejected",
      (match
-        R16.pb_decode_varint_at
+        Cloud_wire.pb_decode_varint_at
           "\xff\xff\xff\xff\xff\xff\xff\xff\xff\x7f" 0
       with
-      | Error R16.Pb_varint_overflow -> true
+      | Error Cloud_wire.Pb_varint_overflow -> true
       | _ -> false));
     ("tag zero rejected",
-     (match R16.pb_decode_key_at "\x00" 0 with
-      | Error (R16.Pb_invalid_tag _) -> true
+     (match Cloud_wire.pb_decode_key_at "\x00" 0 with
+      | Error (Cloud_wire.Pb_invalid_tag _) -> true
       | _ -> false));
     ("wire type 6 rejected",
-     (match R16.pb_decode_key_at "\x0e" 0 with
-      | Error (R16.Pb_invalid_wire_type 6) -> true
+     (match Cloud_wire.pb_decode_key_at "\x0e" 0 with
+      | Error (Cloud_wire.Pb_invalid_wire_type 6) -> true
       | _ -> false));
     ("unknown field raw preserved",
-     (match R16.pb_decode_fields "\x0a\x01a\x48\x01" with
-      | Ok [ _; unknown ] -> unknown.R16.pf_raw = "\x48\x01"
+     (match Cloud_wire.pb_decode_fields "\x0a\x01a\x48\x01" with
+      | Ok [ _; unknown ] -> unknown.Cloud_wire.pf_raw = "\x48\x01"
       | _ -> false));
     ("singular last wins",
-     (match R16.pb_decode_fields "\x0a\x01a\x0a\x01b" with
-      | Ok fields -> R16.pb_field_string fields 1 = Ok (Some "b")
+     (match Cloud_wire.pb_decode_fields "\x0a\x01a\x0a\x01b" with
+      | Ok fields -> Cloud_wire.pb_field_string fields 1 = Ok (Some "b")
       | Error _ -> false));
     ("wrong wire type named",
-     (match R16.pb_decode_fields "\x08\x01" with
+     (match Cloud_wire.pb_decode_fields "\x08\x01" with
       | Ok fields -> (
-          match R16.pb_field_string fields 1 with
-          | Error (R16.Pb_wrong_wire_type { field = 1; expected = 2; actual = 0 }) ->
+          match Cloud_wire.pb_field_string fields 1 with
+          | Error (Cloud_wire.Pb_wrong_wire_type { field = 1; expected = 2; actual = 0 }) ->
               true
           | _ -> false)
       | Error _ -> false));
     ("btree map sorted deduped",
      let encoded =
-       R16.cloud_additional_context
+       Cloud_wire.cloud_additional_context
          [ ("b", (Some 1, Some "2")); ("a", (Some 0, Some "1"));
            ("b", (Some 1, Some "3")) ]
      in
-     (match R16.pb_decode_fields encoded with
+     (match Cloud_wire.pb_decode_fields encoded with
       | Ok entries -> List.length entries = 2
       | Error _ -> false));
     ("attach oneof last wins",
-     R16.cloud_attach_decode "\x0a\x01x\x12\x01y"
-     = Ok (Some (R16.Cloud_attach_server_request "y")));
+     Cloud_wire.cloud_attach_decode "\x0a\x01x\x12\x01y"
+     = Ok (Some (Cloud_wire.Cloud_attach_server_request "y")));
     ("notification repeated tag keeps earliest start",
      let input =
-       R16.pb_enc_oneof_len 5 "a" ^ R16.pb_enc_oneof_len 5 "b"
-       ^ R16.pb_enc_oneof_len 90 "z"
+       Cloud_wire.pb_enc_oneof_len 5 "a" ^ Cloud_wire.pb_enc_oneof_len 5 "b"
+       ^ Cloud_wire.pb_enc_oneof_len 90 "z"
      in
-     R16.cloud_notification_select input = Ok (Some (5, 0)));
+     Cloud_wire.cloud_notification_select input = Ok (Some (5, 0)));
     ("notification later variant replaces",
-     let input = R16.pb_enc_oneof_len 5 "a" ^ R16.pb_enc_oneof_len 6 "b" in
-     (match R16.cloud_notification_select input with
+     let input = Cloud_wire.pb_enc_oneof_len 5 "a" ^ Cloud_wire.pb_enc_oneof_len 6 "b" in
+     (match Cloud_wire.cloud_notification_select input with
       | Ok (Some (6, offset)) -> offset = 3
       | _ -> false));
     ("notification wrong wire rejected",
-     (match R16.cloud_notification_select "\x08\x01" with
-      | Error (R16.Pb_wrong_wire_type _) -> true
+     (match Cloud_wire.cloud_notification_select "\x08\x01" with
+      | Error (Cloud_wire.Pb_wrong_wire_type _) -> true
       | _ -> false));
-    ("registry valid", R16.cloud_wire_registry_valid);
+    ("registry valid", Cloud_wire.cloud_wire_registry_valid);
     ("registry thread tags",
-     (match R16.cloud_wire_lookup "Thread" 34 with
+     (match Cloud_wire.cloud_wire_lookup "Thread" 34 with
       | Some (_, 34, "listing_scope", "int32", "optional") -> true
       | _ -> false));
     ("connect blocked zscaler only",
-     R16.tunnel_connect_rejection ~status:403 ~server_header:(Some "Zscaler/1")
-     = R16.Tunnel_connect_blocked 403
-     && R16.tunnel_connect_rejection ~status:403 ~server_header:(Some "nginx")
-        = R16.Tunnel_rejected 403
-     && R16.tunnel_connect_rejection ~status:405 ~server_header:None
-        = R16.Tunnel_connect_blocked 405);
+     Cloud_wire.tunnel_connect_rejection ~status:403 ~server_header:(Some "Zscaler/1")
+     = Cloud_wire.Tunnel_connect_blocked 403
+     && Cloud_wire.tunnel_connect_rejection ~status:403 ~server_header:(Some "nginx")
+        = Cloud_wire.Tunnel_rejected 403
+     && Cloud_wire.tunnel_connect_rejection ~status:405 ~server_header:None
+        = Cloud_wire.Tunnel_connect_blocked 405);
     ("environment id bounds",
-     R16.tunnel_environment_id_valid "a"
-     && not (R16.tunnel_environment_id_valid "")
-     && not (R16.tunnel_environment_id_valid "a b")
-     && R16.tunnel_environment_id_valid (String.make 256 'a')
-     && not (R16.tunnel_environment_id_valid (String.make 257 'a')));
+     Cloud_wire.tunnel_environment_id_valid "a"
+     && not (Cloud_wire.tunnel_environment_id_valid "")
+     && not (Cloud_wire.tunnel_environment_id_valid "a b")
+     && Cloud_wire.tunnel_environment_id_valid (String.make 256 'a')
+     && not (Cloud_wire.tunnel_environment_id_valid (String.make 257 'a')));
     ("bearer charset and padding",
-     R16.tunnel_oauth_bearer_valid "abc-._~+/=="
-     && R16.tunnel_oauth_bearer_valid "abc="
-     && not (R16.tunnel_oauth_bearer_valid "===")
-     && not (R16.tunnel_oauth_bearer_valid "")
-     && not (R16.tunnel_oauth_bearer_valid "a b"));
+     Cloud_wire.tunnel_oauth_bearer_valid "abc-._~+/=="
+     && Cloud_wire.tunnel_oauth_bearer_valid "abc="
+     && not (Cloud_wire.tunnel_oauth_bearer_valid "===")
+     && not (Cloud_wire.tunnel_oauth_bearer_valid "")
+     && not (Cloud_wire.tunnel_oauth_bearer_valid "a b"));
     ("token file private mode",
-     R16.tunnel_token_file_check ~is_file:true ~len:10 ~unix_mode:(Some 0o600)
+     Cloud_wire.tunnel_token_file_check ~is_file:true ~len:10 ~unix_mode:(Some 0o600)
      = Ok ()
-     && R16.tunnel_token_file_check ~is_file:true ~len:10
+     && Cloud_wire.tunnel_token_file_check ~is_file:true ~len:10
           ~unix_mode:(Some 0o644)
         = Error "token file must be private"
-     && R16.tunnel_token_file_check ~is_file:true
-          ~len:R16.tunnel_max_token_bytes ~unix_mode:(Some 0o600)
+     && Cloud_wire.tunnel_token_file_check ~is_file:true
+          ~len:Cloud_wire.tunnel_max_token_bytes ~unix_mode:(Some 0o600)
         = Error "invalid private token file");
     ("alpn readiness connect mode",
-     R16.tunnel_connection_ready ~alpn:(Some "http/1.1")
-       ~mode:R16.Tunnel_connect
+     Cloud_wire.tunnel_connection_ready ~alpn:(Some "http/1.1")
+       ~mode:Cloud_wire.Tunnel_connect
      = Error "unsupported gateway ALPN"
-     && R16.tunnel_connection_ready ~alpn:None ~mode:R16.Tunnel_auto
-        = Ok R16.Tunnel_conn_websocket);
+     && Cloud_wire.tunnel_connection_ready ~alpn:None ~mode:Cloud_wire.Tunnel_auto
+        = Ok Cloud_wire.Tunnel_conn_websocket);
     ("ws relay duplicate eof",
      let state, _ =
-       match R16.tunnel_ws_relay_step R16.tunnel_ws_relay_init
-               (R16.Tunnel_ws_binary 0) with
+       match Cloud_wire.tunnel_ws_relay_step Cloud_wire.tunnel_ws_relay_init
+               (Cloud_wire.Tunnel_ws_binary 0) with
        | Ok r -> r
-       | Error _ -> (R16.tunnel_ws_relay_init, [])
+       | Error _ -> (Cloud_wire.tunnel_ws_relay_init, [])
      in
-     R16.tunnel_ws_relay_step state (R16.Tunnel_ws_binary 0)
+     Cloud_wire.tunnel_ws_relay_step state (Cloud_wire.Tunnel_ws_binary 0)
      = Error "duplicate tunnel EOF"
-     && R16.tunnel_ws_relay_step state (R16.Tunnel_ws_binary 3)
+     && Cloud_wire.tunnel_ws_relay_step state (Cloud_wire.Tunnel_ws_binary 3)
         = Error "tunnel data after EOF"
-     && (match R16.tunnel_ws_relay_step state (R16.Tunnel_ws_close (Some 1000)) with
+     && (match Cloud_wire.tunnel_ws_relay_step state (Cloud_wire.Tunnel_ws_close (Some 1000)) with
          | Ok _ -> true
          | Error _ -> false));
     ("safe error collapses blocked",
-     R16.tunnel_safe_error
-       (R16.Tunnel_setup_failed (R16.Tunnel_connect_blocked 403))
+     Cloud_wire.tunnel_safe_error
+       (Cloud_wire.Tunnel_setup_failed (Cloud_wire.Tunnel_connect_blocked 403))
      = "CONNECT rejected with status 403"
-     && R16.tunnel_safe_error (R16.Tunnel_transport_failed "peer text")
+     && Cloud_wire.tunnel_safe_error (Cloud_wire.Tunnel_transport_failed "peer text")
         = "SSH tunnel stream failed");
     ("trace ws url parse",
-     R16.trace_ws_parse_listen_url "ws://127.0.0.1:0" = Ok ("127.0.0.1", 0)
-     && R16.trace_ws_parse_listen_url "ws://[::1]:4318" = Ok ("::1", 4318)
-     && (match R16.trace_ws_parse_listen_url "wss://127.0.0.1:1" with
+     Cloud_wire.trace_ws_parse_listen_url "ws://127.0.0.1:0" = Ok ("127.0.0.1", 0)
+     && Cloud_wire.trace_ws_parse_listen_url "ws://[::1]:4318" = Ok ("::1", 4318)
+     && (match Cloud_wire.trace_ws_parse_listen_url "wss://127.0.0.1:1" with
          | Error _ -> true
          | Ok _ -> false)
-     && (match R16.trace_ws_parse_listen_url "ws://localhost:1" with
+     && (match Cloud_wire.trace_ws_parse_listen_url "ws://localhost:1" with
          | Error _ -> true
          | Ok _ -> false));
     ("broadcast lag accounting",
-     let bus = R16.trace_broadcast_create () in
-     for i = 1 to R16.trace_ws_channel_capacity + 3 do
-       ignore (R16.trace_broadcast_send bus (string_of_int i))
+     let bus = Cloud_wire.trace_broadcast_create () in
+     for i = 1 to Cloud_wire.trace_ws_channel_capacity + 3 do
+       ignore (Cloud_wire.trace_broadcast_send bus (string_of_int i))
      done;
-     (match R16.trace_broadcast_recv bus 0 with
+     (match Cloud_wire.trace_broadcast_recv bus 0 with
       | `Lagged (3, 3) -> true
       | _ -> false));
     ("origin rejected 403",
-     R16.trace_ws_origin_verdict ~has_origin:true = Error 403
-     && R16.trace_ws_origin_verdict ~has_origin:false = Ok ());
+     Cloud_wire.trace_ws_origin_verdict ~has_origin:true = Error 403
+     && Cloud_wire.trace_ws_origin_verdict ~has_origin:false = Ok ());
     ("attachment metadata serde skip none",
      J.to_string (attachment_metadata_to_json attachment_metadata_default)
      = "{}"
@@ -1097,22 +1097,22 @@ let precision_r16_checks =
      && (match root_trace_validate [ "tunnel_admit"; "cloud_wire_encode" ] with
          | Error _ -> true
          | Ok () -> false));
-    ("goldens totals", goldens_totals_r16 = (70, 18961, 0));
+    ("goldens totals", goldens_totals_cloud_wire = (70, 18961, 0));
     ("goldens registry valid", goldens_registry_r16_valid);
-    ("statsig constant present in r14",
+    ("statsig constant present in analytics_otel",
      (* presence/shape only; the value lives in code, never here *)
-     R14.otel_statsig_api_key_header = "statsig-api-key"
-     && List.length R14.otel_statsig_headers = 1
-     && fst (List.hd R14.otel_statsig_headers) = "statsig-api-key") ]
+     Analytics_otel.otel_statsig_api_key_header = "statsig-api-key"
+     && List.length Analytics_otel.otel_statsig_headers = 1
+     && fst (List.hd Analytics_otel.otel_statsig_headers) = "statsig-api-key") ]
 
 let precision_r16_report () =
   List.filter_map
     (fun (name, ok) -> if ok then None else Some name)
     precision_r16_checks
 
-let r16_stack () =
-  ( R12.precision_report (),
-    R13.precision_r13_report (),
-    R14.precision_r14_report,
-    R15b.precision_r15_report (),
+let cloud_wire_stack () =
+  ( Live_interpreter.precision_report (),
+    Cloud_oauth.precision_r13_report (),
+    Analytics_otel.precision_r14_report,
+    Statsig_boundary.precision_r15_report (),
     precision_r16_report () )

@@ -1,24 +1,24 @@
-(* Provider long-tail, seventeenth continuation round, part C.
+(* Provider connector goldens adoption semantics.
    Crate goldens registry, bin/main root adoption trace
    (provider side) and precision corners VI. See
-   codex_provider_r17.ml for the copy-style reuse note. *)
+   codex_connector_runtime.ml for the copy-style reuse note. *)
 module J = Codex_json
 module C = Codex_connectors
-module R17 = Codex_provider_r17
-module R17b = Codex_provider_r17b
-module R16b = Codex_provider_r16b
-module R15b = Codex_provider_r15b
-module R14 = Codex_provider_r14
-module R13 = Codex_provider_r13
-module R12 = Codex_provider_r12
+module Connector_runtime = Codex_connector_runtime
+module Statsig_cloud = Codex_statsig_cloud_config_webrtc
+module Attachment_timing = Codex_attachment_diagnostics_timing
+module Statsig_boundary = Codex_statsig_native_boundary
+module Analytics_otel = Codex_analytics_statsig_otel
+module Cloud_oauth = Codex_cloud_oauth_feedback
+module Live_interpreter = Codex_live_interpreter
 
-open R17b
+open Statsig_cloud
 
-let starts_with = Codex_provider_r15.starts_with
+let starts_with = Codex_analytics_events_traces.starts_with
 
 (* Measured at 52baeae: (crate, .rs files, lines, test
    files, .snap files). Differing goldens never auto-accepted. *)
-let goldens_registry_r17 =
+let goldens_registry_connector_runtime =
   [ ("connectors", 22, 6324, 6, 0);
     ("statsig", 5, 959, 2, 0);
     ("cloud-config", 16, 5403, 5, 0);
@@ -27,21 +27,21 @@ let goldens_registry_r17 =
     ("http-headers-helper", 2, 193, 1, 0);
     ("response-debug-context", 1, 206, 0, 0) ]
 
-let goldens_totals_r17 =
+let goldens_totals_connector_runtime =
   List.fold_left
     (fun (files, lines, snaps) (_, f, l, _, s) ->
       (files + f, lines + l, snaps + s))
-    (0, 0, 0) goldens_registry_r17
+    (0, 0, 0) goldens_registry_connector_runtime
 
 let goldens_registry_r17_valid =
   List.for_all
     (fun (_, files, lines, tests, snaps) ->
       files > 0 && lines > 0 && tests >= 0 && snaps = 0)
-    goldens_registry_r17
+    goldens_registry_connector_runtime
 
 (* bin/main root adoption trace, provider side (bin/main
-   untouched): ordered phases binding r17 surfaces into the
-   r12-r16 plans, forbidden shortcuts named. *)
+   untouched): ordered phases binding connector_runtime surfaces into the
+   live_interpreter-cloud_wire plans, forbidden shortcuts named. *)
 let root_adoption_r17_phases =
   [ "connector_runtime_manager";
     "connector_disk_persistence";
@@ -78,25 +78,25 @@ let root_trace_r17_validate trace =
 
 let precision_r17_checks =
   [ ("sha1 known vector",
-     R17.sha1_hex "abc" = "a9993e364706816aba3e25717850c26c9cd0d89d");
+     Connector_runtime.sha1_hex "abc" = "a9993e364706816aba3e25717850c26c9cd0d89d");
     ("context key workspace gate",
-     (R17.connector_runtime_context_key ~auth_present:false
+     (Connector_runtime.connector_runtime_context_key ~auth_present:false
         ~account_id:(Some "a") ~chatgpt_user_id:None
         ~is_workspace_account:true)
        .is_workspace_account
      = false);
     ("cache path hash shape",
      let path =
-       R17.tools_cache_path
-         { R17.codex_home = "/home/x";
-           key = R17.context_key_personal (Some "a") None }
+       Connector_runtime.tools_cache_path
+         { Connector_runtime.codex_home = "/home/x";
+           key = Connector_runtime.context_key_personal (Some "a") None }
      in
      starts_with path "/home/x/cache/codex_apps_tools/"
      && String.length path
         = String.length "/home/x/cache/codex_apps_tools/" + 40 + 5);
     ("tools cache schema split",
      let snap scoped =
-       { R17.tools = [];
+       { Connector_runtime.tools = [];
          tool_list_meta = None;
          discovery_scope = [];
          model_scoped = scoped;
@@ -104,81 +104,81 @@ let precision_r17_checks =
          generation = 0;
          tools_version = 0 }
      in
-     J.get_int "schema_version" (R17.tools_disk_cache_to_json (snap false))
+     J.get_int "schema_version" (Connector_runtime.tools_disk_cache_to_json (snap false))
      = Some 4
-     && J.get_int "schema_version" (R17.tools_disk_cache_to_json (snap true))
+     && J.get_int "schema_version" (Connector_runtime.tools_disk_cache_to_json (snap true))
         = Some 5);
     ("tools cache rejects other schema",
-     R17.tools_disk_cache_of_json ~modified_at:0.0
+     Connector_runtime.tools_disk_cache_of_json ~modified_at:0.0
        (J.obj [ ("schema_version", J.int 3); ("tools", J.arr []) ])
      = None);
     ("noop persistence",
-     R17.noop_persistence.load
-       { R17.codex_home = "/x"; key = R17.context_key_personal None None }
-       None R17.discovery_revision_default
+     Connector_runtime.noop_persistence.load
+       { Connector_runtime.codex_home = "/x"; key = Connector_runtime.context_key_personal None None }
+       None Connector_runtime.discovery_revision_default
      = None);
     ("publish stale returns live",
-     let manager = R17.manager_without_cache () in
+     let manager = Connector_runtime.manager_without_cache () in
      let identity =
-       { R17.codex_home = "/x"; key = R17.context_key_personal None None }
+       { Connector_runtime.codex_home = "/x"; key = Connector_runtime.context_key_personal None None }
      in
-     match R17.manager_context manager identity None with
+     match Connector_runtime.manager_context manager identity None with
      | None -> false
      | Some context ->
-         let t1 = R17.context_begin_fetch context R17.Startup in
-         let t2 = R17.context_begin_fetch context R17.Hard_refresh in
+         let t1 = Connector_runtime.context_begin_fetch context Connector_runtime.Startup in
+         let t2 = Connector_runtime.context_begin_fetch context Connector_runtime.Hard_refresh in
          let live, _ =
-           R17.context_publish_runtime context t2 J.null [ J.str "a" ] None
+           Connector_runtime.context_publish_runtime context t2 J.null [ J.str "a" ] None
              ~now:10.0
          in
          let stale, metric =
-           R17.context_publish_runtime context t1 J.null [ J.str "b" ] None
+           Connector_runtime.context_publish_runtime context t1 J.null [ J.str "b" ] None
              ~now:11.0
          in
          stale = live && List.assoc "result" (snd metric) = "stale");
     ("equal tools retain version",
-     let manager = R17.manager_without_cache () in
+     let manager = Connector_runtime.manager_without_cache () in
      let identity =
-       { R17.codex_home = "/x"; key = R17.context_key_personal None None }
+       { Connector_runtime.codex_home = "/x"; key = Connector_runtime.context_key_personal None None }
      in
-     match R17.manager_context manager identity None with
+     match Connector_runtime.manager_context manager identity None with
      | None -> false
      | Some context ->
-         let context = R17.context_with_live_scope context "scope" in
-         let t1 = R17.context_begin_fetch context R17.Startup in
+         let context = Connector_runtime.context_with_live_scope context "scope" in
+         let t1 = Connector_runtime.context_begin_fetch context Connector_runtime.Startup in
          let first, _ =
-           R17.context_publish_runtime context t1 J.null [ J.str "a" ] None
+           Connector_runtime.context_publish_runtime context t1 J.null [ J.str "a" ] None
              ~now:1.0
          in
-         let t2 = R17.context_begin_fetch context R17.Hard_refresh in
+         let t2 = Connector_runtime.context_begin_fetch context Connector_runtime.Hard_refresh in
          let second, _ =
-           R17.context_publish_runtime context t2 J.null [ J.str "a" ] None
+           Connector_runtime.context_publish_runtime context t2 J.null [ J.str "a" ] None
              ~now:2.0
          in
-         second.R17.tools_version = first.R17.tools_version
-         && second.R17.generation > first.R17.generation);
+         second.Connector_runtime.tools_version = first.Connector_runtime.tools_version
+         && second.Connector_runtime.generation > first.Connector_runtime.generation);
     ("model scope filter",
-     let manager = R17.manager_without_cache () in
+     let manager = Connector_runtime.manager_without_cache () in
      let identity =
-       { R17.codex_home = "/x"; key = R17.context_key_personal None None }
+       { Connector_runtime.codex_home = "/x"; key = Connector_runtime.context_key_personal None None }
      in
-     match R17.manager_context manager identity None with
+     match Connector_runtime.manager_context manager identity None with
      | None -> false
      | Some context ->
-         let context = R17.context_with_live_scope context "s" in
-         let ticket = R17.context_begin_fetch context R17.Startup in
+         let context = Connector_runtime.context_with_live_scope context "s" in
+         let ticket = Connector_runtime.context_begin_fetch context Connector_runtime.Startup in
          ignore
-           (R17.context_publish_runtime context ticket J.null [] None ~now:1.0);
-         R17.context_load_snapshot context ~changed_during_load:false
+           (Connector_runtime.context_publish_runtime context ticket J.null [] None ~now:1.0);
+         Connector_runtime.context_load_snapshot context ~changed_during_load:false
          <> None);
     ("accessible collect merge",
      let apps =
-       R17.collect_accessible_connectors
-         [ { R17.tool_connector_id = "c1";
+       Connector_runtime.collect_accessible_connectors
+         [ { Connector_runtime.tool_connector_id = "c1";
              tool_connector_name = None;
              tool_connector_description = None;
              tool_plugin_display_names = [ "B" ] };
-           { R17.tool_connector_id = "c1";
+           { Connector_runtime.tool_connector_id = "c1";
              tool_connector_name = Some " Calendar ";
              tool_connector_description = Some " desc ";
              tool_plugin_display_names = [ "A"; "B" ] } ]
@@ -190,91 +190,91 @@ let precision_r17_checks =
      | _ -> false);
     ("plugin config category clean",
      match
-       R17.parse_plugin_app_config
+       Connector_runtime.parse_plugin_app_config
          {|{"apps":{"x":{"id":"c1","category":"  tools "},"y":{"id":"c2","category":" "}}}|}
      with
      | Ok [ a; b ] ->
-         a.R17.declaration_category = Some "tools"
-         && b.R17.declaration_category = None
+         a.Connector_runtime.declaration_category = Some "tools"
+         && b.Connector_runtime.declaration_category = None
      | _ -> false);
     ("snapshot disabled retain",
      let snap =
-       R17.connector_snapshot_from_plugin_sources
-         [ R17.plugin_source_from_connector_ids "p1" "One" [ "a"; "b" ];
-           R17.plugin_source_from_connector_ids "p2" "Two" [ "b"; "c" ] ]
+       Connector_runtime.connector_snapshot_from_plugin_sources
+         [ Connector_runtime.plugin_source_from_connector_ids "p1" "One" [ "a"; "b" ];
+           Connector_runtime.plugin_source_from_connector_ids "p2" "Two" [ "b"; "c" ] ]
          [ "p2" ] []
      in
-     snap.R17.snapshot_connector_ids = [ "a"; "b" ]
-     && snap.R17.snapshot_disabled_ids = [ "c" ]);
+     snap.Connector_runtime.snapshot_connector_ids = [ "a"; "b" ]
+     && snap.Connector_runtime.snapshot_disabled_ids = [ "c" ]);
     ("filter lazy directory",
-     R17.filter_tool_suggest_discoverable_connectors
+     Connector_runtime.filter_tool_suggest_discoverable_connectors
        ~directory:(fun () -> failwith "must not load")
        [ { (C.app_info_blank "a") with C.is_accessible = true } ]
        [ "a" ]
      = []);
     ("policy approval precedence",
      let config =
-       { R17.apps_default = None;
+       { Connector_runtime.apps_default = None;
          apps =
            [ ( "app",
-               { R17.app_config_default with
-                 app_default_tools_approval_mode = Some R17.Approval_prompt;
+               { Connector_runtime.app_config_default with
+                 app_default_tools_approval_mode = Some Connector_runtime.Approval_prompt;
                  app_tools =
                    Some
                      [ ( "t",
-                         { R17.tool_enabled = None;
-                           tool_approval_mode = Some R17.Approval_approve;
+                         { Connector_runtime.tool_enabled = None;
+                           tool_approval_mode = Some Connector_runtime.Approval_approve;
                            tool_approvals_reviewer = None } ) ] } ) ] }
      in
-     let evaluator = R17.evaluator_from_parts (Some config) None in
-     (R17.evaluator_policy evaluator
-        { R17.input_connector_id = Some "app";
+     let evaluator = Connector_runtime.evaluator_from_parts (Some config) None in
+     (Connector_runtime.evaluator_policy evaluator
+        { Connector_runtime.input_connector_id = Some "app";
           input_link_id = None;
           input_tool_name = "t";
           input_tool_title = None;
           input_destructive_hint = None;
           input_open_world_hint = None })
-       .R17.policy_approval
-     = R17.Approval_approve);
+       .Connector_runtime.policy_approval
+     = Connector_runtime.Approval_approve);
     ("policy destructive gate",
      let config =
-       { R17.apps_default =
+       { Connector_runtime.apps_default =
            Some
-             { R17.default_enabled = true;
+             { Connector_runtime.default_enabled = true;
                default_destructive_enabled = false;
                default_open_world_enabled = true;
                default_tools_approval_mode = None;
                default_approvals_reviewer = None };
          apps = [] }
      in
-     let evaluator = R17.evaluator_from_parts (Some config) None in
+     let evaluator = Connector_runtime.evaluator_from_parts (Some config) None in
      not
-       (R17.evaluator_policy evaluator
-          { R17.input_connector_id = Some "app";
+       (Connector_runtime.evaluator_policy evaluator
+          { Connector_runtime.input_connector_id = Some "app";
             input_link_id = None;
             input_tool_name = "t";
             input_tool_title = None;
             input_destructive_hint = None;
             input_open_world_hint = Some false })
-         .R17.policy_enabled);
+         .Connector_runtime.policy_enabled);
     ("requirements force disable",
      let evaluator =
-       R17.evaluator_from_parts None
-         (Some { R17.requirements_apps = [ ("app", (Some false, [])) ] })
+       Connector_runtime.evaluator_from_parts None
+         (Some { Connector_runtime.requirements_apps = [ ("app", (Some false, [])) ] })
      in
-     not (R17.evaluator_app_enabled evaluator "app"));
+     not (Connector_runtime.evaluator_app_enabled evaluator "app"));
     ("overlay order",
-     R17.apps_config_overlay_prefixes
+     Connector_runtime.apps_config_overlay_prefixes
        [ ("beta", None, true, true, true);
          ("alpha", Some true, true, true, true);
          ("off", Some false, true, true, true) ]
        true
      = [ "plugins.beta.apps"; "plugins.alpha.apps"; "apps" ]);
     ("runtime projection",
-     let evaluator = R17.evaluator_from_parts None None in
+     let evaluator = Connector_runtime.evaluator_from_parts None None in
      match
-       R17.installed_connector_runtime evaluator
-         [ { R17.rt_connector_id = Some " b ";
+       Connector_runtime.installed_connector_runtime evaluator
+         [ { Connector_runtime.rt_connector_id = Some " b ";
              rt_connector_name = Some " Bee ";
              rt_tool_name = "t";
              rt_tool_title = None;
@@ -282,7 +282,7 @@ let precision_r17_checks =
              rt_open_world_hint = Some false;
              rt_synthetic = false;
              rt_model_visible = true };
-           { R17.rt_connector_id = Some "a";
+           { Connector_runtime.rt_connector_id = Some "a";
              rt_connector_name = None;
              rt_tool_name = "t";
              rt_tool_title = None;
@@ -292,8 +292,8 @@ let precision_r17_checks =
              rt_model_visible = true } ]
      with
      | [ row ] ->
-         row.R17.installed_id = "b" && row.R17.installed_callable
-         && row.R17.installed_runtime_name = Some "Bee"
+         row.Connector_runtime.installed_id = "b" && row.Connector_runtime.installed_callable
+         && row.Connector_runtime.installed_runtime_name = Some "Bee"
      | _ -> false);
     ("statsig encoding gate",
      statsig_response_encoding_ok [ ("Content-Encoding", "Identity") ]
@@ -458,7 +458,7 @@ let precision_r17_checks =
     ("telemetry body omitted",
      telemetry_api_error_message `Rate_limit_exceeded
      = "rate limit exceeded");
-    ("goldens totals", goldens_totals_r17 = (63, 15530, 0));
+    ("goldens totals", goldens_totals_connector_runtime = (63, 15530, 0));
     ("goldens registry valid", goldens_registry_r17_valid);
     ("root trace validator",
      root_trace_r17_validate root_adoption_r17_phases = Ok ()
@@ -471,10 +471,10 @@ let precision_r17_report () =
     (fun (name, ok) -> if ok then None else Some name)
     precision_r17_checks
 
-let r17_stack () =
-  ( R12.precision_report (),
-    R13.precision_r13_report (),
-    R14.precision_r14_report,
-    R15b.precision_r15_report (),
-    R16b.precision_r16_report (),
+let connector_runtime_stack () =
+  ( Live_interpreter.precision_report (),
+    Cloud_oauth.precision_r13_report (),
+    Analytics_otel.precision_r14_report,
+    Statsig_boundary.precision_r15_report (),
+    Attachment_timing.precision_r16_report (),
     precision_r17_report () )

@@ -10,7 +10,7 @@
    sqrequest sending, Codex_crypto25519 bignum for RS256 JWT. *)
 
 module J = Codex_json
-module U = Codex_util
+module U = Codex_encoding_utilities
 module T = Codex_transport
 module B = Codex_bedrock
 

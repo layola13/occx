@@ -1,33 +1,33 @@
-(* Provider long-tail, nineteenth continuation round (part c).
+(* Provider message board goldens adoption semantics.
    Goldens registry extension, root adoption trace, and the
-   precision-corner checks for r19/r19b. Register only: no
+   precision-corner checks for message_board/voice_host. Register only: no
    differential execution, no network/login/dialogue. *)
 module J = Codex_json
-module U = Codex_util
-module R19 = Codex_provider_r19
-module R19b = Codex_provider_r19b
-module R18c = Codex_provider_r18c
+module U = Codex_encoding_utilities
+module Message_board = Codex_message_board
+module Voice_host = Codex_voice_host_install_context
+module Backend_openapi = Codex_backend_openapi_models
 
 (* (crate, .rs files, lines, .snap files, test files),
    measured at 52baeae. Differing goldens never auto-accepted. *)
-let goldens_registry_r19 =
+let goldens_registry_message_board =
   [ ("message-board", 28, 6792, 0, 5);
     ("agent-message-board-host", 1, 301, 0, 0);
     ("voice-host", 36, 6692, 0, 19);
     ("install-context", 3, 994, 0, 2) ]
 
-let goldens_totals_r19 =
+let goldens_totals_message_board =
   List.fold_left
     (fun (files, lines, snaps) (_, f, l, s, _) ->
       (files + f, lines + l, snaps + s))
-    (0, 0, 0) goldens_registry_r19
+    (0, 0, 0) goldens_registry_message_board
 
 let goldens_registry_r19_valid =
-  goldens_totals_r19 = (68, 14779, 0)
+  goldens_totals_message_board = (68, 14779, 0)
   && List.for_all
        (fun (_, files, lines, snaps, tests) ->
          files > 0 && lines > 0 && snaps = 0 && tests <= files)
-       goldens_registry_r19
+       goldens_registry_message_board
 
 let root_adoption_r19_phases =
   [ "message_board_tools_registration";
@@ -53,8 +53,8 @@ let root_trace_r19_validate phases =
   go root_adoption_r19_phases phases
 
 let precision_r19_checks =
-  let open R19 in
-  let open R19b in
+  let open Message_board in
+  let open Voice_host in
   let board = mb_board_state_create () in
   let meta id channel author thread =
     { mb_message_id = id; mb_channel_name = channel;
@@ -383,7 +383,7 @@ let precision_r19_checks =
           ~exe_path:(Some "/opt/codex/codex")
           ~is_file:(fun _ -> false) ~windows:false
         = "/opt/codex/codex-code-mode-host");
-    ("goldens totals", goldens_totals_r19 = (68, 14779, 0)
+    ("goldens totals", goldens_totals_message_board = (68, 14779, 0)
      && goldens_registry_r19_valid);
     ("root trace validator",
      root_trace_r19_validate root_adoption_r19_phases = Ok ()
@@ -398,5 +398,5 @@ let precision_r19_report () =
     (fun (name, ok) -> if ok then None else Some name)
     precision_r19_checks
 
-let r19_stack () =
-  (R18c.r18_stack (), precision_r19_report ())
+let message_board_stack () =
+  (Backend_openapi.local_providers_stack (), precision_r19_report ())

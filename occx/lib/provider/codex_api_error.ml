@@ -5,7 +5,7 @@
    retry-delay parsing). *)
 
 module J = Codex_json
-module U = Codex_util
+module U = Codex_encoding_utilities
 
 type spend_limit_scope = Api_key_scope | Project_scope | Organization_scope
 

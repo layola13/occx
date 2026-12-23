@@ -1,25 +1,25 @@
-(* Provider long-tail, eighteenth continuation round (part b).
+(* Provider agent registration verification semantics.
    Scope: network policy types + turn milestones (continued
-   from codex_provider_r18), runtime agent instance live
+   from codex_local_providers_websocket), runtime agent instance live
    registration semantics (runtime-agent-instance/src/...),
    user verification (user-verification/src/...), remote agent
    message board client (agent-message-board-client/src/...).
    Reuse (iron rule, copy-style): no ocaml_opencode_lib link;
-   Codex_json / Codex_util / Codex_crypto25519 Ed25519 /
-   Codex_agent_identity SSH public-key encoding / r18 helpers
+   Codex_json / Codex_encoding_utilities / Codex_crypto25519 Ed25519 /
+   Codex_agent_identity SSH public-key encoding / local_providers helpers
    executed, sending stays the sqrequest subprocess engine
    (unchanged). Embedded upstream constants copied 1:1;
    credential values only in code, never in comments/logs/
    reports. Transcription only: no network/login/dialogue. *)
 module J = Codex_json
-module U = Codex_util
-module R18 = Codex_provider_r18
+module U = Codex_encoding_utilities
+module Local_providers = Codex_local_providers_websocket
 
-let starts_with = R18.starts_with
-let contains_sub = R18.contains_sub
+let starts_with = Local_providers.starts_with
+let contains_sub = Local_providers.contains_sub
 let trim = String.trim
-let is_success_status = R18.is_success_status
-let status_display = R18.status_display
+let is_success_status = Local_providers.is_success_status
+let status_display = Local_providers.status_display
 
 (* ================================================================== *)
 (* 5. Network policy types (network-policy-types/src/lib.rs)          *)
@@ -599,7 +599,7 @@ let runtime_registration_endpoint_valid ~scheme ~host ~username
     | None -> false
     | Some host ->
         host = "localhost" || host = "[::1]"
-        || R18.ip_is_loopback host
+        || Local_providers.ip_is_loopback host
   in
   (scheme = "https" || (scheme = "http" && loopback))
   && username = "" && not has_password && not has_query
@@ -756,7 +756,7 @@ let uuid_is_valid s =
     i = n
     || (match s.[i] with
         | '-' -> go (i + 1)
-        | c -> R18.hex_nibble_value c <> None && go (i + 1))
+        | c -> Local_providers.hex_nibble_value c <> None && go (i + 1))
   in
   go 0
 
@@ -1576,7 +1576,7 @@ let board_endpoint_verdict ~scheme ~has_host ~has_query ~has_fragment
     Error "message-board endpoint must not contain a query or fragment"
   else
     Ok
-      (R18.trim_end_slashes path ^ "/v1/boards/" ^ board)
+      (Local_providers.trim_end_slashes path ^ "/v1/boards/" ^ board)
 
 let board_url board_path suffix = board_path ^ suffix
 

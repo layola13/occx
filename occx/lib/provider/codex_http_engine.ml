@@ -10,7 +10,7 @@
    bytes differ while the wire format and content-encoding
    semantics match. *)
 
-module U = Codex_util
+module U = Codex_encoding_utilities
 module T = Codex_transport
 
 (* ---------- zstd frame encoder (request.rs Zstd) ---------- *)

@@ -13,17 +13,17 @@
    thread-context-ids/src/lib.rs (request_ids.id_by_content),
    utils/string/src/json.rs (to_ascii_json_string, in
    Codex_json).
-   Reuse: Codex_json/Codex_util (SHA-1 mechanism搬自 ococ
+   Reuse: Codex_json/Codex_encoding_utilities (SHA-1 mechanism搬自 ococ
    lib/machine_link.ml for UUIDv5), Codex_models catalog
    types, Codex_turn_assembly request shaping (this module
    supplies the declaration/metadata values it previously
    took caller-supplied). No ococ guardian equivalent exists
    (opencode has no guardian reviewer), so the semantics are
    transcribed new; transport remains sqrequest via
-   Codex_transport/Codex_ws. *)
+   Codex_transport/Codex_responses_websocket. *)
 
 module J = Codex_json
-module U = Codex_util
+module U = Codex_encoding_utilities
 module M = Codex_models
 
 (* ---------- content-addressed request ids ----------

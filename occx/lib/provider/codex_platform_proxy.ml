@@ -8,7 +8,7 @@
    (SystemProxyDecision, decision cache, parse_proxy_list,
    no_proxy matching, route_from_system_decision).
    Reuse: route/failure types and URL split from
-   Codex_http_client, SHA-256 from Codex_util (cache key),
+   Codex_http_client, SHA-256 from Codex_encoding_utilities (cache key),
    sqrequest remains the sending engine. The OS primitives
    themselves (CFNetwork/SCDynamicStore, WinHTTP, curl SSPI
    Negotiate/NTLM, named pipes, DACL CreateFileW, platform
@@ -104,7 +104,7 @@ let hex_of_bytes s =
    routed URL: hex(SHA256("system-proxy-cache-v1\0" || url)). *)
 let system_proxy_cache_key request_url =
   hex_of_bytes
-    (Codex_util.sha256 ("system-proxy-cache-v1\000" ^ request_url))
+    (Codex_encoding_utilities.sha256 ("system-proxy-cache-v1\000" ^ request_url))
 
 type cached_decision = { decision : system_proxy_decision; expires_at : float }
 

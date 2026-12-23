@@ -3,8 +3,8 @@
  (libraries unix threads)
  (modules
   codex_json
-  codex_util
-  codex_ct
+  codex_encoding_utilities
+  codex_constant_time
   codex_compress
   codex_auth
   codex_models_data
@@ -26,7 +26,7 @@
   codex_provider_runtime
   codex_bedrock
   codex_api_endpoints
-  codex_ws
+  codex_responses_websocket
   codex_backend
   codex_saved_accounts
   codex_age
@@ -52,33 +52,36 @@
   codex_plugin_fetch
   codex_gateway_discovery
   codex_wire_plan
-  codex_live_pipeline
+  codex_request_execution_pipelines
   codex_root_wiring
-  codex_longtail
+  codex_root_contract_bodies
   codex_zstd_fse
-  codex_engine_accept
-  codex_provider_r12
-  codex_provider_r13
-  codex_provider_r14
-  codex_provider_r15
-  codex_provider_r15b
-  codex_provider_r16
-  codex_provider_r16b
-  codex_provider_r17
-  codex_provider_r17b
-  codex_provider_r17c
-  codex_provider_r18
-  codex_provider_r18b
-  codex_provider_r18c
-  codex_provider_r19
-  codex_provider_r19b
-  codex_provider_r19c
-  codex_provider_r20
-  codex_provider_r20b
-  codex_provider_r20c
-  codex_provider_r21
-  codex_provider_r21b
-  codex_provider_r21c))
+  codex_engine_acceptance
+  codex_live_interpreter
+  codex_cloud_oauth_feedback
+  codex_analytics_statsig_otel
+  codex_analytics_events_traces
+  codex_statsig_native_boundary
+  codex_cloud_wire_tcp_tunnel
+  codex_attachment_diagnostics_timing
+  codex_connector_runtime
+  codex_statsig_cloud_config_webrtc
+  codex_connector_goldens_adoption
+  codex_local_providers_websocket
+  codex_agent_registration_verification
+  codex_backend_openapi_models
+  codex_message_board
+  codex_voice_host_install_context
+  codex_message_board_goldens_adoption
+  codex_message_board_mcp_remote
+  codex_remote_client_home
+  codex_remote_mcp_goldens_adoption
+  codex_agent_graph_model_ids
+  codex_json_cache_utilities
+  codex_agent_graph_goldens_adoption
+  codex_string_truncation
+  codex_unicode_case_folding
+  codex_string_utilities_goldens_adoption))
 
 (executable
  (name codex_provider_selftest)

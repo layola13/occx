@@ -1,4 +1,4 @@
-(* Provider long-tail, sixteenth continuation round.
+(* Provider cloud wire tcp tunnel semantics.
    Scope (COVERAGE.md remaining long tail, item by item):
    1. Cloud gRPC protobuf wire bodies (cloud-client/src/{wire,
       history_wire,turns_wire,item_wire,transcript_wire,
@@ -30,7 +30,7 @@
       precedence (user wait over auto review), identity-keyed
       guards, runtime gate dependency inheritance.
    6. bin/main root wiring semantics, provider side: adoption
-      executor trace for the r13/r14/r15 plans plus this
+      executor trace for the cloud_oauth/analytics_otel/analytics_events plans plus this
       round's surfaces, forbidden-shortcut registry; bin/main
       itself stays integrator-owned and untouched.
    7. Crate goldens registry measured at 52baeae.
@@ -38,25 +38,25 @@
    Reuse (iron rule, copy-style): occx does not link
    ocaml_opencode_lib. Sending stays the sqrequest subprocess
    engine through Codex_transport / Codex_root_wiring /
-   Codex_longtail senders (ococ mechanism); JSON is Codex_json,
-   protobuf primitives extend Codex_provider_r15's pb_* core,
-   r12-r15 precision surfaces are executed, not re-derived.
+   Codex_root_contract_bodies senders (ococ mechanism); JSON is Codex_json,
+   protobuf primitives extend Codex_analytics_events_traces's pb_* core,
+   live_interpreter-analytics_events precision surfaces are executed, not re-derived.
    Embedded upstream constants are copied 1:1 (public gateway
    origin, header names, endpoints); credential values live
    only in code where upstream embeds them and are never
    repeated in comments, logs or reports. Transcription only:
    no network, login or dialogue testing. *)
-module R15 = Codex_provider_r15
-module R15b = Codex_provider_r15b
-module R14 = Codex_provider_r14
-module R13 = Codex_provider_r13
-module R12 = Codex_provider_r12
+module Analytics_events = Codex_analytics_events_traces
+module Statsig_boundary = Codex_statsig_native_boundary
+module Analytics_otel = Codex_analytics_statsig_otel
+module Cloud_oauth = Codex_cloud_oauth_feedback
+module Live_interpreter = Codex_live_interpreter
 module J = Codex_json
 
-let starts_with = R15.starts_with
-let contains_sub = R15.contains_sub
-let lowercase = R15.lowercase
-let trim = R15.trim
+let starts_with = Analytics_events.starts_with
+let contains_sub = Analytics_events.contains_sub
+let lowercase = Analytics_events.lowercase
+let trim = Analytics_events.trim
 
 let ends_with s suffix =
   let n = String.length s and m = String.length suffix in
@@ -281,7 +281,7 @@ let pb_field_string fields tag =
       | Ok () -> (
           match f.pf_bytes with
           | Some b ->
-              if Codex_util.utf8_is_valid b then Ok (Some b)
+              if Codex_encoding_utilities.utf8_is_valid b then Ok (Some b)
               else Error (Pb_invalid_utf8 tag)
           | None -> Error Pb_truncated))
 
@@ -313,14 +313,14 @@ let pb_field_int32 fields tag =
   | Ok None -> Ok None
   | Error e -> Error e
 
-(* Encoders. Two presence regimes, the precision split r15's
+(* Encoders. Two presence regimes, the precision split analytics_events's
    OTLP core does not need: proto3 plain fields omit defaults,
    prost `optional` fields encode Some(default) explicitly, and
    oneof members always encode (even empty bytes / zero). *)
 let pb_enc_key field wire =
-  R15.pb_bytes_of_ints (R15.pb_tag field wire)
+  Analytics_events.pb_bytes_of_ints (Analytics_events.pb_tag field wire)
 
-let pb_enc_varint_value v = R15.pb_bytes_of_ints (R15.pb_varint v)
+let pb_enc_varint_value v = Analytics_events.pb_bytes_of_ints (Analytics_events.pb_varint v)
 
 let pb_enc_plain_varint field v =
   if v = 0L then "" else pb_enc_key field wire_varint ^ pb_enc_varint_value v
@@ -399,7 +399,7 @@ let pb_enc_btree_map field entries ~encode_value =
 
 (* Negative int64/int32 varint is always 10 bytes; u32 fields
    truncate. *)
-let pb_varint_len v = List.length (R15.pb_varint v)
+let pb_varint_len v = List.length (Analytics_events.pb_varint v)
 let pb_enc_u32 v = Int64.logand (Int64.of_int v) 0xffff_ffffL
 
 (* Field-tag registry: (message, tag, name, kind, presence).
@@ -1001,7 +1001,7 @@ let cloud_string_list_decode payload =
           (fun f -> if f.pf_tag = 1 then f.pf_bytes else None)
           fields
       in
-      if List.for_all Codex_util.utf8_is_valid values then Ok values
+      if List.for_all Codex_encoding_utilities.utf8_is_valid values then Ok values
       else Error (Pb_invalid_utf8 1)
 
 let cloud_string_list_encode values = pb_enc_repeated_string 1 values

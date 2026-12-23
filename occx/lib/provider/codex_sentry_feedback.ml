@@ -21,7 +21,7 @@
    envelope is identical either way. *)
 
 module J = Codex_json
-module U = Codex_util
+module U = Codex_encoding_utilities
 module T = Codex_transport
 
 (* ---------- constants (feedback/src/lib.rs) ---------- *)

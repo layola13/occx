@@ -1,19 +1,19 @@
-(* Provider long-tail, twentieth continuation round (part b).
+(* Provider remote client home semantics.
    Scope: app-server-remote-client remote.rs worker bodies,
    codex-home instructions provider, utils/home-dir,
    build-info, utils/redacted-string, utils/rustls-provider.
    Reuse (iron rule, copy-style): no ocaml_opencode_lib link;
-   Codex_json wire shapes, Codex_util sha256/trim/UTF-8
-   executed, r18 semver executed for BuildInfo versions,
-   r20 URL decomposition and event types executed. Socket/
+   Codex_json wire shapes, Codex_encoding_utilities sha256/trim/UTF-8
+   executed, local_providers semver executed for BuildInfo versions,
+   board_mcp URL decomposition and event types executed. Socket/
    TLS/filesystem engines stay behind verdict records except
    find_codex_home, which runs on the real filesystem exactly
    as upstream. Embedded upstream constants copied 1:1.
    Transcription only: no network/login/dialogue verification. *)
 module J = Codex_json
-module U = Codex_util
-module R18 = Codex_provider_r18
-module R20 = Codex_provider_r20
+module U = Codex_encoding_utilities
+module Local_providers = Codex_local_providers_websocket
+module Board_mcp = Codex_message_board_mcp_remote
 
 (* ================================================================== *)
 (* 1. remote.rs constants and endpoint/auth-token gate.              *)
@@ -33,16 +33,16 @@ type rc_endpoint =
    to loopback (localhost domain case-insensitive, IPv4/IPv6
    loopback). Everything else refuses bearer tokens. *)
 let rc_websocket_url_supports_auth_token url =
-  match R20.parse_url url with
+  match Board_mcp.parse_url url with
   | None -> false
   | Some u -> (
-      match (u.R20.pu_scheme, u.R20.pu_host) with
-      | "wss", (R20.Host_domain _ | R20.Host_ipv4 _ | R20.Host_ipv6 _) ->
+      match (u.Board_mcp.pu_scheme, u.Board_mcp.pu_host) with
+      | "wss", (Board_mcp.Host_domain _ | Board_mcp.Host_ipv4 _ | Board_mcp.Host_ipv6 _) ->
           true
-      | "ws", R20.Host_domain domain ->
+      | "ws", Board_mcp.Host_domain domain ->
           String.lowercase_ascii domain = "localhost"
-      | "ws", R20.Host_ipv4 (a, b, c, d) -> R20.ipv4_is_loopback (a, b, c, d)
-      | "ws", R20.Host_ipv6 ip -> R20.ipv6_is_loopback ip
+      | "ws", Board_mcp.Host_ipv4 (a, b, c, d) -> Board_mcp.ipv4_is_loopback (a, b, c, d)
+      | "ws", Board_mcp.Host_ipv6 ip -> Board_mcp.ipv6_is_loopback ip
       | _ -> false)
 
 (* ================================================================== *)
@@ -121,14 +121,14 @@ let rc_connect_failed_message url err =
   Printf.sprintf "failed to connect to remote app server at `%s`: %s" url err
 
 let rc_websocket_connect_plan ~url ~has_auth_token =
-  match R20.parse_url url with
+  match Board_mcp.parse_url url with
   | None -> Error (`Invalid_input (rc_invalid_websocket_url_message url "parse error"))
   | Some _ ->
       if has_auth_token && not (rc_websocket_url_supports_auth_token url)
       then Error (`Invalid_input (rc_auth_token_gate_message url))
       else
         Ok
-          ([ ("compression_header", R20.rc_zstd_stream_protocol) ]
+          ([ ("compression_header", Board_mcp.rc_zstd_stream_protocol) ]
           @ (if has_auth_token then [ ("authorization", "Bearer <token>") ]
              else [])
           @ [ ("ensure_rustls_crypto_provider", "once");
@@ -176,7 +176,7 @@ let rc_metadata_of_result result =
     match J.get_string "userAgent" result with
     | None -> None
     | Some user_agent -> (
-        match R20.split_once user_agent "/" with
+        match Board_mcp.split_once user_agent "/" with
         | None -> None
         | Some (_, rest) ->
             let rest = U.trim rest in
@@ -293,7 +293,7 @@ let rc_unsupported_request_message method_ =
 type rc_worker = {
   mutable rc_pending : string list;
   mutable rc_exit_error : (string * string) option;
-  mutable rc_events : R20.rc_event list;
+  mutable rc_events : Board_mcp.rc_event list;
   rc_worker_endpoint : string;
 }
 
@@ -313,7 +313,7 @@ let rc_write_failed_message endpoint err =
 
 let rc_worker_teardown worker kind message =
   worker.rc_events <-
-    worker.rc_events @ [ R20.Rc_disconnected message ];
+    worker.rc_events @ [ Board_mcp.Rc_disconnected message ];
   worker.rc_exit_error <- Some (kind, message)
 
 (* Returns the immediate reply for the command, if any. *)
@@ -670,7 +670,7 @@ let find_codex_home () =
 (* ================================================================== *)
 (* 9. build-info.                                                    *)
 (* ================================================================== *)
-(* Version is r18 semver (strict parse). from_version: a parsed
+(* Version is local_providers semver (strict parse). from_version: a parsed
    0.0.0 keeps the whole string as build_commit, any other
    parsed version gets commit "unknown", unparsable input is
    version 0.0.0 with the string as commit; target always None
@@ -678,27 +678,27 @@ let find_codex_home () =
    source builds show v{commit}, else v{version}. Display:
    source builds show the commit, else the bare version. *)
 type build_info = {
-  bi_version : R18.semver;
+  bi_version : Local_providers.semver;
   bi_build_commit : string;
   bi_target : string option;
 }
 
 let build_info_zero_version =
-  { R18.sv_major = 0; sv_minor = 0; sv_patch = 0; sv_pre = [] }
+  { Local_providers.sv_major = 0; sv_minor = 0; sv_patch = 0; sv_pre = [] }
 
 let build_info_is_source info =
-  info.bi_version.R18.sv_major = 0
-  && info.bi_version.R18.sv_minor = 0
-  && info.bi_version.R18.sv_patch = 0
+  info.bi_version.Local_providers.sv_major = 0
+  && info.bi_version.Local_providers.sv_minor = 0
+  && info.bi_version.Local_providers.sv_patch = 0
 
 let build_info_from_version version =
-  match R18.semver_parse version with
+  match Local_providers.semver_parse version with
   | Some parsed ->
       { bi_version = parsed;
         bi_build_commit =
           (if
-             parsed.R18.sv_major = 0 && parsed.R18.sv_minor = 0
-             && parsed.R18.sv_patch = 0
+             parsed.Local_providers.sv_major = 0 && parsed.Local_providers.sv_minor = 0
+             && parsed.Local_providers.sv_patch = 0
            then version
            else "unknown");
         bi_target = None }
@@ -710,11 +710,11 @@ let build_info_from_version version =
 let build_info_display_version info =
   if info.bi_build_commit = "dev" then "dev"
   else if build_info_is_source info then "v" ^ info.bi_build_commit
-  else "v" ^ R18.semver_to_string info.bi_version
+  else "v" ^ Local_providers.semver_to_string info.bi_version
 
 let build_info_display info =
   if build_info_is_source info then info.bi_build_commit
-  else R18.semver_to_string info.bi_version
+  else Local_providers.semver_to_string info.bi_version
 
 (* resolve: package manifest version when present, else 0.0.0;
    commit is the stamped value ("dev" when STABLE_GIT_COMMIT
@@ -732,7 +732,7 @@ let build_info_resolve ~manifest_version ~build_commit ~target =
 
 let build_info_to_json info =
   J.obj
-    ([ ("version", J.str (R18.semver_to_string info.bi_version));
+    ([ ("version", J.str (Local_providers.semver_to_string info.bi_version));
        ("build_commit", J.str info.bi_build_commit) ]
     @ (match info.bi_target with
        | Some target -> [ ("target", J.str target) ]
@@ -824,7 +824,7 @@ let rustls_ensure_verdict ~already_ran ~install_ok ~default_visible
     Rustls_panic rustls_scheme_assert_message
   else Rustls_installed_ok
 
-let r20b_stack =
+let remote_home_stack =
   [ "remote_client_worker";
     "remote_client_initialize";
     "codex_home_instructions";

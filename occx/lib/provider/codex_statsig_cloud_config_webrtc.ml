@@ -1,26 +1,26 @@
-(* Provider long-tail, seventeenth continuation round, part B.
+(* Provider statsig cloud config webrtc semantics.
    Statsig crate bodies, cloud-config bundle lifecycle,
    realtime-webrtc helper protocol/session, http-headers
    helper, response-debug-context, environment-id, crate
    goldens, root adoption trace and precision corners VI.
-   See codex_provider_r17.ml for the copy-style reuse note
+   See codex_connector_runtime.ml for the copy-style reuse note
    (sqrequest subprocess engine, no ocaml_opencode_lib link,
    embedded constants copied 1:1 with credential values only
    in code, transcription only: no network/login/dialogue). *)
 module J = Codex_json
-module U = Codex_util
-module R17 = Codex_provider_r17
-module R16 = Codex_provider_r16
-module R16b = Codex_provider_r16b
-module R15 = Codex_provider_r15
-module R15b = Codex_provider_r15b
-module R14 = Codex_provider_r14
-module R13 = Codex_provider_r13
-module R12 = Codex_provider_r12
+module U = Codex_encoding_utilities
+module Connector_runtime = Codex_connector_runtime
+module Cloud_wire = Codex_cloud_wire_tcp_tunnel
+module Attachment_timing = Codex_attachment_diagnostics_timing
+module Analytics_events = Codex_analytics_events_traces
+module Statsig_boundary = Codex_statsig_native_boundary
+module Analytics_otel = Codex_analytics_statsig_otel
+module Cloud_oauth = Codex_cloud_oauth_feedback
+module Live_interpreter = Codex_live_interpreter
 
 let trim = String.trim
-let starts_with = R15.starts_with
-let lowercase = R15.lowercase
+let starts_with = Analytics_events.starts_with
+let lowercase = Analytics_events.lowercase
 
 (* Standard base64 (general_purpose::STANDARD), padded. *)
 let base64_alphabet =
@@ -83,7 +83,7 @@ let base64_decode s =
     done;
     if !ok then Some (Buffer.contents buf) else None
 
-(* HMAC-SHA256 over Codex_util.sha256 (ococ mechanism). *)
+(* HMAC-SHA256 over Codex_encoding_utilities.sha256 (ococ mechanism). *)
 let hmac_sha256 ~key message =
   let key =
     if String.length key > 64 then U.sha256 key else key
@@ -559,10 +559,10 @@ let cloud_cache_write_hmac_key =
 
 let cloud_cache_read_hmac_keys = [ cloud_cache_write_hmac_key ]
 
-let cloud_cache_path codex_home = R17.join_path codex_home cloud_cache_filename
+let cloud_cache_path codex_home = Connector_runtime.join_path codex_home cloud_cache_filename
 
 let cloud_cache_path_for_source codex_home namespace =
-  R17.join_path codex_home ("managed-config-" ^ namespace ^ ".json")
+  Connector_runtime.join_path codex_home ("managed-config-" ^ namespace ^ ".json")
 
 let cloud_sign_cache_payload payload_bytes =
   base64_encode (hmac_sha256 ~key:cloud_cache_write_hmac_key payload_bytes)
@@ -973,7 +973,7 @@ let config_server_cache_namespace ~config_bundle_url ~credential_id =
          [ J.str config_bundle_url;
            Option.fold ~none:J.null ~some:J.str credential_id ])
   in
-  R17.sha256_hex namespace_json
+  Connector_runtime.sha256_hex namespace_json
 
 (* ConfigServerSource identity: authorization id or
    "anonymous", paired with the namespace. *)
