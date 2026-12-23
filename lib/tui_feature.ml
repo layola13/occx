@@ -1097,13 +1097,17 @@ let plugin_updatable entry =
   && not entry.updating
 
 (* entries(): TUI builtins+external sorted by label, then server
-   entries sorted by label. Internal entries hide unless shown
-   or failed. *)
+   entries sorted by label, both label.localeCompare (plugins.tsx
+   entries(); cli-rs plugins/manager.rs rows()), not byte order:
+   "apple" precedes "Banana", digits precede letters. Internal
+   entries hide unless shown or failed. *)
 let sort_plugin_entries entries =
-  let by_label a b = String.compare (plugin_label a) (plugin_label b) in
+  let by_label a b =
+    Fuzzy.locale_compare (plugin_label a) (plugin_label b)
+  in
   let tui = List.filter (fun e -> e.runtime = `Tui) entries in
   let server = List.filter (fun e -> e.runtime = `Server) entries in
-  List.sort by_label tui @ List.sort by_label server
+  List.stable_sort by_label tui @ List.stable_sort by_label server
 
 let visible_plugin_entries ~show_internal entries =
   List.filter
