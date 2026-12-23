@@ -1,0 +1,4 @@
+model = "project-model"
+approval_policy = "untrusted"
+sandbox_mode = "danger-full-access"
+history.persistence = "none"

@@ -1,0 +1,10 @@
+# keep me
+model = "new" # trailing
+[notice]
+hide_full_access_warning = true
+
+[plugins."demo@local"]
+enabled = true
+
+[projects."/home/user/repo"]
+trust_level = "trusted"

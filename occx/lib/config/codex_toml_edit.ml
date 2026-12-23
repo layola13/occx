@@ -33,14 +33,18 @@
    follows the write_atomically shape (temp file + rename) used
    upstream via codex_utils_path.
 
-   Known limits (STUB, registered): values spanning multiple lines
-   (multiline strings/arrays) are replaced as a whole line range only
-   when the key line itself is single-line; editing inside inline
-   tables rewrites that entry as a [table] section (upstream converts
-   inline tables to tables too, plugin_edit::ensure_table_for_write,
-   but preserves sibling decor byte-for-byte, which we do not);
-   symlink write-path resolution (resolve_symlink_write_paths) is
-   approximated by following a final-component symlink once. *)
+   Depth pass (vertical): the full ConfigEdit persistence engine of
+   core/src/config/edit.rs + edit/document_helpers.rs + edit/bedrock.rs
+   is transcribed below (all 19 edit variants, ConfigEditsBuilder,
+   syntax_theme/tui_pet/session_picker/status_line/terminal_title/
+   keymap/model_availability_nux constructors), multiline values are
+   replaced as a whole span, inline-table entries are spliced in place
+   preserving sibling decor byte-for-byte, [[skills.config]] /
+   [[tool_suggest.disabled_tools]] array-of-tables are edited in place,
+   and resolve_symlink_write_paths follows the full symlink chain with
+   cycle detection (utils/path-utils).  Remaining known limit: decor
+   inside a *replaced* table value (upstream preserve_decor recursion
+   for table-vs-table replacement) keeps only the trailing comment. *)
 
 module T = Codex_toml
 
@@ -212,6 +216,385 @@ let insert_at lines idx new_lines =
 let remove_range lines start stop =
   List.filteri (fun i _ -> i < start || i >= stop) lines
 
+
+(* ---------- value span scanning (multiline values) ---------- *)
+
+(* Last line index (inclusive) of the assignment starting at [idx]:
+   tracks basic/literal/multiline strings, bracket depth and comments
+   so multiline strings and arrays are replaced/removed as one span. *)
+let assignment_end_line lines idx =
+  let arr = Array.of_list lines in
+  let n = Array.length arr in
+  let state = ref `Normal in
+  let depth = ref 0 in
+  let rec scan_line i =
+    if i >= n then n - 1
+    else
+      let line = arr.(i) in
+      let len = String.length line in
+      let rec go j =
+        if j >= len then ()
+        else
+          match !state with
+          | `Comment -> ()
+          | `Basic -> (
+              match line.[j] with
+              | '\\' -> go (j + 2)
+              | '"' ->
+                  state := `Normal;
+                  go (j + 1)
+              | _ -> go (j + 1))
+          | `Literal -> (
+              match line.[j] with
+              | '\'' ->
+                  state := `Normal;
+                  go (j + 1)
+              | _ -> go (j + 1))
+          | `Ml_basic ->
+              if j + 2 < len && String.sub line j 3 = "\"\"\"" then (
+                state := `Normal;
+                go (j + 3))
+              else if line.[j] = '\\' then go (j + 2)
+              else go (j + 1)
+          | `Ml_literal ->
+              if j + 2 < len && String.sub line j 3 = "'''" then (
+                state := `Normal;
+                go (j + 3))
+              else go (j + 1)
+          | `Normal -> (
+              match line.[j] with
+              | '#' -> state := `Comment
+              | '"' ->
+                  if j + 2 < len && String.sub line j 3 = "\"\"\"" then (
+                    state := `Ml_basic;
+                    go (j + 3))
+                  else (
+                    state := `Basic;
+                    go (j + 1))
+              | '\'' ->
+                  if j + 2 < len && String.sub line j 3 = "'''" then (
+                    state := `Ml_literal;
+                    go (j + 3))
+                  else (
+                    state := `Literal;
+                    go (j + 1))
+              | '[' | '{' ->
+                  incr depth;
+                  go (j + 1)
+              | ']' | '}' ->
+                  depth := max 0 (!depth - 1);
+                  go (j + 1)
+              | _ -> go (j + 1))
+      in
+      go 0;
+      (match !state with
+      | `Comment | `Basic | `Literal -> state := `Normal
+      | _ -> ());
+      if !state = `Normal && !depth = 0 then i else scan_line (i + 1)
+  in
+  scan_line idx
+
+let span_trailing_comment lines idx =
+  let arr = Array.of_list lines in
+  let last = assignment_end_line lines idx in
+  if last = idx then
+    match split_assignment arr.(idx) with
+    | Some (_, _, comment) -> comment
+    | None -> ""
+  else
+    let line = arr.(last) in
+    let len = String.length line in
+    let rec find_hash j in_str =
+      if j >= len then None
+      else
+        match line.[j] with
+        | '"' -> find_hash (j + 1) (not in_str)
+        | '\\' when in_str -> find_hash (j + 2) in_str
+        | '#' when not in_str -> Some j
+        | _ -> find_hash (j + 1) in_str
+    in
+    match find_hash 0 false with
+    | Some h -> " " ^ trim (String.sub line h (len - h))
+    | None -> ""
+
+(* Find the assignment for exactly [path] (section or dotted key). *)
+let find_assignment lines path =
+  let arr = Array.of_list lines in
+  let secs = sections lines in
+  let found = ref None in
+  List.iter
+    (fun sec ->
+      if !found = None then
+        let plen = List.length sec.path in
+        let rec take_drop n l =
+          if n = 0 then ([], l)
+          else
+            match l with
+            | [] -> ([], [])
+            | x :: xs ->
+                let a, b = take_drop (n - 1) xs in
+                (x :: a, b)
+        in
+        let prefix, rel = take_drop plen path in
+        if prefix = sec.path && rel <> [] then
+          let i = ref sec.start_idx in
+          while !found = None && !i < sec.end_idx do
+            (match split_assignment arr.(!i) with
+            | Some (kp, _, _) when kp = rel -> found := Some (sec, !i, rel)
+            | _ -> ());
+            incr i
+          done)
+    secs;
+  !found
+
+let assignment_value lines idx =
+  let last = assignment_end_line lines idx in
+  let span =
+    List.filteri (fun i _ -> i >= idx && i <= last) lines
+    |> String.concat "\n"
+  in
+  match T.parse (span ^ "\n") with
+  | Ok doc -> (
+      match split_assignment (List.nth lines idx) with
+      | Some (kp, _, _) -> T.get_path kp doc
+      | None -> None)
+  | Error _ -> None
+
+(* ---------- inline-table splicing (sibling decor preserved) ---------- *)
+
+let top_level_spans s =
+  let n = String.length s in
+  let spans = ref [] in
+  let start = ref 0 in
+  let depth = ref 0 in
+  let state = ref `Normal in
+  let i = ref 0 in
+  while !i < n do
+    let c = s.[!i] in
+    (match !state with
+    | `Basic ->
+        if c = '\\' then incr i else if c = '"' then state := `Normal
+    | `Literal -> if c = '\'' then state := `Normal
+    | `Normal -> (
+        match c with
+        | '"' -> state := `Basic
+        | '\'' -> state := `Literal
+        | '[' | '{' -> incr depth
+        | ']' | '}' -> depth := max 0 (!depth - 1)
+        | ',' when !depth = 0 ->
+            spans := (!start, !i) :: !spans;
+            start := !i + 1
+        | _ -> ()));
+    incr i
+  done;
+  if trim (String.sub s !start (n - !start)) <> "" then
+    spans := (!start, n) :: !spans;
+  List.rev !spans
+
+let rec nested_inline rel value =
+  match rel with
+  | [] -> T.value_to_string value
+  | [ k ] -> "{ " ^ key_to_string k ^ " = " ^ T.value_to_string value ^ " }"
+  | k :: rest ->
+      "{ " ^ key_to_string k ^ " = " ^ nested_inline rest value ^ " }"
+
+let rec inline_set s rel value =
+  let t = trim s in
+  let n = String.length t in
+  if n < 2 || t.[0] <> '{' || t.[n - 1] <> '}' then None
+  else
+    let inner = String.sub t 1 (n - 2) in
+    match rel with
+    | [] -> Some (T.value_to_string value)
+    | key :: rest ->
+        let entries = top_level_spans inner in
+        let hit =
+          List.find_map
+            (fun (a, b) ->
+              let entry = String.sub inner a (b - a) in
+              match split_assignment (trim entry) with
+              | Some (kp, _, _) when kp = [ key ] -> Some (a, b, entry)
+              | _ -> None)
+            entries
+        in
+        (match hit with
+        | Some (a, b, entry) ->
+            let eq = String.index entry '=' in
+            let value_text =
+              trim (String.sub entry (eq + 1) (String.length entry - eq - 1))
+            in
+            let new_value_text =
+              if rest = [] then T.value_to_string value
+              else
+                match inline_set value_text rest value with
+                | Some v -> v
+                | None -> nested_inline rest value
+            in
+            let lead =
+              let rec count i =
+                if i < String.length entry && entry.[i] = ' ' then
+                  count (i + 1)
+                else i
+              in
+              String.make (count 0) ' '
+            in
+            let new_entry = lead ^ key_to_string key ^ " = " ^ new_value_text in
+            Some
+              ("{"
+              ^ String.sub inner 0 a
+              ^ new_entry
+              ^ String.sub inner b (String.length inner - b)
+              ^ "}")
+        | None ->
+            let addition =
+              key_to_string key ^ " = "
+              ^ if rest = [] then T.value_to_string value
+                else nested_inline rest value
+            in
+            if trim inner = "" then Some ("{ " ^ addition ^ " }")
+            else Some ("{" ^ inner ^ ", " ^ addition ^ " }"))
+
+let rec inline_remove s rel =
+  let t = trim s in
+  let n = String.length t in
+  if n < 2 || t.[0] <> '{' || t.[n - 1] <> '}' then None
+  else
+    let inner = String.sub t 1 (n - 2) in
+    match rel with
+    | [] -> None
+    | key :: rest ->
+        let entries = top_level_spans inner in
+        let hit =
+          List.find_map
+            (fun (a, b) ->
+              let entry = String.sub inner a (b - a) in
+              match split_assignment (trim entry) with
+              | Some (kp, _, _) when kp = [ key ] -> Some (a, b, entry)
+              | _ -> None)
+            entries
+        in
+        (match hit with
+        | None -> None
+        | Some (a, b, entry) ->
+            if rest <> [] then
+              let eq = String.index entry '=' in
+              let value_text =
+                trim
+                  (String.sub entry (eq + 1) (String.length entry - eq - 1))
+              in
+              match inline_remove value_text rest with
+              | None -> None
+              | Some new_value ->
+                  let new_entry = " " ^ key_to_string key ^ " = " ^ new_value in
+                  Some
+                    ("{"
+                    ^ String.sub inner 0 a
+                    ^ new_entry
+                    ^ String.sub inner b (String.length inner - b)
+                    ^ "}")
+            else
+              let kept =
+                List.filter (fun (a', _) -> a' <> a) entries
+                |> List.map (fun (a', b') ->
+                       trim (String.sub inner a' (b' - a')))
+              in
+              if kept = [] then Some "{}"
+              else Some ("{ " ^ String.concat ", " kept ^ " }"))
+
+let proper_prefixes path =
+  let rec go acc = function
+    | [] | [ _ ] -> List.rev acc
+    | k :: rest ->
+        let prefix = (match acc with [] -> [ k ] | p :: _ -> p @ [ k ]) in
+        go (prefix :: acc) rest
+  in
+  List.rev (go [] path)
+
+let drop_n n l =
+  let rec go n = function
+    | [] -> []
+    | _ :: xs when n > 0 -> go (n - 1) xs
+    | l -> l
+  in
+  go n l
+
+(* Edit [path] through an inline-table (or scalar, upstream
+   ensure_table_for_write) ancestor assignment. *)
+let try_ancestor_set text path value =
+  let lines = split_lines text in
+  List.find_map
+    (fun prefix ->
+      let rel = drop_n (List.length prefix) path in
+      match find_assignment lines prefix with
+      | None -> None
+      | Some (_sec, idx, rel_key) -> (
+          let arr = Array.of_list lines in
+          match split_assignment arr.(idx) with
+          | None -> None
+          | Some (_, value_text, comment) -> (
+              match inline_set value_text rel value with
+              | Some new_value ->
+                  let key_text =
+                    String.concat "." (List.map key_to_string rel_key)
+                  in
+                  Some
+                    ( join_lines
+                        (replace_line lines idx
+                           (key_text ^ " = " ^ new_value ^ comment)),
+                      true )
+              | None ->
+                  let toggle =
+                    Codex_config_merge.structured_feature_toggle_field prefix
+                  in
+                  let preserved =
+                    match (toggle, assignment_value lines idx) with
+                    | Some toggle, Some (T.Boolean enabled)
+                      when rel <> [ toggle ] ->
+                        [
+                          String.concat "."
+                            (List.map key_to_string (rel_key @ [ toggle ]))
+                          ^ " = " ^ string_of_bool enabled;
+                        ]
+                    | _ -> []
+                  in
+                  let dotted =
+                    String.concat "."
+                      (List.map key_to_string (rel_key @ rel))
+                    ^ " = " ^ T.value_to_string value ^ comment
+                  in
+                  let last = assignment_end_line lines idx in
+                  let lines =
+                    insert_at (remove_range lines idx (last + 1)) idx
+                      (preserved @ [ dotted ])
+                  in
+                  Some (join_lines lines, true))))
+    (proper_prefixes path)
+
+let try_ancestor_remove text path =
+  let lines = split_lines text in
+  List.find_map
+    (fun prefix ->
+      let rel = drop_n (List.length prefix) path in
+      match find_assignment lines prefix with
+      | None -> None
+      | Some (_sec, idx, rel_key) -> (
+          let arr = Array.of_list lines in
+          match split_assignment arr.(idx) with
+          | None -> None
+          | Some (_, value_text, comment) -> (
+              match inline_remove value_text rel with
+              | None -> None
+              | Some new_value ->
+                  let key_text =
+                    String.concat "." (List.map key_to_string rel_key)
+                  in
+                  Some
+                    ( join_lines
+                        (replace_line lines idx
+                           (key_text ^ " = " ^ new_value ^ comment)),
+                      true ))))
+    (proper_prefixes path)
+
 (* ---------- core edit operations (pure, on document text) ---------- *)
 
 (* Set [path] (full key path, length >= 1) to [value].  Returns
@@ -263,16 +646,25 @@ let set_value text path value =
               done)
         secs;
       (match !found with
-      | Some (idx, comment, kp) ->
+      | Some (idx, _comment, kp) ->
+          let comment = span_trailing_comment lines idx in
           let key_text =
             String.concat "." (List.map key_to_string kp)
           in
           let new_line =
             key_text ^ " = " ^ T.value_to_string value ^ comment
           in
-          if new_line = arr.(idx) then (text, false)
-          else (join_lines (replace_line lines idx new_line), true)
+          let last = assignment_end_line lines idx in
+          if last = idx && new_line = arr.(idx) then (text, false)
+          else
+            ( join_lines
+                (insert_at (remove_range lines idx (last + 1)) idx
+                   [ new_line ]),
+              true )
       | None -> (
+          match try_ancestor_set text path value with
+          | Some result -> result
+          | None -> (
           match find_section secs parent_path with
           | Some sec ->
               (* insert before trailing blank lines of the section *)
@@ -289,7 +681,7 @@ let set_value text path value =
               ( join_lines
                   (lines @ prefix
                   @ [ header_line parent_path; assignment_line key value "" ]),
-                true )))
+                true ))))
 
 (* Remove the assignment at [path]; also removes the section header if
    the section becomes empty and [prune_empty_section].  Returns
@@ -325,9 +717,14 @@ let remove_key ?(prune_empty_section = false) text path =
               done)
         secs;
       (match !found with
-      | None -> (text, false)
+      | None -> (
+          match try_ancestor_remove text path with
+          | Some result -> result
+          | None -> (text, false))
       | Some (sec, idx) ->
-          let lines = remove_range lines idx (idx + 1) in
+          let lines =
+            remove_range lines idx (assignment_end_line lines idx + 1)
+          in
           if prune_empty_section && sec.path <> [] then
             (* re-scan: if the section now has no assignments, drop it *)
             let secs2 = sections lines in
@@ -591,24 +988,6 @@ let remove_user_marketplace ~codex_home ~marketplace_name =
 
 (* ---------- project trust (core/src/config/edit.rs) ---------- *)
 
-let set_project_trust_level_text text ~project_path ~trust_level =
-  set_value text [ "projects"; project_path; "trust_level" ]
-    (T.String trust_level)
-
-let set_project_trust_level ~codex_home ~project_path ~trust_level =
-  let config_path = Filename.concat codex_home config_toml_file in
-  match read_or_create config_path with
-  | Error e -> Error e
-  | Ok raw ->
-      let text, mutated =
-        set_project_trust_level_text raw ~project_path ~trust_level
-      in
-      if not mutated then Ok ()
-      else (
-        ensure_dir codex_home;
-        write_atomically config_path text;
-        Ok ())
-
 (* ---------- mcp_edit.rs ---------- *)
 
 let ensure_no_inline_bearer_tokens servers_value =
@@ -649,3 +1028,990 @@ let load_global_mcp_servers_raw ~codex_home =
                 | Ok () -> Ok entries
                 | Error e -> Error e)
             | Some _ -> Ok []))
+
+(* ---------- symlink write paths (utils/path-utils) ---------- *)
+
+type symlink_write_paths = { read_path : string option; write_path : string }
+
+(* resolve_symlink_write_paths: follow the symlink chain guarding
+   against cycles; on cycle / metadata error, read_path is None and
+   write_path is the original root. *)
+let resolve_symlink_write_paths path =
+  let root =
+    if Filename.is_relative path then Filename.concat (Sys.getcwd ()) path
+    else path
+  in
+  let normalize p =
+    let parts = String.split_on_char '/' p in
+    let rec go acc = function
+      | [] -> List.rev acc
+      | ("" | ".") :: rest -> go acc rest
+      | ".." :: rest -> (
+          match acc with _ :: acc' -> go acc' rest | [] -> go acc rest)
+      | part :: rest -> go (part :: acc) rest
+    in
+    "/" ^ String.concat "/" (go [] parts)
+  in
+  let root = normalize root in
+  let rec loop visited current =
+    match Unix.lstat current with
+    | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
+        { read_path = Some current; write_path = current }
+    | exception Unix.Unix_error _ -> { read_path = None; write_path = root }
+    | stats ->
+        if stats.Unix.st_kind <> Unix.S_LNK then
+          { read_path = Some current; write_path = current }
+        else if List.mem current visited then
+          { read_path = None; write_path = root }
+        else
+          match Unix.readlink current with
+          | exception Unix.Unix_error _ ->
+              { read_path = None; write_path = root }
+          | target ->
+              let next =
+                if Filename.is_relative target then
+                  normalize (Filename.concat (Filename.dirname current) target)
+                else normalize target
+              in
+              loop (current :: visited) next
+  in
+  loop [] root
+
+(* ---------- core/src/config/edit.rs: ConfigEdit ---------- *)
+
+type tool_suggest_disabled_tool = { kind : string; id : string }
+(* kind: "connector" | "plugin" (ToolSuggestDiscoverableType) *)
+
+type config_edit =
+  | Set_model of { model : string option; effort : string option }
+  | Set_subagent_limit of int (* NonZeroUsize *)
+  | Set_service_tier of { service_tier : string option }
+  | Set_notice_hide_full_access_warning of bool
+  | Set_notice_hide_rate_limit_model_nudge of bool
+  | Set_notice_hide_model_migration_prompt of string * bool
+  | Set_notice_hide_external_config_migration_prompt_home of bool
+  | Set_notice_external_config_migration_prompt_home_last_prompted_at of int64
+  | Set_notice_hide_external_config_migration_prompt_project of string * bool
+  | Set_notice_external_config_migration_prompt_project_last_prompted_at of
+      string * int64
+  | Record_model_migration_seen of { from : string; to_ : string }
+  | Edit_mcp_server of { name : string; entry : T.value option }
+  | Replace_mcp_servers of (string * T.value) list
+  | Add_tool_suggest_disabled_tool of tool_suggest_disabled_tool
+  | Set_skill_config of { path : string; enabled : bool }
+  | Set_skill_config_by_name of { name : string; enabled : bool }
+  | Set_tui_notifications_enabled of { enabled : bool }
+  | Set_project_trust_level_edit of { path : string; level : string }
+  | Set_path of { segments : string list; value : T.value }
+  | Clear_path of { segments : string list }
+  | Disable_root_async_messages
+
+let notice_table_key = "notice"
+
+(* Constructors (edit.rs free functions) *)
+let syntax_theme_edit name =
+  Set_path { segments = [ "tui"; "theme" ]; value = T.String name }
+
+let tui_pet_edit name =
+  Set_path { segments = [ "tui"; "pet" ]; value = T.String name }
+
+let session_picker_view_edit mode =
+  Set_path
+    { segments = [ "tui"; "session_picker_view" ]; value = T.String mode }
+
+let status_line_items_edit items =
+  Set_path
+    {
+      segments = [ "tui"; "status_line" ];
+      value = T.Array (List.map (fun s -> T.String s) items);
+    }
+
+let status_line_use_colors_edit enabled =
+  Set_path
+    {
+      segments = [ "tui"; "status_line_use_colors" ];
+      value = T.Boolean enabled;
+    }
+
+let terminal_title_items_edit items =
+  Set_path
+    {
+      segments = [ "tui"; "terminal_title" ];
+      value = T.Array (List.map (fun s -> T.String s) items);
+    }
+
+let keymap_binding_value = function
+  | [ key ] -> T.String key
+  | keys -> T.Array (List.map (fun s -> T.String s) keys)
+
+let keymap_bindings_edit ~context ~action keys =
+  Set_path
+    {
+      segments = [ "tui"; "keymap"; context; action ];
+      value = keymap_binding_value keys;
+    }
+
+let keymap_binding_edit ~context ~action key =
+  keymap_bindings_edit ~context ~action [ key ]
+
+let keymap_binding_clear_edit ~context ~action =
+  Clear_path { segments = [ "tui"; "keymap"; context; action ] }
+
+let model_availability_nux_count_edits shown_count =
+  let entries =
+    List.sort (fun (a, _) (b, _) -> String.compare a b) shown_count
+  in
+  Clear_path { segments = [ "tui"; "model_availability_nux" ] }
+  :: List.map
+       (fun (model_slug, count) ->
+         Set_path
+           {
+             segments = [ "tui"; "model_availability_nux"; model_slug ];
+             value = T.Integer (Int64.of_int count);
+           })
+       entries
+
+(* ----- document_helpers.rs: MCP server table serialization ----- *)
+
+(* serialize_mcp_server_table over a raw table: upstream typed
+   serialization drops empty/default fields and orders transport
+   fields first, then auth/enabled/environment/required/... *)
+let serialize_mcp_server_table entry =
+  match entry with
+  | T.Table fields ->
+      let get k = List.assoc_opt k fields in
+      let nonempty_array k =
+        match get k with
+        | Some (T.Array (_ :: _) as v) -> Some (k, v)
+        | _ -> None
+      in
+      let nonempty_table k =
+        match get k with
+        | Some (T.Table (_ :: _) as v) -> Some (k, v)
+        | _ -> None
+      in
+      let present k = Option.map (fun v -> (k, v)) (get k) in
+      let transport =
+        if get "url" <> None then
+          List.filter_map
+            (fun f -> f)
+            [
+              present "url";
+              present "bearer_token_env_var";
+              nonempty_table "http_headers";
+              nonempty_table "env_http_headers";
+              present "http_headers_helper";
+              present "http_headers_helper_env_vars";
+            ]
+        else
+          List.filter_map
+            (fun f -> f)
+            [
+              present "command";
+              nonempty_array "args";
+              nonempty_table "env";
+              nonempty_array "env_vars";
+              present "cwd";
+            ]
+      in
+      let rest =
+        List.filter_map
+          (fun f -> f)
+          [
+            (match get "auth" with
+            | Some (T.String ("chatgpt" | "ema_auth") as v) -> Some ("auth", v)
+            | _ -> None);
+            (match get "enabled" with
+            | Some (T.Boolean false) -> Some ("enabled", T.Boolean false)
+            | _ -> None);
+            (match get "environment_id" with
+            | Some (T.String s) when s <> "local" ->
+                Some ("environment_id", T.String s)
+            | _ -> None);
+            (match get "required" with
+            | Some (T.Boolean true) -> Some ("required", T.Boolean true)
+            | _ -> None);
+            (match get "startup_readiness" with
+            | Some (T.String "catalog" as v) -> Some ("startup_readiness", v)
+            | _ -> None);
+            (match get "supports_parallel_tool_calls" with
+            | Some (T.Boolean true) ->
+                Some ("supports_parallel_tool_calls", T.Boolean true)
+            | _ -> None);
+            present "tool_input_schema_max_bytes";
+            present "omit_tools_from";
+            present "startup_timeout_sec";
+            present "tool_timeout_sec";
+            present "default_tools_approval_mode";
+            nonempty_array "enabled_tools";
+            nonempty_array "disabled_tools";
+            nonempty_array "scopes";
+            nonempty_table "oauth";
+            (match get "oauth_resource" with
+            | Some (T.String s) when s <> "" -> Some ("oauth_resource", T.String s)
+            | _ -> None);
+            nonempty_table "tools";
+          ]
+      in
+      T.Table (transport @ rest)
+  | other -> other
+
+(* Write a whole table value at [path] as an explicit [path] section,
+   replacing any existing section/inline entry (toml_edit Table
+   replacement; sibling sections untouched). *)
+let set_table_section text path table =
+  match table with
+  | T.Table fields ->
+      let text, _ = remove_table text path in
+      let text, _ = remove_key text path in
+      let lines = split_lines text in
+      let body =
+        List.concat_map
+          (fun (k, v) ->
+            match v with
+            | T.Table sub ->
+                "" :: header_line (path @ [ k ])
+                :: List.map
+                     (fun (k2, v2) -> assignment_line k2 v2 "")
+                     sub
+            | _ -> [ assignment_line k v "" ])
+          fields
+      in
+      let prefix =
+        if lines = [] || trim (List.nth lines (List.length lines - 1)) = ""
+        then []
+        else [ "" ]
+      in
+      join_lines (lines @ prefix @ (header_line path :: body))
+  | _ -> fst (set_value text path table)
+
+let set_mcp_server_entry_text text name entry =
+  let entry = serialize_mcp_server_table entry in
+  match get_value text [ "mcp_servers"; name ] with
+  | Some (T.Table _) ->
+      (* existing explicit table: replace section *)
+      (set_table_section text [ "mcp_servers"; name ] entry, true)
+  | _ -> (
+      (* inline entry merges in place (merge_inline_table): retain only
+         replacement keys, splice each *)
+      match find_assignment (split_lines text) [ "mcp_servers"; name ] with
+      | Some _ -> (
+          match entry with
+          | T.Table fields ->
+              let text =
+                List.fold_left
+                  (fun text (k, v) ->
+                    fst (set_value text [ "mcp_servers"; name; k ] v))
+                  text fields
+              in
+              (text, true)
+          | _ -> (text, false))
+      | None -> (set_table_section text [ "mcp_servers"; name ] entry, true))
+
+(* ----- array-of-tables blocks ([[path]]) ----- *)
+
+type aot_block = {
+  aot_path : string list;
+  header_idx : int;
+  end_idx : int; (* exclusive *)
+}
+
+let aot_header_path line =
+  let t = trim line in
+  if starts_with t "[[" then
+    match String.index_opt t ']' with
+    | Some close when close >= 2 ->
+        let inner = String.sub t 2 (close - 2) in
+        let probe = "[" ^ inner ^ "]\n__occx_probe__ = 1\n" in
+        (match T.parse probe with
+        | Ok (T.Table entries) ->
+            let rec walk acc = function
+              | [ ("__occx_probe__", _) ] -> Some (List.rev acc)
+              | [ (k, T.Table sub) ] -> walk (k :: acc) sub
+              | _ -> None
+            in
+            walk [] entries
+        | _ -> None)
+    | _ -> None
+  else None
+
+let aot_blocks lines =
+  let arr = Array.of_list lines in
+  let n = Array.length arr in
+  let starts =
+    List.filter_map
+      (fun i ->
+        match aot_header_path arr.(i) with
+        | Some path -> Some (i, path)
+        | None -> if is_header arr.(i) then Some (i, []) else None)
+      (List.init n (fun i -> i))
+  in
+  List.filter_map
+    (fun (i, path) ->
+      if path = [] then None
+      else
+        let end_idx =
+          match List.find_opt (fun (j, _) -> j > i) starts with
+          | Some (j, _) -> j
+          | None -> n
+        in
+        Some { aot_path = path; header_idx = i; end_idx })
+    starts
+
+let aot_block_value lines block =
+  let body =
+    List.filteri
+      (fun i _ -> i > block.header_idx && i < block.end_idx)
+      lines
+    |> String.concat "\n"
+  in
+  match T.parse (body ^ "\n") with Ok v -> v | Error _ -> T.Table []
+
+(* ----- tool_suggest / skills ----- *)
+
+let parse_tool_suggest_disabled_tool value =
+  match value with
+  | T.Table fields -> (
+      match (List.assoc_opt "type" fields, List.assoc_opt "id" fields) with
+      | Some (T.String ("connector" | "plugin" as kind)), Some (T.String id) ->
+          Some { kind; id }
+      | _ -> None)
+  | _ -> None
+
+let normalize_disabled_tool tool =
+  let id = trim tool.id in
+  if id = "" then None else Some { tool with id }
+
+let add_tool_suggest_disabled_tool_text text tool =
+  let existing_from_array =
+    match get_value text [ "tool_suggest"; "disabled_tools" ] with
+    | Some (T.Array xs) -> List.filter_map parse_tool_suggest_disabled_tool xs
+    | _ -> []
+  in
+  let lines = split_lines text in
+  let existing_from_tables =
+    aot_blocks lines
+    |> List.filter (fun b -> b.aot_path = [ "tool_suggest"; "disabled_tools" ])
+    |> List.filter_map (fun b ->
+           parse_tool_suggest_disabled_tool (aot_block_value lines b))
+  in
+  let seen = ref [] in
+  let disabled_tools =
+    List.filter_map normalize_disabled_tool
+      (existing_from_array @ existing_from_tables @ [ tool ])
+    |> List.filter (fun t ->
+           if List.mem t !seen then false
+           else (
+             seen := t :: !seen;
+             true))
+  in
+  let value =
+    T.Array
+      (List.map
+         (fun t ->
+           T.Table [ ("type", T.String t.kind); ("id", T.String t.id) ])
+         disabled_tools)
+  in
+  (* drop any [[tool_suggest.disabled_tools]] blocks first *)
+  let drop = Array.make (List.length lines) false in
+  List.iter
+    (fun b ->
+      if b.aot_path = [ "tool_suggest"; "disabled_tools" ] then
+        for i = b.header_idx to b.end_idx - 1 do
+          drop.(i) <- true
+        done)
+    (aot_blocks lines);
+  let text =
+    join_lines (List.filteri (fun i _ -> not drop.(i)) lines)
+  in
+  set_value text [ "tool_suggest"; "disabled_tools" ] value
+
+let normalize_skill_config_path path =
+  match Unix.realpath path with
+  | resolved -> resolved
+  | exception Unix.Unix_error _ -> path
+
+(* set_skill_config: enabled=true removes the override entry;
+   enabled=false upserts [[skills.config]] with selector + enabled=false.
+   Returns (text, mutated). *)
+let set_skill_config_text text selector enabled =
+  let selector_key, selector_value =
+    match selector with
+    | `Name name -> ("name", trim name)
+    | `Path path -> ("path", normalize_skill_config_path path)
+  in
+  if selector_key = "name" && selector_value = "" then (text, false)
+  else
+    let lines = split_lines text in
+    let blocks =
+      List.filter
+        (fun b -> b.aot_path = [ "skills"; "config" ])
+        (aot_blocks lines)
+    in
+    let matches block =
+      let value = aot_block_value lines block in
+      let by_path =
+        match T.get "path" value with
+        | Some (T.String p) ->
+            Some ("path", normalize_skill_config_path p)
+        | _ -> None
+      in
+      let by_name =
+        match T.get "name" value with
+        | Some (T.String n) when trim n <> "" -> Some ("name", trim n)
+        | _ -> None
+      in
+      match (by_path, by_name) with
+      | Some s, None | None, Some s -> s = (selector_key, selector_value)
+      | _ -> false
+    in
+    let existing = List.find_opt matches blocks in
+    if enabled then
+      match existing with
+      | None -> (text, false)
+      | Some block ->
+          let lines =
+            remove_range lines block.header_idx block.end_idx
+          in
+          let text = join_lines lines in
+          (* prune now-empty [skills] section *)
+          let text =
+            match get_value text [ "skills" ] with
+            | Some (T.Table []) -> fst (remove_table text [ "skills" ])
+            | _ -> text
+          in
+          (text, true)
+    else
+      match existing with
+      | Some block ->
+          (* rewrite selector + enabled=false inside the block *)
+          let body =
+            List.filteri
+              (fun i _ -> i > block.header_idx && i < block.end_idx)
+              lines
+          in
+          let body_text = String.concat "\n" body ^ "\n" in
+          let body_text, _ =
+            remove_key body_text
+              [ if selector_key = "name" then "path" else "name" ]
+          in
+          let body_text, _ =
+            set_value body_text [ selector_key ] (T.String selector_value)
+          in
+          let body_text, _ =
+            set_value body_text [ "enabled" ] (T.Boolean false)
+          in
+          let new_body = split_lines body_text in
+          let lines =
+            insert_at
+              (remove_range lines (block.header_idx + 1) block.end_idx)
+              (block.header_idx + 1) new_body
+          in
+          (join_lines lines, true)
+      | None ->
+          let entry =
+            [
+              "[[skills.config]]";
+              assignment_line selector_key (T.String selector_value) "";
+              "enabled = false";
+            ]
+          in
+          let prefix =
+            if
+              lines = []
+              || trim (List.nth lines (List.length lines - 1)) = ""
+            then []
+            else [ "" ]
+          in
+          (join_lines (lines @ prefix @ entry), true)
+
+(* ----- project trust (set_project_trust_level_inner) ----- *)
+
+(* Inline [projects] / per-project inline tables migrate to explicit
+   [projects."<path>"] tables, preserving other entries. *)
+let set_project_trust_level_inner_text text ~project_path ~trust_level =
+  let existing_projects = get_value text [ "projects" ] in
+  let text =
+    match find_assignment (split_lines text) [ "projects" ] with
+    | Some _ -> (
+        (* projects = { ... } inline: migrate entries to sections *)
+        match existing_projects with
+        | Some (T.Table entries) ->
+            let text, _ = remove_key text [ "projects" ] in
+            List.fold_left
+              (fun text (k, v) ->
+                match v with
+                | T.Table _ -> set_table_section text [ "projects"; k ] v
+                | _ -> text)
+              text entries
+        | _ -> text)
+    | None -> text
+  in
+  let text =
+    match find_assignment (split_lines text) [ "projects"; project_path ] with
+    | Some _ -> (
+        match get_value text [ "projects"; project_path ] with
+        | Some (T.Table fields) ->
+            let text, _ = remove_key text [ "projects"; project_path ] in
+            set_table_section text [ "projects"; project_path ] (T.Table fields)
+        | _ -> text)
+    | None -> text
+  in
+  set_value text
+    [ "projects"; project_path; "trust_level" ]
+    (T.String trust_level)
+
+(* ----- apply one edit (ConfigDocument::apply) ----- *)
+
+let write_optional text segments = function
+  | Some value -> set_value text segments value
+  | None -> remove_key text segments
+
+let apply_config_edit text edit =
+  match edit with
+  | Set_model { model; effort } ->
+      let text, m1 =
+        write_optional text [ "model" ] (Option.map (fun s -> T.String s) model)
+      in
+      let text, m2 =
+        write_optional text [ "model_reasoning_effort" ]
+          (Option.map (fun s -> T.String s) effort)
+      in
+      Ok (text, m1 || m2)
+  | Set_subagent_limit limit ->
+      if limit <= 0 then Error "subagent limit must be non-zero"
+      else
+        let key = "max_concurrent_threads_per_session" in
+        (match
+           get_value text [ "features"; "multi_agent_v2"; key ]
+         with
+        | Some _ ->
+            (* existing v2 override counts the lead *)
+            Ok
+              (set_value text
+                 [ "features"; "multi_agent_v2"; key ]
+                 (T.Integer (Int64.of_int (limit + 1))))
+        | None ->
+            let text, _ = remove_key text [ "agents"; "max_threads" ] in
+            let text, _ =
+              set_value text [ "agents"; key ] (T.Integer (Int64.of_int limit))
+            in
+            Ok (text, true))
+  | Set_service_tier { service_tier } ->
+      let config_value =
+        Option.map
+          (fun tier ->
+            (* legacy config spelling: priority is stored as fast *)
+            match tier with
+            | "priority" | "fast" -> "fast"
+            | "flex" -> "flex"
+            | other -> other)
+          service_tier
+      in
+      Ok
+        (write_optional text [ "service_tier" ]
+           (Option.map (fun s -> T.String s) config_value))
+  | Set_notice_hide_full_access_warning acknowledged ->
+      Ok
+        (set_value text
+           [ notice_table_key; "hide_full_access_warning" ]
+           (T.Boolean acknowledged))
+  | Set_notice_hide_rate_limit_model_nudge acknowledged ->
+      Ok
+        (set_value text
+           [ notice_table_key; "hide_rate_limit_model_nudge" ]
+           (T.Boolean acknowledged))
+  | Set_notice_hide_model_migration_prompt (migration_config, acknowledged) ->
+      Ok
+        (set_value text
+           [ notice_table_key; migration_config ]
+           (T.Boolean acknowledged))
+  | Set_notice_hide_external_config_migration_prompt_home acknowledged ->
+      Ok
+        (set_value text
+           [ notice_table_key; "external_config_migration_prompts"; "home" ]
+           (T.Boolean acknowledged))
+  | Set_notice_external_config_migration_prompt_home_last_prompted_at ts ->
+      Ok
+        (set_value text
+           [
+             notice_table_key;
+             "external_config_migration_prompts";
+             "home_last_prompted_at";
+           ]
+           (T.Integer ts))
+  | Set_notice_hide_external_config_migration_prompt_project
+      (project, acknowledged) ->
+      Ok
+        (set_value text
+           [
+             notice_table_key;
+             "external_config_migration_prompts";
+             "projects";
+             project;
+           ]
+           (T.Boolean acknowledged))
+  | Set_notice_external_config_migration_prompt_project_last_prompted_at
+      (project, ts) ->
+      Ok
+        (set_value text
+           [
+             notice_table_key;
+             "external_config_migration_prompts";
+             "project_last_prompted_at";
+             project;
+           ]
+           (T.Integer ts))
+  | Record_model_migration_seen { from; to_ } ->
+      Ok
+        (set_value text
+           [ notice_table_key; "model_migrations"; from ]
+           (T.String to_))
+  | Edit_mcp_server { name; entry } -> (
+      match entry with
+      | Some entry -> Ok (set_mcp_server_entry_text text name entry)
+      | None ->
+          let text, removed = remove_table text [ "mcp_servers"; name ] in
+          if removed then Ok (text, true)
+          else Ok (remove_key text [ "mcp_servers"; name ]))
+  | Replace_mcp_servers servers ->
+      if servers = [] then Ok (remove_table text [ "mcp_servers" ])
+      else
+        let existing =
+          match get_value text [ "mcp_servers" ] with
+          | Some (T.Table entries) -> List.map fst entries
+          | _ -> []
+        in
+        let text =
+          List.fold_left
+            (fun text name ->
+              if List.mem_assoc name servers then text
+              else
+                let text, removed =
+                  remove_table text [ "mcp_servers"; name ]
+                in
+                if removed then text
+                else fst (remove_key text [ "mcp_servers"; name ]))
+            text existing
+        in
+        let text =
+          List.fold_left
+            (fun text (name, entry) ->
+              fst (set_mcp_server_entry_text text name entry))
+            text servers
+        in
+        Ok (text, true)
+  | Add_tool_suggest_disabled_tool tool ->
+      Ok (add_tool_suggest_disabled_tool_text text tool)
+  | Set_skill_config { path; enabled } ->
+      Ok (set_skill_config_text text (`Path path) enabled)
+  | Set_skill_config_by_name { name; enabled } ->
+      Ok (set_skill_config_text text (`Name name) enabled)
+  | Set_tui_notifications_enabled { enabled } -> (
+      match get_value text [ "tui"; "notifications" ] with
+      | Some (T.Array _) ->
+          Error
+            "Event-specific notifications are configured. Edit those \
+             filters in the config file."
+      | _ -> Ok (set_value text [ "tui"; "notifications" ] (T.Boolean enabled)))
+  | Set_path { segments; value } ->
+      let segments =
+        match value with
+        | T.Boolean _ -> (
+            match
+              Codex_config_merge.structured_feature_toggle_field segments
+            with
+            | Some toggle -> (
+                match get_value text segments with
+                | Some (T.Table _) -> segments @ [ toggle ]
+                | _ -> segments)
+            | None -> segments)
+        | _ -> segments
+      in
+      if segments = [] then
+        Error "could not set config path ``"
+      else Ok (set_value text segments value)
+  | Disable_root_async_messages ->
+      let key = "send_message_to_user_async" in
+      if get_value text [ "features"; key; "subagents" ] <> None then
+        Ok
+          (set_value text
+             [ "features"; key; Codex_config_fields.feature_toggle_field key ]
+             (T.Boolean false))
+      else Ok (remove_key text [ "features"; key ])
+  | Clear_path { segments } ->
+      let preserves_broker_settings =
+        Codex_config_merge.is_structured_feature_path segments
+        && (match List.rev segments with
+           | "network_proxy" :: _ -> true
+           | _ -> false)
+        &&
+        match get_value text segments with
+        | Some (T.Table fields) ->
+            List.mem_assoc "credential_broker" fields
+            || List.mem_assoc "credentials" fields
+        | _ -> false
+      in
+      if preserves_broker_settings then
+        Ok (set_value text (segments @ [ "enabled" ]) (T.Boolean false))
+      else
+        let text, removed = remove_key text segments in
+        if removed then Ok (text, true)
+        else Ok (remove_table text segments)
+  | Set_project_trust_level_edit { path; level } ->
+      let text, _ =
+        set_project_trust_level_inner_text text ~project_path:path
+          ~trust_level:level
+      in
+      Ok (text, true)
+
+let apply_config_edits_text text edits =
+  List.fold_left
+    (fun acc edit ->
+      match acc with
+      | Error _ as e -> e
+      | Ok (text, mutated) -> (
+          match apply_config_edit text edit with
+          | Ok (text, m) -> Ok (text, mutated || m)
+          | Error e -> Error e))
+    (Ok (text, false)) edits
+
+(* apply_blocking_to_resolved_file: empty edits / no mutation => no
+   write (and no file creation); parse errors propagate. *)
+let apply_blocking_to_file config_path edits =
+  if edits = [] then Ok false
+  else
+    let paths = resolve_symlink_write_paths config_path in
+    let serialized =
+      match paths.read_path with
+      | None -> ""
+      | Some path -> (
+          match read_or_create path with
+          | Ok raw -> raw
+          | Error e -> raise (Failure e))
+    in
+    match apply_config_edits_text serialized edits with
+    | Error e -> Error e
+    | Ok (_, false) -> Ok false
+    | Ok (text, true) -> (
+        match T.parse text with
+        | Error e -> Error e.message
+        | Ok _ ->
+            ensure_dir (Filename.dirname paths.write_path);
+            (try write_atomically paths.write_path text
+             with Unix.Unix_error (err, _, _) ->
+               raise
+                 (Failure
+                    (Printf.sprintf "failed to persist config at %s: %s"
+                       paths.write_path (Unix.error_message err))));
+            Ok true)
+
+let apply_blocking ~codex_home edits =
+  match
+    apply_blocking_to_file (Filename.concat codex_home config_toml_file) edits
+  with
+  | Ok _ -> Ok ()
+  | Error e -> Error e
+  | exception Failure e -> Error e
+
+(* ---------- ConfigEditsBuilder ---------- *)
+
+type config_edits_builder = {
+  builder_config_path : string;
+  builder_edits : config_edit list;
+}
+
+let builder_new ~codex_home =
+  {
+    builder_config_path = Filename.concat codex_home config_toml_file;
+    builder_edits = [];
+  }
+
+let builder_for_config_path config_path =
+  { builder_config_path = config_path; builder_edits = [] }
+
+let builder_push builder edit =
+  { builder with builder_edits = builder.builder_edits @ [ edit ] }
+
+let builder_set_model builder ~model ~effort =
+  builder_push builder (Set_model { model; effort })
+
+let builder_set_service_tier builder service_tier =
+  builder_push builder (Set_service_tier { service_tier })
+
+let builder_set_hide_full_access_warning builder acknowledged =
+  builder_push builder (Set_notice_hide_full_access_warning acknowledged)
+
+let builder_set_hide_rate_limit_model_nudge builder acknowledged =
+  builder_push builder (Set_notice_hide_rate_limit_model_nudge acknowledged)
+
+let builder_record_model_migration_seen builder ~from ~to_ =
+  builder_push builder (Record_model_migration_seen { from; to_ })
+
+let builder_set_model_availability_nux_count builder shown_count =
+  {
+    builder with
+    builder_edits =
+      builder.builder_edits @ model_availability_nux_count_edits shown_count;
+  }
+
+let builder_set_mcp_server builder ~name ~entry =
+  builder_push builder
+    (Edit_mcp_server { name; entry = Some (serialize_mcp_server_table entry) })
+
+let builder_remove_mcp_server builder ~name =
+  builder_push builder (Edit_mcp_server { name; entry = None })
+
+let builder_replace_mcp_servers builder servers =
+  builder_push builder (Replace_mcp_servers servers)
+
+let builder_set_project_trust_level builder ~project_path ~trust_level =
+  builder_push builder
+    (Set_project_trust_level_edit { path = project_path; level = trust_level })
+
+(* FEATURES default_enabled=true keys, mechanically extracted from
+   codex-rs/features/src/lib.rs at baseline 52baeae (94 keys;
+   statsig_gates is env-dependent and secret_auth_storage is
+   cfg!(windows), both default false on Linux). *)
+let default_enabled_feature_keys =
+  [
+    "analytics_plan_history"; "daemon_auto_start"; "tui_workspace";
+    "tui_multi_backend"; "tui_extensions_statusline"; "shell_tool";
+    "view_image"; "sleep_tool"; "unified_exec"; "unified_exec_tty";
+    "shell_snapshot"; "content_item_kinds"; "untrusted_as_tool_output";
+    "code_mode_host"; "code_mode_host_output_truncation";
+    "code_mode_interrupt"; "instant_interrupt"; "terminal_resize_reflow";
+    "sqlite"; "external_agent_memory_import"; "write_stdin_approval";
+    "hooks"; "api_key_model_discovery"; "cli_daybreak";
+    "api_key_cyber_access_programs"; "enable_request_compression";
+    "unbounded_connection_retries"; "worktrees"; "system_proxy_fallback";
+    "multi_agent"; "hide_model_catalog_in_context";
+    "model_catalog_in_context"; "model_catalog_lookup"; "apps";
+    "truncate_mcp_arguments"; "mcp_connection_sharing";
+    "mcp_shared_repl_cwd"; "mcp_lazy_stdio_startup";
+    "mcp_oauth_refresh_coordination"; "tool_search_always_defer_mcp_tools";
+    "deferred_tool_world_state"; "command_sessions_world_state";
+    "incremental_tools"; "incremental_tools_legacy";
+    "prediction_preserve_parent_tools"; "incremental_exec_tools";
+    "tool_suggest"; "plugins"; "in_app_browser";
+    "browser_annotation_api"; "in_app_chat"; "in_app_dictation";
+    "in_app_voice"; "pets"; "pets_creation"; "in_app_local_automation";
+    "in_app_updates"; "daemon_updates"; "browser_use";
+    "browser_use_full_cdp_access"; "browser_use_external"; "computer_use";
+    "remote_plugin"; "plugin_sharing"; "image_generation";
+    "proactive_audio_history_trimming"; "unified_image_budget";
+    "resize_all_images"; "item_ids"; "concurrent_reasoning_summaries";
+    "skill_mcp_dependency_install"; "omit_skill_descriptions";
+    "mentions_v2"; "steer"; "defer_async_user_messaging";
+    "guardian_approval"; "guardian_include_additional_context";
+    "guardian_reuse_parent_compaction"; "goals"; "defer_goal_tools";
+    "reasoning_effort_override"; "collaboration_modes";
+    "tool_call_mcp_elicitation"; "auth_elicitation";
+    "bedrock_setup_wizard"; "gcp_setup_wizard"; "gateway_setup_wizard";
+    "fast_mode"; "ultrafast_mode"; "realtime_conversation";
+    "tui_app_server"; "compaction_image_budget";
+    "retain_client_tool_outputs"; "workspace_dependencies";
+  ]
+
+let builder_set_feature_enabled builder ~key ~enabled =
+  if key = "multi_agent_v2" && not enabled then
+    builder_push builder
+      (Set_path
+         {
+           segments = [ "features"; key; "enabled" ];
+           value = T.Boolean false;
+         })
+  else
+    (* unknown keys persist disabled (shared config with a build that
+       knows the key); statsig_gates always persists *)
+    let persist_disabled =
+      (not (Codex_config_fields.is_known_feature_key key))
+      || List.mem key default_enabled_feature_keys
+      || key = "statsig_gates"
+    in
+    if enabled || persist_disabled then
+      builder_push builder
+        (Set_path
+           { segments = [ "features"; key ]; value = T.Boolean enabled })
+    else if key = "send_message_to_user_async" then
+      builder_push builder Disable_root_async_messages
+    else builder_push builder (Clear_path { segments = [ "features"; key ] })
+
+let builder_set_windows_sandbox_mode builder mode =
+  builder_push builder
+    (Set_path { segments = [ "windows"; "sandbox" ]; value = T.String mode })
+
+let builder_set_optional_path builder segments = function
+  | Some v -> builder_push builder (Set_path { segments; value = T.String v })
+  | None -> builder_push builder (Clear_path { segments })
+
+let builder_set_realtime_microphone builder microphone =
+  builder_set_optional_path builder [ "audio"; "microphone" ] microphone
+
+let builder_set_realtime_speaker builder speaker =
+  builder_set_optional_path builder [ "audio"; "speaker" ] speaker
+
+let builder_set_realtime_voice builder voice =
+  builder_set_optional_path builder [ "realtime"; "voice" ] voice
+
+let builder_clear_legacy_windows_sandbox_keys builder =
+  List.fold_left
+    (fun builder key ->
+      builder_push builder (Clear_path { segments = [ "features"; key ] }))
+    builder
+    [
+      "experimental_windows_sandbox";
+      "elevated_windows_sandbox";
+      "enable_experimental_windows_sandbox";
+    ]
+
+let builder_set_session_picker_view builder mode =
+  builder_push builder (session_picker_view_edit mode)
+
+let builder_set_resume_cwd builder mode =
+  builder_push builder
+    (Set_path
+       { segments = [ "tui"; "resume_cwd" ]; value = T.String mode })
+
+let builder_with_edits builder edits =
+  { builder with builder_edits = builder.builder_edits @ edits }
+
+let builder_apply_blocking builder =
+  match apply_blocking_to_file builder.builder_config_path builder.builder_edits with
+  | Ok _ -> Ok ()
+  | Error e -> Error e
+  | exception Failure e -> Error e
+
+let builder_apply_and_report_change builder =
+  match apply_blocking_to_file builder.builder_config_path builder.builder_edits with
+  | Ok changed -> Ok changed
+  | Error e -> Error e
+  | exception Failure e -> Error e
+
+(* edit/bedrock.rs: paths to clear for the selected Bedrock provider,
+   when the user layer itself selected it. *)
+let bedrock_provider_config_paths_to_clear ~model_provider_id
+    ~user_layer_config =
+  if
+    model_provider_id <> "amazon-bedrock"
+    && model_provider_id <> "amazon-bedrock-runtime"
+  then None
+  else
+    match T.get "model_provider" user_layer_config with
+    | Some (T.String selected) when selected = model_provider_id ->
+        Some
+          [
+            [ "model_provider" ];
+            [ "model_providers"; model_provider_id; "aws" ];
+            [ "model" ];
+          ]
+    | _ -> None
+
+(* The trust write-back above predates the ConfigEdit engine; the
+   exported entry points route through set_project_trust_level_inner
+   (inline-table migration) + symlink-resolved atomic write. *)
+let set_project_trust_level_text = set_project_trust_level_inner_text
+
+let set_project_trust_level ~codex_home ~project_path ~trust_level =
+  apply_blocking ~codex_home
+    [ Set_project_trust_level_edit { path = project_path; level = trust_level } ]

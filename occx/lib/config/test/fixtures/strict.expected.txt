@@ -1,0 +1,4 @@
+strict.toml:1:1: unknown configuration field `modle`
+  |
+1 | modle = "gpt-5.5"
+  | ^^^^^

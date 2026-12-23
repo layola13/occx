@@ -27,11 +27,14 @@
    Exec-policy rule evaluation itself belongs to the sandbox track;
    only the requirements TOML shape + composition order live here.
 
-   STUB: full into_toml/try_into normalization of every nested table
-   (network header injections, credential file rules, otel merge) is
-   represented by the raw TOML table + field tables below; the pure
-   checks (allowed sets, feature pinning, hostname matching, exact
-   application) are implemented.  Registered for depth pass. *)
+   Depth pass (vertical): try_into constrained construction
+   (approval/reviewer/sandbox/web-search/windows/enforce-residency),
+   apply_requirement_constrained_value fallback + startup warning,
+   feature pins, otel exact merge, exact_requirement_for_config_path,
+   into_toml normalization and legacy managed-config conversion are
+   transcribed below and wired into Codex_config_loader.load.
+   Remaining: network header injections / credential file rules inside
+   [network] requirements stay as the raw table (network track). *)
 
 module T = Codex_toml
 module Ty = Codex_config_types
@@ -778,3 +781,520 @@ let is_glob_metacharacter = function '*' | '?' | '[' -> true | _ -> false
 
 let deny_read_contains_glob pattern =
   String.exists is_glob_metacharacter pattern
+
+(* ---------- constrained construction (ConfigRequirements::try_from)
+   + application to the effective config (core apply_requirement_
+   constrained_value) ---------- *)
+
+(* Rust Debug spellings used in ConstraintError candidate/allowed *)
+let approval_debug = function
+  | Ty.Unless_trusted -> "UnlessTrusted"
+  | Ty.On_request -> "OnRequest"
+  | Ty.Granular _ -> "Granular(GranularApprovalConfig { .. })"
+  | Ty.Never -> "Never"
+
+let approval_of_string = function
+  | "untrusted" -> Some Ty.Unless_trusted
+  | "on-request" | "on-failure" -> Some Ty.On_request
+  | "never" -> Some Ty.Never
+  | _ -> None
+
+let reviewer_debug = function
+  | Ty.User -> "User"
+  | Ty.Auto_review -> "AutoReview"
+
+let reviewer_to_string = function
+  | Ty.User -> "user"
+  | Ty.Auto_review -> "auto_review"
+
+let sandbox_requirement_debug = function
+  | Req_read_only -> "ReadOnly"
+  | Req_workspace_write -> "WorkspaceWrite"
+  | Req_danger_full_access -> "DangerFullAccess"
+  | Req_external_sandbox -> "ExternalSandbox"
+
+let web_search_debug = function
+  | Ty.Disabled -> "Disabled"
+  | Ty.Cached -> "Cached"
+  | Ty.Indexed -> "Indexed"
+  | Ty.Live -> "Live"
+
+let debug_list show xs =
+  "[" ^ String.concat ", " (List.map show xs) ^ "]"
+
+type constrained_requirements = {
+  approval_policy : Ty.ask_for_approval constrained_with_source;
+  approvals_reviewer : Ty.approvals_reviewer constrained_with_source;
+  sandbox_mode : Ty.sandbox_mode constrained_with_source;
+  web_search_mode : Ty.web_search_mode constrained_with_source;
+  windows_sandbox_mode : string option constrained_with_source;
+  enforce_residency : string option constrained_with_source;
+  feature_requirements : (string * bool) list;
+  source : requirement_source;
+}
+
+let allow_any_with_source initial =
+  { constrained = constrained_allow_any initial; source = None }
+
+let constrained_from_allowed ~field_name ~source ~show allowed =
+  match allowed with
+  | [] -> Error (Empty_field { field_name = "allowed_" ^ field_name })
+  | initial :: _ ->
+      let validator candidate =
+        if List.mem candidate allowed then Ok ()
+        else
+          Error
+            (Invalid_value
+               {
+                 field_name;
+                 candidate = show candidate;
+                 allowed = debug_list show allowed;
+                 requirement_source = source;
+               })
+      in
+      (match constrained_new initial validator with
+      | Ok constrained -> Ok { constrained; source = Some source }
+      | Error e -> Error e)
+
+(* try_into: build every ConstrainedWithSource, with upstream empty /
+   must-include-read-only / web-search-initial / windows-prefer-elevated
+   rules and ConstraintError wording. *)
+let constrained_requirements_of req =
+  let ( let* ) = Result.bind in
+  let* approval_policy =
+    match req.allowed_approval_policies with
+    | None -> Ok (allow_any_with_source Ty.default_ask_for_approval)
+    | Some policies ->
+        let policies = List.filter_map approval_of_string policies in
+        if policies = [] then
+          Error (Empty_field { field_name = "allowed_approval_policies" })
+        else
+          constrained_from_allowed ~field_name:"approval_policy"
+            ~source:req.source ~show:approval_debug policies
+  in
+  let* approvals_reviewer =
+    match req.allowed_approvals_reviewers with
+    | None -> Ok (allow_any_with_source Ty.User)
+    | Some reviewers ->
+        let reviewers =
+          List.filter_map Ty.approvals_reviewer_of_string reviewers
+        in
+        if reviewers = [] then
+          Error (Empty_field { field_name = "allowed_approvals_reviewers" })
+        else
+          constrained_from_allowed ~field_name:"approvals_reviewer"
+            ~source:req.source ~show:reviewer_debug reviewers
+  in
+  let* sandbox_mode =
+    match req.allowed_sandbox_modes with
+    | None -> Ok (allow_any_with_source Ty.Read_only)
+    | Some modes ->
+        if not (List.mem Req_read_only modes) then
+          Error
+            (Invalid_value
+               {
+                 field_name = "allowed_sandbox_modes";
+                 candidate = debug_list sandbox_requirement_debug modes;
+                 allowed =
+                   "must include 'read-only' to allow any PermissionProfile";
+                 requirement_source = req.source;
+               })
+        else
+          let validator candidate =
+            let mode = sandbox_mode_requirement_of_mode candidate in
+            if List.mem mode modes then Ok ()
+            else
+              Error
+                (Invalid_value
+                   {
+                     field_name = "sandbox_mode";
+                     candidate = sandbox_requirement_debug mode;
+                     allowed = debug_list sandbox_requirement_debug modes;
+                     requirement_source = req.source;
+                   })
+          in
+          (match constrained_new Ty.Read_only validator with
+          | Ok constrained ->
+              Ok { constrained; source = Some req.source }
+          | Error e -> Error e)
+  in
+  let* web_search_mode =
+    match req.allowed_web_search_modes with
+    | None -> Ok (allow_any_with_source Ty.Cached)
+    | Some modes ->
+        let modes = List.filter_map Ty.web_search_mode_of_string modes in
+        (* Disabled is always accepted; initial prefers cached, then
+           indexed, then live, else disabled (upstream). *)
+        let accepted =
+          List.sort_uniq compare (Ty.Disabled :: modes)
+        in
+        let initial =
+          if List.mem Ty.Cached accepted then Ty.Cached
+          else if List.mem Ty.Indexed accepted then Ty.Indexed
+          else if List.mem Ty.Live accepted then Ty.Live
+          else Ty.Disabled
+        in
+        let validator candidate =
+          if List.mem candidate accepted then Ok ()
+          else
+            Error
+              (Invalid_value
+                 {
+                   field_name = "web_search_mode";
+                   candidate = web_search_debug candidate;
+                   allowed = debug_list web_search_debug accepted;
+                   requirement_source = req.source;
+                 })
+        in
+        (match constrained_new initial validator with
+        | Ok constrained -> Ok { constrained; source = Some req.source }
+        | Error e -> Error e)
+  in
+  let* windows_sandbox_mode =
+    let windows = T.get "windows" req.raw in
+    let implementations =
+      match windows with
+      | Some (T.Table _ as w) ->
+          string_list_of (T.get "allowed_sandbox_implementations" w)
+      | _ -> None
+    in
+    let allow_mxc =
+      match windows with
+      | Some (T.Table _ as w) -> (
+          match T.get "allow_mxc" w with
+          | Some (T.Boolean b) -> Some b
+          | _ -> None)
+      | _ -> None
+    in
+    let* base =
+      match implementations with
+      | None -> Ok (allow_any_with_source None)
+      | Some [] ->
+          Error
+            (Empty_field
+               { field_name = "windows.allowed_sandbox_implementations" })
+      | Some implementations ->
+          let initial =
+            if List.mem "elevated" implementations then Some "elevated"
+            else Some "unelevated"
+          in
+          let validator = function
+            | Some "mxc" -> Ok ()
+            | Some ("elevated" | "unelevated" as mode)
+              when List.mem mode implementations ->
+                Ok ()
+            | candidate ->
+                Error
+                  (Invalid_value
+                     {
+                       field_name = "windows.sandbox";
+                       candidate =
+                         (match candidate with
+                         | None -> "None"
+                         | Some mode -> "Some(" ^ mode ^ ")");
+                       allowed =
+                         "["
+                         ^ String.concat ", " implementations
+                         ^ "]";
+                       requirement_source = req.source;
+                     })
+          in
+          (match constrained_new initial validator with
+          | Ok constrained ->
+              Ok { constrained; source = Some req.source }
+          | Error e -> Error e)
+    in
+    if allow_mxc = Some false then
+      match
+        constrained_add_validator base.constrained (function
+          | Some "mxc" ->
+              Error
+                (Invalid_value
+                   {
+                     field_name = "windows.sandbox";
+                     candidate = "Some(Mxc)";
+                     allowed = "windows.allow_mxc = false";
+                     requirement_source = req.source;
+                   })
+          | _ -> Ok ())
+      with
+      | Ok () -> Ok base
+      | Error e -> Error e
+    else Ok base
+  in
+  let* enforce_residency =
+    match req.enforce_residency with
+    | None -> Ok (allow_any_with_source None)
+    | Some residency ->
+        let required = Some residency in
+        let validator candidate =
+          if candidate = required then Ok ()
+          else
+            Error
+              (Invalid_value
+                 {
+                   field_name = "enforce_residency";
+                   candidate =
+                     (match candidate with
+                     | None -> "None"
+                     | Some r -> "Some(" ^ r ^ ")");
+                   allowed = "Some(" ^ residency ^ ")";
+                   requirement_source = req.source;
+                 })
+        in
+        (match constrained_new required validator with
+        | Ok constrained -> Ok { constrained; source = Some req.source }
+        | Error e -> Error e)
+  in
+  Ok
+    {
+      approval_policy;
+      approvals_reviewer;
+      sandbox_mode;
+      web_search_mode;
+      windows_sandbox_mode;
+      enforce_residency;
+      feature_requirements = req.feature_requirements;
+      source = req.source;
+    }
+
+(* apply_requirement_constrained_value: a configured value the
+   requirements disallow falls back to the constrained initial value
+   and records the upstream startup warning verbatim. *)
+let apply_constrained ~field_name ~show configured constrained_with_source
+    warnings =
+  match constrained_set constrained_with_source.constrained configured with
+  | Ok () -> (configured, warnings)
+  | Error err ->
+      let fallback = constrained_get constrained_with_source.constrained in
+      let message =
+        Printf.sprintf
+          "Configured value for `%s` is disallowed by requirements; \
+           falling back to required value %s. Details: %s"
+          field_name (show fallback) (constraint_error_to_string err)
+      in
+      (fallback, warnings @ [ message ])
+
+let set_table_key entries key value =
+  (key, value) :: List.filter (fun (k, _) -> k <> key) entries
+
+(* Full requirements application over the merged effective TOML:
+   apply_exact_to_config, feature pins, and constrained fallback for
+   approval_policy / approvals_reviewer / sandbox_mode / web_search.
+   Returns (effective, constrained, warnings) or the ConstraintError
+   that upstream try_into would raise. *)
+let apply_requirements_to_config req effective =
+  match constrained_requirements_of req with
+  | Error e -> Error e
+  | Ok constrained -> (
+      let effective = apply_exact_to_config req effective in
+      match effective with
+      | T.Table entries ->
+          let warnings = ref [] in
+          let entries = ref entries in
+          let apply_string_field field_name show of_string to_string
+              default cws =
+            let configured =
+              match List.assoc_opt field_name !entries with
+              | Some (T.String s) -> (
+                  match of_string s with Some v -> v | None -> default)
+              | _ -> default
+            in
+            let value, ws =
+              apply_constrained ~field_name ~show configured cws !warnings
+            in
+            warnings := ws;
+            entries :=
+              set_table_key !entries field_name (T.String (to_string value))
+          in
+          apply_string_field "approval_policy" approval_debug
+            approval_of_string Ty.ask_for_approval_to_string
+            Ty.default_ask_for_approval constrained.approval_policy;
+          apply_string_field "approvals_reviewer" reviewer_debug
+            Ty.approvals_reviewer_of_string reviewer_to_string Ty.User
+            constrained.approvals_reviewer;
+          apply_string_field "sandbox_mode"
+            (fun m ->
+              sandbox_requirement_debug (sandbox_mode_requirement_of_mode m))
+            Ty.sandbox_mode_of_string Ty.sandbox_mode_to_string Ty.Read_only
+            constrained.sandbox_mode;
+          apply_string_field "web_search" web_search_debug
+            Ty.web_search_mode_of_string Ty.web_search_mode_to_string
+            Ty.Cached constrained.web_search_mode;
+          (* feature_requirements pins override [features] *)
+          if constrained.feature_requirements <> [] then (
+            let features =
+              match List.assoc_opt "features" !entries with
+              | Some (T.Table fields) -> fields
+              | _ -> []
+            in
+            let features =
+              List.fold_left
+                (fun features (key, enabled) ->
+                  match List.assoc_opt key features with
+                  | Some (T.Table sub) ->
+                      let toggle =
+                        Codex_config_fields.feature_toggle_field key
+                      in
+                      set_table_key features key
+                        (T.Table
+                           (set_table_key sub toggle (T.Boolean enabled)))
+                  | _ -> set_table_key features key (T.Boolean enabled))
+                features constrained.feature_requirements
+            in
+            entries := set_table_key !entries "features" (T.Table features));
+          (* otel exact fields (apply_otel_requirements) *)
+          (match T.get "otel" req.raw with
+          | Some (T.Table otel_fields) ->
+              let otel_exact =
+                [
+                  "headers_helper";
+                  "headers_helper_refresh_interval_ms";
+                  "tool_result";
+                  "log_sse_deltas";
+                  "log_user_prompt";
+                  "log_agent_responses";
+                  "log_guardian_assessments";
+                  "environment";
+                  "exporter";
+                  "trace_exporter";
+                  "metrics_exporter";
+                ]
+              in
+              let existing =
+                match List.assoc_opt "otel" !entries with
+                | Some (T.Table fields) -> fields
+                | _ -> []
+              in
+              let merged =
+                List.fold_left
+                  (fun acc field ->
+                    match List.assoc_opt field otel_fields with
+                    | Some v -> set_table_key acc field v
+                    | None -> acc)
+                  existing otel_exact
+              in
+              if merged <> [] then
+                entries := set_table_key !entries "otel" (T.Table merged)
+          | _ -> ());
+          Ok (T.Table !entries, constrained, !warnings)
+      | other -> Ok (other, constrained, []))
+
+(* exact_requirement_for_config_path (managed-field overlap check) *)
+let config_paths_overlap a b =
+  let rec is_prefix x y =
+    match (x, y) with
+    | [], _ -> true
+    | _ :: _, [] -> false
+    | x :: xs, y :: ys -> x = y && is_prefix xs ys
+  in
+  is_prefix a b || is_prefix b a
+
+let exact_requirement_for_config_path req segments =
+  let has field = T.get field req.raw <> None in
+  let otel_has field =
+    match T.get "otel" req.raw with
+    | Some (T.Table _ as otel) -> T.get field otel <> None
+    | _ -> false
+  in
+  let managed =
+    [
+      (has "model_provider", [ "model_provider" ], "model_provider");
+      (has "sqlite_home", [ "sqlite_home" ], "sqlite_home");
+      (has "log_dir", [ "log_dir" ], "log_dir");
+      (has "model_catalog_json", [ "model_catalog_json" ], "model_catalog_json");
+      ( has "check_for_update_on_startup",
+        [ "check_for_update_on_startup" ],
+        "check_for_update_on_startup" );
+      (has "allow_login_shell", [ "allow_login_shell" ], "allow_login_shell");
+      ( (match T.get "feedback" req.raw with
+        | Some (T.Table _ as fb) -> T.get "enabled" fb <> None
+        | _ -> false),
+        [ "feedback"; "enabled" ],
+        "feedback.enabled" );
+      ( has "cli_auth_credentials_store",
+        [ "cli_auth_credentials_store" ],
+        "cli_auth_credentials_store" );
+      (has "chatgpt_base_url", [ "chatgpt_base_url" ], "chatgpt_base_url");
+    ]
+    @ List.map
+        (fun field -> (otel_has field, [ "otel"; field ], "otel." ^ field))
+        [
+          "tool_result";
+          "headers_helper";
+          "headers_helper_refresh_interval_ms";
+          "log_user_prompt";
+          "log_sse_deltas";
+          "log_agent_responses";
+          "log_guardian_assessments";
+          "environment";
+          "exporter";
+          "trace_exporter";
+          "metrics_exporter";
+        ]
+  in
+  if
+    has "allowed_model_providers"
+    && (config_paths_overlap segments [ "model_providers" ]
+       || config_paths_overlap segments [ "openai_base_url" ])
+  then Some "allowed_model_providers"
+  else
+    List.find_map
+      (fun (is_managed, path, field) ->
+        if is_managed && config_paths_overlap segments path then Some field
+        else None)
+      managed
+
+(* into_toml normalization: sourced wrappers drop, feature_requirements
+   alias canonicalizes to [features] only when it arrived under that
+   name, permissions.network dual-publishes to top-level [network],
+   gateway drops.  Raw table retained otherwise (lossless). *)
+let requirements_into_toml req =
+  match req.raw with
+  | T.Table entries ->
+      let entries =
+        List.filter (fun (k, _) -> k <> "gateway") entries
+      in
+      let entries =
+        match List.assoc_opt "permissions" entries with
+        | Some (T.Table perm_fields) -> (
+            match List.assoc_opt "network" perm_fields with
+            | Some network when not (List.mem_assoc "network" entries) ->
+                entries @ [ ("network", network) ]
+            | _ -> entries)
+        | _ -> entries
+      in
+      T.Table entries
+  | other -> other
+
+(* legacy_requirements_to_toml_value (loader/mod.rs): legacy
+   managed_config.toml approval/reviewer/sandbox become allowlists,
+   auto_review also allows user, sandbox always also allows read-only. *)
+let legacy_requirements_value legacy =
+  let entries = ref [] in
+  (match T.get "approval_policy" legacy with
+  | Some (T.String _ as v) ->
+      entries := ("allowed_approval_policies", T.Array [ v ]) :: !entries
+  | Some (T.Table _) ->
+      entries :=
+        ("allowed_approval_policies", T.Array [ T.String "granular" ])
+        :: !entries
+  | _ -> ());
+  (match T.get "approvals_reviewer" legacy with
+  | Some (T.String reviewer) ->
+      let allowed =
+        if reviewer = "auto_review" || reviewer = "guardian_subagent" then
+          [ T.String "auto_review"; T.String "user" ]
+        else [ T.String reviewer ]
+      in
+      entries := ("allowed_approvals_reviewers", T.Array allowed) :: !entries
+  | _ -> ());
+  (match T.get "sandbox_mode" legacy with
+  | Some (T.String mode) ->
+      let allowed =
+        if mode = "read-only" then [ T.String "read-only" ]
+        else [ T.String "read-only"; T.String mode ]
+      in
+      entries := ("allowed_sandbox_modes", T.Array allowed) :: !entries
+  | _ -> ());
+  T.Table (List.rev !entries)

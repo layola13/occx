@@ -1,0 +1,4 @@
+# keep me
+model = "old" # trailing
+[notice]
+hide_full_access_warning = false

@@ -160,16 +160,52 @@ codex_config_test.ml (89 checks).
 | model-provider-info/src/model_provider_info_tests.rs | 1129 | test | Codex_config_model_provider |
 | model-provider-info/src/oauth_session.rs | 42 | src | Codex_config_model_provider |
 
+## Vertical depth pass (2026-12-23, T1 config)
+
+Transcribed/wired this pass (code-first, verification deferred per
+user instruction; build sanity only):
+
+- Config write-back full: core/src/config/edit.rs ConfigEdit (all 19
+  variants) + ConfigEditsBuilder + constructors (syntax_theme, tui_pet,
+  session_picker, status_line, terminal_title, keymap,
+  model_availability_nux) + edit/document_helpers.rs (MCP server table
+  serialization, inline merge) + edit/bedrock.rs, in
+  codex_toml_edit.ml. Comment-preserving engine: multiline value spans,
+  inline-table in-place splicing (sibling decor preserved), scalar /
+  structured-feature-bool ancestor conversion, [[skills.config]] and
+  [[tool_suggest.disabled_tools]] array-of-tables, project-trust
+  inline-table migration, full symlink-chain write-path resolution
+  with cycle detection, empty/no-mutation edits never create/write.
+- Requirements effective path: loader reads system
+  /etc/codex/requirements.toml + caller bundle layers + legacy
+  /etc/codex/managed_config.toml (legacy allowlist conversion),
+  composes, then apply_exact_to_config + feature pins + otel exact +
+  constrained fallback (approval/reviewer/sandbox/web-search) with
+  upstream startup-warning wording really change the loader effective
+  config; load_result carries requirements + constrained values.
+  try_into construction (empty allowlist, must-include-read-only,
+  web-search initial preference, windows prefer-elevated + allow_mxc,
+  enforce_residency), exact_requirement_for_config_path, into_toml
+  normalization in codex_config_requirements.ml.
+- Diagnostics span lookup path-aware (section/dotted/inline/quoted),
+  mirroring span_for_toml_key_path.
+- normalize_host transcribed from network-proxy domain_matcher.
+- Golden fixtures (class b) in test/fixtures/: valid, invalid,
+  layering, trust, strict, requirements, writeback before/after.
+  Expected files follow upstream source wording; differential
+  verification deferred (no-network/no-debug window).
+
+STUBs eliminated this pass: toml_edit multiline/inline/symlink,
+requirements into_toml/try_into, diagnostics span, merge
+normalize_host (4 registered groups).
+
 ## Remaining STUBs (registered in module headers)
 
-- cloud transport/login/HMAC cache signing: cloud-config/src/{service,bundle_loader,config_server,discovery,cache,chatgpt,backend}.rs (provider+auth wiring)
-- diagnostics span lookup exactness: config/src/diagnostics.rs span_for_config_path (textual approximation)
-- merge normalize_host IDNA: network-proxy crate
+- cloud transport/login/HMAC cache signing: cloud-config/src/{service,bundle_loader,config_server,discovery,cache,chatgpt,backend}.rs (provider+auth wiring; login flows not to be tested in transcription window)
 - gateway_oauth full cross-field validate + endpoint URL validation: model-provider-info/src/gateway_oauth.rs, http-client
-- requirements into_toml normalization of nested tables: config/src/config_requirements.rs (raw table retained)
 - schema doc descriptions / untagged anyOf: config/src/schema.rs schemars output
 - macOS MDM / Windows namespace / codex_home_symlink: platform-gated, inert on Linux
 - remote thread config gRPC: config/src/thread_config/remote.rs
-- toml_edit multiline-value + inline-table decor byte fidelity: toml_edit crate via plugin_edit.rs/marketplace_edit.rs
 - MCP regex matcher syntax: regex_lite vs OCaml Str (config/src/mcp_requirements.rs)
-
+- network requirements header injections / credential file rules: raw [network] table retained (network track)
+- replaced-table decor recursion in toml_edit preserve_decor: trailing comment only

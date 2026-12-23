@@ -9,10 +9,10 @@
      ("unknown configuration field `a.b`";
       "Codex is ignoring N unrecognized configuration setting(s)...")
 
-   STUB: span lookup for a config path inside the source text
-   (diagnostics.rs span_for_config_path, built on toml_edit spans) is
-   approximated by a textual search for the last path segment's key;
-   exact spans need the comment-preserving document model (OCCX-023). *)
+   Depth pass: span lookup is path-aware (section headers, dotted
+   keys, inline tables, quoted keys), mirroring diagnostics.rs
+   span_for_toml_key_path: the last segment's key span wins, falling
+   back to the table header span. *)
 
 module T = Codex_toml
 module F = Codex_config_fields
@@ -210,35 +210,184 @@ let unknown_field_paths value =
       top @ features @ profile_paths @ nested
   | _ -> []
 
-(* STUB span lookup: find "key" textually (see header). *)
+(* span_for_toml_key_path: locate the key span for [path] in the
+   source text.  Walks section headers ([a.b]), dotted assignments
+   (a.b = v) and inline tables (a = { b = v }); quoted key segments
+   match their decoded form. *)
 let range_for_key_path contents path =
-  match List.rev path with
-  | [] -> default_range
-  | key :: _ -> (
-      let lines = String.split_on_char '\n' contents in
-      let rec search line_no = function
-        | [] -> default_range
-        | line :: rest ->
-            let trimmed = String.trim line in
-            let hit =
-              let n = String.length key in
-              String.length trimmed >= n
-              && String.sub trimmed 0 n = key
-              && (String.length trimmed = n
-                  || trimmed.[n] = ' ' || trimmed.[n] = '='
-                  || trimmed.[n] = '.')
-            in
-            if hit then
-              let column =
-                match String.index_opt line key.[0] with
-                | Some i -> i + 1
-                | None -> 1
+  let lines = String.split_on_char '\n' contents in
+  let split_dotted text =
+    (* split on dots outside quotes *)
+    let n = String.length text in
+    let rec go i in_str start acc =
+      if i >= n then List.rev (String.sub text start (n - start) :: acc)
+      else
+        match text.[i] with
+        | '"' -> go (i + 1) (not in_str) start acc
+        | '.' when not in_str ->
+            go (i + 1) in_str (i + 1) (String.sub text start (i - start) :: acc)
+        | _ -> go (i + 1) in_str start acc
+    in
+    List.map String.trim (go 0 false 0 [])
+  in
+  let unquote text =
+    let t = String.trim text in
+    let n = String.length t in
+    if n >= 2 && (t.[0] = '"' || t.[0] = '\'') && t.[n - 1] = t.[0] then
+      String.sub t 1 (n - 2)
+    else t
+  in
+  let make_range line_no column length =
+    {
+      start = { line = line_no; column };
+      end_ = { line = line_no; column = column + max 0 (length - 1) };
+    }
+  in
+  let rec search line_no current_section = function
+    | [] -> None
+    | line :: rest ->
+        let trimmed = String.trim line in
+        let indent = String.length line - String.length trimmed in
+        if trimmed = "" || trimmed.[0] = '#' then
+          search (line_no + 1) current_section rest
+        else if trimmed.[0] = '[' then
+          let is_aot =
+            String.length trimmed > 1 && trimmed.[1] = '['
+          in
+          let close = String.index_opt trimmed ']' in
+          (match close with
+          | None -> search (line_no + 1) current_section rest
+          | Some close ->
+              let inner =
+                String.sub trimmed (if is_aot then 2 else 1)
+                  (close - if is_aot then 3 else 1)
               in
-              let p = { line = line_no; column } in
-              { start = p; end_ = { p with column = column + String.length key - 1 } }
-            else search (line_no + 1) rest
-      in
-      search 1 lines)
+              let section =
+                List.map unquote (split_dotted inner)
+              in
+              if section = path then
+                Some
+                  (make_range line_no (indent + 1)
+                     (String.length trimmed))
+              else search (line_no + 1) section rest)
+        else
+          (* assignment: key.path = value *)
+          let eq =
+            let n = String.length line in
+            let rec find i in_str =
+              if i >= n then None
+              else
+                match line.[i] with
+                | '"' -> find (i + 1) (not in_str)
+                | '=' when not in_str -> Some i
+                | '#' when not in_str -> None
+                | _ -> find (i + 1) in_str
+            in
+            find 0 false
+          in
+          (match eq with
+          | None -> search (line_no + 1) current_section rest
+          | Some eq ->
+              let key_text = String.sub line 0 eq in
+              let key_path =
+                current_section
+                @ List.map unquote (split_dotted key_text)
+              in
+              if key_path = path then
+                let column =
+                  match
+                    List.rev (split_dotted key_text)
+                  with
+                  | last :: _ -> (
+                      let rec find_last i =
+                        if
+                          i + String.length last <= eq
+                          && String.sub line i (String.length last) = last
+                        then
+                          match find_last (i + 1) with
+                          | Some j -> Some j
+                          | None -> Some i
+                        else if i < eq then find_last (i + 1)
+                        else None
+                      in
+                      match find_last 0 with
+                      | Some i -> i + 1
+                      | None -> indent + 1)
+                  | [] -> indent + 1
+                in
+                Some
+                  (make_range line_no column
+                     (String.length
+                        (match List.rev path with
+                        | k :: _ -> k
+                        | [] -> "")))
+              else if
+                (* inline table ancestor: a = { b = { c = 1 } } *)
+                let rec is_prefix a b =
+                  match (a, b) with
+                  | [], _ -> true
+                  | _ :: _, [] -> false
+                  | x :: xs, y :: ys -> x = y && is_prefix xs ys
+                in
+                is_prefix key_path path && key_path <> path
+              then
+                let rel =
+                  let rec drop n l =
+                    if n = 0 then l
+                    else
+                      match l with
+                      | [] -> []
+                      | _ :: xs -> drop (n - 1) xs
+                  in
+                  drop (List.length key_path) path
+                in
+                let value_text =
+                  String.sub line (eq + 1) (String.length line - eq - 1)
+                in
+                let rec find_inline text = function
+                  | [] -> None
+                  | [ key ] ->
+                      let needle = key in
+                      let rec scan i =
+                        if i + String.length needle > String.length text
+                        then None
+                        else if
+                          String.sub text i (String.length needle) = needle
+                        then Some i
+                        else scan (i + 1)
+                      in
+                      scan 0
+                  | key :: rest -> (
+                      let rec scan i =
+                        if i + String.length key > String.length text then
+                          None
+                        else if String.sub text i (String.length key) = key
+                        then
+                          match
+                            find_inline
+                              (String.sub text (i + String.length key)
+                                 (String.length text - i
+                                - String.length key))
+                              rest
+                          with
+                          | Some j -> Some (i + String.length key + j)
+                          | None -> scan (i + 1)
+                        else scan (i + 1)
+                      in
+                      scan 0)
+                in
+                (match find_inline value_text rel with
+                | Some offset ->
+                    Some
+                      (make_range line_no (eq + 2 + offset)
+                         (String.length
+                            (match List.rev rel with
+                            | k :: _ -> k
+                            | [] -> "")))
+                | None -> search (line_no + 1) current_section rest)
+              else search (line_no + 1) current_section rest)
+  in
+  match search 1 [] lines with Some range -> range | None -> default_range
 
 let unknown_field_error ~path ~contents value =
   match unknown_field_paths value with

@@ -8,10 +8,10 @@
   codex_config_merge
   codex_config_layer
   codex_config_diagnostics
+  codex_config_requirements
   codex_config_loader
   codex_toml_edit
   codex_config_model_provider
-  codex_config_requirements
   codex_config_cloud
   codex_config_mcp
   codex_config_permissions

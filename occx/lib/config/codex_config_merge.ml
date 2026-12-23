@@ -17,7 +17,7 @@
    shell-environment filter keys, network domain key normalization, and
    the credentials env-source de-duplication for structured features.
 
-   STUB: normalize_host (codex-rs/network-proxy) is approximated by ASCII
+   normalize_host transcribed from network-proxy domain_matcher.
    lowercasing + trailing-dot stripping; full IDNA/punycode normalization
    belongs to the network-proxy transcription. *)
 
@@ -170,11 +170,80 @@ let is_network_domains_path = function
       true
   | _ -> false
 
-(* STUB: see header (network-proxy normalize_host). *)
-let normalize_host pattern =
-  let s = String.lowercase_ascii (String.trim pattern) in
-  let n = String.length s in
-  if n > 1 && s.[n - 1] = '.' then String.sub s 0 (n - 1) else s
+(* normalize_host / normalize_dns_host_or_ip_literal /
+   normalize_ip_literal (network-proxy/src/domain_matcher.rs),
+   transcribed: bracketed IPv6, single-colon port strip, trailing
+   dots, scoped IP literals (%25 / %).  No IDNA upstream either. *)
+let is_ip_literal host =
+  let is_ipv4 =
+    match String.split_on_char '.' host with
+    | [ a; b; c; d ] ->
+        List.for_all
+          (fun part ->
+            part <> ""
+            && String.for_all (fun ch -> ch >= '0' && ch <= '9') part
+            && (match int_of_string_opt part with
+               | Some n -> n <= 255
+               | None -> false))
+          [ a; b; c; d ]
+    | _ -> false
+  in
+  let is_ipv6 =
+    String.contains host ':'
+    && String.for_all
+         (fun ch ->
+           (ch >= '0' && ch <= '9')
+           || (ch >= 'a' && ch <= 'f')
+           || ch = ':' || ch = '.')
+         host
+  in
+  is_ipv4 || is_ipv6
+
+let normalize_ip_literal host =
+  if is_ip_literal host then Some host
+  else
+    List.find_map
+      (fun delimiter ->
+        let n = String.length host and m = String.length delimiter in
+        let rec find i =
+          if i + m > n then None
+          else if String.sub host i m = delimiter then Some i
+          else find (i + 1)
+        in
+        match find 0 with
+        | Some i ->
+            let ip = String.sub host 0 i in
+            let scope = String.sub host (i + m) (n - i - m) in
+            if is_ip_literal ip then Some (ip ^ "%" ^ scope) else None
+        | None -> None)
+      [ "%25"; "%" ]
+
+let normalize_dns_host_or_ip_literal host =
+  let host = String.lowercase_ascii host in
+  let rec strip_dots s =
+    let n = String.length s in
+    if n > 0 && s.[n - 1] = '.' then strip_dots (String.sub s 0 (n - 1))
+    else s
+  in
+  let host = strip_dots host in
+  match normalize_ip_literal host with Some ip -> ip | None -> host
+
+let normalize_host host =
+  let host = String.trim host in
+  let n = String.length host in
+  if n > 0 && host.[0] = '[' then
+    match String.index_opt host ']' with
+    | Some close ->
+        normalize_dns_host_or_ip_literal (String.sub host 1 (close - 1))
+    | None -> normalize_dns_host_or_ip_literal host
+  else
+    let colons =
+      String.fold_left (fun acc c -> if c = ':' then acc + 1 else acc) 0 host
+    in
+    if colons = 1 then
+      let before = String.sub host 0 (String.index host ':') in
+      normalize_dns_host_or_ip_literal before
+    else normalize_dns_host_or_ip_literal host
 
 let normalize_keys normalize entries =
   List.fold_left

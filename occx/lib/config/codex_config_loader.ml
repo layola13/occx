@@ -18,6 +18,11 @@
    - Project layer gating: loader/mod.rs (project .codex/config.toml
      layers are loaded but disabled when the directory is untrusted;
      PROJECT_LOCAL_CONFIG_DENYLIST stripping in Codex_config_layer).
+   - Requirements wiring (depth pass): load_requirements_from_sources
+     order (system requirements.toml -> bundle layers -> legacy
+     managed_config.toml -> MDM), compose_requirements, then
+     apply_exact_to_config + constrained fallback over the effective
+     config, so requirements really change the loader result.
    - Environment: upstream config values do not come from environment
      variables (CODEX_HOME only locates the user layer; provider env_key
      etc. are read at use sites).  [env_overrides] below therefore only
@@ -29,6 +34,7 @@
 module T = Codex_toml
 module L = Codex_config_layer
 module D = Codex_config_diagnostics
+module Req = Codex_config_requirements
 
 let system_config_toml_file_unix = "/etc/codex/config.toml"
 let config_profile_v2_suffix = ".config.toml"
@@ -73,6 +79,16 @@ type load_options = {
   project_trust : Codex_config_types.trust_level option;
   system_config_path : string;
   packaged_defaults_path : string option;
+  (* requirements (loader/managed_requirements.rs): system
+     requirements.toml + legacy managed_config.toml + caller-supplied
+     bundle layers compose lowest-to-highest; ignore flags mirror
+     LoaderOverrides. *)
+  system_requirements_path : string;
+  legacy_managed_config_path : string;
+  ignore_managed_requirements : bool;
+  ignore_login_requirements : bool;
+  extra_requirements_layers : Req.requirements_layer_entry list;
+  hostname : string option;
 }
 
 let default_options ~codex_home =
@@ -88,6 +104,12 @@ let default_options ~codex_home =
     project_trust = None;
     system_config_path = system_config_toml_file_unix;
     packaged_defaults_path = None;
+    system_requirements_path = "/etc/codex/requirements.toml";
+    legacy_managed_config_path = "/etc/codex/managed_config.toml";
+    ignore_managed_requirements = false;
+    ignore_login_requirements = false;
+    extra_requirements_layers = [];
+    hostname = None;
   }
 
 type load_result = {
@@ -95,6 +117,8 @@ type load_result = {
   effective : T.value;
   config : Codex_config_types.config_toml;
   warnings : string list;
+  requirements : Req.requirements_toml option;
+  constrained : Req.constrained_requirements option;
 }
 
 let read_file path =
@@ -309,12 +333,100 @@ let load options =
     add
       (L.make_layer L.Session_flags
          (Codex_config_merge.build_cli_overrides_layer session));
-  (* Legacy managed_config.toml reinterpretation and requirements
-     composition live in Codex_config_requirements.compose_requirements;
-     the loader result carries config layers, requirements are composed
-     by the caller from system/cloud/legacy sources. *)
+  (* Requirements: system requirements.toml (lowest), caller bundle
+     layers, legacy managed_config.toml reinterpretation (highest of
+     the local sources; MDM is macOS-only) compose via
+     compose_requirements, then constrain the effective config. *)
+  let* requirements =
+    if options.ignore_managed_requirements then Ok None
+    else
+      let read_opt path =
+        match read_file path with
+        | Ok contents -> Ok contents
+        | Error e -> Error e
+      in
+      let* system_layer =
+        match read_opt options.system_requirements_path with
+        | Ok (Some contents) ->
+            Ok
+              [
+                {
+                  Req.source =
+                    Req.System_requirements_toml
+                      { file = options.system_requirements_path };
+                  contents;
+                  base_dir =
+                    Some (Filename.dirname options.system_requirements_path);
+                };
+              ]
+        | Ok None -> Ok []
+        | Error e -> Error e
+      in
+      let* legacy_layer =
+        match read_opt options.legacy_managed_config_path with
+        | Ok (Some contents) -> (
+            match T.parse contents with
+            | Error e ->
+                Error
+                  (Printf.sprintf
+                     "Failed to parse config requirements as TOML: %s"
+                     e.message)
+            | Ok legacy ->
+                let value = Req.legacy_requirements_value legacy in
+                Ok
+                  [
+                    {
+                      Req.source =
+                        Req.Legacy_managed_config_toml_from_file
+                          { file = options.legacy_managed_config_path };
+                      contents = T.to_string value;
+                      base_dir =
+                        Some
+                          (Filename.dirname
+                             options.legacy_managed_config_path);
+                    };
+                  ])
+        | Ok None -> Ok []
+        | Error e -> Error e
+      in
+      let layers =
+        system_layer @ options.extra_requirements_layers @ legacy_layer
+      in
+      (match
+         Req.compose_requirements ~hostname:options.hostname layers
+       with
+      | Ok req -> Ok req
+      | Error e -> Error (Req.composition_error_to_string e))
+  in
+  let requirements =
+    match (requirements, options.ignore_login_requirements) with
+    | Some req, true ->
+        (* ignore_login_requirements clears the login allowlists *)
+        let raw =
+          match req.Req.raw with
+          | T.Table entries ->
+              T.Table
+                (List.filter
+                   (fun (k, _) ->
+                     k <> "allowed_login_methods"
+                     && k <> "allowed_chatgpt_workspaces")
+                   entries)
+          | other -> other
+        in
+        Some { req with Req.raw }
+    | req, _ -> req
+  in
   let layers = L.sort_layers !layers in
   let effective = L.effective_config layers in
+  let* effective, constrained, requirement_warnings =
+    match requirements with
+    | None -> Ok (effective, None, [])
+    | Some req -> (
+        match Req.apply_requirements_to_config req effective with
+        | Ok (effective, constrained, warnings) ->
+            Ok (effective, Some constrained, warnings)
+        | Error e -> Error (Req.constraint_error_to_string e))
+  in
   (* strict-config unknown-field check, per file layer *)
   let* () =
     if not options.strict_config then Ok ()
@@ -349,9 +461,10 @@ let load options =
               (D.unknown_field_paths layer.config))
         layers
     in
-    match D.ignored_config_warning fields with
+    (match D.ignored_config_warning fields with
     | Some w -> [ w ]
-    | None -> []
+    | None -> [])
+    @ requirement_warnings
   in
   match Codex_config_types.decode effective with
   | Error e ->
@@ -362,4 +475,5 @@ let load options =
   | Ok config -> (
       match validate_client_config config with
       | Error e -> Error e
-      | Ok () -> Ok { layers; effective; config; warnings })
+      | Ok () ->
+          Ok { layers; effective; config; warnings; requirements; constrained })

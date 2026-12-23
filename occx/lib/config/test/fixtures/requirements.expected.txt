@@ -1,0 +1,6 @@
+approval_policy = "on-request"
+sandbox_mode = "read-only"
+model_provider = "openai"
+features.unified_exec = true
+warning: Configured value for `approval_policy` is disallowed by requirements; falling back to required value OnRequest.
+warning: Configured value for `sandbox_mode` is disallowed by requirements; falling back to required value ReadOnly.
