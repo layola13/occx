@@ -1631,3 +1631,111 @@ domain_to_ascii, connect mini/notty/permission effects),
 daemon lifecycle + app-server session bodies (other
 tracks' surfaces; tui presentation pinned here), selftest
 run, login/dialogue flows -- deferred by instruction.
+
+## Live-body / precision round 14 (2026-12-23 night, T7 continuation 14)
+
+Transcription only per user hard rule (until 2026-12-24
+07:36 CST: no online/network testing, no login/dialogue
+testing, no debugging, no pty capture). Only
+`occx/lib/tui/` touched; no git commit/push by this round.
+Build sanity: `TMPDIR=~/.cache/occx-tui-r14-tmp dune build
+-j 2 --build-dir ~/.cache/occx-tui-r14 occx/lib/tui` passes
+clean (one syntax fix: list-concat bracket in
+codex_clipboard_editor run_editor_plan). No tests run.
+Inventory unchanged (936 surface / 593 test / 0 stub);
+this round transcribes the live Tui object body, clipboard
+routing + external editor, /diff command semantics, and
+clock/color/goal/token precision corners, each with
+registered deciding goldens (not run).
+
+Result: 4 new modules, 2,513 lines; lib/tui now 103 .ml
+files, 73,205 lines. New-file cap review: tui_live 967,
+clipboard_editor 684, git_diff_live 403, precision14 459
+-- all <= 2000. Stock over-cap files untouched.
+
+New modules (task area -> semantics):
+- codex_tui_live (967): live本体. tui.rs as value state
+  machine: set_modes order, restore_common first-error
+  precedence + KeepScreen release-input branch + drain/
+  keep-raw variants, restore_after_exit broker/panicking
+  raw-mode choice, init gates/probe defaults (cursor
+  origin, enhanced/prefer-inline/kitty), Tui::new
+  defaults, owned-screen prepare/set/error re-record,
+  mouse capture retention + refresh policy, shortcut-
+  guide modifier latch (partial enable records), notify
+  gate + backend-drop on error, pending-history batch
+  merge/finalized, deferred clear slot (ThreadSwitch
+  wins over Replay, empty replay still clears), flush
+  viewport-preservation + image-clear + dequeue-before-
+  insert, enter/leave alt screen step order (flush
+  before disabled check, partial-entry flag re-read,
+  sixel forget), pending-viewport cursor heuristic,
+  resize-reflow viewport update (no grow-scroll on
+  shrink), draw vs draw_with_resize_reflow step order,
+  suspend cursor-y, pet draw shortcuts (ambient default
+  no-op, clear unwrapped), HUD dismissal coverage,
+  panic recovery, input discard (transition TimedOut
+  stays paused), with_restored/run_with_paused_input
+  handoff protocol incl. KeepScreen visible-frame
+  repaint and Picker tail discard. 6 goldens.
+- codex_clipboard_editor (684): clipboard_copy routing
+  decision-for-decision (empty error, PreferTerminal
+  early return + large-copy native, WSL Windows-first,
+  native-before-forward SelectionClear order, Fallback
+  skip, combined error wording, lease store), OSC 52
+  construction (100_000 cap pre-encode, base64, tmux
+  escaped DCS, screen 252-byte chunked DCS, /dev/tty
+  fallback), paste search/path normalization (quote
+  strip vs original shlex, unmatched-quote spelling,
+  Windows/UNC bypass, WSL mountinfo default-mount rule
+  with .. escape rejection, wslpath deadline/output
+  shape), image format inference, external editor
+  (VISUAL>EDITOR, empty VISUAL no fallthrough, editor-
+  directory writable/symlink rejection walk with
+  writable-error precedence, run_editor candidate homes
+  + .md tempfile + status wording). 7 goldens + corners.
+- codex_git_diff_live (403): get_git_diff.rs. argv/env
+  pinning (GIT_NO_LAZY_FETCH, GIT_ALLOW_PROTOCOL="",
+  root_args splice at index 1, 30s timeout, cap off),
+  profile resolution (custom checked once, ':' builtin
+  unchecked), worktree probe (profile diagnostic
+  preservation, root/git-dir field rules, -C pinning),
+  filter-driver override discovery (NUL keys, sort/dedup,
+  clean/process/required triple via GIT_CONFIG env),
+  capture exit-code classes (diff 1 ok, stdout strict),
+  collection order + staged/untracked warning wording,
+  format_diff headers. 6 goldens.
+- codex_precision14 (459): 精度边角 + crate goldens.
+  clock_format (LC_ALL>LC_TIME>LANG non-empty, C-locale
+  24h, parse_strftime flags/modifiers/neutral set/%X
+  unknown, native pattern quoting/';' stop/symbol sets),
+  color (luma >128 strict, blend truncation, CIE76
+  Lab constants), goal elapsed/labels/summary,
+  format_tokens_compact (999_500 promotion, decimal
+  tiers, zero stripping), token_usage (12_000 baseline
+  percent rounding, blended/non-cached clamps, Display
+  suffix gates). Boundary predicates + 5 goldens
+  (glibc T_FMT, musl unknown, f32 perceptual, half-even
+  compact, percent half).
+
+ococ reuse (header-named, no dune dep per CONTRACT
+section 6): mini/mini_live live loop + scrollback/footer,
+tui_notty paint/events/OSC, tui_input editor/paste,
+tui_dialog picker, permission.ml hybrid Once/Always/
+Reject popup, tui_message diff kernel, tui_util width
+engine under Codex_buffer_depth. ococ has no alt-screen
+ownership, clipboard routing, editor-directory policy,
+/diff surface, or these exact thresholds; all new-written
+codex surface. Estimate: 0 lines moved this round.
+
+Remaining long tail (depth, not stub-registered):
+actual captures behind every deciding case (oracle pty
+frames for handoff/enter-alt/sixel, GNU-screen OSC 52,
+glibc/musl locale data, f32 colour pairs -- all
+post-hard-rule; inputs, expectations and classifiers
+registered), integrator root edits (aliases/stage for
+round-14 modules, connect mini/notty/clipboard/editor
+effects), arboard/Wayland/X11 backend bodies and
+clipboard worker/primary submodules at execution level,
+fsmonitor probe policy (git-utils track), selftest run,
+login/dialogue flows -- deferred by instruction.

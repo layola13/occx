@@ -99,7 +99,11 @@
   codex_daemon_present
   codex_remote_control
   codex_backend_banner
-  codex_precision13))
+  codex_precision13
+  codex_tui_live
+  codex_clipboard_editor
+  codex_git_diff_live
+  codex_precision14))
 
 (executable
  (name codex_tui_selftest)
