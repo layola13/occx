@@ -589,16 +589,13 @@ let group_dynamic_tools_by_namespace specs =
 type environment_config = { raw : J.t }
 let environment_has_full_access j = J.bool_or j "full_access" false
 
-(* exec_output.rs bytes_to_string_smart: lossy UTF-8 *)
-let bytes_to_string_smart s =
-  let buf = Buffer.create (String.length s) in
-  String.iter
-    (fun c ->
-      let code = Char.code c in
-      if code < 0x80 || code >= 0xC0 then Buffer.add_char buf c
-      else Buffer.add_string buf "\xef\xbf\xbd")
-    s;
-  Buffer.contents buf
+(* exec_output.rs bytes_to_string_smart: valid UTF-8 passes
+   through; upstream then runs chardetng + encoding_rs
+   detection for legacy code pages before lossy UTF-8.
+   The detector/decoder tables are not transcribed
+   (registered fix round 3); the fallback is exact
+   String::from_utf8_lossy. *)
+let bytes_to_string_smart s = J.utf8_lossy s
 
 (* error.rs / codex_error_info.rs classification kinds *)
 type codex_error_kind =

@@ -73,6 +73,78 @@ let rust_trim_end s =
 
 let rust_trim s = rust_trim_end (rust_trim_start s)
 
+(* Rust String::from_utf8_lossy: valid UTF-8 passes through;
+   each invalid sequence is replaced by one U+FFFD per
+   maximal subpart (Unicode substitution policy): a
+   truncated-but-otherwise-valid prefix collapses to a
+   single replacement, a byte that cannot start/continue a
+   sequence is replaced alone. Second-byte ranges reject
+   overlong forms (C0/C1, E0 80-9F, F0 80-8F), surrogates
+   (ED A0-BF) and values above U+10FFFF (F4 90-BF, F5-FF).
+   Fix round 3: replaces the per-byte/pass-through models
+   in path_uri, event mapping and exec_output. *)
+let utf8_lossy bytes =
+  let n = String.length bytes in
+  let byte i = if i < n then Char.code bytes.[i] else -1 in
+  let cont i = byte i >= 0x80 && byte i <= 0xBF in
+  let buf = Buffer.create n in
+  let replacement = "\xEF\xBF\xBD" in
+  let rec go i =
+    if i < n then begin
+      let b0 = byte i in
+      if b0 < 0x80 then begin
+        Buffer.add_char buf bytes.[i];
+        go (i + 1)
+      end
+      else
+        (* (sequence length, second-byte lo, second-byte hi) *)
+        let shape =
+          if b0 >= 0xC2 && b0 <= 0xDF then Some (2, 0x80, 0xBF)
+          else if b0 = 0xE0 then Some (3, 0xA0, 0xBF)
+          else if b0 >= 0xE1 && b0 <= 0xEC then Some (3, 0x80, 0xBF)
+          else if b0 = 0xED then Some (3, 0x80, 0x9F)
+          else if b0 = 0xEE || b0 = 0xEF then Some (3, 0x80, 0xBF)
+          else if b0 = 0xF0 then Some (4, 0x90, 0xBF)
+          else if b0 >= 0xF1 && b0 <= 0xF3 then Some (4, 0x80, 0xBF)
+          else if b0 = 0xF4 then Some (4, 0x80, 0x8F)
+          else None
+        in
+        match shape with
+        | None ->
+            Buffer.add_string buf replacement;
+            go (i + 1)
+        | Some (len, lo, hi) ->
+            let b1 = byte (i + 1) in
+            if b1 < lo || b1 > hi then begin
+              Buffer.add_string buf replacement;
+              go (i + 1)
+            end
+            else if len = 2 then begin
+              Buffer.add_string buf (String.sub bytes i 2);
+              go (i + 2)
+            end
+            else if not (cont (i + 2)) then begin
+              (* valid 2-byte prefix, then truncation/break *)
+              Buffer.add_string buf replacement;
+              go (i + 2)
+            end
+            else if len = 3 then begin
+              Buffer.add_string buf (String.sub bytes i 3);
+              go (i + 3)
+            end
+            else if not (cont (i + 3)) then begin
+              Buffer.add_string buf replacement;
+              go (i + 3)
+            end
+            else begin
+              Buffer.add_string buf (String.sub bytes i 4);
+              go (i + 4)
+            end
+    end
+  in
+  go 0;
+  Buffer.contents buf
+
 (* ---------- accessors ---------- *)
 
 let find key = function

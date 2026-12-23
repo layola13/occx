@@ -400,9 +400,17 @@ let () =
      List.map Rollout.rollout_item_type
        (Entry.turn_rollout_sequence inputs)
      = [ "world_state"; "event_msg" ]);
+  let recorder_thread_id = Ids.Thread_id.new_id () in
+  let recorder_meta =
+    { meta with
+      Proto.id = recorder_thread_id;
+      session_id = recorder_thread_id }
+  in
   (match
-     Entry.recorder_create ~codex_home:tmp ~thread_id
-       ~meta_line:{ Proto.meta; git = None } ~ephemeral:false ()
+     Entry.recorder_create ~codex_home:tmp
+       ~thread_id:recorder_thread_id
+       ~meta_line:{ Proto.meta = recorder_meta; git = None }
+       ~ephemeral:false ()
    with
    | Error e -> check ("recorder_create: " ^ e) false
    | Ok recorder ->
@@ -415,6 +423,14 @@ let () =
         | Ok () -> check "recorder append" true
         | Error e -> check ("recorder append: " ^ e) false);
        Entry.recorder_close recorder;
+       (* fix round 3: recorder projects into state threads *)
+       check "recorder projection threads row"
+         (match
+            State.find_rollout_path_by_id ~codex_home:tmp
+              recorder_thread_id
+          with
+          | Ok (Some p) -> p = Entry.recorder_path recorder
+          | _ -> false);
        (match Rollout.read_rollout_lines (Entry.recorder_path recorder) with
         | [ l1; l2 ], _ ->
             check "recorder ordinals 0,1"
@@ -425,6 +441,20 @@ let () =
                        = Proto.History_paginated
                    | _ -> false))
         | _ -> check "recorder lines" false));
+  (* fix round 3: String::from_utf8_lossy maximal subpart *)
+  let fffd = "\xEF\xBF\xBD" in
+  check "utf8_lossy truncated 3-byte one replacement"
+    (J.utf8_lossy "\xE2\x82" = fffd);
+  check "utf8_lossy break after lead"
+    (J.utf8_lossy "\xE2(" = fffd ^ "(");
+  check "utf8_lossy surrogate three replacements"
+    (J.utf8_lossy "\xED\xA0\x80" = fffd ^ fffd ^ fffd);
+  check "utf8_lossy truncated 4-byte one replacement"
+    (J.utf8_lossy "\xF0\x9F\x92" = fffd);
+  check "utf8_lossy overlong two replacements"
+    (J.utf8_lossy "\xC0\xAF" = fffd ^ fffd);
+  check "utf8_lossy valid unchanged"
+    (J.utf8_lossy "a\xE2\x82\xACb" = "a\xE2\x82\xACb");
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

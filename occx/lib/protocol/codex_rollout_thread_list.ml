@@ -585,7 +585,7 @@ let event_msg_preview event =
       let goal =
         Option.value (J.find "goal" event) ~default:(J.Object [])
       in
-      let objective = String.trim (str_field goal "objective") in
+      let objective = J.rust_trim (str_field goal "objective") in
       if objective = "" then None else Some objective)
   | _ -> None
 

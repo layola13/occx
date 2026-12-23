@@ -4072,3 +4072,58 @@ delta arms #134 (pass3 probe: remoteControl/status/changed +
 thread/list readStates emitted). Remaining true cluster is root
 binary wiring of the entry surface plus modelled/injected
 long tail (zstd/IDNA/Ryu/pydantic byte identity, platform arms).
+
+## Differential fix round 3 (T2 protocol, pass 4 acceptance)
+
+Pass 4 probes (isolated CODEX_HOME, mock SSE on 127.0.0.1,
+dummy env key, oracle 0.164.0-alpha.9 same mock): login
+status exact (Not logged in, exit 1); app-server
+initialize + thread/list (data/readStates/cursors),
+model/list still empty, config/read 97 keys + origins;
+exec --json one turn: request input 1 vs oracle 4,
+tools 5 vs 9, client_metadata + reasoning present;
+rollout ordinals 0..8 with writer-lock sidecar, missing
+initial developer items / world_state /
+thread_settings_applied / item_completed (root passes
+None); binary creates all 6 state dbs (state_5 64
+migrations, thread_history 11, logs/goals/memories/
+queue 2 each; oracle 61/8 is version drift);
+generate-ts 327 files (492 experimental) vs source
+851, generate-json-schema 333 (498 experimental) vs
+335. New findings: threads table empty and thread/list
+data [] after a completed exec turn (nothing projected
+the rollout into state), thread_history turns/items
+empty vs oracle 1 turn, bytes_to_string_smart
+chardetng/encoding_rs detection untranscribed,
+String.trim residual at user-text sites.
+
+Fixes (protocol lib only): recorder now reconciles its
+rollout into the state db on create / record_turn /
+close (same metadata fold + upsert/steal guard as
+apply_rollout_items, warn-and-continue like upstream;
+resume recovers CODEX_HOME from the sessions layout);
+Codex_json.utf8_lossy exact String::from_utf8_lossy
+maximal-subpart replacement, wired into event mapping
+outputDelta, path_uri, exec_output fallback;
+Codex_json.rust_trim (Pattern_White_Space) at state_db
+extract/preview, persistence link_id blank check,
+thread-list goal objective, protocol_types session
+source / country code, error-wording sites. Audits:
+is_prompt set, Families.trim White_Space set and
+contains_control Cc ranges are already exact.
+
+Pass 4 verdicts: 340 total (336 + 4 new findings
+#336-#339); consistent 226 (was 212), version-drift
+16, true-diff 88 (was 98: 12 flips to consistent,
+2 new true), blocked-live 10. Flips: state dbs/logs/
+runtime/sections (#10/#11/#46/#47/#160/#162), recorder
+lock+ordinal (#61), login (#98), utf8-lossy arms
+(#136), is_prompt/trim/control audits
+(#152/#203/#212). Remaining true cluster: request
+assembly input/tools (#4/#5/#39/#42/#58), rollout
+sequence inputs (#7), app-server model/list +
+notifications (#133/#135/#138/#149-151), generate
+tree completeness (#12-14/#335), thread_history
+projection (#338), host-probe root wiring
+(#298/#307-311), modelled-byte long tail
+(zstd/IDNA/Ryu/pydantic/chardet).

@@ -714,11 +714,11 @@ let strip_user_message_prefix text =
   in
   match find 0 with
   | Some idx ->
-      String.trim
+      J.rust_trim
         (String.sub text
            (idx + String.length user_message_begin)
            (String.length text - idx - String.length user_message_begin))
-  | None -> String.trim text
+  | None -> J.rust_trim text
 
 let non_empty_array j key =
   match J.opt_array j key with Some (_ :: _) -> true | _ -> false
@@ -813,12 +813,12 @@ let replace_all s from repl =
 
 let delegation_input text =
   match
-    Option.bind (strip_prefix "<codex_delegation>" (String.trim text))
+    Option.bind (strip_prefix "<codex_delegation>" (J.rust_trim text))
       (strip_suffix "</codex_delegation>")
   with
   | None -> None
   | Some body -> (
-      let body = String.trim body in
+      let body = J.rust_trim body in
       match split_once "</source_thread_id>" body with
       | None -> None
       | Some (head, fields) ->
@@ -842,7 +842,7 @@ let cron_instructions text =
          && strip_prefix "Automation ID: " l2 <> None
          && strip_prefix "Automation memory: " l3 <> None
          && strip_prefix "Last run: " l4 <> None
-         && String.trim blank = "" ->
+         && J.rust_trim blank = "" ->
       let instructions = String.concat "\n" rest in
       if
         split_once "\nAutomation memory: " instructions <> None
@@ -853,17 +853,17 @@ let cron_instructions text =
 
 let heartbeat_instructions text =
   match
-    Option.bind (strip_prefix "<heartbeat>" (String.trim text))
+    Option.bind (strip_prefix "<heartbeat>" (J.rust_trim text))
       (strip_suffix "</heartbeat>")
   with
   | None -> None
   | Some fields -> (
-      let fields = String.trim fields in
+      let fields = J.rust_trim fields in
       let fields =
         match strip_prefix "<automation_id>" fields with
         | Some rest -> (
             match split_once "</automation_id>" rest with
-            | Some (_, tail) -> String.trim tail
+            | Some (_, tail) -> J.rust_trim tail
             | None -> fields)
         | None -> fields
       in
@@ -875,14 +875,14 @@ let heartbeat_instructions text =
           | Some (_, body) -> (
               match
                 Option.bind
-                  (strip_prefix "<instructions>" (String.trim body))
+                  (strip_prefix "<instructions>" (J.rust_trim body))
                   (strip_suffix "</instructions>")
               with
               | None -> None
               | Some instructions -> (
                   match split_once "\n" instructions with
                   | Some (opening, rest)
-                    when String.trim opening = "" -> (
+                    when J.rust_trim opening = "" -> (
                       (* rsplit_once '\n' *)
                       match
                         let rec rfind i =
@@ -893,7 +893,7 @@ let heartbeat_instructions text =
                         rfind (String.length rest - 1)
                       with
                       | Some i
-                        when String.trim
+                        when J.rust_trim
                                (String.sub rest (i + 1)
                                   (String.length rest - i - 1))
                              = "" ->
@@ -930,7 +930,7 @@ let delivered_prompt_preview_of_output j =
            | None -> heartbeat_instructions text)
   in
   match automation with
-  | Some instructions when String.trim instructions <> "" ->
+  | Some instructions when J.rust_trim instructions <> "" ->
       Some instructions
   | _ -> (
       let legacy_delegation =
@@ -949,7 +949,7 @@ let delivered_prompt_preview_of_output j =
           let preview =
             Option.value (delegation_input text) ~default:text
           in
-          if String.trim preview = "" then None else Some preview)
+          if J.rust_trim preview = "" then None else Some preview)
 
 (* extract.rs apply_event_msg, via the event's wire JSON so typed and
    Raw_event variants project identically. *)
@@ -1003,7 +1003,7 @@ let apply_event_msg t j =
       match J.find "goal" j with
       | Some goal ->
           let objective =
-            String.trim
+            J.rust_trim
               (Option.value (J.opt_string goal "objective") ~default:"")
           in
           if objective = "" then t
@@ -1610,7 +1610,7 @@ let read_thread_rollout_paths ~codex_home =
 
 (* delivered_prompt.rs simple preview (kept for existing callers) *)
 let delivered_prompt_preview text =
-  let t = String.trim text in
+  let t = J.rust_trim text in
   if String.length t <= 200 then t else String.sub t 0 200
 
 (* model/thread_goal.rs status spellings *)

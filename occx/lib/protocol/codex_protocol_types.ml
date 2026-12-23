@@ -595,7 +595,7 @@ let session_source_get_agent_path = function
 
 (* upstream SessionSource::from_startup_arg *)
 let session_source_from_startup_arg value =
-  let trimmed = String.trim value in
+  let trimmed = J.rust_trim value in
   if trimmed = "" then Error "session source must not be empty"
   else
     let normalized = String.lowercase_ascii trimmed in
@@ -4274,7 +4274,7 @@ let request_country_unknown = Country_unknown
 let cloudflare_tor_code = "T1"
 
 let request_country_from_iso_code code =
-  let code = String.trim code in
+  let code = J.rust_trim code in
   if String.lowercase_ascii code = String.lowercase_ascii cloudflare_tor_code
   then Ok (Country_known cloudflare_tor_code)
   else if

@@ -48,7 +48,50 @@ type recorder = {
   recorder_ephemeral : bool;
   mutable recorder_ordinal : Rollout.ordinal_state;
   recorder_lock_fd : Unix.file_descr option;
+  (* State projection target (fix round 3): upstream the
+     recorder's writes are folded into the state sqlite
+     threads row (rollout/state_db.rs apply_rollout_items,
+     warn-and-continue on failure). Root wiring drove the
+     recorder + init_all but nothing projected, so
+     threads stayed empty and thread/list returned no
+     data after a completed exec turn (pass 4 probe).
+     The recorder now reconciles its rollout file into
+     the state db after create / each turn / close;
+     reconcile_rollout is the same metadata fold
+     (metadata_from_items + upsert with steal guard),
+     so the observable row matches the incremental
+     upstream projection. *)
+  recorder_codex_home : string option;
+  recorder_default_provider : string;
 }
+
+let project_recorder recorder =
+  if not recorder.recorder_ephemeral then
+    match recorder.recorder_codex_home with
+    | None -> ()
+    | Some codex_home ->
+        (* upstream warns and continues on projection
+           failure; the rollout line is already durable *)
+        ignore
+          (Db.reconcile_rollout ~codex_home
+             ~default_provider:recorder.recorder_default_provider
+             recorder.recorder_path)
+
+(* Resume/fork only hands us the rollout path; recover
+   CODEX_HOME from the canonical sessions/YYYY/MM/DD or
+   archived_sessions layout. *)
+let codex_home_of_rollout_path path =
+  let dir = Filename.dirname path in
+  let parent = Filename.dirname dir in
+  let grandparent = Filename.dirname parent in
+  let great = Filename.dirname grandparent in
+  if Filename.basename great = "sessions" then
+    Some (Filename.dirname great)
+  else if Filename.basename dir = "archived_sessions" then
+    Some (Filename.dirname dir)
+  else if Filename.basename parent = "archived_sessions" then
+    Some (Filename.dirname parent)
+  else None
 
 let acquire_writer_lock path =
   Rollout.mkdir_p (Filename.dirname path);
@@ -83,6 +126,7 @@ let recorder_record_response_item recorder ?metadata item =
   recorder_record recorder (Rollout.Item_response_item { item; metadata })
 
 let recorder_close recorder =
+  project_recorder recorder;
   match recorder.recorder_lock_fd with
   | Some fd -> Rollout_fs.release_lock fd
   | None -> ()
@@ -105,12 +149,18 @@ let recorder_create ~codex_home ~thread_id ~meta_line ~ephemeral
   let path =
     Rollout.rollout_path_for codex_home (Unix.gettimeofday ()) thread_id
   in
+  let default_provider =
+    Option.value meta_line.Proto.meta.Proto.model_provider
+      ~default:"openai"
+  in
   if ephemeral then
     Ok
       { recorder_path = path;
         recorder_ephemeral = true;
         recorder_ordinal = Rollout.Legacy;
-        recorder_lock_fd = None }
+        recorder_lock_fd = None;
+        recorder_codex_home = None;
+        recorder_default_provider = default_provider }
   else
     match acquire_writer_lock path with
     | Error e -> Error e
@@ -121,12 +171,16 @@ let recorder_create ~codex_home ~thread_id ~meta_line ~ephemeral
             recorder_ordinal =
               Rollout.ordinal_state_for_new_rollout
                 meta_line.Proto.meta.Proto.history_mode None;
-            recorder_lock_fd = Some fd }
+            recorder_lock_fd = Some fd;
+            recorder_codex_home = Some codex_home;
+            recorder_default_provider = default_provider }
         in
         (match
            recorder_record recorder (Rollout.Item_session_meta meta_line)
          with
-         | Ok () -> Ok recorder
+         | Ok () ->
+             project_recorder recorder;
+             Ok recorder
          | Error e ->
              recorder_close recorder;
              Error e)
@@ -140,7 +194,9 @@ let recorder_resume ~path ~ephemeral =
       { recorder_path = path;
         recorder_ephemeral = true;
         recorder_ordinal = Rollout.Legacy;
-        recorder_lock_fd = None }
+        recorder_lock_fd = None;
+        recorder_codex_home = None;
+        recorder_default_provider = "openai" }
   else
     match Rollout.ordinal_state_for_rollout path with
     | Error e -> Error e
@@ -152,7 +208,9 @@ let recorder_resume ~path ~ephemeral =
               { recorder_path = path;
                 recorder_ephemeral = false;
                 recorder_ordinal = ordinal;
-                recorder_lock_fd = Some fd })
+                recorder_lock_fd = Some fd;
+                recorder_codex_home = codex_home_of_rollout_path path;
+                recorder_default_provider = "openai" })
 
 let recorder_path recorder = recorder.recorder_path
 
@@ -250,10 +308,18 @@ let turn_rollout_sequence inputs =
   @ token_count @ complete
 
 let record_turn recorder inputs =
-  List.fold_left
-    (fun acc item ->
-      match acc with Error _ -> acc | Ok () -> recorder_record recorder item)
-    (Ok ()) (turn_rollout_sequence inputs)
+  match
+    List.fold_left
+      (fun acc item ->
+        match acc with
+        | Error _ -> acc
+        | Ok () -> recorder_record recorder item)
+      (Ok ()) (turn_rollout_sequence inputs)
+  with
+  | Ok () ->
+      project_recorder recorder;
+      Ok ()
+  | Error _ as e -> e
 
 (* Serialization entry: one JSONL line exactly as persisted
    (timestamp, ordinal, type, payload, metadata order). *)

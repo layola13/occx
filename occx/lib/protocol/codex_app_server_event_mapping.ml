@@ -643,10 +643,9 @@ let item_event_to_server_notification msg thread_id turn_id =
           [ ("threadId", J.some (J.String thread_id));
             ("turnId", J.some (J.String turn_id));
             ("itemId", J.some (J.String (str_field msg "call_id")));
-            (* String::from_utf8_lossy: invalid sequences
-               become U+FFFD; modelled as pass-through of
-               the decoded bytes (registered delta). *)
-            ("delta", J.some (J.String chunk)) ] )
+            (* String::from_utf8_lossy, exact maximal-subpart
+               replacement (fix round 3). *)
+            ("delta", J.some (J.String (J.utf8_lossy chunk))) ] )
   | "terminal_interaction" ->
       ( "item/commandExecution/terminalInteraction",
         J.obj

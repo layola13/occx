@@ -126,26 +126,10 @@ let call_tool_result_of_json j : P.call_tool_result =
     ctr_is_error = J.opt_bool j "is_error";
     ctr_meta = J.find "_meta" j }
 
-let trim_ascii s =
-  let n = String.length s in
-  let is_ws c =
-    c = ' ' || c = '\t' || c = '\n' || c = '\r'
-    || c = '\012'
-  in
-  let i = ref 0 in
-  while !i < n && is_ws s.[!i] do
-    incr i
-  done;
-  let k = ref (n - 1) in
-  while !k >= !i && is_ws s.[!k] do
-    decr k
-  done;
-  if !k < !i then "" else String.sub s !i (!k - !i + 1)
-
 (* has_ambiguous_account: codex_apps call whose
    requested link_id is non-blank and differs from the
-   resolved link_id. (Rust trim is Unicode; ASCII shape
-   here, same modelled delta as round 19.) *)
+   resolved link_id. Blank check is Rust trim
+   (Pattern_White_Space, fix round 3). *)
 let has_ambiguous_account call =
   J.opt_string call "server" = Some "codex_apps"
   &&
@@ -153,7 +137,7 @@ let has_ambiguous_account call =
   | Some arguments -> (
       match J.opt_string arguments "link_id" with
       | Some requested ->
-          trim_ascii requested <> ""
+          J.rust_trim requested <> ""
           && Some requested <> J.opt_string call "link_id"
       | None -> false)
   | None -> false

@@ -1568,39 +1568,7 @@ let legacy_app_path_string_from_string path = { laps_value = path }
 let legacy_app_path_string_as_str s = s.laps_value
 let legacy_app_path_string_into_string s = s.laps_value
 
-let utf8_lossy bytes =
-  (* String::from_utf8_lossy: invalid sequences -> U+FFFD *)
-  let n = String.length bytes in
-  let buf = Buffer.create n in
-  let rec go i =
-    if i < n then begin
-      let b = Char.code bytes.[i] in
-      if b < 0x80 then begin
-        Buffer.add_char buf bytes.[i];
-        go (i + 1)
-      end
-      else
-        let len =
-          if b land 0xE0 = 0xC0 then 2
-          else if b land 0xF0 = 0xE0 then 3
-          else if b land 0xF8 = 0xF0 then 4
-          else 0
-        in
-        if
-          len > 0 && i + len <= n
-          && utf8_valid (String.sub bytes i len)
-        then begin
-          Buffer.add_string buf (String.sub bytes i len);
-          go (i + len)
-        end
-        else begin
-          Buffer.add_string buf "\xEF\xBF\xBD";
-          go (i + 1)
-        end
-    end
-  in
-  go 0;
-  Buffer.contents buf
+let utf8_lossy = Codex_json.utf8_lossy
 
 let decode_native_segment segment = utf8_lossy (percent_decode_binary segment)
 

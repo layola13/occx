@@ -1080,7 +1080,7 @@ let unexpected_response_extract_error_message e =
       | Some error -> (
           match J.opt_string error "message" with
           | Some message ->
-              let trimmed = String.trim message in
+              let trimmed = J.rust_trim message in
               if trimmed = "" then None else Some trimmed
           | None -> None)
       | None -> None)
@@ -1089,7 +1089,7 @@ let unexpected_response_display_body e =
   match unexpected_response_extract_error_message e with
   | Some message -> message
   | None ->
-      let trimmed = String.trim e.ure_body in
+      let trimmed = J.rust_trim e.ure_body in
       if trimmed = "" then "Unknown error"
       else truncate_with_ellipsis trimmed unexpected_response_body_max_bytes
 
@@ -1196,7 +1196,7 @@ let usage_limit_reached_error_to_string ~now e =
     | Some snapshot -> (
         match snapshot.Proto.limit_name with
         | Some name ->
-            let trimmed = String.trim name in
+            let trimmed = J.rust_trim name in
             if
               trimmed <> ""
               && String.lowercase_ascii trimmed <> "codex"
@@ -1516,7 +1516,7 @@ let retry_after_remaining_delay ~now ra = max 0.0 (ra.ra_deadline -. now)
    sampled before the monotonic receipt instant upstream; here both
    are the injected [now]. *)
 let retry_after_from_header ~now value =
-  let value = String.trim value in
+  let value = J.rust_trim value in
   let all_digits =
     value <> ""
     && String.for_all (fun c -> c >= '0' && c <= '9') value
@@ -1805,12 +1805,12 @@ let get_error_message_ui ~now e =
     match e.ce_details with
     | Details_sandbox (Sandbox_denied { output; _ }) ->
         let aggregated = output.etco_aggregated_output.so_text in
-        if String.trim aggregated <> "" then aggregated
+        if J.rust_trim aggregated <> "" then aggregated
         else begin
           let stderr = output.etco_stderr.so_text in
           let stdout = output.etco_stdout.so_text in
-          match (String.trim stderr = "", String.trim stdout = "") with
-          | false, false -> String.trim stderr ^ "\n" ^ String.trim stdout
+          match (J.rust_trim stderr = "", J.rust_trim stdout = "") with
+          | false, false -> J.rust_trim stderr ^ "\n" ^ J.rust_trim stdout
           | false, true -> stderr
           | true, false -> stdout
           | true, true ->
