@@ -839,8 +839,7 @@ let rec value_to_string = function
 (* Render a root table as a TOML document.  Arrays whose elements are all
    tables render as [[array-of-tables]]; other tables as [table] sections.
    This is a value-level dump (comments/formatting are not preserved);
-   comment-preserving editing is upstream toml_edit territory and is a
-   marked STUB for OCCX-023 write-back. *)
+   comment-preserving write-back lives in Codex_toml_edit (OCCX-023). *)
 let to_string value =
   match value with
   | Table _ ->

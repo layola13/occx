@@ -7,6 +7,17 @@ module M = Codex_config.Codex_config_merge
 module L = Codex_config.Codex_config_loader
 module S = Codex_config.Codex_config_schema
 module F = Codex_config.Codex_config_fields
+module Surf = Codex_config.Codex_config_surface
+module Edit = Codex_config.Codex_toml_edit
+module Prov = Codex_config.Codex_config_model_provider
+module Req = Codex_config.Codex_config_requirements
+module Cloud = Codex_config.Codex_config_cloud
+module Mcp = Codex_config.Codex_config_mcp
+module Perm = Codex_config.Codex_config_permissions
+module Tui = Codex_config.Codex_config_tui
+module Ext = Codex_config.Codex_config_extensions
+module State = Codex_config.Codex_config_state
+module Thread = Codex_config.Codex_config_thread
 
 let failures = ref 0
 let checks = ref 0
@@ -317,6 +328,268 @@ code_mode = { enabled = true }
        go 0
      in
      idx "\"definitions\"" < idx "\"properties\"");
+
+  (* ---- second pass: surface inventory ---- *)
+  check "surface covers config+cloud+schema+provider files"
+    (List.length Surf.modules >= 140);
+  check "surface non-test modules" (List.length Surf.non_test_modules >= 90);
+  check "surface items" (Surf.total_items >= 900);
+  check "ConfigToml fields in surface"
+    (List.length (Surf.struct_field_names "ConfigToml") = 109);
+  check "ModelProviderInfo full fields"
+    (List.length (Surf.struct_field_names "ModelProviderInfo") = 26);
+  check "schema nested definitions generated"
+    (List.length S.nested_definitions >= 100);
+  check "schema has Tui properties"
+    (let schema = S.config_schema_json () in
+     let needle = "\"Tui\"" in
+     let rec go i =
+       i + String.length needle <= String.length schema
+       && (String.sub schema i (String.length needle) = needle || go (i + 1))
+     in
+     go 0);
+
+  (* ---- TOML comment-preserving editor ---- *)
+  let doc_text =
+    "# top comment\nmodel = \"a\" # keep me\n\n[plugins.\"x@y\"]\nenabled = false\n"
+  in
+  let edited, mutated =
+    Edit.set_value doc_text [ "model" ] (T.String "b")
+  in
+  check "edit replaces value, keeps comment"
+    (mutated
+    && edited
+       = "# top comment\nmodel = \"b\" # keep me\n\n[plugins.\"x@y\"]\nenabled = false\n");
+  let edited, mutated =
+    Edit.set_plugin_enabled_text doc_text "x@y" true
+  in
+  check "plugin enable in place"
+    (mutated
+    && Edit.get_value edited [ "plugins"; "x@y"; "enabled" ]
+       = Some (T.Boolean true));
+  let edited, _ =
+    Edit.set_value doc_text [ "projects"; "/tmp/p"; "trust_level" ]
+      (T.String "trusted")
+  in
+  check "trust section appended"
+    (Edit.get_value edited [ "projects"; "/tmp/p"; "trust_level" ]
+     = Some (T.String "trusted"));
+  let edited, removed = Edit.clear_plugin_text edited "x@y" in
+  check "plugin clear removes table"
+    (removed && Edit.get_value edited [ "plugins"; "x@y" ] = None);
+  let mkt =
+    Edit.upsert_marketplace_text ""
+      "team"
+      {
+        Edit.source_type = "git";
+        source = "https://example.com/team.git";
+        ref_name = Some "main";
+        sparse_paths = [];
+      }
+  in
+  check "marketplace upsert"
+    (Edit.get_value mkt [ "marketplaces"; "team"; "source_type" ]
+     = Some (T.String "git"));
+  let _text, outcome = Edit.remove_marketplace_text mkt "Team" in
+  check "marketplace case mismatch"
+    (outcome
+     = Edit.Name_case_mismatch { configured_name = "team" });
+  check "inline bearer token rejected"
+    (match
+       Edit.ensure_no_inline_bearer_tokens
+         (parse_exn "[s]\nbearer_token = \"x\"\n")
+     with
+    | Error msg ->
+        msg
+        = "mcp_servers.s uses unsupported `bearer_token`; set \
+           `bearer_token_env_var`."
+    | Ok () -> false);
+
+  (* ---- model providers ---- *)
+  check "wire_api chat migration error"
+    (Prov.wire_api_of_string "chat" = Error Prov.chat_wire_api_removed_error);
+  let provider =
+    match
+      Prov.decode_provider
+        (parse_exn
+           "name = \"x\"\nenv_key = \"K\"\nrequest_max_retries = 999\n")
+    with
+    | Ok p -> p
+    | Error e -> failwith e
+  in
+  check "provider retry cap" (Prov.request_max_retries provider = 100L);
+  check "provider unknown field rejected"
+    (match Prov.decode_provider (parse_exn "bogus = 1\n") with
+    | Error _ -> true
+    | Ok _ -> false);
+  check "aws+env_key conflict wording"
+    (match
+       Prov.decode_provider
+         (parse_exn "env_key = \"K\"\n[aws]\nprofile = \"p\"\n")
+     with
+    | Ok p -> (
+        match Prov.validate p with
+        | Error msg -> msg = "provider aws cannot be combined with env_key"
+        | Ok () -> false)
+    | Error _ -> false);
+  let builtins = Prov.built_in_model_providers ~version:"0.0.0" None in
+  check "built-in providers" (List.length builtins = 6);
+  check "oss provider default url"
+    ((Prov.create_oss_provider_with_base_url "http://localhost:11434/v1").base_url
+     = Some "http://localhost:11434/v1");
+  check "allowed provider check"
+    (match
+       Prov.check_model_provider
+         {
+           Prov.allowed_model_providers = Some [];
+           pinned_model_provider = None;
+           managed_providers = None;
+         }
+         "openai"
+     with
+    | Error _ -> true
+    | Ok () -> false);
+
+  (* ---- requirements / constraint ---- *)
+  let constrained = Req.constrained_allow_only ~show:string_of_int 5 in
+  check "constrained allow_only rejects"
+    (match Req.constrained_set constrained 6 with
+    | Error e ->
+        Req.constraint_error_to_string e
+        = "invalid value for `<unknown>`: `6` is not in the allowed set \
+           [5] (set by <unspecified>)"
+    | Ok () -> false);
+  check "requirement source composite"
+    (Req.requirement_source_to_string
+       (Req.composite_source
+          [
+            Req.System_requirements_toml { file = "/etc/codex/requirements.toml" };
+            Req.Legacy_managed_config_toml_from_mdm;
+          ])
+     = "requirements layers: /etc/codex/requirements.toml, MDM \
+        managed_config.toml (legacy)");
+  (match
+     Req.compose_requirements ~hostname:(Some "dev.example.com")
+       [
+         {
+           Req.source =
+             Req.System_requirements_toml { file = "/etc/codex/requirements.toml" };
+           contents =
+             "allowed_sandbox_modes = [\"read-only\"]\n[[remote_sandbox_config]]\nhostname_patterns = [\"*.example.com\"]\nallowed_sandbox_modes = [\"workspace-write\"]\n";
+           base_dir = None;
+         };
+       ]
+   with
+  | Ok (Some req) ->
+      check "remote sandbox hostname match"
+        (req.Req.allowed_sandbox_modes = Some [ Req.Req_workspace_write ])
+  | _ -> check "remote sandbox hostname match" false);
+  check "auto review model namespace"
+    (let req =
+       {
+         (Req.empty_requirements ~source:Req.Unknown) with
+         Req.auto_review_required_models = [ "gpt-x" ];
+       }
+     in
+     Req.auto_review_required_for_model req "openai/gpt-x"
+     && not (Req.auto_review_required_for_model req "a/b/gpt-x"));
+
+  (* ---- cloud ---- *)
+  check "cloud bundle empty" (Cloud.bundle_is_empty Cloud.empty_bundle);
+  check "config server https required"
+    (match
+       Cloud.validated_base_url
+         { Cloud.base_url = "http://example.com"; oauth = None }
+     with
+    | Error _ -> true
+    | Ok _ -> false);
+  check "cloud fragment order reversed to stack order"
+    (match
+       Cloud.cloud_config_layers_from_fragments
+         [
+           { Cloud.id = "hi"; name = "Hi"; contents = "model = \"hi\"\n" };
+           { Cloud.id = "lo"; name = "Lo"; contents = "model = \"lo\"\n" };
+         ]
+     with
+    | Ok [ (_, first); (_, _) ] ->
+        T.get "model" first = Some (T.String "lo")
+    | _ -> false);
+
+  (* ---- mcp ---- *)
+  check "mcp stdio rejects url"
+    (match
+       Mcp.decode_mcp_server "s"
+         (parse_exn "command = \"x\"\nurl = \"https://e\"\n")
+     with
+    | Error msg -> msg = "url is not supported for stdio"
+    | Ok _ -> false);
+  check "mcp invalid transport"
+    (match Mcp.decode_mcp_server "s" (parse_exn "enabled = true\n") with
+    | Error msg -> msg = "invalid transport"
+    | Ok _ -> false);
+  check "mcp requirement prefix match"
+    (Mcp.matches_value (Mcp.Prefix { value = "ab" }) "abc");
+
+  (* ---- permissions profiles ---- *)
+  (match
+     Perm.resolve_profile
+       [
+         ("base", parse_exn "description = \"b\"\n[network]\nenabled = false\n");
+         ("child", parse_exn "extends = \"base\"\n[network]\nenabled = true\n");
+       ]
+       "child" (fun _ -> None)
+   with
+  | Ok profile ->
+      check "profile extends merge"
+        (T.get_path [ "network"; "enabled" ] profile.Perm.raw
+         = Some (T.Boolean true))
+  | Error e ->
+      check ("profile extends merge: " ^ Perm.resolution_error_to_string e) false);
+  check "profile cycle wording"
+    (match
+       Perm.resolve_profile
+         [
+           ("a", parse_exn "extends = \"b\"\n");
+           ("b", parse_exn "extends = \"a\"\n");
+         ]
+         "a" (fun _ -> None)
+     with
+    | Error e ->
+        Perm.resolution_error_to_string e
+        = "permissions profile inheritance cycle detected: a -> b -> a"
+    | Ok _ -> false);
+
+  (* ---- tui keymap ---- *)
+  check "keybinding normalize aliases+order"
+    (Tui.normalize_keybinding_spec "shift-control-escape"
+     = Ok "ctrl-shift-esc");
+  check "keybinding chord"
+    (Tui.normalize_keybinding_spec "ctrl-x ctrl-s" = Ok "ctrl-x ctrl-s");
+  check "keybinding leader"
+    (Tui.normalize_keybinding_spec "leader c" = Ok "leader c");
+  check "keymap actions from surface" (Tui.total_keymap_actions >= 100);
+  check "mouse scroll validation"
+    (match Tui.validate_mouse_scroll_speed (Some 0.0) with
+    | Error _ -> true
+    | Ok _ -> false);
+
+  (* ---- extensions / state / thread ---- *)
+  check "feature warning wording"
+    (Ext.ignored_feature_warning "x"
+     = "Ignoring `features.x` because the host does not allow it.");
+  check "sha256 known vector"
+    (State.sha256_hex "abc"
+     = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+  check "version_for_toml shape"
+    (let v = State.version_for_toml (parse_exn "b = 1\na = 2\n") in
+     String.length v = 7 + 64 && String.sub v 0 7 = "sha256:");
+  check "project root markers error"
+    (State.project_root_markers_from_config (parse_exn "project_root_markers = [1]\n")
+     = Error "project_root_markers must be an array of strings");
+  check "thread noop loader"
+    (Thread.load_config_layers Thread.noop_thread_config_loader
+       { Thread.thread_id = None; cwd = None }
+     = Ok []);
 
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

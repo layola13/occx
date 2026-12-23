@@ -1,0 +1,421 @@
+(* Extension config surfaces: hooks, skills, guardian, feature policy,
+   auth policy, browser/computer use, application requirements
+   (OCCX-023).
+
+   Upstream correspondence (baseline 52baeae):
+   - HooksFile / HooksToml / HookStateToml /
+     ManagedHooksRequirementsToml: config/src/hook_config.rs;
+     HookEventsToml event names: protocol/src/hooks.rs
+   - SkillsConfig / SkillConfig / BundledSkillsConfig /
+     ScopedSkillsConfig / SkillConfigRules: config/src/skills_config.rs
+   - GuardianPolicyLoader / GuardianPolicySnapshot:
+     config/src/guardian.rs + guardian_policy.rs
+   - filter_feature_settings / ignored_feature_warning /
+     blocked_request: config/src/feature_policy.rs (wording verbatim)
+   - ManagedAuthPolicy allows/effective workspaces:
+     config/src/auth_policy.rs
+   - BrowserUseConfigToml / ComputerUseConfigToml: browser_use.rs /
+     computer_use.rs; requirements variants + AllowDenyRequirementToml:
+     browser_computer_use_requirements.rs;
+     InAppBrowserRequirementsToml: in_app_browser_requirements.rs
+   - ApplicationRequirementsToml / application network domain
+     validation (wording verbatim): application_requirements.rs;
+     ApplicationStorageRequirementsToml:
+     application_storage_requirements.rs
+
+   Reuse note: ococ plugin/skill surfaces carry opencode semantics
+   (lion criterion: rewritten); hook execution is the tools track's. *)
+
+module T = Codex_toml
+
+(* ---------- hooks ---------- *)
+
+let hook_event_names =
+  [
+    "PreModelRequest";
+    "PostModelRequest";
+    "PreToolUse";
+    "PermissionRequest";
+    "PostToolUse";
+    "PreCompact";
+    "PostCompact";
+    "SessionStart";
+    "SessionEnd";
+    "UserPromptSubmit";
+    "SubagentStart";
+    "SubagentStop";
+    "Stop";
+    "Interrupt";
+  ]
+
+type hook_state = {
+  enabled : bool option;
+  trusted_hash : string option;
+  trusted_content_hash : string option;
+}
+
+type hooks_toml = {
+  events : (string * T.value) list; (* event name -> MatcherGroup list raw *)
+  state : (string * hook_state) list;
+}
+
+let decode_hooks_toml raw =
+  match raw with
+  | T.Table entries ->
+      let events =
+        List.filter (fun (k, _) -> List.mem k hook_event_names) entries
+      in
+      let state =
+        match List.assoc_opt "state" entries with
+        | Some (T.Table states) ->
+            List.map
+              (fun (name, entry) ->
+                let string_opt k =
+                  match T.get k entry with
+                  | Some (T.String s) -> Some s
+                  | _ -> None
+                in
+                ( name,
+                  {
+                    enabled =
+                      (match T.get "enabled" entry with
+                      | Some (T.Boolean b) -> Some b
+                      | _ -> None);
+                    trusted_hash = string_opt "trusted_hash";
+                    trusted_content_hash = string_opt "trusted_content_hash";
+                  } ))
+              states
+        | _ -> []
+      in
+      Ok { events; state }
+  | v ->
+      Error
+        (Printf.sprintf "invalid type: %s, expected struct HooksToml"
+           (T.type_name v))
+
+let hook_handler_count hooks =
+  List.fold_left
+    (fun acc (_event, groups) ->
+      acc
+      +
+      match groups with
+      | T.Array groups ->
+          List.fold_left
+            (fun acc group ->
+              acc
+              +
+              match T.get "hooks" group with
+              | Some (T.Array handlers) -> List.length handlers
+              | _ -> 0)
+            0 groups
+      | _ -> 0)
+    0 hooks.events
+
+type managed_hooks_requirements = {
+  managed_dir : string option;
+  windows_managed_dir : string option;
+  hooks : hooks_toml;
+}
+
+let managed_hooks_is_empty m =
+  m.managed_dir = None && m.windows_managed_dir = None
+  && m.hooks.events = []
+
+let managed_dir_for_platform m ~windows =
+  if windows then m.windows_managed_dir else m.managed_dir
+
+(* ---------- skills ---------- *)
+
+type skill_config = {
+  path : string option;
+  name : string option;
+  enabled : bool;
+}
+
+type skills_config = {
+  catalog_layout : string option;
+  bundled_enabled : bool option;
+  include_instructions : bool option;
+  max_context_tokens : int option;
+  config : skill_config list;
+  raw : T.value;
+}
+
+let decode_skills_config raw =
+  let config =
+    match T.get "config" raw with
+    | Some (T.Array xs) ->
+        List.map
+          (fun entry ->
+            {
+              path =
+                (match T.get "path" entry with
+                | Some (T.String s) -> Some s
+                | _ -> None);
+              name =
+                (match T.get "name" entry with
+                | Some (T.String s) -> Some s
+                | _ -> None);
+              enabled =
+                (match T.get "enabled" entry with
+                | Some (T.Boolean b) -> b
+                | _ -> true);
+            })
+          xs
+    | _ -> []
+  in
+  {
+    catalog_layout =
+      (match T.get "catalog_layout" raw with
+      | Some (T.String s) -> Some s
+      | _ -> None);
+    bundled_enabled =
+      (match T.get_path [ "bundled"; "enabled" ] raw with
+      | Some (T.Boolean b) -> Some b
+      | _ -> None);
+    include_instructions =
+      (match T.get "include_instructions" raw with
+      | Some (T.Boolean b) -> Some b
+      | _ -> None);
+    max_context_tokens =
+      (match T.get "max_context_tokens" raw with
+      | Some (T.Integer i) -> Some (Int64.to_int i)
+      | _ -> None);
+    config;
+    raw;
+  }
+
+type skill_config_rule_selector = By_path of string | By_name of string
+
+type skill_config_rule = {
+  selector : skill_config_rule_selector;
+  enabled : bool;
+}
+
+let skill_rules_of_config (skills : skills_config) =
+  List.filter_map
+    (fun (entry : skill_config) ->
+      match (entry.path, entry.name) with
+      | Some path, _ -> Some { selector = By_path path; enabled = entry.enabled }
+      | None, Some name ->
+          Some { selector = By_name name; enabled = entry.enabled }
+      | None, None -> None)
+    skills.config
+
+(* ---------- guardian ---------- *)
+
+type guardian_policy_snapshot = {
+  revision : int64;
+  has_binding : bool;
+  policy_config : string option;
+  extra_policy : string option;
+}
+
+(* ---------- feature policy ---------- *)
+
+let ignored_feature_warning key =
+  Printf.sprintf "Ignoring `features.%s` because the host does not allow it."
+    key
+
+(* blocked_request: false opt-outs are never blocked; tables count as
+   requests even with an opt-out field *)
+let blocked_feature_keys ~allows features =
+  match features with
+  | T.Table entries ->
+      List.filter_map
+        (fun (key, value) ->
+          if value = T.Boolean false then None
+          else if allows key then None
+          else Some key)
+        entries
+  | _ -> []
+
+let filter_feature_settings ~allows config =
+  match config with
+  | T.Table entries -> (
+      match List.assoc_opt "features" entries with
+      | Some (T.Table _ as features) ->
+          let blocked = blocked_feature_keys ~allows features in
+          let features =
+            match features with
+            | T.Table fields ->
+                T.Table
+                  (List.filter (fun (k, _) -> not (List.mem k blocked)) fields)
+            | other -> other
+          in
+          ( T.Table
+              (("features", features)
+              :: List.filter (fun (k, _) -> k <> "features") entries),
+            blocked )
+      | _ -> (config, []))
+  | other -> (other, [])
+
+(* ---------- auth policy ---------- *)
+
+type managed_auth_policy = {
+  allowed_login_methods : string list option;
+  allowed_chatgpt_workspaces : string list option;
+}
+
+let effective_chatgpt_workspaces policy forced =
+  match (forced, policy.allowed_chatgpt_workspaces) with
+  | Some forced, Some allowed ->
+      Some (List.filter (fun w -> List.mem w allowed) forced)
+  | Some forced, None -> Some forced
+  | None, Some allowed -> Some allowed
+  | None, None -> None
+
+let allows_login_method policy ~method_ ~forced_login_method
+    ~forced_workspaces =
+  (match forced_login_method with
+  | None -> true
+  | Some forced -> forced = method_)
+  && (match policy.allowed_login_methods with
+    | None -> true
+    | Some allowed -> List.mem method_ allowed)
+  && (method_ <> "chatgpt"
+     ||
+     match effective_chatgpt_workspaces policy forced_workspaces with
+     | None -> true
+     | Some workspaces -> workspaces <> [])
+
+let allowed_login_methods policy ~forced_login_method ~forced_workspaces =
+  List.filter
+    (fun method_ ->
+      allows_login_method policy ~method_ ~forced_login_method
+        ~forced_workspaces)
+    [ "api"; "chatgpt" ]
+
+(* ---------- browser / computer use ---------- *)
+
+type allow_deny = Allow | Deny
+(* AllowDenyRequirementToml serde lowercase *)
+
+let allow_deny_of_string = function
+  | "allow" -> Some Allow
+  | "deny" -> Some Deny
+  | _ -> None
+
+let browser_use_config_fields =
+  [ "allow_history_access"; "default_origin_policy"; "origins" ]
+
+let browser_origin_policy_fields =
+  [ "access"; "downloads"; "uploads"; "full_cdp_access" ]
+
+let browser_use_requirements_fields =
+  [
+    "extension";
+    "allow_webmcp";
+    "bypass_network_sandbox_policy";
+    "allow_history_access";
+    "disable_auto_review";
+    "allow_global_persistent_approval";
+    "default_origin_policy";
+    "origins";
+  ]
+
+let computer_use_config_fields = [ "default_app_access"; "macos"; "windows" ]
+
+let computer_use_requirements_fields =
+  [
+    "allow_locked_computer_use";
+    "allow_persistent_approval";
+    "default_app_access";
+    "macos";
+    "windows";
+  ]
+
+(* InAppBrowserRequirementsToml: only Some(false) denies import *)
+let external_browser_settings_import_allowed = function
+  | Some false -> false
+  | _ -> true
+
+(* ---------- application requirements ---------- *)
+
+type application_network_requirements = {
+  enabled : bool;
+  domains : (string * string) list; (* normalized domain -> allow/deny *)
+}
+
+let decode_application_network raw =
+  let enabled =
+    match T.get "enabled" raw with
+    | Some (T.Boolean b) -> b
+    | _ -> true
+  in
+  match T.get "domains" raw with
+  | None -> Ok { enabled; domains = [] }
+  | Some (T.Table entries) ->
+      let rec go acc = function
+        | [] -> Ok { enabled; domains = List.rev acc }
+        | (domain, T.String permission) :: rest ->
+            let normalized =
+              let d =
+                if
+                  String.length domain > 0
+                  && domain.[String.length domain - 1] = '.'
+                then String.sub domain 0 (String.length domain - 1)
+                else domain
+              in
+              String.lowercase_ascii d
+            in
+            let label_ok label =
+              label <> ""
+              && String.length label <= 63
+              && (let c = label.[0] in
+                  (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))
+              && (let c = label.[String.length label - 1] in
+                  (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))
+              && String.for_all
+                   (fun c ->
+                     (c >= 'a' && c <= 'z')
+                     || (c >= '0' && c <= '9')
+                     || c = '-')
+                   label
+            in
+            if
+              String.length normalized > 253
+              || not
+                   (List.for_all label_ok
+                      (String.split_on_char '.' normalized))
+            then
+              Error
+                "application.network.domains requires exact ASCII domain \
+                 names without URLs, ports, or wildcards"
+            else if List.mem_assoc normalized acc then
+              Error
+                (Printf.sprintf
+                   "duplicate application.network domain after \
+                    normalization: %S"
+                   domain)
+            else go ((normalized, permission) :: acc) rest
+        | (domain, v) :: _ ->
+            Error
+              (Printf.sprintf
+                 "invalid type: %s, expected enum \
+                  NetworkDomainPermissionToml for domain `%s`"
+                 (T.type_name v) domain)
+      in
+      go [] entries
+  | Some v ->
+      Error
+        (Printf.sprintf "invalid type: %s, expected a map for key `domains`"
+           (T.type_name v))
+
+type application_storage_requirements = {
+  default_project_parent : string option;
+  projectless_workspace_root : string option;
+}
+
+let application_storage_is_empty s =
+  s.default_project_parent = None && s.projectless_workspace_root = None
+
+(* desktop keys written by apply_to_config *)
+let application_storage_desktop_entries s =
+  (match s.default_project_parent with
+  | Some path -> [ ("defaultProjectParent", path) ]
+  | None -> [])
+  @
+  match s.projectless_workspace_root with
+  | Some path -> [ ("projectlessWorkspaceRoot", path) ]
+  | None -> []

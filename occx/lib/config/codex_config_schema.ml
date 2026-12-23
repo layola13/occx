@@ -11,13 +11,16 @@
    - codex-rs/config-schema/src/main.rs: CLI that writes the schema.
 
    Here the schema is generated from the extracted field table
-   (Codex_config_fields, 109 ConfigToml fields) plus the enum
-   definitions transcribed in Codex_config_types.  This is a skeleton:
-   nested struct definitions (Tui, ToolsToml, PermissionsToml, ...) are
-   emitted as open objects until those types are transcribed -- marked
-   STUB at [nested_definitions].  The generator interface
-   (config_schema_json : unit -> string) matches upstream's shape so a
-   `debug`/codegen command can consume it unchanged. *)
+   (Codex_config_fields, 109 ConfigToml fields), the enum definitions
+   transcribed in Codex_config_types, and -- second pass -- every
+   nested struct/enum definition extracted into Codex_config_surface
+   (field names + Rust types verbatim), so definitions carry real
+   properties instead of open objects.  Remaining gap vs schemars:
+   doc-comment descriptions, format/minimum annotations and
+   untagged-enum anyOf shapes are not reproduced (registered STUB).
+   The generator interface (config_schema_json : unit -> string)
+   matches upstream's shape; write_config_schema mirrors
+   config-schema/src/main.rs (codex-write-config-schema --out). *)
 
 module F = Codex_config_fields
 
@@ -211,80 +214,164 @@ let features_schema =
       ("additionalProperties", Bool false);
     ]
 
-(* mcp_servers_schema (schema.rs): map of RawMcpServerConfig.
-   STUB: RawMcpServerConfig's full property set (mcp_types.rs) is
-   represented by the core fields decoded in Codex_config_types. *)
+(* Rust type -> schema, resolving surface struct/enum definitions *)
+let rec schema_of_rust_type rust_type =
+  let t = String.trim rust_type in
+  let strip_prefix prefix =
+    if
+      String.length t > String.length prefix
+      && String.sub t 0 (String.length prefix) = prefix
+      && t.[String.length t - 1] = '>'
+    then
+      Some
+        (String.sub t (String.length prefix)
+           (String.length t - String.length prefix - 1))
+    else None
+  in
+  match strip_prefix "Option<" with
+  | Some inner -> schema_of_rust_type inner
+  | None -> (
+      match strip_prefix "Box<" with
+      | Some inner -> schema_of_rust_type inner
+      | None -> (
+          match strip_prefix "Vec<" with
+          | Some inner ->
+              Obj
+                [
+                  ("type", Str "array");
+                  ("items", schema_of_rust_type inner);
+                ]
+          | None -> (
+              match
+                List.find_map strip_prefix
+                  [ "HashMap<String, "; "BTreeMap<String, "; "IndexMap<String, " ]
+              with
+              | Some inner ->
+                  Obj
+                    [
+                      ("type", Str "object");
+                      ("additionalProperties", schema_of_rust_type inner);
+                    ]
+              | None -> (
+                  match t with
+                  | "String" | "AbsolutePathBuf" | "PathBuf"
+                  | "LegacyAppPathString" | "RedactedString" ->
+                      type_schema "string"
+                  | "bool" -> type_schema "boolean"
+                  | "i64" | "i32" | "u64" | "u32" | "usize" | "u16" | "u8"
+                  | "NonZeroU64" | "NonZeroUsize" ->
+                      type_schema "integer"
+                  | "f64" | "f32" -> type_schema "number"
+                  | "Duration" -> type_schema "number"
+                  | name -> (
+                      match Codex_config_surface.find_type name with
+                      | Some _ -> ref_schema name
+                      | None -> Obj [])))))
+
+(* mcp_servers_schema (schema.rs): map of RawMcpServerConfig, full
+   property set from the surface inventory. *)
 let mcp_servers_schema =
-  let server =
-    Obj
-      [
-        ("type", Str "object");
-        ( "properties",
-          Obj
-            (List.map
-               (fun (name, t) -> (name, type_schema t))
-               [
-                 ("command", "string");
-                 ("url", "string");
-                 ("cwd", "string");
-                 ("bearer_token_env_var", "string");
-                 ("enabled", "boolean");
-                 ("required", "boolean");
-                 ("startup_timeout_sec", "number");
-                 ("tool_timeout_sec", "number");
-                 ("environment_id", "string");
-               ]
-            @ [
-                ("args", Obj [ ("type", Str "array") ]);
-                ("enabled_tools", Obj [ ("type", Str "array") ]);
-                ("disabled_tools", Obj [ ("type", Str "array") ]);
-                ("env", Obj [ ("type", Str "object") ]);
-                ("env_vars", Obj [ ("type", Str "array") ]);
-                ("http_headers", Obj [ ("type", Str "object") ]);
-                ("env_http_headers", Obj [ ("type", Str "object") ]);
-                ( "default_tools_approval_mode",
-                  enum_schema [ "auto"; "prompt"; "writes"; "approve" ] );
-              ]) );
-      ]
+  let properties =
+    match Codex_config_surface.find_type "RawMcpServerConfig" with
+    | Some item ->
+        List.map
+          (fun (f : Codex_config_surface.field) ->
+            ( (if f.serde_rename <> "" then f.serde_rename else f.fname),
+              schema_of_rust_type f.rust_type ))
+          item.fields
+    | None -> []
   in
   Obj
     [
       ("type", Str "object");
-      ("additionalProperties", server);
+      ( "additionalProperties",
+        Obj [ ("type", Str "object"); ("properties", Obj properties) ] );
     ]
 
-(* STUB: nested struct definitions (Tui, ToolsToml, AgentsToml,
-   PermissionsToml, HooksToml, OtelConfigToml, WindowsToml, Notice,
-   ModelProviderInfo full shape, ConfigProfile, ...) are open objects
-   until those types are transcribed from types.rs / profile_toml.rs /
-   permissions_toml.rs / hook_config.rs. *)
+(* Nested definitions: every struct/enum in the surface inventory with
+   fields/variants, generated from extracted declarations.  Enum
+   spellings apply serde rename / rename_all where extracted. *)
+let rename_all_apply rule variant =
+  let lower = String.lowercase_ascii variant in
+  match rule with
+  | "lowercase" -> lower
+  | "snake_case" ->
+      let buf = Buffer.create (String.length variant + 4) in
+      String.iteri
+        (fun i c ->
+          if c >= 'A' && c <= 'Z' then (
+            if i > 0 then Buffer.add_char buf '_';
+            Buffer.add_char buf (Char.lowercase_ascii c))
+          else Buffer.add_char buf c)
+        variant;
+      Buffer.contents buf
+  | "kebab-case" ->
+      let buf = Buffer.create (String.length variant + 4) in
+      String.iteri
+        (fun i c ->
+          if c >= 'A' && c <= 'Z' then (
+            if i > 0 then Buffer.add_char buf '-';
+            Buffer.add_char buf (Char.lowercase_ascii c))
+          else Buffer.add_char buf c)
+        variant;
+      Buffer.contents buf
+  | _ -> variant
+
+let definition_of_item (item : Codex_config_surface.item) =
+  match item.kind with
+  | "struct" ->
+      let properties =
+        List.map
+          (fun (f : Codex_config_surface.field) ->
+            ( (if f.serde_rename <> "" then f.serde_rename else f.fname),
+              schema_of_rust_type f.rust_type ))
+          item.fields
+      in
+      Obj [ ("type", Str "object"); ("properties", Obj properties) ]
+  | "enum" ->
+      let rule =
+        let detail = item.detail in
+        let marker = "rename_all = \"" in
+        match
+          let rec find i =
+            if i + String.length marker > String.length detail then None
+            else if String.sub detail i (String.length marker) = marker then
+              Some (i + String.length marker)
+            else find (i + 1)
+          in
+          find 0
+        with
+        | Some start -> (
+            match String.index_from_opt detail start '"' with
+            | Some stop -> String.sub detail start (stop - start)
+            | None -> "")
+        | None -> ""
+      in
+      let values =
+        List.map
+          (fun (v : Codex_config_surface.variant) ->
+            if v.serde_rename <> "" then v.serde_rename
+            else rename_all_apply rule v.vname)
+          item.variants
+      in
+      enum_schema values
+  | _ -> Obj []
+
 let nested_definitions =
-  [
-    "AutoReviewToml";
-    "BrowserUseConfigToml";
-    "ComputerUseConfigToml";
-    "PermissionsToml";
-    "ShellEnvironmentPolicyToml";
-    "SandboxWorkspaceWrite";
-    "History";
-    "Tui";
-    "ToolsToml";
-    "AgentsToml";
-    "GoalsToml";
-    "MemoriesToml";
-    "SkillsConfig";
-    "HooksToml";
-    "PluginsConfigToml";
-    "AnalyticsConfigToml";
-    "FeedbackConfigToml";
-    "AppsConfigToml";
-    "OtelConfigToml";
-    "WindowsToml";
-    "Notice";
-    "ConfigProfile";
-    "ProjectConfig";
-    "ModelProviderInfo";
-  ]
+  let seen = Hashtbl.create 128 in
+  Codex_config_surface.modules
+  |> List.filter (fun m -> not m.Codex_config_surface.is_test)
+  |> List.concat_map (fun m -> m.Codex_config_surface.items)
+  |> List.filter_map (fun item ->
+         if
+           (item.Codex_config_surface.kind = "struct"
+           || item.kind = "enum")
+           && (item.fields <> [] || item.variants <> [])
+           && not (Hashtbl.mem seen item.name)
+         then (
+           Hashtbl.add seen item.name ();
+           Some (item.name, definition_of_item item))
+         else None)
 
 let config_schema () =
   let properties =
@@ -298,9 +385,7 @@ let config_schema () =
         ("FeaturesToml", features_schema);
         ("McpServers", mcp_servers_schema);
       ]
-    @ List.map
-        (fun name -> (name, Obj [ ("type", Str "object") ]))
-        nested_definitions
+    @ nested_definitions
   in
   Obj
     [
@@ -314,3 +399,11 @@ let config_schema () =
 
 let config_schema_json () =
   json_to_string (canonicalize (config_schema ())) ^ "\n"
+
+(* write_config_schema (schema.rs) + config-schema main default path *)
+let write_config_schema path =
+  let oc = open_out_bin path in
+  output_string oc (config_schema_json ());
+  close_out oc
+
+let default_schema_out_path = "core/config.schema.json"

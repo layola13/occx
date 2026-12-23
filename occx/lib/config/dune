@@ -3,15 +3,26 @@
  (modules
   codex_toml
   codex_config_fields
+  codex_config_surface
   codex_config_types
   codex_config_merge
   codex_config_layer
   codex_config_diagnostics
   codex_config_loader
+  codex_toml_edit
+  codex_config_model_provider
+  codex_config_requirements
+  codex_config_cloud
+  codex_config_mcp
+  codex_config_permissions
+  codex_config_tui
+  codex_config_extensions
+  codex_config_state
+  codex_config_thread
   codex_config_schema)
- (libraries unix))
+ (libraries unix str))
 
 (test
  (name codex_config_test)
  (modules codex_config_test)
- (libraries codex_config unix))
+ (libraries codex_config unix str))

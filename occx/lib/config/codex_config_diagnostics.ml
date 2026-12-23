@@ -68,9 +68,11 @@ let format_config_error error contents =
 
 (* Paths of fields serde would ignore for ConfigToml: unknown top-level
    keys, unknown [features] keys (also under profiles), unknown legacy
-   profile keys.  Nested-table unknown keys beyond these are not yet
-   checked (upstream gets them from serde_ignored over the full typed
-   schema; our typed schema covers the core only). *)
+   profile keys, and -- second pass -- unknown keys inside nested
+   tables whose struct shape is in Codex_config_surface (serde_ignored
+   equivalent for the deny-unknown / fixed-field structs below;
+   flattened maps like [permissions.*], [hooks] events and
+   [features] structured tables are intentionally not descended). *)
 let unknown_field_paths value =
   match value with
   | T.Table entries ->
@@ -117,7 +119,95 @@ let unknown_field_paths value =
               profiles
         | _ -> []
       in
-      top @ features @ profile_paths
+      let nested =
+        let struct_for_field name =
+          match
+            List.find_opt
+              (fun (f : F.field) -> f.name = name)
+              F.config_toml_fields
+          with
+          | None -> None
+          | Some field ->
+              let t = field.rust_type in
+              let inner =
+                if
+                  String.length t > 8
+                  && String.sub t 0 7 = "Option<"
+                  && t.[String.length t - 1] = '>'
+                then String.sub t 7 (String.length t - 8)
+                else t
+              in
+              Some inner
+        in
+        let check_table prefix struct_name value =
+          let known =
+            Codex_config_surface.struct_field_names struct_name
+          in
+          if known = [] then []
+          else
+            match value with
+            | T.Table fields ->
+                List.filter_map
+                  (fun (k, _) ->
+                    if List.mem k known then None else Some (prefix @ [ k ]))
+                  fields
+            | _ -> []
+        in
+        List.concat_map
+          (fun (k, v) ->
+            match struct_for_field k with
+            | Some struct_name
+              when List.mem struct_name
+                     [
+                       "AutoReviewToml";
+                       "BrowserUseConfigToml";
+                       "ComputerUseConfigToml";
+                       "ShellEnvironmentPolicyToml";
+                       "SandboxWorkspaceWrite";
+                       "History";
+                       "RolloutTraceToml";
+                       "Tui";
+                       "ToolsToml";
+                       "AgentsToml";
+                       "GoalsToml";
+                       "MemoriesToml";
+                       "SkillsConfig";
+                       "AnalyticsConfigToml";
+                       "FeedbackConfigToml";
+                       "OtelConfigToml";
+                       "WindowsToml";
+                       "Notice";
+                       "RealtimeToml";
+                       "GhostSnapshotToml";
+                     ] ->
+                check_table [ k ] struct_name v
+            | _ -> [])
+          entries
+        @ (match List.assoc_opt "mcp_servers" entries with
+          | Some (T.Table servers) ->
+              List.concat_map
+                (fun (name, server) ->
+                  check_table [ "mcp_servers"; name ] "RawMcpServerConfig"
+                    server)
+                servers
+          | _ -> [])
+        @ (match List.assoc_opt "model_providers" entries with
+          | Some (T.Table providers) ->
+              List.concat_map
+                (fun (name, provider) ->
+                  check_table [ "model_providers"; name ]
+                    "ModelProviderInfo" provider)
+                providers
+          | _ -> [])
+        @ (match List.assoc_opt "projects" entries with
+          | Some (T.Table projects) ->
+              List.concat_map
+                (fun (name, project) ->
+                  check_table [ "projects"; name ] "ProjectConfig" project)
+                projects
+          | _ -> [])
+      in
+      top @ features @ profile_paths @ nested
   | _ -> []
 
 (* STUB span lookup: find "key" textually (see header). *)

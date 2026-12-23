@@ -96,13 +96,48 @@ let sort_layers layers =
     layers
 
 (* Effective config: fold enabled layers low-to-high with merge_toml_values.
-   STUB: upstream additionally rewrites an invalid tui.status_line_provider
-   to "default" per layer (config_layer_source.rs effective_values) and
-   strips it from packaged/project layers; the strip is implemented, the
-   validity rewrite is not (StatusLineSelection lives in types.rs and is
-   not yet transcribed). *)
+   Upstream effective_values (config_layer_source.rs): strip
+   tui.status_line_provider from packaged/project layers; in allowed
+   layers rewrite an invalid selection to "default".
+   StatusLineSelection (types.rs): "default" or {server, tool}. *)
+let status_line_provider_is_valid config =
+  match T.get_path [ "tui"; "status_line_provider" ] config with
+  | None -> None
+  | Some (T.String "default") -> Some true
+  | Some (T.Table fields) ->
+      Some
+        (List.length fields = 2
+        && (match List.assoc_opt "server" fields with
+          | Some (T.String _) -> true
+          | _ -> false)
+        && match List.assoc_opt "tool" fields with
+          | Some (T.String _) -> true
+          | _ -> false)
+  | Some _ -> Some false
+
 let effective_values layer =
-  if allows_status_line_provider layer.name then layer.config
+  if allows_status_line_provider layer.name then
+    if status_line_provider_is_valid layer.config = Some false then
+      match layer.config with
+      | T.Table entries ->
+          T.Table
+            (List.map
+               (fun (k, v) ->
+                 if k = "tui" then
+                   match v with
+                   | T.Table tui ->
+                       ( k,
+                         T.Table
+                           (("status_line_provider", T.String "default")
+                           :: List.filter
+                                (fun (tk, _) ->
+                                  tk <> "status_line_provider")
+                                tui) )
+                   | other -> (k, other)
+                 else (k, v))
+               entries)
+      | v -> v
+    else layer.config
   else
     match layer.config with
     | T.Table entries -> (

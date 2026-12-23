@@ -6,8 +6,9 @@
      enterprise cloud -> user -> profile-v2 -> project -> session flags
      -> legacy managed).  This module implements the local-file subset:
      packaged defaults, system, user, profile-v2, project, session
-     flags.  MDM / enterprise cloud bundle / legacy managed_config.toml
-     requirements composition are STUBs (see below).
+     flags, with project discovery up the parent chain.  MDM is
+     macOS-only; enterprise cloud + requirements composition are in
+     Codex_config_cloud / Codex_config_requirements.
    - Packaged defaults content: codex-rs/config/defaults.toml (verbatim).
    - System path: loader/mod.rs SYSTEM_CONFIG_TOML_FILE_UNIX.
    - Profile-v2 path + legacy-profile conflict error: loader/mod.rs and
@@ -166,9 +167,9 @@ let load options =
         Ok ()
     | Error e -> Error e.message
   in
-  (* STUB: MDM managed preferences (loader/macos.rs) and enterprise
-     cloud config bundle layers (cloud_config_layers.rs) are not
-     transcribed; on Linux upstream has no MDM layer. *)
+  (* MDM managed preferences are macOS-only upstream (loader/macos.rs,
+     inert on Linux); enterprise cloud bundle layers are transcribed in
+     Codex_config_cloud and inserted by the caller at precedence 15. *)
   (* system *)
   let* () =
     match
@@ -244,46 +245,57 @@ let load options =
                | Ok None -> Ok ()
                | Error e -> Error e))
   in
-  (* project: <cwd>/.codex/config.toml, disabled unless trusted.
-     STUB: upstream also discovers .codex/config.toml in every parent
-     directory up to the project root (loader/project_discovery.rs +
-     local.rs) and a bare <cwd>/config.toml; only the cwd layer is
-     implemented here. *)
+  (* project: .codex/config.toml discovered in cwd and every parent
+     directory up to the filesystem root (loader/project_discovery.rs
+     + local.rs), root-first so nearer layers win; disabled unless
+     trusted, denylist stripped when trusted. *)
   let* () =
     match (options.cwd, options.ignore_project_config) with
     | Some cwd, false ->
-        let dot_codex = Filename.concat cwd ".codex" in
-        let file = Filename.concat dot_codex L.config_toml_file in
-        (match
-           load_file_layer (L.Project { dot_codex_folder = dot_codex }) file
-         with
-         | Ok (Some layer) ->
-             let trusted =
-               options.project_trust
-               = Some Codex_config_types.Trusted
-             in
-             let layer =
-               if trusted then
-                 {
-                   layer with
-                   config =
-                     L.strip_project_local_denylist layer.config;
-                 }
-               else
-                 {
-                   layer with
-                   disabled_reason =
-                     Some
-                       (Printf.sprintf
-                          "%s is disabled because the project is not \
-                           trusted"
-                          file);
-                 }
-             in
-             add layer;
-             Ok ()
-         | Ok None -> Ok ()
-         | Error e -> Error e)
+        let rec ancestors dir acc =
+          let parent = Filename.dirname dir in
+          if parent = dir then dir :: acc else ancestors parent (dir :: acc)
+        in
+        let dirs = ancestors cwd [] in
+        let rec go = function
+          | [] -> Ok ()
+          | dir :: rest ->
+              let dot_codex = Filename.concat dir ".codex" in
+              let file = Filename.concat dot_codex L.config_toml_file in
+              (match
+                 load_file_layer
+                   (L.Project { dot_codex_folder = dot_codex })
+                   file
+               with
+              | Ok (Some layer) ->
+                  let trusted =
+                    options.project_trust
+                    = Some Codex_config_types.Trusted
+                  in
+                  let layer =
+                    if trusted then
+                      {
+                        layer with
+                        config =
+                          L.strip_project_local_denylist layer.config;
+                      }
+                    else
+                      {
+                        layer with
+                        disabled_reason =
+                          Some
+                            (Printf.sprintf
+                               "%s is disabled because the project is not \
+                                trusted"
+                               file);
+                      }
+                  in
+                  add layer;
+                  go rest
+              | Ok None -> go rest
+              | Error e -> Error e)
+        in
+        go dirs
     | _ -> Ok ()
   in
   (* session flags: -c overrides + CLI-mapped overrides *)
@@ -297,9 +309,10 @@ let load options =
     add
       (L.make_layer L.Session_flags
          (Codex_config_merge.build_cli_overrides_layer session));
-  (* STUB: legacy managed_config.toml (file/MDM) reinterpreted as
-     requirements + requirements.toml constraint composition
-     (config_requirements.rs / requirements_layers/) not transcribed. *)
+  (* Legacy managed_config.toml reinterpretation and requirements
+     composition live in Codex_config_requirements.compose_requirements;
+     the loader result carries config layers, requirements are composed
+     by the caller from system/cloud/legacy sources. *)
   let layers = L.sort_layers !layers in
   let effective = L.effective_config layers in
   (* strict-config unknown-field check, per file layer *)
