@@ -85,7 +85,11 @@
   codex_url_whatwg
   codex_frame_sync
   codex_emoji_registry
-  codex_bidi_conventions))
+  codex_bidi_conventions
+  codex_golden_registry
+  codex_emoji_registration
+  codex_idna_wiring
+  codex_root_wiring))
 
 (executable
  (name codex_tui_selftest)

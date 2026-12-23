@@ -1200,3 +1200,158 @@ only thumbsup/+1 evidenced in-tree), full UTS #46
 domain-to-ASCII wiring to config track's
 codex_config_idna, pty/byte-exact goldens, selftest run,
 login/dialogue flows -- deferred by instruction.
+
+## Long-tail semantics round 11 (2026-12-23 night, T7 continuation 11)
+
+Transcription only per user hard rule (until 2026-12-24
+07:36 CST: no online/network testing, no login/dialogue
+testing, no debugging, no pty capture). Only
+`occx/lib/tui/` touched; no git commit/push by this round.
+Build sanity: `dune build -j 2 occx/lib/tui` passes clean
+(run with `--build-dir _build_t11_tui` + TMPDIR under the
+repo because /tmp tmpfs was full with other tracks' build
+dirs, left untouched; own build dirs removed after). No
+tests run. Inventory unchanged (936 surface / 593 test /
+0 stub); this round closes round 10's named remainders as
+registration/wiring semantics: crate-data deciding goldens
+(X9/L1, UCD delta, sync_update error-path byte order),
+newer RGI + GitHub shortcode registration, UTS #46
+domain-to-ASCII wiring to config idna, pty/byte-exact
+golden registration, root-engine pipeline tui-side wiring.
+
+Result: 4 new modules, 1,957 lines; lib/tui now 89 .ml
+files, 66,103 lines.
+
+New modules (task area -> semantics):
+- codex_golden_registry (776): deciding-golden
+  registration semantics. Capture sources (crate source
+  data / oracle pty 0.164.0-alpha.9 / upstream insta
+  snapshots / own-binary pty, never interchangeable),
+  hard-rule gate (no capture decides before deadline),
+  provenance record + completeness (oracle version,
+  baseline 52baeae, surface, terminal size). X9 cases:
+  six locally constructible probes (RLE/LRE/RLO/LRO/PDF/
+  BN-nested; BN only distinguishes nested in an LRE
+  embedding), pinned levels computed by the transcribed
+  engine, alternative levels exact for initiators
+  (least odd/even greater) and BN (paragraph level),
+  constraint-only for PDF pre-pop, capture classifier
+  (pin / alternative / visible-diff resolution delta),
+  probe-distinguishes registration check. L1 cases:
+  class-array probes (WS BN S, trailing WS BN, WS
+  initiator S) with pinned contiguous-scan vs
+  skip-removed expectations + classifier; L1 scope
+  stays source-decided. UCD delta: one deciding case
+  per round-9 registry entry, observation intake into
+  registered delta kinds (never point-patched).
+  sync_update error paths: four alternatives (pinned,
+  End skipped on closure error, flush skipped, closure
+  runs after Begin failure) x five injections, expected
+  byte templates, byte-visibility honesty (flush order
+  is not byte-visible, needs write-chunking trace ->
+  Inconclusive), capture classifier, user-visible
+  consequence per alternative (DECSET 2026 left set).
+  pty/byte-exact classes from the upstream tree
+  (1,670 .snap / 1,919 assert sites, VT100Backend,
+  PtyCodex focus_palette, openpty unit tests, 5 suite
+  snapshots; whole-frame byte fixtures are occx
+  conformance, upstream byte assertions are targeted),
+  normalization rules with forbidden list (never strip
+  sync markers / collapse SGR / trim raw trailing
+  spaces), capture-ready gate (provenance + last-marker
+  End), CONTRACT three-way diff classification, full
+  registry with unique ids and convention coverage.
+- codex_emoji_registration (465): newer-RGI / GitHub
+  shortcode registration without invention. Evidence
+  taxonomy (upstream test at baseline / crate source /
+  UCD emoji-test / oracle observation) with what each
+  may register (UCD never shortcodes; a search hit
+  never sequences), rejected-evidence list (sparkles/
+  tada fixture, rocket CLDR-name match, recalled alias
+  lists). Shortcode intake gates (hard-rule timing,
+  alias shape from the " :alias:" token, ASCII, emoji
+  at pin or sequence registered first, duplicate alias
+  rejected so get_by_shortcode stays a function,
+  idempotent re-registration); multiplicity/order from
+  the evidenced thumbsup/+1 pair. Sequence intake
+  (already-RGI and known-non-RGI rejections route to
+  requalification records, CLDR name/group/order
+  required -- iter interleaves, never appends,
+  skin-tone variant weak-form plausibility only).
+  Registry-as-data consumer flow (typing gate, search
+  value tokens, CLDR-order iter insertion with
+  missing-neighbour error), per-surface effects,
+  upgrade audit against sequence_set_diff (added/
+  removed/aliases all need intake), deciding cases,
+  shipped-registry honesty predicate (2 aliases, 0
+  newer).
+- codex_idna_wiring (372): UTS #46 wiring semantics.
+  The two signatures (tui cps -> (ascii, parse_error);
+  config url_domain_to_ascii string -> (ascii, unit))
+  and the adapter: empty input -> Ok "" without calling
+  config (preserves Empty_host / file Empty_host_value;
+  bare wiring breaks file:/// and the http:// error
+  kind), unit error -> Idna_error, nothing else
+  normalised at the boundary; host pipeline order
+  restated (percent-decode, strict UTF-8, domain-to-
+  ASCII, empty-host, forbidden post-check, ends-in-
+  number). Divergence registry subset vs full, subset
+  outcomes computed by round-10 code: uppercase
+  non-ASCII mapping and NFC composition (serialization
+  only), leading combining mark / disallowed U+FFFD /
+  CONTEXTJ ZWJ / RFC 5893 mixed label / xn-- mapped-
+  stability (acceptance flips), empty domain (adapter
+  rule), percent error-kind change to upstream
+  Invalid_domain_character, STD3 underscore no-
+  divergence guard. WHATWG parameters pinned both
+  sides, same 15.1.0 pin (no new UCD delta), wiring
+  options (inject from root recommended over tui->
+  config dune edge; acyclic but contradicts CONTRACT
+  section 6 track separation), four integration steps
+  with gates, deciding cases per probe.
+- codex_root_wiring (344): root-engine pipeline tui
+  side. body10 stage order restated with tui seventh
+  of eight, proposed body11 Tui_golden_registration
+  stage and eight proposed Codex_integration aliases
+  (round-10 leftovers + round-11 modules, established
+  pattern; data for the integrator, no root file
+  edited). Startup sequence from lib.rs (enter
+  terminal, startup-draft paint during bootstrap,
+  config/session resolution, screen-policy sync_update
+  switch, final settings after last reload, App::run,
+  unconditional TerminalRestoreGuard restore with
+  result precedence). Injected-effect boundary (stdin,
+  stdout+flush, size, clock, app-server channel, config
+  snapshot, domain_to_ascii injection, OSC 52, external
+  editor) with ococ engine per effect. Event-loop
+  iteration (drain app events/notifications, terminal
+  event, coalesced frame request, history flush, frame
+  limiter 8_333_334 ns, wrapped draw), TuiEvent shape,
+  draw predicate (resize/resume always, focus-lost
+  never), frame bytes contract = round-10 wrapped plan,
+  hybrid approval reply across the boundary, wiring
+  well-formedness predicate, integrator followups.
+
+ococ reuse (header-named, no dune dep per CONTRACT
+section 6): mini/mini_live scrollback+footer+loop,
+tui_notty paint/events/OSC/winsize, tui_input editor/
+grapheme kernel, tui_dialog picker, permission.ml hybrid
+Once/Always/Reject popup, tui_util engine under
+Codex_buffer_depth. Reused in code: Codex_bidi_paragraph
+levels/removed, Codex_bidi_conventions alternatives/L1,
+Codex_ucd_delta registry/diff, Codex_frame_sync markers/
+wrapped plan, Codex_paint_exec frame_plan, Codex_terminal
+limiter/alphabet, Codex_emoji_rgi/registry, Codex_url_
+whatwg subset, Codex_fuzzy_match codepoints. Estimate:
+0 lines moved this round.
+
+Remaining long tail (depth, not stub-registered):
+actual captures behind every registered deciding case
+(crate sources for X9/L1/UCD/shortcode/newer-RGI data,
+sync_update write-trace, oracle pty byte-exact frames --
+all post-hard-rule by instruction; inputs, expectations
+and classifiers are registered), integrator steps
+(parameterise url parse + inject config domain_to_ascii,
+add proposed aliases/stage, connect mini/notty effects),
+selftest run, login/dialogue flows -- deferred by
+instruction.
