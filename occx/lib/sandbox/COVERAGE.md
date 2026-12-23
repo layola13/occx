@@ -1532,3 +1532,234 @@ sandbox` CLI wiring (integrator; survey in
 codex_live_service_lifecycle section 10), tree-sitter C grammar
 compile + parser.c table extraction execution, golden
 byte-verify on platform post-hard-rule.
+
+## Round 17 (2026-12-23, transcription only, 12h hard rule)
+No network/login/dialogue testing, no debugging, no platform
+real-run (seatbelt/windows/MXC P2 semantics only, OCCX-057/058),
+no differential check executed (registry below is registration
+only); minimum compile sanity only (`dune build -j 2
+--build-dir ~/.cache/occx-sandbox-r17 occx/lib/sandbox`, pass,
+TMPDIR under ~/.cache; selftest compile-checked, not run).
+Net +1,388 lines .ml in this directory (1 new module 1,377 +
+selftest checks 11); STUB mentions in sandbox .ml remain 0.
+Only occx/lib/sandbox/ touched; bin/main not edited, no git
+commit/push.
+
+- codex_differential_goldens.ml (new): (1) differential-loop
+  scan registry, 79 surfaces (table below; executable copy in
+  section 1 with uniqueness/nonempty checks). (2) Windows
+  remaining non-test bodies not named by earlier rounds:
+  setup_acl_error (summary pushed before log write, check/
+  grant/deny wording split), read_acl_mutex
+  (Local\CodexSandboxReadAcl, FILE_NOT_FOUND=absent,
+  ALREADY_EXISTS=None, guard drop order), provisioning
+  refresh_retry (<=2 restarts, response-side disconnects only
+  incl. raw 109/232/233, 25ms reconnect poll, same-PID and
+  SERVICE_START_PENDING refusal, deadline wording),
+  retained_logons (<=2 tokens, distinct managed SID,
+  TokenStatistics length), cwd_junction (SipHash-1-3 zero-key
+  DefaultHasher name over lossy path + 0xff, reparse reuse /
+  occupant recreate / mklink /J raw args), elevated_impl
+  capture body (env normalise order, cap-SID selection +
+  empty-write fatal, cancel writer 50ms, frame loop wording,
+  off-Windows bail), setup_provisioning body (Payload field
+  order/defaults, SetupMode kebab + provisions_accounts,
+  real_main/run dispatch, read-ACL helper spawn
+  CREATE_NO_WINDOW, apply_read_acls skip/grant order,
+  workspace cap-SID fallback, lock_sandbox_dir policy matrix,
+  metadata_policy_matches ACE-prefix rule, profile_access
+  RevokeListing/AttributesOnly/Lookup), setup_runtime_bin
+  (runtime paths, read/execute mask check/grant, tree walk
+  ancestor gate + reparse/NotFound skips + >=500ms log).
+  (3) Crate goldens: linux suite 9 files / 2,543 lines / 24
+  tests classified pure/host-fs/host-bwrap; windows 38 test
+  files / 5,252 lines registered platform-state.
+  Reuse: Codex_platform_host host_platform/first_failure,
+  Codex_live_service_lifecycle refresh/ipc vocabulary,
+  Codex_crate_goldens_live classification shape; ococ checked
+  -- no seatbelt/windows/MXC/ACL/token/junction code to carry
+  over (pty/tool_bash opencode semantics, CONTRACT section 6),
+  noted in header.
+
+Remaining registered wiring (not sandbox transcription):
+executing the differential registry below post-hard-rule
+(bwrap/seccomp probes on Linux; seatbelt OCCX-057 and
+windows/MXC OCCX-058 on platform), bin/main section-1 +
+`codex sandbox` CLI wiring (integrator), tree-sitter C grammar
+compile + parser.c table extraction execution, golden
+byte-verify on platform.
+
+## Differential-loop scan registry (registration only, round 17)
+79 surfaces. Methods: bwrap-behavior = same fixture tree under
+both helpers, compare exit/stdout/stderr/filesystem state;
+seccomp-behavior = probe child per filter, compare per-syscall
+errno/kill; policy-bytes = identical inputs, compare emitted
+argv/SBPL/JSON/env bytes order included; state-compare = same
+operation sequence, compare registry/markers/wording/exit;
+golden-bytes = upstream expectation table vs occx pure function
+byte-exact; platform-state = state-compare on macOS/Windows
+only (OCCX-057/058). Known deviation must be normalised or
+recorded as expected before a diff counts as a defect.
+Executable copy: codex_differential_goldens.differential_surfaces.
+
+| # | surface | upstream | occx module | method | known deviation |
+|---|---|---|---|---|---|
+
+| 1 | seccomp rule table + BPF install (all modes) | linux-sandbox/src/seccomp.rs | codex_seccomp | seccomp-behavior | kernel-dependent (x32 alias pre-5.4, AF_VSOCK/landlock availability) |
+
+| 2 | seccomp x32 denied pairs + arch table | linux-sandbox/src/seccomp.rs | codex_sandbox_edges | seccomp-behavior | kernel-dependent (x32 alias pre-5.4, AF_VSOCK/landlock availability) |
+
+| 3 | bwrap full-read planner argv | linux-sandbox/src/bwrap.rs | codex_bwrap | policy-bytes | host bwrap 0.9.0; fresh --proc denied in VM, proc-fallback path comparable |
+
+| 4 | bwrap restricted-read planner argv | linux-sandbox/src/bwrap.rs | codex_mount_planner | policy-bytes | host bwrap 0.9.0; fresh --proc denied in VM, proc-fallback path comparable |
+
+| 5 | bwrap workspace-write behaviour (write/deny/.git mask) | linux-sandbox/src/bwrap.rs | codex_bwrap | bwrap-behavior | host bwrap 0.9.0; fresh --proc denied in VM, proc-fallback path comparable |
+
+| 6 | bwrap read-only + danger-full-access behaviour | sandboxing/src/manager.rs | codex_sandbox_manager | bwrap-behavior | host bwrap 0.9.0; fresh --proc denied in VM, proc-fallback path comparable |
+
+| 7 | mount plan ordering (denials, carveouts, seals) | linux-sandbox/src/bwrap.rs | codex_mount_planner | policy-bytes | host bwrap 0.9.0; fresh --proc denied in VM, proc-fallback path comparable |
+
+| 8 | unreadable glob expand + mask | linux-sandbox/src/bwrap.rs | codex_bwrap | bwrap-behavior | host bwrap 0.9.0; fresh --proc denied in VM, proc-fallback path comparable |
+
+| 9 | denied files suite (sibling/alias/bind redirect) | linux-sandbox/tests/suite/denied_files_tests.rs | codex_differential_goldens | bwrap-behavior | host bwrap 0.9.0; fresh --proc denied in VM, proc-fallback path comparable |
+
+| 10 | nested + root metadata protection | linux-sandbox/tests/suite/{nested,root}_metadata_tests.rs | codex_differential_goldens | bwrap-behavior | host bwrap 0.9.0; fresh --proc denied in VM, proc-fallback path comparable |
+
+| 11 | synthetic-mount registry lifecycle + peer cleanup | linux-sandbox/src/bwrap.rs | codex_synthetic_registry | state-compare | host bwrap 0.9.0; fresh --proc denied in VM, proc-fallback path comparable |
+
+| 12 | fd-pinned verify_pin TOCTOU + restriction case-fold | linux-sandbox/src/fd_mount.rs | codex_sandbox_longtail | state-compare | none known at 52baeae |
+
+| 13 | launcher selection + capability probe | linux-sandbox/src/launcher.rs | codex_linux_mounts_extra | policy-bytes | host bwrap 0.9.0; fresh --proc denied in VM, proc-fallback path comparable |
+
+| 14 | bundled bwrap candidates + digest refusal (exit 8) | linux-sandbox/src/bundled_bwrap.rs | codex_linux_mounts_extra | state-compare | none known at 52baeae |
+
+| 15 | bwrap crate wrapper main + build script | bwrap/src/main.rs + bwrap/build.rs | codex_live_service_lifecycle | golden-bytes | host bwrap 0.9.0; fresh --proc denied in VM, proc-fallback path comparable |
+
+| 16 | bwrap PATH probe must not launch writable candidate | linux-sandbox/tests/suite/bwrap_path.rs | codex_differential_goldens | state-compare | host bwrap 0.9.0; fresh --proc denied in VM, proc-fallback path comparable |
+
+| 17 | helper run_main stage order + clap/panic wording | linux-sandbox/src/linux_run_main.rs | codex_linux_sandbox | state-compare | oracle 0.164.0-alpha.9 vs tree 52baeae HEAD; diff vs tree first |
+
+| 18 | helper arg0 dispatch (alias + inner-exe-fd) | arg0/src/lib.rs | codex_live_interpreter | state-compare | oracle 0.164.0-alpha.9 vs tree 52baeae HEAD; diff vs tree first |
+
+| 19 | arg0 PATH aliases + janitor stale-entry rules | arg0/src/lib.rs + arg0/src/janitor_tests.rs | codex_platform_host | state-compare | none known at 52baeae |
+
+| 20 | credential file projection + rotation masking | linux-sandbox/src/credential_file.rs | codex_linux_mounts_extra | bwrap-behavior | host bwrap 0.9.0; fresh --proc denied in VM, proc-fallback path comparable |
+
+| 21 | credential env claim/seal + exec-env merge | linux-sandbox/src/credential_file_env.rs | codex_linux_mounts_extra | policy-bytes | none known at 52baeae |
+
+| 22 | daemon socket masks + mount-table identity | linux-sandbox/src/daemon_mounts.rs | codex_linux_mounts_extra | state-compare | host bwrap 0.9.0; fresh --proc denied in VM, proc-fallback path comparable |
+
+| 23 | helper mounts snapshot digest + verify/recheck | linux-sandbox/src/helper_mounts.rs | codex_linux_mounts_extra | policy-bytes | none known at 52baeae |
+
+| 24 | wslg distro-root rejection + mountinfo identity | linux-sandbox/src/wslg.rs | codex_linux_mounts_extra | golden-bytes | none known at 52baeae |
+
+| 25 | proxy routing env keys + rewrite + route-spec JSON | linux-sandbox/src/proxy_routing.rs | codex_linux_proxy_extra | policy-bytes | none known at 52baeae |
+
+| 26 | proxy lifecycle listener handoff (SCM_RIGHTS) | linux-sandbox/src/proxy_lifecycle.rs | codex_linux_proxy_extra | state-compare | none known at 52baeae |
+
+| 27 | managed proxy bridge lifecycle + fd pressure | linux-sandbox/tests/suite/managed_proxy_bridge_lifecycle_tests.rs | codex_differential_goldens | state-compare | host bwrap 0.9.0; fresh --proc denied in VM, proc-fallback path comparable |
+
+| 28 | managed proxy unix sockets allow-all isolation | linux-sandbox/tests/suite/managed_proxy_unix_sockets_tests.rs | codex_differential_goldens | bwrap-behavior | host bwrap 0.9.0; fresh --proc denied in VM, proc-fallback path comparable |
+
+| 29 | transparent TCP TUN stack + synthetic DNS answers | linux-sandbox/src/managed_tcp*.rs | codex_managed_tcp_stack | state-compare | kernel-dependent (x32 alias pre-5.4, AF_VSOCK/landlock availability) |
+
+| 30 | SOCKS5 greeting/CONNECT + reply validation | linux-sandbox/src/managed_tcp.rs | codex_linux_proxy_extra | golden-bytes | none known at 52baeae |
+
+| 31 | domain matcher + connect decision (deny wins) | network-proxy/src/domain_matcher.rs | codex_domain_matcher | golden-bytes | none known at 52baeae |
+
+| 32 | network proxy env tables + CONNECT/MITM decisions | network-proxy/src/lib.rs | codex_network_proxy | policy-bytes | none known at 52baeae |
+
+| 33 | proxy attribution frame codec + registry | network-proxy/src/attribution.rs | codex_proxy_attribution | golden-bytes | none known at 52baeae |
+
+| 34 | sandbox manager selection + transform order | sandboxing/src/manager.rs | codex_live_spawn_wiring | policy-bytes | oracle 0.164.0-alpha.9 vs tree 52baeae HEAD; diff vs tree first |
+
+| 35 | policy transforms merge/intersect/effective | sandboxing/src/policy_transforms.rs | codex_sandbox_launch | golden-bytes | none known at 52baeae |
+
+| 36 | permission profile typed form + PathUri algebra | protocol/src/permissions.rs | codex_permission_profile | golden-bytes | none known at 52baeae |
+
+| 37 | violation denial detection + SIGSYS + path extract | sandboxing/src/violation.rs | codex_sandbox_manager | golden-bytes | none known at 52baeae |
+
+| 38 | terminal queries byte machine | sandboxing/src/terminal_queries.rs | codex_sandbox_integrity | golden-bytes | none known at 52baeae |
+
+| 39 | sandbox integrity contents checks | sandboxing/src/sandbox_integrity/contents.rs | codex_sandbox_integrity | golden-bytes | none known at 52baeae |
+
+| 40 | spawn dispatch arm order + stdio/tty policy | sandboxing/src/spawn.rs | codex_spawn_exec | state-compare | oracle 0.164.0-alpha.9 vs tree 52baeae HEAD; diff vs tree first |
+
+| 41 | execpolicy evaluation + network domains | execpolicy/src/policy.rs | codex_execpolicy | golden-bytes | none known at 52baeae |
+
+| 42 | execpolicy Starlark parser (def/load/comprehensions) | execpolicy/src/parser.rs | codex_execpolicy | golden-bytes | none known at 52baeae |
+
+| 43 | execpolicy amend + advisory lock + idempotence | execpolicy/src/amend.rs | codex_execpolicy | state-compare | none known at 52baeae |
+
+| 44 | execpolicy sandbox migration one-shot marker | execpolicy/src/sandbox_migration.rs | codex_crate_goldens_live | state-compare | none known at 52baeae |
+
+| 45 | dangerous command classification (bash/PowerShell) | shell-command/src/command_safety.rs | codex_dangerous_command | golden-bytes | none known at 52baeae |
+
+| 46 | shell literal lowering + tree-sitter fail-closed | shell-command/src/parse_command.rs | codex_shell_lowering | golden-bytes | grammar tables not yet extracted; opaque \
+                    classification is the upstream fallback |
+
+| 47 | guardian review assessment + routing matrix | core/src/guardian.rs | codex_guardian_review | golden-bytes | oracle 0.164.0-alpha.9 vs tree 52baeae HEAD; diff vs tree first |
+
+| 48 | guardian transcript truncation + composition bytes | guardian-context/src/transcript.rs | codex_guardian_transcript | golden-bytes | none known at 52baeae |
+
+| 49 | approval requirement decision + /approve retry | core/src/exec_policy.rs | codex_approval | state-compare | oracle 0.164.0-alpha.9 vs tree 52baeae HEAD; diff vs tree first |
+
+| 50 | sandbox summary labels + writable-roots order | utils/sandbox-summary/src/lib.rs | codex_live_backend_service | golden-bytes | none known at 52baeae |
+
+| 51 | debug-sandbox CLI arms + denial report format | cli/src/debug_sandbox.rs | codex_live_backend_service | state-compare | oracle 0.164.0-alpha.9 vs tree 52baeae HEAD; diff vs tree first |
+
+| 52 | exec-server local_process start/read/write/exit | exec-server/src/local_process.rs | codex_local_process | state-compare | oracle 0.164.0-alpha.9 vs tree 52baeae HEAD; diff vs tree first |
+
+| 53 | exec-server remote prepare gate order | exec-server/src/process_sandbox.rs | codex_daemon_remote_spawn | policy-bytes | oracle 0.164.0-alpha.9 vs tree 52baeae HEAD; diff vs tree first |
+
+| 54 | seatbelt SBPL profile bytes (base/network/defaults) | sandboxing/src/seatbelt.rs | codex_seatbelt_windows | policy-bytes | P2 platform (OCCX-057/058), not runnable on Linux |
+
+| 55 | seatbelt unix-socket + access policy builders | sandboxing/src/seatbelt.rs | codex_platform_exec | policy-bytes | P2 platform (OCCX-057/058), not runnable on Linux |
+
+| 56 | seatbelt daemon protection + scratch roots | sandboxing/src/seatbelt_daemon.rs | codex_daemon_remote_spawn | policy-bytes | P2 platform (OCCX-057/058), not runnable on Linux |
+
+| 57 | seatbelt credential files (16-cap, hardlink rule) | sandboxing/src/seatbelt_credential_files.rs | codex_platform_exec | platform-state | P2 platform (OCCX-057/058), not runnable on Linux |
+
+| 58 | seatbelt spawn via /usr/bin/sandbox-exec | sandboxing/src/spawn.rs | codex_platform_live_effect | platform-state | P2 platform (OCCX-057/058), not runnable on Linux |
+
+| 59 | seatbelt denial logger parse + dedup | sandboxing/src/seatbelt.rs | codex_live_backend_service | golden-bytes | P2 platform (OCCX-057/058), not runnable on Linux |
+
+| 60 | windows overrides resolve (token vs elevated refusals) | sandboxing/src/windows.rs | codex_seatbelt_windows | golden-bytes | P2 platform (OCCX-057/058), not runnable on Linux |
+
+| 61 | windows setup helper payload + mode dispatch | windows-sandbox-rs/src/setup_provisioning.rs | codex_differential_goldens | platform-state | P2 platform (OCCX-057/058), not runnable on Linux |
+
+| 62 | windows ACL edit order + ACE scopes + wording | windows-sandbox-rs/src/acl.rs | codex_platform_host | platform-state | P2 platform (OCCX-057/058), not runnable on Linux |
+
+| 63 | windows write-ACL failure summary/log split | windows-sandbox-rs/src/setup_acl_error.rs | codex_differential_goldens | golden-bytes | P2 platform (OCCX-057/058), not runnable on Linux |
+
+| 64 | windows read-ACL mutex existence/acquire | windows-sandbox-rs/src/setup_provisioning/read_acl_mutex.rs | codex_differential_goldens | platform-state | P2 platform (OCCX-057/058), not runnable on Linux |
+
+| 65 | windows runtime-bin read/execute repair walk | windows-sandbox-rs/src/setup_provisioning/setup_runtime_bin.rs | codex_differential_goldens | platform-state | P2 platform (OCCX-057/058), not runnable on Linux |
+
+| 66 | windows restricted token flags + capability SID refusal | windows-sandbox-rs/src/token.rs | codex_platform_host | platform-state | P2 platform (OCCX-057/058), not runnable on Linux |
+
+| 67 | windows desktop policy sharing + create steps | windows-sandbox-rs/src/desktop.rs | codex_platform_host | platform-state | P2 platform (OCCX-057/058), not runnable on Linux |
+
+| 68 | windows WFP provider/sublayer + 12-filter table | windows-sandbox-rs/src/firewall.rs | codex_platform_exec | platform-state | P2 platform (OCCX-057/058), not runnable on Linux |
+
+| 69 | windows elevated capture (runner IPC + cancel writer) | windows-sandbox-rs/src/elevated_impl.rs | codex_differential_goldens | platform-state | P2 platform (OCCX-057/058), not runnable on Linux |
+
+| 70 | windows provisioning refresh restart retry | windows-sandbox-rs/src/provisioning_client/refresh_retry.rs | codex_differential_goldens | platform-state | P2 platform (OCCX-057/058), not runnable on Linux |
+
+| 71 | windows retained logons capture (<=2, distinct SID) | windows-sandbox-rs/src/uninstall_windows/retained_logons.rs | codex_differential_goldens | platform-state | P2 platform (OCCX-057/058), not runnable on Linux |
+
+| 72 | windows cwd junction create/reuse via mklink /J | windows-sandbox-rs/src/bin/command_runner/win/cwd_junction.rs | codex_differential_goldens | platform-state | P2 platform (OCCX-057/058), not runnable on Linux |
+
+| 73 | windows service IPC validate + machine policy | windows-sandbox-service/src/ipc.rs | codex_live_backend_service | golden-bytes | P2 platform (OCCX-057/058), not runnable on Linux |
+
+| 74 | windows service package lifecycle + removal fence | windows-sandbox-service/src/package_lifecycle.rs | codex_live_service_lifecycle | platform-state | P2 platform (OCCX-057/058), not runnable on Linux |
+
+| 75 | MXC prepare order + first-report bits + exit taxonomy | mxc-sandbox/src/lib.rs | codex_platform_live_effect | platform-state | P2 platform (OCCX-057/058), not runnable on Linux |
+
+| 76 | MXC managed-network validation + create-args order | mxc-sandbox/src/lib.rs | codex_platform_exec | policy-bytes | P2 platform (OCCX-057/058), not runnable on Linux |
+
+| 77 | crate goldens: linux/sandboxing/execpolicy suites | linux-sandbox/tests + sandboxing/src/*_tests.rs | codex_crate_goldens_live | golden-bytes | host bwrap 0.9.0; fresh --proc denied in VM, proc-fallback path comparable |
+
+| 78 | crate goldens: windows test suites (38 files) | windows-sandbox-rs/src/**/*_tests.rs | codex_differential_goldens | platform-state | P2 platform (OCCX-057/058), not runnable on Linux |
+
+| 79 | host error wording goldens registry | sandboxing + linux-sandbox error sites | codex_platform_live_effect | golden-bytes | oracle 0.164.0-alpha.9 vs tree 52baeae HEAD; diff vs tree first |

@@ -1267,6 +1267,17 @@ let () =
           (fun r -> r.Codex_live_service_lifecycle.bm_wired_today)
           Codex_live_service_lifecycle.bin_main_rows)
      = 2);
+  check "round17 differential goldens"
+    Codex_differential_goldens.round17_goldens_hold;
+  check "round17 differential registry"
+    (Codex_differential_goldens.differential_surface_count = 79
+     && Codex_differential_goldens.differential_registry_ok);
+  check "round17 refresh retry + junction"
+    (Codex_differential_goldens.refresh_budget_exhaustion
+     = (true, true, false, 0)
+     && Codex_differential_goldens.junction_mklink_raw_args
+          ~link:"C:\\j" ~target:"C:\\t"
+        = [ "/c"; "mklink"; "/J"; "\"C:\\j\""; "\"C:\\t\"" ]);
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1
