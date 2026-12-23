@@ -58,7 +58,10 @@
   codex_crate_goldens
   codex_interpreter_body
   codex_fs_image_body
-  codex_precomputed_compare)
+  codex_precomputed_compare
+  codex_exec_server_body
+  codex_mcp_agent_body
+  codex_archive_manifest_body)
  (libraries unix)
  (foreign_stubs
   (language c)

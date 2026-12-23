@@ -1,5 +1,76 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Live-backend body/archive/manifest round 13 (2026-12-23,
+transcription only, no network/tests): library 44,749 ->
+48,667 lines .ml (+3,918, three new modules), STUB markers
+stay 0, `dune build -j 2 --build-dir ~/.cache/occx-tools-r13
+occx/lib/tools` OK. Three new modules:
+- codex_exec_server_body.ml (1,212): exec-server handler/
+  dispatcher/registry/fs-handler/file-handle/local-process/
+  missing-watch bodies -- initialize/initialized gates +
+  family wording, http body-stream reservation, graceful
+  terminate background reply, lanes (ordinary/control full
+  limit each, write chaining incl. fs/open Replace-only,
+  wait-before-permit), route table order + conditional
+  plugin route + fs/open reserve-at-setup, sandbox cwd
+  rule, handle table (128 slots, reserve/open/close/drop
+  identity), positional block validation (1MiB, i64 end),
+  local-process start validation/order, retained output
+  eviction (1MiB/50k, self-evicting chunk), exec_read
+  paging (oversize first chunk whole, terminal strictness),
+  exec_write idempotence (4096 FIFO), signal/terminate
+  table, child_env/metadata, stream/exit/closed publication
+  + retention cleanup, missing-watch monotonic ids +
+  ancestor/fs-type/event rules, semaphore MAX_PERMITS.
+- codex_mcp_agent_body.ml (1,228): codex-mcp catalog +
+  runtime publication and AgentControl spawn bodies --
+  sources/precedence tiers (Reverse plugin order, extension
+  order), key scoping, credential policy (selected-plugin
+  HTTP executor-only), environment authority, build()
+  winners (legacy executor guard, thread-wide override
+  sweep, conflicts, disabled persistence/veto, requirements
+  denial, EMA non-veto), resolved lookups/materialization;
+  runtime publish order, publication gate, reconnect guard,
+  auth owner/generation, binding cache; child_config
+  prepare order + model/effort/tier wording; role bounded
+  reduce-only overrides + built-ins + locked-settings
+  rendering; fork-history sanitization (prefix/referenced,
+  paginated drops, envelope retention).
+- codex_archive_manifest_body.ml (1,478): tar/gzip codec
+  (ustar layout/octal+base-256/checksum signed+unsigned/
+  prefix split/pax records, gzip header parse + CRC32
+  executable, DEFLATE framing facts) + bundle pack/unpack
+  bodies (sorted walk, size-limited buffer, checked paths,
+  extracted-size charge, link rejection, npm 250MiB);
+  archive signature verification (metadata classify/defer,
+  detached validation order, digest-before-key, RSA
+  PKCS1-SHA256 framing, signing-key cache scope/LRU/
+  single-flight/fetch validation); manifest resolve layer
+  (raw unions, name/version, path rejection warnings,
+  hooks/mcpServers, default prompts cap/collapse, onboarding
+  skill); command_migration rendering (frontmatter, slugify,
+  unsupported templates, uniqueness collision-drop, rewrite
+  boundaries, exact SKILL.md shape, plugin 4000B profile);
+  remote/reconcile (budgets, plan decision table, hook-trust
+  claim, removals, commit recheck); crate goldens precision
+  (per-crate .snap counts measured, tools-adjacent zero-snap
+  crates, .snap.new pending, filename segments).
+  ococ reuse: Codex_json, Codex_exec_server_surface,
+  Codex_fs_image_body base64, Codex_plugin_bundle sha256,
+  Codex_mcp_rmcp/Codex_agent_control/Codex_crate_goldens
+  reused unchanged; ococ mcp/agent/browser_rpc/file_access
+  opencode shapes not reused; no ococ tar/gzip/RSA codec
+  exists to carry.
+
+Registered long tail after round 13: actual effect wiring by
+integrator/session lines (real processes/sockets/HTTP/SQLite/
+V8/image codec, DEFLATE bitstream + RSA verify host codec,
+git/npm process execution) against the transcribed bodies;
+byte-verify execution post-hard-rule (compare engine + goldens
+registry ready); shell_snapshot literal walk body,
+tree-sitter table data extraction, windows dangerous RULE
+predicates (sandbox line), powershell_parser.ps1 test oracle.
+
 Interpreter/fs-image/precomputed round 12 (2026-12-23,
 transcription only, no network/tests): library 42,289 ->
 44,749 lines .ml (+2,460: three new modules 2,459 +
