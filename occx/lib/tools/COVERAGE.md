@@ -1,5 +1,104 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Small-crates/context/plugin/execpolicy round 20
+(2026-12-23, transcription only, no network/tests;
+minimum build sanity only): library 74,064 -> 78,282
+lines .ml (+4,218, four new modules, each <=2,000
+lines, max 1,783), STUB markers stay 0,
+`dune build -j 2 --build-dir ~/.cache/occx-tools-r20
+occx/lib/tools` OK (TMPDIR redirected). Clears
+previously untranscribed tools-adjacent crates:
+- codex_small_crates_body.ml (1,134): ansi-escape
+  (tab->4 spaces, single-line warning counts-only,
+  panic wordings, SGR oracle), thread-context-ids
+  (UUID allocator policy, admission reuse, prefix
+  no-assign, request-id v5 derivation), http-headers-
+  helper (shell/executable command shapes, 10s/64KiB
+  bounds, drop order, every error wording, wire-order
+  duplicate-sensitive header parse), turn-milestones
+  (one-shot watch latch, take-once registration,
+  pending-filtered accessors, deliver), diagnostics
+  (register-on-first-increment gauges, saturating
+  decrement, sorted snapshot, linux/macos/windows
+  process snapshot rules), build-info (build.rs lines,
+  semver parse, from_version/display/resolve/OnceLock,
+  build_id gates + sha256 oracle, serde shape),
+  attachment-store (trait defaults, inline store,
+  redacted Debug shapes, metadata serde skips/tagging,
+  error kinds).
+- codex_context_plugin_body.ml (953): context-fragments
+  (annotated content zip-pad/set rules, unavailable
+  image replace, truncate notice placement, fragment
+  render/marker matching, answered-question envelope +
+  512-byte fallback + sigil escaping, recap 8192-token
+  budget, side-conversation policy/boundary; prompt
+  texts mechanically extracted verbatim) and
+  plugin-host (helper arg/READY/32 instances, LE
+  length-delimited 1MiB framing, protocol caps +
+  packet/message serde shapes + redacted script error,
+  spawn plan/order, handshake, stderr 16KiB tail,
+  close/drop steps + error Display).
+- codex_execpolicy_body.ml (1,783): execpolicy-rules
+  (decision order/parse, error wordings + locations,
+  executable lookup keys, pattern/alts/canonical
+  matching, network host normalization, policy
+  candidates/host-executable resolution/heuristics,
+  allowed prefixes, compiled domains, merge overlay,
+  requirements fingerprint, can_weaken_fallback +
+  preserves_managed_requirements, example validation)
+  and execpolicy (error location conversion, parser
+  builtins validation order + deferred example checks,
+  amend line rendering/dedupe/lock steps, sandbox
+  migration strip/marker, check CLI JSON + pretty).
+  Starlark evaluation is an injected oracle.
+- codex_differential_scan4_body.ml (348): scan registry
+  expansion, 39 new detailed entries (command/input/
+  expected per entry; combined 174 with rounds 17-19);
+  registration only.
+  ococ reuse: Codex_json/Codex_truncation/Codex_utils_
+  text_body plan_token_truncation/Codex_utils_path_body/
+  Codex_shell_snapshot_body shlex/Codex_differential_
+  scan{,3}_body reused unchanged; no ocaml_opencode_lib
+  link; ococ has no equivalent of these crates. All 1:1
+  copied first, masking later; header values, attachment
+  bytes/URLs and plugin script errors keep upstream
+  sensitive/redacted handling, no values in reports.
+
+Registered long tail after round 20: actual effect
+wiring by integrator/session lines (real git spawn/
+gix objects, fs effects, reqwest-equivalent HTTP,
+sqlx driver, image/symphonia codecs, rusty_v8
+isolate, clatter Noise crypto, notify backend,
+nucleo threads, QUIC/H3 tunnel, BLAKE3/SHA-256/UUID
+crypto, Starlark evaluator, ansi_to_tui span
+splitting, plugin/headers-helper child processes)
+against the transcribed bodies; tree-sitter table
+data extraction + node-types byte-verify; nucleo
+score-table + unicode fold/grapheme/canonical-key
+table precision; legacy_fields regeneration
+byte-verify; similar-crate line-diff + regex + gix
+ansi-c undo byte-identity differentials; byte-verify
+execution post-hard-rule (174-entry tools scan
+registry ready); miniz_oxide byte-identity
+differential.
+
+## Differential scan registry (round 20 expansion)
+
+39 surfaces added in codex_differential_scan4_body.ml
+(combined 174), each with concrete command, input and
+expected surface. New surfaces: ansi line/warning/
+panic, thread/request id allocation, headers helper
+command/bounds/parse, milestone claim/take,
+diagnostics gauges/snapshot, build-info version/id/
+resolve, attachment inline/serde, annotated content
+pad/replace/truncate, fragment render/match, answered
+question, recap budget, side conversation, plugin
+framing/protocol/spawn/close, execpolicy decision/
+pattern/host/evaluation/host-executable/prefixes/
+domains/managed-requirements/parser/examples/amend/
+migration/check-CLI. Known deviations per entry in
+code. No comparison executed (hard rule).
+
 Git-utils/file-system full-body round 19
 (2026-12-23, transcription only, no network/tests/
 build): library 71,216 -> 74,064 lines .ml

@@ -91,7 +91,11 @@
   codex_git_utils_body
   codex_git_apply_baseline_body
   codex_file_system_body
-  codex_differential_scan3_body)
+  codex_differential_scan3_body
+  codex_small_crates_body
+  codex_context_plugin_body
+  codex_execpolicy_body
+  codex_differential_scan4_body)
  (libraries unix)
  (foreign_stubs
   (language c)
