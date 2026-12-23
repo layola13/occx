@@ -29,7 +29,8 @@
   codex_config_live
   codex_config_body
   codex_config_effects
-  codex_config_interp)
+  codex_config_interp
+  codex_config_exec)
  (libraries unix str))
 
 (test

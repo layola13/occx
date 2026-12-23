@@ -25,6 +25,7 @@ module Live = Codex_config.Codex_config_live
 module Body = Codex_config.Codex_config_body
 module Eff = Codex_config.Codex_config_effects
 module Interp = Codex_config.Codex_config_interp
+module Exec = Codex_config.Codex_config_exec
 
 let failures = ref 0
 let checks = ref 0
@@ -1569,5 +1570,80 @@ code_mode = { enabled = true }
              List.length entries
              = List.length Interp.precomputed_goldens_r12
          | None -> false));
+
+  check "r13 header map + hosts + endpoints"
+    (let map =
+       Exec.hm_append Exec.hm_empty "X-Request-Id"
+         (Option.get (Exec.header_value "abc"))
+     in
+     Exec.hm_preferred_request_id map = Some "abc"
+     && Exec.request_id_summary_display map = "x-request-id: abc"
+     && Exec.is_allowed_chatgpt_host "foo.chatgpt.com"
+     && not (Exec.is_allowed_chatgpt_host "evilchatgpt.com")
+     && Exec.classify_openai_api_url "https://api.openai.com/v1"
+        = Exec.Dest_supported
+     && Exec.classify_openai_api_url "https://api.openai.com../v1"
+        = Exec.Dest_unsupported);
+  check "r13 cookie jar + routing affinity + network policy"
+    (let url = Option.get (Exec.parse_url_facts "https://chatgpt.com/api") in
+     let jar =
+       Exec.cloudflare_store_set ~now:1000L [] url
+         [ "__oailb=pin; Path=/; Secure"; "session=secret; Path=/" ]
+     in
+     Exec.cloudflare_store_cookies ~now:1000L jar url = Some "__oailb=pin"
+     && (let controller = Exec.network_policy_controller_new () in
+         let policy = Exec.controller_policy controller in
+         Exec.policy_acquire policy "https://api.openai.com/v1"
+           (Option.get (Exec.parse_url_facts "https://api.openai.com/v1"))
+         = Error Exec.Denied_unavailable
+         && Exec.controller_publish controller 0 Exec.Policy_unrestricted
+         && (match
+               Exec.policy_acquire policy "https://api.openai.com/v1"
+                 (Option.get
+                    (Exec.parse_url_facts "https://api.openai.com/v1"))
+             with
+             | Ok permit -> Exec.permit_check permit = Ok ()
+             | Error _ -> false)));
+  check "r13 pool cache + draft build"
+    (let pool = Exec.route_pool_new Live.Respect_system_proxy in
+     Exec.pool_follows_redirects_manually pool
+     && Exec.pool_build_decision pool = Exec.Build_for_resolved_route
+     && (let draft =
+           Exec.draft_from_request ~method_:"GET"
+             ~url:"https://user:pass@api.openai.com/v1"
+             ~headers:Exec.hm_empty ~body:None
+         in
+         let built = Exec.draft_build draft in
+         Exec.hm_text built.Exec.br_headers "authorization"
+         = Some "Basic dXNlcjpwYXNz"));
+  check "r13 zstd codec + xxhash"
+    (Exec.xxh64 "" = 0xef46db3751d8e999L
+     && Exec.zstd_decode_all (Exec.zstd_encode "hello hello hello")
+        = Ok "hello hello hello"
+     && Exec.zstd_decode_all (Exec.zstd_encode "") = Ok ""
+     && (match Exec.zstd_decode_all "\x28\xb5\x2f\xfd\x20\x00\x01\x00\x00" with
+         | Ok "" -> true
+         | _ -> false));
+  check "r13 tls + http wire + happy eyeballs"
+    (Exec.tls_alert_name 2 48 = "fatal unknown_ca"
+     && Exec.san_matches ~host:"foo.example.com" "*.example.com"
+     && not (Exec.san_matches ~host:"a.b.example.com" "*.example.com")
+     && (match
+           Exec.http_parse_response_head ~request_method:"GET"
+             "HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\nhello"
+         with
+         | Ok head -> head.Exec.hr_status = 200 && head.Exec.hr_keep_alive
+         | Error _ -> false)
+     && Exec.http_decode_chunked "5\r\nhello\r\n0\r\n\r\n"
+        = Ok ("hello", []));
+  check "r13 schema generator + pac host + goldens"
+    (Exec.apply_rename_rule Exec.Rename_camel_case "foo_bar_baz" = "fooBarBaz"
+     && Exec.date_parse "2026-12-23T00:00:00.000Z"
+        = Exec.date_utc 2026 11 23 0 0 0 0
+     && Exec.js_parse_int "0x1f" 0 = 31.0
+     && Exec.q_alternatives_order [ "a"; "ab"; "b" ] = [ "ab"; "a"; "b" ]
+     && (let report = Exec.precomputed_verify_r13 () in
+         report.Interp.pr_mismatch = []
+         && List.length report.Interp.pr_pending = 4));
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

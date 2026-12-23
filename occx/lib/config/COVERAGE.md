@@ -1216,3 +1216,122 @@ only, per instruction). Build sanity only: dune build -j 2
 ~/.cache) occx/lib/config/ + codex_config_test.exe OK.
 No network testing, no login/dialogue testing, per hard
 instruction.
+
+## Round 13 T1: live execution backend本体 / cloud backend / generated schema / PAC host / goldens
+
+New module `codex_config_exec.ml` (5,790 lines, registered last
+in dune), closing the round-12 remaining long tail on the
+semantic side. Per-module checklist also lives in-code as
+`exec_coverage`.
+
+- [x] Live execution backend本体 (injection boundary后):
+  header_map.rs CodexHeaderMap (case-insensitive multi-value
+  map, sensitive flag, to_str visibility, request-id table /
+  preferred chain / summary Display+Debug / copy-all),
+  openai_headers.rs constants + RUNTIME_AUTH_HEADERS stripping,
+  chatgpt_hosts.rs exact/suffix table, openai_endpoints.rs
+  classify (supported/unsupported/other, trailing-dot quirks),
+  chatgpt_cloudflare_cookies.rs allowlist + RFC 6265 cookie
+  jar本体 (Set-Cookie parse, domain/path/secure/expiry,
+  Max-Age precedence, replacement creation-time, send order,
+  __Secure-/__Host- prefixes) + configured-cookie merge,
+  chatgpt_routing_affinity.rs __oailb/__cflb pin (duplicate /
+  >8192-byte rejection, same origin+path, merge replacing
+  routing cookies), network_policy.rs full state machine
+  (controller publish/unavailable, policy
+  restrict_to_endpoints intersection, for_current_account,
+  with_account_binding controller/account mismatch, acquire
+  endpoint-first order, unsupported-SDK, permit revocation,
+  invalidate revision/account advance), request_draft.rs
+  header-update replay + URL-auth Basic insertion +
+  prevent_body_redirects replayability, route_aware_client_pool
+  (16-route cache eviction, custom-CA fallback matrix,
+  unix-socket identity eviction, follows_redirects_manually,
+  error Display + failure_class chain) and execution.rs loop
+  (outer + per-hop permit, draft build once + default headers,
+  proxy-authorization removal on unix socket / route change,
+  remaining-timeout gate, private-body first hop, Windows
+  connect-407 retry before rustls retry, redirect gate order
+  scheme -> count -> same-origin -> sensitive strip -> referer).
+- [x] Socket/TLS/zstd/CFNetwork/WinHTTP本体: Happy-Eyeballs
+  connect schedule (interleave, 250ms stagger, 50ms resolution
+  delay, first-success, last-error), HTTP/1.1 wire
+  serialize/parse (origin/absolute/CONNECT forms, obs-fold
+  rejection, conflicting Content-Length, chunked wins,
+  no-body statuses, keep-alive, chunked decode + trailers,
+  interim 1xx), TLS record layer, ClientHello builder (SNI
+  omitted for IP literals, ALPN, key_share, cookie, PSK last
+  with binder truncation), ServerHello/HRR parse, ALPN
+  select/validate, certificate decision chain (validity, SAN
+  wildcard, EKU, CA/path-length, root termination, alert
+  mapping), PSK resumption decision; zstd frame codec本体
+  (xxHash64, encode single-segment raw/RLE + checksum, decode
+  skippable/window/dictionary-ID, raw/RLE/Huffman
+  compressed/treeless literals 1X1/4X1 direct+FSE weights,
+  sequences predefined/RLE/FSE/repeat tables, repeat offsets,
+  LL/OF/ML extra-bit and state-update order, checksum verify);
+  CFNetwork proxy-stream callback/runloop state machine (5s
+  timeout invalidate, first callback wins, error domain/code
+  classification, settings keys + CF coercions); WinHTTP
+  handle lifecycle (close order/double-close), autoproxy
+  option shapes (PAC autologon TRUE, WPAD DHCP|DNS_A FALSE),
+  proxy-info decision, error-code table + classify,
+  callback status sequence, UTF-16 wide/lossy conversion.
+- [x] Cloud backend execution: refresh coalescing generations
+  (lead/wait/cached, complete wakes waiters, cancelled leader
+  promotes next), bootstrap plan (permit -> route -> 5s GET ->
+  system-proxy fallback once only on retryable transport
+  error with replayable request; HTTP/auth never fall back),
+  cache publish atomicity plan (temp/fsync/rename/fsync-dir,
+  superseded generation dropped), bundle-loader decision
+  (fresh/stale/missing/corrupt x fetch outcome x allow-empty).
+- [x] Generated schema体: schemars-0.8.22-style generator
+  engine over descriptors (rename rules, struct
+  properties/required/flatten allOf/deny_unknown_fields/
+  default/deprecated/description allOf-$ref wrap, enum
+  external/internal/adjacent/untagged + unit string enum,
+  transparent, alias, Option null-type off, primitive
+  format/minimum/maximum, definition registration/dedup/
+  recursion, root draft-07 assembly with sorted definitions,
+  features_schema FeatureToml anyOf generation).
+- [x] PAC host-object本体 (round-12 residue): ECMA Date
+  (time clip, MakeDay overflow, UTC/local parts over injected
+  offset, toISOString/toUTCString, Date.parse ISO + RFC 2822),
+  RegExp host object (exec/test lastIndex UTF-16 advance +
+  empty-match + failure reset, String match/search/replace
+  GetSubstitution/split with captures), String/Array/Object/
+  Number prototypes (slice/substring/indexOf/repeat/padStart,
+  join/slice/includes SameValueZero, keys/values/entries/
+  assign, toString radix/toFixed, parseInt/parseFloat).
+- [x] Precision corners + crate goldens: \q longest-first
+  order, negated string-class complement match, RGI_Emoji
+  sequence recognizer (keycap/flag/modifier/tag/ZWJ/
+  presentation), ryu golden spellings; r13 precomputed set
+  8 computed + 4 pending (libzstd level-3 bytes, CFNetwork,
+  WinHTTP, ICU Unicode version) -- pending never passes.
+
+Reuse: sqrequest/sq_tls.ml ClientHello extension shape +
+record framing carried/rewritten (not linked); sqrequest
+chunked/content-length decisions; protocol track
+codex_zstd_entropy.ml entropy semantics + provider track
+codex_compress.ml ML table copy-style re-expressed (config
+links only unix/str, never ocaml_opencode_lib); Live route/
+policy types, Body redirect decisions, Cloud/Schema JSON,
+Effects/Interp ECMA engines, Longtail trim. ococ has no
+route-aware pool, network-policy permits, cookie jar, zstd
+codec, schemars generator or Date/RegExp host object.
+
+Remaining long tail: real socket/TLS crypto + CFNetwork/
+WinHTTP syscalls (provider/http tracks, online pass; bodies
+here, platform call is not); libzstd level-3 encoder byte
+output (pending golden); exact RGI_Emoji membership list;
+Date.parse implementation-defined formats beyond ISO/
+RFC 2822; ICU Unicode version + ryu/zmij + regex_lite span
+byte-verification vs real crates (pending goldens).
+
+Self-checks: +6 in codex_config_test.ml (compile-checked
+only, per instruction). Build sanity only: dune build -j 2
+(separate --build-dir ~/.cache/occx-config-r13, TMPDIR under
+~/.cache) codex_config.cma + codex_config_test.exe OK.
+No network testing, no login/dialogue testing, per hard
+instruction. No git commit/push.
