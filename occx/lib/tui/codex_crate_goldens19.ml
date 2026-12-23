@@ -55,7 +55,7 @@ let deciding_cases =
       "entire selection single literal cell"
       "PlainText literal, no pipe table"
       "Markdown single-cell table" Pin;
-    case "table rectangle escape" Golden_snapshot
+    case "table rectangle escape" Upstream_snapshot
       "rectangle plain with pipe/backslash in cells"
       "backslash first, then pipe escaped"
       "pipe only" Pin;
@@ -79,15 +79,15 @@ let deciding_cases =
       "leading spaces + wrapped link + scroll"
       "Wrap trim=false, scroll shared text/links"
       "trimmed wrap" Pin;
-    case "hyperlink source prefix" Golden_snapshot
+    case "hyperlink source prefix" Upstream_snapshot
       "gutter + wrapped fragment before source start"
       "prefix_bytes grows by pre-source part, capped"
       "recompute from visible text" Pin;
-    case "daybreak missing discovery" Golden_snapshot
+    case "daybreak missing discovery" Upstream_snapshot
       "no programs, empty cyber list, ineligible+enabled"
       "None automatic; ineligible+enabled errors"
       "treat missing as no access" Pin;
-    case "daybreak notice exclusions" Golden_snapshot
+    case "daybreak notice exclusions" Upstream_snapshot
       "auto/blue-latest/red-latest/reserve/codex-auto-*"
       "excluded from switch target, blue default first"
       "picker order only" Pin;
@@ -99,7 +99,7 @@ let deciding_cases =
       "marker line without closer vs with closer"
       "closer -> unavailable; no closer -> dropped empty"
       "unavailable always" Pin;
-    case "viewer csp shell" Golden_snapshot
+    case "viewer csp shell" Upstream_snapshot
       "frame-src none in frame, self in shell"
       "sandbox allow-scripts only, srcdoc escaped"
       "allow-same-origin" Pin;

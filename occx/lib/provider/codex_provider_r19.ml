@@ -28,7 +28,7 @@ let mb_max_agents_to_notify = 256
 let mb_notify_concurrency = 16
 type mb_sort_direction = Mb_newest_first | Mb_oldest_first
 type mb_thread_sort = Mb_sort_created | Mb_sort_activity
-type mb_subscription_change = Mb_subscribe | Mb_unsubscribe
+type mb_subscription_change = Mb_sub_subscribe | Mb_sub_unsubscribe
 let mb_sort_direction_sql = function
   | Mb_newest_first -> "DESC"
   | Mb_oldest_first -> "ASC"
@@ -830,7 +830,7 @@ let mb_state_subscribe state target caller =
         t
   in
   if not (Hashtbl.mem table caller) then
-    Hashtbl.replace table caller Mb_subscribe
+    Hashtbl.replace table caller Mb_sub_subscribe
 let mb_create_channel state ~caller ~channel_name ~description
     ~subscription ~author ~now_micros ~now_wire =
   match
@@ -839,7 +839,7 @@ let mb_create_channel state ~caller ~channel_name ~description
   with
   | Error e -> Error e
   | Ok () ->
-      if subscription = Mb_subscribe then
+      if subscription = Mb_sub_subscribe then
         mb_state_subscribe state (Mb_target_channel channel_name)
           caller;
       Ok (Hashtbl.find state.mb_bs_channels channel_name).mb_sc_summary
@@ -971,7 +971,7 @@ let mb_write_post state ~caller ~author ~now_micros ~now_wire
                  | Some table ->
                      Hashtbl.iter
                        (fun agent change ->
-                         if change = Mb_subscribe then add agent)
+                         if change = Mb_sub_subscribe then add agent)
                        table
                  | None -> ())
               end;
@@ -1100,7 +1100,7 @@ let mb_set_subscription state ~target ~target_agent ~target_path
         { mb_ss_channel_name = channel_name;
           mb_ss_thread_id = thread_id;
           mb_ss_target_agent = target_path;
-          mb_ss_enabled = change = Mb_subscribe;
+          mb_ss_enabled = change = Mb_sub_subscribe;
           mb_ss_last_message_id = last_message_id }
 (* Queries. Preview char budget splits 20_000 across the
    page: threads divide by 2*max(1,rows) (root+latest),

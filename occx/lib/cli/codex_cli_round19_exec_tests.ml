@@ -158,7 +158,7 @@ let exec_test_files =
     etf "exec/tests/suite/prompt_stdin.rs" 171 6 "suite::prompt_stdin" "" "piped stdin appended to prompt arg, empty stdin ignored/rejected, dash prompt reads stdin";
     etf "exec/tests/suite/resume.rs" 1511 20 "suite::resume" "per-test unix/linux" "resume/fork: legacy history fallback, state-db candidate trust/skip/repair, cwd filter + --all, global flags after subcommand, oss provider default, read-only first shell call";
     etf "exec/tests/suite/sandbox.rs" 546 5 "suite::sandbox" "per-test linux/macos arms" "sandbox filesystem/network enforcement per platform arm";
-    etf "exec/tests/suite/seatbelt.rs" 974 15 "suite::seatbelt" "target_os = "macos"" "macOS seatbelt protected paths, deny globs, symlink aliases, rename exchange (not executable on Linux)";
+    etf "exec/tests/suite/seatbelt.rs" 974 15 "suite::seatbelt" "target_os = \"macos\"" "macOS seatbelt protected paths, deny globs, symlink aliases, rename exchange (not executable on Linux)";
     etf "exec/tests/suite/server_error_exit.rs" 232 5 "suite::server_error_exit" "per-test unix" "SIGTERM with blocked stdout/stderr, nonblocking output once, server error non-zero exit, gateway spend-limit sanitisation human-only";
     etf "exec/tests/suite/worktree.rs" 505 4 "suite::worktree" "" "worktree start/fork host pool + legacy resume, unbound checkout reporting, remote/ignored-config rejection before allocation";
   ]

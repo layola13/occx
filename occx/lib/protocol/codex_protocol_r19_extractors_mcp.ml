@@ -758,7 +758,7 @@ let browser_card meta arguments : tool_card option =
                             | Some url ->
                                 page_url := Some url;
                                 Some (Some (Browser_use surface2))
-                            | None -> None)))))
+                            | None -> None))))
          | _ -> None)
     | Some "computerUse" -> (
         match dec_computer_use_app (get "app" source) with

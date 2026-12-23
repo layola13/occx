@@ -155,7 +155,7 @@ let precision_r19_checks =
     ("in-memory create post notify excludes author",
      let created =
        mb_create_channel board ~caller:"a1" ~channel_name:"general"
-         ~description:None ~subscription:Mb_subscribe
+         ~description:None ~subscription:Mb_sub_subscribe
          ~author:"/root" ~now_micros:1000L
          ~now_wire:"2026-12-23T00:00:00Z"
      in

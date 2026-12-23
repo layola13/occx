@@ -21,6 +21,8 @@ let trim_start_ws = Git.trim_start_ws
 let rust_lines = Git.rust_lines
 let eq_ignore_ascii_case = Git.eq_ignore_ascii_case
 let join_path = Git.join_path
+let all_chars = Git.all_chars
+let ascii_lower = Git.ascii_lower
 let safe_bare_repository_config =
   Git.safe_bare_repository_config
 
@@ -119,8 +121,8 @@ let render_command_for_log ~cwd ~cfg_parts ~args =
   in
   Printf.sprintf "(cd %s && %s)" (quote_shell cwd)
     (String.concat " " parts)
-(* unescape_c_string: \n \r \t \b \f \a \v \\ \"
-   \', octal up to 3 digits (char::from_u32 gate;
+(* unescape_c_string: standard C escapes, octal up
+   to 3 digits (char::from_u32 gate;
    values here max 0o777 so always valid), unknown
    escape drops the backslash, trailing backslash
    kept. *)

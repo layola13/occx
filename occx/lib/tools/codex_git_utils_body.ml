@@ -1066,8 +1066,8 @@ let parse_remote_show_head text =
     | [] -> None
     | line :: rest ->
         (match strip_prefix (trim line) "HEAD branch:" with
-         | Some rest ->
-             let name = trim rest in
+         | Some suffix ->
+             let name = trim suffix in
              if name = "" then go rest else Some name
          | None -> go rest)
   in

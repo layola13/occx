@@ -81,7 +81,7 @@ let logical_source_new text =
    span add_modifier; line_style from the Line. *)
 let logical_source_from_spans line_style spans =
   let text =
-    String.concat "" (List.map fst spans)
+    String.concat "" (List.map (fun (c, _, _) -> c) spans)
   in
   let _, styles, modifiers =
     List.fold_left

@@ -839,7 +839,7 @@ let is_skill_path path =
     String.split_on_char '/' (trim path)
     |> List.concat_map (String.split_on_char '\\')
   in
-  let any names =
+  let _any names =
     List.exists
       (fun part -> List.exists (eq_ignore_case part) names)
       parts

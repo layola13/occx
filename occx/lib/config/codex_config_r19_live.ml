@@ -333,14 +333,14 @@ let pem_sections text =
             if found <> label then
               Error (Pem_illegal_section_end (label, found))
             else
-              match base64_decode (Buffer.contents body) with
-              | Error e -> Error (Pem_base64 e)
-              | Ok der ->
-                  outside
-                    ({ ps_kind = section_kind_of_label label;
-                       ps_der = der }
-                     :: acc)
-                    rest
+              (match base64_decode (Buffer.contents body) with
+               | Error e -> Error (Pem_base64 e)
+               | Ok der ->
+                   outside
+                     ({ ps_kind = section_kind_of_label label;
+                        ps_der = der }
+                      :: acc)
+                     rest)
         | None ->
             Buffer.add_string body line;
             inside acc label body rest)
