@@ -527,7 +527,7 @@ let vertex_base_url (info : Info.t) ~environment_project
   | None ->
       Error
         (Printf.sprintf
-           "Missing environment variable: `%s`.\nSet \
+           "Missing environment variable: `%s`. Set \
             model_providers.gcp.project_id or GOOGLE_CLOUD_PROJECT to \
             your Google Cloud project ID, or configure \
             model_providers.gcp.base_url."
@@ -687,3 +687,191 @@ let gcp_runtime_base_url (info : Info.t) ~environment_project
   | None ->
       Result.map Option.some
         (vertex_base_url info ~environment_project ~environment_location)
+
+(* ---------- auth_refresh.rs AwsAuthRecovery ----------
+   Shared reauthentication command across Bedrock providers:
+   only `aws` may run; concurrent refreshes serialize on a
+   1-permit semaphore and a generation counter lets waiters
+   skip work another caller already completed. Interactive
+   stdin is inherited (prompts visible), otherwise null;
+   stdout goes to stderr so app-server JSON-RPC stdout is
+   never corrupted, stderr is inherited, kill on drop /
+   timeout. New code: ococ has no aws-refresh equivalent
+   (checked lib/*.ml); process spawning follows the ococ
+   external-bearer runner shape in Codex_auth_modes. *)
+
+type aws_auth_recovery = {
+  recovery_config : Info.aws_auth_refresh_config;
+  mutable recovery_generation : int;
+  recovery_lock : Mutex.t;
+}
+
+let aws_auth_recovery_create config =
+  { recovery_config = config; recovery_generation = 0; recovery_lock = Mutex.create () }
+
+(* Exit status Display (std::process::ExitStatus on Unix):
+   "exit status: N" / "signal: N (SIG...)" *)
+let exit_status_display status =
+  match status with
+  | Unix.WEXITED code -> Printf.sprintf "exit status: %d" code
+  | Unix.WSIGNALED signal ->
+      Printf.sprintf "signal: %d (%s)" signal
+        (match signal with
+         | 1 -> "SIGHUP"
+         | 2 -> "SIGINT"
+         | 3 -> "SIGQUIT"
+         | 6 -> "SIGABRT"
+         | 8 -> "SIGFPE"
+         | 9 -> "SIGKILL"
+         | 11 -> "SIGSEGV"
+         | 13 -> "SIGPIPE"
+         | 14 -> "SIGALRM"
+         | 15 -> "SIGTERM"
+         | _ -> "SIG?")
+  | Unix.WSTOPPED signal -> Printf.sprintf "stopped (signal: %d)" signal
+
+let aws_auth_refresh_run recovery =
+  let config = recovery.recovery_config in
+  if config.Info.refresh_command <> "aws" then
+    Error "AWS auth refresh command must be `aws`"
+  else begin
+    let generation = recovery.recovery_generation in
+    Mutex.lock recovery.recovery_lock;
+    Fun.protect
+      ~finally:(fun () -> Mutex.unlock recovery.recovery_lock)
+      (fun () ->
+        if recovery.recovery_generation <> generation then Ok ()
+        else begin
+          let interactive = Unix.isatty Unix.stdin in
+          let stdin = if interactive then Unix.stdin else Unix.openfile "/dev/null" [ Unix.O_RDONLY ] 0 in
+          let result =
+            try
+              let pid =
+                Unix.create_process config.Info.refresh_command
+                  (Array.of_list
+                     (config.Info.refresh_command :: config.Info.refresh_args))
+                  stdin Unix.stderr Unix.stderr
+              in
+              let deadline =
+                Unix.gettimeofday ()
+                +. (Int64.to_float config.Info.refresh_timeout_ms /. 1000.0)
+              in
+              let rec wait () =
+                match Unix.waitpid [ Unix.WNOHANG ] pid with
+                | 0, _ ->
+                    if Unix.gettimeofday () >= deadline then begin
+                      (try Unix.kill pid Sys.sigkill with _ -> ());
+                      let _, status = Unix.waitpid [] pid in
+                      ignore status;
+                      Error
+                        (Printf.sprintf
+                           "AWS auth refresh command timed out after %Ld ms"
+                           config.Info.refresh_timeout_ms)
+                    end
+                    else begin
+                      Unix.sleepf 0.01;
+                      wait ()
+                    end
+                | _, Unix.WEXITED 0 ->
+                    recovery.recovery_generation <-
+                      recovery.recovery_generation + 1;
+                    Ok ()
+                | _, status ->
+                    Error
+                      (Printf.sprintf "AWS auth refresh command exited with %s"
+                         (exit_status_display status))
+              in
+              wait ()
+            with Unix.Unix_error (error, _, _) ->
+              Error
+                (Printf.sprintf "failed to run AWS auth refresh command `%s`: %s"
+                   config.Info.refresh_command (Unix.error_message error))
+          in
+          if not interactive then Unix.close stdin;
+          result
+        end)
+  end
+
+(* error.rs map_api_error, full outcome: credential-export
+   Build prefix -> InvalidRequest verbatim; 401 +
+   "Signature expired:" in body -> UnexpectedStatus with the
+   expired-signature user message and retry_after preserved;
+   otherwise the codex-api mapping passes through. *)
+type bedrock_api_error_input =
+  | Bedrock_build_error of string
+  | Bedrock_http_error of {
+      bedrock_status : int;
+      bedrock_body : string;
+      bedrock_retry_after_seconds : float option;
+    }
+  | Bedrock_other_error of string
+
+type bedrock_api_error_output =
+  | Bedrock_invalid_request_message of string
+  | Bedrock_unexpected_status of {
+      bedrock_status : int;
+      bedrock_body : string;
+      bedrock_user_message : string option;
+      bedrock_retry_after_seconds : float option;
+    }
+  | Bedrock_passthrough of string
+
+let map_bedrock_api_error_full = function
+  | Bedrock_build_error message
+    when U.starts_with ~prefix:credential_export_config_error_prefix message ->
+      Bedrock_invalid_request_message message
+  | Bedrock_http_error { bedrock_status = 401; bedrock_body; bedrock_retry_after_seconds }
+    when U.contains_substring bedrock_body "Signature expired:" ->
+      Bedrock_unexpected_status
+        {
+          bedrock_status = 401;
+          bedrock_body;
+          bedrock_user_message = Some bedrock_expired_signature_message;
+          bedrock_retry_after_seconds;
+        }
+  | Bedrock_build_error message -> Bedrock_passthrough message
+  | Bedrock_http_error { bedrock_status; bedrock_body; bedrock_retry_after_seconds } ->
+      Bedrock_unexpected_status
+        {
+          bedrock_status;
+          bedrock_body;
+          bedrock_user_message = None;
+          bedrock_retry_after_seconds;
+        }
+  | Bedrock_other_error message -> Bedrock_passthrough message
+
+(* is_refreshable_auth_error over TransportError variants *)
+type bedrock_transport_error =
+  | Bedrock_transport_build of string
+  | Bedrock_transport_network of string
+  | Bedrock_transport_http of { status : int; body : string option }
+
+let is_refreshable_bedrock_transport_error = function
+  | Bedrock_transport_build message | Bedrock_transport_network message ->
+      is_refreshable_credential_load_error message
+  | Bedrock_transport_http { status; body } ->
+      is_refreshable_auth_error ~status ~body:(Option.value body ~default:"")
+
+(* ---------- gcp/mod.rs provider surface ---------- *)
+
+(* account_state: Gcp account, no OpenAI auth required *)
+let gcp_account_state = ("gcp", false)
+
+(* models_manager origin: explicit config catalog vs provider *)
+type gcp_catalog_origin = Gcp_explicit_config | Gcp_provider_origin
+
+let gcp_models_origin ~explicit_catalog =
+  if explicit_catalog then Gcp_explicit_config else Gcp_provider_origin
+
+(* api_auth: no auth -> InvalidRequest credentials message;
+   otherwise resolve_provider_auth with the GCP info *)
+let gcp_api_auth_error ~has_auth =
+  if has_auth then None else Some gcp_credentials_unavailable_message
+
+(* api_provider: runtime base URL replaces info.base_url,
+   auth mode None *)
+let gcp_api_provider_info (info : Info.t) ~environment_project
+    ~environment_location =
+  match gcp_runtime_base_url info ~environment_project ~environment_location with
+  | Ok base_url -> Ok { info with Info.base_url }
+  | Error e -> Error e

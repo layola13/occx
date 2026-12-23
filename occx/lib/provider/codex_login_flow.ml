@@ -45,18 +45,197 @@ let get_with_headers url headers =
 
 (* ---------- oauth/error.rs surface ---------- *)
 
+(* ---------- oauth/error.rs + oauth/diagnostics.rs ---------- *)
+
+type error_body_limit = Unlimited | Bytes of int
+
+(* TokenErrorDetail: error_code is the issuer's unmodified
+   code (recovery classification); diagnostic_code /
+   error_message / display_message are secret-redacted. *)
+type token_error_detail = {
+  detail_error_code : string option;
+  detail_diagnostic_code : string option;
+  detail_error_message : string option;
+  detail_display_message : string;
+}
+
+let nonempty_text = function
+  | Some (J.Str v) when String.trim v <> "" -> Some v
+  | _ -> None
+
+(* TokenErrorDetail::parse: display_code = error (string) or
+   error.code; code falls back to top-level code for recovery
+   only; message = error_description or error.message;
+   display = message or display_code or trimmed body or
+   "unknown error". Redaction runs before any display limit. *)
+let parse_token_error_detail ~secrets body =
+  let trimmed = String.trim body in
+  let parsed = match J.of_string trimmed with Ok j -> Some j | Error _ -> None in
+  let get key = Option.bind parsed (fun j -> J.get key j) in
+  let nested key =
+    match get "error" with Some err -> J.get key err | None -> None
+  in
+  let display_code =
+    match nonempty_text (get "error") with
+    | Some _ as v -> v
+    | None -> nonempty_text (nested "code")
+  in
+  let code =
+    match display_code with
+    | Some _ as v -> v
+    | None -> nonempty_text (get "code")
+  in
+  let message =
+    match nonempty_text (get "error_description") with
+    | Some _ as v -> v
+    | None -> nonempty_text (nested "message")
+  in
+  let display =
+    match message with
+    | Some v -> v
+    | None -> (
+        match display_code with
+        | Some v -> v
+        | None -> if trimmed = "" then "unknown error" else trimmed)
+  in
+  {
+    detail_error_code = code;
+    detail_diagnostic_code =
+      Option.map (fun v -> U.redact_request_secrets v secrets) code;
+    detail_error_message =
+      Option.map (fun v -> U.redact_request_secrets v secrets) message;
+    detail_display_message = U.redact_request_secrets display secrets;
+  }
+
+let token_error_detail_display detail = detail.detail_display_message
+
+let token_error_detail_debug detail =
+  let opt = function None -> "None" | Some v -> Printf.sprintf "Some(%S)" v in
+  Printf.sprintf "TokenErrorDetail { error_code: %s, error_message: %s, .. }"
+    (opt detail.detail_diagnostic_code)
+    (opt detail.detail_error_message)
+
+type token_rejection = {
+  rejection_status : int;
+  rejection_request_id : string option;
+  rejection_detail : token_error_detail;
+  rejection_body_read_error : string option;
+  rejection_body_read_policy_denied : bool;
+}
+
+(* TokenRejection Display *)
+let token_rejection_to_string rejection =
+  Printf.sprintf "token endpoint returned status %s: %s%s"
+    (U.http_status_display rejection.rejection_status)
+    (token_error_detail_display rejection.rejection_detail)
+    (match rejection.rejection_request_id with
+     | Some id -> Printf.sprintf " (request id: %s)" id
+     | None -> "")
+
+(* CodexHeaderMap::preferred_request_id or cf-ray; empty IDs
+   are absent (request_id_value); the value is secret-redacted
+   then truncated to 128 chars. *)
+let rejection_request_id ~secrets headers =
+  let get name =
+    List.find_map
+      (fun (k, v) ->
+        if String.lowercase_ascii k = name && v <> "" then Some v else None)
+      headers
+  in
+  let raw =
+    match get "x-request-id" with
+    | Some _ as v -> v
+    | None -> (
+        match get "x-oai-request-id" with
+        | Some _ as v -> v
+        | None -> (
+            match get "x-openai-request-id" with
+            | Some _ as v -> v
+            | None -> (
+                match get "x-ms-request-id" with
+                | Some _ as v -> v
+                | None -> get "cf-ray")))
+  in
+  Option.map
+    (fun v -> U.utf8_take_chars 128 (U.redact_request_secrets v secrets))
+    raw
+
+(* ErrorBodyLimit::Bytes over response chunks: a chunk that
+   would exceed the limit omits the body entirely (an echoed
+   credential must not be cut into a redaction-evading
+   prefix); the kept body is lossy UTF-8. *)
+let apply_error_body_limit limit chunks =
+  match limit with
+  | Unlimited -> Ok (String.concat "" chunks)
+  | Bytes limit ->
+      let rec go kept kept_len = function
+        | [] -> Ok (U.utf8_lossy (String.concat "" (List.rev kept)))
+        | chunk :: rest ->
+            if String.length chunk <= limit - kept_len then
+              go (chunk :: kept) (kept_len + String.length chunk) rest
+            else Ok ""
+      in
+      go [] 0 chunks
+
+(* TokenRejection::from_response over an already-read body.
+   A body-read error keeps the status, parses the empty body
+   and carries the URL-redacted transport error; a policy
+   denial is flagged for callers that surface it directly
+   (manager.rs / server.rs body_read_error arms). *)
+let token_rejection_of_response ~secrets ~limit ~status ~headers body_result =
+  let request_id = rejection_request_id ~secrets headers in
+  match body_result with
+  | Ok body ->
+      let body =
+        match apply_error_body_limit limit [ body ] with
+        | Ok b -> b
+        | Error _ -> ""
+      in
+      {
+        rejection_status = status;
+        rejection_request_id = request_id;
+        rejection_detail = parse_token_error_detail ~secrets body;
+        rejection_body_read_error = None;
+        rejection_body_read_policy_denied = false;
+      }
+  | Error (message, policy_denied) ->
+      {
+        rejection_status = status;
+        rejection_request_id = request_id;
+        rejection_detail = parse_token_error_detail ~secrets "";
+        rejection_body_read_error = Some message;
+        rejection_body_read_policy_denied = policy_denied;
+      }
+
 type oauth_error =
   | Rejected of { status : int; body : string }
   | Transport_error of string
   | Invalid_response
 
+(* oauth/error.rs Display: Transport wraps the (URL-redacted)
+   HTTP error, InvalidResponse is fixed wording that cannot
+   leak a token through a decoder source chain, Rejected is
+   the TokenRejection Display below. The legacy {status;body}
+   shape is kept for existing callers; token_rejection_of_*
+   builds the full upstream record. *)
 let oauth_error_to_string = function
   | Rejected { status; body } ->
-      if String.trim body = "" then
-        Printf.sprintf "token endpoint returned status %d" status
-      else body
-  | Transport_error msg -> msg
-  | Invalid_response -> "token endpoint returned an invalid response"
+      Printf.sprintf "token endpoint returned status %s: %s"
+        (U.http_status_display status)
+        (token_error_detail_display (parse_token_error_detail ~secrets:[] body))
+  | Transport_error msg -> "OAuth token request failed: " ^ msg
+  | Invalid_response -> "OAuth token response is invalid"
+
+let oauth_error_debug = function
+  | Rejected { status; body } ->
+      let detail = parse_token_error_detail ~secrets:[] body in
+      Printf.sprintf
+        "Rejected(TokenRejection { status: %s, request_id: None, detail: %s, \
+         body_read_error: None })"
+        (U.http_status_display status)
+        (token_error_detail_debug detail)
+  | Transport_error msg -> Printf.sprintf "Transport(%S)" msg
+  | Invalid_response -> "InvalidResponse"
 
 let oauth_callback_error_message code description =
   match description with
@@ -166,18 +345,7 @@ let refresh_tokens ~provenance ~client_id ~refresh_token =
 (* Error code of a refresh rejection body, for permanence
    classification (manager.rs rejection.detail.error_code()). *)
 let refresh_rejection_code body =
-  match J.of_string body with
-  | Ok j -> (
-      match J.get "error" j with
-      | Some err -> (
-          match J.get_string "code" err with
-          | Some _ as code -> code
-          | None -> J.get_string "error" j)
-      | None -> (
-          match J.get_string "code" j with
-          | Some _ as code -> code
-          | None -> J.get_string "error" j))
-  | Error _ -> None
+  (parse_token_error_detail ~secrets:[] body).detail_error_code
 
 (* Classify a refresh rejection body (manager.rs): error code in
    {"error":{"code":...}} or {"code":...}. *)
@@ -189,6 +357,163 @@ let classify_refresh_rejection ~status ~body =
       && match code with
          | Some c -> String.lowercase_ascii c = "invalid_grant"
          | None -> false)
+
+(* ---------- oauth/client.rs exchange + caller classification ---------- *)
+
+type token_encoding = Form_encoding | Json_encoding
+
+type token_endpoint = {
+  endpoint_url : string;
+  endpoint_client_id : string;
+  endpoint_encoding : token_encoding;
+  endpoint_timeout_seconds : int option;
+  endpoint_error_body_limit : error_body_limit;
+}
+
+(* ChatGPT refresh endpoint (manager.rs): JSON, 45s, unlimited
+   error body. Authorization-code exchange (server.rs): form,
+   no timeout, unlimited. Gateway oauth_session: form, 20s,
+   8KiB error-body limit. *)
+let chatgpt_refresh_endpoint ~url ~client_id =
+  {
+    endpoint_url = url;
+    endpoint_client_id = client_id;
+    endpoint_encoding = Json_encoding;
+    endpoint_timeout_seconds = Some 45;
+    endpoint_error_body_limit = Unlimited;
+  }
+
+let authorization_code_endpoint ~url ~client_id =
+  {
+    endpoint_url = url;
+    endpoint_client_id = client_id;
+    endpoint_encoding = Form_encoding;
+    endpoint_timeout_seconds = None;
+    endpoint_error_body_limit = Unlimited;
+  }
+
+let gateway_oauth_endpoint ~url ~client_id =
+  {
+    endpoint_url = url;
+    endpoint_client_id = client_id;
+    endpoint_encoding = Form_encoding;
+    endpoint_timeout_seconds = Some 20;
+    endpoint_error_body_limit = Bytes (8 * 1024);
+  }
+
+type oauth_exchange_error =
+  | Exchange_transport of string
+  | Exchange_invalid_response
+  | Exchange_rejected of token_rejection
+
+let oauth_exchange_error_to_string = function
+  | Exchange_transport msg -> "OAuth token request failed: " ^ msg
+  | Exchange_invalid_response -> "OAuth token response is invalid"
+  | Exchange_rejected rejection -> token_rejection_to_string rejection
+
+(* OAuthClient::exchange over the sqrequest send seam
+   (transport reuse: Codex_transport). A policy denial while
+   decoding a success body stays Transport; any other decode
+   failure is InvalidResponse so token values cannot leak
+   through decoder errors. [decode] returns Error `Policy or
+   `Invalid. *)
+let oauth_exchange ~send ~(endpoint : token_endpoint) ~parameters ~secrets
+    ~decode =
+  let body, content_type =
+    match endpoint.endpoint_encoding with
+    | Form_encoding ->
+        (U.encode_query parameters, "application/x-www-form-urlencoded")
+    | Json_encoding ->
+        let sorted =
+          List.sort (fun (a, _) (b, _) -> String.compare a b) parameters
+        in
+        ( J.to_string (J.obj (List.map (fun (k, v) -> (k, J.str v)) sorted)),
+          "application/json" )
+  in
+  let req =
+    {
+      T.meth = "POST";
+      url = endpoint.endpoint_url;
+      headers = [ ("content-type", content_type) ];
+      body = Some body;
+    }
+  in
+  match send req with
+  | Error msg -> Error (Exchange_transport msg)
+  | Ok resp ->
+      if resp.T.status >= 200 && resp.T.status < 300 then
+        match decode resp.T.body with
+        | Ok value -> Ok value
+        | Error `Policy msg -> Error (Exchange_transport msg)
+        | Error `Invalid -> Error Exchange_invalid_response
+      else
+        Error
+          (Exchange_rejected
+             (token_rejection_of_response ~secrets
+                ~limit:endpoint.endpoint_error_body_limit
+                ~status:resp.T.status ~headers:resp.T.headers
+                (Ok resp.T.body)))
+
+(* exchange_code grant: secrets are the code and verifier. *)
+let oauth_exchange_code ~send ~endpoint ~code ~redirect_uri ~pkce ~resource
+    ~decode =
+  oauth_exchange ~send ~endpoint
+    ~parameters:
+      (A.authorization_code_parameters ~client_id:endpoint.endpoint_client_id
+         ~redirect_uri ~pkce ~code ~resource)
+    ~secrets:[ code; pkce.A.code_verifier ] ~decode
+
+(* refresh grant: the refresh token is the only secret. *)
+let oauth_refresh ~send ~endpoint ~refresh_token ~resource ~refresh_reason
+    ~decode =
+  oauth_exchange ~send ~endpoint
+    ~parameters:
+      (A.refresh_parameters ~client_id:endpoint.endpoint_client_id
+         ~refresh_token ~resource ~refresh_reason)
+    ~secrets:[ refresh_token ] ~decode
+
+(* request_chatgpt_token_refresh outcome classification:
+   a policy body-read denial surfaces directly; 401, a known
+   refresh-token failure code, or invalid_grant on 400 is
+   Permanent; other rejections are Transient with
+   "Failed to refresh token: {status}"; transport and
+   invalid-response are Transient. No retry loop lives here:
+   retrying is the unauthorized-recovery state machine's job
+   (Codex_unauthorized_recovery), which re-runs refresh only
+   on its OAuth-refresh step. *)
+type refresh_outcome =
+  | Refresh_policy_denied of string
+  | Refresh_permanent of A.refresh_failed
+  | Refresh_transient of string
+
+let classify_refresh_exchange_error = function
+  | Exchange_rejected rejection
+    when rejection.rejection_body_read_policy_denied ->
+      Refresh_policy_denied
+        (Option.value rejection.rejection_body_read_error ~default:"")
+  | Exchange_rejected rejection ->
+      let status = rejection.rejection_status in
+      let code = rejection.rejection_detail.detail_error_code in
+      let permanent, failed = A.refresh_rejection_is_permanent ~status ~code in
+      if permanent then Refresh_permanent failed
+      else
+        Refresh_transient
+          (Printf.sprintf "Failed to refresh token: %s"
+             (U.http_status_display status))
+  | Exchange_transport msg -> Refresh_transient msg
+  | Exchange_invalid_response ->
+      Refresh_transient "OAuth token response is invalid"
+
+(* server.rs exchange_code_for_tokens outcome: a policy
+   body-read error surfaces directly, other rejections are
+   the rejection Display, transport/invalid pass through. *)
+let classify_code_exchange_error = function
+  | Exchange_rejected rejection
+    when rejection.rejection_body_read_error <> None ->
+      Option.value rejection.rejection_body_read_error ~default:""
+  | Exchange_rejected rejection -> token_rejection_to_string rejection
+  | Exchange_transport msg -> msg
+  | Exchange_invalid_response -> "OAuth token response is invalid"
 
 (* Revoke (revoke.rs): best-effort, JSON body. *)
 let revoke_auth_tokens auth =

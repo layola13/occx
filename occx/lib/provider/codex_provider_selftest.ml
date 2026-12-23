@@ -778,6 +778,90 @@ let () =
          = None
      | None -> false);
 
+  check "oauth rejection display redacts secret"
+    (let detail =
+       P.Codex_login_flow.parse_token_error_detail ~secrets:[ "s3cr3t" ]
+         "{\"error\":\"invalid_grant\",\"error_description\":\"bad s3cr3t\"}"
+     in
+     detail.P.Codex_login_flow.detail_display_message = "bad [REDACTED]"
+     && detail.P.Codex_login_flow.detail_error_code = Some "invalid_grant");
+  check "oauth error body limit omits oversized"
+    (P.Codex_login_flow.apply_error_body_limit
+       (P.Codex_login_flow.Bytes 4) [ "abc"; "de" ]
+     = Ok "");
+  check "oauth refresh json sorted with reason"
+    (J.to_string
+       (P.Codex_auth.refresh_request_json_with ~client_id:"c"
+          ~refresh_token:"r" ~resource:None
+          ~refresh_reason:(Some P.Codex_auth.Refresh_forced))
+     = "{\"client_id\":\"c\",\"grant_type\":\"refresh_token\",\"refresh_reason\":\"forced\",\"refresh_token\":\"r\"}");
+  check "sanitize url redacts code"
+    (P.Codex_util.sanitize_url_for_logging
+       "https://user:pw@example.com/cb?code=abc&x=1#frag"
+     = "https://example.com/cb?code=%3Credacted%3E&x=1");
+  check "guardian replay retains called function only"
+    (let declaration =
+       match
+         J.of_string
+           "{\"type\":\"namespace\",\"name\":\"mcp\",\"description\":\"\",\"tools\":[{\"type\":\"function\",\"name\":\"a\",\"description\":\"d\",\"strict\":false,\"parameters\":{}},{\"type\":\"function\",\"name\":\"b\",\"description\":\"d\",\"strict\":false,\"parameters\":{}},{\"type\":\"custom\",\"name\":\"a\",\"description\":\"d\",\"format\":{\"type\":\"grammar\",\"syntax\":\"lark\",\"definition\":\"x\"}}]}"
+       with
+       | Ok j -> j
+       | Error _ -> J.null
+     in
+     let input =
+       match
+         J.of_string
+           "[{\"type\":\"function_call\",\"namespace\":\"mcp\",\"name\":\"a\"}]"
+       with
+       | Ok (J.Arr items) -> items
+       | _ -> []
+     in
+     let tools = P.Codex_guardian_reviewer.guardian_replay_tools declaration input in
+     J.to_string tools
+     = "[{\"type\":\"namespace\",\"name\":\"mcp\",\"description\":\"Tools in the mcp namespace.\",\"tools\":[{\"type\":\"function\",\"name\":\"a\",\"description\":\"d\",\"strict\":false,\"defer_loading\":true,\"parameters\":{}}]}]");
+  check "turn metadata guardian trigger"
+    (let tm =
+       {
+         (P.Codex_guardian_reviewer.turn_metadata_create
+            ~installation_id:"i" ~session_id:"s" ~thread_id:"t"
+            ~window_id:"w")
+         with
+         P.Codex_guardian_reviewer.tm_request_kind =
+           Some P.Codex_guardian_reviewer.Request_turn;
+         tm_turn_trigger = Some "guardian_review";
+       }
+     in
+     match P.Codex_guardian_reviewer.turn_metadata_json tm with
+     | Some json ->
+         P.Codex_util.contains_substring json
+           "\"turn_trigger\":\"guardian_review\""
+     | None -> false);
+  check "rate limit snapshot strict rejects missing field"
+    (P.Codex_retry.rate_limit_snapshot_of_json
+       (J.obj [ ("limit_id", J.str "codex") ])
+     = None);
+  check "realtime response queue defers"
+    (let queue = P.Codex_realtime.response_create_queue_create () in
+     P.Codex_realtime.response_create_mark_started queue;
+     P.Codex_realtime.response_create_request queue
+     = P.Codex_realtime.Defer_create
+     && P.Codex_realtime.response_create_mark_finished queue
+        = P.Codex_realtime.Send_create_now);
+  check "bedrock map expired signature"
+    (match
+       P.Codex_bedrock.map_bedrock_api_error_full
+         (P.Codex_bedrock.Bedrock_http_error
+            {
+              bedrock_status = 401;
+              bedrock_body = "Signature expired: x";
+              bedrock_retry_after_seconds = Some 3.0;
+            })
+     with
+     | P.Codex_bedrock.Bedrock_unexpected_status
+         { bedrock_user_message = Some _; bedrock_retry_after_seconds = Some 3.0; _ } ->
+         true
+     | _ -> false);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

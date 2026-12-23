@@ -371,3 +371,567 @@ let trim_end_matches c s =
     decr n
   done;
   String.sub s 0 !n
+
+(* ---------- HTTP status Display (http crate StatusCode) ----------
+   "401 Unauthorized"; codes without a canonical reason render
+   as the bare number. Shared by PAT metadata, OAuth token
+   rejection, agent-identity registration and refresh errors,
+   which all format `{status}` upstream. *)
+
+let http_status_reason = function
+  | 100 -> Some "Continue"
+  | 101 -> Some "Switching Protocols"
+  | 102 -> Some "Processing"
+  | 103 -> Some "Early Hints"
+  | 200 -> Some "OK"
+  | 201 -> Some "Created"
+  | 202 -> Some "Accepted"
+  | 203 -> Some "Non-Authoritative Information"
+  | 204 -> Some "No Content"
+  | 205 -> Some "Reset Content"
+  | 206 -> Some "Partial Content"
+  | 207 -> Some "Multi-Status"
+  | 208 -> Some "Already Reported"
+  | 226 -> Some "IM Used"
+  | 300 -> Some "Multiple Choices"
+  | 301 -> Some "Moved Permanently"
+  | 302 -> Some "Found"
+  | 303 -> Some "See Other"
+  | 304 -> Some "Not Modified"
+  | 305 -> Some "Use Proxy"
+  | 307 -> Some "Temporary Redirect"
+  | 308 -> Some "Permanent Redirect"
+  | 400 -> Some "Bad Request"
+  | 401 -> Some "Unauthorized"
+  | 402 -> Some "Payment Required"
+  | 403 -> Some "Forbidden"
+  | 404 -> Some "Not Found"
+  | 405 -> Some "Method Not Allowed"
+  | 406 -> Some "Not Acceptable"
+  | 407 -> Some "Proxy Authentication Required"
+  | 408 -> Some "Request Timeout"
+  | 409 -> Some "Conflict"
+  | 410 -> Some "Gone"
+  | 411 -> Some "Length Required"
+  | 412 -> Some "Precondition Failed"
+  | 413 -> Some "Payload Too Large"
+  | 414 -> Some "URI Too Long"
+  | 415 -> Some "Unsupported Media Type"
+  | 416 -> Some "Range Not Satisfiable"
+  | 417 -> Some "Expectation Failed"
+  | 418 -> Some "I'm a teapot"
+  | 421 -> Some "Misdirected Request"
+  | 422 -> Some "Unprocessable Entity"
+  | 423 -> Some "Locked"
+  | 424 -> Some "Failed Dependency"
+  | 425 -> Some "Too Early"
+  | 426 -> Some "Upgrade Required"
+  | 428 -> Some "Precondition Required"
+  | 429 -> Some "Too Many Requests"
+  | 431 -> Some "Request Header Fields Too Large"
+  | 451 -> Some "Unavailable For Legal Reasons"
+  | 500 -> Some "Internal Server Error"
+  | 501 -> Some "Not Implemented"
+  | 502 -> Some "Bad Gateway"
+  | 503 -> Some "Service Unavailable"
+  | 504 -> Some "Gateway Timeout"
+  | 505 -> Some "HTTP Version Not Supported"
+  | 506 -> Some "Variant Also Negotiates"
+  | 507 -> Some "Insufficient Storage"
+  | 508 -> Some "Loop Detected"
+  | 510 -> Some "Not Extended"
+  | 511 -> Some "Network Authentication Required"
+  | _ -> None
+
+let http_status_display status =
+  match http_status_reason status with
+  | Some reason -> Printf.sprintf "%d %s" status reason
+  | None -> string_of_int status
+
+(* ---------- substring helpers (Rust str::contains / replace) ---------- *)
+
+let contains_substring haystack needle =
+  let n = String.length haystack and m = String.length needle in
+  if m = 0 then true
+  else
+    let rec go i = i + m <= n && (String.sub haystack i m = needle || go (i + 1)) in
+    go 0
+
+(* Rust str::replace: non-overlapping, left to right; an empty
+   needle inserts between every char (and both ends). *)
+let replace_all text needle replacement =
+  if needle = "" then begin
+    let buf = Buffer.create (String.length text + 16) in
+    Buffer.add_string buf replacement;
+    String.iter
+      (fun c ->
+        Buffer.add_char buf c;
+        Buffer.add_string buf replacement)
+      text;
+    Buffer.contents buf
+  end
+  else begin
+    let n = String.length text and m = String.length needle in
+    let buf = Buffer.create n in
+    let rec go i =
+      if i >= n then ()
+      else if i + m <= n && String.sub text i m = needle then begin
+        Buffer.add_string buf replacement;
+        go (i + m)
+      end
+      else begin
+        Buffer.add_char buf text.[i];
+        go (i + 1)
+      end
+    in
+    go 0;
+    Buffer.contents buf
+  end
+
+(* ---------- UTF-8 char helpers (Rust chars()/from_utf8_lossy) ----------
+   New code: ococ has no lossy-UTF8 or char-take helper with
+   Rust semantics (checked lib/*.ml); the decoder below follows
+   the Unicode substitution policy Rust uses (maximal subpart
+   of an ill-formed sequence becomes one U+FFFD). *)
+
+(* Decode one scalar at [i]; returns (codepoint, byte length),
+   or (None, consumed) for an ill-formed maximal subpart. *)
+let utf8_decode_at s i =
+  let n = String.length s in
+  let byte j = if j < n then Char.code s.[j] else -1 in
+  let cont j lo hi =
+    let b = byte j in
+    b >= lo && b <= hi
+  in
+  let b0 = byte i in
+  if b0 < 0x80 then (Some b0, 1)
+  else if b0 >= 0xc2 && b0 <= 0xdf then
+    if cont (i + 1) 0x80 0xbf then
+      (Some (((b0 land 0x1f) lsl 6) lor (byte (i + 1) land 0x3f)), 2)
+    else (None, 1)
+  else if b0 >= 0xe0 && b0 <= 0xef then begin
+    let lo, hi = if b0 = 0xe0 then (0xa0, 0xbf) else if b0 = 0xed then (0x80, 0x9f) else (0x80, 0xbf) in
+    if not (cont (i + 1) lo hi) then (None, 1)
+    else if not (cont (i + 2) 0x80 0xbf) then (None, 2)
+    else
+      ( Some
+          (((b0 land 0x0f) lsl 12)
+           lor ((byte (i + 1) land 0x3f) lsl 6)
+           lor (byte (i + 2) land 0x3f)),
+        3 )
+  end
+  else if b0 >= 0xf0 && b0 <= 0xf4 then begin
+    let lo, hi = if b0 = 0xf0 then (0x90, 0xbf) else if b0 = 0xf4 then (0x80, 0x8f) else (0x80, 0xbf) in
+    if not (cont (i + 1) lo hi) then (None, 1)
+    else if not (cont (i + 2) 0x80 0xbf) then (None, 2)
+    else if not (cont (i + 3) 0x80 0xbf) then (None, 3)
+    else
+      ( Some
+          (((b0 land 0x07) lsl 18)
+           lor ((byte (i + 1) land 0x3f) lsl 12)
+           lor ((byte (i + 2) land 0x3f) lsl 6)
+           lor (byte (i + 3) land 0x3f)),
+        4 )
+  end
+  else (None, 1)
+
+let utf8_encode_into buf cp =
+  if cp < 0x80 then Buffer.add_char buf (Char.chr cp)
+  else if cp < 0x800 then begin
+    Buffer.add_char buf (Char.chr (0xc0 lor (cp lsr 6)));
+    Buffer.add_char buf (Char.chr (0x80 lor (cp land 0x3f)))
+  end
+  else if cp < 0x10000 then begin
+    Buffer.add_char buf (Char.chr (0xe0 lor (cp lsr 12)));
+    Buffer.add_char buf (Char.chr (0x80 lor ((cp lsr 6) land 0x3f)));
+    Buffer.add_char buf (Char.chr (0x80 lor (cp land 0x3f)))
+  end
+  else begin
+    Buffer.add_char buf (Char.chr (0xf0 lor (cp lsr 18)));
+    Buffer.add_char buf (Char.chr (0x80 lor ((cp lsr 12) land 0x3f)));
+    Buffer.add_char buf (Char.chr (0x80 lor ((cp lsr 6) land 0x3f)));
+    Buffer.add_char buf (Char.chr (0x80 lor (cp land 0x3f)))
+  end
+
+(* String::from_utf8_lossy *)
+let utf8_lossy s =
+  let buf = Buffer.create (String.length s) in
+  let n = String.length s in
+  let rec go i =
+    if i < n then begin
+      match utf8_decode_at s i with
+      | Some cp, len ->
+          utf8_encode_into buf cp;
+          go (i + len)
+      | None, len ->
+          Buffer.add_string buf "\xef\xbf\xbd";
+          go (i + len)
+    end
+  in
+  go 0;
+  Buffer.contents buf
+
+let utf8_is_valid s = utf8_lossy s = s
+
+(* chars().take(n).collect(): ill-formed bytes count as one
+   replacement char each maximal subpart, matching lossy input
+   upstream (bodies are already Strings there). *)
+let utf8_take_chars n s =
+  let buf = Buffer.create (min (String.length s) (4 * n)) in
+  let len = String.length s in
+  let rec go i taken =
+    if i < len && taken < n then begin
+      match utf8_decode_at s i with
+      | Some cp, used ->
+          utf8_encode_into buf cp;
+          go (i + used) (taken + 1)
+      | None, used ->
+          Buffer.add_string buf "\xef\xbf\xbd";
+          go (i + used) (taken + 1)
+    end
+  in
+  go 0 0;
+  Buffer.contents buf
+
+let utf8_char_count s =
+  let n = String.length s in
+  let rec go i acc =
+    if i >= n then acc
+    else
+      let _, used = utf8_decode_at s i in
+      go (i + used) (acc + 1)
+  in
+  go 0 0
+
+(* ---------- SHA-1 + UUIDv5 ----------
+   SHA-1 mechanism搬自 ococ lib/machine_link.ml (RFC 6455
+   accept key); provider cannot link the ococ main library, so
+   the engine is copied unchanged in shape. UUIDv5 is needed
+   for thread-context-ids request_ids.id_by_content. *)
+
+let sha1 text =
+  let h = [| 0x67452301l; 0xefcdab89l; 0x98badcfel; 0x10325476l; 0xc3d2e1f0l |] in
+  let length = String.length text in
+  let padded_length = ((length + 9 + 63) / 64) * 64 in
+  let padded = Bytes.make padded_length '\000' in
+  Bytes.blit_string text 0 padded 0 length;
+  Bytes.set padded length '\128';
+  let bit_length = Int64.mul (Int64.of_int length) 8L in
+  for i = 0 to 7 do
+    Bytes.set padded (padded_length - 1 - i)
+      (Char.chr
+         (Int64.to_int
+            (Int64.logand (Int64.shift_right_logical bit_length (i * 8)) 0xffL)))
+  done;
+  let rotl x n =
+    Int32.logor (Int32.shift_left x n) (Int32.shift_right_logical x (32 - n))
+  in
+  let w = Array.make 80 0l in
+  for block = 0 to padded_length / 64 - 1 do
+    for i = 0 to 15 do
+      let o = (block * 64) + (i * 4) in
+      w.(i) <-
+        Int32.logor
+          (Int32.shift_left (Int32.of_int (Char.code (Bytes.get padded o))) 24)
+          (Int32.logor
+             (Int32.shift_left (Int32.of_int (Char.code (Bytes.get padded (o + 1)))) 16)
+             (Int32.logor
+                (Int32.shift_left (Int32.of_int (Char.code (Bytes.get padded (o + 2)))) 8)
+                (Int32.of_int (Char.code (Bytes.get padded (o + 3))))))
+    done;
+    for i = 16 to 79 do
+      w.(i) <-
+        rotl
+          (Int32.logxor w.(i - 3)
+             (Int32.logxor w.(i - 8) (Int32.logxor w.(i - 14) w.(i - 16))))
+          1
+    done;
+    let a = ref h.(0) and b = ref h.(1) and c = ref h.(2) in
+    let d = ref h.(3) and e = ref h.(4) in
+    for i = 0 to 79 do
+      let f, k =
+        if i < 20 then
+          ( Int32.logor (Int32.logand !b !c) (Int32.logand (Int32.lognot !b) !d),
+            0x5a827999l )
+        else if i < 40 then
+          (Int32.logxor !b (Int32.logxor !c !d), 0x6ed9eba1l)
+        else if i < 60 then
+          ( Int32.logor (Int32.logand !b !c)
+              (Int32.logor (Int32.logand !b !d) (Int32.logand !c !d)),
+            0x8f1bbcdcl )
+        else (Int32.logxor !b (Int32.logxor !c !d), 0xca62c1d6l)
+      in
+      let tmp =
+        Int32.add (rotl !a 5) (Int32.add f (Int32.add !e (Int32.add k w.(i))))
+      in
+      e := !d;
+      d := !c;
+      c := rotl !b 30;
+      b := !a;
+      a := tmp
+    done;
+    h.(0) <- Int32.add h.(0) !a;
+    h.(1) <- Int32.add h.(1) !b;
+    h.(2) <- Int32.add h.(2) !c;
+    h.(3) <- Int32.add h.(3) !d;
+    h.(4) <- Int32.add h.(4) !e
+  done;
+  let out = Bytes.create 20 in
+  Array.iteri
+    (fun i word ->
+      for j = 0 to 3 do
+        Bytes.set out ((i * 4) + j)
+          (Char.chr
+             (Int32.to_int
+                (Int32.logand (Int32.shift_right_logical word (24 - (8 * j))) 0xffl)))
+      done)
+    h;
+  Bytes.to_string out
+
+(* Uuid::NAMESPACE_OID bytes *)
+let uuid_namespace_oid =
+  "\x6b\xa7\xb8\x12\x9d\xad\x11\xd1\x80\xb4\x00\xc0\x4f\xd4\x30\xc8"
+
+let uuid_of_bytes bytes =
+  let hex = Buffer.create 36 in
+  String.iteri
+    (fun i c ->
+      if i = 4 || i = 6 || i = 8 || i = 10 then Buffer.add_char hex '-';
+      Buffer.add_string hex (Printf.sprintf "%02x" (Char.code c)))
+    bytes;
+  Buffer.contents hex
+
+(* Uuid::new_v5(namespace, name) *)
+let uuid_v5 ~namespace name =
+  let digest = sha1 (namespace ^ name) in
+  let bytes = Bytes.of_string (String.sub digest 0 16) in
+  Bytes.set bytes 6
+    (Char.chr ((Char.code (Bytes.get bytes 6) land 0x0f) lor 0x50));
+  Bytes.set bytes 8
+    (Char.chr ((Char.code (Bytes.get bytes 8) land 0x3f) lor 0x80));
+  uuid_of_bytes (Bytes.to_string bytes)
+
+let uuid_parse_bytes uuid =
+  let hex = replace_all uuid "-" "" in
+  if String.length hex <> 32 then None
+  else
+    let out = Bytes.create 16 in
+    let rec go i =
+      if i = 16 then Some (Bytes.to_string out)
+      else
+        match int_of_string_opt ("0x" ^ String.sub hex (2 * i) 2) with
+        | Some v ->
+            Bytes.set out i (Char.chr v);
+            go (i + 1)
+        | None -> None
+    in
+    go 0
+
+(* ---------- OAuth diagnostics (login/src/oauth/diagnostics.rs) ----------
+   New code: ococ redaction (lib/cli.ml) is argv-shaped, not
+   URL-shaped; no reusable equivalent. *)
+
+let sensitive_url_query_keys =
+  [
+    "access_token";
+    "api_key";
+    "client_secret";
+    "code";
+    "code_verifier";
+    "id_token";
+    "key";
+    "refresh_token";
+    "requested_token";
+    "state";
+    "subject_token";
+    "token";
+  ]
+
+let redacted_url_value = "<redacted>"
+
+let redact_sensitive_query_value key value =
+  if
+    List.exists
+      (fun candidate ->
+        String.lowercase_ascii candidate = String.lowercase_ascii key)
+      sensitive_url_query_keys
+  then redacted_url_value
+  else value
+
+(* sanitize_url_for_logging: url::Url::parse, strip username/
+   password/fragment, redact sensitive query values and
+   re-serialize query pairs form-urlencoded; unparseable input
+   is "<invalid-url>". Special schemes (http/https/ws/wss/ftp)
+   require an authority; host is lowercased, a default port is
+   dropped and an empty path becomes "/", as url crate does. *)
+let sanitize_url_for_logging url =
+  let invalid = "<invalid-url>" in
+  let has_bad_char =
+    String.exists (fun c -> Char.code c <= 0x20 || Char.code c = 0x7f) url
+  in
+  match String.index_opt url ':' with
+  | _ when has_bad_char -> invalid
+  | None -> invalid
+  | Some colon ->
+      let scheme = String.sub url 0 colon in
+      let scheme_ok =
+        String.length scheme > 0
+        && scheme.[0] >= 'a' && scheme.[0] <= 'z'
+           || (String.length scheme > 0 && scheme.[0] >= 'A' && scheme.[0] <= 'Z')
+      in
+      let scheme_chars_ok =
+        String.for_all
+          (fun c ->
+            (c >= 'a' && c <= 'z')
+            || (c >= 'A' && c <= 'Z')
+            || (c >= '0' && c <= '9')
+            || c = '+' || c = '-' || c = '.')
+          scheme
+      in
+      if not (scheme_ok && scheme_chars_ok) then invalid
+      else
+        let scheme = String.lowercase_ascii scheme in
+        let rest = String.sub url (colon + 1) (String.length url - colon - 1) in
+        let special =
+          List.mem scheme [ "http"; "https"; "ws"; "wss"; "ftp"; "file" ]
+        in
+        let authority, after_authority =
+          if starts_with ~prefix:"//" rest then
+            let body = String.sub rest 2 (String.length rest - 2) in
+            let stop =
+              let rec find i =
+                if i >= String.length body then String.length body
+                else if
+                  body.[i] = '/' || body.[i] = '?' || body.[i] = '#'
+                then i
+                else find (i + 1)
+              in
+              find 0
+            in
+            ( Some (String.sub body 0 stop),
+              String.sub body stop (String.length body - stop) )
+          else (None, rest)
+        in
+        if special && scheme <> "file" && authority = None then invalid
+        else
+          let authority =
+            match authority with
+            | None -> None
+            | Some auth ->
+                (* strip userinfo *)
+                let auth =
+                  match String.rindex_opt auth '@' with
+                  | Some at ->
+                      String.sub auth (at + 1) (String.length auth - at - 1)
+                  | None -> auth
+                in
+                if auth = "" && scheme <> "file" then None
+                else
+                  (* lowercase host, drop default port *)
+                  let host, port =
+                    if starts_with ~prefix:"[" auth then
+                      match String.index_opt auth ']' with
+                      | Some close ->
+                          let host = String.sub auth 0 (close + 1) in
+                          let tail =
+                            String.sub auth (close + 1)
+                              (String.length auth - close - 1)
+                          in
+                          if starts_with ~prefix:":" tail then
+                            ( host,
+                              Some
+                                (String.sub tail 1 (String.length tail - 1)) )
+                          else (host, None)
+                      | None -> (auth, None)
+                    else
+                      match String.rindex_opt auth ':' with
+                      | Some c ->
+                          ( String.sub auth 0 c,
+                            Some
+                              (String.sub auth (c + 1)
+                                 (String.length auth - c - 1)) )
+                      | None -> (auth, None)
+                  in
+                  let default_port =
+                    match scheme with
+                    | "http" | "ws" -> Some "80"
+                    | "https" | "wss" -> Some "443"
+                    | "ftp" -> Some "21"
+                    | _ -> None
+                  in
+                  let port =
+                    match port with
+                    | Some p when Some p = default_port -> None
+                    | other -> other
+                  in
+                  Some
+                    (String.lowercase_ascii host
+                    ^ match port with Some p -> ":" ^ p | None -> "")
+          in
+          if special && scheme <> "file" && authority = None then invalid
+          else
+            (* split path / query / fragment; fragment dropped *)
+            let no_fragment =
+              match String.index_opt after_authority '#' with
+              | Some i -> String.sub after_authority 0 i
+              | None -> after_authority
+            in
+            let path, query =
+              match String.index_opt no_fragment '?' with
+              | Some i ->
+                  ( String.sub no_fragment 0 i,
+                    Some
+                      (String.sub no_fragment (i + 1)
+                         (String.length no_fragment - i - 1)) )
+              | None -> (no_fragment, None)
+            in
+            let path =
+              if special && path = "" then "/" else path
+            in
+            let query =
+              match query with
+              | None -> ""
+              | Some q ->
+                  let pairs = decode_query q in
+                  if pairs = [] then ""
+                  else
+                    "?"
+                    ^ encode_query
+                        (List.map
+                           (fun (k, v) -> (k, redact_sensitive_query_value k v))
+                           pairs)
+            in
+            scheme ^ ":"
+            ^ (match authority with Some a -> "//" ^ a | None -> "")
+            ^ path ^ query
+
+(* redact_request_secrets: for each non-empty secret, replace
+   form-encoded, then JSON-escaped (serde_json::to_string
+   inner), then plain occurrences with [REDACTED]. *)
+let redact_request_secrets text secrets =
+  List.fold_left
+    (fun redacted secret ->
+      if secret = "" then redacted
+      else
+        let redacted =
+          replace_all redacted (percent_encode secret) "[REDACTED]"
+        in
+        (* JSON-escaped inner form *)
+        let buf = Buffer.create (String.length secret) in
+        String.iter
+          (fun c ->
+            match c with
+            | '"' -> Buffer.add_string buf "\\\""
+            | '\\' -> Buffer.add_string buf "\\\\"
+            | '\n' -> Buffer.add_string buf "\\n"
+            | '\r' -> Buffer.add_string buf "\\r"
+            | '\t' -> Buffer.add_string buf "\\t"
+            | '\b' -> Buffer.add_string buf "\\b"
+            | '\012' -> Buffer.add_string buf "\\f"
+            | c when Char.code c < 0x20 ->
+                Buffer.add_string buf (Printf.sprintf "\\u%04x" (Char.code c))
+            | c -> Buffer.add_char buf c)
+          secret;
+        let redacted = replace_all redacted (Buffer.contents buf) "[REDACTED]" in
+        replace_all redacted secret "[REDACTED]")
+    text secrets

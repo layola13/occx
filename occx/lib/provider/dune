@@ -1,6 +1,6 @@
 (library
  (name codex_provider)
- (libraries unix)
+ (libraries unix threads)
  (modules
   codex_json
   codex_util
@@ -41,7 +41,8 @@
   codex_runtime_auth
   codex_http_engine
   codex_platform_proxy
-  codex_turn_assembly))
+  codex_turn_assembly
+  codex_guardian_reviewer))
 
 (executable
  (name codex_provider_selftest)

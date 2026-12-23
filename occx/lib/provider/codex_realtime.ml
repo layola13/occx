@@ -1004,3 +1004,451 @@ let create_local_voice ~send ~base_url ~auth_headers ~extra_headers ~sdp
 (* webrtc sideband URL (methods.rs connect_existing_call_sideband) *)
 let webrtc_sideband_url ~base_url ~call_id =
   join_url base_url ("realtime/calls/" ^ call_id)
+
+(* ---------- realtime session semantics ----------
+   Upstream: protocol/src/realtime.rs (RealtimeItem),
+   core/src/realtime_conversation.rs (constants, lifecycle
+   errors, response-create queue, build_realtime_session_
+   config validation, prefix/backend-output shaping),
+   core/src/realtime_context.rs (token budget truncation).
+   Reuse: Codex_turn_assembly approx_token_count (4 bytes per
+   token); socket/media stay consumer-side as upstream. *)
+
+let audio_in_queue_capacity = 256
+let text_in_queue_capacity = 64
+let handoff_out_queue_capacity = 64
+let output_events_queue_capacity = 256
+let realtime_startup_context_token_budget = 5_300
+let realtime_assistant_output_token_budget = 1_000
+let realtime_reasoning_status_max_bytes = 256
+let realtime_initial_items_max_count = 128
+let realtime_initial_items_max_tokens = 8_192
+let realtime_mode_instructions_max_tokens = 8_192
+let handoff_stream_flush_interval_ms = 200
+let realtime_hangup_timeout_seconds = 30
+let handoff_stream_truncation_marker = "\n\xe2\x80\xa6output truncated\xe2\x80\xa6\n"
+let standalone_handoff_id = "codex"
+let default_realtime_model = "gpt-realtime-1.5"
+let default_frameless_realtime_model = "gpt-live-1.1-codex"
+let realtime_user_text_prefix = "[USER] "
+let realtime_backend_text_prefix = "[BACKEND] "
+
+let realtime_v2_handoff_complete_acknowledgement =
+  "Background agent finished. Use the preceding [BACKEND] messages as the result."
+
+let realtime_v2_steer_acknowledgement =
+  "This was sent to steer the previous background agent task."
+
+let realtime_active_response_error_prefix =
+  "Conversation already has an active response in progress:"
+
+let realtime_session_ended_handoff_instruction =
+  "The user just ended their realtime session. Here is the remaining \
+   handoff/transcript tail. You probably do not have to do anything; \
+   acknowledge the handoff unless the transcript itself asks for something."
+
+let history_recovery_required = "history_recovery_required"
+
+let history_recovery_message =
+  "realtime history recovery required; reload the thread before continuing"
+
+let realtime_busy_message =
+  "realtime session is temporarily unavailable; retry the operation"
+
+type recovery_action = Recovery_retry | Recovery_reload | Recovery_reject
+
+type realtime_lifecycle_error =
+  | Lifecycle_store_retryable of string
+  | Lifecycle_store of string
+  | Lifecycle_invalid of string
+  | Lifecycle_uncertain of string
+
+(* RealtimeLifecycleError::into_reply *)
+let realtime_lifecycle_reply = function
+  | Lifecycle_store_retryable message -> (Recovery_retry, message)
+  | Lifecycle_store message ->
+      (Recovery_reload, history_recovery_message ^ ": " ^ message)
+  | Lifecycle_invalid message -> (Recovery_reject, message)
+  | Lifecycle_uncertain cause ->
+      (Recovery_reload, history_recovery_message ^ ": " ^ cause)
+
+type realtime_conversation_end =
+  | End_requested
+  | End_transport_closed
+  | End_error
+
+type realtime_session_kind = Session_v1 | Session_v2
+
+(* ---------- RealtimeItem (protocol/src/realtime.rs) ---------- *)
+
+type realtime_transcript_role = Transcript_user | Transcript_assistant
+
+let realtime_transcript_role_to_string = function
+  | Transcript_user -> "user"
+  | Transcript_assistant -> "assistant"
+
+type bem_item_presentation =
+  | Bem_whole_item
+  | Bem_inline_markdown
+  | Bem_inline_visualization of int
+
+let bem_item_presentation_to_json = function
+  | Bem_whole_item -> J.obj [ ("type", J.str "whole_item") ]
+  | Bem_inline_markdown -> J.obj [ ("type", J.str "inline_markdown") ]
+  | Bem_inline_visualization index ->
+      J.obj [ ("type", J.str "inline_visualization"); ("index", J.int index) ]
+
+type realtime_item_content =
+  | Realtime_session_started
+  | Realtime_frame of { frame_role : realtime_transcript_role; frame_text : string }
+  | Realtime_transcript_segment of {
+      segment_role : realtime_transcript_role;
+      segment_text : string;
+    }
+  | Bem_item_promoted of {
+      promoted_turn_id : string;
+      promoted_item_id : string;
+      promoted_presentation : bem_item_presentation;
+    }
+  | Realtime_session_closed of {
+      closed_outcome : string;
+      closed_final_frame_sequence : int64 option;
+    }
+  | Turn_input_accepted of {
+      accepted_handoff_id : string;
+      accepted_turn_id : string;
+      accepted_mode : string;
+      accepted_source_event_ids : string list;
+      accepted_input_item_id : string;
+      accepted_input : string;
+    }
+  | Session_input_saved of {
+      saved_reason : string;
+      saved_source_event_ids : string list;
+      saved_input_item_id : string;
+      saved_input : string;
+    }
+
+type realtime_item = {
+  realtime_item_id : string;
+  realtime_session_id : string;
+  realtime_observed_at_ms : int64 option;
+  realtime_content : realtime_item_content;
+}
+
+let realtime_item_content_fields = function
+  | Realtime_session_started -> [ ("type", J.str "realtime_session_started") ]
+  | Realtime_frame { frame_role; frame_text } ->
+      [
+        ("type", J.str "frame");
+        ( "channels",
+          J.obj
+            [
+              ( "voice_transcript",
+                J.obj
+                  [
+                    ( "role",
+                      J.str (realtime_transcript_role_to_string frame_role) );
+                    ("text", J.str frame_text);
+                  ] );
+            ] );
+      ]
+  | Realtime_transcript_segment { segment_role; segment_text } ->
+      [
+        ("type", J.str "transcript_segment");
+        ("role", J.str (realtime_transcript_role_to_string segment_role));
+        ("text", J.str segment_text);
+      ]
+  | Bem_item_promoted { promoted_turn_id; promoted_item_id; promoted_presentation } ->
+      [
+        ("type", J.str "bem_item_promoted");
+        ("turn_id", J.str promoted_turn_id);
+        ("item_id", J.str promoted_item_id);
+        ("presentation", bem_item_presentation_to_json promoted_presentation);
+      ]
+  | Realtime_session_closed { closed_outcome; closed_final_frame_sequence } ->
+      [ ("type", J.str "realtime_session_closed"); ("outcome", J.str closed_outcome) ]
+      @ (match closed_final_frame_sequence with
+         | Some sequence -> [ ("final_frame_sequence", J.int64 sequence) ]
+         | None -> [])
+  | Turn_input_accepted
+      {
+        accepted_handoff_id;
+        accepted_turn_id;
+        accepted_mode;
+        accepted_source_event_ids;
+        accepted_input_item_id;
+        accepted_input;
+      } ->
+      [
+        ("type", J.str "turn_input_accepted");
+        ("handoff_id", J.str accepted_handoff_id);
+        ("turn_id", J.str accepted_turn_id);
+        ("mode", J.str accepted_mode);
+        ( "source_event_ids",
+          J.arr (List.map J.str accepted_source_event_ids) );
+        ("input_item_id", J.str accepted_input_item_id);
+        ("input", J.str accepted_input);
+      ]
+  | Session_input_saved
+      { saved_reason; saved_source_event_ids; saved_input_item_id; saved_input } ->
+      [
+        ("type", J.str "session_input_saved");
+        ("reason", J.str saved_reason);
+        ("source_event_ids", J.arr (List.map J.str saved_source_event_ids));
+        ("input_item_id", J.str saved_input_item_id);
+        ("input", J.str saved_input);
+      ]
+
+let realtime_item_to_json item =
+  let fields =
+    [
+      ("id", J.str item.realtime_item_id);
+      ("realtime_session_id", J.str item.realtime_session_id);
+    ]
+  in
+  let fields =
+    match item.realtime_observed_at_ms with
+    | Some ms -> fields @ [ ("observed_at_ms", J.int64 ms) ]
+    | None -> fields
+  in
+  J.obj (fields @ realtime_item_content_fields item.realtime_content)
+
+let realtime_session_closed items =
+  List.exists
+    (fun item ->
+      match item.realtime_content with
+      | Realtime_session_closed _ -> true
+      | _ -> false)
+    items
+
+(* ---------- response-create queue ---------- *)
+
+type response_create_queue = {
+  mutable queue_active_default_response : bool;
+  mutable queue_pending_create : bool;
+}
+
+let response_create_queue_create () =
+  { queue_active_default_response = false; queue_pending_create = false }
+
+type response_create_action = Send_create_now | Defer_create | No_create
+
+(* request_create: active response defers *)
+let response_create_request queue =
+  if queue.queue_active_default_response then begin
+    queue.queue_pending_create <- true;
+    Defer_create
+  end
+  else Send_create_now
+
+let response_create_mark_started queue =
+  queue.queue_active_default_response <- true
+
+(* mark_finished: flush a pending create *)
+let response_create_mark_finished queue =
+  queue.queue_active_default_response <- false;
+  if not queue.queue_pending_create then No_create
+  else begin
+    queue.queue_pending_create <- false;
+    Send_create_now
+  end
+
+(* send_create_now outcome: an active-response race defers
+   instead of failing; success marks active. *)
+let response_create_send_outcome queue result =
+  match result with
+  | Ok () ->
+      queue.queue_active_default_response <- true;
+      Ok ()
+  | Error message
+    when U.starts_with ~prefix:realtime_active_response_error_prefix message ->
+      queue.queue_active_default_response <- true;
+      queue.queue_pending_create <- true;
+      Ok ()
+  | Error message -> Error message
+
+(* ---------- text shaping ---------- *)
+
+let approx_token_count text = (String.length text + 3) / 4
+
+(* truncate_text Tokens policy shape: keep head+tail around
+   the truncation marker within the byte budget. *)
+let truncate_text_to_tokens text budget_tokens =
+  let budget_bytes = budget_tokens * 4 in
+  if String.length text <= budget_bytes then text
+  else if budget_tokens = 0 then ""
+  else begin
+    let marker = handoff_stream_truncation_marker in
+    if budget_bytes <= String.length marker then
+      U.utf8_take_chars budget_tokens text
+    else begin
+      let keep = budget_bytes - String.length marker in
+      let head_bytes = keep / 2 and tail_bytes = keep - (keep / 2) in
+      let head = String.sub text 0 head_bytes in
+      let tail =
+        String.sub text (String.length text - tail_bytes) tail_bytes
+      in
+      U.utf8_lossy head ^ marker ^ U.utf8_lossy tail
+    end
+  end
+
+(* truncate_realtime_text_to_token_budget: tighten until the
+   rendered candidate itself fits. *)
+let truncate_realtime_text_to_token_budget text budget_tokens =
+  let rec go budget =
+    let candidate = truncate_text_to_tokens text budget in
+    if approx_token_count candidate <= budget_tokens then candidate
+    else
+      let excess = approx_token_count candidate - budget_tokens in
+      let next = budget - max excess 1 in
+      if next <= 0 then truncate_text_to_tokens text 0 else go next
+  in
+  go budget_tokens
+
+let prefix_realtime_text text prefix session_kind =
+  if session_kind <> Session_v2 || text = "" || U.starts_with ~prefix text then
+    text
+  else prefix ^ text
+
+let realtime_backend_output output_text session_kind =
+  truncate_realtime_text_to_token_budget
+    (prefix_realtime_text output_text realtime_backend_text_prefix session_kind)
+    realtime_assistant_output_token_budget
+
+let realtime_backend_item text prefix =
+  let text =
+    match prefix with
+    | Some prefix when prefix <> "" -> prefix ^ "\n\n" ^ text
+    | _ -> text
+  in
+  truncate_realtime_text_to_token_budget text
+    realtime_assistant_output_token_budget
+
+let take_last_bytes_at_char_boundary text max_bytes =
+  if String.length text <= max_bytes then text
+  else begin
+    let start = String.length text - max_bytes in
+    let rec advance i =
+      if i < String.length text && Char.code text.[i] >= 0x80
+         && Char.code text.[i] <= 0xbf
+      then advance (i + 1)
+      else i
+    in
+    let start = advance start in
+    String.sub text start (String.length text - start)
+  end
+
+(* ---------- build_realtime_session_config validation ---------- *)
+
+type realtime_ws_version = Ws_v1 | Ws_v2 | Ws_v3
+
+let realtime_event_parser_of_version = function
+  | Ws_v1 -> V1
+  | Ws_v2 -> Realtime_v2
+  | Ws_v3 -> Frameless_bidi
+
+let realtime_default_model_of_version = function
+  | Ws_v1 | Ws_v2 -> default_realtime_model
+  | Ws_v3 -> default_frameless_realtime_model
+
+let validate_avas_webrtc_start ~version ~session_mode =
+  if version = Ws_v2 then
+    Error "AVAS realtime calls require realtime v1 or v3"
+  else if session_mode <> Conversational then
+    Error "AVAS realtime calls require conversational realtime"
+  else Ok ()
+
+(* Validation + shaping decisions of build_realtime_session_
+   config, with session/config values injected. *)
+let build_realtime_session_config_decision ~version ~output_modality
+    ~start_instructions ~end_instructions ~prompt ~backend_prompt
+    ~include_startup_context ~startup_context ~initial_item_texts ~model
+    ~config_model ~session_mode =
+  let instruction_error =
+    List.find_map
+      (fun (name, instructions) ->
+        match instructions with
+        | Some text
+          when approx_token_count text
+               > realtime_mode_instructions_max_tokens ->
+            Some
+              (Printf.sprintf "%s must not exceed %d estimated tokens" name
+                 realtime_mode_instructions_max_tokens)
+        | _ -> None)
+      [
+        ("realtime start instructions", start_instructions);
+        ("realtime end instructions", end_instructions);
+      ]
+  in
+  match instruction_error with
+  | Some error -> Error error
+  | None ->
+      let prompt =
+        match (prompt, backend_prompt) with
+        | Some prompt, _ -> prompt
+        | None, Some backend -> backend
+        | None, None -> ""
+      in
+      let startup_context =
+        if include_startup_context then
+          Option.value startup_context ~default:""
+        else ""
+      in
+      let instructions =
+        match (prompt = "", startup_context = "") with
+        | true, true -> ""
+        | true, false -> startup_context
+        | false, true -> prompt
+        | false, false -> prompt ^ "\n\n" ^ startup_context
+      in
+      if version <> Ws_v3 && initial_item_texts <> [] then
+        Error "initial realtime items require realtime v3"
+      else if List.length initial_item_texts > realtime_initial_items_max_count
+      then
+        Error
+          (Printf.sprintf
+             "initial realtime items must contain no more than %d items"
+             realtime_initial_items_max_count)
+      else if
+        List.exists
+          (fun text ->
+            approx_token_count text > realtime_initial_items_max_tokens)
+          initial_item_texts
+      then
+        Error
+          (Printf.sprintf
+             "each initial realtime item must not exceed %d estimated tokens"
+             realtime_initial_items_max_tokens)
+      else if
+        List.fold_left
+          (fun total text -> total + approx_token_count text)
+          0 initial_item_texts
+        > realtime_initial_items_max_tokens
+      then
+        Error
+          (Printf.sprintf
+             "initial realtime items must not exceed %d estimated tokens in total"
+             realtime_initial_items_max_tokens)
+      else if version <> Ws_v2 && output_modality = Text_modality then
+        Error "text realtime output modality requires realtime v2"
+      else
+        let model =
+          match model with
+          | Some _ as m -> m
+          | None -> (
+              match config_model with
+              | Some _ as m -> m
+              | None -> Some (realtime_default_model_of_version version))
+        in
+        Ok
+          {
+            instructions;
+            initial_items = [];
+            delegation_ack_filler = None;
+            model;
+            session_id = None;
+            event_parser = realtime_event_parser_of_version version;
+            session_mode;
+            output_modality;
+          }

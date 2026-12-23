@@ -549,3 +549,100 @@ boundary (protocol/session tracks own their construction).
 No network/login/dialogue verification per hard instruction;
 only `dune build -j 2 occx/lib/provider/` sanity (selftest
 compiled, not run). STUB markers remain 0.
+
+## Sixth pass (2026-12-23, live-backend semantics; transcription only)
+
+No network/login/dialogue verification per hard instruction;
+only `dune build -j 2 occx/lib/provider/` + selftest compile
+(not run). Provider .ml 28,369 -> 31,309 lines (+2,940 net,
+incl. new codex_guardian_reviewer.ml; dune gains that module
+and the stdlib threads library for the AWS refresh mutex).
+
+- OAuth exchange full semantics (login/src/oauth/{client,
+  error,diagnostics}.rs + manager/server/gateway callers):
+  TokenErrorDetail parse precedence (error/error.code,
+  top-level code recovery-only, error_description/
+  error.message, trimmed-body/unknown-error display),
+  secret redaction (form-encoded, JSON-escaped, plain),
+  TokenRejection Display with status Display + request-id
+  (preferred/cf-ray, redacted, 128-char cap), ErrorBodyLimit
+  (oversized chunk omits body, lossy UTF-8), OAuthError
+  Display/Debug wording, sanitize_url_for_logging (userinfo/
+  fragment strip, sensitive query keys), exchange parameter
+  order (form) vs BTreeMap-sorted JSON, resource +
+  refresh_reason (proactive_expiry/scheduled/
+  unauthorized_recovery/forced), endpoint presets (ChatGPT
+  refresh JSON/45s/unlimited, code exchange form/unlimited,
+  gateway form/20s/8KiB), policy-vs-invalid decode split,
+  refresh classification (policy denial direct, 401/known
+  code/invalid_grant-400 permanent, else transient
+  "Failed to refresh token: {status}"; retry lives in
+  unauthorized recovery, no loop in refresh itself).
+  Fixed: token_exchange_form parameter order,
+  refresh_rejection_code precedence, recovery transient
+  wording, oauth_session detail 512-char (not byte) cap and
+  diagnostic_url sanitization.
+- PAT metadata: status Display via shared
+  Codex_util.http_status_display, strict email typing,
+  Debug redaction format, plan_type mapping, load_with_cached.
+- Agent identity: endpoint-override/JWKS/bootstrap/
+  retry_registration retained; registration HTTP error now
+  formats status Display, body truncation is 512 chars after
+  a >512-byte trigger, is_retryable_registration_error chain
+  classification (429/5xx, timeout/connect/request),
+  BootstrapUnavailable typed extraction/classification,
+  managed registration capabilities/operations/record shape,
+  decrypted-task-id UTF-8 check.
+- Bedrock: map_api_error full outcome (credential-export
+  prefix, expired-signature 401 user message + retry_after
+  preserved, passthrough), is_refreshable_auth_error over
+  TransportError variants, AwsAuthRecovery credential
+  refresh (aws-only, generation dedupe under mutex,
+  interactive stdin inherit vs null, stdout->stderr,
+  timeout/exit-status wording verbatim). GCP: catalog
+  shaping + runtime base URL retained; EnvVar error wording
+  fixed to single-space Display; account_state, catalog
+  origin, api_auth error, api_provider info shaping added.
+- ModelPreset: derivation/filter_by_auth/mark_default/
+  supports_fast_mode retained; full ModelUpgrade record
+  (migration_config_key = own slug), preset JSON serde shape
+  (skip-None fields, multi_agent_version never serialized).
+- Rate-limit snapshot JSON: serde-strict parse (required
+  fields, typed nested window/credits, unknown plan ->
+  "unknown", unknown reached-type fails, SpendControl
+  unit default "credit" normalized first); serialization
+  order/normal_model_slug skip retained.
+- Guardian reviewer (new codex_guardian_reviewer.ml):
+  guardian_replay_tools retained-item selection (function
+  entries matching a namespaced function_call only),
+  deferred_namespace (default description, defer_loading
+  placement, output_schema drop), activation + non-OpenAI
+  error, is_guardian_reviewer header, select_review_model/
+  preferred_reasoning_effort (low when advertised),
+  content-addressed request ids (UUIDv5 OID namespace;
+  SHA-1 mechanism from ococ lib/machine_link.ml),
+  turn-metadata payload (identity gating by request kind,
+  guardian_recorded_items, compaction, extra flatten),
+  bounded 8096-byte ASCII JSON fitting (predecessor/
+  sampling drop order, workspace remote URL fitting,
+  origin-first), client_metadata + compatibility header
+  projections, extra-metadata validation/reserved keys,
+  subagent header/kind.
+- Realtime session surface: RealtimeItem JSON (all content
+  variants), session constants/budgets, lifecycle error
+  recovery classification, response-create queue
+  (defer/mark/flush/active-race), prefix/backend-output
+  shaping with token-budget truncation, AVAS validation,
+  build_realtime_session_config validation/model/parser/
+  modality decisions.
+
+Remaining long tail (unchanged boundaries): macOS/Windows
+OS primitives, SPIFFE HPACK Huffman, WebRTC media, HTTP/2
+wire (sqrequest HTTP/1.1), zstd stored blocks,
+non-constant-time crypto. Guardian transcript collection/
+prompt composition and realtime fanout/handoff routing are
+core-session semantics outside the provider boundary; the
+provider surface above supplies their declaration/metadata/
+session values. sanitize_url_for_logging covers special
+schemes/host/port/query normalization; exotic url-crate
+normalizations (dot-segment removal, IDNA) are not modelled.

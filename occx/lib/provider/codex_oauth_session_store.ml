@@ -145,10 +145,14 @@ let token_is_usable ?(now = Int64.of_float (Unix.gettimeofday ())) token =
   | Some expires_at -> expires_at > Int64.add now refresh_skew_seconds
 
 (* endpoint_error diagnostics *)
+(* diagnostic_url: sanitize_url_for_logging, then drop the
+   query entirely (custom query keys may carry credentials
+   the shared allowlist cannot know). *)
 let diagnostic_url value =
-  match String.index_opt value '?' with
-  | Some i -> String.sub value 0 i
-  | None -> value
+  let sanitized = U.sanitize_url_for_logging value in
+  match String.index_opt sanitized '?' with
+  | Some i -> String.sub sanitized 0 i
+  | None -> sanitized
 
 type endpoint_rejection = {
   status : int;
@@ -169,10 +173,7 @@ let endpoint_error_rejected ~config:(config : P.oauth_session_config) ~grant_typ
     if has_query then ("provider response details omitted", "")
     else
       let redacted = Codex_backend.redact_secrets rejection.detail in
-      let detail =
-        if String.length redacted > 512 then String.sub redacted 0 512
-        else redacted
-      in
+      let detail = U.utf8_take_chars 512 redacted in
       let request_id =
         match rejection.request_id with
         | Some v -> Printf.sprintf " (request id: %s)" v

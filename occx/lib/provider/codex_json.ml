@@ -349,3 +349,116 @@ let of_string s =
       Error (Printf.sprintf "trailing characters at byte %d" p.pos)
     else Ok v
   with Parse_error msg -> Error msg
+
+(* ---------- ASCII JSON (utils/string/src/json.rs) ----------
+   to_ascii_json_string: serde_json with a formatter escaping
+   non-ASCII string fragments as \uXXXX UTF-16 code units.
+   New code: ococ lib/json.ml has no ensure-ascii mode. *)
+
+let escape_ascii_into buf s =
+  Buffer.add_char buf '"';
+  let n = String.length s in
+  let rec go i =
+    if i < n then begin
+      let c = s.[i] in
+      match c with
+      | '"' ->
+          Buffer.add_string buf "\\\"";
+          go (i + 1)
+      | '\\' ->
+          Buffer.add_string buf "\\\\";
+          go (i + 1)
+      | '\n' ->
+          Buffer.add_string buf "\\n";
+          go (i + 1)
+      | '\r' ->
+          Buffer.add_string buf "\\r";
+          go (i + 1)
+      | '\t' ->
+          Buffer.add_string buf "\\t";
+          go (i + 1)
+      | '\b' ->
+          Buffer.add_string buf "\\b";
+          go (i + 1)
+      | '\012' ->
+          Buffer.add_string buf "\\f";
+          go (i + 1)
+      | c when Char.code c < 0x20 ->
+          Buffer.add_string buf (Printf.sprintf "\\u%04x" (Char.code c));
+          go (i + 1)
+      | c when Char.code c < 0x80 ->
+          Buffer.add_char buf c;
+          go (i + 1)
+      | _ ->
+          (* decode one UTF-8 scalar; ill-formed bytes become
+             U+FFFD as in from_utf8_lossy inputs upstream *)
+          let b0 = Char.code c in
+          let cont j =
+            j < n && Char.code s.[j] >= 0x80 && Char.code s.[j] <= 0xbf
+          in
+          let cp, len =
+            if b0 >= 0xc2 && b0 <= 0xdf && cont (i + 1) then
+              (((b0 land 0x1f) lsl 6) lor (Char.code s.[i + 1] land 0x3f), 2)
+            else if
+              b0 >= 0xe0 && b0 <= 0xef && cont (i + 1) && cont (i + 2)
+            then
+              ( ((b0 land 0x0f) lsl 12)
+                lor ((Char.code s.[i + 1] land 0x3f) lsl 6)
+                lor (Char.code s.[i + 2] land 0x3f),
+                3 )
+            else if
+              b0 >= 0xf0 && b0 <= 0xf4 && cont (i + 1) && cont (i + 2)
+              && cont (i + 3)
+            then
+              ( ((b0 land 0x07) lsl 18)
+                lor ((Char.code s.[i + 1] land 0x3f) lsl 12)
+                lor ((Char.code s.[i + 2] land 0x3f) lsl 6)
+                lor (Char.code s.[i + 3] land 0x3f),
+                4 )
+            else (0xfffd, 1)
+          in
+          if cp < 0x10000 then
+            Buffer.add_string buf (Printf.sprintf "\\u%04x" cp)
+          else begin
+            let v = cp - 0x10000 in
+            Buffer.add_string buf
+              (Printf.sprintf "\\u%04x\\u%04x" (0xd800 lor (v lsr 10))
+                 (0xdc00 lor (v land 0x3ff)))
+          end;
+          go (i + len)
+    end
+  in
+  go 0;
+  Buffer.add_char buf '"'
+
+let rec print_ascii_into buf = function
+  | Null -> Buffer.add_string buf "null"
+  | Bool b -> Buffer.add_string buf (if b then "true" else "false")
+  | Num n -> Buffer.add_string buf n
+  | Str s -> escape_ascii_into buf s
+  | Arr xs ->
+      Buffer.add_char buf '[';
+      List.iteri
+        (fun i x ->
+          if i > 0 then Buffer.add_char buf ',';
+          print_ascii_into buf x)
+        xs;
+      Buffer.add_char buf ']'
+  | Obj fields ->
+      Buffer.add_char buf '{';
+      List.iteri
+        (fun i (k, v) ->
+          if i > 0 then Buffer.add_char buf ',';
+          escape_ascii_into buf k;
+          Buffer.add_char buf ':';
+          print_ascii_into buf v)
+        fields;
+      Buffer.add_char buf '}'
+
+let to_ascii_string j =
+  let buf = Buffer.create 256 in
+  print_ascii_into buf j;
+  Buffer.contents buf
+
+(* serialized_json_bytes *)
+let serialized_bytes j = String.length (to_string j)

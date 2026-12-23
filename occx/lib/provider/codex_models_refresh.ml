@@ -750,3 +750,131 @@ let mark_default_by_picker_visibility presets =
       match presets with
       | preset :: _ -> preset.preset_is_default <- true
       | [] -> ())
+
+(* ModelPreset derivation, full upgrade record (protocol
+   openai_models.rs ModelUpgrade): id = upgrade model,
+   migration_config_key = the preset's own slug, model_link
+   and upgrade_copy are None from a catalog model,
+   migration_markdown/retirement_at carry over. *)
+type model_upgrade = {
+  upgrade_id : string;
+  upgrade_migration_config_key : string;
+  upgrade_model_link : string option;
+  upgrade_copy : string option;
+  upgrade_migration_markdown : string option;
+  upgrade_retirement_at : string option;
+}
+
+let model_upgrade_of_model_info (info : M.model_info) =
+  Option.map
+    (fun (upgrade : M.model_info_upgrade) ->
+      {
+        upgrade_id = upgrade.model;
+        upgrade_migration_config_key = info.slug;
+        upgrade_model_link = None;
+        upgrade_copy = None;
+        upgrade_migration_markdown = Some upgrade.migration_markdown;
+        upgrade_retirement_at = upgrade.retirement_at;
+      })
+    info.upgrade
+
+let model_upgrade_to_json upgrade =
+  let opt_str = function Some v -> J.str v | None -> J.null in
+  let fields =
+    [
+      ("id", J.str upgrade.upgrade_id);
+      ("migration_config_key", J.str upgrade.upgrade_migration_config_key);
+      ("model_link", opt_str upgrade.upgrade_model_link);
+      ("upgrade_copy", opt_str upgrade.upgrade_copy);
+      ("migration_markdown", opt_str upgrade.upgrade_migration_markdown);
+    ]
+  in
+  J.obj
+    (match upgrade.upgrade_retirement_at with
+     | Some at -> fields @ [ ("retirement_at", J.str at) ]
+     | None -> fields)
+
+(* ModelPreset serde shape: declaration order; model_specialty,
+   default_service_tier and available_access_programs skipped
+   when None; multi_agent_version never serialized;
+   supports_personality/additional_speed_tiers/service_tiers
+   always present; upgrade/availability_nux as null. *)
+let model_preset_to_json (info : M.model_info) preset =
+  let fields =
+    [
+      ("id", J.str preset.preset_id);
+      ("model", J.str preset.preset_model);
+      ("display_name", J.str preset.preset_display_name);
+      ("description", J.str preset.preset_description);
+    ]
+  in
+  let fields =
+    match preset.preset_model_specialty with
+    | Some specialty -> fields @ [ ("model_specialty", J.str specialty) ]
+    | None -> fields
+  in
+  let fields =
+    fields
+    @ [
+        ( "default_reasoning_effort",
+          J.str (M.reasoning_effort_to_string preset.preset_default_reasoning_effort) );
+        ( "supported_reasoning_efforts",
+          J.arr
+            (List.map
+               (fun (level : M.reasoning_effort_preset) ->
+                 J.obj
+                   [
+                     ("effort", J.str (M.reasoning_effort_to_string level.effort));
+                     ("description", J.str level.description);
+                   ])
+               preset.preset_supported_reasoning_efforts) );
+        ("supports_personality", J.bool preset.preset_supports_personality);
+        ( "additional_speed_tiers",
+          J.arr (List.map J.str preset.preset_additional_speed_tiers) );
+        ( "service_tiers",
+          J.arr
+            (List.map
+               (fun (tier : M.model_service_tier) ->
+                 J.obj
+                   [
+                     ("id", J.str tier.id);
+                     ("name", J.str tier.name);
+                     ("description", J.str tier.description);
+                   ])
+               preset.preset_service_tiers) );
+      ]
+  in
+  let fields =
+    match preset.preset_default_service_tier with
+    | Some tier -> fields @ [ ("default_service_tier", J.str tier) ]
+    | None -> fields
+  in
+  let fields =
+    match preset.preset_available_access_programs with
+    | Some programs -> fields @ [ ("available_access_programs", programs) ]
+    | None -> fields
+  in
+  J.obj
+    (fields
+    @ [
+        ("is_default", J.bool preset.preset_is_default);
+        ( "upgrade",
+          match model_upgrade_of_model_info info with
+          | Some upgrade -> model_upgrade_to_json upgrade
+          | None -> J.null );
+        ("show_in_picker", J.bool preset.preset_show_in_picker);
+        ( "availability_nux",
+          match preset.preset_availability_nux with
+          | Some nux -> J.obj [ ("message", J.str nux.M.message) ]
+          | None -> J.null );
+        ("supported_in_api", J.bool preset.preset_supported_in_api);
+        ( "input_modalities",
+          J.arr
+            (List.map
+               (fun modality -> J.str (M.input_modality_to_string modality))
+               preset.preset_input_modalities) );
+      ])
+
+(* multi_agent_version rides on the preset in memory only
+   (skip_serializing/skip_deserializing upstream). *)
+let preset_multi_agent_version (info : M.model_info) = info.multi_agent_version

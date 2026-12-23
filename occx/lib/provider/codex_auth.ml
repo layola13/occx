@@ -814,9 +814,9 @@ let token_exchange_form ~client_id ~redirect_uri ~pkce ~code =
   U.encode_query
     [
       ("grant_type", "authorization_code");
+      ("client_id", client_id);
       ("code", code);
       ("redirect_uri", redirect_uri);
-      ("client_id", client_id);
       ("code_verifier", pkce.code_verifier);
     ]
 
@@ -830,6 +830,64 @@ let refresh_request_json ~client_id ~refresh_token =
       ("grant_type", J.str "refresh_token");
       ("refresh_token", J.str refresh_token);
     ]
+
+(* oauth/client.rs RefreshReason::as_str + parameter order.
+   JSON encoding collects into a BTreeMap (keys sort
+   alphabetically on the wire); form encoding keeps order. *)
+type oauth_refresh_reason =
+  | Refresh_proactive_expiry
+  | Refresh_scheduled
+  | Refresh_unauthorized_recovery
+  | Refresh_forced
+
+let oauth_refresh_reason_to_string = function
+  | Refresh_proactive_expiry -> "proactive_expiry"
+  | Refresh_scheduled -> "scheduled"
+  | Refresh_unauthorized_recovery -> "unauthorized_recovery"
+  | Refresh_forced -> "forced"
+
+let authorization_code_parameters ~client_id ~redirect_uri ~pkce ~code
+    ~resource =
+  [
+    ("grant_type", "authorization_code");
+    ("client_id", client_id);
+    ("code", code);
+    ("redirect_uri", redirect_uri);
+    ("code_verifier", pkce.code_verifier);
+  ]
+  @ (match resource with Some r -> [ ("resource", r) ] | None -> [])
+
+let token_exchange_form_with_resource ~client_id ~redirect_uri ~pkce ~code
+    ~resource =
+  U.encode_query
+    (authorization_code_parameters ~client_id ~redirect_uri ~pkce ~code
+       ~resource)
+
+let refresh_parameters ~client_id ~refresh_token ~resource ~refresh_reason =
+  [
+    ("grant_type", "refresh_token");
+    ("client_id", client_id);
+    ("refresh_token", refresh_token);
+  ]
+  @ (match resource with Some r -> [ ("resource", r) ] | None -> [])
+  @ (match refresh_reason with
+     | Some reason ->
+         [ ("refresh_reason", oauth_refresh_reason_to_string reason) ]
+     | None -> [])
+
+let refresh_request_json_with ~client_id ~refresh_token ~resource
+    ~refresh_reason =
+  J.obj
+    (List.map
+       (fun (k, v) -> (k, J.str v))
+       (List.sort
+          (fun (a, _) (b, _) -> String.compare a b)
+          (refresh_parameters ~client_id ~refresh_token ~resource
+             ~refresh_reason)))
+
+let refresh_form_with ~client_id ~refresh_token ~resource ~refresh_reason =
+  U.encode_query
+    (refresh_parameters ~client_id ~refresh_token ~resource ~refresh_reason)
 
 let refresh_token_endpoint provenance =
   match Sys.getenv_opt refresh_token_url_override_env_var with
@@ -883,7 +941,17 @@ let classify_refresh_token_failure ~code ~is_invalid_grant_bad_request =
   in
   { reason; message }
 
-type refresh_reason = Proactive_expiry | Scheduled | Unauthorized_401
+type refresh_reason =
+  | Proactive_expiry
+  | Scheduled
+  | Unauthorized_401
+  | Forced
+
+let oauth_refresh_reason_of_refresh_reason = function
+  | Proactive_expiry -> Refresh_proactive_expiry
+  | Scheduled -> Refresh_scheduled
+  | Unauthorized_401 -> Refresh_unauthorized_recovery
+  | Forced -> Refresh_forced
 
 (* proactive_refresh_reason (manager.rs): refresh when the access
    token expires within 5 minutes, else when last_refresh is older

@@ -755,52 +755,192 @@ let rate_limit_snapshot_to_json s =
         ("rate_limit_reached_type", opt_str s.rate_limit_reached_type);
       ])
 
-let rate_limit_window_of_json j =
-  match J.get "used_percent" j with
-  | Some (J.Num n) -> (
-      match float_of_string_opt n with
-      | Some used_percent ->
-          Some
-            {
-              used_percent;
-              window_minutes = J.get_int64 "window_minutes" j;
-              resets_at = J.get_int64 "resets_at" j;
-            }
-      | None -> None)
+(* SpendControlLimitSnapshot serde: unit defaults to Credit
+   ("credit"/"usd" camelCase), limit/used strings,
+   remaining_percent i32, resets_at i64. Normalized on parse
+   so re-serialization inserts a missing unit first. *)
+let spend_control_limit_of_json j =
+  let unit =
+    match J.get "unit" j with
+    | None -> Ok "credit"
+    | Some (J.Str ("credit" | "usd" as u)) -> Ok u
+    | Some _ -> Error ()
+  in
+  let i32_field name =
+    match J.get name j with
+    | Some (J.Num n) -> (
+        match Int64.of_string_opt n with
+        | Some v when v >= -2147483648L && v <= 2147483647L -> Ok v
+        | _ -> Error ())
+    | _ -> Error ()
+  in
+  match
+    ( unit,
+      J.get_string "limit" j,
+      J.get_string "used" j,
+      i32_field "remaining_percent",
+      match J.get "resets_at" j with
+      | Some (J.Num n) -> Int64.of_string_opt n
+      | _ -> None )
+  with
+  | Ok unit, Some limit, Some used, Ok remaining, Some resets_at ->
+      Some
+        (J.obj
+           [
+             ("unit", J.str unit);
+             ("limit", J.str limit);
+             ("used", J.str used);
+             ("remaining_percent", J.int64 remaining);
+             ("resets_at", J.int64 resets_at);
+           ])
   | _ -> None
 
+(* RateLimitSnapshot Deserialize, serde-strict: every field
+   except normal_model_slug (default) must be present;
+   Option fields accept null; wrong types, an unknown
+   rate_limit_reached_type spelling, or a malformed nested
+   window/credits/individual_limit fail the whole snapshot.
+   plan_type unknown spellings deserialize to "unknown"
+   (#[serde(other)]), as in the stream event. *)
 let rate_limit_snapshot_of_json j =
+  let opt_string name =
+    match J.get name j with
+    | Some J.Null -> Ok None
+    | Some (J.Str v) -> Ok (Some v)
+    | _ -> Error ()
+  in
+  let opt_i64_field obj name =
+    match J.get name obj with
+    | Some J.Null -> Ok None
+    | Some (J.Num n) -> (
+        match Int64.of_string_opt n with
+        | Some _ as v -> Ok v
+        | None -> Error ())
+    | _ -> Error ()
+  in
   let window name =
     match J.get name j with
-    | Some (J.Obj _ as w) -> rate_limit_window_of_json w
-    | _ -> None
+    | Some J.Null -> Ok None
+    | Some ((J.Obj _) as w) -> (
+        match
+          ( (match J.get "used_percent" w with
+             | Some (J.Num n) -> float_of_string_opt n
+             | _ -> None),
+            opt_i64_field w "window_minutes",
+            opt_i64_field w "resets_at" )
+        with
+        | Some used_percent, Ok window_minutes, Ok resets_at ->
+            Ok (Some { used_percent; window_minutes; resets_at })
+        | _ -> Error ())
+    | _ -> Error ()
   in
-  {
-    limit_id = J.get_string "limit_id" j;
-    limit_name = J.get_string "limit_name" j;
-    normal_model_slug = J.get_string "normal_model_slug" j;
-    primary = window "primary";
-    secondary = window "secondary";
-    credits =
-      (match J.get "credits" j with
-      | Some c -> (
-          match
-            (J.get_bool "has_credits" c, J.get_bool "unlimited" c)
-          with
-          | Some has_credits, Some unlimited ->
-              Some
-                {
-                  has_credits;
-                  unlimited;
-                  balance = J.get_string "balance" c;
-                }
-          | _ -> None)
-      | None -> None);
-    individual_limit =
-      (match J.get "individual_limit" j with
-      | Some J.Null | None -> None
-      | Some v -> Some v);
-    spend_control_reached = J.get_bool "spend_control_reached" j;
-    plan_type = J.get_string "plan_type" j;
-    rate_limit_reached_type = J.get_string "rate_limit_reached_type" j;
-  }
+  let credits =
+    match J.get "credits" j with
+    | Some J.Null -> Ok None
+    | Some ((J.Obj _) as c) -> (
+        match
+          ( J.get "has_credits" c,
+            J.get "unlimited" c,
+            match J.get "balance" c with
+            | Some J.Null -> Ok None
+            | Some (J.Str v) -> Ok (Some v)
+            | _ -> Error () )
+        with
+        | Some (J.Bool has_credits), Some (J.Bool unlimited), Ok balance ->
+            Ok (Some { has_credits; unlimited; balance })
+        | _ -> Error ())
+    | _ -> Error ()
+  in
+  let individual_limit =
+    match J.get "individual_limit" j with
+    | Some J.Null -> Ok None
+    | Some ((J.Obj _) as v) -> (
+        match spend_control_limit_of_json v with
+        | Some _ as normalized -> Ok normalized
+        | None -> Error ())
+    | _ -> Error ()
+  in
+  let spend_control_reached =
+    match J.get "spend_control_reached" j with
+    | Some J.Null -> Ok None
+    | Some (J.Bool b) -> Ok (Some b)
+    | _ -> Error ()
+  in
+  let plan_type =
+    match opt_string "plan_type" with
+    | Ok (Some spelling) ->
+        Ok
+          (Some
+             (if List.mem spelling plan_type_spellings then spelling
+              else "unknown"))
+    | other -> other
+  in
+  let reached_type =
+    match opt_string "rate_limit_reached_type" with
+    | Ok (Some spelling) ->
+        if List.mem spelling rate_limit_reached_type_spellings then
+          Ok (Some spelling)
+        else Error ()
+    | other -> other
+  in
+  let normal_model_slug =
+    match J.get "normal_model_slug" j with
+    | None | Some J.Null -> Ok None
+    | Some (J.Str v) -> Ok (Some v)
+    | Some _ -> Error ()
+  in
+  match
+    ( opt_string "limit_id",
+      opt_string "limit_name",
+      normal_model_slug,
+      window "primary",
+      window "secondary",
+      credits,
+      individual_limit,
+      spend_control_reached,
+      plan_type,
+      reached_type )
+  with
+  | ( Ok limit_id,
+      Ok limit_name,
+      Ok normal_model_slug,
+      Ok primary,
+      Ok secondary,
+      Ok credits,
+      Ok individual_limit,
+      Ok spend_control_reached,
+      Ok plan_type,
+      Ok rate_limit_reached_type ) ->
+      Some
+        {
+          limit_id;
+          limit_name;
+          normal_model_slug;
+          primary;
+          secondary;
+          credits;
+          individual_limit;
+          spend_control_reached;
+          plan_type;
+          rate_limit_reached_type;
+        }
+  | _ -> None
+
+let rate_limit_window_of_json j =
+  match
+    rate_limit_snapshot_of_json
+      (J.obj
+         [
+           ("limit_id", J.null);
+           ("limit_name", J.null);
+           ("primary", j);
+           ("secondary", J.null);
+           ("credits", J.null);
+           ("individual_limit", J.null);
+           ("spend_control_reached", J.null);
+           ("plan_type", J.null);
+           ("rate_limit_reached_type", J.null);
+         ])
+  with
+  | Some snapshot -> snapshot.primary
+  | None -> None

@@ -232,13 +232,17 @@ type registration_http_error = {
 
 let registration_http_error_to_string e =
   if e.body = "" then
-    Printf.sprintf "%s failed with status %d" e.operation e.status
-  else Printf.sprintf "%s failed with status %d: %s" e.operation e.status e.body
+    Printf.sprintf "%s failed with status %s" e.operation
+      (U.http_status_display e.status)
+  else
+    Printf.sprintf "%s failed with status %s: %s" e.operation
+      (U.http_status_display e.status) e.body
 
 let is_retryable_registration_status status = status = 429 || status >= 500
 
+(* body.len() > 512 bytes triggers chars().take(512) + "..." *)
 let truncate_body body =
-  if String.length body > 512 then String.sub body 0 512 ^ "..." else body
+  if String.length body > 512 then U.utf8_take_chars 512 body ^ "..." else body
 
 let decrypt_task_id_response (key : agent_identity_key) encrypted_task_id =
   match seed_of_pkcs8_base64 key.private_key_pkcs8_base64 with
@@ -468,3 +472,48 @@ let decode_agent_identity_jwt ?(now = Int64.of_float (Unix.gettimeofday ())) jwt
                           then Error "failed to verify agent identity JWT"
                           else Ok claims
                       | _ -> Error "failed to verify agent identity JWT")))))
+
+(* is_retryable_registration_error over an anyhow chain: any
+   cause that is a registration HTTP error with 429/5xx, or
+   an HttpError with such a status, or a timeout/connect/
+   request HttpError without a status. *)
+type registration_error_cause =
+  | Registration_http_cause of int
+  | Http_status_cause of int
+  | Http_timeout_cause
+  | Http_connect_cause
+  | Http_request_cause
+  | Other_cause of string
+
+let is_retryable_registration_cause = function
+  | Registration_http_cause status -> is_retryable_registration_status status
+  | Http_status_cause status -> is_retryable_registration_status status
+  | Http_timeout_cause | Http_connect_cause | Http_request_cause -> true
+  | Other_cause _ -> false
+
+let is_retryable_registration_error causes =
+  List.exists is_retryable_registration_cause causes
+
+(* register_agent_task / register_agent_identity error
+   shaping: transport failure context strings verbatim;
+   non-success task registration is the typed HTTP error
+   above (retryable by status), while agent registration
+   goes through error_for_status with its context. *)
+let agent_task_registration_context = "failed to register agent task"
+
+let agent_task_registration_decode_context =
+  "failed to decode agent task registration response"
+
+let agent_registration_send_context url =
+  Printf.sprintf "failed to send agent identity registration request to %s" url
+
+let agent_registration_failed_context url =
+  Printf.sprintf "agent identity registration failed for %s" url
+
+let agent_registration_parse_context url =
+  Printf.sprintf "failed to parse agent identity response from %s" url
+
+(* Decrypted task id must be UTF-8. *)
+let task_id_plaintext_to_string plaintext =
+  if U.utf8_is_valid plaintext then Ok plaintext
+  else Error "decrypted task id is not valid UTF-8"

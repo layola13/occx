@@ -142,76 +142,7 @@ let pat_authapi_base_url () =
 (* HTTP status Display (http crate): "401 Unauthorized"; unknown
    codes render as the bare number. Used by the PAT hydrate
    error wording. *)
-let http_status_display status =
-  let reason =
-    match status with
-    | 100 -> Some "Continue"
-    | 101 -> Some "Switching Protocols"
-    | 102 -> Some "Processing"
-    | 103 -> Some "Early Hints"
-    | 200 -> Some "OK"
-    | 201 -> Some "Created"
-    | 202 -> Some "Accepted"
-    | 203 -> Some "Non-Authoritative Information"
-    | 204 -> Some "No Content"
-    | 205 -> Some "Reset Content"
-    | 206 -> Some "Partial Content"
-    | 207 -> Some "Multi-Status"
-    | 208 -> Some "Already Reported"
-    | 226 -> Some "IM Used"
-    | 300 -> Some "Multiple Choices"
-    | 301 -> Some "Moved Permanently"
-    | 302 -> Some "Found"
-    | 303 -> Some "See Other"
-    | 304 -> Some "Not Modified"
-    | 305 -> Some "Use Proxy"
-    | 307 -> Some "Temporary Redirect"
-    | 308 -> Some "Permanent Redirect"
-    | 400 -> Some "Bad Request"
-    | 401 -> Some "Unauthorized"
-    | 402 -> Some "Payment Required"
-    | 403 -> Some "Forbidden"
-    | 404 -> Some "Not Found"
-    | 405 -> Some "Method Not Allowed"
-    | 406 -> Some "Not Acceptable"
-    | 407 -> Some "Proxy Authentication Required"
-    | 408 -> Some "Request Timeout"
-    | 409 -> Some "Conflict"
-    | 410 -> Some "Gone"
-    | 411 -> Some "Length Required"
-    | 412 -> Some "Precondition Failed"
-    | 413 -> Some "Payload Too Large"
-    | 414 -> Some "URI Too Long"
-    | 415 -> Some "Unsupported Media Type"
-    | 416 -> Some "Range Not Satisfiable"
-    | 417 -> Some "Expectation Failed"
-    | 418 -> Some "I'm a teapot"
-    | 421 -> Some "Misdirected Request"
-    | 422 -> Some "Unprocessable Entity"
-    | 423 -> Some "Locked"
-    | 424 -> Some "Failed Dependency"
-    | 425 -> Some "Too Early"
-    | 426 -> Some "Upgrade Required"
-    | 428 -> Some "Precondition Required"
-    | 429 -> Some "Too Many Requests"
-    | 431 -> Some "Request Header Fields Too Large"
-    | 451 -> Some "Unavailable For Legal Reasons"
-    | 500 -> Some "Internal Server Error"
-    | 501 -> Some "Not Implemented"
-    | 502 -> Some "Bad Gateway"
-    | 503 -> Some "Service Unavailable"
-    | 504 -> Some "Gateway Timeout"
-    | 505 -> Some "HTTP Version Not Supported"
-    | 506 -> Some "Variant Also Negotiates"
-    | 507 -> Some "Insufficient Storage"
-    | 508 -> Some "Loop Detected"
-    | 510 -> Some "Not Extended"
-    | 511 -> Some "Network Authentication Required"
-    | _ -> None
-  in
-  match reason with
-  | Some reason -> Printf.sprintf "%d %s" status reason
-  | None -> string_of_int status
+let http_status_display = Codex_util.http_status_display
 
 let pat_metadata_status_error status =
   Printf.sprintf "personal access token metadata request failed with status %s"
@@ -240,7 +171,10 @@ let hydrate_personal_access_token ~get ~endpoint ~access_token =
               J.get_string "chatgpt_plan_type" j,
               J.get_bool "chatgpt_account_is_fedramp" j )
           with
-          | Some user_id, Some account_id, Some plan, Some fedramp ->
+          | Some user_id, Some account_id, Some plan, Some fedramp
+            when (match J.get "email" j with
+                  | None | Some J.Null | Some (J.Str _) -> true
+                  | Some _ -> false) ->
               Ok
                 {
                   pat_access_token = access_token;
@@ -1245,3 +1179,87 @@ let pat_load_with_cached ~cached ~access_token load =
   match cached with
   | Some pat when pat.pat_access_token = access_token -> Ok pat
   | _ -> load ()
+
+(* PersonalAccessTokenAuth Debug: access_token redacted,
+   metadata derived Debug. *)
+let pat_metadata_debug pat =
+  let email =
+    match pat.pat_email with
+    | None -> "None"
+    | Some email -> Printf.sprintf "Some(%S)" email
+  in
+  Printf.sprintf
+    "PersonalAccessTokenMetadata { email: %s, chatgpt_user_id: %S, \
+     chatgpt_account_id: %S, chatgpt_plan_type: %S, \
+     chatgpt_account_is_fedramp: %b }"
+    email pat.pat_chatgpt_user_id pat.pat_chatgpt_account_id
+    pat.pat_chatgpt_plan_type pat.pat_chatgpt_account_is_fedramp
+
+let pat_auth_debug pat =
+  Printf.sprintf
+    "PersonalAccessTokenAuth { access_token: \"<redacted>\", metadata: %s }"
+    (pat_metadata_debug pat)
+
+(* plan_type(): InternalPlanType::from_raw_value then into
+   account PlanType (unknown spellings stay Unknown). *)
+let pat_plan_type pat = Codex_auth.plan_type_of_raw pat.pat_chatgpt_plan_type
+
+let pat_is_fedramp_account pat = pat.pat_chatgpt_account_is_fedramp
+
+(* AgentIdentityAuthError::bootstrap_unavailable: downcast
+   extraction from an io error; modelled as a tagged variant
+   so callers can distinguish it from a plain message. *)
+type agent_identity_auth_error =
+  | Bootstrap_unavailable of {
+      bootstrap_operation : string;
+      bootstrap_attempts : int;
+      bootstrap_error_message : string;
+    }
+
+let agent_identity_auth_error_to_string = function
+  | Bootstrap_unavailable { bootstrap_operation; bootstrap_attempts; bootstrap_error_message } ->
+      Printf.sprintf
+        "agent identity bootstrap unavailable after %d attempts during %s: %s"
+        bootstrap_attempts bootstrap_operation bootstrap_error_message
+
+let bootstrap_unavailable_of_error = function
+  | Some (Bootstrap_unavailable _ as error) -> Some error
+  | None -> None
+
+(* classify_bootstrap_error, typed: only a retryable
+   registration failure becomes BootstrapUnavailable with
+   MAX attempts; anything else passes through unchanged. *)
+let classify_bootstrap_error_typed ~operation error =
+  if error.retryable_registration then
+    Error
+      (Bootstrap_unavailable
+         {
+           bootstrap_operation = operation;
+           bootstrap_attempts = max_agent_identity_bootstrap_attempts;
+           bootstrap_error_message = error.bootstrap_message;
+         })
+  else Ok error
+
+(* register_managed_chatgpt_agent_identity request shaping:
+   capabilities ["responsesapi"], record built from the
+   binding with task_id None, then from_record registers the
+   task; failures classify under "agent identity
+   registration" / "agent task registration" respectively. *)
+let managed_registration_capabilities = [ "responsesapi" ]
+
+let managed_registration_operation = "agent identity registration"
+
+let managed_task_registration_operation = "agent task registration"
+
+let record_of_managed_binding ~runtime_id ~private_key ~account_id
+    ~chatgpt_user_id ~email ~plan_type ~chatgpt_account_is_fedramp =
+  {
+    agent_runtime_id = runtime_id;
+    agent_private_key = private_key;
+    account_id;
+    chatgpt_user_id;
+    email;
+    plan_type;
+    chatgpt_account_is_fedramp;
+    task_id = None;
+  }
