@@ -54,6 +54,9 @@ module Remote_control_foreground =
   Codex_cli_remote_control_foreground
 module Scan_registry_probe_bodies =
   Codex_cli_scan_registry_probe_bodies
+module Residual_semantics = Codex_cli_residual_semantics
+module Census_recheck = Codex_cli_census_recheck
+module Scan_registry_census = Codex_cli_scan_registry_census
 
 type outcome = Codex_clap.outcome =
   | Parsed of Codex_clap.matches

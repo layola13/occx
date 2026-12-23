@@ -113,6 +113,7 @@ let cli_filenames =
     "codex_cli_adjacent_unit_test_cases.ml";
     "codex_cli_bin_main_handoff.ml";
     "codex_cli_bundle_update.ml";
+    "codex_cli_census_recheck.ml";
     "codex_cli_capture_goldens.ml";
     "codex_cli_cipher_hash_primitives.ml";
     "codex_cli_clap_surface_rules.ml";
@@ -160,6 +161,7 @@ let cli_filenames =
     "codex_cli_process_terminal_bodies.ml";
     "codex_cli_root_body_plan.ml";
     "codex_cli_remote_control_foreground.ml";
+    "codex_cli_residual_semantics.ml";
     "codex_cli_root_exit_router.ml";
     "codex_cli_root_interpreter.ml";
     "codex_cli_root_wiring_plan.ml";
@@ -167,6 +169,7 @@ let cli_filenames =
     "codex_cli_scan_registry_adjacent.ml";
     "codex_cli_scan_registry_adjacent_tests.ml";
     "codex_cli_scan_registry_artifacts.ml";
+    "codex_cli_scan_registry_census.ml";
     "codex_cli_scan_registry_flattened.ml";
     "codex_cli_scan_registry_help_snapshots.ml";
     "codex_cli_scan_registry_integration_cases.ml";

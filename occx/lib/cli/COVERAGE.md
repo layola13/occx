@@ -3221,3 +3221,141 @@ baseline 52baeae.  Registration only, verdict not-run.
 | remote-control-json-shapes | cli/src/remote_control_cmd.rs start JSON output | codex_cli_remote_control_foreground | format-determined goldens | camelCase fields, daemon field skip rule, check points | none known |
 | filename-norm-probe-body-modules | occx/lib/cli new filenames this pass | codex_cli_module_rename_registry | format-determined goldens | doctor_probe_plans/exec_thread_resolution/debug_sandbox_launch/remote_control_foreground/scan_registry_probe_bodies all semantic | standing item: re-check every round |
 | filename-norm-inventory-probe-bodies | occx/lib/cli .ml inventory after this pass | codex_cli_module_rename_registry | format-determined goldens | 86 .ml files, zero serial/index residue | standing item: re-check every round |
+
+## Census recheck + residual semantics (2026-12-23, transcription/census only)
+
+No dune build this pass (coordinator instruction); new
+modules parse-checked only (ocamlc -stop-after parsing),
+no tests run, no network, login/dialogue or oracle
+differential work.  bin/main untouched.
+
+Census method: file census over upstream 52baeae
+owning codex-rs/{cli,exec,arg0} and adjacent
+codex-rs/{utils/cli,websocket-auth,exec-server-cli,
+tcp-tunnel,execpolicy}; function census = every
+`fn <name>` occurrence checked for a same-name
+identifier in occx/lib/cli/*.ml.  Name census only:
+missing name != untranscribed (test helper /
+integrator / live / platform / decision-name), present
+name != byte-verified; differential replay verifies.
+
+- Owning: 166 .rs files, 68,043 lines, 1,890 fn
+  occurrences / 1,762 unique, 389 missing occurrences
+  / 371 unique after this pass (420 before).
+- Adjacent: 50 .rs files, 10,430 lines, 341 fn
+  occurrences / 321 unique, 57 missing / 54 unique
+  after this pass (72 before).
+- Total: 216 files, 78,473 lines, 2,231 occurrences /
+  2,076 unique, 446 missing / 425 unique; residual
+  module cleared 46 exact-name occurrences.
+- File level: 216/216 .rs files named in code or this
+  file, 0 unmentioned; artifacts 28 .snap + 8
+  Cargo.toml + 2 README.md registered earlier;
+  flattened startup_config 313 / code_mode_host 83 /
+  plugin_mcp_launch 140 / tui cli 175 lines (earlier).
+- Classification of the 446 remaining missing-name
+  occurrences (file-level triage, exactly one class
+  each, none unclassified): test-file helper/case 112
+  (35 files), bin/main integrator 21 (2 files:
+  cli/src/main.rs 20, exec/src/main.rs 1), platform
+  OS 62 (12 files), live/integrator/engine 206 (35
+  files), decision-name transcribed 45 (12 files).
+  Registry in code: Codex_cli_census_recheck.
+
+New modules: codex_cli_residual_semantics.ml (910
+lines), codex_cli_census_recheck.ml (231),
+codex_cli_scan_registry_census.ml (160); wired into
+dune + codex_cli_parse facade aliases; filename
+inventory in codex_cli_module_rename_registry grown
+86 -> 89 .ml files; every new file <= 2000 lines,
+STUB markers still 0.
+
+- [x] Residual pure semantics under exact upstream
+  names: logs_client levels_upper/build_filter/
+  to_log_query/heuristic_formatting; doctor title
+  terminal_title_item_id/activity_enabled/
+  project_title_selected/project_title_candidate/
+  terminal_title_check + color_output_summary/
+  average_bytes; state_db_recovery is_locked/print_*
+  guidance lines; migrate_rollouts format_elapsed/
+  print_outcome; plugin_cmd path_ends_with; desktop
+  mac codex_app_search_dirs/candidate_applications_
+  dirs/user_applications_dir/parse_hdiutil_attach_
+  mount_point; exec approval_warning + mcp_log_filter
+  event_enabled/record_debug; conversation_options
+  memory_preference/apply_local_value/apply_new_
+  conversation_options/apply_conversation_options;
+  launch_flags apply_prompt_options/apply_launch_
+  flags; utils/cli sanitize_borrowed/localize_config_
+  arg/is_local_dev_build/log_dir_requested; websocket-
+  auth status_code/audience_matches/validate_signed_
+  bearer_secret/read_trimmed_secret/hex_nibble;
+  execpolicy parse_network_rule_decision/parse_
+  examples/parse_example/parse_string_example/parse_
+  list_example/attach_validation_location.
+- [x] Filename-norm standing re-check: 3 new filenames
+  all semantic class names (residual_semantics,
+  census_recheck, scan_registry_census); inventory
+  89 .ml, zero serial/index/non-semantic residue.
+- [x] Differential scan list expanded by 16 concrete
+  surfaces (356 total in this partition):
+  census-recheck 4, residual-semantics 6,
+  residual-classification 4, filename-norm 2
+  (standing).  Registry in code:
+  Codex_cli_scan_registry_census.scan_entries_census
+  (render_scan_table_census reproduces the table
+  below).  Registration only, verdict not-run.
+
+Reuse this pass: ococ lib/cli.ml, lib/json.ml checked
+-- opencode shapes, nothing carried verbatim per lion
+criterion; no link to ocaml_opencode_lib (copy-style
+reuse only).  In-library reuse: Codex_doctor title
+body, Codex_cli_utils_options sanitize/conversation-
+flag/override-usage, Codex_cli_subcommand_logic
+sqlite lock predicate, Codex_cli_scan_registry entry
+type + probe-bodies cumulative list.  New-write share:
+100% of the new modules.
+照抄登记: upstream wording/constants copied 1:1 into
+code (warning/guidance/error strings, level sets,
+env/flag names, secret-length bound); values stay in
+code, not in reports; masking decision deferred per
+copy rule.  No credential values involved: env names
+and synthetic shapes only.
+
+Clearing statement, precisely scoped: no uninventoried
+file and no unclassified missing function name inside
+owning+adjacent directories; the pure semantic residue
+found was transcribed.  Remaining, classified not
+cleared: bin/main rewiring (integrator), live
+effectful bodies (integrator/other tracks), platform
+OS effects (cfg-bound, not executable on Linux x64),
+differential replay of all 356 registered surfaces
+(not-run).  Nothing was run live.
+
+### Differential scan list expansion (registered this pass, not executed)
+
+16 new surfaces in 4 categories (census-recheck 4,
+residual-semantics 6, residual-classification 4,
+filename-norm 2 standing); 356 total with the earlier
+registries.  Oracle: codex-cli 0.164.0-alpha.9
+captures; upstream source baseline 52baeae.
+Registration only, verdict not-run.
+
+| surface | upstream | occx module | method | exit/streams | known deviation |
+|---|---|---|---|---|---|
+| census-owning-files | codex-rs/{cli,exec,arg0} file census | codex_cli_census_recheck | format-determined goldens | 166 .rs files, 68043 lines, 0 unmentioned | name census only, not semantic proof |
+| census-adjacent-files | codex-rs/{utils/cli,websocket-auth,exec-server-cli,tcp-tunnel,execpolicy} file census | codex_cli_census_recheck | format-determined goldens | 50 .rs files, 10430 lines, 0 unmentioned | name census only, not semantic proof |
+| census-function-names | owning+adjacent fn-name census vs occx/lib/cli identifiers | codex_cli_census_recheck | format-determined goldens | 2231 occurrences, 446 missing-name occurrences classified | present name is not byte-verified |
+| census-artifacts | owning+adjacent .snap/Cargo.toml/README census | codex_cli_census_recheck | format-determined goldens | 28 snap, 8 manifests, 2 readmes registered earlier | none known |
+| residual-logs-filter | cli/src/bin/logs_client.rs levels_upper/build_filter/to_log_query/heuristic_formatting | codex_cli_residual_semantics | format-determined goldens | level sets, empty-filter drop, query shape, patch line styles | sqlite tail loop integrator wiring |
+| residual-doctor-title-color | cli/src/doctor/title.rs + doctor.rs color_output_summary/average_bytes | codex_cli_residual_semantics | format-determined goldens | title aliases/activity/project candidate, colour disabled reasons | none known |
+| residual-state-db-migrate | cli/src/state_db_recovery.rs + migrate_rollouts.rs format_elapsed/print_outcome | codex_cli_residual_semantics | exit code + stdout/stderr separation | stderr guidance lines, elapsed shape, tab outcome line | integrator prints the lines |
+| residual-exec-warnings-filter | exec/src/approval_warning.rs + mcp_log_filter.rs | codex_cli_residual_semantics | exit code + stdout/stderr separation | human-approval warning arms, redundant worker failure drop | none known |
+| residual-conversation-launch | exec/src/conversation_options.rs + launch_flags.rs apply decisions | codex_cli_residual_semantics | format-determined goldens | memory preference, local-value guards, prompt/launch flag errors verbatim | none known |
+| residual-adjacent-pure | utils/cli sanitize_borrowed/localize_config_arg/server_startup, websocket-auth audience/hex/secret, execpolicy example parsing | codex_cli_residual_semantics | format-determined goldens | sanitize, scope localisation, audience/hex/secret errors, example tokens | starlark engine integrator/other-track |
+| classify-bin-main-integrator | cli/src/main.rs + exec/src/main.rs missing names | codex_cli_census_recheck | format-determined goldens | 21 occurrences, integrator rewires bin/main | bin/main untouched in this partition |
+| classify-live-integrator | login/oauth/marketplace/plugin/daemon/tunnel/exec-server/doctor-probe bodies | codex_cli_census_recheck | exit code + stdout/stderr separation | 206 occurrences behind transcribed decision layers | live bodies integrator/other-track, not run |
+| classify-platform-os | desktop/seatbelt/windows/macos/pid-tracker/sandbox arms | codex_cli_census_recheck | exit code + stdout/stderr separation | 62 occurrences as named cfg arms | not executable on linux x64 |
+| classify-test-and-decision | test helpers/cases + decision-name doctor summaries | codex_cli_census_recheck | format-determined goldens | 112 test-file + 45 decision-name occurrences | replay verifies wording |
+| filename-norm-census-modules | occx/lib/cli new filenames this pass | codex_cli_module_rename_registry | format-determined goldens | residual_semantics/census_recheck/scan_registry_census all semantic | standing item: re-check every round |
+| filename-norm-inventory-census | occx/lib/cli .ml inventory after this pass | codex_cli_module_rename_registry | format-determined goldens | 89 .ml files, zero serial/index residue | standing item: re-check every round |
