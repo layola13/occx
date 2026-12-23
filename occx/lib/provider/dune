@@ -59,7 +59,9 @@
   codex_engine_accept
   codex_provider_r12
   codex_provider_r13
-  codex_provider_r14))
+  codex_provider_r14
+  codex_provider_r15
+  codex_provider_r15b))
 
 (executable
  (name codex_provider_selftest)

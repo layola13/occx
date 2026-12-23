@@ -1800,3 +1800,136 @@ here, OTEL logs/traces provider bodies and OTLP protobuf
 encoding, statsig SDK internals (statsig_client), native
 media/platform stacks, live registration and all online
 behaviour unverified per hard instruction.
+
+## Seventeenth pass (2026-12-23, round-15 dispatch long tail)
+
+New modules codex_provider_r15.ml (1,859 lines) +
+codex_provider_r15b.ml (256 lines) + dune registration; both
+new files rechecked <= 2000 lines, pre-existing over-cap files
+untouched. No network/login/dialogue verification per hard
+instruction; only `dune build -j 2 --build-dir
+~/.cache/occx-provider-r15 occx/lib/provider/` sanity (passed;
+TMPDIR redirected under ~/.cache, /tmp tmpfs full) plus an
+offline precision-report run (0 failures). STUB markers 0.
+Reuse: sqrequest engine 100% via Codex_transport /
+Codex_root_wiring / Codex_longtail senders unchanged; Codex_json
+/ Codex_util surfaces and r12/r13/r14 precision reports executed,
+not re-derived; new code only where ococ has no equivalent
+(analytics reducer schema, OTEL provider, OTLP protobuf).
+Credential-shaped constants (Statsig API key, gateway tokens)
+not transcribed; header names/endpoints/shapes only.
+
+- Analytics facts/events wire schema (facts/events/
+  model_fallback/thread_hint/mcp_runtime_refresh/guardian_v2/
+  turn_critical_path/accepted_lines): 15 AnalyticsFact + 29
+  CustomAnalyticsFact variants in declaration order, 37
+  TrackEventRequest schemas (untagged envelope, event_type +
+  event_params, SkillInvocation top-level skill_id/skill_name
+  with bare "skill_invocation" event_type, AcceptedLine
+  Fingerprints repeated inner event_type + statically empty
+  line_fingerprints), per-event params field registries in wire
+  order with skip_serializing_if/flatten marks, 34 serde rename
+  spelling tables (snake_case, InvocationType lowercase,
+  GuardianReviewedAction internally tagged on "type"),
+  can_send_with_api_key_auth six-kind gate (Option presence vs
+  non-empty string split preserved), isolated-request rule,
+  model-fallback schema_version=1 + skip/outcome spellings,
+  critical-path flatten fields, steer rejection mappings,
+  TurnCodexError usage-limit window rule.
+- Analytics reducer body: caps (256 tool-response/pending
+  turns/pending refreshes/elicitations, 16 voice windows, 100
+  measurements/batch, 8 dimensions, 64-byte identifiers),
+  identifier/row validation, state-table registry, voice-window
+  inclusive matching + handoff queue rule, turn eviction
+  (stale-order retain, oldest discard) and discard cascade,
+  TurnToolCounts recording (non-tool return, subagent dedupe),
+  ingest + custom dispatch tables, ModelFallback turn-connection
+  gate, outcome/review-result mappings (incl. network-amendment
+  allow/deny, Cancel), observed-duration checked-sub, file/
+  dynamic/command counts, web-search query count, sandbox
+  policy mode split, skill-id preimage + path normalisation,
+  turn-event emission gate.
+- OTEL logs/traces provider body (provider/exporters/otlp/
+  network_policy/trace_context/targets/resource_attributes/
+  auth_storage + events shared/session_telemetry): exporter
+  scope matrix (All/HttpTraces/HttpMetrics/SdkDefault),
+  admission order (scope check, resolved-metrics enable,
+  disabled noop + tracestate clear, validate-before-globals,
+  helper applicability, metrics->logger->tracer build,
+  shutdown-worker prepare, global install), shutdown at-most-
+  once order + worker error wording + ManuallyDrop leak arm,
+  resource attributes (host.name logs-only, reserved-key merge
+  protection, OTLP-only merge), log/trace export filters
+  (trace-safe exclusion, h2/tokio/runtime span roots),
+  BlockingHttpService settings, gRPC/HTTP exporter arms,
+  header-map silent drops, mTLS pair rule + TLS decisions,
+  blocking-client threading choice, configure_http_exporter
+  account binding + guard return rule, async client redirect/
+  logging rules, timeout env resolution (signal > generic >
+  10s, negative/unparseable fall through, zero kept),
+  PolicyExporter permit rule, GatewayAuth admission order +
+  header stripping + single 401 refresh, RuntimeHttpClient
+  JoinSet/redirect/TLS-warning semantics, W3C traceparent wire
+  validation + callback-parent trust rule, tracestate field
+  grammar/encoding/merge (replace-in-place, reverse-order
+  insert), env context once-load wording, session-telemetry
+  surface + bounded product SKU + timing fields, auth-storage
+  tag order/fallback/metric-name/secure-error mappings.
+- OTLP protobuf encoding: proto3 varint/tag/length-delimited/
+  fixed64, default omission, packed repeated, AnyValue/
+  KeyValue/Resource/Scope, ExportLogs/Trace/Metrics request
+  builders with OTLP field numbers (LogRecord, Span/Event/
+  Link/Status, Metric/Gauge/Sum/Histogram data points),
+  severity/span-kind/status/temporality numbers, content
+  types and gRPC collector paths. Field numbers are the OTLP
+  proto schema the external SDK encodes; byte-exact
+  differential verification pending.
+- Statsig SDK boundary (external oai-statsig-rust-client
+  0.1.1 / statsig_client, internals not in repo): used surface
+  (with_options chain, initialize_local Bootstrap vs
+  initialize_with_opts RequireFresh 10s, update_user_with_opts,
+  get_feature_gate/get_dynamic_config + details.reason mapping,
+  current_state().user, shutdown_with_opts 2s), initialize/
+  rgstr/sdk_exception URLs, bootstrap JSON shape + tier
+  default production, anonymous user shape, key-shape rule,
+  unsupported-auth/auth-changed wording, exposure-logging
+  toggle. SDK internals remain external.
+- Native media/platform boundary: voice-host (36 .rs) and
+  realtime-webrtc (15 .rs) execute media only in the helper /
+  on their OS; platform arms recorded (macOS rustls + once TLS
+  warning, Linux ALSA, Windows capture clock, hostname).
+- Telemetry root adoption list extended (10 steps binding
+  provider construction/shutdown/gateway/statsig/analytics/
+  OTLP encoding); bin/main untouched.
+- Crate goldens registry extension measured at 52baeae:
+  analytics/otel/statsig/voice-host/realtime-webrtc
+  (151 .rs, 44,991 lines, 0 .snap); differing goldens never
+  auto-accepted.
+- Precision corners IV: 32 checks (wire spellings, variant/
+  schema counts, api-key gate split, identifier bounds, voice
+  inclusivity, tool-count dedupe, duration skew, sandbox
+  split, scope rejection, resource merge, export filters,
+  timeout fallthrough, gateway order, traceparent widths,
+  tracestate grammar/merge, auth-storage fallback, protobuf
+  varint/tag/default/AnyValue, severity/kind/status numbers,
+  statsig key/reason, goldens totals); precision_r15_report
+  aggregates, r15_stack binds r12-r15.
+
+Remaining long tail: integrator adoption of the telemetry
+root plan in bin/main (checklist supplied; root files
+integrator-owned), sqrequest engine speaking the four
+capabilities, zstd sequence+Huffman activation after
+differential testing resumes, OTLP protobuf byte-exact
+differential vs the external SDK, statsig SDK internals
+(external crate, boundary transcribed), native media/platform
+stacks executing only in the helper / on their OSes, cloud
+gRPC protobuf wire bodies, live registration and all online
+behaviour unverified per hard instruction.
+
+Addendum (2026-12-23, user decision): the built-in Statsig
+client key is now transcribed verbatim from upstream
+otel/src/config.rs into codex_provider_r14.ml
+(otel_statsig_api_key + otel_statsig_headers), with endpoint
+and header name aligned; the value lives only in code and is
+not repeated here. This supersedes the earlier
+not-transcribed notes for that one constant.

@@ -817,12 +817,17 @@ let statsig_snapshot_configs_metric = "codex.statsig.snapshot.configs"
 
 let otel_statsig_endpoint = "https://ab.chatgpt.com/otlp/v1/metrics"
 let otel_statsig_api_key_header = "statsig-api-key"
+(* Built-in Statsig client key, transcribed verbatim from
+   upstream otel/src/config.rs STATSIG_API_KEY per user
+   decision (full 1:1); value lives only in code. *)
+let otel_statsig_api_key = "client-MkRuleRQBd6qakfnDYqJVR9JuXcY57Ljly3vi5JVUIO"
+let otel_statsig_headers = [ (otel_statsig_api_key_header, otel_statsig_api_key) ]
 let otel_meter_name = "codex"
 let otel_env_attribute = "env"
 
 (* resolve_exporter: Statsig resolves to None in debug builds,
    otherwise OTLP/HTTP JSON to the built-in endpoint with the
-   api-key header (value not transcribed) and no auth/TLS.
+   api-key header (built-in key above) and no auth/TLS.
    Every other exporter passes through unchanged. *)
 type otel_exporter =
   | Otel_none
