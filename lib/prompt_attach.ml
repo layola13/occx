@@ -142,6 +142,224 @@ let file_url_of_path path =
     && (text.[String.length text - 1] = '/'
        || text.[String.length text - 1] = '\\')
   in
+  (* serverFileURL assigns the UNC host through url.hostname:
+     the host ends at ? or #, a colon outside an IPv6 literal (or
+     any forbidden domain code point, after %-decoding an ASCII
+     host) makes the assignment fail and leaves no host, and
+     localhost serializes as no host at all -- so
+     \\localhost\share\a.ts is file:///share/a.ts, not
+     file://localhost/share/a.ts.  A host ending in a number is
+     an IPv4 address and reserializes canonically (127.1 is
+     127.0.0.1); one that does not parse leaves no host. *)
+  let unc_host raw =
+    let host =
+      let stop =
+        let rec go i =
+          if i >= String.length raw then i
+          else if raw.[i] = '?' || raw.[i] = '#' then i
+          else go (i + 1)
+        in
+        go 0
+      in
+      String.sub raw 0 stop
+    in
+    let bracketed =
+      String.length host >= 2 && host.[0] = '['
+      && host.[String.length host - 1] = ']'
+    in
+    if host = "" then None
+    else if bracketed then
+      let inner = String.sub host 1 (String.length host - 2) in
+      let piece text =
+        text <> "" && String.length text <= 4
+        && String.for_all
+             (fun c ->
+               (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+               || (c >= 'A' && c <= 'F'))
+             text
+      in
+      let side text allow_tail =
+        if text = "" then Some 0
+        else
+          let parts = String.split_on_char ':' text in
+          let rec go = function
+            | [] -> Some 0
+            | [ last ] when allow_tail && String.contains last '.' -> (
+                match String.split_on_char '.' last with
+                | [ a; b; c; d ] ->
+                    let octet s =
+                      s <> ""
+                      && not (String.length s > 1 && s.[0] = '0')
+                      && String.for_all
+                           (fun ch -> ch >= '0' && ch <= '9')
+                           s
+                      && (match int_of_string_opt s with
+                          | Some n -> n <= 255
+                          | None -> false)
+                    in
+                    if octet a && octet b && octet c && octet d then
+                      Some 2
+                    else None
+                | _ -> None)
+            | head :: rest -> (
+                match go rest with
+                | Some n when piece head -> Some (n + 1)
+                | _ -> None)
+          in
+          go parts
+      in
+      let valid =
+        let rec find_double i =
+          if i + 1 >= String.length inner then None
+          else if inner.[i] = ':' && inner.[i + 1] = ':' then Some i
+          else find_double (i + 1)
+        in
+        match find_double 0 with
+        | Some at -> (
+            match
+              ( side (String.sub inner 0 at) false,
+                side
+                  (String.sub inner (at + 2)
+                     (String.length inner - at - 2))
+                  true )
+            with
+            | Some left, Some right -> left + right <= 7
+            | _ -> false)
+        | None -> side inner true = Some 8
+      in
+      if valid then Some (encode (String.lowercase_ascii host)) else None
+    else if String.contains host ':' then None
+    else
+      let decoded =
+        let buf = Buffer.create (String.length host) in
+        let hex c =
+          if c >= '0' && c <= '9' then Char.code c - Char.code '0'
+          else if c >= 'a' && c <= 'f' then Char.code c - Char.code 'a' + 10
+          else if c >= 'A' && c <= 'F' then Char.code c - Char.code 'A' + 10
+          else -1
+        in
+        let rec go i =
+          if i >= String.length host then Some (Buffer.contents buf)
+          else if host.[i] = '%' then
+            if
+              i + 2 < String.length host
+              && hex host.[i + 1] >= 0 && hex host.[i + 2] >= 0
+            then begin
+              Buffer.add_char buf
+                (Char.chr ((hex host.[i + 1] * 16) + hex host.[i + 2]));
+              go (i + 3)
+            end
+            else None
+          else begin
+            Buffer.add_char buf host.[i];
+            go (i + 1)
+          end
+        in
+        go 0
+      in
+      match decoded with
+      | None -> None
+      | Some decoded ->
+          if
+            decoded = ""
+            || String.exists
+                 (fun c ->
+                   Char.code c <= 0x20 || Char.code c = 0x7f
+                   || String.contains "#%/:<>?@[\\]^|" c)
+                 decoded
+          then None
+          else
+            let lower = Tui_input.lowercase_unicode decoded in
+            if lower = "localhost" then None
+            else
+              (* ends-in-a-number hosts are IPv4 (prompt_server) *)
+              let ipv4_number text =
+                if text = "" then None
+                else
+                  let radix, digits =
+                    if
+                      String.length text >= 2 && text.[0] = '0'
+                      && (text.[1] = 'x' || text.[1] = 'X')
+                    then (16, String.sub text 2 (String.length text - 2))
+                    else if String.length text > 1 && text.[0] = '0' then
+                      (8, String.sub text 1 (String.length text - 1))
+                    else (10, text)
+                  in
+                  if digits = "" then Some 0.
+                  else
+                    let digit c =
+                      if c >= '0' && c <= '9' then Char.code c - Char.code '0'
+                      else if c >= 'a' && c <= 'f' then
+                        Char.code c - Char.code 'a' + 10
+                      else if c >= 'A' && c <= 'F' then
+                        Char.code c - Char.code 'A' + 10
+                      else radix
+                    in
+                    let rec go i acc =
+                      if i >= String.length digits then Some acc
+                      else
+                        let d = digit digits.[i] in
+                        if d >= radix then None
+                        else
+                          go (i + 1)
+                            ((acc *. float_of_int radix) +. float_of_int d)
+                    in
+                    go 0 0.
+              in
+              let parts = String.split_on_char '.' lower in
+              let parts =
+                match List.rev parts with
+                | "" :: rest when rest <> [] -> List.rev rest
+                | _ -> parts
+              in
+              let ends_in_number =
+                match List.rev parts with
+                | [] -> false
+                | last :: _ ->
+                    last <> ""
+                    && (String.for_all
+                          (fun c -> c >= '0' && c <= '9')
+                          last
+                        || ipv4_number last <> None)
+              in
+              if not ends_in_number then Some (encode lower)
+              else if List.length parts > 4 then None
+              else
+                let numbers = List.map ipv4_number parts in
+                if List.exists Option.is_none numbers then None
+                else
+                  let numbers = List.map Option.get numbers in
+                  let rec nonlast_ok = function
+                    | [] | [ _ ] -> true
+                    | n :: rest -> n <= 255. && nonlast_ok rest
+                  in
+                  let last = List.nth numbers (List.length numbers - 1) in
+                  let limit =
+                    256. ** float_of_int (5 - List.length numbers)
+                  in
+                  if not (nonlast_ok numbers) || last >= limit then None
+                  else
+                    let value =
+                      List.fold_left
+                        (fun (acc, counter) n ->
+                          ( acc
+                            +. (n
+                                *. (256.
+                                    ** float_of_int (3 - counter))),
+                            counter + 1 ))
+                        (last, 0)
+                        (List.filteri
+                           (fun i _ -> i < List.length numbers - 1)
+                           numbers)
+                      |> fst
+                    in
+                    let byte shift =
+                      int_of_float (Float.floor (value /. shift)) mod 256
+                    in
+                    Some
+                      (Printf.sprintf "%d.%d.%d.%d" (byte 16777216.)
+                         (byte 65536.) (byte 256.) (byte 1.))
+  in
   if windows_drive then
     let slashed =
       String.map (fun c -> if c = '\\' then '/' else c) path
@@ -156,14 +374,14 @@ let file_url_of_path path =
     in
     let rest = String.sub normalized 2 (String.length normalized - 2) in
     (match String.index_opt rest '/' with
-     | None -> "file://" ^ encode (String.lowercase_ascii rest) ^ "/"
+     | None ->
+         "file://" ^ Option.value (unc_host rest) ~default:"" ^ "/"
      | Some slash ->
-         (* url.hostname lowercases the UNC host *)
-         let host = String.lowercase_ascii (String.sub rest 0 slash) in
+         let host = unc_host (String.sub rest 0 slash) in
          let tail =
            String.sub rest slash (String.length rest - slash)
          in
-         "file://" ^ encode host
+         "file://" ^ Option.value host ~default:""
          ^ encode
              (resolve_segments ~keep:1 ~trailing:(trailing_slash path)
                 (String.split_on_char '/' tail)))
