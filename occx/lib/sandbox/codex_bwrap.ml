@@ -319,9 +319,12 @@ let filesystem_plan_mounts plan options =
    directory is canonical-/tmp/codex-daemon-<euid>, created 0700
    and validated user-owned 0700 (symlink_metadata: a symlink is
    rejected) on every plan, so sandboxes hide it even before a
-   daemon starts. Mount-alias discovery through mountinfo
-   (DaemonMasks paths beyond the primary spelling) is registered
-   in COVERAGE.md; the primary path is masked here. *)
+   daemon starts. Mount-alias discovery through mountinfo runs
+   live on every plan (Codex_daemon_mount_alias.inspect_daemon_
+   masks, masked_root = WSLG_DISTRO_ROOT when mask_wslg_distro,
+   as create_filesystem_plan): ancestor bind-mount aliases join
+   the mask set, direct aliases and nested mounts reject the
+   plan with the unsupported-host-mount wording. *)
 let daemon_socket_directory () =
   let canonical_tmp = try Unix.realpath "/tmp" with _ -> "/tmp" in
   let name = Printf.sprintf "codex-daemon-%d" (Unix.geteuid ()) in
@@ -354,55 +357,79 @@ let prepare_daemon_socket_directory () =
       with Unix.Unix_error (error, _, _) ->
         Error (Unix.error_message error))
 
-(* finish_bind (bwrap.rs): mask any daemon sockets a bind exposes
-   before policy deny masks can hide their parents. A bind source
-   at or under the daemon directory is fatal; a daemon directory
-   under the source gets Tmpfs 0 + remount-ro at the projected
-   destination immediately after that bind. *)
-let apply_daemon_masks mounts =
+(* finish_bind (bwrap.rs) over the full DaemonMasks path set:
+   mask any daemon sockets a bind exposes before policy deny
+   masks can hide their parents. A bind source at or under any
+   daemon directory (primary or alias) is fatal; a daemon
+   directory under the source gets Tmpfs 0 + remount-ro at the
+   projected destination immediately after that bind, one pair
+   per exposed directory in BTreeSet (sorted) order. *)
+let apply_daemon_masks ~mask_wslg_distro mounts =
   match prepare_daemon_socket_directory () with
   | Error _ as e -> e
-  | Ok daemon_directory ->
-      let path_at_or_under ~parent path =
-        path = parent
-        || (String.length path > String.length parent
-            && String.sub path 0 (String.length parent + 1)
-               = parent ^ "/")
+  | Ok daemon_directory -> (
+      let masked_root =
+        if mask_wslg_distro then Some wslg_distro_root else None
       in
-      let relative_under ~parent path =
-        if parent = "/" then
-          Some (String.sub path 1 (String.length path - 1))
-        else if path_at_or_under ~parent path && path <> parent then
-          Some
-            (String.sub path (String.length parent + 1)
-               (String.length path - String.length parent - 1))
-        else None
-      in
-      let rec go acc = function
-        | [] -> Ok (List.rev acc)
-        | ({ dest; op } as mount) :: rest -> (
-            match op with
-            | Read (Path source) | Write (Path source) ->
-                if path_at_or_under ~parent:daemon_directory source then
-                  Error
-                    "app-server socket directory cannot be a sandbox \
-                     mount root"
-                else
-                  (match relative_under ~parent:source daemon_directory with
-                   | None -> go (mount :: acc) rest
-                   | Some relative ->
-                       let destination =
-                         if dest = "/" then "/" ^ relative
-                         else dest ^ "/" ^ relative
-                       in
-                       go
-                         (at Remount_read_only destination
-                          :: at (Tmpfs (Some 0)) destination
-                          :: mount :: acc)
-                         rest)
-            | _ -> go (mount :: acc) rest)
-      in
-      go [] mounts
+      match
+        Codex_daemon_mount_alias.inspect_daemon_masks
+          ~directory:daemon_directory ~masked_root
+      with
+      | Error _ as e -> e
+      | Ok daemon_directories ->
+          let path_at_or_under ~parent path =
+            path = parent
+            || (String.length path > String.length parent
+                && String.sub path 0 (String.length parent + 1)
+                   = parent ^ "/")
+          in
+          let relative_under ~parent path =
+            if parent = "/" then
+              Some (String.sub path 1 (String.length path - 1))
+            else if path_at_or_under ~parent path && path <> parent
+            then
+              Some
+                (String.sub path (String.length parent + 1)
+                   (String.length path - String.length parent - 1))
+            else None
+          in
+          let rec go acc = function
+            | [] -> Ok (List.rev acc)
+            | ({ dest; op } as mount) :: rest -> (
+                match op with
+                | Read (Path source) | Write (Path source) ->
+                    if
+                      List.exists
+                        (fun daemon_directory ->
+                          path_at_or_under ~parent:daemon_directory
+                            source)
+                        daemon_directories
+                    then
+                      Error
+                        "app-server socket directory cannot be a \
+                         sandbox mount root"
+                    else
+                      let masks =
+                        List.concat_map
+                          (fun daemon_directory ->
+                            match
+                              relative_under ~parent:source
+                                daemon_directory
+                            with
+                            | None -> []
+                            | Some relative ->
+                                let destination =
+                                  if dest = "/" then "/" ^ relative
+                                  else dest ^ "/" ^ relative
+                                in
+                                [ at (Tmpfs (Some 0)) destination;
+                                  at Remount_read_only destination ])
+                          daemon_directories
+                      in
+                      go (List.rev_append masks (mount :: acc)) rest
+                | _ -> go (mount :: acc) rest)
+          in
+          go [] mounts)
 
 (* create_bwrap_command_args (bwrap.rs). Returns the argv after the
    program name, or the command unchanged when both filesystem and
@@ -423,7 +450,10 @@ let create_bwrap_command_args ~command ~policy ~sandbox_policy_cwd
           if full_filesystem then full_filesystem_mounts options
           else filesystem_mounts policy ~cwd:sandbox_policy_cwd options
     in
-    match apply_daemon_masks mounts with
+    match
+      apply_daemon_masks
+        ~mask_wslg_distro:options.mask_wslg_distro mounts
+    with
     | Error _ as e -> e
     | Ok mounts -> (
     match render_mounts ~fd_binds:true mounts with

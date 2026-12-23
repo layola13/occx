@@ -1,0 +1,446 @@
+(* Daemon socket mount-alias discovery, live layer.
+
+   Upstream: codex-rs/linux-sandbox/src/daemon_mounts.rs
+   (DaemonMasks::inspect, MountInputs::read, check_mounts,
+   mount_path, has_single_mount_path). Baseline: openai/codex
+   HEAD 52baeae.
+
+   Split out of Codex_linux_helper_mounts in differential fix
+   round 3 so Codex_bwrap can run the live inspect on every plan
+   (helper_mounts depends on bwrap, so the walk cannot live
+   there and still be called from the planner). The pure
+   check_mounts walk below is the round-6 transcription moved
+   verbatim; Codex_linux_helper_mounts re-exports it unchanged
+   for its existing consumers. The live layer opens the prepared
+   daemon directory, reads device/filesystem/mount-id from the
+   descriptor (fdinfo mnt_id first, statx MNT_ID fallback, as
+   upstream), snapshots /proc/self/mountinfo, and runs the walk:
+   ancestor bind-mount aliases join the mask set, direct
+   directory/socket aliases and nested mounts reject startup
+   with the upstream unsupported-host-mount wording.
+
+   Residuals: DaemonMasks::inspect's previous-inputs cache reuse
+   (MountPlanning::Reuse) is not threaded through the planner,
+   so paths are recomputed per plan -- same result, no cache;
+   io error rendering is the plain OS message, without Rust's
+   " (os error N)" suffix. ococ has no mountinfo/alias code to
+   reuse. *)
+
+open Codex_sandbox_policy
+
+(* Chunked read: /proc files report size 0, so in_channel_length
+   cannot size the buffer (fdinfo/mountinfo). *)
+let read_file_string path =
+  let ic = open_in_bin path in
+  let buf = Buffer.create 4096 in
+  let chunk = Bytes.create 4096 in
+  let rec go () =
+    let n = input ic chunk 0 (Bytes.length chunk) in
+    if n > 0 then begin
+      Buffer.add_subbytes buf chunk 0 n;
+      go ()
+    end
+  in
+  go ();
+  close_in ic;
+  Buffer.contents buf
+
+(* ---- daemon_mounts.rs: check_mounts (pure mount-table walk) ---- *)
+
+type socket_filesystem = Btrfs | Other_filesystem
+
+let daemon_mounts_invalid =
+  "cannot establish app-server socket mount isolation"
+
+(* mount_path: decode mountinfo octal escapes; must be absolute. *)
+let mount_path encoded =
+  let buf = Buffer.create (String.length encoded) in
+  let rec go i =
+    if i >= String.length encoded then Ok (Buffer.contents buf)
+    else if encoded.[i] = '\\' then
+      if i + 3 >= String.length encoded then
+        Error "invalid mountinfo path escape"
+      else
+        match String.sub encoded (i + 1) 3 with
+        | "040" -> Buffer.add_char buf ' '; go (i + 4)
+        | "011" -> Buffer.add_char buf '\t'; go (i + 4)
+        | "012" -> Buffer.add_char buf '\n'; go (i + 4)
+        | "134" -> Buffer.add_char buf '\\'; go (i + 4)
+        | _ -> Error "invalid mountinfo path escape"
+    else begin
+      Buffer.add_char buf encoded.[i];
+      go (i + 1)
+    end
+  in
+  match go 0 with
+  | Error e -> Error e
+  | Ok path ->
+      if is_absolute path then Ok path
+      else Error "mountinfo path is not absolute"
+
+type mount_entry = {
+  id : string;
+  parent : string;
+  device : string;
+  root : string option; (* decoded, only on the socket filesystem *)
+  destination : string;
+}
+
+let strip_prefix path prefix =
+  if path = prefix then Some ""
+  else if path_starts_with path prefix then
+    let skip = String.length prefix + if prefix = "/" then 0 else 1 in
+    Some (String.sub path skip (String.length path - skip))
+  else None
+
+let join_relative root relative =
+  if relative = "" then root else join root relative
+
+(* check_mounts: complete alias discovery over a mountinfo
+   snapshot. Only the pure mount-table walk can be reused. *)
+let daemon_check_mounts ~directory ~device ~filesystem ~mount_id ~mountinfo
+    ~masked_root =
+  let parse_lines =
+    String.split_on_char '\n' mountinfo
+    |> List.filter (fun line -> line <> "")
+    |> List.fold_left
+         (fun acc line ->
+           match acc with
+           | Error e -> Error e
+           | Ok entries -> (
+               let fields = String.split_on_char ' ' line in
+               match fields with
+               | id :: parent :: mount_device :: root :: destination :: rest ->
+                   let rec fs_type = function
+                     | "-" :: ty :: _ -> Some ty
+                     | _ :: tl -> fs_type tl
+                     | [] -> None
+                   in
+                   (match (mount_path destination, fs_type rest) with
+                    | Ok destination, Some ty ->
+                        Ok
+                          ((id, parent, mount_device, root, destination, ty)
+                           :: entries)
+                    | _ -> Error daemon_mounts_invalid)
+               | _ -> Error daemon_mounts_invalid))
+         (Ok [])
+  in
+  match parse_lines with
+  | Error e -> Error e
+  | Ok raw_rev -> (
+      let raw = List.rev raw_rev in
+      let selected =
+        match mount_id with
+        | None -> Ok None
+        | Some wanted -> (
+            let matching =
+              List.filter (fun (id, _, _, _, _, _) -> id = wanted) raw
+            in
+            match matching with
+            | [ ((_, _, mount_device, _, _, mount_fs) as entry) ] ->
+                if
+                  mount_device <> device
+                  && not (filesystem = Btrfs && mount_fs = "btrfs")
+                then Error daemon_mounts_invalid
+                else Ok (Some entry)
+            | _ -> Error daemon_mounts_invalid)
+      in
+      match selected with
+      | Error e -> Error e
+      | Ok selected_entry -> (
+          (* Btrfs reports a per-subvolume st_dev, while mountinfo
+             uses the superblock device. Only the verified
+             descriptor's mount ID can authorize that mismatch.
+             Retain both device identities when looking for
+             aliases. *)
+          let mount_device =
+            match selected_entry with
+            | Some (_, _, d, _, _, _) -> d
+            | None -> device
+          in
+          let mounts_result =
+            List.fold_left
+              (fun acc (id, parent, candidate_device, root, destination, _) ->
+                match acc with
+                | Error e -> Error e
+                | Ok entries ->
+                    if candidate_device = device
+                       || candidate_device = mount_device
+                    then
+                      match mount_path root with
+                      | Ok root ->
+                          Ok
+                            ({ id; parent; device = candidate_device;
+                               root = Some root; destination }
+                             :: entries)
+                      | Error e -> Error e
+                    else
+                      Ok
+                        ({ id; parent; device = candidate_device;
+                           root = None; destination }
+                         :: entries))
+              (Ok []) raw
+          in
+          match mounts_result with
+          | Error e -> Error e
+          | Ok mounts_rev -> (
+              let mounts = List.rev mounts_rev in
+              let location_result =
+                match (mount_id, selected_entry) with
+                | Some wanted, Some (sid, _, _, _, sdestination, _) -> (
+                    let selected_mount =
+                      List.find (fun m -> m.id = sid) mounts
+                    in
+                    match
+                      ( selected_mount.root,
+                        strip_prefix directory sdestination )
+                    with
+                    | Some root, Some relative ->
+                        (* Follow the selected branch towards the
+                           namespace root. Sibling mounts below this
+                           branch are hidden; mounts above it cover
+                           it. *)
+                        let rec walk current visible_child visited =
+                          match current with
+                          | None -> Ok ()
+                          | Some m ->
+                              if List.mem m.id visited then
+                                Error daemon_mounts_invalid
+                              else if
+                                List.exists
+                                  (fun child ->
+                                    child.id <> m.id
+                                    && child.parent = m.id
+                                    && path_starts_with directory
+                                         child.destination
+                                    && not
+                                         (match visible_child with
+                                          | Some visible ->
+                                              path_starts_with
+                                                child.destination visible
+                                          | None -> false))
+                                  mounts
+                              then Error daemon_mounts_invalid
+                              else if m.id = m.parent then Ok ()
+                              else
+                                walk
+                                  (List.find_opt
+                                     (fun p -> p.id = m.parent)
+                                     mounts)
+                                  (Some m.destination) (m.id :: visited)
+                        in
+                        (match walk (Some selected_mount) None [] with
+                         | Error e -> Error e
+                         | Ok () ->
+                             Ok
+                               ( join_relative root relative,
+                                 Some (wanted, sdestination) ))
+                    | _ -> Error daemon_mounts_invalid)
+                | _ ->
+                    (* Without a mount ID, require every possible
+                       containing mount to agree on the backing
+                       location, and do not assume any aliases are
+                       hidden. *)
+                    let locations =
+                      List.filter_map
+                        (fun m ->
+                          match (m.root, strip_prefix directory m.destination)
+                          with
+                          | Some root, Some relative ->
+                              Some (join_relative root relative)
+                          | _ -> None)
+                        mounts
+                      |> List.sort_uniq String.compare
+                    in
+                    (match locations with
+                     | [ location ] -> Ok (location, None)
+                     | _ -> Error daemon_mounts_invalid)
+              in
+              match location_result with
+              | Error e -> Error e
+              | Ok (location, containing_mount) ->
+                  let mask_paths = ref [ directory ] in
+                  let rec scan = function
+                    | [] -> Ok (List.sort_uniq String.compare !mask_paths)
+                    | m :: rest ->
+                        (* Nested mounts can introduce another
+                           filesystem (or an individual socket)
+                           under the mask. *)
+                        let nested =
+                          m.destination <> directory
+                          && path_starts_with m.destination directory
+                        in
+                        let alias =
+                          match m.root with
+                          | None -> None
+                          | Some root -> (
+                              match strip_prefix location root with
+                              | Some relative ->
+                                  Some
+                                    ( join_relative m.destination relative,
+                                      relative <> "" )
+                              | None ->
+                                  if path_starts_with root location then
+                                    Some (m.destination, false)
+                                  else None)
+                        in
+                        let exposed_alias =
+                          match alias with
+                          | None -> None
+                          | Some (path, can_mask) ->
+                              (* An ancestor's path beneath this
+                                 mount is hidden by it. *)
+                              let hidden =
+                                match containing_mount with
+                                | Some (cm_id, cm_dest) ->
+                                    m.id <> cm_id
+                                    && path_starts_with cm_dest m.destination
+                                    && path_starts_with path cm_dest
+                                | None -> false
+                              in
+                              if
+                                path_starts_with path directory
+                                || (match masked_root with
+                                    | Some root ->
+                                        path_starts_with path root
+                                    | None -> false)
+                                || hidden
+                              then None
+                              else Some (path, can_mask)
+                        in
+                        if
+                          nested
+                          || (match exposed_alias with
+                              | Some (_, can_mask) -> not can_mask
+                              | None -> false)
+                        then
+                          Error
+                            (Printf.sprintf
+                               "app-server socket directory has an unsupported host mount at %s; remove the bind-mount alias or nested mount before starting the sandbox"
+                               m.destination)
+                        else begin
+                          (match exposed_alias with
+                           | Some (path, _) ->
+                               (* An alias of an ancestor exposes
+                                  the whole directory, so apply the
+                                  same mask there. *)
+                               mask_paths := path :: !mask_paths
+                           | None -> ());
+                          scan rest
+                        end
+                  in
+                  scan mounts)))
+
+(* has_single_mount_path: use the file's mount identity for its own
+   path or a missing child of a pinned directory. [mount_id] is
+   read from /proc/self/fdinfo/<fd> (mnt_id:) upstream, falling
+   back to statx MNT_ID. *)
+let fdinfo_mount_id fd =
+  try
+    read_file_string (Printf.sprintf "/proc/self/fdinfo/%d" fd)
+    |> String.split_on_char '\n'
+    |> List.find_map (fun line ->
+           let prefix = "mnt_id:" in
+           if
+             String.length line > String.length prefix
+             && String.sub line 0 (String.length prefix) = prefix
+           then
+             int_of_string_opt
+               (String.trim
+                  (String.sub line (String.length prefix)
+                     (String.length line - String.length prefix)))
+           else None)
+  with Sys_error _ -> None
+
+(* ---- daemon_mounts.rs: MountInputs::read + inspect (live) ---- *)
+
+(* Descriptor mount identity from sandbox_stubs.c:
+   "major minor fstype statx_mnt_id" (fstype -1 when fstatfs
+   fails, statx_mnt_id -1 when statx succeeds without the
+   MNT_ID field or fails). *)
+external fd_mount_identity : int -> string
+  = "caml_codex_fd_mount_identity"
+
+let btrfs_super_magic = 0x9123683e
+
+type mount_inputs = {
+  mi_path : string;
+  mi_device : string; (* "major:minor" *)
+  mi_filesystem : socket_filesystem;
+  mi_mount_id : string option;
+  mi_mountinfo : string;
+  mi_masked_root : string option;
+}
+
+(* MountInputs::read: device + filesystem + mount id come from
+   the opened descriptor, never from a path lookup that could
+   race a remount; mountinfo is the current namespace table. *)
+let read_mount_inputs ~fd ~path ~masked_root =
+  try
+    let identity = fd_mount_identity (Obj.magic fd : int) in
+    match String.split_on_char ' ' identity with
+    | [ major; minor; fstype; statx_mnt_id ] ->
+        let filesystem =
+          if int_of_string fstype = btrfs_super_magic then Btrfs
+          else Other_filesystem
+        in
+        let mount_id =
+          match fdinfo_mount_id (Obj.magic fd : int) with
+          | Some id -> Some (string_of_int id)
+          | None ->
+              if statx_mnt_id = "-1" then None else Some statx_mnt_id
+        in
+        Ok
+          { mi_path = path;
+            mi_device = major ^ ":" ^ minor;
+            mi_filesystem = filesystem;
+            mi_mount_id = mount_id;
+            mi_mountinfo = read_file_string "/proc/self/mountinfo";
+            mi_masked_root = masked_root }
+    | _ -> Error daemon_mounts_invalid
+  with
+  | Unix.Unix_error (error, _, _) -> Error (Unix.error_message error)
+  | Sys_error msg -> Error msg
+  | Failure msg -> Error msg
+
+let mount_inputs_paths inputs =
+  daemon_check_mounts ~directory:inputs.mi_path
+    ~device:inputs.mi_device ~filesystem:inputs.mi_filesystem
+    ~mount_id:inputs.mi_mount_id ~mountinfo:inputs.mi_mountinfo
+    ~masked_root:inputs.mi_masked_root
+
+(* DaemonMasks::inspect over an already-prepared directory
+   (prepare_shared_daemon_socket_directory is
+   Codex_bwrap.prepare_daemon_socket_directory; it cannot be
+   called from here without a module cycle). Returns the sorted
+   mask path set: the directory plus every exposed ancestor
+   alias. Unsupported host mounts are the upstream
+   PermissionDenied wording from check_mounts. *)
+let inspect_daemon_masks ~directory ~masked_root =
+  match
+    (try Ok (Unix.openfile directory [ Unix.O_RDONLY ] 0)
+     with Unix.Unix_error (error, _, _) ->
+       Error (Unix.error_message error))
+  with
+  | Error _ as e -> e
+  | Ok fd ->
+      let result =
+        match read_mount_inputs ~fd ~path:directory ~masked_root with
+        | Error _ as e -> e
+        | Ok inputs -> mount_inputs_paths inputs
+      in
+      Unix.close fd;
+      result
+
+(* has_single_mount_path: use the file's mount identity for its
+   own path or a missing child of a pinned directory. *)
+let has_single_mount_path ~fd ~path =
+  match read_mount_inputs ~fd ~path ~masked_root:None with
+  | Error _ as e -> e
+  | Ok inputs -> (
+      match inputs.mi_mount_id with
+      | None -> Error "cannot identify file mount"
+      | Some _ -> (
+          match mount_inputs_paths inputs with
+          | Error _ as e -> e
+          | Ok paths -> Ok (List.length paths = 1)))

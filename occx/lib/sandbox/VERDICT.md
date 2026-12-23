@@ -8,12 +8,73 @@
 
 ## 四类计数 (+blocked-platform)
 
-- 一致: 282
+- 一致: 285
 - 版本漂移: 3
-- 真不同: 3
-- blocked-live: 29
+- 真不同: 1
+- blocked-live: 28
 - blocked-platform: 122
 - 合计: 439
+
+## 修复轮三 (2026-12-24, T6 sandbox 线)
+
+头 55f03edb 起改, 只动 occx/lib/sandbox/。一致 282 -> 285,
+真不同 3 -> 1 (108/137 翻转), blocked-live 29 -> 28 (104
+翻转), blocked-platform 122 / 版本漂移 3 不变。selftest
+222 -> 226 检查全过。
+
+- 108 daemon alias 发现 live 接线: 新模块
+  codex_daemon_mount_alias (446 行) -- 纯 check_mounts walk
+  自 codex_linux_helper_mounts 原样搬移 (helper_mounts 改
+  re-export, 既有消费者不变) + live 层 read_mount_inputs
+  (打开 daemon 目录 fd, 新 stub fd_mount_identity 给
+  fstat major:minor / fstatfs fstype / statx MNT_ID, fdinfo
+  mnt_id 优先于 statx, /proc/self/mountinfo 快照分块读) +
+  inspect_daemon_masks / has_single_mount_path。codex_bwrap
+  apply_daemon_masks 每 plan 跑 inspect (masked_root =
+  mask_wslg_distro 时 /mnt/wslg/distro, 同上游
+  create_filesystem_plan), finish_bind 对全 mask 集
+  (BTreeSet 序) 逐个 fatal 检查 + Tmpfs 0/remount-ro 投影。
+  真跑 (unshare user+mount ns, bwrap 0.9.0): ancestor alias
+  (bind /tmp->/tmp/build) mask 集含 /tmp/build/codex-daemon-0
+  且沙箱内 primary/alias 均 EACCES、其他文件可达; direct
+  alias (bind daemon 目录->/tmp/alias) 与 nested mount 均
+  启动拒绝 unsupported host mount 措辞 verbatim, plan 构建
+  即失败不启动命令。残差: DaemonMasks previous-inputs 缓存
+  (MountPlanning::Reuse) 未穿线, 每 plan 重算同结果; io
+  错误渲染无 Rust " (os error N)" 后缀。
+- 137 execpolicy CLI: 根接线 (e68162df) 已把
+  evaluate_execpolicy_effect 接入 main effects。真跑对比
+  oracle 0.164.0-alpha.9: allow/forbidden/无匹配/pretty
+  JSON、缺失 rules 文件 anyhow 形状、缺 --rules/缺 COMMAND
+  clap 错误, stdout/stderr/exit 逐字节一致, 翻一致。
+- 51 debug-sandbox CLI: sandbox 侧补 run_sandbox_arm
+  (os 分发 linux/macos/windows/unknown, wait_and_exit 语义
+  exit 子进程码, 拒绝措辞 verbatim) 供 cli effect 一行接线;
+  命令体 driver 真跑 (dispatch_arg0 + workspace-write
+  profile): hello/NoNewPrivs=1/Seccomp=2/workspace 写通/
+  /etc 只读/exit 7 透传, 与 oracle sandbox 行为一致。但
+  二进制 `codex sandbox -- ...` 仍走 main 未实现 stub
+  (cli driver 对 [codex sandbox] 返回 Not_cli_owned, 无
+  分发), 本线禁改 root/cli, 接线前仍真不同 -- 本线剩余
+  唯一真不同, 阻塞点在 integrator 接线 (清单见 COVERAGE
+  轮三节)。sandbox --help 与 oracle 的 -c 措辞差为版本
+  漂移 (occx 随树 52baeae, CONTRACT §7), 不计本条。
+- 第四遍 blocked 复核: platform 122 逐条核 surface/upstream
+  均为 seatbelt/windows/MXC/conpty/WFP/SDDL 等平台面, 本机
+  Linux 不可执行, 分类不变。live 28 逐条复核: 104 翻转
+  (skip 决策表与上游常量/措辞逐字对照 + selftest 决策
+  检查 + read-only probe 真跑成功 + 轮二桥真跑; Disabled+
+  managed 第二 probe 仅决策层核对)。105 reaper 真跑尝试:
+  本 VM fresh proc 不可用走 fallback, 命中上游测试自身
+  namespace-proc-unavailable skip 条件, 无法翻转。27 fd
+  pressure 需 managed-network context 生产 (core) + private
+  fd 表残差, 仍 blocked。29 TUN/transparent-TCP、124
+  credential projection live 绑定、182/185/186/189/190
+  spawn-helper/pidfd/pty (仅决策层转写, 无活执行体)、
+  40/49/52/53/116 spawn/approval/exec-server live、
+  77/117 crate goldens 全套、222/227/254/255/264-266/
+  375/376/382-384 network-proxy/MITM 需 live 端点或
+  daemon/模型, 分类不变, 证据列逐条补轮三复核注记。
 
 ## 修复轮一 (2026-12-24, T6 sandbox 线)
 
@@ -206,9 +267,9 @@ blocked-platform 122 / 版本漂移 3 不变。selftest 4 FAIL -> 0
 | 24 | wslg distro-root rejection + mountinfo identity | linux-sandbox/src/wslg.rs | codex_linux_helper_mounts | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 25 | proxy routing env keys + rewrite + route-spec JSON | linux-sandbox/src/proxy_routing.rs | codex_linux_managed_proxy_routing | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 26 | proxy lifecycle listener handoff (SCM_RIGHTS) | linux-sandbox/src/proxy_lifecycle.rs | codex_linux_managed_proxy_routing | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
-| 27 | managed proxy bridge lifecycle + fd pressure | linux-sandbox/tests/suite/managed_proxy_bridge_lifecycle_tests.rs | codex_differential_goldens | blocked-live | 修复轮二: 桥活执行器真跑通(supervisor/ready/echo/attribution/exit透传); fd pressure private fd 表残差+取消 reap 专项未复跑, 仍 blocked-live |
+| 27 | managed proxy bridge lifecycle + fd pressure | linux-sandbox/tests/suite/managed_proxy_bridge_lifecycle_tests.rs | codex_differential_goldens | blocked-live | 轮三复核: 需 managed-network context 生产(core)+private fd 表残差, 仍 blocked-live |
 | 28 | managed proxy unix sockets allow-all isolation | linux-sandbox/tests/suite/managed_proxy_unix_sockets_tests.rs | codex_differential_goldens | 一致 | 修复轮二真跑: ALL_PROXY socks5h 改写 in-netns 端口, unix socket echo 通, TCP 直连 host 端口 refused, network isolation 保持 |
-| 29 | transparent TCP TUN stack + synthetic DNS answers | linux-sandbox/src/managed_tcp*.rs | codex_managed_tcp_stack | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
+| 29 | transparent TCP TUN stack + synthetic DNS answers | linux-sandbox/src/managed_tcp*.rs | codex_managed_tcp_stack | blocked-live | 轮三复核: TUN 设备/transparent-TCP 需 live 网络栈, 仍 blocked-live |
 | 30 | SOCKS5 greeting/CONNECT + reply validation | linux-sandbox/src/managed_tcp.rs | codex_linux_managed_proxy_routing | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 31 | domain matcher + connect decision (deny wins) | network-proxy/src/domain_matcher.rs | codex_domain_matcher | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 32 | network proxy env tables + CONNECT/MITM decisions | network-proxy/src/lib.rs | codex_network_proxy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
@@ -219,7 +280,7 @@ blocked-platform 122 / 版本漂移 3 不变。selftest 4 FAIL -> 0
 | 37 | violation denial detection + SIGSYS + path extract | sandboxing/src/violation.rs | codex_sandbox_manager | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 38 | terminal queries byte machine | sandboxing/src/terminal_queries.rs | codex_sandbox_integrity | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 39 | sandbox integrity contents checks | sandboxing/src/sandbox_integrity/contents.rs | codex_sandbox_integrity | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
-| 40 | spawn dispatch arm order + stdio/tty policy | sandboxing/src/spawn.rs | codex_spawn_exec | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
+| 40 | spawn dispatch arm order + stdio/tty policy | sandboxing/src/spawn.rs | codex_spawn_exec | blocked-live | 轮三复核: spawn 活执行在 core/tools 接线, 仍 blocked-live |
 | 41 | execpolicy evaluation + network domains | execpolicy-rules/src/policy.rs | codex_execpolicy | 一致 | 修复轮一: registry upstream 路径修正为实际路径并源码对照 52baeae |
 | 42 | execpolicy Starlark parser (def/load/comprehensions) | execpolicy/src/parser.rs | codex_execpolicy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 43 | execpolicy amend + advisory lock + idempotence | execpolicy/src/amend.rs | codex_execpolicy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
@@ -228,11 +289,11 @@ blocked-platform 122 / 版本漂移 3 不变。selftest 4 FAIL -> 0
 | 46 | shell literal lowering + tree-sitter fail-closed | shell-command/src/parse_command.rs | codex_shell_lowering | 一致 | 修复轮一: OCaml 编译 grammar(bash_grammar_parse/powershell_grammar_parse)产出 CST; selftest word-only/literal/allowlist/ERROR fail-closed 通过; 全量 error-recovery 树形残差登记 |
 | 47 | guardian review assessment + routing matrix | core/src/guardian/{review,routing,decision}.rs | codex_guardian_review | 一致 | 修复轮一: registry upstream 路径修正为实际路径并源码对照 52baeae |
 | 48 | guardian transcript truncation + composition bytes | guardian-context/src/transcript.rs | codex_guardian_transcript | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
-| 49 | approval requirement decision + /approve retry | core/src/exec_policy.rs | codex_approval | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
+| 49 | approval requirement decision + /approve retry | core/src/exec_policy.rs | codex_approval | blocked-live | 轮三复核: approval live 需模型/会话, 仍 blocked-live |
 | 50 | sandbox summary labels + writable-roots order | utils/sandbox-summary/src/lib.rs | codex_sandbox_summary_debug_service | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
-| 51 | debug-sandbox CLI arms + denial report format | cli/src/debug_sandbox.rs | codex_sandbox_summary_debug_service | 真不同 | 修复轮二: sandbox 命令体+execpolicy effect 适配就绪; cli driver 仍 default_effects 未接线 stub 且无 sandbox 调试分发, 接线前仍真不同 |
-| 52 | exec-server local_process start/read/write/exit | exec-server/src/local_process.rs | codex_local_process | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
-| 53 | exec-server remote prepare gate order | exec-server/src/process_sandbox.rs | codex_daemon_remote_spawn | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
+| 51 | debug-sandbox CLI arms + denial report format | cli/src/debug_sandbox.rs | codex_sandbox_summary_debug_service | 真不同 | 修复轮三: 命令体 driver 真跑通(hello/NoNewPrivs=1/Seccomp=2/写通/etc只读/exit7) + run_sandbox_arm 适配器就绪; 二进制 codex sandbox 仍 main 未实现 stub, cli driver Not_cli_owned 无分发, integrator 接线前仍真不同(本线唯一真不同) |
+| 52 | exec-server local_process start/read/write/exit | exec-server/src/local_process.rs | codex_local_process | blocked-live | 轮三复核: exec-server daemon 活进程未接线, 仍 blocked-live |
+| 53 | exec-server remote prepare gate order | exec-server/src/process_sandbox.rs | codex_daemon_remote_spawn | blocked-live | 轮三复核: remote prepare 需 exec-server daemon, 仍 blocked-live |
 | 54 | seatbelt SBPL profile bytes (base/network/defaults) | sandboxing/src/seatbelt.rs | codex_seatbelt_windows | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
 | 55 | seatbelt unix-socket + access policy builders | sandboxing/src/seatbelt.rs | codex_platform_exec | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
 | 56 | seatbelt daemon protection + scratch roots | sandboxing/src/seatbelt_daemon.rs | codex_daemon_remote_spawn | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
@@ -256,7 +317,7 @@ blocked-platform 122 / 版本漂移 3 不变。selftest 4 FAIL -> 0
 | 74 | windows service package lifecycle + removal fence | windows-sandbox-service/src/package_lifecycle.rs | codex_windows_sandbox_service_lifecycle | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
 | 75 | MXC prepare order + first-report bits + exit taxonomy | mxc-sandbox/src/lib.rs | codex_platform_effect_plans | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
 | 76 | MXC managed-network validation + create-args order | mxc-sandbox/src/lib.rs | codex_platform_exec | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
-| 77 | crate goldens: linux/sandboxing/execpolicy suites | linux-sandbox/tests + sandboxing/src/*_tests.rs | codex_sandbox_golden_expectations | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
+| 77 | crate goldens: linux/sandboxing/execpolicy suites | linux-sandbox/tests + sandboxing/src/*_tests.rs | codex_sandbox_golden_expectations | blocked-live | 轮三复核: crate goldens 全套需上游 test harness, 仍 blocked-live |
 | 78 | crate goldens: windows test suites (38 files) | windows-sandbox-rs/src/**/*_tests.rs | codex_differential_goldens | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
 | 79 | host error wording goldens registry | sandboxing + linux-sandbox error sites | codex_platform_effect_plans | 版本漂移 | oracle 0.164.0-alpha.9 与树 52baeae 差异，occx 与树一致(help/panic/措辞对照) |
 | 80 | windows deny-read glob scan plan + merge | windows-sandbox-rs/src/deny_read_resolver.rs | codex_windows_unified_exec_shell | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
@@ -283,11 +344,11 @@ blocked-platform 122 / 版本漂移 3 不变。selftest 4 FAIL -> 0
 | 101 | powershell tree-sitter allowlist + lowering order | shell-command/src/command_safety/powershell_tree_sitter.rs | codex_windows_unified_exec_shell | 一致 | 修复轮一: OCaml 编译 grammar(bash_grammar_parse/powershell_grammar_parse)产出 CST; selftest word-only/literal/allowlist/ERROR fail-closed 通过; 全量 error-recovery 树形残差登记 |
 | 102 | powershell lowering fixture 68 cases | shell-command/src/command_safety/fixtures/powershell_lowering.json | codex_policy_proxy_test_fixtures | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 103 | execpolicy basic goldens 32 tests | execpolicy/tests/basic.rs | codex_policy_proxy_test_fixtures | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
-| 104 | managed proxy skip probe decision | linux-sandbox/tests/suite/managed_proxy.rs | codex_policy_proxy_test_fixtures | blocked-live | 修复轮二: 桥真跑通; skip probe 决策专项未逐条复跑, 仍 blocked-live |
-| 105 | managed proxy reaper + bridges behaviour | linux-sandbox/tests/suite/managed_proxy.rs | codex_policy_proxy_test_fixtures | blocked-live | 修复轮二: 桥+supervisor 真跑通; namespace reaper/orphan reap 专项未逐条复跑, 仍 blocked-live |
+| 104 | managed proxy skip probe decision | linux-sandbox/tests/suite/managed_proxy.rs | codex_policy_proxy_test_fixtures | 一致 | 修复轮三: skip 决策表/常量/措辞与上游逐字对照 + selftest 决策检查 + read-only probe 真跑成功 + 轮二桥真跑; Disabled+managed 第二 probe 决策层核对 |
+| 105 | managed proxy reaper + bridges behaviour | linux-sandbox/tests/suite/managed_proxy.rs | codex_policy_proxy_test_fixtures | blocked-live | 轮三复核: reaper 真跑命中上游 namespace-proc-unavailable skip(本 VM fresh proc 不可用), 仍 blocked-live |
 | 106 | managed proxy fail-closed + egress routing | linux-sandbox/tests/suite/managed_proxy.rs | codex_policy_proxy_test_fixtures | 一致 | 修复轮二真跑: fail-closed 三例 panic 101 verbatim(无 env/端口不在 grants/无 loopback endpoint), egress 仅桥通, 直连 refused, 外部 ENETUNREACH |
 | 107 | daemon socket isolation private tmp | linux-sandbox/tests/suite/daemon_sockets_tests.rs | codex_policy_proxy_test_fixtures | 一致 | 修复轮二真跑: daemon 目录 mask 活接线, host 可连, 沙箱内 network+tmp 写授权下 list/connect/plant 全 EACCES |
-| 108 | daemon socket alias startup rejection | linux-sandbox/tests/suite/daemon_sockets_tests.rs | codex_policy_proxy_test_fixtures | 真不同 | 修复轮二新识别: bind-mount alias 发现(mountinfo alias 集)未接线, alias mount root mask 漏检, 上游启动拒绝未复现 |
+| 108 | daemon socket alias startup rejection | linux-sandbox/tests/suite/daemon_sockets_tests.rs | codex_policy_proxy_test_fixtures | 一致 | 修复轮三: codex_daemon_mount_alias live inspect 接入每 plan; unshare 真跑 ancestor alias 双 mask EACCES、direct alias/nested mount 启动拒绝措辞 verbatim |
 | 109 | legacy landlock read-only rejection | linux-sandbox/tests/suite/daemon_sockets_tests.rs | codex_policy_proxy_test_fixtures | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 110 | deny resolver test suite 22 cases | windows-sandbox-rs/src/deny_read_resolver.rs | codex_policy_proxy_test_fixtures | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
 | 111 | shell detect test suite | shell-command/src/shell_detect.rs | codex_policy_proxy_test_fixtures | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
@@ -295,15 +356,15 @@ blocked-platform 122 / 版本漂移 3 不变。selftest 4 FAIL -> 0
 | 113 | seatbelt daemon/scratch precision recheck | sandboxing/src/seatbelt_daemon.rs | codex_seatbelt_windows | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
 | 114 | windows MXC report/metric precision recheck | mxc-sandbox/src/lib.rs | codex_platform_effect_plans | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
 | 115 | live backend service IPC precision recheck | windows-sandbox-service/src/ipc.rs | codex_sandbox_summary_debug_service | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
-| 116 | daemon remote spawn precision recheck | exec-server/src/remote_process.rs | codex_daemon_remote_spawn | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
-| 117 | crate goldens linux suite recheck | linux-sandbox/tests | codex_sandbox_golden_expectations | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
+| 116 | daemon remote spawn precision recheck | exec-server/src/remote_process.rs | codex_daemon_remote_spawn | blocked-live | 轮三复核: daemon remote spawn 需 daemon, 仍 blocked-live |
+| 117 | crate goldens linux suite recheck | linux-sandbox/tests | codex_sandbox_golden_expectations | blocked-live | 轮三复核: linux suite goldens 全套未跑, 仍 blocked-live |
 | 118 | crate goldens windows suite recheck | windows-sandbox-rs/src | codex_differential_goldens | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
 | 119 | tree-sitter grammar version pins | shell-command/Cargo.toml | codex_windows_unified_exec_shell | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 120 | powershell parser script bytes | shell-command/src/command_safety/powershell_parser.ps1 | codex_embedded_assets | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 121 | removal script bytes | windows-sandbox-service/src/registered_runtime/removal.ps1 | codex_embedded_assets | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
 | 122 | setup manifest + build.rs embed arms | windows-sandbox-rs/build.rs | codex_embedded_assets | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
 | 123 | example codexpolicy load + match examples | execpolicy/examples/example.codexpolicy | codex_embedded_assets | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
-| 124 | credential file probe fixture rotation | linux-sandbox/tests/suite/credential_file_probe.py | codex_embedded_assets | blocked-live | 修复轮二: credential projection live 绑定仍未接, 仍 blocked-live |
+| 124 | credential file probe fixture rotation | linux-sandbox/tests/suite/credential_file_probe.py | codex_embedded_assets | blocked-live | 轮三复核: credential projection live 绑定未接, 仍 blocked-live |
 | 125 | windows smoketests RO/WS write cases | windows-sandbox-rs/sandbox_smoketests.py | codex_embedded_assets | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
 | 126 | windows smoketests junction/symlink/ADS cases | windows-sandbox-rs/sandbox_smoketests.py | codex_embedded_assets | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
 | 127 | windows smoketests loopback proxy fixtures | windows-sandbox-rs/sandbox_smoketests.py | codex_embedded_assets | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
@@ -316,7 +377,7 @@ blocked-platform 122 / 版本漂移 3 不变。selftest 4 FAIL -> 0
 | 134 | mxc README volume-root + identity contract | mxc-sandbox/README.md | codex_embedded_assets | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
 | 135 | mxc README limits contract | mxc-sandbox/README.md | codex_embedded_assets | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
 | 136 | execpolicy README shapes + host-executable contract | execpolicy/README.md | codex_embedded_assets | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
-| 137 | execpolicy README CLI + response contract | execpolicy/README.md | codex_embedded_assets | 真不同 | 修复轮二: evaluate_execpolicy_effect 与 cli effect 同形就绪; default_effects 仍未接线 stub, 接线前仍真不同 |
+| 137 | execpolicy README CLI + response contract | execpolicy/README.md | codex_embedded_assets | 一致 | 修复轮三: 根接线已接 evaluate_execpolicy_effect; allow/forbidden/无匹配/pretty/错误形状与 oracle stdout/stderr/exit 逐字节一致 |
 | 138 | test-fn registry linux unit suites | linux-sandbox/src/*_tests.rs | codex_test_function_registry | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
 | 139 | test-fn registry linux suite sandbox.rs | linux-sandbox/tests/suite/sandbox.rs | codex_test_function_registry | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
 | 140 | test-fn registry sandboxing manager/policy | sandboxing/src/{manager,policy_transforms}_tests.rs | codex_test_function_registry | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
@@ -361,15 +422,15 @@ blocked-platform 122 / 版本漂移 3 不变。selftest 4 FAIL -> 0
 | 179 | audio transcript collection gates | guardian-context/src/audio_transcripts.rs | codex_guardian_context_preparation | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 180 | async entry caps trusted tool/skills/reviews | guardian-context/src/preparation/async_entries.rs | codex_guardian_context_preparation | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 181 | elastic entry caps + verified answer replacement | guardian-context/src/preparation/elastic.rs | codex_guardian_context_preparation | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
-| 182 | spawn helper init dispatch + registration | utils/pty/src/spawn_helper.rs | codex_pty_spawn_helper | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
+| 182 | spawn helper init dispatch + registration | utils/pty/src/spawn_helper.rs | codex_pty_spawn_helper | blocked-live | 轮三复核: spawn helper 仅决策层, 无活执行体, 仍 blocked-live |
 | 183 | spawn helper env encoding + argv order | utils/pty/src/spawn_helper.rs | codex_pty_spawn_helper | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 184 | spawn helper report protocol | utils/pty/src/spawn_helper.rs | codex_pty_spawn_helper | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
-| 185 | spawn helper main validation + exit 127 | utils/pty/src/spawn_helper_main.rs | codex_pty_spawn_helper | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
-| 186 | spawn helper setup order pipe vs pty | utils/pty/src/spawn_helper_main.rs | codex_pty_spawn_helper | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
+| 185 | spawn helper main validation + exit 127 | utils/pty/src/spawn_helper_main.rs | codex_pty_spawn_helper | blocked-live | 轮三复核: spawn helper main 仅决策层, 仍 blocked-live |
+| 186 | spawn helper setup order pipe vs pty | utils/pty/src/spawn_helper_main.rs | codex_pty_spawn_helper | blocked-live | 轮三复核: pipe/pty setup 仅决策层, 仍 blocked-live |
 | 187 | linux fd close_range gap walk | utils/pty/src/linux_fds.rs | codex_pty_spawn_helper | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 188 | linux fd proc fallback getdents parse | utils/pty/src/linux_fds.rs | codex_pty_spawn_helper | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
-| 189 | pidfd process-group termination | utils/pty/src/linux_process_group.rs | codex_pty_spawn_helper | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
-| 190 | pty unix io reader/writer + VEOF close | utils/pty/src/unix_io.rs | codex_pty_spawn_helper | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
+| 189 | pidfd process-group termination | utils/pty/src/linux_process_group.rs | codex_pty_spawn_helper | blocked-live | 轮三复核: pidfd 终止仅决策层, 无活执行体, 仍 blocked-live |
+| 190 | pty unix io reader/writer + VEOF close | utils/pty/src/unix_io.rs | codex_pty_spawn_helper | blocked-live | 轮三复核: pty io 仅决策层, 无活执行体, 仍 blocked-live |
 | 191 | conpty attribute list job/pseudoconsole | utils/pty/src/win/procthreadattr.rs | codex_pty_spawn_helper | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
 | 192 | windows daemon peer authentication | uds/src/windows_peer.rs | codex_pty_spawn_helper | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
 | 193 | windows private socket path validation | uds/src/windows_socket_validation.rs | codex_pty_spawn_helper | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
@@ -401,12 +462,12 @@ blocked-platform 122 / 版本漂移 3 不变。selftest 4 FAIL -> 0
 | 219 | socket path absolute windows syntax | network-proxy/src/socket_path.rs | codex_network_proxy_request_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 220 | request cancellation first reason wins | network-proxy/src/request_cancellation.rs | codex_network_proxy_request_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 221 | request disconnect publish before cleanup | network-proxy/src/request_disconnect.rs | codex_network_proxy_request_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
-| 222 | system dns lookup name + txt refusal | network-proxy/src/system_dns.rs | codex_network_proxy_request_policy | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
+| 222 | system dns lookup name + txt refusal | network-proxy/src/system_dns.rs | codex_network_proxy_request_policy | blocked-live | 轮三复核: system DNS 需 live resolver, 仍 blocked-live |
 | 223 | secret substitution config validate bounds | network-proxy/src/secret_substitution.rs | codex_network_proxy_request_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 224 | secret substitution apply search work limit | network-proxy/src/secret_substitution.rs | codex_network_proxy_request_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 225 | http transaction fingerprint validity | network-proxy/src/transaction.rs | codex_network_proxy_request_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 226 | http transaction capture origin + framing | network-proxy/src/transaction.rs | codex_network_proxy_request_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
-| 227 | tcp upstream connect decision order | network-proxy/src/tcp_upstream.rs | codex_network_proxy_request_policy | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
+| 227 | tcp upstream connect decision order | network-proxy/src/tcp_upstream.rs | codex_network_proxy_request_policy | blocked-live | 轮三复核: tcp upstream 需 live 端点, 仍 blocked-live |
 | 228 | guardian-context test goldens registry 87 | guardian-context/src/*_tests.rs | codex_network_proxy_request_policy | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
 | 229 | pty test goldens registry 67 | utils/pty/src/*_tests.rs | codex_network_proxy_request_policy | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
 | 230 | uds test goldens registry 12 | uds/src/lib_tests.rs | codex_network_proxy_request_policy | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
@@ -433,8 +494,8 @@ blocked-platform 122 / 版本漂移 3 不变。selftest 4 FAIL -> 0
 | 251 | configured provider regex dummy environment key bounds | network-proxy/src/credential_broker/configured.rs | codex_credential_broker_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 252 | jwt presentation disclosed scalar claims bounds | network-proxy/src/jwt_presentation.rs | codex_credential_broker_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 253 | jwt grant generation revoke refresh admission | network-proxy/src/jwt_grant.rs | codex_credential_broker_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
-| 254 | upstream proxy env precedence protocol filter | network-proxy/src/upstream.rs | codex_proxy_upstream_policy | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
-| 255 | upstream non-public target private ip bypass | network-proxy/src/upstream.rs | codex_proxy_upstream_policy | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
+| 254 | upstream proxy env precedence protocol filter | network-proxy/src/upstream.rs | codex_proxy_upstream_policy | blocked-live | 轮三复核: upstream proxy 需 live 端点, 仍 blocked-live |
+| 255 | upstream non-public target private ip bypass | network-proxy/src/upstream.rs | codex_proxy_upstream_policy | blocked-live | 轮三复核: private-ip bypass 需 live 端点, 仍 blocked-live |
 | 256 | tool call attribution endpoint protocol match | network-proxy/src/upstream.rs | codex_proxy_upstream_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 257 | policy constraints enabled mode boolean ceilings | network-proxy/src/state.rs | codex_proxy_upstream_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 258 | allowed denied domain expansion constraint arms | network-proxy/src/state.rs | codex_proxy_upstream_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
@@ -443,9 +504,9 @@ blocked-platform 122 / 版本漂移 3 不变。selftest 4 FAIL -> 0
 | 261 | remote broker cache key environment conversation | network-proxy/src/remote_config.rs | codex_proxy_upstream_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 262 | standalone config normalize unknown field strict | network-proxy/src/config/standalone.rs | codex_proxy_upstream_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 263 | native certs platform file dir tables dedupe | network-proxy/src/native_certs.rs | codex_proxy_upstream_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
-| 264 | brokered tunnel tls http opaque classification | network-proxy/src/brokered_tunnel.rs | codex_proxy_upstream_policy | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
-| 265 | brokered tunnel upgrade h2c response admission | network-proxy/src/brokered_tunnel.rs | codex_proxy_upstream_policy | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
-| 266 | connection lifecycle cancel shutdown listener drain | network-proxy/src/connection_lifecycle/scope.rs | codex_proxy_upstream_policy | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
+| 264 | brokered tunnel tls http opaque classification | network-proxy/src/brokered_tunnel.rs | codex_proxy_upstream_policy | blocked-live | 轮三复核: brokered tunnel 需 live TLS 端点, 仍 blocked-live |
+| 265 | brokered tunnel upgrade h2c response admission | network-proxy/src/brokered_tunnel.rs | codex_proxy_upstream_policy | blocked-live | 轮三复核: h2c upgrade 需 live 端点, 仍 blocked-live |
+| 266 | connection lifecycle cancel shutdown listener drain | network-proxy/src/connection_lifecycle/scope.rs | codex_proxy_upstream_policy | blocked-live | 轮三复核: connection lifecycle 需 live 端点, 仍 blocked-live |
 | 267 | windows tcp owner row unique client pid | network-proxy/src/windows_tcp_attribution.rs | codex_proxy_upstream_policy | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
 | 268 | windows proxy ingress route sid uniqueness | network-proxy/src/windows_proxy_ingress.rs | codex_proxy_upstream_policy | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |
 | 269 | mitm hook config validate schemes methods paths body | network-proxy/src/mitm_hook.rs | codex_proxy_upstream_policy | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
@@ -554,16 +615,16 @@ blocked-platform 122 / 版本漂移 3 不变。selftest 4 FAIL -> 0
 | 372 | restore child env alias dummy retention | network-proxy/src/credential_broker.rs | codex_credential_broker_live_table | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 373 | select credentials ambiguous header drop basic merge | network-proxy/src/credential_broker/registry.rs | codex_credential_broker_live_table | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 374 | filename naming scan resident semantic names | occx/lib/sandbox/COVERAGE.md | codex_credential_broker_live_table | 一致 | golden/registry census 对照上游树(文件/函数名/计数)，模块存在 |
-| 375 | mitm stream extension extraction upstream selection | network-proxy/src/mitm.rs | codex_mitm_forwarding_engine | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
-| 376 | review handshake semaphore slot deadline cert order | network-proxy/src/mitm.rs | codex_mitm_forwarding_engine | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
+| 375 | mitm stream extension extraction upstream selection | network-proxy/src/mitm.rs | codex_mitm_forwarding_engine | blocked-live | 轮三复核: MITM 需 live TLS 端点, 仍 blocked-live |
+| 376 | review handshake semaphore slot deadline cert order | network-proxy/src/mitm.rs | codex_mitm_forwarding_engine | blocked-live | 轮三复核: review handshake 需 live 端点, 仍 blocked-live |
 | 377 | evaluate policy http destination connect host mismatch | network-proxy/src/mitm.rs | codex_mitm_forwarding_engine | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 378 | evaluate policy host blocked recheck hook placeholder gate | network-proxy/src/mitm.rs | codex_mitm_forwarding_engine | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 379 | method clamp limited opaque upgrade blocked record | network-proxy/src/mitm.rs | codex_mitm_forwarding_engine | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 380 | placeholders match jwt origin host single header | network-proxy/src/mitm.rs | codex_mitm_forwarding_engine | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 381 | credential destination options star authority rewrite | network-proxy/src/mitm.rs | codex_mitm_forwarding_engine | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
-| 382 | forward request step order jwt sigv4 substitution deny | network-proxy/src/mitm.rs | codex_mitm_forwarding_engine | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
-| 383 | apply credentials broker strip inject order | network-proxy/src/mitm.rs | codex_mitm_forwarding_engine | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
-| 384 | pending jwt install reevaluation grant header current | network-proxy/src/mitm.rs | codex_mitm_forwarding_engine | blocked-live | 需 live 端点/daemon/TUN/PTY/模型，本遍未跑；源码转写存在 |
+| 382 | forward request step order jwt sigv4 substitution deny | network-proxy/src/mitm.rs | codex_mitm_forwarding_engine | blocked-live | 轮三复核: MITM forward 需 live 端点/凭证, 仍 blocked-live |
+| 383 | apply credentials broker strip inject order | network-proxy/src/mitm.rs | codex_mitm_forwarding_engine | blocked-live | 轮三复核: credential broker 需 live 端点, 仍 blocked-live |
+| 384 | pending jwt install reevaluation grant header current | network-proxy/src/mitm.rs | codex_mitm_forwarding_engine | blocked-live | 轮三复核: pending JWT 需 live 端点, 仍 blocked-live |
 | 385 | hop by hop connection host authorization marking | network-proxy/src/mitm.rs | codex_mitm_forwarding_engine | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 386 | inspect stream poll len truncated log once | network-proxy/src/mitm.rs | codex_mitm_forwarding_engine | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 387 | authority header ipv6 default port path log shapes | network-proxy/src/mitm.rs | codex_mitm_forwarding_engine | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |

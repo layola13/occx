@@ -522,6 +522,37 @@ CAMLprim value caml_codex_statx_mount(value path) {
 #endif
 }
 
+/* daemon_mounts MountInputs::read over an opened descriptor:
+ * "major minor fstype statx_mnt_id". major/minor from fstat
+ * st_dev (file.metadata().dev()), fstype from fstatfs
+ * (BTRFS_SUPER_MAGIC check upstream; -1 when fstatfs fails,
+ * which upstream collapses to Other), statx_mnt_id from
+ * statx(fd, "", AT_EMPTY_PATH, STATX_MNT_ID) (-1 when the call
+ * fails or the mask lacks the field; fdinfo is tried first on
+ * the OCaml side, as upstream). */
+CAMLprim value caml_codex_fd_mount_identity(value fdv) {
+  CAMLparam1(fdv);
+  int fd = Int_val(fdv);
+  struct stat st;
+  if (fstat(fd, &st) != 0) uerror("fstat", Nothing);
+  long fstype = -1;
+  struct statfs sfs;
+  if (fstatfs(fd, &sfs) == 0) fstype = (long)sfs.f_type;
+  long long mnt_id = -1;
+#ifdef __linux__
+  struct statx stx;
+  memset(&stx, 0, sizeof(stx));
+  if (syscall(SYS_statx, fd, "", AT_EMPTY_PATH, STATX_MNT_ID,
+              &stx) == 0
+      && (stx.stx_mask & STATX_MNT_ID) != 0)
+    mnt_id = (long long)stx.stx_mnt_id;
+#endif
+  char buf[128];
+  snprintf(buf, sizeof(buf), "%u %u %ld %lld", major(st.st_dev),
+           minor(st.st_dev), fstype, mnt_id);
+  CAMLreturn(caml_copy_string(buf));
+}
+
 /* major/minor of st_dev for a path, "major:minor" (mountinfo form),
  * plus rdev and file type for credential stdio checks:
  * "major minor rdev_major rdev_minor kind nlink mode size ctime

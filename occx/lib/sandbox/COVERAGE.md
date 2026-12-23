@@ -3138,3 +3138,82 @@ Root/cli wiring list (integrator, not done here):
 4. main.exe sanity: dune build occx/bin/main.exe passes
    (after a concurrent config-track breakage cleared);
    sandbox selftest 222 checks all pass.
+
+## Differential fix round 3 (2026-12-24, T6 sandbox line)
+Head 55f03edb; only occx/lib/sandbox/ touched. Verdicts:
+consistent 282 -> 285, true-diff 3 -> 1 (108 daemon alias,
+137 execpolicy), blocked-live 29 -> 28 (104 skip probe),
+blocked-platform 122, drift 3 (VERDICT.md detail).
+Selftest 222 -> 226 checks, all pass.
+
+- codex_daemon_mount_alias.ml (new, 446 lines): daemon_mounts.rs
+  live layer. The pure check_mounts walk moved verbatim out of
+  codex_linux_helper_mounts (which now re-exports it unchanged)
+  so the bwrap planner can call it without a module cycle;
+  read_mount_inputs opens the prepared daemon directory and
+  reads device/filesystem/mount-id from the descriptor (new
+  sandbox_stubs.c fd_mount_identity: fstat major:minor, fstatfs
+  fstype for the BTRFS_SUPER_MAGIC check, statx AT_EMPTY_PATH
+  MNT_ID; fdinfo mnt_id tried first, upstream order) plus a
+  chunked /proc/self/mountinfo snapshot (proc files report
+  size 0); inspect_daemon_masks and has_single_mount_path are
+  the live entries. Residuals: DaemonMasks previous-inputs
+  cache (MountPlanning::Reuse) not threaded, paths recomputed
+  per plan with the same result; io error rendering lacks
+  Rust's " (os error N)" suffix.
+- codex_bwrap.ml: apply_daemon_masks runs inspect on every
+  plan (masked_root = WSLG_DISTRO_ROOT when mask_wslg_distro,
+  as create_filesystem_plan) and finish_bind iterates the full
+  sorted mask set: source at/under any daemon directory
+  (primary or alias) is fatal, each exposed directory gets
+  Tmpfs 0 + remount-ro at its projected destination. Real-run
+  in unshare user+mount namespaces with system bwrap 0.9.0:
+  ancestor alias (bind /tmp -> /tmp/build) masks both
+  spellings (sandbox EACCES on primary and alias, unrelated
+  files reachable); direct alias and nested mounts reject
+  plan construction with the upstream unsupported-host-mount
+  wording, no command started.
+- codex_debug_sandbox_command.ml: run_sandbox_arm (~os
+  dispatch, wait_and_exit exit semantics, seatbelt/windows/
+  unknown-OS refusal wording verbatim) as the one-line cli
+  effect body. Command body real-run via driver
+  (dispatch_arg0 + workspace-write profile): hello,
+  NoNewPrivs=1, Seccomp=2, workspace write ok, /etc
+  read-only, exit 7 passthrough -- matches oracle `codex
+  sandbox` behaviour. Verdict 51 stays true-diff: the binary
+  still answers `codex sandbox` with the main not-implemented
+  stub (cli driver returns Not_cli_owned), wiring is
+  integrator-owned.
+- 137 execpolicy: root wiring (e68162df) connected
+  evaluate_execpolicy_effect; allow/forbidden/no-match/pretty
+  JSON, missing-rules anyhow shape and clap required-arg
+  errors are byte-identical to oracle 0.164.0-alpha.9
+  (stdout/stderr/exit). 104 skip probe: decision table,
+  constants and wording verified verbatim against upstream,
+  selftest decision checks added, read-only probe real-run
+  succeeds.
+- Blocked recheck (pass 4): platform 122 all seatbelt/
+  windows/MXC surfaces, unchanged. Live 28 rechecked
+  individually in VERDICT.md; 105 reaper real-run hits
+  upstream's own namespace-proc-unavailable skip on this VM
+  (fresh proc mount denied, fallback), 27 needs
+  managed-network context production plus the private-fd
+  residual, the rest need live endpoints/daemon/model or a
+  live executor body that does not exist yet
+  (spawn-helper/pidfd/pty decision layer only).
+
+Root/cli wiring list (integrator, not done here):
+1. `codex sandbox ...` dispatch (verdict 51, this line's only
+   remaining true-diff): cli driver arm for ["codex";"sandbox"]
+   (currently Not_cli_owned, main stub answers), resolve
+   config/permission profile in cli/core, then
+   Codex_sandbox.Codex_debug_sandbox_command.run_sandbox_arm
+   ~os cmd with the resolved linux_sandbox_command record
+   (sandbox_exe = codex exe); it never returns. Sandbox
+   uninstall arm already sequenced in the driver.
+2. Managed-network context production (loopback_ports,
+   allow_unix_sockets, attribution token env) stays
+   network-proxy/core (verdicts 27/105 second probe).
+3. main.exe sanity: sandbox library + selftest build in an
+   isolated build dir (shared _build locked by concurrent
+   tracks); 226 checks pass.

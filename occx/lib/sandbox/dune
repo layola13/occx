@@ -1,6 +1,7 @@
 (library
  (name codex_sandbox)
- (modules codex_sandbox_policy codex_bwrap codex_seccomp
+ (modules codex_sandbox_policy codex_daemon_mount_alias
+  codex_bwrap codex_seccomp
   codex_dangerous_command codex_execpolicy codex_execpolicy_check_migration
   codex_approval codex_sandbox_manager codex_domain_matcher
   codex_linux_sandbox codex_sandbox_integrity

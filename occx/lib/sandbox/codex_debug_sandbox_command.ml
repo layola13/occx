@@ -97,3 +97,24 @@ let run_command_under_seatbelt () =
 let run_command_under_windows_sandbox () =
   Printf.eprintf "Error: %s\n%!" windows_only_on_windows;
   1
+
+(* Platform arm selection for the cli dispatch effect
+   (cli/src/main.rs Sandbox arm + dispatch_arms ae_run_sandbox
+   shape): the integrator resolves config/profile and hands the
+   resolved command here with the host OS name; this never
+   returns -- wait_and_exit semantics exit with the child's
+   code, off-platform arms exit 1 with the refusal wording, and
+   an unknown OS bails with the upstream unsupported wording.
+   On this Linux host only the linux arm can run; seatbelt /
+   windows names arrive only if the integrator misroutes. *)
+let sandbox_unsupported_os =
+  "`codex sandbox` is not supported on this operating system"
+
+let run_sandbox_arm ~os cmd =
+  match os with
+  | "linux" -> exit (run_command_under_linux_sandbox cmd)
+  | "macos" -> exit (run_command_under_seatbelt ())
+  | "windows" -> exit (run_command_under_windows_sandbox ())
+  | _ ->
+      Printf.eprintf "Error: %s\n%!" sandbox_unsupported_os;
+      exit 1

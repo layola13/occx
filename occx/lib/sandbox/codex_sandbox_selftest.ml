@@ -1556,6 +1556,76 @@ let () =
        ~command:[ "git"; "status" ] ~pretty:false
      = Ok
          "{\"matchedRules\":[{\"prefixRuleMatch\":{\"matchedPrefix\":[\"git\",\"status\"],\"decision\":\"allow\"}}],\"decision\":\"allow\"}");
+  (* --- fix round 3: daemon mount-alias live inspect (108) --- *)
+  check "daemon alias ancestor joins mask set, direct alias rejects"
+    (let mountinfo =
+       "1 0 0:1 / / rw - overlay overlay rw\n"
+       ^ "2 1 0:90 / /tmp rw - tmpfs tmpfs rw\n"
+       ^ "3 2 0:90 / /tmp/build rw - tmpfs tmpfs rw\n"
+     in
+     Codex_daemon_mount_alias.daemon_check_mounts
+       ~directory:"/tmp/codex-daemon-0" ~device:"0:90"
+       ~filesystem:Codex_daemon_mount_alias.Other_filesystem
+       ~mount_id:(Some "2") ~mountinfo ~masked_root:None
+     = Ok [ "/tmp/build/codex-daemon-0"; "/tmp/codex-daemon-0" ]
+     &&
+     let mountinfo =
+       mountinfo
+       ^ "4 2 0:90 /codex-daemon-0 /tmp/alias rw - tmpfs tmpfs rw\n"
+     in
+     match
+       Codex_daemon_mount_alias.daemon_check_mounts
+         ~directory:"/tmp/codex-daemon-0" ~device:"0:90"
+         ~filesystem:Codex_daemon_mount_alias.Other_filesystem
+         ~mount_id:(Some "2") ~mountinfo ~masked_root:None
+     with
+     | Error msg ->
+         msg
+         = "app-server socket directory has an unsupported host \
+            mount at /tmp/alias; remove the bind-mount alias or \
+            nested mount before starting the sandbox"
+     | Ok _ -> false);
+  check "daemon alias live inspect finds primary directory"
+    (match Codex_bwrap.prepare_daemon_socket_directory () with
+     | Error _ -> false
+     | Ok directory -> (
+         match
+           Codex_daemon_mount_alias.inspect_daemon_masks ~directory
+             ~masked_root:None
+         with
+         | Ok paths -> List.mem directory paths
+         | Error _ -> false));
+  check "debug sandbox arm refusal wordings"
+    (Codex_debug_sandbox_command.seatbelt_only_on_macos
+     = "Seatbelt sandbox is only available on macOS"
+     && Codex_debug_sandbox_command.windows_only_on_windows
+        = "Windows sandbox is only available on Windows"
+     && Codex_debug_sandbox_command.sandbox_unsupported_os
+        = "`codex sandbox` is not supported on this operating \
+           system");
+  check "managed proxy skip probe decisions"
+    (let open Codex_policy_proxy_test_fixtures in
+     (not (should_skip_bwrap_decision ~probe_success:true
+             ~probe_stderr:""))
+     && should_skip_bwrap_decision ~probe_success:false
+          ~probe_stderr:"loopback: Failed RTM_NEWADDR"
+     && should_skip_bwrap_decision ~probe_success:true
+          ~probe_stderr:bwrap_unavailable_err
+     && managed_proxy_skip_decision ~bwrap_skip:true
+          ~probe_success:true ~probe_stderr:""
+        = Some "bubblewrap is unavailable in this environment"
+     && managed_proxy_skip_decision ~bwrap_skip:false
+          ~probe_success:true ~probe_stderr:"" = None
+     && managed_proxy_skip_decision ~bwrap_skip:false
+          ~probe_success:false ~probe_stderr:"unrelated failure"
+        = None
+     && managed_proxy_skip_decision ~bwrap_skip:false
+          ~probe_success:false
+          ~probe_stderr:"  No permissions to create a new namespace\n"
+        = Some
+            "managed proxy requires kernel namespace privileges \
+             unavailable here: No permissions to create a new \
+             namespace");
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1
