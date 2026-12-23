@@ -10745,8 +10745,14 @@ let pip_expand state =
 
 (* local.tsx model.cycle / cycleFavorite: walk the recent /
    favorite preference order (recent_rank / favorite_rank on the
-   model entries), wrapping; unknown current starts at an end. *)
+   model entries), wrapping; unknown current starts at an end.
+   The recent cycle alone needs a current selection first
+   (local.tsx cycle: `if (!current) return`; dialogs/local.rs
+   cycle likewise), while cycleFavorite picks an end with no
+   selection at all. *)
 let cycle_model state ~favorite direction =
+  if (not favorite) && (tui state).Tui.model = "" then (state, Continue)
+  else
   let ranked =
     state.models
     |> List.filter_map (fun (m : Tui_dialog.model_entry) ->
