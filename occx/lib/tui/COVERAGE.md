@@ -1739,3 +1739,158 @@ effects), arboard/Wayland/X11 backend bodies and
 clipboard worker/primary submodules at execution level,
 fsmonitor probe policy (git-utils track), selftest run,
 login/dialogue flows -- deferred by instruction.
+
+## Clipboard-backend / emoji-data / fsmonitor round 15 (2026-12-23 night, T7 continuation 15)
+
+Transcription only per user hard rule (until 2026-12-24
+07:36 CST: no online/network testing, no login/dialogue
+testing, no debugging, no pty capture). Only
+`occx/lib/tui/` touched; no git commit/push by this round.
+Build sanity: `TMPDIR=~/.cache/occx-tui-r15-tmp dune build
+-j 2 --build-dir ~/.cache/occx-tui-r15 occx/lib/tui` passes
+clean (one unused-variable fix in codex_clipboard_backend
+arboard_copy). No tests run. Inventory unchanged (936
+surface / 593 test / 0 stub); this round clears the
+round-14 remaining items that are transcribable offline:
+arboard/Wayland/X11 backend bodies, clipboard worker/
+primary execution level, fsmonitor probe policy,
+emoji-data table semantics, crate-golden/oracle-pty
+registration aggregation, integrator root wiring data.
+
+Result: 5 new modules, 2,854 lines; lib/tui now 108 .ml
+files, 76,059 lines. New-file cap review:
+clipboard_backend 892, clipboard_paste_body 697,
+emoji_data 480, fsmonitor_probe 415, integrator_root15
+370 -- all <= 2000. Stock over-cap files untouched.
+
+New modules (task area -> semantics):
+- codex_clipboard_backend (892): arboard/Wayland/X11
+  backend本体. ClipboardCapabilities::detect precedence
+  (dev-container PreferTerminal with Linux+Wayland
+  native-for-large, tmux ClientBuffer, ssh/attachable
+  Osc52, Rex Osc52 else Fallback; forwarded_x11 =
+  ssh+DISPLAY), Osc52Target detect, eager vs WSL-deferred
+  native construction + begin_delivery gate order,
+  arboard_copy HTML-fallback + Linux/OpenBSD lease
+  retention, PRIMARY detection gates (ssh/tmux/wsl/
+  terminal-owned/inherited WAYLAND_SOCKET constant
+  false; no-Wayland synchronous DISPLAY presence;
+  Wayland async probe pending false), DISPLAY number
+  parsing (host ""/"unix/" only, u16), wl-clipboard-rs
+  wayland_primary_available decision table
+  (MissingProtocol -> same-listener fallback, other
+  errors false), same_listener credential verdict
+  (pid>0, abstract-before-filesystem X11 socket,
+  XDG_RUNTIME_DIR resolution), primary copy step order
+  + error wordings, worker Setup phase machine
+  (5s deadline, Abandoned sticky, Delivering immune,
+  owner-scope abort, frame re-arm), destinations/
+  primary_text, copy/select/read admission (busy is a
+  status, empty checked after busy, id consumed on send
+  failure, Busy retains only PRIMARY, CLIPBOARD read
+  never queues, PRIMARY read waits), advance() idle-
+  boundary order, take_text_result deadline/owner
+  rules, thread loop (separate CLIPBOARD/PRIMARY lease
+  slots, primary-first, primary-only Unconfirmed,
+  unavailable PRIMARY discarded for combined, leases
+  drop before disconnect), poll timeout-drain + OSC52
+  write failure precedence, bounded 250ms drop drain,
+  WSL writers (clip_input graphic-ASCII + even-length
+  NUL, adapter > clip.exe 1s > PowerShell precedence,
+  exact PowerShell signature, read_only_setup single-
+  outstanding cache with timeout-reuse, write_command
+  process-group/null-stdio/deadline-recheck/reap).
+  5 goldens.
+- codex_clipboard_paste_body (697): paste执行本体.
+  Text reader construction (worker-thread, WSL reader
+  thread + bound-1 channel, SSH gate per read, WSL
+  never falls back to Linux clipboard), Windows reader
+  loop (expired skip, lazy child restart, drop child
+  on error, sticky runtime failure), length framing
+  (u32 LE, 4*1M cap from header, UTF-8), native_result
+  (ContentNotAvailable = empty, other errors generic),
+  validate deadline-before-size + char cap 1<<20,
+  PasteImageError wordings + allows_text_fallback,
+  PastedImages staging (prefix/suffix, guard-before-
+  write, 1GiB+1 cap, basename-only publish, batch
+  budget), file-list-then-bitmap-if-none, bitmap error
+  mapping per platform/error class, RGBA verdict,
+  macOS pasteboard order (PNG preferred per item,
+  TIFF-first defers whole pasteboard), Windows
+  CF_DIBV5 gate + mask-offset repair + hard vs defer
+  errors, WSL image fallback eligibility/candidate
+  order/limit read, image job (busy refusal, late-Ok
+  timeout, poll deadline-first, 250ms drop), clipboard
+  HTML event filter (raw HTML escaped, image alt only,
+  web-policy links with destination text). 5 goldens.
+- codex_emoji_data (480): emoji-data表语义. emojis
+  0.9.1 pin (phf exact-key), API shape get/iter/
+  get_by_shortcode/Emoji{name,shortcodes,skin_tones
+  base+5,group,subgroup,index} over UCD 15.1 table +
+  evidenced shortcodes, picker choice/search-value
+  construction, common-list insertion + remove row +
+  initial selection, search_items iter+variants dedup-
+  vs-common-only, typing validity gate order, table
+  invariants as computed predicates (sequential index,
+  uniqueness, get/iter roundtrip, skin-tone shape,
+  qualification partition, sequence-type counts,
+  CHOICES known, evidenced shortcodes), delta registry
+  (newer RGI, full GitHub shortcodes, name spelling,
+  iter order) with non-delta surfaces named. 5 goldens.
+- codex_fsmonitor_probe (415): fsmonitor probe语义.
+  FsmonitorOverride + git_config_arg, probe runner
+  contract (stdout only on success, fail-closed),
+  no-caching rule, raw-first config query (shadowed
+  helper rationale), NUL/UTF-8 validation, spelling
+  classes (true/yes/on, false/no/off local; else
+  --type=bool --fixed-value typed query, exact
+  "true\0"), capability feature-line exactness
+  (old-git hook-pathname rationale), lazy probe
+  sequence as pure detect(), local runner argv
+  (safe.bareRepository=explicit, 5s), local_git_command
+  override order + GIT_OPTIONAL_LOCKS, caller policies
+  (metadata always Disabled vs probe-once-thread-
+  through for diff//diff), upstream 8-case test matrix
+  transcribed + info.rs layered/helper cases. 4 goldens.
+- codex_integrator_root15 (370): integrator root接线
+  + goldens/oracle登记. Root state as read at e3f4dd17
+  (9 Tui aliases present, body10_pipeline), cumulative
+  proposed aliases rounds 11-15 (27, shape/uniqueness/
+  no-collision validated as data), stage proposals
+  11-15 with insertion rule, effect connections for
+  all 9 injected effects with round-13-15 bodies and
+  ococ engines, approval hybrid restated, crate-golden/
+  oracle-pty registry aggregating rounds 14+15 golden
+  cases with capture-route classification (crate data /
+  oracle pty frame / upstream snapshot / platform /
+  host library) and provenance gate, updated checklist
+  (7 done tui-side, 4 awaiting integrator, 3 post-hard-
+  rule).
+
+ococ reuse (header-named, no dune dep per CONTRACT
+section 6): mini/mini_live live loop + frame scheduling,
+tui_notty paint/events/OSC/winsize, tui_input editor/
+paste folding, tui_dialog picker, permission.ml hybrid
+Once/Always/Reject popup. ococ has no clipboard backend/
+worker/PRIMARY, emoji table, fsmonitor policy, or
+pasteboard/DIB readers; those are codex surface,
+new-written. Reused in code: Codex_clipboard_editor
+routing/status, Codex_emoji_rgi/registry/registration,
+Codex_grapheme_emoji_corners, Codex_git_diff_live
+vocabulary, Codex_root_wiring/integrator_steps/
+golden_registry. Estimate: 0 lines moved.
+
+Remaining long tail (depth, not stub-registered):
+actual captures behind every deciding case (crate
+sources for emojis/arboard/wl-clipboard-rs data,
+oracle pty frames for worker timeout/lease handoff/
+picker search, Wayland/X11/WSL/macOS/Windows platform
+oracles, git-version fsmonitor oracles -- all
+post-hard-rule; inputs, expectations, routes and
+classifiers registered), integrator root edits
+(cumulative aliases/stages, inject config
+domain_to_ascii, connect mini/notty/permission/
+clipboard effects -- data ready in
+codex_integrator_root15), daemon lifecycle + app-server
+session bodies (other tracks), selftest run,
+login/dialogue flows -- deferred by instruction.

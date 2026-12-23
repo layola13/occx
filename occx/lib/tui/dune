@@ -103,7 +103,12 @@
   codex_tui_live
   codex_clipboard_editor
   codex_git_diff_live
-  codex_precision14))
+  codex_precision14
+  codex_clipboard_backend
+  codex_clipboard_paste_body
+  codex_emoji_data
+  codex_fsmonitor_probe
+  codex_integrator_root15))
 
 (executable
  (name codex_tui_selftest)
