@@ -114,7 +114,7 @@ let () =
   in
   check "mention order agents files references"
     (List.map S.completion_display mentions
-    = [ "@explore"; "@src/main.ml"; "@src"; "@docs" ]);
+    = [ "@explore"; "@src/main.ml"; "@src/"; "@docs" ]);
   let mentions =
     S.mention_options ~width:80 ~query:"exp" ~agents
       ~files:[ "src/main.ml" ] ~references

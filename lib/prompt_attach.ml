@@ -1267,11 +1267,26 @@ let kept_extension mime =
   | None ->
       (* slice(6), not after the slash: "image/heic" sheds the
          slash in the strip, and a slashless type keeps only
-         what follows its sixth character *)
+         what follows its sixth character. The six are UTF-16
+         units, so an astral character inside them counts two
+         and one straddling the cut leaves a lone surrogate the
+         strip removes -- a byte slice kept the letters after
+         it that the original already cut. *)
       let subtype =
-        if String.length mime > 6 then
-          String.sub mime 6 (String.length mime - 6)
-        else ""
+        let rec drop i units =
+          if i >= String.length mime || units >= 6 then
+            String.sub mime i (String.length mime - i)
+          else
+            let width =
+              if
+                i + 4 <= String.length mime
+                && Tui_input.cp_at mime i >= 0x10000
+              then 2
+              else 1
+            in
+            drop (Tui_input.next_cp mime i) (units + width)
+        in
+        drop 0 0
       in
       let buf = Buffer.create (String.length subtype + 1) in
       Buffer.add_char buf '.';
