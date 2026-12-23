@@ -337,3 +337,349 @@ let parse_failed_response response =
                     message = Option.value message ~default:"";
                     retry_after_seconds = None;
                   }))
+
+(* ---------- api_bridge.rs: map_api_error ---------- *)
+
+(* CodexErr classification surface (protocol/src/error.rs
+   CodexErrorDetails) the bridge produces. Retry-After advice is
+   preserved across the mapping for Retryable/RateLimitExceeded/
+   ServerOverloaded/PolicyCapacityUnavailable and HTTP
+   transport errors, without making hard failures retryable. *)
+type codex_err =
+  | Err_context_window_exceeded
+  | Err_spend_limit_exceeded of spend_limit_scope
+  | Err_gateway_spend_limit_exceeded of string
+  | Err_quota_exceeded
+  | Err_usage_not_included
+  | Err_session_budget_exceeded
+  | Err_stream of string
+  | Err_websocket_message_too_large
+  | Err_content_filter
+  | Err_response_incomplete of { reason : string }
+  | Err_server_overloaded
+  | Err_policy_capacity_unavailable
+  | Err_flex_unavailable
+  | Err_rate_limit_exceeded of string
+  | Err_unexpected_status of {
+      status : int;
+      body : string;
+      user_message : string option;
+    }
+  | Err_workspace_access_denied of { status : int; body : string }
+  | Err_invalid_request of string
+  | Err_invalid_image_request
+  | Err_access_program_not_enabled of string
+  | Err_strong_session_required of string
+  | Err_invalid_audio_input of {
+      message : string;
+      kind : audio_input_error_kind;
+    }
+  | Err_model_not_found of { message : string; status : int option }
+  | Err_invalid_prompt of string
+  | Err_inference_hook_denied of string
+  | Err_content_policy_violation of {
+      message : string;
+      status : int option;
+    }
+  | Err_cyber_policy of string
+  | Err_bio_policy of string
+  | Err_misalignment_policy_violation of string
+  | Err_internal_server_error
+  | Err_usage_limit_reached of {
+      plan_type : string option;
+      resets_at : int64 option;
+      limit_window_minutes : int option;
+    }
+  | Err_retry_limit of { status : int; request_id : string option }
+  | Err_request_timeout
+  | Err_fatal of string
+  | Err_connection_failed of string
+
+type subreason =
+  | Unsupported_value
+  | Route_rate_limit_exceeded
+  | Request_authorization_denied
+  | Model_not_in_accessible_catalog
+
+let cloudflare_blocked_message =
+  "Access blocked by Cloudflare. This usually happens when connecting \
+   from a restricted region"
+
+let api_error_user_message ~status ~body =
+  if
+    status = 403
+    && U.contains_substring body "Cloudflare"
+    && U.contains_substring body "blocked"
+  then
+    Some
+      (Printf.sprintf "%s (status %s)" cloudflare_blocked_message
+         (U.http_status_display status))
+  else None
+
+let retry_after_of = function
+  | Retryable { retry_after_seconds; _ }
+  | Rate_limit_exceeded { retry_after_seconds; _ }
+  | Server_overloaded { retry_after_seconds }
+  | Policy_capacity_unavailable { retry_after_seconds } ->
+      retry_after_seconds
+  | _ -> None
+
+let map_api_error_details = function
+  | Context_window_exceeded -> Err_context_window_exceeded
+  | Spend_limit_exceeded scope -> Err_spend_limit_exceeded scope
+  | Quota_exceeded -> Err_quota_exceeded
+  | Usage_not_included -> Err_usage_not_included
+  | Session_budget_exceeded -> Err_session_budget_exceeded
+  | Retryable { message; _ } -> Err_stream message
+  | Rate_limit_exceeded { message; _ } -> Err_rate_limit_exceeded message
+  | Stream msg -> Err_stream msg
+  | Websocket_message_too_large -> Err_websocket_message_too_large
+  | Content_filter -> Err_content_filter
+  | Response_incomplete { reason; _ } -> Err_response_incomplete { reason }
+  | Server_overloaded _ -> Err_server_overloaded
+  | Policy_capacity_unavailable _ -> Err_policy_capacity_unavailable
+  | Flex_unavailable -> Err_flex_unavailable
+  | Api { status; message } ->
+      Err_unexpected_status
+        {
+          status;
+          body = message;
+          user_message = api_error_user_message ~status ~body:message;
+        }
+  | Invalid_request { message } -> Err_invalid_request message
+  | Access_program_not_enabled { message } ->
+      Err_access_program_not_enabled message
+  | Strong_session_required { message } -> Err_strong_session_required message
+  | Invalid_audio_input { message; kind } ->
+      Err_invalid_audio_input { message; kind }
+  | Model_not_found { message; status } ->
+      Err_model_not_found { message; status }
+  | Invalid_prompt { message } -> Err_invalid_prompt message
+  | Inference_hook_denied { message } -> Err_inference_hook_denied message
+  | Content_policy_violation { message; status } ->
+      Err_content_policy_violation { message; status }
+  | Cyber_policy { message } -> Err_cyber_policy message
+  | Bio_policy { message } -> Err_bio_policy message
+  | Misalignment_policy_violation { message } ->
+      Err_misalignment_policy_violation message
+  | Rate_limit msg -> Err_stream msg
+  | Transport msg -> Err_stream msg
+  | Refresh_token_failed msg -> Err_fatal msg
+  | Fatal msg -> Err_fatal msg
+
+let map_api_error err = (map_api_error_details err, retry_after_of err)
+
+(* TransportError::Http arm: terminal provider errors win first,
+   then 503 capacity codes, 400/403 misalignment, 400
+   bio/invalid-prompt/image/invalid-request, 500, the 429
+   usage/spend/quota ladder, and finally UnexpectedStatus with
+   the 403 workspace/strong-session/access-program/
+   request-authorization special cases. [headers] are the
+   response headers (request-id/cf-ray/x-error-json lookups). *)
+let extract_x_error_json_code headers =
+  let encoded =
+    List.find_map
+      (fun (k, v) ->
+        if String.lowercase_ascii k = "x-error-json" then Some v else None)
+      headers
+  in
+  match encoded with
+  | None -> None
+  | Some encoded -> (
+      match U.base64url_decode encoded with
+      | Error _ -> None
+      | Ok decoded -> (
+          match J.of_string decoded with
+          | Ok json ->
+              Option.bind (J.get "error" json) (J.get_string "code")
+          | Error _ -> None))
+
+let header_value headers name =
+  List.find_map
+    (fun (k, v) ->
+      if String.lowercase_ascii k = name && v <> "" then Some v else None)
+    headers
+
+let rec map_transport_http ~status ~headers ~body =
+  let parsed_body =
+    match J.of_string body with Ok json -> Some json | Error _ -> None
+  in
+  let provider_error =
+    Option.bind parsed_body (fun b -> J.get "error" b)
+  in
+  let error_code =
+    Option.bind provider_error (J.get_string "code")
+  in
+  let error_message =
+    Option.bind provider_error (fun e ->
+        match J.get_string "message" e with
+        | Some m when U.trim m <> "" -> Some m
+        | _ -> None)
+  in
+  let terminal =
+    Option.bind parsed_body (fun b ->
+        parse_terminal_provider_error (J.get "error" b) (Some status))
+  in
+  match terminal with
+  | Some err -> (map_api_error_details err, None)
+  | None ->
+      if status = 503 then
+        match error_code with
+        | Some "policy_capacity_unavailable" ->
+            (Err_policy_capacity_unavailable, None)
+        | Some "server_is_overloaded" -> (Err_server_overloaded, None)
+        | Some "slow_down" ->
+            ( Err_rate_limit_exceeded
+                (Option.value error_message ~default:""),
+              None )
+        | _ -> map_transport_http_fallback ~status ~headers ~body
+          ~parsed_body ~provider_error ~error_code ~error_message
+      else
+        map_transport_http_fallback ~status ~headers ~body ~parsed_body
+          ~provider_error ~error_code ~error_message
+
+and map_transport_http_fallback ~status ~headers ~body ~parsed_body
+    ~provider_error ~error_code ~error_message =
+  if
+    (status = 400 || status = 403)
+    && error_code = Some "misalignment_policy_violation"
+  then
+    ( Err_misalignment_policy_violation
+        (Option.value error_message
+           ~default:
+             "This request was blocked due to a misalignment policy \
+              violation."),
+      None )
+  else if status = 400 then
+    match error_code with
+    | Some "bio_policy" ->
+        ( Err_bio_policy
+            (Option.value error_message
+               ~default:
+                 "This content was flagged for possible biological risk."),
+          None )
+    | Some "invalid_prompt" ->
+        ( Err_invalid_prompt
+            (Option.value error_message ~default:"Invalid request."),
+          None )
+    | _ ->
+        if
+          U.contains_substring body
+            "The image data you provided does not represent a valid image"
+        then (Err_invalid_image_request, None)
+        else
+          let subreason =
+            match provider_error with
+            | Some e
+              when J.get_string "type" e = Some "invalid_request_error"
+                   && J.get_string "code" e = Some "unsupported_value" ->
+                Some Unsupported_value
+            | _ -> None
+          in
+          (Err_invalid_request body, subreason)
+  else if status = 500 then (Err_internal_server_error, None)
+  else if status = 429 then
+    let error_type =
+      Option.bind provider_error (J.get_string "type")
+    in
+    if error_type = Some "usage_limit_reached" then
+      if error_code = Some "spend_limit_reached" then
+        ( Err_gateway_spend_limit_exceeded
+            (Option.value error_message
+               ~default:
+                 "You've reached your spend limit. Contact your \
+                  administrator for more access."),
+          None )
+      else
+        let usage = Option.value provider_error ~default:J.null in
+        ( Err_usage_limit_reached
+            {
+              plan_type = J.get_string "plan_type" usage;
+              resets_at = J.get_int64 "resets_at" usage;
+              limit_window_minutes =
+                (match J.get_int "limit_window_minutes" usage with
+                 | Some m when m >= 0 && m <= 65535 -> Some m
+                 | _ -> None);
+            },
+          None )
+    else if error_type = Some "usage_not_included" then
+      (Err_usage_not_included, None)
+    else if
+      error_type = Some "insufficient_quota"
+      || List.mem error_code
+           [
+             Some "insufficient_quota";
+             Some "credit_balance_exhausted";
+             Some "organization_usage_limit_exceeded";
+           ]
+    then (Err_quota_exceeded, None)
+    else
+      let subreason =
+        if error_code = Some "route_rate_limit_exceeded" then
+          Some Route_rate_limit_exceeded
+        else None
+      in
+      let request_id =
+        match header_value headers "x-request-id" with
+        | Some _ as id -> id
+        | None -> header_value headers "cf-ray"
+      in
+      (Err_retry_limit { status; request_id }, subreason)
+  else
+    let body_code =
+      Option.bind parsed_body (fun b ->
+          let pointer path =
+            match String.split_on_char '/' path with
+            | [ ""; a; c ] ->
+                Option.bind (J.get a b) (J.get_string c)
+            | _ -> None
+          in
+          match pointer "/detail/code" with
+          | Some _ as code -> code
+          | None -> pointer "/error/code")
+    in
+    let identity_error_code = extract_x_error_json_code headers in
+    let code =
+      match body_code with Some _ -> body_code | None -> identity_error_code
+    in
+    match (status, code) with
+    | 403, Some ("invalid_workspace_selected" | "codex_workspace_access_denied")
+      ->
+        (Err_workspace_access_denied { status; body }, None)
+    | 403, Some code when code = strong_session_required_code ->
+        ( Err_strong_session_required
+            (Option.value error_message ~default:strong_session_guidance),
+          None )
+    | 403, Some "access_program_not_enabled" ->
+        ( Err_access_program_not_enabled
+            (Option.value error_message
+               ~default:"The requested access program is not enabled."),
+          None )
+    | 403, Some "request_authorization_denied" when body_code <> None ->
+        ( Err_unexpected_status
+            {
+              status;
+              body;
+              user_message = api_error_user_message ~status ~body;
+            },
+          Some Request_authorization_denied )
+    | _ ->
+        ( Err_unexpected_status
+            {
+              status;
+              body;
+              user_message = api_error_user_message ~status ~body;
+            },
+          None )
+
+(* Non-HTTP transport arms. *)
+let map_transport_error = function
+  | Codex_retry.Retry_limit ->
+      Err_retry_limit { status = 500; request_id = None }
+  | Codex_retry.Timeout -> Err_request_timeout
+  | Codex_retry.Policy denied -> Err_fatal denied
+  | Codex_retry.Connection source -> Err_connection_failed source
+  | Codex_retry.Network msg | Codex_retry.Build msg -> Err_stream msg
+  | Codex_retry.Response_too_large _ as err ->
+      Err_invalid_request (Codex_retry.transport_error_to_string err)
+  | Codex_retry.Http _ -> Err_stream "http transport error"

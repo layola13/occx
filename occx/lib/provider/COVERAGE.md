@@ -646,3 +646,120 @@ provider surface above supplies their declaration/metadata/
 session values. sanitize_url_for_logging covers special
 schemes/host/port/query normalization; exotic url-crate
 normalizations (dot-segment removal, IDNA) are not modelled.
+
+## Seventh pass (2026-12-23, real-transport wiring semantics; transcription only)
+
+No network/login/dialogue verification per hard instruction;
+only `dune build -j 2 occx/lib/provider/` + selftest compile
+(not run). Five new modules (4,967 lines) plus extensions to
+codex_login_flow (+163/-~20) and codex_api_error (+346).
+STUB markers remain 0.
+
+- Sentry reporting (new codex_sentry_feedback.ml, feedback/
+  src/{lib,upload,report_upload}.rs): DSN parse + envelope
+  URL + X-Sentry-Auth, ring buffer (4MiB trailing), feedback
+  tag collection (tags_json expansion, 512 cap), request-tag
+  snapshot spelling, event shaping (level/title/fingerprint/
+  exception, upload_tags reserved keys + reason preview),
+  envelope serialization + gzip-stored/raw-fallback decision,
+  envelope_request gzip-magic header, send_envelope retry
+  state machine (event never replayed; attachments 250/500ms
+  retries on 408/429/5xx/timeout/connect/request/body;
+  Sentry quota + Retry-After rate-limit marking; invalid
+  Retry-After waits out the deadline), sentry_rate_limit_delay
+  quota parsing, FeedbackTransport one-attempt delivery
+  classification, prepare_report_event/attachment,
+  upload_feedback shared-deadline ordering. Sending via
+  sqrequest (Codex_transport).
+- Guardian call (new codex_guardian_call.ml, ext/guardian-
+  reviewer/src/{assessment,outcome,retry,deadline,
+  circuit_breaker,completion}.rs): assessment parse (strict +
+  prose-wrapper recovery, scored p_deny threshold, defaults),
+  output schema + contract/tool prompts, rejection rendering,
+  outcome/error + failure_reason, session-outcome conversion,
+  ReviewDeadline, should_retry classification over
+  CodexErrorInfo (rate-limit/flex/overloaded/policy-capacity/
+  internal + connection statuses None/408/429/5xx), retry loop
+  (200ms*2^(n-1) jitter [0.9,1.1), retry_at floor, deadline
+  cap, stale-authorization yield path, cumulative analytics),
+  denial circuit breaker (standard 3/10, cyber 1/1, window
+  50, interrupt once), completion decision mapping
+  (cached/completed/timeout/cancelled/input-budget/stale/
+  failure wording verbatim), CodexErrorInfo snake_case wire
+  codec (unknown -> Other, strict known payloads) +
+  is_usage_limit.
+- WebRTC signaling (new codex_webrtc_signaling.ml, realtime-
+  webrtc/src/{protocol,client,session,message_reader,
+  helper_exit,voice_call}.rs): bounded/redacted SDP, call
+  bootstrap event, runtime environment, helper Message codec
+  (camelCase tagged, deny-unknown-fields), u32-BE framing
+  (128KiB cap), chunk reassembly reader, helper exit stages,
+  ConnectionError wording, child-env allowlist, exchange
+  specs/budgets (Hello/runtime 30s, claim/devices/controls/
+  close 5s, transport/answer 20s), claim/answer/close outcome
+  classification, session startup stages + command decisions
+  + startup-controls drain, voice-call lock paths. Media
+  (ICE/DTLS/SRTP) stays helper-side as upstream.
+- Remote control (new codex_remote_control.ml, app-server-
+  transport remote_control/{protocol,segment,server_api,
+  enroll,desired_state,websocket,host_device}.rs): target URL
+  normalization (chatgpt/staging HTTPS or localhost only),
+  client/server envelope codec, segment split (100KiB target/
+  150KiB cap/100MiB reassembled/1024 count) + reassembler
+  (stream/metadata/order/base64/size validation, 128-assembly
+  LRU eviction), body preview redaction (token/pairing codes,
+  4096 cap), refresh requirement (missing/expired Required,
+  5min skew Proactive, deferred NotNeeded), enroll/refresh/
+  pair/pair-status POSTs via sqrequest with upstream error
+  kinds/messages, Retry-After+jitter (30s spread), refresh
+  deferral (explicit deadline beats valid-token fallback,
+  24-36s backoff), pairing precondition/mismatch/expiry,
+  desired-state derivation, websocket headers (protocol 3,
+  base64 name, subscribe cursor, host device kind) and
+  reconnect backoff (controller 5 initial attempts, 5s->30s
+  cap, jitter [0.5,1.0]).
+- Plugin fetch (new codex_plugin_fetch.ml, plugin-
+  materialization/src/{remote,error_subtype}.rs + core-
+  plugins/src/{remote,npm_source}.rs): marketplace names/
+  display order, scope api/telemetry/marketplace mapping,
+  catalog error taxonomy + Display + sub_error_type,
+  same-origin destination gate, ensure_chatgpt_auth,
+  catalog headers (default + OAI-Product-Sku, 30s), directory/
+  shared/installed pagination (limit 200; installed: 60s
+  overall, 100 pages, cursor-repeat error, complete-only),
+  detail/skill-detail (segment-encoded URL, name check),
+  recommended (suggested/codex, Legacy vs Endpoint, id/name/
+  display validation + caps), install/uninstall mutations
+  (includeAppsNeedingAuth, install_attempt_id, id/enabled
+  validation), canonical marketplace by discoverability,
+  npm pack argv/failure wording/archive checks/metadata
+  validation.
+- OAuth precision (codex_login_flow): callback error message
+  verbatim incl. missing_codex_entitlement special case;
+  render_login_error_page over the byte-identical error.html
+  template with HTML escaping, served HTTP 200 as upstream
+  ResponseAndExit (was raw template at 400) for provider/
+  missing-code/token-exchange/workspace/persist failures with
+  upstream error codes; send_cancel_request 2s connect/read/
+  write timeouts; obtain_api_key status Display; code-
+  exchange system-proxy fallback decision (connect-failure
+  only, no redirect observed, 10s connect bound).
+- Error classification precision (codex_api_error):
+  api_bridge map_api_error -- CodexErr classification surface,
+  retry-after preservation, transport-HTTP ladder (terminal
+  provider error first, 503 capacity codes, 400/403
+  misalignment, 400 bio/invalid-prompt/image/unsupported-
+  value subreason, 500, 429 usage/spend/quota/route-rate-
+  limit, UnexpectedStatus 403 workspace/strong-session/
+  access-program/request-authorization + Cloudflare user
+  message + x-error-json identity code), non-HTTP transport
+  arms.
+
+Remaining long tail: feedback rollout-archive packing and
+archive save, guardian transcript/prompt composition and
+pool/routing (core-session), realtime helper process spawn/
+media, remote-control websocket dial/ack tracking and
+client_tracker (appserver transport), plugin bundle download/
+archive verification/materialization and catalog cache files,
+sentry-rust exact optional-field omission in event JSON,
+gzip ratio (stored blocks; raw fallback normally taken).

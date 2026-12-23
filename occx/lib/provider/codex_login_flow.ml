@@ -237,10 +237,74 @@ let oauth_error_debug = function
   | Transport_error msg -> Printf.sprintf "Transport(%S)" msg
   | Invalid_response -> "InvalidResponse"
 
-let oauth_callback_error_message code description =
+(* server.rs is_missing_codex_entitlement_error /
+   oauth_callback_error_message, verbatim. *)
+let is_missing_codex_entitlement_error code description =
+  code = "access_denied"
+  &&
   match description with
-  | Some d when String.trim d <> "" -> d
-  | _ -> Printf.sprintf "OAuth callback error: %s" code
+  | Some d ->
+      U.contains_substring (String.lowercase_ascii d)
+        "missing_codex_entitlement"
+  | None -> false
+
+let oauth_callback_error_message code description =
+  if is_missing_codex_entitlement_error code description then
+    "Codex is not enabled for your workspace. Contact your workspace \
+     administrator to request access to Codex."
+  else
+    match description with
+    | Some d when String.trim d <> "" -> "Sign-in failed: " ^ d
+    | _ -> "Sign-in failed: " ^ code
+
+let html_escape input =
+  let buf = Buffer.create (String.length input) in
+  String.iter
+    (fun c ->
+      match c with
+      | '&' -> Buffer.add_string buf "&amp;"
+      | '<' -> Buffer.add_string buf "&lt;"
+      | '>' -> Buffer.add_string buf "&gt;"
+      | '"' -> Buffer.add_string buf "&quot;"
+      | '\'' -> Buffer.add_string buf "&#39;"
+      | c -> Buffer.add_char buf c)
+    input;
+  Buffer.contents buf
+
+(* render_login_error_page: LOGIN_ERROR_PAGE_TEMPLATE is
+   assets/error.html with {{error_title}}/{{error_message}}/
+   {{error_code}}/{{error_description}}/{{error_help}} slots;
+   every dynamic field is HTML-escaped. login_error_response
+   serves it as ResponseAndExit, i.e. HTTP 200 with
+   Content-Type text/html; charset=utf-8. *)
+let render_login_error_page ~message ~error_code ~error_description =
+  let code = Option.value error_code ~default:"unknown_error" in
+  let title, display_message, display_description, help_text =
+    if is_missing_codex_entitlement_error code error_description then
+      ( "You do not have access to Codex",
+        "This account is not currently authorized to use Codex in this \
+         workspace.",
+        "Contact your workspace administrator to request access to Codex.",
+        "Contact your workspace administrator to get access to Codex, \
+         then return to Codex and try again." )
+    else
+      ( "Sign-in could not be completed",
+        message,
+        Option.value error_description ~default:message,
+        "Return to Codex to retry, switch accounts, or contact your \
+         workspace admin if access is restricted." )
+  in
+  let page = Codex_login_pages.error_html in
+  let page = U.replace_all page "{{error_title}}" (html_escape title) in
+  let page =
+    U.replace_all page "{{error_message}}" (html_escape display_message)
+  in
+  let page = U.replace_all page "{{error_code}}" (html_escape code) in
+  let page =
+    U.replace_all page "{{error_description}}"
+      (html_escape display_description)
+  in
+  U.replace_all page "{{error_help}}" (html_escape help_text)
 
 (* ---------- token exchange / obtain api key / refresh ---------- *)
 
@@ -273,6 +337,29 @@ let exchange_code_for_tokens ~issuer ~client_id ~redirect_uri ~pkce ~code =
         parse_exchanged_tokens resp.T.body
       else Error (Rejected { status = resp.T.status; body = resp.T.body })
 
+(* exchange_code_for_tokens system-proxy fallback (server.rs):
+   only a connect failure may retry the one-time code POST, and
+   only when the route allows system-proxy fallback and no
+   redirect was observed (a redirect means the original POST
+   reached the server and may have consumed the code). The
+   fallback attempt bounds connection establishment at 10s; a
+   response timeout must never cause another token POST. The
+   sqrequest engine owns proxy selection, so this is the
+   decision the wiring consults. *)
+let code_exchange_connect_timeout_secs = 10.0
+
+type code_exchange_failure =
+  | Exchange_connect_failed
+  | Exchange_timed_out
+  | Exchange_rejected
+  | Exchange_invalid_response
+  | Exchange_other_transport
+
+let code_exchange_should_retry_with_system_proxy ~failure
+    ~allows_system_proxy_fallback ~redirect_observed =
+  failure = Exchange_connect_failed && allows_system_proxy_fallback
+  && not redirect_observed
+
 (* obtain_api_key: RFC 8693 token exchange for an API key,
    best-effort (caller ignores failure). *)
 let obtain_api_key ~issuer ~client_id ~id_token =
@@ -299,8 +386,8 @@ let obtain_api_key ~issuer ~client_id ~id_token =
         | Error e -> Error e
       else
         Error
-          (Printf.sprintf "api key exchange failed with status %d"
-             resp.T.status)
+          (Printf.sprintf "api key exchange failed with status %s"
+             (U.http_status_display resp.T.status))
 
 (* Refresh: JSON body, 45s timeout upstream (sqrequest has no
    per-request timeout knob yet; registered in COVERAGE.md).
@@ -661,11 +748,20 @@ let default_server_options ~codex_home =
     add_account_login = false;
   }
 
+(* send_cancel_request: 2s connect/read/write timeouts. *)
 let send_cancel_request port =
   try
     let addr = Unix.ADDR_INET (Unix.inet_addr_loopback, port) in
     let fd = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
-    Unix.connect fd addr;
+    Unix.setsockopt_float fd Unix.SO_RCVTIMEO 2.0;
+    Unix.setsockopt_float fd Unix.SO_SNDTIMEO 2.0;
+    Unix.set_nonblock fd;
+    (try Unix.connect fd addr
+     with Unix.Unix_error (Unix.EINPROGRESS, _, _) ->
+       let _, writable, _ = Unix.select [] [ fd ] [] 2.0 in
+       if writable = [] then
+         raise (Unix.Unix_error (Unix.ETIMEDOUT, "connect", "")));
+    Unix.clear_nonblock fd;
     let req =
       Printf.sprintf
         "GET /cancel HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nConnection: \
@@ -898,18 +994,21 @@ let block_until_done server =
             loop ()
         | Error (A.Provider_error { code; description }) ->
             let message = oauth_callback_error_message code description in
-            write_response client_fd 400
+            write_response client_fd 200
               [ ("content-type", "text/html; charset=utf-8") ]
-              Codex_login_pages.error_html;
+              (render_login_error_page ~message ~error_code:(Some code)
+                 ~error_description:description);
             finish (Error message)
         | Error A.Missing_code ->
-            write_response client_fd 400
+            let message =
+              "Missing authorization code. Sign-in could not be completed."
+            in
+            write_response client_fd 200
               [ ("content-type", "text/html; charset=utf-8") ]
-              Codex_login_pages.error_html;
-            finish
-              (Error
-                 "Missing authorization code. Sign-in could not be \
-                  completed.")
+              (render_login_error_page ~message
+                 ~error_code:(Some "missing_authorization_code")
+                 ~error_description:None);
+            finish (Error message)
         | Ok code -> (
             match
               exchange_code_for_tokens ~issuer:opts.issuer
@@ -917,13 +1016,16 @@ let block_until_done server =
                 ~redirect_uri:server.redirect_uri ~pkce:server.pkce ~code
             with
             | Error err ->
-                write_response client_fd 400
+                let message =
+                  Printf.sprintf "Token exchange failed: %s"
+                    (oauth_error_to_string err)
+                in
+                write_response client_fd 200
                   [ ("content-type", "text/html; charset=utf-8") ]
-                  Codex_login_pages.error_html;
-                finish
-                  (Error
-                     (Printf.sprintf "Token exchange failed: %s"
-                        (oauth_error_to_string err)))
+                  (render_login_error_page ~message
+                     ~error_code:(Some "token_exchange_failed")
+                     ~error_description:None);
+                finish (Error message)
             | Ok tokens -> (
                 let id_info = A.parse_chatgpt_jwt_claims tokens.id_token in
                 let workspace_check =
@@ -935,9 +1037,11 @@ let block_until_done server =
                 in
                 match workspace_check with
                 | Error message ->
-                    write_response client_fd 400
+                    write_response client_fd 200
                       [ ("content-type", "text/html; charset=utf-8") ]
-                      Codex_login_pages.error_html;
+                      (render_login_error_page ~message
+                         ~error_code:(Some "workspace_restriction")
+                         ~error_description:None);
                     finish (Error message)
                 | Ok () ->
                     let api_key =
@@ -954,13 +1058,16 @@ let block_until_done server =
                          ~mode:opts.store_mode ~api_key ~tokens
                      with
                     | Error err ->
-                        write_response client_fd 400
+                        let message =
+                          "Sign-in completed but credentials could not be \
+                           saved locally."
+                        in
+                        write_response client_fd 200
                           [ ("content-type", "text/html; charset=utf-8") ]
-                          Codex_login_pages.error_html;
-                        finish
-                          (Error
-                             ("Sign-in completed but credentials could \
-                               not be saved locally.: " ^ err))
+                          (render_login_error_page ~message
+                             ~error_code:(Some "persist_failed")
+                             ~error_description:(Some err));
+                        finish (Error message)
                     | Ok () ->
                         callback_result :=
                           Some

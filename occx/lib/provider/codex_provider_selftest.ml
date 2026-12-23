@@ -862,6 +862,83 @@ let () =
          true
      | _ -> false);
 
+  check "sentry dsn envelope url"
+    (match P.Codex_sentry_feedback.parse_dsn P.Codex_sentry_feedback.sentry_dsn with
+     | Ok dsn ->
+         P.Codex_sentry_feedback.envelope_api_url dsn
+         = "https://o33249.ingest.us.sentry.io/api/4510195390611458/envelope/"
+     | Error _ -> false);
+  check "sentry rate limit quota"
+    (P.Codex_sentry_feedback.sentry_rate_limit_delay [ "30:error;transaction" ]
+     = Some 30.0
+     && P.Codex_sentry_feedback.sentry_rate_limit_delay [ "30:transaction" ]
+        = None);
+  check "guardian assessment scored"
+    (match
+       P.Codex_guardian_call.parse_guardian_assessment
+         "{\"p_deny\": 80}" (Some 5000)
+     with
+     | Ok a -> a.outcome = P.Codex_guardian_call.Deny
+     | Error _ -> false);
+  check "guardian circuit breaker cyber"
+    (let breaker = P.Codex_guardian_call.circuit_create () in
+     match
+       P.Codex_guardian_call.circuit_record_denial breaker ~turn_id:"t"
+         ~policy:P.Codex_guardian_call.Cyber_model_policy
+     with
+     | P.Codex_guardian_call.Interrupt_turn _ -> true
+     | Continue -> false);
+  check "webrtc frame roundtrip"
+    (match
+       P.Codex_webrtc_signaling.encode_frame
+         (P.Codex_webrtc_signaling.Hello
+            { protocol = 1; build_commit = "abc" })
+     with
+     | Ok frame -> (
+         match P.Codex_webrtc_signaling.decode_frame frame with
+         | Ok (Some (P.Codex_webrtc_signaling.Hello { protocol = 1; _ })) ->
+             true
+         | _ -> false)
+     | Error _ -> false);
+  check "remote control target normalize"
+    (match
+       P.Codex_remote_control.normalize_remote_control_url
+         "https://chatgpt.com/backend-api"
+     with
+     | Ok target ->
+         target.websocket_url
+         = "wss://chatgpt.com/backend-api/wham/remote/control/server"
+         && target.enroll_url
+            = "https://chatgpt.com/backend-api/wham/remote/control/server/enroll"
+     | Error _ -> false);
+  check "remote control rejects evil host"
+    (match
+       P.Codex_remote_control.normalize_remote_control_url
+         "https://chatgpt.com.evil.com/backend-api"
+     with
+     | Error _ -> true
+     | Ok _ -> false);
+  check "plugin fetch scope + id validation"
+    (P.Codex_plugin_fetch.scope_api_value P.Codex_plugin_fetch.Global_scope
+     = "GLOBAL"
+     && P.Codex_plugin_fetch.is_valid_remote_plugin_id "abc-1_~"
+     && not (P.Codex_plugin_fetch.is_valid_remote_plugin_id "a/b"));
+  check "api bridge 429 quota ladder"
+    (match
+       P.Codex_api_error.map_transport_http ~status:429 ~headers:[]
+         ~body:"{\"error\":{\"type\":\"insufficient_quota\"}}"
+     with
+     | P.Codex_api_error.Err_quota_exceeded, None -> true
+     | _ -> false);
+  check "oauth error page renders"
+    (let page =
+       P.Codex_login_flow.render_login_error_page ~message:"<bad>"
+         ~error_code:(Some "code&value")
+         ~error_description:(Some "\"quoted\"")
+     in
+     P.Codex_util.contains_substring page "&lt;bad&gt;"
+     && P.Codex_util.contains_substring page "code&amp;value");
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

@@ -42,7 +42,12 @@
   codex_http_engine
   codex_platform_proxy
   codex_turn_assembly
-  codex_guardian_reviewer))
+  codex_guardian_reviewer
+  codex_sentry_feedback
+  codex_guardian_call
+  codex_webrtc_signaling
+  codex_remote_control
+  codex_plugin_fetch))
 
 (executable
  (name codex_provider_selftest)
