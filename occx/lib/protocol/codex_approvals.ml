@@ -418,13 +418,33 @@ let default_available_decisions e =
         in
         base @ [ Abort ]
 
+(* RegisteredPath { environment_id, path } (utils/path-uri;
+   canonical here so approvals can type environment_cwd --
+   Codex_event_payloads aliases it, round 3) *)
+type registered_path = { rp_environment_id : string; rp_path : string }
+
+let registered_path_to_json r =
+  J.obj
+    [
+      ("environment_id", J.some (J.String r.rp_environment_id));
+      ("path", J.some (J.String r.rp_path));
+    ]
+
+let registered_path_of_json j =
+  Ok
+    {
+      rp_environment_id =
+        Option.value (J.opt_string j "environment_id") ~default:"";
+      rp_path = Option.value (J.opt_string j "path") ~default:"";
+    }
+
 (* ApplyPatchApprovalRequestEvent (approvals.rs) *)
 type apply_patch_approval_request_event = {
   call_id : string;
   turn_id : string;
   started_at_ms : int64;
   changes : (string * file_change) list;
-  environment_cwd : J.t option;
+  environment_cwd : registered_path option;
   reason : string option;
   grant_root : string option;
 }
@@ -438,7 +458,7 @@ let apply_patch_approval_request_to_json e =
       ( "changes",
         J.some
           (J.Object (List.map (fun (k, v) -> (k, file_change_to_json v)) e.changes)) );
-      ("environment_cwd", e.environment_cwd);
+      ("environment_cwd", J.opt registered_path_to_json e.environment_cwd);
       ("reason", J.opt (fun s -> J.String s) e.reason);
       ("grant_root", J.opt (fun s -> J.String s) e.grant_root);
     ]
@@ -460,7 +480,10 @@ let apply_patch_approval_request_of_json j =
       started_at_ms = J.int64_or j "started_at_ms" 0L;
       changes;
       environment_cwd =
-        (match J.find "environment_cwd" j with Some J.Null | None -> None | some -> some);
+        (match J.find "environment_cwd" j with
+         | Some J.Null | None -> None
+         | Some v -> (
+             match registered_path_of_json v with Ok r -> Some r | Error _ -> None));
       reason = J.opt_string j "reason";
       grant_root = J.opt_string j "grant_root";
     }

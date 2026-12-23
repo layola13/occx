@@ -7,6 +7,8 @@
   codex_config_types
   codex_models
   codex_approvals
+  codex_event_payloads
+  codex_items
   codex_protocol_types
   codex_openai_models
   codex_rollout

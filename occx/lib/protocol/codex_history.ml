@@ -12,6 +12,7 @@
 
 module J = Codex_json
 module R = Codex_rollout
+module P = Codex_event_payloads
 
 (* heartbeat.rs *)
 let heartbeat_content_kind = "user.heartbeat"
@@ -180,7 +181,11 @@ let next_model_id_ordinals (items : R.rollout_item list) =
                   | Some n when n > 0L -> Some (Int64.sub n 1L)
                   | _ -> None)
            | None -> ());
-          bump window (Option.bind c.window_id item_ordinal_of_id)
+          bump window
+            (Option.bind c.window_id (fun w ->
+                 Option.map
+                   (fun id -> id.P.mfi_ordinal)
+                   (P.context_window_id_allocation w)))
       | R.Item_response_item { item = ri; _ } ->
           bump item
             (Option.bind (J.opt_string (Codex_models.response_item_to_json ri) "id") item_ordinal_of_id)
@@ -1321,28 +1326,19 @@ let retained_context_of_json j =
 module Proto = Codex_protocol_types
 module Models = Codex_models
 
-(* model-facing-id: {salt, ordinal, value}; Display = salt + value
-   zero-padded to a multiple-of-3 decimal width. *)
-type model_facing_id = { mfi_salt : string; mfi_ordinal : int64; mfi_value : int64 }
+(* model-facing-id: canonical definition in Codex_event_payloads
+   (round 3, so session_meta/compacted window ids share the type);
+   aliased here for existing callers. *)
+type model_facing_id = P.model_facing_id = {
+  mfi_salt : string;
+  mfi_ordinal : int64;
+  mfi_value : int64;
+}
 
-let model_facing_id_to_json id =
-  J.obj
-    [ ("salt", J.some (J.String id.mfi_salt));
-      ("ordinal", J.some (J.int64 id.mfi_ordinal));
-      ("value", J.some (J.int64 id.mfi_value)) ]
-
-let model_facing_id_of_json j =
-  match (J.opt_string j "salt", J.opt_int64 j "ordinal", J.opt_int64 j "value") with
-  | Some salt, Some ordinal, Some value ->
-      Some { mfi_salt = salt; mfi_ordinal = ordinal; mfi_value = value }
-  | _ -> None
-
-let model_facing_id_digits id =
-  let s = Int64.to_string id.mfi_value in
-  let width = ((String.length s + 2) / 3) * 3 in
-  String.make (width - String.length s) '0' ^ s
-
-let model_facing_id_to_string id = id.mfi_salt ^ model_facing_id_digits id
+let model_facing_id_to_json = P.model_facing_id_to_json
+let model_facing_id_of_json = P.model_facing_id_of_json
+let model_facing_id_digits = P.model_facing_id_digits
+let model_facing_id_to_string = P.model_facing_id_to_string
 
 (* ResponseItemId (untagged): Text string | Generated {id, id_allocation}.
    On the rollout wire the allocation rides as a sibling "id_allocation"
@@ -1475,41 +1471,21 @@ let response_item_id_is_prefixed id =
   | Some i -> i > 0 && i < String.length s - 1
   | None -> false
 
-(* ContextWindowId (untagged): Text UUIDv7 string | Generated ModelFacingId.
-   allocation() only when salt = "window"; validated() re-parses Text as
-   UUIDv7 and drops Generated with a foreign salt. *)
-type context_window_id =
+(* ContextWindowId: canonical definition in Codex_event_payloads
+   (round 3); aliased here. allocation() only when salt = "window";
+   validated() re-parses Text as UUIDv7 and drops Generated with a
+   foreign salt. *)
+type context_window_id = P.context_window_id =
   | Window_text of string
   | Window_generated of model_facing_id
 
-let context_window_id_to_json = function
-  | Window_text s -> J.String s
-  | Window_generated id -> model_facing_id_to_json id
-
-let context_window_id_of_json = function
-  | J.String s -> Some (Window_text s)
-  | J.Object _ as j -> Option.map (fun id -> Window_generated id) (model_facing_id_of_json j)
-  | _ -> None
-
-let context_window_id_allocation = function
-  | Window_text _ -> None
-  | Window_generated id -> if id.mfi_salt = "window" then Some id else None
-
-let context_window_id_parse value =
-  match Codex_ids.normalize_uuid value with
-  | Ok uuid when String.length uuid = 36 && uuid.[14] = '7' -> Some (Window_text uuid)
-  | _ -> None
-
-let context_window_id_validated = function
-  | Window_text text -> context_window_id_parse text
-  | Window_generated _ as id ->
-      Option.map (fun _ -> id) (context_window_id_allocation id)
-
-let context_window_id_to_string = function
-  | Window_text s -> s
-  | Window_generated id -> model_facing_id_to_string id
-
-let context_window_id_new_uuid_v7 () = Window_text (Codex_ids.new_uuid_v7 ())
+let context_window_id_to_json = P.context_window_id_to_json
+let context_window_id_of_json = P.context_window_id_of_json
+let context_window_id_allocation = P.context_window_id_allocation
+let context_window_id_parse = P.context_window_id_parse
+let context_window_id_validated = P.context_window_id_validated
+let context_window_id_to_string = P.context_window_id_to_string
+let context_window_id_new_uuid_v7 = P.context_window_id_new_uuid_v7
 
 (* thread-context-ids Allocator::Uuid: next_item = kind_uuidv7,
    next_window = UUIDv7, user_input_response_id = msg_input_uuid.
@@ -1849,7 +1825,7 @@ let latest_disabled_plugin_ids_full items thread_id =
     | [] -> None
     | R.Item_event_msg { event = Proto.ThreadSettingsApplied_event e; _ } :: _
       when e.thread_id = Some thread_id ->
-        Some (J.string_list e.thread_settings "disabled_plugin_ids")
+        Some e.thread_settings.Codex_event_payloads.tss_disabled_plugin_ids
     | _ :: rest -> scan_settings rest
   in
   match scan_settings (List.rev items) with
@@ -2449,12 +2425,12 @@ let next_model_id_ordinals_full items =
   List.iter
     (function
       | R.Item_session_meta line ->
-          (* context_window.window_id may be a Generated object; the
-             typed session_meta flattens it to a string, so recover the
-             ordinal from the serialized meta when present. *)
           bump window
             (match line.meta.context_window with
-             | Some wid -> window_ordinal_of_json (J.String wid)
+             | Some cw ->
+                 Option.map
+                   (fun id -> id.mfi_ordinal)
+                   (context_window_id_allocation cw.P.scw_window_id)
              | None -> None)
       | R.Item_compacted c ->
           (match c.resume_metadata with
@@ -2497,7 +2473,10 @@ let next_model_id_ordinals_full items =
            | None -> ());
           bump window
             (match c.window_id with
-             | Some wid -> window_ordinal_of_json (J.String wid)
+             | Some wid ->
+                 Option.map
+                   (fun id -> id.mfi_ordinal)
+                   (context_window_id_allocation wid)
              | None -> None)
       | R.Item_response_item { item = ri; metadata } ->
           bump item
@@ -2555,16 +2534,13 @@ let resumed_window_id items conversation_id =
   let rec scan = function
     | [] -> None
     | R.Item_compacted c :: rest -> (
-        match
-          Option.bind c.window_id (fun wid ->
-              context_window_id_validated (Window_text wid))
-        with
+        match Option.bind c.window_id context_window_id_validated with
         | Some _ as v -> v
         | None -> scan rest)
     | R.Item_session_meta line :: rest when line.meta.id = conversation_id -> (
         match
-          Option.bind line.meta.context_window (fun wid ->
-              context_window_id_validated (Window_text wid))
+          Option.bind line.meta.context_window (fun cw ->
+              context_window_id_validated cw.P.scw_window_id)
         with
         | Some _ as v -> v
         | None -> scan rest)

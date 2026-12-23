@@ -18,9 +18,10 @@ Binary name: codex, fully 1:1. Linux x64 first.
 - Turn/item: ResponseItem (17 variants, serde tags verbatim),
   ContentItem, UserInput, Event/EventMsg, Op. All 88 EventMsg
   variants are typed (ratified 2026-12-23 semantic round, T2);
-  nested payload structs ride as named JSON fields with lossless
-  extra-field replay; Raw_event remains only for unknown future
-  tags.
+  nested payload structs are typed (ratified 2026-12-23 semantic
+  round 3, T2); Raw_event remains only for unknown future tags,
+  and JSON Value fields stay opaque where upstream uses
+  serde_json::Value.
 - Tool call: function_call / custom_tool_call items and their
   outputs (string or array wire) as in protocol models.rs.
 - Approval: AskForApproval four states (untrusted / on-request

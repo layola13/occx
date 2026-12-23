@@ -7,8 +7,10 @@
    CyberAccessProgram), sanitized_git_url.rs.
    Depth: all 88 EventMsg variants typed (payload records below);
    Raw_event remains only for unknown future tags, lossless.
-   NOTE: typing the long tail is the CONTRACT.md section 1 contract
-   change the STUB called for; integrator to ratify in CONTRACT.
+   Round 3: nested payload structs/enums typed via
+   Codex_event_payloads (P) and Codex_items (Items); the only J.t
+   fields left in event payloads are upstream serde_json::Value
+   fields (marked at their definitions in Codex_event_payloads).
    Op is not serde-serialized upstream (in-process submission); we keep
    variant + kind() string verbatim, payloads raw/unit. *)
 
@@ -17,6 +19,19 @@ module Ids = Codex_ids
 module Cfg = Codex_config_types
 module Models = Codex_models
 module Approvals = Codex_approvals
+module P = Codex_event_payloads
+module Items = Codex_items
+
+(* total-decode helpers for nested typed payloads *)
+let typed_or f j key default =
+  match J.find key j with
+  | Some v -> ( match f v with Ok x -> x | Error _ -> default)
+  | None -> default
+
+let enum_or of_string j key default =
+  match Option.bind (J.opt_string j key) of_string with
+  | Some v -> v
+  | None -> default
 
 (* ---------- TokenUsage (protocol.rs) ---------- *)
 type token_usage = {
@@ -948,7 +963,7 @@ type session_meta = {
   history_base : history_position option;
   subagent_history_start_ordinal : int64 option;
   multi_agent_version : multi_agent_version option;
-  context_window : string option; (* {window_id} flattened to id string *)
+  context_window : P.session_context_window option;
 }
 
 let session_meta_default () =
@@ -1042,10 +1057,7 @@ let session_meta_fields m =
     opt_i64 "subagent_history_start_ordinal" m.subagent_history_start_ordinal;
     ( "multi_agent_version",
       J.opt (fun v -> J.String (multi_agent_version_to_string v)) m.multi_agent_version );
-    ( "context_window",
-      J.opt
-        (fun wid -> J.obj [ ("window_id", J.some (J.String wid)) ])
-        m.context_window );
+    ("context_window", J.opt P.session_context_window_to_json m.context_window);
   ]
 
 let session_meta_to_json m = J.obj (session_meta_fields m)
@@ -1144,7 +1156,7 @@ let session_meta_of_json j =
              | None -> None);
           context_window =
             (match J.find "context_window" j with
-             | Some cw -> J.opt_string cw "window_id"
+             | Some cw -> P.session_context_window_of_json cw
              | None -> None);
         }
   | _ -> Error "session_meta: missing field `id`"
@@ -1485,21 +1497,33 @@ let inter_agent_communication_of_json j =
 (* ---------- Event / EventMsg (protocol.rs, tag="type", snake_case;
    TurnStarted wire "task_started" alias "turn_started",
    TurnComplete wire "task_complete" alias "turn_complete") ---------- *)
-type error_event = { message : string; codex_error_info : J.t option }
+type error_event = {
+  message : string;
+  codex_error_info : P.codex_error_info option;
+  (* misalignment: serde(skip) upstream, live only, never rollout *)
+  misalignment : P.misalignment_error_details option;
+}
 
 let error_event_to_json e =
   J.obj
     [
       ("message", J.some (J.String e.message));
-      ("codex_error_info", J.some (opt_or_null (fun v -> v) e.codex_error_info));
+      ( "codex_error_info",
+        J.some (opt_or_null P.codex_error_info_to_json e.codex_error_info) );
     ]
 
 let error_event_of_json j =
   {
     message = Option.value (J.opt_string j "message") ~default:"";
-    codex_error_info =
-      (match J.find "codex_error_info" j with Some J.Null | None -> None | some -> some);
+    codex_error_info = P.opt_map P.codex_error_info_of_json j "codex_error_info";
+    misalignment = None;
   }
+
+(* ErrorEvent::affects_turn_status *)
+let error_event_affects_turn_status e =
+  match e.codex_error_info with
+  | None -> true
+  | Some info -> P.codex_error_info_affects_turn_status info
 
 
 (* TurnAttribution (turn_input.rs) *)
@@ -1580,20 +1604,114 @@ type turn_aborted_event = {
 }
 
 type agent_message_event = {
+  moderation : Items.targeted_answer_moderation option;
   message : string;
   phase : Models.message_phase option;
-  memory_citation : J.t option;
-  extra : (string * J.t) list; (* moderation/delivery/questions/... raw *)
+  memory_citation : P.memory_citation option;
+  delivery : Items.agent_message_delivery option;
+  questions : Items.async_user_input_question list option;
+  file_environment : Items.message_file_environment option;
+  extra : (string * J.t) list;
 }
+
+let agent_message_event_default =
+  {
+    moderation = None;
+    message = "";
+    phase = None;
+    memory_citation = None;
+    delivery = None;
+    questions = None;
+    file_environment = None;
+    extra = [];
+  }
 
 type user_message_event = {
   client_id : string option;
   message : string;
   images : string list option;
+  image_details : Models.image_detail option list;
+  file_ids : string list option;
+  file_id_details : Models.image_detail option list;
+  image_order : P.user_message_image_kind list;
   local_images : string list;
+  local_image_details : Models.image_detail option list;
+  audio : string list option;
+  audio_references : Models.audio_reference list option;
+  audio_order : P.user_message_audio_kind list;
+  local_audio : string list;
   text_elements : Models.text_element list;
   extra : (string * J.t) list;
 }
+
+let user_message_event_default =
+  {
+    client_id = None;
+    message = "";
+    images = None;
+    image_details = [];
+    file_ids = None;
+    file_id_details = [];
+    image_order = [];
+    local_images = [];
+    local_image_details = [];
+    audio = None;
+    audio_references = None;
+    audio_order = [];
+    local_audio = [];
+    text_elements = [];
+    extra = [];
+  }
+
+(* UserMessageEvent::has_complete_image_order / has_complete_audio_order *)
+let user_message_has_complete_image_order e =
+  if e.image_order = [] then false
+  else
+    let inline_count =
+      List.length
+        (List.filter (fun k -> k = P.User_image_inline) e.image_order)
+    in
+    let file_count =
+      List.length (List.filter (fun k -> k = P.User_image_file) e.image_order)
+    in
+    inline_count = (match e.images with Some xs -> List.length xs | None -> 0)
+    && file_count = (match e.file_ids with Some xs -> List.length xs | None -> 0)
+
+let user_message_has_complete_audio_order e =
+  if e.audio_order = [] then false
+  else
+    let inline_count =
+      List.length
+        (List.filter (fun k -> k = P.User_audio_inline) e.audio_order)
+    in
+    let file_count =
+      List.length (List.filter (fun k -> k = P.User_audio_file) e.audio_order)
+    in
+    inline_count = (match e.audio with Some xs -> List.length xs | None -> 0)
+    && file_count
+       = (match e.audio_references with Some xs -> List.length xs | None -> 0)
+    && (match e.audio_references with
+        | None -> true
+        | Some refs ->
+            List.for_all
+              (function Models.Audio_file _ -> true | Models.Audio_inline _ -> false)
+              refs)
+
+(* protocol.rs user_message_preview *)
+let user_message_preview e =
+  let message = Items.strip_user_message_prefix e.message in
+  if message <> "" then Some message
+  else if
+    (match e.images with Some (_ :: _) -> true | _ -> false)
+    || (match e.file_ids with Some (_ :: _) -> true | _ -> false)
+    || e.local_images <> []
+  then Some "[Image]"
+  else if
+    (match e.audio with Some (_ :: _) -> true | _ -> false)
+    || (match e.audio_references with Some (_ :: _) -> true | _ -> false)
+    || e.local_audio <> []
+  then Some "[Audio]"
+  else None
 
 type session_configured_event = {
   session_id : Ids.Session_id.t;
@@ -1603,6 +1721,16 @@ type session_configured_event = {
   thread_source : thread_source option;
   thread_name : string option;
   model : string;
+  model_provider_id : string;
+  service_tier : string option;
+  approval_policy : Cfg.ask_for_approval;
+  approvals_reviewer : Cfg.approvals_reviewer;
+  permission_profile : Models.permission_profile;
+  active_permission_profile : Models.active_permission_profile option;
+  cwd : string;
+  reasoning_effort : Cfg.reasoning_effort option;
+  network_proxy : P.session_network_proxy_runtime option;
+  rollout_path : string option;
   extra : (string * J.t) list;
 }
 
@@ -1615,12 +1743,13 @@ let extra_fields j known =
 (* ---- Depth: remaining EventMsg payloads typed (protocol.rs EventMsg,
    88 variants; payload structs in protocol.rs / approvals.rs /
    request_permissions.rs / request_user_input.rs / dynamic_tools.rs).
-   Scalar fields typed; nested upstream structs/enums ride as J.t in
-   their named field (their own codecs live in their owning modules);
-   unknown fields preserved in [extra] for lossless rollout replay.
-   serde(skip) variants NetworkApprovalResolved / PermissionReplyError /
-   PrivateSessionEvent payload: PrivateSessionEvent is typed below,
-   the two struct variants are unit+field constructors further down. *)
+   Round 3: nested structs/enums typed via Codex_event_payloads /
+   Codex_items; remaining J.t fields are upstream Value fields only
+   (TurnModerationMetadata.metadata, dynamic-tool arguments,
+   web-search results). Unknown fields preserved in [extra] for
+   lossless rollout replay. serde(skip) fields (reply_id,
+   model_context, content_format) are in-process only and never
+   serialized, matching upstream. *)
 (* AuthRecoveryEvent (protocol/src/protocol.rs) *)
 type auth_recovery_event = {
   provider : string;
@@ -1642,33 +1771,33 @@ let auth_recovery_event_of_json j : auth_recovery_event =
 (* RealtimeConversationStartedEvent (protocol/src/protocol.rs) *)
 type realtime_conversation_started_event = {
   realtime_session_id : string option;
-  version : J.t;
+  version : P.realtime_conversation_version;
   extra : (string * J.t) list;
 }
 let realtime_conversation_started_event_fields (e : realtime_conversation_started_event) =
   [
     ("realtime_session_id", J.opt (fun v -> J.String v) e.realtime_session_id);
-    ("version", J.some (e.version));
+    ("version", J.some (J.String (P.realtime_conversation_version_to_string e.version)));
   ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra
 let realtime_conversation_started_event_of_json j : realtime_conversation_started_event =
   {
     realtime_session_id = (match J.find "realtime_session_id" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
-    version = (Option.value (J.find "version" j) ~default:J.Null);
+    version = enum_or P.realtime_conversation_version_of_string j "version" P.Realtime_v2;
     extra = extra_fields j [ "realtime_session_id"; "version" ];
   }
 
 (* RealtimeConversationRealtimeEvent (protocol/src/protocol.rs) *)
 type realtime_conversation_realtime_event = {
-  payload : J.t;
+  payload : P.realtime_event;
   extra : (string * J.t) list;
 }
 let realtime_conversation_realtime_event_fields (e : realtime_conversation_realtime_event) =
   [
-    ("payload", J.some (e.payload));
+    ("payload", J.some (P.realtime_event_to_json e.payload));
   ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra
 let realtime_conversation_realtime_event_of_json j : realtime_conversation_realtime_event =
   {
-    payload = (Option.value (J.find "payload" j) ~default:J.Null);
+    payload = typed_or P.realtime_event_of_json j "payload" (P.Rt_error "");
     extra = extra_fields j [ "payload" ];
   }
 
@@ -1706,35 +1835,35 @@ let realtime_conversation_sdp_event_of_json j : realtime_conversation_sdp_event 
 type model_reroute_event = {
   from_model : string;
   to_model : string;
-  reason : J.t;
+  reason : P.model_reroute_reason;
   extra : (string * J.t) list;
 }
 let model_reroute_event_fields (e : model_reroute_event) =
   [
     ("from_model", J.some (J.String e.from_model));
     ("to_model", J.some (J.String e.to_model));
-    ("reason", J.some (e.reason));
+    ("reason", J.some (J.String (P.model_reroute_reason_to_string e.reason)));
   ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra
 let model_reroute_event_of_json j : model_reroute_event =
   {
     from_model = (match (Option.value (J.find "from_model" j) ~default:J.Null) with J.String s -> s | _ -> "");
     to_model = (match (Option.value (J.find "to_model" j) ~default:J.Null) with J.String s -> s | _ -> "");
-    reason = (Option.value (J.find "reason" j) ~default:J.Null);
+    reason = enum_or P.model_reroute_reason_of_string j "reason" P.Reroute_high_risk_cyber_activity;
     extra = extra_fields j [ "from_model"; "to_model"; "reason" ];
   }
 
 (* ModelVerificationEvent (protocol/src/protocol.rs) *)
 type model_verification_event = {
-  verifications : J.t list;
+  verifications : P.model_verification list;
   extra : (string * J.t) list;
 }
 let model_verification_event_fields (e : model_verification_event) =
   [
-    ("verifications", J.some (J.Array (List.map (fun v -> v) e.verifications)));
+    ("verifications", J.some (J.Array (List.map (fun v -> J.String (P.model_verification_to_string v)) e.verifications)));
   ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra
 let model_verification_event_of_json j : model_verification_event =
   {
-    verifications = List.map (fun v -> v) (J.array_or j "verifications");
+    verifications = List.filter_map (fun v -> Option.bind (J.as_string v) P.model_verification_of_string) (J.array_or j "verifications");
     extra = extra_fields j [ "verifications" ];
   }
 
@@ -1783,18 +1912,18 @@ let safety_buffering_event_of_json j : safety_buffering_event =
 (* ThreadSettingsAppliedEvent (protocol/src/protocol.rs) *)
 type thread_settings_applied_event = {
   thread_id : string option;
-  thread_settings : J.t;
+  thread_settings : P.thread_settings_snapshot;
   extra : (string * J.t) list;
 }
 let thread_settings_applied_event_fields (e : thread_settings_applied_event) =
   [
     ("thread_id", J.opt (fun v -> J.String v) e.thread_id);
-    ("thread_settings", J.some (e.thread_settings));
+    ("thread_settings", J.some (P.thread_settings_snapshot_to_json e.thread_settings));
   ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra
 let thread_settings_applied_event_of_json j : thread_settings_applied_event =
   {
     thread_id = (match J.find "thread_id" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
-    thread_settings = (Option.value (J.find "thread_settings" j) ~default:J.Null);
+    thread_settings = typed_or P.thread_settings_snapshot_of_json j "thread_settings" (typed_or P.thread_settings_snapshot_of_json (J.Object []) "x" (match P.thread_settings_snapshot_of_json (J.Object []) with Ok s -> s | Error _ -> assert false));
     extra = extra_fields j [ "thread_id"; "thread_settings" ];
   }
 
@@ -1817,21 +1946,21 @@ let environment_connection_event_of_json j : environment_connection_event =
 type thread_goal_updated_event = {
   thread_id : string;
   turn_id : string option;
-  goal : J.t;
+  goal : P.thread_goal;
   extra : (string * J.t) list;
 }
 let thread_goal_updated_event_fields (e : thread_goal_updated_event) =
   [
-    ("thread_id", J.some (J.String e.thread_id));
-    ("turn_id", J.opt (fun v -> J.String v) e.turn_id);
-    ("goal", J.some (e.goal));
+    ("threadId", J.some (J.String e.thread_id));
+    ("turnId", J.opt (fun v -> J.String v) e.turn_id);
+    ("goal", J.some (P.thread_goal_to_json e.goal));
   ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra
 let thread_goal_updated_event_of_json j : thread_goal_updated_event =
   {
-    thread_id = (match (Option.value (J.find "thread_id" j) ~default:J.Null) with J.String s -> s | _ -> "");
-    turn_id = (match J.find "turn_id" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
-    goal = (Option.value (J.find "goal" j) ~default:J.Null);
-    extra = extra_fields j [ "thread_id"; "turn_id"; "goal" ];
+    thread_id = (match (Option.value (J.find "threadId" j) ~default:J.Null) with J.String s -> s | _ -> "");
+    turn_id = (match J.find "turnId" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
+    goal = typed_or P.thread_goal_of_json j "goal" { P.goal_thread_id = ""; goal_objective = ""; goal_status = P.Goal_active; goal_token_budget = None; goal_tokens_used = 0L; goal_time_used_seconds = 0L; goal_created_at = 0L; goal_updated_at = 0L };
+    extra = extra_fields j [ "threadId"; "turnId"; "goal" ];
   }
 
 (* ThreadQueueChangedEvent (protocol/src/protocol.rs) *)
@@ -1841,19 +1970,19 @@ type thread_queue_changed_event = {
 }
 let thread_queue_changed_event_fields (e : thread_queue_changed_event) =
   [
-    ("thread_id", J.some (J.String e.thread_id));
+    ("threadId", J.some (J.String e.thread_id));
   ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra
 let thread_queue_changed_event_of_json j : thread_queue_changed_event =
   {
-    thread_id = (match (Option.value (J.find "thread_id" j) ~default:J.Null) with J.String s -> s | _ -> "");
-    extra = extra_fields j [ "thread_id" ];
+    thread_id = (match (Option.value (J.find "threadId" j) ~default:J.Null) with J.String s -> s | _ -> "");
+    extra = extra_fields j [ "threadId" ];
   }
 
 (* McpStartupUpdateEvent (protocol/src/protocol.rs) *)
 type mcp_startup_update_event = {
   server : string;
   environment_id : string option;
-  status : J.t;
+  status : P.mcp_startup_status;
   duration_ms : int64 option;
   extra : (string * J.t) list;
 }
@@ -1861,14 +1990,14 @@ let mcp_startup_update_event_fields (e : mcp_startup_update_event) =
   [
     ("server", J.some (J.String e.server));
     ("environment_id", J.opt (fun v -> J.String v) e.environment_id);
-    ("status", J.some (e.status));
+    ("status", J.some (P.mcp_startup_status_to_json e.status));
     ("duration_ms", J.opt (fun v -> J.int64 v) e.duration_ms);
   ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra
 let mcp_startup_update_event_of_json j : mcp_startup_update_event =
   {
     server = (match (Option.value (J.find "server" j) ~default:J.Null) with J.String s -> s | _ -> "");
     environment_id = (match J.find "environment_id" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
-    status = (Option.value (J.find "status" j) ~default:J.Null);
+    status = typed_or P.mcp_startup_status_of_json j "status" P.Mcp_startup_starting;
     duration_ms = (match J.find "duration_ms" j with None | Some J.Null -> None | Some v -> Some ((match J.as_int64 v with Some i -> i | None -> 0L)));
     extra = extra_fields j [ "server"; "environment_id"; "status"; "duration_ms" ];
   }
@@ -1876,20 +2005,20 @@ let mcp_startup_update_event_of_json j : mcp_startup_update_event =
 (* McpStartupCompleteEvent (protocol/src/protocol.rs) *)
 type mcp_startup_complete_event = {
   ready : string list;
-  failed : J.t list;
+  failed : P.mcp_startup_failure list;
   cancelled : string list;
   extra : (string * J.t) list;
 }
 let mcp_startup_complete_event_fields (e : mcp_startup_complete_event) =
   [
     ("ready", J.some (J.Array (List.map (fun v -> J.String v) e.ready)));
-    ("failed", J.some (J.Array (List.map (fun v -> v) e.failed)));
+    ("failed", J.some (J.Array (List.map P.mcp_startup_failure_to_json e.failed)));
     ("cancelled", J.some (J.Array (List.map (fun v -> J.String v) e.cancelled)));
   ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra
 let mcp_startup_complete_event_of_json j : mcp_startup_complete_event =
   {
     ready = List.map (fun v -> (match v with J.String s -> s | _ -> "")) (J.array_or j "ready");
-    failed = List.map (fun v -> v) (J.array_or j "failed");
+    failed = P.list_map P.mcp_startup_failure_of_json j "failed";
     cancelled = List.map (fun v -> (match v with J.String s -> s | _ -> "")) (J.array_or j "cancelled");
     extra = extra_fields j [ "ready"; "failed"; "cancelled" ];
   }
@@ -1898,10 +2027,10 @@ let mcp_startup_complete_event_of_json j : mcp_startup_complete_event =
 type mcp_tool_call_begin_event = {
   call_id : string;
   turn_id : string;
-  invocation : J.t;
+  invocation : P.mcp_invocation;
   connector_id : string option;
   mcp_app_resource_uri : string option;
-  mcp_app_ui : J.t option;
+  mcp_app_ui : P.mcp_app_ui option;
   link_id : string option;
   app_name : string option;
   action_name : string option;
@@ -1913,10 +2042,10 @@ let mcp_tool_call_begin_event_fields (e : mcp_tool_call_begin_event) =
   [
     ("call_id", J.some (J.String e.call_id));
     ("turn_id", J.some (J.String e.turn_id));
-    ("invocation", J.some (e.invocation));
+    ("invocation", J.some (P.mcp_invocation_to_json e.invocation));
     ("connector_id", J.opt (fun v -> J.String v) e.connector_id);
     ("mcp_app_resource_uri", J.opt (fun v -> J.String v) e.mcp_app_resource_uri);
-    ("mcp_app_ui", J.opt (fun v -> v) e.mcp_app_ui);
+    ("mcp_app_ui", J.opt P.mcp_app_ui_to_json e.mcp_app_ui);
     ("link_id", J.opt (fun v -> J.String v) e.link_id);
     ("app_name", J.opt (fun v -> J.String v) e.app_name);
     ("action_name", J.opt (fun v -> J.String v) e.action_name);
@@ -1927,10 +2056,10 @@ let mcp_tool_call_begin_event_of_json j : mcp_tool_call_begin_event =
   {
     call_id = (match (Option.value (J.find "call_id" j) ~default:J.Null) with J.String s -> s | _ -> "");
     turn_id = (match (Option.value (J.find "turn_id" j) ~default:J.Null) with J.String s -> s | _ -> "");
-    invocation = (Option.value (J.find "invocation" j) ~default:J.Null);
+    invocation = typed_or P.mcp_invocation_of_json j "invocation" { P.mi_server = ""; mi_environment_id = None; mi_tool = ""; mi_arguments = None };
     connector_id = (match J.find "connector_id" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
     mcp_app_resource_uri = (match J.find "mcp_app_resource_uri" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
-    mcp_app_ui = (match J.find "mcp_app_ui" j with None | Some J.Null -> None | Some v -> Some (v));
+    mcp_app_ui = P.opt_map P.mcp_app_ui_of_json j "mcp_app_ui";
     link_id = (match J.find "link_id" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
     app_name = (match J.find "app_name" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
     action_name = (match J.find "action_name" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
@@ -1964,50 +2093,50 @@ let mcp_tool_call_progress_event_of_json j : mcp_tool_call_progress_event =
 type mcp_tool_call_end_event = {
   call_id : string;
   turn_id : string;
-  invocation : J.t;
+  invocation : P.mcp_invocation;
   connector_id : string option;
   mcp_app_resource_uri : string option;
-  mcp_app_ui : J.t option;
+  mcp_app_ui : P.mcp_app_ui option;
   link_id : string option;
   app_name : string option;
   action_name : string option;
   plugin_id : string option;
   read_only_hint : bool option;
-  duration : J.t;
-  result : J.t;
+  duration : P.duration;
+  result : P.mcp_tool_call_result;
   extra : (string * J.t) list;
 }
 let mcp_tool_call_end_event_fields (e : mcp_tool_call_end_event) =
   [
     ("call_id", J.some (J.String e.call_id));
     ("turn_id", J.some (J.String e.turn_id));
-    ("invocation", J.some (e.invocation));
+    ("invocation", J.some (P.mcp_invocation_to_json e.invocation));
     ("connector_id", J.opt (fun v -> J.String v) e.connector_id);
     ("mcp_app_resource_uri", J.opt (fun v -> J.String v) e.mcp_app_resource_uri);
-    ("mcp_app_ui", J.opt (fun v -> v) e.mcp_app_ui);
+    ("mcp_app_ui", J.opt P.mcp_app_ui_to_json e.mcp_app_ui);
     ("link_id", J.opt (fun v -> J.String v) e.link_id);
     ("app_name", J.opt (fun v -> J.String v) e.app_name);
     ("action_name", J.opt (fun v -> J.String v) e.action_name);
     ("plugin_id", J.opt (fun v -> J.String v) e.plugin_id);
     ("read_only_hint", J.opt (fun v -> J.Bool v) e.read_only_hint);
-    ("duration", J.some (e.duration));
-    ("result", J.some (e.result));
+    ("duration", J.some (P.duration_to_json e.duration));
+    ("result", J.some (P.mcp_tool_call_result_to_json e.result));
   ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra
 let mcp_tool_call_end_event_of_json j : mcp_tool_call_end_event =
   {
     call_id = (match (Option.value (J.find "call_id" j) ~default:J.Null) with J.String s -> s | _ -> "");
     turn_id = (match (Option.value (J.find "turn_id" j) ~default:J.Null) with J.String s -> s | _ -> "");
-    invocation = (Option.value (J.find "invocation" j) ~default:J.Null);
+    invocation = typed_or P.mcp_invocation_of_json j "invocation" { P.mi_server = ""; mi_environment_id = None; mi_tool = ""; mi_arguments = None };
     connector_id = (match J.find "connector_id" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
     mcp_app_resource_uri = (match J.find "mcp_app_resource_uri" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
-    mcp_app_ui = (match J.find "mcp_app_ui" j with None | Some J.Null -> None | Some v -> Some (v));
+    mcp_app_ui = P.opt_map P.mcp_app_ui_of_json j "mcp_app_ui";
     link_id = (match J.find "link_id" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
     app_name = (match J.find "app_name" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
     action_name = (match J.find "action_name" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
     plugin_id = (match J.find "plugin_id" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
     read_only_hint = (match J.find "read_only_hint" j with None | Some J.Null -> None | Some v -> Some ((match v with J.Bool b -> b | _ -> false)));
-    duration = (Option.value (J.find "duration" j) ~default:J.Null);
-    result = (Option.value (J.find "result" j) ~default:J.Null);
+    duration = typed_or P.duration_of_json j "duration" P.duration_zero;
+    result = typed_or P.mcp_tool_call_result_of_json j "result" (P.Mcp_result_err "");
     extra = extra_fields j [ "call_id"; "turn_id"; "invocation"; "connector_id"; "mcp_app_resource_uri"; "mcp_app_ui"; "link_id"; "app_name"; "action_name"; "plugin_id"; "read_only_hint"; "duration"; "result" ];
   }
 
@@ -2030,7 +2159,7 @@ let web_search_begin_event_of_json j : web_search_begin_event =
 type web_search_end_event = {
   call_id : string;
   query : string;
-  action : J.t;
+  action : Models.web_search_action;
   results : J.t list option;
   extra : (string * J.t) list;
 }
@@ -2038,14 +2167,14 @@ let web_search_end_event_fields (e : web_search_end_event) =
   [
     ("call_id", J.some (J.String e.call_id));
     ("query", J.some (J.String e.query));
-    ("action", J.some (e.action));
+    ("action", J.some (Models.web_search_action_to_json e.action));
     ("results", J.opt (fun v -> J.Array (List.map (fun v -> v) v)) e.results);
   ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra
 let web_search_end_event_of_json j : web_search_end_event =
   {
     call_id = (match (Option.value (J.find "call_id" j) ~default:J.Null) with J.String s -> s | _ -> "");
     query = (match (Option.value (J.find "query" j) ~default:J.Null) with J.String s -> s | _ -> "");
-    action = (Option.value (J.find "action" j) ~default:J.Null);
+    action = typed_or Models.web_search_action_of_json j "action" Models.Web_other;
     results = (match J.find "results" j with None | Some J.Null -> None | Some v -> Some ((match v with J.Array xs -> List.map (fun v -> v) xs | _ -> [])));
     extra = extra_fields j [ "call_id"; "query"; "action"; "results" ];
   }
@@ -2071,13 +2200,13 @@ type image_generation_end_event = {
   call_id : string;
   status : string;
   revised_prompt : string option;
-  image : J.t;
+  image : P.generated_image_ref; (* flattened fileId|result *)
   transparent_background : bool option;
-  failure : J.t option;
+  failure : P.image_generation_failure option;
   saved_path : string option;
-  input_images : J.t list;
+  input_images : P.image_generation_input_image list;
   generation_id : string option;
-  image_metadata : J.t;
+  image_metadata : (string * J.t) list; (* upstream Map<String,Value> *)
   extra : (string * J.t) list;
 }
 let image_generation_end_event_fields (e : image_generation_end_event) =
@@ -2086,13 +2215,15 @@ let image_generation_end_event_fields (e : image_generation_end_event) =
     ("call_id", J.some (J.String e.call_id));
     ("status", J.some (J.String e.status));
     ("revised_prompt", J.opt (fun v -> J.String v) e.revised_prompt);
-    (* flatten image *)
+  ]
+  @ P.generated_image_ref_fields e.image
+  @ [
     ("transparent_background", J.opt (fun v -> J.Bool v) e.transparent_background);
-    ("failure", J.opt (fun v -> v) e.failure);
+    ("failure", J.opt P.image_generation_failure_to_json e.failure);
     ("saved_path", J.opt (fun v -> J.String v) e.saved_path);
-    ("input_images", J.some (J.Array (List.map (fun v -> v) e.input_images)));
+    ("input_images", if e.input_images = [] then None else Some (J.Array (List.map P.image_generation_input_image_to_json e.input_images)));
     ("generation_id", J.opt (fun v -> J.String v) e.generation_id);
-    ("image_metadata", J.some (e.image_metadata));
+    ("image_metadata", if e.image_metadata = [] then None else Some (J.Object e.image_metadata));
   ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra
 let image_generation_end_event_of_json j : image_generation_end_event =
   {
@@ -2100,14 +2231,14 @@ let image_generation_end_event_of_json j : image_generation_end_event =
     call_id = (match (Option.value (J.find "call_id" j) ~default:J.Null) with J.String s -> s | _ -> "");
     status = (match (Option.value (J.find "status" j) ~default:J.Null) with J.String s -> s | _ -> "");
     revised_prompt = (match J.find "revised_prompt" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
-    image = (Option.value (J.find "image" j) ~default:J.Null);
+    image = (match P.generated_image_ref_of_json j with Ok v -> v | Error _ -> P.Generated_image_inline { result = "" });
     transparent_background = (match J.find "transparent_background" j with None | Some J.Null -> None | Some v -> Some ((match v with J.Bool b -> b | _ -> false)));
-    failure = (match J.find "failure" j with None | Some J.Null -> None | Some v -> Some (v));
+    failure = P.opt_map P.image_generation_failure_of_json j "failure";
     saved_path = (match J.find "saved_path" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
-    input_images = List.map (fun v -> v) (J.array_or j "input_images");
+    input_images = P.list_map P.image_generation_input_image_of_json j "input_images";
     generation_id = (match J.find "generation_id" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
-    image_metadata = (Option.value (J.find "image_metadata" j) ~default:J.Null);
-    extra = extra_fields j [ "saved_path_uri"; "call_id"; "status"; "revised_prompt"; "image"; "transparent_background"; "failure"; "saved_path"; "input_images"; "generation_id"; "image_metadata" ];
+    image_metadata = (match J.find "image_metadata" j with Some (J.Object fields) -> fields | _ -> []);
+    extra = extra_fields j [ "saved_path_uri"; "call_id"; "status"; "revised_prompt"; "fileId"; "result"; "transparent_background"; "failure"; "saved_path"; "input_images"; "generation_id"; "image_metadata" ];
   }
 
 (* ExecCommandBeginEvent (protocol/src/protocol.rs) *)
@@ -2120,8 +2251,8 @@ type exec_command_begin_event = {
   started_at_ms : int64;
   command : string list;
   cwd : string;
-  parsed_cmd : J.t list;
-  source : J.t;
+  parsed_cmd : Approvals.parsed_command list;
+  source : P.exec_command_source;
   interaction_input : string option;
   extra : (string * J.t) list;
 }
@@ -2135,8 +2266,8 @@ let exec_command_begin_event_fields (e : exec_command_begin_event) =
     ("started_at_ms", J.some (J.int64 e.started_at_ms));
     ("command", J.some (J.Array (List.map (fun v -> J.String v) e.command)));
     ("cwd", J.some (J.String e.cwd));
-    ("parsed_cmd", J.some (J.Array (List.map (fun v -> v) e.parsed_cmd)));
-    ("source", J.some (e.source));
+    ("parsed_cmd", J.some (J.Array (List.map Approvals.parsed_command_to_json e.parsed_cmd)));
+    ("source", J.some (J.String (P.exec_command_source_to_string e.source)));
     ("interaction_input", J.opt (fun v -> J.String v) e.interaction_input);
   ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra
 let exec_command_begin_event_of_json j : exec_command_begin_event =
@@ -2149,8 +2280,8 @@ let exec_command_begin_event_of_json j : exec_command_begin_event =
     started_at_ms = (match J.as_int64 (Option.value (J.find "started_at_ms" j) ~default:J.Null) with Some i -> i | None -> 0L);
     command = List.map (fun v -> (match v with J.String s -> s | _ -> "")) (J.array_or j "command");
     cwd = (match (Option.value (J.find "cwd" j) ~default:J.Null) with J.String s -> s | _ -> "");
-    parsed_cmd = List.map (fun v -> v) (J.array_or j "parsed_cmd");
-    source = (Option.value (J.find "source" j) ~default:J.Null);
+    parsed_cmd = P.list_map Approvals.parsed_command_of_json j "parsed_cmd";
+    source = enum_or P.exec_command_source_of_string j "source" P.Exec_source_agent;
     interaction_input = (match J.find "interaction_input" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
     extra = extra_fields j [ "call_id"; "plugin_id"; "script_path"; "process_id"; "turn_id"; "started_at_ms"; "command"; "cwd"; "parsed_cmd"; "source"; "interaction_input" ];
   }
@@ -2158,21 +2289,21 @@ let exec_command_begin_event_of_json j : exec_command_begin_event =
 (* ExecCommandOutputDeltaEvent (protocol/src/protocol.rs) *)
 type exec_command_output_delta_event = {
   call_id : string;
-  stream : J.t;
-  chunk : int64 list;
+  stream : P.exec_output_stream;
+  chunk : string; (* Vec<u8>, base64 on the wire *)
   extra : (string * J.t) list;
 }
 let exec_command_output_delta_event_fields (e : exec_command_output_delta_event) =
   [
     ("call_id", J.some (J.String e.call_id));
-    ("stream", J.some (e.stream));
-    ("chunk", J.some (J.Array (List.map (fun v -> J.int64 v) e.chunk)));
+    ("stream", J.some (J.String (P.exec_output_stream_to_string e.stream)));
+    ("chunk", J.some (J.String (P.base64_encode e.chunk)));
   ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra
 let exec_command_output_delta_event_of_json j : exec_command_output_delta_event =
   {
     call_id = (match (Option.value (J.find "call_id" j) ~default:J.Null) with J.String s -> s | _ -> "");
-    stream = (Option.value (J.find "stream" j) ~default:J.Null);
-    chunk = List.map (fun v -> (match J.as_int64 v with Some i -> i | None -> 0L)) (J.array_or j "chunk");
+    stream = enum_or P.exec_output_stream_of_string j "stream" P.Stream_stdout;
+    chunk = (match J.opt_string j "chunk" with Some s -> (match P.base64_decode s with Ok b -> b | Error _ -> "") | None -> "");
     extra = extra_fields j [ "call_id"; "stream"; "chunk" ];
   }
 
@@ -2207,13 +2338,13 @@ type exec_command_end_event = {
   completed_at_ms : int64;
   command : string list;
   cwd : string;
-  parsed_cmd : J.t list;
-  source : J.t;
+  parsed_cmd : Approvals.parsed_command list;
+  source : P.exec_command_source;
   interaction_input : string option;
   aggregated_output : string;
   exit_code : int64;
-  duration : J.t;
-  status : J.t;
+  duration : P.duration;
+  status : P.exec_command_status;
   extra : (string * J.t) list;
 }
 let exec_command_end_event_fields (e : exec_command_end_event) =
@@ -2226,13 +2357,13 @@ let exec_command_end_event_fields (e : exec_command_end_event) =
     ("completed_at_ms", J.some (J.int64 e.completed_at_ms));
     ("command", J.some (J.Array (List.map (fun v -> J.String v) e.command)));
     ("cwd", J.some (J.String e.cwd));
-    ("parsed_cmd", J.some (J.Array (List.map (fun v -> v) e.parsed_cmd)));
-    ("source", J.some (e.source));
+    ("parsed_cmd", J.some (J.Array (List.map Approvals.parsed_command_to_json e.parsed_cmd)));
+    ("source", J.some (J.String (P.exec_command_source_to_string e.source)));
     ("interaction_input", J.opt (fun v -> J.String v) e.interaction_input);
     ("aggregated_output", J.some (J.String e.aggregated_output));
     ("exit_code", J.some (J.int64 e.exit_code));
-    ("duration", J.some (e.duration));
-    ("status", J.some (e.status));
+    ("duration", J.some (P.duration_to_json e.duration));
+    ("status", J.some (J.String (P.exec_command_status_to_string e.status)));
   ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra
 let exec_command_end_event_of_json j : exec_command_end_event =
   {
@@ -2244,13 +2375,13 @@ let exec_command_end_event_of_json j : exec_command_end_event =
     completed_at_ms = (match J.as_int64 (Option.value (J.find "completed_at_ms" j) ~default:J.Null) with Some i -> i | None -> 0L);
     command = List.map (fun v -> (match v with J.String s -> s | _ -> "")) (J.array_or j "command");
     cwd = (match (Option.value (J.find "cwd" j) ~default:J.Null) with J.String s -> s | _ -> "");
-    parsed_cmd = List.map (fun v -> v) (J.array_or j "parsed_cmd");
-    source = (Option.value (J.find "source" j) ~default:J.Null);
+    parsed_cmd = P.list_map Approvals.parsed_command_of_json j "parsed_cmd";
+    source = enum_or P.exec_command_source_of_string j "source" P.Exec_source_agent;
     interaction_input = (match J.find "interaction_input" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
     aggregated_output = (match (Option.value (J.find "aggregated_output" j) ~default:J.Null) with J.String s -> s | _ -> "");
     exit_code = (match J.as_int64 (Option.value (J.find "exit_code" j) ~default:J.Null) with Some i -> i | None -> 0L);
-    duration = (Option.value (J.find "duration" j) ~default:J.Null);
-    status = (Option.value (J.find "status" j) ~default:J.Null);
+    duration = typed_or P.duration_of_json j "duration" P.duration_zero;
+    status = enum_or P.exec_command_status_of_string j "status" P.Exec_status_completed;
     extra = extra_fields j [ "call_id"; "plugin_id"; "script_path"; "process_id"; "turn_id"; "completed_at_ms"; "command"; "cwd"; "parsed_cmd"; "source"; "interaction_input"; "aggregated_output"; "exit_code"; "duration"; "status" ];
   }
 
@@ -2277,13 +2408,13 @@ let view_image_tool_call_event_of_json j : view_image_tool_call_event =
 
 (* RequestPermissionsEvent (protocol/src/request_permissions.rs) *)
 type request_permissions_event = {
-  reply_id : string option;
+  reply_id : string option; (* serde(skip) upstream *)
   call_id : string;
   turn_id : string;
   environment_id : string option;
   started_at_ms : int64;
   reason : string option;
-  permissions : J.t;
+  permissions : P.request_permission_profile;
   cwd : string option;
   extra : (string * J.t) list;
 }
@@ -2291,31 +2422,31 @@ let request_permissions_event_fields (e : request_permissions_event) =
   [
     ("call_id", J.some (J.String e.call_id));
     ("turn_id", J.some (J.String e.turn_id));
-    ("environment_id", J.opt (fun v -> J.String v) e.environment_id);
+    ("environmentId", J.opt (fun v -> J.String v) e.environment_id);
     ("started_at_ms", J.some (J.int64 e.started_at_ms));
     ("reason", J.opt (fun v -> J.String v) e.reason);
-    ("permissions", J.some (e.permissions));
+    ("permissions", J.some (P.request_permission_profile_to_json e.permissions));
     ("cwd", J.opt (fun v -> J.String v) e.cwd);
   ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra
 let request_permissions_event_of_json j : request_permissions_event =
   {
-    reply_id = (match J.find "reply_id" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
+    reply_id = None;
     call_id = (match (Option.value (J.find "call_id" j) ~default:J.Null) with J.String s -> s | _ -> "");
     turn_id = (match (Option.value (J.find "turn_id" j) ~default:J.Null) with J.String s -> s | _ -> "");
-    environment_id = (match J.find "environment_id" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
+    environment_id = (match J.find "environmentId" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
     started_at_ms = (match J.as_int64 (Option.value (J.find "started_at_ms" j) ~default:J.Null) with Some i -> i | None -> 0L);
     reason = (match J.find "reason" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
-    permissions = (Option.value (J.find "permissions" j) ~default:J.Null);
+    permissions = typed_or P.request_permission_profile_of_json j "permissions" { P.rpp_network = None; rpp_file_system = None };
     cwd = (match J.find "cwd" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
-    extra = extra_fields j [ "reply_id"; "call_id"; "turn_id"; "environment_id"; "started_at_ms"; "reason"; "permissions"; "cwd" ];
+    extra = extra_fields j [ "call_id"; "turn_id"; "environmentId"; "environment_id"; "started_at_ms"; "reason"; "permissions"; "cwd" ];
   }
 
 (* RequestUserInputEvent (protocol/src/request_user_input.rs) *)
 type request_user_input_event = {
-  reply_id : string option;
+  reply_id : string option; (* serde(skip) upstream *)
   call_id : string;
   turn_id : string;
-  questions : J.t list;
+  questions : P.request_user_input_question list;
   is_blocking : bool;
   auto_resolution_ms : int64 option;
   extra : (string * J.t) list;
@@ -2324,19 +2455,19 @@ let request_user_input_event_fields (e : request_user_input_event) =
   [
     ("call_id", J.some (J.String e.call_id));
     ("turn_id", J.some (J.String e.turn_id));
-    ("questions", J.some (J.Array (List.map (fun v -> v) e.questions)));
+    ("questions", J.some (J.Array (List.map P.request_user_input_question_to_json e.questions)));
     ("isBlocking", J.some (J.Bool e.is_blocking));
     ("autoResolutionMs", J.opt (fun v -> J.int64 v) e.auto_resolution_ms);
   ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra
 let request_user_input_event_of_json j : request_user_input_event =
   {
-    reply_id = (match J.find "reply_id" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
+    reply_id = None;
     call_id = (match (Option.value (J.find "call_id" j) ~default:J.Null) with J.String s -> s | _ -> "");
     turn_id = (match (Option.value (J.find "turn_id" j) ~default:J.Null) with J.String s -> s | _ -> "");
-    questions = List.map (fun v -> v) (J.array_or j "questions");
-    is_blocking = (match (Option.value (J.find "isBlocking" j) ~default:J.Null) with J.Bool b -> b | _ -> false);
-    auto_resolution_ms = (match J.find "autoResolutionMs" j with None | Some J.Null -> None | Some v -> Some ((match J.as_int64 v with Some i -> i | None -> 0L)));
-    extra = extra_fields j [ "reply_id"; "call_id"; "turn_id"; "questions"; "isBlocking"; "autoResolutionMs" ];
+    questions = P.list_map P.request_user_input_question_of_json j "questions";
+    is_blocking = J.bool_or j "isBlocking" true;
+    auto_resolution_ms = J.opt_int64 j "autoResolutionMs";
+    extra = extra_fields j [ "call_id"; "turn_id"; "questions"; "isBlocking"; "autoResolutionMs" ];
   }
 
 (* DynamicToolCallRequest (protocol/src/dynamic_tools.rs) *)
@@ -2351,22 +2482,22 @@ type dynamic_tool_call_request = {
 }
 let dynamic_tool_call_request_fields (e : dynamic_tool_call_request) =
   [
-    ("call_id", J.some (J.String e.call_id));
-    ("turn_id", J.some (J.String e.turn_id));
-    ("started_at_ms", J.some (J.int64 e.started_at_ms));
+    ("callId", J.some (J.String e.call_id));
+    ("turnId", J.some (J.String e.turn_id));
+    ("startedAtMs", J.some (J.int64 e.started_at_ms));
     ("namespace", J.opt (fun v -> J.String v) e.namespace);
     ("tool", J.some (J.String e.tool));
     ("arguments", J.some (e.arguments));
   ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra
 let dynamic_tool_call_request_of_json j : dynamic_tool_call_request =
   {
-    call_id = (match (Option.value (J.find "call_id" j) ~default:J.Null) with J.String s -> s | _ -> "");
-    turn_id = (match (Option.value (J.find "turn_id" j) ~default:J.Null) with J.String s -> s | _ -> "");
-    started_at_ms = (match J.as_int64 (Option.value (J.find "started_at_ms" j) ~default:J.Null) with Some i -> i | None -> 0L);
+    call_id = (match (Option.value (J.find "callId" j) ~default:J.Null) with J.String s -> s | _ -> "");
+    turn_id = (match (Option.value (J.find "turnId" j) ~default:J.Null) with J.String s -> s | _ -> "");
+    started_at_ms = (match J.as_int64 (Option.value (J.find "startedAtMs" j) ~default:J.Null) with Some i -> i | None -> 0L);
     namespace = (match J.find "namespace" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
     tool = (match (Option.value (J.find "tool" j) ~default:J.Null) with J.String s -> s | _ -> "");
     arguments = (Option.value (J.find "arguments" j) ~default:J.Null);
-    extra = extra_fields j [ "call_id"; "turn_id"; "started_at_ms"; "namespace"; "tool"; "arguments" ];
+    extra = extra_fields j [ "callId"; "turnId"; "startedAtMs"; "namespace"; "tool"; "arguments" ];
   }
 
 (* DynamicToolCallResponseEvent (protocol/src/protocol.rs) *)
@@ -2377,10 +2508,10 @@ type dynamic_tool_call_response_event = {
   namespace : string option;
   tool : string;
   arguments : J.t;
-  content_items : J.t list;
+  content_items : P.dynamic_tool_call_output_content_item list;
   success : bool;
   error : string option;
-  duration : J.t;
+  duration : P.duration;
   extra : (string * J.t) list;
 }
 let dynamic_tool_call_response_event_fields (e : dynamic_tool_call_response_event) =
@@ -2391,10 +2522,10 @@ let dynamic_tool_call_response_event_fields (e : dynamic_tool_call_response_even
     ("namespace", J.opt (fun v -> J.String v) e.namespace);
     ("tool", J.some (J.String e.tool));
     ("arguments", J.some (e.arguments));
-    ("content_items", J.some (J.Array (List.map (fun v -> v) e.content_items)));
+    ("content_items", J.some (J.Array (List.map P.dynamic_tool_call_output_content_item_to_json e.content_items)));
     ("success", J.some (J.Bool e.success));
     ("error", J.opt (fun v -> J.String v) e.error);
-    ("duration", J.some (e.duration));
+    ("duration", J.some (P.duration_to_json e.duration));
   ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra
 let dynamic_tool_call_response_event_of_json j : dynamic_tool_call_response_event =
   {
@@ -2404,10 +2535,10 @@ let dynamic_tool_call_response_event_of_json j : dynamic_tool_call_response_even
     namespace = (match J.find "namespace" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
     tool = (match (Option.value (J.find "tool" j) ~default:J.Null) with J.String s -> s | _ -> "");
     arguments = (Option.value (J.find "arguments" j) ~default:J.Null);
-    content_items = List.map (fun v -> v) (J.array_or j "content_items");
+    content_items = P.list_map P.dynamic_tool_call_output_content_item_of_json j "content_items";
     success = (match (Option.value (J.find "success" j) ~default:J.Null) with J.Bool b -> b | _ -> false);
     error = (match J.find "error" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
-    duration = (Option.value (J.find "duration" j) ~default:J.Null);
+    duration = typed_or P.duration_of_json j "duration" P.duration_zero;
     extra = extra_fields j [ "call_id"; "turn_id"; "completed_at_ms"; "namespace"; "tool"; "arguments"; "content_items"; "success"; "error"; "duration" ];
   }
 
@@ -2416,8 +2547,8 @@ type elicitation_request_event = {
   turn_id : string option;
   server_name : string;
   environment_id : string option;
-  id : string;
-  request : J.t;
+  id : P.request_id;
+  request : P.elicitation_request;
   extra : (string * J.t) list;
 }
 let elicitation_request_event_fields (e : elicitation_request_event) =
@@ -2425,41 +2556,41 @@ let elicitation_request_event_fields (e : elicitation_request_event) =
     ("turn_id", J.opt (fun v -> J.String v) e.turn_id);
     ("server_name", J.some (J.String e.server_name));
     ("environment_id", J.opt (fun v -> J.String v) e.environment_id);
-    ("id", J.some (J.String e.id));
-    ("request", J.some (e.request));
+    ("id", J.some (P.request_id_to_json e.id));
+    ("request", J.some (P.elicitation_request_to_json e.request));
   ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra
 let elicitation_request_event_of_json j : elicitation_request_event =
   {
     turn_id = (match J.find "turn_id" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
     server_name = (match (Option.value (J.find "server_name" j) ~default:J.Null) with J.String s -> s | _ -> "");
     environment_id = (match J.find "environment_id" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
-    id = (match (Option.value (J.find "id" j) ~default:J.Null) with J.String s -> s | _ -> "");
-    request = (Option.value (J.find "request" j) ~default:J.Null);
+    id = typed_or P.request_id_of_json j "id" (P.Request_id_string "");
+    request = typed_or P.elicitation_request_of_json j "request" (P.Elicit_form { meta = None; message = ""; requested_schema = J.Null });
     extra = extra_fields j [ "turn_id"; "server_name"; "environment_id"; "id"; "request" ];
   }
 
 (* ElicitationAbandonedEvent (protocol/src/approvals.rs) *)
 type elicitation_abandoned_event = {
   server_name : string;
-  id : string;
+  id : P.request_id;
   extra : (string * J.t) list;
 }
 let elicitation_abandoned_event_fields (e : elicitation_abandoned_event) =
   [
     ("server_name", J.some (J.String e.server_name));
-    ("id", J.some (J.String e.id));
+    ("id", J.some (P.request_id_to_json e.id));
   ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra
 let elicitation_abandoned_event_of_json j : elicitation_abandoned_event =
   {
     server_name = (match (Option.value (J.find "server_name" j) ~default:J.Null) with J.String s -> s | _ -> "");
-    id = (match (Option.value (J.find "id" j) ~default:J.Null) with J.String s -> s | _ -> "");
+    id = typed_or P.request_id_of_json j "id" (P.Request_id_string "");
     extra = extra_fields j [ "server_name"; "id" ];
   }
 
 (* GuardianAssessmentEvent (protocol/src/approvals.rs) *)
 type guardian_assessment_event = {
-  review_reason : J.t option;
-  model_context : J.t option;
+  review_reason : P.guardian_review_reason option;
+  model_context : Items.model_invocation_context option; (* serde(skip) *)
   id : string;
   target_item_id : string option;
   plugin_id : string option;
@@ -2467,17 +2598,17 @@ type guardian_assessment_event = {
   turn_id : string;
   started_at_ms : int64;
   completed_at_ms : int64 option;
-  status : J.t;
-  risk_level : J.t option;
-  user_authorization : J.t option;
+  status : P.guardian_assessment_status;
+  risk_level : P.guardian_risk_level option;
+  user_authorization : P.guardian_user_authorization option;
   rationale : string option;
-  decision_source : J.t option;
-  action : J.t;
+  decision_source : P.guardian_assessment_decision_source option;
+  action : P.guardian_assessment_action;
   extra : (string * J.t) list;
 }
 let guardian_assessment_event_fields (e : guardian_assessment_event) =
   [
-    ("review_reason", J.opt (fun v -> v) e.review_reason);
+    ("review_reason", J.opt (fun r -> J.String (P.guardian_review_reason_to_string r)) e.review_reason);
     ("id", J.some (J.String e.id));
     ("target_item_id", J.opt (fun v -> J.String v) e.target_item_id);
     ("plugin_id", J.opt (fun v -> J.String v) e.plugin_id);
@@ -2485,17 +2616,17 @@ let guardian_assessment_event_fields (e : guardian_assessment_event) =
     ("turn_id", J.some (J.String e.turn_id));
     ("started_at_ms", J.some (J.int64 e.started_at_ms));
     ("completed_at_ms", J.opt (fun v -> J.int64 v) e.completed_at_ms);
-    ("status", J.some (e.status));
-    ("risk_level", J.opt (fun v -> v) e.risk_level);
-    ("user_authorization", J.opt (fun v -> v) e.user_authorization);
+    ("status", J.some (J.String (P.guardian_assessment_status_to_string e.status)));
+    ("risk_level", J.opt (fun r -> J.String (P.guardian_risk_level_to_string r)) e.risk_level);
+    ("user_authorization", J.opt (fun r -> J.String (P.guardian_user_authorization_to_string r)) e.user_authorization);
     ("rationale", J.opt (fun v -> J.String v) e.rationale);
-    ("decision_source", J.opt (fun v -> v) e.decision_source);
-    ("action", J.some (e.action));
+    ("decision_source", J.opt (fun r -> J.String (P.guardian_assessment_decision_source_to_string r)) e.decision_source);
+    ("action", J.some (P.guardian_assessment_action_to_json e.action));
   ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra
 let guardian_assessment_event_of_json j : guardian_assessment_event =
   {
-    review_reason = (match J.find "review_reason" j with None | Some J.Null -> None | Some v -> Some (v));
-    model_context = (match J.find "model_context" j with None | Some J.Null -> None | Some v -> Some (v));
+    review_reason = Option.map P.guardian_review_reason_of_string (J.opt_string j "review_reason");
+    model_context = None;
     id = (match (Option.value (J.find "id" j) ~default:J.Null) with J.String s -> s | _ -> "");
     target_item_id = (match J.find "target_item_id" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
     plugin_id = (match J.find "plugin_id" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
@@ -2503,13 +2634,13 @@ let guardian_assessment_event_of_json j : guardian_assessment_event =
     turn_id = (match (Option.value (J.find "turn_id" j) ~default:J.Null) with J.String s -> s | _ -> "");
     started_at_ms = (match J.as_int64 (Option.value (J.find "started_at_ms" j) ~default:J.Null) with Some i -> i | None -> 0L);
     completed_at_ms = (match J.find "completed_at_ms" j with None | Some J.Null -> None | Some v -> Some ((match J.as_int64 v with Some i -> i | None -> 0L)));
-    status = (Option.value (J.find "status" j) ~default:J.Null);
-    risk_level = (match J.find "risk_level" j with None | Some J.Null -> None | Some v -> Some (v));
-    user_authorization = (match J.find "user_authorization" j with None | Some J.Null -> None | Some v -> Some (v));
+    status = enum_or P.guardian_assessment_status_of_string j "status" P.Guardian_in_progress;
+    risk_level = Option.bind (J.opt_string j "risk_level") P.guardian_risk_level_of_string;
+    user_authorization = Option.bind (J.opt_string j "user_authorization") P.guardian_user_authorization_of_string;
     rationale = (match J.find "rationale" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
-    decision_source = (match J.find "decision_source" j with None | Some J.Null -> None | Some v -> Some (v));
-    action = (Option.value (J.find "action" j) ~default:J.Null);
-    extra = extra_fields j [ "review_reason"; "model_context"; "id"; "target_item_id"; "plugin_id"; "script_path"; "turn_id"; "started_at_ms"; "completed_at_ms"; "status"; "risk_level"; "user_authorization"; "rationale"; "decision_source"; "action" ];
+    decision_source = Option.bind (J.opt_string j "decision_source") P.guardian_assessment_decision_source_of_string;
+    action = typed_or P.guardian_assessment_action_of_json j "action" (P.Guardian_command { source = P.Guardian_shell; command = ""; cwd = "" });
+    extra = extra_fields j [ "review_reason"; "id"; "target_item_id"; "plugin_id"; "script_path"; "turn_id"; "started_at_ms"; "completed_at_ms"; "status"; "risk_level"; "user_authorization"; "rationale"; "decision_source"; "action" ];
   }
 
 (* DeprecationNoticeEvent (protocol/src/protocol.rs) *)
@@ -2533,105 +2664,105 @@ let deprecation_notice_event_of_json j : deprecation_notice_event =
 (* StreamErrorEvent (protocol/src/protocol.rs) *)
 type stream_error_event = {
   message : string;
-  codex_error_info : J.t option;
+  codex_error_info : P.codex_error_info option;
   additional_details : string option;
   extra : (string * J.t) list;
 }
 let stream_error_event_fields (e : stream_error_event) =
   [
     ("message", J.some (J.String e.message));
-    ("codex_error_info", J.opt (fun v -> v) e.codex_error_info);
+    ("codex_error_info", J.some (opt_or_null P.codex_error_info_to_json e.codex_error_info));
     ("additional_details", J.opt (fun v -> J.String v) e.additional_details);
   ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra
 let stream_error_event_of_json j : stream_error_event =
   {
     message = (match (Option.value (J.find "message" j) ~default:J.Null) with J.String s -> s | _ -> "");
-    codex_error_info = (match J.find "codex_error_info" j with None | Some J.Null -> None | Some v -> Some (v));
+    codex_error_info = P.opt_map P.codex_error_info_of_json j "codex_error_info";
     additional_details = (match J.find "additional_details" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
     extra = extra_fields j [ "message"; "codex_error_info"; "additional_details" ];
   }
 
 (* PatchApplyBeginEvent (protocol/src/protocol.rs) *)
 type patch_apply_begin_event = {
-  environment_cwd : string option;
+  environment_cwd : P.registered_path option;
   call_id : string;
   turn_id : string;
   auto_approved : bool;
-  changes : J.t;
+  changes : P.file_changes;
   extra : (string * J.t) list;
 }
 let patch_apply_begin_event_fields (e : patch_apply_begin_event) =
   [
-    ("environment_cwd", J.opt (fun v -> J.String v) e.environment_cwd);
+    ("environment_cwd", J.opt P.registered_path_to_json e.environment_cwd);
     ("call_id", J.some (J.String e.call_id));
     ("turn_id", J.some (J.String e.turn_id));
     ("auto_approved", J.some (J.Bool e.auto_approved));
-    ("changes", J.some (e.changes));
+    ("changes", J.some (P.file_changes_to_json e.changes));
   ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra
 let patch_apply_begin_event_of_json j : patch_apply_begin_event =
   {
-    environment_cwd = (match J.find "environment_cwd" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
+    environment_cwd = P.opt_map P.registered_path_of_json j "environment_cwd";
     call_id = (match (Option.value (J.find "call_id" j) ~default:J.Null) with J.String s -> s | _ -> "");
     turn_id = (match (Option.value (J.find "turn_id" j) ~default:J.Null) with J.String s -> s | _ -> "");
     auto_approved = (match (Option.value (J.find "auto_approved" j) ~default:J.Null) with J.Bool b -> b | _ -> false);
-    changes = (Option.value (J.find "changes" j) ~default:J.Null);
+    changes = P.file_changes_of_json (Option.value (J.find "changes" j) ~default:(J.Object []));
     extra = extra_fields j [ "environment_cwd"; "call_id"; "turn_id"; "auto_approved"; "changes" ];
   }
 
 (* PatchApplyUpdatedEvent (protocol/src/protocol.rs) *)
 type patch_apply_updated_event = {
-  environment_cwd : string option;
+  environment_cwd : P.registered_path option;
   call_id : string;
-  changes : J.t;
+  changes : P.file_changes;
   extra : (string * J.t) list;
 }
 let patch_apply_updated_event_fields (e : patch_apply_updated_event) =
   [
-    ("environment_cwd", J.opt (fun v -> J.String v) e.environment_cwd);
+    ("environment_cwd", J.opt P.registered_path_to_json e.environment_cwd);
     ("call_id", J.some (J.String e.call_id));
-    ("changes", J.some (e.changes));
+    ("changes", J.some (P.file_changes_to_json e.changes));
   ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra
 let patch_apply_updated_event_of_json j : patch_apply_updated_event =
   {
-    environment_cwd = (match J.find "environment_cwd" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
+    environment_cwd = P.opt_map P.registered_path_of_json j "environment_cwd";
     call_id = (match (Option.value (J.find "call_id" j) ~default:J.Null) with J.String s -> s | _ -> "");
-    changes = (Option.value (J.find "changes" j) ~default:J.Null);
+    changes = P.file_changes_of_json (Option.value (J.find "changes" j) ~default:(J.Object []));
     extra = extra_fields j [ "environment_cwd"; "call_id"; "changes" ];
   }
 
 (* PatchApplyEndEvent (protocol/src/protocol.rs) *)
 type patch_apply_end_event = {
-  environment_cwd : string option;
+  environment_cwd : P.registered_path option;
   call_id : string;
   turn_id : string;
   stdout : string;
   stderr : string;
   success : bool;
-  changes : J.t;
-  status : J.t;
+  changes : P.file_changes;
+  status : P.patch_apply_status;
   extra : (string * J.t) list;
 }
 let patch_apply_end_event_fields (e : patch_apply_end_event) =
   [
-    ("environment_cwd", J.opt (fun v -> J.String v) e.environment_cwd);
+    ("environment_cwd", J.opt P.registered_path_to_json e.environment_cwd);
     ("call_id", J.some (J.String e.call_id));
     ("turn_id", J.some (J.String e.turn_id));
     ("stdout", J.some (J.String e.stdout));
     ("stderr", J.some (J.String e.stderr));
     ("success", J.some (J.Bool e.success));
-    ("changes", J.some (e.changes));
-    ("status", J.some (e.status));
+    ("changes", J.some (P.file_changes_to_json e.changes));
+    ("status", J.some (J.String (P.patch_apply_status_to_string e.status)));
   ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra
 let patch_apply_end_event_of_json j : patch_apply_end_event =
   {
-    environment_cwd = (match J.find "environment_cwd" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
+    environment_cwd = P.opt_map P.registered_path_of_json j "environment_cwd";
     call_id = (match (Option.value (J.find "call_id" j) ~default:J.Null) with J.String s -> s | _ -> "");
     turn_id = (match (Option.value (J.find "turn_id" j) ~default:J.Null) with J.String s -> s | _ -> "");
     stdout = (match (Option.value (J.find "stdout" j) ~default:J.Null) with J.String s -> s | _ -> "");
     stderr = (match (Option.value (J.find "stderr" j) ~default:J.Null) with J.String s -> s | _ -> "");
     success = (match (Option.value (J.find "success" j) ~default:J.Null) with J.Bool b -> b | _ -> false);
-    changes = (Option.value (J.find "changes" j) ~default:J.Null);
-    status = (Option.value (J.find "status" j) ~default:J.Null);
+    changes = P.file_changes_of_json (Option.value (J.find "changes" j) ~default:(J.Object []));
+    status = enum_or P.patch_apply_status_of_string j "status" P.Patch_completed;
     extra = extra_fields j [ "environment_cwd"; "call_id"; "turn_id"; "stdout"; "stderr"; "success"; "changes"; "status" ];
   }
 
@@ -2652,22 +2783,22 @@ let turn_diff_event_of_json j : turn_diff_event =
 
 (* RealtimeConversationListVoicesResponseEvent (protocol/src/protocol.rs) *)
 type realtime_conversation_list_voices_response_event = {
-  voices : J.t;
+  voices : P.realtime_voices_list;
   extra : (string * J.t) list;
 }
 let realtime_conversation_list_voices_response_event_fields (e : realtime_conversation_list_voices_response_event) =
   [
-    ("voices", J.some (e.voices));
+    ("voices", J.some (P.realtime_voices_list_to_json e.voices));
   ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra
 let realtime_conversation_list_voices_response_event_of_json j : realtime_conversation_list_voices_response_event =
   {
-    voices = (Option.value (J.find "voices" j) ~default:J.Null);
+    voices = typed_or P.realtime_voices_list_of_json j "voices" P.realtime_voices_list_builtin;
     extra = extra_fields j [ "voices" ];
   }
 
 (* EnteredReviewModeEvent (protocol/src/protocol.rs) *)
 type entered_review_mode_event = {
-  target : J.t;
+  target : P.review_target;
   user_facing_hint : string option;
   turn_id : string option;
   item_id : string option;
@@ -2675,14 +2806,14 @@ type entered_review_mode_event = {
 }
 let entered_review_mode_event_fields (e : entered_review_mode_event) =
   [
-    ("target", J.some (e.target));
+    ("target", J.some (P.review_target_to_json e.target));
     ("user_facing_hint", J.opt (fun v -> J.String v) e.user_facing_hint);
     ("turn_id", J.opt (fun v -> J.String v) e.turn_id);
     ("item_id", J.opt (fun v -> J.String v) e.item_id);
   ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra
 let entered_review_mode_event_of_json j : entered_review_mode_event =
   {
-    target = (Option.value (J.find "target" j) ~default:J.Null);
+    target = typed_or P.review_target_of_json j "target" P.Review_uncommitted_changes;
     user_facing_hint = (match J.find "user_facing_hint" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
     turn_id = (match J.find "turn_id" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
     item_id = (match J.find "item_id" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
@@ -2693,77 +2824,141 @@ let entered_review_mode_event_of_json j : entered_review_mode_event =
 type exited_review_mode_event = {
   turn_id : string option;
   item_id : string option;
-  review_output : J.t option;
+  review_output : P.review_output_event option;
   extra : (string * J.t) list;
 }
 let exited_review_mode_event_fields (e : exited_review_mode_event) =
   [
     ("turn_id", J.opt (fun v -> J.String v) e.turn_id);
     ("item_id", J.opt (fun v -> J.String v) e.item_id);
-    ("review_output", J.opt (fun v -> v) e.review_output);
+    ("review_output", J.some (opt_or_null P.review_output_event_to_json e.review_output));
   ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra
 let exited_review_mode_event_of_json j : exited_review_mode_event =
   {
     turn_id = (match J.find "turn_id" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
     item_id = (match J.find "item_id" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
-    review_output = (match J.find "review_output" j with None | Some J.Null -> None | Some v -> Some (v));
+    review_output = P.opt_map P.review_output_event_of_json j "review_output";
     extra = extra_fields j [ "turn_id"; "item_id"; "review_output" ];
   }
 
 (* RawResponseItemEvent (protocol/src/protocol.rs) *)
 type raw_response_item_event = {
-  item : J.t;
+  item : Models.response_item;
   extra : (string * J.t) list;
 }
 let raw_response_item_event_fields (e : raw_response_item_event) =
   [
-    ("item", J.some (e.item));
+    ("item", J.some (Models.response_item_to_json e.item));
   ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra
 let raw_response_item_event_of_json j : raw_response_item_event =
   {
-    item = (Option.value (J.find "item" j) ~default:J.Null);
+    item = typed_or Models.response_item_of_json j "item" (Models.Other_item J.Null);
     extra = extra_fields j [ "item" ];
   }
 
 (* RawResponseCompletedEvent (protocol/src/protocol.rs) *)
 type raw_response_completed_event = {
   response_id : string;
-  guardian : J.t option;
-  token_usage : J.t option;
-  usage_metadata : J.t option;
+  guardian : P.guardian_response_attribution option;
+  token_usage : token_usage option;
+  usage_metadata : P.response_usage_metadata option;
   extra : (string * J.t) list;
 }
 let raw_response_completed_event_fields (e : raw_response_completed_event) =
   [
     ("response_id", J.some (J.String e.response_id));
-    ("guardian", J.opt (fun v -> v) e.guardian);
-    ("token_usage", J.opt (fun v -> v) e.token_usage);
-    ("usage_metadata", J.opt (fun v -> v) e.usage_metadata);
+    ("guardian", J.opt P.guardian_response_attribution_to_json e.guardian);
+    ("token_usage", J.some (opt_or_null token_usage_to_json e.token_usage));
+    ("usage_metadata", J.some (opt_or_null P.response_usage_metadata_to_json e.usage_metadata));
   ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra
 let raw_response_completed_event_of_json j : raw_response_completed_event =
   {
     response_id = (match (Option.value (J.find "response_id" j) ~default:J.Null) with J.String s -> s | _ -> "");
-    guardian = (match J.find "guardian" j with None | Some J.Null -> None | Some v -> Some (v));
-    token_usage = (match J.find "token_usage" j with None | Some J.Null -> None | Some v -> Some (v));
-    usage_metadata = (match J.find "usage_metadata" j with None | Some J.Null -> None | Some v -> Some (v));
+    guardian = P.opt_map P.guardian_response_attribution_of_json j "guardian";
+    token_usage = (match J.find "token_usage" j with Some (J.Object _ as v) -> Some (token_usage_of_json v) | _ -> None);
+    usage_metadata = P.opt_map P.response_usage_metadata_of_json j "usage_metadata";
     extra = extra_fields j [ "response_id"; "guardian"; "token_usage"; "usage_metadata" ];
   }
+
+(* PrivateSessionEventPayload (protocol.rs): in-process only upstream
+   (serde(skip) on the EventMsg variant); externally-tagged shape is
+   our lossless convention for the typed payload. *)
+type private_session_event_payload =
+  | Private_recorded_item of raw_response_item_event
+  | Private_turn_aborted of turn_aborted_event
+
+let turn_aborted_event_fields e =
+  [
+    opt_str "root_turn_id" e.root_turn_id;
+    ("turn_id", J.some (opt_or_null (fun s -> J.String s) e.turn_id));
+    opt_str "client_turn_id" e.client_turn_id;
+    ("reason", J.some (J.String (turn_abort_reason_to_string e.reason)));
+    ("error", J.opt error_event_to_json e.error);
+    opt_i64 "started_at" e.started_at;
+    opt_i64 "completed_at" e.completed_at;
+    opt_i64 "duration_ms" e.duration_ms;
+  ]
+
+let turn_aborted_event_of_json j =
+  {
+    root_turn_id = J.opt_string j "root_turn_id";
+    turn_id = J.opt_string j "turn_id";
+    client_turn_id = J.opt_string j "client_turn_id";
+    reason =
+      (match J.opt_string j "reason" with
+       | Some "replaced" -> Abort_replaced
+       | Some "review_ended" -> Abort_review_ended
+       | Some "budget_limited" -> Abort_budget_limited
+       | _ -> Abort_interrupted);
+    error =
+      (match J.find "error" j with
+       | Some (J.Object _ as e) -> Some (error_event_of_json e)
+       | _ -> None);
+    started_at = J.opt_int64 j "started_at";
+    completed_at = J.opt_int64 j "completed_at";
+    duration_ms = J.opt_int64 j "duration_ms";
+  }
+
+let private_session_event_payload_to_json = function
+  | Private_recorded_item e ->
+      J.obj
+        [ ("RecordedItem", J.some (J.obj (raw_response_item_event_fields e))) ]
+  | Private_turn_aborted e ->
+      J.obj [ ("TurnAborted", J.some (J.obj (turn_aborted_event_fields e))) ]
+
+let private_session_event_payload_of_json = function
+  | J.Object [ ("RecordedItem", body) ] ->
+      Private_recorded_item (raw_response_item_event_of_json body)
+  | J.Object [ ("TurnAborted", body) ] ->
+      Private_turn_aborted (turn_aborted_event_of_json body)
+  | _ ->
+      Private_turn_aborted
+        {
+          root_turn_id = None;
+          turn_id = None;
+          client_turn_id = None;
+          reason = Abort_interrupted;
+          error = None;
+          started_at = None;
+          completed_at = None;
+          duration_ms = None;
+        }
 
 (* PrivateSessionEvent (protocol/src/protocol.rs) *)
 type private_session_event = {
   thread_id : string;
-  event : J.t;
+  event : private_session_event_payload;
   extra : (string * J.t) list;
 }
 let private_session_event_fields (e : private_session_event) =
   [
     ("thread_id", J.some (J.String e.thread_id));
-    ("event", J.some (e.event));
+    ("event", J.some (private_session_event_payload_to_json e.event));
   ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra
 let private_session_event_of_json j : private_session_event =
   {
     thread_id = (match (Option.value (J.find "thread_id" j) ~default:J.Null) with J.String s -> s | _ -> "");
-    event = (Option.value (J.find "event" j) ~default:J.Null);
+    event = private_session_event_payload_of_json (Option.value (J.find "event" j) ~default:J.Null);
     extra = extra_fields j [ "thread_id"; "event" ];
   }
 
@@ -2771,7 +2966,7 @@ let private_session_event_of_json j : private_session_event =
 type item_started_event = {
   thread_id : string;
   turn_id : string;
-  item : J.t;
+  item : Items.turn_item;
   started_at_ms : int64;
   extra : (string * J.t) list;
 }
@@ -2779,14 +2974,14 @@ let item_started_event_fields (e : item_started_event) =
   [
     ("thread_id", J.some (J.String e.thread_id));
     ("turn_id", J.some (J.String e.turn_id));
-    ("item", J.some (e.item));
+    ("item", J.some (Items.turn_item_to_json e.item));
     ("started_at_ms", J.some (J.int64 e.started_at_ms));
   ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra
 let item_started_event_of_json j : item_started_event =
   {
     thread_id = (match (Option.value (J.find "thread_id" j) ~default:J.Null) with J.String s -> s | _ -> "");
     turn_id = (match (Option.value (J.find "turn_id" j) ~default:J.Null) with J.String s -> s | _ -> "");
-    item = (Option.value (J.find "item" j) ~default:J.Null);
+    item = typed_or Items.turn_item_of_json j "item" (Items.Item_context_compaction { Items.cci_id = "" });
     started_at_ms = (match J.as_int64 (Option.value (J.find "started_at_ms" j) ~default:J.Null) with Some i -> i | None -> 0L);
     extra = extra_fields j [ "thread_id"; "turn_id"; "item"; "started_at_ms" ];
   }
@@ -2795,7 +2990,7 @@ let item_started_event_of_json j : item_started_event =
 type item_completed_event = {
   thread_id : string;
   turn_id : string;
-  item : J.t;
+  item : Items.turn_item;
   content_token_count : int64 option;
   started_at_ms : int64 option;
   completed_at_ms : int64;
@@ -2805,7 +3000,7 @@ let item_completed_event_fields (e : item_completed_event) =
   [
     ("thread_id", J.some (J.String e.thread_id));
     ("turn_id", J.some (J.String e.turn_id));
-    ("item", J.some (e.item));
+    ("item", J.some (Items.turn_item_to_json e.item));
     ("content_token_count", J.opt (fun v -> J.int64 v) e.content_token_count);
     ("started_at_ms", J.opt (fun v -> J.int64 v) e.started_at_ms);
     ("completed_at_ms", J.some (J.int64 e.completed_at_ms));
@@ -2814,7 +3009,7 @@ let item_completed_event_of_json j : item_completed_event =
   {
     thread_id = (match (Option.value (J.find "thread_id" j) ~default:J.Null) with J.String s -> s | _ -> "");
     turn_id = (match (Option.value (J.find "turn_id" j) ~default:J.Null) with J.String s -> s | _ -> "");
-    item = (Option.value (J.find "item" j) ~default:J.Null);
+    item = typed_or Items.turn_item_of_json j "item" (Items.Item_context_compaction { Items.cci_id = "" });
     content_token_count = (match J.find "content_token_count" j with None | Some J.Null -> None | Some v -> Some ((match J.as_int64 v with Some i -> i | None -> 0L)));
     started_at_ms = (match J.find "started_at_ms" j with None | Some J.Null -> None | Some v -> Some ((match J.as_int64 v with Some i -> i | None -> 0L)));
     completed_at_ms = (match J.as_int64 (Option.value (J.find "completed_at_ms" j) ~default:J.Null) with Some i -> i | None -> 0L);
@@ -2824,36 +3019,36 @@ let item_completed_event_of_json j : item_completed_event =
 (* HookStartedEvent (protocol/src/protocol.rs) *)
 type hook_started_event = {
   turn_id : string option;
-  run : J.t;
+  run : P.hook_run_summary;
   extra : (string * J.t) list;
 }
 let hook_started_event_fields (e : hook_started_event) =
   [
     ("turn_id", J.opt (fun v -> J.String v) e.turn_id);
-    ("run", J.some (e.run));
+    ("run", J.some (P.hook_run_summary_to_json e.run));
   ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra
 let hook_started_event_of_json j : hook_started_event =
   {
     turn_id = (match J.find "turn_id" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
-    run = (Option.value (J.find "run" j) ~default:J.Null);
+    run = typed_or P.hook_run_summary_of_json j "run" (match P.hook_run_summary_of_json (J.Object []) with Ok r -> r | Error _ -> assert false);
     extra = extra_fields j [ "turn_id"; "run" ];
   }
 
 (* HookCompletedEvent (protocol/src/protocol.rs) *)
 type hook_completed_event = {
   turn_id : string option;
-  run : J.t;
+  run : P.hook_run_summary;
   extra : (string * J.t) list;
 }
 let hook_completed_event_fields (e : hook_completed_event) =
   [
     ("turn_id", J.opt (fun v -> J.String v) e.turn_id);
-    ("run", J.some (e.run));
+    ("run", J.some (P.hook_run_summary_to_json e.run));
   ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra
 let hook_completed_event_of_json j : hook_completed_event =
   {
     turn_id = (match J.find "turn_id" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
-    run = (Option.value (J.find "run" j) ~default:J.Null);
+    run = typed_or P.hook_run_summary_of_json j "run" (match P.hook_run_summary_of_json (J.Object []) with Ok r -> r | Error _ -> assert false);
     extra = extra_fields j [ "turn_id"; "run" ];
   }
 
@@ -2863,7 +3058,7 @@ type agent_message_content_delta_event = {
   turn_id : string;
   item_id : string;
   delta : string;
-  content_format : J.t option;
+  content_format : Items.agent_message_format option; (* serde(skip) *)
   extra : (string * J.t) list;
 }
 let agent_message_content_delta_event_fields (e : agent_message_content_delta_event) =
@@ -2879,8 +3074,8 @@ let agent_message_content_delta_event_of_json j : agent_message_content_delta_ev
     turn_id = (match (Option.value (J.find "turn_id" j) ~default:J.Null) with J.String s -> s | _ -> "");
     item_id = (match (Option.value (J.find "item_id" j) ~default:J.Null) with J.String s -> s | _ -> "");
     delta = (match (Option.value (J.find "delta" j) ~default:J.Null) with J.String s -> s | _ -> "");
-    content_format = (match J.find "content_format" j with None | Some J.Null -> None | Some v -> Some (v));
-    extra = extra_fields j [ "thread_id"; "turn_id"; "item_id"; "delta"; "content_format" ];
+    content_format = None;
+    extra = extra_fields j [ "thread_id"; "turn_id"; "item_id"; "delta" ];
   }
 
 (* PlanDeltaEvent (protocol/src/protocol.rs) *)
@@ -2968,7 +3163,7 @@ type collab_agent_spawn_begin_event = {
   sender_thread_id : string;
   prompt : string;
   model : string;
-  reasoning_effort : J.t;
+  reasoning_effort : Cfg.reasoning_effort;
   extra : (string * J.t) list;
 }
 let collab_agent_spawn_begin_event_fields (e : collab_agent_spawn_begin_event) =
@@ -2978,7 +3173,7 @@ let collab_agent_spawn_begin_event_fields (e : collab_agent_spawn_begin_event) =
     ("sender_thread_id", J.some (J.String e.sender_thread_id));
     ("prompt", J.some (J.String e.prompt));
     ("model", J.some (J.String e.model));
-    ("reasoning_effort", J.some (e.reasoning_effort));
+    ("reasoning_effort", J.some (Cfg.reasoning_effort_to_json e.reasoning_effort));
   ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra
 let collab_agent_spawn_begin_event_of_json j : collab_agent_spawn_begin_event =
   {
@@ -2987,7 +3182,7 @@ let collab_agent_spawn_begin_event_of_json j : collab_agent_spawn_begin_event =
     sender_thread_id = (match (Option.value (J.find "sender_thread_id" j) ~default:J.Null) with J.String s -> s | _ -> "");
     prompt = (match (Option.value (J.find "prompt" j) ~default:J.Null) with J.String s -> s | _ -> "");
     model = (match (Option.value (J.find "model" j) ~default:J.Null) with J.String s -> s | _ -> "");
-    reasoning_effort = (Option.value (J.find "reasoning_effort" j) ~default:J.Null);
+    reasoning_effort = typed_or Cfg.reasoning_effort_of_json j "reasoning_effort" Cfg.Effort_medium;
     extra = extra_fields j [ "call_id"; "started_at_ms"; "sender_thread_id"; "prompt"; "model"; "reasoning_effort" ];
   }
 
@@ -3001,8 +3196,8 @@ type collab_agent_spawn_end_event = {
   new_agent_role : string option;
   prompt : string;
   model : string;
-  reasoning_effort : J.t;
-  status : J.t;
+  reasoning_effort : Cfg.reasoning_effort;
+  status : P.agent_status;
   extra : (string * J.t) list;
 }
 let collab_agent_spawn_end_event_fields (e : collab_agent_spawn_end_event) =
@@ -3015,8 +3210,8 @@ let collab_agent_spawn_end_event_fields (e : collab_agent_spawn_end_event) =
     ("new_agent_role", J.opt (fun v -> J.String v) e.new_agent_role);
     ("prompt", J.some (J.String e.prompt));
     ("model", J.some (J.String e.model));
-    ("reasoning_effort", J.some (e.reasoning_effort));
-    ("status", J.some (e.status));
+    ("reasoning_effort", J.some (Cfg.reasoning_effort_to_json e.reasoning_effort));
+    ("status", J.some (P.agent_status_to_json e.status));
   ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra
 let collab_agent_spawn_end_event_of_json j : collab_agent_spawn_end_event =
   {
@@ -3028,8 +3223,8 @@ let collab_agent_spawn_end_event_of_json j : collab_agent_spawn_end_event =
     new_agent_role = (match J.find "new_agent_role" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
     prompt = (match (Option.value (J.find "prompt" j) ~default:J.Null) with J.String s -> s | _ -> "");
     model = (match (Option.value (J.find "model" j) ~default:J.Null) with J.String s -> s | _ -> "");
-    reasoning_effort = (Option.value (J.find "reasoning_effort" j) ~default:J.Null);
-    status = (Option.value (J.find "status" j) ~default:J.Null);
+    reasoning_effort = typed_or Cfg.reasoning_effort_of_json j "reasoning_effort" Cfg.Effort_medium;
+    status = typed_or P.agent_status_of_json j "status" P.Agent_pending_init;
     extra = extra_fields j [ "call_id"; "completed_at_ms"; "sender_thread_id"; "new_thread_id"; "new_agent_nickname"; "new_agent_role"; "prompt"; "model"; "reasoning_effort"; "status" ];
   }
 
@@ -3069,7 +3264,7 @@ type collab_agent_interaction_end_event = {
   receiver_agent_nickname : string option;
   receiver_agent_role : string option;
   prompt : string;
-  status : J.t;
+  status : P.agent_status;
   extra : (string * J.t) list;
 }
 let collab_agent_interaction_end_event_fields (e : collab_agent_interaction_end_event) =
@@ -3081,7 +3276,7 @@ let collab_agent_interaction_end_event_fields (e : collab_agent_interaction_end_
     ("receiver_agent_nickname", J.opt (fun v -> J.String v) e.receiver_agent_nickname);
     ("receiver_agent_role", J.opt (fun v -> J.String v) e.receiver_agent_role);
     ("prompt", J.some (J.String e.prompt));
-    ("status", J.some (e.status));
+    ("status", J.some (P.agent_status_to_json e.status));
   ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra
 let collab_agent_interaction_end_event_of_json j : collab_agent_interaction_end_event =
   {
@@ -3092,7 +3287,7 @@ let collab_agent_interaction_end_event_of_json j : collab_agent_interaction_end_
     receiver_agent_nickname = (match J.find "receiver_agent_nickname" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
     receiver_agent_role = (match J.find "receiver_agent_role" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
     prompt = (match (Option.value (J.find "prompt" j) ~default:J.Null) with J.String s -> s | _ -> "");
-    status = (Option.value (J.find "status" j) ~default:J.Null);
+    status = typed_or P.agent_status_of_json j "status" P.Agent_pending_init;
     extra = extra_fields j [ "call_id"; "completed_at_ms"; "sender_thread_id"; "receiver_thread_id"; "receiver_agent_nickname"; "receiver_agent_role"; "prompt"; "status" ];
   }
 
@@ -3101,7 +3296,7 @@ type collab_waiting_begin_event = {
   started_at_ms : int64;
   sender_thread_id : string;
   receiver_thread_ids : string list;
-  receiver_agents : J.t list;
+  receiver_agents : P.collab_agent_ref list;
   call_id : string;
   extra : (string * J.t) list;
 }
@@ -3110,7 +3305,7 @@ let collab_waiting_begin_event_fields (e : collab_waiting_begin_event) =
     ("started_at_ms", J.some (J.int64 e.started_at_ms));
     ("sender_thread_id", J.some (J.String e.sender_thread_id));
     ("receiver_thread_ids", J.some (J.Array (List.map (fun v -> J.String v) e.receiver_thread_ids)));
-    ("receiver_agents", J.some (J.Array (List.map (fun v -> v) e.receiver_agents)));
+    ("receiver_agents", if e.receiver_agents = [] then None else Some (J.Array (List.map P.collab_agent_ref_to_json e.receiver_agents)));
     ("call_id", J.some (J.String e.call_id));
   ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra
 let collab_waiting_begin_event_of_json j : collab_waiting_begin_event =
@@ -3118,7 +3313,7 @@ let collab_waiting_begin_event_of_json j : collab_waiting_begin_event =
     started_at_ms = (match J.as_int64 (Option.value (J.find "started_at_ms" j) ~default:J.Null) with Some i -> i | None -> 0L);
     sender_thread_id = (match (Option.value (J.find "sender_thread_id" j) ~default:J.Null) with J.String s -> s | _ -> "");
     receiver_thread_ids = List.map (fun v -> (match v with J.String s -> s | _ -> "")) (J.array_or j "receiver_thread_ids");
-    receiver_agents = List.map (fun v -> v) (J.array_or j "receiver_agents");
+    receiver_agents = P.list_map P.collab_agent_ref_of_json j "receiver_agents";
     call_id = (match (Option.value (J.find "call_id" j) ~default:J.Null) with J.String s -> s | _ -> "");
     extra = extra_fields j [ "started_at_ms"; "sender_thread_id"; "receiver_thread_ids"; "receiver_agents"; "call_id" ];
   }
@@ -3128,8 +3323,8 @@ type collab_waiting_end_event = {
   sender_thread_id : string;
   call_id : string;
   completed_at_ms : int64;
-  agent_statuses : J.t list;
-  statuses : J.t;
+  agent_statuses : P.collab_agent_status_entry list;
+  statuses : P.agent_statuses;
   extra : (string * J.t) list;
 }
 let collab_waiting_end_event_fields (e : collab_waiting_end_event) =
@@ -3137,16 +3332,16 @@ let collab_waiting_end_event_fields (e : collab_waiting_end_event) =
     ("sender_thread_id", J.some (J.String e.sender_thread_id));
     ("call_id", J.some (J.String e.call_id));
     ("completed_at_ms", J.some (J.int64 e.completed_at_ms));
-    ("agent_statuses", J.some (J.Array (List.map (fun v -> v) e.agent_statuses)));
-    ("statuses", J.some (e.statuses));
+    ("agent_statuses", if e.agent_statuses = [] then None else Some (J.Array (List.map P.collab_agent_status_entry_to_json e.agent_statuses)));
+    ("statuses", J.some (P.agent_statuses_to_json e.statuses));
   ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra
 let collab_waiting_end_event_of_json j : collab_waiting_end_event =
   {
     sender_thread_id = (match (Option.value (J.find "sender_thread_id" j) ~default:J.Null) with J.String s -> s | _ -> "");
     call_id = (match (Option.value (J.find "call_id" j) ~default:J.Null) with J.String s -> s | _ -> "");
     completed_at_ms = (match J.as_int64 (Option.value (J.find "completed_at_ms" j) ~default:J.Null) with Some i -> i | None -> 0L);
-    agent_statuses = List.map (fun v -> v) (J.array_or j "agent_statuses");
-    statuses = (Option.value (J.find "statuses" j) ~default:J.Null);
+    agent_statuses = P.list_map P.collab_agent_status_entry_of_json j "agent_statuses";
+    statuses = P.agent_statuses_of_json (Option.value (J.find "statuses" j) ~default:(J.Object []));
     extra = extra_fields j [ "sender_thread_id"; "call_id"; "completed_at_ms"; "agent_statuses"; "statuses" ];
   }
 
@@ -3182,7 +3377,7 @@ type collab_close_end_event = {
   receiver_thread_id : string;
   receiver_agent_nickname : string option;
   receiver_agent_role : string option;
-  status : J.t;
+  status : P.agent_status;
   extra : (string * J.t) list;
 }
 let collab_close_end_event_fields (e : collab_close_end_event) =
@@ -3193,7 +3388,7 @@ let collab_close_end_event_fields (e : collab_close_end_event) =
     ("receiver_thread_id", J.some (J.String e.receiver_thread_id));
     ("receiver_agent_nickname", J.opt (fun v -> J.String v) e.receiver_agent_nickname);
     ("receiver_agent_role", J.opt (fun v -> J.String v) e.receiver_agent_role);
-    ("status", J.some (e.status));
+    ("status", J.some (P.agent_status_to_json e.status));
   ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra
 let collab_close_end_event_of_json j : collab_close_end_event =
   {
@@ -3203,7 +3398,7 @@ let collab_close_end_event_of_json j : collab_close_end_event =
     receiver_thread_id = (match (Option.value (J.find "receiver_thread_id" j) ~default:J.Null) with J.String s -> s | _ -> "");
     receiver_agent_nickname = (match J.find "receiver_agent_nickname" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
     receiver_agent_role = (match J.find "receiver_agent_role" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
-    status = (Option.value (J.find "status" j) ~default:J.Null);
+    status = typed_or P.agent_status_of_json j "status" P.Agent_pending_init;
     extra = extra_fields j [ "call_id"; "completed_at_ms"; "sender_thread_id"; "receiver_thread_id"; "receiver_agent_nickname"; "receiver_agent_role"; "status" ];
   }
 
@@ -3245,7 +3440,7 @@ type collab_resume_end_event = {
   receiver_thread_id : string;
   receiver_agent_nickname : string option;
   receiver_agent_role : string option;
-  status : J.t;
+  status : P.agent_status;
   extra : (string * J.t) list;
 }
 let collab_resume_end_event_fields (e : collab_resume_end_event) =
@@ -3256,7 +3451,7 @@ let collab_resume_end_event_fields (e : collab_resume_end_event) =
     ("receiver_thread_id", J.some (J.String e.receiver_thread_id));
     ("receiver_agent_nickname", J.opt (fun v -> J.String v) e.receiver_agent_nickname);
     ("receiver_agent_role", J.opt (fun v -> J.String v) e.receiver_agent_role);
-    ("status", J.some (e.status));
+    ("status", J.some (P.agent_status_to_json e.status));
   ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra
 let collab_resume_end_event_of_json j : collab_resume_end_event =
   {
@@ -3266,40 +3461,40 @@ let collab_resume_end_event_of_json j : collab_resume_end_event =
     receiver_thread_id = (match (Option.value (J.find "receiver_thread_id" j) ~default:J.Null) with J.String s -> s | _ -> "");
     receiver_agent_nickname = (match J.find "receiver_agent_nickname" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
     receiver_agent_role = (match J.find "receiver_agent_role" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
-    status = (Option.value (J.find "status" j) ~default:J.Null);
+    status = typed_or P.agent_status_of_json j "status" P.Agent_pending_init;
     extra = extra_fields j [ "call_id"; "completed_at_ms"; "sender_thread_id"; "receiver_thread_id"; "receiver_agent_nickname"; "receiver_agent_role"; "status" ];
   }
 
 (* SubAgentActivityEvent (protocol/src/protocol.rs) *)
 type sub_agent_activity_event = {
   model : string option;
-  reasoning_effort : J.t option;
+  reasoning_effort : Cfg.reasoning_effort option;
   event_id : string;
   occurred_at_ms : int64;
   agent_thread_id : string;
   agent_path : string;
-  kind : J.t;
+  kind : P.sub_agent_activity_kind;
   extra : (string * J.t) list;
 }
 let sub_agent_activity_event_fields (e : sub_agent_activity_event) =
   [
     ("model", J.opt (fun v -> J.String v) e.model);
-    ("reasoning_effort", J.opt (fun v -> v) e.reasoning_effort);
+    ("reasoning_effort", J.some (opt_or_null Cfg.reasoning_effort_to_json e.reasoning_effort));
     ("event_id", J.some (J.String e.event_id));
     ("occurred_at_ms", J.some (J.int64 e.occurred_at_ms));
     ("agent_thread_id", J.some (J.String e.agent_thread_id));
     ("agent_path", J.some (J.String e.agent_path));
-    ("kind", J.some (e.kind));
+    ("kind", J.some (J.String (P.sub_agent_activity_kind_to_string e.kind)));
   ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra
 let sub_agent_activity_event_of_json j : sub_agent_activity_event =
   {
     model = (match J.find "model" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
-    reasoning_effort = (match J.find "reasoning_effort" j with None | Some J.Null -> None | Some v -> Some (v));
+    reasoning_effort = P.opt_map Cfg.reasoning_effort_of_json j "reasoning_effort";
     event_id = (match (Option.value (J.find "event_id" j) ~default:J.Null) with J.String s -> s | _ -> "");
     occurred_at_ms = (match J.as_int64 (Option.value (J.find "occurred_at_ms" j) ~default:J.Null) with Some i -> i | None -> 0L);
     agent_thread_id = (match (Option.value (J.find "agent_thread_id" j) ~default:J.Null) with J.String s -> s | _ -> "");
     agent_path = (match (Option.value (J.find "agent_path" j) ~default:J.Null) with J.String s -> s | _ -> "");
-    kind = (Option.value (J.find "kind" j) ~default:J.Null);
+    kind = enum_or P.sub_agent_activity_kind_of_string j "kind" P.Sub_agent_started;
     extra = extra_fields j [ "model"; "reasoning_effort"; "event_id"; "occurred_at_ms"; "agent_thread_id"; "agent_path"; "kind" ];
   }
 
@@ -3323,7 +3518,7 @@ type event_msg =
   | Session_configured_event of session_configured_event
   | Exec_approval_request_event of Approvals.exec_approval_request_event
   | Apply_patch_approval_request_event of Approvals.apply_patch_approval_request_event
-  | Plan_update_event of { explanation : string option; plan : J.t list }
+  | Plan_update_event of P.update_plan_args
   | Turn_aborted_event of turn_aborted_event
   | Shutdown_complete_event
   | Network_approval_resolved_event of { approval_id : string }
@@ -3406,7 +3601,8 @@ let event_msg_to_json = function
       with_type "error"
         [
           ("message", J.some (J.String e.message));
-          ("codex_error_info", J.some (opt_or_null (fun v -> v) e.codex_error_info));
+          ( "codex_error_info",
+            J.some (opt_or_null P.codex_error_info_to_json e.codex_error_info) );
         ]
   | Warning_event { message } ->
       with_type "warning" [ ("message", J.some (J.String message)) ]
@@ -3452,24 +3648,82 @@ let event_msg_to_json = function
   | Agent_message_event e ->
       with_type "agent_message"
         ([
+           ("moderation", J.opt Items.targeted_answer_moderation_to_json e.moderation);
            ("message", J.some (J.String e.message));
            ( "phase",
              J.some
                (opt_or_null
                   (fun p -> J.String (Models.message_phase_to_string p))
                   e.phase) );
-           ("memory_citation", J.some (opt_or_null (fun v -> v) e.memory_citation));
+           ( "memory_citation",
+             J.some (opt_or_null P.memory_citation_to_json e.memory_citation) );
+           ( "delivery",
+             J.opt
+               (fun d -> J.String (Items.agent_message_delivery_to_string d))
+               e.delivery );
+           ( "questions",
+             J.opt
+               (fun xs ->
+                 J.Array (List.map Items.async_user_input_question_to_json xs))
+               e.questions );
+           ( "file_environment",
+             J.opt Items.message_file_environment_to_json e.file_environment );
          ]
          @ List.map (fun (k, v) -> (k, J.some v)) e.extra)
   | User_message_event e ->
+      let details_field key xs =
+        ( key,
+          if xs = [] then None
+          else
+            Some
+              (J.Array
+                 (List.map
+                    (function
+                      | None -> J.Null
+                      | Some d -> J.String (Models.image_detail_to_string d))
+                    xs)) )
+      in
       with_type "user_message"
         ([
            opt_str "client_id" e.client_id;
            ("message", J.some (J.String e.message));
            ( "images",
              J.opt (fun xs -> J.Array (List.map (fun s -> J.String s) xs)) e.images );
+           details_field "image_details" e.image_details;
+           ( "file_ids",
+             J.opt (fun xs -> J.Array (List.map (fun s -> J.String s) xs)) e.file_ids );
+           details_field "file_id_details" e.file_id_details;
+           ( "image_order",
+             if e.image_order = [] then None
+             else
+               Some
+                 (J.Array
+                    (List.map
+                       (fun k -> J.String (P.user_message_image_kind_to_string k))
+                       e.image_order)) );
            ( "local_images",
              J.some (J.Array (List.map (fun s -> J.String s) e.local_images)) );
+           details_field "local_image_details" e.local_image_details;
+           ( "audio",
+             J.opt (fun xs -> J.Array (List.map (fun s -> J.String s) xs)) e.audio );
+           ( "audio_references",
+             J.opt
+               (fun xs ->
+                 J.Array
+                   (List.map
+                      (fun r -> J.obj (Models.audio_reference_fields r))
+                      xs))
+               e.audio_references );
+           ( "audio_order",
+             if e.audio_order = [] then None
+             else
+               Some
+                 (J.Array
+                    (List.map
+                       (fun k -> J.String (P.user_message_audio_kind_to_string k))
+                       e.audio_order)) );
+           ( "local_audio",
+             J.some (J.Array (List.map (fun s -> J.String s) e.local_audio)) );
            ( "text_elements",
              J.some (J.Array (List.map Models.text_element_to_json e.text_elements)) );
          ]
@@ -3495,6 +3749,22 @@ let event_msg_to_json = function
              J.opt (fun s -> J.String (thread_source_to_string s)) e.thread_source );
            opt_str "thread_name" e.thread_name;
            ("model", J.some (J.String e.model));
+           ("model_provider_id", J.some (J.String e.model_provider_id));
+           opt_str "service_tier" e.service_tier;
+           ("approval_policy", J.some (Cfg.ask_for_approval_to_json e.approval_policy));
+           ( "approvals_reviewer",
+             J.some (Cfg.approvals_reviewer_to_json e.approvals_reviewer) );
+           ( "permission_profile",
+             J.some (Models.permission_profile_to_json e.permission_profile) );
+           ( "active_permission_profile",
+             J.opt Models.active_permission_profile_to_json
+               e.active_permission_profile );
+           ("cwd", J.some (J.String e.cwd));
+           ( "reasoning_effort",
+             J.opt Cfg.reasoning_effort_to_json e.reasoning_effort );
+           ( "network_proxy",
+             J.opt P.session_network_proxy_runtime_to_json e.network_proxy );
+           opt_str "rollout_path" e.rollout_path;
          ]
          @ List.map (fun (k, v) -> (k, J.some v)) e.extra)
   | Exec_approval_request_event e -> (
@@ -3506,13 +3776,16 @@ let event_msg_to_json = function
       | J.Object fields ->
           J.Object (("type", J.String "apply_patch_approval_request") :: fields)
       | other -> other)
-  | Plan_update_event { explanation; plan } ->
-      with_type "plan_update"
-        [
-          ( "explanation",
-            J.some (opt_or_null (fun s -> J.String s) explanation) );
-          ("plan", J.some (J.Array plan));
-        ]
+  | Plan_update_event args -> (
+      match P.update_plan_args_to_json args with
+      | J.Object fields ->
+          (* explanation is #[serde(default)] upstream: null when absent *)
+          let fields =
+            if List.mem_assoc "explanation" fields then fields
+            else ("explanation", J.Null) :: fields
+          in
+          J.Object (("type", J.String "plan_update") :: fields)
+      | other -> other)
   | Turn_aborted_event e ->
       with_type "turn_aborted"
         [
@@ -3668,33 +3941,96 @@ let event_msg_of_json j =
       Ok
         (Agent_message_event
            {
+             moderation =
+               P.opt_map Items.targeted_answer_moderation_of_json j "moderation";
              message = Option.value (J.opt_string j "message") ~default:"";
              phase =
                (match J.opt_string j "phase" with
                 | Some s -> Models.message_phase_of_string s
                 | None -> None);
              memory_citation =
-               (match J.find "memory_citation" j with
-                | Some J.Null | None -> None
-                | some -> some);
-             extra = extra_fields j [ "message"; "phase"; "memory_citation" ];
+               P.opt_map P.memory_citation_of_json j "memory_citation";
+             delivery =
+               (if J.opt_string j "delivery" = Some "async"
+                then Some Items.Delivery_async
+                else None);
+             questions =
+               (match J.opt_array j "questions" with
+                | None -> None
+                | Some xs ->
+                    Some
+                      (List.filter_map
+                         (fun x ->
+                           match Items.async_user_input_question_of_json x with
+                           | Ok v -> Some v
+                           | Error _ -> None)
+                         xs));
+             file_environment =
+               P.opt_map Items.message_file_environment_of_json j "file_environment";
+             extra =
+               extra_fields j
+                 [
+                   "moderation"; "message"; "phase"; "memory_citation";
+                   "delivery"; "questions"; "file_environment";
+                 ];
            })
   | Some "user_message" ->
+      let details key =
+        List.map
+          (function
+            | J.String s -> Models.image_detail_of_string s
+            | _ -> None)
+          (J.array_or j key)
+      in
+      let opt_strings key =
+        match J.opt_array j key with
+        | None -> None
+        | Some xs -> Some (List.filter_map J.as_string xs)
+      in
       Ok
         (User_message_event
            {
              client_id = J.opt_string j "client_id";
              message = Option.value (J.opt_string j "message") ~default:"";
-             images =
-               (match J.opt_array j "images" with
-                | None -> None
-                | Some xs -> Some (List.filter_map J.as_string xs));
+             images = opt_strings "images";
+             image_details = details "image_details";
+             file_ids = opt_strings "file_ids";
+             file_id_details = details "file_id_details";
+             image_order =
+               List.filter_map
+                 (fun v ->
+                   Option.bind (J.as_string v) P.user_message_image_kind_of_string)
+                 (J.array_or j "image_order");
              local_images = J.string_list j "local_images";
+             local_image_details = details "local_image_details";
+             audio = opt_strings "audio";
+             audio_references =
+               (match J.opt_array j "audio_references" with
+                | None -> None
+                | Some xs ->
+                    Some
+                      (List.filter_map
+                         (fun x ->
+                           match Models.audio_reference_of_json x with
+                           | Ok v -> Some v
+                           | Error _ -> None)
+                         xs));
+             audio_order =
+               List.filter_map
+                 (fun v ->
+                   Option.bind (J.as_string v) P.user_message_audio_kind_of_string)
+                 (J.array_or j "audio_order");
+             local_audio = J.string_list j "local_audio";
              text_elements =
                List.map Models.text_element_of_json (J.array_or j "text_elements");
              extra =
                extra_fields j
-                 [ "client_id"; "message"; "images"; "local_images"; "text_elements" ];
+                 [
+                   "client_id"; "message"; "images"; "image_details"; "file_ids";
+                   "file_id_details"; "image_order"; "local_images";
+                   "local_image_details"; "audio"; "audio_references";
+                   "audio_order"; "local_audio"; "text_elements";
+                 ];
            })
   | Some "agent_reasoning" ->
       Ok (Agent_reasoning_event { text = Option.value (J.opt_string j "text") ~default:"" })
@@ -3710,11 +4046,30 @@ let event_msg_of_json j =
              summary_index = J.int64_or j "summary_index" 0L;
            })
   | Some "session_configured" ->
+      let session_id = Option.value (J.opt_string j "session_id") ~default:"" in
+      let cwd = Option.value (J.opt_string j "cwd") ~default:"" in
+      (* legacy rollouts only have sandbox_policy: project it into the
+         canonical permission_profile (upstream Deserialize) *)
+      let permission_profile =
+        match J.find "permission_profile" j with
+        | Some v -> (
+            match Models.permission_profile_of_json v with
+            | Ok p -> p
+            | Error _ -> Models.Permission_disabled)
+        | None -> (
+            match J.find "sandbox_policy" j with
+            | Some v -> (
+                match Cfg.sandbox_policy_of_json v with
+                | Ok policy -> permission_profile_of_legacy_sandbox_policy ~cwd policy
+                | Error _ -> Models.Permission_disabled)
+            | None -> Models.Permission_disabled)
+      in
       Ok
         (Session_configured_event
            {
-             session_id = Option.value (J.opt_string j "session_id") ~default:"";
-             thread_id = Option.value (J.opt_string j "thread_id") ~default:"";
+             session_id;
+             thread_id =
+               Option.value (J.opt_string j "thread_id") ~default:session_id;
              forked_from_id = J.opt_string j "forked_from_id";
              parent_thread_id = J.opt_string j "parent_thread_id";
              thread_source =
@@ -3723,16 +4078,34 @@ let event_msg_of_json j =
                 | None -> None);
              thread_name = J.opt_string j "thread_name";
              model = Option.value (J.opt_string j "model") ~default:"";
+             model_provider_id =
+               Option.value (J.opt_string j "model_provider_id") ~default:"";
+             service_tier = J.opt_string j "service_tier";
+             approval_policy =
+               typed_or Cfg.ask_for_approval_of_json j "approval_policy"
+                 Cfg.On_request;
+             approvals_reviewer =
+               typed_or Cfg.approvals_reviewer_of_json j "approvals_reviewer"
+                 Cfg.Reviewer_user;
+             permission_profile;
+             active_permission_profile =
+               P.opt_map Models.active_permission_profile_of_json j
+                 "active_permission_profile";
+             cwd;
+             reasoning_effort =
+               P.opt_map Cfg.reasoning_effort_of_json j "reasoning_effort";
+             network_proxy =
+               P.opt_map P.session_network_proxy_runtime_of_json j "network_proxy";
+             rollout_path = J.opt_string j "rollout_path";
              extra =
                extra_fields j
                  [
-                   "session_id";
-                   "thread_id";
-                   "forked_from_id";
-                   "parent_thread_id";
-                   "thread_source";
-                   "thread_name";
-                   "model";
+                   "session_id"; "thread_id"; "forked_from_id";
+                   "parent_thread_id"; "thread_source"; "thread_name"; "model";
+                   "model_provider_id"; "service_tier"; "approval_policy";
+                   "approvals_reviewer"; "permission_profile"; "sandbox_policy";
+                   "active_permission_profile"; "cwd"; "reasoning_effort";
+                   "network_proxy"; "rollout_path";
                  ];
            })
   | Some "exec_approval_request" -> (
@@ -3743,10 +4116,10 @@ let event_msg_of_json j =
       match Approvals.apply_patch_approval_request_of_json j with
       | Ok e -> Ok (Apply_patch_approval_request_event e)
       | Error e -> Error e)
-  | Some "plan_update" ->
-      Ok
-        (Plan_update_event
-           { explanation = J.opt_string j "explanation"; plan = J.array_or j "plan" })
+  | Some "plan_update" -> (
+      match P.update_plan_args_of_json j with
+      | Ok args -> Ok (Plan_update_event args)
+      | Error e -> Error e)
   | Some "turn_aborted" ->
       let reason =
         match J.opt_string j "reason" with
@@ -3926,3 +4299,139 @@ let op_kind = function
   | Op_approve_guardian_denied_action _ -> "approve_guardian_denied_action"
   | Op_shutdown -> "shutdown"
   | Op_run_user_shell_command _ -> "run_user_shell_command"
+
+(* EventMsg::guardian_command_start (protocol.rs) *)
+let event_msg_guardian_command_start = function
+  | GuardianAssessment_event assessment
+    when assessment.status = P.Guardian_in_progress
+         && (match assessment.action with
+             | P.Guardian_command _ | P.Guardian_execve _ -> true
+             | _ -> false) -> (
+      match assessment.target_item_id with
+      | Some target -> Some (target, assessment.started_at_ms)
+      | None -> None)
+  | _ -> None
+
+(* ---------- EventMsg pure display-text layer --------------------------
+   Primary textual payload per variant, no styling (T7 owns TUI
+   rendering). Sources: user_message_preview, review_format render,
+   items display layer, FinalOutput wording for token counts is in
+   token_usage display helpers above. *)
+let event_msg_display_text = function
+  | Error_event e -> e.message
+  | Warning_event { message } -> message
+  | Guardian_warning_event { message } -> message
+  | Context_compacted_event -> ""
+  | Thread_rolled_back_event _ -> ""
+  | Turn_started_event _ -> ""
+  | Turn_complete_event e -> Option.value e.last_agent_message ~default:""
+  | Token_count_event _ -> ""
+  | Agent_message_event e -> e.message
+  | User_message_event e -> Option.value (user_message_preview e) ~default:""
+  | Agent_reasoning_event { text } -> text
+  | Agent_reasoning_raw_content_event { text } -> text
+  | Agent_reasoning_section_break_event _ -> ""
+  | Session_configured_event _ -> ""
+  | Exec_approval_request_event e -> String.concat " " e.command
+  | Apply_patch_approval_request_event e ->
+      String.concat "\n" (List.map fst e.changes)
+  | Plan_update_event args ->
+      String.concat "\n"
+        (List.map (fun p -> p.P.pia_step) args.P.upa_plan)
+  | Turn_aborted_event _ -> ""
+  | Shutdown_complete_event -> ""
+  | Network_approval_resolved_event _ -> ""
+  | Permission_reply_error_event { message } -> message
+  | AuthRecoveryStarted_event e -> e.message
+  | AuthRecoveryCompleted_event e -> e.message
+  | RealtimeConversationStarted_event _ -> ""
+  | RealtimeConversationRealtime_event _ -> ""
+  | RealtimeConversationClosed_event e -> Option.value e.reason ~default:""
+  | RealtimeConversationSdp_event _ -> ""
+  | ModelReroute_event _ -> ""
+  | ModelVerification_event _ -> ""
+  | TurnModerationMetadata_event _ -> ""
+  | SafetyBuffering_event _ -> ""
+  | ThreadSettingsApplied_event _ -> ""
+  | EnvironmentConnected_event _ -> ""
+  | EnvironmentDisconnected_event _ -> ""
+  | ThreadGoalUpdated_event e -> e.goal.P.goal_objective
+  | ThreadQueueChanged_event _ -> ""
+  | McpStartupUpdate_event _ -> ""
+  | McpStartupComplete_event _ -> ""
+  | McpToolCallBegin_event e -> e.invocation.P.mi_tool
+  | McpToolCallProgress_event e -> e.message
+  | McpToolCallEnd_event e -> (
+      match e.result with
+      | P.Mcp_result_ok result ->
+          result.P.ctr_content
+          |> List.filter_map P.mcp_plain_output_text
+          |> String.concat "\n"
+      | P.Mcp_result_err message -> message)
+  | WebSearchBegin_event _ -> ""
+  | WebSearchEnd_event e -> e.query
+  | ImageGenerationBegin_event _ -> ""
+  | ImageGenerationEnd_event e -> Option.value e.revised_prompt ~default:""
+  | ExecCommandBegin_event e -> String.concat " " e.command
+  | ExecCommandOutputDelta_event e -> e.chunk
+  | TerminalInteraction_event e -> e.stdin
+  | ExecCommandEnd_event e -> e.aggregated_output
+  | ViewImageToolCall_event e -> e.path
+  | RequestPermissions_event e -> Option.value e.reason ~default:""
+  | RequestUserInput_event e ->
+      String.concat "\n"
+        (List.map (fun q -> q.P.ruiq_question) e.questions)
+  | DynamicToolCallRequest_event e -> e.tool
+  | DynamicToolCallResponse_event e ->
+      String.concat "\n"
+        (List.map Items.dynamic_content_display_text e.content_items)
+  | ElicitationRequest_event e -> (
+      match e.request with
+      | P.Elicit_user_verification { title; _ } -> title
+      | P.Elicit_form { message; _ } -> message
+      | P.Elicit_openai_form { message; _ } -> message
+      | P.Elicit_openai_elicitation_form { message; _ } -> message
+      | P.Elicit_url { message; _ } -> message)
+  | ElicitationAbandoned_event _ -> ""
+  | GuardianAssessment_event e -> Option.value e.rationale ~default:""
+  | DeprecationNotice_event e -> e.summary
+  | StreamError_event e -> e.message
+  | PatchApplyBegin_event e -> String.concat "\n" (List.map fst e.changes)
+  | PatchApplyUpdated_event e -> String.concat "\n" (List.map fst e.changes)
+  | PatchApplyEnd_event e -> e.stdout
+  | TurnDiff_event e -> e.unified_diff
+  | RealtimeConversationListVoicesResponse_event _ -> ""
+  | EnteredReviewMode_event e -> Option.value e.user_facing_hint ~default:""
+  | ExitedReviewMode_event e -> (
+      match e.review_output with
+      | Some output -> P.render_review_output_text output
+      | None -> "")
+  | RawResponseItem_event e -> Items.response_item_display_text e.item
+  | RawResponseCompleted_event _ -> ""
+  | PrivateSessionEvent_event e -> (
+      match e.event with
+      | Private_recorded_item item ->
+          Items.response_item_display_text item.item
+      | Private_turn_aborted _ -> "")
+  | ItemStarted_event e -> Items.turn_item_display_text e.item
+  | ItemCompleted_event e -> Items.turn_item_display_text e.item
+  | HookStarted_event _ -> ""
+  | HookCompleted_event e ->
+      String.concat "\n"
+        (List.map (fun entry -> entry.P.hoe_text) e.run.P.hrs_entries)
+  | AgentMessageContentDelta_event e -> e.delta
+  | PlanDelta_event e -> e.delta
+  | ReasoningContentDelta_event e -> e.delta
+  | ReasoningRawContentDelta_event e -> e.delta
+  | CollabAgentSpawnBegin_event e -> e.prompt
+  | CollabAgentSpawnEnd_event e -> e.prompt
+  | CollabAgentInteractionBegin_event e -> e.prompt
+  | CollabAgentInteractionEnd_event e -> e.prompt
+  | CollabWaitingBegin_event _ -> ""
+  | CollabWaitingEnd_event _ -> ""
+  | CollabCloseBegin_event _ -> ""
+  | CollabCloseEnd_event _ -> ""
+  | CollabResumeBegin_event _ -> ""
+  | CollabResumeEnd_event _ -> ""
+  | SubAgentActivity_event e -> e.agent_path
+  | Raw_event _ -> ""

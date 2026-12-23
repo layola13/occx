@@ -400,3 +400,123 @@ window ids to strings (allocation ordinal recoverable only from raw
 JSON, noted in codex_history); retained ord_revision string likewise.
 None verified beyond compile sanity (hard rule until
 2026-12-24 07:36 CST).
+
+## Round 3 (T2 protocol, 2026-12-23; transcription only, hard rule)
+
++6,246 insertions / -442 (incl. 2 new files, 5,277 lines); protocol
+library 20,758 -> 26,560 lines .ml. `dune build -j 2
+occx/lib/protocol` OK incl. selfcheck executable (compile sanity
+only; not run, no network, no debugging). STUB markers: 0.
+
+Cleared registered items:
+- Nested EventMsg payloads typed (was: J.t in named fields): new
+  codex_event_payloads (CodexErrorInfo 30 variants externally tagged,
+  misalignment, memory_citation camelCase+note, realtime
+  version/voice 35/handoff/item/event 18, model reroute/verification,
+  ThreadSettingsSnapshot, SessionNetworkProxyRuntime, ThreadGoal
+  camelCase + objective validation, MCP invocation/app-ui/
+  CallToolResult/plain_output_text/startup/auth, ext items
+  image_gen/clock.sleep/web.search flattened envelope, exec/patch
+  enums, request-permissions profile, request-user-input questions,
+  dynamic-tool content/response, elicitation 5 modes, guardian
+  assessment action 7 variants, review target/output + review_format
+  rendering verbatim, hooks enums + HookRunSummary builtin skip,
+  AgentStatus/collab refs, plan_tool, raw-response attribution/
+  usage-metadata/timing, Duration {secs,nanos}, RequestId untagged,
+  RegisteredPath/EnvironmentPathUri supports_owner, base64) and all
+  ~60 generated EventMsg record fields rewired to typed codecs.
+  Wire corrections found vs upstream: exec output chunk is base64
+  bytes (was int64 list); ThreadGoalUpdated/ThreadQueueChanged/
+  DynamicToolCallRequest camelCase; request_permissions
+  environmentId; request_user_input isBlocking (default true)/
+  autoResolutionMs; reply_id/model_context/content_format are
+  serde(skip) in-process only; image_generation_end flattened
+  fileId|result; Agent/User/SessionConfigured events full upstream
+  field sets (moderation/delivery/questions/file_environment;
+  image/audio details+order+file_ids+audio_references; approval/
+  permission/cwd/network_proxy/rollout_path + legacy sandbox_policy
+  projection on decode); PlanUpdate = typed UpdatePlanArgs;
+  PrivateSessionEventPayload typed (upstream in-process only,
+  externally-tagged convention documented in code).
+  Remaining J.t in EventMsg payloads are upstream serde_json::Value
+  fields only: TurnModerationMetadata.metadata, McpInvocation/
+  DynamicToolCall arguments, CallToolResult content/structured/meta,
+  web-search results, elicitation _meta/requested_schema,
+  ResponseUsageMetadata.metadata, image_metadata map values,
+  dynamic-tool input/output schema.
+- items.rs typed: new codex_items -- TurnItem 19 variants (PascalCase
+  serde tags; was absent, extra kinds list was snake_case/wrong),
+  all item structs + codecs, items/display.rs tree (moderation
+  fail-closed StoredModeration decode, wellbeing scores as Number
+  source text), UserMessageItem accessors (text_elements byte-range
+  offsetting, image/audio order), hook_prompt XML build/parse
+  (legacy shape, passthrough metadata), is_safe_plugin_relative_path
+  full logic, sandbox_type canonical.
+- Display-text pure layer: Items.turn_item_display_text /
+  response_item_display_text / content+user_input placeholders,
+  Proto.event_msg_display_text (all 88 variants), user_message_
+  preview + image/audio order completeness, guardian_command_start.
+- rollout/history precision: session_meta.context_window typed
+  SessionContextWindow (Generated window ids no longer flattened);
+  compacted first/previous/window_id typed ContextWindowId;
+  ModelFacingId/ContextWindowId canonical in codex_event_payloads,
+  codex_history aliases; next_model_id_ordinals/resumed_window_id
+  read allocation ordinal from typed values; latest_disabled_
+  plugin_ids reads typed snapshot; approvals environment_cwd typed
+  RegisteredPath (canonical in codex_approvals, payloads alias).
+- codex_protocol_extra approximations corrected to aliases of the
+  canonical typed forms: memory_citation, turn_item_kinds,
+  is_safe_plugin_relative_path, realtime_handoff_mode (start|steer),
+  session_input_reason (chunk|session_end), permission_grant_scope,
+  plan_tool step/args, sandbox_type, plain_output_text (per-block
+  upstream semantics), review fallback wording. No external callers
+  of these names existed. step_status_of_string now returns option
+  (canonical signature), was result.
+- codex_protocol_selfcheck: user/agent constructions via new
+  defaults; pre-existing breakage fixed (turn_context permission_
+  profile file_system/network typed constructors, round-2 leftover).
+
+Reuse (iron rule): JSON value shape from ococ lib/json.ml via
+Codex_json; base64 pattern from codex_state_db (images.rs STANDARD);
+typed sub-codecs reused from Codex_models/Codex_config_types/
+Codex_approvals; UUIDv7 from Codex_ids. Everything else carries
+codex semantics with no ococ equivalent, re-transcribed from
+upstream; no dune dependency on ococ library. Module headers note
+sources.
+
+Remaining long tail (not STUB-marked, honest list):
+- permissions Windows convention/glob + enforcement projection
+  (bwrap/seatbelt plans) + symlink canonicalization depth
+  (protocol/src/permissions/*).
+- error.rs full CodexErr payload taxonomy (protocol/src/error.rs;
+  CodexErrorInfo wire taxonomy now typed, extra codex_error_kind
+  wording table remains simplified).
+- compression true async concurrency (rollout/src/compression.rs;
+  sequential batches of the same outcomes).
+- guardian node-repl connector table approximated by name
+  (openai_models/guardian.rs).
+- PersistentCostBudget number fields as source text
+  (protocol/src/budget_units.rs).
+- retained ord_revision / source_revision still string, upstream
+  ResponseItemId (history/src/retained_source.rs); typed move needs
+  response_item_id relocated before the ordered type in
+  codex_history (mechanical, ~10 sites).
+- Op payloads still raw J.t for realtime/recover/thread-settings/
+  elicitation/dynamic-tool/review/guardian ops (protocol.rs Op is
+  in-process, not serde; typed forms exist in payloads/items for
+  most payloads, rewiring is integrator-visible).
+- EnvironmentPathUri full parse/validation + RegisteredPath
+  resolve_uri/path-convention depth (utils/path-uri); only
+  supports_owner/supports_remote_owner transcribed.
+- request_user_input_question in codex_protocol_extra remains the
+  simplified legacy record (options as label/description pairs);
+  canonical typed form is Codex_event_payloads.
+  request_user_input_question. No in-repo callers of the extra one.
+None verified beyond compile sanity (hard rule until
+2026-12-24 07:36 CST). Integrator follow-ups: occx/lib/
+codex_session.ml two constructions (User/Agent_message_event) need
+the new fields or { Proto.user_message_event_default with ... } /
+{ Proto.agent_message_event_default with ... }; CONTRACT.md section
+1 wording can drop "nested payload structs ride as named JSON
+fields" (now typed; Raw_event only unknown tags, Value fields
+opaque by upstream design).

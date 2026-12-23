@@ -1,0 +1,3477 @@
+(* Typed nested EventMsg payloads (T2 protocol, round 3).
+   Upstream: codex-rs/protocol/src/protocol.rs (CodexErrorInfo,
+   Realtime*, ThreadSettingsSnapshot, ThreadGoal, McpInvocation,
+   ExecCommandSource/Status, ExecOutputStream, PatchApplyStatus,
+   ReviewTarget/ReviewOutputEvent, Hook* enums + HookRunSummary,
+   AgentStatus, CollabAgentRef/CollabAgentStatusEntry,
+   SubAgentActivityKind, GuardianResponseAttribution, EngineTiming),
+   approvals.rs (Guardian* enums/action, ElicitationRequest/Action),
+   mcp.rs (RequestId, CallToolResult, plain_output_text),
+   memory_citation.rs, plan_tool.rs, realtime.rs,
+   request_permissions.rs, request_user_input.rs, dynamic_tools.rs
+   (DynamicToolCallOutputContentItem/Result), response_usage.rs,
+   review_format.rs, items.rs (McpAppUi), and
+   codex-rs/ext/items/src/{lib,image_generation,sleep,web_search}.rs
+   (ExtensionItem), utils/path-uri (RegisteredPath/EnvironmentPathUri).
+   Reuse (iron rule): JSON value shape from ococ lib/json.ml via
+   Codex_json; base64 codec pattern carried from codex_state_db.ml
+   (images.rs STANDARD engine); typed sub-codecs reused from
+   Codex_models / Codex_config_types / Codex_approvals wherever the
+   upstream type already lives there. Everything else is new because
+   it carries codex semantics with no ococ equivalent. No dune
+   dependency on the ococ main library.
+   Genuinely-opaque upstream fields stay J.t and are marked
+   [upstream Value]: TurnModerationMetadata.metadata, McpInvocation
+   arguments, CallToolResult content/structured_content/meta,
+   WebSearch results, DynamicToolCall arguments, Elicitation _meta /
+   requested_schema, ResponseUsageMetadata.metadata, image_metadata. *)
+
+module J = Codex_json
+module Cfg = Codex_config_types
+module Models = Codex_models
+module Approvals = Codex_approvals
+
+(* ---------- small codec helpers (total, fallback style of this lib) -- *)
+
+let str_or j key = Option.value (J.opt_string j key) ~default:""
+let opt_str_field key v = (key, J.opt (fun s -> J.String s) v)
+let opt_i64_field key v = (key, J.opt J.int64 v)
+let str_list_field key xs =
+  (key, J.some (J.Array (List.map (fun s -> J.String s) xs)))
+
+let opt_map f j key =
+  match J.find key j with
+  | None | Some J.Null -> None
+  | Some v -> ( match f v with Ok x -> Some x | Error _ -> None)
+
+let list_map f j key =
+  List.filter_map
+    (fun x -> match f x with Ok v -> Some v | Error _ -> None)
+    (J.array_or j key)
+
+let extra_fields j known =
+  match j with
+  | J.Object fields -> List.filter (fun (k, _) -> not (List.mem k known)) fields
+  | _ -> []
+
+let extra_json extra = List.map (fun (k, v) -> (k, J.some v)) extra
+
+(* ---------- Duration (std::time::Duration serde: {secs, nanos}) ----- *)
+
+type duration = { secs : int64; nanos : int64 }
+
+let duration_zero = { secs = 0L; nanos = 0L }
+
+let duration_of_ms ms =
+  { secs = Int64.div ms 1000L; nanos = Int64.mul (Int64.rem ms 1000L) 1_000_000L }
+
+let duration_to_ms d =
+  Int64.add (Int64.mul d.secs 1000L) (Int64.div d.nanos 1_000_000L)
+
+let duration_to_json d =
+  J.obj [ ("secs", J.some (J.int64 d.secs)); ("nanos", J.some (J.int64 d.nanos)) ]
+
+let duration_of_json j =
+  Ok { secs = J.int64_or j "secs" 0L; nanos = J.int64_or j "nanos" 0L }
+
+(* ---------- base64 (serde_with::base64::Base64, STANDARD, padded) --- *)
+
+let base64_alphabet =
+  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+let base64_encode data =
+  let n = String.length data in
+  let buf = Buffer.create (((n + 2) / 3) * 4) in
+  let rec go i =
+    if i < n then begin
+      let b0 = Char.code data.[i] in
+      let b1 = if i + 1 < n then Char.code data.[i + 1] else 0 in
+      let b2 = if i + 2 < n then Char.code data.[i + 2] else 0 in
+      Buffer.add_char buf base64_alphabet.[b0 lsr 2];
+      Buffer.add_char buf base64_alphabet.[((b0 land 3) lsl 4) lor (b1 lsr 4)];
+      Buffer.add_char buf
+        (if i + 1 < n then base64_alphabet.[((b1 land 15) lsl 2) lor (b2 lsr 6)]
+         else '=');
+      Buffer.add_char buf (if i + 2 < n then base64_alphabet.[b2 land 63] else '=');
+      go (i + 3)
+    end
+  in
+  go 0;
+  Buffer.contents buf
+
+let base64_decode s =
+  let value = function
+    | 'A' .. 'Z' as c -> Char.code c - Char.code 'A'
+    | 'a' .. 'z' as c -> Char.code c - Char.code 'a' + 26
+    | '0' .. '9' as c -> Char.code c - Char.code '0' + 52
+    | '+' -> 62
+    | '/' -> 63
+    | _ -> -1
+  in
+  let n = String.length s in
+  if n mod 4 <> 0 then Error "invalid base64 length"
+  else begin
+    let buf = Buffer.create (n / 4 * 3) in
+    let rec go i =
+      if i >= n then Ok (Buffer.contents buf)
+      else
+        let pad = if s.[i + 3] = '=' then if s.[i + 2] = '=' then 2 else 1 else 0 in
+        let v k = if s.[i + k] = '=' then 0 else value s.[i + k] in
+        let a, b, c, d = (v 0, v 1, v 2, v 3) in
+        if a < 0 || b < 0 || c < 0 || d < 0 then Error "invalid base64 character"
+        else begin
+          Buffer.add_char buf (Char.chr ((a lsl 2) lor (b lsr 4)));
+          if pad < 2 then Buffer.add_char buf (Char.chr (((b land 15) lsl 4) lor (c lsr 2)));
+          if pad < 1 then Buffer.add_char buf (Char.chr (((c land 3) lsl 6) lor d));
+          go (i + 4)
+        end
+    in
+    go 0
+  end
+
+(* ---------- path-uri types (utils/path-uri) -------------------------- *)
+
+(* PathUri / LegacyAppPathString serialize as plain strings. *)
+type path_uri = string
+type legacy_app_path_string = string
+
+(* RegisteredPath { environment_id, path }: canonical in
+   Codex_approvals (module order), aliased here *)
+type registered_path = Approvals.registered_path = {
+  rp_environment_id : string;
+  rp_path : path_uri;
+}
+
+let registered_path_to_json = Approvals.registered_path_to_json
+let registered_path_of_json = Approvals.registered_path_of_json
+
+(* EnvironmentPathUri: env://<registered-id>/<path>; supports_owner
+   verbatim (lowercase/digit/hyphen, no alias namespace, not "r"/"local"
+   for remote). Stored as its wire string. *)
+type environment_path_uri = string
+
+let environment_path_uri_supports_owner id =
+  let alias =
+    (* ModelEnvironmentId::PREFIX = "env" (utils/model-facing-id) *)
+    String.length id > 3
+    && String.sub id 0 3 = "env"
+    && (let rest = String.sub id 3 (String.length id - 3) in
+        rest <> "" && String.for_all (fun c -> c >= '0' && c <= '9') rest)
+  in
+  id <> "" && id <> "r" && not alias
+  && (let n = String.length id in
+      id.[0] <> '-' && id.[n - 1] <> '-')
+  && String.for_all
+       (fun c -> (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c = '-')
+       id
+
+let environment_path_uri_supports_remote_owner id =
+  id <> "local" && environment_path_uri_supports_owner id
+
+(* ---------- RequestId (mcp.rs, untagged string|integer) -------------- *)
+
+type request_id = Request_id_string of string | Request_id_integer of int64
+
+let request_id_to_json = function
+  | Request_id_string s -> J.String s
+  | Request_id_integer i -> J.int64 i
+
+let request_id_of_json = function
+  | J.String s -> Ok (Request_id_string s)
+  | J.Number _ as j -> (
+      match J.as_int64 j with
+      | Some i -> Ok (Request_id_integer i)
+      | None -> Error "request_id: expected string or integer")
+  | _ -> Error "request_id: expected string or integer"
+
+let request_id_display = function
+  | Request_id_string s -> s
+  | Request_id_integer i -> Int64.to_string i
+
+(* ---------- CodexErrorInfo (protocol.rs, snake_case) ----------------- *)
+
+type non_steerable_turn_kind = Non_steerable_review | Non_steerable_compact
+
+let non_steerable_turn_kind_to_string = function
+  | Non_steerable_review -> "review"
+  | Non_steerable_compact -> "compact"
+
+let non_steerable_turn_kind_of_string = function
+  | "review" -> Some Non_steerable_review
+  | "compact" -> Some Non_steerable_compact
+  | _ -> None
+
+type codex_error_info =
+  | Err_context_window_exceeded
+  | Err_session_budget_exceeded
+  | Err_usage_limit_exceeded
+  | Err_api_key_spend_limit_exceeded
+  | Err_project_spend_limit_exceeded
+  | Err_organization_spend_limit_exceeded
+  | Err_gateway_spend_limit_exceeded
+  | Err_rate_limit_exceeded
+  | Err_flex_unavailable
+  | Err_server_overloaded
+  | Err_model_not_found
+  | Err_policy_capacity_unavailable
+  | Err_inference_hook_denied
+  | Err_cyber_policy
+  | Err_bio_policy
+  | Err_misalignment_policy_violation
+  | Err_too_many_denials
+  | Err_http_connection_failed of { http_status_code : int64 option }
+  | Err_response_stream_connection_failed of { http_status_code : int64 option }
+  | Err_internal_server_error
+  | Err_unauthorized
+  | Err_bad_request
+  | Err_invalid_prompt
+  | Err_sandbox_error
+  | Err_response_stream_disconnected of { http_status_code : int64 option }
+  | Err_response_too_many_failed_attempts of { http_status_code : int64 option }
+  | Err_active_turn_not_steerable of { turn_kind : non_steerable_turn_kind }
+  | Err_thread_rollback_failed (* legacy rollouts *)
+  | Err_other
+
+let codex_error_info_tag = function
+  | Err_context_window_exceeded -> "context_window_exceeded"
+  | Err_session_budget_exceeded -> "session_budget_exceeded"
+  | Err_usage_limit_exceeded -> "usage_limit_exceeded"
+  | Err_api_key_spend_limit_exceeded -> "api_key_spend_limit_exceeded"
+  | Err_project_spend_limit_exceeded -> "project_spend_limit_exceeded"
+  | Err_organization_spend_limit_exceeded -> "organization_spend_limit_exceeded"
+  | Err_gateway_spend_limit_exceeded -> "gateway_spend_limit_exceeded"
+  | Err_rate_limit_exceeded -> "rate_limit_exceeded"
+  | Err_flex_unavailable -> "flex_unavailable"
+  | Err_server_overloaded -> "server_overloaded"
+  | Err_model_not_found -> "model_not_found"
+  | Err_policy_capacity_unavailable -> "policy_capacity_unavailable"
+  | Err_inference_hook_denied -> "inference_hook_denied"
+  | Err_cyber_policy -> "cyber_policy"
+  | Err_bio_policy -> "bio_policy"
+  | Err_misalignment_policy_violation -> "misalignment_policy_violation"
+  | Err_too_many_denials -> "too_many_denials"
+  | Err_http_connection_failed _ -> "http_connection_failed"
+  | Err_response_stream_connection_failed _ -> "response_stream_connection_failed"
+  | Err_internal_server_error -> "internal_server_error"
+  | Err_unauthorized -> "unauthorized"
+  | Err_bad_request -> "bad_request"
+  | Err_invalid_prompt -> "invalid_prompt"
+  | Err_sandbox_error -> "sandbox_error"
+  | Err_response_stream_disconnected _ -> "response_stream_disconnected"
+  | Err_response_too_many_failed_attempts _ -> "response_too_many_failed_attempts"
+  | Err_active_turn_not_steerable _ -> "active_turn_not_steerable"
+  | Err_thread_rollback_failed -> "thread_rollback_failed"
+  | Err_other -> "other"
+
+(* Externally tagged serde: unit variants are bare strings, struct
+   variants are {"tag": {...}}. *)
+let codex_error_info_to_json e =
+  let status tag code =
+    J.obj
+      [
+        ( tag,
+          J.some
+            (J.obj
+               [
+                 ( "http_status_code",
+                   J.some
+                     (match code with None -> J.Null | Some i -> J.int64 i) );
+               ]) );
+      ]
+  in
+  match e with
+  | Err_http_connection_failed { http_status_code } ->
+      status "http_connection_failed" http_status_code
+  | Err_response_stream_connection_failed { http_status_code } ->
+      status "response_stream_connection_failed" http_status_code
+  | Err_response_stream_disconnected { http_status_code } ->
+      status "response_stream_disconnected" http_status_code
+  | Err_response_too_many_failed_attempts { http_status_code } ->
+      status "response_too_many_failed_attempts" http_status_code
+  | Err_active_turn_not_steerable { turn_kind } ->
+      J.obj
+        [
+          ( "active_turn_not_steerable",
+            J.some
+              (J.obj
+                 [
+                   ( "turn_kind",
+                     J.some (J.String (non_steerable_turn_kind_to_string turn_kind)) );
+                 ]) );
+        ]
+  | _ -> J.String (codex_error_info_tag e)
+
+let codex_error_info_of_json = function
+  | J.String s -> (
+      match s with
+      | "context_window_exceeded" -> Ok Err_context_window_exceeded
+      | "session_budget_exceeded" -> Ok Err_session_budget_exceeded
+      | "usage_limit_exceeded" -> Ok Err_usage_limit_exceeded
+      | "api_key_spend_limit_exceeded" -> Ok Err_api_key_spend_limit_exceeded
+      | "project_spend_limit_exceeded" -> Ok Err_project_spend_limit_exceeded
+      | "organization_spend_limit_exceeded" -> Ok Err_organization_spend_limit_exceeded
+      | "gateway_spend_limit_exceeded" -> Ok Err_gateway_spend_limit_exceeded
+      | "rate_limit_exceeded" -> Ok Err_rate_limit_exceeded
+      | "flex_unavailable" -> Ok Err_flex_unavailable
+      | "server_overloaded" -> Ok Err_server_overloaded
+      | "model_not_found" -> Ok Err_model_not_found
+      | "policy_capacity_unavailable" -> Ok Err_policy_capacity_unavailable
+      | "inference_hook_denied" -> Ok Err_inference_hook_denied
+      | "cyber_policy" -> Ok Err_cyber_policy
+      | "bio_policy" -> Ok Err_bio_policy
+      | "misalignment_policy_violation" -> Ok Err_misalignment_policy_violation
+      | "too_many_denials" -> Ok Err_too_many_denials
+      | "internal_server_error" -> Ok Err_internal_server_error
+      | "unauthorized" -> Ok Err_unauthorized
+      | "bad_request" -> Ok Err_bad_request
+      | "invalid_prompt" -> Ok Err_invalid_prompt
+      | "sandbox_error" -> Ok Err_sandbox_error
+      | "thread_rollback_failed" -> Ok Err_thread_rollback_failed
+      | "other" -> Ok Err_other
+      | other -> Error (Printf.sprintf "unknown codex_error_info variant: %s" other))
+  | J.Object [ (tag, body) ] -> (
+      let code = J.opt_int64 body "http_status_code" in
+      match tag with
+      | "http_connection_failed" -> Ok (Err_http_connection_failed { http_status_code = code })
+      | "response_stream_connection_failed" ->
+          Ok (Err_response_stream_connection_failed { http_status_code = code })
+      | "response_stream_disconnected" ->
+          Ok (Err_response_stream_disconnected { http_status_code = code })
+      | "response_too_many_failed_attempts" ->
+          Ok (Err_response_too_many_failed_attempts { http_status_code = code })
+      | "active_turn_not_steerable" -> (
+          match
+            Option.bind (J.opt_string body "turn_kind")
+              non_steerable_turn_kind_of_string
+          with
+          | Some turn_kind -> Ok (Err_active_turn_not_steerable { turn_kind })
+          | None -> Error "codex_error_info: bad turn_kind")
+      | other -> Error (Printf.sprintf "unknown codex_error_info variant: %s" other))
+  | _ -> Error "codex_error_info: expected string or single-key object"
+
+let codex_error_info_is_usage_limit = function
+  | Err_usage_limit_exceeded | Err_api_key_spend_limit_exceeded
+  | Err_project_spend_limit_exceeded | Err_organization_spend_limit_exceeded
+  | Err_gateway_spend_limit_exceeded ->
+      true
+  | _ -> false
+
+let codex_error_info_affects_turn_status = function
+  | Err_thread_rollback_failed | Err_active_turn_not_steerable _ -> false
+  | _ -> true
+
+(* MisalignmentErrorDetails / MisalignmentSteer (protocol.rs;
+   ErrorEvent.misalignment is serde(skip): live only, never rollout) *)
+type misalignment_steer = { steer_message : string }
+
+type misalignment_error_details = {
+  med_error_type : string option;
+  med_detailed_explanation : string option;
+  med_steer : misalignment_steer option;
+  med_review_target : string option;
+}
+
+let misalignment_error_details_to_json d =
+  J.obj
+    [
+      opt_str_field "error_type" d.med_error_type;
+      opt_str_field "detailed_explanation" d.med_detailed_explanation;
+      ( "steer",
+        J.opt
+          (fun s -> J.obj [ ("message", J.some (J.String s.steer_message)) ])
+          d.med_steer );
+      opt_str_field "review_target" d.med_review_target;
+    ]
+
+let misalignment_error_details_of_json j =
+  Ok
+    {
+      med_error_type = J.opt_string j "error_type";
+      med_detailed_explanation = J.opt_string j "detailed_explanation";
+      med_steer =
+        (match J.find "steer" j with
+         | Some (J.Object _ as s) -> Some { steer_message = str_or s "message" }
+         | _ -> None);
+      med_review_target = J.opt_string j "review_target";
+    }
+
+(* ---------- MemoryCitation (memory_citation.rs, camelCase) ----------- *)
+
+type memory_citation_entry = {
+  mce_path : string;
+  mce_line_start : int64;
+  mce_line_end : int64;
+  mce_note : string;
+}
+
+type memory_citation = {
+  mc_entries : memory_citation_entry list;
+  mc_rollout_ids : string list;
+}
+
+let memory_citation_to_json c =
+  J.obj
+    [
+      ( "entries",
+        J.some
+          (J.Array
+             (List.map
+                (fun e ->
+                  J.obj
+                    [
+                      ("path", J.some (J.String e.mce_path));
+                      ("lineStart", J.some (J.int64 e.mce_line_start));
+                      ("lineEnd", J.some (J.int64 e.mce_line_end));
+                      ("note", J.some (J.String e.mce_note));
+                    ])
+                c.mc_entries)) );
+      str_list_field "rolloutIds" c.mc_rollout_ids;
+    ]
+
+let memory_citation_of_json j =
+  Ok
+    {
+      mc_entries =
+        List.map
+          (fun e ->
+            {
+              mce_path = str_or e "path";
+              mce_line_start = J.int64_or e "lineStart" 0L;
+              mce_line_end = J.int64_or e "lineEnd" 0L;
+              mce_note = str_or e "note";
+            })
+          (J.array_or j "entries");
+      mc_rollout_ids = J.string_list j "rolloutIds";
+    }
+
+(* ---------- Realtime (protocol.rs + realtime.rs) --------------------- *)
+
+type realtime_conversation_version = Realtime_v1 | Realtime_v2 | Realtime_v3
+
+let realtime_conversation_version_to_string = function
+  | Realtime_v1 -> "v1"
+  | Realtime_v2 -> "v2"
+  | Realtime_v3 -> "v3"
+
+let realtime_conversation_version_of_string = function
+  | "v1" -> Some Realtime_v1
+  | "v2" -> Some Realtime_v2
+  | "v3" -> Some Realtime_v3
+  | _ -> None
+
+let realtime_conversation_version_default = Realtime_v2
+
+type codex_response_handoff_mode =
+  | Handoff_thinking
+  | Handoff_commentary
+  | Handoff_bem_tags
+
+let codex_response_handoff_mode_to_string = function
+  | Handoff_thinking -> "thinking"
+  | Handoff_commentary -> "commentary"
+  | Handoff_bem_tags -> "bemTags"
+
+type realtime_voice =
+  | Voice_alloy | Voice_arbor | Voice_ash | Voice_aube | Voice_ballad
+  | Voice_breeze | Voice_bubbie | Voice_cedar | Voice_coral | Voice_cove
+  | Voice_echo | Voice_ember | Voice_haetsal | Voice_hanul | Voice_himari
+  | Voice_juniper | Voice_leher | Voice_maple | Voice_marin | Voice_miko
+  | Voice_neer | Voice_porto | Voice_rindo | Voice_rio | Voice_rivage
+  | Voice_sage | Voice_selva | Voice_shimmer | Voice_sol | Voice_sonna
+  | Voice_spruce | Voice_tinta | Voice_vale | Voice_verse | Voice_viola
+
+let realtime_voice_to_string = function
+  | Voice_alloy -> "alloy" | Voice_arbor -> "arbor" | Voice_ash -> "ash"
+  | Voice_aube -> "aube" | Voice_ballad -> "ballad" | Voice_breeze -> "breeze"
+  | Voice_bubbie -> "bubbie" | Voice_cedar -> "cedar" | Voice_coral -> "coral"
+  | Voice_cove -> "cove" | Voice_echo -> "echo" | Voice_ember -> "ember"
+  | Voice_haetsal -> "haetsal" | Voice_hanul -> "hanul" | Voice_himari -> "himari"
+  | Voice_juniper -> "juniper" | Voice_leher -> "leher" | Voice_maple -> "maple"
+  | Voice_marin -> "marin" | Voice_miko -> "miko" | Voice_neer -> "neer"
+  | Voice_porto -> "porto" | Voice_rindo -> "rindo" | Voice_rio -> "rio"
+  | Voice_rivage -> "rivage" | Voice_sage -> "sage" | Voice_selva -> "selva"
+  | Voice_shimmer -> "shimmer" | Voice_sol -> "sol" | Voice_sonna -> "sonna"
+  | Voice_spruce -> "spruce" | Voice_tinta -> "tinta" | Voice_vale -> "vale"
+  | Voice_verse -> "verse" | Voice_viola -> "viola"
+
+let realtime_voice_of_string = function
+  | "alloy" -> Some Voice_alloy | "arbor" -> Some Voice_arbor
+  | "ash" -> Some Voice_ash | "aube" -> Some Voice_aube
+  | "ballad" -> Some Voice_ballad | "breeze" -> Some Voice_breeze
+  | "bubbie" -> Some Voice_bubbie | "cedar" -> Some Voice_cedar
+  | "coral" -> Some Voice_coral | "cove" -> Some Voice_cove
+  | "echo" -> Some Voice_echo | "ember" -> Some Voice_ember
+  | "haetsal" -> Some Voice_haetsal | "hanul" -> Some Voice_hanul
+  | "himari" -> Some Voice_himari | "juniper" -> Some Voice_juniper
+  | "leher" -> Some Voice_leher | "maple" -> Some Voice_maple
+  | "marin" -> Some Voice_marin | "miko" -> Some Voice_miko
+  | "neer" -> Some Voice_neer | "porto" -> Some Voice_porto
+  | "rindo" -> Some Voice_rindo | "rio" -> Some Voice_rio
+  | "rivage" -> Some Voice_rivage | "sage" -> Some Voice_sage
+  | "selva" -> Some Voice_selva | "shimmer" -> Some Voice_shimmer
+  | "sol" -> Some Voice_sol | "sonna" -> Some Voice_sonna
+  | "spruce" -> Some Voice_spruce | "tinta" -> Some Voice_tinta
+  | "vale" -> Some Voice_vale | "verse" -> Some Voice_verse
+  | "viola" -> Some Voice_viola
+  | _ -> None
+
+type realtime_voices_list = {
+  voices_v1 : realtime_voice list;
+  voices_v2 : realtime_voice list;
+  voices_v3 : realtime_voice list;
+  voices_default_v1 : realtime_voice;
+  voices_default_v2 : realtime_voice;
+}
+
+let realtime_voices_list_builtin =
+  {
+    voices_v1 =
+      [ Voice_juniper; Voice_maple; Voice_spruce; Voice_ember; Voice_vale;
+        Voice_breeze; Voice_arbor; Voice_sol; Voice_cove ];
+    voices_v2 =
+      [ Voice_alloy; Voice_ash; Voice_ballad; Voice_coral; Voice_echo;
+        Voice_sage; Voice_shimmer; Voice_verse; Voice_marin; Voice_cedar ];
+    voices_v3 =
+      [ Voice_juniper; Voice_maple; Voice_spruce; Voice_ember; Voice_vale;
+        Voice_breeze; Voice_arbor; Voice_sol; Voice_cove; Voice_marin;
+        Voice_aube; Voice_bubbie; Voice_haetsal; Voice_hanul; Voice_himari;
+        Voice_leher; Voice_miko; Voice_neer; Voice_porto; Voice_rindo;
+        Voice_rio; Voice_rivage; Voice_selva; Voice_sonna; Voice_tinta;
+        Voice_viola ];
+    voices_default_v1 = Voice_cove;
+    voices_default_v2 = Voice_marin;
+  }
+
+let realtime_voices_list_to_json v =
+  let voices xs =
+    J.Array (List.map (fun x -> J.String (realtime_voice_to_string x)) xs)
+  in
+  J.obj
+    [
+      ("v1", J.some (voices v.voices_v1));
+      ("v2", J.some (voices v.voices_v2));
+      ("v3", J.some (voices v.voices_v3));
+      ("defaultV1", J.some (J.String (realtime_voice_to_string v.voices_default_v1)));
+      ("defaultV2", J.some (J.String (realtime_voice_to_string v.voices_default_v2)));
+    ]
+
+let realtime_voices_list_of_json j =
+  let voices key =
+    List.filter_map
+      (fun x -> Option.bind (J.as_string x) realtime_voice_of_string)
+      (J.array_or j key)
+  in
+  let voice key default =
+    match Option.bind (J.opt_string j key) realtime_voice_of_string with
+    | Some v -> v
+    | None -> default
+  in
+  Ok
+    {
+      voices_v1 = voices "v1";
+      voices_v2 = voices "v2";
+      voices_v3 = voices "v3";
+      voices_default_v1 = voice "defaultV1" Voice_cove;
+      voices_default_v2 = voice "defaultV2" Voice_marin;
+    }
+
+(* realtime.rs item content (rollout-persisted realtime thread item) *)
+type realtime_transcript_role = Transcript_user | Transcript_assistant
+
+let realtime_transcript_role_to_string = function
+  | Transcript_user -> "user"
+  | Transcript_assistant -> "assistant"
+
+let realtime_transcript_role_of_string = function
+  | "user" -> Some Transcript_user
+  | "assistant" -> Some Transcript_assistant
+  | _ -> None
+
+type realtime_handoff_mode = Realtime_handoff_start | Realtime_handoff_steer
+
+let realtime_handoff_mode_to_string = function
+  | Realtime_handoff_start -> "start"
+  | Realtime_handoff_steer -> "steer"
+
+type session_input_reason = Session_input_chunk | Session_input_session_end
+
+let session_input_reason_to_string = function
+  | Session_input_chunk -> "chunk"
+  | Session_input_session_end -> "session_end"
+
+type realtime_session_outcome = Realtime_ended | Realtime_failed
+
+let realtime_session_outcome_to_string = function
+  | Realtime_ended -> "ended"
+  | Realtime_failed -> "failed"
+
+type bem_item_presentation =
+  | Bem_whole_item
+  | Bem_inline_markdown
+  | Bem_inline_visualization of { index : int64 }
+
+let bem_item_presentation_to_json = function
+  | Bem_whole_item -> J.obj [ ("type", J.some (J.String "whole_item")) ]
+  | Bem_inline_markdown -> J.obj [ ("type", J.some (J.String "inline_markdown")) ]
+  | Bem_inline_visualization { index } ->
+      J.obj
+        [
+          ("type", J.some (J.String "inline_visualization"));
+          ("index", J.some (J.int64 index));
+        ]
+
+let bem_item_presentation_of_json j =
+  match J.opt_string j "type" with
+  | Some "whole_item" -> Ok Bem_whole_item
+  | Some "inline_markdown" -> Ok Bem_inline_markdown
+  | Some "inline_visualization" ->
+      Ok (Bem_inline_visualization { index = J.int64_or j "index" 0L })
+  | Some other -> Error (Printf.sprintf "unknown bem presentation: %s" other)
+  | None -> Error "bem_item_presentation: missing type"
+
+type realtime_voice_transcript = {
+  rvt_role : realtime_transcript_role;
+  rvt_text : string;
+}
+
+type realtime_item_content =
+  | Realtime_session_started
+  | Realtime_frame of { voice_transcript : realtime_voice_transcript }
+  | Realtime_transcript_segment of {
+      role : realtime_transcript_role;
+      text : string;
+    }
+  | Realtime_bem_item_promoted of {
+      turn_id : string;
+      item_id : string;
+      presentation : bem_item_presentation;
+    }
+  | Realtime_session_closed of {
+      outcome : realtime_session_outcome;
+      final_frame_sequence : int64 option;
+    }
+  | Realtime_turn_input_accepted of {
+      handoff_id : string;
+      turn_id : string;
+      mode : realtime_handoff_mode;
+      source_event_ids : string list;
+      input_item_id : string;
+      input : string;
+    }
+  | Realtime_session_input_saved of {
+      reason : session_input_reason;
+      source_event_ids : string list;
+      input_item_id : string;
+      input : string;
+    }
+
+type realtime_item = {
+  ri_id : string;
+  ri_realtime_session_id : string;
+  ri_observed_at_ms : int64 option;
+  ri_content : realtime_item_content;
+}
+
+let realtime_item_content_fields = function
+  | Realtime_session_started -> [ ("type", J.some (J.String "realtime_session_started")) ]
+  | Realtime_frame { voice_transcript } ->
+      [
+        ("type", J.some (J.String "frame"));
+        ( "channels",
+          J.some
+            (J.obj
+               [
+                 ( "voice_transcript",
+                   J.some
+                     (J.obj
+                        [
+                          ( "role",
+                            J.some
+                              (J.String
+                                 (realtime_transcript_role_to_string
+                                    voice_transcript.rvt_role)) );
+                          ("text", J.some (J.String voice_transcript.rvt_text));
+                        ]) );
+               ]) );
+      ]
+  | Realtime_transcript_segment { role; text } ->
+      [
+        ("type", J.some (J.String "transcript_segment"));
+        ("role", J.some (J.String (realtime_transcript_role_to_string role)));
+        ("text", J.some (J.String text));
+      ]
+  | Realtime_bem_item_promoted { turn_id; item_id; presentation } ->
+      [
+        ("type", J.some (J.String "bem_item_promoted"));
+        ("turn_id", J.some (J.String turn_id));
+        ("item_id", J.some (J.String item_id));
+        ("presentation", J.some (bem_item_presentation_to_json presentation));
+      ]
+  | Realtime_session_closed { outcome; final_frame_sequence } ->
+      [
+        ("type", J.some (J.String "realtime_session_closed"));
+        ("outcome", J.some (J.String (realtime_session_outcome_to_string outcome)));
+        opt_i64_field "final_frame_sequence" final_frame_sequence;
+      ]
+  | Realtime_turn_input_accepted
+      { handoff_id; turn_id; mode; source_event_ids; input_item_id; input } ->
+      [
+        ("type", J.some (J.String "turn_input_accepted"));
+        ("handoff_id", J.some (J.String handoff_id));
+        ("turn_id", J.some (J.String turn_id));
+        ("mode", J.some (J.String (realtime_handoff_mode_to_string mode)));
+        str_list_field "source_event_ids" source_event_ids;
+        ("input_item_id", J.some (J.String input_item_id));
+        ("input", J.some (J.String input));
+      ]
+  | Realtime_session_input_saved { reason; source_event_ids; input_item_id; input } ->
+      [
+        ("type", J.some (J.String "session_input_saved"));
+        ("reason", J.some (J.String (session_input_reason_to_string reason)));
+        str_list_field "source_event_ids" source_event_ids;
+        ("input_item_id", J.some (J.String input_item_id));
+        ("input", J.some (J.String input));
+      ]
+
+let realtime_item_to_json item =
+  J.obj
+    ([
+       ("id", J.some (J.String item.ri_id));
+       ("realtime_session_id", J.some (J.String item.ri_realtime_session_id));
+       opt_i64_field "observed_at_ms" item.ri_observed_at_ms;
+     ]
+    @ realtime_item_content_fields item.ri_content)
+
+let realtime_item_of_json j =
+  let role_of key =
+    Option.value
+      (Option.bind (J.opt_string j key) realtime_transcript_role_of_string)
+      ~default:Transcript_user
+  in
+  let content =
+    match J.opt_string j "type" with
+    | Some "realtime_session_started" -> Ok Realtime_session_started
+    | Some "frame" ->
+        let channels = Option.value (J.find "channels" j) ~default:(J.Object []) in
+        let vt =
+          Option.value (J.find "voice_transcript" channels) ~default:(J.Object [])
+        in
+        Ok
+          (Realtime_frame
+             {
+               voice_transcript =
+                 {
+                   rvt_role =
+                     (match
+                        Option.bind (J.opt_string vt "role")
+                          realtime_transcript_role_of_string
+                      with
+                      | Some r -> r
+                      | None -> Transcript_user);
+                   rvt_text = str_or vt "text";
+                 };
+             })
+    | Some "transcript_segment" ->
+        Ok (Realtime_transcript_segment { role = role_of "role"; text = str_or j "text" })
+    | Some "bem_item_promoted" -> (
+        match
+          bem_item_presentation_of_json
+            (Option.value (J.find "presentation" j) ~default:J.Null)
+        with
+        | Ok presentation ->
+            Ok
+              (Realtime_bem_item_promoted
+                 {
+                   turn_id = str_or j "turn_id";
+                   item_id = str_or j "item_id";
+                   presentation;
+                 })
+        | Error e -> Error e)
+    | Some "realtime_session_closed" ->
+        Ok
+          (Realtime_session_closed
+             {
+               outcome =
+                 (if J.opt_string j "outcome" = Some "failed" then Realtime_failed
+                  else Realtime_ended);
+               final_frame_sequence = J.opt_int64 j "final_frame_sequence";
+             })
+    | Some "turn_input_accepted" ->
+        Ok
+          (Realtime_turn_input_accepted
+             {
+               handoff_id = str_or j "handoff_id";
+               turn_id = str_or j "turn_id";
+               mode =
+                 (if J.opt_string j "mode" = Some "steer" then Realtime_handoff_steer
+                  else Realtime_handoff_start);
+               source_event_ids = J.string_list j "source_event_ids";
+               input_item_id = str_or j "input_item_id";
+               input = str_or j "input";
+             })
+    | Some "session_input_saved" ->
+        Ok
+          (Realtime_session_input_saved
+             {
+               reason =
+                 (if J.opt_string j "reason" = Some "session_end"
+                  then Session_input_session_end
+                  else Session_input_chunk);
+               source_event_ids = J.string_list j "source_event_ids";
+               input_item_id = str_or j "input_item_id";
+               input = str_or j "input";
+             })
+    | Some other -> Error (Printf.sprintf "unknown realtime item content: %s" other)
+    | None -> Error "realtime_item: missing type"
+  in
+  match content with
+  | Error e -> Error e
+  | Ok ri_content ->
+      Ok
+        {
+          ri_id = str_or j "id";
+          ri_realtime_session_id = str_or j "realtime_session_id";
+          ri_observed_at_ms = J.opt_int64 j "observed_at_ms";
+          ri_content;
+        }
+
+(* RealtimeEvent (protocol.rs; externally tagged, PascalCase variants) *)
+type realtime_audio_frame = {
+  raf_data : string;
+  raf_sample_rate : int64;
+  raf_num_channels : int64;
+  raf_samples_per_channel : int64 option;
+  raf_item_id : string option;
+}
+
+type realtime_transcript_entry = { rte_role : string; rte_text : string }
+
+type realtime_event =
+  | Rt_session_updated of {
+      realtime_session_id : string;
+      instructions : string option;
+    }
+  | Rt_input_audio_speech_started of { item_id : string option }
+  | Rt_input_transcript_delta of { delta : string }
+  | Rt_input_transcript_done of { text : string }
+  | Rt_output_transcript_delta of { delta : string }
+  | Rt_output_transcript_done of { text : string }
+  | Rt_audio_out of realtime_audio_frame
+  | Rt_response_created of { response_id : string option }
+  | Rt_response_cancelled of { response_id : string option }
+  | Rt_response_done of { response_id : string option }
+  | Rt_conversation_item_added of J.t (* upstream Value *)
+  | Rt_conversation_item_done of { item_id : string }
+  | Rt_history_item_started of realtime_item
+  | Rt_history_transcript_delta of { item_id : string; delta : string }
+  | Rt_history_item_completed of realtime_item
+  | Rt_handoff_requested of {
+      handoff_id : string;
+      item_id : string;
+      input_transcript : string;
+      active_transcript : realtime_transcript_entry list;
+    }
+  | Rt_noop_requested of { call_id : string; item_id : string }
+  | Rt_error of string
+
+let realtime_audio_frame_to_json f =
+  J.obj
+    [
+      ("data", J.some (J.String f.raf_data));
+      ("sample_rate", J.some (J.int64 f.raf_sample_rate));
+      ("num_channels", J.some (J.int64 f.raf_num_channels));
+      opt_i64_field "samples_per_channel" f.raf_samples_per_channel;
+      opt_str_field "item_id" f.raf_item_id;
+    ]
+
+let realtime_audio_frame_of_json j =
+  {
+    raf_data = str_or j "data";
+    raf_sample_rate = J.int64_or j "sample_rate" 0L;
+    raf_num_channels = J.int64_or j "num_channels" 0L;
+    raf_samples_per_channel = J.opt_int64 j "samples_per_channel";
+    raf_item_id = J.opt_string j "item_id";
+  }
+
+let realtime_event_to_json = function
+  | Rt_session_updated { realtime_session_id; instructions } ->
+      J.obj
+        [
+          ( "SessionUpdated",
+            J.some
+              (J.obj
+                 [
+                   ("realtime_session_id", J.some (J.String realtime_session_id));
+                   ( "instructions",
+                     J.some
+                       (match instructions with
+                        | None -> J.Null
+                        | Some s -> J.String s) );
+                 ]) );
+        ]
+  | Rt_input_audio_speech_started { item_id } ->
+      J.obj
+        [
+          ( "InputAudioSpeechStarted",
+            J.some
+              (J.obj
+                 [
+                   ( "item_id",
+                     J.some (match item_id with None -> J.Null | Some s -> J.String s) );
+                 ]) );
+        ]
+  | Rt_input_transcript_delta { delta } ->
+      J.obj
+        [ ("InputTranscriptDelta", J.some (J.obj [ ("delta", J.some (J.String delta)) ])) ]
+  | Rt_input_transcript_done { text } ->
+      J.obj
+        [ ("InputTranscriptDone", J.some (J.obj [ ("text", J.some (J.String text)) ])) ]
+  | Rt_output_transcript_delta { delta } ->
+      J.obj
+        [ ("OutputTranscriptDelta", J.some (J.obj [ ("delta", J.some (J.String delta)) ])) ]
+  | Rt_output_transcript_done { text } ->
+      J.obj
+        [ ("OutputTranscriptDone", J.some (J.obj [ ("text", J.some (J.String text)) ])) ]
+  | Rt_audio_out frame ->
+      J.obj [ ("AudioOut", J.some (realtime_audio_frame_to_json frame)) ]
+  | Rt_response_created { response_id } ->
+      J.obj
+        [
+          ( "ResponseCreated",
+            J.some
+              (J.obj
+                 [
+                   ( "response_id",
+                     J.some
+                       (match response_id with None -> J.Null | Some s -> J.String s) );
+                 ]) );
+        ]
+  | Rt_response_cancelled { response_id } ->
+      J.obj
+        [
+          ( "ResponseCancelled",
+            J.some
+              (J.obj
+                 [
+                   ( "response_id",
+                     J.some
+                       (match response_id with None -> J.Null | Some s -> J.String s) );
+                 ]) );
+        ]
+  | Rt_response_done { response_id } ->
+      J.obj
+        [
+          ( "ResponseDone",
+            J.some
+              (J.obj
+                 [
+                   ( "response_id",
+                     J.some
+                       (match response_id with None -> J.Null | Some s -> J.String s) );
+                 ]) );
+        ]
+  | Rt_conversation_item_added value ->
+      J.obj [ ("ConversationItemAdded", J.some value) ]
+  | Rt_conversation_item_done { item_id } ->
+      J.obj
+        [
+          ( "ConversationItemDone",
+            J.some (J.obj [ ("item_id", J.some (J.String item_id)) ]) );
+        ]
+  | Rt_history_item_started item ->
+      J.obj [ ("HistoryItemStarted", J.some (realtime_item_to_json item)) ]
+  | Rt_history_transcript_delta { item_id; delta } ->
+      J.obj
+        [
+          ( "HistoryTranscriptDelta",
+            J.some
+              (J.obj
+                 [
+                   ("item_id", J.some (J.String item_id));
+                   ("delta", J.some (J.String delta));
+                 ]) );
+        ]
+  | Rt_history_item_completed item ->
+      J.obj [ ("HistoryItemCompleted", J.some (realtime_item_to_json item)) ]
+  | Rt_handoff_requested { handoff_id; item_id; input_transcript; active_transcript } ->
+      J.obj
+        [
+          ( "HandoffRequested",
+            J.some
+              (J.obj
+                 [
+                   ("handoff_id", J.some (J.String handoff_id));
+                   ("item_id", J.some (J.String item_id));
+                   ("input_transcript", J.some (J.String input_transcript));
+                   ( "active_transcript",
+                     J.some
+                       (J.Array
+                          (List.map
+                             (fun e ->
+                               J.obj
+                                 [
+                                   ("role", J.some (J.String e.rte_role));
+                                   ("text", J.some (J.String e.rte_text));
+                                 ])
+                             active_transcript)) );
+                 ]) );
+        ]
+  | Rt_noop_requested { call_id; item_id } ->
+      J.obj
+        [
+          ( "NoopRequested",
+            J.some
+              (J.obj
+                 [
+                   ("call_id", J.some (J.String call_id));
+                   ("item_id", J.some (J.String item_id));
+                 ]) );
+        ]
+  | Rt_error message -> J.obj [ ("Error", J.some (J.String message)) ]
+
+let realtime_event_of_json = function
+  | J.Object [ (tag, body) ] -> (
+      match tag with
+      | "SessionUpdated" ->
+          Ok
+            (Rt_session_updated
+               {
+                 realtime_session_id = str_or body "realtime_session_id";
+                 instructions = J.opt_string body "instructions";
+               })
+      | "InputAudioSpeechStarted" ->
+          Ok (Rt_input_audio_speech_started { item_id = J.opt_string body "item_id" })
+      | "InputTranscriptDelta" ->
+          Ok (Rt_input_transcript_delta { delta = str_or body "delta" })
+      | "InputTranscriptDone" -> Ok (Rt_input_transcript_done { text = str_or body "text" })
+      | "OutputTranscriptDelta" ->
+          Ok (Rt_output_transcript_delta { delta = str_or body "delta" })
+      | "OutputTranscriptDone" ->
+          Ok (Rt_output_transcript_done { text = str_or body "text" })
+      | "AudioOut" -> Ok (Rt_audio_out (realtime_audio_frame_of_json body))
+      | "ResponseCreated" ->
+          Ok (Rt_response_created { response_id = J.opt_string body "response_id" })
+      | "ResponseCancelled" ->
+          Ok (Rt_response_cancelled { response_id = J.opt_string body "response_id" })
+      | "ResponseDone" ->
+          Ok (Rt_response_done { response_id = J.opt_string body "response_id" })
+      | "ConversationItemAdded" -> Ok (Rt_conversation_item_added body)
+      | "ConversationItemDone" ->
+          Ok (Rt_conversation_item_done { item_id = str_or body "item_id" })
+      | "HistoryItemStarted" -> (
+          match realtime_item_of_json body with
+          | Ok item -> Ok (Rt_history_item_started item)
+          | Error e -> Error e)
+      | "HistoryTranscriptDelta" ->
+          Ok
+            (Rt_history_transcript_delta
+               { item_id = str_or body "item_id"; delta = str_or body "delta" })
+      | "HistoryItemCompleted" -> (
+          match realtime_item_of_json body with
+          | Ok item -> Ok (Rt_history_item_completed item)
+          | Error e -> Error e)
+      | "HandoffRequested" ->
+          Ok
+            (Rt_handoff_requested
+               {
+                 handoff_id = str_or body "handoff_id";
+                 item_id = str_or body "item_id";
+                 input_transcript = str_or body "input_transcript";
+                 active_transcript =
+                   List.map
+                     (fun e -> { rte_role = str_or e "role"; rte_text = str_or e "text" })
+                     (J.array_or body "active_transcript");
+               })
+      | "NoopRequested" ->
+          Ok
+            (Rt_noop_requested
+               { call_id = str_or body "call_id"; item_id = str_or body "item_id" })
+      | "Error" -> (
+          match body with
+          | J.String message -> Ok (Rt_error message)
+          | _ -> Error "realtime_event Error: expected string")
+      | other -> Error (Printf.sprintf "unknown realtime event variant: %s" other))
+  | _ -> Error "realtime_event: expected single-key object"
+
+(* ---------- Model reroute / verification ------------------------------ *)
+
+type model_reroute_reason = Reroute_high_risk_cyber_activity
+
+let model_reroute_reason_to_string = function
+  | Reroute_high_risk_cyber_activity -> "high_risk_cyber_activity"
+
+let model_reroute_reason_of_string = function
+  | "high_risk_cyber_activity" -> Some Reroute_high_risk_cyber_activity
+  | _ -> None
+
+type model_verification = Verification_trusted_access_for_cyber
+
+let model_verification_to_string = function
+  | Verification_trusted_access_for_cyber -> "trusted_access_for_cyber"
+
+let model_verification_of_string = function
+  | "trusted_access_for_cyber" -> Some Verification_trusted_access_for_cyber
+  | _ -> None
+
+(* ---------- ThreadSettingsSnapshot (protocol.rs) ---------------------- *)
+
+type spawn_service_tier_override = { inherited_service_tier : string option }
+
+type guardian_retention_policy = {
+  assistant_record_bytes : int64 option;
+  user_record_bytes : int64 option;
+}
+
+type thread_settings_snapshot = {
+  tss_spawn_environment_ids : string list option;
+  tss_spawn_service_tier_override : spawn_service_tier_override option;
+  tss_model : string;
+  tss_model_provider_id : string;
+  tss_service_tier : string option;
+  tss_approval_policy : Cfg.ask_for_approval;
+  tss_approvals_reviewer : Cfg.approvals_reviewer;
+  tss_requested_approvals_reviewer : Cfg.approvals_reviewer option;
+  tss_permission_profile : Models.permission_profile;
+  tss_active_permission_profile : Models.active_permission_profile option;
+  tss_cwd : string;
+  tss_runtime_workspace_roots : string list option;
+  tss_reasoning_effort : Cfg.reasoning_effort option;
+  tss_reasoning_summary : Cfg.reasoning_summary option;
+  tss_personality : Cfg.personality option;
+  tss_collaboration_mode : Cfg.collaboration_mode;
+  tss_disabled_plugin_ids : string list;
+  tss_guardian_retention : guardian_retention_policy option;
+  tss_extra : (string * J.t) list;
+}
+
+let thread_settings_snapshot_known_fields =
+  [
+    "spawn_environment_ids"; "spawn_service_tier_override"; "model";
+    "model_provider_id"; "service_tier"; "approval_policy";
+    "approvals_reviewer"; "requested_approvals_reviewer"; "permission_profile";
+    "active_permission_profile"; "cwd"; "runtime_workspace_roots";
+    "reasoning_effort"; "reasoning_summary"; "personality";
+    "collaboration_mode"; "disabled_plugin_ids"; "guardian_retention";
+  ]
+
+let thread_settings_snapshot_to_json s =
+  J.obj
+    ([
+       ( "spawn_environment_ids",
+         J.opt (fun xs -> J.Array (List.map (fun x -> J.String x) xs))
+           s.tss_spawn_environment_ids );
+       ( "spawn_service_tier_override",
+         J.opt
+           (fun o ->
+             J.obj [ opt_str_field "inherited_service_tier" o.inherited_service_tier ])
+           s.tss_spawn_service_tier_override );
+       ("model", J.some (J.String s.tss_model));
+       ("model_provider_id", J.some (J.String s.tss_model_provider_id));
+       opt_str_field "service_tier" s.tss_service_tier;
+       ("approval_policy", J.some (Cfg.ask_for_approval_to_json s.tss_approval_policy));
+       ( "approvals_reviewer",
+         J.some (Cfg.approvals_reviewer_to_json s.tss_approvals_reviewer) );
+       ( "requested_approvals_reviewer",
+         J.opt Cfg.approvals_reviewer_to_json s.tss_requested_approvals_reviewer );
+       ( "permission_profile",
+         J.some (Models.permission_profile_to_json s.tss_permission_profile) );
+       ( "active_permission_profile",
+         J.opt Models.active_permission_profile_to_json
+           s.tss_active_permission_profile );
+       ("cwd", J.some (J.String s.tss_cwd));
+       ( "runtime_workspace_roots",
+         J.opt (fun xs -> J.Array (List.map (fun x -> J.String x) xs))
+           s.tss_runtime_workspace_roots );
+       ("reasoning_effort", J.opt Cfg.reasoning_effort_to_json s.tss_reasoning_effort);
+       ( "reasoning_summary",
+         J.opt
+           (fun r -> J.String (Cfg.reasoning_summary_to_string r))
+           s.tss_reasoning_summary );
+       ( "personality",
+         J.opt (fun p -> J.String (Cfg.personality_to_string p)) s.tss_personality );
+       ("collaboration_mode", J.some (Cfg.collaboration_mode_to_json s.tss_collaboration_mode));
+       str_list_field "disabled_plugin_ids" s.tss_disabled_plugin_ids;
+       ( "guardian_retention",
+         J.opt
+           (fun g ->
+             J.obj
+               [
+                 opt_i64_field "assistant_record_bytes" g.assistant_record_bytes;
+                 opt_i64_field "user_record_bytes" g.user_record_bytes;
+               ])
+           s.tss_guardian_retention );
+     ]
+    @ extra_json s.tss_extra)
+
+let thread_settings_snapshot_of_json j =
+  let approval_policy =
+    match J.find "approval_policy" j with
+    | Some v -> (
+        match Cfg.ask_for_approval_of_json v with Ok a -> a | Error _ -> Cfg.On_request)
+    | None -> Cfg.On_request
+  in
+  let reviewer key =
+    match J.opt_string j key with
+    | Some s -> (
+        match Cfg.approvals_reviewer_of_string s with Ok r -> Some r | Error _ -> None)
+    | None -> None
+  in
+  let permission_profile =
+    match J.find "permission_profile" j with
+    | Some v -> (
+        match Models.permission_profile_of_json v with
+        | Ok p -> p
+        | Error _ -> Models.Permission_disabled)
+    | None -> Models.Permission_disabled
+  in
+  let collaboration_mode =
+    match J.find "collaboration_mode" j with
+    | Some v -> (
+        match Cfg.collaboration_mode_of_json v with
+        | Ok c -> c
+        | Error _ ->
+            {
+              Cfg.mode = Cfg.Mode_default;
+              settings =
+                {
+                  Cfg.model = str_or j "model";
+                  reasoning_effort = None;
+                  developer_instructions = None;
+                };
+            })
+    | None ->
+        {
+          Cfg.mode = Cfg.Mode_default;
+          settings =
+            {
+              Cfg.model = str_or j "model";
+              reasoning_effort = None;
+              developer_instructions = None;
+            };
+        }
+  in
+  Ok
+    {
+      tss_spawn_environment_ids =
+        (match J.opt_array j "spawn_environment_ids" with
+         | None -> None
+         | Some xs -> Some (List.filter_map J.as_string xs));
+      tss_spawn_service_tier_override =
+        (match J.find "spawn_service_tier_override" j with
+         | Some (J.Object _ as o) ->
+             Some { inherited_service_tier = J.opt_string o "inherited_service_tier" }
+         | _ -> None);
+      tss_model = str_or j "model";
+      tss_model_provider_id = str_or j "model_provider_id";
+      tss_service_tier = J.opt_string j "service_tier";
+      tss_approval_policy = approval_policy;
+      tss_approvals_reviewer =
+        Option.value (reviewer "approvals_reviewer") ~default:Cfg.Reviewer_user;
+      tss_requested_approvals_reviewer = reviewer "requested_approvals_reviewer";
+      tss_permission_profile = permission_profile;
+      tss_active_permission_profile =
+        opt_map Models.active_permission_profile_of_json j "active_permission_profile";
+      tss_cwd = str_or j "cwd";
+      tss_runtime_workspace_roots =
+        (match J.opt_array j "runtime_workspace_roots" with
+         | None -> None
+         | Some xs -> Some (List.filter_map J.as_string xs));
+      tss_reasoning_effort =
+        opt_map Cfg.reasoning_effort_of_json j "reasoning_effort";
+      tss_reasoning_summary =
+        (match J.opt_string j "reasoning_summary" with
+         | Some s -> (
+             match Cfg.reasoning_summary_of_string s with Ok r -> Some r | Error _ -> None)
+         | None -> None);
+      tss_personality =
+        (match J.opt_string j "personality" with
+         | Some s -> (
+             match Cfg.personality_of_string s with Ok p -> Some p | Error _ -> None)
+         | None -> None);
+      tss_collaboration_mode = collaboration_mode;
+      tss_disabled_plugin_ids = J.string_list j "disabled_plugin_ids";
+      tss_guardian_retention =
+        (match J.find "guardian_retention" j with
+         | Some (J.Object _ as g) ->
+             Some
+               {
+                 assistant_record_bytes = J.opt_int64 g "assistant_record_bytes";
+                 user_record_bytes = J.opt_int64 g "user_record_bytes";
+               }
+         | _ -> None);
+      tss_extra = extra_fields j thread_settings_snapshot_known_fields;
+    }
+
+type session_network_proxy_runtime = { http_addr : string; socks_addr : string }
+
+let session_network_proxy_runtime_to_json r =
+  J.obj
+    [
+      ("http_addr", J.some (J.String r.http_addr));
+      ("socks_addr", J.some (J.String r.socks_addr));
+    ]
+
+let session_network_proxy_runtime_of_json j =
+  Ok { http_addr = str_or j "http_addr"; socks_addr = str_or j "socks_addr" }
+
+(* ---------- ThreadGoal (protocol.rs, camelCase) ----------------------- *)
+
+type thread_goal_status =
+  | Goal_active
+  | Goal_paused
+  | Goal_blocked
+  | Goal_usage_limited
+  | Goal_budget_limited
+  | Goal_complete
+
+let thread_goal_status_to_string = function
+  | Goal_active -> "active"
+  | Goal_paused -> "paused"
+  | Goal_blocked -> "blocked"
+  | Goal_usage_limited -> "usageLimited"
+  | Goal_budget_limited -> "budgetLimited"
+  | Goal_complete -> "complete"
+
+let thread_goal_status_of_string = function
+  | "active" -> Some Goal_active
+  | "paused" -> Some Goal_paused
+  | "blocked" -> Some Goal_blocked
+  | "usageLimited" -> Some Goal_usage_limited
+  | "budgetLimited" -> Some Goal_budget_limited
+  | "complete" -> Some Goal_complete
+  | _ -> None
+
+let max_thread_goal_objective_chars = 4000
+
+(* upstream counts Unicode scalar values (chars().count()) *)
+let utf8_char_count s =
+  let n = ref 0 in
+  String.iter
+    (fun c -> if Char.code c land 0xC0 <> 0x80 then incr n)
+    s;
+  !n
+
+let validate_thread_goal_objective value =
+  if value = "" then Error "goal objective must not be empty"
+  else if utf8_char_count value > max_thread_goal_objective_chars then
+    Error
+      (Printf.sprintf "goal objective must be at most %d characters"
+         max_thread_goal_objective_chars)
+  else Ok ()
+
+type thread_goal = {
+  goal_thread_id : string;
+  goal_objective : string;
+  goal_status : thread_goal_status;
+  goal_token_budget : int64 option;
+  goal_tokens_used : int64;
+  goal_time_used_seconds : int64;
+  goal_created_at : int64;
+  goal_updated_at : int64;
+}
+
+let thread_goal_to_json g =
+  J.obj
+    [
+      ("threadId", J.some (J.String g.goal_thread_id));
+      ("objective", J.some (J.String g.goal_objective));
+      ("status", J.some (J.String (thread_goal_status_to_string g.goal_status)));
+      opt_i64_field "tokenBudget" g.goal_token_budget;
+      ("tokensUsed", J.some (J.int64 g.goal_tokens_used));
+      ("timeUsedSeconds", J.some (J.int64 g.goal_time_used_seconds));
+      ("createdAt", J.some (J.int64 g.goal_created_at));
+      ("updatedAt", J.some (J.int64 g.goal_updated_at));
+    ]
+
+let thread_goal_of_json j =
+  Ok
+    {
+      goal_thread_id = str_or j "threadId";
+      goal_objective = str_or j "objective";
+      goal_status =
+        Option.value
+          (Option.bind (J.opt_string j "status") thread_goal_status_of_string)
+          ~default:Goal_active;
+      goal_token_budget = J.opt_int64 j "tokenBudget";
+      goal_tokens_used = J.int64_or j "tokensUsed" 0L;
+      goal_time_used_seconds = J.int64_or j "timeUsedSeconds" 0L;
+      goal_created_at = J.int64_or j "createdAt" 0L;
+      goal_updated_at = J.int64_or j "updatedAt" 0L;
+    }
+
+(* ---------- MCP (protocol.rs McpInvocation, items.rs McpAppUi,
+   mcp.rs CallToolResult / McpStartup) ------------------------------- *)
+
+type mcp_invocation = {
+  mi_server : string;
+  mi_environment_id : string option;
+  mi_tool : string;
+  mi_arguments : J.t option; (* upstream Option<Value> *)
+}
+
+let mcp_invocation_to_json i =
+  J.obj
+    [
+      ("server", J.some (J.String i.mi_server));
+      opt_str_field "environment_id" i.mi_environment_id;
+      ("tool", J.some (J.String i.mi_tool));
+      ( "arguments",
+        J.some (match i.mi_arguments with None -> J.Null | Some v -> v) );
+    ]
+
+let mcp_invocation_of_json j =
+  Ok
+    {
+      mi_server = str_or j "server";
+      mi_environment_id = J.opt_string j "environment_id";
+      mi_tool = str_or j "tool";
+      mi_arguments =
+        (match J.find "arguments" j with
+         | None | Some J.Null -> None
+         | Some v -> Some v);
+    }
+
+type mcp_app_display_mode = Mcp_display_inline | Mcp_display_fullscreen
+
+let mcp_app_display_mode_to_string = function
+  | Mcp_display_inline -> "inline"
+  | Mcp_display_fullscreen -> "fullscreen"
+
+let mcp_app_display_mode_of_string = function
+  | "inline" -> Some Mcp_display_inline
+  | "fullscreen" -> Some Mcp_display_fullscreen
+  | _ -> None
+
+type mcp_app_ui = {
+  mau_resource_uri : string;
+  mau_preferred_model_display_mode : mcp_app_display_mode;
+}
+
+let mcp_app_ui_to_json u =
+  J.obj
+    [
+      ("resourceUri", J.some (J.String u.mau_resource_uri));
+      ( "preferredModelDisplayMode",
+        J.some (J.String (mcp_app_display_mode_to_string u.mau_preferred_model_display_mode)) );
+    ]
+
+let mcp_app_ui_of_json j =
+  Ok
+    {
+      mau_resource_uri = str_or j "resourceUri";
+      mau_preferred_model_display_mode =
+        Option.value
+          (Option.bind (J.opt_string j "preferredModelDisplayMode")
+             mcp_app_display_mode_of_string)
+          ~default:Mcp_display_inline;
+    }
+
+type call_tool_result = {
+  ctr_content : J.t list; (* upstream Vec<Value> *)
+  ctr_structured_content : J.t option; (* upstream Value *)
+  ctr_is_error : bool option;
+  ctr_meta : J.t option; (* upstream _meta Value *)
+}
+
+let call_tool_result_to_json r =
+  J.obj
+    [
+      ("content", J.some (J.Array r.ctr_content));
+      ("structured_content", r.ctr_structured_content);
+      ("is_error", J.opt J.bool r.ctr_is_error);
+      ("_meta", r.ctr_meta);
+    ]
+
+let call_tool_result_of_json j =
+  Ok
+    {
+      ctr_content = J.array_or j "content";
+      ctr_structured_content =
+        (match J.find "structured_content" j with
+         | None | Some J.Null -> None
+         | Some v -> Some v);
+      ctr_is_error = J.opt_bool j "is_error";
+      ctr_meta =
+        (match J.find "_meta" j with None | Some J.Null -> None | Some v -> Some v);
+    }
+
+(* mcp.rs plain_output_text: unannotated text block only; JSON/fenced
+   payloads stay inline (None). *)
+let mcp_plain_output_text block =
+  match block with
+  | J.Object fields when List.length fields = 2 -> (
+      match (J.opt_string block "type", J.opt_string block "text") with
+      | Some "text", Some text ->
+          let n = String.length text in
+          let rec skip i =
+            if i >= n then i
+            else
+              let c = text.[i] in
+              if c = ' ' || c = '\t' || c = '\n' || c = '\r' || c = '\x0b'
+                 || c = '\x0c'
+              then skip (i + 1)
+              else if
+                i + 2 < n && c = '\xef' && text.[i + 1] = '\xbb'
+                && text.[i + 2] = '\xbf'
+              then skip (i + 3)
+              else i
+          in
+          let trimmed = String.sub text (skip 0) (n - skip 0) in
+          if
+            trimmed <> ""
+            && (trimmed.[0] = '{' || trimmed.[0] = '['
+                || (String.length trimmed >= 3
+                    && (String.sub trimmed 0 3 = "```"
+                        || String.sub trimmed 0 3 = "~~~")))
+          then None
+          else Some text
+      | _ -> None)
+  | _ -> None
+
+type mcp_startup_failure_reason = Mcp_reauthentication_required
+
+type mcp_startup_status =
+  | Mcp_startup_starting
+  | Mcp_startup_ready
+  | Mcp_startup_failed of {
+      error : string;
+      reason : mcp_startup_failure_reason option;
+    }
+  | Mcp_startup_cancelled
+
+let mcp_startup_status_to_json = function
+  | Mcp_startup_starting -> J.obj [ ("state", J.some (J.String "starting")) ]
+  | Mcp_startup_ready -> J.obj [ ("state", J.some (J.String "ready")) ]
+  | Mcp_startup_cancelled -> J.obj [ ("state", J.some (J.String "cancelled")) ]
+  | Mcp_startup_failed { error; reason } ->
+      J.obj
+        [
+          ("state", J.some (J.String "failed"));
+          ("error", J.some (J.String error));
+          ( "reason",
+            J.opt
+              (fun Mcp_reauthentication_required ->
+                J.String "reauthentication_required")
+              reason );
+        ]
+
+let mcp_startup_status_of_json j =
+  match J.opt_string j "state" with
+  | Some "starting" -> Ok Mcp_startup_starting
+  | Some "ready" -> Ok Mcp_startup_ready
+  | Some "cancelled" -> Ok Mcp_startup_cancelled
+  | Some "failed" ->
+      Ok
+        (Mcp_startup_failed
+           {
+             error = str_or j "error";
+             reason =
+               (if J.opt_string j "reason" = Some "reauthentication_required"
+                then Some Mcp_reauthentication_required
+                else None);
+           })
+  | Some other -> Error (Printf.sprintf "unknown mcp startup state: %s" other)
+  | None -> Error "mcp_startup_status: missing state"
+
+type mcp_startup_failure = { msf_server : string; msf_error : string }
+
+let mcp_startup_failure_to_json f =
+  J.obj
+    [
+      ("server", J.some (J.String f.msf_server));
+      ("error", J.some (J.String f.msf_error));
+    ]
+
+let mcp_startup_failure_of_json j =
+  Ok { msf_server = str_or j "server"; msf_error = str_or j "error" }
+
+type mcp_auth_status =
+  | Mcp_auth_unknown
+  | Mcp_auth_unsupported
+  | Mcp_auth_not_logged_in
+  | Mcp_auth_bearer_token
+  | Mcp_auth_oauth
+
+let mcp_auth_status_to_string = function
+  | Mcp_auth_unknown -> "unknown"
+  | Mcp_auth_unsupported -> "unsupported"
+  | Mcp_auth_not_logged_in -> "not_logged_in"
+  | Mcp_auth_bearer_token -> "bearer_token"
+  | Mcp_auth_oauth -> "oauth"
+
+let mcp_auth_status_display = function
+  | Mcp_auth_unknown -> "Unknown"
+  | Mcp_auth_unsupported -> "Unsupported"
+  | Mcp_auth_not_logged_in -> "Not logged in"
+  | Mcp_auth_bearer_token -> "Bearer <redacted>"
+  | Mcp_auth_oauth -> "OAuth"
+
+(* ---------- Image generation / extension items
+   (ext/items/src/{lib,image_generation,sleep,web_search}.rs) --------- *)
+
+(* GeneratedImageRef untagged; File first upstream so migration-era
+   records with both empty result and fileId keep the file reference. *)
+type generated_image_ref =
+  | Generated_image_file of { file_id : string }
+  | Generated_image_inline of { result : string }
+
+let generated_image_ref_fields = function
+  | Generated_image_file { file_id } -> [ ("fileId", J.some (J.String file_id)) ]
+  | Generated_image_inline { result } -> [ ("result", J.some (J.String result)) ]
+
+let generated_image_ref_of_json j =
+  match (J.opt_string j "fileId", J.opt_string j "result") with
+  | Some file_id, _ -> Ok (Generated_image_file { file_id })
+  | None, Some result -> Ok (Generated_image_inline { result })
+  | None, None -> Error "generated_image_ref: missing fileId/result"
+
+type image_generation_failure =
+  | Image_failure_usage_limit_exceeded of {
+      limit_id : string;
+      resets_at : int64 option;
+    }
+
+let image_generation_failure_to_json = function
+  | Image_failure_usage_limit_exceeded { limit_id; resets_at } ->
+      J.obj
+        [
+          ("type", J.some (J.String "usageLimitExceeded"));
+          ("limitId", J.some (J.String limit_id));
+          ( "resetsAt",
+            J.some (match resets_at with None -> J.Null | Some i -> J.int64 i) );
+        ]
+
+let image_generation_failure_of_json j =
+  match J.opt_string j "type" with
+  | Some "usageLimitExceeded" ->
+      Ok
+        (Image_failure_usage_limit_exceeded
+           { limit_id = str_or j "limitId"; resets_at = J.opt_int64 j "resetsAt" })
+  | Some other -> Error (Printf.sprintf "unknown image generation failure: %s" other)
+  | None -> Error "image_generation_failure: missing type"
+
+type image_generation_input_image = {
+  igii_path : legacy_app_path_string;
+  igii_path_uri : environment_path_uri option;
+  igii_sha256 : string;
+}
+
+let image_generation_input_image_to_json i =
+  J.obj
+    [
+      ("path", J.some (J.String i.igii_path));
+      ( "pathUri",
+        J.some
+          (match i.igii_path_uri with None -> J.Null | Some u -> J.String u) );
+      ("sha256", J.some (J.String i.igii_sha256));
+    ]
+
+let image_generation_input_image_of_json j =
+  Ok
+    {
+      igii_path = str_or j "path";
+      igii_path_uri = J.opt_string j "pathUri";
+      igii_sha256 = str_or j "sha256";
+    }
+
+(* deserialize_saved_image_path: absolute spelling only *)
+let saved_image_path_is_absolute s =
+  (not (String.contains s '\x00'))
+  && (String.length s > 0 && s.[0] = '/'
+      || (String.length s >= 3
+          && ((s.[0] >= 'a' && s.[0] <= 'z') || (s.[0] >= 'A' && s.[0] <= 'Z'))
+          && s.[1] = ':' && (s.[2] = '\\' || s.[2] = '/')))
+
+type ext_image_generation_item = {
+  eig_id : string;
+  eig_status : string;
+  eig_revised_prompt : string option;
+  eig_image : generated_image_ref;
+  eig_transparent_background : bool option;
+  eig_failure : image_generation_failure option;
+  eig_saved_path : legacy_app_path_string option;
+  eig_saved_path_uri : environment_path_uri option;
+  eig_saved_path_display : string option;
+  eig_input_images : image_generation_input_image list;
+  (* imagegen_request_id: serde(skip) upstream, in-process only *)
+  eig_imagegen_request_id : string option;
+  eig_generation_id : string option;
+  eig_image_metadata : (string * J.t) list; (* upstream Map<String,Value> *)
+}
+
+let ext_image_generation_item_fields i =
+  [
+    ("id", J.some (J.String i.eig_id));
+    ("status", J.some (J.String i.eig_status));
+    ( "revisedPrompt",
+      J.some
+        (match i.eig_revised_prompt with None -> J.Null | Some s -> J.String s) );
+  ]
+  @ generated_image_ref_fields i.eig_image
+  @ [
+      ("transparentBackground", J.opt J.bool i.eig_transparent_background);
+      ("failure", J.opt image_generation_failure_to_json i.eig_failure);
+      opt_str_field "savedPath" i.eig_saved_path;
+      ( "savedPathUri",
+        J.some
+          (match i.eig_saved_path_uri with None -> J.Null | Some u -> J.String u) );
+      opt_str_field "savedPathDisplay" i.eig_saved_path_display;
+      ( "inputImages",
+        if i.eig_input_images = [] then None
+        else
+          Some
+            (J.Array (List.map image_generation_input_image_to_json i.eig_input_images)) );
+      ( "generationId",
+        J.some
+          (match i.eig_generation_id with None -> J.Null | Some s -> J.String s) );
+      ( "imageMetadata",
+        if i.eig_image_metadata = [] then None
+        else Some (J.Object i.eig_image_metadata) );
+    ]
+
+let ext_image_generation_item_of_json j =
+  match generated_image_ref_of_json j with
+  | Error e -> Error e
+  | Ok eig_image ->
+      let saved_path = J.opt_string j "savedPath" in
+      (match saved_path with
+       | Some p when not (saved_image_path_is_absolute p) ->
+           Error "expected an absolute saved image path"
+       | _ ->
+           Ok
+             {
+               eig_id = str_or j "id";
+               eig_status = str_or j "status";
+               eig_revised_prompt = J.opt_string j "revisedPrompt";
+               eig_image;
+               eig_transparent_background = J.opt_bool j "transparentBackground";
+               eig_failure =
+                 opt_map image_generation_failure_of_json j "failure";
+               eig_saved_path = saved_path;
+               eig_saved_path_uri = J.opt_string j "savedPathUri";
+               eig_saved_path_display = J.opt_string j "savedPathDisplay";
+               eig_input_images =
+                 list_map image_generation_input_image_of_json j "inputImages";
+               eig_imagegen_request_id = None;
+               eig_generation_id = J.opt_string j "generationId";
+               eig_image_metadata =
+                 (match J.find "imageMetadata" j with
+                  | Some (J.Object fields) -> fields
+                  | _ -> []);
+             })
+
+type ext_sleep_item = { sleep_id : string; sleep_duration_ms : int64 }
+
+type ext_web_search_action =
+  | Ext_search of { query : string option; queries : string list option }
+  | Ext_open_page of { url : string option }
+  | Ext_find_in_page of { url : string option; pattern : string option }
+  | Ext_other (* serde(other) *)
+
+let ext_web_search_action_to_json = function
+  | Ext_search { query; queries } ->
+      J.obj
+        [
+          ("type", J.some (J.String "search"));
+          opt_str_field "query" query;
+          ( "queries",
+            J.opt (fun xs -> J.Array (List.map (fun s -> J.String s) xs)) queries );
+        ]
+  | Ext_open_page { url } ->
+      J.obj [ ("type", J.some (J.String "openPage")); opt_str_field "url" url ]
+  | Ext_find_in_page { url; pattern } ->
+      J.obj
+        [
+          ("type", J.some (J.String "findInPage"));
+          opt_str_field "url" url;
+          opt_str_field "pattern" pattern;
+        ]
+  | Ext_other -> J.obj [ ("type", J.some (J.String "other")) ]
+
+let ext_web_search_action_of_json j =
+  match J.opt_string j "type" with
+  | Some "search" ->
+      Ok
+        (Ext_search
+           {
+             query = J.opt_string j "query";
+             queries =
+               (match J.opt_array j "queries" with
+                | None -> None
+                | Some xs -> Some (List.filter_map J.as_string xs));
+           })
+  | Some "openPage" -> Ok (Ext_open_page { url = J.opt_string j "url" })
+  | Some "findInPage" ->
+      Ok
+        (Ext_find_in_page
+           { url = J.opt_string j "url"; pattern = J.opt_string j "pattern" })
+  | _ -> Ok Ext_other
+
+type ext_web_search_item = {
+  ews_id : string;
+  ews_query : string;
+  ews_action : ext_web_search_action option;
+  ews_results : J.t list option; (* upstream Option<Vec<Value>> *)
+}
+
+(* ExtensionItem: flattened envelope tagged by "kind" *)
+type extension_item =
+  | Extension_image_generation of ext_image_generation_item
+  | Extension_sleep of ext_sleep_item
+  | Extension_web_search of ext_web_search_item
+
+let extension_item_id = function
+  | Extension_image_generation i -> i.eig_id
+  | Extension_sleep i -> i.sleep_id
+  | Extension_web_search i -> i.ews_id
+
+let extension_item_to_json = function
+  | Extension_image_generation i ->
+      J.obj
+        (("kind", J.some (J.String "image_gen.generation"))
+         :: ext_image_generation_item_fields i)
+  | Extension_sleep i ->
+      J.obj
+        [
+          ("kind", J.some (J.String "clock.sleep"));
+          ("id", J.some (J.String i.sleep_id));
+          ("durationMs", J.some (J.int64 i.sleep_duration_ms));
+        ]
+  | Extension_web_search i ->
+      J.obj
+        [
+          ("kind", J.some (J.String "web.search"));
+          ("id", J.some (J.String i.ews_id));
+          ("query", J.some (J.String i.ews_query));
+          ("action", J.opt ext_web_search_action_to_json i.ews_action);
+          ("results", J.opt (fun xs -> J.Array xs) i.ews_results);
+        ]
+
+let extension_item_of_json j =
+  match J.opt_string j "kind" with
+  | Some "image_gen.generation" -> (
+      match ext_image_generation_item_of_json j with
+      | Ok i -> Ok (Extension_image_generation i)
+      | Error e -> Error e)
+  | Some "clock.sleep" ->
+      Ok
+        (Extension_sleep
+           { sleep_id = str_or j "id"; sleep_duration_ms = J.int64_or j "durationMs" 0L })
+  | Some "web.search" ->
+      Ok
+        (Extension_web_search
+           {
+             ews_id = str_or j "id";
+             ews_query = str_or j "query";
+             ews_action = opt_map ext_web_search_action_of_json j "action";
+             ews_results = J.opt_array j "results";
+           })
+  | Some other -> Error (Printf.sprintf "unknown extension item kind: %s" other)
+  | None -> Error "extension_item: missing kind"
+
+(* ---------- Exec / patch (protocol.rs) -------------------------------- *)
+
+type exec_command_source =
+  | Exec_source_agent
+  | Exec_source_user_shell
+  | Exec_source_unified_exec_startup
+  | Exec_source_unified_exec_interaction
+
+let exec_command_source_to_string = function
+  | Exec_source_agent -> "agent"
+  | Exec_source_user_shell -> "user_shell"
+  | Exec_source_unified_exec_startup -> "unified_exec_startup"
+  | Exec_source_unified_exec_interaction -> "unified_exec_interaction"
+
+let exec_command_source_of_string = function
+  | "agent" -> Some Exec_source_agent
+  | "user_shell" -> Some Exec_source_user_shell
+  | "unified_exec_startup" -> Some Exec_source_unified_exec_startup
+  | "unified_exec_interaction" -> Some Exec_source_unified_exec_interaction
+  | _ -> None
+
+let exec_command_source_default = Exec_source_agent
+
+type exec_command_status =
+  | Exec_status_completed
+  | Exec_status_failed
+  | Exec_status_declined
+
+let exec_command_status_to_string = function
+  | Exec_status_completed -> "completed"
+  | Exec_status_failed -> "failed"
+  | Exec_status_declined -> "declined"
+
+let exec_command_status_of_string = function
+  | "completed" -> Some Exec_status_completed
+  | "failed" -> Some Exec_status_failed
+  | "declined" -> Some Exec_status_declined
+  | _ -> None
+
+type exec_output_stream = Stream_stdout | Stream_stderr
+
+let exec_output_stream_to_string = function
+  | Stream_stdout -> "stdout"
+  | Stream_stderr -> "stderr"
+
+let exec_output_stream_of_string = function
+  | "stdout" -> Some Stream_stdout
+  | "stderr" -> Some Stream_stderr
+  | _ -> None
+
+type patch_apply_status =
+  | Patch_completed
+  | Patch_failed
+  | Patch_declined
+
+let patch_apply_status_to_string = function
+  | Patch_completed -> "completed"
+  | Patch_failed -> "failed"
+  | Patch_declined -> "declined"
+
+let patch_apply_status_of_string = function
+  | "completed" -> Some Patch_completed
+  | "failed" -> Some Patch_failed
+  | "declined" -> Some Patch_declined
+  | _ -> None
+
+(* HashMap<String, FileChange> changes maps *)
+type file_changes = (string * Approvals.file_change) list
+
+let file_changes_to_json changes =
+  J.Object (List.map (fun (k, v) -> (k, Approvals.file_change_to_json v)) changes)
+
+let file_changes_of_json = function
+  | J.Object pairs ->
+      List.filter_map
+        (fun (k, v) ->
+          match Approvals.file_change_of_json v with
+          | Ok fc -> Some (k, fc)
+          | Error _ -> None)
+        pairs
+  | _ -> []
+
+(* ---------- Request permissions / user input -------------------------- *)
+
+type permission_grant_scope = Grant_turn | Grant_session
+
+let permission_grant_scope_to_string = function
+  | Grant_turn -> "turn"
+  | Grant_session -> "session"
+
+let permission_grant_scope_of_string = function
+  | "turn" -> Some Grant_turn
+  | "session" -> Some Grant_session
+  | _ -> None
+
+(* RequestPermissionProfile { network, file_system } (deny_unknown_fields);
+   same field types as AdditionalPermissionProfile, distinct upstream type *)
+type request_permission_profile = {
+  rpp_network : Models.network_permissions option;
+  rpp_file_system : Models.file_system_permissions option;
+}
+
+let request_permission_profile_is_empty p =
+  p.rpp_network = None && p.rpp_file_system = None
+
+let request_permission_profile_to_json p =
+  Models.additional_profile_to_json
+    { Models.add_network = p.rpp_network; add_file_system = p.rpp_file_system }
+
+let request_permission_profile_of_json j =
+  match Models.additional_profile_of_json j with
+  | Ok a -> Ok { rpp_network = a.Models.add_network; rpp_file_system = a.add_file_system }
+  | Error e -> Error e
+
+let request_permission_profile_to_additional p : Models.additional_permission_profile =
+  { Models.add_network = p.rpp_network; add_file_system = p.rpp_file_system }
+
+let request_permission_profile_of_additional
+    (a : Models.additional_permission_profile) =
+  { rpp_network = a.Models.add_network; rpp_file_system = a.add_file_system }
+
+type request_permissions_args = {
+  rpa_environment_id : string option;
+  rpa_reason : string option;
+  rpa_permissions : request_permission_profile;
+}
+
+type request_permissions_response = {
+  rpr_permissions : request_permission_profile;
+  rpr_scope : permission_grant_scope;
+  rpr_strict_auto_review : bool;
+}
+
+type request_user_input_question_option = {
+  ruiqo_label : string;
+  ruiqo_description : string;
+}
+
+type request_user_input_question = {
+  ruiq_id : string;
+  ruiq_header : string;
+  ruiq_question : string;
+  ruiq_is_other : bool; (* isOther *)
+  ruiq_is_secret : bool; (* isSecret *)
+  ruiq_options : request_user_input_question_option list option;
+}
+
+let request_user_input_question_to_json q =
+  J.obj
+    [
+      ("id", J.some (J.String q.ruiq_id));
+      ("header", J.some (J.String q.ruiq_header));
+      ("question", J.some (J.String q.ruiq_question));
+      ("isOther", J.some (J.Bool q.ruiq_is_other));
+      ("isSecret", J.some (J.Bool q.ruiq_is_secret));
+      ( "options",
+        J.opt
+          (fun xs ->
+            J.Array
+              (List.map
+                 (fun o ->
+                   J.obj
+                     [
+                       ("label", J.some (J.String o.ruiqo_label));
+                       ("description", J.some (J.String o.ruiqo_description));
+                     ])
+                 xs))
+          q.ruiq_options );
+    ]
+
+let request_user_input_question_of_json j =
+  Ok
+    {
+      ruiq_id = str_or j "id";
+      ruiq_header = str_or j "header";
+      ruiq_question = str_or j "question";
+      ruiq_is_other = J.bool_or j "isOther" false;
+      ruiq_is_secret = J.bool_or j "isSecret" false;
+      ruiq_options =
+        (match J.opt_array j "options" with
+         | None -> None
+         | Some xs ->
+             Some
+               (List.map
+                  (fun o ->
+                    {
+                      ruiqo_label = str_or o "label";
+                      ruiqo_description = str_or o "description";
+                    })
+                  xs));
+    }
+
+type request_user_input_args = {
+  ruia_questions : request_user_input_question list;
+  ruia_is_blocking : bool; (* isBlocking *)
+  ruia_auto_resolution_ms : int64 option; (* autoResolutionMs *)
+}
+
+type request_user_input_answer = { ruia_answers : string list }
+
+type request_user_input_response = {
+  ruir_answers : (string * request_user_input_answer) list;
+}
+
+(* ---------- Dynamic tools (dynamic_tools.rs) -------------------------- *)
+
+type dynamic_tool_call_output_content_item =
+  | Dyn_input_text of { text : string }
+  | Dyn_input_image of { image_url : string }
+  | Dyn_input_audio of { audio_url : string }
+
+let dynamic_tool_call_output_content_item_to_json = function
+  | Dyn_input_text { text } ->
+      J.obj
+        [ ("type", J.some (J.String "inputText")); ("text", J.some (J.String text)) ]
+  | Dyn_input_image { image_url } ->
+      J.obj
+        [
+          ("type", J.some (J.String "inputImage"));
+          ("imageUrl", J.some (J.String image_url));
+        ]
+  | Dyn_input_audio { audio_url } ->
+      J.obj
+        [
+          ("type", J.some (J.String "inputAudio"));
+          ("audioUrl", J.some (J.String audio_url));
+        ]
+
+let dynamic_tool_call_output_content_item_of_json j =
+  match J.opt_string j "type" with
+  | Some "inputText" -> Ok (Dyn_input_text { text = str_or j "text" })
+  | Some "inputImage" -> Ok (Dyn_input_image { image_url = str_or j "imageUrl" })
+  | Some "inputAudio" -> Ok (Dyn_input_audio { audio_url = str_or j "audioUrl" })
+  | Some other ->
+      Error (Printf.sprintf "unknown dynamic tool output content type: %s" other)
+  | None -> Error "dynamic_tool_call_output_content_item: missing type"
+
+type dynamic_tool_response = {
+  dtr_content_items : dynamic_tool_call_output_content_item list;
+  dtr_success : bool;
+}
+
+(* DynamicToolCallResult (untagged) *)
+type dynamic_tool_call_result =
+  | Dyn_result_content_items of dynamic_tool_response
+  | Dyn_result_structured_content of {
+      structured_content : J.t; (* upstream Value *)
+      success : bool;
+    }
+  | Dyn_result_error of { error_message : string }
+
+let dynamic_tool_call_result_to_json = function
+  | Dyn_result_content_items r ->
+      J.obj
+        [
+          ( "contentItems",
+            J.some
+              (J.Array
+                 (List.map dynamic_tool_call_output_content_item_to_json
+                    r.dtr_content_items)) );
+          ("success", J.some (J.Bool r.dtr_success));
+        ]
+  | Dyn_result_structured_content { structured_content; success } ->
+      J.obj
+        [
+          ("structuredContent", J.some structured_content);
+          ("success", J.some (J.Bool success));
+        ]
+  | Dyn_result_error { error_message } ->
+      J.obj [ ("errorMessage", J.some (J.String error_message)) ]
+
+let dynamic_tool_call_result_of_json j =
+  match J.find "contentItems" j with
+  | Some _ ->
+      Ok
+        (Dyn_result_content_items
+           {
+             dtr_content_items =
+               list_map dynamic_tool_call_output_content_item_of_json j "contentItems";
+             dtr_success = J.bool_or j "success" false;
+           })
+  | None -> (
+      match J.find "structuredContent" j with
+      | Some structured_content ->
+          Ok
+            (Dyn_result_structured_content
+               { structured_content; success = J.bool_or j "success" false })
+      | None -> (
+          match J.opt_string j "errorMessage" with
+          | Some error_message -> Ok (Dyn_result_error { error_message })
+          | None -> Error "dynamic_tool_call_result: no variant matched"))
+
+(* ---------- Elicitation (approvals.rs, tag="mode") -------------------- *)
+
+type elicitation_request =
+  | Elicit_user_verification of {
+      meta : J.t option; (* _meta, upstream Value *)
+      title : string;
+      description : string;
+      challenge : string;
+    }
+  | Elicit_form of {
+      meta : J.t option;
+      message : string;
+      requested_schema : J.t; (* upstream Value *)
+    }
+  | Elicit_openai_form of {
+      meta : J.t option;
+      message : string;
+      requested_schema : J.t;
+    }
+  | Elicit_openai_elicitation_form of {
+      meta : J.t option;
+      message : string;
+      requested_schema : J.t;
+    }
+  | Elicit_url of {
+      meta : J.t option;
+      message : string;
+      url : string;
+      elicitation_id : string;
+    }
+
+let elicitation_request_to_json = function
+  | Elicit_user_verification { meta; title; description; challenge } ->
+      J.obj
+        [
+          ("mode", J.some (J.String "openai/userVerification"));
+          ("_meta", meta);
+          ("title", J.some (J.String title));
+          ("description", J.some (J.String description));
+          ("challenge", J.some (J.String challenge));
+        ]
+  | Elicit_form { meta; message; requested_schema } ->
+      J.obj
+        [
+          ("mode", J.some (J.String "form"));
+          ("_meta", meta);
+          ("message", J.some (J.String message));
+          ("requested_schema", J.some requested_schema);
+        ]
+  | Elicit_openai_form { meta; message; requested_schema } ->
+      J.obj
+        [
+          ("mode", J.some (J.String "openai/form"));
+          ("_meta", meta);
+          ("message", J.some (J.String message));
+          ("requested_schema", J.some requested_schema);
+        ]
+  | Elicit_openai_elicitation_form { meta; message; requested_schema } ->
+      J.obj
+        [
+          ("mode", J.some (J.String "openaiForm"));
+          ("_meta", meta);
+          ("message", J.some (J.String message));
+          ("requested_schema", J.some requested_schema);
+        ]
+  | Elicit_url { meta; message; url; elicitation_id } ->
+      J.obj
+        [
+          ("mode", J.some (J.String "url"));
+          ("_meta", meta);
+          ("message", J.some (J.String message));
+          ("url", J.some (J.String url));
+          ("elicitation_id", J.some (J.String elicitation_id));
+        ]
+
+let elicitation_request_of_json j =
+  let meta =
+    match J.find "_meta" j with None | Some J.Null -> None | Some v -> Some v
+  in
+  let schema =
+    Option.value (J.find "requested_schema" j) ~default:J.Null
+  in
+  match J.opt_string j "mode" with
+  | Some "openai/userVerification" ->
+      Ok
+        (Elicit_user_verification
+           {
+             meta;
+             title = str_or j "title";
+             description = str_or j "description";
+             challenge = str_or j "challenge";
+           })
+  | Some "form" ->
+      Ok (Elicit_form { meta; message = str_or j "message"; requested_schema = schema })
+  | Some "openai/form" ->
+      Ok
+        (Elicit_openai_form
+           { meta; message = str_or j "message"; requested_schema = schema })
+  | Some "openaiForm" ->
+      Ok
+        (Elicit_openai_elicitation_form
+           { meta; message = str_or j "message"; requested_schema = schema })
+  | Some "url" ->
+      Ok
+        (Elicit_url
+           {
+             meta;
+             message = str_or j "message";
+             url = str_or j "url";
+             elicitation_id = str_or j "elicitation_id";
+           })
+  | Some other -> Error (Printf.sprintf "unknown elicitation mode: %s" other)
+  | None -> Error "elicitation_request: missing mode"
+
+type elicitation_action = Elicit_accept | Elicit_decline | Elicit_cancel
+
+let elicitation_action_to_string = function
+  | Elicit_accept -> "accept"
+  | Elicit_decline -> "decline"
+  | Elicit_cancel -> "cancel"
+
+let elicitation_action_of_string = function
+  | "accept" -> Some Elicit_accept
+  | "decline" -> Some Elicit_decline
+  | "cancel" -> Some Elicit_cancel
+  | _ -> None
+
+(* ---------- Guardian assessment (approvals.rs) ------------------------ *)
+
+type guardian_risk_level = Risk_low | Risk_medium | Risk_high | Risk_critical
+
+let guardian_risk_level_to_string = function
+  | Risk_low -> "low"
+  | Risk_medium -> "medium"
+  | Risk_high -> "high"
+  | Risk_critical -> "critical"
+
+let guardian_risk_level_of_string = function
+  | "low" -> Some Risk_low
+  | "medium" -> Some Risk_medium
+  | "high" -> Some Risk_high
+  | "critical" -> Some Risk_critical
+  | _ -> None
+
+type guardian_user_authorization =
+  | Authz_unknown
+  | Authz_low
+  | Authz_medium
+  | Authz_high
+
+let guardian_user_authorization_to_string = function
+  | Authz_unknown -> "unknown"
+  | Authz_low -> "low"
+  | Authz_medium -> "medium"
+  | Authz_high -> "high"
+
+let guardian_user_authorization_of_string = function
+  | "unknown" -> Some Authz_unknown
+  | "low" -> Some Authz_low
+  | "medium" -> Some Authz_medium
+  | "high" -> Some Authz_high
+  | _ -> None
+
+type guardian_assessment_outcome = Guardian_allow | Guardian_deny
+
+let guardian_assessment_outcome_to_string = function
+  | Guardian_allow -> "allow"
+  | Guardian_deny -> "deny"
+
+type guardian_assessment_status =
+  | Guardian_in_progress
+  | Guardian_approved
+  | Guardian_denied
+  | Guardian_timed_out
+  | Guardian_aborted
+
+let guardian_assessment_status_to_string = function
+  | Guardian_in_progress -> "in_progress"
+  | Guardian_approved -> "approved"
+  | Guardian_denied -> "denied"
+  | Guardian_timed_out -> "timed_out"
+  | Guardian_aborted -> "aborted"
+
+let guardian_assessment_status_of_string = function
+  | "in_progress" -> Some Guardian_in_progress
+  | "approved" -> Some Guardian_approved
+  | "denied" -> Some Guardian_denied
+  | "timed_out" -> Some Guardian_timed_out
+  | "aborted" -> Some Guardian_aborted
+  | _ -> None
+
+type guardian_assessment_decision_source = Guardian_source_agent
+
+let guardian_assessment_decision_source_to_string = function
+  | Guardian_source_agent -> "agent"
+
+let guardian_assessment_decision_source_of_string = function
+  | "agent" -> Some Guardian_source_agent
+  | _ -> None
+
+type guardian_command_source = Guardian_shell | Guardian_unified_exec
+
+let guardian_command_source_to_string = function
+  | Guardian_shell -> "shell"
+  | Guardian_unified_exec -> "unified_exec"
+
+let guardian_command_source_of_string = function
+  | "shell" -> Some Guardian_shell
+  | "unified_exec" -> Some Guardian_unified_exec
+  | _ -> None
+
+type guardian_review_reason =
+  | Review_reason_policy
+  | Review_reason_fresh_required
+  | Review_reason_missing_score
+  | Review_reason_stale_score
+  | Review_reason_invalid_score
+  | Review_reason_incompatible_compaction
+  | Review_reason_elevated_risk
+  | Review_reason_scoring_failure
+  | Review_reason_authorization_changed
+  | Review_reason_unknown (* serde(other) *)
+
+let guardian_review_reason_to_string = function
+  | Review_reason_policy -> "policy"
+  | Review_reason_fresh_required -> "fresh_required"
+  | Review_reason_missing_score -> "missing_score"
+  | Review_reason_stale_score -> "stale_score"
+  | Review_reason_invalid_score -> "invalid_score"
+  | Review_reason_incompatible_compaction -> "incompatible_compaction"
+  | Review_reason_elevated_risk -> "elevated_risk"
+  | Review_reason_scoring_failure -> "scoring_failure"
+  | Review_reason_authorization_changed -> "authorization_changed"
+  | Review_reason_unknown -> "unknown"
+
+let guardian_review_reason_of_string = function
+  | "policy" -> Review_reason_policy
+  | "fresh_required" -> Review_reason_fresh_required
+  | "missing_score" -> Review_reason_missing_score
+  | "stale_score" -> Review_reason_stale_score
+  | "invalid_score" -> Review_reason_invalid_score
+  | "incompatible_compaction" -> Review_reason_incompatible_compaction
+  | "elevated_risk" -> Review_reason_elevated_risk
+  | "scoring_failure" -> Review_reason_scoring_failure
+  | "authorization_changed" -> Review_reason_authorization_changed
+  | _ -> Review_reason_unknown
+
+type guardian_assessment_action =
+  | Guardian_command of {
+      source : guardian_command_source;
+      command : string;
+      cwd : legacy_app_path_string;
+    }
+  | Guardian_execve of {
+      source : guardian_command_source;
+      program : string;
+      argv : string list;
+      cwd : string;
+    }
+  | Guardian_write_stdin of {
+      approval_id : string;
+      process_id : string;
+      stdin : string;
+      cwd : path_uri;
+    }
+  | Guardian_apply_patch of {
+      cwd : legacy_app_path_string;
+      files : legacy_app_path_string list;
+    }
+  | Guardian_network_access of {
+      target : string;
+      host : string;
+      protocol : Approvals.network_approval_protocol;
+      port : int64;
+    }
+  | Guardian_mcp_tool_call of {
+      server : string;
+      tool_name : string;
+      connector_id : string option;
+      connector_name : string option;
+      tool_title : string option;
+    }
+  | Guardian_request_permissions of {
+      reason : string option;
+      permissions : request_permission_profile;
+    }
+
+let guardian_assessment_action_to_json = function
+  | Guardian_command { source; command; cwd } ->
+      J.obj
+        [
+          ("type", J.some (J.String "command"));
+          ("source", J.some (J.String (guardian_command_source_to_string source)));
+          ("command", J.some (J.String command));
+          ("cwd", J.some (J.String cwd));
+        ]
+  | Guardian_execve { source; program; argv; cwd } ->
+      J.obj
+        [
+          ("type", J.some (J.String "execve"));
+          ("source", J.some (J.String (guardian_command_source_to_string source)));
+          ("program", J.some (J.String program));
+          str_list_field "argv" argv;
+          ("cwd", J.some (J.String cwd));
+        ]
+  | Guardian_write_stdin { approval_id; process_id; stdin; cwd } ->
+      J.obj
+        [
+          ("type", J.some (J.String "write_stdin"));
+          ("approval_id", J.some (J.String approval_id));
+          ("process_id", J.some (J.String process_id));
+          ("stdin", J.some (J.String stdin));
+          ("cwd", J.some (J.String cwd));
+        ]
+  | Guardian_apply_patch { cwd; files } ->
+      J.obj
+        [
+          ("type", J.some (J.String "apply_patch"));
+          ("cwd", J.some (J.String cwd));
+          str_list_field "files" files;
+        ]
+  | Guardian_network_access { target; host; protocol; port } ->
+      J.obj
+        [
+          ("type", J.some (J.String "network_access"));
+          ("target", J.some (J.String target));
+          ("host", J.some (J.String host));
+          ( "protocol",
+            J.some
+              (J.String (Approvals.network_approval_protocol_to_string protocol)) );
+          ("port", J.some (J.int64 port));
+        ]
+  | Guardian_mcp_tool_call { server; tool_name; connector_id; connector_name; tool_title } ->
+      J.obj
+        [
+          ("type", J.some (J.String "mcp_tool_call"));
+          ("server", J.some (J.String server));
+          ("tool_name", J.some (J.String tool_name));
+          ( "connector_id",
+            J.some (match connector_id with None -> J.Null | Some s -> J.String s) );
+          ( "connector_name",
+            J.some (match connector_name with None -> J.Null | Some s -> J.String s) );
+          ( "tool_title",
+            J.some (match tool_title with None -> J.Null | Some s -> J.String s) );
+        ]
+  | Guardian_request_permissions { reason; permissions } ->
+      J.obj
+        [
+          ("type", J.some (J.String "request_permissions"));
+          ( "reason",
+            J.some (match reason with None -> J.Null | Some s -> J.String s) );
+          ("permissions", J.some (request_permission_profile_to_json permissions));
+        ]
+
+let guardian_assessment_action_of_json j =
+  let source () =
+    Option.value
+      (Option.bind (J.opt_string j "source") guardian_command_source_of_string)
+      ~default:Guardian_shell
+  in
+  match J.opt_string j "type" with
+  | Some "command" ->
+      Ok
+        (Guardian_command
+           { source = source (); command = str_or j "command"; cwd = str_or j "cwd" })
+  | Some "execve" ->
+      Ok
+        (Guardian_execve
+           {
+             source = source ();
+             program = str_or j "program";
+             argv = J.string_list j "argv";
+             cwd = str_or j "cwd";
+           })
+  | Some "write_stdin" ->
+      Ok
+        (Guardian_write_stdin
+           {
+             approval_id = str_or j "approval_id";
+             process_id = str_or j "process_id";
+             stdin = str_or j "stdin";
+             cwd = str_or j "cwd";
+           })
+  | Some "apply_patch" ->
+      Ok
+        (Guardian_apply_patch
+           { cwd = str_or j "cwd"; files = J.string_list j "files" })
+  | Some "network_access" ->
+      Ok
+        (Guardian_network_access
+           {
+             target = str_or j "target";
+             host = str_or j "host";
+             protocol =
+               (match
+                  Approvals.network_approval_protocol_of_string
+                    (Option.value (J.opt_string j "protocol") ~default:"https")
+                with
+                | Ok p -> p
+                | Error _ -> Approvals.Proto_https);
+             port = J.int64_or j "port" 0L;
+           })
+  | Some "mcp_tool_call" ->
+      Ok
+        (Guardian_mcp_tool_call
+           {
+             server = str_or j "server";
+             tool_name = str_or j "tool_name";
+             connector_id = J.opt_string j "connector_id";
+             connector_name = J.opt_string j "connector_name";
+             tool_title = J.opt_string j "tool_title";
+           })
+  | Some "request_permissions" -> (
+      match
+        request_permission_profile_of_json
+          (Option.value (J.find "permissions" j) ~default:(J.Object []))
+      with
+      | Ok permissions ->
+          Ok
+            (Guardian_request_permissions
+               { reason = J.opt_string j "reason"; permissions })
+      | Error e -> Error e)
+  | Some other -> Error (Printf.sprintf "unknown guardian assessment action: %s" other)
+  | None -> Error "guardian_assessment_action: missing type"
+
+(* ---------- Review (protocol.rs + review_format.rs) ------------------- *)
+
+type review_target =
+  | Review_uncommitted_changes
+  | Review_base_branch of { branch : string }
+  | Review_commit of { sha : string; title : string option }
+  | Review_custom of { instructions : string }
+
+let review_target_to_json = function
+  | Review_uncommitted_changes ->
+      J.obj [ ("type", J.some (J.String "uncommittedChanges")) ]
+  | Review_base_branch { branch } ->
+      J.obj
+        [
+          ("type", J.some (J.String "baseBranch"));
+          ("branch", J.some (J.String branch));
+        ]
+  | Review_commit { sha; title } ->
+      J.obj
+        [
+          ("type", J.some (J.String "commit"));
+          ("sha", J.some (J.String sha));
+          ( "title",
+            J.some (match title with None -> J.Null | Some s -> J.String s) );
+        ]
+  | Review_custom { instructions } ->
+      J.obj
+        [
+          ("type", J.some (J.String "custom"));
+          ("instructions", J.some (J.String instructions));
+        ]
+
+let review_target_of_json j =
+  match J.opt_string j "type" with
+  | Some "uncommittedChanges" -> Ok Review_uncommitted_changes
+  | Some "baseBranch" -> Ok (Review_base_branch { branch = str_or j "branch" })
+  | Some "commit" ->
+      Ok (Review_commit { sha = str_or j "sha"; title = J.opt_string j "title" })
+  | Some "custom" -> Ok (Review_custom { instructions = str_or j "instructions" })
+  | Some other -> Error (Printf.sprintf "unknown review target: %s" other)
+  | None -> Error "review_target: missing type"
+
+type review_request = {
+  rr_target : review_target;
+  rr_user_facing_hint : string option;
+}
+
+type review_line_range = { rlr_start : int64; rlr_end : int64 }
+
+type review_code_location = {
+  rcl_absolute_file_path : string;
+  rcl_line_range : review_line_range;
+}
+
+type review_finding = {
+  rf_title : string;
+  rf_body : string;
+  rf_confidence_score : float;
+  rf_priority : int64;
+  rf_code_location : review_code_location;
+}
+
+type review_output_event = {
+  roe_findings : review_finding list;
+  roe_overall_correctness : string;
+  roe_overall_explanation : string;
+  roe_overall_confidence_score : float;
+}
+
+let review_output_event_default =
+  {
+    roe_findings = [];
+    roe_overall_correctness = "";
+    roe_overall_explanation = "";
+    roe_overall_confidence_score = 0.0;
+  }
+
+let review_finding_to_json f =
+  J.obj
+    [
+      ("title", J.some (J.String f.rf_title));
+      ("body", J.some (J.String f.rf_body));
+      ("confidence_score", J.some (J.float f.rf_confidence_score));
+      ("priority", J.some (J.int64 f.rf_priority));
+      ( "code_location",
+        J.some
+          (J.obj
+             [
+               ( "absolute_file_path",
+                 J.some (J.String f.rf_code_location.rcl_absolute_file_path) );
+               ( "line_range",
+                 J.some
+                   (J.obj
+                      [
+                        ( "start",
+                          J.some (J.int64 f.rf_code_location.rcl_line_range.rlr_start) );
+                        ( "end",
+                          J.some (J.int64 f.rf_code_location.rcl_line_range.rlr_end) );
+                      ]) );
+             ]) );
+    ]
+
+let review_finding_of_json j =
+  let loc = Option.value (J.find "code_location" j) ~default:(J.Object []) in
+  let range = Option.value (J.find "line_range" loc) ~default:(J.Object []) in
+  Ok
+    {
+      rf_title = str_or j "title";
+      rf_body = str_or j "body";
+      rf_confidence_score =
+        (match J.find "confidence_score" j with
+         | Some v -> Option.value (J.as_float v) ~default:0.0
+         | None -> 0.0);
+      rf_priority = J.int64_or j "priority" 0L;
+      rf_code_location =
+        {
+          rcl_absolute_file_path = str_or loc "absolute_file_path";
+          rcl_line_range =
+            {
+              rlr_start = J.int64_or range "start" 0L;
+              rlr_end = J.int64_or range "end" 0L;
+            };
+        };
+    }
+
+let review_output_event_to_json o =
+  J.obj
+    [
+      ( "findings",
+        J.some (J.Array (List.map review_finding_to_json o.roe_findings)) );
+      ("overall_correctness", J.some (J.String o.roe_overall_correctness));
+      ("overall_explanation", J.some (J.String o.roe_overall_explanation));
+      ("overall_confidence_score", J.some (J.float o.roe_overall_confidence_score));
+    ]
+
+let review_output_event_of_json j =
+  Ok
+    {
+      roe_findings = list_map review_finding_of_json j "findings";
+      roe_overall_correctness = str_or j "overall_correctness";
+      roe_overall_explanation = str_or j "overall_explanation";
+      roe_overall_confidence_score =
+        (match J.find "overall_confidence_score" j with
+         | Some v -> Option.value (J.as_float v) ~default:0.0
+         | None -> 0.0);
+    }
+
+(* review_format.rs *)
+let review_fallback_message = "Reviewer failed to output a response."
+
+let format_review_location f =
+  Printf.sprintf "%s:%Ld-%Ld" f.rf_code_location.rcl_absolute_file_path
+    f.rf_code_location.rcl_line_range.rlr_start
+    f.rf_code_location.rcl_line_range.rlr_end
+
+let format_review_findings_block findings selection =
+  let lines = ref [ "" ] in
+  lines :=
+    !lines
+    @ [ if List.length findings > 1 then "Full review comments:" else "Review comment:" ];
+  List.iteri
+    (fun idx item ->
+      lines := !lines @ [ "" ];
+      let title = item.rf_title in
+      let location = format_review_location item in
+      (match selection with
+       | Some flags ->
+           let checked =
+             match List.nth_opt flags idx with Some b -> b | None -> true
+           in
+           lines :=
+             !lines
+             @ [
+                 Printf.sprintf "- %s %s \xe2\x80\x94 %s"
+                   (if checked then "[x]" else "[ ]")
+                   title location;
+               ]
+       | None ->
+           lines :=
+             !lines @ [ Printf.sprintf "- %s \xe2\x80\x94 %s" title location ]);
+      List.iter
+        (fun body_line -> lines := !lines @ [ "  " ^ body_line ])
+        (String.split_on_char '\n' item.rf_body))
+    findings;
+  String.concat "\n" !lines
+
+let render_review_output_text output =
+  let sections = ref [] in
+  let explanation = String.trim output.roe_overall_explanation in
+  if explanation <> "" then sections := !sections @ [ explanation ];
+  if output.roe_findings <> [] then begin
+    let trimmed =
+      String.trim (format_review_findings_block output.roe_findings None)
+    in
+    if trimmed <> "" then sections := !sections @ [ trimmed ]
+  end;
+  match !sections with
+  | [] -> review_fallback_message
+  | _ -> String.concat "\n\n" !sections
+
+(* ---------- Hooks (protocol.rs Hook* ) -------------------------------- *)
+
+type hook_event_name =
+  | Hook_pre_tool_use | Hook_permission_request | Hook_post_tool_use
+  | Hook_pre_compact | Hook_post_compact | Hook_session_start
+  | Hook_session_end | Hook_user_prompt_submit | Hook_subagent_start
+  | Hook_subagent_stop | Hook_stop | Hook_interrupt | Hook_pre_model_request
+  | Hook_post_model_request
+
+let hook_event_name_to_string = function
+  | Hook_pre_tool_use -> "pre_tool_use"
+  | Hook_permission_request -> "permission_request"
+  | Hook_post_tool_use -> "post_tool_use"
+  | Hook_pre_compact -> "pre_compact"
+  | Hook_post_compact -> "post_compact"
+  | Hook_session_start -> "session_start"
+  | Hook_session_end -> "session_end"
+  | Hook_user_prompt_submit -> "user_prompt_submit"
+  | Hook_subagent_start -> "subagent_start"
+  | Hook_subagent_stop -> "subagent_stop"
+  | Hook_stop -> "stop"
+  | Hook_interrupt -> "interrupt"
+  | Hook_pre_model_request -> "pre_model_request"
+  | Hook_post_model_request -> "post_model_request"
+
+let hook_event_name_of_string = function
+  | "pre_tool_use" -> Some Hook_pre_tool_use
+  | "permission_request" -> Some Hook_permission_request
+  | "post_tool_use" -> Some Hook_post_tool_use
+  | "pre_compact" -> Some Hook_pre_compact
+  | "post_compact" -> Some Hook_post_compact
+  | "session_start" -> Some Hook_session_start
+  | "session_end" -> Some Hook_session_end
+  | "user_prompt_submit" -> Some Hook_user_prompt_submit
+  | "subagent_start" -> Some Hook_subagent_start
+  | "subagent_stop" -> Some Hook_subagent_stop
+  | "stop" -> Some Hook_stop
+  | "interrupt" -> Some Hook_interrupt
+  | "pre_model_request" -> Some Hook_pre_model_request
+  | "post_model_request" -> Some Hook_post_model_request
+  | _ -> None
+
+type hook_handler_type =
+  | Hook_handler_command
+  | Hook_handler_mcp_tool
+  | Hook_handler_prompt
+  | Hook_handler_agent
+
+let hook_handler_type_to_string = function
+  | Hook_handler_command -> "command"
+  | Hook_handler_mcp_tool -> "mcp_tool"
+  | Hook_handler_prompt -> "prompt"
+  | Hook_handler_agent -> "agent"
+
+let hook_handler_type_of_string = function
+  | "command" -> Some Hook_handler_command
+  | "mcp_tool" -> Some Hook_handler_mcp_tool
+  | "prompt" -> Some Hook_handler_prompt
+  | "agent" -> Some Hook_handler_agent
+  | _ -> None
+
+type hook_execution_mode = Hook_sync | Hook_async
+
+let hook_execution_mode_to_string = function
+  | Hook_sync -> "sync"
+  | Hook_async -> "async"
+
+type hook_scope = Hook_scope_thread | Hook_scope_turn
+
+let hook_scope_to_string = function
+  | Hook_scope_thread -> "thread"
+  | Hook_scope_turn -> "turn"
+
+type hook_source =
+  | Hook_source_system | Hook_source_user | Hook_source_project
+  | Hook_source_mdm | Hook_source_session_flags | Hook_source_plugin
+  | Hook_source_cloud_requirements | Hook_source_cloud_managed_config
+  | Hook_source_legacy_managed_config_file
+  | Hook_source_legacy_managed_config_mdm | Hook_source_unknown
+
+let hook_source_to_string = function
+  | Hook_source_system -> "system"
+  | Hook_source_user -> "user"
+  | Hook_source_project -> "project"
+  | Hook_source_mdm -> "mdm"
+  | Hook_source_session_flags -> "session_flags"
+  | Hook_source_plugin -> "plugin"
+  | Hook_source_cloud_requirements -> "cloud_requirements"
+  | Hook_source_cloud_managed_config -> "cloud_managed_config"
+  | Hook_source_legacy_managed_config_file -> "legacy_managed_config_file"
+  | Hook_source_legacy_managed_config_mdm -> "legacy_managed_config_mdm"
+  | Hook_source_unknown -> "unknown"
+
+let hook_source_of_string = function
+  | "system" -> Some Hook_source_system
+  | "user" -> Some Hook_source_user
+  | "project" -> Some Hook_source_project
+  | "mdm" -> Some Hook_source_mdm
+  | "session_flags" -> Some Hook_source_session_flags
+  | "plugin" -> Some Hook_source_plugin
+  | "cloud_requirements" -> Some Hook_source_cloud_requirements
+  | "cloud_managed_config" -> Some Hook_source_cloud_managed_config
+  | "legacy_managed_config_file" -> Some Hook_source_legacy_managed_config_file
+  | "legacy_managed_config_mdm" -> Some Hook_source_legacy_managed_config_mdm
+  | "unknown" -> Some Hook_source_unknown
+  | _ -> None
+
+type hook_trust_status =
+  | Hook_trust_managed
+  | Hook_trust_untrusted
+  | Hook_trust_trusted
+  | Hook_trust_modified
+
+let hook_trust_status_to_string = function
+  | Hook_trust_managed -> "managed"
+  | Hook_trust_untrusted -> "untrusted"
+  | Hook_trust_trusted -> "trusted"
+  | Hook_trust_modified -> "modified"
+
+type hook_run_status =
+  | Hook_run_running
+  | Hook_run_completed
+  | Hook_run_failed
+  | Hook_run_blocked
+  | Hook_run_stopped
+
+let hook_run_status_to_string = function
+  | Hook_run_running -> "running"
+  | Hook_run_completed -> "completed"
+  | Hook_run_failed -> "failed"
+  | Hook_run_blocked -> "blocked"
+  | Hook_run_stopped -> "stopped"
+
+let hook_run_status_of_string = function
+  | "running" -> Some Hook_run_running
+  | "completed" -> Some Hook_run_completed
+  | "failed" -> Some Hook_run_failed
+  | "blocked" -> Some Hook_run_blocked
+  | "stopped" -> Some Hook_run_stopped
+  | _ -> None
+
+type hook_output_entry_kind =
+  | Hook_entry_warning
+  | Hook_entry_stop
+  | Hook_entry_feedback
+  | Hook_entry_context
+  | Hook_entry_error
+
+let hook_output_entry_kind_to_string = function
+  | Hook_entry_warning -> "warning"
+  | Hook_entry_stop -> "stop"
+  | Hook_entry_feedback -> "feedback"
+  | Hook_entry_context -> "context"
+  | Hook_entry_error -> "error"
+
+let hook_output_entry_kind_of_string = function
+  | "warning" -> Some Hook_entry_warning
+  | "stop" -> Some Hook_entry_stop
+  | "feedback" -> Some Hook_entry_feedback
+  | "context" -> Some Hook_entry_context
+  | "error" -> Some Hook_entry_error
+  | _ -> None
+
+type hook_output_entry = { hoe_kind : hook_output_entry_kind; hoe_text : string }
+
+type hook_run_summary = {
+  (* builtin: serde(skip) upstream, never on the wire, defaults false *)
+  hrs_builtin : bool;
+  hrs_id : string;
+  hrs_event_name : hook_event_name;
+  hrs_handler_type : hook_handler_type;
+  hrs_execution_mode : hook_execution_mode;
+  hrs_scope : hook_scope;
+  hrs_source_path : legacy_app_path_string;
+  hrs_source : hook_source;
+  hrs_display_order : int64;
+  hrs_status : hook_run_status;
+  hrs_status_message : string option;
+  hrs_started_at : int64;
+  hrs_completed_at : int64 option;
+  hrs_duration_ms : int64 option;
+  hrs_entries : hook_output_entry list;
+}
+
+let hook_run_summary_to_json r =
+  J.obj
+    [
+      ("id", J.some (J.String r.hrs_id));
+      ("event_name", J.some (J.String (hook_event_name_to_string r.hrs_event_name)));
+      ( "handler_type",
+        J.some (J.String (hook_handler_type_to_string r.hrs_handler_type)) );
+      ( "execution_mode",
+        J.some (J.String (hook_execution_mode_to_string r.hrs_execution_mode)) );
+      ("scope", J.some (J.String (hook_scope_to_string r.hrs_scope)));
+      ("source_path", J.some (J.String r.hrs_source_path));
+      ("source", J.some (J.String (hook_source_to_string r.hrs_source)));
+      ("display_order", J.some (J.int64 r.hrs_display_order));
+      ("status", J.some (J.String (hook_run_status_to_string r.hrs_status)));
+      ( "status_message",
+        J.some
+          (match r.hrs_status_message with None -> J.Null | Some s -> J.String s) );
+      ("started_at", J.some (J.int64 r.hrs_started_at));
+      ( "completed_at",
+        J.some (match r.hrs_completed_at with None -> J.Null | Some i -> J.int64 i) );
+      ( "duration_ms",
+        J.some (match r.hrs_duration_ms with None -> J.Null | Some i -> J.int64 i) );
+      ( "entries",
+        J.some
+          (J.Array
+             (List.map
+                (fun e ->
+                  J.obj
+                    [
+                      ( "kind",
+                        J.some (J.String (hook_output_entry_kind_to_string e.hoe_kind)) );
+                      ("text", J.some (J.String e.hoe_text));
+                    ])
+                r.hrs_entries)) );
+    ]
+
+let hook_run_summary_of_json j =
+  Ok
+    {
+      hrs_builtin = false;
+      hrs_id = str_or j "id";
+      hrs_event_name =
+        Option.value
+          (Option.bind (J.opt_string j "event_name") hook_event_name_of_string)
+          ~default:Hook_stop;
+      hrs_handler_type =
+        Option.value
+          (Option.bind (J.opt_string j "handler_type") hook_handler_type_of_string)
+          ~default:Hook_handler_command;
+      hrs_execution_mode =
+        (if J.opt_string j "execution_mode" = Some "async" then Hook_async
+         else Hook_sync);
+      hrs_scope =
+        (if J.opt_string j "scope" = Some "turn" then Hook_scope_turn
+         else Hook_scope_thread);
+      hrs_source_path = str_or j "source_path";
+      hrs_source =
+        Option.value
+          (Option.bind (J.opt_string j "source") hook_source_of_string)
+          ~default:Hook_source_unknown;
+      hrs_display_order = J.int64_or j "display_order" 0L;
+      hrs_status =
+        Option.value
+          (Option.bind (J.opt_string j "status") hook_run_status_of_string)
+          ~default:Hook_run_running;
+      hrs_status_message = J.opt_string j "status_message";
+      hrs_started_at = J.int64_or j "started_at" 0L;
+      hrs_completed_at = J.opt_int64 j "completed_at";
+      hrs_duration_ms = J.opt_int64 j "duration_ms";
+      hrs_entries =
+        List.map
+          (fun e ->
+            {
+              hoe_kind =
+                Option.value
+                  (Option.bind (J.opt_string e "kind")
+                     hook_output_entry_kind_of_string)
+                  ~default:Hook_entry_context;
+              hoe_text = str_or e "text";
+            })
+          (J.array_or j "entries");
+    }
+
+(* ---------- Agent status / collab (protocol.rs) ----------------------- *)
+
+type agent_status =
+  | Agent_pending_init
+  | Agent_running
+  | Agent_interrupted
+  | Agent_completed of string option
+  | Agent_errored of string
+  | Agent_shutdown
+  | Agent_not_found
+
+let agent_status_to_json = function
+  | Agent_pending_init -> J.String "pending_init"
+  | Agent_running -> J.String "running"
+  | Agent_interrupted -> J.String "interrupted"
+  | Agent_completed message ->
+      J.obj
+        [
+          ( "completed",
+            J.some (match message with None -> J.Null | Some s -> J.String s) );
+        ]
+  | Agent_errored message ->
+      J.obj [ ("errored", J.some (J.String message)) ]
+  | Agent_shutdown -> J.String "shutdown"
+  | Agent_not_found -> J.String "not_found"
+
+let agent_status_of_json = function
+  | J.String "pending_init" -> Ok Agent_pending_init
+  | J.String "running" -> Ok Agent_running
+  | J.String "interrupted" -> Ok Agent_interrupted
+  | J.String "shutdown" -> Ok Agent_shutdown
+  | J.String "not_found" -> Ok Agent_not_found
+  | J.Object [ ("completed", body) ] ->
+      Ok (Agent_completed (match body with J.String s -> Some s | _ -> None))
+  | J.Object [ ("errored", J.String message) ] -> Ok (Agent_errored message)
+  | _ -> Error "agent_status: unknown variant"
+
+let agent_status_default = Agent_pending_init
+
+type collab_agent_ref = {
+  car_thread_id : string;
+  car_agent_nickname : string option;
+  car_agent_role : string option; (* alias agent_type *)
+}
+
+let collab_agent_ref_to_json r =
+  J.obj
+    [
+      ("thread_id", J.some (J.String r.car_thread_id));
+      opt_str_field "agent_nickname" r.car_agent_nickname;
+      opt_str_field "agent_role" r.car_agent_role;
+    ]
+
+let collab_agent_ref_of_json j =
+  Ok
+    {
+      car_thread_id = str_or j "thread_id";
+      car_agent_nickname = J.opt_string j "agent_nickname";
+      car_agent_role =
+        (match J.opt_string j "agent_role" with
+         | Some _ as v -> v
+         | None -> J.opt_string j "agent_type");
+    }
+
+type collab_agent_status_entry = {
+  case_thread_id : string;
+  case_agent_nickname : string option;
+  case_agent_role : string option;
+  case_status : agent_status;
+}
+
+let collab_agent_status_entry_to_json e =
+  J.obj
+    [
+      ("thread_id", J.some (J.String e.case_thread_id));
+      opt_str_field "agent_nickname" e.case_agent_nickname;
+      opt_str_field "agent_role" e.case_agent_role;
+      ("status", J.some (agent_status_to_json e.case_status));
+    ]
+
+let collab_agent_status_entry_of_json j =
+  match
+    agent_status_of_json (Option.value (J.find "status" j) ~default:J.Null)
+  with
+  | Error e -> Error e
+  | Ok case_status ->
+      Ok
+        {
+          case_thread_id = str_or j "thread_id";
+          case_agent_nickname = J.opt_string j "agent_nickname";
+          case_agent_role =
+            (match J.opt_string j "agent_role" with
+             | Some _ as v -> v
+             | None -> J.opt_string j "agent_type");
+          case_status;
+        }
+
+type sub_agent_activity_kind =
+  | Sub_agent_started
+  | Sub_agent_interacted
+  | Sub_agent_interrupted
+  | Sub_agent_completed
+
+let sub_agent_activity_kind_to_string = function
+  | Sub_agent_started -> "started"
+  | Sub_agent_interacted -> "interacted"
+  | Sub_agent_interrupted -> "interrupted"
+  | Sub_agent_completed -> "completed"
+
+let sub_agent_activity_kind_of_string = function
+  | "started" -> Some Sub_agent_started
+  | "interacted" -> Some Sub_agent_interacted
+  | "interrupted" -> Some Sub_agent_interrupted
+  | "completed" -> Some Sub_agent_completed
+  | _ -> None
+
+(* HashMap<ThreadId, AgentStatus> *)
+type agent_statuses = (string * agent_status) list
+
+let agent_statuses_to_json statuses =
+  J.Object (List.map (fun (k, v) -> (k, agent_status_to_json v)) statuses)
+
+let agent_statuses_of_json = function
+  | J.Object pairs ->
+      List.filter_map
+        (fun (k, v) ->
+          match agent_status_of_json v with Ok s -> Some (k, s) | Error _ -> None)
+        pairs
+  | _ -> []
+
+(* ---------- Plan tool (plan_tool.rs) ---------------------------------- *)
+
+type step_status = Step_pending | Step_in_progress | Step_completed
+
+let step_status_to_string = function
+  | Step_pending -> "pending"
+  | Step_in_progress -> "in_progress"
+  | Step_completed -> "completed"
+
+let step_status_of_string = function
+  | "pending" -> Some Step_pending
+  | "in_progress" -> Some Step_in_progress
+  | "completed" -> Some Step_completed
+  | _ -> None
+
+type plan_item_arg = { pia_step : string; pia_status : step_status }
+
+type update_plan_args = {
+  upa_explanation : string option;
+  upa_plan : plan_item_arg list;
+}
+
+let update_plan_args_to_json a =
+  J.obj
+    [
+      opt_str_field "explanation" a.upa_explanation;
+      ( "plan",
+        J.some
+          (J.Array
+             (List.map
+                (fun p ->
+                  J.obj
+                    [
+                      ("step", J.some (J.String p.pia_step));
+                      ("status", J.some (J.String (step_status_to_string p.pia_status)));
+                    ])
+                a.upa_plan)) );
+    ]
+
+let update_plan_args_of_json j =
+  Ok
+    {
+      upa_explanation = J.opt_string j "explanation";
+      upa_plan =
+        List.map
+          (fun p ->
+            {
+              pia_step = str_or p "step";
+              pia_status =
+                Option.value
+                  (Option.bind (J.opt_string p "status") step_status_of_string)
+                  ~default:Step_pending;
+            })
+          (J.array_or j "plan");
+    }
+
+(* ---------- Raw response completed helpers (protocol.rs,
+   response_usage.rs) --------------------------------------------------- *)
+
+type guardian_response_attribution = {
+  gra_parent_turn_id : string;
+  gra_model : string;
+  gra_incomplete_error : bool;
+}
+
+let guardian_response_attribution_to_json a =
+  J.obj
+    [
+      ("parent_turn_id", J.some (J.String a.gra_parent_turn_id));
+      ("model", J.some (J.String a.gra_model));
+      ("incomplete_error", J.some (J.Bool a.gra_incomplete_error));
+    ]
+
+let guardian_response_attribution_of_json j =
+  Ok
+    {
+      gra_parent_turn_id = str_or j "parent_turn_id";
+      gra_model = str_or j "model";
+      gra_incomplete_error = J.bool_or j "incomplete_error" false;
+    }
+
+type response_usage_metadata = {
+  rum_amount : string option;
+  rum_metadata : J.t option; (* upstream Option<Value> *)
+}
+
+let response_usage_metadata_to_json m =
+  J.obj
+    [
+      ( "amount",
+        J.some (match m.rum_amount with None -> J.Null | Some s -> J.String s) );
+      ( "metadata",
+        J.some (match m.rum_metadata with None -> J.Null | Some v -> v) );
+    ]
+
+let response_usage_metadata_of_json j =
+  Ok
+    {
+      rum_amount = J.opt_string j "amount";
+      rum_metadata =
+        (match J.find "metadata" j with
+         | None | Some J.Null -> None
+         | Some v -> Some v);
+    }
+
+type inference_timing_boundary =
+  | Timing_first_output_text_or_refusal
+  | Timing_response_end
+
+let inference_timing_boundary_to_string = function
+  | Timing_first_output_text_or_refusal -> "first_output_text_or_refusal"
+  | Timing_response_end -> "response_end"
+
+(* EngineTiming (camelCase; snake_case aliases on decode) *)
+type engine_timing = {
+  et_version : int64;
+  et_complete : bool;
+  et_boundary : inference_timing_boundary;
+  et_num_engine_calls : int64;
+  et_engine_service_ttft_ms : float option;
+  et_engine_service_sampling_ms : float option;
+}
+
+let engine_timing_to_json t =
+  let opt_float = function None -> J.Null | Some f -> J.float f in
+  J.obj
+    [
+      ("version", J.some (J.int64 t.et_version));
+      ("complete", J.some (J.Bool t.et_complete));
+      ( "boundary",
+        J.some (J.String (inference_timing_boundary_to_string t.et_boundary)) );
+      ("numEngineCalls", J.some (J.int64 t.et_num_engine_calls));
+      ("engineServiceTtftMs", J.some (opt_float t.et_engine_service_ttft_ms));
+      ("engineServiceSamplingMs", J.some (opt_float t.et_engine_service_sampling_ms));
+    ]
+
+let engine_timing_of_json j =
+  let i64_any keys =
+    List.fold_left
+      (fun acc key -> match acc with Some _ -> acc | None -> J.opt_int64 j key)
+      None keys
+  in
+  let float_any keys =
+    List.fold_left
+      (fun acc key ->
+        match acc with
+        | Some _ -> acc
+        | None -> (
+            match J.find key j with Some v -> J.as_float v | None -> None))
+      None keys
+  in
+  Ok
+    {
+      et_version = J.int64_or j "version" 0L;
+      et_complete = J.bool_or j "complete" false;
+      et_boundary =
+        (if J.opt_string j "boundary" = Some "response_end" then Timing_response_end
+         else Timing_first_output_text_or_refusal);
+      et_num_engine_calls =
+        Option.value (i64_any [ "numEngineCalls"; "num_engine_calls" ]) ~default:0L;
+      et_engine_service_ttft_ms =
+        float_any [ "engineServiceTtftMs"; "engine_service_ttft_ms" ];
+      et_engine_service_sampling_ms =
+        float_any [ "engineServiceSamplingMs"; "engine_service_sampling_ms" ];
+    }
+
+(* UserMessageEvent image/audio order kinds (protocol.rs) *)
+type user_message_image_kind = User_image_inline | User_image_file
+
+let user_message_image_kind_to_string = function
+  | User_image_inline -> "inline"
+  | User_image_file -> "file"
+
+let user_message_image_kind_of_string = function
+  | "inline" -> Some User_image_inline
+  | "file" -> Some User_image_file
+  | _ -> None
+
+type user_message_audio_kind = User_audio_inline | User_audio_file
+
+let user_message_audio_kind_to_string = function
+  | User_audio_inline -> "inline"
+  | User_audio_file -> "file"
+
+let user_message_audio_kind_of_string = function
+  | "inline" -> Some User_audio_inline
+  | "file" -> Some User_audio_file
+  | _ -> None
+
+(* ---------- Model-facing / context-window ids
+   (utils/model-facing-id, protocol/src/context_window_id.rs;
+   canonical home moved here so session_meta/compacted can be typed --
+   codex_history aliases these) --------------------------------------- *)
+
+type model_facing_id = {
+  mfi_salt : string;
+  mfi_ordinal : int64;
+  mfi_value : int64;
+}
+
+let model_facing_id_to_json id =
+  J.obj
+    [
+      ("salt", J.some (J.String id.mfi_salt));
+      ("ordinal", J.some (J.int64 id.mfi_ordinal));
+      ("value", J.some (J.int64 id.mfi_value));
+    ]
+
+let model_facing_id_of_json j =
+  match (J.opt_string j "salt", J.opt_int64 j "ordinal", J.opt_int64 j "value") with
+  | Some salt, Some ordinal, Some value ->
+      Some { mfi_salt = salt; mfi_ordinal = ordinal; mfi_value = value }
+  | _ -> None
+
+let model_facing_id_digits id =
+  let s = Int64.to_string id.mfi_value in
+  let width = ((String.length s + 2) / 3) * 3 in
+  String.make (width - String.length s) '0' ^ s
+
+let model_facing_id_to_string id = id.mfi_salt ^ model_facing_id_digits id
+
+type context_window_id =
+  | Window_text of string
+  | Window_generated of model_facing_id
+
+let context_window_id_to_json = function
+  | Window_text s -> J.String s
+  | Window_generated id -> model_facing_id_to_json id
+
+let context_window_id_of_json = function
+  | J.String s -> Some (Window_text s)
+  | J.Object _ as j ->
+      Option.map (fun id -> Window_generated id) (model_facing_id_of_json j)
+  | _ -> None
+
+let context_window_id_allocation = function
+  | Window_text _ -> None
+  | Window_generated id -> if id.mfi_salt = "window" then Some id else None
+
+let context_window_id_parse value =
+  match Codex_ids.normalize_uuid value with
+  | Ok uuid when String.length uuid = 36 && uuid.[14] = '7' ->
+      Some (Window_text uuid)
+  | _ -> None
+
+let context_window_id_validated = function
+  | Window_text text -> context_window_id_parse text
+  | Window_generated _ as id ->
+      Option.map (fun _ -> id) (context_window_id_allocation id)
+
+let context_window_id_to_string = function
+  | Window_text s -> s
+  | Window_generated id -> model_facing_id_to_string id
+
+let context_window_id_new_uuid_v7 () = Window_text (Codex_ids.new_uuid_v7 ())
+
+(* SessionContextWindow { window_id } (protocol.rs) *)
+type session_context_window = { scw_window_id : context_window_id }
+
+let session_context_window_to_json w =
+  J.obj [ ("window_id", J.some (context_window_id_to_json w.scw_window_id)) ]
+
+let session_context_window_of_json j =
+  match J.find "window_id" j with
+  | Some v -> (
+      match context_window_id_of_json v with
+      | Some id -> Some { scw_window_id = id }
+      | None -> None)
+  | None -> None
+
+(* McpToolCallEndEvent.result: Result<CallToolResult, String>,
+   externally tagged {"Ok": {...}} / {"Err": "..."} *)
+type mcp_tool_call_result =
+  | Mcp_result_ok of call_tool_result
+  | Mcp_result_err of string
+
+let mcp_tool_call_result_to_json = function
+  | Mcp_result_ok r -> J.obj [ ("Ok", J.some (call_tool_result_to_json r)) ]
+  | Mcp_result_err message -> J.obj [ ("Err", J.some (J.String message)) ]
+
+let mcp_tool_call_result_of_json = function
+  | J.Object [ ("Ok", body) ] -> (
+      match call_tool_result_of_json body with
+      | Ok r -> Ok (Mcp_result_ok r)
+      | Error e -> Error e)
+  | J.Object [ ("Err", J.String message) ] -> Ok (Mcp_result_err message)
+  | _ -> Error "mcp_tool_call_result: expected Ok/Err object"
+
+(* McpToolCallEndEvent::is_success *)
+let mcp_tool_call_result_is_success = function
+  | Mcp_result_ok r -> not (Option.value r.ctr_is_error ~default:false)
+  | Mcp_result_err _ -> false

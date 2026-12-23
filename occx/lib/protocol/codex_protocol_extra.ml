@@ -23,6 +23,8 @@
    end of this file; items display + error taxonomy wording there. *)
 
 module J = Codex_json
+module P = Codex_event_payloads
+module Items = Codex_items
 
 (* auth.rs AuthMode (lowercase + renames verbatim) *)
 type auth_mode =
@@ -60,34 +62,34 @@ let known_plan_types =
 
 let plan_type_is_known s = List.mem s known_plan_types
 
-(* plan_tool.rs *)
-type step_status = Step_pending | Step_in_progress | Step_completed
+(* plan_tool.rs: canonical in Codex_event_payloads (round 3) *)
+type step_status = P.step_status =
+  | Step_pending
+  | Step_in_progress
+  | Step_completed
 
-let step_status_to_string = function
-  | Step_pending -> "pending"
-  | Step_in_progress -> "in_progress"
-  | Step_completed -> "completed"
+let step_status_to_string = P.step_status_to_string
+let step_status_of_string = P.step_status_of_string
 
-let step_status_of_string = function
-  | "pending" -> Ok Step_pending
-  | "in_progress" -> Ok Step_in_progress
-  | "completed" -> Ok Step_completed
-  | s -> Error ("unknown step_status: " ^ s)
+type plan_item_arg = P.plan_item_arg = {
+  pia_step : string;
+  pia_status : step_status;
+}
 
-type plan_item_arg = { step : string; status : step_status }
-type update_plan_args = { explanation : string option; plan : plan_item_arg list }
+type update_plan_args = P.update_plan_args = {
+  upa_explanation : string option;
+  upa_plan : plan_item_arg list;
+}
 
-(* sandbox.rs *)
-type sandbox_type =
-  | Sandbox_none | Sandbox_macos_seatbelt | Sandbox_linux_seccomp
-  | Sandbox_windows_restricted_token | Sandbox_windows_mxc
+(* sandbox.rs: canonical in Codex_items (round 3) *)
+type sandbox_type = Items.sandbox_type =
+  | Sandbox_none
+  | Sandbox_macos_seatbelt
+  | Sandbox_linux_seccomp
+  | Sandbox_windows_restricted_token
+  | Sandbox_windows_mxc
 
-let sandbox_type_metric_tag = function
-  | Sandbox_none -> "none"
-  | Sandbox_macos_seatbelt -> "seatbelt"
-  | Sandbox_linux_seccomp -> "seccomp"
-  | Sandbox_windows_restricted_token -> "windows_sandbox"
-  | Sandbox_windows_mxc -> "windows_mxc"
+let sandbox_type_metric_tag = Items.sandbox_type_metric_tag
 
 (* security_risk.rs / memory_version.rs / guardian_transcript.rs *)
 type security_risk_score = { score : float option; raw : J.t }
@@ -186,20 +188,31 @@ let source_connector = "connector"
 type mcp_server_connection_status =
   | Mcp_connecting | Mcp_connected | Mcp_failed | Mcp_disabled
 
+(* mcp.rs plain_output_text is per-block and returns None for
+   JSON/fenced payloads; canonical in Codex_event_payloads (round 3).
+   This list form joins the per-block results. *)
+let mcp_plain_output_text = P.mcp_plain_output_text
+
 let plain_output_text (content : J.t list) =
-  content
-  |> List.filter_map (fun c ->
-         if J.opt_string c "type" = Some "text" then J.opt_string c "text"
-         else None)
-  |> String.concat "\n"
+  content |> List.filter_map P.mcp_plain_output_text |> String.concat "\n"
 
 (* hooks.rs *)
 let hook_timing_target = "codex_hook_timing"
 let max_mcp_hook_context_tokens = 2000
 
-(* memory_citation.rs *)
-type memory_citation_entry = { path : string; line_start : int; line_end : int }
-type memory_citation = { entries : memory_citation_entry list; rollout_ids : string list }
+(* memory_citation.rs: canonical in Codex_event_payloads (round 3;
+   camelCase wire, note field) *)
+type memory_citation_entry = P.memory_citation_entry = {
+  mce_path : string;
+  mce_line_start : int64;
+  mce_line_end : int64;
+  mce_note : string;
+}
+
+type memory_citation = P.memory_citation = {
+  mc_entries : memory_citation_entry list;
+  mc_rollout_ids : string list;
+}
 
 (* network_policy.rs *)
 type network_policy_decision_payload = { decision : string; raw : J.t }
@@ -275,17 +288,11 @@ let codex_error_kind_to_string = function
   | Err_sandbox -> "sandbox_error"
   | Err_other s -> s
 
-(* items.rs TurnItem kinds *)
-let turn_item_kinds =
-  [ "user_message"; "hook_prompt"; "agent_message"; "plan"; "reasoning";
-    "command_execution"; "dynamic_tool_call"; "collab_agent_tool_call";
-    "sub_agent_activity"; "web_search"; "image_view"; "image_generation";
-    "file_change"; "mcp_tool_call"; "context_compaction";
-    "entered_review_mode"; "exited_review_mode" ]
+(* items.rs TurnItem kinds: PascalCase serde tags, canonical in
+   Codex_items (round 3) *)
+let turn_item_kinds = Items.turn_item_kinds
 
-let is_safe_plugin_relative_path p =
-  not (String.length p > 0 && p.[0] = '/')
-  && not (List.mem ".." (String.split_on_char '/' p))
+let is_safe_plugin_relative_path = Items.is_safe_plugin_relative_path
 
 (* legacy_events.rs: legacy event type names still decoded *)
 let legacy_event_types =
@@ -315,16 +322,22 @@ let intersect_effective_permission_profiles a b =
   if a = b then Ok a
   else Error "permission profile intersection requires typed profiles"
 
-(* realtime.rs *)
-type realtime_handoff_mode = Handoff_none | Handoff_summary | Handoff_full
-type session_input_reason = Input_user | Input_heartbeat | Input_system
+(* realtime.rs: canonical in Codex_event_payloads (round 3;
+   handoff start|steer, input reason chunk|session_end) *)
+type realtime_handoff_mode = P.realtime_handoff_mode =
+  | Realtime_handoff_start
+  | Realtime_handoff_steer
+
+type session_input_reason = P.session_input_reason =
+  | Session_input_chunk
+  | Session_input_session_end
 
 (* request_permissions.rs / request_user_input.rs *)
-type permission_grant_scope = Grant_turn | Grant_session
+type permission_grant_scope = P.permission_grant_scope =
+  | Grant_turn
+  | Grant_session
 
-let permission_grant_scope_to_string = function
-  | Grant_turn -> "turn"
-  | Grant_session -> "session"
+let permission_grant_scope_to_string = P.permission_grant_scope_to_string
 
 type request_user_input_question = {
   id : string;
@@ -333,8 +346,11 @@ type request_user_input_question = {
   options : (string * string) list; (* label, description *)
 }
 
-(* review_format.rs *)
-let review_fallback_message = "Review completed with no findings."
+(* review_format.rs: canonical in Codex_event_payloads (round 3).
+   render_review_output_text takes the typed review output there;
+   this findings-list form keeps the old surface with the corrected
+   fallback wording. *)
+let review_fallback_message = P.review_fallback_message
 
 let render_review_output_text findings =
   if findings = [] then review_fallback_message

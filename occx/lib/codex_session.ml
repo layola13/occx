@@ -72,14 +72,7 @@ let record_user_prompt session prompt =
        {
          event =
            Proto.User_message_event
-             {
-               client_id = None;
-               message = prompt;
-               images = None;
-               local_images = [];
-               text_elements = [];
-               extra = [];
-             };
+             { Proto.user_message_event_default with message = prompt };
          rejected_audio_file_ids = [];
        })
 
@@ -103,10 +96,9 @@ let record_agent_message session text =
          event =
            Proto.Agent_message_event
              {
+               Proto.agent_message_event_default with
                message = text;
                phase = Some Models.Phase_final_answer;
-               memory_citation = None;
-               extra = [];
              };
          rejected_audio_file_ids = [];
        })

@@ -151,14 +151,7 @@ let () =
          {
            event =
              Proto.User_message_event
-               {
-                 client_id = None;
-                 message = "hello";
-                 images = None;
-                 local_images = [];
-                 text_elements = [];
-                 extra = [];
-               };
+               { Proto.user_message_event_default with message = "hello" };
            rejected_audio_file_ids = [];
          })
   in
@@ -201,8 +194,9 @@ let () =
                (Models.Permission_managed
                   {
                     file_system =
-                      J.obj [ ("type", J.some (J.String "restricted")) ];
-                    network = "restricted";
+                      Models.Managed_restricted
+                        { entries = []; glob_scan_max_depth = None };
+                    network = Models.Network_restricted;
                   });
            legacy_sandbox_policy = None;
            active_permission_profile = None;
@@ -278,13 +272,13 @@ let () =
      Rollout.append_rollout_item_to_path path
        (Rollout.Item_event_msg
           {
-            event = Proto.Agent_message_event
-              {
-                message = "done";
-                phase = Some Models.Phase_final_answer;
-                memory_citation = None;
-                extra = [];
-              };
+            event =
+              Proto.Agent_message_event
+                {
+                  Proto.agent_message_event_default with
+                  message = "done";
+                  phase = Some Models.Phase_final_answer;
+                };
             rejected_audio_file_ids = [];
           })
    with

@@ -18,6 +18,7 @@ module J = Codex_json
 module Ids = Codex_ids
 module Models = Codex_models
 module Proto = Codex_protocol_types
+module P = Codex_event_payloads
 
 let sessions_subdir = "sessions"
 let archived_sessions_subdir = "archived_sessions"
@@ -50,9 +51,9 @@ type compacted_item = {
   retained_context : J.t option;
   mcp_resource_origins : J.t option;
   window_number : int64 option;
-  first_window_id : string option;
-  previous_window_id : string option;
-  window_id : string option;
+  first_window_id : P.context_window_id option;
+  previous_window_id : P.context_window_id option;
+  window_id : P.context_window_id option;
   compaction_response_id : string option;
   latest_token_usage_record : Proto.token_usage_record option;
   resume_metadata : J.t option;
@@ -72,9 +73,10 @@ let compacted_item_to_json c =
       ("retained_context", J.opt (fun v -> v) c.retained_context);
       ("mcp_resource_origins", J.opt (fun v -> v) c.mcp_resource_origins);
       ("window_number", J.opt (fun i -> J.int64 i) c.window_number);
-      ("first_window_id", J.opt (fun s -> J.String s) c.first_window_id);
-      ("previous_window_id", J.opt (fun s -> J.String s) c.previous_window_id);
-      ("window_id", J.opt (fun s -> J.String s) c.window_id);
+      ("first_window_id", J.opt P.context_window_id_to_json c.first_window_id);
+      ( "previous_window_id",
+        J.opt P.context_window_id_to_json c.previous_window_id );
+      ("window_id", J.opt P.context_window_id_to_json c.window_id);
       ( "compaction_response_id",
         J.some (Proto.opt_or_null (fun s -> J.String s) c.compaction_response_id) );
       ( "latest_token_usage_record",
@@ -123,9 +125,14 @@ let compacted_item_of_json j =
                   | Some J.Null | None -> None
                   | some -> some);
                window_number = J.opt_int64 j "window_number";
-               first_window_id = J.opt_string j "first_window_id";
-               previous_window_id = J.opt_string j "previous_window_id";
-               window_id = J.opt_string j "window_id";
+               first_window_id =
+                 Option.bind (J.find "first_window_id" j)
+                   P.context_window_id_of_json;
+               previous_window_id =
+                 Option.bind (J.find "previous_window_id" j)
+                   P.context_window_id_of_json;
+               window_id =
+                 Option.bind (J.find "window_id" j) P.context_window_id_of_json;
                compaction_response_id = J.opt_string j "compaction_response_id";
                latest_token_usage_record =
                  (match J.find "latest_token_usage_record" j with

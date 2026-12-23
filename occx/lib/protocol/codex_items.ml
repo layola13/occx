@@ -1,0 +1,1800 @@
+(* TurnItem + items/display (T2 protocol, round 3).
+   Upstream: codex-rs/protocol/src/items.rs (TurnItem 19 variants and
+   every item struct, UserMessageItem accessors, hook-prompt XML
+   build/parse, is_safe_plugin_relative_path, TurnItem::id) and
+   items/display.rs (AgentMessageDisplay tree, PromptWellbeingResult,
+   StoredModeration fail-closed decode).
+   Reuse (iron rule): sub-codecs from Codex_models (UserInput,
+   ContentItem, FunctionCallOutputBody, MessagePhase, WebSearchAction,
+   ImageDetail, AudioReference, ContentItemMetadata), Codex_approvals
+   (ParsedCommand, FileChange), Codex_config_types (ReasoningEffort),
+   Codex_event_payloads (MemoryCitation, McpAppUi, CallToolResult,
+   ExtensionItem, AgentStatus, CollabAgentRef, ReviewTarget/Output,
+   PatchApplyStatus, ExecCommandSource/Status, SubAgentActivityKind,
+   Duration). New code only where codex item semantics have no ococ
+   equivalent; no dune dependency on the ococ main library.
+   Rendering section at the end is the pure display-text layer:
+   TurnItem / ResponseItem -> display text, transcribed from the
+   upstream accessors named there (no TUI styling, that is T7). *)
+
+module J = Codex_json
+module Ids = Codex_ids
+module Cfg = Codex_config_types
+module Models = Codex_models
+module Approvals = Codex_approvals
+module P = Codex_event_payloads
+
+let str_or = P.str_or
+let opt_str_field = P.opt_str_field
+let opt_i64_field = P.opt_i64_field
+
+(* ---------- items/display.rs ------------------------------------------ *)
+
+(* AgentMessageDisplayVersion: only 1 *)
+type agent_message_display_version = Display_version_1
+
+let agent_message_display_version_to_int = function Display_version_1 -> 1
+
+let agent_message_display_version_of_int = function
+  | 1 -> Ok Display_version_1
+  | _ -> Error "unsupported answer display version"
+
+type helpline_subject = Helpline_answer | Helpline_prompt
+
+let helpline_subject_to_string = function
+  | Helpline_answer -> "answer"
+  | Helpline_prompt -> "prompt"
+
+type trusted_contacts = Trusted_check | Trusted_skip
+
+let trusted_contacts_to_string = function
+  | Trusted_check -> "check"
+  | Trusted_skip -> "skip"
+
+type answer_annotation = Annotation_wellbeing_helpline of { subject : helpline_subject }
+
+type answer_replacement = Replacement_wellbeing_prompt_helpline
+
+type block_reason =
+  | Block_protection of { protection_type : string }
+  | Block_cyber of { trusted_access : bool option }
+
+type agent_message_display =
+  | Display_show of {
+      version : agent_message_display_version;
+      annotation : answer_annotation option;
+      trusted_contacts : trusted_contacts;
+    }
+  | Display_hide of {
+      version : agent_message_display_version;
+      replacement : answer_replacement;
+    }
+  | Display_block of {
+      version : agent_message_display_version;
+      reason : block_reason;
+    }
+
+let answer_annotation_to_json = function
+  | Annotation_wellbeing_helpline { subject } ->
+      J.obj
+        [
+          ("kind", J.some (J.String "wellbeingHelpline"));
+          ("subject", J.some (J.String (helpline_subject_to_string subject)));
+        ]
+
+let answer_annotation_of_json j =
+  match J.opt_string j "kind" with
+  | Some "wellbeingHelpline" ->
+      Ok
+        (Annotation_wellbeing_helpline
+           {
+             subject =
+               (if J.opt_string j "subject" = Some "prompt" then Helpline_prompt
+                else Helpline_answer);
+           })
+  | Some other -> Error (Printf.sprintf "unknown answer annotation: %s" other)
+  | None -> Error "answer_annotation: missing kind"
+
+let block_reason_to_json = function
+  | Block_protection { protection_type } ->
+      J.obj
+        [
+          ("kind", J.some (J.String "protection"));
+          ("protectionType", J.some (J.String protection_type));
+        ]
+  | Block_cyber { trusted_access } ->
+      J.obj
+        [
+          ("kind", J.some (J.String "cyber"));
+          ("trustedAccess", J.opt J.bool trusted_access);
+        ]
+
+let block_reason_of_json j =
+  match J.opt_string j "kind" with
+  | Some "protection" ->
+      Ok (Block_protection { protection_type = str_or j "protectionType" })
+  | Some "cyber" -> Ok (Block_cyber { trusted_access = J.opt_bool j "trustedAccess" })
+  | Some other -> Error (Printf.sprintf "unknown block reason: %s" other)
+  | None -> Error "block_reason: missing kind"
+
+let agent_message_display_to_json = function
+  | Display_show { version; annotation; trusted_contacts } ->
+      J.obj
+        [
+          ("mode", J.some (J.String "show"));
+          ("version", J.some (J.int (agent_message_display_version_to_int version)));
+          ("annotation", J.opt answer_annotation_to_json annotation);
+          ( "trustedContacts",
+            J.some (J.String (trusted_contacts_to_string trusted_contacts)) );
+        ]
+  | Display_hide { version; replacement = Replacement_wellbeing_prompt_helpline } ->
+      J.obj
+        [
+          ("mode", J.some (J.String "hide"));
+          ("version", J.some (J.int (agent_message_display_version_to_int version)));
+          ( "replacement",
+            J.some (J.obj [ ("kind", J.some (J.String "wellbeingPromptHelpline")) ]) );
+        ]
+  | Display_block { version; reason } ->
+      J.obj
+        [
+          ("mode", J.some (J.String "block"));
+          ("version", J.some (J.int (agent_message_display_version_to_int version)));
+          ("reason", J.some (block_reason_to_json reason));
+        ]
+
+let agent_message_display_of_json j =
+  let version =
+    match J.find "version" j with
+    | Some v -> (
+        match J.as_int v with
+        | Some i -> agent_message_display_version_of_int i
+        | None -> Error "unsupported answer display version")
+    | None -> Error "agent_message_display: missing version"
+  in
+  match (version, J.opt_string j "mode") with
+  | Error e, _ -> Error e
+  | Ok version, Some "show" ->
+      let annotation =
+        match J.find "annotation" j with
+        | None | Some J.Null -> Ok None
+        | Some a -> (
+            match answer_annotation_of_json a with
+            | Ok x -> Ok (Some x)
+            | Error e -> Error e)
+      in
+      (match annotation with
+       | Error e -> Error e
+       | Ok annotation ->
+           Ok
+             (Display_show
+                {
+                  version;
+                  annotation;
+                  trusted_contacts =
+                    (if J.opt_string j "trustedContacts" = Some "skip"
+                     then Trusted_skip
+                     else Trusted_check);
+                }))
+  | Ok version, Some "hide" -> (
+      match J.find "replacement" j with
+      | Some r when J.opt_string r "kind" = Some "wellbeingPromptHelpline" ->
+          Ok
+            (Display_hide
+               { version; replacement = Replacement_wellbeing_prompt_helpline })
+      | _ -> Error "agent_message_display hide: unknown replacement")
+  | Ok version, Some "block" -> (
+      match J.find "reason" j with
+      | Some r -> (
+          match block_reason_of_json r with
+          | Ok reason -> Ok (Display_block { version; reason })
+          | Error e -> Error e)
+      | None -> Error "agent_message_display block: missing reason")
+  | Ok _, Some other -> Error (Printf.sprintf "unknown display mode: %s" other)
+  | Ok _, None -> Error "agent_message_display: missing mode"
+
+type prompt_wellbeing_result = {
+  pwr_input_item_id : string;
+  (* BTreeMap<String, Number>: source text kept, sorted by key *)
+  pwr_scores : (string * string) list;
+  pwr_labels : string list;
+}
+
+let prompt_wellbeing_result_to_json r =
+  J.obj
+    [
+      ("inputItemId", J.some (J.String r.pwr_input_item_id));
+      ( "scores",
+        J.some
+          (J.Object
+             (List.map (fun (k, v) -> (k, J.Number v)) r.pwr_scores)) );
+      ( "labels",
+        J.some (J.Array (List.map (fun s -> J.String s) r.pwr_labels)) );
+    ]
+
+let prompt_wellbeing_result_of_json j =
+  Ok
+    {
+      pwr_input_item_id = str_or j "inputItemId";
+      pwr_scores =
+        (match J.find "scores" j with
+         | Some (J.Object fields) ->
+             List.filter_map
+               (fun (k, v) ->
+                 match v with J.Number n -> Some (k, n) | _ -> None)
+               fields
+             |> List.sort (fun (a, _) (b, _) -> String.compare a b)
+         | _ -> []);
+      pwr_labels = J.string_list j "labels";
+    }
+
+(* AgentMessageModeration: decode via StoredModeration, fail-closed --
+   an unreadable display instruction leaves the answer restricted
+   (moderated || (has_display && display is None)); an invalid
+   wellbeing result is dropped, never clearing the block. *)
+type agent_message_moderation = {
+  amm_prompt_wellbeing_results : prompt_wellbeing_result list option;
+  amm_moderated : bool;
+  amm_display : agent_message_display option;
+}
+
+let agent_message_moderation_to_json m =
+  J.obj
+    [
+      ( "promptWellbeingResults",
+        J.opt
+          (fun xs -> J.Array (List.map prompt_wellbeing_result_to_json xs))
+          m.amm_prompt_wellbeing_results );
+      ("moderated", J.some (J.Bool m.amm_moderated));
+      ("display", J.opt agent_message_display_to_json m.amm_display);
+    ]
+
+let agent_message_moderation_of_json j =
+  let moderated = J.bool_or j "moderated" false in
+  let display_value = J.find "display" j in
+  let has_display =
+    match display_value with Some J.Null | None -> false | Some _ -> true
+  in
+  let display =
+    match display_value with
+    | Some (J.Object _ as d) -> (
+        match agent_message_display_of_json d with Ok x -> Some x | Error _ -> None)
+    | _ -> None
+  in
+  let results =
+    match J.find "promptWellbeingResults" j with
+    | Some (J.Array xs) ->
+        let decoded =
+          List.map prompt_wellbeing_result_of_json xs
+        in
+        if List.exists (function Error _ -> true | Ok _ -> false) decoded then None
+        else
+          Some
+            (List.filter_map (function Ok x -> Some x | Error _ -> None) decoded)
+    | _ -> None
+  in
+  Ok
+    {
+      amm_prompt_wellbeing_results = results;
+      amm_moderated = moderated || (has_display && display = None);
+      amm_display = display;
+    }
+
+(* TargetedAnswerModeration (protocol.rs): stored shape flattens the
+   moderation decision next to item_id. *)
+type targeted_answer_moderation = {
+  tam_prompt_wellbeing_results : prompt_wellbeing_result list option;
+  tam_item_id : string;
+  tam_moderated : bool;
+  tam_display : agent_message_display option;
+}
+
+let targeted_answer_moderation_to_json t =
+  J.obj
+    [
+      ( "promptWellbeingResults",
+        J.opt
+          (fun xs -> J.Array (List.map prompt_wellbeing_result_to_json xs))
+          t.tam_prompt_wellbeing_results );
+      ("item_id", J.some (J.String t.tam_item_id));
+      ("moderated", J.some (J.Bool t.tam_moderated));
+      ("display", J.opt agent_message_display_to_json t.tam_display);
+    ]
+
+let targeted_answer_moderation_of_json j =
+  match agent_message_moderation_of_json j with
+  | Error e -> Error e
+  | Ok m ->
+      Ok
+        {
+          tam_prompt_wellbeing_results = m.amm_prompt_wellbeing_results;
+          tam_item_id = str_or j "item_id";
+          tam_moderated = m.amm_moderated;
+          tam_display = m.amm_display;
+        }
+
+(* ---------- items.rs scalar enums ------------------------------------- *)
+
+type function_call_output_kind =
+  | Fco_kind_tool_result
+  | Fco_kind_delegation
+  | Fco_kind_automation
+
+let function_call_output_kind_to_string = function
+  | Fco_kind_tool_result -> "toolResult"
+  | Fco_kind_delegation -> "delegation"
+  | Fco_kind_automation -> "automation"
+
+let function_call_output_kind_of_string = function
+  | "toolResult" -> Some Fco_kind_tool_result
+  | "delegation" -> Some Fco_kind_delegation
+  | "automation" -> Some Fco_kind_automation
+  | _ -> None
+
+let function_call_output_kind_is_prompt = function
+  | Fco_kind_tool_result -> false
+  | Fco_kind_delegation | Fco_kind_automation -> true
+
+type agent_message_content = Agent_content_text of { text : string }
+
+type agent_message_delivery = Delivery_async
+
+let agent_message_delivery_to_string = function Delivery_async -> "async"
+
+type async_user_input_question = {
+  auiq_title : string;
+  auiq_options : string list option;
+}
+
+let async_user_input_question_to_json q =
+  J.obj
+    [
+      ("title", J.some (J.String q.auiq_title));
+      ( "options",
+        J.some
+          (match q.auiq_options with
+           | None -> J.Null
+           | Some xs -> J.Array (List.map (fun s -> J.String s) xs)) );
+    ]
+
+let async_user_input_question_of_json j =
+  Ok
+    {
+      auiq_title = str_or j "title";
+      auiq_options =
+        (match J.opt_array j "options" with
+         | None -> None
+         | Some xs -> Some (List.filter_map J.as_string xs));
+    }
+
+type message_file_environment = {
+  mfe_environment_id : string;
+  mfe_cwd : P.legacy_app_path_string option;
+  mfe_workspace_roots : P.legacy_app_path_string list;
+}
+
+let message_file_environment_to_json e =
+  J.obj
+    [
+      ("environmentId", J.some (J.String e.mfe_environment_id));
+      ( "cwd",
+        J.some (match e.mfe_cwd with None -> J.Null | Some s -> J.String s) );
+      ( "workspaceRoots",
+        J.some (J.Array (List.map (fun s -> J.String s) e.mfe_workspace_roots)) );
+    ]
+
+let message_file_environment_of_json j =
+  Ok
+    {
+      mfe_environment_id = str_or j "environmentId";
+      mfe_cwd = J.opt_string j "cwd";
+      mfe_workspace_roots = J.string_list j "workspaceRoots";
+    }
+
+type agent_message_format = Format_intelligent_ui | Format_unknown
+
+let agent_message_format_to_string = function
+  | Format_intelligent_ui -> "intelligent_ui"
+  | Format_unknown -> "unknown"
+
+let agent_message_format_of_string = function
+  | "intelligent_ui" -> Format_intelligent_ui
+  | _ -> Format_unknown (* serde(other) *)
+
+type rendered_agent_message = { ram_markdown : string option }
+
+type command_execution_status =
+  | Cmd_in_progress
+  | Cmd_completed
+  | Cmd_failed
+  | Cmd_declined
+
+let command_execution_status_to_string = function
+  | Cmd_in_progress -> "in_progress"
+  | Cmd_completed -> "completed"
+  | Cmd_failed -> "failed"
+  | Cmd_declined -> "declined"
+
+let command_execution_status_of_string = function
+  | "in_progress" -> Some Cmd_in_progress
+  | "completed" -> Some Cmd_completed
+  | "failed" -> Some Cmd_failed
+  | "declined" -> Some Cmd_declined
+  | _ -> None
+
+let command_execution_status_of_exec_status = function
+  | P.Exec_status_completed -> Cmd_completed
+  | P.Exec_status_failed -> Cmd_failed
+  | P.Exec_status_declined -> Cmd_declined
+
+type dynamic_tool_call_status =
+  | Dyn_in_progress
+  | Dyn_completed
+  | Dyn_failed
+
+let dynamic_tool_call_status_to_string = function
+  | Dyn_in_progress -> "in_progress"
+  | Dyn_completed -> "completed"
+  | Dyn_failed -> "failed"
+
+let dynamic_tool_call_status_of_string = function
+  | "in_progress" -> Some Dyn_in_progress
+  | "completed" -> Some Dyn_completed
+  | "failed" -> Some Dyn_failed
+  | _ -> None
+
+type collab_agent_tool =
+  | Collab_spawn_agent
+  | Collab_send_input
+  | Collab_resume_agent
+  | Collab_wait
+  | Collab_close_agent
+  | Collab_send_message
+  | Collab_followup_task
+  | Collab_interrupt_agent
+  | Collab_list_agents
+
+let collab_agent_tool_to_string = function
+  | Collab_spawn_agent -> "spawn_agent"
+  | Collab_send_input -> "send_input"
+  | Collab_resume_agent -> "resume_agent"
+  | Collab_wait -> "wait"
+  | Collab_close_agent -> "close_agent"
+  | Collab_send_message -> "send_message"
+  | Collab_followup_task -> "followup_task"
+  | Collab_interrupt_agent -> "interrupt_agent"
+  | Collab_list_agents -> "list_agents"
+
+let collab_agent_tool_of_string = function
+  | "spawn_agent" -> Some Collab_spawn_agent
+  | "send_input" -> Some Collab_send_input
+  | "resume_agent" -> Some Collab_resume_agent
+  | "wait" -> Some Collab_wait
+  | "close_agent" -> Some Collab_close_agent
+  | "send_message" -> Some Collab_send_message
+  | "followup_task" -> Some Collab_followup_task
+  | "interrupt_agent" -> Some Collab_interrupt_agent
+  | "list_agents" -> Some Collab_list_agents
+  | _ -> None
+
+type collab_agent_tool_call_status =
+  | Collab_in_progress
+  | Collab_completed
+  | Collab_failed
+  | Collab_interrupted
+
+let collab_agent_tool_call_status_to_string = function
+  | Collab_in_progress -> "in_progress"
+  | Collab_completed -> "completed"
+  | Collab_failed -> "failed"
+  | Collab_interrupted -> "interrupted"
+
+let collab_agent_tool_call_status_of_string = function
+  | "in_progress" -> Some Collab_in_progress
+  | "completed" -> Some Collab_completed
+  | "failed" -> Some Collab_failed
+  | "interrupted" -> Some Collab_interrupted
+  | _ -> None
+
+type mcp_tool_call_status = Mcp_in_progress | Mcp_completed | Mcp_failed
+
+let mcp_tool_call_status_to_string = function
+  | Mcp_in_progress -> "inProgress"
+  | Mcp_completed -> "completed"
+  | Mcp_failed -> "failed"
+
+let mcp_tool_call_status_of_string = function
+  | "inProgress" -> Some Mcp_in_progress
+  | "completed" -> Some Mcp_completed
+  | "failed" -> Some Mcp_failed
+  | _ -> None
+
+type mcp_tool_call_error = { mtce_message : string }
+
+(* ModelInvocationContext: in-process analytics labels, serde(skip)
+   wherever carried *)
+type model_invocation_context = {
+  mic_model_slug : string;
+  mic_reasoning_effort : string option;
+}
+
+(* is_safe_plugin_relative_path (items.rs) *)
+let is_safe_plugin_relative_path path =
+  path <> ""
+  && path.[0] <> '/'
+  && not (String.contains path '\\')
+  && List.for_all
+       (fun component ->
+         component <> "" && component <> "." && component <> ".."
+         && not
+              (String.length component >= 2
+               && component.[1] = ':'
+               && ((component.[0] >= 'a' && component.[0] <= 'z')
+                   || (component.[0] >= 'A' && component.[0] <= 'Z'))))
+       (String.split_on_char '/' path)
+
+(* SandboxType (sandbox.rs; metric tags verbatim) *)
+type sandbox_type =
+  | Sandbox_none
+  | Sandbox_macos_seatbelt
+  | Sandbox_linux_seccomp
+  | Sandbox_windows_restricted_token
+  | Sandbox_windows_mxc
+
+let sandbox_type_metric_tag = function
+  | Sandbox_none -> "none"
+  | Sandbox_macos_seatbelt -> "seatbelt"
+  | Sandbox_linux_seccomp -> "seccomp"
+  | Sandbox_windows_restricted_token -> "windows_sandbox"
+  | Sandbox_windows_mxc -> "windows_mxc"
+
+(* ---------- item structs ---------------------------------------------- *)
+
+type user_message_item = {
+  umi_id : string;
+  umi_client_id : string option;
+  umi_content : Models.user_input list;
+}
+
+type function_call_output_item = {
+  fcoi_id : string;
+  fcoi_name : string;
+  fcoi_namespace : string option;
+  fcoi_kind : function_call_output_kind option;
+  fcoi_is_steer : bool;
+  fcoi_output : Models.function_call_output_body;
+}
+
+type hook_prompt_fragment = {
+  hpf_text : string;
+  hpf_hook_run_id : string;
+  (* metadata: serde(skip) upstream, persisted on the ResponseItem *)
+  hpf_metadata : Models.content_item_metadata;
+}
+
+type hook_prompt_item = {
+  hpi_id : string;
+  hpi_fragments : hook_prompt_fragment list;
+}
+
+type agent_message_item = {
+  ami_moderation : agent_message_moderation option;
+  ami_id : string;
+  ami_content : agent_message_content list;
+  ami_phase : Models.message_phase option;
+  ami_memory_citation : P.memory_citation option;
+  ami_delivery : agent_message_delivery option;
+  ami_questions : async_user_input_question list option;
+  ami_file_environment : message_file_environment option;
+  (* content_format / rendering: serde(skip) upstream *)
+  ami_content_format : agent_message_format option;
+  ami_rendering : rendered_agent_message option;
+}
+
+type entered_review_mode_item = {
+  ermi_id : string;
+  ermi_target : P.review_target;
+  ermi_user_facing_hint : string;
+}
+
+type exited_review_mode_item = {
+  exrmi_id : string;
+  exrmi_review_output : P.review_output_event option;
+}
+
+type plan_item = { pi_id : string; pi_text : string }
+
+type reasoning_item = {
+  ri_id : string;
+  ri_summary_text : string list;
+  ri_raw_content : string list;
+}
+
+type command_execution_item = {
+  (* sandbox_type / executor_environment_id / model_context:
+     serde(skip) upstream, live analytics only *)
+  cei_sandbox_type : sandbox_type option;
+  cei_executor_environment_id : string option;
+  cei_model_context : model_invocation_context option;
+  cei_id : string;
+  cei_plugin_id : string option;
+  cei_script_path : string option;
+  cei_process_id : string option;
+  cei_command : string list;
+  cei_cwd : P.path_uri;
+  cei_parsed_cmd : Approvals.parsed_command list;
+  cei_source : P.exec_command_source;
+  cei_interaction_input : string option;
+  cei_status : command_execution_status;
+  cei_aggregated_output : string option;
+  cei_exit_code : int64 option;
+  cei_duration : P.duration option;
+}
+
+type dynamic_tool_call_item = {
+  dtci_id : string;
+  dtci_namespace : string option;
+  dtci_tool : string;
+  dtci_arguments : J.t; (* upstream Value *)
+  dtci_status : dynamic_tool_call_status;
+  dtci_content_items : P.dynamic_tool_call_output_content_item list option;
+  dtci_success : bool option;
+  dtci_error : string option;
+  dtci_duration : P.duration option;
+}
+
+type collab_agent_tool_call_item = {
+  catci_id : string;
+  catci_tool : collab_agent_tool;
+  catci_status : collab_agent_tool_call_status;
+  catci_sender_thread_id : string;
+  catci_receiver_thread_ids : string list;
+  catci_receiver_agents : P.collab_agent_ref list;
+  catci_prompt : string option;
+  catci_model : string option;
+  catci_reasoning_effort : Cfg.reasoning_effort option;
+  catci_agents_states : P.agent_statuses;
+}
+
+type sub_agent_activity_item = {
+  saai_model : string option;
+  saai_reasoning_effort : Cfg.reasoning_effort option;
+  saai_id : string;
+  saai_kind : P.sub_agent_activity_kind;
+  saai_agent_thread_id : string;
+  saai_agent_path : string;
+}
+
+type web_search_item = {
+  wsi_id : string;
+  wsi_query : string;
+  wsi_action : Models.web_search_action;
+  wsi_results : J.t list option; (* upstream Option<Vec<Value>> *)
+}
+
+type image_view_item = {
+  ivi_id : string;
+  ivi_path : P.path_uri;
+  ivi_environment_id : string option;
+}
+
+type image_generation_item = {
+  igi_id : string;
+  igi_status : string;
+  igi_revised_prompt : string option;
+  igi_result : string;
+  igi_saved_path : string option;
+}
+
+type file_change_item = {
+  fci_id : string;
+  fci_changes : P.file_changes;
+  fci_environment_cwd : P.registered_path option;
+  fci_status : P.patch_apply_status option;
+  fci_auto_approved : bool option;
+  fci_stdout : string option;
+  fci_stderr : string option;
+}
+
+(* McpToolCallItem is rename_all camelCase upstream *)
+type mcp_tool_call_item = {
+  mtci_id : string;
+  mtci_server : string;
+  mtci_environment_id : string option;
+  mtci_tool : string;
+  mtci_arguments : J.t; (* upstream Value *)
+  mtci_connector_id : string option;
+  mtci_mcp_app_resource_uri : string option;
+  mtci_mcp_app_ui : P.mcp_app_ui option;
+  mtci_link_id : string option;
+  mtci_app_name : string option;
+  mtci_action_name : string option;
+  mtci_plugin_id : string option;
+  mtci_read_only_hint : bool option;
+  mtci_status : mcp_tool_call_status;
+  mtci_result : P.call_tool_result option;
+  mtci_error : mcp_tool_call_error option;
+  mtci_duration : P.duration option;
+}
+
+type context_compaction_item = { cci_id : string }
+
+type turn_item =
+  | Item_user_message of user_message_item
+  | Item_function_call_output of function_call_output_item
+  | Item_hook_prompt of hook_prompt_item
+  | Item_agent_message of agent_message_item
+  | Item_plan of plan_item
+  | Item_reasoning of reasoning_item
+  | Item_command_execution of command_execution_item
+  | Item_dynamic_tool_call of dynamic_tool_call_item
+  | Item_collab_agent_tool_call of collab_agent_tool_call_item
+  | Item_sub_agent_activity of sub_agent_activity_item
+  | Item_web_search of web_search_item
+  | Item_extension of P.extension_item
+  | Item_image_view of image_view_item
+  | Item_image_generation of image_generation_item
+  | Item_entered_review_mode of entered_review_mode_item
+  | Item_exited_review_mode of exited_review_mode_item
+  | Item_file_change of file_change_item
+  | Item_mcp_tool_call of mcp_tool_call_item
+  | Item_context_compaction of context_compaction_item
+
+let turn_item_kinds =
+  [
+    "UserMessage"; "FunctionCallOutput"; "HookPrompt"; "AgentMessage"; "Plan";
+    "Reasoning"; "CommandExecution"; "DynamicToolCall"; "CollabAgentToolCall";
+    "SubAgentActivity"; "WebSearch"; "ImageView"; "Extension";
+    "ImageGeneration"; "EnteredReviewMode"; "ExitedReviewMode"; "FileChange";
+    "McpToolCall"; "ContextCompaction";
+  ]
+
+let turn_item_id = function
+  | Item_user_message i -> i.umi_id
+  | Item_function_call_output i -> i.fcoi_id
+  | Item_hook_prompt i -> i.hpi_id
+  | Item_agent_message i -> i.ami_id
+  | Item_plan i -> i.pi_id
+  | Item_reasoning i -> i.ri_id
+  | Item_command_execution i -> i.cei_id
+  | Item_dynamic_tool_call i -> i.dtci_id
+  | Item_collab_agent_tool_call i -> i.catci_id
+  | Item_sub_agent_activity i -> i.saai_id
+  | Item_web_search i -> i.wsi_id
+  | Item_extension i -> P.extension_item_id i
+  | Item_image_view i -> i.ivi_id
+  | Item_image_generation i -> i.igi_id
+  | Item_entered_review_mode i -> i.ermi_id
+  | Item_exited_review_mode i -> i.exrmi_id
+  | Item_file_change i -> i.fci_id
+  | Item_mcp_tool_call i -> i.mtci_id
+  | Item_context_compaction i -> i.cci_id
+
+let new_item_id () = Ids.new_uuid_v7 ()
+let context_compaction_item_new () = { cci_id = new_item_id () }
+
+(* ---------- item codecs ----------------------------------------------- *)
+
+let user_message_item_fields i =
+  [
+    ("id", J.some (J.String i.umi_id));
+    opt_str_field "client_id" i.umi_client_id;
+    ( "content",
+      J.some (J.Array (List.map Models.user_input_to_json i.umi_content)) );
+  ]
+
+let user_message_item_of_json j =
+  let rec go acc = function
+    | [] -> Ok (List.rev acc)
+    | x :: rest -> (
+        match Models.user_input_of_json x with
+        | Ok v -> go (v :: acc) rest
+        | Error e -> Error e)
+  in
+  match go [] (J.array_or j "content") with
+  | Error e -> Error e
+  | Ok umi_content ->
+      Ok
+        {
+          umi_id = str_or j "id";
+          umi_client_id = J.opt_string j "client_id";
+          umi_content;
+        }
+
+let function_call_output_item_fields i =
+  [
+    ("id", J.some (J.String i.fcoi_id));
+    ("name", J.some (J.String i.fcoi_name));
+    opt_str_field "namespace" i.fcoi_namespace;
+    ( "kind",
+      J.opt
+        (fun k -> J.String (function_call_output_kind_to_string k))
+        i.fcoi_kind );
+    ("is_steer", if i.fcoi_is_steer then J.some (J.Bool true) else None);
+    ( "output",
+      J.some
+        (Models.fco_payload_to_json
+           { Models.body = i.fcoi_output; success = None }) );
+  ]
+
+let function_call_output_item_of_json j =
+  match
+    Models.fco_payload_of_json
+      (Option.value (J.find "output" j) ~default:(J.String ""))
+  with
+  | Error e -> Error e
+  | Ok payload ->
+      Ok
+        {
+          fcoi_id = str_or j "id";
+          fcoi_name = str_or j "name";
+          fcoi_namespace = J.opt_string j "namespace";
+          fcoi_kind =
+            Option.bind (J.opt_string j "kind") function_call_output_kind_of_string;
+          fcoi_is_steer = J.bool_or j "is_steer" false;
+          fcoi_output = payload.Models.body;
+        }
+
+let hook_prompt_fragment_to_json f =
+  J.obj
+    [
+      ("text", J.some (J.String f.hpf_text));
+      ("hookRunId", J.some (J.String f.hpf_hook_run_id));
+    ]
+
+let hook_prompt_fragment_of_json j =
+  Ok
+    {
+      hpf_text = str_or j "text";
+      hpf_hook_run_id = str_or j "hookRunId";
+      hpf_metadata = { Models.provenance = Models.Provenance_unknown };
+    }
+
+let hook_prompt_item_fields i =
+  [
+    ("id", J.some (J.String i.hpi_id));
+    ( "fragments",
+      J.some (J.Array (List.map hook_prompt_fragment_to_json i.hpi_fragments)) );
+  ]
+
+let hook_prompt_item_of_json j =
+  Ok
+    {
+      hpi_id = str_or j "id";
+      hpi_fragments = P.list_map hook_prompt_fragment_of_json j "fragments";
+    }
+
+let agent_message_item_fields i =
+  [
+    ("moderation", J.opt agent_message_moderation_to_json i.ami_moderation);
+    ("id", J.some (J.String i.ami_id));
+    ( "content",
+      J.some
+        (J.Array
+           (List.map
+              (fun (Agent_content_text { text }) ->
+                J.obj
+                  [
+                    ("type", J.some (J.String "Text"));
+                    ("text", J.some (J.String text));
+                  ])
+              i.ami_content)) );
+    ( "phase",
+      J.opt
+        (fun p -> J.String (Models.message_phase_to_string p))
+        i.ami_phase );
+    ("memory_citation", J.opt P.memory_citation_to_json i.ami_memory_citation);
+    ( "delivery",
+      J.opt
+        (fun d -> J.String (agent_message_delivery_to_string d))
+        i.ami_delivery );
+    ( "questions",
+      J.opt
+        (fun xs -> J.Array (List.map async_user_input_question_to_json xs))
+        i.ami_questions );
+    ( "file_environment",
+      J.opt message_file_environment_to_json i.ami_file_environment );
+  ]
+
+let agent_message_item_of_json j =
+  let content =
+    List.filter_map
+      (fun c ->
+        match J.opt_string c "type" with
+        | Some "Text" -> Some (Agent_content_text { text = str_or c "text" })
+        | _ -> None)
+      (J.array_or j "content")
+  in
+  Ok
+    {
+      ami_moderation = P.opt_map agent_message_moderation_of_json j "moderation";
+      ami_id = str_or j "id";
+      ami_content = content;
+      ami_phase =
+        Option.bind (J.opt_string j "phase") Models.message_phase_of_string;
+      ami_memory_citation = P.opt_map P.memory_citation_of_json j "memory_citation";
+      ami_delivery =
+        (if J.opt_string j "delivery" = Some "async" then Some Delivery_async
+         else None);
+      ami_questions =
+        (match J.opt_array j "questions" with
+         | None -> None
+         | Some xs ->
+             Some
+               (List.filter_map
+                  (fun x ->
+                    match async_user_input_question_of_json x with
+                    | Ok v -> Some v
+                    | Error _ -> None)
+                  xs));
+      ami_file_environment =
+        P.opt_map message_file_environment_of_json j "file_environment";
+      ami_content_format = None;
+      ami_rendering = None;
+    }
+
+let plan_item_fields i =
+  [ ("id", J.some (J.String i.pi_id)); ("text", J.some (J.String i.pi_text)) ]
+
+let reasoning_item_fields i =
+  [
+    ("id", J.some (J.String i.ri_id));
+    ( "summary_text",
+      J.some (J.Array (List.map (fun s -> J.String s) i.ri_summary_text)) );
+    ( "raw_content",
+      J.some (J.Array (List.map (fun s -> J.String s) i.ri_raw_content)) );
+  ]
+
+let command_execution_item_fields i =
+  [
+    ("id", J.some (J.String i.cei_id));
+    opt_str_field "plugin_id" i.cei_plugin_id;
+    opt_str_field "script_path" i.cei_script_path;
+    opt_str_field "process_id" i.cei_process_id;
+    ( "command",
+      J.some (J.Array (List.map (fun s -> J.String s) i.cei_command)) );
+    ("cwd", J.some (J.String i.cei_cwd));
+    ( "parsed_cmd",
+      J.some (J.Array (List.map Approvals.parsed_command_to_json i.cei_parsed_cmd)) );
+    ("source", J.some (J.String (P.exec_command_source_to_string i.cei_source)));
+    opt_str_field "interaction_input" i.cei_interaction_input;
+    ( "status",
+      J.some (J.String (command_execution_status_to_string i.cei_status)) );
+    opt_str_field "aggregated_output" i.cei_aggregated_output;
+    opt_i64_field "exit_code" i.cei_exit_code;
+    ("duration", J.opt P.duration_to_json i.cei_duration);
+  ]
+
+let command_execution_item_of_json j =
+  Ok
+    {
+      cei_sandbox_type = None;
+      cei_executor_environment_id = None;
+      cei_model_context = None;
+      cei_id = str_or j "id";
+      cei_plugin_id = J.opt_string j "plugin_id";
+      cei_script_path = J.opt_string j "script_path";
+      cei_process_id = J.opt_string j "process_id";
+      cei_command = J.string_list j "command";
+      cei_cwd = str_or j "cwd";
+      cei_parsed_cmd = P.list_map Approvals.parsed_command_of_json j "parsed_cmd";
+      cei_source =
+        Option.value
+          (Option.bind (J.opt_string j "source") P.exec_command_source_of_string)
+          ~default:P.Exec_source_agent;
+      cei_interaction_input = J.opt_string j "interaction_input";
+      cei_status =
+        Option.value
+          (Option.bind (J.opt_string j "status")
+             command_execution_status_of_string)
+          ~default:Cmd_in_progress;
+      cei_aggregated_output = J.opt_string j "aggregated_output";
+      cei_exit_code = J.opt_int64 j "exit_code";
+      cei_duration = P.opt_map P.duration_of_json j "duration";
+    }
+
+let dynamic_tool_call_item_fields i =
+  [
+    ("id", J.some (J.String i.dtci_id));
+    opt_str_field "namespace" i.dtci_namespace;
+    ("tool", J.some (J.String i.dtci_tool));
+    ("arguments", J.some i.dtci_arguments);
+    ("status", J.some (J.String (dynamic_tool_call_status_to_string i.dtci_status)));
+    ( "content_items",
+      J.opt
+        (fun xs ->
+          J.Array (List.map P.dynamic_tool_call_output_content_item_to_json xs))
+        i.dtci_content_items );
+    ("success", J.opt J.bool i.dtci_success);
+    opt_str_field "error" i.dtci_error;
+    ("duration", J.opt P.duration_to_json i.dtci_duration);
+  ]
+
+let dynamic_tool_call_item_of_json j =
+  Ok
+    {
+      dtci_id = str_or j "id";
+      dtci_namespace = J.opt_string j "namespace";
+      dtci_tool = str_or j "tool";
+      dtci_arguments = Option.value (J.find "arguments" j) ~default:J.Null;
+      dtci_status =
+        Option.value
+          (Option.bind (J.opt_string j "status") dynamic_tool_call_status_of_string)
+          ~default:Dyn_in_progress;
+      dtci_content_items =
+        (match J.opt_array j "content_items" with
+         | None -> None
+         | Some xs ->
+             Some
+               (List.filter_map
+                  (fun x ->
+                    match P.dynamic_tool_call_output_content_item_of_json x with
+                    | Ok v -> Some v
+                    | Error _ -> None)
+                  xs));
+      dtci_success = J.opt_bool j "success";
+      dtci_error = J.opt_string j "error";
+      dtci_duration = P.opt_map P.duration_of_json j "duration";
+    }
+
+let collab_agent_tool_call_item_fields i =
+  [
+    ("id", J.some (J.String i.catci_id));
+    ("tool", J.some (J.String (collab_agent_tool_to_string i.catci_tool)));
+    ( "status",
+      J.some (J.String (collab_agent_tool_call_status_to_string i.catci_status)) );
+    ("sender_thread_id", J.some (J.String i.catci_sender_thread_id));
+    ( "receiver_thread_ids",
+      J.some (J.Array (List.map (fun s -> J.String s) i.catci_receiver_thread_ids)) );
+    ( "receiver_agents",
+      J.some (J.Array (List.map P.collab_agent_ref_to_json i.catci_receiver_agents)) );
+    opt_str_field "prompt" i.catci_prompt;
+    opt_str_field "model" i.catci_model;
+    ("reasoning_effort", J.opt Cfg.reasoning_effort_to_json i.catci_reasoning_effort);
+    ("agents_states", J.some (P.agent_statuses_to_json i.catci_agents_states));
+  ]
+
+let collab_agent_tool_call_item_of_json j =
+  Ok
+    {
+      catci_id = str_or j "id";
+      catci_tool =
+        Option.value
+          (Option.bind (J.opt_string j "tool") collab_agent_tool_of_string)
+          ~default:Collab_spawn_agent;
+      catci_status =
+        Option.value
+          (Option.bind (J.opt_string j "status")
+             collab_agent_tool_call_status_of_string)
+          ~default:Collab_in_progress;
+      catci_sender_thread_id = str_or j "sender_thread_id";
+      catci_receiver_thread_ids = J.string_list j "receiver_thread_ids";
+      catci_receiver_agents = P.list_map P.collab_agent_ref_of_json j "receiver_agents";
+      catci_prompt = J.opt_string j "prompt";
+      catci_model = J.opt_string j "model";
+      catci_reasoning_effort =
+        P.opt_map Cfg.reasoning_effort_of_json j "reasoning_effort";
+      catci_agents_states =
+        P.agent_statuses_of_json
+          (Option.value (J.find "agents_states" j) ~default:(J.Object []));
+    }
+
+let sub_agent_activity_item_fields i =
+  [
+    ( "model",
+      J.some (match i.saai_model with None -> J.Null | Some s -> J.String s) );
+    ( "reasoning_effort",
+      J.some
+        (match i.saai_reasoning_effort with
+         | None -> J.Null
+         | Some e -> Cfg.reasoning_effort_to_json e) );
+    ("id", J.some (J.String i.saai_id));
+    ("kind", J.some (J.String (P.sub_agent_activity_kind_to_string i.saai_kind)));
+    ("agent_thread_id", J.some (J.String i.saai_agent_thread_id));
+    ("agent_path", J.some (J.String i.saai_agent_path));
+  ]
+
+let sub_agent_activity_item_of_json j =
+  Ok
+    {
+      saai_model = J.opt_string j "model";
+      saai_reasoning_effort =
+        P.opt_map Cfg.reasoning_effort_of_json j "reasoning_effort";
+      saai_id = str_or j "id";
+      saai_kind =
+        Option.value
+          (Option.bind (J.opt_string j "kind") P.sub_agent_activity_kind_of_string)
+          ~default:P.Sub_agent_started;
+      saai_agent_thread_id = str_or j "agent_thread_id";
+      saai_agent_path = str_or j "agent_path";
+    }
+
+let web_search_item_fields i =
+  [
+    ("id", J.some (J.String i.wsi_id));
+    ("query", J.some (J.String i.wsi_query));
+    ("action", J.some (Models.web_search_action_to_json i.wsi_action));
+    ("results", J.opt (fun xs -> J.Array xs) i.wsi_results);
+  ]
+
+let web_search_item_of_json j =
+  match
+    Models.web_search_action_of_json
+      (Option.value (J.find "action" j) ~default:J.Null)
+  with
+  | Error e -> Error e
+  | Ok wsi_action ->
+      Ok
+        {
+          wsi_id = str_or j "id";
+          wsi_query = str_or j "query";
+          wsi_action;
+          wsi_results = J.opt_array j "results";
+        }
+
+let image_view_item_fields i =
+  [
+    ("id", J.some (J.String i.ivi_id));
+    ("path", J.some (J.String i.ivi_path));
+    opt_str_field "environment_id" i.ivi_environment_id;
+  ]
+
+let image_generation_item_fields i =
+  [
+    ("id", J.some (J.String i.igi_id));
+    ("status", J.some (J.String i.igi_status));
+    opt_str_field "revised_prompt" i.igi_revised_prompt;
+    ("result", J.some (J.String i.igi_result));
+    opt_str_field "saved_path" i.igi_saved_path;
+  ]
+
+let file_change_item_fields i =
+  [
+    ("id", J.some (J.String i.fci_id));
+    ("changes", J.some (P.file_changes_to_json i.fci_changes));
+    ("environment_cwd", J.opt P.registered_path_to_json i.fci_environment_cwd);
+    ( "status",
+      J.opt (fun s -> J.String (P.patch_apply_status_to_string s)) i.fci_status );
+    ("auto_approved", J.opt J.bool i.fci_auto_approved);
+    opt_str_field "stdout" i.fci_stdout;
+    opt_str_field "stderr" i.fci_stderr;
+  ]
+
+let file_change_item_of_json j =
+  Ok
+    {
+      fci_id = str_or j "id";
+      fci_changes =
+        P.file_changes_of_json
+          (Option.value (J.find "changes" j) ~default:(J.Object []));
+      fci_environment_cwd = P.opt_map P.registered_path_of_json j "environment_cwd";
+      fci_status =
+        Option.bind (J.opt_string j "status") P.patch_apply_status_of_string;
+      fci_auto_approved = J.opt_bool j "auto_approved";
+      fci_stdout = J.opt_string j "stdout";
+      fci_stderr = J.opt_string j "stderr";
+    }
+
+let mcp_tool_call_item_fields i =
+  [
+    ("id", J.some (J.String i.mtci_id));
+    ("server", J.some (J.String i.mtci_server));
+    opt_str_field "environmentId" i.mtci_environment_id;
+    ("tool", J.some (J.String i.mtci_tool));
+    ("arguments", J.some i.mtci_arguments);
+    opt_str_field "connectorId" i.mtci_connector_id;
+    opt_str_field "mcpAppResourceUri" i.mtci_mcp_app_resource_uri;
+    ("mcpAppUi", J.opt P.mcp_app_ui_to_json i.mtci_mcp_app_ui);
+    opt_str_field "linkId" i.mtci_link_id;
+    opt_str_field "appName" i.mtci_app_name;
+    opt_str_field "actionName" i.mtci_action_name;
+    opt_str_field "pluginId" i.mtci_plugin_id;
+    ("readOnlyHint", J.opt J.bool i.mtci_read_only_hint);
+    ("status", J.some (J.String (mcp_tool_call_status_to_string i.mtci_status)));
+    ("result", J.opt P.call_tool_result_to_json i.mtci_result);
+    ( "error",
+      J.opt
+        (fun e -> J.obj [ ("message", J.some (J.String e.mtce_message)) ])
+        i.mtci_error );
+    ("duration", J.opt P.duration_to_json i.mtci_duration);
+  ]
+
+let mcp_tool_call_item_of_json j =
+  Ok
+    {
+      mtci_id = str_or j "id";
+      mtci_server = str_or j "server";
+      mtci_environment_id = J.opt_string j "environmentId";
+      mtci_tool = str_or j "tool";
+      mtci_arguments = Option.value (J.find "arguments" j) ~default:J.Null;
+      mtci_connector_id = J.opt_string j "connectorId";
+      mtci_mcp_app_resource_uri = J.opt_string j "mcpAppResourceUri";
+      mtci_mcp_app_ui = P.opt_map P.mcp_app_ui_of_json j "mcpAppUi";
+      mtci_link_id = J.opt_string j "linkId";
+      mtci_app_name = J.opt_string j "appName";
+      mtci_action_name = J.opt_string j "actionName";
+      mtci_plugin_id = J.opt_string j "pluginId";
+      mtci_read_only_hint = J.opt_bool j "readOnlyHint";
+      mtci_status =
+        Option.value
+          (Option.bind (J.opt_string j "status") mcp_tool_call_status_of_string)
+          ~default:Mcp_in_progress;
+      mtci_result = P.opt_map P.call_tool_result_of_json j "result";
+      mtci_error =
+        (match J.find "error" j with
+         | Some (J.Object _ as e) -> Some { mtce_message = str_or e "message" }
+         | _ -> None);
+      mtci_duration = P.opt_map P.duration_of_json j "duration";
+    }
+
+let turn_item_to_json item =
+  let tagged tag fields = J.obj (("type", J.some (J.String tag)) :: fields) in
+  match item with
+  | Item_user_message i -> tagged "UserMessage" (user_message_item_fields i)
+  | Item_function_call_output i ->
+      tagged "FunctionCallOutput" (function_call_output_item_fields i)
+  | Item_hook_prompt i -> tagged "HookPrompt" (hook_prompt_item_fields i)
+  | Item_agent_message i -> tagged "AgentMessage" (agent_message_item_fields i)
+  | Item_plan i -> tagged "Plan" (plan_item_fields i)
+  | Item_reasoning i -> tagged "Reasoning" (reasoning_item_fields i)
+  | Item_command_execution i ->
+      tagged "CommandExecution" (command_execution_item_fields i)
+  | Item_dynamic_tool_call i ->
+      tagged "DynamicToolCall" (dynamic_tool_call_item_fields i)
+  | Item_collab_agent_tool_call i ->
+      tagged "CollabAgentToolCall" (collab_agent_tool_call_item_fields i)
+  | Item_sub_agent_activity i ->
+      tagged "SubAgentActivity" (sub_agent_activity_item_fields i)
+  | Item_web_search i -> tagged "WebSearch" (web_search_item_fields i)
+  | Item_extension i ->
+      (* ExtensionItem envelope is flattened inside the TurnItem tag *)
+      (match P.extension_item_to_json i with
+       | J.Object fields -> J.obj (("type", J.some (J.String "Extension")) :: List.map (fun (k, v) -> (k, J.some v)) fields)
+       | other -> other)
+  | Item_image_view i -> tagged "ImageView" (image_view_item_fields i)
+  | Item_image_generation i ->
+      tagged "ImageGeneration" (image_generation_item_fields i)
+  | Item_entered_review_mode i ->
+      tagged "EnteredReviewMode"
+        [
+          ("id", J.some (J.String i.ermi_id));
+          ("target", J.some (P.review_target_to_json i.ermi_target));
+          ("user_facing_hint", J.some (J.String i.ermi_user_facing_hint));
+        ]
+  | Item_exited_review_mode i ->
+      tagged "ExitedReviewMode"
+        [
+          ("id", J.some (J.String i.exrmi_id));
+          ( "review_output",
+            J.some
+              (match i.exrmi_review_output with
+               | None -> J.Null
+               | Some o -> P.review_output_event_to_json o) );
+        ]
+  | Item_file_change i -> tagged "FileChange" (file_change_item_fields i)
+  | Item_mcp_tool_call i -> tagged "McpToolCall" (mcp_tool_call_item_fields i)
+  | Item_context_compaction i ->
+      tagged "ContextCompaction" [ ("id", J.some (J.String i.cci_id)) ]
+
+let turn_item_of_json j =
+  match J.opt_string j "type" with
+  | Some "UserMessage" -> (
+      match user_message_item_of_json j with
+      | Ok i -> Ok (Item_user_message i)
+      | Error e -> Error e)
+  | Some "FunctionCallOutput" -> (
+      match function_call_output_item_of_json j with
+      | Ok i -> Ok (Item_function_call_output i)
+      | Error e -> Error e)
+  | Some "HookPrompt" -> (
+      match hook_prompt_item_of_json j with
+      | Ok i -> Ok (Item_hook_prompt i)
+      | Error e -> Error e)
+  | Some "AgentMessage" -> (
+      match agent_message_item_of_json j with
+      | Ok i -> Ok (Item_agent_message i)
+      | Error e -> Error e)
+  | Some "Plan" -> Ok (Item_plan { pi_id = str_or j "id"; pi_text = str_or j "text" })
+  | Some "Reasoning" ->
+      Ok
+        (Item_reasoning
+           {
+             ri_id = str_or j "id";
+             ri_summary_text = J.string_list j "summary_text";
+             ri_raw_content = J.string_list j "raw_content";
+           })
+  | Some "CommandExecution" -> (
+      match command_execution_item_of_json j with
+      | Ok i -> Ok (Item_command_execution i)
+      | Error e -> Error e)
+  | Some "DynamicToolCall" -> (
+      match dynamic_tool_call_item_of_json j with
+      | Ok i -> Ok (Item_dynamic_tool_call i)
+      | Error e -> Error e)
+  | Some "CollabAgentToolCall" -> (
+      match collab_agent_tool_call_item_of_json j with
+      | Ok i -> Ok (Item_collab_agent_tool_call i)
+      | Error e -> Error e)
+  | Some "SubAgentActivity" -> (
+      match sub_agent_activity_item_of_json j with
+      | Ok i -> Ok (Item_sub_agent_activity i)
+      | Error e -> Error e)
+  | Some "WebSearch" -> (
+      match web_search_item_of_json j with
+      | Ok i -> Ok (Item_web_search i)
+      | Error e -> Error e)
+  | Some "Extension" -> (
+      match P.extension_item_of_json j with
+      | Ok i -> Ok (Item_extension i)
+      | Error e -> Error e)
+  | Some "ImageView" ->
+      Ok
+        (Item_image_view
+           {
+             ivi_id = str_or j "id";
+             ivi_path = str_or j "path";
+             ivi_environment_id = J.opt_string j "environment_id";
+           })
+  | Some "ImageGeneration" ->
+      Ok
+        (Item_image_generation
+           {
+             igi_id = str_or j "id";
+             igi_status = str_or j "status";
+             igi_revised_prompt = J.opt_string j "revised_prompt";
+             igi_result = str_or j "result";
+             igi_saved_path = J.opt_string j "saved_path";
+           })
+  | Some "EnteredReviewMode" -> (
+      match
+        P.review_target_of_json (Option.value (J.find "target" j) ~default:J.Null)
+      with
+      | Ok ermi_target ->
+          Ok
+            (Item_entered_review_mode
+               {
+                 ermi_id = str_or j "id";
+                 ermi_target;
+                 ermi_user_facing_hint = str_or j "user_facing_hint";
+               })
+      | Error e -> Error e)
+  | Some "ExitedReviewMode" ->
+      Ok
+        (Item_exited_review_mode
+           {
+             exrmi_id = str_or j "id";
+             exrmi_review_output =
+               P.opt_map P.review_output_event_of_json j "review_output";
+           })
+  | Some "FileChange" -> (
+      match file_change_item_of_json j with
+      | Ok i -> Ok (Item_file_change i)
+      | Error e -> Error e)
+  | Some "McpToolCall" -> (
+      match mcp_tool_call_item_of_json j with
+      | Ok i -> Ok (Item_mcp_tool_call i)
+      | Error e -> Error e)
+  | Some "ContextCompaction" ->
+      Ok (Item_context_compaction { cci_id = str_or j "id" })
+  | Some other -> Error (Printf.sprintf "unknown turn item type: %s" other)
+  | None -> Error "turn_item: missing type"
+
+(* ---------- UserMessageItem accessors (items.rs) ---------------------- *)
+
+let user_message_item_new content =
+  { umi_id = new_item_id (); umi_client_id = None; umi_content = content }
+
+let user_message_item_message item =
+  item.umi_content
+  |> List.map (function
+       | Models.User_text { text; _ } -> text
+       | _ -> "")
+  |> String.concat ""
+
+let text_element_placeholder text (te : Models.text_element) =
+  match te.placeholder with
+  | Some _ as p -> p
+  | None ->
+      let n = String.length text in
+      if te.start >= 0 && te.end_ >= te.start && te.end_ <= n then
+        Some (String.sub text te.start (te.end_ - te.start))
+      else None
+
+let user_message_item_text_elements item =
+  let rec go offset acc = function
+    | [] -> List.rev acc
+    | Models.User_text { text; text_elements } :: rest ->
+        let acc =
+          List.fold_left
+            (fun acc (elem : Models.text_element) ->
+              {
+                Models.start = offset + elem.start;
+                end_ = offset + elem.end_;
+                placeholder = text_element_placeholder text elem;
+              }
+              :: acc)
+            acc text_elements
+        in
+        go (offset + String.length text) acc rest
+    | _ :: rest -> go offset acc rest
+  in
+  go 0 [] item.umi_content
+
+let trim_trailing_default_image_details details =
+  let rec drop = function [] -> [] | None :: rest -> drop rest | xs -> xs in
+  List.rev (drop (List.rev details))
+
+let user_message_item_image_urls item =
+  List.filter_map
+    (function
+      | Models.User_image { image = Models.Image_inline url; _ } -> Some url
+      | _ -> None)
+    item.umi_content
+
+let user_message_item_image_details item =
+  trim_trailing_default_image_details
+    (List.filter_map
+       (function
+         | Models.User_image { image = Models.Image_inline _; detail } -> Some detail
+         | _ -> None)
+       item.umi_content)
+
+let user_message_item_local_image_paths item =
+  List.filter_map
+    (function Models.User_local_image { path; _ } -> Some path | _ -> None)
+    item.umi_content
+
+let user_message_item_local_image_details item =
+  trim_trailing_default_image_details
+    (List.filter_map
+       (function
+         | Models.User_local_image { detail; _ } -> Some detail
+         | _ -> None)
+       item.umi_content)
+
+let user_message_item_audio_urls item =
+  List.filter_map
+    (function
+      | Models.User_audio { audio = Models.Audio_inline url } -> Some url
+      | _ -> None)
+    item.umi_content
+
+let user_message_item_audio_references item =
+  let refs =
+    List.filter_map
+      (function
+        | Models.User_audio { audio = Models.Audio_file _ as audio } -> Some audio
+        | _ -> None)
+      item.umi_content
+  in
+  if refs = [] then None else Some refs
+
+let user_message_item_audio_order item =
+  let has_file =
+    List.exists
+      (function
+        | Models.User_audio { audio = Models.Audio_file _ } -> true
+        | _ -> false)
+      item.umi_content
+  in
+  if not has_file then []
+  else
+    List.filter_map
+      (function
+        | Models.User_audio { audio = Models.Audio_inline _ } ->
+            Some P.User_audio_inline
+        | Models.User_audio { audio = Models.Audio_file _ } -> Some P.User_audio_file
+        | _ -> None)
+      item.umi_content
+
+let user_message_item_local_audio_paths item =
+  List.filter_map
+    (function Models.User_local_audio { path } -> Some path | _ -> None)
+    item.umi_content
+
+(* AgentMessageItem::source_text *)
+let agent_message_item_source_text item =
+  item.ami_content
+  |> List.map (fun (Agent_content_text { text }) -> text)
+  |> String.concat ""
+
+(* ---------- hook prompt XML (items.rs build/parse) -------------------- *)
+
+let xml_escape_text s =
+  let buf = Buffer.create (String.length s) in
+  String.iter
+    (function
+      | '&' -> Buffer.add_string buf "&amp;"
+      | '<' -> Buffer.add_string buf "&lt;"
+      | '>' -> Buffer.add_string buf "&gt;"
+      | c -> Buffer.add_char buf c)
+    s;
+  Buffer.contents buf
+
+let xml_escape_attr s =
+  let buf = Buffer.create (String.length s) in
+  String.iter
+    (function
+      | '&' -> Buffer.add_string buf "&amp;"
+      | '<' -> Buffer.add_string buf "&lt;"
+      | '>' -> Buffer.add_string buf "&gt;"
+      | '"' -> Buffer.add_string buf "&quot;"
+      | '\'' -> Buffer.add_string buf "&apos;"
+      | c -> Buffer.add_char buf c)
+    s;
+  Buffer.contents buf
+
+let xml_unescape s =
+  let n = String.length s in
+  let buf = Buffer.create n in
+  let rec go i =
+    if i < n then
+      if s.[i] = '&' then
+        match String.index_from_opt s i ';' with
+        | Some j when j - i <= 10 ->
+            let entity = String.sub s (i + 1) (j - i - 1) in
+            (match entity with
+             | "amp" -> Buffer.add_char buf '&'
+             | "lt" -> Buffer.add_char buf '<'
+             | "gt" -> Buffer.add_char buf '>'
+             | "quot" -> Buffer.add_char buf '"'
+             | "apos" -> Buffer.add_char buf '\''
+             | _ when String.length entity > 1 && entity.[0] = '#' -> (
+                 let code =
+                   if String.length entity > 2 && entity.[1] = 'x' then
+                     int_of_string_opt
+                       ("0x" ^ String.sub entity 2 (String.length entity - 2))
+                   else
+                     int_of_string_opt
+                       (String.sub entity 1 (String.length entity - 1))
+                 in
+                 match code with
+                 | Some cp when cp >= 0 && cp < 128 -> Buffer.add_char buf (Char.chr cp)
+                 | _ -> Buffer.add_string buf (String.sub s i (j - i + 1)))
+             | _ -> Buffer.add_string buf (String.sub s i (j - i + 1)));
+            go (j + 1)
+        | _ ->
+            Buffer.add_char buf s.[i];
+            go (i + 1)
+      else begin
+        Buffer.add_char buf s.[i];
+        go (i + 1)
+      end
+  in
+  go 0;
+  Buffer.contents buf
+
+let hook_prompt_item_from_fragments id fragments =
+  {
+    hpi_id = (match id with Some id -> id | None -> new_item_id ());
+    hpi_fragments = fragments;
+  }
+
+let hook_prompt_fragment_from_single_hook text hook_run_id =
+  {
+    hpf_text = text;
+    hpf_hook_run_id = hook_run_id;
+    hpf_metadata = { Models.provenance = Models.Provenance_unknown };
+  }
+
+let serialize_hook_prompt_fragment text hook_run_id =
+  if String.trim hook_run_id = "" then None
+  else
+    Some
+      (Printf.sprintf "<hook_prompt hook_run_id=\"%s\">%s</hook_prompt>"
+         (xml_escape_attr hook_run_id) (xml_escape_text text))
+
+let build_hook_prompt_message fragments =
+  let content = ref [] in
+  let metadata = ref [] in
+  List.iter
+    (fun fragment ->
+      match serialize_hook_prompt_fragment fragment.hpf_text fragment.hpf_hook_run_id with
+      | Some text ->
+          content := Models.Input_text { text } :: !content;
+          metadata := fragment.hpf_metadata :: !metadata
+      | None -> ())
+    fragments;
+  let content = List.rev !content in
+  let metadata = List.rev !metadata in
+  if content = [] then None
+  else
+    let default_metadata =
+      { Models.provenance = Models.Provenance_unknown }
+    in
+    Some
+      (Models.Message
+         {
+           encrypted_content = None;
+           status = None;
+           id = None;
+           role = "user";
+           content;
+           phase = None;
+           passthrough =
+             (if List.exists (fun m -> m <> default_metadata) metadata then
+                Some
+                  {
+                    Models.passthrough_default with
+                    pt_content_item_metadata = Some metadata;
+                  }
+              else None);
+         })
+
+let parse_hook_prompt_fragment text =
+  let trimmed = String.trim text in
+  let prefix = "<hook_prompt hook_run_id=\"" in
+  let suffix = "</hook_prompt>" in
+  let n = String.length trimmed in
+  if
+    n <= String.length prefix + String.length suffix
+    || String.sub trimmed 0 (String.length prefix) <> prefix
+    || String.sub trimmed (n - String.length suffix) (String.length suffix) <> suffix
+  then None
+  else
+    match String.index_from_opt trimmed (String.length prefix) '"' with
+    | None -> None
+    | Some quote_end ->
+        let hook_run_id =
+          xml_unescape
+            (String.sub trimmed (String.length prefix)
+               (quote_end - String.length prefix))
+        in
+        if String.trim hook_run_id = "" then None
+        else
+          let body_start = quote_end + 1 in
+          if body_start >= n || trimmed.[body_start] <> '>' then None
+          else
+            let body =
+              String.sub trimmed (body_start + 1)
+                (n - String.length suffix - body_start - 1)
+            in
+            Some
+              (hook_prompt_fragment_from_single_hook (xml_unescape body) hook_run_id)
+
+let parse_hook_prompt_message id content =
+  let rec go acc = function
+    | [] -> Some (List.rev acc)
+    | Models.Input_text { text } :: rest -> (
+        match parse_hook_prompt_fragment text with
+        | Some fragment -> go (fragment :: acc) rest
+        | None -> None)
+    | _ :: _ -> None
+  in
+  match go [] content with
+  | Some (_ :: _ as fragments) -> Some (hook_prompt_item_from_fragments id fragments)
+  | _ -> None
+
+(* ---------- pure display-text layer -----------------------------------
+   Deterministic primary-text projection (no styling). Sources:
+   UserMessageItem::message, AgentMessageItem::source_text (+ rendered
+   markdown fallback for text-only clients, items.rs), review_format
+   render, mcp plain_output_text, models fco_body_to_text /
+   plaintext_agent_message_content, protocol.rs user_message_preview
+   placeholders [Image]/[Audio]. *)
+
+let user_message_begin = "## My request for Codex:"
+
+let strip_user_message_prefix text =
+  let n = String.length text in
+  let m = String.length user_message_begin in
+  let rec find i =
+    if i + m > n then None
+    else if String.sub text i m = user_message_begin then Some i
+    else find (i + 1)
+  in
+  match find 0 with
+  | Some idx -> String.trim (String.sub text (idx + m) (n - idx - m))
+  | None -> String.trim text
+
+let content_item_display_text = function
+  | Models.Input_text { text } -> text
+  | Models.Output_text { text; _ } -> text
+  | Models.Input_image _ -> "[Image]"
+  | Models.Input_audio _ -> "[Audio]"
+
+let user_input_display_text = function
+  | Models.User_text { text; _ } -> text
+  | Models.User_image _ | Models.User_local_image _ -> "[Image]"
+  | Models.User_audio _ | Models.User_local_audio _ -> "[Audio]"
+  | Models.User_skill { name; _ } -> name
+  | Models.User_mention { name; _ } -> name
+
+let dynamic_content_display_text = function
+  | P.Dyn_input_text { text } -> text
+  | P.Dyn_input_image _ -> "[Image]"
+  | P.Dyn_input_audio _ -> "[Audio]"
+
+let extension_item_display_text = function
+  | P.Extension_image_generation i ->
+      Option.value i.P.eig_revised_prompt ~default:""
+  | P.Extension_sleep _ -> ""
+  | P.Extension_web_search i -> i.P.ews_query
+
+let turn_item_display_text = function
+  | Item_user_message i -> user_message_item_message i
+  | Item_function_call_output i ->
+      Option.value (Models.fco_body_to_text i.fcoi_output) ~default:""
+  | Item_hook_prompt i ->
+      String.concat "\n" (List.map (fun f -> f.hpf_text) i.hpi_fragments)
+  | Item_agent_message i -> (
+      match i.ami_rendering with
+      | Some { ram_markdown = Some markdown } -> markdown
+      | _ -> agent_message_item_source_text i)
+  | Item_plan i -> i.pi_text
+  | Item_reasoning i ->
+      if i.ri_summary_text <> [] then String.concat "\n" i.ri_summary_text
+      else String.concat "\n" i.ri_raw_content
+  | Item_command_execution i ->
+      Option.value i.cei_aggregated_output
+        ~default:(String.concat " " i.cei_command)
+  | Item_dynamic_tool_call i -> (
+      match i.dtci_content_items with
+      | Some items ->
+          String.concat "\n" (List.map dynamic_content_display_text items)
+      | None -> Option.value i.dtci_error ~default:"")
+  | Item_collab_agent_tool_call i -> Option.value i.catci_prompt ~default:""
+  | Item_sub_agent_activity i -> i.saai_agent_path
+  | Item_web_search i -> i.wsi_query
+  | Item_extension i -> extension_item_display_text i
+  | Item_image_view i -> i.ivi_path
+  | Item_image_generation i -> Option.value i.igi_revised_prompt ~default:""
+  | Item_entered_review_mode i -> i.ermi_user_facing_hint
+  | Item_exited_review_mode i -> (
+      match i.exrmi_review_output with
+      | Some output -> P.render_review_output_text output
+      | None -> "")
+  | Item_file_change i -> String.concat "\n" (List.map fst i.fci_changes)
+  | Item_mcp_tool_call i -> (
+      match i.mtci_result with
+      | Some result ->
+          result.P.ctr_content
+          |> List.filter_map P.mcp_plain_output_text
+          |> String.concat "\n"
+      | None -> (
+          match i.mtci_error with Some e -> e.mtce_message | None -> ""))
+  | Item_context_compaction _ -> ""
+
+let response_item_display_text = function
+  | Models.Message { content; _ } ->
+      String.concat "" (List.map content_item_display_text content)
+  | Models.Agent_message { content; _ } ->
+      Option.value (Models.plaintext_agent_message_content content) ~default:""
+  | Models.Reasoning { summary; content; _ } ->
+      let summary_text =
+        List.map (fun (Models.Summary_text { text }) -> text) summary
+      in
+      if summary_text <> [] then String.concat "\n" summary_text
+      else
+        (match content with
+         | Some items ->
+             String.concat "\n"
+               (List.map
+                  (function
+                    | Models.Reasoning_text { text }
+                    | Models.Reasoning_plain_text { text } ->
+                        text)
+                  items)
+         | None -> "")
+  | Models.Function_call { arguments; _ } -> arguments
+  | Models.Function_call_output { output; _ } ->
+      Option.value (Models.fco_body_to_text output.Models.body) ~default:""
+  | Models.Custom_tool_call { input; _ } -> input
+  | Models.Custom_tool_call_output { output; _ } ->
+      Option.value (Models.fco_body_to_text output.Models.body) ~default:""
+  | Models.Web_search_call { action; _ } -> (
+      match action with
+      | Some (Models.Web_search { query; _ }) -> Option.value query ~default:""
+      | Some (Models.Web_open_page { url }) -> Option.value url ~default:""
+      | Some (Models.Web_find_in_page { pattern; _ }) ->
+          Option.value pattern ~default:""
+      | _ -> "")
+  | Models.Image_generation_call { revised_prompt; _ } ->
+      Option.value revised_prompt ~default:""
+  | Models.Local_shell_call { action = Models.Local_shell_exec a; _ } ->
+      String.concat " " a.Models.command
+  | Models.Additional_tools _ | Models.Tool_search_call _
+  | Models.Tool_search_output _ | Models.Compaction _
+  | Models.Configuration_update _ | Models.Compaction_trigger
+  | Models.Context_compaction _ | Models.Other_item _ ->
+      ""
