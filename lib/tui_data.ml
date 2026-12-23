@@ -988,8 +988,12 @@ let shell_poll_init =
 type shell_page = { page_output : string; page_cursor : int; page_size : int }
 
 (* load(): first read seeks to size-PAGE_BYTES (omitted when >0),
-   then appends pages, tail-capped at PAGE_BYTES. Returns the next
-   poll state and whether more data is immediately available. *)
+   then appends pages, tail-capped by TextBoundary.tail at
+   PAGE_BYTES UTF-16 units without splitting a character
+   (Tui_screens.shell_tail) -- a byte tail cut CJK output to a
+   third of the page and could split a character. Returns the
+   next poll state and whether more data is immediately
+   available. *)
 let shell_poll_step poll ~head_size page =
   let cursor, omitted =
     match poll.cursor with
@@ -1000,14 +1004,8 @@ let shell_poll_step poll ~head_size page =
   in
   let advanced = page.page_cursor > cursor in
   let joined = poll.output ^ page.page_output in
-  let omitted = omitted || String.length joined > shell_page_bytes in
-  let output =
-    if String.length joined > shell_page_bytes then
-      String.sub joined
-        (String.length joined - shell_page_bytes)
-        shell_page_bytes
-    else joined
-  in
+  let output, tail_omitted = Tui_screens.shell_tail joined in
+  let omitted = omitted || tail_omitted in
   ( {
       cursor = Some page.page_cursor;
       output;
