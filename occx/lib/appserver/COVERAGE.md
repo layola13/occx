@@ -1245,6 +1245,97 @@ execution), bin/main subcommand arms + mock-hook replacement
 (registered below, deferred past the hard rule), upstream test
 bodies beyond counts/snapshot registry.
 
+## Semantic round 18 (codex_round18.ml 1,614 + codex_round18b.ml 1,305 lines)
+
+COVERAGE long tail item by item, executable pure folds / decision
+functions / ordered plans, nothing run; split into two files only
+for the 2000-line new-file cap: Thread_body18 (thread_processor
+inner bodies not previously named: escape/validate dynamic-tool
+identifier byte-class-before-length, deprecation notice targeting,
+can_defer_images NFS rule, item-rows blocking projection, teardown
+order, unsubscribe NotLoaded/finalize rule, archive subtree
+root-fatal vs descendant warn-skip + reverse order + whole-subtree
+writer locks, elicitation counters paused=count>0 with distinct
+error maps, set-name normalize/permit, memory-mode, memory-reset
+sqlite-before-directories, git-field double-option, shell-command
+guard order with invalid_params timeout, guardian-approve decode
+before load, loaded-list binary-search cursor + empty-page
+short-circuit, search stored/provisional/enriched rows, read-view
+error taxonomy + persisted/live overlay plans, local-history
+account gate, list_threads_common provider/source resolution +
+repeated-cursor loop, turns cursor JSON codec, store/summary error
+maps); Daemon18 (lib.rs probe/platform guards/context suffix,
+set_remote_control_locked unmanaged-error + same-mode re-assert +
+save-before-stop restart, backend paths, home/marker resolution,
+operation-lock open + flock EWOULDBLOCK=false; update_loop
+legacy-migration routing, background-check launch-at-most-once +
+30s deadline + 1s delay cap, next_update_delay, foreground
+cancellation, selected_release, reexec pid-update-loop,
+cancel_installer group TERM/2s/KILL unreaped + lock-owner check,
+fetch_installer_script status bail; managed_install update-loop
+probe, canonicalize context, BLAKE3 identity parallel gate
+8MiB/4 workers, file name); Remote18 (mod.rs lock_for_request
+double retry-after check, enable preference inheritance +
+Connected/Connecting early return, transition_disabled,
+load_or_enroll reuse/persist/publish order, pairing persistence
+key stickiness, pairing code exactly-one wordings, refresh
+auth-recovery account match + token clear, enrollment identity
+account+server+environment, Disabled clears environment;
+websocket.rs chunk-cursor invalidation, client-message key,
+waits, run_connection biased end reasons + 60s backoff reset,
+join workers abort path, writer/reader log wordings, header
+validation, prepare enrollment order + 404 replace + auth-retry
+suffix, missing-app-server 404 detail match, replace/clear
+if-matches, enroll desired-state gate; client_tracker liveness
+strict <10min, backend_ relay never controller, activity
+sampling, outbound loop, legacy stream removal, transport-event
+timeout vs unbounded closed, inbound delivery recording,
+initialize-request starts connection; segment/enroll/server-api/
+host-device constants verbatim); Cloud18 (set_active reset +
+generation-on-install, held-open foreground commit-through-ack,
+reserved frames inventory pass + 256 cap, catching-up drain,
+stream-end stable-15s offer gates + will_retry rule,
+refresh_history/report_loss, while_listening bias,
+open_attachment activation wording, prepare_replacement order,
+start_worker viewer/capacity-32, run_worker select arms, idle
+blocked codes 5/7/16 + reply-stream error classes + permit/
+history-login/observe-busy/notify-connected/offer 8s attach,
+parked known-turn terminal release, cloud.rs handle surface
+inventory + backend-closed/unsupported-metadata wordings);
+Schema18 (export.rs experimental TS filter stem matching, JSON
+prune recursion, five experimental type tables, generated-type
+removal root/v1/v2, walk sort rules, split_type_alias first-=/
+last-;, ScanState string/comment/depth machine executable,
+find_top_level_brace_span + type_body_brace_span, string-literal/
+property-name/property parsing, block-comment stripping,
+discriminator extraction, non-v2 ref collection + dependency
+closure + missing definitions, insert collision wording,
+numbered-collision panic payload, string_literal const-over-enum,
+method-variant predicate, reachable definitions, namespace ref
+rewrites, namespaced-type first-wins + digit-trim fallback,
+discriminator titles, variant collision key order, index entries
+EventMsg/index exclusion + v2 last + header); Goldens18 (10
+crates re-measured incl. websocket-auth: 750 rs / 382,295 lines /
+6 snap / 2,118 tokio / 868 unit, complete 6-snapshot inventory,
+insta header parser + naming segments + update modes + body
+compare); Differential_scan18 (36-entry extension, below);
+Precision18 (29 constants, embedded constants copied verbatim
+into code per copy-first rule -- no credential value exists in
+this surface -- 22 ordering corners, pure self-check values).
+Reuse: Codex_json/Codex_rpc (ococ json/mcp framing ancestry),
+Codex_round18 helpers in part B; thread/daemon/remote/cloud/
+schema/golden bodies are new writes (ococ has no equivalents).
+
+Uncopied long tail after round 18: live execution behind every
+fold above (core thread operations, daemon spawn/install/update
+fetch + flock/socket syscalls, remote-control dial/enrollment/
+websocket workers, cloud stream + worker tasks, schema emission
+to disk + prettier, suite/golden execution), bin/main subcommand
+arms + mock-hook replacement (integrator-owned), differential
+execution against the oracle (registered below, deferred past
+the hard rule), upstream test bodies beyond counts/snapshot
+registry.
+
 ## Differential scan registry (round 17, registration only)
 
 For the post-transcription differential loop.  Methods:
@@ -1304,8 +1395,61 @@ Registry mirrored in codex_round17.ml Differential_scan
 | 42 | test-client harness | `app-server-test-client/src/lib.rs` | `codex_test_client` | notification-order | live transports deferred |
 
 
+## Differential scan registry extension (round 18, registration only)
+
+36 further entries (43-78), same methods and normalization rules
+as the round-17 registry above; mirrored in codex_round18b.ml
+Differential_scan18.  No comparison was executed this round.
+
+| # | Surface | Upstream source | occx module | Method | Known version deviation |
+|---|---|---|---|---|---|
+| 43 | dynamic tool identifier validation | `app-server/src/request_processors/thread_processor.rs` | `codex_round18 Thread_body18` | jsonrpc-bytes | escape_default wording pinned |
+| 44 | thread unsubscribe teardown | `app-server/src/request_processors/thread_processor.rs` | `codex_round18 Thread_body18` | notification-order | goal-resume lock held across unsubscribe |
+| 45 | thread archive subtree | `app-server/src/request_processors/thread_processor.rs` | `codex_round18 Thread_body18` | notification-order | descendants reversed, writer locks whole subtree |
+| 46 | elicitation counters | `app-server/src/request_processors/thread_processor.rs` | `codex_round18 Thread_body18` | jsonrpc-bytes | paused = count > 0 both directions |
+| 47 | thread set name + memory mode | `app-server/src/request_processors/thread_processor.rs` | `codex_round18 Thread_body18` | jsonrpc-bytes | trim then empty rejected |
+| 48 | memory reset order | `app-server/src/request_processors/thread_processor.rs` | `codex_round18 Thread_body18` | state-compare | sqlite rows before directories |
+| 49 | thread shell command guards | `app-server/src/request_processors/thread_processor.rs` | `codex_round18 Thread_body18` | jsonrpc-bytes | timeoutMs is invalid_params not invalid_request |
+| 50 | guardian approve event decode | `app-server/src/request_processors/thread_processor.rs` | `codex_round18 Thread_body18` | jsonrpc-bytes | decode precedes load_thread |
+| 51 | thread loaded list cursor | `app-server/src/request_processors/thread_processor.rs` | `codex_round18 Thread_body18` | jsonrpc-bytes | empty page skips cursor validation |
+| 52 | thread search rows status overlay | `app-server/src/request_processors/thread_processor.rs` | `codex_round18 Thread_body18` | jsonrpc-bytes | provisional overlays watch status only |
+| 53 | thread read live view overlay | `app-server/src/request_processors/thread_processor.rs` | `codex_round18 Thread_body18` | jsonrpc-bytes | ephemeral includeTurns rejected |
+| 54 | thread list common loop | `app-server/src/request_processors/thread_processor.rs` | `codex_round18 Thread_body18` | jsonrpc-bytes | repeated cursor internal error |
+| 55 | daemon remote-control set locked | `app-server-daemon/src/lib.rs` | `codex_round18 Daemon18` | state-compare | settings saved before backend stop |
+| 56 | daemon operation lock flock | `app-server-daemon/src/lib.rs` | `codex_round18 Daemon18` | state-compare | EWOULDBLOCK is false not error |
+| 57 | daemon background update check | `app-server-daemon/src/update_loop.rs` | `codex_round18 Daemon18` | state-compare | launch at most once, delay cap 1s |
+| 58 | daemon installer cancel | `app-server-daemon/src/update_loop.rs` | `codex_round18 Daemon18` | state-compare | group SIGTERM, 2s, group SIGKILL unreaped |
+| 59 | daemon managed identity hash | `app-server-daemon/src/managed_install.rs` | `codex_round18 Daemon18` | file-compare | parallel only at 8MiB and workers>1 |
+| 60 | remote enable preference inherit | `app-server-transport/src/transport/remote_control/mod.rs` | `codex_round18 Remote18` | notification-order | None inherits Some(true) persistence |
+| 61 | remote pairing status code | `app-server-transport/src/transport/remote_control/mod.rs` | `codex_round18 Remote18` | jsonrpc-bytes | both/neither distinct wordings |
+| 62 | remote enrollment reuse identity | `app-server-transport/src/transport/remote_control/mod.rs` | `codex_round18 Remote18` | state-compare | identity is account+server+environment |
+| 63 | remote websocket connection end | `app-server-transport/src/transport/remote_control/websocket.rs` | `codex_round18 Remote18` | notification-order | biased end-reason order |
+| 64 | remote missing app server 404 | `app-server-transport/src/transport/remote_control/websocket.rs` | `codex_round18 Remote18` | jsonrpc-bytes | detail string must match exactly |
+| 65 | remote client tracker liveness | `app-server-transport/src/transport/remote_control/client_tracker.rs` | `codex_round18 Remote18` | state-compare | backend_ relay clients never controllers |
+| 66 | remote transport event timeout | `app-server-transport/src/transport/remote_control/client_tracker.rs` | `codex_round18 Remote18` | notification-order | connection_closed unbounded, others 5s |
+| 67 | cloud set_active reset | `app-server-client/src/cloud_backend/mod.rs` | `codex_round18b Cloud18` | notification-order | generation increments only on install |
+| 68 | cloud reserved frames cap | `app-server-client/src/cloud_backend/mod.rs` | `codex_round18b Cloud18` | notification-order | inventory passes, cap 256 drops reservation |
+| 69 | cloud stream end offer | `app-server-client/src/cloud_backend/mod.rs` | `codex_round18b Cloud18` | notification-order | stable 15s + idle + transient gates |
+| 70 | cloud idle blocked recovery | `app-server-client/src/cloud_backend/idle.rs` | `codex_round18b Cloud18` | jsonrpc-bytes | rpc codes 5/7/16 only |
+| 71 | cloud parked terminal release | `app-server-client/src/cloud_backend/parked.rs` | `codex_round18b Cloud18` | notification-order | only known turn terminal releases |
+| 72 | schema experimental ts filter | `app-server-protocol/src/export.rs` | `codex_round18b Schema18` | file-compare | file stem must match type name |
+| 73 | schema ts brace scan | `app-server-protocol/src/export.rs` | `codex_round18b Schema18` | file-compare | strings/comments ignored, angle depth tracked |
+| 74 | schema definition collision | `app-server-protocol/src/export.rs` | `codex_round18b Schema18` | file-compare | identical schema silent, different errors |
+| 75 | schema numbered collision | `app-server-protocol/src/export.rs` | `codex_round18b Schema18` | file-compare | panic payload shape pinned |
+| 76 | schema ref namespace rewrite | `app-server-protocol/src/export.rs` | `codex_round18b Schema18` | file-compare | already-namespaced refs untouched |
+| 77 | schema variant title collision | `app-server-protocol/src/export.rs` | `codex_round18b Schema18` | file-compare | collision key part order pinned |
+| 78 | schema index entries | `app-server-protocol/src/export.rs` | `codex_round18b Schema18` | file-compare | EventMsg and index excluded, v2 last |
+
 ## Verification
 
+Semantic round 18 per user direction (12h hard rule to
+2026-12-24 07:36 CST): transcription only, no network/login/
+dialogue testing, no debugging, server not run, differential
+registry extended but not executed; minimal build sanity only
+(`dune build -j 2 --build-dir ~/.cache/occx-appserver-r18-build
+occx/lib/appserver` passes, no warnings, TMPDIR redirected to
+~/.cache/tmp; selftest not run).  Crate counts measured locally
+from the upstream tree during transcription.
 Semantic round 17 per user direction (12h hard rule to
 2026-12-24 07:36 CST): transcription only, no network/login/
 dialogue testing, no debugging, server not run, differential
