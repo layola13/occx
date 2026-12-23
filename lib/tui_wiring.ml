@@ -2291,6 +2291,10 @@ let default_hooks =
 let hooks_of_env (env : Tui_data.env) =
   let config_path = Tui_data.tui_config_path env.paths in
   let config = ref (Tui_effects.load_config config_path) in
+  Tui_app.apply_config_show_fps
+    (match Tui_effects.get_path !config [ "debug"; "show_fps" ] with
+     | Some (Json.Bool value) -> Some value
+     | _ -> None);
   let stash_file = Tui_data.stash_path env.paths in
   let stash_watcher = Tui_data.stash_watcher_create ~path:stash_file in
   (* promptServer(client.url): the server origin a server file is
