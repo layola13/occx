@@ -1520,28 +1520,16 @@ let is_active_field field answer =
       List.for_all (fun when_ -> matches_when when_ answer) whens
   | _ -> true
 
-(* JS RegExp test via grep -E; exit 2 means invalid pattern. *)
+(* core/src/form.ts validateField pattern arm: new RegExp(pattern)
+   with no flags, .test(value) -- the JS matcher the TUI form
+   already ports (Auth_login.form_pattern_match), not grep -E,
+   whose \d is a literal d, whose . is a byte, and which reads
+   the value a line at a time. *)
 let pattern_test pattern value =
-  try
-    let stdin_read, stdin_write = Unix.pipe ~cloexec:true () in
-    let stdout_read, stdout_write = Unix.pipe ~cloexec:true () in
-    let pid =
-      Platform.Process.create_process "grep"
-        [| "grep"; "-qE"; "-e"; pattern |]
-        stdin_read stdout_write Unix.stderr
-    in
-    Unix.close stdin_read;
-    Unix.close stdout_write;
-    let oc = Unix.out_channel_of_descr stdin_write in
-    output_string oc value;
-    output_char oc '\n';
-    close_out oc;
-    Unix.close stdout_read;
-    match Unix.waitpid [] pid with
-    | _, Unix.WEXITED 0 -> `Match
-    | _, Unix.WEXITED 1 -> `No_match
-    | _ -> `Invalid
-  with _ -> `Invalid
+  match Auth_login.form_pattern_match pattern value with
+  | Some true -> `Match
+  | Some false -> `No_match
+  | None -> `Invalid
 
 let is_email value =
   (* core/src/form.ts validateField email arm:
@@ -1567,19 +1555,16 @@ let is_email value =
   | _ -> false
 
 let is_uri value =
-  match String.index_opt value ':' with
-  | Some i when i > 0 ->
-      let scheme = String.sub value 0 i in
-      String.for_all
-        (fun c ->
-          (c >= 'a' && c <= 'z')
-          || (c >= 'A' && c <= 'Z')
-          || (c >= '0' && c <= '9')
-          || c = '+' || c = '-' || c = '.')
-        scheme
-      && String.length value > i + 1
-      && not (String.contains value ' ')
-  | _ -> false
+  (* core/src/form.ts validateField uri arm: URL.canParse(value),
+     the WHATWG parser -- leading/trailing C0-or-space trims,
+     tab/LF/CR drop anywhere, a scheme starts with a letter, the
+     special schemes need a host and a port <= 65535, a bracketed
+     host is an IPv6 literal, and an opaque rest may be empty
+     ("a:") or carry spaces. That is the shape half of the TUI
+     form's URL check; its non-ASCII-host punycode error is a
+     cli-rs deviation layered on top, so a bücher host parses
+     here exactly as URL.canParse accepts it. *)
+  Auth_login.form_valid_url_shape value
 
 let is_date value =
   let digits s =
