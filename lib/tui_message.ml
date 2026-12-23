@@ -289,6 +289,18 @@ let collapse_whitespace s =
   (if !lead then " " else "") ^ Buffer.contents buf
   ^ if !trail && Buffer.length buf > 0 then " " else ""
 
+(* util/tool-display.ts primitiveInputSummary, as the summary
+   callers use it: the collapse runs over the bracketed text
+   (primitiveInputSummary(...).replace(/\s+/g, " ")), so a
+   first key that starts with whitespace keeps the single
+   space the run collapses to inside the bracket, not that
+   space plus one the bracket would add around a pre-collapsed
+   argument list. *)
+let primitive_summary args =
+  match args with
+  | [] -> ""
+  | _ -> collapse_whitespace ("[" ^ String.concat ", " args ^ "]")
+
 type http_url = { url_head : string; url_rest : string }
 
 let parse_http_url value =
@@ -708,11 +720,10 @@ let execute_call_summary tool entries =
      (primitiveInputSummary(...).replace(/\s+/g, " ")); the tool
      name is verbatim, whitespace runs included *)
   let args =
-    List.map (fun (key, value) -> key ^ "=" ^ value) entries
-    |> String.concat ", "
+    primitive_summary
+      (List.map (fun (key, value) -> key ^ "=" ^ value) entries)
   in
-  let args = collapse_whitespace args in
-  tool ^ if args = "" then "" else " [" ^ args ^ "]"
+  tool ^ if args = "" then "" else " " ^ args
 
 let fit_execute_call_summary tool entries max_width =
   let full = execute_call_summary tool entries in
@@ -8913,11 +8924,9 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
            (* genericToolSummary: args collapse, tool name verbatim *)
            let summary =
              name
-             ^ (if args = [] then ""
-                else
-                  " ["
-                  ^ collapse_whitespace (String.concat ", " args)
-                  ^ "]")
+             ^ (match primitive_summary args with
+                | "" -> ""
+                | summary -> " " ^ summary)
            in
            let rows =
              row
@@ -11229,11 +11238,9 @@ let tool_toggle_spans ctx level entry lines =
            in
            let summary =
              name
-             ^ (if args = [] then ""
-                else
-                  " ["
-                  ^ collapse_whitespace (String.concat ", " args)
-                  ^ "]")
+             ^ (match primitive_summary args with
+                | "" -> ""
+                | summary -> " " ^ summary)
            in
            let row_height text =
              if ctx.rc_width <= 5 then 1
