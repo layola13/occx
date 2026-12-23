@@ -73,7 +73,7 @@ let () =
      export table like ELF -E; the app exports nothing (plugins
      are out-of-process), so exclude all. *)
   if enabled "OCC_EXCLUDE_ALL_SYMBOLS" then
-    flags := "-ccopt -- -ccopt --exclude-all-symbols" :: !flags;
+    flags := "-ccopt -- -ccopt -Wl,--exclude-all-symbols" :: !flags;
   (* OCC_DEAD_STRIP=1 (macOS CI): ld64 dead-strip unreferenced
      sections; Mach-O has no export-dynamic equivalent to drop,
      this plus strip -x -S is the size lever there. *)
