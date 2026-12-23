@@ -30,7 +30,7 @@
 1. **冻结默认 feature 面**：1:1 的对象是「默认配置下用户可见面 + 已稳定契约面」（CLI/help/错误、config.toml、auth.json、exec JSONL、rollout、app-server 非 experimental 方法、TUI 核心对话面）。experimental/realtime/apps/marketplace/guardian 等先占位对齐可见行为（help、报错、协商拒绝），实现后置到 P2/P3。feature 开关本身（`--enable/--disable`、`features` 子命令、initialize 的 experimentalApi 协商）必须先行，因为暴露面由 feature flags + model 能力决定（`spec_plan`），不是固定注册表。
 2. **行为 1:1，内部不镜像**：不复制 177 crate 结构；保留 ococ 单 dune library，新模块用 `codex_*` 前缀分层。内部类型直接采用 Codex 形态（thread/turn/item、RolloutItem、SandboxPolicy、AskForApproval），翻译只发生在 provider 边界，避免三表面（TUI/exec/app-server）各多一层映射丢语义。
 3. **Linux x64 先行**：本机平台、bwrap+seccomp sandbox、glibc 2.31 地板（与原版 Ubuntu 20.04 下限一致）、RSS < 1G 红线原样继承（ococ 实测最坏峰值 134MB，口径见 ococ-D；原版推荐 8GB RAM，低内存是差异化，写进对齐规范明示）。macOS/Windows/arm64 在 P2，Android/musl 在 P3。
-4. **二进制命名建议：用户可见名就叫 `codex`**，内部工程名 occx。理由：1:1 原则、bin_name 在原版固定为 `codex`、help/usage 逐字对照的前提。与原版同机冲突靠安装目录与 `CODEX_HOME` 隔离解决（对照测试一律临时 `CODEX_HOME`）。若用户更看重与原版并存，备选名 `occx`，但 help 首行等处将系统性偏离，须在对齐规范登记。此项待拍板（§8-1），计划默认按 `codex` 写。
+4. **二进制命名建议：用户可见名就叫 `codex`**，内部工程名 occx。理由：1:1 原则、bin_name 在原版固定为 `codex`、help/usage 逐字对照的前提。与原版同机冲突靠安装目录与 `CODEX_HOME` 隔离解决（对照测试一律临时 `CODEX_HOME`）。若用户更看重与原版并存，备选名 `occx`，但 help 首行等处将系统性偏离，须在对齐规范登记。用户已拍板（2026-12-23）：二进制就叫 `codex`，完全 1:1。
 5. **CODEX_HOME 完全兼容**：照抄解析规则（设置时必须存在且为目录、canonicalize、错误文案逐字；未设默认 `~/.codex`）、单根布局（config.toml、auth.json、sessions/ 日期目录、archived_sessions、session_index.jsonl、history.jsonl、skills/plugins/rules/themes、models_cache.json、log/ 等）、`CODEX_SQLITE_HOME`。目标是与原版同名同目录、可互换读写：occx 写的 rollout 能被原版 resume，反之亦然。ococ 的 XDG 多根 `Platform.Paths` 不适用，须按单根重接；Process/Terminal/Shell/Which/Git 等子模块原样保留。env 面从 ococ 的 60+ 个 `OPENCODE_*`（约 284 处）收缩为 Codex env 清单，内部变量用 `OCCX_*`。
 6. **sqrequest 伴随与单文件差异**：原版 Linux 是 musl 静态单文件；occx 是 glibc PIE 主程序 + `sqrequest` 伴随文件（同目录发现，机制现成）。处理方式：发布包 `codex-<target>.tar.gz` 内含 `codex` + `sqrequest` 两个文件，在对齐规范登记为已知差异；安装器保证两者同目录；`sqrequest` 缺失时的 curl 回退与报错行为单独对照。P3 再探索 OCC_STATIC musl/内嵌路径（ococ 有 Android musl-static 先例），不阻塞主线。传输形状注意：sqrequest 的 TLS 指纹是为 opencode free 网关复刻的 Bun 形状，请求层 header（originator、User-Agent、beta features）按 Codex 本 commit 逐字段覆盖，TLS 形状本身除非实测被拒不改；早期验证 ChatGPT 后端接受度（OCCX-014）。
 7. **版本基线冻结**：源码基线 HEAD `52baeae`；仓内版本是占位符（workspace `0.0.0`、npm `0.0.0-dev`），真实发布版本必须另行取得原版二进制记录 `--version`（双对照源）。`--version` 跟随对齐的原版版本，内部版本另行显示（沿用 ococ 双版本语义，格式按 Codex 对照）。上游跟随按 ococ 经验：diff 普查后按表面分批吸收，不整体合并（OCCX-073）。
@@ -133,7 +133,7 @@
 |---|---|---|---|---|---|
 | OCCX-001 [P0/XL] | 基线冻结：取得原版二进制记录版本/体积/平台；写 occx 版 ALIGNMENT（HEAD 52baeae + 二进制版本、默认 feature 面清单、已知差异登记）；feature 开关面（--enable/--disable、features 子命令、experimental 协商）定版 | ococ 对齐方法论整套（ALIGNMENT/GAP-AUDIT/双对照源） | feature 面清单与占位策略 | 文档双对照源齐备；feature 列表与原版 `features` 输出对照 | 无 |
 | OCCX-002 [P0/L] | 差分对拍地基：conformance harness 迁移（临时 CODEX_HOME 隔离、三者逐字比、已知差异写头部）；golden fixtures 目录与录制工具（help/argv 错误/JSONL/JSON-RPC/PTY 截图四类，见 §9） | `conformance/run.sh` 机制、bench 门禁骨架 | Codex 用例表与录制脚本 | harness 可跑，首批用例 PASS 数入差距审计 | 001 |
-| OCCX-003 [P0/M] | 入口与命名：public_name `codex`（待 §8-1 拍板）、arg0 分发骨架（主程序/app-server/exec-server/bwrap helper 角色）、--version/--help 起步、env 普查表（CODEX_* 全清单、内部 OCCX_*）、dune project/library/opam 改名与 codex_* 模块分层 | `bin/main.ml` argv0 分发先例、`bin/link_flags.ml` | env 清单、arg0 角色表 | help/version/未知 flag 首批逐字一致；仓内无 OPENCODE_* 残留（内部兼容注明） | 001 |
+| OCCX-003 [P0/M] | 入口与命名：public_name `codex`（§8-1 已拍板）、arg0 分发骨架（主程序/app-server/exec-server/bwrap helper 角色）、--version/--help 起步、env 普查表（CODEX_* 全清单、内部 OCCX_*）、dune project/library/opam 改名与 codex_* 模块分层 | `bin/main.ml` argv0 分发先例、`bin/link_flags.ml` | env 清单、arg0 角色表 | help/version/未知 flag 首批逐字一致；仓内无 OPENCODE_* 残留（内部兼容注明） | 001 |
 | OCCX-004 [P0/M] | CODEX_HOME 解析与单根布局：设置时必须存在/为目录/canonicalize 错误文案、默认 ~/.codex、CODEX_SQLITE_HOME、目录创建策略、log/history 路径 | `platform.ml` 非 Paths 子模块 | 单根 Paths 重接 | 缺失/文件/正常三场景与原版逐字对照 | 003 |
 | OCCX-005 [P0/L] | TOML 解析器：表/数组表/点分键/字符串/数字/布尔/日期时间/内联表；重复键与语法错误位置/文案定标 | `json.ml` 经验（代码不复用） | 解析器本体 | 同一 config.toml 两边 dump 有效配置一致；错误信息对照用例集 | 001 |
 | OCCX-006 [P0/L] | config 分层 loader 核心子集：system/user/profile 文件（v2 文件式）/project trusted/-c 覆盖（TOML 值解析失败按字面）/flag 优先级、strict-config 未知字段报错、核心 schema（model/provider/approval/sandbox/projects trust/features/tui/history 等 P0 键） | `config_load.ml` 分层/诊断骨架 | schema 与合并规则（标量覆盖/表深合并/数组替换逐项核对） | config 解析对照测试；有效配置 dump 对照 | 005、004 |
@@ -228,7 +228,7 @@
 
 ## 7. 首个大节点（可验收的最小闭环）
 
-**定义**：在 Linux x64 上，一个名为 `codex`（待 §8-1 拍板）的 OCaml 二进制（+ `sqrequest` 伴随），在隔离 `CODEX_HOME` 下完成以下闭环，且每步有差分证据：
+**定义**：在 Linux x64 上，一个名为 `codex`（§8-1 已拍板）的 OCaml 二进制（+ `sqrequest` 伴随），在隔离 `CODEX_HOME` 下完成以下闭环，且每步有差分证据：
 
 1. `--help`/`--version`/未知参数与原版逐字一致（首批 conformance 用例全绿）；
 2. 读 `config.toml`（分层+profile 文件+项目 trusted+-c 覆盖）与 `auth.json`，`login` 三流之一真实登录成功（或 API key 路径），`login status` 输出对照；
@@ -244,7 +244,7 @@
 
 | # | 决策点 | 选项与建议 | 不拍板的默认 |
 |---|---|---|---|
-| 8-1 | 二进制名 `codex` vs `occx` | 建议 `codex`（1:1、help 逐字）；`occx` 利并存但系统性偏离。安装目录与 CODEX_HOME 隔离方案随之定 | 按 `codex` 推进，改名成本集中在 OCCX-003/022 |
+| 8-1 | 二进制名 `codex` vs `occx` | 已拍板（2026-12-23，用户）：就叫 `codex`，完全 1:1。安装目录与 CODEX_HOME 隔离方案随之定 | 已决，按 `codex` 推进 |
 | 8-2 | 版本基线冻结方式 | 源码 HEAD 52baeae + 原版二进制版本双冻结；滚动节奏（每版跟随 vs 里程碑跳版）待定 | 冻结当前基线，P0 期间不滚动 |
 | 8-3 | feature 面范围 | 默认 feature 集为 1:1 对象；experimental 占位。附带：multi-agent 选 v1 还是 v2 先行（按默认 feature 实测决定，OCCX-033 前确认）；code-mode/voice/pets 等是否进范围（P3 清单） | 默认面全做、experimental 占位、multi-agent 按默认实测选一套 |
 | 8-4 | app-server/SDK 范围 | 建议 app-server 必做（SDK/桌面集成全靠它，原版 SDK 直连是验收捷径）；自研 SDK 降级为兼容验证。附带：ACP 表面做不做（默认不做，与完全照抄冲突） | app-server P0 最小+P1 扩面；不自研 SDK；不做 ACP |
