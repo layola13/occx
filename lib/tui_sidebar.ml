@@ -3005,10 +3005,14 @@ let step_composer composer key =
       let list = composer.registered in
       if List.length list <= 1 then composer
       else
+        (* composer/index.tsx switchTab: findIndex of a stale
+           active tab (unregistered, pick not yet run) is -1, so
+           left lands on the second-to-last tab and right on the
+           first -- not a step from index 0 *)
         let index =
           Option.value
             (find_index (fun id -> id = composer.active_tab) list)
-            ~default:0
+            ~default:(-1)
         in
         let next =
           List.nth list
