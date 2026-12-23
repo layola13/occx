@@ -1440,6 +1440,8 @@ let () =
          { sandbox_exe = Some "/opt/codex/main.exe";
            sandbox_policy_cwd = "/ws"; command_cwd = "/ws";
            permission_profile_json = "{\"type\":\"read-only\"}";
+           enforcement = Codex_debug_sandbox_command.Managed;
+           network_enabled = false; env = [];
            transparent_tcp = false; use_legacy_landlock = false;
            managed_network_json = None; expected_cwd_identity = None;
            inherit_pid_namespace = false; command = [ "/bin/true" ] }
@@ -1595,6 +1597,74 @@ let () =
          with
          | Ok paths -> List.mem directory paths
          | Error _ -> false));
+  check "debug sandbox start validation + env marker"
+    (let open Codex_debug_sandbox_command in
+     let base =
+       { sandbox_exe = None; sandbox_policy_cwd = "/ws";
+         command_cwd = "/ws";
+         permission_profile_json = "{\"type\":\"read-only\"}";
+         enforcement = Managed; network_enabled = false;
+         env = [ ("PATH", "/usr/bin") ]; transparent_tcp = false;
+         use_legacy_landlock = false; managed_network_json = None;
+         expected_cwd_identity = None; inherit_pid_namespace = false;
+         command = [ "/bin/true" ] }
+     in
+     validate_start { base with command = [] }
+       ~sandbox_state_disable_network:false
+     = Error "sandbox command must not be empty"
+     && validate_start
+          { base with enforcement = Disabled; transparent_tcp = true }
+          ~sandbox_state_disable_network:false
+        = Error "--transparent-tcp requires a managed Linux sandbox"
+     && validate_start { base with transparent_tcp = true }
+          ~sandbox_state_disable_network:false
+        = Error "--transparent-tcp requires a managed network proxy"
+     && validate_start { base with enforcement = Disabled }
+          ~sandbox_state_disable_network:true
+        = Error
+            "--sandbox-state-disable-network cannot be applied to a \
+             disabled permission profile"
+     && List.assoc_opt network_disabled_env_var (child_env base)
+        = Some "1"
+     && List.assoc_opt network_disabled_env_var
+          (child_env { base with network_enabled = true })
+        = None
+     && managed_requirements_include
+          ~permissions_profile:(Some "p") ~include_managed_config:false
+        = false
+     && managed_requirements_include ~permissions_profile:None
+          ~include_managed_config:false
+     && legacy_readonly_second_pass
+          ~config_uses_permission_profiles:false ~cli_override_keys:[]
+     && not
+          (legacy_readonly_second_pass
+             ~config_uses_permission_profiles:false
+             ~cli_override_keys:[ "sandbox_mode" ])
+     && not
+          (legacy_readonly_second_pass
+             ~config_uses_permission_profiles:true ~cli_override_keys:[])
+     && anyhow_io_error Unix.ENOENT
+        = "Os { code: 2, kind: NotFound, message: \"No such file or \
+           directory\" }");
+  check "debug sandbox disabled direct spawn exit + signal"
+    (let open Codex_debug_sandbox_command in
+     let base =
+       { sandbox_exe = None; sandbox_policy_cwd = "/tmp";
+         command_cwd = "/tmp";
+         permission_profile_json = "{\"type\":\"disabled\"}";
+         enforcement = Disabled; network_enabled = true; env = [];
+         transparent_tcp = false; use_legacy_landlock = false;
+         managed_network_json = None; expected_cwd_identity = None;
+         inherit_pid_namespace = false; command = [ "/bin/true" ] }
+     in
+     run_command_under_linux_sandbox base = 0
+     && run_command_under_linux_sandbox
+          { base with command = [ "/bin/sh"; "-c"; "exit 7" ] }
+        = 7
+     && run_command_under_linux_sandbox
+          { base with
+            command = [ "/bin/sh"; "-c"; "kill -TERM $$" ] }
+        = 143);
   check "debug sandbox arm refusal wordings"
     (Codex_debug_sandbox_command.seatbelt_only_on_macos
      = "Seatbelt sandbox is only available on macOS"

@@ -15,6 +15,50 @@
 - blocked-platform: 122
 - 合计: 439
 
+## 修复轮四 + 第五遍复扫 (2026-12-24, T6 sandbox 线)
+
+头 721ecc94 起改, 只动 occx/lib/sandbox/。本线 439 条逐条复扫:
+一致 285 / 版本漂移 3 / 真不同 1 / blocked-live 28 /
+blocked-platform 122, 与第四遍相同 (无翻转, 无新增登记行)。
+selftest 226 -> 228 检查全过。
+
+- 51 debug-sandbox: sandbox 侧供给补全 start_command_under_
+  sandbox 语义 (codex_debug_sandbox_command): enforcement
+  (Managed/Disabled/External, 后两者 SandboxBackend::None 直跑)、
+  env (create_env 结果) + CODEX_SANDBOX_NETWORK_DISABLED=1 标记
+  (spawn_debug_sandbox_child)、validate_start bail 顺序与措辞
+  verbatim (disable-network+disabled / transparent-tcp 需 managed
+  / 空命令 "sandbox command must not be empty" / transparent-tcp
+  需 managed proxy)、spawn 失败 anyhow io 形状
+  (Error: Os { code, kind, message }, CLOEXEC 错误管道父进程
+  渲染)、信号 128+signal、ManagedRequirementsMode 与 legacy
+  read-only 第二遍判定纯函数供根调用。driver 真跑 (read-only
+  profile): hello/写拒绝/CODEX_SANDBOX_NETWORK_DISABLED=1/
+  NoNewPrivs=1/Seccomp=2/exit 7, 与 oracle `codex sandbox` 默认
+  行为一致; 空命令 exit 1 Error 措辞随树 52baeae (oracle 旧版
+  helper panic 101 "No command specified", 版本漂移); 内层
+  不存在程序 helper panic 101 同 oracle (行号/后缀残差既有)。
+  但二进制 `codex sandbox -- echo hello` 仍 main 未实现 stub
+  exit 1 (cli driver 无 [codex;sandbox] 臂, Not_cli_owned),
+  本线禁改 root/cli, 51 仍真不同, 阻塞点纯 integrator 接线
+  (供给清单见 COVERAGE 轮四节)。
+- 第五遍 blocked 复核: platform 122 逐条仍 seatbelt/windows/
+  MXC/conpty/WFP/SDDL 平台面, 本机 Linux 不可执行, 如实保留。
+  live 28 (27/29/40/49/52/53/77/105/116/117/124/182/185/186/
+  189/190/222/227/254/255/264-266/375/376/382-384) 构成不变:
+  managed proxy/daemon 专项 (27 fd pressure 需 core context
+  生产+private fd 表残差, 105 reaper 命中上游 proc-unavailable
+  skip), TUN/transparent-TCP (29), spawn/approval/exec-server
+  live 接线 (40/49/52/53/116), crate goldens 全套 (77/117),
+  credential projection live 绑定 (124), spawn-helper/pidfd/pty
+  仅决策层 (182/185/186/189/190), network-proxy/MITM live
+  端点 (222/227/254/255/264-266/375/376/382-384)。
+- 新发现登记: N7 空命令 oracle panic 101 vs 树 bail exit 1
+  (漂移, occx 随树, 归 51 注记); N8 旧供给缺 env/网络标记/
+  disabled 直跑/空命令校验 (本轮已补, 见上); N9 helper 内层
+  exec 失败 panic 无 " (os error N)" 后缀且行号随树
+  (1826:5 vs oracle 1193:5), 既有 panic 残差面, 不新增行。
+
 ## 修复轮三 (2026-12-24, T6 sandbox 线)
 
 头 55f03edb 起改, 只动 occx/lib/sandbox/。一致 282 -> 285,
@@ -291,7 +335,7 @@ blocked-platform 122 / 版本漂移 3 不变。selftest 4 FAIL -> 0
 | 48 | guardian transcript truncation + composition bytes | guardian-context/src/transcript.rs | codex_guardian_transcript | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 49 | approval requirement decision + /approve retry | core/src/exec_policy.rs | codex_approval | blocked-live | 轮三复核: approval live 需模型/会话, 仍 blocked-live |
 | 50 | sandbox summary labels + writable-roots order | utils/sandbox-summary/src/lib.rs | codex_sandbox_summary_debug_service | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
-| 51 | debug-sandbox CLI arms + denial report format | cli/src/debug_sandbox.rs | codex_sandbox_summary_debug_service | 真不同 | 修复轮三: 命令体 driver 真跑通(hello/NoNewPrivs=1/Seccomp=2/写通/etc只读/exit7) + run_sandbox_arm 适配器就绪; 二进制 codex sandbox 仍 main 未实现 stub, cli driver Not_cli_owned 无分发, integrator 接线前仍真不同(本线唯一真不同) |
+| 51 | debug-sandbox CLI arms + denial report format | cli/src/debug_sandbox.rs | codex_sandbox_summary_debug_service | 真不同 | 修复轮四: 供给补全 enforcement/env/网络标记/validate bail/spawn anyhow 形状, driver 真跑与 oracle 默认 read-only 一致(写拒绝/标记/NoNewPrivs=1/Seccomp=2/exit7); 二进制 codex sandbox 仍 main stub exit1, cli driver 无臂, integrator 接线前仍真不同(本线唯一)
 | 52 | exec-server local_process start/read/write/exit | exec-server/src/local_process.rs | codex_local_process | blocked-live | 轮三复核: exec-server daemon 活进程未接线, 仍 blocked-live |
 | 53 | exec-server remote prepare gate order | exec-server/src/process_sandbox.rs | codex_daemon_remote_spawn | blocked-live | 轮三复核: remote prepare 需 exec-server daemon, 仍 blocked-live |
 | 54 | seatbelt SBPL profile bytes (base/network/defaults) | sandboxing/src/seatbelt.rs | codex_seatbelt_windows | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |

@@ -3217,3 +3217,67 @@ Root/cli wiring list (integrator, not done here):
 3. main.exe sanity: sandbox library + selftest build in an
    isolated build dir (shared _build locked by concurrent
    tracks); 226 checks pass.
+
+## Differential fix round 4 + pass 5 acceptance (2026-12-24, T6 sandbox line)
+Head 721ecc94; only occx/lib/sandbox/ touched. Pass 5 re-scan of
+all 439 registered surfaces: consistent 285, version skew 3,
+true-diff 1, blocked-live 28, blocked-platform 122 -- unchanged
+from pass 4 (no flips, no new registry rows; new findings N7-N9
+in VERDICT.md). Selftest 226 -> 228 checks, all pass.
+
+- codex_debug_sandbox_command.ml: supply completed to
+  start_command_under_sandbox semantics. linux_sandbox_command
+  gains enforcement (Managed/Disabled/External; Disabled and
+  External select SandboxBackend::None and spawn directly),
+  network_enabled and env (create_env result, [] = inherit).
+  child_env sets CODEX_SANDBOX_NETWORK_DISABLED=1 when the
+  network policy is disabled (spawn_debug_sandbox_child).
+  validate_start transcribes the bail order/wording verbatim:
+  --sandbox-state-disable-network on a disabled profile,
+  --transparent-tcp requires a managed Linux sandbox, empty
+  command ("sandbox command must not be empty"), --transparent-
+  tcp requires a managed network proxy. Spawn failures render
+  in the parent via a CLOEXEC error pipe as the anyhow io shape
+  (Error: Os { code: N, kind: K, message: "..." }, exit 1);
+  signal death exits 128+signal (exit_status.rs).
+  managed_requirements_include (ManagedRequirementsMode::
+  for_profile_invocation) and legacy_readonly_second_pass
+  (load_debug_sandbox_config legacy read-only default) are pure
+  helpers for the integrator's config resolution.
+- Real-run (driver over the sandbox library, read-only
+  profile, helper = prebuilt main.exe alias dispatch): hello,
+  workspace write denied, CODEX_SANDBOX_NETWORK_DISABLED=1,
+  NoNewPrivs=1, Seccomp=2, exit 7 passthrough -- matches oracle
+  `codex sandbox` default behaviour. Empty command exits 1 with
+  the tree wording (oracle helper panics 101, version skew,
+  CONTRACT section 7). Missing inner program panics 101 in the
+  helper as oracle (line/suffix residual pre-existing).
+- Verdict 51 stays the line's only true-diff: the binary still
+  answers `codex sandbox -- echo hello` with the main
+  not-implemented stub exit 1; the cli driver has no
+  ["codex";"sandbox"] arm (Not_cli_owned). Blocked recheck:
+  platform 122 all seatbelt/windows/MXC surfaces, kept honest;
+  live 28 composition unchanged (managed proxy/daemon, TUN,
+  spawn/approval/exec-server live wiring, crate goldens,
+  credential projection, spawn-helper/pidfd/pty decision layer,
+  network-proxy/MITM live endpoints; VERDICT.md detail).
+
+Root/cli wiring list (integrator, not done here):
+1. `codex sandbox ...` dispatch (verdict 51): add cli driver
+   arm ["codex";"sandbox"] (uninstall arm already sequenced;
+   root -c/--enable/--disable prepend, --remote rejection,
+   strict-config rejection per cli/src/main.rs Sandbox arm),
+   resolve config in cli/core (permission profile JSON +
+   enforcement + network_enabled, cwd/-C, -P profile with
+   managed_requirements_include, legacy read-only second pass
+   via legacy_readonly_second_pass, --sandbox-state-json parse
+   with "invalid --sandbox-state-json value: {err}" wording and
+   readable-root/disable-network profile rewrite, create_env
+   shell-environment policy, managed network proxy start +
+   managed_network_json, credential-file rules), then call
+   Codex_sandbox.Codex_debug_sandbox_command.run_sandbox_arm
+   ~os ~sandbox_state_disable_network cmd with
+   sandbox_exe = codex exe; it never returns.
+2. Managed-network context production (loopback_ports,
+   allow_unix_sockets, attribution token env) stays
+   network-proxy/core (verdicts 27/105).
