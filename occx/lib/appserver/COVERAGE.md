@@ -2125,6 +2125,147 @@ Differential_scan.  No comparison was executed this round.
 | 364 | cloud thread loaded attachments | `app-server-client/src/cloud_backend/mod.rs` | `codex_appserver_cloud_remote_thread_execution Thread_surface` | state-compare | reply attachments not resume metadata |
 | 365 | cloud parked terminal release | `app-server-client/src/cloud_backend/parked.rs` | `codex_appserver_cloud_remote_thread_execution Thread_surface` | notification-order | known turn terminal inventory observed |
 | 366 | filename norm scan cloud remote | `occx/lib/appserver` | `codex_appserver_cloud_remote_thread_execution Differential_scan` | file-compare | standing item zero residue |
+## Semantic round 24 (client handle/cloud channel 1,451 + daemon lifecycle/settings 1,447 lines)
+
+COVERAGE long tail item by item (thread_processor/daemon/remote-control/
+cloud body remainder, live backend semantics, precision corners):
+the two crate roots earlier rounds only sampled --
+codex_appserver_client_handle_cloud_channel.ml (Client_surface
+re-exports/legacy_core/timeouts, In_process_facade start-args/
+initialize shape/worker loop/cancellable set/auth-refresh reject/
+broken-pipe wordings/shutdown sequence, Request_handle_dispatch
+three-arm routing, Search_preference eligibility+rewrite,
+Cloud_channel operations/receipts/recovery-release/skill-download/
+stream-losses fold/channel/next-event filtering,
+Cloud_handle_operations native reads/probe paging/resume watchdog/
+model-list errors/prepare scoped handle/select retries/request
+routing/feedback gate, Reply_handle single-use claim,
+App_server_path windows/posix rules, Remote_address unix/websocket
+shape/explicit-default-port/env gates, Filename_scan standing item);
+codex_appserver_daemon_lifecycle_settings.ml (Daemon_surface shapes/
+constants, Lifecycle_operations preflight/environment/current-
+installation/run dispatch, Start_restart branches/fresh-start and
+restart ordering/readiness loop, Restart_if_running lock/mode
+resolution/decision table/pruning gate, Bootstrap_remote_control
+already/change ordering/bootstrap_locked/manual-socket wait,
+Updater_eligibility gate order/bootstrapped basis, Operation_lock,
+Probe_client exchange/initialize wait/version parse, Daemon_settings
+defaults/validation/stop salvage/save merge/telemetry tags,
+Feature_launch merges, Update_policy_recovery, Telemetry_diagnostics
+child-failure classification/tags/record routing).  Executable pure
+folds / decision functions / ordered plans, nothing run.  Reuse:
+Codex_json/Codex_rpc (ococ json/mcp framing ancestry),
+Codex_appserver_thread_daemon_remote string/path helpers; client
+facade, cloud channel and daemon lifecycle bodies are new writes
+(ococ has no equivalents).  Embedded constants and error wordings
+copied verbatim per copy-first rule; credential-bearing values are
+not materialised, only their gates; no credential value registered.
+
+Uncopied long tail after round 24: live execution behind every fold
+above (worker tasks and channels, cloud stream/voice transport,
+daemon/updater processes, locks and socket syscalls, settings file
+writes, probe/shutdown socket exchanges), thread_processor and
+bespoke/message/outgoing bodies beyond the precision already
+registered, remote-control websocket runtime execution, bin/main
+subcommand arms + mock-hook replacement (integrator-owned),
+differential execution against the oracle (registered below,
+deferred past the hard rule), upstream test bodies beyond
+counts/snapshot registry.
+
+## Differential scan registry extension (client handle + cloud channel, registration only)
+
+37 further entries (367-403), same methods and normalization rules
+as the earlier registry; mirrored in
+codex_appserver_client_handle_cloud_channel.ml Differential_scan
+(verdict not-run).  No comparison was executed this round.
+
+| # | Surface | Upstream source | occx module | Method | Known version deviation |
+|---|---|---|---|---|---|
+| 367 | client surface reexports | `app-server-client/src/lib.rs` | `codex_appserver_client_handle_cloud_channel Client_surface` | state-compare | legacy core config edit only timeouts pinned |
+| 368 | client initialize params shape | `app-server-client/src/lib.rs` | `codex_appserver_client_handle_cloud_channel In_process_facade` | jsonrpc-bytes | oauth attestation false opt out empty none title none |
+| 369 | client runtime start args | `app-server-client/src/lib.rs` | `codex_appserver_client_handle_cloud_channel In_process_facade` | state-compare | noop thread config loader initialize only fields dropped |
+| 370 | client command variants | `app-server-client/src/lib.rs` | `codex_appserver_client_handle_cloud_channel In_process_facade` | state-compare | five commands oneshot each request boxed |
+| 371 | client prefer search gate | `app-server-client/src/lib.rs` | `codex_appserver_client_handle_cloud_channel In_process_facade` | state-compare | experimental cli exec feature all required |
+| 372 | client capacity clamp channels | `app-server-client/src/lib.rs` | `codex_appserver_client_handle_cloud_channel In_process_facade` | state-compare | max one command and event queue same capacity |
+| 373 | client worker request detach | `app-server-client/src/lib.rs` | `codex_appserver_client_handle_cloud_channel In_process_facade` | notification-order | detached wait loop keeps draining events |
+| 374 | client cancellable methods | `app-server-client/src/lib.rs` | `codex_appserver_client_handle_cloud_channel In_process_facade` | state-compare | verification and search six only receiver close drops |
+| 375 | client auth refresh reject | `app-server-client/src/lib.rs` | `codex_appserver_client_handle_cloud_channel In_process_facade` | jsonrpc-bytes | minus thirty two thousand never forwarded warn only |
+| 376 | client event stream disable | `app-server-client/src/lib.rs` | `codex_appserver_client_handle_cloud_channel In_process_facade` | notification-order | queue failure disables stream commands continue |
+| 377 | client broken pipe wordings | `app-server-client/src/lib.rs` | `codex_appserver_client_handle_cloud_channel In_process_facade` | jsonrpc-bytes | worker shared reply names operation |
+| 378 | client shutdown sequence | `app-server-client/src/lib.rs` | `codex_appserver_client_handle_cloud_channel In_process_facade` | state-compare | drop events first forty five seconds abort expiry |
+| 379 | handle platform metadata | `app-server-client/src/lib.rs` | `codex_appserver_client_handle_cloud_channel Request_handle_dispatch` | state-compare | inprocess local remote reported cloud none |
+| 380 | handle cloud only operations | `app-server-client/src/lib.rs` | `codex_appserver_client_handle_cloud_channel Request_handle_dispatch` | jsonrpc-bytes | skills bail environment unsupported decode label |
+| 381 | handle request routing | `app-server-client/src/lib.rs` | `codex_appserver_client_handle_cloud_channel Request_handle_dispatch` | state-compare | remote preference client remote via handle |
+| 382 | search preference eligibility | `app-server-client/src/lib.rs` | `codex_appserver_client_handle_cloud_channel Search_preference` | state-compare | start resume fork prediction structured temporary |
+| 383 | search preference rewrite | `app-server-client/src/lib.rs` | `codex_appserver_client_handle_cloud_channel Search_preference` | state-compare | get or insert true explicit preserved |
+| 384 | cloud operation inventory | `app-server-client/src/cloud.rs` | `codex_appserver_client_handle_cloud_channel Cloud_channel` | state-compare | sixteen operations unsupported explicit error |
+| 385 | cloud receipt semantics | `app-server-client/src/cloud.rs` | `codex_appserver_client_handle_cloud_channel Cloud_channel` | jsonrpc-bytes | started steered duplicate admission not completion |
+| 386 | cloud recovery release install | `app-server-client/src/cloud.rs` | `codex_appserver_client_handle_cloud_channel Cloud_channel` | state-compare | closed broken pipe timeout late ack chance |
+| 387 | cloud skill download cancel | `app-server-client/src/cloud.rs` | `codex_appserver_client_handle_cloud_channel Cloud_channel` | notification-order | biased cancel close before try recv registry prune |
+| 388 | cloud stream losses fold | `app-server-client/src/cloud.rs` | `codex_appserver_client_handle_cloud_channel Cloud_channel` | state-compare | supersede snapshot decrement remove at zero |
+| 389 | cloud channel automatic visible | `app-server-client/src/cloud.rs` | `codex_appserver_client_handle_cloud_channel Cloud_channel` | state-compare | no native or recovery catalog unbounded events |
+| 390 | cloud next event filtering | `app-server-client/src/cloud.rs` | `codex_appserver_client_handle_cloud_channel Cloud_channel` | notification-order | closed disconnected superseded reconnected clear only |
+| 391 | cloud handle native reads | `app-server-client/src/cloud.rs` | `codex_appserver_client_handle_cloud_channel Cloud_handle_operations` | state-compare | absent none or other error closed biased |
+| 392 | cloud preview login recheck | `app-server-client/src/cloud.rs` | `codex_appserver_client_handle_cloud_channel Cloud_handle_operations` | state-compare | closed catalog checked before and after |
+| 393 | cloud probe restored paging | `app-server-client/src/cloud.rs` | `codex_appserver_client_handle_cloud_channel Cloud_handle_operations` | state-compare | finished refresh only unvisited cursor ends |
+| 394 | cloud resume watchdog | `app-server-client/src/cloud.rs` | `codex_appserver_client_handle_cloud_channel Cloud_handle_operations` | state-compare | dispatch bound then timeout plus thirty biased |
+| 395 | cloud model list errors | `app-server-client/src/cloud.rs` | `codex_appserver_client_handle_cloud_channel Cloud_handle_operations` | jsonrpc-bytes | provider invalid params fetch changed invalid codes |
+| 396 | cloud prepare scoped handle | `app-server-client/src/cloud.rs` | `codex_appserver_client_handle_cloud_channel Cloud_handle_operations` | state-compare | capacity one visible history login fields cleared |
+| 397 | cloud select batch retries | `app-server-client/src/cloud.rs` | `codex_appserver_client_handle_cloud_channel Cloud_handle_operations` | state-compare | loaded some true visible thirty two busy retries |
+| 398 | cloud request routing order | `app-server-client/src/cloud.rs` | `codex_appserver_client_handle_cloud_channel Cloud_handle_operations` | state-compare | interrupt cancel feedback prepared model plugin worker |
+| 399 | cloud feedback gate | `app-server-client/src/cloud.rs` | `codex_appserver_client_handle_cloud_channel Cloud_handle_operations` | jsonrpc-bytes | logs consent version one no local files thread id |
+| 400 | reply handle single use | `app-server-client/src/server_request.rs` | `codex_appserver_client_handle_cloud_channel Reply_handle` | state-compare | claim before send clone shared redacted debug |
+| 401 | app server path rules | `app-server-client/src/path.rs` | `codex_appserver_client_handle_cloud_channel App_server_path` | state-compare | windows drive unc components join separator trim |
+| 402 | remote address resolution | `app-server-client/src/remote_addr.rs` | `codex_appserver_client_handle_cloud_channel Remote_address` | state-compare | unix default explicit default port shape env gates |
+| 403 | filename norm scan client channel | `occx/lib/appserver` | `codex_appserver_client_handle_cloud_channel Filename_scan` | file-compare | standing item zero residue |
+
+## Differential scan registry extension (daemon lifecycle + settings, registration only)
+
+37 further entries (404-440), same methods and normalization rules
+as the earlier registry; mirrored in
+codex_appserver_daemon_lifecycle_settings.ml Differential_scan
+(verdict not-run).  No comparison was executed this round.
+
+| # | Surface | Upstream source | occx module | Method | Known version deviation |
+|---|---|---|---|---|---|
+| 404 | daemon surface shapes | `app-server-daemon/src/lib.rs` | `codex_appserver_daemon_lifecycle_settings Daemon_surface` | state-compare | camel case statuses skip none untagged start output |
+| 405 | daemon timing constants | `app-server-daemon/src/lib.rs` | `codex_appserver_daemon_lifecycle_settings Daemon_surface` | state-compare | fifty ms poll thirty ten timeout lock grace plus seventy five |
+| 406 | daemon entry preflight | `app-server-daemon/src/lib.rs` | `codex_appserver_daemon_lifecycle_settings Lifecycle_operations` | state-compare | platform elevation matrix boxed bodies |
+| 407 | daemon environment layout | `app-server-daemon/src/lib.rs` | `codex_appserver_daemon_lifecycle_settings Lifecycle_operations` | state-compare | standalone legacy pid namespace state dir joins |
+| 408 | daemon current installation | `app-server-daemon/src/lib.rs` | `codex_appserver_daemon_lifecycle_settings Lifecycle_operations` | state-compare | after lock bin and namespace recomputed |
+| 409 | daemon run dispatch | `app-server-daemon/src/lib.rs` | `codex_appserver_daemon_lifecycle_settings Lifecycle_operations` | state-compare | version lockless stop recovery warn only |
+| 410 | daemon output version skip | `app-server-daemon/src/lib.rs` | `codex_appserver_daemon_lifecycle_settings Lifecycle_operations` | state-compare | tui already running managed version omitted |
+| 411 | daemon start branches | `app-server-daemon/src/lib.rs` | `codex_appserver_daemon_lifecycle_settings Start_restart` | state-compare | probe backend fresh three way stage labels |
+| 412 | daemon fresh start order | `app-server-daemon/src/lib.rs` | `codex_appserver_daemon_lifecycle_settings Start_restart` | state-compare | recovery prepare overrides differ only backend wait |
+| 413 | daemon restart settings order | `app-server-daemon/src/lib.rs` | `codex_appserver_daemon_lifecycle_settings Start_restart` | state-compare | unmanaged guard save after stop updater warn |
+| 414 | daemon stop version branches | `app-server-daemon/src/lib.rs` | `codex_appserver_daemon_lifecycle_settings Start_restart` | state-compare | stopped unmanaged not running running probe |
+| 415 | daemon readiness loop | `app-server-daemon/src/lib.rs` | `codex_appserver_daemon_lifecycle_settings Start_restart` | state-compare | exit watch first early exit timeout context tail |
+| 416 | daemon restart if running lock | `app-server-daemon/src/lib.rs` | `codex_appserver_daemon_lifecycle_settings Restart_if_running` | state-compare | nonblocking busy selection checked twice |
+| 417 | daemon restart mode resolution | `app-server-daemon/src/lib.rs` | `codex_appserver_daemon_lifecycle_settings Restart_if_running` | state-compare | identity equal downgrades missing upgrades always |
+| 418 | daemon restart decision table | `app-server-daemon/src/lib.rs` | `codex_appserver_daemon_lifecycle_settings Restart_if_running` | state-compare | not ready equal current else restart unreachable binary |
+| 419 | daemon restart arm stages | `app-server-daemon/src/lib.rs` | `codex_appserver_daemon_lifecycle_settings Restart_if_running` | notification-order | shutdown replacement readiness diagnostics timed |
+| 420 | daemon pruning gate | `app-server-daemon/src/lib.rs` | `codex_appserver_daemon_lifecycle_settings Restart_if_running` | state-compare | root suffix install lock selection silent failure |
+| 421 | daemon bootstrap branch | `app-server-daemon/src/lib.rs` | `codex_appserver_daemon_lifecycle_settings Bootstrap_remote_control` | state-compare | bootstrapped enable empty start else bootstrap output |
+| 422 | daemon remote set already | `app-server-daemon/src/lib.rs` | `codex_appserver_daemon_lifecycle_settings Bootstrap_remote_control` | state-compare | wait and socket call only with backend already status |
+| 423 | daemon remote set change | `app-server-daemon/src/lib.rs` | `codex_appserver_daemon_lifecycle_settings Bootstrap_remote_control` | state-compare | bin verify save before stop new grace restart |
+| 424 | daemon bootstrap locked order | `app-server-daemon/src/lib.rs` | `codex_appserver_daemon_lifecycle_settings Bootstrap_remote_control` | state-compare | stamp guard prepare save updater stop socket stale |
+| 425 | daemon manual socket wait | `app-server-daemon/src/lib.rs` | `codex_appserver_daemon_lifecycle_settings Bootstrap_remote_control` | state-compare | thirty seconds no connect exited timed out reasons |
+| 426 | daemon updater eligibility | `app-server-daemon/src/lib.rs` | `codex_appserver_daemon_lifecycle_settings Updater_eligibility` | state-compare | policy error alive marker keeps updater gate order |
+| 427 | daemon bootstrapped basis | `app-server-daemon/src/lib.rs` | `codex_appserver_daemon_lifecycle_settings Updater_eligibility` | state-compare | precondition failure backend else updater running |
+| 428 | daemon missing bin wording | `app-server-daemon/src/lib.rs` | `codex_appserver_daemon_lifecycle_settings Updater_eligibility` | state-compare | repair pin daemon path named windows detach check |
+| 429 | daemon operation lock | `app-server-daemon/src/lib.rs` | `codex_appserver_daemon_lifecycle_settings Operation_lock` | state-compare | poll deadline private dir no truncate wouldblock false |
+| 430 | daemon probe exchange | `app-server-daemon/src/client.rs` | `codex_appserver_daemon_lifecycle_settings Probe_client` | jsonrpc-bytes | two seconds initialize initialized close version parse |
+| 431 | daemon probe initialize wait | `app-server-daemon/src/client.rs` | `codex_appserver_daemon_lifecycle_settings Probe_client` | jsonrpc-bytes | id one only skipped frames per read timeout |
+| 432 | daemon shutdown ack | `app-server-daemon/src/client.rs` | `codex_appserver_daemon_lifecycle_settings Probe_client` | state-compare | pid text ack match closed mismatch distinct |
+| 433 | daemon settings defaults validation | `app-server-daemon/src/settings.rs` | `codex_appserver_daemon_lifecycle_settings Daemon_settings` | state-compare | camel defaults grace cap interval positive order |
+| 434 | daemon settings stop salvage | `app-server-daemon/src/settings.rs` | `codex_appserver_daemon_lifecycle_settings Daemon_settings` | state-compare | never fails over cap defaults not clamp |
+| 435 | daemon settings save merge | `app-server-daemon/src/settings.rs` | `codex_appserver_daemon_lifecycle_settings Daemon_settings` | file-compare | unknown keys survive overrides removal tmp rename |
+| 436 | daemon settings telemetry tags | `app-server-daemon/src/settings.rs` | `codex_appserver_daemon_lifecycle_settings Daemon_settings` | state-compare | presence only configured default same snapshot |
+| 437 | daemon feature launch merge | `app-server-daemon/src/launch.rs` | `codex_appserver_daemon_lifecycle_settings Feature_launch` | state-compare | caller over saved alias canonical restart degrade start |
+| 438 | daemon update policy recovery | `app-server-daemon/src/update_policy.rs` | `codex_appserver_daemon_lifecycle_settings Update_policy_recovery` | state-compare | requirement default allowed discard notfound ok |
+| 439 | daemon telemetry diagnostics | `app-server-daemon/src/telemetry.rs` | `codex_appserver_daemon_lifecycle_settings Telemetry_diagnostics` | state-compare | reverse child labels tags record routing silent |
+| 440 | filename norm scan daemon lifecycle | `occx/lib/appserver` | `codex_appserver_daemon_lifecycle_settings Filename_scan` | file-compare | standing item zero residue |
+
 ## Verification
 
 Semantic round 23 per user direction (12h hard rule to
@@ -2286,3 +2427,9 @@ config, and feedback/save archive contents are **unverified**
 and deferred to the post-transcription debugging phase.
 Pre-existing selftest (79 checks at breadth pass) was only
 compile-fixed for the new core_hook result type, not re-run.
+
+Semantic round 24 per user direction (12h hard rule to
+2026-12-24 07:36 CST): transcription only, no network/login/
+dialogue testing, no debugging, and no dune build this round;
+scan entries 367-440 registered with verdict not-run, mirrored
+in code.  Nothing in this round is claimed verified.
