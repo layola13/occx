@@ -597,5 +597,57 @@ let () =
   check "plugin runtime exit anyhow"
     (Feedback_bundle.plugin_runtime_error_exit = 1);
 
+  (* round 7: bundle download / update presentation + clap corners *)
+  expect_error "help with value" [ "--help=x" ]
+    "error: unexpected value 'x' for '--help'";
+  expect_error "version with value" [ "--version=x" ]
+    "error: unexpected value 'x' for '--version'";
+  (match parse [ "queue"; "--help" ] with
+  | Help text ->
+      check "queue cd heading"
+        (contains text "Local server options (without --remote):");
+      check "queue hides model" (not (contains text "--model"))
+  | _ -> check "queue --help is Help" false);
+  check "anyhow chain single"
+    (Bundle_update.anyhow_error_lines [ "boom" ] = [ "Error: boom" ]);
+  check "anyhow chain context"
+    (Bundle_update.anyhow_error_lines [ "outer"; "inner" ]
+     = [ "Error: outer"; ""; "Caused by:"; "    inner" ]);
+  check "daemon output json field order"
+    (Bundle_update.daemon_update_output_json
+       {
+         Bundle_update.status = Bundle_update.Unsupported;
+         managed_codex_path = "/h/bin/codex";
+         installed_version = None;
+         running_version = Some "1.2.3";
+         message = "m";
+       }
+     = "{\"status\":\"unsupported\",\"managedCodexPath\":\"/h/bin/codex\",\"installedVersion\":null,\"runningVersion\":\"1.2.3\",\"message\":\"m\"}");
+  check "upgrade failure suppresses json"
+    (let pres =
+       Bundle_update.marketplace_upgrade_presentation ~json:true
+         ~marketplace_name:None
+         {
+           Bundle_update.selected = [ "a" ];
+           upgraded_roots = [ "/r" ];
+           errors = [ ("a", "nope") ];
+         }
+     in
+     pres.Bundle_update.exit_code = 1
+     && List.for_all
+          (fun (stream, _) -> stream = Bundle_update.Stderr)
+          pres.Bundle_update.lines);
+  check "doctor warning exits 0"
+    ((Bundle_update.doctor_presentation
+        (Bundle_update.Doctor_report
+           { overall_fail = false; rendered = "r" }))
+       .Bundle_update.exit_code
+     = 0);
+  check "verification failure line"
+    (contains
+       (Bundle_update.archive_verification_error_line ~plugin_id:"p@m"
+          ~version:"1" Feedback_bundle.Signature_mismatch)
+       "failed archive verification: archive signature does not verify");
+
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1

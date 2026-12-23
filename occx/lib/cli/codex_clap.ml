@@ -107,6 +107,10 @@ type arg = {
   requires_if : (string * string) list;
       (* clap requires_if(value, arg_id): conditional requirement *)
   env_var : string option; (* clap env = "VAR" *)
+  help_heading : string option;
+      (* clap help_heading: custom Options section heading,
+         e.g. queue_cmd.rs configure_help puts --cd under
+         "Local server options (without --remote)" *)
 }
 
 let arg ?long ?short ?(aliases = []) ?(visible_aliases = []) ?value_name
@@ -117,7 +121,7 @@ let arg ?long ?short ?(aliases = []) ?(visible_aliases = []) ?value_name
     ?(requires = []) ?(overrides_with = []) ?(required = false)
     ?(required_unless = []) ?(delimiter = false)
     ?(value_parser = Parser_none) ?(ignore_case = false)
-    ?(requires_if = []) ?env_var ~id ~kind ~help () =
+    ?(requires_if = []) ?env_var ?help_heading ~id ~kind ~help () =
   {
     id;
     long;
@@ -146,25 +150,28 @@ let arg ?long ?short ?(aliases = []) ?(visible_aliases = []) ?value_name
     ignore_case;
     requires_if;
     env_var;
+    help_heading;
   }
 
 let flag ?long ?short ?aliases ?visible_aliases ?long_help ?hidden ?global_
-    ?conflicts_with ?requires ?overrides_with ?requires_if ?env_var ~id ~help
-    () =
+    ?conflicts_with ?requires ?overrides_with ?requires_if ?env_var
+    ?help_heading ~id ~help () =
   arg ?long ?short ?aliases ?visible_aliases ?long_help ?hidden ?global_
-    ?conflicts_with ?requires ?overrides_with ?requires_if ?env_var ~id
-    ~kind:Flag ~help ()
+    ?conflicts_with ?requires ?overrides_with ?requires_if ?env_var
+    ?help_heading ~id ~kind:Flag ~help ()
 
 let value ?long ?short ?aliases ?visible_aliases ?value_name ?long_help
     ?possible_values ?possible_value_help ?value_hint ?default_value
     ?default_missing_value ?hidden ?global_
     ?conflicts_with ?requires ?overrides_with ?required ?required_unless
-    ?value_parser ?ignore_case ?requires_if ?env_var ~id ~help () =
+    ?value_parser ?ignore_case ?requires_if ?env_var ?help_heading ~id ~help
+    () =
   arg ?long ?short ?aliases ?visible_aliases ?value_name ?long_help
     ?possible_values ?possible_value_help ?value_hint ?default_value
     ?default_missing_value ?hidden ?global_
     ?conflicts_with ?requires ?overrides_with ?required ?required_unless
-    ?value_parser ?ignore_case ?requires_if ?env_var ~id ~kind:Value ~help ()
+    ?value_parser ?ignore_case ?requires_if ?env_var ?help_heading ~id
+    ~kind:Value ~help ()
 
 type positional = {
   pid : string;
@@ -1590,13 +1597,31 @@ let parse root argv =
               Some (String.sub body (i + 1) (String.length body - i - 1)) )
         | None -> (body, None)
       in
-      if name = "help" then
-        raise_err
-          (Help
-             (render_help ~long:true
-                ~globals:(List.filter (fun a -> a.global_) available)
-                cmd))
-      else if name = "version" && cmd.version_flag then raise_err Version
+      if name = "help" then (
+        match inline_val with
+        | Some v ->
+            raise_err
+              (Error
+                 (Printf.sprintf
+                    "error: unexpected value '%s' for '--help' found; no \
+                     more were expected%s"
+                    v (error_footer cmd)))
+        | None ->
+            raise_err
+              (Help
+                 (render_help ~long:true
+                    ~globals:(List.filter (fun a -> a.global_) available)
+                    cmd)))
+      else if name = "version" && cmd.version_flag then (
+        match inline_val with
+        | Some v ->
+            raise_err
+              (Error
+                 (Printf.sprintf
+                    "error: unexpected value '%s' for '--version' found; \
+                     no more were expected%s"
+                    v (error_footer cmd)))
+        | None -> raise_err Version)
       else
         match find_long available name with
         | None ->
@@ -1687,12 +1712,13 @@ let parse root argv =
                   | Some v -> (split_delimiter v, rest)
                   | None -> (
                       match rest with
-                      | v :: rest' when v <> "" && v.[0] <> '-' ->
+                      | v :: rest'
+                        when v = "-" || v = "" || v.[0] <> '-' ->
                           (split_delimiter v, rest')
                       | _ -> raise_err (err_missing_value a))
                 in
                 let rec take acc = function
-                  | v :: tl when v <> "" && v.[0] <> '-' ->
+                  | v :: tl when v = "-" || v = "" || v.[0] <> '-' ->
                       take (acc @ split_delimiter v) tl
                   | tl -> (acc, tl)
                 in
@@ -1780,7 +1806,8 @@ let parse root argv =
                           in
                           if a.kind = Multi then (
                             let rec take acc = function
-                              | w :: tl when w <> "" && w.[0] <> '-' ->
+                              | w :: tl
+                                when w = "-" || w = "" || w.[0] <> '-' ->
                                   take (acc @ split_delimiter w) tl
                               | tl -> (acc, tl)
                             in

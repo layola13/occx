@@ -904,7 +904,23 @@ let queue_command =
               warning and the command still succeeds."
            ();
        ]
-      @ remote_args @ shared_args ~hide_worktree:true ()
+      @ remote_args
+      (* queue_cmd.rs configure_help: restricted inherited options
+         are hidden in queue help, --cd moves under its own
+         heading; --profile stays visible.  Hidden args still
+         parse and are rejected by validate_options. *)
+      @ List.map
+          (fun a ->
+            match a.id with
+            | "cwd" ->
+                {
+                  a with
+                  help_heading =
+                    Some "Local server options (without --remote)";
+                }
+            | "config_profile_v2" -> a
+            | _ -> { a with hidden = true })
+          (shared_args ~hide_worktree:true ())
       @ [ strict_config_arg ])
     ()
 

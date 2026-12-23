@@ -748,3 +748,96 @@ record caps (state track), ROLLOUT_IMAGES_FILENAME value
 to feedback extensions + octet-stream fallback; Windows/macOS
 arms transcribed, not executable on Linux x64.  Nothing was run
 live (hard rule to 2026-12-24 07:36 CST).
+
+## Round-7 bundle download/update CLI surface + clap corners (2026-12-23, no-network/no-debug)
+
+Minimum compile sanity only (dune build -j 2
+occx/lib/cli/codex_cli_parse.cma and codex_cli_selftest.exe, ok);
+selftest cases added but not run (hard rule), no network,
+login/dialogue or oracle differential work.  New module
+codex_cli_bundle_update.ml (wired into dune + codex_cli_parse as
+Bundle_update), STUB markers still 0.
+
+- [x] Presentation/exit model: anyhow main-Err chain rendering
+  (single / Caused-by / numbered, alternate {:#} one-line),
+  stream assignment (progress/warning/confirm stderr, payload
+  stdout), remote-reject-first names for update/doctor/debug*/
+  plugin, download-trigger inventory for update, daemon
+  update/pid-update-loop, doctor, debug models/prompt-input/
+  trace-reduce/clear-memories/app-server, plugin add/list/
+  remove, marketplace add/list/upgrade/remove.
+- [x] `codex update` order: skip line (stderr) before banner,
+  CliUpdate::pending captured before CLI update but its error
+  deferred/masked by CLI failure, banner/success/failure
+  wording, daemon-half progress before config load, message
+  stdout, retry-context wrap; handle_app_exit fatal/daemon
+  action presentation.
+- [x] Daemon update surface: UpdateOutput JSON field order +
+  status wire names, Unsupported/cancelled exit 0, confirm
+  install (describe always stderr incl. --yes, TTY gate,
+  prompt, cancelled line, no stdout), telemetry outcome/target
+  mapping + handoff suppression + record-before-present order,
+  dispatch step tables (from-cli / public-stable / ownership
+  probe / pid-update-loop).
+- [x] Daemon bundle download (app-server-daemon update_loop /
+  manual_update / migration / prepare_install / update_policy /
+  managed_install): policy gate, CliUpdate pending/allowed skip
+  reasons, manual socket protocol (7-byte frames, 16 KiB cap,
+  30s replacement retry, dispositions, single-use restore
+  authority), update_once guard/fetch/guard-substring/recheck/
+  install/restart order with all error wordings, installer
+  script fetch errors, env table, stdout-null + 2 KiB stderr
+  tail only on failure, cancel sequence, scheduled/background
+  timing, migration cutover presentation, prepare-from-package
+  guard order + validate_package/platform wording, managed
+  version probe wording.
+- [x] Doctor: render-then-exit (Fail silent exit 1 after
+  report, Warning exit 0, probe exit verbatim), full check
+  order around updates, updates probe-only semantics (5s,
+  1 MiB, GitHub tag vs Homebrew cask, HTTP/oversize/timeout
+  wording, Warning cap, summary unchanged, no PATH helpers),
+  desktop append order/deadline/wording (macOS/Windows).
+- [x] Debug: remote-reject first; models --bundled (no config/
+  auth/fetch, compact JSON) vs OnlineIfUncached refresh;
+  prompt-input local build + pretty JSON; trace-reduce
+  write-then-print path; clear-memories line; send-message-v2
+  local only.
+- [x] Plugin/marketplace: verification success/not-required
+  silent, failure as anyhow chain with no partial output;
+  add remote cache->force-refetch->resolve->download/verify->
+  output order, list warning-vs-context by qualification,
+  snapshot bail before render, BrokenPipe success, remove
+  cache-removal error after uninstall; marketplace config
+  built before dispatch, add/list/remove output order,
+  upgrade per-marketplace stderr errors first then bail with
+  success payload (incl. JSON) suppressed.
+- [x] clap corners: help_heading engine support (custom
+  section after Options, first-appearance order) + queue
+  configure_help applied in spec (restricted shared options
+  hidden, --cd under "Local server options (without
+  --remote)", --profile visible); --help=<v>/--version=<v>
+  unexpected-value errors exit 2; Multi (num_args=1..)
+  accepts "-" and "" values like Value.
+
+Reuse this pass: ococ lib/cli.ml, lib/json.ml, sqrequest/ and
+lib/blob_store.ml checked -- opencode/Bun shapes, no codex
+update/daemon/plugin wording, nothing carried verbatim per
+lion criterion.  In-library reuse: Codex_cli_effects update
+tables/spawn plan/json_escape, Codex_cli_feedback_bundle
+verification/bundle taxonomy, Codex_doctor updates check,
+Codex_cli_logic exit classes.  New-write share: 100% of the
+new module.
+
+Remaining long tail: live bodies themselves (HTTP installer/
+catalog/bundle fetch, installer/package-manager execution,
+git clone/fetch, RSA verify, daemon process/socket lifecycle,
+doctor probe transport, model catalog refresh) enter as
+classified inputs for the integrator/owning tracks; clap
+`help help` synthetic subcommand help text and unknown-long
+`--foo=<v>` error arg rendering remain approximations;
+queue global -c help text is the root global wording (upstream
+queue-local config help override not modelled for the global);
+Windows/macOS arms transcribed, not executable on Linux x64;
+completion byte identity vs the older oracle remains
+version-skew registered.  Nothing was run live (hard rule to
+2026-12-24 07:36 CST).
