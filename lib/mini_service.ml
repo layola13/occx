@@ -1398,8 +1398,11 @@ let reference_mentions references =
     references
 
 (* mentionOptions order is agents, files, references. With a query,
-   agents/references are fuzzy-filtered while files are already the
-   findFiles result for that query and stay unfiltered. *)
+   agents/references are fuzzy-filtered on the query with its
+   #line-range stripped (footer.prompt.tsx options memo:
+   stripFileLineRange(query) feeds both fuzzysort.go calls), while
+   files are already the findFiles result for that query and stay
+   unfiltered. *)
 let fuzzy_match query text = Option.is_some (Fuzzy.single_score query text)
 
 (* mini/footer.prompt.tsx: agents and references each fuzzysort.go
@@ -1418,8 +1421,9 @@ let mention_candidates ~query ~agents ~files ~references =
   let reference_items = reference_mentions references in
   if query = "" then agent_items @ file_items @ reference_items
   else
-    fuzzy_rank query agent_items @ file_items
-    @ fuzzy_rank query reference_items
+    let search = Tui_util.strip_file_line_range query in
+    fuzzy_rank search agent_items @ file_items
+    @ fuzzy_rank search reference_items
 
 (* Selecting a candidate replaces the @query span with @value. *)
 let apply_mention text cursor candidate =
@@ -1486,9 +1490,12 @@ let slash_query text cursor =
 
 (* slashOptions: server commands (minus the builtins they would
    shadow, mcp source suffixed in the display) plus the builtins,
-   sorted by display (localeCompare; byte order for ASCII names).
-   [None] commands = catalog not loaded yet: builtins only, and a
-   typed slash submit waits with "loading commands". *)
+   sorted by display with localeCompare (footer.prompt.tsx
+   .sort((a, b) => a.display.localeCompare(b.display)): case and
+   punctuation order by ICU, not byte order, so "/apple" precedes
+   "/Zebra" and "/a-b" precedes "/ab"). [None] commands = catalog
+   not loaded yet: builtins only, and a typed slash submit waits
+   with "loading commands". *)
 let slash_options commands =
   let builtin name description action =
     Slash_option
@@ -1526,7 +1533,8 @@ let slash_options commands =
              })
   in
   List.sort
-    (fun a b -> String.compare (completion_display a) (completion_display b))
+    (fun a b ->
+      Fuzzy.locale_compare (completion_display a) (completion_display b))
     (server @ builtins)
 
 (* options memo, slash mode: fuzzysort over name (trimEnd) /

@@ -7204,10 +7204,13 @@ let open_dialog ?model_favorites_at_open ?model_recent_at_open state kind =
           (Tui_dialog.make_item ~value:"" ~title:"Full session" ()
            :: user_message_options state)
     | Diff_source ->
-        (* diff-viewer openSwitchDiffDialog: sources + Base.
-           Last turn only exists in a session (sources());
-           the Base row describes the chosen/reported base by
-           name (sourceBase?.name), else Choose… *)
+        (* diff-viewer openSwitchDiffDialog: sources + Base,
+           skipFilter + renderFilter={false} (sources.rs
+           .filterless()): typing never filters the five rows
+           and no search box renders. Last turn only exists in
+           a session (sources()); the Base row describes the
+           chosen/reported base by name (sourceBase?.name),
+           else Choose… *)
         let sources =
           if is_home state then
             List.filter
@@ -7232,7 +7235,7 @@ let open_dialog ?model_favorites_at_open ?model_recent_at_open state kind =
         in
         Tui_dialog.create ~theme ~color_enabled ~kind:Tui_dialog.Commands
           ~title:"Diff source" ~title_placeholder:"Diff source"
-          ~search_in_title:true ~flat:true
+          ~render_filter:false ~skip_filter:true ~flat:true
           (List.map
              (fun (id, label, description) ->
                Tui_dialog.make_item ~value:id
