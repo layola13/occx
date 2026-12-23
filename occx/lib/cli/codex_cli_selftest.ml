@@ -1265,5 +1265,23 @@ let () =
   check "wiring manifest covers all arms"
     (List.length Round14.wiring_manifest = 29);
 
+  (* round-15: P-521 chain/CertificateVerify, miniz goldens v2,
+     Windows/macOS arm semantics, root effect-body plan.
+     Added under the no-debug hard rule; not run this round. *)
+  check "p521 goldens all match"
+    (List.for_all snd (Round15.p521_goldens_check ()));
+  check "miniz goldens v2 all match"
+    (List.for_all
+       (fun v -> v.Round12.gv_divergences = [])
+       (Round15.goldens_v2_check ()));
+  check "miniz schedule model discipline"
+    (Round15.schedule_model_check ());
+  check "platform goldens all match"
+    (List.for_all snd (Round15.platform_goldens_check ()));
+  check "root goldens all match"
+    (List.for_all snd (Round15.root_goldens_check ()));
+  check "root spec coverage complete"
+    (Round15.spec_coverage_complete ());
+
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1

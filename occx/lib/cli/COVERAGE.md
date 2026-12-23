@@ -1528,3 +1528,94 @@ the crate's exact code-buffer schedule (goldens
 hand-derived not crate-captured), Windows/macOS arms
 transcribed not executable on Linux x64.  Nothing was run
 live (hard rule to 2026-12-24 07:36 CST).
+
+## Round-15 P-521 links / miniz goldens v2 / platform arms / root body plan (2026-12-23, no-network/no-debug)
+
+Minimum compile sanity only (dune build -j 2 --build-dir
+~/.cache/occx-cli-r15/build occx/lib/cli/codex_cli_parse.cma +
+codex_cli_selftest.exe, ok; TMPDIR redirected under ~/.cache,
+/tmp full); selftest cases added but not run (hard rule), no
+network, login/dialogue or oracle work.  New modules
+codex_cli_round15_p521.ml (417 lines),
+codex_cli_round15_miniz.ml (434), codex_cli_round15_platform.ml
+(525), codex_cli_round15_root.ml (448) + facade
+codex_cli_round15.ml (33), wired into dune + codex_cli_parse as
+Round15; every new file <= 2000 lines, STUB markers still 0.
+bin/main untouched.
+
+- [x] ECDSA P-521 chain semantics: secp521r1 domain parameters
+  (p = 2^521-1, a = p-3, 66-byte field elements, 133-byte
+  uncompressed points) over the round-14 Jacobian machinery,
+  SPKI v3 (curve OID 1.3.132.0.35; compressed/explicit-param/
+  unknown-curve keys rejected), chain links v3
+  (ecdsa-with-SHA512 over P-521 issuer, strict superset of
+  verify_link2, cross-hash P-521 unsupported as in webpki),
+  verify_chain3, CertificateVerify v2 (scheme 0x0603 flips
+  verifiable; curve/scheme mismatch fails, never downgrades),
+  verify-only asymmetry pinned (P-521 signature scheme offered,
+  secp521r1 key_share group 0x0019 not in default
+  supported_groups), high-s accepted, hand-derived algebraic
+  goldens (generator on-curve, d=1/k=1 verify, tampered-s
+  reject).
+- [x] Crate goldens, miniz semantics v2: flate2->miniz flush/
+  status/level constant tables (MZ_PARTIAL_FLUSH/MZ_BLOCK and
+  level 10 uber unspellable via flate2), zlib header derivation
+  (FLEVEL table 7801/785e/789c/78da, FCHECK mod-31, FDICT ->
+  MZ_NEED_DICT), gzip header derivation (MTIME 0, XFL by
+  level, OS 255, CRC/ISIZE trailer), stored-block 65535
+  chunking, 32K dictionary/match bounds, token-granularity
+  code-buffer schedule model over round-13 thresholds with
+  BFINAL discipline, format-determined byte goldens (stored
+  empty/abc, zlib/gzip headers, zlib-stored-abc, gzip-stored-abc,
+  CRC/Adler of "abc") through the round-12 comparator.
+- [x] Windows/macOS arms semantics: cfg predicate evaluator +
+  arm inventory with absent-behaviour per target_os (App
+  subcommand absent from clap tree on Linux), app entry
+  canonicalize-fallback, macOS desktop plan (search order
+  ChatGPT.app before Codex.app, signature verify step named
+  without transcribing the team identifier, DMG arch choice
+  incl. Rosetta sysctl probes, stderr-only progress), Windows
+  desktop plan (Get-StartApps check, installer fallback to
+  Store URL only for default URL failure, never waits),
+  executable pure semantics (win_path_to_wsl, normalize_for_wsl,
+  display_workspace_path extended/UNC prefixes,
+  codex_new_thread_url form encoding), doctor desktop
+  discovery/running plans per OS, sandbox setup/uninstall
+  gates with exact bail wording, debug-sandbox backend
+  dispatch; hand-derived platform goldens from upstream test
+  shapes.
+- [x] bin/main root wiring semantics (driver/effect bodies
+  plan deepened, bin/main untouched): 11-step driver sequence
+  checklist, exit/error mapping table (help 0, clap 2, anyhow
+  1, process::exit arm-chosen, panic 101, not-wired 1),
+  per-arm effect-body specifications for all 22 integrator
+  arms (owner, async shape, stdout ownership, ordered steps,
+  error notes; spec coverage over the round-14 manifest
+  checked in goldens), effect-router plan, body ordering
+  constraints, gap-closure checklist keyed to the manifest,
+  bin_main_plan_v2.
+
+Reuse this pass: ococ lib/cli.ml, lib/platform.ml,
+lib/http_server.ml and sqrequest/ checked -- opencode/Bun
+semantics, no codex P-521/miniz/desktop-app/dispatch wording,
+nothing carried verbatim per lion criterion.  In-library
+reuse: Codex_cli_round14_ecc (Jacobian, DER, ecdsa_verify),
+Codex_cli_round14_live (SPKI parts, verify_link2, CertVerify
+context), Codex_cli_round14_crypto (SHA-512, bignum helpers),
+Codex_cli_round14_root (manifest), Codex_cli_round13 (X.509,
+chain taxonomy, run_main/root_effects), Codex_cli_round13_miniz
+(flush kinds/thresholds/golden verdict), Codex_cli_round12
+(golden comparator), Codex_cli_live_primitives (stored
+deflate, CRC/Adler), Codex_cli_dispatch (inventory).
+New-write share: 100% of the new modules.
+
+Remaining long tail: bin/main actual rewiring to
+bin_main_plan_v2 + integrator effect bodies themselves (cli-side
+driver, cli-owned arms, manifest, body specifications and gap
+checklist are in place), miniz compressed-block byte identity
+at the crate's exact code-buffer schedule (schedule model +
+format-determined goldens pinned; crate-captured vectors still
+needed), Windows/macOS OS-bound effects (codesign/hdiutil/
+powershell/Appx/seatbelt/session spawn named as plan steps,
+not executable on Linux x64).  Nothing was run live (hard rule
+to 2026-12-24 07:36 CST).

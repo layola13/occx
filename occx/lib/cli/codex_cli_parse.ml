@@ -23,6 +23,7 @@ module Longtail = Codex_cli_longtail
 module Round12 = Codex_cli_round12
 module Round13 = Codex_cli_round13
 module Round14 = Codex_cli_round14
+module Round15 = Codex_cli_round15
 module Dispatch = Codex_cli_dispatch
 
 type outcome = Codex_clap.outcome =
