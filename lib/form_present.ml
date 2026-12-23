@@ -1359,6 +1359,59 @@ let review_lines ~app_width view =
       total + max 1 ((chars + available - 1) / available))
     0 (active_fields view)
 
+(* The review scrollbox's actual content rows at column [width]
+   (the paint wraps "name: value" grapheme by grapheme into
+   width - 3 cells, a newline in the value flushing its row),
+   as opposed to the char-count estimate above that sizes the
+   box. A CJK answer takes twice the rows its estimate gave
+   the box, and those rows are scrollable. *)
+let review_row_count ~width view =
+  let room = max 1 (width - 3) in
+  List.fold_left
+    (fun total field ->
+      let text =
+        truncate_label 40 (field_label field)
+        ^ ": " ^ display_value view field
+      in
+      let rows = ref 0 in
+      let used = ref 0 in
+      let started = ref false in
+      List.iter
+        (fun grapheme ->
+          if grapheme = "\n" then begin
+            incr rows;
+            used := 0;
+            started := false
+          end
+          else begin
+            let w = max 1 (Tui_util.grapheme_width grapheme) in
+            if !used > 0 && !used + w > room then begin
+              incr rows;
+              used := 0
+            end;
+            used := !used + w;
+            started := true
+          end)
+        (Tui_util.graphemes text);
+      total + !rows + if !started || !rows = 0 then 1 else 0)
+    0 (active_fields view)
+
+(* form.tsx review scrollbox / form.rs scroll_review:
+   scrollBy clamps at the content end, so pressing down past
+   the last row and then up moves at once. The stored offset
+   must clamp the same way -- to actual rows minus the box
+   (the estimate capped at review_max_height) -- or the
+   overshoot is remembered and the first up presses do
+   nothing while the paint's own clamp hides it. *)
+let clamp_review_scroll ~app_width ~width ~height view =
+  if view.review_scroll <= 0 then { view with review_scroll = 0 }
+  else
+  let box =
+    min (review_lines ~app_width view) (review_max_height height)
+  in
+  let max_scroll = max 0 (review_row_count ~width view - box) in
+  { view with review_scroll = max 0 (min view.review_scroll max_scroll) }
+
 (* form.tsx mouse layer: option onMouseMove/onMouseDown selects,
    onMouseUp selectOption (the Enter semantics); tab onMouseUp
    selectTabFromMouse commits a textual/custom edit first and

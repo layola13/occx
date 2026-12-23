@@ -18469,6 +18469,21 @@ let form_lines ?color ?height ~width state (view : Form_present.view) =
   [ blank ] @ section title_row @ section tabs_row @ body
   @ [ blank; footer; blank ]
 
+(* Clamp the review scroll offset to the scrollbox content
+   end at the form's painted geometry (home overlay inner is
+   width - 4; the session column is content_width less both
+   pads), so keyboard/wheel overshoot is not remembered. *)
+let clamp_form_review_scroll state view =
+  let w = width state and h = height state in
+  let inner =
+    if is_home state then max 1 (w - 4)
+    else
+      let layout = layout_of ~width:w state in
+      max 1 (layout.content_width - (2 * narrow_pad w))
+  in
+  Form_present.clamp_review_scroll ~app_width:w ~width:inner ~height:h
+    view
+
 (* form.tsx mouse geometry, mirroring form_lines row order:
    blank, title?, tabs?, body, blank, footer, blank. The form
    replaces the prompt at the bottom of the session column
@@ -18648,10 +18663,12 @@ let form_mouse_step_action state kind ~x ~y =
              if Form_present.confirm view then
                let delta = match direction with `Down -> 1 | `Up -> -1 in
                apply
-                 {
-                   view with
-                   review_scroll = max 0 (view.review_scroll + delta);
-                 }
+                 (clamp_form_review_scroll state
+                    {
+                      view with
+                      review_scroll =
+                        max 0 (view.review_scroll + delta);
+                    })
                  None
              else (state, None, None)
          | `Release -> (

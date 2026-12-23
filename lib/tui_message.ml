@@ -7298,6 +7298,40 @@ let web_search_provider_name = function
         else if cp = 0x1c86 then [ 0x42a ]
         else if cp = 0x1c87 then [ 0x462 ]
         else if cp = 0x1c88 then [ 0xa64a ]
+        (* full mappings with no single-code-point uppercase and
+           no lowercase counterpart to invert: Latin Extended
+           Additional line-below/diaeresis/ring letters, Greek
+           psili and perispomeni/ypogegrammeni vowels *)
+        else if cp = 0x1e96 then [ 0x48; 0x331 ]
+        else if cp = 0x1e97 then [ 0x54; 0x308 ]
+        else if cp = 0x1e98 then [ 0x57; 0x30a ]
+        else if cp = 0x1e99 then [ 0x59; 0x30a ]
+        else if cp = 0x1e9a then [ 0x41; 0x2be ]
+        else if cp = 0x1f50 then [ 0x3a5; 0x313 ]
+        else if cp = 0x1f52 then [ 0x3a5; 0x313; 0x300 ]
+        else if cp = 0x1f54 then [ 0x3a5; 0x313; 0x301 ]
+        else if cp = 0x1f56 then [ 0x3a5; 0x313; 0x342 ]
+        else if cp = 0x1fb4 then [ 0x386; 0x399 ]
+        else if cp = 0x1fb6 then [ 0x391; 0x342 ]
+        else if cp = 0x1fb7 then [ 0x391; 0x342; 0x399 ]
+        else if cp = 0x1fbc then [ 0x391; 0x399 ]
+        else if cp = 0x1fc4 then [ 0x389; 0x399 ]
+        else if cp = 0x1fc6 then [ 0x397; 0x342 ]
+        else if cp = 0x1fc7 then [ 0x397; 0x342; 0x399 ]
+        else if cp = 0x1fcc then [ 0x397; 0x399 ]
+        else if cp = 0x1fe4 then [ 0x3a1; 0x313 ]
+        else if cp = 0x1ff4 then [ 0x38f; 0x399 ]
+        else if cp = 0x1ff6 then [ 0x3a9; 0x342 ]
+        else if cp = 0x1ff7 then [ 0x3a9; 0x342; 0x399 ]
+        else if cp = 0x1ffc then [ 0x3a9; 0x399 ]
+        (* every remaining BMP letter whose uppercase is a single
+           code point is the inverse of a simple lowercase
+           mapping (Greek Extended, Latin Extended-B/D, IPA,
+           archaic Greek, Roman numerals, circled letters, ...);
+           Fuzzy.uppercase_cp inverts that table and also carries
+           the ǰ/ŉ full mappings.  An astral first character stays
+           as typed: provider[0] is one UTF-16 unit. *)
+        else if cp < 0x10000 then Fuzzy.uppercase_cp cp
         else [ cp ]
       in
       let buf = Buffer.create 8 in
