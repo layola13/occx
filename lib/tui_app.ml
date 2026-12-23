@@ -15737,6 +15737,44 @@ let staged_submit_restore state staged =
       move_progress_since = None;
     }
 
+(* prompt/move.tsx startSubmit, called by submitInner's shell and
+   ordinary-prompt branches once the staged destination exists:
+   a live progress label becomes "Submitting prompt" (creating
+   stays on, so the dots keep cycling from the original start),
+   while the server-command branch never calls it and keeps
+   "Creating session" until finishSubmit. With no progress (an
+   existing-directory destination) startSubmit is a no-op. The
+   wiring paints this frame before [complete_staged_submit]
+   replays the entry and finishSubmit clears the label. *)
+let staged_submit_start state staged =
+  match state.move_progress with
+  | None -> state
+  | Some _ ->
+      let entry = staged.staged_entry in
+      let server_command =
+        entry.mode <> Tui_input.Shell
+        &&
+        let expanded =
+          Tui_input.expand_tracked entry.text
+            (List.map
+               (fun (p : Tui_input.pasted) -> (p.start, p.stop, p.text))
+               entry.pasted)
+        in
+        match Tui_input.slash_head_js expanded with
+        | Some (name, _) ->
+            List.exists
+              (fun (o : Tui_input.completion_option) ->
+                o.queueable && o.value = name)
+              (candidates_for state).commands
+        | None -> false
+      in
+      if server_command then state
+      else
+        {
+          state with
+          move_progress = Some Worktree.move_progress_submitting;
+        }
+
 let complete_staged_submit state staged =
   let state = staged_submit_restore state staged in
   match staged.staged_delivery with

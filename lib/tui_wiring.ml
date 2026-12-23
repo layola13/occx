@@ -6249,6 +6249,19 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
                         Some Worktree.move_progress_creating_session;
                     };
                   draw ~force:true ();
+                  (* move.tsx startSubmit: shell/ordinary entries
+                     paint "Submitting prompt" before the replay;
+                     a server command keeps "Creating session" *)
+                  let started =
+                    Tui_app.staged_submit_start !state staged
+                  in
+                  if
+                    started.Tui_app.move_progress
+                    <> (!state).Tui_app.move_progress
+                  then begin
+                    state := started;
+                    draw ~force:true ()
+                  end;
                   let next, action =
                     Tui_app.complete_staged_submit !state staged
                   in
