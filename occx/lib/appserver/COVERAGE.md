@@ -1,4 +1,4 @@
-# T8 appserver — coverage (breadth + depth + backend + long-tail + deep rounds)
+# T8 appserver — coverage (breadth + depth + backend + long-tail + deep + live rounds)
 
 Upstream baseline openai/codex 52baeae. Scope crates:
 `app-server`, `app-server-protocol`, `codex-mcp`,
@@ -241,14 +241,64 @@ validation, thread/compact/start state machine, review/start
 target validation, mcpServer/event/stream registry (hosted-only,
 duplicate, 64-limit overload -32001), rollout/compress surface.
 
-Uncopied long tail: live network/account/core execution (OAuth
-token exchange + feedback upload, remote-control dial/enrollment
-HTTP, plugin remote catalog/share, realtime voice, guardian/
-sample core, account backend fetches), zstd byte codec (FFI),
-SQLite projections (OCCX-009), exact redact_secrets pattern
-table (secrets track; conservative approximation in code),
-TS/JSON schema generation from the typed surface, config value
-loading itself (config track).
+Uncopied long tail after the live round (below): the actual
+transport/execution behind the transcribed semantics -- OAuth
+POST + callback listener socket, feedback Sentry POST (DSN
+injected by integrator, not copied), remote-control dial/
+enrollment HTTP + websocket, plugin remote catalog fetch/share
+HTTP, realtime voice transport, guardian/sample core model
+calls, account backend fetches, zstd byte codec (libzstd FFI or
+zstd CLI at integration), SQLite backend wiring (OCCX-009
+explicit error until wired), config value loading itself
+(config track).
+
+## Live round (codex_live.ml, 3,410 lines)
+
+Live execution-backend semantics transcribed as request
+builders + response/error classification + validation order +
+state machines; no socket is opened and no login/dialogue flow
+runs (hard rule).  One section per task item:
+Oauth_login (login/src server/device_code_auth/token_data:
+authorize URL parameter order, callback validation order +
+life-sciences suffix, error-page field selection, exchange
+request + Rejected/Transport/InvalidResponse classification,
+single system-proxy retry gate, obtain-api-key grant, workspace
+restriction, add-account gate, bind-port cancel/fallback state
+machine, device-code usercode/poll classification, JWT claims);
+Feedback (feedback lib/upload/report_upload + processor:
+constants, envelope shape + gzip decision, size gates verbatim,
+send_envelope retry/rate-limit decision core, Sentry quota +
+Retry-After parsing, FeedbackDelivery classification, event
+level/title/tags, upload sequencing, 3-permit overload);
+Remote_control (processor error maps + pairing validation,
+daemon-preference persistence, enroll/refresh bodies, refresh
+requirement/backoff bounds, server-request error classification,
+pairing response wording + body preview redaction, account
+header forcing); Plugin_catalog (plugins.rs source assembly,
+catalog error swallow-vs-surface table, share validation order,
+marketplace/install/uninstall error maps, summary conversion);
+Realtime (existingCall unsupported-option order + live_
+sideband exception, core start defaults, prepare/listener
+outcome, per-handler failure wording, session state machine);
+Guardian (decision.rs gating computation, assessment staleness,
+cancellation override, reviewer_config ws timeout/policy
+template/output contract selection, guardianReview error maps);
+Zstd (websocket_compression negotiation/bounds/stats/stream
+invariants + rollout compression constants/cold decision/path
+transforms/worker bounds; byte codec is FFI/CLI integration);
+Sqlite (state/sqlite.rs 7-DB spec table, journal/NFS policy,
+busy/corruption classification, migration transaction script,
+sqlite3-CLI child spec mirroring ococ lib/sqlite_store.ml shape,
+projection SQL builders + OCCX-009 explicit unavailable error);
+Redact (secrets/sanitizer.rs exact pattern table as hand
+scanners: bearer/openai/aws/assignment order, command-history
+triggers + credential-URL/prefixed-token/env-assignment
+alternatives); Schema (export.rs constants verbatim, TS plan/
+header/index, namespace/ref rewriting, open-ended enums,
+bundle definitions over Codex_protocol_surface, JSON method
+pruning, emittedAtMs annotation, pretty JSON); Thread_turn
+(thread/turn processor validation order, limits, verbatim error
+maps, handler sequencing plans, review-turn shape).
 
 ## ococ reuse
 
@@ -265,6 +315,12 @@ loading itself (config track).
 - New write: inventory/surface tables, thread store, processors,
   SHA-1 — no ococ equivalent (session semantics are opencode's,
   lion criterion: rewrite surface).
+- Live round: Codex_json/Codex_rpc/Codex_longtail (SHA-256/PKCE)
+  and the surface/methods tables reused in-directory; ococ
+  lib/sqlite_store.ml (sqlite3 CLI child) and lib/ai_core.ml
+  (zstd CLI capture) process shapes mirrored in command specs
+  only; ococ lib/oauth_exec.ml/auth_login.ml not reused
+  (opencode auth surface, lion criterion).
 
 ## Entry point / bin/main wiring (depth round)
 
@@ -338,6 +394,10 @@ options instead of constants.
 
 ## Verification
 
+Live round per user direction (12h hard rule to
+2026-12-24 07:36 CST): transcription only, no network/login/
+dialogue testing, no debugging; minimal build sanity only
+(`dune build -j 2 occx/lib/appserver` passes, no warnings).
 Deep round per user direction (12h hard rule to
 2026-12-24 07:36 CST): transcription only, no network/login/
 dialogue testing, no debugging; minimal build sanity only
