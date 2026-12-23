@@ -364,17 +364,26 @@ let notty_color (c : Tui_theme.color) =
 
 (* urlRanges: scheme URLs up to whitespace or angle/quote
    delimiters, sentence punctuation and closing brackets trimmed
-   from the end; unparseable dropped. Byte ranges returned. *)
+   from the end; unparseable dropped. Byte ranges returned.
+   The regex excludes JS whitespace plus angle brackets, quotes
+   and backtick, and that whitespace class is the full JS set
+   (VT/FF, NBSP, OGHAM, U+2000-200A, LS/PS, NNBSP, MMSP,
+   ideographic space, BOM), not just ASCII blanks: a byte scan
+   swallowed the NBSP and the following word into the href, so
+   a click on the painted user-prompt link
+   (which stops at the NBSP, tui_message user_text_rendered)
+   opened a different URL and the range covered the next word. *)
 let url_ranges text =
   let n = String.length text in
   let starts_with i prefix =
     let m = String.length prefix in
     i + m <= n && String.sub text i m = prefix
   in
-  let is_url_char c =
+  let is_url_char cp =
     not
-      (c = ' ' || c = '\t' || c = '\n' || c = '\r' || c = '<'
-       || c = '>' || c = '"' || c = '\'' || c = '`')
+      (Tui_util.is_js_whitespace cp || cp = Char.code '<'
+       || cp = Char.code '>' || cp = Char.code '"'
+       || cp = Char.code '\'' || cp = Char.code '`')
   in
   let is_trim c =
     c = ')' || c = ',' || c = '.' || c = ';' || c = ':' || c = '!'
@@ -384,7 +393,10 @@ let url_ranges text =
     if i >= n then List.rev acc
     else if starts_with i "http://" || starts_with i "https://" then
       let rec extend j =
-        if j < n && is_url_char text.[j] then extend (j + 1) else j
+        if j < n then
+          let cp, step = Tui_util.decode text j in
+          if is_url_char cp then extend (j + step) else j
+        else j
       in
       let raw_end = extend i in
       let rec trim j =
