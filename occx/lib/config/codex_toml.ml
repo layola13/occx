@@ -7,9 +7,13 @@
    Boolean / Datetime / Array / Table, table entries in insertion order),
    and the diagnostics shape mirrors codex-rs/config/src/diagnostics.rs
    (1-based line/column).  Error message wording follows the toml_edit /
-   winnow style upstream surfaces to users (e.g. "duplicate key `x` in
-   table root"); exact byte parity with the Rust parser's messages is a
-   known gap to close with differential fixtures, not claimed here.
+   winnow style upstream surfaces to users (e.g. "duplicate key",
+   "unclosed array, expected `]`", "unquoted keys cannot be empty,
+   expected letters, numbers, `-`, `_`"); the differential fix round
+   aligned the scan-registered wordings/spans (duplicate key span =
+   the key token, unclosed array/inline table at the last
+   non-whitespace byte, invalid boolean/float spans).  Remaining
+   toml_edit messages are still approximated.
 
    Reuse note: no ococ code is reused (ococ has no TOML parser); the
    hand-rolled recursive-descent approach and the {message; offset; line;
@@ -39,7 +43,14 @@ type value =
   | Array of value list
   | Table of (string * value) list
 
-type error = { message : string; offset : int; line : int; column : int }
+type error = {
+  message : string;
+  offset : int;
+  line : int;
+  column : int;
+  (* caret span length in bytes, >= 1 (toml::de::Error::span) *)
+  span_length : int;
+}
 
 let type_name = function
   | String _ -> "string"
@@ -132,11 +143,30 @@ let position_of src offset =
 
 let fail p message =
   let line, column = position_of p.src p.pos in
-  raise (Parse_error { message; offset = p.pos; line; column })
+  raise
+    (Parse_error
+       { message; offset = p.pos; line; column; span_length = 1 })
 
 let fail_at p offset message =
   let line, column = position_of p.src offset in
-  raise (Parse_error { message; offset; line; column })
+  raise (Parse_error { message; offset; line; column; span_length = 1 })
+
+let fail_span p offset span_length message =
+  let line, column = position_of p.src offset in
+  raise
+    (Parse_error
+       { message; offset; line; column; span_length = max 1 span_length })
+
+(* EOF inside a bracketed value: toml_edit points just past the last
+   non-whitespace byte (e.g. "model = [\n" errors at 1:10, not 2:1). *)
+let fail_unclosed p message =
+  let rec back i =
+    if i > 0 && (p.src.[i - 1] = ' ' || p.src.[i - 1] = '\t'
+                 || p.src.[i - 1] = '\n' || p.src.[i - 1] = '\r')
+    then back (i - 1)
+    else i
+  in
+  fail_at p (back p.pos) message
 
 let peek p = if p.pos < p.len then Some p.src.[p.pos] else None
 let peek_at p n = if p.pos + n < p.len then Some p.src.[p.pos + n] else None
@@ -189,12 +219,12 @@ let expect_newline_or_eof p =
        | Some '\r' ->
            advance p;
            if peek p = Some '\n' then advance p
-       | Some _ -> fail p "expected newline, `#`")
+       | Some _ -> fail p "unexpected key or value, expected newline, `#`")
   | Some '\n' -> advance p
   | Some '\r' ->
       advance p;
       if peek p = Some '\n' then advance p else fail p "expected newline"
-  | Some _ -> fail p "expected newline, `#`"
+  | Some _ -> fail p "unexpected key or value, expected newline, `#`"
 
 let utf8_encode buf cp =
   if cp < 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF) then
@@ -250,7 +280,7 @@ let parse_basic_string p =
     else if starts_with p "\r\n" then p.pos <- p.pos + 2;
     let buf = Buffer.create 64 in
     let rec loop () =
-      if p.pos >= p.len then fail p "unterminated string"
+      if p.pos >= p.len then fail_unclosed p "invalid basic string, expected `\"`"
       else if starts_with p "\"\"\"" then begin
         p.pos <- p.pos + 3;
         (* up to two extra quotes may close a multiline string *)
@@ -289,7 +319,7 @@ let parse_basic_string p =
     let buf = Buffer.create 32 in
     let rec loop () =
       match peek p with
-      | None | Some '\n' -> fail p "unterminated string"
+      | None | Some '\n' -> fail_unclosed p "invalid basic string, expected `\"`"
       | Some '"' ->
           advance p;
           Buffer.contents buf
@@ -315,7 +345,7 @@ let parse_literal_string p =
     else if starts_with p "\r\n" then p.pos <- p.pos + 2;
     let buf = Buffer.create 64 in
     let rec loop () =
-      if p.pos >= p.len then fail p "unterminated string"
+      if p.pos >= p.len then fail_unclosed p "invalid literal string, expected `'`"
       else if starts_with p "'''" then begin
         p.pos <- p.pos + 3;
         let extra = ref 0 in
@@ -339,7 +369,7 @@ let parse_literal_string p =
     let start = p.pos in
     let rec loop () =
       match peek p with
-      | None | Some '\n' -> fail p "unterminated string"
+      | None | Some '\n' -> fail_unclosed p "invalid literal string, expected `'`"
       | Some '\'' ->
           let s = String.sub p.src start (p.pos - start) in
           advance p;
@@ -351,22 +381,31 @@ let parse_literal_string p =
     loop ()
   end
 
-let parse_key_part p =
+(* A key segment with its source span: (name, offset, byte length).
+   Duplicate-key diagnostics underline exactly this token. *)
+type key_segment = string * int * int
+
+let empty_key_message =
+  "unquoted keys cannot be empty, expected letters, numbers, `-`, `_`"
+
+let parse_key_part p : key_segment =
   skip_ws p;
+  let start = p.pos in
   match peek p with
   | Some '"' ->
-      if starts_with p "\"\"\"" then fail p "expected a table key, found a string";
-      parse_basic_string p
+      if starts_with p "\"\"\"" then fail p empty_key_message;
+      let name = parse_basic_string p in
+      (name, start, p.pos - start)
   | Some '\'' ->
-      if starts_with p "'''" then fail p "expected a table key, found a string";
-      parse_literal_string p
+      if starts_with p "'''" then fail p empty_key_message;
+      let name = parse_literal_string p in
+      (name, start, p.pos - start)
   | Some c when is_bare_key_char c ->
-      let start = p.pos in
       while match peek p with Some c -> is_bare_key_char c | None -> false do
         advance p
       done;
-      String.sub p.src start (p.pos - start)
-  | _ -> fail p "expected a table key, found a right bracket"
+      (String.sub p.src start (p.pos - start), start, p.pos - start)
+  | _ -> fail p empty_key_message
 
 let parse_key p =
   let first = parse_key_part p in
@@ -475,7 +514,8 @@ let strip_underscores tok =
   done;
   if !ok then Some (Buffer.contents buf) else None
 
-let parse_bare_value p tok =
+let parse_bare_value p start tok =
+  let span_fail message = fail_span p start (String.length tok) message in
   match tok with
   | "true" -> Boolean true
   | "false" -> Boolean false
@@ -485,55 +525,80 @@ let parse_bare_value p tok =
   | _ -> (
       match classify_datetime tok with
       | Some kind -> Datetime (tok, kind)
-      | None -> (
-          match strip_underscores tok with
-          | None -> fail p (Printf.sprintf "invalid number: `%s`" tok)
-          | Some clean -> (
-              let is_prefixed =
-                String.length clean > 2 && clean.[0] = '0'
-                && (clean.[1] = 'x' || clean.[1] = 'o' || clean.[1] = 'b')
-              in
-              if is_prefixed then
-                try Integer (Int64.of_string clean)
-                with _ -> fail p (Printf.sprintf "invalid number: `%s`" tok)
-              else if
-                String.contains clean '.' || String.contains clean 'e'
-                || String.contains clean 'E'
-              then
-                (* reject leading zeros in the integer part, TOML-style *)
+      | None ->
+          (* toml_edit dispatches on the first bytes: t/f expect a
+             boolean, n/i expect nan/inf, other bare words are
+             unquoted strings. *)
+          let starts prefix =
+            String.length tok >= String.length prefix
+            && String.sub tok 0 (String.length prefix) = prefix
+          in
+          if starts "t" then span_fail "invalid boolean, expected `true`"
+          else if starts "f" then span_fail "invalid boolean, expected `false`"
+          else if starts "n" || starts "+n" || starts "-n" then
+            span_fail "invalid float, expected `nan`"
+          else if starts "i" || starts "+i" || starts "-i" then
+            span_fail "invalid float, expected `inf`"
+          else
+            match strip_underscores tok with
+            | None ->
+                let rec find_bad i =
+                  if i >= String.length tok then start
+                  else if tok.[i] = '_'
+                          && (i = 0 || i = String.length tok - 1
+                              || not (is_digit tok.[i - 1]
+                                      && is_digit tok.[i + 1]))
+                  then start + i
+                  else find_bad (i + 1)
+                in
+                fail_at p (find_bad 0)
+                  "`_` may only go between digits, expected nothing"
+            | Some clean -> (
+                let is_prefixed =
+                  String.length clean > 2 && clean.[0] = '0'
+                  && (clean.[1] = 'x' || clean.[1] = 'o' || clean.[1] = 'b')
+                in
                 let body =
-                  if clean.[0] = '+' || clean.[0] = '-' then
-                    String.sub clean 1 (String.length clean - 1)
+                  if clean <> ""
+                     && (clean.[0] = '+' || clean.[0] = '-')
+                  then String.sub clean 1 (String.length clean - 1)
                   else clean
                 in
-                if String.length body > 1 && body.[0] = '0' && is_digit body.[1]
-                then fail p (Printf.sprintf "invalid number: `%s`" tok)
-                else
+                let body_offset = start + (String.length tok - String.length body) in
+                if is_prefixed then
+                  try Integer (Int64.of_string clean)
+                  with _ -> span_fail "invalid integer"
+                else if body = "" || not (is_digit body.[0]) then
+                  fail_at p start
+                    "string values must be quoted, expected literal string"
+                else if String.length body > 1 && body.[0] = '0'
+                        && is_digit body.[1]
+                then
+                  fail_at p body_offset
+                    "unexpected leading zero, expected nothing"
+                else if
+                  String.contains clean '.' || String.contains clean 'e'
+                  || String.contains clean 'E'
+                then
                   try Float (float_of_string clean)
-                  with _ -> fail p (Printf.sprintf "invalid number: `%s`" tok)
-              else
-                let body =
-                  if clean.[0] = '+' || clean.[0] = '-' then
-                    String.sub clean 1 (String.length clean - 1)
-                  else clean
-                in
-                if body = "" || not (String.for_all is_digit body) then
-                  fail p
-                    (Printf.sprintf
-                       "expected string, found an identifier: `%s`" tok)
-                else if String.length body > 1 && body.[0] = '0' then
-                  fail p (Printf.sprintf "invalid number: `%s`" tok)
+                  with _ -> span_fail "invalid float"
+                else if not (String.for_all is_digit body) then
+                  fail_at p start
+                    "string values must be quoted, expected literal string"
                 else
                   try Integer (Int64.of_string clean)
                   with _ ->
-                    fail p
+                    span_fail
                       (Printf.sprintf
-                         "number too large to fit in target type: `%s`" tok))))
+                         "invalid type: integer `%s` as i128, expected any                           valid TOML value"
+                         tok)))
 
 let rec parse_value p =
   skip_ws p;
   match peek p with
-  | None -> fail p "expected string, found end of input"
+  | None ->
+      fail_unclosed p
+        "string values must be quoted, expected literal string"
   | Some '"' -> String (parse_basic_string p)
   | Some '\'' -> String (parse_literal_string p)
   | Some '[' -> parse_array p
@@ -544,7 +609,10 @@ let rec parse_value p =
         advance p
       done;
       let tok = String.sub p.src start (p.pos - start) in
-      if tok = "" then fail p "expected string"
+      if tok = "" then
+        fail p
+          (if peek p = Some ']' then "missing array opening, expected `[`"
+           else "string values must be quoted, expected literal string")
       else if
         (* offset/local datetime with a space instead of 'T' *)
         String.length tok = 10
@@ -564,9 +632,9 @@ let rec parse_value p =
         | Some kind -> Datetime (tok ^ " " ^ time_tok, kind)
         | None ->
             p.pos <- save;
-            parse_bare_value p tok
+            parse_bare_value p start tok
       end
-      else parse_bare_value p tok
+      else parse_bare_value p start tok
 
 and parse_array p =
   advance p (* '[' *);
@@ -576,7 +644,7 @@ and parse_array p =
     | Some ']' ->
         advance p;
         Array (List.rev acc)
-    | None -> fail p "expected `]`"
+    | None -> fail_unclosed p "unclosed array, expected `]`"
     | _ ->
         let v = parse_value p in
         skip_ws_newlines_comments p;
@@ -587,52 +655,57 @@ and parse_array p =
          | Some ']' ->
              advance p;
              Array (List.rev (v :: acc))
-         | _ -> fail p "expected `,` or `]`")
+         | None -> fail_unclosed p "unclosed array, expected `]`"
+         | _ -> fail p "missing comma between array elements, expected `,`")
   in
   loop []
 
 and parse_inline_table p =
   advance p (* '{' *);
   let table = new_table Inline in
-  skip_ws p;
+  skip_ws_newlines_comments p;
   (match peek p with
    | Some '}' ->
        advance p;
        freeze_table table
+   | None -> fail_unclosed p "unclosed inline table, expected `}`"
    | _ ->
        let rec loop () =
          let key = parse_key p in
-         skip_ws p;
+         skip_ws_newlines_comments p;
          (match peek p with
           | Some '=' -> advance p
-          | _ -> fail p "expected an equals, found an identifier");
+          | _ -> fail p "key with no value, expected `=`");
          let v = parse_value p in
          insert_dotted p table key v;
-         skip_ws p;
+         skip_ws_newlines_comments p;
          match peek p with
          | Some ',' ->
              advance p;
-             skip_ws p;
+             skip_ws_newlines_comments p;
              (match peek p with
-              | Some '}' -> fail p "expected a table key, found a right brace"
+              | Some '}' -> advance p (* trailing comma, TOML 1.1 *)
+              | None -> fail_unclosed p "unclosed inline table, expected `}`"
               | _ -> loop ())
          | Some '}' -> advance p
-         | Some '\n' -> fail p "newline in inline table"
+         | None -> fail_unclosed p "unclosed inline table, expected `}`"
          | _ -> fail p "expected `,` or `}`"
        in
        loop ();
        freeze_table table)
 
 and insert_dotted p table key value =
+  let duplicate (k, offset, len) =
+    let _ = k in
+    fail_span p offset len "duplicate key"
+  in
   match key with
-  | [] -> fail p "expected a table key"
-  | [ k ] -> (
+  | [] -> fail p empty_key_message
+  | [ ((k, _, _) as segment) ] -> (
       match List.assoc_opt k !(table.entries) with
-      | Some _ ->
-          fail p
-            (Printf.sprintf "duplicate key `%s` in table root" k)
+      | Some _ -> duplicate segment
       | None -> table.entries := !(table.entries) @ [ (k, thaw_value value) ])
-  | k :: rest -> (
+  | ((k, offset, len) as segment) :: rest -> (
       match List.assoc_opt k !(table.entries) with
       | None ->
           let child = new_table Dotted in
@@ -640,17 +713,16 @@ and insert_dotted p table key value =
           insert_dotted p child rest value
       | Some (MTable child) ->
           if child.origin = Inline then
-            fail p
-              (Printf.sprintf "duplicate key `%s` in table root" k)
+            fail_span p offset len
+              "cannot extend value of type inline table with a dotted key"
           else insert_dotted p child rest value
-      | Some _ ->
-          fail p (Printf.sprintf "duplicate key `%s` in table root" k))
+      | Some _ -> duplicate segment)
 
 (* navigate/create parent tables for a header; returns the parent mtable *)
 let navigate_parents p root path =
   let rec go table = function
     | [] -> table
-    | k :: rest -> (
+    | (k, offset, len) :: rest -> (
         match List.assoc_opt k !(table.entries) with
         | None ->
             let child = new_table Implicit in
@@ -658,21 +730,20 @@ let navigate_parents p root path =
             go child rest
         | Some (MTable child) ->
             if child.origin = Inline then
-              fail p (Printf.sprintf "duplicate key `%s` in table root" k)
+              fail_span p offset len "duplicate key"
             else go child rest
         | Some (MArray_tables tables) -> (
             match List.rev !tables with
             | last :: _ -> go last rest
-            | [] -> fail p (Printf.sprintf "duplicate key `%s` in table root" k))
-        | Some (MLeaf _) ->
-            fail p (Printf.sprintf "duplicate key `%s` in table root" k))
+            | [] -> fail_span p offset len "duplicate key")
+        | Some (MLeaf _) -> fail_span p offset len "duplicate key")
   in
   go root path
 
 let split_last path =
   match List.rev path with
   | last :: rev_rest -> (List.rev rev_rest, last)
-  | [] -> ([], "")
+  | [] -> ([], ("", 0, 1))
 
 let parse_document p =
   let root = new_table Explicit in
@@ -701,14 +772,14 @@ let parse_document p =
         if array_table then begin
           match (peek p, peek_at p 1) with
           | Some ']', Some ']' -> p.pos <- p.pos + 2
-          | _ -> fail p "expected `]]`"
+          | _ -> fail_unclosed p "unclosed array table, expected `]`"
         end
         else begin
           match peek p with
           | Some ']' -> advance p
-          | _ -> fail p "expected `]`"
+          | _ -> fail_unclosed p "unclosed table, expected `]`"
         end;
-        let parents, last = split_last key in
+        let parents, (last, last_offset, last_len) = split_last key in
         let parent = navigate_parents p root parents in
         if array_table then begin
           match List.assoc_opt last !(parent.entries) with
@@ -721,9 +792,7 @@ let parse_document p =
               let elem = new_table Explicit in
               tables := !tables @ [ elem ];
               current := elem
-          | Some _ ->
-              fail p
-                (Printf.sprintf "duplicate key `%s` in table root" last)
+          | Some _ -> fail_span p last_offset last_len "duplicate key"
         end
         else begin
           match List.assoc_opt last !(parent.entries) with
@@ -736,13 +805,8 @@ let parse_document p =
                 t.origin <- Explicit;
                 current := t
               end
-              else
-                fail p
-                  (Printf.sprintf
-                     "duplicate key `%s` in table root" last)
-          | Some _ ->
-              fail p
-                (Printf.sprintf "duplicate key `%s` in table root" last)
+              else fail_span p last_offset last_len "duplicate key"
+          | Some _ -> fail_span p last_offset last_len "duplicate key"
         end;
         expect_newline_or_eof p;
         loop ()
@@ -779,7 +843,7 @@ let parse_value_str src =
     skip_ws p;
     (match peek p with
      | None -> Ok v
-     | Some _ -> fail p "expected newline, `#`")
+     | Some _ -> fail p "unexpected key or value, expected newline, `#`")
   with Parse_error e -> Error e
 
 (* ---------- serialization ---------- *)

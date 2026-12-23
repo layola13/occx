@@ -3382,3 +3382,72 @@ census/ownership cfg-242..253) rest on transcription +
 self-checks, not per-entry oracle bytes. Next pass should
 prioritise wiring-stub surfaces once implemented, error-shape
 byte diffs, and re-running G4 with a fresh build.
+
+## Differential fix round 1 (T1 config, 2026-12-24)
+
+Library-side fixes for first-pass true diffs (binary dispatch for
+features/mcp/plugin/doctor/login stays cli-track; root codex_home
+wiring stays integrator).  Oracle probes re-run in isolation
+(CODEX_HOME under ~/.cache/occx-config-fix, dummy config only).
+
+- Error shape (cfg-02, cfg-78 -> consistent/drift): diagnostics
+  renderers for the anyhow chain (bootstrap context, single-cause
+  4-space indent, numbered multi-cause), toml::de::Error Display
+  snippet, serde_path_to_error "in `path`" cause, and the
+  CODEX_HOME alias WARNING + "failed to resolve CODEX_HOME" chain.
+  Loader returns fully rendered strings; callers must not re-wrap.
+  Typed decode now renders serde Unexpected values (integer `123`,
+  string "yes", boolean `true`, floating point, sequence, map),
+  full nested paths (mcp_servers.x.command), unit-variant enum
+  wording, and validates at load: [features] bool flattening
+  (path stops at `features`), structured FeatureToml untagged
+  mismatch, tool_registry struct, wire_api responses/chat/bogus.
+  Approval variant list keeps source spelling (on-failure is a
+  serde alias; oracle listing it is version drift).
+- TOML diagnostics (cfg-04 -> consistent): error record carries
+  span_length; duplicate key underlines the key token, empty key /
+  unclosed array / unclosed inline table / unclosed table /
+  invalid basic+literal string / invalid boolean+float / leading
+  zero / underscore placement / missing comma / unquoted string /
+  key-with-no-value wordings and positions match oracle probes.
+  Inline-table trailing comma accepted (TOML 1.1, cfg-258).
+- Project trust (cfg-01/16 -> drift, cfg-82/168 -> consistent):
+  loader derives trust from merged-so-far [projects] (incl.
+  session overrides) instead of requiring the caller to supply
+  it; decision order layer-dir then project root (marker from
+  project_root_markers, default .git); disabled_reason uses
+  upstream wording; load_result carries project_trust/key.
+  Trusted-project unknown-field warning now fires per source
+  (absent in oracle = drift).
+- Write-back wiring (cfg-05/13/63/121 narrowed, still true-diff
+  at the binary): codex_toml_edit entry points
+  set_feature_enabled (unknown flag error verbatim),
+  add_mcp_server, remove_mcp_server (missing = rc0 not-found
+  line) with upstream stdout messages, ready for cli dispatch.
+- CODEX_HOME (cfg-146/147 narrowed): render_find_codex_home_error
+  in codex_config_home_directory; root codex_home.ml still
+  returns the bare message.
+- New findings: cfg-254 projects trust_level location wrapper
+  (0:/1: chain) not yet rendered; cfg-255 exec-path
+  "Error loading config.toml:" context vs bootstrap anyhow chain
+  (per-command context, cli wiring); cfg-256 unsigned
+  expected/range (u16 port, u64 retries, usize max_bytes)
+  fixed; cfg-257 datetime-in-string-field fixed; cfg-258 above.
+- Still true-diff in this line: cfg-10 mock request shape
+  (provider/cli), cfg-14 regex_lite span widths, cfg-15/165
+  hybrid approval (registered deviation), cfg-17 --profile gate
+  (cli), cfg-26 login/logout dispatch (cli), cfg-34/50/76/92/94
+  self-check composites (pending fresh run), cfg-181 startup
+  dispatch stubs (cli), cfg-254/255 above.  Blocked-live
+  unchanged (31).
+
+Verdict counts after fix round 1: consistent 198, version-drift
+9, true-diff 20, blocked-live 31 (258 total; was 191/6/25/31 =
+253).  Fixed 7 true diffs (4 -> consistent, 3 -> drift),
+narrowed 7, new findings 5 (2 true-diff, 3 consistent-fixed).
+Self-checks: 206 checks, 8 failures -- the 5 new fix-round
+checks pass; failures are pre-existing composites (live
+effects/custom-ca/zstd, crate goldens, r14 request builder,
+r15 x448/constant-time/goldens, r16 live+goldens, r21 goldens)
+plus a pre-existing r16 precomputed crash (Ed448 L 56-byte BE
+indexed as 57) fixed in codex_config_execution_fold.ml.

@@ -427,44 +427,97 @@ let unknown_variant path value expected =
     (Printf.sprintf "unknown variant `%s`, expected %s" value
        (match expected with
         | [ one ] -> Printf.sprintf "`%s`" one
+        | [ first; second ] ->
+            Printf.sprintf "`%s` or `%s`" first second
         | many ->
             "one of "
             ^ String.concat ", " (List.map (Printf.sprintf "`%s`") many)))
 
+(* serde::de::Unexpected Display, as toml's deserializer reports it:
+   integer `123`, string "yes", boolean `true`, floating point
+   `1.5`, sequence, map. *)
+let unexpected = function
+  | T.String s -> Printf.sprintf "string %S" s
+  | T.Integer i -> Printf.sprintf "integer `%Ld`" i
+  | T.Float f ->
+      let text =
+        if Float.is_nan f then "NaN"
+        else if f = Float.infinity then "inf"
+        else if f = Float.neg_infinity then "-inf"
+        else
+          let raw = Printf.sprintf "%.15g" f in
+          raw
+      in
+      Printf.sprintf "floating point `%s`" text
+  | T.Boolean b -> Printf.sprintf "boolean `%b`" b
+  | T.Datetime (s, _) -> Printf.sprintf "string %S" s
+  | T.Array _ -> "sequence"
+  | T.Table _ -> "map"
+
 let invalid_type path value expected =
   err path
-    (Printf.sprintf "invalid type: %s, expected %s" (T.type_name value)
+    (Printf.sprintf "invalid type: %s, expected %s" (unexpected value)
        expected)
 
-let opt_string root key =
+(* Path-prefixed field readers: serde_path_to_error reports the full
+   dotted path (mcp_servers.x.command), so nested decoders pass
+   their prefix through instead of reporting the bare key. *)
+let invalid_unit_variant path =
+  err path "invalid type: unit variant, expected string only"
+
+let opt_string_at prefix root key =
   match T.get key root with
   | None -> Ok None
   | Some (T.String s) -> Ok (Some s)
-  | Some v -> invalid_type [ key ] v "a string"
+  (* toml Datetime deserializes into a String field upstream *)
+  | Some (T.Datetime (s, _)) -> Ok (Some s)
+  | Some v -> invalid_type (prefix @ [ key ]) v "a string"
 
-let opt_bool root key =
+let opt_string root key = opt_string_at [] root key
+
+let opt_bool_at prefix root key =
   match T.get key root with
   | None -> Ok None
   | Some (T.Boolean b) -> Ok (Some b)
-  | Some v -> invalid_type [ key ] v "a boolean"
+  | Some v -> invalid_type (prefix @ [ key ]) v "a boolean"
 
-let opt_int root key =
+let opt_bool root key = opt_bool_at [] root key
+
+let opt_int_at ?(expected = "i64") prefix root key =
   match T.get key root with
   | None -> Ok None
-  | Some (T.Integer i) -> Ok (Some i)
-  | Some v -> invalid_type [ key ] v "i64"
+  | Some (T.Integer i) ->
+      let unsigned =
+        List.mem expected [ "u8"; "u16"; "u32"; "u64"; "usize" ]
+      in
+      let too_big =
+        expected = "u16" && i > 65535L
+        || expected = "u8" && i > 255L
+        || expected = "u32" && i > 4294967295L
+      in
+      if (unsigned && i < 0L) || too_big then
+        err (prefix @ [ key ])
+          (Printf.sprintf "invalid value: integer `%Ld`, expected %s" i
+             expected)
+      else Ok (Some i)
+  | Some v -> invalid_type (prefix @ [ key ]) v expected
 
-let opt_string_list root key =
+let opt_int root key = opt_int_at [] root key
+
+let opt_string_list_at prefix root key =
   match T.get key root with
   | None -> Ok None
   | Some (T.Array xs) ->
       let rec go acc = function
         | [] -> Ok (Some (List.rev acc))
         | T.String s :: rest -> go (s :: acc) rest
-        | v :: _ -> invalid_type [ key ] v "a string"
+        | T.Datetime (s, _) :: rest -> go (s :: acc) rest
+        | v :: _ -> invalid_type (prefix @ [ key ]) v "a string"
       in
       go [] xs
-  | Some v -> invalid_type [ key ] v "a sequence"
+  | Some v -> invalid_type (prefix @ [ key ]) v "a sequence"
+
+let opt_string_list root key = opt_string_list_at [] root key
 
 let opt_enum root key of_string expected =
   match T.get key root with
@@ -473,7 +526,8 @@ let opt_enum root key of_string expected =
       match of_string s with
       | Some v -> Ok (Some v)
       | None -> unknown_variant [ key ] s expected)
-  | Some v -> invalid_type [ key ] v "enum variant"
+  | Some _ ->
+      err [ key ] "invalid type: unit variant, expected string only"
 
 let ( let* ) = Result.bind
 
@@ -575,7 +629,7 @@ let decode_approval_policy root =
            err [ "approval_policy" ]
              "unknown variant, expected `untrusted`, `on-request`, \
               `granular` or `never`")
-  | Some v -> invalid_type [ "approval_policy" ] v "enum variant"
+  | Some _ -> invalid_unit_variant [ "approval_policy" ]
 
 let string_map_of_value path = function
   | T.Table entries ->
@@ -591,15 +645,15 @@ let decode_mcp_server name raw =
   let path = [ "mcp_servers"; name ] in
   match raw with
   | T.Table _ ->
-      let* command = opt_string raw "command" in
-      let* args = opt_string_list raw "args" in
-      let* url = opt_string raw "url" in
-      let* cwd = opt_string raw "cwd" in
-      let* bearer = opt_string raw "bearer_token_env_var" in
-      let* enabled = opt_bool raw "enabled" in
-      let* required = opt_bool raw "required" in
-      let* enabled_tools = opt_string_list raw "enabled_tools" in
-      let* disabled_tools = opt_string_list raw "disabled_tools" in
+      let* command = opt_string_at path raw "command" in
+      let* args = opt_string_list_at path raw "args" in
+      let* url = opt_string_at path raw "url" in
+      let* cwd = opt_string_at path raw "cwd" in
+      let* bearer = opt_string_at path raw "bearer_token_env_var" in
+      let* enabled = opt_bool_at path raw "enabled" in
+      let* required = opt_bool_at path raw "required" in
+      let* enabled_tools = opt_string_list_at path raw "enabled_tools" in
+      let* disabled_tools = opt_string_list_at path raw "disabled_tools" in
       let* env_vars_raw =
         match T.get "env_vars" raw with
         | None -> Ok []
@@ -651,11 +705,10 @@ let decode_mcp_server name raw =
                 unknown_variant
                   (path @ [ "default_tools_approval_mode" ])
                   s [ "auto"; "prompt"; "writes"; "approve" ])
-        | Some v ->
-            invalid_type (path @ [ "default_tools_approval_mode" ]) v
-              "enum variant"
+        | Some _ ->
+            invalid_unit_variant (path @ [ "default_tools_approval_mode" ])
       in
-      let* environment_id = opt_string raw "environment_id" in
+      let* environment_id = opt_string_at path raw "environment_id" in
       Ok
         {
           name;
@@ -686,14 +739,27 @@ let decode_model_provider id raw =
   let path = [ "model_providers"; id ] in
   match raw with
   | T.Table _ ->
-      let* name = opt_string raw "name" in
-      let* base_url = opt_string raw "base_url" in
-      let* env_key = opt_string raw "env_key" in
-      let* env_key_instructions = opt_string raw "env_key_instructions" in
-      let* wire_api = opt_string raw "wire_api" in
-      let* request_max_retries = opt_int raw "request_max_retries" in
-      let* stream_max_retries = opt_int raw "stream_max_retries" in
-      let* stream_idle_timeout_ms = opt_int raw "stream_idle_timeout_ms" in
+      let* name = opt_string_at path raw "name" in
+      let* base_url = opt_string_at path raw "base_url" in
+      let* env_key = opt_string_at path raw "env_key" in
+      let* env_key_instructions = opt_string_at path raw "env_key_instructions" in
+      let* wire_api = opt_string_at path raw "wire_api" in
+      let* () =
+        (* WireApi Deserialize (model-provider-info/src/lib.rs):
+           only "responses"; "chat" gets the removal guidance. *)
+        match wire_api with
+        | None | Some "responses" -> Ok ()
+        | Some "chat" ->
+            err (path @ [ "wire_api" ])
+              "`wire_api = \"chat\"` is no longer supported.\nHow to fix: \
+               set `wire_api = \"responses\"` in your provider config.\n\
+               More info: https://github.com/openai/codex/discussions/7782"
+        | Some other ->
+            unknown_variant (path @ [ "wire_api" ]) other [ "responses" ]
+      in
+      let* request_max_retries = opt_int_at ~expected:"u64" path raw "request_max_retries" in
+      let* stream_max_retries = opt_int_at ~expected:"u64" path raw "stream_max_retries" in
+      let* stream_idle_timeout_ms = opt_int_at ~expected:"u64" path raw "stream_idle_timeout_ms" in
       let map_field key =
         match T.get key raw with
         | None -> Ok []
@@ -756,12 +822,12 @@ let decode root =
         match T.get "sandbox_workspace_write" root with
         | None -> Ok None
         | Some (T.Table _ as t) ->
-            let* writable_roots = opt_string_list t "writable_roots" in
-            let* network_access = opt_bool t "network_access" in
+            let* writable_roots = opt_string_list_at [ "sandbox_workspace_write" ] t "writable_roots" in
+            let* network_access = opt_bool_at [ "sandbox_workspace_write" ] t "network_access" in
             let* exclude_tmpdir_env_var =
-              opt_bool t "exclude_tmpdir_env_var"
+              opt_bool_at [ "sandbox_workspace_write" ] t "exclude_tmpdir_env_var"
             in
-            let* exclude_slash_tmp = opt_bool t "exclude_slash_tmp" in
+            let* exclude_slash_tmp = opt_bool_at [ "sandbox_workspace_write" ] t "exclude_slash_tmp" in
             Ok
               (Some
                  {
@@ -811,7 +877,7 @@ let decode root =
         opt_enum root "mcp_oauth_credentials_store" oauth_store_of_string
           [ "auto"; "file"; "keyring"; "disabled" ]
       in
-      let* mcp_oauth_callback_port = opt_int root "mcp_oauth_callback_port" in
+      let* mcp_oauth_callback_port = opt_int_at ~expected:"u16" [] root "mcp_oauth_callback_port" in
       let* mcp_oauth_callback_url =
         opt_string root "mcp_oauth_callback_url"
       in
@@ -839,10 +905,9 @@ let decode root =
               | Some (T.String s) ->
                   unknown_variant [ "history"; "persistence" ] s
                     [ "save-all"; "none" ]
-              | Some v ->
-                  invalid_type [ "history"; "persistence" ] v "enum variant"
+              | Some _ -> invalid_unit_variant [ "history"; "persistence" ]
             in
-            let* max_bytes = opt_int t "max_bytes" in
+            let* max_bytes = opt_int_at ~expected:"usize" [ "history" ] t "max_bytes" in
             Ok (Some { persistence; max_bytes })
         | Some v -> invalid_type [ "history" ] v "struct History"
       in
@@ -898,9 +963,9 @@ let decode root =
                           unknown_variant
                             [ "projects"; path; "trust_level" ]
                             s [ "trusted"; "untrusted" ])
-                  | Some v ->
-                      invalid_type [ "projects"; path; "trust_level" ] v
-                        "enum variant")
+                  | Some _ ->
+                      err [ "projects"; path; "trust_level" ]
+                        "wanted string or table")
               | (path, v) :: _ ->
                   invalid_type [ "projects"; path ] v "struct ProjectConfig"
             in
@@ -911,10 +976,75 @@ let decode root =
         opt_enum root "web_search" web_search_mode_of_string
           [ "disabled"; "cached"; "indexed"; "live" ]
       in
-      let features =
+      let* features =
+        (* FeaturesToml (features/src/lib.rs): structured keys take
+           a bool or a config table (untagged FeatureToml); every
+           other key, known or unknown, flattens into
+           BTreeMap<String, bool>, so a non-bool value fails with
+           the path stopping at `features`.  tool_registry is a
+           plain struct table. *)
+        let structured =
+          [
+            "code_mode";
+            "code_mode_host";
+            "non_prefixed_mcp_tool_names";
+            "guardianv2";
+            "guardianv3";
+            "multi_agent_v2";
+            "token_budget";
+            "async_compaction";
+            "context_management";
+            "rollout_budget";
+            "current_time_reminder";
+            "send_message_to_user_async";
+            "sleep_tool";
+            "runtime_agent_instances";
+            "apps_mcp_path_override";
+            "network_proxy";
+          ]
+        in
         match T.get "features" root with
-        | Some (T.Table fs) -> fs
-        | _ -> []
+        | None -> Ok []
+        | Some (T.Table fs) ->
+            let rec go = function
+              | [] -> Ok fs
+              | (k, v) :: rest ->
+                  let* () =
+                    if k = "tool_registry" then
+                      match v with
+                      | T.Table _ -> Ok ()
+                      | _ ->
+                          invalid_type
+                            [ "features"; "tool_registry" ]
+                            v "struct ToolRegistryConfigToml"
+                    else if List.mem k structured then
+                      match v with
+                      | T.Boolean _ -> Ok ()
+                      | T.Table entries ->
+                          let toggle =
+                            if k = "send_message_to_user_async" then
+                              "root_agent"
+                            else "enabled"
+                          in
+                          (match List.assoc_opt toggle entries with
+                           | None | Some (T.Boolean _) -> Ok ()
+                           | Some _ ->
+                               err [ "features"; k ]
+                                 "data did not match any variant of \
+                                  untagged enum FeatureToml")
+                      | _ ->
+                          err [ "features"; k ]
+                            "data did not match any variant of untagged \
+                             enum FeatureToml"
+                    else
+                      match v with
+                      | T.Boolean _ -> Ok ()
+                      | _ -> invalid_type [ "features" ] v "a boolean"
+                  in
+                  go rest
+            in
+            go fs
+        | Some v -> invalid_type [ "features" ] v "struct FeaturesToml"
       in
       let* shell_environment_policy =
         match T.get "shell_environment_policy" root with
@@ -929,15 +1059,14 @@ let decode root =
               | Some (T.String s) ->
                   unknown_variant [ "shell_environment_policy"; "inherit" ] s
                     [ "core"; "all"; "none" ]
-              | Some v ->
-                  invalid_type [ "shell_environment_policy"; "inherit" ] v
-                    "enum variant"
+              | Some _ ->
+                  invalid_unit_variant [ "shell_environment_policy"; "inherit" ]
             in
             let* ignore_default_excludes =
-              opt_bool t "ignore_default_excludes"
+              opt_bool_at [ "shell_environment_policy" ] t "ignore_default_excludes"
             in
-            let* exclude = opt_string_list t "exclude" in
-            let* include_only = opt_string_list t "include_only" in
+            let* exclude = opt_string_list_at [ "shell_environment_policy" ] t "exclude" in
+            let* include_only = opt_string_list_at [ "shell_environment_policy" ] t "include_only" in
             let* set =
               match T.get "set" t with
               | None -> Ok None
@@ -959,7 +1088,7 @@ let decode root =
                   Ok (Some m)
             in
             let* experimental_use_profile =
-              opt_bool t "experimental_use_profile"
+              opt_bool_at [ "shell_environment_policy" ] t "experimental_use_profile"
             in
             (* ShellEnvironmentPolicyToml Deserialize validation
                (shell_environment_policy.rs), wording verbatim:

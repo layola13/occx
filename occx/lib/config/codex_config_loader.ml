@@ -119,6 +119,11 @@ type load_result = {
   warnings : string list;
   requirements : Req.requirements_toml option;
   constrained : Req.constrained_requirements option;
+  (* project trust decision derived during load (loader/mod.rs
+     project_trust): the saved decision for cwd / the closest
+     disabled project layer, and the key a trust grant writes *)
+  project_trust : Codex_config_toml_types.trust_level option;
+  project_trust_key : string option;
 }
 
 let read_file path =
@@ -137,9 +142,7 @@ let read_file path =
 let parse_layer ~path contents =
   match T.parse contents with
   | Ok v -> Ok v
-  | Error e ->
-      Error
-        (D.format_config_error (D.config_error_of_toml ~path e) contents)
+  | Error e -> Error (D.render_bootstrap_toml_error ~path ~contents e)
 
 let load_file_layer source path =
   match read_file path with
@@ -269,18 +272,125 @@ let load options =
                | Ok None -> Ok ()
                | Error e -> Error e))
   in
+  (* session flags are parsed before project discovery: upstream
+     merges the CLI overrides layer into merged_so_far when choosing
+     the project root and trust (loader/mod.rs), then keeps the
+     session layer above project config in the final stack. *)
+  let* cli_parsed =
+    match Codex_config_merge.parse_overrides options.cli_overrides with
+    | Ok v -> Ok v
+    | Error e -> Error e
+  in
+  let session = cli_parsed @ options.session_overrides in
+  let session_value =
+    Codex_config_merge.build_cli_overrides_layer session
+  in
   (* project: .codex/config.toml discovered in cwd and every parent
      directory up to the filesystem root (loader/project_discovery.rs
      + local.rs), root-first so nearer layers win; disabled unless
-     trusted, denylist stripped when trusted. *)
+     trusted, denylist stripped when trusted.  Trust is derived
+     here from the merged-so-far [projects] table (system/user/
+     profile/session), mirroring project_trust_context +
+     decision_for_dir: a layer dir's own saved decision wins, then
+     the project root's; an explicit caller decision
+     (options.project_trust) overrides derivation. *)
+  let derived_project_trust = ref options.project_trust in
+  let derived_project_trust_key = ref None in
   let* () =
     match (options.cwd, options.ignore_project_config) with
     | Some cwd, false ->
+        let merged_so_far =
+          Codex_config_merge.merge_toml_values
+            (L.effective_config !layers)
+            session_value
+        in
+        let projects_trust =
+          match T.get "projects" merged_so_far with
+          | Some (T.Table projects) ->
+              List.filter_map
+                (fun (key, value) ->
+                  match T.get "trust_level" value with
+                  | Some (T.String s) -> (
+                      match
+                        Codex_config_toml_types.trust_level_of_string s
+                      with
+                      | Some level -> Some (key, level)
+                      | None -> None)
+                  | _ -> None)
+                projects
+          | _ -> []
+        in
+        let canonical dir =
+          try Unix.realpath dir with Unix.Unix_error _ -> dir
+        in
+        let lookup_keys dir =
+          let canon = canonical dir in
+          if canon = dir then [ dir ] else [ dir; canon ]
+        in
+        let saved_decision dir =
+          lookup_keys dir
+          |> List.find_map (fun key ->
+                 match List.assoc_opt key projects_trust with
+                 | Some level -> Some (key, level)
+                 | None -> None)
+        in
         let rec ancestors dir acc =
           let parent = Filename.dirname dir in
           if parent = dir then dir :: acc else ancestors parent (dir :: acc)
         in
         let dirs = ancestors cwd [] in
+        (* project root: nearest ancestor carrying a root marker
+           (project_root_markers from merged config, default .git),
+           else cwd itself *)
+        let markers =
+          match T.get "project_root_markers" merged_so_far with
+          | Some (T.Array xs) ->
+              List.filter_map
+                (function T.String s -> Some s | _ -> None)
+                xs
+          | _ -> [ ".git" ]
+        in
+        let project_root =
+          dirs |> List.rev
+          |> List.find_opt (fun dir ->
+                 List.exists
+                   (fun marker ->
+                     Sys.file_exists (Filename.concat dir marker))
+                   markers)
+          |> Option.value ~default:cwd
+        in
+        let decision_for_dir dir =
+          match options.project_trust with
+          | Some level -> (dir, Some level)
+          | None -> (
+              match saved_decision dir with
+              | Some (key, level) -> (key, Some level)
+              | None -> (
+                  match saved_decision project_root with
+                  | Some (key, level) -> (key, Some level)
+                  | None -> (project_root, None)))
+        in
+        let user_config_file =
+          Filename.concat options.codex_home L.config_toml_file
+        in
+        let disabled_reason (trust_key, level) =
+          let gated =
+            "project-local config, hooks, and exec policies"
+          in
+          match level with
+          | Some Codex_config_toml_types.Untrusted ->
+              Printf.sprintf
+                "%s is marked as untrusted in the effective \
+                 configuration. To load %s, update its trust setting. \
+                 If that setting is managed by your organization, \
+                 contact your administrator."
+                trust_key gated
+          | _ ->
+              Printf.sprintf
+                "To load %s, add %s as a trusted project in %s." gated
+                trust_key user_config_file
+        in
+        let closest_disabled = ref None in
         let rec go = function
           | [] -> Ok ()
           | dir :: rest ->
@@ -292,8 +402,9 @@ let load options =
                    file
                with
               | Ok (Some layer) ->
+                  let decision = decision_for_dir dir in
                   let trusted =
-                    options.project_trust
+                    snd decision
                     = Some Codex_config_toml_types.Trusted
                   in
                   let layer =
@@ -303,36 +414,40 @@ let load options =
                         config =
                           L.strip_project_local_denylist layer.config;
                       }
-                    else
+                    else begin
+                      closest_disabled := Some decision;
                       {
                         layer with
-                        disabled_reason =
-                          Some
-                            (Printf.sprintf
-                               "%s is disabled because the project is not \
-                                trusted"
-                               file);
+                        disabled_reason = Some (disabled_reason decision);
                       }
+                    end
                   in
                   add layer;
                   go rest
               | Ok None -> go rest
               | Error e -> Error e)
         in
-        go dirs
+        let* () = go dirs in
+        (* load_result trust: explicit cwd decision wins, else the
+           closest disabled layer's decision (loader/mod.rs) *)
+        (match saved_decision cwd with
+         | Some (key, level) ->
+             derived_project_trust := Some level;
+             derived_project_trust_key := Some key
+         | None -> (
+             match !closest_disabled with
+             | Some (key, level) ->
+                 derived_project_trust := level;
+                 derived_project_trust_key := Some key
+             | None ->
+                 derived_project_trust_key := Some project_root));
+        Ok ()
     | _ -> Ok ()
   in
-  (* session flags: -c overrides + CLI-mapped overrides *)
-  let* cli_parsed =
-    match Codex_config_merge.parse_overrides options.cli_overrides with
-    | Ok v -> Ok v
-    | Error e -> Error e
-  in
-  let session = cli_parsed @ options.session_overrides in
+  let derived_project_trust = !derived_project_trust in
+  let derived_project_trust_key = !derived_project_trust_key in
   if session <> [] then
-    add
-      (L.make_layer L.Session_flags
-         (Codex_config_merge.build_cli_overrides_layer session));
+    add (L.make_layer L.Session_flags session_value);
   (* Requirements: system requirements.toml (lowest), caller bundle
      layers, legacy managed_config.toml reinterpretation (highest of
      the local sources; MDM is macOS-only) compose via
@@ -468,12 +583,19 @@ let load options =
   in
   match Codex_config_toml_types.decode effective with
   | Error e ->
-      Error
-        (Printf.sprintf "%s: %s"
-           (String.concat "." e.path)
-           e.message)
+      Error (D.render_bootstrap_decode_error ~path:e.path ~message:e.message)
   | Ok config -> (
       match validate_client_config config with
-      | Error e -> Error e
+      | Error e -> Error (D.render_load_configuration_error e)
       | Ok () ->
-          Ok { layers; effective; config; warnings; requirements; constrained })
+          Ok
+            {
+              layers;
+              effective;
+              config;
+              warnings;
+              requirements;
+              constrained;
+              project_trust = derived_project_trust;
+              project_trust_key = derived_project_trust_key;
+            })

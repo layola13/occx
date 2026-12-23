@@ -167,6 +167,14 @@ let find_codex_home facts env_lookup =
   find_codex_home_from_env facts
     (env_lookup codex_home_env_name)
 
+(* Full stderr shape for a find_codex_home failure: arg0's PATH
+   alias warning, then the anyhow chain under "failed to resolve
+   CODEX_HOME" (cli/src/cloud_config.rs).  Callers print this
+   verbatim; the root codex_home module still returns the bare
+   message, so wiring this in is the integrator's step. *)
+let render_find_codex_home_error (err : io_error) =
+  Codex_config_diagnostics.render_codex_home_error err.message
+
 (* ---------- normalize_system_aliases (absolute-path) ---------- *)
 
 (* Ancestors of an absolute path, longest first, mirroring

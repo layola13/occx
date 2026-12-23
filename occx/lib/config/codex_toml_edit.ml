@@ -2631,3 +2631,63 @@ let set_project_trust_level_text = set_project_trust_level_inner_text
 let set_project_trust_level ~codex_home ~project_path ~trust_level =
   apply_blocking ~codex_home
     [ Set_project_trust_level_edit { path = project_path; level = trust_level } ]
+
+(* ---------- CLI write-back entry points (features / mcp) ----------
+
+   The library half of `codex features enable|disable` and
+   `codex mcp add|remove`: validation wording and the config.toml
+   mutation, ready for the CLI dispatch to call.  Messages are the
+   exact stdout/stderr lines upstream prints (cli/src/main.rs
+   features_cmd, cli/src/mcp_cmd.rs); errors carry the "Error: "
+   prefix anyhow adds, so a fatal-printing caller matches byte for
+   byte. *)
+
+let set_feature_enabled ~codex_home ~key ~enabled =
+  if not (Codex_config_toml_field_tables.is_known_feature_key key) then
+    Error (Printf.sprintf "Error: Unknown feature flag: %s" key)
+  else
+    let builder =
+      builder_set_feature_enabled (builder_new ~codex_home) ~key ~enabled
+    in
+    match builder_apply_blocking builder with
+    | Ok () ->
+        Ok
+          (Printf.sprintf "%s feature `%s` in config.toml."
+             (if enabled then "Enabled" else "Disabled")
+             key)
+    | Error e -> Error e
+
+let add_mcp_server ~codex_home ~name ~command ~args =
+  let entry =
+    T.Table
+      (("command", T.String command)
+      :: (if args = [] then []
+          else
+            [
+              ( "args",
+                T.Array (List.map (fun arg -> T.String arg) args) );
+            ]))
+  in
+  let builder =
+    builder_set_mcp_server (builder_new ~codex_home) ~name ~entry
+  in
+  match builder_apply_blocking builder with
+  | Ok () -> Ok (Printf.sprintf "Added global MCP server '%s'." name)
+  | Error e -> Error e
+
+(* Removing a missing server is not an error upstream: it prints
+   the not-found line and exits 0. *)
+let remove_mcp_server ~codex_home ~name =
+  match load_global_mcp_servers_raw ~codex_home with
+  | Error e -> Error e
+  | Ok servers ->
+      if not (List.mem_assoc name servers) then
+        Ok (Printf.sprintf "No MCP server named '%s' found." name)
+      else
+        let builder =
+          builder_remove_mcp_server (builder_new ~codex_home) ~name
+        in
+        (match builder_apply_blocking builder with
+         | Ok () ->
+             Ok (Printf.sprintf "Removed global MCP server '%s'." name)
+         | Error e -> Error e)

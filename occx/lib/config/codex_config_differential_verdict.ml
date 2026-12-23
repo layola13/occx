@@ -25,7 +25,13 @@
    Verdicts: Consistent / Version_drift (oracle older, occx
    follows source) / True_diff (register only, not fixed here) /
    Blocked_live (real credential, non-Linux platform, or live
-   service needed). Counts: 191 / 6 / 25 / 31 = 253. *)
+   service needed). Counts first pass: 191 / 6 / 25 / 31 = 253.
+   Fix round 1 (2026-12-24): cfg-04/78/82/168 true-diff ->
+   consistent, cfg-01/02/16 true-diff -> version-drift (source
+   behaviour restored, oracle older), cfg-05/10/13/63/121/146/147
+   narrowed but still true-diff (binary/root wiring), new
+   cfg-254/255 true-diff, cfg-256/257/258 consistent.
+   Counts now: 198 / 9 / 20 / 31 = 258. *)
 
 type verdict = Consistent | Version_drift | True_diff | Blocked_live
 
@@ -38,22 +44,22 @@ let verdict_name = function
 (* (id, surface, verdict, evidence) *)
 let first_pass_verdicts : (string * string * verdict * string) list =
   [
-    ("cfg-01", "config discovery order + layer precedence", True_diff, "project layer counted when untrusted; trusted project unknown-field warning absent (G2)");
-    ("cfg-02", "config.toml decode (all fields, defaults)", True_diff, "error shape lacks bootstrap wrapper/in-path; features bool + wire_api not validated at load (G1)");
+    ("cfg-01", "config discovery order + layer precedence", Version_drift, "fix round: loader derives project trust from merged projects table, untrusted layer disabled + upstream disabled_reason, trusted layer warns unknown field per source (oracle older, no warning)");
+    ("cfg-02", "config.toml decode (all fields, defaults)", Version_drift, "fix round: bootstrap anyhow chain, integer/string Unexpected, full nested path, features bool + wire_api load validation fixed; remaining approval variant list follows source alias (oracle lists on-failure)");
     ("cfg-03", "strict config unknown-field diagnostics", Version_drift, "unknown-field warning in source strict_config.rs, absent in oracle; label user(path)/session-flags matches source (G1+G5)");
-    ("cfg-04", "TOML parse errors (span, wording)", True_diff, "TOML wording/span/caret differ: unclosed array 1:10 vs expected ] 2:1; dup key span (G1)");
-    ("cfg-05", "config write-back edits (comment preserving)", True_diff, "features enable/disable + mcp add/remove write-back not wired in binary; config.toml unchanged (G2)");
+    ("cfg-04", "TOML parse errors (span, wording)", Consistent, "fix round: unclosed array/inline table, empty key, duplicate key span, invalid boolean/string, leading zero wordings+spans match oracle probes; self-checks added");
+    ("cfg-05", "config write-back edits (comment preserving)", True_diff, "narrowed: library write-back entry points set_feature_enabled/add_mcp_server/remove_mcp_server in codex_toml_edit with upstream messages; binary dispatch still stub (cli track)");
     ("cfg-06", "requirements composition + constraints", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
     ("cfg-07", "gateway enrollment + discovery resolution", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
     ("cfg-08", "cloud config bundle fetch/cache/refresh", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
     ("cfg-09", "cloud bundle signature + key cache", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
-    ("cfg-10", "model provider info + gateway OAuth", True_diff, "wire_api=bogus accepted at load; mock request 2KB vs oracle 40KB, no metadata warning item (G1+G3)");
+    ("cfg-10", "model provider info + gateway OAuth", True_diff, "narrowed: wire_api bogus/chat rejected at load with upstream wording+path; mock request body/metadata item still provider/cli surface");
     ("cfg-11", "endpoint URL validation (WHATWG/IDNA)", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
     ("cfg-12", "ICU Unicode version vs 15.1 tables", Version_drift, "occx Unicode 15.1 tables vs icu 2.2 pin; post-15.1 codepoints read disallowed (G5)");
-    ("cfg-13", "MCP server config + requirements regex", True_diff, "mcp list/add/remove/get not wired (vertical-slice stub rc1) (G1+G2)");
+    ("cfg-13", "MCP server config + requirements regex", True_diff, "narrowed: mcp add/remove library entry points ready (missing remove rc0 message); binary mcp dispatch still stub (cli track)");
     ("cfg-14", "regex_lite error Display spans", True_diff, "regex_lite error spans single-caret, not byte-verified; crate-goldens self-check fails (G4)");
     ("cfg-15", "permissions TOML + approval wording", True_diff, "hybrid approval popup is registered stage-1 deviation CONTRACT s9, not 1:1 (G5)");
-    ("cfg-16", "project trust discovery + denylist strip", True_diff, "explicit-untrusted project layer still counted; no strict warning when trusted (G2)");
+    ("cfg-16", "project trust discovery + denylist strip", Version_drift, "fix round: explicit-untrusted derived and disabled with upstream reason, denylist stripped when trusted; trusted unknown-field warning follows source, absent in oracle");
     ("cfg-17", "profile-v2 migration + selector", True_diff, "--profile applicability gate missing: features list accepts --profile, oracle rejects (G2)");
     ("cfg-18", "shell environment policy expansion", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
     ("cfg-19", "thread config proto + remote (gRPC framing)", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
@@ -100,7 +106,7 @@ let first_pass_verdicts : (string * string * verdict * string) list =
     ("cfg-60", "OTel requirements exact merge + headers helper", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
     ("cfg-61", "network requirements domains + header injections", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
     ("cfg-62", "credential file requirements + profile rename", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
-    ("cfg-63", "marketplace/plugin/mcp edit write-back details", True_diff, "mcp add/remove write-back not wired; library edit engine source-checked only (G2+G5)");
+    ("cfg-63", "marketplace/plugin/mcp edit write-back details", True_diff, "narrowed: mcp edit write-back library entry points ready; marketplace/plugin/mcp binary dispatch still stub (cli track)");
     ("cfg-64", "TUI keymap chords + mouse scroll + announcements", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
     ("cfg-65", "guardian policy + feature policy constraints", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
     ("cfg-66", "skills config + hooks composition conflicts", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
@@ -115,11 +121,11 @@ let first_pass_verdicts : (string * string * verdict * string) list =
     ("cfg-75", "rustls-pki-types pem::Error Display", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
     ("cfg-76", "custom CA certificate registration verdicts", True_diff, "self-check composite live-effects/custom-ca/zstd fails (G4, stale exe)");
     ("cfg-77", "native roots store + macOS PlatformTrust bytes", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
-    ("cfg-78", "config diagnostics rendering + spans", True_diff, "diagnostics render lacks Error/Caused-by wrapper, integer value, full nested path (G1)");
+    ("cfg-78", "config diagnostics rendering + spans", Consistent, "fix round: diagnostics renderers (anyhow chain, TOML parse display, typed in-path, CODEX_HOME) byte-match oracle probes; self-checks added");
     ("cfg-79", "strict config unknown-field errors", Version_drift, "same unknown-field warning drift as cfg-03 (G1+G5)");
     ("cfg-80", "config constraint checking + messages", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
     ("cfg-81", "config overrides application order", Version_drift, "-c help deprecated wording + unknown-override warning follow source, absent in oracle (G1+G5)");
-    ("cfg-82", "loader local/managed layer selection", True_diff, "layer selection counts project layer regardless of trust (G2)");
+    ("cfg-82", "loader local/managed layer selection", Consistent, "fix round: layer selection derives trust from merged-so-far config incl session overrides; project layer disabled unless trusted");
     ("cfg-83", "loader macOS/Windows platform layers", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
     ("cfg-84", "requirements gateway layer composition", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
     ("cfg-85", "requirements layer stack merge order", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
@@ -158,7 +164,7 @@ let first_pass_verdicts : (string * string * verdict * string) list =
     ("cfg-118", "cloud config validation wording", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
     ("cfg-119", "gateway OAuth session store", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
     ("cfg-120", "thread config remote auth + capabilities", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
-    ("cfg-121", "features registry census + defaults", True_diff, "features list/enable/disable not wired; oracle 182 names all in occx registry, extras are source-newer (G1+G7)");
+    ("cfg-121", "features registry census + defaults", True_diff, "narrowed: features enable/disable library entry point with unknown-flag error ready; binary features dispatch still stub (cli track)");
     ("cfg-122", "features apply_map special-key arms", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
     ("cfg-123", "legacy feature aliases + notices", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
     ("cfg-124", "FeaturesToml entries + from_sources order", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
@@ -183,8 +189,8 @@ let first_pass_verdicts : (string * string * verdict * string) list =
     ("cfg-143", "unknown feature key warning surface", Version_drift, "unknown feature key warning follows source, absent in oracle (G1+G5)");
     ("cfg-144", "credential provider config shape", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
     ("cfg-145", "filename norm scan (resident, every round)", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
-    ("cfg-146", "find_codex_home CODEX_HOME missing/file errors", True_diff, "CODEX_HOME missing: core wording same, oracle WARNING+Error/Caused-by wrapper absent (G2)");
-    ("cfg-147", "find_codex_home canonicalize + default .codex", True_diff, "CODEX_HOME file/symlink: wrapper absent as cfg-146; symlink loads both (G2)");
+    ("cfg-146", "find_codex_home CODEX_HOME missing/file errors", True_diff, "narrowed: render_codex_home_error (alias WARNING + failed to resolve CODEX_HOME chain) in config library; root codex_home/bin wiring pending (integrator)");
+    ("cfg-147", "find_codex_home canonicalize + default .codex", True_diff, "narrowed: same renderer as cfg-146; symlink canonicalize already consistent, root wiring pending");
     ("cfg-148", "dirs::home_dir platform arms", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
     ("cfg-149", "CODEX_HOME Debug quoting", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
     ("cfg-150", "normalize_system_aliases top-level symlink", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
@@ -205,7 +211,7 @@ let first_pass_verdicts : (string * string * verdict * string) list =
     ("cfg-165", "approval preset TUI/MCP rendering", True_diff, "approval rendering hybrid deviation as cfg-15 (G5)");
     ("cfg-166", "config path home expansion vs CODEX_HOME", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
     ("cfg-167", "shell environment policy conversion", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
-    ("cfg-168", "project trust lookup", True_diff, "trust lookup outcome not reflected in layer stack/warning (G2)");
+    ("cfg-168", "project trust lookup", Consistent, "fix round: trust lookup derived in loader, decision_for_dir order dir>project-root, load_result carries project_trust/key");
     ("cfg-169", "profile migration + validate_client_config", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
     ("cfg-170", "legacy field vocabulary census", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
     ("cfg-171", "unknown legacy field error wording", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
@@ -291,6 +297,11 @@ let first_pass_verdicts : (string * string * verdict * string) list =
     ("cfg-251", "stream-parser ownership verdict", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
     ("cfg-252", "path-uri ownership verdict", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
     ("cfg-253", "filename norm and dune sync re-scan", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
+    ("cfg-254", "projects trust_level error location wrapper", True_diff, "new: oracle wraps trust_level decode in 0:path:line:col / 1:serde-path chain (first_layer_config_error via trust context); occx merged decode renders single-cause bootstrap chain, message+path fixed");
+    ("cfg-255", "exec-path config error context", True_diff, "new: exec surfaces errors as Error loading config.toml: ... while features/bootstrap uses anyhow chain; loader returns one rendered string (bootstrap shape), per-command context is cli wiring");
+    ("cfg-256", "unsigned field expected/range (u16/u64/usize)", Consistent, "new+fixed: mcp_oauth_callback_port u16 range, provider retries u64, history max_bytes usize wording/range match oracle probes");
+    ("cfg-257", "datetime value in string field", Consistent, "new+fixed: toml Datetime deserializes into String fields upstream; opt_string accepts it");
+    ("cfg-258", "inline table trailing comma", Consistent, "new+fixed: oracle accepts {a=1,} (TOML 1.1); parser now accepts");
   ]
 
 let count v =

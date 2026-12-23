@@ -510,8 +510,12 @@ let precomputed_actual_r16 entry =
       else "mismatch"
   | "r16-ed448-order" ->
       let l_le =
+        (* L is 446 bits: 56 big-endian bytes, padded to the
+           57-byte little-endian S encoding width *)
+        let be = Ed448Variants.ed448_order_l_be in
         String.init 57 (fun i ->
-            Ed448Variants.ed448_order_l_be.[56 - i])
+            if i < String.length be then be.[String.length be - 1 - i]
+            else '\x00')
       in
       let l_minus_1 =
         let bytes = Bytes.of_string l_le in

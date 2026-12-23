@@ -27,7 +27,10 @@ let default_range =
 
 let range_of_toml_error (e : T.error) =
   let p = { line = e.line; column = e.column } in
-  { start = p; end_ = p }
+  {
+    start = p;
+    end_ = { line = e.line; column = e.column + max 0 (e.span_length - 1) };
+  }
 
 let config_error_of_toml ~path (e : T.error) =
   { path; range = range_of_toml_error e; message = e.message }
@@ -473,3 +476,104 @@ let ignored_config_warning fields =
              (Printf.sprintf "\n  ... and %d more ignored settings."
                 (List.length rest)));
       Some (Buffer.contents buf)
+
+(* ---------- anyhow error-chain rendering (cli contexts) ----------
+
+   Upstream surfaces config failures through anyhow: the CLI adds a
+   context ("failed to load bootstrap configuration" in
+   cli/src/cloud_config.rs config_builder, "failed to load
+   configuration" for the full build, "failed to resolve CODEX_HOME"
+   for find_codex_home) and anyhow's Debug rendering prints
+   "Error: <context>\n\nCaused by:\n" with a single cause indented
+   four spaces per line, or multiple causes numbered "    N: ..."
+   with continuation lines indented past the number.  The config
+   loader returns these fully rendered strings so every caller
+   (bin/main fatal, app-server) prints the upstream shape without
+   re-wrapping; do not add another "Error:" prefix. *)
+
+let indent_lines prefix text =
+  text |> String.split_on_char '\n'
+  |> List.map (fun line -> prefix ^ line)
+  |> String.concat "\n"
+
+let render_anyhow_chain ~context causes =
+  let body =
+    match causes with
+    | [ single ] -> indent_lines "    " single
+    | _ ->
+        causes
+        |> List.mapi (fun i cause ->
+               let label = Printf.sprintf "    %d: " i in
+               match String.split_on_char '\n' cause with
+               | [] -> label
+               | first :: rest ->
+                   (label ^ first)
+                   :: List.map
+                        (fun line ->
+                          String.make (String.length label) ' ' ^ line)
+                        rest
+                   |> String.concat "\n")
+        |> String.concat "\n"
+  in
+  Printf.sprintf "Error: %s\n\nCaused by:\n%s" context body
+
+(* toml::de::Error Display: "TOML parse error at line L, column C"
+   plus the source snippet and message, ending with a newline. *)
+let toml_parse_error_display contents (e : T.error) =
+  let lines = String.split_on_char '\n' contents in
+  let line_text =
+    match List.nth_opt lines (e.line - 1) with
+    | Some line ->
+        let n = String.length line in
+        if n > 0 && line.[n - 1] = '\r' then String.sub line 0 (n - 1)
+        else line
+    | None -> ""
+  in
+  let gutter = String.length (string_of_int e.line) in
+  Printf.sprintf
+    "TOML parse error at line %d, column %d\n%*s |\n%*d | %s\n%*s | %s%s\n%s\n"
+    e.line e.column gutter "" gutter e.line line_text gutter ""
+    (String.make (max 0 (e.column - 1)) ' ')
+    (String.make (max 1 e.span_length) '^')
+    e.message
+
+(* A TOML syntax failure in a config file: ConfigLoadError Display
+   ("path:line:column: message") with the toml error as its source,
+   under the bootstrap context. *)
+let render_bootstrap_toml_error ~path ~contents (e : T.error) =
+  render_anyhow_chain ~context:"failed to load bootstrap configuration"
+    [
+      Printf.sprintf "%s:%d:%d: %s" path e.line e.column e.message;
+      toml_parse_error_display contents e;
+    ]
+
+(* A typed decode failure: serde_path_to_error Display is
+   "<message>\nin `<dotted.path>`\n" (trailing newline included),
+   under the bootstrap context.  An empty path renders the message
+   alone. *)
+let render_bootstrap_decode_error ~path ~message =
+  let cause =
+    match path with
+    | [] -> message ^ "\n"
+    | _ ->
+        Printf.sprintf "%s\nin `%s`\n" message (String.concat "." path)
+  in
+  render_anyhow_chain ~context:"failed to load bootstrap configuration"
+    [ cause ]
+
+(* validate_client_config failures surface from the full config
+   build, not the bootstrap load. *)
+let render_load_configuration_error message =
+  render_anyhow_chain ~context:"failed to load configuration" [ message ]
+
+(* find_codex_home failures: arg0 first warns that PATH aliases
+   could not be created, then the CLI context wraps the error. *)
+let codex_home_alias_warning message =
+  Printf.sprintf
+    "WARNING: proceeding, even though we could not create PATH aliases: %s"
+    message
+
+let render_codex_home_error message =
+  codex_home_alias_warning message
+  ^ "\n"
+  ^ render_anyhow_chain ~context:"failed to resolve CODEX_HOME" [ message ]

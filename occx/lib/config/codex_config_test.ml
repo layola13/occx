@@ -5,6 +5,7 @@ module T = Codex_config.Codex_toml
 module Ty = Codex_config.Codex_config_toml_types
 module M = Codex_config.Codex_config_merge
 module L = Codex_config.Codex_config_loader
+module Diagnostics = Codex_config.Codex_config_diagnostics
 module S = Codex_config.Codex_config_schema
 module F = Codex_config.Codex_config_toml_field_tables
 module Surf = Codex_config.Codex_config_upstream_surface_inventory
@@ -2180,6 +2181,179 @@ code_mode = { enabled = true }
          in
          report.Interp.pr_mismatch = []
          && List.length report.Interp.pr_pending = 6));
+
+  (* ---- differential fix round: error shape + load validation ---- *)
+  check "toml error wordings and spans"
+    (let err src =
+       match T.parse src with
+       | Error e -> (e.message, e.line, e.column, e.span_length)
+       | Ok _ -> ("<ok>", 0, 0, 0)
+     in
+     err "model = [\n" = ("unclosed array, expected `]`", 1, 10, 1)
+     && err "= 1\n"
+        = ( "unquoted keys cannot be empty, expected letters, numbers, \
+             `-`, `_`",
+            1, 1, 1 )
+     && err "model=\"a\"\nmodel=\"b\"\n" = ("duplicate key", 2, 1, 5)
+     && err "[a]\n[a]\n" = ("duplicate key", 2, 2, 1)
+     && err "model = \"x\n"
+        = ("invalid basic string, expected `\"`", 1, 11, 1)
+     && err "model = {a=1\n"
+        = ("unclosed inline table, expected `}`", 1, 13, 1)
+     && err "model = 01\n"
+        = ("unexpected leading zero, expected nothing", 1, 9, 1)
+     && err "model = tru\n"
+        = ("invalid boolean, expected `true`", 1, 9, 3)
+     && (match T.parse "model={a=1,}\n" with Ok _ -> true | Error _ -> false));
+  check "bootstrap error chain rendering"
+    (Diagnostics.render_bootstrap_decode_error ~path:[ "model" ]
+       ~message:"invalid type: integer `123`, expected a string"
+     = "Error: failed to load bootstrap configuration\n\nCaused by:\n    \
+        invalid type: integer `123`, expected a string\n    in `model`\n    "
+     && (match T.parse "model = [\n" with
+         | Error e ->
+             Diagnostics.render_bootstrap_toml_error
+               ~path:"/home/config.toml" ~contents:"model = [\n" e
+             = "Error: failed to load bootstrap configuration\n\nCaused \
+                by:\n    0: /home/config.toml:1:10: unclosed array, \
+                expected `]`\n    1: TOML parse error at line 1, column \
+                10\n         |\n       1 | model = [\n         |          \
+                ^\n       unclosed array, expected `]`\n       "
+         | Ok _ -> false)
+     && Diagnostics.render_codex_home_error
+          "CODEX_HOME points to \"/nope\", but that path does not exist"
+        = "WARNING: proceeding, even though we could not create PATH \
+           aliases: CODEX_HOME points to \"/nope\", but that path does \
+           not exist\nError: failed to resolve CODEX_HOME\n\nCaused by:\n    \
+           CODEX_HOME points to \"/nope\", but that path does not exist");
+  check "typed decode validation and nested paths"
+    (let decode src =
+       match T.parse src with
+       | Ok v -> Ty.decode v
+       | Error e -> failwith e.message
+     in
+     (match decode "[features]\napps = \"yes\"\n" with
+      | Error e ->
+          e.path = [ "features" ]
+          && e.message
+             = "invalid type: string \"yes\", expected a boolean"
+      | Ok _ -> false)
+     && (match decode "[features]\ncode_mode = \"yes\"\n" with
+         | Error e ->
+             e.path = [ "features"; "code_mode" ]
+             && e.message
+                = "data did not match any variant of untagged enum \
+                   FeatureToml"
+         | Ok _ -> false)
+     && (match
+           decode
+             "[model_providers.custom]\nwire_api = \"bogus\"\n"
+         with
+         | Error e ->
+             e.path = [ "model_providers"; "custom"; "wire_api" ]
+             && e.message
+                = "unknown variant `bogus`, expected `responses`"
+         | Ok _ -> false)
+     && (match decode "[mcp_servers.x]\ncommand = 123\n" with
+         | Error e ->
+             e.path = [ "mcp_servers"; "x"; "command" ]
+             && e.message
+                = "invalid type: integer `123`, expected a string"
+         | Ok _ -> false)
+     && (match decode "model = 123\n" with
+         | Error e ->
+             e.message
+             = "invalid type: integer `123`, expected a string"
+         | Ok _ -> false)
+     && (match decode "mcp_oauth_callback_port = 70000\n" with
+         | Error e ->
+             e.message = "invalid value: integer `70000`, expected u16"
+         | Ok _ -> false));
+  check "loader derives project trust from user config"
+    (let base =
+       Filename.concat (Filename.get_temp_dir_name ())
+         (Printf.sprintf "occx-config-trust-%d" (Unix.getpid ()))
+     in
+     let home = Filename.concat base "home" in
+     let work = Filename.concat base "work" in
+     let mkdir_p dir =
+       let rec go d =
+         if d <> "/" && d <> "." && not (Sys.file_exists d) then begin
+           go (Filename.dirname d);
+           Unix.mkdir d 0o755
+         end
+       in
+       go dir
+     in
+     mkdir_p home;
+     mkdir_p (Filename.concat work ".codex");
+     let write path contents =
+       let oc = open_out_bin path in
+       output_string oc contents;
+       close_out oc
+     in
+     write
+       (Filename.concat (Filename.concat work ".codex") "config.toml")
+       "unknown_project_field = 1\n";
+     let load_with trust =
+       write (Filename.concat home "config.toml")
+         (Printf.sprintf "[projects.\"%s\"]\ntrust_level = \"%s\"\n" work
+            trust);
+       L.load
+         {
+           (L.default_options ~codex_home:home) with
+           cwd = Some work;
+           system_config_path = Filename.concat base "no-system.toml";
+           system_requirements_path =
+             Filename.concat base "no-requirements.toml";
+           legacy_managed_config_path =
+             Filename.concat base "no-managed.toml";
+         }
+     in
+     (match load_with "trusted" with
+      | Ok result ->
+          result.project_trust = Some Ty.Trusted
+          && List.exists
+               (fun w ->
+                 let needle = "unknown_project_field" in
+                 let rec contains i =
+                   i + String.length needle <= String.length w
+                   && (String.sub w i (String.length needle) = needle
+                       || contains (i + 1))
+                 in
+                 contains 0)
+               result.warnings
+      | Error _ -> false)
+     && (match load_with "untrusted" with
+         | Ok result ->
+             result.project_trust = Some Ty.Untrusted
+             && result.warnings = []
+             && T.get "unknown_project_field" result.effective = None
+         | Error _ -> false));
+  check "features and mcp write-back entry points"
+    (let home =
+       Filename.concat (Filename.get_temp_dir_name ())
+         (Printf.sprintf "occx-config-writeback-%d" (Unix.getpid ()))
+     in
+     (try Unix.mkdir home 0o755 with Unix.Unix_error _ -> ());
+     let config = Filename.concat home "config.toml" in
+     (try Sys.remove config with Sys_error _ -> ());
+     Edit.set_feature_enabled ~codex_home:home ~key:"apps" ~enabled:true
+     = Ok "Enabled feature `apps` in config.toml."
+     && (let ic = open_in_bin config in
+         let contents = really_input_string ic (in_channel_length ic) in
+         close_in ic;
+         contents = "[features]\napps = true\n")
+     && Edit.set_feature_enabled ~codex_home:home
+          ~key:"no_such_feature_xyz" ~enabled:true
+        = Error "Error: Unknown feature flag: no_such_feature_xyz"
+     && Edit.add_mcp_server ~codex_home:home ~name:"fs"
+          ~command:"npx" ~args:[ "-y"; "server" ]
+        = Ok "Added global MCP server 'fs'."
+     && Edit.remove_mcp_server ~codex_home:home ~name:"fs"
+        = Ok "Removed global MCP server 'fs'."
+     && Edit.remove_mcp_server ~codex_home:home ~name:"fs"
+        = Ok "No MCP server named 'fs' found.");
 
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1
