@@ -443,6 +443,62 @@ let () =
             check "danger unwrapped runs"
               (r.exit_code = 0 && Codex_bwrap.contains r.stdout "danger-ok")
         | Error e -> check ("danger: " ^ e) false));
+
+  (* --- round 5 edges: pure semantics, no bwrap/network run --- *)
+  let module Ed = Codex_sandbox_edges in
+  let module Mp = Codex_mount_planner in
+  check "seccomp aarch64 socket nr"
+    (Ed.aarch64_syscall_number "socket" = Some 198);
+  check "seccomp arch mismatch errno"
+    (Ed.simulate_filter ~arch:Ed.Arch_x86_64 ~call_arch:0l
+       (Ed.expand_for_arch Ed.Arch_x86_64
+          (Codex_seccomp.rules_for_mode Codex_seccomp.Restricted))
+       ~nr:41 ~args:[ 1L ]
+     = Ed.Seccomp_errno 1);
+  check "seccomp dword truncation keeps AF_UNIX"
+    (Ed.simulate_filter ~arch:Ed.Arch_x86_64
+       ~call_arch:0xC000_003El
+       (Ed.expand_for_arch Ed.Arch_x86_64
+          (Codex_seccomp.rules_for_mode Codex_seccomp.Restricted))
+       ~nr:41 ~args:[ Int64.logor 0x1_0000_0000L 1L ]
+     = Ed.Seccomp_allow);
+  check "non-public CGNAT + NAT64"
+    (Ed.is_non_public_ip (Ed.Ipv4 (100, 64, 0, 1))
+     && Ed.is_non_public_ip
+          (Ed.Ipv6 [ 0x64; 0xFF9B; 0; 0; 0; 0; 0xA9FE; 0xA9FE ])
+     && not (Ed.is_non_public_ip (Ed.Ipv4 (8, 8, 8, 8))));
+  check "numeric host octal loopback"
+    (Ed.numeric_host_address "0177.0.0.1"
+     = Some (Ed.Ipv4 (127, 0, 0, 1)));
+  check "domain pattern constraint algebra"
+    (Ed.domain_pattern_allows
+       (Ed.parse_domain_pattern_for_constraints "**.example.com")
+       (Ed.parse_domain_pattern_for_constraints "*.example.com")
+     && not
+          (Ed.domain_pattern_allows
+             (Ed.parse_domain_pattern_for_constraints "*.example.com")
+             (Ed.parse_domain_pattern_for_constraints "example.com")));
+  check "dangerous precision table"
+    (List.for_all
+       (fun (cmd, expected) ->
+         Codex_dangerous_command.dangerous_command_match_for_platform
+           cmd Codex_dangerous_command.Posix
+         = expected)
+       Ed.dangerous_precision_cases);
+  check "mount planner path algebra"
+    (Mp.starts_with "/a/b/c" "/a/b"
+     && not (Mp.starts_with "/a/bc" "/a/b")
+     && Mp.strip_prefix "/a/b/c" "/a/b" = Some "c"
+     && Mp.path_depth "/a/b" = 3);
+  check "fd mount marker reuse rejected"
+    (match
+       Ed.verify_fd_mount_markers [ "3:/tmp"; "3:/tmp" ]
+         ~identity_of_fd:(fun _ -> Some (1, 2))
+         ~identity_of_dest:(fun _ -> Some (1, 2))
+     with
+     | Error (_, msg) ->
+         Codex_bwrap.contains msg "reuses descriptor 3"
+     | Ok () -> false);
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

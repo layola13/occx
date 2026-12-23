@@ -518,3 +518,75 @@ bin/main dispatch + helper_program wiring (integrator), listener
 task/PTY/RPC host execution for the decision surfaces above,
 tree-sitter grammar binding, seatbelt/windows/MXC session spawn
 on platform (P2 OCCX-057/058), reviewer inference (core/provider).
+
+## Round 5 (2026-12-23, transcription only, 12h hard rule)
+No network/login/dialogue testing, no debugging, no bwrap real-run;
+minimum compile sanity only (`dune build -j 2
+occx/lib/sandbox/codex_sandbox.cma` + selftest exe compile, pass;
+selftest not run). Net +3,187 lines .ml in this directory (2 new
+modules + selftest checks); STUB mentions in sandbox .ml remain 0.
+
+- codex_mount_planner.ml (new): create_filesystem_plan ordering
+  core with injected probe (no host fs access in the planner;
+  host_probe supplied) — physical denials via resolve_denied_path/
+  protected_link_paths (symlink chain Entry protection, cycle,
+  40-link cap, missing-suffix retention, parent-traversal fatal,
+  trailing-slash directory requirement), writable roots grouped
+  by canonical mount root (aliases share one bind, BTree order),
+  restricted-read bootstrap (missing skip, platform defaults,
+  explicit "/" collapse, symlink-alias grant retention, alias
+  denial copies, deny-covered/protected-metadata/replaced skips,
+  overlay /dev/null reservation, finish_reads hidden-group drop),
+  unreadable-ancestor masks before writable binds, per-root
+  parent --dir recreation under masking ancestors, root-bind
+  dev/shm recreate, ancestor pin binds, read-only carveouts
+  (plan_read_only_mount first-missing synthesis, parents/
+  missing_parents, nested-root deferral, writable-symlink fatal,
+  transient empty metadata, source-moved/changed fatals),
+  registry protection before deny masks, covered-deny skip with
+  traversal exception, rootless masks, WSLg/WSL-interop/proc
+  tail (fresh-proc deny fatal), synthetic-root remount-ro seals;
+  plus ProcAccess::mask, SyntheticMountTarget identity/kind
+  match, mask_denial synthesis (EmptyFile vs EmptyDirectory,
+  peer adoption, live-bind exemption), append_existing_unreadable
+  mode 0 vs 0o111 + parent dirs before seal, finish_bind daemon
+  masks, validate_mount_source UTF-8/reopening, allows_reopening
+  (deepest rule, Read<Write<Deny), check_restriction_case
+  kernel-compare decision + hard-link exception, verify_pin
+  decision, read_destination link resolution (41-expansion ELOOP,
+  /dev/ptmx), expand_globs assembly (8192 cap, canonical target
+  addition, split_glob_pattern root refusal, override spelling).
+  Representation note: pinned binds carry canonical source path +
+  probe identity; fd registry/lifetime stays in
+  Codex_synthetic_registry/Codex_sandbox_longtail (no ococ mount
+  planner exists to reuse).
+- codex_sandbox_edges.ml (new): seccomp architecture differences
+  (aarch64 syscall table + AUDIT_ARCH, no x32 there, unsupported
+  arch wording, BTreeMap insert-replace/sorted rule map, filter
+  decision simulation incl. arch-mismatch EPERM and Dword
+  truncation, mode unconditional-deny invariants); network
+  domain-allow semantics (is_non_public_ip v4 CIDR fallbacks +
+  v6/NAT64/v4-mapped canonicalization, is_private_network_ip,
+  numeric_host_address WHATWG shortened/integer/octal/hex forms,
+  loopback/local-literal/NO_PROXY bypass spellings, DomainPattern
+  **./*./exact constraint algebra, DialPolicy for_target root-dot
+  + SOCKS5 literal matching, non-public target gate + attempts
+  BLOCKED/DIALED audit decision); execpolicy
+  preserves_managed_requirements + can_weaken_fallback (overlap
+  spellings, folded-coverage rule), shlex split byte-exact
+  variant; dangerous-command precision table (forced-rm
+  spellings, wrapper-depth boundary, rm force boundaries);
+  platform spawn argv0/fd protocol (linux_pid_namespace parse,
+  fd_mount FD:DEST claim-once/identity verification wording,
+  exec_util panic wording, inner_exe pin_if_visible decision +
+  argv splice); seatbelt daemon protection policy + scratch
+  roots and windows MXC report/metric registration (P2).
+- codex_sandbox_selftest.ml: pure round-5 checks appended
+  (compile-checked only this round).
+
+Remaining registered wiring (not sandbox transcription):
+bin/main dispatch + helper_program wiring (integrator), fd
+registry binding for planner pinned binds (synthetic registry),
+listener task/PTY/RPC host execution, tree-sitter grammar
+binding, seatbelt/windows/MXC session spawn on platform (P2
+OCCX-057/058), reviewer inference (core/provider).
