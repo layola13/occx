@@ -1482,11 +1482,14 @@ let ll_code_of_length length =
     let code = go 0 in
     Ok (code, length - ll_base.(code), ll_extra_bits.(code))
 
-(* Predefined literal-length distribution, accuracy log 6. The
-   predefined match-length and offset distributions are not
-   transcribed in this round (see COVERAGE.md long tail); tables
-   for those modes must come from an FSE description, RLE, repeat,
-   or a dictionary. *)
+(* Predefined distributions (RFC 8878 section 4.2.1, the tables
+   libzstd names LL_defaultNorm / ML_defaultNorm / OF_defaultNorm
+   with their default norm logs). A predefined table is used when
+   the sequences header selects Mode_predefined for that symbol
+   kind; it consumes no bytes in the block. Counts are normalized
+   counts in the FSE sense: -1 is a low-probability symbol taking
+   one cell at the high end of the table, and the cell total is
+   exactly 1 lsl accuracy_log. *)
 let ll_predefined_accuracy_log = 6
 
 let ll_predefined_counts =
@@ -1497,6 +1500,38 @@ let ll_predefined_counts =
 
 let ll_predefined_table () =
   fse_build_decode_table ll_predefined_accuracy_log ll_predefined_counts
+
+(* Match-length predefined distribution, accuracy log 6, codes
+   0..52: the short-match codes carry the mass (code 1, the
+   minimum match, is the single most probable), codes 9..45 take
+   one cell each, and the longest-match codes 46..52 are the
+   low-probability -1 tail. *)
+let ml_predefined_accuracy_log = 6
+
+let ml_predefined_counts =
+  [|
+    1; 4; 3; 2; 2; 2; 2; 2; 2; 1; 1; 1; 1; 1; 1; 1; 1; 1; 1; 1; 1; 1; 1;
+    1; 1; 1; 1; 1; 1; 1; 1; 1; 1; 1; 1; 1; 1; 1; 1; 1; 1; 1; 1; 1; 1; 1;
+    -1; -1; -1; -1; -1; -1; -1;
+  |]
+
+let ml_predefined_table () =
+  fse_build_decode_table ml_predefined_accuracy_log ml_predefined_counts
+
+(* Offset predefined distribution, accuracy log 5, codes 0..11:
+   the repeat-offset codes 0..2 and the small literal offsets
+   3..5 take one cell each, code 6 is the mode, and codes 7..11
+   take four cells each. Offset codes above 11 have no cell in
+   the predefined table, so a block whose sequences need them
+   must carry an FSE-described, RLE, repeat, or dictionary offset
+   table instead (the encoder's mode choice, not a decode error:
+   Mode_predefined simply never yields a code above 11). *)
+let of_predefined_accuracy_log = 5
+
+let of_predefined_counts = [| 1; 1; 1; 1; 1; 1; 6; 4; 4; 4; 4; 4 |]
+
+let of_predefined_table () =
+  fse_build_decode_table of_predefined_accuracy_log of_predefined_counts
 
 (* One sequence table as resolved from its mode. *)
 type sequence_table =
@@ -1513,7 +1548,7 @@ type sequences_tables = {
 let sequences_parse_tables ?previous_ll ?previous_of ?previous_ml header data
     offset =
   let pos = ref (offset + header.sh_header_bytes) in
-  let resolve mode previous max_accuracy_log max_symbol =
+  let resolve mode previous predefined max_accuracy_log max_symbol =
     match mode with
     | Mode_rle ->
         if !pos >= String.length data then Error err_src_size
@@ -1539,30 +1574,28 @@ let sequences_parse_tables ?previous_ll ?previous_of ?previous_ml header data
         match previous with
         | Some table -> Ok table
         | None -> Error err_corruption)
-    | Mode_predefined -> Error err_parameter
-  in
-  (* literal-length predefined is the one distribution transcribed *)
-  let ll_result =
-    match header.sh_ll_mode with
     | Mode_predefined -> (
-        match ll_predefined_table () with
+        (* Predefined tables consume no bytes in the block. *)
+        match predefined () with
         | Ok table -> Ok (Seq_table_fse table)
         | Error e -> Error e)
-    | mode ->
-        resolve mode previous_ll fse_max_accuracy_log ll_max_code
+  in
+  let ll_result =
+    resolve header.sh_ll_mode previous_ll ll_predefined_table
+      fse_max_accuracy_log ll_max_code
   in
   match ll_result with
   | Error e -> Error e
   | Ok st_ll -> (
       match
-        resolve header.sh_of_mode previous_of
+        resolve header.sh_of_mode previous_of of_predefined_table
           fse_offset_max_accuracy_log of_max_code
       with
       | Error e -> Error e
       | Ok st_of -> (
           match
-            resolve header.sh_ml_mode previous_ml fse_max_accuracy_log
-              ml_max_code
+            resolve header.sh_ml_mode previous_ml ml_predefined_table
+              fse_max_accuracy_log ml_max_code
           with
           | Error e -> Error e
           | Ok st_ml ->

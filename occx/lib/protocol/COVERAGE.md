@@ -926,3 +926,109 @@ Remaining long tail (honest list):
   Op CodexResult string wording.
 None verified beyond compile sanity (hard rule until
 2026-12-24 07:36 CST).
+
+## Round 7 (T2 protocol, 2026-12-23; transcription only, hard rule)
+
+Protocol library 37,931 -> 40,588 lines .ml (+2,657: new
+codex_archive_codec.ml 2,624 + zstd predefined distributions net
++33; dune module list +1). `dune build -j 2 occx/lib/protocol` OK
+incl. selfcheck executable (compile sanity only; not run, no
+network, no debugging). STUB markers in new module: 0. Only
+occx/lib/protocol/ touched; no commit/push.
+
+Task areas cleared:
+- [x] tar/gzip codec semantics for the upstream archive call
+  sites (feedback/src/rollout_archive.rs + archive.rs BudgetWriter
+  + upload.rs envelope gzip, plugin-materialization/src/
+  plugin_bundle_archive.rs pack/unpack; workspace pins tar =0.4.45
+  default-features=false, flate2 1.1.8) -> codex_archive_codec:
+  DEFLATE decode (stored/fixed/dynamic blocks, canonical Huffman
+  with zlib oversubscribed/incomplete rules incl. single-code and
+  empty-distance acceptance, code-length RLE 16/17/18, length/
+  distance base+extra tables, invalid block type / stored NLEN /
+  repeat / distance-too-far / symbol 286-287 / distance 30-31
+  classification, output budget, preset window) and encode
+  (flate2 level mapping none/fast/default/best = 0/1/6/9, zlib
+  level config good/lazy/nice/chain, hash-chain LZ77 with lazy
+  evaluation, package-merge length-limited Huffman, code-length
+  RLE, stored/fixed/dynamic chosen by exact bit cost); gzip
+  member header parse (FTEXT/FEXTRA/FNAME/FCOMMENT/FHCRC,
+  reserved-flag and method rejection, header CRC16) and encode
+  (flate2 default header mtime 0 / OS 255 / XFL by level),
+  CRC32/ISIZE trailer verification, single-member GzDecoder vs
+  MultiGzDecoder concatenation vs trailing-data rejection,
+  encode-if-smaller envelope rule + magic sniff; zlib wrapper
+  (FCHECK, CINFO, FDICT/Adler-32 dictionary check, trailer);
+  tar header layout ustar/GNU/V7 (all fields, magic/version,
+  prefix split, GNU atime/ctime/sparse[4]/isextended/realsize),
+  octal and GNU base-256 numeric fields both directions,
+  checksum write (6 digits NUL space) and unsigned+signed verify,
+  entry-type table and tar-crate is_file/is_dir/is_symlink/
+  is_hard_link predicates, Header::new_gnu/new_ustar defaults,
+  Builder append_data/append_dir/finish (GNU 'L'/'K' longname/
+  longlink "././@LongLink" entries, ustar prefix split errors,
+  two-zero-block finish, no 20-block record padding), reader
+  folding longname/longlink and pax 'x'/'g' (record length
+  grammar, path/linkpath/size overrides, unknown keys kept),
+  sparse expansion (oldgnu map + extended sparse header blocks,
+  pax GNU.sparse.major=1 text map and real_size), truncated/
+  bad-checksum classification; upstream semantics as pure
+  functions (BudgetWriter FileTooLarge-before-write,
+  SizeLimitedBuffer ArchiveTooLarge wording, append_rollout
+  filename sanitisation + custom-rollout-<index>.jsonl renaming +
+  mode 0o600/mtime 0/GNU Regular header, rollouts.tar.gz at
+  Compression::default behind the budget with the
+  "compressed rollout archive exceeds the size limit" message,
+  envelope framing byte arithmetic, checked_tar_output_path
+  escape/empty/Windows-colon rejection, plugin unpack plan
+  dir/file/link/unsupported classification with total extracted
+  budget and verbatim PluginBundleUnpackError wording, tar.gz
+  pack/unpack helpers).
+- [x] zstd ML/OF predefined FSE distributions (round-6 long
+  tail): match-length accuracy log 6 counts for codes 0..52
+  (1,4,3,2x6,1x37,-1x7) and offset accuracy log 5 counts for
+  codes 0..11 (1x6,6,4x5) transcribed beside the literal-length
+  table in codex_zstd_entropy; sequences_parse_tables now
+  resolves Mode_predefined for all three symbol kinds in
+  LL/OF/ML order consuming no block bytes (was: LL only, ML/OF
+  explicit err_parameter).
+
+Reuse (iron rule): ococ has no tar reader/writer and no inflate;
+its only gzip code is the stored-block stream in
+lib/http_server.ml, whose CRC32 table/update (0xedb88320
+reflected) and Adler-32 loop are carried into codex_archive_codec
+in the same shape. Everything with codex semantics (entry
+classification, filename rules, budgets, error wording) is
+re-transcribed from the upstream call sites; no dune dependency
+on the ococ library. Module header notes upstream paths.
+
+Remaining long tail (honest list):
+- Encoder byte-identity vs miniz_oxide/libzstd is not claimed:
+  LZ77 search, block splitting (single compressed block per
+  deflate_encode call; no streaming flush API beyond the stored
+  sync-flush shape ococ already had), and Huffman length limiting
+  produce spec-valid streams at the same level mapping.
+- tar: xattrs/ACL entry types ('A'/'a' Solaris, SCHILY.xattr pax
+  keys) are parsed as other/pax records but not applied on
+  unpack; hard-link/symlink creation, mode/mtime/ownership
+  application, and filesystem unpack itself stay with the
+  caller's extraction layer (plan only, matching
+  plugin_bundle_archive's checked-path + classification split);
+  pax GNU.sparse 0.0/0.1 offset/numbytes key-pair maps are not
+  folded (major=1 and oldgnu maps are); append_path filesystem
+  metadata collection (uid/gid/uname from stat) is caller-side.
+- gzip: FHCRC is verified on decode but not emitted on encode
+  (flate2's GzEncoder never emits it); FEXTRA subfield parsing
+  beyond the raw bytes is left to callers.
+- zstd: sequence FSE bitstream initial-state/extra-bit reading
+  order and full compressed-block decode wiring remain with the
+  CLI child (unchanged from round 6); match-length code
+  base/extra-bits table still not transcribed (sequence execution
+  takes decoded triples).
+- Prior long tail unchanged: permissions Windows/glob +
+  enforcement projection, compression true async concurrency,
+  IDNA UTS46 tables, Retry-After RFC850/asctime, redact Unicode
+  word table, SQLite execution_time/quick-check interrupt,
+  Op CodexResult string wording.
+None verified beyond compile sanity (hard rule until
+2026-12-24 07:36 CST).

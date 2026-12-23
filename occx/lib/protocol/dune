@@ -20,7 +20,8 @@
   codex_protocol_extra
   codex_protocol_semantics
   codex_zstd_entropy
-  codex_rollout_typed))
+  codex_rollout_typed
+  codex_archive_codec))
 
 (executable
  (name codex_protocol_selfcheck)
