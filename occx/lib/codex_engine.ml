@@ -503,3 +503,26 @@ type text8_stage =
 let text8_pipeline =
   [ Lr_step; Node_types_project; Bidi_paragraph_resolve;
     Bidi_visual_reorder; Emoji_rgi_scan; Width_fallback ]
+
+(* ---- Round 10 pipeline wiring order (integrator) ---- *)
+(* Body-stage reachability: each track's round-10 body module is
+   consumed behind its injected-effect boundary in upstream order:
+   config transport/schema body -> protocol precomputed/record
+   codec/pydantic wording -> cli live primitives -> provider
+   longtail/compress/ct -> tools host wiring -> sandbox platform
+   exec -> tui url/frame/emoji/bidi conventions -> appserver exec
+   body.  No execution this round (hard rule). *)
+type body10_stage =
+  | Config_body
+  | Protocol_payload_codec
+  | Cli_live_primitives
+  | Provider_longtail
+  | Tools_host_wiring
+  | Sandbox_platform_exec
+  | Tui_surface_conventions
+  | Appserver_exec_body
+
+let body10_pipeline =
+  [ Config_body; Protocol_payload_codec; Cli_live_primitives;
+    Provider_longtail; Tools_host_wiring; Sandbox_platform_exec;
+    Tui_surface_conventions; Appserver_exec_body ]
