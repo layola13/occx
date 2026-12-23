@@ -18,7 +18,11 @@
   codex_tool_surface_ext
   codex_unified_exec_ext
   codex_handler_ext
-  codex_request_user_input)
+  codex_request_user_input
+  codex_request_permissions
+  codex_mcp_dispatch
+  codex_multi_agent_handlers
+  codex_code_mode_runtime)
  (libraries unix)
  (foreign_stubs
   (language c)

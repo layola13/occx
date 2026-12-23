@@ -1,5 +1,68 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Session-wiring round 3 (2026-12-23, transcription only):
+cross-line session wiring, tools side. Four new modules,
+library 14,944 -> 20,227 lines .ml (+5,283), STUB markers
+stay 0, `dune build -j 2 occx/lib/tools` OK. No tests
+run/written (hard rule).
+- codex_request_permissions.ml: full semantics — wire types
+  (profile/entry/special-path codecs, deny_unknown_fields,
+  environmentId alias), PreparedPermissionRequest::parse
+  (legacy read/write fold, literal path resolution against
+  cwd/home, normalize with context incl. glob-deny rule and
+  convention check), policy transforms at profile level
+  (normalize/merge/intersect/materialize, glob depth merge,
+  deny retention), approval-action, hook-input rewrite,
+  environments_for_input, session round-trip (unknown env /
+  Never / granular short-circuit to empty turn response,
+  guardian decision mapping incl. stage-1 hybrid
+  Once/Always/Reject from ococ lib/permission.ml, pending
+  registry bind-once + cancelled-take filter, answer
+  intersect + strict_auto_review/session rejection, grant
+  recording turn vs session + MCP dirty mark).
+- codex_mcp_dispatch.ml: MCP execution dispatch —
+  McpHandlerDefinition matching, parallel gate (server
+  opt-in or read-only hint), hook name/payloads, search
+  info/text, environments, handle_call order (prepare
+  binding, approval policy error, started event, approval
+  decision mapping incl. abort wording, admission denial,
+  transport error shaping, skip/completed events,
+  encrypted-call binding checks, RespondToModel ->
+  AbortedToolOutput), CallToolResult conversion
+  (PreferStructured/PreserveBoth, json-fallback dedup,
+  content block projection, wall-time header, resource_link
+  retention), resource tools (server resolution, list/read
+  arg normalization + validation, payload shapes, origin
+  call gate), dynamic tools (response shaping, cancelled
+  wording). Transport/elicitation/guardian = host injection.
+- codex_multi_agent_handlers.ml: default feature is v1
+  (multi_agent=true, multi_agent_v2=false at baseline) —
+  spawn/send_input/resume/wait/close handlers full order
+  (arg validation, collab input, depth gate, prepare,
+  started/completed CollabAgentToolCall items, status
+  mapping, wait authorization + timeout clamp + result map,
+  close owner/unloaded rules), AgentStatus codec, is_final,
+  render_input_preview; v2 message/wait/list/interrupt
+  dispatch transcribed behind the same host (mailbox wait,
+  clamp wording, plaintext vs encrypted message source).
+  AgentControl = host injection.
+- codex_code_mode_runtime.ml: exec/wait handlers, cell
+  semantics — parse_exec_source pragma, tool definitions
+  collect/sort/dedup, namespace-instruction sharing,
+  build_request, CodeModeService (availability warning
+  once, default yield insertion, shutdown, interrupt active
+  cells), dispatch broker gates (ready/yielded/collected/
+  close, admission outcomes), nested dispatch (payload
+  building, exec cannot invoke itself, write_stdin abort,
+  MCP dedup), runtime response handling (status wording,
+  script-error append in client truncation), JS runtime
+  surface transcribed (helper catalog, store/load,
+  session/delegate trait shapes, provider capability
+  errors) — JS engine not run (host injection).
+- codex_request_user_input.ml: exposure gating remainder
+  (available_modes, spec_plan async/send-message exposure
+  plan incl. legacy send_user_message_async catalog name).
+
 Precision/channel round (2026-12-23, transcription only):
 STUB markers in `*.ml` 1 -> 0. New module
 codex_request_user_input.ml (protocol wire types incl.
@@ -81,8 +144,9 @@ codex_tool_search.ml, codex_code_mode_tools.ml:
   SIGTERM/grace/SIGKILL termination, 64-process prune (protect
   8 recent, exited LRU first), stdin-approval review requirement
   + reason wording (round-trip = session).
-- request_permissions — spec + argument preparation done;
-  approval round-trip = session (surface).
+- request_permissions — done tools-side incl. approval
+  round-trip semantics (codex_request_permissions.ml);
+  guardian/host transport = injection.
 - apply_patch_spec, apply_patch — done (parser/streaming/apply/
   summary, AppliedPatchDelta exactness incl. failed-move
   committed destination, unreadable/symlink inexactness,
@@ -102,7 +166,8 @@ codex_tool_search.ml, codex_code_mode_tools.ml:
   current_time, sleep, environment_info, get_additional_context
   (rendering done; session state surface).
 - mcp_resource_spec + mcp_resource/{list,list_templates,read}
-  specs done; execution = MCP transport surface.
+  specs + execution dispatch done (codex_mcp_dispatch.ml);
+  transport = host injection.
 - list_available_plugins_to_install{,_spec},
   request_plugin_install_spec — done.
 - multi_agents_spec (v1+v2) incl. spawn_agent_models_description
@@ -115,9 +180,11 @@ codex_tool_search.ml, codex_code_mode_tools.ml:
   oversized-description fallback), list_agent_models.rs (spec)
   — done in codex_handler_ext.ml; elicitation/readiness/model
   listing transports = session line.
-- dynamic.rs, extension_tools.rs — definition surface done
-  (codex_mcp_tools parse_dynamic_tool); dispatch surface.
-- mcp.rs — naming/hook-name/spec done; call execution surface.
+- dynamic.rs — definition + dispatch done
+  (codex_mcp_dispatch.ml); extension_tools.rs definition
+  surface done, adapter = extension line.
+- mcp.rs — naming/hook-name/spec + call execution dispatch
+  done (codex_mcp_dispatch.ml); transport = host injection.
 - handlers/mod.rs — surface/other (session line).
 - test_sync_spec — done (codex_code_mode_tools.ml).
 
@@ -143,8 +210,9 @@ codex_tool_search.ml, codex_code_mode_tools.ml:
 - code_mode/{execute_spec,wait_spec} — done;
   code_mode/{output,response_adapter,telemetry} — done
   (codex_tool_surface_ext.ml); code_mode/{mod,delegate,
-  execute_handler,wait_handler,tool_definitions} —
-  surface/other (JS runtime line).
+  execute_handler,wait_handler,tool_definitions} — done
+  tools-side (codex_code_mode_runtime.ml); JS engine/host
+  process = host injection, not run here.
 - approvals.rs, network_approval.rs, sandboxing.rs,
   orchestrator.rs, parallel.rs, events.rs,
   executed_tool_calls{,.rs}, tool_dispatch_trace.rs,
@@ -200,13 +268,15 @@ Registered long tail, by owner:
 2. apply_patch sandbox FS + follow_symlinks=false (T6/exec-server);
    image decode/resize pixels (utils/image, history line) —
    decision logic and dimensions transcribed.
-3. Session-wired execution: request_permissions approval,
-   request_user_input host transport (TUI/app-server emit +
-   answer submission; channel logic done here), MCP
-   call/resource execution, multi-agent handlers, goals
-   persistence (OCCX-032), code-mode JS runtime +
-   delegate/tool_definitions, exec-server RPC server/client
-   (OCCX-040), parallel-call scheduling, spec_plan full
-   planning, events/executed_tool_calls/tool_dispatch_trace/
-   runtimes (session orchestration), approvals/
-   network_approval/sandboxing/orchestrator (T6).
+3. Host-side transports behind the injection points:
+   guardian review + elicitation transport, MCP rmcp
+   client/server processes, AgentControl thread runtime,
+   code-mode JS engine/host process, goals persistence
+   (OCCX-032), exec-server RPC server/client (OCCX-040),
+   parallel-call scheduling, spec_plan full planning,
+   events/executed_tool_calls/tool_dispatch_trace/runtimes
+   (session orchestration), approvals/network_approval/
+   sandboxing/orchestrator policy objects (T6; profile-level
+   transforms transcribed in codex_request_permissions.ml,
+   resolve_access is the tools-side approximation of the
+   sandbox policy resolver).

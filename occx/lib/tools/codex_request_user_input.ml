@@ -1087,3 +1087,76 @@ let send_message_runtime namespace messages ~emit_started ~emit_completed
           | Ok output -> Ok output
           | Error err -> Error (Registry.function_call_error_to_string err));
     }
+
+(* ---- exposure gating (spec_plan.rs + tools/tool_config.rs) ----
+   request_user_input_available_modes: TUI-visible modes that
+   allow the tool, plus Default when the
+   default_mode_request_user_input feature is on (default
+   off). The async tools are model-only unless deferrable /
+   code-mode async messaging applies. *)
+
+let available_modes ~default_mode_request_user_input_feature =
+  let modes = [ Extra.Plan_mode ] in
+  if default_mode_request_user_input_feature then
+    modes @ [ Extra.Default_mode ]
+  else modes
+
+type exposure_plan = {
+  blocking_exposure : Registry.tool_exposure option;
+  async_exposure : Registry.tool_exposure option;
+  send_message_exposure : Registry.tool_exposure option;
+  namespace : async_namespace;
+}
+
+let plan_exposure ~experimental_request_user_input_enabled
+    ~root_capabilities_restricted ~deferred_message_user_tools
+    ~defer_async_user_messaging_feature ~can_defer_tools
+    ~experimental_supported_tools ~send_message_to_user_async_feature
+    ~subagent_async_messages_enabled ~has_parent_thread
+    ~async_messages_in_code_mode ~discoverable_exposure =
+  let namespace =
+    if deferred_message_user_tools then Message_user else Functions
+  in
+  let can_defer_user_messages =
+    deferred_message_user_tools && defer_async_user_messaging_feature
+    && can_defer_tools
+  in
+  let model_only_message_exposure =
+    if can_defer_user_messages then Registry.Deferred_model_only
+    else Registry.Direct_model_only
+  in
+  let blocking_exposure =
+    if experimental_request_user_input_enabled then
+      Some discoverable_exposure
+    else None
+  in
+  let async_exposure =
+    if
+      experimental_request_user_input_enabled
+      && not root_capabilities_restricted
+      && List.exists
+           (fun tool ->
+             tool = "request_user_input_async"
+             || tool = "send_user_message_async")
+           experimental_supported_tools
+    then Some model_only_message_exposure
+    else None
+  in
+  let root_messages =
+    (not root_capabilities_restricted)
+    && (send_message_to_user_async_feature
+        || List.mem "send_message_to_user_async" experimental_supported_tools)
+  in
+  let subagent_messages =
+    subagent_async_messages_enabled && has_parent_thread
+  in
+  let send_message_exposure =
+    if root_messages || subagent_messages then
+      Some
+        (match (can_defer_user_messages, async_messages_in_code_mode) with
+         | true, true -> Registry.Deferred
+         | false, true -> Registry.Direct
+         | _, false -> model_only_message_exposure)
+    else None
+  in
+  { blocking_exposure; async_exposure; send_message_exposure; namespace }
