@@ -1424,6 +1424,22 @@ let running_script_jobs state =
   if (match session.Session.parentID with Some p -> p <> "" | None -> false) then []
   else Codemode_exec.running_listed_jobs session.Session.id
 
+(* Background work that must stay visibly alive after the turn
+   ends (footer pill spinner, background part spinner, live
+   shell output): running shells/scripts of this session or a
+   direct subagent still driving.  Without this the idle loop
+   slept at the 1s poll with the frame frozen, so a background
+   compile looked stopped. *)
+let background_work_active state =
+  let session = (tui state).Tui.session in
+  Background_jobs.has_running_shell session.Session.id
+  || running_script_jobs state <> []
+  || List.exists
+       (fun (entry : Tui_dialog.session_entry) ->
+         entry.parent_id = Some session.Session.id
+         && drive_running entry.id)
+       state.sessions
+
 let live_label count noun =
   if count = 0 then None
   else Some (Printf.sprintf "%d %s%s" count noun (if count = 1 then "" else "s"))
@@ -2742,6 +2758,7 @@ let animation_active state =
   || state.screens.plugin_panel <> None
   || state.screens.plugin_slot_texts <> []
   || Tui_live.is_running state.live
+  || background_work_active state
   || state.btw_pending > 0
   || (state.media_viewer && state.media_playing)
   || (state.pip_item <> None && state.pip_playing)
@@ -13770,9 +13787,14 @@ let tick ?now state =
        skip the frame entirely (no 500ms full redraw at rest). *)
     let live = Tui_live.tick ~now state.live in
     (* btw.tsx pending spinner steps on the same tick even
-       while the session itself is idle *)
+       while the session itself is idle; background shells/
+       scripts/subagents likewise keep their footer and part
+       spinners (and the 1s live-output poll) moving after the
+       turn ends *)
     let live =
-      if state.btw_pending > 0 && not (Tui_live.is_running state.live)
+      if
+        (state.btw_pending > 0 || background_work_active state)
+        && not (Tui_live.is_running state.live)
       then { live with Tui_live.frame = live.Tui_live.frame + 1 }
       else live
     in

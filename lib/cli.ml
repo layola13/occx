@@ -20296,17 +20296,43 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
                | Some recorded when recorded == session -> ()
                | _ -> ignore (Session_store.put ctx.store session));
               persist_session ctx session;
+              (* Register in the shell store under the message's
+                 shell ID (original session.shell): the footer
+                 pill counts it, the dock Shell tab lists it,
+                 and ShellDisplay polls its output file live.
+                 Foreground job: read inline at settle, no
+                 background-result notice. *)
+              let output_path = Filename.temp_file "sh_" ".out" in
+              let kill = ref (fun () -> ()) in
+              let job =
+                Background_jobs.register
+                  ~session_id:session.Session.id
+                  ~kind:Background_jobs.Shell ~id:shell_id
+                  ~backgrounded:false ~command ~path:output_path
+                  ~cancel:(fun () -> !kill ())
+                  ()
+              in
               ignore
                 (Thread.create
                    (fun () ->
                      let result =
-                       Mini_live.run_shell_command ~directory command
+                       Mini_live.run_shell_command ~directory
+                         ~register_kill:(fun f -> kill := f)
+                         ~output_path command
                      in
                      let output = result.Mini_live.output in
+                     let killed =
+                       job.Background_jobs.status
+                       = Background_jobs.Cancelled
+                     in
+                     Background_jobs.settle job
+                       Background_jobs.Completed "";
+                     Background_jobs.consume job;
                      ignore
                        (Session.replace_message session
                           (Message.shell ~id ~time_created:created
-                             ~shellID:shell_id ~command ~status:"exited"
+                             ~shellID:shell_id ~command
+                             ~status:(if killed then "killed" else "exited")
                              ~exit:
                                (float_of_int result.Mini_live.exit_code)
                              ~time_completed:(Message.now_ms ())

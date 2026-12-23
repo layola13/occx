@@ -3139,7 +3139,8 @@ let run ?(ask = default_ask) ?(on_frame = fun _ -> ())
    process group so interrupt kills the whole tree. *)
 type shell_result = { output : string; exit_code : int }
 
-let run_shell_command ~directory ?(register_kill = fun _ -> ()) command =
+let run_shell_command ~directory ?(register_kill = fun _ -> ())
+    ?output_path command =
   let out_r, out_w = Unix.pipe ~cloexec:true () in
   let err_r, err_w = Unix.pipe ~cloexec:true () in
   (* Windows resolves like the shell tool (shell/select.ts):
@@ -3196,6 +3197,21 @@ let run_shell_command ~directory ?(register_kill = fun _ -> ()) command =
                    Platform.Process.kill_tree pid Platform.Process.Kill)
                  ())
           end);
+      (* Live tee: the TUI ShellMessage polls this file by
+         shell ID while the command runs (ShellDisplay
+         shell.output); the settled output below is unchanged. *)
+      let tee =
+        match output_path with
+        | Some path -> (
+            try
+              Some
+                ( open_out_gen
+                    [ Open_wronly; Open_creat; Open_trunc; Open_binary ]
+                    0o600 path,
+                  Mutex.create () )
+            with _ -> None)
+        | None -> None
+      in
       let read_all fd =
         let buf = Buffer.create 4096 in
         let chunk = Bytes.create 4096 in
@@ -3204,6 +3220,15 @@ let run_shell_command ~directory ?(register_kill = fun _ -> ()) command =
           | 0 -> ()
           | got ->
               Buffer.add_subbytes buf chunk 0 got;
+              (match tee with
+               | Some (channel, mutex) ->
+                   Mutex.lock mutex;
+                   (try
+                      output channel chunk 0 got;
+                      flush channel
+                    with _ -> ());
+                   Mutex.unlock mutex
+               | None -> ());
               go ()
           | exception Unix.Unix_error (Unix.EINTR, _, _) -> go ()
         in
@@ -3228,6 +3253,9 @@ let run_shell_command ~directory ?(register_kill = fun _ -> ()) command =
       let exit_code = wait () in
       Thread.join out_thread;
       Thread.join err_thread;
+      (match tee with
+       | Some (channel, _) -> (try close_out channel with _ -> ())
+       | None -> ());
       { output = !out_text ^ chdir_message ^ !err_text; exit_code }
 
 (* --- async engine ---

@@ -5226,6 +5226,16 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
        let last_activity = ref (Unix.gettimeofday ()) in
        let resume_attempted : (string, unit) Hashtbl.t = Hashtbl.create 8 in
        let last_foreign_check = ref 0. in
+       (* background-work completion: the notice + wake turn
+          land in the store from another thread, often inside
+          one foreign-check interval, so the foreign reload
+          below never saw the claim active and the transcript
+          stayed stale (footer pill gone, no Shell finished
+          row).  After background work ends, reload the
+          current session for a short window to catch the
+          synthetic notice and its wake turn. *)
+       let bg_was_active = ref false in
+       let bg_reload_until = ref 0. in
       (* Single action executor for every surface that can produce
          a dialog/panel action: the idle loop, the busy drive's
          pending queue (applied at settle, some immediately), the
@@ -6684,7 +6694,14 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
          let now = Unix.gettimeofday () in
          if now -. !last_foreign_check >= 1.0 then begin
            last_foreign_check := now;
-           if Session_claim.foreign_active current_id then begin
+           let bg_active = Tui_app.background_work_active !state in
+           if !bg_was_active && not bg_active then
+             bg_reload_until := now +. 15.0;
+           bg_was_active := bg_active;
+           if
+             Session_claim.foreign_active current_id
+             || now < !bg_reload_until
+           then begin
              ignore (hooks.on_reload_session current_id);
              needs_draw := true
            end;
