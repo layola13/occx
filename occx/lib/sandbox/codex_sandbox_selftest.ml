@@ -639,6 +639,71 @@ let () =
      with
      | Ok _ -> true
      | Error _ -> false);
+  (* --- round 8 live spawn wiring (compile-checked only) --- *)
+  check "arg0 argv0 arm beats argv1"
+    (Codex_live_spawn_wiring.classify_invocation
+       ~platform:Codex_live_spawn_wiring.Host_linux
+       ~argv0_parent:(Some "/usr/bin") ~exe_name:"codex-linux-sandbox"
+       ~argv1:(Some "--__codex-windows-mxc") ~args_before_separator:[]
+     = Codex_live_spawn_wiring.Arm_linux_sandbox);
+  check "arg0 windows wrapper falls through on linux"
+    (Codex_live_spawn_wiring.classify_invocation
+       ~platform:Codex_live_spawn_wiring.Host_linux
+       ~argv0_parent:(Some "/usr/bin") ~exe_name:"codex"
+       ~argv1:(Some "--run-as-windows-sandbox") ~args_before_separator:[]
+     = Codex_live_spawn_wiring.Arm_regular_cli);
+  check "arg0 inner-exe-fd marker"
+    (Codex_live_spawn_wiring.classify_invocation
+       ~platform:Codex_live_spawn_wiring.Host_linux
+       ~argv0_parent:(Some "/proc/self/fd") ~exe_name:"7"
+       ~argv1:(Some "--inner-exe-fd=7")
+       ~args_before_separator:[ "--inner-exe-fd=7" ]
+     = Codex_live_spawn_wiring.Arm_inner_exe_fd);
+  check "transform fs-helper managed network first"
+    (match
+       Codex_live_spawn_wiring.transform_decision
+         { Codex_live_spawn_wiring.platform =
+             Codex_live_spawn_wiring.Host_linux;
+           operation = Codex_live_spawn_wiring.Op_file_system_helper;
+           has_proxy = true; enforce_managed_network = true;
+           has_prepared_route = false; proxy_prepare_error = None;
+           policy_resolve_error = None; selection_is_explicit = true;
+           explicit_backend = Codex_sandbox_manager.Linux_seccomp;
+           preference = Codex_live_spawn_wiring.Pref_auto;
+           auto_requires = true;
+           windows_sandbox_type = Codex_sandbox_manager.None_type;
+           has_inherited_metadata = false; use_legacy_landlock = false;
+           windows_level_is_elevated = false; mxc_available = false }
+     with
+     | Codex_live_spawn_wiring.Transform_error
+         (Codex_live_spawn_wiring.Invalid_policy _) -> true
+     | _ -> false);
+  check "mxc spawn exit codes"
+    (Codex_live_spawn_wiring.mxc_spawn_exit_code
+       (Codex_live_spawn_wiring.Mxc_err_psec_create_win32 5)
+     = 1_100_005
+     && Codex_live_spawn_wiring.mxc_psec_win32_of_native_code "0x80070005"
+        = Some 5);
+  check "wrapper argv head order"
+    (match
+       Codex_live_spawn_wiring.wrapper_command_args
+         { Codex_live_spawn_wiring.codex_home = "C:\\home";
+           command_cwd = "C:\\work"; permission_profile_json = "{}";
+           env_json = "{}"; sandbox_level = "elevated";
+           workspace_roots = []; private_desktop_name = "desk";
+           proxy_enforced = false; network_proxy_restricting_sid = None;
+           preserve_proxy_settings = false; read_roots_json = None;
+           read_roots_include_platform_defaults = false;
+           write_roots_json = None; deny_read_paths_json = None;
+           deny_write_paths_json = None; command = [ "cmd.exe" ] }
+     with
+     | "--run-as-windows-sandbox" :: "--codex-home" :: _ -> true
+     | _ -> false);
+  check "unified exec legacy proxy bail"
+    (Codex_live_spawn_wiring.unified_exec_arm ~level_is_elevated:false
+       ~proxy_enforced:true ~has_restricting_sid:true
+     = Codex_live_spawn_wiring.Unified_bail
+         Codex_live_spawn_wiring.windows_managed_network_elevated_error);
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

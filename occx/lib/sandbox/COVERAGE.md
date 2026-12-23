@@ -775,3 +775,78 @@ seatbelt/windows/MXC session spawn on platform OCCX-057/058),
 tree-sitter grammar binding, Starlark dict comprehension +
 eager-branch evaluation in the interleaved parser (specified in
 codex_starlark_corners, parser restructure deferred).
+
+## Round 8 (2026-12-23, transcription only, 12h hard rule)
+No network/login/dialogue testing, no debugging, no platform
+real-run (seatbelt/windows/MXC P2 semantics only, OCCX-057/058);
+minimum compile sanity only (`dune build -j 2
+occx/lib/sandbox/codex_sandbox.cma` + selftest exe compile,
+pass; selftest not run). Net +1,770 lines .ml in this directory
+(1 new module 1,705 + selftest checks 65); STUB mentions in
+sandbox .ml remain 0. Only occx/lib/sandbox/ touched; bin/main
+not edited (wiring table only), no git commit/push.
+
+- codex_live_spawn_wiring.ml (new): live execution wiring
+  semantics, sandbox side. (1) Helper-stage dispatch order
+  table for bin/main (arg0/src/lib.rs): token scrub
+  (OSC7577_TOKEN/PROGRAM_RESUME_TOKEN) -> Linux spawn-helper
+  init -> inner-exe-fd -> argv0 linux-sandbox/apply_patch ->
+  argv1 MXC/arg0-exec(unix)/fs/windows-wrapper(windows)/
+  core-apply-patch -> dotenv (CODEX_ filtered) -> PATH aliases
+  + guard -> register_self_helper -> codex-main thread/runtime
+  -> CLI; classify_invocation decision, cfg gates (MXC/fs arms
+  compiled everywhere, exec-helper unix-only, wrapper
+  windows-only), never-returns arms, core-apply-patch exit
+  semantics, Arg0DispatchPaths; integrator table marking only
+  the linux helper arm + CLI present in bin/main today.
+  (2) Platform selection (get_platform_sandbox/select_initial
+  with MXC availability recorded first/should_sandbox) and
+  SandboxManager::transform full step order as first-failure
+  decision (fs-helper managed-network, route binding,
+  policy resolve, backend select, inherited-metadata,
+  fs-helper-no-backend, windows managed-network-elevated,
+  native early return, backend dispatch gates incl. MXC
+  availability-before-route and off-Windows token passthrough),
+  SandboxTransformError Display/source/cfg verbatim (full
+  prefixed wording), runtime-readable-paths, sandbox_exe/
+  native_program candidates, prepare_native_sandbox order.
+  (3) WrappedSandboxCommand spawn/into_command_request/
+  into_direct_command refusal order + shell-snapshot gate;
+  spawn_process arm order over Codex_platform_spawn plan.
+  (4) Seatbelt live arm (OCCX-057): profile kind by operation,
+  prepare -> /usr/bin/sandbox-exec argv -> plain spawn, no
+  session object. (5) Windows token prepare three branches
+  (fs-helper wrap / store session / caller-launcher no-op with
+  its spawn-time missing-request consequence),
+  wrap_windows_file_system_helper step order, wrapper setup-env
+  allowlist + registered-core env rewrite. (6) Windows wrapper
+  (OCCX-058): create-args argv order incl. desktop selection
+  branches and conditional-flag order, env-transport threshold
+  24,000 UTF-16 + --launch-payload-env, parse error/required-
+  field order, wrapper main runtime/exit/stdio-forward
+  semantics; unified-exec elevated/legacy refusal order and
+  legacy dropped fields. (7) MXC live arm (OCCX-058): prepare
+  order + first-report metrics, create_command_args order,
+  run_main exit semantics (1000001 prepare / 1 wait / child
+  code), spawn_exit_code diagnostic table + PSEC HRESULT
+  shape. (8) Per-backend full pipeline table (transform ->
+  wrapped exit -> spawn arm -> enforcement point -> helper
+  re-entry arm) and per-upstream-module tick list.
+  Reuse: Codex_platform_spawn (host_platform/spawn plan/session
+  shape), Codex_sandbox_manager (sandbox_type),
+  Codex_helper_stage_order (P2 registrations),
+  Codex_seatbelt_windows/Codex_linux_sandbox shapes; ococ
+  checked -- pty.ml/tool_bash.ml carry opencode semantics
+  (CONTRACT section 6), no arg0/seatbelt/windows/MXC code to
+  carry over, noted in module header.
+- codex_sandbox_selftest.ml: pure round-8 checks appended
+  (compile-checked only this round).
+- dune: codex_live_spawn_wiring added to codex_sandbox modules.
+
+Remaining registered wiring (not sandbox transcription):
+bin/main section-1 table wiring (integrator), host execution
+of the arms above on platform (macOS seatbelt OCCX-057,
+Windows restricted-token/elevated/MXC OCCX-058),
+windows-sandbox setup/ACL/token/desktop host mechanics, MXC
+native/policy/transport internals, arg0 PATH-alias filesystem
+mechanics, tree-sitter grammar binding.

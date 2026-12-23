@@ -13,7 +13,8 @@
   codex_guardian_session codex_shell_lowering codex_local_process
   codex_mount_planner codex_sandbox_edges codex_guardian_transcript
   codex_spawn_exec codex_helper_stage_order
-  codex_starlark_corners)
+  codex_starlark_corners
+  codex_live_spawn_wiring)
  (libraries unix)
  (foreign_stubs
   (language c)
