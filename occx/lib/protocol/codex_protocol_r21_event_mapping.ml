@@ -1,0 +1,664 @@
+(* Protocol round 21, part 2: app-server event_mapping.rs
+   + ThreadItemPayload::from(TurnItem) (T2 protocol,
+   2026-12-23; transcription only, hard rule until
+   2026-12-24 07:36 CST).
+
+   Upstream: codex-rs/app-server-protocol/src/protocol/
+   event_mapping.rs (761 lines incl. tests) --
+   item_event_to_server_notification, every arm:
+   DynamicToolCallResponse, CollabAgent{Spawn,
+   Interaction,Waiting,Close,Resume}{Begin,End},
+   SubAgentActivity, AgentMessageContentDelta,
+   PlanDelta, Reasoning{Content,RawContent}Delta,
+   AgentReasoningSectionBreak, Item{Started,Completed},
+   PatchApplyUpdated, ExecCommand{Begin,OutputDelta,
+   End}, McpToolCallProgress, TerminalInteraction, and
+   the unreachable!() tail. Plus v2/item.rs
+   From<CoreTurnItem> for ThreadItemPayload, From<
+   CoreAgentStatus> for CollabAgentState, ThreadItem::
+   {new,completed} timestamp rules, and Item{Started,
+   Completed}Notification::new, which the mapping
+   inlines.
+
+   Representation: EventMsg wire JSON (snake_case type
+   tag, Codex_protocol_types shape) in, (method,
+   params) ServerNotification JSON (camelCase) out.
+   TurnItem -> ThreadItemPayload is field-level:
+   snake_case keys camelize, type tags map per the
+   From impl, and the arms with real projection logic
+   (AgentMessage source text, Reasoning summary/
+   content rename, CommandExecution presentation +
+   empty-output filter + duration_ms, FileChange
+   convert_patch_changes + status default, review
+   mode text, ImageGeneration inline ref) are
+   transcribed explicitly; remaining arms carry their
+   fields through the camelizer (modelled delta:
+   nested enum renames beyond the named ones).
+
+   Reuse (iron rule): part 1 builders (presentation,
+   convert_patch_changes, review_output_text),
+   Codex_json (ococ lib/json.ml shape),
+   Codex_event_payloads base64 (chunk is Vec<u8>).
+   ococ has no app-server event mapping; no dune
+   dependency on the ococ library. *)
+
+module J = Codex_json
+module P = Codex_event_payloads
+module B = Codex_protocol_r21_item_builders
+
+exception Unsupported_item_event of string
+
+let str_field j key = Option.value (J.opt_string j key) ~default:""
+let i64_field j key = J.int64_or j key 0L
+let opt_json = function None -> J.Null | Some v -> v
+
+(* ---------- snake_case -> camelCase (serde rename_all) ---------- *)
+
+let camelize s =
+  let buf = Buffer.create (String.length s) in
+  let upper_next = ref false in
+  String.iter
+    (fun c ->
+      if c = '_' then upper_next := true
+      else if !upper_next then begin
+        Buffer.add_char buf (Char.uppercase_ascii c);
+        upper_next := false
+      end
+      else Buffer.add_char buf c)
+    s;
+  Buffer.contents buf
+
+let rec camelize_json = function
+  | J.Object fields ->
+      J.Object
+        (List.map (fun (k, v) -> (camelize k, camelize_json v)) fields)
+  | J.Array xs -> J.Array (List.map camelize_json xs)
+  | other -> other
+
+let set_field j key value =
+  match j with
+  | J.Object fields ->
+      if List.mem_assoc key fields then
+        J.Object
+          (List.map
+             (fun (k, v) -> if k = key then (k, value) else (k, v))
+             fields)
+      else J.Object (fields @ [ (key, value) ])
+  | other -> other
+
+let remove_field j key =
+  match j with
+  | J.Object fields ->
+      J.Object (List.filter (fun (k, _) -> k <> key) fields)
+  | other -> other
+
+(* Duration JSON {secs,nanos} -> as_millis, i64::try_from:
+   None on overflow (unlike part 1's unwrap_or(MAX)). *)
+let duration_ms_opt j key =
+  match J.find key j with
+  | None | Some J.Null -> None
+  | Some d ->
+      let secs = J.int64_or d "secs" 0L in
+      let nanos = J.int64_or d "nanos" 0L in
+      if secs > Int64.div Int64.max_int 1000L || secs < 0L then None
+      else
+        Some
+          (Int64.add (Int64.mul secs 1000L)
+             (Int64.div nanos 1_000_000L))
+
+(* ---------- CollabAgentState::from(AgentStatus) ---------- *)
+
+(* Core wire: "pending_init"|"running"|"interrupted"|
+   {"completed":msg?}|{"errored":msg}|"shutdown"|"not_found".
+   completed keeps its optional message, errored wraps Some. *)
+let collab_agent_state_of_core status =
+  let make s message =
+    J.obj
+      [ ("status", J.some (J.String s));
+        ("message", J.some message) ]
+  in
+  match status with
+  | J.String "pending_init" -> make "pendingInit" J.Null
+  | J.String "running" -> make "running" J.Null
+  | J.String "interrupted" -> make "interrupted" J.Null
+  | J.String "shutdown" -> make "shutdown" J.Null
+  | J.String "not_found" -> make "notFound" J.Null
+  | J.Object [ ("completed", message) ] -> make "completed" message
+  | J.Object [ ("errored", message) ] -> make "errored" message
+  | _ -> make "notFound" J.Null
+
+let agent_status_is_failed status =
+  match status with
+  | J.String "not_found" -> true
+  | J.Object fields -> List.mem_assoc "errored" fields
+  | _ -> false
+
+(* ---------- ThreadItemPayload::from(TurnItem) ---------- *)
+
+let turn_item_type_to_payload_type = function
+  | "user_message" -> "userMessage"
+  | "hook_prompt" -> "hookPrompt"
+  | "agent_message" -> "agentMessage"
+  | "function_call_output" -> "functionCallOutput"
+  | "plan" -> "plan"
+  | "reasoning" -> "reasoning"
+  | "command_execution" -> "commandExecution"
+  | "file_change" -> "fileChange"
+  | "mcp_tool_call" -> "mcpToolCall"
+  | "dynamic_tool_call" -> "dynamicToolCall"
+  | "collab_agent_tool_call" -> "collabAgentToolCall"
+  | "sub_agent_activity" -> "subAgentActivity"
+  | "web_search" -> "webSearch"
+  | "image_view" -> "imageView"
+  | "image_generation" -> "imageGeneration"
+  | "entered_review_mode" -> "enteredReviewMode"
+  | "exited_review_mode" -> "exitedReviewMode"
+  | "context_compaction" -> "contextCompaction"
+  | other -> camelize other
+
+(* AgentMessageItem::source_text: joined Text parts. *)
+let agent_message_source_text item =
+  J.array_or item "content"
+  |> List.filter_map (fun part ->
+         match J.opt_string part "type" with
+         | Some ("text" | "Text") -> J.opt_string part "text"
+         | _ -> None)
+  |> String.concat ""
+
+let thread_item_payload_of_turn_item item =
+  let ty = str_field item "type" in
+  let base = camelize_json item in
+  let base =
+    set_field base "type"
+      (J.String (turn_item_type_to_payload_type ty))
+  in
+  match ty with
+  | "agent_message" ->
+      base
+      |> (fun j -> remove_field j "content")
+      |> (fun j -> remove_field j "contentFormat")
+      |> (fun j -> remove_field j "rendering")
+      |> fun j ->
+      set_field j "text" (J.String (agent_message_source_text item))
+  | "reasoning" ->
+      base
+      |> (fun j -> remove_field j "summaryText")
+      |> (fun j -> remove_field j "rawContent")
+      |> (fun j ->
+           set_field j "summary"
+             (opt_json (J.find "summary_text" item)))
+      |> fun j ->
+      set_field j "content" (opt_json (J.find "raw_content" item))
+  | "command_execution" ->
+      let presentation = B.presentation_of_payload item in
+      base
+      |> (fun j -> remove_field j "parsedCmd")
+      |> (fun j -> remove_field j "duration")
+      |> (fun j ->
+           set_field j "command"
+             (J.String presentation.B.cep_command))
+      |> (fun j ->
+           set_field j "commandActions"
+             (J.Array presentation.B.cep_command_actions))
+      |> (fun j ->
+           set_field j "source"
+             (J.String
+                (B.command_execution_source_of_core
+                   (Option.value (J.opt_string item "source")
+                      ~default:"agent"))))
+      |> (fun j ->
+           set_field j "status"
+             (J.String
+                (B.command_execution_status_of_core
+                   (str_field item "status"))))
+      |> (fun j ->
+           (* aggregated_output.filter(|o| !o.is_empty()) *)
+           set_field j "aggregatedOutput"
+             (match J.opt_string item "aggregated_output" with
+              | Some "" | None -> J.Null
+              | Some s -> J.String s))
+      |> fun j ->
+      set_field j "durationMs"
+        (match duration_ms_opt item "duration" with
+         | None -> J.Null
+         | Some ms -> J.int64 ms)
+  | "dynamic_tool_call" ->
+      base
+      |> (fun j -> remove_field j "duration")
+      |> fun j ->
+      set_field j "durationMs"
+        (match duration_ms_opt item "duration" with
+         | None -> J.Null
+         | Some ms -> J.int64 ms)
+  | "collab_agent_tool_call" ->
+      let states =
+        match J.find "agents_states" item with
+        | Some (J.Object pairs) ->
+            J.Object
+              (List.map
+                 (fun (k, v) -> (k, collab_agent_state_of_core v))
+                 pairs)
+        | _ -> J.Object []
+      in
+      set_field base "agentsStates" states
+  | "file_change" ->
+      base
+      |> (fun j -> remove_field j "environmentCwd")
+      |> (fun j ->
+           set_field j "changes"
+             (J.Array
+                (B.convert_patch_changes
+                   (Option.value (J.find "changes" item)
+                      ~default:(J.Object []))
+                   (J.find "environment_cwd" item))))
+      |> fun j ->
+      set_field j "status"
+        (J.String
+           (match J.opt_string item "status" with
+            | Some s -> B.patch_apply_status_of_core s
+            | None -> "inProgress"))
+  | "mcp_tool_call" ->
+      base
+      |> (fun j -> remove_field j "duration")
+      |> fun j ->
+      set_field j "durationMs"
+        (match duration_ms_opt item "duration" with
+         | None -> J.Null
+         | Some ms -> J.int64 ms)
+  | "entered_review_mode" ->
+      base
+      |> (fun j -> remove_field j "userFacingHint")
+      |> fun j ->
+      set_field j "review" (J.String (str_field item "user_facing_hint"))
+  | "exited_review_mode" ->
+      base
+      |> (fun j -> remove_field j "reviewOutput")
+      |> fun j ->
+      set_field j "review"
+        (J.String
+           (B.review_output_text
+              (match J.find "review_output" item with
+               | None | Some J.Null -> None
+               | Some o -> (
+                   match P.review_output_event_of_json o with
+                   | Ok ev -> Some ev
+                   | Error _ -> None))))
+  | "image_generation" ->
+      (* result becomes GeneratedImageRef::Inline *)
+      base
+      |> (fun j -> remove_field j "result")
+      |> fun j ->
+      set_field j "image"
+        (J.obj
+           [ ("type", J.some (J.String "inline"));
+             ( "result",
+               J.some (J.String (str_field item "result")) ) ])
+  | "extension" -> (
+      (* ExtensionItem::{ImageGeneration,Sleep,WebSearch}
+         unwrap to the inner payload. *)
+      match J.find "item" item with
+      | Some inner -> camelize_json inner
+      | None -> base)
+  | _ -> base
+
+(* ThreadItem::new/completed: payload flat on the wire;
+   completed_at_ms 0 means unrecorded -> null. *)
+let thread_item_json payload started_at_ms completed_at_ms =
+  let with_started =
+    set_field payload "startedAtMs"
+      (match started_at_ms with
+       | None -> J.Null
+       | Some ms -> J.int64 ms)
+  in
+  set_field with_started "completedAtMs"
+    (match completed_at_ms with
+     | None -> J.Null
+     | Some ms -> J.int64 ms)
+
+let item_started_notification thread_id turn_id payload started_at_ms =
+  ( "item/started",
+    J.obj
+      [ ( "item",
+          J.some
+            (thread_item_json payload (Some started_at_ms) None) );
+        ("threadId", J.some (J.String thread_id));
+        ("turnId", J.some (J.String turn_id));
+        ("startedAtMs", J.some (J.int64 started_at_ms)) ] )
+
+let item_completed_notification thread_id turn_id payload
+    started_at_ms completed_at_ms =
+  let completed =
+    if completed_at_ms = 0L then None else Some completed_at_ms
+  in
+  ( "item/completed",
+    J.obj
+      [ ( "item",
+          J.some
+            (thread_item_json payload started_at_ms completed) );
+        ("threadId", J.some (J.String thread_id));
+        ("turnId", J.some (J.String turn_id));
+        ("contentTokenCount", J.some J.Null);
+        ("completedAtMs", J.some (J.int64 completed_at_ms)) ] )
+
+(* ---------- collab item helper ---------- *)
+
+let collab_item ev tool status receiver_thread_ids prompt model
+    reasoning_effort agents_states =
+  J.obj
+    [ ("type", J.some (J.String "collabAgentToolCall"));
+      ("id", J.some (J.String (str_field ev "call_id")));
+      ("tool", J.some (J.String tool));
+      ("status", J.some (J.String status));
+      ( "senderThreadId",
+        J.some (J.String (str_field ev "sender_thread_id")) );
+      ( "receiverThreadIds",
+        J.some
+          (J.Array (List.map (fun s -> J.String s) receiver_thread_ids))
+      );
+      ("prompt", J.some (opt_json prompt));
+      ("model", J.some (opt_json model));
+      ("reasoningEffort", J.some (opt_json reasoning_effort));
+      ("agentsStates", J.some agents_states) ]
+
+let collab_end_status ev =
+  if agent_status_is_failed (opt_json (J.find "status" ev)) then
+    "failed"
+  else "completed"
+
+let single_agent_state receiver_id ev =
+  J.Object
+    [ ( receiver_id,
+        collab_agent_state_of_core
+          (opt_json (J.find "status" ev)) ) ]
+
+(* ---------- item_event_to_server_notification ---------- *)
+
+let item_event_to_server_notification msg thread_id turn_id =
+  let ty = str_field msg "type" in
+  match ty with
+  | "dynamic_tool_call_response" ->
+      let success =
+        match J.find "success" msg with
+        | Some (J.Bool b) -> b
+        | _ -> false
+      in
+      let content_items =
+        J.array_or msg "content_items"
+        |> List.map (fun item ->
+               (* core -> v2 DynamicToolCallOutputContentItem:
+                  same variants, camelCase tags *)
+               let base = camelize_json item in
+               set_field base "type"
+                 (J.String
+                    (camelize (str_field item "type"))))
+      in
+      let item =
+        J.obj
+          [ ("type", J.some (J.String "dynamicToolCall"));
+            ("id", J.some (J.String (str_field msg "call_id")));
+            ("namespace", J.some (opt_json (J.find "namespace" msg)));
+            ("tool", J.some (J.String (str_field msg "tool")));
+            ("arguments", J.some (opt_json (J.find "arguments" msg)));
+            ( "status",
+              J.some
+                (J.String (if success then "completed" else "failed"))
+            );
+            ("contentItems", J.some (J.Array content_items));
+            ("success", J.some (J.Bool success));
+            ( "durationMs",
+              J.some
+                (match duration_ms_opt msg "duration" with
+                 | None -> J.Null
+                 | Some ms -> J.int64 ms) ) ]
+      in
+      (* response.turn_id, not the caller's turn_id *)
+      item_completed_notification thread_id
+        (str_field msg "turn_id") item None
+        (i64_field msg "completed_at_ms")
+  | "collab_agent_spawn_begin" ->
+      item_started_notification thread_id turn_id
+        (collab_item msg "spawnAgent" "inProgress" []
+           (J.find "prompt" msg) (J.find "model" msg)
+           (J.find "reasoning_effort" msg) (J.Object []))
+        (i64_field msg "started_at_ms")
+  | "collab_agent_spawn_end" ->
+      let receiver = J.opt_string msg "new_thread_id" in
+      let status =
+        if agent_status_is_failed (opt_json (J.find "status" msg))
+        then "failed"
+        else if receiver <> None then "completed"
+        else "failed"
+      in
+      let receiver_ids, states =
+        match receiver with
+        | Some id -> ([ id ], single_agent_state id msg)
+        | None -> ([], J.Object [])
+      in
+      item_completed_notification thread_id turn_id
+        (collab_item msg "spawnAgent" status receiver_ids
+           (J.find "prompt" msg) (J.find "model" msg)
+           (J.find "reasoning_effort" msg) states)
+        None
+        (i64_field msg "completed_at_ms")
+  | "collab_agent_interaction_begin" ->
+      item_started_notification thread_id turn_id
+        (collab_item msg "sendInput" "inProgress"
+           [ str_field msg "receiver_thread_id" ]
+           (J.find "prompt" msg) None None (J.Object []))
+        (i64_field msg "started_at_ms")
+  | "collab_agent_interaction_end" ->
+      let receiver = str_field msg "receiver_thread_id" in
+      item_completed_notification thread_id turn_id
+        (collab_item msg "sendInput" (collab_end_status msg)
+           [ receiver ] (J.find "prompt" msg) None None
+           (single_agent_state receiver msg))
+        None
+        (i64_field msg "completed_at_ms")
+  | "sub_agent_activity" ->
+      let item =
+        J.obj
+          [ ("type", J.some (J.String "subAgentActivity"));
+            ("model", J.some (opt_json (J.find "model" msg)));
+            ( "reasoningEffort",
+              J.some (opt_json (J.find "reasoning_effort" msg)) );
+            ("id", J.some (J.String (str_field msg "event_id")));
+            ( "kind",
+              J.some
+                (J.String (camelize (str_field msg "kind"))) );
+            ( "agentThreadId",
+              J.some (J.String (str_field msg "agent_thread_id")) );
+            ( "agentPath",
+              J.some (J.String (str_field msg "agent_path")) ) ]
+      in
+      item_completed_notification thread_id turn_id item None
+        (i64_field msg "occurred_at_ms")
+  | "collab_waiting_begin" ->
+      item_started_notification thread_id turn_id
+        (collab_item msg "wait" "inProgress"
+           (J.string_list msg "receiver_thread_ids")
+           None None None (J.Object []))
+        (i64_field msg "started_at_ms")
+  | "collab_waiting_end" ->
+      let statuses =
+        match J.find "statuses" msg with
+        | Some (J.Object pairs) -> pairs
+        | _ -> []
+      in
+      let status =
+        if List.exists (fun (_, s) -> agent_status_is_failed s) statuses
+        then "failed"
+        else "completed"
+      in
+      let states =
+        J.Object
+          (List.map
+             (fun (id, s) -> (id, collab_agent_state_of_core s))
+             statuses)
+      in
+      item_completed_notification thread_id turn_id
+        (collab_item msg "wait" status (List.map fst statuses) None
+           None None states)
+        None
+        (i64_field msg "completed_at_ms")
+  | "collab_close_begin" ->
+      item_started_notification thread_id turn_id
+        (collab_item msg "closeAgent" "inProgress"
+           [ str_field msg "receiver_thread_id" ]
+           None None None (J.Object []))
+        (i64_field msg "started_at_ms")
+  | "collab_close_end" ->
+      let receiver = str_field msg "receiver_thread_id" in
+      item_completed_notification thread_id turn_id
+        (collab_item msg "closeAgent" (collab_end_status msg)
+           [ receiver ] None None None
+           (single_agent_state receiver msg))
+        None
+        (i64_field msg "completed_at_ms")
+  | "collab_resume_begin" ->
+      item_started_notification thread_id turn_id
+        (collab_item msg "resumeAgent" "inProgress"
+           [ str_field msg "receiver_thread_id" ]
+           None None None (J.Object []))
+        (i64_field msg "started_at_ms")
+  | "collab_resume_end" ->
+      let receiver = str_field msg "receiver_thread_id" in
+      item_completed_notification thread_id turn_id
+        (collab_item msg "resumeAgent" (collab_end_status msg)
+           [ receiver ] None None None
+           (single_agent_state receiver msg))
+        None
+        (i64_field msg "completed_at_ms")
+  | "agent_message_content_delta" ->
+      ( "item/agentMessage/delta",
+        J.obj
+          [ ("threadId", J.some (J.String thread_id));
+            ("turnId", J.some (J.String turn_id));
+            ("itemId", J.some (J.String (str_field msg "item_id")));
+            ("delta", J.some (J.String (str_field msg "delta"))) ] )
+  | "plan_delta" ->
+      ( "item/plan/delta",
+        J.obj
+          [ ("threadId", J.some (J.String thread_id));
+            ("turnId", J.some (J.String turn_id));
+            ("itemId", J.some (J.String (str_field msg "item_id")));
+            ("delta", J.some (J.String (str_field msg "delta"))) ] )
+  | "reasoning_content_delta" ->
+      ( "item/reasoning/summaryTextDelta",
+        J.obj
+          [ ("threadId", J.some (J.String thread_id));
+            ("turnId", J.some (J.String turn_id));
+            ("itemId", J.some (J.String (str_field msg "item_id")));
+            ("delta", J.some (J.String (str_field msg "delta")));
+            ( "summaryIndex",
+              J.some (J.int64 (i64_field msg "summary_index")) ) ] )
+  | "reasoning_raw_content_delta" ->
+      ( "item/reasoning/textDelta",
+        J.obj
+          [ ("threadId", J.some (J.String thread_id));
+            ("turnId", J.some (J.String turn_id));
+            ("itemId", J.some (J.String (str_field msg "item_id")));
+            ("delta", J.some (J.String (str_field msg "delta")));
+            ( "contentIndex",
+              J.some (J.int64 (i64_field msg "content_index")) ) ] )
+  | "agent_reasoning_section_break" ->
+      ( "item/reasoning/summaryPartAdded",
+        J.obj
+          [ ("threadId", J.some (J.String thread_id));
+            ("turnId", J.some (J.String turn_id));
+            ("itemId", J.some (J.String (str_field msg "item_id")));
+            ( "summaryIndex",
+              J.some (J.int64 (i64_field msg "summary_index")) ) ] )
+  | "item_started" ->
+      let item =
+        Option.value (J.find "item" msg) ~default:(J.Object [])
+      in
+      (* Starts can include the whole source: an AgentMessage
+         with content_format is cleared until a rendered
+         update arrives. *)
+      let item =
+        if
+          str_field item "type" = "agent_message"
+          && (match J.find "content_format" item with
+              | None | Some J.Null -> false
+              | Some _ -> true)
+        then
+          item
+          |> (fun j -> set_field j "content" (J.Array []))
+          |> fun j -> remove_field j "content_format"
+        else item
+      in
+      item_started_notification thread_id turn_id
+        (thread_item_payload_of_turn_item item)
+        (i64_field msg "started_at_ms")
+  | "item_completed" ->
+      let item =
+        Option.value (J.find "item" msg) ~default:(J.Object [])
+      in
+      let method_, params =
+        item_completed_notification thread_id turn_id
+          (thread_item_payload_of_turn_item item)
+          (J.opt_int64 msg "started_at_ms")
+          (i64_field msg "completed_at_ms")
+      in
+      ( method_,
+        set_field params "contentTokenCount"
+          (opt_json (J.find "content_token_count" msg)) )
+  | "patch_apply_updated" ->
+      ( "item/fileChange/patchUpdated",
+        J.obj
+          [ ("threadId", J.some (J.String thread_id));
+            ("turnId", J.some (J.String turn_id));
+            ("itemId", J.some (J.String (str_field msg "call_id")));
+            ( "changes",
+              J.some
+                (J.Array
+                   (B.convert_patch_changes
+                      (Option.value (J.find "changes" msg)
+                         ~default:(J.Object []))
+                      (J.find "environment_cwd" msg))) ) ] )
+  | "exec_command_begin" ->
+      item_started_notification thread_id turn_id
+        (B.build_command_execution_begin_item msg)
+        (i64_field msg "started_at_ms")
+  | "mcp_tool_call_progress" ->
+      (* progress.turn_id: the originating turn wins *)
+      ( "item/mcpToolCall/progress",
+        J.obj
+          [ ("threadId", J.some (J.String thread_id));
+            ("turnId", J.some (J.String (str_field msg "turn_id")));
+            ("itemId", J.some (J.String (str_field msg "call_id")));
+            ("message", J.some (J.String (str_field msg "message")))
+          ] )
+  | "exec_command_output_delta" ->
+      let chunk =
+        match J.opt_string msg "chunk" with
+        | Some encoded -> (
+            match P.base64_decode encoded with
+            | Ok bytes -> bytes
+            | Error _ -> "")
+        | None -> ""
+      in
+      ( "item/commandExecution/outputDelta",
+        J.obj
+          [ ("threadId", J.some (J.String thread_id));
+            ("turnId", J.some (J.String turn_id));
+            ("itemId", J.some (J.String (str_field msg "call_id")));
+            (* String::from_utf8_lossy: invalid sequences
+               become U+FFFD; modelled as pass-through of
+               the decoded bytes (registered delta). *)
+            ("delta", J.some (J.String chunk)) ] )
+  | "terminal_interaction" ->
+      ( "item/commandExecution/terminalInteraction",
+        J.obj
+          [ ("threadId", J.some (J.String thread_id));
+            ("turnId", J.some (J.String turn_id));
+            ("itemId", J.some (J.String (str_field msg "call_id")));
+            ( "processId",
+              J.some (J.String (str_field msg "process_id")) );
+            ("stdin", J.some (J.String (str_field msg "stdin"))) ] )
+  | "exec_command_end" ->
+      item_completed_notification thread_id turn_id
+        (B.build_command_execution_end_item msg)
+        None
+        (i64_field msg "completed_at_ms")
+  | other -> raise (Unsupported_item_event other)

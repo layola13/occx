@@ -68,7 +68,13 @@
   codex_protocol_r20_legacy_events
   codex_protocol_r20_rollout_policy
   codex_protocol_r20_history_heartbeat
-  codex_protocol_r20_scan_registry))
+  codex_protocol_r20_scan_registry
+  codex_protocol_r21_item_builders
+  codex_protocol_r21_event_mapping
+  codex_protocol_r21_rollout_list
+  codex_protocol_r21_projection
+  codex_protocol_r21_census_delta
+  codex_protocol_r21_scan_registry))
 
 (executable
  (name codex_protocol_selfcheck)

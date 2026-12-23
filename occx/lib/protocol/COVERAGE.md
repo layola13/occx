@@ -2713,3 +2713,123 @@ Remaining long tail (honest list):
   shape: modelled deltas noted per round.
 None verified beyond compile sanity (hard rule until
 2026-12-24 07:36 CST).
+
+## Round 21 (2026-12-23, T2 protocol)
+
+Pub-fn census remainder audit, cluster by cluster.
+Headline finding: most of the ~600 "unnamed" pub fns
+were already transcribed under other names (error.rs
+in Codex_protocol_semantics, retained-context in
+Codex_history, rollout image fields in
+Codex_rollout_fs/Codex_state_db, permissions
+materialize in Codex_protocol_extra). Round 21
+transcribes the genuinely missing bodies and records
+the census mapping in codex_protocol_r21_census_delta.
+
+- [x] item_builders.rs (471 lines): presentation
+  (redact + shlex_join), review_output_text, file-
+  change/command-execution builders, command_actions
+  path-uri projection, guardian item synthesis +
+  review notification, convert_patch_changes,
+  FileUpdateChange display_paths/label/diff_body.
+- [x] event_mapping.rs (761) + ThreadItemPayload::
+  from(TurnItem) + CollabAgentState::from +
+  ThreadItem/Notification timestamp rules: every
+  item_event_to_server_notification arm incl.
+  unreachable tail (exception modelled).
+- [x] rollout list.rs (1,728) pure core: Cursor/
+  AnchorState/parse_cursor, filesystem cursor,
+  ProviderMatcher/SummaryFilters/matches_cwd_filters,
+  read_head_summary/event_msg_preview/build gate/
+  head projection, session-meta head errors,
+  traverse pagination/scan-cap/next-cursor, find_*
+  decision flow + filename selection, rollout_date_
+  parts. FS/DB/search effects injected.
+- [x] live_thread_projection.rs (455) +
+  thread_history_projection.rs (108) +
+  turn_items_view.rs (93) + mappers.rs (24):
+  observe/retention/eviction/output cap, per-line
+  change sets, summary projection/delivered-prompt
+  detection, exec one-off params conversion.
+- [x] census deltas: error.rs compatibility
+  constructors/Debug/downcast/kind, MessageRetention
+  ::saved + RetainedInputSource::from + source()
+  identity, rollout_image_dimensions + externalize/
+  hydrate decision cores, materialize_project_roots_
+  with_path_uris glob + home-relative deny guard.
+- [x] differential 扫描清单扩充: +33 surfaces in
+  codex_protocol_r21_scan_registry (159 total with
+  r17-r20), mirrored below; verdicts all not-run.
+
+Reuse (iron rule): Codex_json (ococ lib/json.ml
+shape), semantics redact_secrets + error types,
+event_payloads review/duration/guardian shapes,
+approvals parsed/file-change JSON, rollout filename
++ history-mode guard, rollout_fs image slots,
+state_db guardian/preview helpers, history retained
+types. No dune dependency on the ococ library.
+Modelled deltas: PathUri/RegisteredPath lexical
+join + environment URI rendering, shlex quoting,
+execve parse_command classifier fallback, TurnItem
+nested enum renames, utf8-lossy passthrough, cursor
+offset normalization, POSIX path normalization,
+ptr-identity source lookup, home-relative detection,
+FS/DB/store effects injected.
+
+### Differential 差异面扫描清单 (round 21 新增 33 条, 只登记不执行)
+
+| 差异面 | 上游来源 | occx 对应模块 | 对拍方法 | 已知版本偏差 |
+|---|---|---|---|---|
+| command presentation redaction/shlex | item_builders.rs from_raw | r21_item_builders | oracle 字节 | shlex modelled |
+| command actions path-uri | item_builders.rs | r21_item_builders | oracle 字节 | join modelled |
+| file change builders/patch sort | item_builders.rs | r21_item_builders | golden 文件 | qualify modelled |
+| command execution builders | item_builders.rs | r21_item_builders | golden 文件 | none known |
+| guardian item declines | item_builders.rs | r21_item_builders | oracle 字节 | parse_command modelled |
+| guardian review notification | item_builders.rs | r21_item_builders | oracle 字节 | none known |
+| file change display paths | item_builders.rs | r21_item_builders | oracle 字节 | URI modelled |
+| event mapping dynamic/collab | event_mapping.rs | r21_event_mapping | golden 文件 | none known |
+| event mapping deltas | event_mapping.rs | r21_event_mapping | oracle 字节 | none known |
+| event mapping item lifecycle | event_mapping.rs | r21_event_mapping | golden 文件 | renames modelled |
+| event mapping exec/patch/mcp | event_mapping.rs | r21_event_mapping | oracle 字节 | utf8-lossy modelled |
+| event mapping unreachable | event_mapping.rs | r21_event_mapping | oracle 字节 | exception modelled |
+| TurnItem to ThreadItemPayload | v2/item.rs From | r21_event_mapping | golden 文件 | renames modelled |
+| rollout list cursor | list.rs parse_cursor | r21_rollout_list | oracle 字节 | offset modelled |
+| rollout list anchor skip | list.rs AnchorState | r21_rollout_list | 状态对比 | none known |
+| rollout list filesystem cursor | list.rs | r21_rollout_list | oracle 字节 | none known |
+| rollout list filters | list.rs SummaryFilters | r21_rollout_list | oracle 字节 | normalization modelled |
+| rollout list head summary | list.rs read_head_summary | r21_rollout_list | golden 文件 | none known |
+| rollout list build gate/head | list.rs | r21_rollout_list | golden 文件 | none known |
+| rollout list session meta errors | list.rs read_session_meta_* | r21_rollout_list | oracle 字节 | none known |
+| rollout list traverse/cap | list.rs traverse_* | r21_rollout_list | 状态对比 | fs injected |
+| rollout list find decision | list.rs find_thread_path_* | r21_rollout_list | 状态对比 | db/fs injected |
+| rollout list filename selection | list.rs find_*/date_parts | r21_rollout_list | oracle 字节 | none known |
+| live projection observe | live_thread_projection.rs | r21_projection | 状态对比 | none known |
+| live projection retention | live_thread_projection.rs | r21_projection | 状态对比 | none known |
+| live projection output cap | live_thread_projection.rs | r21_projection | oracle 字节 | none known |
+| turn items view summary | turn_items_view.rs | r21_projection | oracle 字节 | kind set modelled |
+| thread history projection | thread_history_projection.rs | r21_projection | golden 文件 | none known |
+| mappers exec one-off | mappers.rs | r21_projection | oracle 字节 | none known |
+| error constructors/debug | error.rs | r21_census_delta | oracle 字节 | debug modelled |
+| retained saved/source | retained_context.rs | r21_census_delta | 状态对比 | ptr modelled |
+| image dimensions/plans | images.rs | r21_census_delta | 状态对比 | store injected |
+| materialize path-uris guard | permissions.rs | r21_census_delta | oracle 字节 | home-relative modelled |
+
+Remaining long tail (honest list, round 21):
+- Actual execution of registered tests/goldens/scan
+  registry (159 surfaces) still deferred (hard rule);
+  verdicts not-run.
+- Pub-fn census remainder after this audit: state
+  sqlite/telemetry bodies, thread_history.rs builder
+  (1,974 lines, app-server/state tracks), permissions
+  target/enforcement/protected_targets submodules,
+  protocol prompts/models subtrees -- still unnamed
+  or partial in this track; error/retained/image/
+  list/item-builder/event-mapping/live-projection
+  clusters now named + mapped in r21 census tables.
+- Modelled deltas above (PathUri, shlex, parse_
+  command, renames, utf8-lossy, normalization) need
+  oracle diffs once the hard rule lifts.
+- IDNA/Ryu/COVER/zstd/ts_number/saturating-width
+  deltas from earlier rounds unchanged.
+None verified beyond compile sanity (hard rule until
+2026-12-24 07:36 CST).
