@@ -5,14 +5,17 @@
    executable_name,rule,policy}.rs, codex-rs/execpolicy/src/
    {parser,amend,error}.rs. Baseline: openai/codex HEAD 52baeae.
 
-   STUB(codex-rs/execpolicy/src/parser.rs): upstream evaluates the
-   .rules file as Starlark (extended dialect, f-strings) with three
-   builtins: prefix_rule / network_rule / host_executable. This pass
-   parses that call surface directly (string/list/bool literals,
-   keyword or positional args, # comments, trailing commas) and
-   rejects anything else with a starlark-error-shaped message; full
-   Starlark evaluation (variables, comprehensions, f-strings) is a
-   later pass. Validation wording is transcribed verbatim.
+   parser.rs evaluates the .rules file as Starlark (extended
+   dialect, f-strings) with three builtins: prefix_rule /
+   network_rule / host_executable. Transcribed subset: literals,
+   variables + assignment/augmented assignment, f-strings,
+   list comprehensions (for/if clauses), string/list concatenation
+   and repetition, indexing/slicing, comparisons, and/or/not,
+   conditional expressions, len/str/list/int/bool builtins, tuples
+   and dict literals. STUB(parser.rs): def/lambda, load(), for/if
+   statement suites (indentation), string methods, and the full
+   GlobalsBuilder::standard library remain registered.
+   Validation wording is transcribed verbatim.
    canonical_key (rule.rs) is NFD + full case folding + NFD with
    Latin/Greek/Cyrillic tables; other scripts pass through. *)
 
@@ -783,12 +786,20 @@ let validate_not_match_examples policy not_matches =
 type value =
   | VString of string
   | VBool of bool
+  | VInt of int
   | VList of value list
+  | VTuple of value list
+  | VDict of (value * value) list
   | VNone
 
 exception Parse_error of string
 
-type lexer = { src : string; mutable pos : int; mutable line : int }
+type lexer = {
+  src : string;
+  mutable pos : int;
+  mutable line : int;
+  env : (string * value) list ref;
+}
 
 let lexer_peek lx =
   if lx.pos < String.length lx.src then Some lx.src.[lx.pos] else None
@@ -903,55 +914,807 @@ let parse_string_literal lx =
       raise
         (Parse_error (Printf.sprintf "expected string at line %d" lx.line))
 
-let rec parse_value lx =
+let value_type_name = function
+  | VString _ -> "string"
+  | VBool _ -> "bool"
+  | VInt _ -> "int"
+  | VList _ -> "list"
+  | VTuple _ -> "tuple"
+  | VDict _ -> "dict"
+  | VNone -> "NoneType"
+
+(* Starlark expression evaluator (Dialect::Extended + f-strings,
+   subset registered in the module header). [parse_value] is the
+   entry point the call parser uses for every argument. *)
+
+let value_truthy = function
+  | VNone | VBool false -> false
+  | VInt 0 -> false
+  | VString "" -> false
+  | VList [] | VTuple [] | VDict [] -> false
+  | _ -> true
+
+let rec value_to_string = function
+  | VString s -> s
+  | VBool b -> if b then "True" else "False"
+  | VInt n -> string_of_int n
+  | VNone -> "None"
+  | VList items ->
+      "[" ^ String.concat ", " (List.map value_repr items) ^ "]"
+  | VTuple items ->
+      "(" ^ String.concat ", " (List.map value_repr items)
+      ^ (if List.length items = 1 then "," else "") ^ ")"
+  | VDict pairs ->
+      "{"
+      ^ String.concat ", "
+          (List.map
+             (fun (k, v) -> value_repr k ^ ": " ^ value_repr v)
+             pairs)
+      ^ "}"
+
+and value_repr = function
+  | VString s -> "\"" ^ s ^ "\""
+  | other -> value_to_string other
+
+let lexer_starts_with lx text =
+  let n = String.length text in
+  lx.pos + n <= String.length lx.src
+  && String.sub lx.src lx.pos n = text
+
+(* Consume a bare keyword if present (word boundary after). *)
+let eat_keyword lx keyword =
+  skip_ws_comments lx;
+  if lexer_starts_with lx keyword then
+    let after = lx.pos + String.length keyword in
+    let boundary =
+      after >= String.length lx.src
+      ||
+      let c = lx.src.[after] in
+      not
+        ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+         || (c >= '0' && c <= '9') || c = '_')
+    in
+    if boundary then begin
+      lx.pos <- after;
+      true
+    end
+    else false
+  else false
+
+let peek_keyword lx keyword =
+  let save = lx.pos and save_line = lx.line in
+  let found = eat_keyword lx keyword in
+  lx.pos <- save;
+  lx.line <- save_line;
+  found
+
+let rec parse_expr lx = parse_conditional lx
+
+and parse_conditional lx =
+  let value = parse_or lx in
+  if eat_keyword lx "if" then begin
+    let cond = parse_or lx in
+    if not (eat_keyword lx "else") then
+      raise
+        (Parse_error
+           (Printf.sprintf "expected `else` in conditional at line %d"
+              lx.line));
+    let other = parse_conditional lx in
+    if value_truthy cond then value else other
+  end
+  else value
+
+and parse_or lx =
+  let rec go left =
+    if eat_keyword lx "or" then begin
+      let right = parse_and lx in
+      go (if value_truthy left then left else right)
+    end
+    else left
+  in
+  go (parse_and lx)
+
+and parse_and lx =
+  let rec go left =
+    if eat_keyword lx "and" then begin
+      let right = parse_not lx in
+      go (if value_truthy left then right else left)
+    end
+    else left
+  in
+  go (parse_not lx)
+
+and parse_not lx =
+  if eat_keyword lx "not" then VBool (not (value_truthy (parse_not lx)))
+  else parse_comparison lx
+
+and parse_comparison lx =
+  let left = parse_additive lx in
+  skip_ws_comments lx;
+  let op =
+    List.find_opt (lexer_starts_with lx) [ "=="; "!="; "<="; ">="; "<"; ">" ]
+  in
+  match op with
+  | Some op ->
+      lx.pos <- lx.pos + String.length op;
+      let right = parse_additive lx in
+      let cmp =
+        match (left, right) with
+        | VInt a, VInt b -> compare a b
+        | VString a, VString b -> String.compare a b
+        | _ -> if left = right then 0 else 1
+      in
+      VBool
+        (match op with
+         | "==" -> left = right
+         | "!=" -> left <> right
+         | "<" -> cmp < 0
+         | "<=" -> cmp <= 0
+         | ">" -> cmp > 0
+         | _ -> cmp >= 0)
+  | None ->
+      if eat_keyword lx "in" then begin
+        let right = parse_additive lx in
+        VBool
+          (match right with
+           | VList items | VTuple items -> List.mem left items
+           | VString haystack -> (
+               match left with
+               | VString needle ->
+                   let n = String.length needle
+                   and m = String.length haystack in
+                   let rec find i =
+                     i + n <= m
+                     && (String.sub haystack i n = needle || find (i + 1))
+                   in
+                   n = 0 || find 0
+               | _ -> false)
+           | VDict pairs -> List.exists (fun (k, _) -> k = left) pairs
+           | _ -> false)
+      end
+      else left
+
+and parse_additive lx =
+  let rec go left =
+    skip_ws_comments lx;
+    match lexer_peek lx with
+    | Some '+' ->
+        lx.pos <- lx.pos + 1;
+        let right = parse_multiplicative lx in
+        go
+          (match (left, right) with
+           | VString a, VString b -> VString (a ^ b)
+           | VList a, VList b -> VList (a @ b)
+           | VTuple a, VTuple b -> VTuple (a @ b)
+           | VInt a, VInt b -> VInt (a + b)
+           | _ ->
+               raise
+                 (Parse_error
+                    (Printf.sprintf
+                       "unsupported operands for +: %s and %s at line %d"
+                       (value_type_name left) (value_type_name right)
+                       lx.line)))
+    | Some '-' ->
+        lx.pos <- lx.pos + 1;
+        let right = parse_multiplicative lx in
+        go
+          (match (left, right) with
+           | VInt a, VInt b -> VInt (a - b)
+           | _ ->
+               raise
+                 (Parse_error
+                    (Printf.sprintf
+                       "unsupported operands for -: %s and %s at line %d"
+                       (value_type_name left) (value_type_name right)
+                       lx.line)))
+    | _ -> left
+  in
+  go (parse_multiplicative lx)
+
+and parse_multiplicative lx =
+  let rec go left =
+    skip_ws_comments lx;
+    match lexer_peek lx with
+    | Some '*' ->
+        lx.pos <- lx.pos + 1;
+        let right = parse_unary lx in
+        go
+          (match (left, right) with
+           | VInt a, VInt b -> VInt (a * b)
+           | VString s, VInt n | VInt n, VString s ->
+               if n <= 0 then VString ""
+               else
+                 VString
+                   (String.concat "" (List.init n (fun _ -> s)))
+           | VList items, VInt n | VInt n, VList items ->
+               if n <= 0 then VList []
+               else
+                 VList
+                   (List.concat (List.init n (fun _ -> items)))
+           | _ ->
+               raise
+                 (Parse_error
+                    (Printf.sprintf
+                       "unsupported operands for *: %s and %s at line %d"
+                       (value_type_name left) (value_type_name right)
+                       lx.line)))
+    | Some '/' ->
+        lx.pos <- lx.pos + 1;
+        if lexer_peek lx = Some '/' then lx.pos <- lx.pos + 1;
+        let right = parse_unary lx in
+        go
+          (match (left, right) with
+           | VInt _, VInt 0 ->
+               raise (Parse_error "integer division by zero")
+           | VInt a, VInt b -> VInt (a / b)
+           | _ ->
+               raise
+                 (Parse_error
+                    (Printf.sprintf
+                       "unsupported operands for /: %s and %s at line %d"
+                       (value_type_name left) (value_type_name right)
+                       lx.line)))
+    | Some '%' ->
+        lx.pos <- lx.pos + 1;
+        let right = parse_unary lx in
+        go
+          (match (left, right) with
+           | VInt _, VInt 0 -> raise (Parse_error "integer modulo by zero")
+           | VInt a, VInt b -> VInt (a mod b)
+           | VString fmt, arg ->
+               (* %-formatting, single %s/%d subset *)
+               let args =
+                 match arg with VTuple items -> items | single -> [ single ]
+               in
+               let buf = Buffer.create (String.length fmt) in
+               let remaining = ref args in
+               let i = ref 0 in
+               while !i < String.length fmt do
+                 if fmt.[!i] = '%' && !i + 1 < String.length fmt then begin
+                   (match fmt.[!i + 1] with
+                    | '%' -> Buffer.add_char buf '%'
+                    | 's' | 'd' | 'r' -> (
+                        match !remaining with
+                        | [] ->
+                            raise
+                              (Parse_error "not enough arguments for format")
+                        | value :: rest ->
+                            remaining := rest;
+                            Buffer.add_string buf (value_to_string value))
+                    | other ->
+                        Buffer.add_char buf '%';
+                        Buffer.add_char buf other);
+                   i := !i + 2
+                 end
+                 else begin
+                   Buffer.add_char buf fmt.[!i];
+                   incr i
+                 end
+               done;
+               VString (Buffer.contents buf)
+           | _ ->
+               raise
+                 (Parse_error
+                    (Printf.sprintf
+                       "unsupported operands for %%: %s and %s at line %d"
+                       (value_type_name left) (value_type_name right)
+                       lx.line)))
+    | _ -> left
+  in
+  go (parse_unary lx)
+
+and parse_unary lx =
+  skip_ws_comments lx;
+  match lexer_peek lx with
+  | Some '-' ->
+      lx.pos <- lx.pos + 1;
+      (match parse_unary lx with
+       | VInt n -> VInt (-n)
+       | other ->
+           raise
+             (Parse_error
+                (Printf.sprintf "unsupported operand for -: %s at line %d"
+                   (value_type_name other) lx.line)))
+  | Some '+' ->
+      lx.pos <- lx.pos + 1;
+      parse_unary lx
+  | _ -> parse_postfix lx
+
+and parse_postfix lx =
+  let rec go value =
+    skip_ws_comments lx;
+    match lexer_peek lx with
+    | Some '[' ->
+        lx.pos <- lx.pos + 1;
+        skip_ws_comments lx;
+        let slice_or_index =
+          if lexer_peek lx = Some ':' then begin
+            lx.pos <- lx.pos + 1;
+            let stop =
+              skip_ws_comments lx;
+              if lexer_peek lx = Some ']' then None
+              else Some (parse_expr lx)
+            in
+            `Slice (None, stop)
+          end
+          else begin
+            let first = parse_expr lx in
+            skip_ws_comments lx;
+            if lexer_peek lx = Some ':' then begin
+              lx.pos <- lx.pos + 1;
+              let stop =
+                skip_ws_comments lx;
+                if lexer_peek lx = Some ']' then None
+                else Some (parse_expr lx)
+              in
+              `Slice (Some first, stop)
+            end
+            else `Index first
+          end
+        in
+        expect_char lx ']';
+        go (apply_index lx value slice_or_index)
+    | _ -> value
+  in
+  go (parse_primary lx)
+
+and apply_index lx value = function
+  | `Index (VInt index) -> (
+      let nth items =
+        let n = List.length items in
+        let i = if index < 0 then n + index else index in
+        if i < 0 || i >= n then
+          raise (Parse_error "index out of range")
+        else List.nth items i
+      in
+      match value with
+      | VList items | VTuple items -> nth items
+      | VString s ->
+          let n = String.length s in
+          let i = if index < 0 then n + index else index in
+          if i < 0 || i >= n then raise (Parse_error "index out of range")
+          else VString (String.make 1 s.[i])
+      | _ ->
+          raise
+            (Parse_error
+               (Printf.sprintf "value of type %s is not indexable at line %d"
+                  (value_type_name value) lx.line)))
+  | `Index key -> (
+      match value with
+      | VDict pairs -> (
+          match List.find_opt (fun (k, _) -> k = key) pairs with
+          | Some (_, v) -> v
+          | None -> raise (Parse_error "key not found in dictionary"))
+      | _ ->
+          raise
+            (Parse_error
+               (Printf.sprintf "value of type %s is not indexable at line %d"
+                  (value_type_name value) lx.line)))
+  | `Slice (start, stop) ->
+      let bound default = function
+        | None -> default
+        | Some (VInt n) -> n
+        | Some other ->
+            raise
+              (Parse_error
+                 (Printf.sprintf "slice bound must be int (got %s)"
+                    (value_type_name other)))
+      in
+      (match value with
+       | VList items | VTuple items ->
+           let n = List.length items in
+           let clamp i =
+             let i = if i < 0 then n + i else i in
+             max 0 (min n i)
+           in
+           let lo = clamp (bound 0 start) and hi = clamp (bound n stop) in
+           let sliced =
+             List.filteri (fun i _ -> i >= lo && i < hi) items
+           in
+           (match value with VList _ -> VList sliced | _ -> VTuple sliced)
+       | VString s ->
+           let n = String.length s in
+           let clamp i =
+             let i = if i < 0 then n + i else i in
+             max 0 (min n i)
+           in
+           let lo = clamp (bound 0 start) and hi = clamp (bound n stop) in
+           VString (String.sub s lo (max 0 (hi - lo)))
+       | _ ->
+           raise
+             (Parse_error
+                (Printf.sprintf "value of type %s is not sliceable"
+                   (value_type_name value))))
+
+and parse_primary lx =
   skip_ws_comments lx;
   match lexer_peek lx with
   | Some ('"' | '\'') -> VString (parse_string_literal lx)
-  | Some '[' ->
+  | Some '[' -> parse_list_or_comprehension lx
+  | Some '(' ->
       lx.pos <- lx.pos + 1;
-      let items = ref [] in
       skip_ws_comments lx;
-      if lexer_peek lx = Some ']' then lx.pos <- lx.pos + 1
+      if lexer_peek lx = Some ')' then begin
+        lx.pos <- lx.pos + 1;
+        VTuple []
+      end
       else begin
-        let rec loop () =
-          items := !items @ [ parse_value lx ];
+        let first = parse_expr lx in
+        skip_ws_comments lx;
+        if lexer_peek lx = Some ',' then begin
+          let rec collect acc =
+            skip_ws_comments lx;
+            match lexer_peek lx with
+            | Some ',' ->
+                lx.pos <- lx.pos + 1;
+                skip_ws_comments lx;
+                if lexer_peek lx = Some ')' then begin
+                  lx.pos <- lx.pos + 1;
+                  List.rev acc
+                end
+                else collect (parse_expr lx :: acc)
+            | Some ')' ->
+                lx.pos <- lx.pos + 1;
+                List.rev acc
+            | _ ->
+                raise
+                  (Parse_error
+                     (Printf.sprintf "expected `,` or `)` at line %d"
+                        lx.line))
+          in
+          VTuple (collect [ first ])
+        end
+        else begin
+          expect_char lx ')';
+          first
+        end
+      end
+  | Some '{' ->
+      lx.pos <- lx.pos + 1;
+      skip_ws_comments lx;
+      if lexer_peek lx = Some '}' then begin
+        lx.pos <- lx.pos + 1;
+        VDict []
+      end
+      else begin
+        let rec collect acc =
+          let key = parse_expr lx in
+          expect_char lx ':';
+          let value = parse_expr lx in
           skip_ws_comments lx;
           match lexer_peek lx with
           | Some ',' ->
               lx.pos <- lx.pos + 1;
               skip_ws_comments lx;
-              if lexer_peek lx = Some ']' then lx.pos <- lx.pos + 1
-              else loop ()
-          | Some ']' -> lx.pos <- lx.pos + 1
+              if lexer_peek lx = Some '}' then begin
+                lx.pos <- lx.pos + 1;
+                List.rev ((key, value) :: acc)
+              end
+              else collect ((key, value) :: acc)
+          | Some '}' ->
+              lx.pos <- lx.pos + 1;
+              List.rev ((key, value) :: acc)
           | _ ->
               raise
                 (Parse_error
-                   (Printf.sprintf "expected `,` or `]` at line %d" lx.line))
+                   (Printf.sprintf "expected `,` or `}` at line %d" lx.line))
         in
-        loop ()
-      end;
-      VList !items
-  | Some _ -> (
-      let ident = parse_ident lx in
-      match ident with
-      | "True" -> VBool true
-      | "False" -> VBool false
-      | "None" -> VNone
-      | other ->
-          raise
-            (Parse_error
-               (Printf.sprintf
-                  "unsupported expression `%s` in execpolicy rules (only \
-                   literals and prefix_rule/network_rule/host_executable \
-                   calls are supported)"
-                  other)))
+        VDict (collect [])
+      end
+  | Some c when c >= '0' && c <= '9' ->
+      let start = lx.pos in
+      while
+        (match lexer_peek lx with
+         | Some c -> (c >= '0' && c <= '9') || c = '_'
+         | None -> false)
+      do
+        lx.pos <- lx.pos + 1
+      done;
+      let text =
+        String.concat ""
+          (String.split_on_char '_'
+             (String.sub lx.src start (lx.pos - start)))
+      in
+      VInt (int_of_string text)
+  | Some _ ->
+      (* f-string / raw-string prefixes *)
+      if
+        (lexer_starts_with lx "f\"" || lexer_starts_with lx "f'"
+         || lexer_starts_with lx "F\"" || lexer_starts_with lx "F'")
+      then parse_fstring lx
+      else if
+        lexer_starts_with lx "r\"" || lexer_starts_with lx "r'"
+      then begin
+        lx.pos <- lx.pos + 1;
+        VString (parse_string_literal lx)
+      end
+      else begin
+        let ident = parse_ident lx in
+        match ident with
+        | "True" -> VBool true
+        | "False" -> VBool false
+        | "None" -> VNone
+        | name -> (
+            skip_ws_comments lx;
+            if lexer_peek lx = Some '(' then begin
+              (* builtin calls: len/str/list/tuple/int/bool/range *)
+              lx.pos <- lx.pos + 1;
+              let args = ref [] in
+              skip_ws_comments lx;
+              if lexer_peek lx = Some ')' then lx.pos <- lx.pos + 1
+              else begin
+                let rec loop () =
+                  args := !args @ [ parse_expr lx ];
+                  skip_ws_comments lx;
+                  match lexer_peek lx with
+                  | Some ',' ->
+                      lx.pos <- lx.pos + 1;
+                      skip_ws_comments lx;
+                      if lexer_peek lx = Some ')' then
+                        lx.pos <- lx.pos + 1
+                      else loop ()
+                  | Some ')' -> lx.pos <- lx.pos + 1
+                  | _ ->
+                      raise
+                        (Parse_error
+                           (Printf.sprintf "expected `,` or `)` at line %d"
+                              lx.line))
+                in
+                loop ()
+              end;
+              apply_builtin lx name !args
+            end
+            else
+              match List.assoc_opt name !(lx.env) with
+              | Some value -> value
+              | None ->
+                  raise
+                    (Parse_error
+                       (Printf.sprintf
+                          "Variable %s not found at line %d" name lx.line)))
+      end
   | None -> raise (Parse_error "unexpected end of policy file")
 
-let value_type_name = function
-  | VString _ -> "string"
-  | VBool _ -> "bool"
-  | VList _ -> "list"
-  | VNone -> "NoneType"
+and apply_builtin lx name args =
+  match (name, args) with
+  | "len", [ VString s ] -> VInt (String.length s)
+  | "len", [ (VList items | VTuple items) ] -> VInt (List.length items)
+  | "len", [ VDict pairs ] -> VInt (List.length pairs)
+  | "str", [ value ] -> VString (value_to_string value)
+  | "repr", [ value ] -> VString (value_repr value)
+  | "list", [ VList items ] -> VList items
+  | "list", [ VTuple items ] -> VList items
+  | "list", [ VString s ] ->
+      VList (List.init (String.length s) (fun i -> VString (String.make 1 s.[i])))
+  | "tuple", [ VList items ] -> VTuple items
+  | "int", [ VInt n ] -> VInt n
+  | "int", [ VString s ] -> (
+      match int_of_string_opt (String.trim s) with
+      | Some n -> VInt n
+      | None -> raise (Parse_error (Printf.sprintf "invalid int literal: %s" s)))
+  | "bool", [ value ] -> VBool (value_truthy value)
+  | "range", [ VInt stop ] ->
+      VList (List.init (max 0 stop) (fun i -> VInt i))
+  | "range", [ VInt start; VInt stop ] ->
+      VList
+        (List.init (max 0 (stop - start)) (fun i -> VInt (start + i)))
+  | "range", [ VInt start; VInt stop; VInt step ] ->
+      if step = 0 then raise (Parse_error "range step cannot be zero")
+      else begin
+        let rec go acc i =
+          if (step > 0 && i < stop) || (step < 0 && i > stop) then
+            go (VInt i :: acc) (i + step)
+          else List.rev acc
+        in
+        VList (go [] start)
+      end
+  | _ ->
+      raise
+        (Parse_error
+           (Printf.sprintf "unsupported function `%s` at line %d" name
+              lx.line))
+
+and parse_fstring lx =
+  lx.pos <- lx.pos + 1 (* f prefix *);
+  let quote = lx.src.[lx.pos] in
+  lx.pos <- lx.pos + 1;
+  let buf = Buffer.create 32 in
+  let rec go () =
+    match lexer_peek lx with
+    | None -> raise (Parse_error "unterminated f-string literal")
+    | Some c when c = quote -> lx.pos <- lx.pos + 1
+    | Some '{' ->
+        lx.pos <- lx.pos + 1;
+        if lexer_peek lx = Some '{' then begin
+          lx.pos <- lx.pos + 1;
+          Buffer.add_char buf '{';
+          go ()
+        end
+        else begin
+          let value = parse_expr lx in
+          skip_ws_comments lx;
+          (* format spec / conversion: accepted, not applied *)
+          if lexer_peek lx = Some '!' then begin
+            lx.pos <- lx.pos + 1;
+            ignore (parse_ident lx)
+          end;
+          skip_ws_comments lx;
+          if lexer_peek lx = Some ':' then begin
+            while
+              (match lexer_peek lx with
+               | Some '}' | None -> false
+               | Some _ -> true)
+            do
+              lx.pos <- lx.pos + 1
+            done
+          end;
+          expect_char lx '}';
+          Buffer.add_string buf (value_to_string value);
+          go ()
+        end
+    | Some '}' ->
+        lx.pos <- lx.pos + 1;
+        if lexer_peek lx = Some '}' then lx.pos <- lx.pos + 1;
+        Buffer.add_char buf '}';
+        go ()
+    | Some '\\' ->
+        (* reuse plain-string escape handling via a one-char parse *)
+        let save = lx.pos in
+        lx.pos <- lx.pos + 1;
+        (match lexer_peek lx with
+         | Some 'n' -> Buffer.add_char buf '\n'; lx.pos <- lx.pos + 1
+         | Some 't' -> Buffer.add_char buf '\t'; lx.pos <- lx.pos + 1
+         | Some 'r' -> Buffer.add_char buf '\r'; lx.pos <- lx.pos + 1
+         | Some '\\' -> Buffer.add_char buf '\\'; lx.pos <- lx.pos + 1
+         | Some c when c = quote ->
+             Buffer.add_char buf quote;
+             lx.pos <- lx.pos + 1
+         | _ ->
+             lx.pos <- save + 1;
+             Buffer.add_char buf '\\');
+        go ()
+    | Some c ->
+        if c = '\n' then lx.line <- lx.line + 1;
+        Buffer.add_char buf c;
+        lx.pos <- lx.pos + 1;
+        go ()
+  in
+  go ();
+  VString (Buffer.contents buf)
+
+and parse_list_or_comprehension lx =
+  lx.pos <- lx.pos + 1 (* [ *);
+  skip_ws_comments lx;
+  if lexer_peek lx = Some ']' then begin
+    lx.pos <- lx.pos + 1;
+    VList []
+  end
+  else begin
+    (* Comprehension bodies re-evaluate per element, so capture the
+       body source span when a [for] clause follows. *)
+    let body_start = lx.pos in
+    let first = parse_expr lx in
+    if peek_keyword lx "for" then begin
+      let body_end = lx.pos in
+      let body_src = String.sub lx.src body_start (body_end - body_start) in
+      let clauses = parse_comprehension_clauses lx in
+      expect_char lx ']';
+      let results = ref [] in
+      let rec run env = function
+        | [] ->
+            let sub =
+              { src = body_src; pos = 0; line = lx.line; env = ref env }
+            in
+            results := parse_expr sub :: !results
+        | `For (var, iterable) :: rest ->
+            let items =
+              match eval_in_env lx env iterable with
+              | VList items | VTuple items -> items
+              | VString s ->
+                  List.init (String.length s) (fun i ->
+                      VString (String.make 1 s.[i]))
+              | other ->
+                  raise
+                    (Parse_error
+                       (Printf.sprintf
+                          "value of type %s is not iterable at line %d"
+                          (value_type_name other) lx.line))
+            in
+            List.iter
+              (fun item -> run ((var, item) :: env) rest)
+              items
+        | `If cond :: rest ->
+            if value_truthy (eval_in_env lx env cond) then run env rest
+      in
+      run !(lx.env) clauses;
+      VList (List.rev !results)
+    end
+    else begin
+      let items = ref [ first ] in
+      let rec loop () =
+        skip_ws_comments lx;
+        match lexer_peek lx with
+        | Some ',' ->
+            lx.pos <- lx.pos + 1;
+            skip_ws_comments lx;
+            if lexer_peek lx = Some ']' then lx.pos <- lx.pos + 1
+            else begin
+              items := !items @ [ parse_expr lx ];
+              loop ()
+            end
+        | Some ']' -> lx.pos <- lx.pos + 1
+        | _ ->
+            raise
+              (Parse_error
+                 (Printf.sprintf "expected `,` or `]` at line %d" lx.line))
+      in
+      loop ();
+      VList !items
+    end
+  end
+
+(* Clauses captured as source spans, re-evaluated per element. *)
+and parse_comprehension_clauses lx =
+  let capture_until stops =
+    skip_ws_comments lx;
+    let start = lx.pos in
+    let depth = ref 0 in
+    let rec scan () =
+      if lx.pos < String.length lx.src then begin
+        let save = lx.pos in
+        let at_stop =
+          !depth = 0
+          && (List.exists (fun kw -> peek_keyword lx kw) stops
+              || lx.src.[lx.pos] = ']')
+        in
+        lx.pos <- save;
+        if not at_stop then begin
+          (match lx.src.[lx.pos] with
+           | '[' | '(' | '{' -> incr depth
+           | ']' | ')' | '}' -> decr depth
+           | '"' | '\'' ->
+               let quote = lx.src.[lx.pos] in
+               lx.pos <- lx.pos + 1;
+               while
+                 lx.pos < String.length lx.src && lx.src.[lx.pos] <> quote
+               do
+                 if lx.src.[lx.pos] = '\\' then lx.pos <- lx.pos + 1;
+                 lx.pos <- lx.pos + 1
+               done
+           | _ -> ());
+          lx.pos <- lx.pos + 1;
+          scan ()
+        end
+      end
+    in
+    scan ();
+    String.sub lx.src start (lx.pos - start)
+  in
+  let rec go acc =
+    if eat_keyword lx "for" then begin
+      let var = parse_ident lx in
+      if not (eat_keyword lx "in") then
+        raise
+          (Parse_error
+             (Printf.sprintf "expected `in` in comprehension at line %d"
+                lx.line));
+      let iterable = capture_until [ "for"; "if" ] in
+      go (`For (var, iterable) :: acc)
+    end
+    else if eat_keyword lx "if" then begin
+      let cond = capture_until [ "for"; "if" ] in
+      go (`If cond :: acc)
+    end
+    else List.rev acc
+  in
+  go []
+
+and eval_in_env lx env src =
+  let sub = { src; pos = 0; line = lx.line; env = ref env } in
+  parse_expr sub
+
+let parse_value lx = parse_expr lx
+
 
 (* parser.rs::parse_pattern_token *)
 let parse_pattern_token value =
@@ -1190,7 +1953,10 @@ let parse_call lx =
         try
           let _ident = parse_ident lx in
           skip_ws_comments lx;
-          if lexer_peek lx = Some '=' then true
+          if
+            lexer_peek lx = Some '='
+            && not (lexer_starts_with lx "==")
+          then true
           else begin
             lx.pos <- save;
             false
@@ -1364,7 +2130,7 @@ let apply_host_executable b positional keyword =
 (* PolicyParser::parse *)
 let parse_into b ~policy_identifier contents =
   let pending_start = List.length b.b_pending in
-  let lx = { src = contents; pos = 0; line = 1 } in
+  let lx = { src = contents; pos = 0; line = 1; env = ref [] } in
   try
     let rec loop () =
       skip_ws_comments lx;
@@ -1382,6 +2148,62 @@ let parse_into b ~policy_identifier contents =
                   { start = { line; column = 1 };
                     end_ = { line; column = 1 } } }
           in
+          (* Starlark assignment / augmented assignment statements:
+             NAME = expr | NAME += expr *)
+          let assigned =
+            let save = lx.pos and save_line = lx.line in
+            try
+              let var = parse_ident lx in
+              skip_ws_comments lx;
+              if
+                lexer_peek lx = Some '='
+                && not (lexer_starts_with lx "==")
+              then begin
+                lx.pos <- lx.pos + 1;
+                let value = parse_value lx in
+                lx.env := (var, value) :: List.remove_assoc var !(lx.env);
+                true
+              end
+              else if lexer_starts_with lx "+=" then begin
+                lx.pos <- lx.pos + 2;
+                let rhs = parse_value lx in
+                let current =
+                  match List.assoc_opt var !(lx.env) with
+                  | Some v -> v
+                  | None ->
+                      raise
+                        (Parse_error
+                           (Printf.sprintf "Variable %s not found" var))
+                in
+                let combined =
+                  match (current, rhs) with
+                  | VList a, VList b -> VList (a @ b)
+                  | VString a, VString b -> VString (a ^ b)
+                  | VInt a, VInt b -> VInt (a + b)
+                  | _ ->
+                      raise
+                        (Parse_error
+                           (Printf.sprintf
+                              "unsupported operands for +=: %s and %s"
+                              (value_type_name current)
+                              (value_type_name rhs)))
+                in
+                lx.env :=
+                  (var, combined) :: List.remove_assoc var !(lx.env);
+                true
+              end
+              else begin
+                lx.pos <- save;
+                lx.line <- save_line;
+                false
+              end
+            with Parse_error _ ->
+              lx.pos <- save;
+              lx.line <- save_line;
+              false
+          in
+          if assigned then loop ()
+          else
           let name, positional, keyword = parse_call lx in
           let result =
             match name with

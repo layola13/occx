@@ -142,3 +142,107 @@ Codex_sandbox.Codex_linux_sandbox.dispatch_arg0 ();
   filesystem view (upstream pins/mounts it; restricted-read
   profiles without a read root covering the binary will fail to
   exec the inner stage — same constraint upstream).
+
+## Continuation round (2026-12-23, transcription only, 12h hard rule)
+No network/login/dialogue testing, no debugging, no bwrap real-run
+this round; minimum compile sanity only
+(`dune build -j 2 occx/lib/sandbox/codex_sandbox.cma`, passes).
+New modules in this directory only; dune module list extended.
+
+- codex_sandbox_integrity.ml (new): sandbox_integrity/{mod,
+  finding,policy,request,contents}.rs — IntegrityFinding,
+  PreparedPolicy (glob-deny local subset), FileContentsChecker
+  new/check with verbatim wording; terminal_queries.rs byte
+  machine (3 fixed queries + DEC private-mode); linux/
+  route_reports.rs marker counting + socketpair open guard;
+  spawn.rs types + backend selection + off-Windows wording;
+  seatbelt/windows/bwrap-crate registration (P2, wording kept).
+  STUB: ReadDenyMatcher symbolic expansion (protocol), async
+  PTY/pipe spawn (tools line), seatbelt/windows backends.
+- codex_linux_mounts_extra.ml (new): fd_mount.rs verify/take
+  (verbatim errors, close-after-check), wslg.rs is_duplicate_root
+  + mountinfo identity + ensure_supported_path verbatim (supersedes
+  satellite approximation in codex_linux_sandbox), exec_util.rs,
+  bazel_bwrap.rs candidate/runfiles, inner_exe.rs pin decision +
+  argv splice, daemon_mounts.rs check_mounts pure mount-table
+  walk (btrfs device aliasing, hidden-branch walk, mask paths,
+  mountinfo escape decoding), helper_mounts.rs ExpectedMount
+  JSON, MountSnapshot from_plan/digest (pure sha256), VerifiedMounts
+  verify/recheck via statx stub, credential_file.rs shape/stdio/
+  masked validation + verify_procfs + restrict_descriptors,
+  credential_file_env.rs claim/read-validation/exec-env merge,
+  sandboxing linux_credential_files.rs path_allowed/valid_source/
+  sealed_file/stderr_matches/prepare wording, bundled_bwrap.rs
+  candidates/digest parse+verify/sealed copy (8MiB bound),
+  launcher.rs capabilities-from-help, selection decision,
+  --as-pid-1 insertion, insert_mount_verification.
+  STUB: Projection::apply tmpfs tree splice (bwrap planner
+  binding), HelperMounts::prepare plan creation, credential
+  prepare async proxy extraction (network-proxy), RLIMIT_FSIZE /
+  MFD_EXEC seal variants, openat2 intermediate-symlink semantics
+  (stub is O_PATH|O_NOFOLLOW).
+- codex_linux_proxy_extra.ml (new): proxy_routing.rs env-key
+  spellings (PROXY_ENV_KEYS/PROXY_URL_ENV_KEYS; two broker key
+  spellings not guessed, registered), is_proxy_env_key exact-case
+  rule (supersedes satellite approximation), plan/extract/
+  rewrite, route-spec JSON, activate validation, ConnectionSlots
+  policy, accept/bind retry policy; proxy_lifecycle.rs
+  send/receive listener via SCM_RIGHTS stub + validation wording,
+  detach stdio, move_fd_above_stdio; managed_tcp_dns.rs Names
+  (append-only synthetic v4/v6) + DNS wire answer (one question,
+  no compression, label charset, ServFail at capacity);
+  managed_tcp_pending.rs proc tcp/tcp6 keys + find_inode;
+  managed_tcp.rs SOCKS5 greeting/CONNECT framing + reply
+  validation, accept backoff policy; managed_tcp_stack.rs
+  tcp_endpoints packet admission (v4 auth option, v6 hop-by-hop),
+  session/transfer/poll-timeout policy; tcp_namespace.rs
+  constants/id-map/capability decision; tcp_net_setup.rs dispatch
+  splice, descriptor receive validation, resolver readable/mount
+  decision. STUB: smoltcp drive loop, TUN/unshare ioctl sequence
+  (C batch), bridge thread spawn + bidirectional copy wiring,
+  attribution frame (network-proxy).
+- codex_sandbox_launch.ml (new): policy_transforms.rs normalize/
+  merge/intersect/materialize/effective/should_require (entry
+  algebra over the projection types), launch.rs
+  WrappedSandboxCommand native/shell-snapshot/into_* decisions,
+  PreparedLaunchPolicy validation + helper-policy entries,
+  linux_policy.rs LinuxBinding for_policy/needs_encoding, root
+  encoding decision, bind_linux_paths (TMPDIR/HOME/deny-glob
+  freezing, implicit tmpdir root), bind_linux_policy_environment
+  ceiling/legacy decisions, manager.rs SandboxManager builders,
+  select_initial/should_sandbox, transform validation sequence
+  (runtime readable paths, helper-network refusal, Auto->Require
+  upgrade, inherited-metadata refusal, MXC wording), linux.rs
+  mode resolve, WSL1 guard, helper argv order, prepare flag
+  insertion order, pinned self-helper argv rewrite.
+  STUB: PermissionProfile typed form + resolve_access precedence
+  beyond deepest-covering entry (protocol), PathUri convention
+  inference beyond Posix/drive-letter, windows/macOS arms (P2).
+- codex_execpolicy.ml parser: Starlark subset extended —
+  variables, assignment/augmented assignment, f-strings,
+  comprehensions (for/if clauses), string/list concat+repeat,
+  indexing/slicing, comparisons/in, and/or/not, conditional
+  expressions, tuples/dicts, int literals, len/str/repr/list/
+  tuple/int/bool/range builtins. STUB: def/lambda, load(),
+  for/if statement suites, string methods, full standard globals.
+- codex_dangerous_command.ml: extract_bash_command exact shape
+  ([shell;-lc|-c;script], zsh/bash/sh), literal-word rule
+  (expansion/glob/escape characters), dynamic-word and
+  redirection omission, assignment-prefix skip, substitution
+  inner commands, parse_shell_lc_plain_commands word-only
+  validation. STUB: tree-sitter error recovery, heredoc bodies,
+  windows_dangerous_commands (P2).
+- sandbox_stubs.c: sealed memfd, get_seals, close_range CLOEXEC,
+  disable_process_dumping, open O_PATH|O_NOFOLLOW, fcntl get/set,
+  SCM_RIGHTS send/receive listener, listener_info, loopback-up
+  ioctls, statx mount identity, lstat identity. Shape follows
+  ococ lib/spawn_stubs.c; no ococ sandbox code exists to reuse.
+
+Remaining long tail (registered, not transcribed this round):
+synthetic-mount registry/concurrent cleanup, bwrap.rs fd-pinned
+verify_pin TOCTOU, credential Projection::apply tree splice,
+daemon/helper mount plan binding, smoltcp TUN stack + namespace
+ioctl C batch, proxy bridge threads, Starlark def/load/suites,
+tree-sitter heredoc/error recovery, seatbelt (OCCX-057) /
+windows+MXC (OCCX-058) backends, spawn PTY (tools line),
+PROXY_ENV_KEYS broker key spellings (network-proxy track).

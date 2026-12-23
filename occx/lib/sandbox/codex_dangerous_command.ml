@@ -3,12 +3,13 @@
    Upstream: codex-rs/shell-command/src/command_safety/
    is_dangerous_command.rs. Baseline: openai/codex HEAD 52baeae.
 
-   STUB(shell-command/src/bash.rs parse_shell_lc_literal_commands):
-   upstream lowers `bash -lc <script>` with a real shell parser and
+   bash.rs lowers `bash -lc <script>` with tree-sitter-bash and
    checks every literal command, including nested control flow and
-   substitutions. Here a small quote-aware splitter extracts simple
-   commands separated by ; | & and newlines, plus $(...) bodies;
-   non-literal heads ($cmd) simply do not match, as upstream.
+   substitutions. The tokeniser below mirrors that node walk:
+   dynamic words and redirections are omitted, non-literal heads
+   ($cmd) do not match, plain word-only sequences are validated
+   separately. STUB(bash.rs): tree-sitter error recovery / heredoc
+   bodies are registered in COVERAGE.md.
    STUB(shell-command/src/command_safety/
    windows_dangerous_commands.rs): Windows/PowerShell rules are out
    of scope for the Linux-first pass; the platform type and entry
@@ -84,97 +85,263 @@ let rm_args_include_force_option args =
           && String.contains arg 'f'))
     (take_until_double_dash args)
 
-(* ---- shell -c literal lowering (STUB, see header) ---- *)
+(* ---- shell -c literal lowering (bash.rs) ---- *)
 
-let split_shell_words script =
-  (* Split into simple commands: list of word lists. Quote-aware;
-     separators ; | & newline and $( ) boundaries. Redirect targets
-     stay as words (upstream drops them; harmless for rm -f scan
-     unless a target literally is -f after rm, matching upstream's
-     own argv scan for direct rm). *)
+(* extract_bash_command: exactly [shell; "-lc"|"-c"; script] with
+   a zsh/bash/sh shell (detect_shell_type). *)
+let extract_bash_command command =
+  match command with
+  | [ shell; flag; script ]
+    when (flag = "-lc" || flag = "-c")
+         && (match executable_name_lookup_key shell Posix with
+             | Some ("zsh" | "bash" | "sh") -> true
+             | _ -> false) ->
+      Some (shell, script)
+  | _ -> None
+
+(* is_literal_word_or_number: a tree-sitter word can still undergo
+   shell expansion or escape removal. Do not use its source
+   spelling as proof of runtime argv. Include Zsh's equals
+   expansion and extended glob syntax because this parser is also
+   used for Zsh commands. *)
+let is_literal_word word =
+  word <> ""
+  && word.[0] <> '='
+  && not
+       (String.exists
+          (fun c ->
+            List.mem c [ '{'; '}'; '*'; '?'; '['; ']'; '\\'; '~'; '^';
+                         '#'; '$'; '`' ])
+          word)
+
+type shell_word = { text : string; literal : bool }
+
+(* Tokenise a script into literal commands. Dynamic words and
+   redirections are omitted (parse_literal_command_from_node);
+   command substitutions contribute their inner commands.
+   [plain_ok] tracks try_parse_word_only_commands_sequence
+   admissibility: only word-only commands joined by &&, ||, ;, |. *)
+let tokenise_shell_script script =
+  let n = String.length script in
   let commands = ref [] in
   let words = ref [] in
+  let plain_ok = ref true in
   let word = Buffer.create 16 in
+  let word_literal = ref true in
   let in_word = ref false in
+  let redirect_next = ref false in
+  let seen_command_name = ref false in
   let flush_word () =
     if !in_word then begin
-      words := !words @ [ Buffer.contents word ];
+      let text = Buffer.contents word in
       Buffer.clear word;
-      in_word := false
+      in_word := false;
+      if !redirect_next then begin
+        plain_ok := false;
+        redirect_next := false
+      end
+      else if
+        (not !seen_command_name)
+        && (match String.index_opt text '=' with
+            | Some i ->
+                i > 0
+                && String.for_all
+                     (fun c ->
+                       (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+                       || (c >= '0' && c <= '9') || c = '_')
+                     (String.sub text 0 i)
+            | None -> false)
+      then plain_ok := false (* variable assignment prefix *)
+      else begin
+        if not !seen_command_name then seen_command_name := true;
+        words := !words @ [ { text; literal = !word_literal } ]
+      end;
+      word_literal := true
     end
   in
   let flush_command () =
     flush_word ();
-    if !words <> [] then begin
-      commands := !commands @ [ !words ];
-      words := []
-    end
+    redirect_next := false;
+    seen_command_name := false;
+    match !words with
+    | [] -> ()
+    | first :: rest ->
+        words := [];
+        if first.literal && is_literal_word first.text then
+          commands :=
+            !commands
+            @ [ first.text
+                :: List.filter_map
+                     (fun w ->
+                       if w.literal && is_literal_word w.text then
+                         Some w.text
+                       else begin
+                         plain_ok := false;
+                         None
+                       end)
+                     rest ]
+        else plain_ok := false
   in
-  let n = String.length script in
-  let i = ref 0 in
-  let quote = ref None in
-  while !i < n do
-    let c = script.[!i] in
-    match !quote with
-    | Some q ->
-        if c = q then quote := None
-        else if c = '\\' && q = '"' && !i + 1 < n then begin
-          incr i;
-          Buffer.add_char word script.[!i]
-        end
-        else Buffer.add_char word c;
-        in_word := true;
-        incr i
-    | None -> (
-        match c with
-        | '\'' | '"' ->
-            quote := Some c;
-            in_word := true;
-            incr i
-        | '\\' when !i + 1 < n ->
-            Buffer.add_char word script.[!i + 1];
-            in_word := true;
-            i := !i + 2
-        | ';' | '|' | '&' | '\n' | '(' | ')' ->
-            flush_command ();
-            incr i
-        | '$' when !i + 1 < n && script.[!i + 1] = '(' ->
-            flush_command ();
-            i := !i + 2
-        | ' ' | '\t' | '\r' ->
-            flush_word ();
-            incr i
-        | _ ->
-            Buffer.add_char word c;
-            in_word := true;
-            incr i)
-  done;
-  flush_command ();
-  (* Drop shell keywords that prefix a simple command. *)
   let keywords =
     [ "if"; "then"; "else"; "elif"; "fi"; "for"; "do"; "done"; "while";
-      "until"; "{"; "}"; "!" ]
+      "until"; "case"; "esac"; "function"; "select"; "time"; "coproc" ]
   in
-  List.filter_map
-    (fun words ->
-      let rec strip = function
-        | w :: rest when List.mem w keywords -> strip rest
-        | ws -> ws
-      in
-      match strip words with [] -> None | ws -> Some ws)
-    !commands
+  let i = ref 0 in
+  let rec scan stop_at_paren =
+    while !i < n do
+      let c = script.[!i] in
+      match c with
+      | ')' when stop_at_paren ->
+          flush_command ();
+          incr i;
+          raise Exit
+      | '\'' ->
+          (* raw_string: literal contents *)
+          in_word := true;
+          incr i;
+          while !i < n && script.[!i] <> '\'' do
+            Buffer.add_char word script.[!i];
+            incr i
+          done;
+          if !i < n then incr i else plain_ok := false
+      | '"' ->
+          in_word := true;
+          incr i;
+          let closed = ref false in
+          while !i < n && not !closed do
+            match script.[!i] with
+            | '"' ->
+                closed := true;
+                incr i
+            | '$' | '`' ->
+                (* expansion inside double quotes: not literal *)
+                word_literal := false;
+                plain_ok := false;
+                Buffer.add_char word script.[!i];
+                incr i
+            | '\\' when !i + 1 < n ->
+                let next = script.[!i + 1] in
+                if List.mem next [ '$'; '`'; '"'; '\\'; '\n' ] then
+                  word_literal := false;
+                Buffer.add_char word '\\';
+                Buffer.add_char word next;
+                i := !i + 2
+            | c ->
+                Buffer.add_char word c;
+                incr i
+          done;
+          if not !closed then plain_ok := false
+      | '\\' when !i + 1 < n ->
+          in_word := true;
+          word_literal := false;
+          Buffer.add_char word script.[!i + 1];
+          i := !i + 2
+      | '$' when !i + 1 < n && script.[!i + 1] = '(' ->
+          (* command substitution: inner commands are literal
+             commands too; the word itself is dynamic *)
+          plain_ok := false;
+          word_literal := false;
+          in_word := true;
+          Buffer.add_string word "$()";
+          i := !i + 2;
+          let saved_words = !words in
+          let saved_seen = !seen_command_name in
+          words := [];
+          seen_command_name := false;
+          (try scan true with Exit -> ());
+          words := saved_words;
+          seen_command_name := saved_seen
+      | '$' | '`' ->
+          in_word := true;
+          word_literal := false;
+          plain_ok := false;
+          Buffer.add_char word c;
+          incr i
+      | '#' when not !in_word ->
+          plain_ok := false;
+          while !i < n && script.[!i] <> '\n' do
+            incr i
+          done
+      | ';' | '\n' ->
+          flush_command ();
+          incr i
+      | '&' ->
+          if !i + 1 < n && script.[!i + 1] = '&' then begin
+            flush_command ();
+            i := !i + 2
+          end
+          else begin
+            plain_ok := false;
+            flush_command ();
+            incr i
+          end
+      | '|' ->
+          flush_command ();
+          if !i + 1 < n && script.[!i + 1] = '|' then i := !i + 2
+          else incr i
+      | '(' | ')' | '{' | '}' ->
+          plain_ok := false;
+          flush_command ();
+          incr i
+      | '>' | '<' ->
+          plain_ok := false;
+          flush_word ();
+          redirect_next := true;
+          incr i;
+          if !i < n && (script.[!i] = '>' || script.[!i] = '<'
+                         || script.[!i] = '&' || script.[!i] = '|')
+          then incr i
+      | ' ' | '\t' | '\r' ->
+          flush_word ();
+          incr i
+      | _ ->
+          in_word := true;
+          Buffer.add_char word c;
+          incr i
+    done
+  in
+  (try scan false with Exit -> ());
+  flush_command ();
+  let commands =
+    List.filter_map
+      (fun words ->
+        let rec strip = function
+          | w :: rest when List.mem w keywords ->
+              plain_ok := false;
+              strip rest
+          | ws -> ws
+        in
+        match strip words with [] -> None | ws -> Some ws)
+      !commands
+  in
+  (commands, !plain_ok && commands <> [])
 
-(* parse_shell_lc_literal_commands shape: Some commands when argv is
-   a shell -c/-lc invocation. *)
+(* parse_shell_script_into_commands: plain commands joined by safe
+   operators only. *)
+let parse_shell_script_into_commands script =
+  let commands, plain_ok = tokenise_shell_script script in
+  if plain_ok then Some commands else None
+
+(* parse_shell_lc_plain_commands *)
+let parse_shell_lc_plain_commands command =
+  match extract_bash_command command with
+  | None -> None
+  | Some (_, script) -> parse_shell_script_into_commands script
+
+(* parse_shell_lc_literal_commands: accepts complex shell syntax
+   and returns the statically known words from every command.
+   Dynamic words and redirections are omitted. This is suitable
+   for identifying dangerous literal commands, but must not be
+   used to prove that a command is safe.
+   STUB(bash.rs tree-sitter): no tree-sitter-bash in OCaml; the
+   tokeniser above mirrors the node-walk semantics for the
+   constructs registered in COVERAGE.md. *)
 let parse_shell_lc_literal_commands command =
-  match command with
-  | shell :: flag :: script :: _
-    when (match executable_name_lookup_key shell Posix with
-          | Some ("sh" | "bash" | "zsh" | "dash" | "ksh" | "fish") -> true
-          | _ -> false)
-         && (flag = "-c" || flag = "-lc" || flag = "-cl") ->
-      Some (split_shell_words script)
-  | _ -> None
+  match extract_bash_command command with
+  | None -> None
+  | Some (_, script) ->
+      let commands, _ = tokenise_shell_script script in
+      Some commands
 
 let rec dangerous_command_match_with_depth command wrapper_depth platform =
   if wrapper_depth > max_dangerous_command_wrapper_depth then Some Other
