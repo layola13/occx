@@ -124,7 +124,13 @@
   codex_precision18
   codex_diff_scan18
   codex_crate_goldens18
-  codex_integrator_root18))
+  codex_integrator_root18
+  codex_live_body19
+  codex_clipboard_editor19
+  codex_precision19
+  codex_crate_goldens19
+  codex_diff_scan19
+  codex_integrator_root19))
 
 (executable
  (name codex_tui_selftest)

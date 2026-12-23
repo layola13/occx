@@ -2376,3 +2376,104 @@ data in codex_diff_scan18:
 70. hyperlink wrap remap fragments | upstream: terminal_hyperlinks.rs remap_* | occx: codex_precision18 | method: Pty_narrow_resize, Byte_stream; input: link split widths 20/40, prefix, repeated labels | known deviation: legacy vs source-range projection
 71. hyperlink buffer marking wide cells | upstream: terminal_hyperlinks.rs mark_buffer/decorate | occx: codex_precision18 | method: Byte_stream, Pty_narrow_resize; input: wide glyph, dakuten, Skip cells, scroll, cyan-underlined | known deviation: ForcedWidth vs ratatui diff
 72. git diff warnings + headings | upstream: get_git_diff.rs | occx: codex_precision18, codex_git_diff_live | method: Pty_screen, Pty_narrow_resize, Golden_snapshot; input: staged/unstaged/vanished/unavailable/subdir | known deviation: git host oracle; warnings before headings
+
+## Blossom/table/worker/hyperlink/daybreak/vis round 19 (2026-12-23 night, T7 continuation 19)
+
+Transcription + registration only (hard rule until
+2026-12-24 07:36 CST; no network/login/debug/pty/
+differential/build). Only `occx/lib/tui/`; no commit/
+push. Inventory unchanged (936/593/0); closes r18
+remainders (blossom paths/field, table grid, hyperlink
+paragraph/source) + worker/wsl/primary, daybreak, vis.
+Result: 6 new modules, 2,893 lines; lib/tui 130 .ml.
+Cap review: clipboard_editor19 1002 (max), precision19
+870, live_body19 565, diff_scan19 209, goldens19 134,
+integrator_root19 113 -- all <= 2000; stock untouched.
+
+New modules:
+- codex_live_body19 (565): live本体. paths.rs CODEX
+  (1030 chars) + OPENAI (3912 chars) verbatim + bounds;
+  geometry GRID 160/EXTENT 1.08/STEP, Path number
+  scanner, segments M/L/H/V/Z/C normalisation,
+  crossings half-open winding, blossom_coverage
+  8-sample ink, field chamfer signed distance,
+  FIELDS lazy; lighting terminal light/dark + shade
+  diffuse/bounce/edge/gloss; sequence smootherstep/
+  static opacity/spin; policy startup-cell allowlist.
+- codex_clipboard_editor19 (1002): clipboard/editor.
+  markdown_copy block stack (kind/labels, depth-64
+  link cap, ancestry) + table (cell_at grid/record,
+  cell_range, grid_cell_column, append projection,
+  render merge/standalone-literal/rectangle-escape/
+  pipe-table); clipboard worker (5s setup, busy
+  PRIMARY retain, read queueing, timeout/stopped
+  vocabulary), WSL clip/PowerShell writer plans +
+  error vocabulary, PRIMARY local-only plans.
+- codex_precision19 (870): 精度边角. hyperlink
+  source (LogicalLineSource, from_spans, styled_range
+  patch order, wrapped prefix accounting) + paragraph
+  (HyperlinkText/Paragraph trim=false scroll, Rows
+  clip/height, mark_cells clamp, OSC8 cell marking
+  8192 cap/Skip/ForcedWidth); daybreak (program per
+  turn, side-chat Standard, notice switch exclusions,
+  availability); inline visualization (directive/
+  content-reference parse, resolve/link gates,
+  needs_viewer, rewrite, labels/placeholder) + viewer
+  (CSP/shell verbatim, escape_html, render_fragment,
+  materialize gates/errors).
+- codex_crate_goldens19 (134): 20 deciding cases,
+  7 recomputed pins, upstream test counts
+  (empty-state 8, table 1, worker 12, wsl 2,
+  daybreak 4, inline-vis 20).
+- codex_diff_scan19 (209): 24 NEW scan entries
+  (73-96 cumulative), validators incl. disjoint from
+  rounds 17-18 surfaces; see registry below.
+- codex_integrator_root19 (113): cumulative aliases
+  rounds 11-19 (+6) validated as data, stage 19
+  Tui_blossom_table_worker_hyperlink_daybreak_vis_scan,
+  effect notes, scan/golden aggregation, checklist
+  (4 done tui-side / 4 awaiting integrator / 3
+  post-hard-rule).
+
+照抄登记 (copied 1:1, masking later per user rule):
+CODEX/OPENAI SVG path strings + bounds, blossom/
+lighting coefficients, daybreak wording + excluded
+model names + gpt-reserve, inline-vis prefixes/
+placeholder/unavailable wording, viewer FRAME_CSP +
+SHELL_STYLE + sandbox shape, PowerShell writer
+signature, clipboard/worker/wsl/primary error
+wording, OSC8 byte shape, upstream test counts.
+No credential values in this round's sources.
+
+ococ reuse (header-named, no dune dep per CONTRACT
+section 6): mini/mini_live loop+footer+scrollback,
+tui_notty paint/events/OSC/mouse, tui_input
+editor/selection/grapheme, tui_dialog picker,
+permission.ml hybrid Once/Always/Reject confirmation
+shape, tui_util width/grapheme. ococ has no vector
+logo field, semantic table copy, clipboard worker
+leases/WSL/PRIMARY routing, hyperlink source
+projection, Daybreak, or inline-vis; new-written
+codex surface. Estimate: 0 lines moved. Registered
+approximations: f32 storage via explicit rounding,
+Arc identity as int/text equality, ratatui Style as
+tags, bidi levels/Url/UUID/pulldown ranges injected.
+
+Remaining long tail: captures behind deciding cases/
+scan entries (post-hard-rule), sidebar chooser/file/
+tab/image, device_login, blossom Braille raster
+byte-exactness, integrator root edits (data in
+root19), daemon/app-server (other tracks), selftest,
+login/dialogue -- deferred.
+
+## Differential scan registry additions (round 19, registered not executed)
+
+Method/deviations as r17. 24 new (73-96), in scan19:
+73-76 blossom coverage/field/lighting/sequence;
+77-80 markdown copy block/table hit/rectangle/merge;
+81-86 clipboard worker busy/setup/read, wsl clip/
+powershell, primary local; 87-90 hyperlink paragraph
+scroll/rows/source/cell marking; 91-93 daybreak turn/
+side-chat/notice; 94-96 inline-vis rewrite/viewer/
+resolve. (Full upstream/occx/
+method/input/deviation per entry in codex_diff_scan19.)
