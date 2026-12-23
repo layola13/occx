@@ -75,6 +75,13 @@ let project_recorder recorder =
         ignore
           (Db.reconcile_rollout ~codex_home
              ~default_provider:recorder.recorder_default_provider
+             recorder.recorder_path);
+        (* fix round 4: the same durable lines also project
+           into thread_history (thread_turns/thread_items/
+           checkpoint); pass 4 found those tables empty after
+           a completed turn because only the state-db fold ran *)
+        ignore
+          (Codex_thread_history_projection.project_rollout_file ~codex_home
              recorder.recorder_path)
 
 (* Resume/fork only hands us the rollout path; recover
@@ -511,3 +518,24 @@ let login_status_entry ?masked_api_key ?api_key_notice stored_mode =
    protocol/src/permissions.rs std::fs calls). *)
 let host_fs_probe = Fs_facts.host_fs_probe
 let host_metadata_probe = Fs_facts.host_metadata_probe
+
+(* ================= model catalog ================= *)
+
+(* model/list entry (fix round 4): root/provider supply the
+   catalog snapshot + auth mode; protocol owns priority
+   order, auth filter, default marking, v2 Model wire shape
+   and catalog_processor pagination. Pass 4 model/list was
+   empty data for lack of this surface. *)
+let model_presets_entry = Codex_model_catalog_entry.presets_of_catalog
+let model_list_response_entry =
+  Codex_model_catalog_entry.model_list_response_entry
+
+(* ================= thread history ================= *)
+
+(* Read-path catch-up / delete for the thread_history db;
+   the recorder already projects on create/turn/close. *)
+let project_thread_history_entry =
+  Codex_thread_history_projection.project_rollout_file
+
+let delete_thread_history_entry =
+  Codex_thread_history_projection.delete_thread_history

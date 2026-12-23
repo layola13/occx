@@ -441,6 +441,129 @@ let () =
                        = Proto.History_paginated
                    | _ -> false))
         | _ -> check "recorder lines" false));
+  (* fix round 4: model/list entry (catalog -> presets -> v2
+     wire + pagination) *)
+  (let info slug priority visibility =
+     match
+       Codex_protocol.Codex_openai_models.model_info_of_json
+         (J.of_string
+            (Printf.sprintf
+               "{\"slug\":%S,\"display_name\":%S,\"description\":\"d\",\
+                \"default_reasoning_level\":\"medium\",\
+                \"supported_reasoning_levels\":[{\"effort\":\"medium\",\
+                \"description\":\"m\"}],\"visibility\":%S,\
+                \"supported_in_api\":true,\"priority\":%d,\
+                \"multi_agent_version\":\"v2\"}"
+               slug slug visibility priority))
+     with
+     | Ok info -> info
+     | Error e -> failwith e
+   in
+   let presets =
+     Entry.model_presets_entry ~uses_codex_backend:false
+       [ info "b-model" 2 "list"; info "a-model" 1 "list";
+         info "hidden-model" 0 "hide" ]
+   in
+   (match
+      Entry.model_list_response_entry ~presets
+        (J.of_string "{\"limit\":1}")
+    with
+    | Ok page ->
+        let text = J.to_string page in
+        check "model/list priority order + default + cursor"
+          (contains text "\"model\":\"a-model\""
+           && contains text "\"isDefault\":true"
+           && contains text "\"multiAgentVersion\":\"v2\""
+           && contains text "\"nextCursor\":\"1\""
+           && not (contains text "hidden-model"))
+    | Error e -> check ("model/list: " ^ e) false);
+   check "model/list invalid cursor wording"
+     (Entry.model_list_response_entry ~presets
+        (J.of_string "{\"cursor\":\"x\"}")
+      = Error "invalid cursor: x");
+   check "model/list cursor exceeds wording"
+     (Entry.model_list_response_entry ~presets
+        (J.of_string "{\"cursor\":\"9\"}")
+      = Error "cursor 9 exceeds total models 2"));
+  (* fix round 4: thread_history projection writer *)
+  (let history_home = Filename.concat tmp "history-home" in
+   let rollout_path = Filename.concat tmp "history-rollout.jsonl" in
+   let oc = open_out_bin rollout_path in
+   List.iter
+     (fun line -> output_string oc (line ^ "\n"))
+     [ "{\"timestamp\":\"2026-12-24T00:00:00.000Z\",\"ordinal\":0,\
+        \"type\":\"session_meta\",\"payload\":{\"id\":\"thread-hist\"}}";
+       "{\"timestamp\":\"2026-12-24T00:00:01.000Z\",\"ordinal\":1,\
+        \"type\":\"event_msg\",\"payload\":{\"type\":\"turn_started\",\
+        \"turn_id\":\"turn-1\",\"started_at\":1766534401}}";
+       "{\"timestamp\":\"2026-12-24T00:00:02.000Z\",\"ordinal\":2,\
+        \"type\":\"event_msg\",\"payload\":{\"type\":\"item_completed\",\
+        \"thread_id\":\"thread-hist\",\"turn_id\":\"turn-1\",\
+        \"item\":{\"type\":\"user_message\",\"id\":\"item-1\",\
+        \"content\":[{\"type\":\"text\",\"text\":\"hi\"}]},\
+        \"started_at_ms\":1766534402000,\"completed_at_ms\":1766534402100}}";
+       "{\"timestamp\":\"2026-12-24T00:00:03.000Z\",\"ordinal\":3,\
+        \"type\":\"event_msg\",\"payload\":{\"type\":\"turn_complete\",\
+        \"turn_id\":\"turn-1\",\"started_at\":1766534401,\
+        \"completed_at\":1766534403,\"duration_ms\":2000}}" ];
+   close_out oc;
+   (match
+      Entry.project_thread_history_entry ~codex_home:history_home
+        rollout_path
+    with
+    | Ok () -> check "thread_history projection runs" true
+    | Error e -> check ("thread_history projection: " ^ e) false);
+   let history_db =
+     State.db_path ~codex_home:history_home State.Db_thread_history
+   in
+   check "thread_history turn row completed"
+     (match
+        State.query history_db [ "status"; "first_user_item_id" ]
+          "FROM thread_turns WHERE thread_id = 'thread-hist'"
+      with
+      | Ok [ [ Some "completed"; Some "item-1" ] ] -> true
+      | _ -> false);
+   check "thread_history item row + checkpoint"
+     (match
+        ( State.query history_db [ "item_type" ]
+            "FROM thread_items WHERE thread_id = 'thread-hist'",
+          State.query history_db [ "next_rollout_ordinal" ]
+            "FROM thread_history_projection_state WHERE thread_id = \
+             'thread-hist'" )
+      with
+      | Ok [ [ Some "userMessage" ] ], Ok [ [ Some "4" ] ] -> true
+      | _ -> false);
+   (* idempotent replay: checkpoint already at durable end *)
+   check "thread_history replay no-op"
+     (Entry.project_thread_history_entry ~codex_home:history_home
+        rollout_path
+      = Ok ()));
+  (* fix round 4: bytes_to_string_smart (exec_output_tests) *)
+  check "smart cp1251 cyrillic"
+    (Extra.bytes_to_string_smart "\xEF\xF0\xE8\xEC\xE5\xF0"
+     = "\xD0\xBF\xD1\x80\xD0\xB8\xD0\xBC\xD0\xB5\xD1\x80");
+  check "smart cp866 cyrillic"
+    (Extra.bytes_to_string_smart "\xAF\xE0\xA8\xAC\xA5\xE0"
+     = "\xD0\xBF\xD1\x80\xD0\xB8\xD0\xBC\xD0\xB5\xD1\x80");
+  check "smart windows-1252 punctuation"
+    (Extra.bytes_to_string_smart "\x93\x94 test \x96 dash"
+     = "\xE2\x80\x9C\xE2\x80\x9D test \xE2\x80\x93 dash");
+  check "smart latin1 cafe"
+    (Extra.bytes_to_string_smart "Output: caf\xE9" = "Output: caf\xC3\xA9");
+  check "smart invalid bytes lossy"
+    (Extra.bytes_to_string_smart "\xFF\xFE\xFD"
+     = J.utf8_lossy "\xFF\xFE\xFD");
+  check "smart gbk chinese"
+    (Extra.bytes_to_string_smart
+       "\xD6\xD0\xCE\xC4\xB2\xE2\xCA\xD4\xD6\xD0\xCE\xC4"
+     = "\xE4\xB8\xAD\xE6\x96\x87\xE6\xB5\x8B\xE8\xAF\x95\xE4\xB8\xAD\xE6\x96\x87");
+  check "smart shift_jis japanese"
+    (Extra.bytes_to_string_smart
+       "\x93\xFA\x96\x7B\x8C\xEA\x83\x65\x83\x58\x83\x67"
+     = "\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E\xE3\x83\x86\xE3\x82\xB9\xE3\x83\x88");
+  check "smart utf8 passthrough"
+    (Extra.bytes_to_string_smart "\xD0\xBF\xD1\x80\xD0\xB8\xD0\xBC\xD0\xB5\xD1\x80"
+     = "\xD0\xBF\xD1\x80\xD0\xB8\xD0\xBC\xD0\xB5\xD1\x80");
   (* fix round 3: String::from_utf8_lossy maximal subpart *)
   let fffd = "\xEF\xBF\xBD" in
   check "utf8_lossy truncated 3-byte one replacement"

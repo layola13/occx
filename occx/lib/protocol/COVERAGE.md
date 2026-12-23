@@ -4127,3 +4127,61 @@ tree completeness (#12-14/#335), thread_history
 projection (#338), host-probe root wiring
 (#298/#307-311), modelled-byte long tail
 (zstd/IDNA/Ryu/pydantic/chardet).
+
+## Differential fix round 4 (T2 protocol, pass 5 acceptance)
+
+Pass 5 probes (existing binary, isolated CODEX_HOME):
+model/list now serves 12 picker models in priority order
+with a single default, includeHidden/limit/cursor
+pagination and exact invalid-cursor wording, v2 Model keys
+exact (oracle model/list silent, online refresh);
+generate-ts 994 files vs source stable 851 (93 missing,
+236 extra), generate-json-schema 333 vs 335 (3 missing,
+3 renamed). Protocol selfcheck 87 checks pass.
+
+Fixes (protocol lib only):
+- ModelPreset restored available_access_programs +
+  multi_agent_version (type, codecs with upstream serde
+  skip rules, From<ModelInfo>); new
+  codex_model_catalog_entry: build_available_models
+  (stable priority sort, auth filter, default marking,
+  catalog-order override), supported_models/model_from_
+  preset v2 wire, list_models pagination with verbatim
+  invalid-request wording. Entry re-exported from
+  codex_binary_protocol_entry.
+- New codex_thread_history_projection: materialization
+  scan (complete durable lines, ordinal gap/duplicate/
+  missing/unknown-line handling, fallback timestamp rule)
+  + apply_projection/apply_change_set SQL verbatim
+  (thread_turns/thread_items/thread_realtime_items,
+  first-user/final-agent summary updates, checkpoint with
+  items_revision) + delete_thread. Recorder projects into
+  thread_history on create/record_turn/close beside the
+  state-db fold, warn-and-continue. Selfcheck: completed
+  turn row, userMessage item row, checkpoint ordinal,
+  replay no-op.
+- bytes_to_string_smart: new codex_legacy_encoding_tables
+  (WHATWG single-byte indexes, -1 = decode-error slot) +
+  codex_legacy_encoding_detection (windows-1252 punct
+  coercion and error-to-lossy fallback verbatim, BOM
+  sniffing, multibyte validity + decoded-script scoring,
+  iconv child for Shift_JIS/EUC-JP/ISO-2022-JP/GBK/
+  GB18030/Big5/EUC-KR/UTF-16). Upstream exec_output tests
+  (CP1251/CP866/smart punctuation/Latin-1/invalid lossy)
+  + GBK/Shift_JIS selfcheck pass; chardetng trained-table
+  identity not claimed.
+- Builder id defaults mint Uuid::now_v7 (build_turns_
+  default/builder_new_default); try_exists ELOOP and
+  canonicalize-preserving-symlinks audited exact.
+
+Pass 5 verdicts: 343 total (340 + 3 new findings
+#340-#342); consistent 231 (was 226), version-drift 16,
+true-diff 86 (was 88: 4 flips to consistent, 2 new true),
+blocked-live 10. Density drops: model/list #133 61->25,
+thread_history #338 40->15, chardet #337 20->10, entry
+wiring #334 35->25. Remaining true cluster: request
+assembly input/tools (#4/#5/#39/#42/#58, core/root),
+live projection notifications (#135/#149-151), generate
+tree split/embedding (#12-14/#335/#341), host-probe root
+wiring (#298/#307-311), modelled-byte long tail
+(zstd/IDNA/Ryu/pydantic/chardet detector).

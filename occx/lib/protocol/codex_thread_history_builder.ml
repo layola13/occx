@@ -1840,3 +1840,19 @@ let build_turns_from_rollout_items ~new_turn_id ~new_item_id
   in
   List.iter (handle_rollout_item builder) items;
   builder_finish builder
+
+(* Fix round 4: production defaults for the injected id
+   generators. Upstream mints Uuid::now_v7 for the first-turn
+   id and hook-prompt item ids (thread_history.rs); the
+   injected forms above stay for deterministic tests. *)
+let build_turns_from_rollout_items_default items =
+  build_turns_from_rollout_items
+    ~new_turn_id:Codex_ids.new_uuid_v7
+    ~new_item_id:Codex_ids.new_uuid_v7
+    ~warn_dropped_item:(fun ~item_id:_ ~turn_id:_ -> ())
+    items
+
+let builder_new_default () =
+  builder_new ~new_turn_id:Codex_ids.new_uuid_v7
+    ~new_item_id:Codex_ids.new_uuid_v7
+    ~warn_dropped_item:(fun ~item_id:_ ~turn_id:_ -> ())

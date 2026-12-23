@@ -592,10 +592,10 @@ let environment_has_full_access j = J.bool_or j "full_access" false
 (* exec_output.rs bytes_to_string_smart: valid UTF-8 passes
    through; upstream then runs chardetng + encoding_rs
    detection for legacy code pages before lossy UTF-8.
-   The detector/decoder tables are not transcribed
-   (registered fix round 3); the fallback is exact
-   String::from_utf8_lossy. *)
-let bytes_to_string_smart s = J.utf8_lossy s
+   Fix round 4: detection/decode transcribed in
+   Codex_legacy_encoding_detection (windows-1252 punctuation
+   coercion + error fallback verbatim; detector modelled). *)
+let bytes_to_string_smart = Codex_legacy_encoding_detection.bytes_to_string_smart
 
 (* error.rs / codex_error_info.rs classification kinds *)
 type codex_error_kind =

@@ -288,6 +288,7 @@ let model_preset_of_model_info (info : model_info) : model_preset =
     additional_speed_tiers = info.additional_speed_tiers;
     service_tiers = info.service_tiers;
     default_service_tier = info.default_service_tier;
+    available_access_programs = info.available_access_programs;
     is_default = false;
     upgrade =
       Option.map
@@ -300,6 +301,7 @@ let model_preset_of_model_info (info : model_info) : model_preset =
             retirement_at = upgrade.retirement_at })
         info.upgrade;
     show_in_picker = info.visibility = Visibility_list;
+    multi_agent_version = info.multi_agent_version;
     availability_nux = info.availability_nux;
     supported_in_api = info.supported_in_api;
     input_modalities = info.input_modalities;

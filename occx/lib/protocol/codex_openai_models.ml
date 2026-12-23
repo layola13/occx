@@ -1821,9 +1821,16 @@ type model_preset = {
   additional_speed_tiers : string list;
   service_tiers : model_service_tier list;
   default_service_tier : string option;
+  (* Caller-specific explicit access programs, when discovery
+     resolved them (serde default, skip_serializing_if none). *)
+  available_access_programs : model_access_programs option;
   is_default : bool;
   upgrade : model_upgrade option;
   show_in_picker : bool;
+  (* Multi-agent backend selected when this model starts a new
+     thread (serde skip_serializing + skip_deserializing: never
+     on the preset wire, carried in-process only). *)
+  multi_agent_version : Proto.multi_agent_version option;
   availability_nux : string option;
   supported_in_api : bool;
   input_modalities : input_modality list;
@@ -1846,6 +1853,8 @@ let model_preset_to_json p =
          J.some (J.Array (List.map (fun s -> J.String s) p.additional_speed_tiers)) );
        ("service_tiers", J.some (J.Array (List.map model_service_tier_to_json p.service_tiers)));
        ("default_service_tier", J.opt (fun s -> J.String s) p.default_service_tier);
+       ( "available_access_programs",
+         J.opt model_access_programs_to_json p.available_access_programs );
        ("is_default", J.some (J.Bool p.is_default));
        ("upgrade", J.some (Proto.opt_or_null model_upgrade_to_json p.upgrade));
        ("show_in_picker", J.some (J.Bool p.show_in_picker));
@@ -1881,12 +1890,19 @@ let model_preset_of_json j =
       additional_speed_tiers = J.string_list j "additional_speed_tiers";
       service_tiers = List.map model_service_tier_of_json (J.array_or j "service_tiers");
       default_service_tier = J.opt_string j "default_service_tier";
+      available_access_programs =
+        (match J.find "available_access_programs" j with
+         | Some (J.Object _ as programs) ->
+             Some (model_access_programs_of_json programs)
+         | _ -> None);
       is_default = J.bool_or j "is_default" false;
       upgrade =
         (match J.find "upgrade" j with
          | Some (J.Object _ as u) -> Some (model_upgrade_of_json u)
          | _ -> None);
       show_in_picker = J.bool_or j "show_in_picker" false;
+      (* skip_deserializing upstream: always the default *)
+      multi_agent_version = None;
       availability_nux =
         (match J.find "availability_nux" j with
          | Some nux -> J.opt_string nux "message"
@@ -1914,9 +1930,11 @@ let model_preset_of_json j =
             "additional_speed_tiers";
             "service_tiers";
             "default_service_tier";
+            "available_access_programs";
             "is_default";
             "upgrade";
             "show_in_picker";
+            "multi_agent_version";
             "availability_nux";
             "supported_in_api";
             "input_modalities";

@@ -15,6 +15,8 @@
   codex_rollout
   codex_history
   codex_rollout_filesystem
+  codex_legacy_encoding_tables
+  codex_legacy_encoding_detection
   codex_state_migrations
   codex_state_db
   codex_protocol_auxiliary_types
@@ -95,6 +97,8 @@
   codex_model_catalog_precision
   codex_owning_crate_census
   codex_scan_registry_census_precision
+  codex_model_catalog_entry
+  codex_thread_history_projection
   codex_binary_protocol_entry
   codex_differential_verdict_registry))
 
