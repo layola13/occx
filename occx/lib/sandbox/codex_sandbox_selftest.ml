@@ -747,6 +747,57 @@ let () =
      = Error Codex_platform_host.win_no_capability_sids_error);
   check "bin registrations count"
     (Codex_platform_host.bin_registration_count = 9);
+  check "seatbelt glob regex subtree"
+    (Codex_platform_exec.seatbelt_regex_for_glob ~pattern:"/a/*.txt"
+       ~kind:Codex_platform_exec.Glob_subtree
+     = Some "^/a/[^/]*\\.txt$");
+  check "seatbelt unix socket empty restricted"
+    ((Codex_platform_exec.unix_socket_policy_rules
+        (Codex_platform_exec.Unix_restricted [])).Codex_platform_exec.policy_rules
+     = "");
+  check "wfp filter count"
+    (List.length Codex_platform_exec.wfp_all_filters = 12);
+  check "wfp loopback count none"
+    (Codex_platform_exec.wfp_loopback_count None = 0);
+  check "mxc spawn exit win32"
+    (Codex_platform_exec.mxc_spawn_exit_code
+       ~operation:(Some "CreateProcessSecurityEnvironment")
+       ~native_code:(Some "0x80070005")
+       ~code:Codex_platform_exec.Mxc_other_error
+     = 1100005);
+  check "mxc validate zero port"
+    (Codex_platform_exec.mxc_validate_managed_network ~ports:[ 0 ]
+       ~allow_local_binding:true
+     = Error "MXC proxy ports must be nonzero");
+  check "setup error code count"
+    (Codex_platform_exec.setup_error_code_count = 30);
+  check "ipc direction spawn request"
+    (Codex_platform_exec.ipc_direction
+       Codex_platform_exec.Ipc_spawn_request
+     = "parent->runner");
+  check "ts ps mask equals"
+    (Codex_platform_exec.ts_ps_mask_equals "git log --format=%H"
+     = "git log --format %H");
+  check "arg0 mxc beats fs helper"
+    (Codex_platform_exec.arg0_dispatch_decision
+       { Codex_platform_exec.probe_platform =
+           Codex_platform_exec.Host_linux;
+         probe_argv0_parent_is_proc_fd = false;
+         probe_inner_exe_fd_marker = false;
+         probe_argv0_basename = "codex";
+         probe_argv1 = "--__codex-windows-mxc" }
+     = Codex_live_spawn_wiring.Arm_windows_mxc);
+  check "cmd script line"
+    (Codex_platform_exec.cmd_script_command_line
+       [ "cmd.exe"; "/c"; "echo hi" ]
+     = Some "\"cmd.exe\" /s /c \"echo hi\"");
+  check "deny read root refused"
+    (match
+       Codex_platform_exec.deny_read_plan ~paths:[ "C:\\" ]
+         ~canonicals:[]
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

@@ -922,3 +922,94 @@ spawn OCCX-057; Windows setup helper/ACL/token/desktop/MXC
 SDK calls OCCX-058), bin/main section-1 wiring (integrator),
 tree-sitter C grammar binding + table extraction, host error
 wording byte-verify on platform post-hard-rule.
+
+## Round 10 (2026-12-23, transcription only, 12h hard rule)
+No network/login/dialogue testing, no debugging, no platform
+real-run (seatbelt/windows/MXC P2 semantics only, OCCX-057/058);
+minimum compile sanity only (`dune build -j 2 occx/lib/sandbox`,
+pass, build dir under ~/workspace because /tmp tmpfs was full
+from concurrent tracks, removed after; selftest compile-checked,
+not run). Net +2,500 lines .ml in this directory (1 new module
+2,449 + selftest checks 51); STUB mentions in sandbox .ml remain
+0. Only occx/lib/sandbox/ touched by this track; bin/main not
+edited (registration only), no git commit/push.
+
+- codex_platform_exec.ml (new): platform execution bodies
+  behind the round-8/9 arms. (1) Seatbelt spawn body
+  (OCCX-057): proxy_policy_inputs, normalize_path_for_sandbox
+  + warn wording, unix_socket_policy builder (empty-restricted
+  no-op, allow-all, sorted/deduped UNIX_SOCKET_PATH_<i>
+  subpath rules), build_seatbelt_network_policy (restricted
+  decision, local-binding block, per-port rules, TLS trust
+  placement), nested-symlink/writable-root decision + verbatim
+  symlink error, write_exclusions, access-policy builder
+  (root-anchor unlink denies, literal+subpath exclusions,
+  protected-metadata regex), unreadable-glob regex lowering
+  (full seatbelt_regex_for_glob translator + ancestor unlink
+  denies + global literal basename rule), daemon protection
+  policy, scratch paths, credential-files decision + full
+  error catalog, create-args section order + -p/-D/-- argv
+  assembly, spawn handoff facts. (2) Windows setup helper
+  bodies (OCCX-058): SetupErrorCode 30-code taxonomy verbatim,
+  setup mutex contexts/timeout, identity logon step order,
+  hide-users Winlogon best-effort, DPAPI wording, cap SIDs
+  (load legacy/JSON/fresh decision, per-cwd/write-root keys),
+  allow/deny existing-only, deny-read plan (lexical+canonical,
+  root refusal, materialize+revoke-on-failure) + persistent
+  state sync order, workspace .codex/.agents protection,
+  path normalization keys. (3) ACL/token/desktop deepening:
+  WFP provider/sublayer GUIDs + full 12-filter table
+  (ICMP/DNS/SMB base + loopback UDP/TCP, conditions verbatim),
+  install/remove transaction order, loopback count rule,
+  wfp_setup metrics/panic handling, ConPTY-as-user facts,
+  process pipes/env block, proc-thread-attr constants, env
+  normalization, environment transport chunking (16KiB/16MiB,
+  decode contexts, scrub), launch-payload 24,000 UTF-16
+  threshold, framed IO (8MiB cap, 5ms poll), stdio bridge,
+  atomic file write (NtCreateFile/rename class), no-reparse
+  dir validation + NTSTATUS, helper materialization,
+  runtime ownership/installation record/package identity/
+  app package/service identity+diagnostics, logging
+  (200-char preview, 90 files), winutil quote_windows_arg
+  builder + well-known SIDs, cmd_script command line builder,
+  git safe.directory env, ssh config dependencies (depth 32),
+  uninstall order, resolved-permissions refusals.
+  (4) Elevated runner: IPC v6 message tags/directions/
+  SpawnRequest field order/error stages, runner pipe access
+  + PID verify, runner client 15s timeouts/error-mode flags/
+  wording, metrics outcome, provisioning protocol v1 + pipe
+  name + client exchange/timeouts/verify wording.
+  (5) MXC SDK calls: mxc-sdk 1.2.0 pin rev d666552e,
+  validate_managed_network order/wording, create_command_args
+  argv, prepare_file_system_policy order, native launch
+  sequence (Inherit stdio, spawn/wait phase logs, TimedOut
+  bail, advapi32 ETW link), spawn_exit_code builder
+  (1100000+win32 / 1000002-1000006), run_main exits
+  1000001/1/child + off-windows wording. (6) tree-sitter C
+  grammar binding (pins 0.25.10/0.25/=0.26.4, full C symbol
+  surface, parser lifecycle, PowerShell reject catalog in
+  check order, --flag=value masking builder, bash/query
+  consumption) + table-extraction contract (symbol/field/
+  node-types/parse-table/scanner/ABI invariants).
+  (7) Host error wording catalog (23 sites, byte-exact
+  templates). (8) bin/main section-1 deepening: arg0_dispatch
+  exact 13-step order, precedence decision builder (argv0
+  arms > MXC > exec/fs-helper > wrapper > apply-patch),
+  token scrub, guard drop order, alias warn-and-proceed.
+  Reuse: Codex_platform_host host_platform/first_failure/
+  seatbelt shapes, Codex_live_spawn_wiring helper_arm,
+  Codex_shell_lowering allowed named kinds; ococ checked --
+  no seatbelt/windows/MXC/WFP/tree-sitter code to carry over
+  (pty/tool_bash opencode semantics, CONTRACT section 6),
+  noted in module header.
+- codex_sandbox_selftest.ml: pure round-10 checks appended
+  (compile-checked only this round).
+- dune: codex_platform_exec added to codex_sandbox modules.
+
+Remaining registered wiring (not sandbox transcription):
+real platform execution of the arms above (macOS seatbelt
+spawn OCCX-057; Windows setup helper/ACL/token/desktop/WFP/
+MXC SDK calls OCCX-058), bin/main section-1 wiring
+(integrator), tree-sitter C grammar binding + table
+extraction from parser.c, host error wording byte-verify
+on platform post-hard-rule.

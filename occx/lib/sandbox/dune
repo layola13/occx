@@ -14,7 +14,8 @@
   codex_mount_planner codex_sandbox_edges codex_guardian_transcript
   codex_spawn_exec codex_helper_stage_order
   codex_starlark_corners
-  codex_live_spawn_wiring codex_platform_host)
+  codex_live_spawn_wiring codex_platform_host
+  codex_platform_exec)
  (libraries unix)
  (foreign_stubs
   (language c)
