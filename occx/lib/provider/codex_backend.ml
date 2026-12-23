@@ -337,10 +337,7 @@ let redact_secrets input =
   input |> redact_bearer_tokens |> redact_openai_keys
   |> redact_aws_access_key_ids
 
-(* STUB: local encrypted secrets backend file format.
-   Upstream: secrets/src/local.rs. Reason: couples to keyring
-   Secrets backend (see Codex_keyring STUB); name/scope/redaction
-   surfaces above are real. *)
+(* Local encrypted secrets backend: Codex_secrets_local + Codex_age. *)
 
 (* ---------- responses-api-proxy surface ---------- *)
 
@@ -350,11 +347,7 @@ type responses_api_proxy_args = {
   dump_dir : string option;
 }
 
-(* STUB: responses-api-proxy server execution (standalone proxy
-   binary with GitHub OIDC auth + request dumping).
-   Upstream: responses-api-proxy/src/{lib,main,auth,dump,
-   github_oidc,read_api_key}.rs. Reason: separate binary, not
-   the codex provider path; args surface transcribed. *)
+(* responses-api-proxy server: Codex_responses_proxy. *)
 
 (* ---------- chatgpt connectors surface ---------- *)
 
@@ -363,6 +356,4 @@ type chatgpt_connector = {
   name : string option;
 }
 
-(* STUB: ChatGPT connectors listing execution.
-   Upstream: chatgpt/src/connectors.rs. Reason: app-server/TUI
-   consumer surface; type transcribed. *)
+(* ChatGPT connectors listing: Codex_connectors. *)

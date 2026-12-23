@@ -870,13 +870,7 @@ let oauth_session_authorize_url session ~redirect_uri ~pkce ~state =
   in
   session.config.authorization_url ^ "?" ^ U.encode_query params
 
-(* STUB: oauth_session credential persistence (keyring-encrypted
-   gateway_oauth.json / plaintext file store) and managed
-   config-server OAuth session lifecycle.
-   Upstream: login/src/oauth_session{,_storage,_login,_token,
-   _callback,_request}.rs. Reason: storage format couples to the
-   secrets crate (see Codex_keyring STUB); flow surface above is
-   real. Registered in COVERAGE.md. *)
+(* oauth_session persistence/lifecycle: Codex_oauth_session_store. *)
 
 (* default_client.rs: auth HTTP client identity headers. *)
 let default_auth_headers ~version ~originator_value =

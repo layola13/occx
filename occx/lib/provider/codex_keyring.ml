@@ -226,9 +226,4 @@ let compute_store_key codex_home =
   in
   "cli|" ^ String.sub hex 0 16
 
-(* STUB: Secrets keyring backend (encrypted local secrets file
-   with file key in OS keyring).
-   Upstream: login/src/auth/storage.rs SecretsKeyringAuthStorage
-   + secrets/src/{lib,local}.rs. Reason: on Linux the upstream
-   default backend is Direct (Secrets is the Windows default);
-   Direct is real above. Registered in COVERAGE.md. *)
+(* Secrets keyring backend: Codex_secrets_local. *)

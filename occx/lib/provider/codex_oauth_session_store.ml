@@ -1,0 +1,529 @@
+(* Provider OAuth session persistence + token lifecycle decisions.
+   Upstream: login/src/oauth_session{,_storage,_token,_request,
+   _callback}.rs, login/src/oauth_session_login.rs status types.
+   Reuse: Codex_secrets_local (GatewayOAuth namespace age file,
+   keyring passphrase) for Keyring store; Codex_backend
+   redact_secrets (secrets sanitizer); Codex_auth PKCE/state/
+   callback validation; Codex_http_client validate_endpoint_url.
+   Browser/device login execution stays in Codex_login_flow. *)
+
+module J = Codex_json
+module U = Codex_util
+module A = Codex_auth
+module P = Codex_provider_info
+module S = Codex_secrets_local
+
+let refresh_skew_seconds = 30L
+let http_timeout_seconds = 20
+let browser_timeout_seconds = 10 * 60
+
+type oauth_session_error =
+  | Login_required
+  | Device_login_required
+  | Login_in_progress
+
+let oauth_session_error_to_string = function
+  | Login_required ->
+      "Gateway sign-in required. Choose Sign in or Reconnect, then retry your request"
+  | Device_login_required ->
+      "Gateway sign-in required. Start a new interactive session with `codex` to \
+       sign in, then retry.\n\n\
+       If you use `[model_providers.<id>.gateway_oauth]` and sign-in doesn't \
+       start, try `codex --no-daemon`."
+  | Login_in_progress ->
+      "Another sign-in for this credential is in progress. Finish or cancel it, \
+       then retry."
+
+(* oauth_session_login.rs status *)
+type oauth_session_status = Not_ready | Started | Succeeded | Failed
+
+let oauth_session_status_to_string = function
+  | Not_ready -> "not_ready"
+  | Started -> "started"
+  | Succeeded -> "succeeded"
+  | Failed -> "failed"
+
+(* ---------- oauth_session_token.rs ---------- *)
+
+type stored_token = {
+  access_token : string;
+  authorization_id : string option;
+  refresh_token : string option;
+  expires_at : int64 option;
+}
+
+let stored_token_to_json t =
+  let fields = [ ("access_token", J.str t.access_token) ] in
+  let fields =
+    match t.authorization_id with
+    | Some id -> fields @ [ ("authorization_id", J.str id) ]
+    | None -> fields
+  in
+  let fields =
+    match t.refresh_token with
+    | Some r -> fields @ [ ("refresh_token", J.str r) ]
+    | None -> fields
+  in
+  let fields =
+    match t.expires_at with
+    | Some e -> fields @ [ ("expires_at", J.int64 e) ]
+    | None -> fields
+  in
+  J.obj fields
+
+let stored_token_of_json j =
+  match J.get_string "access_token" j with
+  | None -> None
+  | Some access_token ->
+      Some
+        {
+          access_token;
+          authorization_id = J.get_string "authorization_id" j;
+          refresh_token = J.get_string "refresh_token" j;
+          expires_at = J.get_int64 "expires_at" j;
+        }
+
+type token_response = {
+  tr_access_token : string;
+  tr_token_type : string option;
+  tr_refresh_token : string option;
+  tr_expires_in : int64 option;
+}
+
+let token_response_of_json j =
+  match J.get_string "access_token" j with
+  | None -> None
+  | Some tr_access_token ->
+      Some
+        {
+          tr_access_token;
+          tr_token_type = J.get_string "token_type" j;
+          tr_refresh_token = J.get_string "refresh_token" j;
+          tr_expires_in = J.get_int64 "expires_in" j;
+        }
+
+let token_response_into_stored ?(now = Int64.of_float (Unix.gettimeofday ()))
+    resp previous =
+  if String.trim resp.tr_access_token = "" then
+    Error "provider OAuth token response omitted its access token"
+  else if
+    match resp.tr_token_type with
+    | Some v -> String.lowercase_ascii v <> "bearer"
+    | None -> false
+  then Error "provider OAuth token response returned an unsupported token type"
+  else if resp.tr_expires_in = Some 0L then
+    Error "provider OAuth token response returned a zero lifetime"
+  else
+    let expires_at =
+      match resp.tr_expires_in with
+      | None -> Ok None
+      | Some e ->
+          if e < 0L then Error "provider OAuth token lifetime is too large"
+          else Ok (Some (Int64.add now e))
+    in
+    match expires_at with
+    | Error e -> Error e
+    | Ok expires_at ->
+        Ok
+          {
+            access_token = resp.tr_access_token;
+            authorization_id =
+              (match previous with
+               | Some p -> p.authorization_id
+               | None -> Some (A.generate_state ()));
+            refresh_token =
+              (match resp.tr_refresh_token with
+               | Some _ as r -> r
+               | None ->
+                   Option.bind previous (fun p -> p.refresh_token));
+            expires_at;
+          }
+
+let token_is_usable ?(now = Int64.of_float (Unix.gettimeofday ())) token =
+  match token.expires_at with
+  | None -> true
+  | Some expires_at -> expires_at > Int64.add now refresh_skew_seconds
+
+(* endpoint_error diagnostics *)
+let diagnostic_url value =
+  match String.index_opt value '?' with
+  | Some i -> String.sub value 0 i
+  | None -> value
+
+type endpoint_rejection = {
+  status : int;
+  detail : string;
+  request_id : string option;
+}
+
+let endpoint_error_rejected ~config:(config : P.oauth_session_config) ~grant_type
+    ~redirect_uri rejection =
+  let endpoint = diagnostic_url config.token_url in
+  let has_query =
+    List.exists
+      (fun v -> String.contains v '?')
+      ([ config.authorization_url; config.token_url ]
+       @ Option.to_list config.resource)
+  in
+  let detail, request_id =
+    if has_query then ("provider response details omitted", "")
+    else
+      let redacted = Codex_backend.redact_secrets rejection.detail in
+      let detail =
+        if String.length redacted > 512 then String.sub redacted 0 512
+        else redacted
+      in
+      let request_id =
+        match rejection.request_id with
+        | Some v -> Printf.sprintf " (request id: %s)" v
+        | None -> ""
+      in
+      (detail, request_id)
+  in
+  let resource =
+    match config.resource with
+    | Some r -> diagnostic_url r
+    | None -> "<not sent>"
+  in
+  let redirect_uri = Option.value redirect_uri ~default:"<not sent>" in
+  let scopes =
+    if config.scopes = [] then "<not sent>" else String.concat " " config.scopes
+  in
+  let pkce = if grant_type = "authorization_code" then "S256" else "not applicable" in
+  let kind =
+    if rejection.status >= 500 || rejection.status = 408 || rejection.status = 429
+    then "other"
+    else "permission_denied"
+  in
+  ( kind,
+    Printf.sprintf
+      "provider OAuth token endpoint %s returned HTTP %d - %s%s. Request: \
+       grant_type=%s, client_id=%s, client_auth=none (public client), pkce=%s, \
+       redirect_uri=%s, resource=%s, authorization_scopes=%s"
+      endpoint rejection.status detail request_id grant_type config.client_id pkce
+      redirect_uri resource scopes )
+
+let endpoint_error_transport ~config:(config : P.oauth_session_config) =
+  Printf.sprintf "provider OAuth token exchange failed for %s"
+    (diagnostic_url config.token_url)
+
+let endpoint_error_invalid_response = "provider OAuth token response is invalid"
+
+(* ---------- credential identity + config validation ---------- *)
+
+let storage_id ~codex_home (config : P.oauth_session_config) =
+  let buf = Buffer.create 256 in
+  let add v =
+    Buffer.add_string buf v;
+    Buffer.add_char buf '\x00'
+  in
+  add codex_home;
+  add config.authorization_url;
+  add config.token_url;
+  add config.client_id;
+  add (Option.value config.resource ~default:"");
+  List.iter add config.scopes;
+  "provider-oauth|" ^ S.hex_of_bytes (U.sha256 (Buffer.contents buf))
+
+let validate_config (config : P.oauth_session_config) =
+  match
+    Codex_http_client.validate_endpoint_url config.authorization_url
+      "provider OAuth authorization endpoint"
+  with
+  | Error e -> Error e
+  | Ok _ -> (
+      let query_params =
+        match String.index_opt config.authorization_url '?' with
+        | None -> []
+        | Some i ->
+            U.decode_query
+              (String.sub config.authorization_url (i + 1)
+                 (String.length config.authorization_url - i - 1))
+      in
+      let reserved =
+        [ "response_type"; "client_id"; "redirect_uri"; "state"; "scope";
+          "resource"; "code_challenge"; "code_challenge_method" ]
+      in
+      if List.exists (fun (name, _) -> List.mem name reserved) query_params then
+        Error
+          "provider OAuth authorization endpoint cannot include OAuth request \
+           parameters"
+      else
+        match
+          Codex_http_client.validate_endpoint_url config.token_url
+            "provider OAuth token endpoint"
+        with
+        | Error e -> Error e
+        | Ok _ ->
+            if String.trim config.client_id = "" then
+              Error "provider OAuth client ID must not be empty"
+            else if config.redirect_port = Some 0 then
+              Error "provider OAuth redirect port must not be zero"
+            else Ok ())
+
+(* ---------- oauth_session_storage.rs ---------- *)
+
+let secret_name credential_id =
+  let prefix = "provider-oauth|" in
+  if not (U.starts_with ~prefix credential_id) then
+    Error "invalid provider OAuth credential account"
+  else
+    let digest =
+      String.sub credential_id (String.length prefix)
+        (String.length credential_id - String.length prefix)
+    in
+    Codex_backend.secret_name_create
+      ("PROVIDER_OAUTH_" ^ String.uppercase_ascii digest)
+
+type storage =
+  | Keyring of S.backend
+  | File of string
+  | In_memory of stored_token option ref
+
+let storage_new ~codex_home ~mode ~load_key ~save_key =
+  match mode with
+  | P.Keyring ->
+      Keyring
+        (S.make_backend ~codex_home ~namespace:S.Gateway_oauth ~load_key ~save_key)
+  | P.File ->
+      File (Filename.concat (Filename.concat codex_home "secrets") "gateway_oauth.json")
+
+let invalid_credentials = "stored provider OAuth credentials are invalid"
+
+let read_tokens path =
+  if not (Sys.file_exists path) then Ok []
+  else
+    let ic = open_in_bin path in
+    let buf = Buffer.create 1024 in
+    (try
+       while true do
+         Buffer.add_channel buf ic 8192
+       done
+     with End_of_file -> ());
+    close_in ic;
+    match J.of_string (Buffer.contents buf) with
+    | Ok (J.Obj fields) ->
+        let tokens =
+          List.filter_map
+            (fun (k, v) ->
+              match stored_token_of_json v with
+              | Some t -> Some (k, t)
+              | None -> None)
+            fields
+        in
+        if List.length tokens = List.length fields then Ok tokens
+        else Error invalid_credentials
+    | _ -> Error invalid_credentials
+
+let write_tokens_atomically path tokens =
+  let dir = Filename.dirname path in
+  (try
+     if not (Sys.file_exists dir) then Unix.mkdir dir 0o700
+   with Unix.Unix_error _ -> ());
+  let sorted = List.sort (fun (a, _) (b, _) -> String.compare a b) tokens in
+  let json =
+    J.to_string
+      (J.obj (List.map (fun (k, t) -> (k, stored_token_to_json t)) sorted))
+  in
+  match S.write_file_atomically path json with
+  | Ok () -> Ok ()
+  | Error e -> Error e.S.message
+
+let storage_load storage credential_id =
+  match storage with
+  | Keyring backend -> (
+      match secret_name credential_id with
+      | Error e -> Error e
+      | Ok name -> (
+          match S.get backend Codex_backend.Global name with
+          | Error _ -> Error "failed to load provider OAuth credentials"
+          | Ok None -> Ok None
+          | Ok (Some value) -> (
+              match J.of_string value with
+              | Ok j -> (
+                  match stored_token_of_json j with
+                  | Some t -> Ok (Some t)
+                  | None -> Error invalid_credentials)
+              | Error _ -> Error invalid_credentials)))
+  | File path -> (
+      match read_tokens path with
+      | Ok tokens -> Ok (List.assoc_opt credential_id tokens)
+      | Error e -> Error e)
+  | In_memory token -> Ok !token
+
+let storage_save storage credential_id token =
+  match storage with
+  | Keyring backend -> (
+      match secret_name credential_id with
+      | Error e -> Error e
+      | Ok name -> (
+          let value = J.to_string (stored_token_to_json token) in
+          match S.set backend Codex_backend.Global name value with
+          | Ok () -> Ok ()
+          | Error _ -> Error "failed to save provider OAuth credentials"))
+  | File path -> (
+      match read_tokens path with
+      | Error e -> Error e
+      | Ok tokens ->
+          write_tokens_atomically path
+            ((credential_id, token) :: List.remove_assoc credential_id tokens))
+  | In_memory saved ->
+      saved := Some token;
+      Ok ()
+
+let storage_delete storage credential_id =
+  match storage with
+  | Keyring backend -> (
+      match secret_name credential_id with
+      | Error e -> Error e
+      | Ok name -> (
+          match S.delete backend Codex_backend.Global name with
+          | Ok removed -> Ok removed
+          | Error _ -> Error "failed to remove provider OAuth credentials"))
+  | File path -> (
+      match read_tokens path with
+      | Error e -> Error e
+      | Ok tokens ->
+          let removed = List.mem_assoc credential_id tokens in
+          if not removed then Ok false
+          else
+            match
+              write_tokens_atomically path (List.remove_assoc credential_id tokens)
+            with
+            | Ok () -> Ok true
+            | Error e -> Error e)
+  | In_memory token ->
+      let existed = !token <> None in
+      token := None;
+      Ok existed
+
+(* Cross-process locks: secrets/<name>.login.lock (try) and
+   secrets/gateway_oauth.lock (60s, 50ms poll). Unix.lockf F_TLOCK
+   is the flock equivalent for a held fd. *)
+let open_lock_file ~codex_home name =
+  let directory = Filename.concat codex_home "secrets" in
+  (try if not (Sys.file_exists directory) then Unix.mkdir directory 0o700
+   with Unix.Unix_error _ -> ());
+  Unix.openfile (Filename.concat directory name)
+    [ Unix.O_RDWR; Unix.O_CREAT ] 0o600
+
+let try_lock_login ~codex_home credential_id =
+  match secret_name credential_id with
+  | Error e -> Error e
+  | Ok name -> (
+      let fd = open_lock_file ~codex_home (name ^ ".login.lock") in
+      try
+        Unix.lockf fd Unix.F_TLOCK 0;
+        Ok fd
+      with Unix.Unix_error (Unix.EAGAIN, _, _) ->
+        Unix.close fd;
+        Error (oauth_session_error_to_string Login_in_progress))
+
+let lock_credentials ?(timeout_seconds = 60.0) ~codex_home () =
+  let fd = open_lock_file ~codex_home "gateway_oauth.lock" in
+  let deadline = Unix.gettimeofday () +. timeout_seconds in
+  let rec loop () =
+    try
+      Unix.lockf fd Unix.F_TLOCK 0;
+      Ok fd
+    with Unix.Unix_error (Unix.EAGAIN, _, _) ->
+      if Unix.gettimeofday () >= deadline then begin
+        Unix.close fd;
+        Error "timed out waiting for provider OAuth credentials"
+      end
+      else begin
+        Unix.sleepf 0.05;
+        loop ()
+      end
+  in
+  loop ()
+
+(* ---------- refresh policy / cache (oauth_session.rs) ---------- *)
+
+type refresh_policy =
+  | When_expired
+  | Observe_stored
+  | After_rejection of string
+
+let refresh_policy_can_reuse ?now policy token =
+  token_is_usable ?now token
+  &&
+  match policy with
+  | When_expired | Observe_stored -> true
+  | After_rejection rejected -> token.access_token <> rejected
+
+type session_cache = {
+  mutable token : stored_token option;
+  mutable pending : stored_token option;
+  mutable login_required : stored_token option;
+  mutable owner_generation : int;
+}
+
+let session_cache_create () =
+  { token = None; pending = None; login_required = None; owner_generation = 0 }
+
+(* set_cached_token: removing/replacing a grant invalidates owner *)
+let set_cached_token cache token =
+  (match cache.token with
+   | Some previous ->
+       let replaced =
+         match token with
+         | None -> true
+         | Some next -> next.authorization_id <> previous.authorization_id
+       in
+       if replaced then cache.owner_generation <- cache.owner_generation + 1
+   | None -> ());
+  cache.token <- token
+
+(* oauth_session_request.rs *)
+type request_state = {
+  mutable policy : refresh_policy;
+  mutable sent_token : stored_token option;
+}
+
+let request_create () = { policy = Observe_stored; sent_token = None }
+
+let request_credentials state token =
+  state.sent_token <- Some token;
+  (token.access_token, token.authorization_id)
+
+let request_reject_credentials state =
+  match state.sent_token with
+  | None -> false
+  | Some token ->
+      state.sent_token <- None;
+      state.policy <- After_rejection token.access_token;
+      true
+
+let request_is_recovering state =
+  match state.policy with After_rejection _ -> true | _ -> false
+
+(* ---------- oauth_session_callback.rs decision core ---------- *)
+
+type callback_outcome =
+  | Callback_continue of int * string (* status, body *)
+  | Callback_done of (string, string) result
+
+let callback_success_body =
+  "<!doctype html><html><body><p>Sign-in complete. You may close this \
+   window.</p><script>window.close()</script></body></html>"
+
+let callback_handle ~expected_state ~path ~query =
+  if path <> "/callback" then Callback_continue (404, "Not found")
+  else
+    let params = U.decode_query query in
+    match A.validate_callback ~expected_state params with
+    | Ok code -> Callback_done (Ok code)
+    | Error A.State_mismatch ->
+        Callback_continue (400, "OAuth callback state did not match")
+    | Error (A.Provider_error _) ->
+        Callback_done (Error "provider OAuth authorization was denied")
+    | Error A.Missing_code ->
+        Callback_done (Error "provider OAuth callback omitted its code")
+
+let callback_redirect_uri port =
+  Printf.sprintf "http://127.0.0.1:%d/callback" port
+
+let callback_bind_error = "failed to bind provider OAuth loopback callback"
+let callback_timeout_error = "timed out waiting for provider OAuth sign-in"
+let callback_cancelled_error = "provider OAuth sign-in was cancelled"

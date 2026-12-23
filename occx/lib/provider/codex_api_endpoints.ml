@@ -6,7 +6,7 @@
    common}.rs, codex-api/src/requests/headers.rs.
    Reuse: ococ provider_media/provider_responses carry opencode
    shapes; endpoint paths/payloads re-transcribed. Sending via
-   sqrequest transport; realtime WebRTC/WS media is STUB. *)
+   sqrequest transport; realtime protocol/call in Codex_realtime. *)
 
 module J = Codex_json
 module T = Codex_transport
@@ -339,13 +339,7 @@ let openai_file_finalize_timeout_seconds = 30
 let openai_file_finalize_retry_delay_ms = 250
 let openai_file_use_case = "codex"
 
-(* STUB: hosted file upload three-step flow (create file record,
-   blob PUT, finalize with retry).
-   Upstream: codex-api/src/files.rs upload_openai_file.
-   Reason: needs multipart/blob PUT through sqrequest with
-   progress + retry wiring; constants/paths transcribed.
-   Paths: POST /backend-api/files, PUT {upload_url},
-   POST /backend-api/files/{id}/uploaded. *)
+(* Hosted file upload three-step flow: Codex_files_upload. *)
 
 (* ---------- safety_buffering.rs / guardian ---------- *)
 
@@ -421,12 +415,7 @@ let realtime_websocket_path mode base_path =
       then path ^ "/realtime"
       else path
 
-(* STUB: realtime call (WebRTC SDP exchange) and realtime
-   websocket media/session protocol execution.
-   Upstream: codex-api/src/endpoint/realtime_call.rs,
-   endpoint/realtime_websocket/{methods,protocol}*.rs.
-   Reason: WebRTC stack + audio frames are outside the provider
-   transport; path/session surface transcribed above. *)
+(* Realtime call + websocket protocol: Codex_realtime. *)
 
 (* ---------- telemetry.rs / engine_timing.rs names ---------- *)
 

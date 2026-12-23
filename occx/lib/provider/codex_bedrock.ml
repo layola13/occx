@@ -7,7 +7,7 @@
    opencode Bedrock adapter and lib/credential_chain.ml the AWS
    chain mechanism — both carry opencode semantics, so surfaces
    are re-transcribed; SigV4/HMAC mechanics follow the same
-   standard algorithm. IMDS/SSO credential sources are STUB. *)
+   standard algorithm. IMDS/SSO sources in Codex_aws_chain. *)
 
 module U = Codex_util
 module Info = Codex_provider_info
@@ -310,11 +310,7 @@ let keys_from_profile ?(getenv = Sys.getenv_opt) profile =
       | _ -> None)
   | None -> None
 
-(* Chain: env keys, then profile file. STUB: IMDS, ECS task role,
-   SSO, assume-role/web-identity providers.
-   Upstream: aws-auth/src/config.rs (AWS SDK default chain).
-   Reason: SDK chain sources need metadata endpoints/STS calls
-   not yet wired; env+profile cover the managed-key paths. *)
+(* Env+profile fast path; full chain in Codex_aws_chain. *)
 let load_credentials ?(getenv = Sys.getenv_opt) (config : aws_auth_config) =
   if String.trim config.service = "" then Error Empty_service
   else
@@ -581,9 +577,4 @@ let vertex_base_url (info : Info.t) ~environment_project
              "https://aiplatform.googleapis.com/v1/projects/%s/locations/%s/publishers/openai/v1"
              project location)
 
-(* STUB: GCP ADC token acquisition beyond command auth
-   (gcloud ADC file refresh / metadata server).
-   Upstream: model-provider/src/gcp/mod.rs command-backed auth
-   (config supplies `gcloud auth application-default
-   print-access-token` style command). Command auth itself is
-   real in Codex_auth_modes.bearer_refresher. *)
+(* Full chain (IMDS/ECS/SSO/STS/process): Codex_aws_chain.load_credentials_chain. *)

@@ -7,7 +7,7 @@
    codex-api/src/provider.rs (is_azure_responses_provider).
    Reuse: ococ runner_provider assembly is opencode-shaped;
    surface re-transcribed. Deep runtime-auth/workspace-routing
-   session machinery is registered STUB where noted. *)
+   session machinery in Codex_runtime_auth. *)
 
 module Info = Codex_provider_info
 
@@ -158,10 +158,7 @@ let auth_headers_of_codex_auth = function
           is_fedramp_account = pat.pat_chatgpt_account_is_fedramp;
         }
   | Codex_auth_modes.Agent_identity_auth _ ->
-      (* STUB: agent assertion header (x-openai-agent-assertion)
-         needs assertion signing; see Codex_auth_modes STUB.
-         Upstream: model-provider/src/auth.rs agent identity
-         provider + agent-identity crate. *)
+            (* Agent assertion headers: Codex_runtime_auth.agent_identity_auth_headers. *)
       []
   | Codex_auth_modes.Bedrock_api_key_auth _ ->
       (* Bedrock bearer handled in Codex_bedrock. *)
@@ -270,11 +267,4 @@ type responses_connection_key = {
   auth_revision : int64 option;
 }
 
-(* STUB: workspace routing session resolution, runtime auth
-   selection/actor validation, shared-state catalog partitions.
-   Upstream: model-provider/src/{workspace_routing,runtime_auth,
-   shared_state,request_setup,request_preparation,client_auth,
-   local_auth}.rs. Reason: these bind to AuthManager/session
-   machinery owned by the integrator's turn loop; surfaces above
-   (headers, keys, dispatch) are transcribed. Registered in
-   COVERAGE.md. *)
+(* Workspace routing/runtime auth/shared state: Codex_runtime_auth. *)

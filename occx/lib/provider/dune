@@ -25,7 +25,21 @@
   codex_bedrock
   codex_api_endpoints
   codex_ws
-  codex_backend))
+  codex_backend
+  codex_saved_accounts
+  codex_age
+  codex_secrets_local
+  codex_oauth_session_store
+  codex_crypto25519
+  codex_agent_identity
+  codex_workload_identity
+  codex_files_upload
+  codex_connectors
+  codex_responses_proxy
+  codex_realtime
+  codex_aws_chain
+  codex_runtime_auth
+  codex_http_engine))
 
 (executable
  (name codex_provider_selftest)

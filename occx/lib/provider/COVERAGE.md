@@ -1,4 +1,4 @@
-# T4 provider coverage (second pass, 2026-12-23)
+# T4 provider coverage (third pass, 2026-12-23)
 
 Upstream baseline openai/codex 52baeae. Scope: login, model-provider,
 model-provider-info, models-manager, codex-api, codex-client,
@@ -7,7 +7,8 @@ websocket-auth, backend-client, chatgpt, ollama, lmstudio, secrets,
 workload-identity, agent-identity, responses-api-proxy.
 Non-test .rs files only; test files are golden sources, not modules.
 
-Total 231: transcribed/surface 213, STUB-registered 12, platform-out 6.
+Total 231: transcribed/surface 225, STUB-registered 0, platform-out 6.
+STUB marker lines in provider .ml: 0 (was 22).
 
 Marks: [x] transcribed (surface + pure logic; deep wiring may be
 noted STUB in the module), [~] STUB registered with reason,
@@ -16,15 +17,15 @@ noted STUB in the module), [~] STUB registered with reason,
 
 ## agent-identity
 
-- [~] `agent-identity/src/lib.rs` -> STUB (assertion signing) — surface in codex_auth_modes
+- [x] `agent-identity/src/lib.rs` -> codex_agent_identity + codex_crypto25519 (Ed25519/X25519/sealed-box/JWKS RS256)
 
 ## aws-auth
 
-- [x] `aws-auth/src/config.rs` -> codex_bedrock (IMDS/SSO STUB)
-- [x] `aws-auth/src/discovery.rs` -> codex_bedrock (IMDS/SSO STUB)
-- [x] `aws-auth/src/lib.rs` -> codex_bedrock (IMDS/SSO STUB)
-- [x] `aws-auth/src/signing.rs` -> codex_bedrock (IMDS/SSO STUB)
-- [x] `aws-auth/src/transport.rs` -> codex_bedrock (IMDS/SSO STUB)
+- [x] `aws-auth/src/config.rs` -> codex_bedrock + codex_aws_chain (IMDS/ECS/SSO/STS/process)
+- [x] `aws-auth/src/discovery.rs` -> codex_bedrock + codex_aws_chain (IMDS/ECS/SSO/STS/process)
+- [x] `aws-auth/src/lib.rs` -> codex_bedrock + codex_aws_chain (IMDS/ECS/SSO/STS/process)
+- [x] `aws-auth/src/signing.rs` -> codex_bedrock + codex_aws_chain (IMDS/ECS/SSO/STS/process)
+- [x] `aws-auth/src/transport.rs` -> codex_bedrock + codex_aws_chain (IMDS/ECS/SSO/STS/process)
 
 ## backend-client
 
@@ -44,9 +45,9 @@ noted STUB in the module), [~] STUB registered with reason,
 
 ## chatgpt
 
-- [x] `chatgpt/src/chatgpt_client.rs` -> codex_backend (connectors STUB)
-- [x] `chatgpt/src/connectors.rs` -> codex_backend (connectors STUB)
-- [x] `chatgpt/src/lib.rs` -> codex_backend (connectors STUB)
+- [x] `chatgpt/src/chatgpt_client.rs` -> codex_backend + codex_connectors
+- [x] `chatgpt/src/connectors.rs` -> codex_backend + codex_connectors
+- [x] `chatgpt/src/lib.rs` -> codex_backend + codex_connectors
 
 ## codex-api
 
@@ -57,19 +58,19 @@ noted STUB in the module), [~] STUB registered with reason,
 - [x] `codex-api/src/endpoint/memories.rs` -> codex_api_endpoints
 - [x] `codex-api/src/endpoint/mod.rs` -> codex_api_endpoints
 - [x] `codex-api/src/endpoint/models.rs` -> codex_models + codex_models_refresh
-- [x] `codex-api/src/endpoint/realtime_call.rs` -> codex_api_endpoints paths; media STUB
-- [x] `codex-api/src/endpoint/realtime_websocket/methods.rs` -> codex_api_endpoints paths; media STUB
-- [x] `codex-api/src/endpoint/realtime_websocket/methods/sideband.rs` -> codex_api_endpoints paths; media STUB
-- [x] `codex-api/src/endpoint/realtime_websocket/methods_common.rs` -> codex_api_endpoints paths; media STUB
-- [x] `codex-api/src/endpoint/realtime_websocket/methods_frameless_bidi.rs` -> codex_api_endpoints paths; media STUB
-- [x] `codex-api/src/endpoint/realtime_websocket/methods_v1.rs` -> codex_api_endpoints paths; media STUB
-- [x] `codex-api/src/endpoint/realtime_websocket/methods_v2.rs` -> codex_api_endpoints paths; media STUB
-- [x] `codex-api/src/endpoint/realtime_websocket/mod.rs` -> codex_api_endpoints paths; media STUB
-- [x] `codex-api/src/endpoint/realtime_websocket/protocol.rs` -> codex_api_endpoints paths; media STUB
-- [x] `codex-api/src/endpoint/realtime_websocket/protocol_common.rs` -> codex_api_endpoints paths; media STUB
-- [x] `codex-api/src/endpoint/realtime_websocket/protocol_frameless_bidi.rs` -> codex_api_endpoints paths; media STUB
-- [x] `codex-api/src/endpoint/realtime_websocket/protocol_v1.rs` -> codex_api_endpoints paths; media STUB
-- [x] `codex-api/src/endpoint/realtime_websocket/protocol_v2.rs` -> codex_api_endpoints paths; media STUB
+- [x] `codex-api/src/endpoint/realtime_call.rs` -> codex_realtime (call/session/protocol; peer-connection media consumer-side)
+- [x] `codex-api/src/endpoint/realtime_websocket/methods.rs` -> codex_realtime (call/session/protocol; peer-connection media consumer-side)
+- [x] `codex-api/src/endpoint/realtime_websocket/methods/sideband.rs` -> codex_realtime (call/session/protocol; peer-connection media consumer-side)
+- [x] `codex-api/src/endpoint/realtime_websocket/methods_common.rs` -> codex_realtime (call/session/protocol; peer-connection media consumer-side)
+- [x] `codex-api/src/endpoint/realtime_websocket/methods_frameless_bidi.rs` -> codex_realtime (call/session/protocol; peer-connection media consumer-side)
+- [x] `codex-api/src/endpoint/realtime_websocket/methods_v1.rs` -> codex_realtime (call/session/protocol; peer-connection media consumer-side)
+- [x] `codex-api/src/endpoint/realtime_websocket/methods_v2.rs` -> codex_realtime (call/session/protocol; peer-connection media consumer-side)
+- [x] `codex-api/src/endpoint/realtime_websocket/mod.rs` -> codex_realtime (call/session/protocol; peer-connection media consumer-side)
+- [x] `codex-api/src/endpoint/realtime_websocket/protocol.rs` -> codex_realtime (call/session/protocol; peer-connection media consumer-side)
+- [x] `codex-api/src/endpoint/realtime_websocket/protocol_common.rs` -> codex_realtime (call/session/protocol; peer-connection media consumer-side)
+- [x] `codex-api/src/endpoint/realtime_websocket/protocol_frameless_bidi.rs` -> codex_realtime (call/session/protocol; peer-connection media consumer-side)
+- [x] `codex-api/src/endpoint/realtime_websocket/protocol_v1.rs` -> codex_realtime (call/session/protocol; peer-connection media consumer-side)
+- [x] `codex-api/src/endpoint/realtime_websocket/protocol_v2.rs` -> codex_realtime (call/session/protocol; peer-connection media consumer-side)
 - [x] `codex-api/src/endpoint/responses.rs` -> codex_responses + codex_transport
 - [x] `codex-api/src/endpoint/responses_websocket.rs` -> codex_ws (sqrequest --ws real)
 - [x] `codex-api/src/endpoint/responses_websocket/connector.rs` -> codex_ws (sqrequest --ws real)
@@ -368,3 +369,39 @@ Real-backend inference/OAuth remain unverified.
   file upload, h2/pool/zstd, AWS/GCP credential sources,
   responses-api-proxy binary, connectors, oauth_session
   persistence).
+
+## Third pass (2026-12-23, transcription only; no network/login/dialogue tests)
+
+New modules (9,401 lines): codex_saved_accounts (saved sessions/
+workspace switching/routing), codex_age (age scrypt file format),
+codex_secrets_local (secrets crate local backend),
+codex_oauth_session_store (oauth_session storage/locks/refresh),
+codex_crypto25519 (SHA-512/Ed25519/X25519/Blake2b/sealed-box/RSA),
+codex_agent_identity (registration/assertion/JWKS),
+codex_workload_identity (assertion file + SPIFFE gRPC/h2 + token
+exchange + WIF grant), codex_files_upload (hosted upload 3-step),
+codex_connectors (chatgpt connectors directory/metadata),
+codex_responses_proxy (proxy binary incl. GitHub OIDC/federated
+auth/dump), codex_realtime (v1/v2/frameless parsers, session JSON,
+SDP call creation, transcript state, sideband bounds),
+codex_aws_chain (IMDSv2/ECS/EKS web-identity/STS assume-role/SSO/
+credential_process/source_profile + GCP ADC authorized_user/
+service_account RS256/impersonated/metadata), codex_runtime_auth
+(workspace routing apply, runtime-auth selection/validation,
+client auth, request preparation, shared-state caches, models
+identity digest, agent assertion headers), codex_http_engine
+(zstd frame encoder + prepare_body_for_send, redirect execution,
+TLS-backend fallback classification/cache, route pool, native
+roots). Old STUB comments replaced with implementation pointers.
+
+Known limitations (not STUB markers):
+- SPIFFE HPACK Huffman-coded header strings are rejected.
+- WebRTC peer-connection media (ICE/DTLS/SRTP, audio devices) is
+  consumer-side as upstream; SDP exchange + session protocol here.
+- HTTP/2 wire engine: sqrequest speaks HTTP/1.1; h2 policy/
+  negotiation transcribed, preference degrades to h1 on wire.
+- zstd encoder emits stored blocks (valid frame, no ratio);
+  upstream level 3 bytes differ.
+- Crypto cores are not constant-time (same caveat as ococ).
+- No verification by network/login/dialogue per user hard
+  instruction; only `dune build -j 2 occx/lib/provider/` sanity.

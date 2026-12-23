@@ -509,12 +509,7 @@ let request_new meth url =
     response_body_limit_bytes = None;
   }
 
-(* STUB: zstd request compression.
-   Upstream: http-client/src/request.rs prepare_body_for_send
-   (zstd crate). Reason: no zstd encoder linked in provider lib;
-   sqrequest decodes zstd responses but does not encode requests.
-   Requests currently send uncompressed (RequestCompression::None
-   is the upstream default). *)
+(* zstd request compression: Codex_http_engine.prepare_body_for_send. *)
 
 type http_response = {
   status : int;
@@ -583,12 +578,4 @@ let default_http_client_builder =
     chatgpt_cloudflare_cookie_store = false;
   }
 
-(* STUB: HTTP/2, native-roots platform trust, TLS backend
-   fallback, route-aware client pool execution.
-   Upstream: http-client/src/{client,client_tls,native_roots,
-   tls_backend_fallback,route_aware_client_pool,
-   route_aware_redirect}.rs. Reason: sending engine is sqrequest
-   (HTTP/1.1, system CA bundle, fetch redirect semantics); these
-   reqwest-internal behaviours have no sqrequest counterpart yet.
-   Policy surfaces above are transcribed so callers can be wired
-   when the engine grows them. *)
+(* Redirect/TLS-fallback/route pool/native roots: Codex_http_engine. *)

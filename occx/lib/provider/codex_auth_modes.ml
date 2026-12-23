@@ -244,12 +244,7 @@ let agent_identity_record_of_json j =
         }
   | _ -> None
 
-(* STUB: agent identity registration/bootstrap + assertion
-   signing (Ed25519/RSA task assertion, JWKS verification).
-   Upstream: login/src/auth/agent_identity.rs,
-   agent-identity/src/lib.rs. Reason: no Ed25519 signing or JWKS
-   verification in provider lib yet; record/storage surface above
-   is real. Registered in COVERAGE.md. *)
+(* Agent identity registration/assertion/JWKS: Codex_agent_identity + Codex_crypto25519. *)
 
 (* ---------- workload_identity.rs ---------- *)
 
@@ -302,10 +297,7 @@ let workload_identity_session_error_to_string = function
       "the workload identity process-session registry is unavailable"
   | Invalid_configuration msg -> msg
 
-(* STUB: SPIFFE Workload API assertion fetch + token exchange.
-   Upstream: workload-identity/src/{assertion,exchange,spiffe}.rs,
-   login/src/auth/workload_identity.rs session registry. Reason:
-   SPIFFE gRPC over unix socket not in provider lib. *)
+(* SPIFFE assertion fetch + token exchange: Codex_workload_identity. *)
 
 (* ---------- credential_export.rs + external_bearer.rs ---------- *)
 
@@ -684,11 +676,4 @@ type saved_account = {
   active : bool;
 }
 
-(* STUB: multi-account saved-session document (AuthDocument
-   logins list, saved_sessions metadata, workspace switching /
-   routing). Upstream: login/src/auth/storage/saved_sessions.rs,
-   login/src/auth/manager/{saved_accounts,workspace_routing,
-   workspace_switching}.rs, login/src/auth/account_grant.rs.
-   Reason: single-account auth.json is the wired path; the
-   document format needs the integrator's account-switch UX
-   decision. Surface type above; registered in COVERAGE.md. *)
+(* Saved-session document/workspace switching: Codex_saved_accounts. *)
