@@ -1,5 +1,111 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Live-client/miniz/ryu/goldens round 16 (2026-12-23,
+transcription only, no network/tests): library 57,957 ->
+62,336 lines .ml (+4,379, five new modules, each
+<=2,000 lines), STUB markers stay 0, `dune build -j 2
+--build-dir ~/.cache/occx-tools-r16 occx/lib/tools` OK
+(TMPDIR redirected, /tmp full). Five new modules clear
+the round-15 long tail item by item:
+- codex_live_http_client_body.ml (1,738): http-client
+  crate bodies not previously covered -- custom_ca
+  (env precedence incl. has_custom_trust presence
+  asymmetry, PEM section parse, TRUSTED CERTIFICATE
+  normalization + DER trim, error wording/io-kind,
+  reqwest vs rustls-store build plans), native_roots
+  coalescing + macOS trust domains, client_tls/
+  windows_tls, tls_backend_fallback (16-destination
+  cache + eviction, certificate-marker veto over the
+  whole error chain, schannel/macos/linux protocol-
+  version recognition), chatgpt_hosts, cloudflare
+  cookie allowlist/store/affinity pin (8192 cap,
+  ambiguity rejection, origin+path scope, merge),
+  openai_endpoints classification (owned vs supported,
+  trailing-dot asymmetry), openai_headers, header_map
+  request-id accessors/summary, network_policy
+  controller/permit state machines (publish/unavailable/
+  invalidate, endpoint intersection, account binding,
+  acquire order, biased revocation), route-aware pool
+  failure classification + execution hop plan +
+  redirect/timeout/rustls/windows-proxy retry gates,
+  request body/draft header preparation, windows proxy
+  auth decisions.
+- codex_live_exec_client_body.ml (1,126): exec-server
+  client/remote bodies -- client timeouts/caps +
+  process-event reorder admission, connection_failure
+  policy-denial extraction + retryability, HTTP body
+  delta encoded/decoded/queued caps + stream lifecycle,
+  route-aware http/request runner (15-name env denylist
+  verbatim, header build order/wording, scheme gate,
+  seq-from-1 delta chunking, response header forward),
+  network-policy audit emit gate, noise_channel
+  (suite/prologue length-prefixed domain binding, key
+  decode order + lengths, initiator/responder state
+  order, sentinel rejection, transport frame caps),
+  noise relay framing (4-byte BE prefix, 64MiB cap,
+  60KiB records, incremental decoder + client fast
+  path), handshake admission budget (16 concurrent /
+  32 per second), ordered ciphertext reorder window
+  (64 / 1MiB), environment registry wire shapes +
+  redacted Debug, provider URL normalization/snapshot,
+  reconnect backoff (1s..30s, half-jitter, 120s stable
+  reset), registration/renewal retry tables,
+  rendezvous rejection-reason allowlist + diagnostics,
+  require_tls_or_loopback, accepted-connection
+  replacement.
+- codex_deflate_miniz_body.ml (682): miniz level-6
+  encoder body -- probe table (128 at level 6), hash-
+  chain match search, lazy evaluation (greedy <=3),
+  package-merge length-limited Huffman (15/7),
+  code-length RLE (16/17/18 with remainder repair),
+  HLIT/HDIST/HCLEN trim, exact bit-cost block choice
+  stored/fixed/dynamic, gzip wrapper, deflate profile
+  for differential attribution. Byte-identity with
+  miniz_oxide still not claimed (probe order/flush
+  points internal; dictionary does not cross the 1MiB
+  block boundary in this transcription).
+- codex_ryu_precision_body.ml (391): shortest round-
+  trip digits f64/f32 executable, ryu pretty format,
+  serde_json rendering (non-finite null, integer
+  classification, out-of-range), arbitrary_precision
+  literal preservation + on-demand conversions (tools
+  crate features), Rust Display/Debug, saturating
+  float->int casts, exact-integer limits.
+- codex_crate_goldens_body.ml (442): measured .snap
+  inventory by crate (tui 1670/core 264/cli 27/ext 14/
+  mermaid 9/app-server 5/codex-mcp 1/exec-server-cli 1
+  = 1,991) and core dir, frontmatter census (source
+  1991/expression 1990/assertion_line 256, the one
+  expression-less file named), unified_exec+guardian
+  names verbatim, frontmatter parse/render round-trip,
+  filename grammar + name derivation, assertion
+  decision reused from round 15, pending accept/reject,
+  body compare first-diff line, named normalizations,
+  canonical-JSON assertion compare, verify sets.
+  ococ reuse: Codex_fs_image_body base64,
+  Codex_live_http_sqlite_body/Codex_live_effect_exec/
+  Codex_live_exec_server, Codex_codec_exec_body bit
+  writer/canonical codes/inflate, archive gzip trailer,
+  Codex_crate_goldens/Codex_goldens_precision_body/
+  Codex_precomputed_compare/Codex_json reused
+  unchanged; ococ ai_http_runtime/http_engine/
+  websocket/browser_rpc/mcp opencode shapes not reused;
+  no credential values (cookie/env/key handling is
+  allowlist/presence/redaction only; denylist and
+  header names copied verbatim).
+
+Registered long tail after round 16: actual effect
+wiring by integrator/session lines (real
+spawn/bind/connect/DNS, reqwest-equivalent HTTP, sqlx
+driver, image crate codec, rusty_v8 isolate, clatter
+Noise crypto) against the transcribed bodies;
+tree-sitter table data extraction + node-types
+byte-verify (grammar crates not vendored, no-network
+rule); byte-verify execution post-hard-rule (goldens
+registry + comparator + ryu/deflate profiles ready);
+miniz_oxide byte-identity differential (match/block
+choice now executable and attributable).
+
 Live-body/table-exec/goldens round 15 (2026-12-23,
 transcription only, no network/tests): library 54,153 ->
 57,957 lines .ml (+3,804, five new modules), STUB markers

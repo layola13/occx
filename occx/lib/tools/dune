@@ -71,7 +71,12 @@
   codex_live_http_sqlite_body
   codex_live_image_v8_body
   codex_tree_sitter_table_exec
-  codex_goldens_precision_body)
+  codex_goldens_precision_body
+  codex_live_http_client_body
+  codex_live_exec_client_body
+  codex_deflate_miniz_body
+  codex_ryu_precision_body
+  codex_crate_goldens_body)
  (libraries unix)
  (foreign_stubs
   (language c)
