@@ -3726,6 +3726,31 @@ let go_upsell_store_to_json store =
       | None -> [])
     @ if store.dont_show then [ ("dontShow", Json.Bool true) ] else [])
 
+(* dialogs/go_upsell.rs claim/dont_show_again (and the TS
+   updateGoUpsell drafts in routes/session/index.tsx) mutate the
+   stored object in place: claiming sets only lastSeenAt and
+   "don't show again" sets only dontShow, so the other field --
+   and any field this build does not know -- survives the write,
+   and dontShow does not refresh lastSeenAt. A non-object draft
+   starts over from {} in both. *)
+let go_upsell_store_set json key value =
+  let fields = match json with Json.Object fields -> fields | _ -> [] in
+  let rec go = function
+    | [] -> [ (key, value) ]
+    | (name, _) :: rest when name = key ->
+        (key, value)
+        :: List.filter (fun (name, _) -> name <> key) rest
+    | field :: rest -> field :: go rest
+  in
+  Json.Object (go fields)
+
+let go_upsell_claim_json ~now_ms json =
+  go_upsell_store_set json "lastSeenAt"
+    (Json.Number (Printf.sprintf "%.0f" now_ms))
+
+let go_upsell_dont_show_json json =
+  go_upsell_store_set json "dontShow" (Json.Bool true)
+
 (* routes/session/index.tsx session.step.failed handler: restore
    the recalled prompt when free/go limit stops the turn (only
    into an empty normal-mode prompt), and offer Go on the first

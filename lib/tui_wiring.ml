@@ -6432,18 +6432,28 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
                     (try Sys.getenv "HOME" with Not_found -> ".")
                     ".local/state/opencode/go-upsell.json"
                 in
+                (* dialogs/go_upsell.rs dont_show_again: the draft
+                   only gains dontShow; lastSeenAt (and any other
+                   stored field) is left as it was *)
+                let stored =
+                  try
+                    let ic = open_in path in
+                    let text =
+                      really_input_string ic (in_channel_length ic)
+                    in
+                    close_in ic;
+                    match Json.parse text with
+                    | Ok json -> json
+                    | Error _ -> Json.Object []
+                  with _ -> Json.Object []
+                in
                 ignore
                   (Sys.command
                      ("mkdir -p " ^ Filename.quote (Filename.dirname path)));
                 let oc = open_out path in
                 output_string oc
                   (Json.to_string
-                     (Tui_screens.go_upsell_store_to_json
-                        {
-                          Tui_screens.last_seen_at =
-                            Some (Unix.gettimeofday () *. 1000.);
-                          dont_show = true;
-                        }));
+                     (Tui_screens.go_upsell_dont_show_json stored));
                 close_out oc
               with _ -> ());
              true
@@ -7015,16 +7025,25 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
                       (try Sys.getenv "HOME" with Not_found -> ".")
                       ".local/state/opencode/go-upsell.json"
                   in
-                  let store =
+                  let store_json, store =
                     try
                       let ic = open_in path in
                       let text =
                         really_input_string ic (in_channel_length ic)
                       in
                       close_in ic;
-                      (match Json.parse text with Ok json -> Tui_screens.go_upsell_store_of_json json | Error _ -> { Tui_screens.last_seen_at = None; dont_show = false })
+                      (match Json.parse text with
+                       | Ok json ->
+                           (json, Tui_screens.go_upsell_store_of_json json)
+                       | Error _ ->
+                           ( Json.Object [],
+                             {
+                               Tui_screens.last_seen_at = None;
+                               dont_show = false;
+                             } ))
                     with _ ->
-                      { Tui_screens.last_seen_at = None; dont_show = false }
+                      ( Json.Object [],
+                        { Tui_screens.last_seen_at = None; dont_show = false } )
                   in
                   let now_ms = Unix.gettimeofday () *. 1000. in
                   let input = !state.Tui_app.input in
@@ -7063,10 +7082,13 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
                                  ("mkdir -p "
                                  ^ Filename.quote (Filename.dirname path)));
                             let oc = open_out path in
+                            (* dialogs/go_upsell.rs claim: only
+                               lastSeenAt is set on the stored
+                               object *)
                             output_string oc
                               (Json.to_string
-                                 (Tui_screens.go_upsell_store_to_json
-                                    { store with last_seen_at = Some now_ms }));
+                                 (Tui_screens.go_upsell_claim_json ~now_ms
+                                    store_json));
                             close_out oc
                           with _ -> ());
                          state :=
