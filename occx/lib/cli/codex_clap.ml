@@ -19,11 +19,12 @@
    generation idea of ococ lib/completions.ml, but content is generated
    from the spec tables in codex_cli_spec.ml.
 
-   Known approximations (no upstream binary on this machine yet, see
-   occx/ALIGNMENT.md known-differences register): exact help wrapping
-   at arbitrary terminal widths, colour/styling of error output when
-   stderr is a TTY, and a few rarely-hit clap error shapes.  These are
-   marked STUB where they occur. *)
+   Byte-diffed against the upstream binary (codex-cli
+   0.164.0-alpha.9, captures in occx/fixtures/golden/oracle/):
+   next-line help at indent 10, blank-line separators in long help,
+   doc-comment period rules.  Remaining known differences are
+   registered in occx/conformance/oracle_known_diffs.txt (mostly
+   version skew: the binary predates source baseline 52baeae). *)
 
 type arg_kind =
   | Flag (* bool, ArgAction::SetTrue *)
@@ -260,18 +261,19 @@ let did_you_mean candidates value =
 
 (* ---------- usage / help rendering (OCCX-011) ---------- *)
 
-let usage_line cmd =
+let usage_line ?(has_options = false) cmd =
   match cmd.override_usage with
   | Some u -> "Usage: " ^ u
   | None ->
       let buf = Buffer.create 64 in
       Buffer.add_string buf "Usage: ";
       Buffer.add_string buf cmd.bin_path;
-      if cmd.args <> [] then Buffer.add_string buf " [OPTIONS]";
+      if cmd.args <> [] || has_options then
+        Buffer.add_string buf " [OPTIONS]";
       List.iter
         (fun p ->
           if p.ptrailing_var_arg then
-            Buffer.add_string buf (" [-- " ^ p.pvalue_name ^ "...]")
+            Buffer.add_string buf (" [" ^ p.pvalue_name ^ "]...")
           else if p.prequired then
             Buffer.add_string buf (" <" ^ p.pvalue_name ^ ">")
           else Buffer.add_string buf (" [" ^ p.pvalue_name ^ "]"))
@@ -289,6 +291,7 @@ let arg_term a =
     | Value | Append | Multi ->
         let vn = Option.value a.value_name ~default:"VALUE" in
         if a.default_missing_value <> None then " [<" ^ vn ^ ">]"
+        else if a.kind = Multi then " <" ^ vn ^ ">..."
         else " <" ^ vn ^ ">"
   in
   match (a.short, a.long) with
@@ -344,19 +347,20 @@ let strip_trailing_period s =
   else s
 
 let help_body ~long a =
+  (* clap: short help strips the doc-comment trailing period, long
+     help keeps the full text verbatim (oracle-verified). *)
   let base =
-    strip_trailing_period
-      (match (long, a.long_help) with
-      | true, Some lh -> lh
-      | _ -> a.help)
+    match (long, a.long_help) with
+    | true, Some lh -> lh
+    | _ -> strip_trailing_period a.help
   in
   let extras = ref [] in
-  (match a.possible_values with
-  | [] -> ()
-  | vs -> extras := ("[possible values: " ^ String.concat ", " vs ^ "]") :: !extras);
   (match a.default_value with
   | Some d -> extras := ("[default: " ^ d ^ "]") :: !extras
   | None -> ());
+  (match a.possible_values with
+  | [] -> ()
+  | vs -> extras := ("[possible values: " ^ String.concat ", " vs ^ "]") :: !extras);
   match List.rev !extras with
   | [] -> base
   | es ->
@@ -364,26 +368,25 @@ let help_body ~long a =
       else if base = "" then String.concat " " es
       else base ^ " " ^ String.concat " " es
 
-let render_help ?(width = 100) ?(long = false) cmd =
+let render_help ?(width = 100) ?(long = false) ?(globals = []) cmd =
   let buf = Buffer.create 2048 in
   let add s = Buffer.add_string buf s in
   let about =
-    strip_trailing_period
-      (match (long, cmd.long_about) with
-      | true, Some la -> la
-      | _ -> cmd.about)
+    match (long, cmd.long_about) with
+    | true, Some la -> la
+    | _ -> strip_trailing_period cmd.about
   in
   if about <> "" then (
     List.iter (fun l -> add l; add "\n") (wrap_text ~width about);
     add "\n");
-  add (usage_line cmd);
+  add (usage_line ~has_options:(globals <> []) cmd);
   add "\n";
   (* Commands section *)
   let visible_subs = List.filter (fun c -> not c.hidden) cmd.subcommands in
   if visible_subs <> [] then (
     add "\nCommands:\n";
     let entries =
-      List.map (fun c -> (c.name, c.about, c.alias)) visible_subs
+      List.map (fun c -> (c.name, strip_trailing_period c.about, c.alias)) visible_subs
       @ [ ("help", "Print this message or the help of the given subcommand(s)", None) ]
     in
     let longest =
@@ -413,14 +416,21 @@ let render_help ?(width = 100) ?(long = false) cmd =
   let visible_args = List.filter (fun (a : arg) -> not a.hidden) cmd.args in
   let help_arg =
     flag ~long:"help" ~short:'h' ~id:"help"
-      ~help:(if long then "Print help (see more with '--help')" else "Print help")
+      ~help:(if long then "Print help (see a summary with '-h')" else "Print help (see more with '--help')")
       ()
   in
   let version_arg =
     flag ~long:"version" ~short:'V' ~id:"version" ~help:"Print version" ()
   in
+  let inherited =
+    List.filter
+      (fun (g : arg) ->
+        (not g.hidden)
+        && not (List.exists (fun (a : arg) -> a.id = g.id) visible_args))
+      globals
+  in
   let option_args =
-    visible_args @ [ help_arg ]
+    inherited @ visible_args @ [ help_arg ]
     @ if cmd.version_flag then [ version_arg ] else []
   in
   if cmd.positionals <> [] then (
@@ -430,64 +440,69 @@ let render_help ?(width = 100) ?(long = false) cmd =
         (fun m p -> max m (String.length p.pvalue_name + 2))
         0 cmd.positionals
     in
-    let help_col = 2 + longest + 2 in
-    List.iter
-      (fun p ->
+    let help_col = if long then 10 else 2 + longest + 2 in
+    List.iteri
+      (fun i p ->
+        if long && i > 0 then add "\n";
         let term =
-          if p.prequired then "<" ^ p.pvalue_name ^ ">"
+          if p.ptrailing_var_arg then "[" ^ p.pvalue_name ^ "]..."
+          else if p.prequired then "<" ^ p.pvalue_name ^ ">"
           else "[" ^ p.pvalue_name ^ "]"
         in
         let text =
-          strip_trailing_period
-            (match (long, p.plong_help) with
+          let base =
+            match (long, p.plong_help) with
             | true, Some lh -> lh
-            | _ -> p.phelp)
+            | _ -> strip_trailing_period p.phelp
+          in
+          let extras =
+            (match p.pdefault_value with
+            | Some d -> [ "[default: " ^ d ^ "]" ]
+            | None -> [])
+            @
+            match p.ppossible_values with
+            | [] -> []
+            | vs -> [ "[possible values: " ^ String.concat ", " vs ^ "]" ]
+          in
+          match extras with
+          | [] -> base
+          | es ->
+              if long && base <> "" then
+                base ^ "\n\n" ^ String.concat "\n" es
+              else if base = "" then String.concat " " es
+              else base ^ " " ^ String.concat " " es
         in
         let wrapped = wrap_text ~width:(width - help_col) text in
-        match wrapped with
-        | [] -> add ("  " ^ term ^ "\n")
-        | first :: rest ->
-            add
-              ("  " ^ term
-              ^ String.make (help_col - 2 - String.length term) ' '
-              ^ first ^ "\n");
-            List.iter
-              (fun l -> add (String.make help_col ' ' ^ l ^ "\n"))
-              rest)
+        if long then (
+          add ("  " ^ term ^ "\n");
+          List.iter
+            (fun l -> add (String.make help_col ' ' ^ l ^ "\n"))
+            wrapped)
+        else
+          match wrapped with
+          | [] -> add ("  " ^ term ^ "\n")
+          | first :: rest ->
+              add
+                ("  " ^ term
+                ^ String.make (help_col - 2 - String.length term) ' '
+                ^ first ^ "\n");
+              List.iter
+                (fun l -> add (String.make help_col ' ' ^ l ^ "\n"))
+                rest)
       cmd.positionals);
   add "\nOptions:\n";
   let terms = List.map (fun a -> (a, arg_term a)) option_args in
-  let longest =
-    List.fold_left (fun m (_, t) -> max m (String.length t + 2)) 0 terms
-  in
-  (* clap: if the longest term would push help past 40% of the terminal
-     width, every option uses next-line help indented by 10. *)
-  let next_line = longest + 2 > width * 40 / 100 in
-  let help_col = if next_line then 10 else longest + 2 in
-  List.iter
-    (fun (a, term) ->
+  let help_col = 10 in
+  List.iteri
+    (fun i (a, term) ->
+      if long && i > 0 then add "\n";
       let body = help_body ~long a in
       let wrapped = wrap_text ~width:(width - help_col) body in
-      if next_line || 2 + String.length term + 2 > help_col then (
-        add ("  " ^ term ^ "\n");
-        List.iter
-          (fun l ->
-            if l = "" then add "\n"
-            else add (String.make help_col ' ' ^ l ^ "\n"))
-          wrapped)
-      else
-        match wrapped with
-        | [] -> add ("  " ^ term ^ "\n")
-        | first :: rest ->
-            add
-              ("  " ^ term
-              ^ String.make (help_col - 2 - String.length term) ' '
-              ^ first ^ "\n");
-            List.iter
-              (fun l ->
-                if l = "" then add "\n"
-                else add (String.make help_col ' ' ^ l ^ "\n"))
-              rest)
+      (* clap aligns long-only terms under the long flag column *)
+      add ((if a.short = None then "      " else "  ") ^ term ^ "\n");
+      List.iter
+        (fun l -> add (String.make help_col ' ' ^ l ^ "\n"))
+        wrapped)
     terms;
   (match cmd.after_help with
   | Some ah ->
@@ -707,12 +722,26 @@ let parse root argv =
                 if tok = "help" && cmd.subcommands <> [] && !seen_positional = 0
                 then (
                   match rest with
-                  | [] -> raise_err (Help (render_help cmd))
+                  | [] ->
+                      raise_err
+                        (Help
+                           (render_help ~long:true
+                              ~globals:
+                                (List.filter (fun a -> a.global_) available)
+                              cmd))
                   | name :: deeper -> (
                       match find_sub name with
                       | Some sub ->
                           let rec descend c = function
-                            | [] -> raise_err (Help (render_help c))
+                            | [] ->
+                                raise_err
+                                  (Help
+                                     (render_help ~long:true
+                                        ~globals:
+                                          (List.filter
+                                             (fun a -> a.global_)
+                                             available)
+                                        c))
                             | n :: tl -> (
                                 match
                                   List.find_opt
@@ -744,7 +773,11 @@ let parse root argv =
         | None -> (body, None)
       in
       if name = "help" then
-        raise_err (Help (render_help ~long:true cmd))
+        raise_err
+          (Help
+             (render_help ~long:true
+                ~globals:(List.filter (fun a -> a.global_) available)
+                cmd))
       else if name = "version" && cmd.version_flag then raise_err Version
       else
         match find_long available name with
@@ -830,7 +863,11 @@ let parse root argv =
         else
           let c = chars.[i] in
           if c = 'h' && find_short available 'h' = None then
-            raise_err (Help (render_help cmd))
+            raise_err
+              (Help
+                 (render_help
+                    ~globals:(List.filter (fun a -> a.global_) available)
+                    cmd))
           else if c = 'V' && cmd.version_flag
                   && find_short available 'V' = None
           then raise_err Version

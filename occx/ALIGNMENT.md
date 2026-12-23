@@ -4,16 +4,18 @@ Baseline and decision freeze for the OCaml replica of Codex.
 Plan: `docs/analysis/OCCX-PLAN.md` (tasks OCCX-001–074,
 P0 = OCCX-001–022). Status: `P0.md`.
 
-## Baseline freeze (OCCX-001, partial)
+## Baseline freeze (OCCX-001)
 
 - Upstream source baseline: openai/codex HEAD `52baeae`
   (shallow clone, captured 2026-12-23). This is the source
   reference for all P0 transcription and extraction.
-- Dual freeze: source HEAD + upstream binary version. The
-  upstream binary has NOT been captured on this machine yet,
-  so byte-exact help/version goldens are still blocked;
-  current goldens are skeleton-output regression samples
-  (see `fixtures/golden/README.md`).
+- Dual freeze: source HEAD + upstream binary version
+  `codex-cli 0.164.0-alpha.9`, captured 2026-12-23 from
+  `/opt/hatch-image/bin/codex` on the dev machine (surface
+  captures in `fixtures/golden/oracle/`, enforced by
+  `conformance/oracle_diff.py`). The binary predates the source
+  baseline, so per-case diffs are mostly version skew and are
+  registered in `conformance/oracle_known_diffs.txt`.
 - No rolling during P0: the baseline does not move until P0
   closes; any later roll goes through OCCX-073.
 
@@ -39,12 +41,10 @@ defaults; 8-1 was decided by the user directly.
 
 - Release package is two files (`codex` + `sqrequest`)
   vs upstream single file (8-9). Revisit in P3.
-- Help/version output is not yet byte-diffed against an
-  upstream binary (baseline binary not captured).
-- Every subcommand is currently an explicit
-  not-yet-implemented stub; nothing is claimed usable
-  beyond dispatch, command table, and CODEX_HOME
-  resolution.
+- Help output byte-diffed against the oracle binary: 3/69 cases
+  byte-exact (version, unknown-flag errors), 66 registered
+  known diffs (version skew + completion generator subset).
+  See `conformance/oracle_known_diffs.txt`.
 
 ## P0 assembly order
 

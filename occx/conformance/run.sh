@@ -17,6 +17,10 @@ tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 "$BIN" --version > "$tmp/version.txt"
 check "help golden" "$FIX/help.txt" "$tmp/help.txt"
 check "version golden" "$FIX/version.txt" "$tmp/version.txt"
+# byte-exact differential vs upstream oracle captures
+# (codex-cli 0.164.0-alpha.9; known diffs registered, mostly
+# version skew vs source baseline 52baeae)
+python3 occx/conformance/oracle_diff.py "$BIN" || fail=1
 # every visible fixture command appears in help; hidden ones do not
 while IFS="$(printf '\t')" read -r name alias vis about; do
   if [ "$vis" = visible ]; then
@@ -62,15 +66,14 @@ if CODEX_HOME="$tmp/home" OPENAI_API_KEY= CODEX_API_KEY= "$BIN" exec --ignore-us
 else grep -q "not logged in" "$tmp/err" \
   && echo "ok - ignore-user-config" || { echo "FAIL - ignore-user-config"; cat "$tmp/err"; fail=1; }
 fi
-# completion generates from spec tables; elvish is an explicit stub
+# completion generates from spec tables (five shells; byte-exact
+# vs oracle is registered known-diff, see oracle_known_diffs.txt)
 "$BIN" completion bash > "$tmp/comp.bash"
 grep -q "_codex()" "$tmp/comp.bash" \
   && echo "ok - completion bash" || { echo "FAIL - completion bash"; fail=1; }
-if "$BIN" completion elvish >"$tmp/out" 2>"$tmp/err"; then
-  echo "FAIL - completion elvish stub exited 0"; fail=1
-else grep -q "not yet implemented" "$tmp/err" \
-  && echo "ok - completion elvish stub" || { echo "FAIL - completion elvish"; cat "$tmp/err"; fail=1; }
-fi
+if "$BIN" completion elvish >"$tmp/out" 2>"$tmp/err" && [ -s "$tmp/out" ]; then
+  echo "ok - completion elvish generates"
+else echo "FAIL - completion elvish"; cat "$tmp/err"; fail=1; fi
 # CODEX_HOME pointing nowhere is fatal before dispatch
 if CODEX_HOME=/nonexistent-occx "$BIN" exec hi >"$tmp/out" 2>"$tmp/err"; then
   echo "FAIL - bad CODEX_HOME accepted"; fail=1

@@ -1,0 +1,8 @@
+error: unexpected argument '--definitely-unknown-flag-xyz' found
+
+  tip: to pass '--definitely-unknown-flag-xyz' as a value, use '-- --definitely-unknown-flag-xyz'
+
+Usage: codex [OPTIONS] [PROMPT]
+       codex [OPTIONS] <COMMAND> [ARGS]
+
+For more information, try '--help'.

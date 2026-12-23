@@ -9,19 +9,18 @@ Provenance and口径 — read before trusting these as 1:1 evidence:
   24 visible + 4 hidden, Linux view (macOS/Windows-only `app`
   cfg-gated out upstream). This is source-derived, NOT captured
   from an upstream binary.
-- `help.txt`, `version.txt` — occx output frozen as regression
-  goldens. `help.txt` was regenerated 2026-12-23 (vertical slice
-  step 1) when bin/main was wired to the clap-behaviour parse layer:
-  it is now rendered from the spec tables transcribed from upstream
-  derive definitions at baseline `52baeae`, superseding the earlier
-  skeleton help. Still NOT byte-diffed against a real upstream
-  binary (OCCX-001, no binary on this machine); clap wrapping and
-  styling may differ. Do not cite as upstream-verbatim.
-
-Next freeze step (P1): obtain/build upstream binary at a known
-release, capture `--help`, every subcommand `--help`,
-`--version`, exec JSONL and rollout samples under a temp
-CODEX_HOME, and replace/augment these with binary captures.
+- `help.txt` — occx output frozen as a regression golden, rendered
+  from the spec tables transcribed from upstream derive
+  definitions at baseline `52baeae`. Regenerated 2026-12-23 after
+  the oracle byte-diff renderer fixes (next-line help, long/short
+  forms). Not upstream-verbatim: see oracle/ for the real thing.
+- `version.txt` — byte-identical to the oracle binary
+  (`codex-cli 0.164.0-alpha.9`).
+- `oracle/` — upstream binary surface captures (69 cases) with
+  provenance README and sha256 manifest; enforced by
+  `../../conformance/oracle_diff.py`, known diffs registered in
+  `../../conformance/oracle_known_diffs.txt` (mostly version skew:
+  oracle predates source baseline).
 - `sse/responses-hi.sse` — local mock Responses stream (golden
   class c, CONTRACT.md section 7), frozen 2026-12-23 vertical
   slice step 2. Event names/shapes transcribed from upstream

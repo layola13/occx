@@ -1,0 +1,80 @@
+# Known byte-diffs vs oracle codex-cli 0.164.0-alpha.9 captures
+# (occx/fixtures/golden/oracle/).  Format: stem<TAB>category<TAB>note.
+# A case listed here must still differ; oracle_diff.py fails when a
+# listed case starts passing (remove the line) or an unlisted case
+# differs.  Goldens update only on upstream evidence.
+#
+# Root cause of most entries: version skew.  The oracle binary
+# (0.164.0-alpha.9) predates the transcribed source baseline
+# 52baeae: -c/--config wording was not yet Deprecated there,
+# --enable/--disable long help carried an Equivalent-to sentence,
+# apply/cloud still existed, migrate-nfs-db and newer exec/app-
+# server flags did not.  Spec tables follow the source baseline;
+# renderer behaviour (next-line help, long/short forms, period
+# rules, global-arg flattening) is oracle-verified and shared.
+completion-bash	completion-generator	clap_complete full-tree output; occx generator covers a subset of the command tree
+completion-elvish	completion-generator	clap_complete full-tree output; occx generator covers a subset of the command tree
+completion-fish	completion-generator	clap_complete full-tree output; occx generator covers a subset of the command tree
+completion-powershell	completion-generator	clap_complete full-tree output; occx generator covers a subset of the command tree
+completion-zsh	completion-generator	clap_complete full-tree output; occx generator covers a subset of the command tree
+help	version-skew-command-set	apply/cloud vs migrate-nfs-db, agents about, cloud args, -c wording
+help-agents	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-app-server	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-app-server-daemon	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-app-server-generate-json-schema	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-app-server-generate-ts	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-app-server-proxy	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-apply	version-skew-command-removed	command present in oracle, removed in source baseline 52baeae
+help-archive	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-cloud	version-skew-command-removed	command present in oracle, removed in source baseline 52baeae
+help-cloud-apply	version-skew-command-removed	command present in oracle, removed in source baseline 52baeae
+help-cloud-diff	version-skew-command-removed	command present in oracle, removed in source baseline 52baeae
+help-cloud-exec	version-skew-command-removed	command present in oracle, removed in source baseline 52baeae
+help-cloud-list	version-skew-command-removed	command present in oracle, removed in source baseline 52baeae
+help-cloud-status	version-skew-command-removed	command present in oracle, removed in source baseline 52baeae
+help-completion	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-debug	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-debug-app-server	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-debug-models	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-debug-prompt-input	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-delete	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-doctor	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-exec	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-exec-fork	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-exec-resume	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-exec-review	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-exec-server	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-exec-server-forward	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-features	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-features-disable	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-features-enable	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-features-list	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-fork	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-login	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-login-status	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-logout	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-mcp	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-mcp-add	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-mcp-get	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-mcp-list	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-mcp-login	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-mcp-logout	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-mcp-remove	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-migrate-rollouts	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-plugin	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-plugin-add	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-plugin-list	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-plugin-marketplace	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-plugin-remove	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-queue	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-remote-control	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-remote-control-pair	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-remote-control-start	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-remote-control-stop	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-resume	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-review	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-sandbox	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-sandbox-uninstall	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-short	version-skew-command-set	apply/cloud vs migrate-nfs-db, agents about, cloud args, -c wording
+help-unarchive	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
+help-update	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline

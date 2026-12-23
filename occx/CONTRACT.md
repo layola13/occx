@@ -94,8 +94,12 @@ when unsure.
 
 ## 7. Differential testing (lion)
 
-- Oracle: upstream codex binary (OCCX-001, not yet captured;
-  until then source-extracted fixtures only, labelled as such).
+- Oracle: upstream codex binary codex-cli 0.164.0-alpha.9
+  (OCCX-001 captured 2026-12-23; captures in
+  fixtures/golden/oracle/, byte-diff enforced by
+  conformance/oracle_diff.py with registered known diffs --
+  the binary predates source baseline 52baeae, so most diffs
+  are version skew, not renderer behaviour).
 - Compare help/version byte-for-byte, argument errors, exit
   codes, stdout and stderr separately.
 - Golden classes: (a) CLI output, (b) config parsing,
