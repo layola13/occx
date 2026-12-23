@@ -28,6 +28,7 @@ module Round16 = Codex_cli_round16
 module Round17 = Codex_cli_round17
 module Round18 = Codex_cli_round18
 module Round19 = Codex_cli_round19
+module Round20 = Codex_cli_round20
 module Dispatch = Codex_cli_dispatch
 
 type outcome = Codex_clap.outcome =

@@ -19,6 +19,10 @@
   codex_cli_round19_exec_tests codex_cli_round19_manifests
   codex_cli_round19_env codex_cli_round19_unit_tests
   codex_cli_round19_scan codex_cli_round19
+  codex_cli_round20_adjacent codex_cli_round20_legacy_fields
+  codex_cli_round20_utils_cli codex_cli_round20_execpolicy
+  codex_cli_round20_tunnel_auth codex_cli_round20_root
+  codex_cli_round20_scan codex_cli_round20
   codex_cli_parse)
  (foreign_stubs (language c) (names codex_arg0_stubs codex_doctor_stubs))
  (libraries unix))

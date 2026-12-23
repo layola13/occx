@@ -2218,3 +2218,191 @@ executes it after 2026-12-24 07:36 CST.
 | env-proxy-both-cases | cli doctor proxy env rows | codex_doctor + codex_cli_round19_env | oracle stdout bytes | 0, stdout | proxy diagnostics raw verbatim round-6 |
 | env-credential-classification | cli/exec/arg0 credential-shaped names | codex_cli_round19_env | format-determined goldens | n/a, classification | synthetic values only in replay |
 | unit-tests-replay | cli/src + exec/src + arg0/src unit tests (447) | codex_cli_round19_unit_tests | exit code + stdout/stderr separation | per-test status vs occx selftest coverage | none known; transcription only, replay after hard rule |
+
+## Round-20 adjacent-crate bodies / inventory / root v6 / scan (2026-12-23, no-network/no-debug)
+
+Minimum compile sanity only (dune build -j 2 --build-dir
+~/.cache/occx-cli-r20/build occx/lib/cli/codex_cli_parse.cma
++ codex_cli_selftest.exe, ok; TMPDIR under ~/.cache);
+no tests run, no network, login/dialogue or oracle
+differential work.  New modules
+codex_cli_round20_adjacent.ml (437 lines),
+codex_cli_round20_legacy_fields.ml (344),
+codex_cli_round20_utils_cli.ml (1029),
+codex_cli_round20_execpolicy.ml (665),
+codex_cli_round20_tunnel_auth.ml (789),
+codex_cli_round20_root.ml (161),
+codex_cli_round20_scan.ml (133) + facade
+codex_cli_round20.ml (47), wired into dune +
+codex_cli_parse as Round20; every new file <= 2000
+lines (max 1029), STUB markers still 0.  bin/main
+untouched.  Net +3,605 .ml lines in lib/cli.
+
+- [x] Adjacent-crate inventory: the five crates whose
+  flag groups flatten into the cli spec (utils/cli,
+  websocket-auth, exec-server-cli, tcp-tunnel,
+  execpolicy) pinned whole -- 65 files, 142 tests
+  (utils/cli 28, websocket-auth 14, exec-server-cli 44,
+  tcp-tunnel 18, execpolicy 38), 92 Cargo dependency
+  entries with sections + specs verbatim, literal env
+  names (names only), exec-server-cli snapshot
+  registered by path/size.
+- [x] utils/cli bodies: format_env_display (body
+  verbatim; upstream unit-test divergence on env_vars
+  rendering registered in scan, body wins),
+  sanitize_terminal_text (CSI/OSC8/control stripping),
+  resume_command/hint shlex quoting, OverrideUsage
+  capture/record (analytics gate, counter names/tags),
+  ConversationFlag frozen table + deprecation warning,
+  CliConfigOverrides entries/TOML-or-literal values/
+  legacy_keys over the frozen 295-path schema
+  (legacy_fields.rs 1:1) + guardian positional naming
+  + alias coalescing + collect localisation plan,
+  ServerStartupOptions options order/apply warnings/
+  tui migration hint/server-option warnings, credential
+  store values + startup_path decision, shared-options
+  merge semantics (inherit/apply/auto-review expansion),
+  approval/sandbox value enums.
+- [x] execpolicy bodies: standalone codex-execpolicy
+  entry, check run/load_policies contexts/
+  format_matches_json (decision max, omitted when
+  empty, pretty form), error taxonomy + one-based span
+  conversion, amend line formatting (allow prefix,
+  network host/protocol/decision incl. deny mapping and
+  prompt-user rejection) + AmendError taxonomy +
+  locked-append dedupe decision/plan, sandbox
+  migration one-shot marker + banned-rule stripping,
+  parser globals validation (justification, decision,
+  host_executable name/path/basename).  Rules-matching
+  engine (execpolicy-rules) stays its owner's.
+- [x] websocket-auth bodies: try_into_settings guard
+  table/wording, secret-file loading rules, capability
+  digest constant-time authorize, signed-bearer JWT
+  claims validation order/wording + HS256 decode plan,
+  bearer header parsing, non-loopback gate.
+- [x] tcp-tunnel bodies: Args guard relations,
+  SetupError taxonomy/display + connect-rejection
+  classification (405/501/Zscaler-403), ProxyTarget
+  parse validation order, ssh_destination legacy vs
+  environment headers, oauth bearer shape, private
+  one-use token-file rules, mode selection, transport
+  race/retry plan (QUIC head start, proxy, websocket
+  retry), safe_tunnel_error redaction.  Gateway
+  constants copied into code only.
+- [x] exec-server-cli bodies: standalone entry plan
+  (arg0 first, collect overrides, legacy validation),
+  remote-auth mode table + supported-auth predicate +
+  API-key host restriction, ChatGPT stdin frame
+  wordings, executor credential frame decision + error
+  taxonomy, telemetry defaults/shutdown plan, SigV4
+  provider preference.
+- [x] bin/main root wiring semantics (plan/driver form,
+  bin/main untouched): standalone entry table
+  (execpolicy clap-direct, exec-server arg0-first,
+  tcp-tunnel hidden arm) with exit models, 8 adjacent
+  argv examples, integrator steps, bin_main_plan_v6 =
+  v5 + 6.
+- [x] Differential scan list expanded by 48 concrete
+  surfaces (224 total in this partition): adjacent-help
+  6, utils-cli 10, execpolicy 10, tunnel-auth 12,
+  exec-server-cli 6, root-v6 4; each entry names the
+  command/input and expected exit/stream/payload.
+  Registry in code: Codex_cli_round20_scan.
+  scan_entries_20 (render_scan_table_20 reproduces the
+  table below).  Registration only -- no comparison
+  was run this round (hard rule).
+
+Reuse this pass: ococ lib/cli.ml, lib/json.ml,
+lib/platform.ml, sqrequest/ (Bun-shaped gateway
+transport) and ococ manifests checked -- opencode/Bun
+semantics and package names, nothing carried verbatim
+per lion criterion; no link to ocaml_opencode_lib
+(copy-style reuse only).  In-library reuse:
+Codex_cli_live_primitives Sha256/hex, Codex_cli_round17/
+19 scan entry type and cumulative list,
+Codex_cli_round18_root plan v5, Codex_exec_events JSON
+escaping shape.  New-write share: 100% of the new
+modules (inventories/tables are upstream data copied
+1:1).
+照抄登记: upstream wording/constants copied 1:1 into
+code (frozen legacy-field schema, deprecation/warning
+wording, telemetry counter/service/filter names,
+gateway origin, tunnel header names, error wordings,
+142 test names, 92 dependency specs); values stay in
+code, not in reports; masking decision deferred per
+copy rule.  No credential values involved.
+
+Remaining long tail: bin/main actual rewiring +
+integrator (non-cli-owned) arm bodies themselves
+(rules-matching engine, TUI/app-server/provider,
+live tunnel/ws transports and process spawn),
+scan/integration/unit replay execution (differential
+round, after the hard rule), miniz compressed-block
+byte identity at the crate's exact code-buffer schedule
+(crate-captured vectors still needed), Windows/macOS
+OS-bound effects (named as plan steps, not executable
+on Linux x64), format_env_display upstream body/test
+divergence (registered, body transcribed).  Nothing
+was run live (hard rule to 2026-12-24 07:36 CST).
+
+### Differential scan list expansion (registered round-20, not executed)
+
+48 new surfaces in 6 categories (adjacent-help 6,
+utils-cli 10, execpolicy 10, tunnel-auth 12,
+exec-server-cli 6, root-v6 4); 224 total with rounds
+17-19.  Oracle: codex-cli 0.164.0-alpha.9 captures;
+upstream source baseline 52baeae.  Registration only --
+no comparison was run this round (hard rule); the
+differential loop executes it after 2026-12-24 07:36
+CST.
+
+| surface | upstream | occx module | method | exit/streams | known deviation |
+|---|---|---|---|---|---|
+| help-execpolicy-standalone | `codex-execpolicy --help` execpolicy/src/main.rs | codex_cli_round20_execpolicy | oracle help bytes | 0, stdout about + check | standalone binary, no oracle capture; upstream bytes |
+| help-execpolicy-check | `codex-execpolicy check --help` execpolicycheck.rs | codex_cli_round20_execpolicy | oracle help bytes | 0, stdout -r/--pretty/--resolve-host-executables/COMMAND | standalone binary; upstream bytes |
+| help-exec-server-standalone | `codex-exec-server --help` exec-server-cli/src/lib.rs | codex_cli_round20_tunnel_auth | oracle help bytes | 0, stdout flattened -c + command flags | standalone binary; upstream bytes |
+| version-exec-server-standalone | `codex-exec-server --version` | codex_cli_round20_root | oracle version bytes | 0, stdout version line | version skew masked per round-17 |
+| help-tcp-tunnel-arm | `codex tcp-tunnel --help` tcp-tunnel/src/lib.rs Args | codex_cli_spec + codex_cli_round20_tunnel_auth | oracle help bytes | 0, stdout hidden-arm flags | oracle older; mask per round-17 rules |
+| help-ws-auth-flags | `codex app-server --help` websocket-auth WebsocketAuthArgs flattened | codex_cli_spec + codex_cli_round20_tunnel_auth | oracle help bytes | 0, stdout --ws-* flag group | oracle older; mask per round-17 rules |
+| utils-env-display-empty | format_env_display(None, []) | codex_cli_round20_utils_cli | format-determined goldens | \"-\" | body transcribed; upstream test divergence registered |
+| utils-env-display-sorted | format_env_display({B,A}, []) | codex_cli_round20_utils_cli | format-determined goldens | \"A=*****, B=*****\" | none known |
+| utils-env-display-vars | format_env_display(None, [TOKEN,PATH]) body vs test expectation | codex_cli_round20_utils_cli | format-determined goldens | body: TOKEN=*****, PATH=*****; test expects redacted form | upstream body/test divergence, body wins (lion) |
+| utils-sanitize-csi-osc8 | sanitize_terminal_text CSI colour + OSC8 link + BEL | codex_cli_round20_utils_cli | format-determined goldens | visible text only, tab/newline kept | none known |
+| utils-resume-command-quoting | resume_command names: plain / -dash / two words / quote'case | codex_cli_round20_utils_cli | format-determined goldens | codex resume [--] <shlex-joined> | none known |
+| utils-legacy-keys-unknown | `codex -c future_setting=true ...` legacy_keys | codex_cli_round20_utils_cli + legacy_fields | exit code + stdout/stderr separation | unknown configuration field error naming the key | none known |
+| utils-legacy-keys-masked | legacy_keys mcp_servers.dev.env.SECRET=... + hooks.Stop table | codex_cli_round20_utils_cli | format-determined goldens | wildcard-masked key set, deduplicated | names only, no values in report |
+| utils-guardian-positions | `-c features.guardianv3=[512,true,true,true,['route',100],{...},1]` | codex_cli_round20_utils_cli | format-determined goldens | positional array named in frozen order, batch_timeout_ms=100 | none known |
+| utils-override-usage-record | OverrideUsage::record analytics on/off, 1 vs many keys | codex_cli_round20_utils_cli | format-determined goldens | launch + per-key counter calls, * masked to _ | telemetry names in code only |
+| utils-deprecation-warnings | conversation flag + server startup -c deprecation lines, tui hint | codex_cli_round20_utils_cli | exit code + stdout/stderr separation | stderr Warning lines verbatim, hint composition | none known |
+| execpolicy-check-allow | `codex-execpolicy check -r p.rules -- git status` allow rule | codex_cli_round20_execpolicy | oracle stdout bytes | 0, stdout JSON matchedRules + decision allow | rules engine integrator-owned |
+| execpolicy-check-no-match | `codex-execpolicy check -r p.rules -- rm -rf /` no rule | codex_cli_round20_execpolicy | oracle stdout bytes | 0, stdout {\"matchedRules\":[]} decision omitted | none known |
+| execpolicy-check-pretty | `codex-execpolicy check --pretty -r p.rules -- git status` | codex_cli_round20_execpolicy | oracle stdout bytes | 0, stdout serde pretty JSON 2-space | none known |
+| execpolicy-check-missing-rules | `codex-execpolicy check git status` without -r | codex_cli_round20_execpolicy | oracle error bytes | 2, stderr clap required -r/--rules | none known |
+| execpolicy-check-missing-file | `codex-execpolicy check -r /nonexistent.rules -- git` | codex_cli_round20_execpolicy | exit code + stdout/stderr separation | 1, stderr failed to read policy at <path> context | none known |
+| execpolicy-check-parse-error | policy file with invalid Starlark / decision | codex_cli_round20_execpolicy | exit code + stdout/stderr separation | 1, stderr failed to parse policy at <path>, span location | none known |
+| execpolicy-append-allow | blocking_append_allow_prefix_rule [git,status] to empty file | codex_cli_round20_execpolicy | format-determined goldens | prefix_rule(pattern=[\"git\", \"status\"], decision=\"allow\") + newline | filesystem effect in replay sandbox |
+| execpolicy-append-dedupe | append same allow rule twice; file without trailing newline | codex_cli_round20_execpolicy | format-determined goldens | second append no-op; newline separation inserted | none known |
+| execpolicy-append-network | blocking_append_network_rule host/protocol/deny/justification; prompt-user | codex_cli_round20_execpolicy | format-determined goldens | network_rule(...) line; prompt-user rejected wording | none known |
+| execpolicy-sandbox-migration | prefix_rule_migration banned allow rules + marker present/absent | codex_cli_round20_execpolicy | format-determined goldens | banned lines stripped case-insensitively; marker v1; one-shot | none known |
+| ws-auth-capability-guards | --ws-auth capability-token with/without token file/sha256, both, signed-only flags | codex_cli_round20_tunnel_auth | exit code + stdout/stderr separation | exact bail wordings per guard table | none known |
+| ws-auth-signed-guards | --ws-auth signed-bearer-token missing secret file / token flags present | codex_cli_round20_tunnel_auth | exit code + stdout/stderr separation | exact bail wordings per guard table | none known |
+| ws-auth-no-mode-flags | --ws-issuer without --ws-auth | codex_cli_round20_tunnel_auth | exit code + stdout/stderr separation | websocket auth flags require --ws-auth ... wording | none known |
+| ws-auth-sha256-arg | --ws-token-sha256 short/non-hex/64-hex | codex_cli_round20_tunnel_auth | exit code + stdout/stderr separation | 64-character hex digest error or accepted | synthetic digest only |
+| ws-authorize-capability | authorize_upgrade Bearer correct/wrong/missing/non-Bearer | codex_cli_round20_tunnel_auth | exit code + stdout/stderr separation | 401 wordings: missing/invalid header/invalid token | synthetic token only |
+| ws-authorize-jwt-claims | signed bearer exp/nbf/iss/aud each failing, skew boundary | codex_cli_round20_tunnel_auth | exit code + stdout/stderr separation | 401 expired/not-valid-yet/issuer/audience wordings in order | synthetic secret only |
+| ws-secret-file-rules | secret file empty/whitespace/<32 bytes signed secret | codex_cli_round20_tunnel_auth | exit code + stdout/stderr separation | must-not-be-empty / at-least-32-bytes wordings | synthetic files only |
+| ws-nonloopback-gate | bind 0.0.0.0 vs 127.0.0.1 with no-auth policy | codex_cli_round20_tunnel_auth | format-determined goldens | unauthenticated non-loopback detected only off-loopback | none known |
+| tunnel-proxy-target-parse | proxy URL http/userinfo/query/non-origin/untrusted/@target/no-port | codex_cli_round20_tunnel_auth | exit code + stdout/stderr separation | validation wordings in upstream order | gateway value in code only |
+| tunnel-connect-rejection | CONNECT 403 plain vs Zscaler Server header, 405, 501, 200 | codex_cli_round20_tunnel_auth | format-determined goldens | blocked vs rejected classification + display | none known |
+| tunnel-ssh-destination | environment-id valid/invalid/missing, legacy target ipv4/port/token-file | codex_cli_round20_tunnel_auth | exit code + stdout/stderr separation | headers x-portals-* or invalid/missing wordings | none known |
+| tunnel-token-file-private | token file mode 0600 vs 0644, oversize, websocket+legacy target | codex_cli_round20_tunnel_auth | exit code + stdout/stderr separation | token file must be private / WebSocket requires native OAuth | synthetic token only |
+| exec-server-standalone-order | `codex-exec-server -c future_setting=true` legacy validation before run | codex_cli_round20_tunnel_auth + utils_cli | exit code + stdout/stderr separation | 1, stderr unknown-field anyhow line; arg0 helpers first | none known |
+| exec-server-api-key-host | remote registration URL https openai/subdomain/localhost/example, http loopback | codex_cli_round20_tunnel_auth | exit code + stdout/stderr separation | allowed vs restricted-host wording | none known |
+| exec-server-credential-frame | stdin credential frame oversize/wrong-env/expired/valid | codex_cli_round20_tunnel_auth | exit code + stdout/stderr separation | credential error taxonomy wordings in order | synthetic credential only |
+| exec-server-chatgpt-stdin | ChatGPT stdin token non-pipe/oversize/account mismatch | codex_cli_round20_tunnel_auth | exit code + stdout/stderr separation | pipe/bounded/mismatch wordings | synthetic token only |
+| exec-server-telemetry-defaults | telemetry init defaults + shutdown parent-close/signal | codex_cli_round20_tunnel_auth | format-determined goldens | analytics off, log filter, service name, shutdown lines | telemetry values in code only |
+| adjacent-inventory | adjacent crates file/test/dep/env inventory vs upstream tree | codex_cli_round20_adjacent | format-determined goldens | 65 files, 142 tests, 92 deps, env names table | names only, no values |
+| root-plan-v6 | bin_main_plan_v6 linux vs v5 | codex_cli_round20_root | format-determined goldens | v5 + 6 adjacent-entry steps | bin/main integrator-owned |
+| root-adjacent-argv-smoke | adjacent_root_argv_examples 8 invocations | codex_cli_round20_root | exit code + stdout/stderr separation | per-example exit/stream/payload | replay after hard rule |
+| root-standalone-exit-models | execpolicy vs exec-server vs tcp-tunnel exit models | codex_cli_round20_root | exit code + stdout/stderr separation | clap 2 / anyhow 1 / JSON 0 separation | none known |
+| adjacent-unit-tests-replay | adjacent crate unit tests (142) replay vs occx coverage | codex_cli_round20_adjacent | exit code + stdout/stderr separation | per-test status | replay after hard rule |
