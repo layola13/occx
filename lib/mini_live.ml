@@ -1491,21 +1491,16 @@ let panel_footer_lines ~width ~height state panel =
     | _ -> None
   in
   let entries =
-    if panel.panel_kind = Panel_model
-       && Form_present.rust_trim panel.panel_query <> ""
-    then
-      List.map
-        (fun (entry : Mini_service.panel_entry) ->
-          {
-            entry with
-            Mini_service.item =
-              {
-                entry.item with
-                footer = Some entry.item.category;
-                footer_tone = None;
-              };
-          })
-        panel.panel_entries
+    if panel.panel_kind = Panel_model then
+      (* RunModelSelectBody: the provider-name footer override
+         also fires in a compact panel spanning providers, not
+         only while searching *)
+      let compact, _frame, _limit =
+        Mini_service.panel_layout ~height
+          ~limit:Mini_service.panel_list_rows ()
+      in
+      Mini_service.model_panel_footer_entries
+        ~query:panel.panel_query ~compact panel.panel_entries
     else panel.panel_entries
   in
   let rows =
