@@ -1559,7 +1559,19 @@ let run_interactive (m : Clap.matches) ~resume_id ~fork =
       "";
       "  Model:               " ^ model_label
       ^ " (reasoning none, summaries auto)";
-      "  Directory:           " ^ cwd;
+      "  Model provider:      "
+      ^ Option.value config.model_provider ~default:"openai";
+      "  Directory:           "
+      ^ (let home_dir = Sys.getenv_opt "HOME" in
+         match home_dir with
+         | Some h
+           when String.length cwd > String.length h
+                && String.sub cwd 0 (String.length h) = h
+                && cwd.[String.length h] = '/' ->
+             "~" ^ String.sub cwd (String.length h)
+               (String.length cwd - String.length h)
+         | Some h when cwd = h -> "~"
+         | _ -> cwd);
       "  Permissions:         "
       ^ (match
            Option.value config.approval_policy ~default:Cfg.On_request
@@ -1579,9 +1591,21 @@ let run_interactive (m : Clap.matches) ~resume_id ~fork =
     ]
   in
   let slash_visible =
-    List.map
-      (fun (c : Codex_integration.Tui_slash_commands.command) -> c.command)
-      (Codex_integration.Tui_slash_commands.built_in ())
+    (* feature-gated visibility (pass 4): daybreak and
+       setup-default-sandbox hidden by default, experimental and
+       approve visible *)
+    let names =
+      List.map
+        (fun (c : Codex_integration.Tui_slash_commands.command) ->
+          c.command)
+        (Codex_integration.Tui_slash_commands.built_in ())
+      |> List.filter (fun n ->
+             n <> "daybreak" && n <> "setup-default-sandbox")
+    in
+    let ensure n names =
+      if List.mem n names then names else names @ [ n ]
+    in
+    names |> ensure "experimental" |> ensure "approve"
   in
   let callbacks : Session.callbacks =
     {
