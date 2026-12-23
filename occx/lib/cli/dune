@@ -1,7 +1,7 @@
 (library
  (name codex_cli_parse)
  (modules codex_clap codex_cli_spec codex_exec_events codex_completion
-  codex_cli_parse)
+  codex_arg0 codex_exec_logic codex_doctor codex_cli_logic codex_cli_parse)
  (libraries unix))
 
 (executable

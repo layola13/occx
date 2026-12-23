@@ -10,6 +10,10 @@ module Clap = Codex_clap
 module Spec = Codex_cli_spec
 module Exec_events = Codex_exec_events
 module Completion = Codex_completion
+module Arg0 = Codex_arg0
+module Exec_logic = Codex_exec_logic
+module Doctor = Codex_doctor
+module Cli_logic = Codex_cli_logic
 
 type outcome = Codex_clap.outcome =
   | Parsed of Codex_clap.matches
@@ -57,6 +61,33 @@ type exec_options = {
   disable : string list;
   remote : string option;
   ephemeral_explicit : bool;
+  (* second pass: remaining exec/src/cli.rs + launch_flags +
+     conversation_options surface *)
+  remote_auth_token_env : string option;
+  cloud : bool;
+  cloud_env : string option;
+  web_search : string option;
+  approvals_reviewer : string option;
+  read_memories : bool;
+  no_read_memories : bool;
+  service_tier : string option;
+  subagents : bool;
+  no_subagents : bool;
+  reasoning_summary : string option;
+  verbosity : string option;
+  effort : string option;
+  thread_source : string option;
+  cyber_access_program : string option;
+  oss : bool;
+  oss_provider : string option;
+  profile : string option;
+  approval_policy : string option;
+  bypass_hook_trust : bool;
+  worktree : bool;
+  uncommitted : bool;
+  base : string option;
+  commit : string option;
+  commit_title : string option;
 }
 
 let exec_options_of_matches (m : Codex_clap.matches) =
@@ -104,4 +135,29 @@ let exec_options_of_matches (m : Codex_clap.matches) =
     disable = get_all m "disable";
     remote = get_one m "exec_remote";
     ephemeral_explicit = present m "ephemeral";
+    remote_auth_token_env = get_one m "exec_remote_auth_token_env";
+    cloud = get_flag m "cloud";
+    cloud_env = get_one m "cloud_env";
+    web_search = get_one m "web_search";
+    approvals_reviewer = get_one m "approvals_reviewer";
+    read_memories = get_flag m "read_memories";
+    no_read_memories = get_flag m "no_read_memories";
+    service_tier = get_one m "service_tier";
+    subagents = get_flag m "subagents";
+    no_subagents = get_flag m "no_subagents";
+    reasoning_summary = get_one m "reasoning_summary";
+    verbosity = get_one m "verbosity";
+    effort = get_one m "effort";
+    thread_source = get_one m "thread_source";
+    cyber_access_program = get_one m "cyber_access_program";
+    oss = get_flag m "oss";
+    oss_provider = get_one m "oss_provider";
+    profile = get_one m "config_profile_v2";
+    approval_policy = get_one m "approval_policy";
+    bypass_hook_trust = get_flag m "bypass_hook_trust";
+    worktree = get_flag m "worktree";
+    uncommitted = get_flag m "uncommitted";
+    base = get_one m "base";
+    commit = get_one m "commit";
+    commit_title = get_one m "commit_title";
   }

@@ -127,6 +127,7 @@ type command = {
   hidden : bool;
   version_flag : bool; (* #[command(version)] *)
   override_usage : string option;
+  after_help : string option; (* clap after_help, e.g. plugin Examples *)
   args : arg list;
   positionals : positional list;
   subcommands : command list;
@@ -138,7 +139,7 @@ type command = {
 }
 
 let command ?long_about ?alias ?(hidden = false) ?(version_flag = false)
-    ?override_usage ?(args = []) ?(positionals = []) ?(subcommands = [])
+    ?override_usage ?after_help ?(args = []) ?(positionals = []) ?(subcommands = [])
     ?(subcommand_required = false) ?(positional_fallback = false) ~name
     ~bin_path ~about () =
   {
@@ -150,6 +151,7 @@ let command ?long_about ?alias ?(hidden = false) ?(version_flag = false)
     hidden;
     version_flag;
     override_usage;
+    after_help;
     args;
     positionals;
     subcommands;
@@ -487,6 +489,11 @@ let render_help ?(width = 100) ?(long = false) cmd =
                 else add (String.make help_col ' ' ^ l ^ "\n"))
               rest)
     terms;
+  (match cmd.after_help with
+  | Some ah ->
+      add "\n";
+      List.iter (fun l -> add l; add "\n") (String.split_on_char '\n' ah)
+  | None -> ());
   Buffer.contents buf
 
 (* ---------- clap error rendering (exit code 2) ---------- *)
@@ -581,7 +588,7 @@ let split_delimiter v = String.split_on_char ',' v
 (* Parse [argv] (without argv[0]) against [root].  [inherited] carries
    global args collected at ancestor levels. *)
 let parse root argv =
-  let rec parse_cmd cmd inherited_globals path argv =
+  let rec parse_cmd cmd inherited_globals inherited_ids path argv =
     let available = cmd.args @ inherited_globals in
     let occurrences = ref [] in
     let positionals = ref [] in
@@ -669,6 +676,19 @@ let parse root argv =
             loop_long tok rest
           else if String.length tok >= 2 && tok.[0] = '-' then
             loop_short tok rest
+          else if
+            (* clap trailing_var_arg: once the trailing positional starts,
+               every remaining token is its value, hyphens included
+               (mcp add COMMAND, sandbox COMMAND, execpolicy check). *)
+            (match List.nth_opt cmd.positionals !seen_positional with
+            | Some p -> p.ptrailing_var_arg
+            | None -> false)
+            (* a subcommand name still wins at position 0
+               (codex sandbox uninstall vs codex sandbox <COMMAND>) *)
+            && not (!seen_positional = 0 && find_sub tok <> None)
+          then
+            let p = List.nth cmd.positionals !seen_positional in
+            positionals := (p.pid, tok :: rest) :: !positionals
           else (
             (* bare word: subcommand, help subcommand, or positional *)
             match find_sub tok with
@@ -677,7 +697,10 @@ let parse root argv =
                   List.filter (fun a -> a.global_) available
                 in
                 let sub_matches =
-                  parse_cmd sub globals (path @ [ sub.name ]) rest
+                  parse_cmd sub globals
+                    (inherited_ids
+                    @ List.map (fun o -> o.arg_id) !occurrences)
+                    (path @ [ sub.name ]) rest
                 in
                 sub_result := Some sub_matches
             | _ ->
@@ -892,7 +915,7 @@ let parse root argv =
        When a subcommand ran, clap still validates globals/conflicts of
        the whole tree; approximate by validating at every level against
        the merged occurrence set for args defined at this level. *)
-    let present_ids = List.map (fun o -> o.arg_id) occurrences in
+    let present_ids = inherited_ids @ List.map (fun o -> o.arg_id) occurrences in
     let is_present id = List.mem id present_ids in
     List.iter
       (fun a ->
@@ -946,5 +969,5 @@ let parse root argv =
       positional_values;
     }
   in
-  try Parsed (parse_cmd root [] [ root.name ] argv)
+  try Parsed (parse_cmd root [] [] [ root.name ] argv)
   with Clap_error o -> o

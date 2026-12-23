@@ -23,10 +23,13 @@
    existing skeleton table in occx/lib/codex_cli.ml (read-only
    reference; integration wiring is the coordinator's).
 
-   STUB: flag tables for mcp / plugin / remote-control / exec-server /
-   tcp-tunnel / git-credential / execpolicy check / app-server flatten
-   groups / sandbox uninstall are placeholders (subcommand names only
-   where transcribed); upstream files noted at each stub. *)
+   Second pass (2026-12-23): flag tables for mcp / plugin (+marketplace)
+   / remote-control / exec-server / tcp-tunnel / git-credential /
+   execpolicy check / app-server flatten groups / sandbox uninstall
+   transcribed from the upstream files noted at each definition.
+   Remaining approximations: clap ArgGroup transport (mcp add) and
+   required_unless_present (tcp-tunnel) have no engine support yet;
+   recorded in occx/lib/cli/COVERAGE.md. *)
 
 open Codex_clap
 
@@ -477,14 +480,6 @@ let exec_command =
 
 (* ---- other top-level commands (cli/src/main.rs unless noted) ---- *)
 
-let stub_command ~name ~about ?(hidden = false) ?(subcommands = []) () =
-  (* STUB: flag table not yet transcribed; see module header. *)
-  command ~name ~bin_path:("codex " ^ name) ~about ~hidden ~subcommands
-    ~subcommand_required:(subcommands <> []) ()
-
-let stub_sub ~parent ~name ~about =
-  command ~name ~bin_path:("codex " ^ parent ^ " " ^ name) ~about ()
-
 let agents_command =
   command ~name:"agents" ~bin_path:"codex agents"
     ~about:"Open the agent command center to browse and switch sessions."
@@ -683,8 +678,20 @@ let sandbox_command =
       ]
     ~subcommands:
       [
-        (* STUB: codex-rs/cli/src/sandbox_uninstall.rs *)
-        stub_sub ~parent:"sandbox" ~name:"uninstall" ~about:"";
+        (* codex-rs/cli/src/sandbox_uninstall.rs
+           SandboxUninstallCommand (no args; Windows-only run) *)
+        command ~name:"uninstall" ~bin_path:"codex sandbox uninstall"
+          ~about:
+            "Remove the legacy Windows sandbox's machine-wide accounts and \
+             network rules"
+          ~long_about:
+            "Remove the legacy Windows sandbox's machine-wide accounts and \
+             network rules\n\n\
+             Run as administrator after stopping apps using the legacy \
+             sandbox and its provisioning service, if installed.\n\
+             Preserves Codex home, including sandbox directories and \
+             filesystem permissions."
+          ();
       ]
     ()
 
@@ -923,16 +930,126 @@ let migrate_nfs_db_command =
       ]
     ()
 
+(* codex-rs/utils/cli/src/server_startup.rs ServerStartupOptions *)
+let server_startup_args =
+  [
+    value ~id:"auth_credentials_store" ~long:"auth-credentials-store"
+      ~value_name:"STORE"
+      ~possible_values:[ "file"; "keyring"; "auto"; "ephemeral" ]
+      ~help:"Select where this server stores primary Codex account credentials."
+      ~long_help:
+        "Select where this server stores primary Codex account credentials.\n\n\
+         Managed storage requirements take precedence, including for \
+         ephemeral storage. In local development builds, auto uses file \
+         storage."
+      ();
+    value ~id:"model_provider" ~long:"model-provider" ~value_name:"ID"
+      ~help:"Select a built-in or locally configured model provider at server startup."
+      ~long_help:
+        "Select a built-in or locally configured model provider at server \
+         startup.\n\n\
+         A provider required by managed policy takes precedence."
+      ();
+    value ~id:"model_catalog_file" ~long:"model-catalog-file"
+      ~value_name:"PATH" ~help:"Load the model catalog from a JSON file."
+      ~long_help:
+        "Load the model catalog from a JSON file.\n\n\
+         Relative paths resolve from the server's launch directory. Keep \
+         the file available while the server is running."
+      ();
+    value ~id:"forced_login_method" ~long:"forced-login-method"
+      ~value_name:"METHOD" ~possible_values:[ "chatgpt"; "api" ]
+      ~help:"Select a login method, subject to managed login restrictions."
+      ~long_help:
+        "Select a login method, subject to managed login restrictions.\n\n\
+         This server ignores saved credentials that use a different method."
+      ();
+    value ~id:"log_dir" ~long:"log-dir" ~value_name:"DIR"
+      ~help:"Directory for this server's SQLite logs." ();
+  ]
+
+(* codex-rs/app-server/src/startup_config.rs StartupConfigArgs.
+   Upstream group = "startup_mode" + conflicts_with_all listen/stdio/
+   remote_control/managed_daemon; group itself approximated by the
+   conflicts list (see COVERAGE.md). *)
+let startup_config_args =
+  [
+    flag ~id:"startup_sign_out" ~long:"startup-sign-out"
+      ~requires:[ "print_startup_config" ]
+      ~conflicts_with:[ "startup_oauth" ]
+      ~help:
+        "Sign out using the managed auth path before loading fresh startup \
+         requirements."
+      ();
+    flag ~id:"startup_oauth" ~long:"startup-oauth"
+      ~conflicts_with:
+        [ "listen"; "stdio"; "remote_control"; "managed_daemon" ]
+      ~help:
+        "Serve startup requirements and configuration-server OAuth requests \
+         over standard input and output."
+      ();
+    flag ~id:"print_startup_config" ~long:"print-startup-config"
+      ~conflicts_with:
+        [ "listen"; "stdio"; "remote_control"; "managed_daemon" ]
+      ~help:
+        "Validate configuration and print requirements as JSON without \
+         starting the app server."
+      ();
+    value ~id:"startup_client_info" ~long:"startup-client-info"
+      ~value_name:"STARTUP_CLIENT_INFO"
+      ~help:"ClientInfo JSON used for configuration/auth request identity." ();
+  ]
+
+(* codex-rs/websocket-auth/src/lib.rs WebsocketAuthArgs *)
+let websocket_auth_args =
+  [
+    value ~id:"ws_auth" ~long:"ws-auth" ~value_name:"MODE"
+      ~possible_values:[ "capability-token"; "signed-bearer-token" ]
+      ~help:"Authentication mode for incoming WebSocket connections." ();
+    value ~id:"ws_token_file" ~long:"ws-token-file" ~value_name:"PATH"
+      ~help:"Absolute path to the capability-token file." ();
+    value ~id:"ws_token_sha256" ~long:"ws-token-sha256" ~value_name:"HEX"
+      ~help:"Hex-encoded SHA-256 digest of the capability token." ();
+    value ~id:"ws_shared_secret_file" ~long:"ws-shared-secret-file"
+      ~value_name:"PATH"
+      ~help:"Absolute path to the shared secret file for signed JWT bearer tokens."
+      ();
+    value ~id:"ws_issuer" ~long:"ws-issuer" ~value_name:"ISSUER"
+      ~help:"Expected issuer for signed JWT bearer tokens." ();
+    value ~id:"ws_audience" ~long:"ws-audience" ~value_name:"AUDIENCE"
+      ~help:"Expected audience for signed JWT bearer tokens." ();
+    value ~id:"ws_max_clock_skew_seconds" ~long:"ws-max-clock-skew-seconds"
+      ~value_name:"SECONDS"
+      ~help:"Maximum clock skew when validating signed JWT bearer tokens." ();
+  ]
+
+(* codex-rs/app-server/src/plugin_mcp_launch.rs PluginMcpLaunchArgs:
+   hidden, num_args = 3 each; engine records one value per occurrence
+   (repeat the flag), see COVERAGE.md. *)
+let plugin_mcp_launch_args =
+  List.map
+    (fun (id, long, vn) ->
+      arg ~id ~kind:Append ~long ~value_name:vn ~hidden:true ~help:"" ())
+    [
+      ("plugin_cwds", "plugin-mcp-launch-cwd", "PLUGIN_ID");
+      ("plugin_commands", "plugin-mcp-launch-command", "PLUGIN_ID");
+      ("plugin_envs", "plugin-mcp-launch-env", "PLUGIN_ID");
+      ("configured_entries", "mcp-launch-cwd", "SERVER");
+    ]
+
 let app_server_command =
-  (* Own flags from cli/src/main.rs AppServerCommand.  STUB: flatten
-     groups ServerStartupOptions (utils/cli/src/server_startup.rs),
-     StartupConfigArgs + AppServerCodeModeHostArgs +
-     PluginMcpLaunchArgs (app-server crate) and WebsocketAuthArgs
-     (websocket-auth crate) not yet transcribed. *)
+  (* cli/src/main.rs AppServerCommand + flatten groups above +
+     AppServerCodeModeHostArgs (app-server/src/code_mode_host.rs). *)
   command ~name:"app-server" ~bin_path:"codex app-server"
     ~about:"[experimental] Run the app server or related tooling."
     ~args:
-      [
+      (server_startup_args @ startup_config_args
+      @ [
+          value ~id:"code_mode_host" ~long:"code-mode-host" ~value_name:"URL"
+            ~help:"Connect to a remote code-mode host instead of starting a local host."
+            ();
+        ]
+      @ [
         value ~id:"cloud_skills_snapshot" ~long:"cloud-skills-snapshot"
           ~value_name:"PATH"
           ~help:
@@ -976,7 +1093,8 @@ let app_server_command =
              See https://developers.openai.com/codex/config-advanced/#metrics \
              for more details."
           ();
-      ]
+        ]
+      @ plugin_mcp_launch_args @ websocket_auth_args)
     ~subcommands:
       [
         command ~name:"daemon" ~bin_path:"codex app-server daemon"
@@ -998,10 +1116,10 @@ let app_server_command =
                       ();
                   ]
                 ();
-              stub_sub ~parent:"app-server daemon" ~name:"start"
-                ~about:"Start the local app server daemon if it is not already running.";
-              stub_sub ~parent:"app-server daemon" ~name:"restart"
-                ~about:"Restart the local app server daemon.";
+              command ~name:"start"
+                ~bin_path:"codex app-server daemon start" ~about:"Start the local app server daemon if it is not already running." ();
+              command ~name:"restart"
+                ~bin_path:"codex app-server daemon restart" ~about:"Restart the local app server daemon." ();
               command ~name:"update" ~bin_path:"codex app-server daemon update"
                 ~about:"Update the daemon package (may interrupt running work)."
                 ~args:
@@ -1016,20 +1134,22 @@ let app_server_command =
                       ();
                   ]
                 ();
-              stub_sub ~parent:"app-server daemon"
-                ~name:"enable-remote-control"
+              command ~name:"enable-remote-control"
+                ~bin_path:"codex app-server daemon enable-remote-control"
                 ~about:
                   "Enable remote control for future starts and a currently \
-                   running managed daemon.";
-              stub_sub ~parent:"app-server daemon"
-                ~name:"disable-remote-control"
+                   running managed daemon."
+                ();
+              command ~name:"disable-remote-control"
+                ~bin_path:"codex app-server daemon disable-remote-control"
                 ~about:
                   "Disable remote control for future starts and a currently \
-                   running managed daemon.";
-              stub_sub ~parent:"app-server daemon" ~name:"stop"
-                ~about:"Stop the local app server daemon.";
-              stub_sub ~parent:"app-server daemon" ~name:"version"
-                ~about:"Print local CLI and running app-server versions as JSON.";
+                   running managed daemon."
+                ();
+              command ~name:"stop"
+                ~bin_path:"codex app-server daemon stop" ~about:"Stop the local app server daemon." ();
+              command ~name:"version"
+                ~bin_path:"codex app-server daemon version" ~about:"Print local CLI and running app-server versions as JSON." ();
               command ~name:"pid-update-loop"
                 ~bin_path:"codex app-server daemon pid-update-loop"
                 ~hidden:true
@@ -1173,49 +1293,539 @@ let responses_api_proxy_command =
       ]
     ()
 
-(* STUB flag tables (subcommand names transcribed):
-   - mcp: codex-rs/cli/src/mcp_cmd.rs McpSubcommand
-   - plugin: codex-rs/cli/src/plugin_cmd.rs PluginSubcommand
-     (+ marketplace_cmd.rs MarketplaceSubcommand)
-   - remote-control: codex-rs/cli/src/remote_control_cmd.rs
-   - exec-server: codex-rs/exec-server-cli/src/command.rs
-   - tcp-tunnel: codex-rs/tcp-tunnel (Args)
-   - git-credential: codex-rs/cli/src/git_credential.rs
-   - execpolicy check: codex-rs/execpolicy (ExecPolicyCheckCommand) *)
-let mcp_command =
-  stub_command ~name:"mcp" ~about:"Manage external MCP servers for Codex."
-    ~subcommands:
-      (List.map
-         (fun n -> stub_sub ~parent:"mcp" ~name:n ~about:"")
-         [ "list"; "get"; "add"; "remove"; "login"; "logout" ])
+(* ---- mcp (codex-rs/cli/src/mcp_cmd.rs McpCli/McpSubcommand) ---- *)
+
+let mcp_oauth_registration_arg ~requires_url =
+  value ~id:"oauth_client_registration" ~long:"oauth-client-registration"
+    ~value_name:"AUTO|CIMD|DCR"
+    ~possible_values:[ "auto"; "cimd"; "dcr" ]
+    ?requires:(if requires_url then Some [ "url" ] else None)
+    ~help:
+      (if requires_url then
+         "OAuth client-registration strategy for the immediate login only."
+       else "OAuth client-registration strategy for this login only.")
     ()
 
-let plugin_command =
-  stub_command ~name:"plugin" ~about:"Manage Codex plugins."
+let mcp_command =
+  command ~name:"mcp" ~bin_path:"codex mcp"
+    ~about:"Manage external MCP servers for Codex."
+    ~subcommand_required:true
     ~subcommands:
       [
-        stub_sub ~parent:"plugin" ~name:"add" ~about:"";
-        stub_sub ~parent:"plugin" ~name:"list" ~about:"";
-        command ~name:"marketplace" ~bin_path:"codex plugin marketplace"
-          ~about:"" ~subcommand_required:true
-          ~subcommands:
-            (List.map
-               (fun n -> stub_sub ~parent:"plugin marketplace" ~name:n ~about:"")
-               [ "add"; "list"; "upgrade"; "remove" ])
+        command ~name:"list" ~bin_path:"codex mcp list" ~about:""
+          ~args:
+            [
+              flag ~id:"json" ~long:"json"
+                ~help:"Output the configured servers as JSON." ();
+            ]
           ();
-        stub_sub ~parent:"plugin" ~name:"remove" ~about:"";
+        command ~name:"get" ~bin_path:"codex mcp get" ~about:""
+          ~args:
+            [
+              flag ~id:"json" ~long:"json"
+                ~help:"Output the server configuration as JSON." ();
+            ]
+          ~positionals:
+            [
+              positional ~id:"name" ~value_name:"NAME" ~required:true
+                ~help:"Name of the MCP server to display." ();
+            ]
+          ();
+        command ~name:"add" ~bin_path:"codex mcp add" ~about:""
+          ~override_usage:
+            "codex mcp add [OPTIONS] <NAME> (--url <URL> | -- <COMMAND>...)"
+          ~args:
+            [
+              arg ~id:"env" ~kind:Append ~long:"env"
+                ~value_name:"KEY=VALUE"
+                ~help:
+                  "Environment variables to set when launching the server. \
+                   Only valid with stdio servers."
+                ();
+              value ~id:"url" ~long:"url" ~value_name:"URL"
+                ~help:"URL for a streamable HTTP MCP server." ();
+              value ~id:"bearer_token_env_var" ~long:"bearer-token-env-var"
+                ~value_name:"ENV_VAR" ~requires:[ "url" ]
+                ~help:
+                  "Optional environment variable to read for a bearer token. \
+                   Only valid with streamable HTTP servers."
+                ();
+              value ~id:"oauth_client_id" ~long:"oauth-client-id"
+                ~value_name:"CLIENT_ID" ~requires:[ "url" ]
+                ~help:"Optional OAuth client identifier to use for this MCP server."
+                ();
+              value ~id:"oauth_client_secret" ~long:"oauth-client-secret"
+                ~value_name:"CLIENT_SECRET"
+                ~requires:[ "url"; "oauth_client_id" ]
+                ~help:"Optional OAuth client secret for the pre-registered client."
+                ();
+              mcp_oauth_registration_arg ~requires_url:true;
+              value ~id:"oauth_resource" ~long:"oauth-resource"
+                ~value_name:"RESOURCE" ~requires:[ "url" ]
+                ~help:"Optional OAuth resource parameter to include during MCP login."
+                ();
+            ]
+          ~positionals:
+            [
+              positional ~id:"name" ~value_name:"NAME" ~required:true
+                ~help:"Name for the MCP server configuration." ();
+              positional ~id:"command" ~value_name:"COMMAND"
+                ~trailing_var_arg:true
+                ~help:
+                  "Command to launch the MCP server. Use --url for a \
+                   streamable HTTP server."
+                ();
+            ]
+          ();
+        command ~name:"remove" ~bin_path:"codex mcp remove" ~about:""
+          ~positionals:
+            [
+              positional ~id:"name" ~value_name:"NAME" ~required:true
+                ~help:"Name of the MCP server configuration to remove." ();
+            ]
+          ();
+        command ~name:"login" ~bin_path:"codex mcp login" ~about:""
+          ~args:
+            [
+              flag ~id:"no_browser" ~long:"no-browser"
+                ~help:
+                  "Print the authorization URL and accept the callback URL \
+                   without opening a browser."
+                ();
+              arg ~id:"scopes" ~kind:Append ~delimiter:true ~long:"scopes"
+                ~value_name:"SCOPE,SCOPE"
+                ~help:"Comma-separated list of OAuth scopes to request." ();
+              mcp_oauth_registration_arg ~requires_url:false;
+            ]
+          ~positionals:
+            [
+              positional ~id:"name" ~value_name:"NAME" ~required:true
+                ~help:"Name of the MCP server to authenticate with oauth." ();
+            ]
+          ();
+        command ~name:"logout" ~bin_path:"codex mcp logout" ~about:""
+          ~positionals:
+            [
+              positional ~id:"name" ~value_name:"NAME" ~required:true
+                ~help:"Name of the MCP server to deauthenticate." ();
+            ]
+          ();
       ]
     ()
 
+(* ---- plugin (cli/src/plugin_cmd.rs) + marketplace
+   (cli/src/marketplace_cmd.rs) ---- *)
+
+let plugin_selector_positional ~help =
+  positional ~id:"plugin" ~value_name:"PLUGIN[@MARKETPLACE]" ~required:true
+    ~help ()
+
+let marketplace_name_arg ~help =
+  value ~id:"marketplace_name" ~long:"marketplace" ~short:'m'
+    ~value_name:"MARKETPLACE" ~help ()
+
+let json_arg ~help = flag ~id:"json" ~long:"json" ~help ()
+
+let plugin_command =
+  command ~name:"plugin" ~bin_path:"codex plugin"
+    ~about:"Manage Codex plugins." ~subcommand_required:true
+    ~subcommands:
+      [
+        command ~name:"add" ~bin_path:"codex plugin add"
+          ~about:"Install a plugin from a configured or remote marketplace."
+          ~long_about:
+            "Install a plugin from a configured or remote marketplace.\n\n\
+             Pass either `PLUGIN@MARKETPLACE` or pass `PLUGIN` with \
+             `--marketplace MARKETPLACE`."
+          ~after_help:
+            "Examples:\n  codex plugin add sample@debug\n  codex plugin add \
+             sample --marketplace debug"
+          ~args:
+            [
+              marketplace_name_arg
+                ~help:
+                  "Marketplace name to use when PLUGIN does not include \
+                   @MARKETPLACE.";
+              json_arg ~help:"Output install result as JSON.";
+            ]
+          ~positionals:
+            [
+              plugin_selector_positional
+                ~help:
+                  "Plugin selector to install: either PLUGIN@MARKETPLACE or \
+                   PLUGIN with --marketplace.";
+            ]
+          ();
+        command ~name:"list" ~bin_path:"codex plugin list"
+          ~about:"List plugins available from configured and remote marketplaces."
+          ~after_help:
+            "Examples:\n  codex plugin list\n  codex plugin list \
+             --marketplace debug\n  codex plugin list --json\n  codex plugin \
+             list --available --json"
+          ~args:
+            [
+              marketplace_name_arg
+                ~help:"Only list plugins from this marketplace name.";
+              json_arg ~help:"Output plugin list as JSON.";
+              flag ~id:"available" ~long:"available" ~requires:[ "json" ]
+                ~help:"Include uninstalled marketplace plugins in the JSON output."
+                ();
+            ]
+          ();
+        command ~name:"marketplace" ~bin_path:"codex plugin marketplace"
+          ~about:"Add, list, upgrade, or remove configured plugin marketplaces."
+          ~subcommand_required:true
+          ~subcommands:
+            [
+              command ~name:"add" ~bin_path:"codex plugin marketplace add"
+                ~about:
+                  "Add a local or Git marketplace to the configured \
+                   marketplace sources."
+                ~after_help:
+                  "Examples:\n  codex plugin marketplace add \
+                   ./path/to/marketplace\n  codex plugin marketplace add \
+                   owner/repo --ref main\n  codex plugin marketplace add \
+                   https://github.com/owner/repo --sparse plugins/foo"
+                ~args:
+                  [
+                    value ~id:"ref_name" ~long:"ref" ~value_name:"REF"
+                      ~help:"Git ref to fetch for Git marketplace sources." ();
+                    arg ~id:"sparse_paths" ~kind:Append ~long:"sparse"
+                      ~value_name:"PATH"
+                      ~help:
+                        "Sparse checkout path for Git marketplace sources. Can \
+                         be repeated."
+                      ();
+                    json_arg ~help:"Output add result as JSON.";
+                  ]
+                ~positionals:
+                  [
+                    positional ~id:"source" ~value_name:"SOURCE"
+                      ~required:true
+                      ~help:
+                        "Marketplace source: a local path, owner/repo[@ref], \
+                         HTTPS Git URL, or SSH Git URL."
+                      ();
+                  ]
+                ();
+              command ~name:"list" ~bin_path:"codex plugin marketplace list"
+                ~about:
+                  "List plugin marketplaces Codex is currently considering and \
+                   their roots."
+                ~args:[ json_arg ~help:"Output marketplace list as JSON." ]
+                ();
+              command ~name:"upgrade"
+                ~bin_path:"codex plugin marketplace upgrade"
+                ~about:"Refresh configured Git marketplace snapshots."
+                ~long_about:
+                  "Refresh configured Git marketplace snapshots.\n\n\
+                   Omit MARKETPLACE_NAME to upgrade all configured Git \
+                   marketplaces."
+                ~after_help:
+                  "Examples:\n  codex plugin marketplace upgrade\n  codex \
+                   plugin marketplace upgrade debug"
+                ~args:[ json_arg ~help:"Output upgrade result as JSON." ]
+                ~positionals:
+                  [
+                    positional ~id:"marketplace_name"
+                      ~value_name:"MARKETPLACE_NAME"
+                      ~help:
+                        "Optional configured marketplace name to upgrade. Omit \
+                         to upgrade all Git marketplaces."
+                      ();
+                  ]
+                ();
+              command ~name:"remove"
+                ~bin_path:"codex plugin marketplace remove"
+                ~about:"Remove a configured marketplace source by name."
+                ~after_help:"Example:\n  codex plugin marketplace remove debug"
+                ~args:[ json_arg ~help:"Output remove result as JSON." ]
+                ~positionals:
+                  [
+                    positional ~id:"marketplace_name"
+                      ~value_name:"MARKETPLACE_NAME" ~required:true
+                      ~help:"Configured marketplace name to remove." ();
+                  ]
+                ();
+            ]
+          ();
+        command ~name:"remove" ~bin_path:"codex plugin remove"
+          ~about:"Uninstall a plugin and remove its local cache."
+          ~long_about:
+            "Uninstall a plugin and remove its local cache.\n\n\
+             Pass either `PLUGIN@MARKETPLACE` or pass `PLUGIN` with \
+             `--marketplace MARKETPLACE`."
+          ~after_help:
+            "Examples:\n  codex plugin remove sample@debug\n  codex plugin \
+             remove sample --marketplace debug"
+          ~args:
+            [
+              marketplace_name_arg
+                ~help:
+                  "Marketplace name to use when PLUGIN does not include \
+                   @MARKETPLACE.";
+              json_arg ~help:"Output remove result as JSON.";
+            ]
+          ~positionals:
+            [
+              plugin_selector_positional
+                ~help:
+                  "Plugin selector to remove: either PLUGIN@MARKETPLACE or \
+                   PLUGIN with --marketplace.";
+            ]
+          ();
+      ]
+    ()
+
+(* ---- remote-control (cli/src/remote_control_cmd.rs) ---- *)
+
 let remote_control_command =
-  stub_command ~name:"remote-control"
+  command ~name:"remote-control" ~bin_path:"codex remote-control"
     ~about:
       "[experimental] Manage the app-server daemon with remote control \
        enabled."
+    ~args:
+      [
+        flag ~id:"json" ~long:"json" ~global_:true
+          ~help:"Emit machine-readable JSON." ();
+        flag ~id:"no_daemon" ~long:"no-daemon"
+          ~help:"Run an embedded app-server in the foreground until Ctrl-C." ();
+      ]
     ~subcommands:
-      (List.map
-         (fun n -> stub_sub ~parent:"remote-control" ~name:n ~about:"")
-         [ "start"; "stop"; "pair" ])
+      [
+        command ~name:"start" ~bin_path:"codex remote-control start"
+          ~about:"Start the app-server daemon with remote control enabled." ();
+        command ~name:"stop" ~bin_path:"codex remote-control stop"
+          ~about:"Stop the app-server daemon." ();
+        command ~name:"pair" ~bin_path:"codex remote-control pair"
+          ~about:"Create and print a short-lived manual pairing code." ();
+      ]
+    ()
+
+(* ---- exec-server (exec-server-cli/src/command.rs) ---- *)
+
+let exec_server_command =
+  command ~name:"exec-server" ~bin_path:"codex exec-server"
+    ~about:"[EXPERIMENTAL] Run the standalone exec-server service."
+    ~args:
+      ([
+         flag ~id:"exec_server_strict_config" ~long:"strict-config"
+           ~global_:true
+           ~help:
+             "Error out when config.toml contains fields that are not \
+              recognized by this version of Codex."
+           ();
+         value ~id:"linux_sandbox_pid_namespace"
+           ~long:"linux-sandbox-pid-namespace" ~value_name:"MODE"
+           ~possible_values:[ "isolate"; "inherit" ]
+           ~default_value:"isolate" ~global_:true
+           ~help:
+             "Linux PID namespace: isolate (default) or inherit. Inherit \
+              allows signals to other same-UID processes; enable only when \
+              provisioning a dedicated environment."
+           ();
+         flag ~id:"linux_sandbox_transparent_tcp"
+           ~long:"linux-sandbox-transparent-tcp" ~global_:true
+           ~help:"Route managed Linux sandbox TCP through the SOCKS proxy." ();
+         value ~id:"tcp_upstream_proxy" ~long:"tcp-upstream-proxy"
+           ~value_name:"HOST:PORT" ~global_:true
+           ~help:
+             "Require this HTTP CONNECT proxy for raw TCP from the managed \
+              SOCKS listener."
+           ();
+         flag ~id:"proxy_private_ips_via_upstream"
+           ~long:"proxy-private-ips-via-upstream" ~global_:true
+           ~help:
+             "Allow permitted private IP destinations to use the configured \
+              upstream proxy. If no valid upstream proxy applies to the \
+              request protocol, connect directly. Loopback stays local. This \
+              flag does not require upstream routing."
+           ();
+         value ~id:"request_dispatch_mode" ~long:"concurrent-requests"
+           ~value_name:"COUNT"
+           ~help:
+             "Concurrent requests per connection. Use 1 for sequential \
+              processing."
+           ();
+         value ~id:"listen" ~long:"listen" ~value_name:"URL"
+           ~help:
+             "Transport endpoint URL. Supported values: `ws://IP:PORT` \
+              (default), `stdio`, `stdio://`, `stdio-mux`."
+           ();
+       ]
+      @ websocket_auth_args
+      @ [
+          value ~id:"exec_server_remote" ~long:"remote" ~value_name:"URL"
+            ~requires:[ "environment_id" ] ~global_:true
+            ~help:
+              "Register this exec-server as a remote environment using the \
+               given base URL."
+            ();
+          value ~id:"remote_transport" ~long:"remote-transport"
+            ~value_name:"REMOTE_TRANSPORT"
+            ~possible_values:[ "noise"; "direct" ] ~default_value:"noise"
+            ~requires:[ "exec_server_remote" ] ~global_:true
+            ~help:"Transport used for the remote executor connection." ();
+          value ~id:"environment_id" ~long:"environment-id" ~value_name:"ID"
+            ~global_:true
+            ~help:"Environment id to attach to when registering remotely." ();
+          value ~id:"name" ~long:"name" ~value_name:"NAME" ~global_:true
+            ~help:"Human-readable environment name." ();
+          flag ~id:"use_agent_identity_auth" ~long:"use-agent-identity-auth"
+            ~requires:[ "exec_server_remote" ]
+            ~conflicts_with:[ "aws_sigv4" ] ~global_:true
+            ~help:
+              "Use Agent Identity auth from CODEX_ACCESS_TOKEN for remote \
+               registration."
+            ();
+          flag ~id:"registration_bearer_stdin"
+            ~long:"registration-bearer-stdin"
+            ~requires:[ "exec_server_remote" ]
+            ~conflicts_with:
+              [ "use_agent_identity_auth"; "executor_credential_stdin"; "aws_sigv4" ]
+            ~global_:true
+            ~help:"Read one registration bearer token from stdin." ();
+          flag ~id:"executor_credential_stdin"
+            ~long:"executor-credential-stdin"
+            ~requires:[ "exec_server_remote" ]
+            ~conflicts_with:[ "use_agent_identity_auth"; "aws_sigv4" ]
+            ~global_:true
+            ~help:
+              "Read rotating executor credentials from stdin; exit when the \
+               pipe closes."
+            ();
+          flag ~id:"chatgpt_token_stdin" ~long:"chatgpt-token-stdin"
+            ~requires:[ "exec_server_remote" ]
+            ~conflicts_with:
+              [
+                "use_agent_identity_auth";
+                "aws_sigv4";
+                "executor_credential_stdin";
+                "registration_bearer_stdin";
+              ]
+            ~help:"Read a ChatGPT access token from stdin for HTTPS registration."
+            ();
+          value ~id:"chatgpt_account_id" ~long:"chatgpt-account-id"
+            ~value_name:"ID" ~requires:[ "chatgpt_token_stdin" ]
+            ~help:"ChatGPT account ID. Must match the token's account claim when present."
+            ();
+          flag ~id:"aws_sigv4" ~long:"aws-sigv4"
+            ~requires:[ "exec_server_remote" ] ~global_:true
+            ~help:
+              "Sign Direct registration and WebSocket handshake requests with \
+               AWS SigV4."
+            ();
+          value ~id:"aws_profile" ~long:"aws-profile" ~value_name:"PROFILE"
+            ~requires:[ "aws_sigv4" ] ~global_:true
+            ~help:"AWS profile used for SigV4 authentication." ();
+          value ~id:"aws_region" ~long:"aws-region" ~value_name:"REGION"
+            ~requires:[ "aws_sigv4" ] ~global_:true
+            ~help:"AWS signing region. Uses the SDK region chain when omitted." ();
+          value ~id:"aws_service" ~long:"aws-service" ~value_name:"SERVICE"
+            ~default_value:"execute-api" ~requires:[ "aws_sigv4" ]
+            ~global_:true ~help:"AWS signing service." ();
+          flag ~id:"exit_on_stdin_close" ~long:"exit-on-stdin-close"
+            ~global_:true
+            ~help:"Exit when the parent-owned standard-input pipe closes." ();
+        ])
+    ~subcommands:
+      [
+        command ~name:"forward" ~bin_path:"codex exec-server forward"
+          ~about:"Register an existing WebSocket exec-server as a remote environment."
+          ~args:
+            [
+              value ~id:"connect" ~long:"connect" ~value_name:"URL"
+                ~required:true ~requires:[ "exec_server_remote" ]
+                ~help:"Destination exec-server WebSocket URL." ();
+            ]
+          ();
+      ]
+    ()
+
+(* ---- tcp-tunnel (tcp-tunnel/src/lib.rs Args; transport Mode in
+   tcp-tunnel/src/transport.rs, PUBLIC_GATEWAY in tcp-tunnel/src/ssh.rs).
+   required_unless_present environment_id/target approximated, see
+   COVERAGE.md. ---- *)
+
+let tcp_tunnel_command =
+  command ~name:"tcp-tunnel" ~bin_path:"codex tcp-tunnel" ~hidden:true
+    ~about:
+      "Internal: forward SSH stdio or a local TCP socket through an HTTP/3 \
+       CONNECT proxy."
+    ~args:
+      [
+        value ~id:"proxy_url" ~long:"proxy-url" ~value_name:"PROXY_URL"
+          ~default_value:"https://codex-portals.api.openai.com"
+          ~help:"Verified HTTPS gateway origin." ();
+        value ~id:"environment_id" ~long:"environment-id"
+          ~value_name:"ENVIRONMENT_ID" ~conflicts_with:[ "target" ]
+          ~help:"Canonical Cloud environment ID." ();
+        value ~id:"port" ~long:"port" ~value_name:"PORT"
+          ~requires:[ "environment_id" ] ~help:"Published SSH port." ();
+        value ~id:"target" ~long:"target" ~value_name:"TARGET"
+          ~requires:[ "token_file" ] ~conflicts_with:[ "environment_id" ]
+          ~help:"ERS-issued legacy CONNECT authority; requires a private token file."
+          ();
+        value ~id:"token_file" ~long:"token-file" ~value_name:"TOKEN_FILE"
+          ~help:
+            "One-use bearer token in a private file, supplied by Desktop. \
+             Never read from SSH stdin."
+          ();
+        value ~id:"transport" ~long:"transport" ~value_name:"TRANSPORT"
+          ~possible_values:[ "auto"; "connect"; "websocket" ]
+          ~default_value:"auto"
+          ~help:"Select the tunnel transport. WebSocket requires native OAuth."
+          ();
+      ]
+    ()
+
+(* ---- git-credential (cli/src/git_credential.rs GitCredentialArgs) ---- *)
+
+let git_credential_command =
+  command ~name:"git-credential" ~bin_path:"codex git-credential"
+    ~hidden:true
+    ~about:"Supply the existing Codex login to Git's credential-helper protocol."
+    ~positionals:
+      [
+        positional ~id:"operation" ~value_name:"OPERATION" ~required:true
+          ~possible_values:[ "get"; "store"; "erase"; "capability" ] ~help:""
+          ();
+      ]
+    ()
+
+(* ---- execpolicy (execpolicy/src/execpolicycheck.rs) ---- *)
+
+let execpolicy_command =
+  command ~name:"execpolicy" ~bin_path:"codex execpolicy" ~hidden:true
+    ~about:"Execpolicy tooling." ~subcommand_required:true
+    ~subcommands:
+      [
+        command ~name:"check" ~bin_path:"codex execpolicy check"
+          ~about:"Check execpolicy files against a command."
+          ~args:
+            [
+              arg ~id:"rules" ~kind:Append ~short:'r' ~long:"rules"
+                ~value_name:"PATH" ~required:true
+                ~help:"Paths to execpolicy rule files to evaluate (repeatable)."
+                ();
+              flag ~id:"pretty" ~long:"pretty"
+                ~help:"Pretty-print the JSON output." ();
+              flag ~id:"resolve_host_executables"
+                ~long:"resolve-host-executables"
+                ~help:
+                  "Resolve absolute program paths against basename rules, \
+                   gated by any `host_executable()` definitions in the loaded \
+                   policy files."
+                ();
+            ]
+          ~positionals:
+            [
+              positional ~id:"command" ~value_name:"COMMAND" ~required:true
+                ~trailing_var_arg:true
+                ~help:"Command tokens to check against the policy." ();
+            ]
+          ();
+      ]
     ()
 
 let root =
@@ -1234,19 +1844,11 @@ let root =
     ~subcommands:
       [
         agents_command;
-        stub_command ~name:"tcp-tunnel" ~hidden:true
-          ~about:
-            "Internal: forward SSH stdio or a local TCP socket through an \
-             HTTP/3 CONNECT proxy."
-          ();
+        tcp_tunnel_command;
         exec_command;
         review_command;
         login_command;
-        stub_command ~name:"git-credential" ~hidden:true
-          ~about:
-            "Supply the existing Codex login to Git's credential-helper \
-             protocol."
-          ();
+        git_credential_command;
         logout_command;
         mcp_command;
         plugin_command;
@@ -1257,11 +1859,7 @@ let root =
         doctor_command;
         sandbox_command;
         debug_command;
-        stub_command ~name:"execpolicy" ~hidden:true
-          ~about:"Execpolicy tooling."
-          ~subcommands:
-            [ stub_sub ~parent:"execpolicy" ~name:"check" ~about:"Check execpolicy files against a command." ]
-          ();
+        execpolicy_command;
         resume_command;
         queue_command;
         archive_command;
@@ -1271,8 +1869,7 @@ let root =
         unarchive_command;
         fork_command;
         responses_api_proxy_command;
-        stub_command ~name:"exec-server"
-          ~about:"[EXPERIMENTAL] Run the standalone exec-server service." ();
+        exec_server_command;
         features_command;
       ]
     ()

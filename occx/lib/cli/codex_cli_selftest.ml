@@ -199,7 +199,226 @@ let () =
   (match Completion.generate Completion.Fish Spec.root with
   | Some script -> check "fish completion" (contains script "complete -c codex")
   | None -> check "fish completion exists" false);
-  check "elvish stub" (Completion.generate Completion.Elvish Spec.root = None);
+  (match Completion.generate Completion.Elvish Spec.root with
+  | Some script ->
+      check "elvish completion" (contains script "edit:completion:arg-completer[codex]");
+      check "elvish completion exec" (contains script "complex-candidate exec")
+  | None -> check "elvish completion exists" false);
+  (match Completion.generate Completion.Powershell Spec.root with
+  | Some script ->
+      check "powershell completion"
+        (contains script "Register-ArgumentCompleter -CommandName 'codex'");
+      check "powershell completion exec" (contains script "'codex exec'")
+  | None -> check "powershell completion exists" false);
+  List.iter
+    (fun shell ->
+      match Completion.generate shell Spec.root with
+      | Some script ->
+          check
+            ("completion " ^ Completion.shell_name shell ^ " has mcp")
+            (contains script "mcp")
+      | None -> check ("completion " ^ Completion.shell_name shell) false)
+    [ Completion.Bash; Completion.Elvish; Completion.Fish;
+      Completion.Powershell; Completion.Zsh ];
+
+  (* second-pass flag tables: mcp / plugin / marketplace /
+     remote-control / exec-server / tcp-tunnel / git-credential /
+     execpolicy / app-server flatten / sandbox uninstall *)
+  let m = expect_parsed "mcp list json" [ "mcp"; "list"; "--json" ] in
+  check "mcp list path" (m.command_path = [ "codex"; "mcp"; "list" ]);
+  let m =
+    expect_parsed "mcp add stdio"
+      [ "mcp"; "add"; "srv"; "--env"; "K=V"; "--"; "npx"; "-y"; "pkg" ]
+  in
+  check "mcp add command trailing"
+    (Clap.get_positionals m "command" = [ "npx"; "-y"; "pkg" ]);
+  check "mcp add env" (Clap.get_all m "env" = [ "K=V" ]);
+  let m =
+    expect_parsed "mcp add http"
+      [ "mcp"; "add"; "srv"; "--url"; "https://x"; "--bearer-token-env-var";
+        "TOK" ]
+  in
+  check "mcp add url" (Clap.get_one m "url" = Some "https://x");
+  expect_error "mcp bearer requires url"
+    [ "mcp"; "add"; "srv"; "--bearer-token-env-var"; "TOK" ] "--url <URL>";
+  let m =
+    expect_parsed "mcp login scopes"
+      [ "mcp"; "login"; "srv"; "--no-browser"; "--scopes"; "a,b" ]
+  in
+  check "mcp login scopes split" (Clap.get_all m "scopes" = [ "a"; "b" ]);
+  expect_error "mcp get missing name" [ "mcp"; "get" ] "<NAME>";
+  let m =
+    expect_parsed "plugin add" [ "plugin"; "add"; "sample@debug"; "--json" ]
+  in
+  check "plugin add selector"
+    (Clap.get_positional m "plugin" = Some "sample@debug");
+  expect_error "plugin list available requires json"
+    [ "plugin"; "list"; "--available" ] "--json";
+  let m =
+    expect_parsed "marketplace add"
+      [ "plugin"; "marketplace"; "add"; "owner/repo"; "--ref"; "main";
+        "--sparse"; "plugins/foo" ]
+  in
+  check "marketplace sparse" (Clap.get_all m "sparse_paths" = [ "plugins/foo" ]);
+  (match parse [ "help"; "plugin"; "add" ] with
+  | Help text -> check "plugin add examples" (contains text "Examples:")
+  | _ -> check "plugin add help" false);
+  let m =
+    expect_parsed "remote-control pair json"
+      [ "remote-control"; "--json"; "pair" ]
+  in
+  check "remote-control json global" (Clap.get_flag m "json");
+  let m =
+    expect_parsed "exec-server remote"
+      [ "exec-server"; "--remote"; "https://x"; "--environment-id"; "e1";
+        "--aws-sigv4"; "--remote-transport"; "direct" ]
+  in
+  check "exec-server transport" (Clap.get_one m "remote_transport" = Some "direct");
+  expect_error "exec-server remote requires env id"
+    [ "exec-server"; "--remote"; "https://x" ] "--environment-id <ID>";
+  let m =
+    expect_parsed "exec-server forward"
+      [ "exec-server"; "--remote"; "https://x"; "--environment-id"; "e1";
+        "forward"; "--connect"; "ws://127.0.0.1:9" ]
+  in
+  check "exec-server forward connect"
+    (Clap.get_one m "connect" = Some "ws://127.0.0.1:9");
+  let m =
+    expect_parsed "tcp-tunnel"
+      [ "tcp-tunnel"; "--environment-id"; "env1"; "--port"; "22" ]
+  in
+  check "tcp-tunnel port" (Clap.get_one m "port" = Some "22");
+  expect_error "tcp-tunnel target conflict"
+    [ "tcp-tunnel"; "--environment-id"; "e"; "--target"; "1.2.3.4:22";
+      "--token-file"; "/tmp/t" ]
+    "cannot be used with";
+  let m = expect_parsed "git-credential get" [ "git-credential"; "get" ] in
+  check "git-credential op" (Clap.get_positional m "operation" = Some "get");
+  expect_error "git-credential bad op" [ "git-credential"; "peek" ]
+    "invalid value 'peek'";
+  let m =
+    expect_parsed "execpolicy check"
+      [ "execpolicy"; "check"; "-r"; "a.rules"; "--pretty"; "--"; "ls"; "-la" ]
+  in
+  check "execpolicy command"
+    (Clap.get_positionals m "command" = [ "ls"; "-la" ]);
+  expect_error "execpolicy rules required" [ "execpolicy"; "check"; "--"; "ls" ]
+    "--rules <PATH>";
+  let m =
+    expect_parsed "app-server flatten"
+      [ "app-server"; "--listen"; "ws://127.0.0.1:0"; "--ws-auth";
+        "capability-token"; "--model-provider"; "openai"; "--log-dir"; "/tmp/l" ]
+  in
+  check "app-server ws-auth" (Clap.get_one m "ws_auth" = Some "capability-token");
+  check "app-server log-dir" (Clap.get_one m "log_dir" = Some "/tmp/l");
+  let m = expect_parsed "sandbox uninstall" [ "sandbox"; "uninstall" ] in
+  check "sandbox uninstall path"
+    (m.command_path = [ "codex"; "sandbox"; "uninstall" ]);
+  let m = expect_parsed "sandbox command" [ "sandbox"; "--"; "ls"; "-la" ] in
+  check "sandbox trailing" (Clap.get_positionals m "command" = [ "ls"; "-la" ]);
+  let m = expect_parsed "daemon start" [ "app-server"; "daemon"; "start" ] in
+  check "daemon start path"
+    (m.command_path = [ "codex"; "app-server"; "daemon"; "start" ]);
+  check "spec arg count grew" (Spec.count_args Spec.root > 380);
+
+  (* exec full-flag typed view *)
+  let m =
+    expect_parsed "exec full flags"
+      [ "exec"; "--web-search"; "live"; "--effort"; "high"; "--service-tier";
+        "fast"; "--subagents"; "--read-memories"; "--cloud"; "--env"; "e1";
+        "hi" ]
+  in
+  let eo = exec_options_of_matches m in
+  check "exec web-search" (eo.web_search = Some "live");
+  check "exec effort" (eo.effort = Some "high");
+  check "exec cloud" (eo.cloud && eo.cloud_env = Some "e1");
+
+  (* arg0 dispatch *)
+  check "arg0 linux sandbox"
+    (Arg0.decide ~argv0:"/x/codex-linux-sandbox" ~args:[] = Arg0.Linux_sandbox);
+  check "arg0 apply_patch misspelled"
+    (Arg0.decide ~argv0:"applypatch" ~args:[] = Arg0.Apply_patch_main);
+  check "arg0 fs helper"
+    (Arg0.decide ~argv0:"codex" ~args:[ "--codex-run-as-fs-helper" ]
+     = Arg0.Fs_helper);
+  check "arg0 main" (Arg0.decide ~argv0:"codex" ~args:[ "exec" ] = Arg0.Main);
+  check "arg0 dotenv filter"
+    (not (Arg0.dotenv_key_allowed "CODEX_HOME")
+    && Arg0.dotenv_key_allowed "EDITOR"
+    && not (Arg0.dotenv_key_allowed "osc7577_token"));
+  check "arg0 scrub"
+    (Arg0.scrub_entry ~key:"OSC7577_TOKEN" "OSC7577_TOKEN=abc"
+     = "OSC7577_TOKEN=***");
+
+  (* exec logic *)
+  check "prompt stdin context"
+    (Exec_logic.prompt_with_stdin_context "hi" "ctx"
+     = "hi\n\n<stdin>\nctx\n</stdin>");
+  check "review target empty"
+    (Exec_logic.build_review_target ~uncommitted:false ~base:None ~commit:None
+       ~title:None ~prompt:(Some "  ")
+     = Error "Review prompt cannot be empty");
+  check "approval warning never"
+    (Exec_logic.human_approval_warning ~policy:"never" ~reviewer:"user"
+       ~flags_supported:true
+     = []);
+  check "mcp log filter"
+    (Exec_logic.mcp_worker_event_suppressed ~target:"rmcp::transport::worker"
+       ~message:
+         "worker quit with fatal: Transport channel closed, when Client(HttpStatus { status: 401 })");
+  check "blended total"
+    (Exec_logic.blended_total ~input_tokens:100 ~cached_input_tokens:30
+       ~output_tokens:10
+     = 80);
+  check "tokens separators" (Exec_logic.format_with_separators 1234567 = "1,234,567");
+
+  (* doctor *)
+  let report =
+    Doctor.report_from_checks ~generated_at:"0s since unix epoch"
+      ~codex_version:"0.0.0"
+      [
+        Doctor.check ~id:"config.load" ~category:"config"
+          ~status:Doctor.Ok_status ~summary:"config loaded";
+        Doctor.check ~id:"auth.credentials" ~category:"auth"
+          ~status:Doctor.Warning ~summary:"no credentials";
+      ]
+  in
+  check "doctor overall warning" (report.overall_status = Doctor.Warning);
+  check "doctor summary line"
+    (contains (Doctor.summary_line ~ascii:true report) "degraded");
+  check "doctor json"
+    (contains (Doctor.report_to_json report) "\"schemaVersion\":1");
+  check "doctor human"
+    (contains
+       (Doctor.render_human_report ~ascii:true ~show_details:false report)
+       "Configuration");
+
+  (* cli logic *)
+  check "wsl path"
+    (Cli_logic.win_path_to_wsl "C:\\Temp\\codex.zip"
+     = Some "/mnt/c/Temp/codex.zip");
+  check "exit status signal"
+    (Cli_logic.exit_code_of_status ~code:None ~signal:(Some 9) = 137);
+  check "plugin selection"
+    (Cli_logic.parse_plugin_selection "sample@debug" None
+     = Ok ("sample", "debug"));
+  check "git credential eligible"
+    (Cli_logic.git_credential_request_eligible
+       [
+         ("capability[]", "authtype"); ("protocol", "https");
+         ("host", "chatgpt.com");
+         ("path", "backend-api/codex/sites/git/repo");
+       ]);
+  check "git credential rejects dotdot"
+    (not
+       (Cli_logic.git_credential_request_eligible
+          [
+            ("capability[]", "authtype"); ("protocol", "https");
+            ("host", "chatgpt.com");
+            ("path", "backend-api/codex/sites/git/../etc");
+          ]));
+  check "format bytes" (Cli_logic.format_bytes 2048 = "2.0 KB");
+  check "format elapsed" (Cli_logic.format_elapsed_s 3661 = "1h01m01s");
 
   (* exec events JSONL *)
   let line =
