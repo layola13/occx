@@ -1,4 +1,4 @@
-# T5 tools coverage (second pass, 2026-12-23)
+# T5 tools coverage (vertical-depth pass, 2026-12-23)
 
 Upstream baseline: `~/workspace/codex` HEAD 52baeae. Scope counted:
 non-test `.rs` under `core/src/tools/`, `tools/src/`,
@@ -37,15 +37,29 @@ codex_apply_patch.ml, codex_mcp_tools.ml, codex_multi_agents.ml,
 codex_tool_search.ml, codex_code_mode_tools.ml:
 
 - shell_spec, unified_exec{,/exec_command,/write_stdin} — done
-  incl. real PTY (tty=true, forkpty), UNIFIED_EXEC_ENV, yield clamps.
+  incl. real PTY (tty=true, forkpty), UNIFIED_EXEC_ENV, yield
+  clamps (empty poll 5000..max, non-empty 250..30000), pipe
+  stdin-closed except interrupt byte (process-group SIGINT),
+  tty write failure on exited process ignored, exit code
+  128+signal, 1 MiB head-tail collection cap with omission
+  marker + CapturedStream render (Warning header), process-group
+  SIGTERM/grace/SIGKILL termination, 64-process prune (protect
+  8 recent, exited LRU first), stdin-approval review requirement
+  + reason wording (round-trip = session).
 - request_permissions — spec + argument preparation done;
   approval round-trip = session (surface).
 - apply_patch_spec, apply_patch — done (parser/streaming/apply/
-  summary/heredoc extraction); sandbox FS = T6.
+  summary, AppliedPatchDelta exactness incl. failed-move
+  committed destination, unreadable/symlink inexactness,
+  unified_diff_from_chunks Myers + context radius,
+  verify_apply_patch_args multiple-target/read errors,
+  maybe_parse_apply_patch{,_verified} literal/implicit/shell
+  heredoc incl. pwsh/cmd argv, cd literal rules, unsupported
+  invocation, checked cwd/ambiguous parent); sandbox FS = T6.
 - plan_spec/plan, view_image_spec/view_image (load+data URL done,
   resize STUB), request_user_input_spec (spec done, TUI channel
   surface), request_user_input_async/send_message_to_user_async
-  (names/surface), tool_search_spec/tool_search (BM25 done),
+  (names/surface), tool_search_spec/tool_search (BM25 + registry dispatch over deferred handlers, activation set, model-only select, code-mode nested results),
   get_context_remaining{,_spec}, new_context_window{,_spec},
   current_time, sleep, environment_info, get_additional_context
   (rendering done; session state surface).
@@ -92,18 +106,22 @@ codex_tool_search.ml, codex_code_mode_tools.ml:
 
 ## apply-patch/src (9 modules)
 
-parser, streaming_parser, seek_sequence, text_file, file_update,
-lib — done (codex_apply_patch.ml). invocation — heredoc subset
-done, powershell shapes STUB. standalone_executable/main —
-surface (arg0 dispatch = cli line).
+parser, streaming_parser, seek_sequence, text_file, file_update
+(incl. unified_diff), lib (incl. delta/exactness), invocation
+(literal/implicit/bash+pwsh+cmd heredoc, cd rules, verified
+action, checked cwd) — done (codex_apply_patch.ml).
+standalone_executable/main — surface (arg0 dispatch = cli line).
+follow_symlinks=false no-follow FS = exec-server line.
 
 ## core/src/unified_exec (11 modules)
 
-mod/errors — done (clamps, chunk id, error wording).
-process/process_manager — pipe+PTY execution done; shell
-snapshot, stdin approval, async watcher, oneshot, output
-head-tail cap, process-group cancellation grace — STUB/other.
+mod/errors — done (clamps, chunk id, error wording, caps).
+process/process_manager — pipe+PTY execution, head-tail cap,
+process-group termination, prune, write_stdin branches done;
+shell snapshot, stdin-approval round-trip, async watcher,
+oneshot — STUB/other (session line).
 command_sessions/process_state — surface (manager in codex_exec).
+output.rs CapturedStream render — done.
 
 ## MCP naming + exec-server surface
 
@@ -119,8 +137,8 @@ command_sessions/process_state — surface (manager in codex_exec).
 2. JSON-schema compaction pass ordering / definition pruning.
 3. spawn_agent model-catalog description block.
 4. view_image resize/re-encode to model budget.
-5. apply_patch powershell heredoc shapes; sandbox FS (T6).
-6. exec shell snapshot, output-drain cap, process-group grace.
+5. apply_patch sandbox FS + follow_symlinks=false (T6/exec-server).
+6. exec shell snapshot, async watcher, oneshot.
 7. Session-wired execution: request_permissions approval,
    request_user_input channel, MCP call/resource execution,
    multi-agent handlers, goals persistence, code-mode JS runtime,

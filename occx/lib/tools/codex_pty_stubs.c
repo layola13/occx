@@ -88,3 +88,12 @@ CAMLprim value codex_pty_resize(value fd, value cols, value rows) {
     unix_error(errno, "pty_resize", Nothing);
   CAMLreturn(Val_unit);
 }
+
+/* killpg(2) for process-group signalling (utils/pty
+   process_group.rs kill/terminate/interrupt_process_group).
+   Returns false when the group no longer exists (ESRCH). */
+CAMLprim value codex_killpg(value pgid, value signal) {
+  CAMLparam2(pgid, signal);
+  int result = killpg((pid_t)Int_val(pgid), Int_val(signal));
+  CAMLreturn(Val_bool(result == 0));
+}

@@ -585,10 +585,53 @@ type exec_output = {
   exit_code : int option;
   process_id : int option;
   original_token_count : int option;
+  (* CapturedStream.text: retained output, with the omission
+     marker inline when the collection cap dropped bytes *)
   raw_output : string;
+  output_omitted_bytes : int;
   max_output_tokens : int option;
   truncation_policy : Trunc.policy;
 }
+
+(* CapturedStream::render (unified_exec/output.rs) *)
+let format_output_omission_marker omitted_bytes =
+  Printf.sprintf "... %d bytes omitted ..." omitted_bytes
+
+let captured_stream_render ~text ~omitted_bytes policy original_tokens =
+  match policy with
+  | Some policy when omitted_bytes = 0 ->
+      Trunc.formatted_truncate_text text policy
+  | _ ->
+      let truncated =
+        match policy with
+        | Some policy -> Trunc.truncate_text text policy
+        | None -> text
+      in
+      if omitted_bytes = 0 then truncated
+      else begin
+        let marker = format_output_omission_marker omitted_bytes in
+        let contains_marker =
+          let n = String.length truncated and m = String.length marker in
+          let rec go i =
+            i + m <= n && (String.sub truncated i m = marker || go (i + 1))
+          in
+          go 0
+        in
+        let notice = if contains_marker then "" else marker ^ "\n" in
+        match policy with
+        | None -> notice ^ truncated
+        | Some policy when String.length text <= Trunc.byte_budget policy ->
+            notice ^ truncated
+        | Some _ ->
+            let tokens =
+              match original_tokens with
+              | Some tokens -> tokens
+              | None -> Trunc.approx_token_count text
+            in
+            Printf.sprintf
+              "Warning: truncated output (original token count: %d)\n%s\n%s"
+              tokens notice truncated
+      end
 
 let response_header output =
   let sections = ref [] in
@@ -617,7 +660,20 @@ let response_header output =
   String.concat "\n" (List.rev !sections)
 
 let truncated_output output max_tokens =
-  Trunc.truncate_text output.raw_output (Trunc.Tokens max_tokens)
+  captured_stream_render ~text:output.raw_output
+    ~omitted_bytes:output.output_omitted_bytes
+    (Some (Trunc.Tokens max_tokens)) output.original_token_count
+
+let truncated_output_with_policy output policy =
+  captured_stream_render ~text:output.raw_output
+    ~omitted_bytes:output.output_omitted_bytes (Some policy)
+    output.original_token_count
+
+let log_output output =
+  response_header output ^ "\n"
+  ^ captured_stream_render ~text:output.raw_output
+      ~omitted_bytes:output.output_omitted_bytes None
+      output.original_token_count
 
 let response_text output =
   let header = response_header output in
@@ -634,7 +690,7 @@ let response_text output =
        then requested
        else output.truncation_policy)
   in
-  let rendered = ref (Trunc.truncate_text output.raw_output !policy) in
+  let rendered = ref (truncated_output_with_policy output !policy) in
   while
     String.length !rendered > output_budget && Trunc.byte_budget !policy > 0
   do
@@ -647,7 +703,7 @@ let response_text output =
              (max 0
                 (tokens
                 - Trunc.token_budget (Trunc.Bytes excess_bytes))));
-    rendered := Trunc.truncate_text output.raw_output !policy
+    rendered := truncated_output_with_policy output !policy
   done;
   header ^ "\n" ^ !rendered
 
@@ -655,11 +711,12 @@ let response_text output =
    tty=true runs on a real PTY (forkpty, 80x24 default per
    utils/pty/src/process.rs TerminalSize::default); tty=false
    runs on pipes with stdin held open only for the interrupt
-   byte. STUB: no sandbox/approval (T6 line), no shell
-   snapshot (core/src/unified_exec/shell_snapshot.rs), no
-   output-drain cap / head-tail buffer
-   (core/src/unified_exec/output.rs), no process-group
-   cancellation grace (utils/pty/src/process_group.rs). *)
+   byte. Output collection is capped by a 1 MiB head-tail buffer
+   (utils/head-tail-buffer, unified_exec/output.rs); children run
+   in their own process group (utils/pty process_group.rs).
+   STUB: no sandbox/approval (T6 line), no shell snapshot
+   (core/src/unified_exec/shell_snapshot.rs), no async watcher /
+   stdin-approval review (session line). *)
 
 external pty_spawn :
   string array -> string array -> string -> int -> int -> int * Unix.file_descr
@@ -667,6 +724,9 @@ external pty_spawn :
 
 external pty_resize : Unix.file_descr -> int -> int -> unit
   = "codex_pty_resize"
+
+(* killpg(2): signal a whole process group; returns false on ESRCH *)
+external kill_process_group : int -> int -> bool = "codex_killpg"
 
 let terminal_size_default = (80, 24)
 
@@ -700,34 +760,104 @@ let apply_unified_exec_env env =
     (kept @ List.map (fun (k, v) -> k ^ "=" ^ v) overrides)
 
 
+(* HeadTailBuffer (utils/head-tail-buffer/src/lib.rs):
+   50% head budget, 50% tail, middle omitted. *)
+let unified_exec_output_max_bytes = 1024 * 1024
+let unified_exec_output_max_tokens = unified_exec_output_max_bytes / 4
+let max_unified_exec_processes = 64
+
+type head_tail_buffer = {
+  max_bytes : int;
+  mutable head : string;
+  mutable tail : string;
+  mutable omitted_bytes : int;
+}
+
+let create_head_tail_buffer ?(max_bytes = unified_exec_output_max_bytes) () =
+  { max_bytes; head = ""; tail = ""; omitted_bytes = 0 }
+
+let head_tail_retained_bytes buf =
+  String.length buf.head + String.length buf.tail
+
+let head_tail_total_bytes buf =
+  head_tail_retained_bytes buf + buf.omitted_bytes
+
+let head_tail_push_chunk buf chunk =
+  let head_budget = buf.max_bytes / 2 in
+  let tail_budget = buf.max_bytes - head_budget in
+  let remaining_head = max 0 (head_budget - String.length buf.head) in
+  let take = min remaining_head (String.length chunk) in
+  if take > 0 then buf.head <- buf.head ^ String.sub chunk 0 take;
+  let rest =
+    String.sub chunk take (String.length chunk - take)
+  in
+  if rest <> "" then begin
+    let combined = buf.tail ^ rest in
+    if String.length combined <= tail_budget then buf.tail <- combined
+    else begin
+      let excess = String.length combined - tail_budget in
+      buf.omitted_bytes <- buf.omitted_bytes + excess;
+      buf.tail <-
+        String.sub combined excess (String.length combined - excess)
+    end
+  end
+
+let head_tail_push_buffer buf other =
+  buf.omitted_bytes <- buf.omitted_bytes + other.omitted_bytes;
+  head_tail_push_chunk buf other.head;
+  head_tail_push_chunk buf other.tail
+
+let head_tail_to_bytes buf = buf.head ^ buf.tail
+
+let head_tail_to_bytes_with_omission_marker buf =
+  if buf.omitted_bytes = 0 then head_tail_to_bytes buf
+  else
+    buf.head ^ "\n" ^ format_output_omission_marker buf.omitted_bytes
+    ^ "\n" ^ buf.tail
+
 type session = {
   pid : int;
   stdin_fd : Unix.file_descr;
   stdout_fd : Unix.file_descr;
   tty : bool;
   mutable exited : int option;
-  mutable buffer : string;
+  mutable last_used : float;
+  mutable failure_message : string option;
 }
 
 type manager = {
   sessions : (int, session) Hashtbl.t;
   mutable next_id : int;
+  max_write_stdin_yield_time_ms : int;
 }
 
-let create_manager () = { sessions = Hashtbl.create 16; next_id = 1 }
+let create_manager ?(max_write_stdin_yield_time_ms =
+                      max_write_stdin_yield_time_ms_default) () =
+  {
+    sessions = Hashtbl.create 16;
+    next_id = 1;
+    max_write_stdin_yield_time_ms =
+      max min_empty_yield_time_ms max_write_stdin_yield_time_ms;
+  }
 
 let close_session_fds session =
   (try Unix.close session.stdin_fd with _ -> ());
   if session.stdout_fd <> session.stdin_fd then
     try Unix.close session.stdout_fd with _ -> ()
 
+(* UnifiedExecError (unified_exec/errors.rs) *)
 type exec_error =
+  | Cancelled
   | Unknown_process_id of int
   | Stdin_closed
   | Create_process of string
+  | Process_failed of string
+  | Write_to_stdin
+  | Missing_command_line
   | Login_shell_disabled
 
 let exec_error_to_string = function
+  | Cancelled -> "command cancelled"
   | Unknown_process_id process_id ->
       Printf.sprintf "Unknown process id %d" process_id
   | Stdin_closed ->
@@ -735,52 +865,37 @@ let exec_error_to_string = function
        to keep stdin open"
   | Create_process message ->
       Printf.sprintf "Failed to create unified exec process: %s" message
+  | Process_failed message ->
+      Printf.sprintf "Unified exec process failed: %s" message
+  | Write_to_stdin -> "failed to write to stdin"
+  | Missing_command_line -> "missing command line for unified exec request"
   | Login_shell_disabled ->
       "login shell is disabled by config; omit `login` or set it to false."
+
+(* handler wording (handlers/unified_exec/{exec_command,write_stdin}.rs) *)
+let exec_command_unsupported_payload_message =
+  "exec_command handler received unsupported payload"
+
+let write_stdin_unsupported_payload_message =
+  "write_stdin handler received unsupported payload"
+
+let write_stdin_requires_terminal_message =
+  "write_stdin requires a terminal session"
+
+let write_stdin_failed_message err =
+  Printf.sprintf "write_stdin failed: %s" (exec_error_to_string err)
+
+let exec_command_failed_message err =
+  Printf.sprintf "exec_command failed: %s" (exec_error_to_string err)
+
+let interrupt_input = "\003"
 
 let default_shell () =
   match Sys.getenv_opt "SHELL" with
   | Some shell when shell <> "" -> shell
   | _ -> "/bin/sh"
 
-(* Collect output until deadline or EOF; returns (output, exited). *)
-let collect session yield_time_ms =
-  let deadline = Unix.gettimeofday () +. (float_of_int yield_time_ms /. 1000.) in
-  let buf = Buffer.create 4096 in
-  Buffer.add_string buf session.buffer;
-  session.buffer <- "";
-  let chunk = Bytes.create 8192 in
-  let eof = ref false in
-  let rec loop () =
-    let now = Unix.gettimeofday () in
-    let remaining = deadline -. now in
-    if !eof then ()
-    else if remaining <= 0. then begin
-      (* final non-blocking drain *)
-      match Unix.select [ session.stdout_fd ] [] [] 0. with
-      | [ fd ], _, _ -> (
-          match Unix.read fd chunk 0 (Bytes.length chunk) with
-          | 0 -> eof := true
-          | n -> Buffer.add_subbytes buf chunk 0 n
-          | exception Unix.Unix_error (Unix.EAGAIN, _, _) -> ()
-          | exception Unix.Unix_error (Unix.EIO, _, _) -> eof := true)
-      | _ -> ()
-    end
-    else
-      match Unix.select [ session.stdout_fd ] [] [] remaining with
-      | [ fd ], _, _ -> (
-          match Unix.read fd chunk 0 (Bytes.length chunk) with
-          | 0 -> eof := true
-          | n ->
-              Buffer.add_subbytes buf chunk 0 n;
-              loop ()
-          | exception Unix.Unix_error (Unix.EAGAIN, _, _) -> loop ()
-          | exception Unix.Unix_error (Unix.EIO, _, _) -> eof := true)
-      | _ -> ()
-  in
-  loop ();
-  (Buffer.contents buf, !eof)
-
+(* exit_code_from_status (utils/pty/src/process.rs) *)
 let check_exited session =
   match session.exited with
   | Some _ as e -> e
@@ -791,219 +906,448 @@ let check_exited session =
           session.exited <- Some code;
           Some code
       | _, Unix.WSIGNALED signal ->
-          (* upstream reports signal exits as 128+signal via shell
-             conventions in some paths; keep raw here *)
           let code = 128 + signal in
           session.exited <- Some code;
           Some code
       | _, Unix.WSTOPPED _ -> None
       | exception Unix.Unix_error (Unix.ECHILD, _, _) -> session.exited)
 
-let run_exec_command_with_prefix manager ~cwd ~allow_login_shell ~prefix args =
-  let use_login_shell =
-    match args.login with
-    | Some true when not allow_login_shell -> Error Login_shell_disabled
-    | Some b -> Ok b
-    | None -> Ok allow_login_shell
+let has_exited session = check_exited session <> None
+
+(* collect_output_until_deadline: drain until deadline, EOF, or
+   exit + post-exit close wait cap. *)
+let post_exit_close_wait_cap_ms = 250
+
+let collect session yield_time_ms =
+  let deadline =
+    Unix.gettimeofday () +. (float_of_int yield_time_ms /. 1000.)
   in
-  match use_login_shell with
-  | Error e -> Error e
-  | Ok use_login_shell -> (
-      let shell =
-        match args.shell with Some s -> s | None -> default_shell ()
-      in
-      let workdir =
-        match args.workdir with
-        | Some dir when dir <> "" ->
-            if Filename.is_relative dir then Filename.concat cwd dir else dir
-        | _ -> cwd
-      in
-      try
-        let argv =
-          Array.of_list
-            (prefix
-            @ (if use_login_shell then [ shell; "-lc"; args.cmd ]
-               else [ shell; "-c"; args.cmd ]))
+  let collected = create_head_tail_buffer () in
+  let chunk = Bytes.create 65536 in
+  let eof = ref false in
+  let post_exit_deadline = ref None in
+  let rec loop () =
+    if !eof then ()
+    else begin
+      let now = Unix.gettimeofday () in
+      let remaining = deadline -. now in
+      if remaining <= 0. then begin
+        match Unix.select [ session.stdout_fd ] [] [] 0. with
+        | [ fd ], _, _ -> (
+            match Unix.read fd chunk 0 (Bytes.length chunk) with
+            | 0 -> eof := true
+            | n -> head_tail_push_chunk collected (Bytes.sub_string chunk 0 n)
+            | exception Unix.Unix_error (Unix.EAGAIN, _, _) -> ()
+            | exception Unix.Unix_error (Unix.EIO, _, _) -> eof := true)
+        | _ -> ()
+      end
+      else begin
+        let wait =
+          match !post_exit_deadline with
+          | Some cap -> min remaining (max 0. (cap -. now))
+          | None -> remaining
         in
-        let prog = match prefix with p :: _ -> p | [] -> shell in
-        let env = apply_unified_exec_env (Unix.environment ()) in
-        let pid, stdin_fd, stdout_fd =
-          if args.tty then begin
-            (* Real PTY: one master fd is stdin+stdout+stderr in
-               the child (forkpty); write_stdin writes keystrokes
-               (including the \003 interrupt) to the master. *)
-            let cols, rows = terminal_size_default in
-            let pid, master = pty_spawn argv env workdir cols rows in
-            Unix.set_nonblock master;
-            (pid, master, master)
-          end
-          else begin
-            let stdin_read, stdin_write = Unix.pipe () in
-            let stdout_read, stdout_write = Unix.pipe () in
-            Unix.set_close_on_exec stdin_write;
-            Unix.set_close_on_exec stdout_read;
-            Unix.set_nonblock stdout_read;
-            let saved_cwd = Sys.getcwd () in
-            let pid =
-              try
-                Sys.chdir workdir;
-                let pid =
-                  Unix.create_process_env prog argv env stdin_read
-                    stdout_write stdout_write
-                in
-                Sys.chdir saved_cwd;
-                pid
-              with e ->
-                Sys.chdir saved_cwd;
-                raise e
-            in
-            Unix.close stdin_read;
-            Unix.close stdout_write;
-            (pid, stdin_write, stdout_read)
-          end
-        in
-        let session =
-          {
-            pid;
-            stdin_fd;
-            stdout_fd;
-            tty = args.tty;
-            exited = None;
-            buffer = "";
-          }
-        in
-        let session_id = manager.next_id in
-        manager.next_id <- session_id + 1;
-        Hashtbl.replace manager.sessions session_id session;
-        let started = Unix.gettimeofday () in
-        let yield_time_ms = clamp_yield_time args.yield_time_ms in
-        let output, _eof = collect session yield_time_ms in
-        (* brief grace for exit status after EOF *)
-        let exit_code =
-          match check_exited session with
-          | Some _ as e -> e
-          | None ->
-              Unix.sleepf 0.01;
-              check_exited session
-        in
-        let wall_time_seconds = Unix.gettimeofday () -. started in
-        let process_id =
-          match exit_code with
-          | Some _ ->
-              Hashtbl.remove manager.sessions session_id;
-              close_session_fds session;
-              None
-          | None -> Some session_id
-        in
-        Ok
-          {
-            chunk_id = generate_chunk_id ();
-            wall_time_seconds;
-            exit_code;
-            process_id;
-            original_token_count =
-              Some (Trunc.approx_tokens_from_byte_count (String.length output));
-            raw_output = output;
-            max_output_tokens = args.max_output_tokens;
-            truncation_policy =
-              Trunc.Tokens (resolve_max_tokens args.max_output_tokens);
-          }
+        if wait <= 0. then ()
+        else
+          match Unix.select [ session.stdout_fd ] [] [] wait with
+          | [ fd ], _, _ -> (
+              match Unix.read fd chunk 0 (Bytes.length chunk) with
+              | 0 -> eof := true
+              | n ->
+                  head_tail_push_chunk collected
+                    (Bytes.sub_string chunk 0 n);
+                  loop ()
+              | exception Unix.Unix_error (Unix.EAGAIN, _, _) -> loop ()
+              | exception Unix.Unix_error (Unix.EIO, _, _) -> eof := true)
+          | _ ->
+              (* timed out: if the process exited but a grandchild
+                 holds the pipe, bound the extra wait *)
+              if has_exited session && !post_exit_deadline = None then begin
+                post_exit_deadline :=
+                  Some
+                    (Unix.gettimeofday ()
+                    +. (float_of_int post_exit_close_wait_cap_ms /. 1000.));
+                loop ()
+              end
+      end
+    end
+  in
+  loop ();
+  (collected, !eof)
+
+let make_output ~wall_time_seconds ~exit_code ~process_id ~collected
+    ~max_output_tokens =
+  {
+    chunk_id = generate_chunk_id ();
+    wall_time_seconds;
+    exit_code;
+    process_id;
+    original_token_count =
+      Some
+        (Trunc.approx_tokens_from_byte_count (head_tail_total_bytes collected));
+    raw_output = head_tail_to_bytes_with_omission_marker collected;
+    output_omitted_bytes = collected.omitted_bytes;
+    max_output_tokens;
+    truncation_policy = Trunc.Tokens (resolve_max_tokens max_output_tokens);
+  }
+
+(* Process-group termination (utils/pty process_group.rs):
+   SIGTERM to the group, grace, then SIGKILL. Children are
+   session/group leaders (forkpty, or setsid for pipes). *)
+let os_signal_number signal =
+  if signal = Sys.sigint then 2
+  else if signal = Sys.sigkill then 9
+  else if signal = Sys.sigterm then 15
+  else if signal = Sys.sighup then 1
+  else if signal = Sys.sigquit then 3
+  else 0
+
+let signal_session_group session signal =
+  kill_process_group session.pid (os_signal_number signal)
+  || (try
+        Unix.kill session.pid signal;
+        true
+      with _ -> false)
+
+let terminate_session ?(grace_ms = 1000) session =
+  if not (has_exited session) then begin
+    ignore (signal_session_group session Sys.sigterm);
+    let deadline =
+      Unix.gettimeofday () +. (float_of_int grace_ms /. 1000.)
+    in
+    while (not (has_exited session)) && Unix.gettimeofday () < deadline do
+      Unix.sleepf 0.01
+    done;
+    if not (has_exited session) then begin
+      ignore (signal_session_group session Sys.sigkill);
+      (try ignore (Unix.waitpid [] session.pid) with _ -> ());
+      if session.exited = None then session.exited <- Some (128 + 9)
+    end
+  end;
+  close_session_fds session
+
+let interrupt_session session =
+  ignore (signal_session_group session Sys.sigint)
+
+(* prune_processes_if_needed: soft cap 64, protect 8 most recent,
+   exited LRU first, then live LRU; pruned process terminates. *)
+let prune_processes_if_needed manager =
+  if Hashtbl.length manager.sessions >= max_unified_exec_processes then begin
+    let meta =
+      Hashtbl.fold
+        (fun id session acc -> (id, session.last_used, has_exited session) :: acc)
+        manager.sessions []
+    in
+    let by_recency =
+      List.sort (fun (_, a, _) (_, b, _) -> compare b a) meta
+    in
+    let protected =
+      List.filteri (fun i _ -> i < 8) by_recency |> List.map (fun (id, _, _) -> id)
+    in
+    let lru = List.sort (fun (_, a, _) (_, b, _) -> compare a b) meta in
+    let candidate =
+      match
+        List.find_opt
+          (fun (id, _, exited) -> exited && not (List.mem id protected))
+          lru
       with
-      | Unix.Unix_error (err, fn, _) ->
-          Error (Create_process (fn ^ ": " ^ Unix.error_message err))
-      | Sys_error msg -> Error (Create_process msg))
+      | Some _ as found -> found
+      | None ->
+          List.find_opt (fun (id, _, _) -> not (List.mem id protected)) lru
+    in
+    match candidate with
+    | Some (process_id, _, _) -> (
+        match Hashtbl.find_opt manager.sessions process_id with
+        | Some session ->
+            Hashtbl.remove manager.sessions process_id;
+            terminate_session session
+        | None -> ())
+    | None -> ()
+  end
+
+let terminate_process manager process_id =
+  match Hashtbl.find_opt manager.sessions process_id with
+  | None -> false
+  | Some session ->
+      Hashtbl.remove manager.sessions process_id;
+      terminate_session session;
+      true
+
+let terminate_all_processes manager =
+  let sessions =
+    Hashtbl.fold (fun _ session acc -> session :: acc) manager.sessions []
+  in
+  Hashtbl.clear manager.sessions;
+  manager.next_id <- 1;
+  List.iter terminate_session sessions
+
+let has_processes manager = Hashtbl.length manager.sessions > 0
+
+(* Pipe spawn in its own session/process group (set_process_group
+   pre_exec upstream), stdin/stdout/stderr wired to the pipes. *)
+let spawn_pipe_process prog argv env workdir stdin_read stdout_write =
+  match Unix.fork () with
+  | 0 ->
+      (try
+         ignore (Unix.setsid ());
+         Sys.chdir workdir;
+         Unix.dup2 stdin_read Unix.stdin;
+         Unix.dup2 stdout_write Unix.stdout;
+         Unix.dup2 stdout_write Unix.stderr;
+         Unix.close stdin_read;
+         Unix.close stdout_write;
+         Unix.execve prog argv env
+       with _ -> ());
+      exit 127
+  | pid -> pid
+
+let run_exec_command_with_prefix manager ~cwd ~allow_login_shell ~prefix args =
+  if args.cmd = "" then Error Missing_command_line
+  else
+    let use_login_shell =
+      match args.login with
+      | Some true when not allow_login_shell -> Error Login_shell_disabled
+      | Some b -> Ok b
+      | None -> Ok allow_login_shell
+    in
+    match use_login_shell with
+    | Error e -> Error e
+    | Ok use_login_shell -> (
+        let shell =
+          match args.shell with Some s -> s | None -> default_shell ()
+        in
+        let workdir =
+          match args.workdir with
+          | Some dir when dir <> "" ->
+              if Filename.is_relative dir then Filename.concat cwd dir else dir
+          | _ -> cwd
+        in
+        try
+          let argv =
+            Array.of_list
+              (prefix
+              @ (if use_login_shell then [ shell; "-lc"; args.cmd ]
+                 else [ shell; "-c"; args.cmd ]))
+          in
+          let prog = match prefix with p :: _ -> p | [] -> shell in
+          let env = apply_unified_exec_env (Unix.environment ()) in
+          prune_processes_if_needed manager;
+          let pid, stdin_fd, stdout_fd =
+            if args.tty then begin
+              let cols, rows = terminal_size_default in
+              let pid, master = pty_spawn argv env workdir cols rows in
+              Unix.set_nonblock master;
+              (pid, master, master)
+            end
+            else begin
+              let stdin_read, stdin_write = Unix.pipe () in
+              let stdout_read, stdout_write = Unix.pipe () in
+              Unix.set_close_on_exec stdin_write;
+              Unix.set_close_on_exec stdout_read;
+              Unix.set_nonblock stdout_read;
+              let pid =
+                spawn_pipe_process prog argv env workdir stdin_read
+                  stdout_write
+              in
+              Unix.close stdin_read;
+              Unix.close stdout_write;
+              (pid, stdin_write, stdout_read)
+            end
+          in
+          let session =
+            {
+              pid;
+              stdin_fd;
+              stdout_fd;
+              tty = args.tty;
+              exited = None;
+              last_used = Unix.gettimeofday ();
+              failure_message = None;
+            }
+          in
+          let session_id = manager.next_id in
+          manager.next_id <- session_id + 1;
+          Hashtbl.replace manager.sessions session_id session;
+          let started = Unix.gettimeofday () in
+          let yield_time_ms = clamp_yield_time args.yield_time_ms in
+          let collected, _eof = collect session yield_time_ms in
+          let exit_code =
+            match check_exited session with
+            | Some _ as e -> e
+            | None ->
+                Unix.sleepf 0.01;
+                check_exited session
+          in
+          let wall_time_seconds = Unix.gettimeofday () -. started in
+          session.last_used <- Unix.gettimeofday ();
+          let process_id =
+            match exit_code with
+            | Some _ ->
+                Hashtbl.remove manager.sessions session_id;
+                close_session_fds session;
+                None
+            | None -> Some session_id
+          in
+          Ok
+            (make_output ~wall_time_seconds ~exit_code ~process_id ~collected
+               ~max_output_tokens:args.max_output_tokens)
+        with
+        | Unix.Unix_error (err, fn, _) ->
+            Error (Create_process (fn ^ ": " ^ Unix.error_message err))
+        | Sys_error msg -> Error (Create_process msg))
 
 let run_exec_command manager ~cwd ~allow_login_shell args =
-  run_exec_command_with_prefix manager ~cwd ~allow_login_shell ~prefix:[]
-    args
+  run_exec_command_with_prefix manager ~cwd ~allow_login_shell ~prefix:[] args
 
+(* write_stdin_inner: unknown id, pipe stdin closed except the
+   interrupt byte, tty write failure on an exited process is
+   ignored so final output can still be collected, yield clamps
+   (empty poll 5000..max, non-empty 250..30000). *)
 let run_write_stdin manager args =
   match Hashtbl.find_opt manager.sessions args.session_id with
   | None -> Error (Unknown_process_id args.session_id)
-  | Some session ->
+  | Some session -> (
       let has_input = args.chars <> "" in
-      if has_input && not session.tty then
-        (* upstream: only the interrupt byte is accepted on pipes *)
-        if args.chars = "\003" then begin
-          (try Unix.kill session.pid Sys.sigint with _ -> ());
-          let started = Unix.gettimeofday () in
-          let yield_time_ms =
-            clamp_write_stdin_yield_time ~has_input:true
-              ~max_empty:max_write_stdin_yield_time_ms_default
-              args.yield_time_ms
-          in
-          let output, _ = collect session yield_time_ms in
-          let exit_code = check_exited session in
-          Ok
-            {
-              chunk_id = generate_chunk_id ();
-              wall_time_seconds = Unix.gettimeofday () -. started;
-              exit_code;
-              process_id =
-                (match exit_code with
-                 | Some _ ->
-                     Hashtbl.remove manager.sessions args.session_id;
-                     None
-                 | None -> Some args.session_id);
-              original_token_count =
-                Some
-                  (Trunc.approx_tokens_from_byte_count (String.length output));
-              raw_output = output;
-              max_output_tokens = args.max_output_tokens;
-              truncation_policy =
-                Trunc.Tokens (resolve_max_tokens args.max_output_tokens);
-            }
-        end
-        else Error Stdin_closed
-      else begin
-        if has_input then begin
+      let write_result =
+        if not has_input then Ok ()
+        else if not session.tty then
+          if args.chars = interrupt_input then begin
+            interrupt_session session;
+            Ok ()
+          end
+          else Error Stdin_closed
+        else begin
           let bytes = Bytes.of_string args.chars in
           let rec write_all offset =
-            if offset < Bytes.length bytes then begin
-              let n =
+            if offset >= Bytes.length bytes then Ok ()
+            else
+              match
                 Unix.write session.stdin_fd bytes offset
                   (Bytes.length bytes - offset)
-              in
-              write_all (offset + n)
-            end
+              with
+              | n -> write_all (offset + n)
+              | exception Unix.Unix_error (Unix.EAGAIN, _, _) ->
+                  Unix.sleepf 0.001;
+                  write_all offset
+              | exception _ ->
+                  if has_exited session then Ok ()
+                  else Error Write_to_stdin
           in
           write_all 0
-        end;
-        let started = Unix.gettimeofday () in
-        let yield_time_ms =
-          clamp_write_stdin_yield_time ~has_input
-            ~max_empty:max_write_stdin_yield_time_ms_default args.yield_time_ms
-        in
-        let output, _ = collect session yield_time_ms in
-        let exit_code =
-          match check_exited session with
-          | Some _ as e -> e
-          | None ->
-              Unix.sleepf 0.01;
-              check_exited session
-        in
-        let process_id =
-          match exit_code with
-          | Some _ ->
-              Hashtbl.remove manager.sessions args.session_id;
-              close_session_fds session;
-              None
-          | None -> Some args.session_id
-        in
-        Ok
-          {
-            chunk_id = generate_chunk_id ();
-            wall_time_seconds = Unix.gettimeofday () -. started;
-            exit_code;
-            process_id;
-            original_token_count =
-              Some (Trunc.approx_tokens_from_byte_count (String.length output));
-            raw_output = output;
-            max_output_tokens = args.max_output_tokens;
-            truncation_policy =
-              Trunc.Tokens (resolve_max_tokens args.max_output_tokens);
-          }
-      end
+        end
+      in
+      match write_result with
+      | Error e -> Error e
+      | Ok () ->
+          let started = Unix.gettimeofday () in
+          let yield_time_ms =
+            clamp_write_stdin_yield_time ~has_input
+              ~max_empty:manager.max_write_stdin_yield_time_ms
+              args.yield_time_ms
+          in
+          let collected, _eof = collect session yield_time_ms in
+          let exit_code =
+            match check_exited session with
+            | Some _ as e -> e
+            | None ->
+                Unix.sleepf 0.01;
+                check_exited session
+          in
+          session.last_used <- Unix.gettimeofday ();
+          (match session.failure_message with
+           | Some message ->
+               Hashtbl.remove manager.sessions args.session_id;
+               close_session_fds session;
+               Error (Process_failed message)
+           | None ->
+               let process_id =
+                 match exit_code with
+                 | Some _ ->
+                     Hashtbl.remove manager.sessions args.session_id;
+                     close_session_fds session;
+                     None
+                 | None -> Some args.session_id
+               in
+               Ok
+                 (make_output
+                    ~wall_time_seconds:(Unix.gettimeofday () -. started)
+                    ~exit_code ~process_id ~collected
+                    ~max_output_tokens:args.max_output_tokens)))
+
+(* stdin approval review requirement (stdin_approval.rs): pure
+   policy comparison; the approval round-trip is session wiring.
+   Empty input and the pipe interrupt byte never need review. *)
+type stdin_review_requirement =
+  | No_review
+  | Review_use_default
+  | Review_with_additional_permissions
+  | Review_require_escalated
+  | Review_rejected of string
+
+let stdin_review_requirement ~input ~tty ~feature_enabled ~strict_auto_review
+    ~launch_requires_escalated ~filesystem_escalated ~policy_changed
+    ~has_denied_reads ~file_system_context_changed ~baseline_matches =
+  if input = "" || ((not tty) && input = interrupt_input) || not feature_enabled
+  then No_review
+  else if
+    has_denied_reads
+    && (launch_requires_escalated || file_system_context_changed)
+  then
+    Review_rejected
+      "this terminal cannot enforce the current denied-read restrictions; \
+       start a new terminal"
+  else
+    let requirement =
+      if launch_requires_escalated || filesystem_escalated || policy_changed
+      then Review_require_escalated
+      else if baseline_matches then Review_use_default
+      else Review_with_additional_permissions
+    in
+    if requirement = Review_use_default && not strict_auto_review then
+      No_review
+    else if String.contains input '\000' then
+      Review_rejected
+        "terminal input contains a NUL byte and cannot be reviewed safely"
+    else requirement
+
+let stdin_approval_reason ~launch_requires_escalated ~filesystem_escalated
+    ~sandbox_disabled ~requirement ~has_internal_permissions
+    ~additional_permissions_json =
+  let authority =
+    if launch_requires_escalated then
+      "This terminal was launched outside the sandbox, bypassing any managed \
+       network proxy."
+    else if filesystem_escalated then
+      "This terminal has approved broader filesystem access; denied reads are \
+       still enforced."
+    else if sandbox_disabled then
+      "This terminal runs without a filesystem sandbox."
+    else
+      match requirement with
+      | Review_use_default -> "This terminal uses the current permissions."
+      | Review_with_additional_permissions ->
+          "This terminal retains additional permissions."
+      | _ ->
+          "This terminal retains sandbox or network settings that differ from \
+           the current permissions."
+  in
+  let reason =
+    Printf.sprintf "Send input to an existing terminal. %s" authority
+  in
+  let reason =
+    if has_internal_permissions then
+      reason ^ " It also has an internal filesystem grant."
+    else reason
+  in
+  let reason =
+    reason
+    ^ " The cwd is its launch directory; the terminal's current directory and \
+       state may have changed."
+  in
+  match additional_permissions_json with
+  | Some json -> Printf.sprintf "%s Retained grants: %s." reason json
+  | None -> reason
+
 
 (* ---- request_permissions handler logic
    (handlers/request_permissions.rs) ----

@@ -933,9 +933,10 @@ let derive_new_contents original_contents path chunks =
       Ok (source_file_contents (apply_replacements source_file replacements))
 
 (* ---- application to the filesystem (apply-patch/src/lib.rs) ----
-   STUB: upstream goes through ExecutorFileSystem with sandbox
-   context and follow_symlinks policy; here plain local unix IO.
-   Todo: wire to sandbox/exec-server line (OCCX-017/040). *)
+   Local unix IO standing in for ExecutorFileSystem; sandbox
+   context and follow_symlinks=false (exec-server no_follow) are
+   the T6/exec-server line. Delta/exactness, error contexts and
+   summary are transcribed from lib.rs apply_hunks_to_files. *)
 
 type affected_paths = {
   added : string list;
@@ -943,20 +944,155 @@ type affected_paths = {
   deleted : string list;
 }
 
+type apply_patch_options = { follow_symlinks : bool }
+
+let default_apply_patch_options = { follow_symlinks = true }
+
+(* AppliedPatchDelta / AppliedPatchChange / AppliedPatchFileChange *)
+type applied_patch_file_change =
+  | Applied_add of { content : string; overwritten_content : string option }
+  | Applied_delete of { content : string }
+  | Applied_update of {
+      move_path : string option;
+      old_content : string;
+      overwritten_move_content : string option;
+      new_content : string;
+    }
+
+type applied_patch_change = {
+  path : string;
+  change : applied_patch_file_change;
+}
+
+type applied_patch_delta = {
+  changes : applied_patch_change list;
+  exact : bool;
+}
+
+let empty_delta = { changes = []; exact = true }
+
+let delta_append a b =
+  { changes = a.changes @ b.changes; exact = a.exact && b.exact }
+
+type apply_patch_failure = { error : apply_error; delta : applied_patch_delta }
+
 let resolve_path cwd path =
   if Filename.is_relative path then Filename.concat cwd path else path
 
+(* Rust io::Error Display for OS errors: "{strerror} (os error {errno})" *)
+let errno_of_unix_error = function
+  | Unix.EPERM -> 1
+  | Unix.ENOENT -> 2
+  | Unix.EINTR -> 4
+  | Unix.EIO -> 5
+  | Unix.EACCES -> 13
+  | Unix.EEXIST -> 17
+  | Unix.ENOTDIR -> 20
+  | Unix.EISDIR -> 21
+  | Unix.EINVAL -> 22
+  | Unix.ENOSPC -> 28
+  | Unix.EROFS -> 30
+  | Unix.ENAMETOOLONG -> 36
+  | Unix.ELOOP -> 40
+  | Unix.ENOTEMPTY -> 39
+  | _ -> 0
+
+let io_error_string = function
+  | Unix.Unix_error (err, _, _) ->
+      let errno = errno_of_unix_error err in
+      if errno = 0 then Unix.error_message err
+      else Printf.sprintf "%s (os error %d)" (Unix.error_message err) errno
+  | Sys_error msg -> msg
+  | e -> Printexc.to_string e
+
+let is_not_found = function
+  | Unix.Unix_error (Unix.ENOENT, _, _) -> true
+  | _ -> false
+
 let read_file path =
-  let ic = open_in_bin path in
-  let len = in_channel_length ic in
-  let contents = really_input_string ic len in
-  close_in ic;
-  contents
+  let fd = Unix.openfile path [ Unix.O_RDONLY ] 0 in
+  let buf = Buffer.create 4096 in
+  let chunk = Bytes.create 8192 in
+  let rec loop () =
+    match Unix.read fd chunk 0 (Bytes.length chunk) with
+    | 0 -> ()
+    | n ->
+        Buffer.add_subbytes buf chunk 0 n;
+        loop ()
+  in
+  (try loop ()
+   with e ->
+     Unix.close fd;
+     raise e);
+  Unix.close fd;
+  Buffer.contents buf
+
+(* read_file_text: UTF-8 decode, InvalidData on failure
+   (file-system/src/lib.rs). Rust FromUtf8Error Display. *)
+let utf8_valid_up_to s =
+  let len = String.length s in
+  let rec go i =
+    if i >= len then None
+    else
+      let c = Char.code s.[i] in
+      let need, min_cp =
+        if c < 0x80 then (0, 0)
+        else if c >= 0xC2 && c <= 0xDF then (1, 0x80)
+        else if c >= 0xE0 && c <= 0xEF then (2, 0x800)
+        else if c >= 0xF0 && c <= 0xF4 then (3, 0x10000)
+        else (-1, 0)
+      in
+      if need < 0 then Some i
+      else if i + need >= len then
+        (* incomplete sequence at end: valid_up_to is i when the
+           available continuation bytes are well-formed *)
+        let rec cont j =
+          j >= len
+          || (Char.code s.[j] land 0xC0 = 0x80 && cont (j + 1))
+        in
+        if cont (i + 1) then Some i else Some i
+      else
+        let cp = ref (c land (0x7F lsr (need + 1))) in
+        let ok = ref true in
+        for j = 1 to need do
+          let cc = Char.code s.[i + j] in
+          if cc land 0xC0 <> 0x80 then ok := false
+          else cp := (!cp lsl 6) lor (cc land 0x3F)
+        done;
+        if
+          (not !ok) || !cp < min_cp
+          || (!cp >= 0xD800 && !cp <= 0xDFFF)
+          || !cp > 0x10FFFF
+        then Some i
+        else go (i + need + 1)
+  in
+  go 0
+
+let read_file_text path =
+  let contents = read_file path in
+  match utf8_valid_up_to contents with
+  | None -> contents
+  | Some valid_up_to ->
+      raise
+        (Sys_error
+           (Printf.sprintf
+              "invalid utf-8 sequence of 1 bytes from index %d" valid_up_to))
 
 let write_file path contents =
-  let oc = open_out_bin path in
-  output_string oc contents;
-  close_out oc
+  let fd =
+    Unix.openfile path [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ] 0o666
+  in
+  let bytes = Bytes.of_string contents in
+  let rec loop offset =
+    if offset < Bytes.length bytes then
+      let n = Unix.write fd bytes offset (Bytes.length bytes - offset) in
+      loop (offset + n)
+  in
+  (try loop 0
+   with e ->
+     Unix.close fd;
+     raise e);
+  Unix.close fd
 
 let rec mkdir_p dir =
   if dir <> "" && dir <> "." && not (Sys.file_exists dir) then begin
@@ -964,108 +1100,334 @@ let rec mkdir_p dir =
     try Unix.mkdir dir 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ()
   end
 
-(* write_file_with_missing_parent_retry *)
+(* write_file_with_missing_parent_retry: only NotFound retries,
+   after recursive parent creation. Returns error with upstream
+   context already applied. *)
 let write_file_with_missing_parent_retry path contents =
-  try write_file path contents
-  with Sys_error _ ->
-    mkdir_p (Filename.dirname path);
-    write_file path contents
+  try
+    write_file path contents;
+    Ok ()
+  with e ->
+    if is_not_found e then begin
+      let parent = Filename.dirname path in
+      let mkdir_result =
+        try
+          mkdir_p parent;
+          Ok ()
+        with e2 ->
+          Error
+            (Io_error
+               {
+                 context =
+                   Printf.sprintf "Failed to create parent directories for %s"
+                     path;
+                 message = io_error_string e2;
+               })
+      in
+      match mkdir_result with
+      | Error _ as err -> err
+      | Ok () -> (
+          try
+            write_file path contents;
+            Ok ()
+          with e2 ->
+            Error
+              (Io_error
+                 {
+                   context = Printf.sprintf "Failed to write file %s" path;
+                   message = io_error_string e2;
+                 }))
+    end
+    else
+      Error
+        (Io_error
+           {
+             context = Printf.sprintf "Failed to write file %s" path;
+             message = io_error_string e;
+           })
+
+let lstat_opt path = try Some (Unix.lstat path) with _ -> None
 
 let is_directory path =
   try (Unix.stat path).Unix.st_kind = Unix.S_DIR with _ -> false
 
-let apply_hunks hunks cwd =
-  if hunks = [] then Error (Compute_replacements "No files were modified.")
+(* note_existing_path_delta_support *)
+let note_existing_path_delta_support path exact =
+  match lstat_opt path with
+  | None ->
+      (* NotFound keeps exactness; other stat errors are
+         indistinguishable here and also keep it (lstat_opt
+         collapses them) *)
+      ()
+  | Some st ->
+      if st.Unix.st_kind = Unix.S_REG then ()
+      else exact := false
+
+(* read_optional_file_text_for_delta *)
+let read_optional_file_text_for_delta path exact =
+  note_existing_path_delta_support path exact;
+  try Some (read_file_text path)
+  with e ->
+    if is_not_found e then None
+    else begin
+      exact := false;
+      None
+    end
+
+(* ensure_not_directory: metadata errors propagate, directory is
+   InvalidInput "path is a directory" *)
+let ensure_not_directory path =
+  let st = Unix.stat path in
+  if st.Unix.st_kind = Unix.S_DIR then
+    raise (Sys_error "path is a directory")
+
+let remove_failure_was_side_effect_free path expected_content =
+  match expected_content with
+  | Some expected -> (
+      try read_file_text path = expected with _ -> false)
+  | None -> false
+
+let apply_hunks_with_delta hunks cwd =
+  if hunks = [] then
+    Error
+      {
+        error = Compute_replacements "No files were modified.";
+        delta = empty_delta;
+      }
   else begin
     let added = ref [] in
     let modified = ref [] in
     let deleted = ref [] in
+    let changes = ref [] in
+    let exact = ref true in
+    let failure error =
+      Error
+        {
+          error;
+          delta = { changes = List.rev !changes; exact = !exact };
+        }
+    in
+    (* try_write!: a failed write may have truncated the target *)
+    let try_write result =
+      match result with
+      | Ok () -> Ok ()
+      | Error e ->
+          exact := false;
+          Error e
+    in
     let rec go = function
       | [] ->
           Ok
-            {
-              added = List.rev !added;
-              modified = List.rev !modified;
-              deleted = List.rev !deleted;
-            }
+            ( {
+                added = List.rev !added;
+                modified = List.rev !modified;
+                deleted = List.rev !deleted;
+              },
+              { changes = List.rev !changes; exact = !exact } )
       | hunk :: rest -> (
           let affected_path = hunk_path hunk in
           match hunk with
           | Add_file { path; contents } -> (
               let full = resolve_path cwd path in
-              try
-                write_file_with_missing_parent_retry full contents;
-                added := affected_path :: !added;
-                go rest
-              with Sys_error msg ->
-                Error
-                  (Io_error
-                     {
-                       context = Printf.sprintf "Failed to write file %s" full;
-                       message = msg;
-                     }))
+              let overwritten =
+                read_optional_file_text_for_delta full exact
+              in
+              match
+                try_write (write_file_with_missing_parent_retry full contents)
+              with
+              | Error e -> failure e
+              | Ok () ->
+                  changes :=
+                    {
+                      path = full;
+                      change =
+                        Applied_add
+                          { content = contents; overwritten_content = overwritten };
+                    }
+                    :: !changes;
+                  added := affected_path :: !added;
+                  go rest)
           | Delete_file { path } -> (
               let full = resolve_path cwd path in
-              try
-                if is_directory full then
-                  raise (Sys_error "path is a directory");
-                Unix.unlink full;
-                deleted := affected_path :: !deleted;
-                go rest
-              with
-              | Sys_error msg | Unix.Unix_error (_, _, msg) ->
+              note_existing_path_delta_support full exact;
+              let deleted_content =
+                try Some (read_file_text full) with _ -> None
+              in
+              if deleted_content = None then exact := false;
+              let context =
+                Printf.sprintf "Failed to delete file %s" full
+              in
+              let ensured =
+                try
+                  ensure_not_directory full;
+                  Ok ()
+                with e ->
                   Error
-                    (Io_error
-                       {
-                         context =
-                           Printf.sprintf "Failed to delete file %s" full;
-                         message = msg;
-                       }))
+                    (Io_error { context; message = io_error_string e })
+              in
+              match ensured with
+              | Error e -> failure e
+              | Ok () -> (
+                  try
+                    Unix.unlink full;
+                    (match deleted_content with
+                     | Some content ->
+                         changes :=
+                           {
+                             path = full;
+                             change = Applied_delete { content };
+                           }
+                           :: !changes
+                     | None -> ());
+                    deleted := affected_path :: !deleted;
+                    go rest
+                  with e ->
+                    if
+                      not
+                        (remove_failure_was_side_effect_free full
+                           deleted_content)
+                    then exact := false;
+                    failure
+                      (Io_error { context; message = io_error_string e })))
           | Update_file { path; move_path; chunks } -> (
               let full = resolve_path cwd path in
+              note_existing_path_delta_support full exact;
               let original =
-                try Ok (read_file full)
-                with Sys_error msg ->
+                try Ok (read_file_text full)
+                with e ->
                   Error
                     (Io_error
                        {
                          context =
                            Printf.sprintf "Failed to read file to update %s"
                              full;
-                         message = msg;
+                         message = io_error_string e;
                        })
               in
               match original with
-              | Error e -> Error e
+              | Error e -> failure e
               | Ok original_contents -> (
                   match derive_new_contents original_contents full chunks with
-                  | Error e -> Error e
+                  | Error e -> failure e
                   | Ok new_contents -> (
-                      try
-                        (match move_path with
-                         | Some dest ->
-                             let dest_full = resolve_path cwd dest in
-                             write_file_with_missing_parent_retry dest_full
-                               new_contents;
-                             if is_directory full then
-                               raise (Sys_error "path is a directory");
-                             Unix.unlink full
-                         | None -> write_file full new_contents);
-                        modified := affected_path :: !modified;
-                        go rest
-                      with
-                      | Sys_error msg | Unix.Unix_error (_, _, msg) ->
-                          Error
-                            (Io_error
-                               {
-                                 context =
-                                   Printf.sprintf "Failed to write file %s"
-                                     full;
-                                 message = msg;
-                               })))))
+                      match move_path with
+                      | Some dest -> (
+                          let dest_full = resolve_path cwd dest in
+                          let overwritten_move =
+                            read_optional_file_text_for_delta dest_full exact
+                          in
+                          match
+                            try_write
+                              (write_file_with_missing_parent_retry dest_full
+                                 new_contents)
+                          with
+                          | Error e -> failure e
+                          | Ok () ->
+                              (* committed destination delta stands
+                                 even if removing the original fails *)
+                              changes :=
+                                {
+                                  path = dest_full;
+                                  change =
+                                    Applied_add
+                                      {
+                                        content = new_contents;
+                                        overwritten_content = overwritten_move;
+                                      };
+                                }
+                                :: !changes;
+                              let context =
+                                Printf.sprintf "Failed to remove original %s"
+                                  full
+                              in
+                              let ensured =
+                                try
+                                  ensure_not_directory full;
+                                  Ok ()
+                                with e ->
+                                  Error
+                                    (Io_error
+                                       {
+                                         context;
+                                         message = io_error_string e;
+                                       })
+                              in
+                              (match ensured with
+                               | Error e -> failure e
+                               | Ok () -> (
+                                   try
+                                     Unix.unlink full;
+                                     (* replace the destination Add
+                                        with the Update change *)
+                                     changes :=
+                                       {
+                                         path = full;
+                                         change =
+                                           Applied_update
+                                             {
+                                               move_path = Some dest_full;
+                                               old_content = original_contents;
+                                               overwritten_move_content =
+                                                 overwritten_move;
+                                               new_content = new_contents;
+                                             };
+                                       }
+                                       :: List.tl !changes;
+                                     modified := affected_path :: !modified;
+                                     go rest
+                                   with e ->
+                                     if
+                                       not
+                                         (remove_failure_was_side_effect_free
+                                            full (Some original_contents))
+                                     then exact := false;
+                                     failure
+                                       (Io_error
+                                          {
+                                            context;
+                                            message = io_error_string e;
+                                          }))))
+                      | None -> (
+                          let written =
+                            try
+                              write_file full new_contents;
+                              Ok ()
+                            with e ->
+                              Error
+                                (Io_error
+                                   {
+                                     context =
+                                       Printf.sprintf "Failed to write file %s"
+                                         full;
+                                     message = io_error_string e;
+                                   })
+                          in
+                          match try_write written with
+                          | Error e -> failure e
+                          | Ok () ->
+                              changes :=
+                                {
+                                  path = full;
+                                  change =
+                                    Applied_update
+                                      {
+                                        move_path = None;
+                                        old_content = original_contents;
+                                        overwritten_move_content = None;
+                                        new_content = new_contents;
+                                      };
+                                }
+                                :: !changes;
+                              modified := affected_path :: !modified;
+                              go rest)))))
     in
     go hunks
   end
+
+let apply_hunks hunks cwd =
+  match apply_hunks_with_delta hunks cwd with
+  | Ok (affected, _delta) -> Ok affected
+  | Error failure -> Error failure.error
 
 (* print_summary *)
 let summary affected =
@@ -1082,10 +1444,8 @@ let summary affected =
     affected.deleted;
   Buffer.contents buf
 
-(* apply_patch entry: returns (stdout_text, stderr_text, result)
-   mirroring upstream writing summary to stdout and errors to
-   stderr. *)
-let apply_patch_text patch cwd =
+(* apply_patch entry: (stdout, stderr, result) with delta *)
+let apply_patch_text_with_delta patch cwd =
   match parse_patch patch with
   | Error e ->
       let stderr =
@@ -1096,12 +1456,20 @@ let apply_patch_text patch cwd =
             Printf.sprintf "Invalid patch hunk on line %d: %s\n" line_number
               message
       in
-      ("", stderr, Error (Parse_error e))
+      ("", stderr, Error { error = Parse_error e; delta = empty_delta })
   | Ok args -> (
-      match apply_hunks args.hunks cwd with
-      | Ok affected -> (summary affected, "", Ok affected)
-      | Error e ->
-          ("", apply_error_to_string e ^ "\n", Error e))
+      match apply_hunks_with_delta args.hunks cwd with
+      | Ok (affected, delta) -> (summary affected, "", Ok (affected, delta))
+      | Error failure ->
+          ("", apply_error_to_string failure.error ^ "\n", Error failure))
+
+let apply_patch_text patch cwd =
+  let stdout, stderr, result = apply_patch_text_with_delta patch cwd in
+  ( stdout,
+    stderr,
+    match result with
+    | Ok (affected, _delta) -> Ok affected
+    | Error failure -> Error failure.error )
 
 let codex_core_apply_patch_arg1 = "--codex-run-as-apply-patch"
 
@@ -1111,7 +1479,6 @@ let codex_apply_patch_preserve_line_endings_env_var =
 (* ---- handler error wording (handlers/apply_patch.rs) ---- *)
 
 let apply_patch_tool_name = "apply_patch"
-
 let apply_patch_unsupported_payload_message =
   "apply_patch handler received unsupported payload"
 
@@ -1126,98 +1493,765 @@ let apply_patch_verification_failed_message err =
 let apply_patch_environment_mismatch_message =
   "apply_patch environment does not match the tool environment"
 
+(* format_update_chunks_for_progress (handlers/apply_patch.rs) *)
+let format_update_chunks_for_progress chunks =
+  let buf = Buffer.create 256 in
+  List.iter
+    (fun chunk ->
+      (match chunk.change_context with
+       | Some context ->
+           Buffer.add_string buf "@@ ";
+           Buffer.add_string buf context;
+           Buffer.add_char buf '\n'
+       | None -> Buffer.add_string buf "@@\n");
+      List.iter
+        (fun line ->
+          Buffer.add_char buf '-';
+          Buffer.add_string buf line;
+          Buffer.add_char buf '\n')
+        chunk.old_lines;
+      List.iter
+        (fun line ->
+          Buffer.add_char buf '+';
+          Buffer.add_string buf line;
+          Buffer.add_char buf '\n')
+        chunk.new_lines;
+      if chunk.is_end_of_file then Buffer.add_string buf "*** End of File\n")
+    chunks;
+  Buffer.contents buf
+
+(* ---- unified diff (file_update.rs unified_diff_from_chunks,
+   similar::TextDiff::from_lines + unified_diff context_radius) ---- *)
+
+type apply_patch_file_update = {
+  unified_diff : string;
+  original_content : string;
+  content : string;
+}
+
+(* Lines with terminators retained, as similar from_lines. *)
+let diff_lines s =
+  let len = String.length s in
+  let rec go start acc =
+    if start >= len then List.rev acc
+    else
+      match String.index_from_opt s start '\n' with
+      | Some i -> go (i + 1) (String.sub s start (i + 1 - start) :: acc)
+      | None -> List.rev (String.sub s start (len - start) :: acc)
+  in
+  go 0 []
+
+type diff_op = Equal of string | Delete of string | Insert of string
+
+(* Myers O(ND) with trace, the algorithm similar defaults to. *)
+let myers_diff a b =
+  let a = Array.of_list a and b = Array.of_list b in
+  let n = Array.length a and m = Array.length b in
+  if n = 0 then List.map (fun line -> Insert line) (Array.to_list b)
+  else if m = 0 then List.map (fun line -> Delete line) (Array.to_list a)
+  else begin
+    let max_d = n + m in
+    let offset = max_d in
+    let v = Array.make (2 * max_d + 1) 0 in
+    let trace = ref [] in
+    let found_d = ref None in
+    let d = ref 0 in
+    while !found_d = None && !d <= max_d do
+      trace := Array.copy v :: !trace;
+      let k = ref (- !d) in
+      while !k <= !d && !found_d = None do
+        let x =
+          if !k = - !d || (!k <> !d && v.(offset + !k - 1) < v.(offset + !k + 1))
+          then v.(offset + !k + 1)
+          else v.(offset + !k - 1) + 1
+        in
+        let x = ref x in
+        let y = ref (!x - !k) in
+        while !x < n && !y < m && a.(!x) = b.(!y) do
+          incr x;
+          incr y
+        done;
+        v.(offset + !k) <- !x;
+        if !x >= n && !y >= m then found_d := Some !d;
+        k := !k + 2
+      done;
+      incr d
+    done;
+    let total_d = match !found_d with Some d -> d | None -> max_d in
+    let trace = Array.of_list (List.rev !trace) in
+    (* backtrack *)
+    let ops = ref [] in
+    let x = ref n and y = ref m in
+    for d = total_d downto 1 do
+      let v_prev = trace.(d) in
+      let k = !x - !y in
+      let prev_k =
+        if k = -d || (k <> d && v_prev.(offset + k - 1) < v_prev.(offset + k + 1))
+        then k + 1
+        else k - 1
+      in
+      let prev_x = v_prev.(offset + prev_k) in
+      let prev_y = prev_x - prev_k in
+      while !x > prev_x && !y > prev_y do
+        ops := Equal a.(!x - 1) :: !ops;
+        decr x;
+        decr y
+      done;
+      if !x = prev_x then begin
+        ops := Insert b.(!y - 1) :: !ops;
+        decr y
+      end
+      else begin
+        ops := Delete a.(!x - 1) :: !ops;
+        decr x
+      end
+    done;
+    while !x > 0 && !y > 0 do
+      ops := Equal a.(!x - 1) :: !ops;
+      decr x;
+      decr y
+    done;
+    !ops
+  end
+
+(* Group ops into hunks with [context] radius, similar
+   UnifiedDiff grouping: groups separated by > 2*context equal
+   lines split; leading/trailing context trimmed to radius. *)
+let unified_diff_text ~context original new_content =
+  let ops = myers_diff (diff_lines original) (diff_lines new_content) in
+  let ops = Array.of_list ops in
+  let total = Array.length ops in
+  (* indices of non-equal ops *)
+  let changed =
+    let acc = ref [] in
+    Array.iteri
+      (fun i op -> match op with Equal _ -> () | _ -> acc := i :: !acc)
+      ops;
+    List.rev !acc
+  in
+  match changed with
+  | [] -> ""
+  | first :: _ ->
+      let groups = ref [] in
+      let group_start = ref (max 0 (first - context)) in
+      let last_changed = ref first in
+      List.iter
+        (fun i ->
+          if i - !last_changed > (2 * context) + 1 then begin
+            groups :=
+              (!group_start, min total (!last_changed + context + 1))
+              :: !groups;
+            group_start := max 0 (i - context)
+          end;
+          last_changed := i)
+        changed;
+      groups :=
+        (!group_start, min total (!last_changed + context + 1)) :: !groups;
+      let groups = List.rev !groups in
+      (* old/new line numbers before each op index *)
+      let old_before = Array.make (total + 1) 0 in
+      let new_before = Array.make (total + 1) 0 in
+      for i = 0 to total - 1 do
+        old_before.(i + 1) <-
+          old_before.(i) + (match ops.(i) with Insert _ -> 0 | _ -> 1);
+        new_before.(i + 1) <-
+          new_before.(i) + (match ops.(i) with Delete _ -> 0 | _ -> 1)
+      done;
+      let buf = Buffer.create 1024 in
+      let range start count =
+        (* similar: count 1 omits ",1"; count 0 start is line before *)
+        if count = 1 then Printf.sprintf "%d" (start + 1)
+        else if count = 0 then Printf.sprintf "%d,0" start
+        else Printf.sprintf "%d,%d" (start + 1) count
+      in
+      List.iter
+        (fun (gs, ge) ->
+          let old_count = old_before.(ge) - old_before.(gs) in
+          let new_count = new_before.(ge) - new_before.(gs) in
+          Buffer.add_string buf
+            (Printf.sprintf "@@ -%s +%s @@\n"
+               (range old_before.(gs) old_count)
+               (range new_before.(gs) new_count));
+          for i = gs to ge - 1 do
+            let sign, line =
+              match ops.(i) with
+              | Equal line -> (' ', line)
+              | Delete line -> ('-', line)
+              | Insert line -> ('+', line)
+            in
+            Buffer.add_char buf sign;
+            Buffer.add_string buf line;
+            if line = "" || line.[String.length line - 1] <> '\n' then begin
+              Buffer.add_char buf '\n';
+              Buffer.add_string buf "\\ No newline at end of file\n"
+            end
+          done)
+        groups;
+      Buffer.contents buf
+
+let unified_diff_from_chunks_with_context path chunks context cwd =
+  let full = resolve_path cwd path in
+  try
+    let original_content = read_file_text full in
+    match derive_new_contents original_content full chunks with
+    | Error e -> Error e
+    | Ok content ->
+        Ok
+          {
+            unified_diff = unified_diff_text ~context original_content content;
+            original_content;
+            content;
+          }
+  with e ->
+    Error
+      (Io_error
+         {
+           context = Printf.sprintf "Failed to read file to update %s" full;
+           message = io_error_string e;
+         })
+
+let unified_diff_from_chunks path chunks cwd =
+  unified_diff_from_chunks_with_context path chunks 1 cwd
+
+(* ---- verification (invocation.rs verify_apply_patch_args) ---- *)
+
+type apply_patch_file_change =
+  | Change_add of { content : string }
+  | Change_delete of { content : string }
+  | Change_update of {
+      unified_diff : string;
+      move_path : string option;
+      new_content : string;
+    }
+
+type apply_patch_action = {
+  changes : (string * apply_patch_file_change) list;
+  patch : string;
+  cwd : string;
+}
+
+let verify_apply_patch_args (args : apply_patch_args) cwd =
+  let changes = ref [] in
+  let rec go = function
+    | [] -> Ok { changes = List.rev !changes; patch = args.patch; cwd }
+    | hunk :: rest -> (
+        let source_path =
+          match hunk with
+          | Add_file { path; _ } | Delete_file { path }
+          | Update_file { path; _ } ->
+              path
+        in
+        let full = resolve_path cwd source_path in
+        if List.mem_assoc full !changes then
+          Error
+            (Parse_error
+               (Invalid_patch
+                  (Printf.sprintf "multiple operations target %s" full)))
+        else
+          match hunk with
+          | Add_file { contents; _ } ->
+              changes := (full, Change_add { content = contents }) :: !changes;
+              go rest
+          | Delete_file _ -> (
+              try
+                let content = read_file_text full in
+                changes := (full, Change_delete { content }) :: !changes;
+                go rest
+              with e ->
+                Error
+                  (Io_error
+                     {
+                       context = Printf.sprintf "Failed to read %s" full;
+                       message = io_error_string e;
+                     }))
+          | Update_file { move_path; chunks; _ } -> (
+              match unified_diff_from_chunks full chunks cwd with
+              | Error e -> Error e
+              | Ok update ->
+                  changes :=
+                    ( full,
+                      Change_update
+                        {
+                          unified_diff = update.unified_diff;
+                          move_path =
+                            Option.map (resolve_path cwd) move_path;
+                          new_content = update.content;
+                        } )
+                    :: !changes;
+                  go rest))
+  in
+  go args.hunks
+
 (* ---- standalone invocation (apply-patch/src/invocation.rs) ----
-   APPLY_PATCH_COMMANDS recognized as a shell command whose
-   heredoc body is the patch. Upstream parses with tree-sitter
-   bash/powershell grammars; this is the line-oriented subset:
-   a command line invoking apply_patch/applypatch with a
-   <<[-]['"]DELIM['"] heredoc, body until DELIM alone on a line.
-   STUB: powershell heredoc shapes and quoted-command variants
-   beyond this subset (invocation.rs). *)
+   maybe_parse_apply_patch over argv: literal [apply_patch, body],
+   implicit raw patch, or a shell script (bash/zsh/sh -lc|-c,
+   pwsh/powershell [-NoProfile] -Command, cmd /c) whose whole
+   body is [cd <literal> &&] apply_patch <<DELIM ... DELIM.
+   Upstream anchors with a tree-sitter bash query; this is the
+   line-oriented equivalent of that anchored shape: anything
+   before/after, other operators (; || |), extra arguments or a
+   second cd make it NotApplyPatch, while a matched shape with a
+   non-literal cd path is UnsupportedInvocation so it cannot fall
+   through and skip patch hooks. *)
 
 let apply_patch_commands = [ "apply_patch"; "applypatch" ]
 
-let trim_end_newlines s =
-  let rec go i =
-    if i > 0 && s.[i - 1] = '\n' then go (i - 1) else i
+type apply_patch_shell = Unix_shell | Powershell | Cmd_shell
+
+type extract_heredoc_error =
+  | Command_did_not_start_with_apply_patch
+  | Unsupported_invocation
+  | Failed_to_load_bash_grammar
+  | Failed_to_parse_patch_into_ast
+  | Failed_to_find_heredoc_body
+
+type maybe_apply_patch =
+  | Body of { args : apply_patch_args; workdir : string option }
+  | Implicit_patch_invocation
+  | Shell_parse_error of extract_heredoc_error
+  | Patch_parse_error of parse_error
+  | Not_apply_patch
+
+type maybe_apply_patch_verified =
+  | Verified_body of apply_patch_action
+  | Verified_shell_parse_error of extract_heredoc_error
+  | Verified_correctness_error of apply_error
+  | Verified_not_apply_patch
+
+let classify_shell_name shell =
+  let basename =
+    let parts =
+      String.split_on_char '/' shell
+      |> List.concat_map (String.split_on_char '\\')
+    in
+    match List.rev parts with last :: _ -> last | [] -> shell
   in
+  let stem =
+    match String.rindex_opt basename '.' with
+    | Some i when i > 0 -> String.sub basename 0 i
+    | _ -> basename
+  in
+  String.lowercase_ascii stem
+
+let classify_shell shell flag =
+  match classify_shell_name shell with
+  | ("bash" | "zsh" | "sh") when flag = "-lc" || flag = "-c" ->
+      Some Unix_shell
+  | ("pwsh" | "powershell")
+    when String.lowercase_ascii flag = "-command" ->
+      Some Powershell
+  | "cmd" when String.lowercase_ascii flag = "/c" -> Some Cmd_shell
+  | _ -> None
+
+let parse_shell_script argv =
+  match argv with
+  | [ shell; flag; script ] ->
+      Option.map (fun kind -> (kind, script)) (classify_shell shell flag)
+  | [ shell; skip_flag; flag; script ]
+    when (classify_shell_name shell = "pwsh"
+         || classify_shell_name shell = "powershell")
+         && String.lowercase_ascii skip_flag = "-noprofile" ->
+      Option.map (fun kind -> (kind, script)) (classify_shell shell flag)
+  | _ -> None
+
+(* parse_literal_shell_word (codex-shell-command bash.rs): a word,
+   single-quoted raw string, or double-quoted string with no
+   expansions; concatenations of literal parts are literal. *)
+let parse_literal_shell_word word =
+  let len = String.length word in
+  let buf = Buffer.create len in
+  let rec go i =
+    if i >= len then Some (Buffer.contents buf)
+    else
+      match word.[i] with
+      | '\'' -> (
+          match String.index_from_opt word (i + 1) '\'' with
+          | Some j ->
+              Buffer.add_substring buf word (i + 1) (j - i - 1);
+              go (j + 1)
+          | None -> None)
+      | '"' -> (
+          let rec scan j =
+            if j >= len then None
+            else
+              match word.[j] with
+              | '"' -> Some j
+              | '$' | '`' | '\\' -> None
+              | _ -> scan (j + 1)
+          in
+          match scan (i + 1) with
+          | Some j ->
+              Buffer.add_substring buf word (i + 1) (j - i - 1);
+              go (j + 1)
+          | None -> None)
+      | '$' | '`' | '~' when i = 0 -> None
+      | '$' | '`' | '*' | '?' | '[' | ']' | '{' | '}' | '(' | ')' | '<'
+      | '>' | '|' | '&' | ';' | ' ' | '\t' | '\n' | '\\' ->
+          None
+      | c ->
+          Buffer.add_char buf c;
+          go (i + 1)
+  in
+  if word = "" then None else go 0
+
+(* Split a command line into whitespace-separated words, keeping
+   quoted spans together. None on unterminated quote. *)
+let split_shell_words line =
+  let len = String.length line in
+  let rec skip_ws i =
+    if i < len && (line.[i] = ' ' || line.[i] = '\t') then skip_ws (i + 1)
+    else i
+  in
+  let rec word_end i quote =
+    if i >= len then if quote = None then Some i else None
+    else
+      match (quote, line.[i]) with
+      | Some q, c when c = q -> word_end (i + 1) None
+      | Some _, _ -> word_end (i + 1) quote
+      | None, ('\'' | '"' as q) -> word_end (i + 1) (Some q)
+      | None, (' ' | '\t') -> Some i
+      | None, _ -> word_end (i + 1) None
+  in
+  let rec go i acc =
+    let i = skip_ws i in
+    if i >= len then Some (List.rev acc)
+    else
+      match word_end i None with
+      | Some j -> go j (String.sub line i (j - i) :: acc)
+      | None -> None
+  in
+  go 0 []
+
+(* Heredoc redirect token: <<[-]['"]DELIM['"] *)
+let heredoc_delim_of_token token =
+  let len = String.length token in
+  if len < 3 || token.[0] <> '<' || token.[1] <> '<' then None
+  else
+    let i = ref 2 in
+    if !i < len && token.[!i] = '-' then incr i;
+    let quote =
+      if !i < len && (token.[!i] = '\'' || token.[!i] = '"') then begin
+        let q = token.[!i] in
+        incr i;
+        Some q
+      end
+      else None
+    in
+    let start = !i in
+    while
+      !i < len
+      &&
+      let c = token.[!i] in
+      (c >= 'A' && c <= 'Z')
+      || (c >= 'a' && c <= 'z')
+      || (c >= '0' && c <= '9')
+      || c = '_'
+    do
+      incr i
+    done;
+    if !i = start then None
+    else
+      let delim = String.sub token start (!i - start) in
+      match quote with
+      | Some q ->
+          if !i = len - 1 && token.[!i] = q then Some delim else None
+      | None -> if !i = len then Some delim else None
+
+let trim_end_newlines s =
+  let rec go i = if i > 0 && s.[i - 1] = '\n' then go (i - 1) else i in
   String.sub s 0 (go (String.length s))
 
-let extract_heredoc_body script =
+(* extract_apply_patch_from_shell: anchored shape only. *)
+let extract_apply_patch_from_shell shell script =
   let lines = String.split_on_char '\n' script in
-  let contains_apply_patch line =
-    List.exists
-      (fun cmd ->
-        let rec find i =
-          i + String.length cmd <= String.length line
-          && (String.sub line i (String.length cmd) = cmd || find (i + 1))
-        in
-        find 0)
-      apply_patch_commands
+  match lines with
+  | [] -> Error Command_did_not_start_with_apply_patch
+  | first_line :: rest -> (
+      (* environment assignments before the command (LANG=C apply_patch,
+         CDPATH=nested cd ...) match the anchored shape upstream and
+         are then rejected as unsupported, never NotApplyPatch *)
+      let words = split_shell_words (trim first_line) in
+      match words with
+      | None -> Error Command_did_not_start_with_apply_patch
+      | Some words -> (
+          let is_assignment word =
+            match String.index_opt word '=' with
+            | Some i when i > 0 ->
+                let name = String.sub word 0 i in
+                String.for_all
+                  (fun c ->
+                    (c >= 'A' && c <= 'Z')
+                    || (c >= 'a' && c <= 'z')
+                    || (c >= '0' && c <= '9')
+                    || c = '_')
+                  name
+            | _ -> false
+          in
+          let assignments, words =
+            let rec take acc = function
+              | w :: tl when is_assignment w -> take (w :: acc) tl
+              | tl -> (List.rev acc, tl)
+            in
+            take [] words
+          in
+          (* shape: [cd <path> &&] apply_patch <<DELIM  (exactly) *)
+          let shape =
+            match words with
+            | [ cmd; redirect ] when List.mem cmd apply_patch_commands ->
+                Some (None, redirect)
+            | [ "cd"; path; "&&"; cmd; redirect ]
+              when List.mem cmd apply_patch_commands ->
+                Some (Some path, redirect)
+            | _ -> None
+          in
+          match shape with
+          | None -> Error Command_did_not_start_with_apply_patch
+          | Some (cd_word, redirect) -> (
+              match heredoc_delim_of_token redirect with
+              | None -> Error Command_did_not_start_with_apply_patch
+              | Some delim -> (
+                  let rec collect acc = function
+                    | [] -> None
+                    | line :: tl ->
+                        if trim line = delim then
+                          if List.for_all (fun l -> trim l = "") tl then
+                            Some (String.concat "\n" (List.rev acc))
+                          else None
+                        else collect (line :: acc) tl
+                  in
+                  match collect [] rest with
+                  | None -> Error Command_did_not_start_with_apply_patch
+                  | Some body ->
+                      if assignments <> [] then
+                        Error Unsupported_invocation
+                      else
+                        let cd_path =
+                          match cd_word with
+                          | None -> Ok None
+                          | Some word -> (
+                              let parsed =
+                                match shell with
+                                | Unix_shell -> parse_literal_shell_word word
+                                | Powershell | Cmd_shell ->
+                                    (* Windows paths keep backslashes *)
+                                    if
+                                      String.length word >= 2
+                                      && word.[0] = '"'
+                                      && word.[String.length word - 1] = '"'
+                                    then
+                                      let inner =
+                                        String.sub word 1
+                                          (String.length word - 2)
+                                      in
+                                      if
+                                        String.exists
+                                          (fun c ->
+                                            List.mem c
+                                              [ '"'; '$'; '`'; '%'; '!'; '*'; '?'; '['; ']' ])
+                                          inner
+                                      then None
+                                      else Some inner
+                                    else if
+                                      String.for_all
+                                        (fun c ->
+                                          (c >= 'A' && c <= 'Z')
+                                          || (c >= 'a' && c <= 'z')
+                                          || (c >= '0' && c <= '9')
+                                          || String.contains "/\\._-:@+" c)
+                                        word
+                                    then Some word
+                                    else parse_literal_shell_word word
+                              in
+                              match parsed with
+                              | Some dir
+                                when dir <> "" && dir.[0] <> '-'
+                                     && not
+                                          (String.exists
+                                             (fun c ->
+                                               c = '\t' || c = '\n' || c = '\r')
+                                             dir) ->
+                                  Ok (Some dir)
+                              | _ -> Error Unsupported_invocation)
+                        in
+                        (match cd_path with
+                         | Error e -> Error e
+                         | Ok workdir ->
+                             Ok (trim_end_newlines body, workdir))))))
+
+(* Compatibility helper: heredoc body of an anchored invocation. *)
+let extract_heredoc_body script =
+  match extract_apply_patch_from_shell Unix_shell script with
+  | Ok (body, _) -> Some body
+  | Error _ -> None
+
+let maybe_parse_apply_patch argv =
+  let body_and_workdir =
+    match argv with
+    | [ body ] when Result.is_ok (parse_patch body) ->
+        `Implicit
+    | [ cmd; body ] when List.mem cmd apply_patch_commands ->
+        `Body (body, None)
+    | _ -> (
+        match parse_shell_script argv with
+        | None -> `Not
+        | Some (shell, script) ->
+            if Result.is_ok (parse_patch script) then `Implicit
+            else
+              match extract_apply_patch_from_shell shell script with
+              | Ok (body, workdir) -> `Body (body, workdir)
+              | Error Command_did_not_start_with_apply_patch -> `Not
+              | Error Unsupported_invocation ->
+                  `Patch_error
+                    (Invalid_patch "Unsupported apply_patch invocation.")
+              | Error e -> `Shell_error e)
   in
-  let heredoc_delim line =
-    let rec find i =
-      if i + 1 >= String.length line then None
-      else if line.[i] = '<' && line.[i + 1] = '<' then
-        let j = ref (i + 2) in
-        if !j < String.length line && line.[!j] = '-' then incr j;
-        while
-          !j < String.length line && (line.[!j] = ' ' || line.[!j] = '\t')
-        do
-          incr j
-        done;
-        let quote =
-          if
-            !j < String.length line
-            && (line.[!j] = '\'' || line.[!j] = '"')
-          then begin
-            let q = line.[!j] in
-            incr j;
-            Some q
-          end
-          else None
-        in
-        let start = !j in
-        while
-          !j < String.length line
-          &&
-          let c = line.[!j] in
-          (c >= 'A' && c <= 'Z')
-          || (c >= 'a' && c <= 'z')
-          || (c >= '0' && c <= '9')
-          || c = '_'
-        do
-          incr j
-        done;
-        if !j = start then None
-        else
-          let delim = String.sub line start (!j - start) in
-          (match quote with
-           | Some q when !j < String.length line && line.[!j] = q ->
-               Some delim
-           | Some _ -> None
-           | None -> Some delim)
-      else find (i + 1)
-    in
-    find 0
+  match body_and_workdir with
+  | `Implicit -> Implicit_patch_invocation
+  | `Not -> Not_apply_patch
+  | `Patch_error e -> Patch_parse_error e
+  | `Shell_error e -> Shell_parse_error e
+  | `Body (body, workdir) -> (
+      match parse_patch body with
+      | Ok args -> Body { args; workdir }
+      | Error e -> Patch_parse_error e)
+
+(* checked_patch_cwd / checked_directory / checked_parent:
+   canonicalize, require a searchable directory, reject ambiguous
+   .. through symlinks. *)
+let canonicalize path =
+  try Ok (Unix.realpath path)
+  with e -> Error e
+
+let checked_directory path =
+  let path = if path = "" then "." else path in
+  let context = Printf.sprintf "Cannot change directory to %s" path in
+  match canonicalize path with
+  | Error e -> Error (Io_error { context; message = io_error_string e })
+  | Ok resolved ->
+      (* looking up a child checks directory + search permission *)
+      let child = Filename.concat resolved ".codex-cd-check" in
+      let child_ok =
+        try
+          ignore (Unix.lstat child);
+          true
+        with
+        | Unix.Unix_error (Unix.ENOENT, _, _) -> true
+        | e ->
+            ignore e;
+            false
+      in
+      if child_ok && is_directory resolved then Ok (path, resolved)
+      else
+        Error
+          (Io_error
+             {
+               context;
+               message =
+                 (if is_directory resolved then
+                    "Permission denied (os error 13)"
+                  else "Not a directory (os error 20)");
+             })
+
+let checked_parent dir physical =
+  let parent = Filename.dirname dir in
+  let physical_parent = Filename.dirname physical in
+  if dir <> physical then
+    match canonicalize parent with
+    | Ok resolved when resolved <> physical_parent ->
+        Error
+          (Parse_error
+             (Invalid_patch
+                (Printf.sprintf
+                   "Ambiguous parent of %s. Retry with an absolute path." dir)))
+    | _ -> Ok (parent, physical_parent)
+  else Ok (parent, physical_parent)
+
+(* directories a lexical join would erase at each .. step *)
+let parent_steps cwd path =
+  let parts = String.split_on_char '/' path in
+  let rec go prefix acc = function
+    | [] -> List.rev acc
+    | ".." :: rest -> go (prefix ^ "../") (resolve_path cwd prefix :: acc) rest
+    | part :: rest -> go (prefix ^ part ^ "/") acc rest
   in
-  let rec scan = function
-    | [] -> None
-    | line :: rest ->
-        if contains_apply_patch line then
-          match heredoc_delim line with
-          | Some delim ->
-              let rec collect acc = function
-                | [] -> None
-                | l :: ls ->
-                    if trim l = delim then
-                      Some (String.concat "\n" (List.rev acc))
-                    else collect (l :: acc) ls
+  go "" [] parts
+
+let checked_patch_cwd cwd workdir =
+  match checked_directory cwd with
+  | Error e -> Error e
+  | Ok (start, physical_start) -> (
+      match workdir with
+      | None -> Ok (start, physical_start)
+      | Some cd ->
+          let rec check_steps = function
+            | [] -> checked_directory (resolve_path cwd cd)
+            | dir :: rest -> (
+                match checked_directory dir with
+                | Error e -> Error e
+                | Ok (dir, physical) -> (
+                    match checked_parent dir physical with
+                    | Error e -> Error e
+                    | Ok _ -> check_steps rest))
+          in
+          check_steps (parent_steps cwd cd))
+
+let check_patch_parents (args : apply_patch_args) cwd physical_cwd =
+  if cwd = physical_cwd then Ok ()
+  else begin
+    let parents = ref [] in
+    List.iter
+      (fun hunk ->
+        let source, destination =
+          match hunk with
+          | Add_file { path; _ } | Delete_file { path } -> (path, None)
+          | Update_file { path; move_path; _ } -> (path, move_path)
+        in
+        List.iter
+          (fun path ->
+            let contains_dotdot =
+              let rec find i =
+                i + 1 < String.length path
+                && (String.sub path i 2 = ".." || find (i + 1))
               in
-              collect [] rest
-          | None -> scan rest
-        else scan rest
-  in
-  match scan lines with
-  | Some body -> Some (trim_end_newlines body)
-  | None -> None
+              find 0
+            in
+            if
+              contains_dotdot
+              && resolve_path cwd path <> resolve_path physical_cwd path
+            then parents := parent_steps cwd path @ !parents)
+          (source :: Option.to_list destination))
+      args.hunks;
+    let rec walk dir physical =
+      if dir <> physical && List.mem dir !parents then
+        match checked_parent dir physical with
+        | Error e -> Error e
+        | Ok (parent, physical_parent) -> walk parent physical_parent
+      else Ok ()
+    in
+    walk cwd physical_cwd
+  end
+
+let maybe_parse_apply_patch_verified argv cwd =
+  match maybe_parse_apply_patch argv with
+  | Body { args; workdir } -> (
+      match checked_patch_cwd cwd workdir with
+      | Error e -> Verified_correctness_error e
+      | Ok (effective_cwd, physical_cwd) -> (
+          (* effective cwd for resolution is the joined path;
+             checked_patch_cwd returns it as [start] *)
+          let effective_cwd =
+            match workdir with
+            | Some cd -> resolve_path cwd cd
+            | None -> effective_cwd
+          in
+          match check_patch_parents args effective_cwd physical_cwd with
+          | Error e -> Verified_correctness_error e
+          | Ok () -> (
+              match verify_apply_patch_args args effective_cwd with
+              | Ok action -> Verified_body action
+              | Error e -> Verified_correctness_error e)))
+  | Implicit_patch_invocation ->
+      Verified_correctness_error Implicit_invocation
+  | Shell_parse_error e -> Verified_shell_parse_error e
+  | Patch_parse_error e -> Verified_correctness_error (Parse_error e)
+  | Not_apply_patch -> Verified_not_apply_patch

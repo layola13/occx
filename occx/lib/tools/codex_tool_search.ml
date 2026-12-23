@@ -360,3 +360,119 @@ let run_tool_search ?(select = fun entry -> Some (entry_to_loadable_spec entry))
       Ok
         (Spec.coalesce_loadable_tool_specs
            (take limit [] (search_entries index query)))
+
+(* ---- handler (handlers/tool_search.rs) ---- *)
+
+let tool_search_unsupported_payload_message =
+  "tool_search handler received unsupported payload"
+
+(* ToolSearchHandler: search infos + lazily built index. The
+   registry rebuilds the handler when deferred sources change
+   (ToolSearchHandlerCache); here [entries] are captured at
+   construction and the index builds on first search. *)
+type handler = {
+  entries : search_entry list;
+  mutable index : index option;
+}
+
+let create_handler entries = { entries; index = None }
+
+let handler_index handler =
+  match handler.index with
+  | Some index -> index
+  | None ->
+      let index = build_index handler.entries in
+      handler.index <- Some index;
+      index
+
+let handler_search_entries handler query =
+  if handler.entries = [] then []
+  else search_entries (handler_index handler) query
+
+(* search(): ranked, select-filtered (rejections do not consume
+   the limit), coalesced loadable specs *)
+let handler_search ?select handler query limit =
+  run_tool_search ?select (handler_index handler) { query; limit = Some limit }
+
+(* Code-mode nested search result: {name, description} with the
+   code-mode name (mcp__ns__tool) and namespace guidance folded
+   into the description for namespace tools. *)
+type code_mode_search_result = { name : string; description : string }
+
+let code_mode_name_of_tool_name (tool_name : Spec.tool_name) =
+  match tool_name.Spec.namespace with
+  | Some namespace -> namespace ^ "__" ^ tool_name.Spec.name
+  | None -> tool_name.Spec.name
+
+let handler_search_code_mode handler query limit =
+  let results = ref [] in
+  let rec go = function
+    | [] -> List.rev !results
+    | entry :: rest ->
+        if List.length !results >= limit then List.rev !results
+        else begin
+          (match entry.spec with
+           | Spec.Function tool ->
+               results :=
+                 {
+                   name = tool.Spec.name;
+                   description = tool.Spec.description;
+                 }
+                 :: !results
+           | Spec.Freeform tool ->
+               results :=
+                 {
+                   name = tool.Spec.name;
+                   description = tool.Spec.description;
+                 }
+                 :: !results
+           | Spec.Namespace namespace ->
+               List.iter
+                 (fun ns_tool ->
+                   if List.length !results < limit then
+                     let name, description =
+                       match ns_tool with
+                       | Spec.Namespace_function tool ->
+                           (tool.Spec.name, tool.Spec.description)
+                       | Spec.Namespace_custom tool ->
+                           (tool.Spec.name, tool.Spec.description)
+                     in
+                     let description =
+                       if String.trim namespace.Spec.description = "" then
+                         description
+                       else
+                         description ^ "\n\n"
+                         ^ String.trim namespace.Spec.description
+                     in
+                     results :=
+                       {
+                         name =
+                           code_mode_name_of_tool_name
+                             (Spec.namespaced namespace.Spec.name name);
+                         description;
+                       }
+                       :: !results)
+                 namespace.Spec.tools
+           | Spec.Tool_search _ | Spec.Web_search _ -> ());
+          go rest
+        end
+  in
+  go (handler_search_entries handler query)
+
+let code_mode_search_result_to_json result =
+  Json.Object
+    [
+      ("name", Json.String result.name);
+      ("description", Json.String result.description);
+    ]
+
+(* handle_call validation shared by direct and nested calls *)
+let validate_tool_search_args args =
+  let query = String.trim args.query in
+  if query = "" then Error "query must not be empty"
+  else
+    let limit =
+      match args.limit with Some l -> l | None -> tool_search_default_limit
+    in
+    if limit = 0 then Error "limit must be greater than zero"
+    else Ok (query, limit)
