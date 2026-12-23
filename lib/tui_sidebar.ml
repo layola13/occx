@@ -1273,7 +1273,13 @@ let layout_width_of_json = function
                    mod 65536)
                   (i + 1)
             in
-            if String.length raw > 20 then None
+            (* serde_json reads an integer past u64::MAX as f64,
+               so as_u64 is None there, not a wrapped width *)
+            if
+              String.length raw > 20
+              || (String.length raw = 20
+                 && raw > "18446744073709551615")
+            then None
             else Some (reduce 0 0)))
   | _ -> None
 

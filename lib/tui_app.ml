@@ -11145,9 +11145,13 @@ and dispatch_command state command =
          -- cd/rename/btw and plugin equivalents, head at offset 0
          of the untrimmed expanded text, /\s/ separator). A
          non-argument slash (/new, /quit) queues as a literal
-         prompt text. *)
+         prompt text. The blank/exit-word checks read the
+         unexpanded composer text (submitInner trimmed/exitWord,
+         submit.rs trimmed/exit): a folded chip whose content is
+         "exit" queues as a prompt, and an "exit" draft carrying
+         an empty-label chip still cannot queue. *)
       let raw = Tui_input.expanded_text state.input in
-      let text = Tui_input.trim_unicode raw in
+      let text = Tui_input.trim_unicode state.input.Tui_input.text in
       if text = "" then (state, Continue)
       else if
         state.input.Tui_input.mode = Tui_input.Shell
