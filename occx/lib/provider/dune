@@ -54,7 +54,9 @@
   codex_wire_plan
   codex_live_pipeline
   codex_root_wiring
-  codex_longtail))
+  codex_longtail
+  codex_zstd_fse
+  codex_engine_accept))
 
 (executable
  (name codex_provider_selftest)

@@ -1358,3 +1358,127 @@ fail-closed until the engine speaks them), zstd sequence-
 block FSE emission, native media/platform stacks executing
 only in the helper / on their OSes, live registration and
 all online behaviour unverified per hard instruction.
+
+## Thirteenth pass (2026-12-23, engine acceptance / FSE emission)
+
+Two new modules (2,055 lines: codex_zstd_fse 843,
+codex_engine_accept 1,212) + dune registration; one-byte
+frame-descriptor fix in codex_compress (0x24 -> 0xA4: the
+old byte spelled FCS flag 0 / 1-byte content size while the
+encoder writes 4 bytes; 0xA4 is FCS flag 2 + single-segment
++ checksum, RFC 8878). No network/login/dialogue
+verification per hard instruction; only `dune build -j 2
+occx/lib/provider/` sanity (separate build dir under the
+workspace root + TMPDIR redirect: /tmp was full with
+parallel tracks, default build dir locked; build dir
+removed after). STUB markers remain 0. Reuse: sqrequest
+engine 100% via Codex_root_wiring / Codex_longtail senders
+unchanged; Codex_compress LZ77 parse, LL/ML/OF code tables,
+repeat-offset state, xxHash64; Codex_longtail dial/flight/
+ALPN/root/registration bodies executed, not re-derived.
+
+- Root record -> bin/main semantic plan
+  (codex_engine_accept section 6; bin/main itself is
+  integrator-owned and untouched): per-subcommand root need
+  (none for local-only commands -- completion/sandbox/
+  execpolicy/features/archive family must not spawn the
+  engine or read proxy config; bootstrap-only for
+  git-credential; full with named caller classes for
+  interactive/exec/review/resume/fork, app-server,
+  login/logout, mcp/plugin, remote-control, doctor, update,
+  responses-api-proxy), lifecycle step order (parse ->
+  bootstrap root -> cloud config -> discard bootstrap ->
+  load config -> derive main root -> probe capabilities ->
+  inject callers -> run -> stop admission -> drain -> close
+  host -> wipe identity -> exit), main_root_plan record the
+  integrator fills (root + inject_root senders + capability
+  state + drain deadline + generation), reload semantics
+  (equal derivation reuses, changed swaps senders and resets
+  capabilities), shutdown/exit-code mapping (128 + signal,
+  fatal 1, forced 0), and the integration checklist as data
+  for mechanical diffing against main.ml.
+- Engine capability negotiation (section 1): four
+  independently acceptable features (timeout_ms,
+  ws_proxy_head, client_identity, h2_alpn), probe line /
+  response parse (unknown names retained, duplicates
+  collapsed, unparseable = no capabilities), per-feature
+  acceptance (engine / parent-enforced / fail-closed with
+  wording), capability state per host generation (one-shot
+  children never probed; restart resets to unprobed).
+- timeout_ms acceptance execution (section 2): phase
+  machine (route/dns/tcp/proxy-tunnel/tls/request-write/
+  response-head/response-body/redirect-hop) mapped onto
+  Codex_longtail coverage, deadline armed at frame write /
+  child spawn, expiry once with phase, zero budget already
+  expired, redirect hops share the deadline except
+  connect-only which re-arms per hop, timeout error frame
+  shape + parse, wakeup scheduling vs the SSE idle clock.
+  Parent enforcement stays armed until an engine timeout
+  error is actually observed.
+- --ws proxy+head acceptance (section 3): dial executor
+  over injected primitives in ws_dial_sequence order, first
+  failure named by step, never a silent direct dial, 407
+  CONNECT retried exactly once with proxy auth, head
+  decision order cookie-storage -> accept validation ->
+  routing affinity on accepted and rejected upgrades,
+  init-extension validation with redacted proxy errors.
+- Client-identity acceptance (section 4): material crosses
+  once on stdin, never argv/env; https_only refusal before
+  capability; flight executor (empty Certificate vs chain +
+  CertificateVerify) with zeroize on every exit.
+- h2 ALPN acceptance (section 5): offer only when engine
+  accepts, unexpected ALPN named, h1 fallback only
+  pre-preface / non-prior-knowledge, multiplex admission
+  (draining / stream limit / window gates, odd stream ids).
+- zstd sequence-block FSE emission (codex_zstd_fse):
+  normalized-count table descriptions (threshold-halving
+  count code, zero-run repeat flags, trailing zeros
+  omitted), frequency normalization (positive counts,
+  largest remainder), predefined LL/ML/OF distributions,
+  FSE table construction (low-probability tail, step
+  spread, rank nbBits/base) and inverse encoder walk,
+  per-kind mode choice (RLE / predefined / described by
+  cost incl. description bytes), descriptions in LL/OF/ML
+  order, interleaved reverse bitstream (init LL/OF/ML;
+  per sequence extra OF/ML/LL; updates LL/ML/OF except
+  after last), raw literals headers (size formats 0/1/3),
+  sequence-count encoding (1/2/3-byte forms), compressed
+  block assembly with per-block raw/RLE/sequence choice by
+  emitted size and repeat offsets carried across blocks
+  (fallback leaves them untouched). Activation is opt-in
+  (zstd_compress_sequences): the live zstd_compress path
+  keeps raw/RLE until differential testing against a
+  reference decoder resumes, which the hard instruction
+  forbids this round.
+- Native media/platform live effects (section 7): effect
+  interpreter over injected primitives (LIFO cleanup on
+  every exit, failed acquire releases earlier acquires,
+  cancellation checked between effects, per-effect budget
+  observed between effects), media session effect list with
+  exchange budgets (lock -> helper -> hello/runtime/claim/
+  offer/answer/devices/controls, close as cleanup),
+  platform primitive dispatch (Unavailable off-platform
+  drives env fallback).
+- Live registration scheduler (section 8): coalescing of
+  concurrent selectors onto one in-flight attempt,
+  proactive refresh five minutes before expiry, denied
+  pinned to credential generation, transient backoff
+  1s..60s capped, Changed clears backoff, ready resets
+  attempts; the POST itself remains Codex_longtail's
+  executor.
+
+Remaining long tail: integrator adoption of main_root_plan
+in bin/main (plan + checklist supplied; root files
+integrator-owned), sqrequest engine speaking the four
+capabilities (acceptance layer fails closed / enforces
+parent-side until then), zstd sequence emission activation
++ Huffman literals after differential testing resumes,
+native media/platform stacks executing only in the helper /
+on their OSes, live registration and all online behaviour
+unverified per hard instruction. Flags for other tracks
+(not changed here): protocol codex_zstd_entropy
+sequences_parse_header count decoding appears off by the
+0x7F00 partition (2-byte form should decode
+((b0-128)<<8)+b1, 3-byte form 0x7F00 + LE16); zstd content
+checksum low-32-bits vs (XXH64 >> 11) needs the same
+differential check before activation.

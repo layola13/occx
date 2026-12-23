@@ -408,7 +408,9 @@ let zstd_compress input =
   let len = String.length input in
   let buf = Buffer.create (len + 32) in
   Buffer.add_string buf "\x28\xb5\x2f\xfd";
-  Buffer.add_char buf '\x24';
+  (* Frame descriptor: FCS flag 2 (4-byte content size) in
+     bits 7-6, single-segment bit 5, checksum bit 2. *)
+  Buffer.add_char buf '\xa4';
   let fcs = Int64.of_int len in
   for i = 0 to 3 do
     Buffer.add_char buf
