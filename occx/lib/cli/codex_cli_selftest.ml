@@ -395,7 +395,7 @@ let () =
   check "doctor summary line"
     (contains (Doctor.summary_line ~ascii:true report) "degraded");
   check "doctor json"
-    (contains (Doctor.report_to_json report) "\"schemaVersion\":1");
+    (contains (Doctor.report_to_json report) "\"schemaVersion\": 1");
   check "doctor human"
     (contains
        (Doctor.render_human_report ~ascii:true ~show_details:false report)

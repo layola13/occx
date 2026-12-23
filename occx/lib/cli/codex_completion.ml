@@ -26,10 +26,23 @@
    Remaining byte differences vs the oracle are version skew (the
    oracle predates source baseline 52baeae: apply/cloud/stdio-to-uds
    vs git-credential/migrate-nfs-db, -c/--enable/--disable wording,
-   newer flags) plus clap's internal argument ordering, which the
-   spec tables do not record; both are registered in
+   newer flags); both are registered in
    occx/conformance/oracle_known_diffs.txt (completion cases).  The spec
    is never rolled back to the older binary (CONTRACT.md section 7).
+
+   Argument ordering (clap_complete semantics, modelled in [expand]):
+   a command's effective args are its own args in spec declaration
+   order (which mirrors the upstream derive flatten order), followed
+   by inherited global args propagated top-down -- nearer ancestors
+   before the root -- deduplicated by id keeping the first (own args
+   shadow inherited ones), then the synthetic --help and, when the
+   command carries a version flag, --version.  Bash emits shorts
+   before longs, then positionals, then subcommands, with sorted
+   transitions; zsh emits options, positional specs, then the
+   subcommand state; fish/elvish/powershell emit options (long and
+   each visible alias) then subcommand entries, duplicating alias
+   subtrees.  Byte identity against the older oracle remains
+   version-skew registered, never rolled back.
 
    Reuse note (ococ): generation-from-tables follows the static-script
    mechanism of ococ lib/completions.ml; the generator shapes and
@@ -129,15 +142,27 @@ let help_node path (cmd : command) =
     is_help = true;
   }
 
+(* clap arg ordering: own declaration order, then inherited globals
+   (nearer ancestor first), dedup by id keeping first, then --help,
+   then --version. *)
+let clap_effective_args ~own ~inherited ~version_flag =
+  dedup_args (own @ inherited)
+  @ [ help_arg ]
+  @ if version_flag then [ version_arg ] else []
+
+let clap_child_inherited ~own_globals ~inherited =
+  dedup_args (own_globals @ inherited)
+
 let expand root =
   let rec go path inherited (cmd : command) =
     let own_globals = List.filter (fun (a : arg) -> a.global_) cmd.args in
     let effective =
-      dedup_args (cmd.args @ inherited)
-      @ [ help_arg ]
-      @ if cmd.version_flag then [ version_arg ] else []
+      clap_effective_args ~own:cmd.args ~inherited
+        ~version_flag:cmd.version_flag
     in
-    let child_inherited = dedup_args (own_globals @ inherited) in
+    let child_inherited =
+      clap_child_inherited ~own_globals ~inherited
+    in
     let subs =
       List.map
         (fun sub -> go (path @ [ sub.name ]) child_inherited sub)
@@ -720,46 +745,54 @@ let generate_fish root =
       let cond = fish_condition path node in
       List.iter
         (fun (a : arg) ->
-          let desc = arg_desc a in
-          let line = Buffer.create 256 in
-          Buffer.add_string line
-            (Printf.sprintf "complete -c codex -n \"%s\"" cond);
-          (match a.short with
-          | Some c -> Buffer.add_string line (Printf.sprintf " -s %c" c)
-          | None -> ());
-          (match a.long with
-          | Some l -> Buffer.add_string line (Printf.sprintf " -l %s" l)
-          | None -> ());
-          if desc <> "" then
-            Buffer.add_string line
-              (Printf.sprintf " -d '%s'" (fish_escape desc));
-          if takes_value a then (
-            Buffer.add_string line " -r";
-            match a.possible_values with
-            | _ :: _ ->
-                Buffer.add_string line " -f -a \"";
+          (* clap_complete fish: the long and each visible alias get
+             their own complete line; the short rides the first. *)
+          let longs = Option.to_list a.long @ a.visible_aliases in
+          let longs = if longs = [] then [ None ] else List.map (fun l -> Some l) longs in
+          List.iteri
+            (fun idx long ->
+              let desc = arg_desc a in
+              let line = Buffer.create 256 in
+              Buffer.add_string line
+                (Printf.sprintf "complete -c codex -n \"%s\"" cond);
+              (match a.short with
+              | Some c when idx = 0 ->
+                  Buffer.add_string line (Printf.sprintf " -s %c" c)
+              | _ -> ());
+              (match long with
+              | Some l -> Buffer.add_string line (Printf.sprintf " -l %s" l)
+              | None -> ());
+              if desc <> "" then
                 Buffer.add_string line
-                  (String.concat "\n"
-                     (List.map
-                        (fun v ->
-                          v ^ "\\t'"
-                          ^ fish_escape
-                              (Option.value
-                                 (List.assoc_opt v a.possible_value_help)
-                                 ~default:"")
-                          ^ "'")
-                        a.possible_values));
-                Buffer.add_char line '"'
-            | [] -> (
-                match hint_of_arg a with
-                | Hint_dir_path ->
+                  (Printf.sprintf " -d '%s'" (fish_escape desc));
+              if takes_value a then (
+                Buffer.add_string line " -r";
+                match a.possible_values with
+                | _ :: _ ->
+                    Buffer.add_string line " -f -a \"";
                     Buffer.add_string line
-                      " -f -a \"(__fish_complete_directories)\""
-                | Hint_any_path | Hint_file_path ->
-                    Buffer.add_string line " -F"
-                | Hint_other | Hint_unknown -> ()));
-          Buffer.add_char line '\n';
-          add (Buffer.contents line))
+                      (String.concat "\n"
+                         (List.map
+                            (fun v ->
+                              v ^ "\\t'"
+                              ^ fish_escape
+                                  (Option.value
+                                     (List.assoc_opt v a.possible_value_help)
+                                     ~default:"")
+                              ^ "'")
+                            a.possible_values));
+                    Buffer.add_char line '"'
+                | [] -> (
+                    match hint_of_arg a with
+                    | Hint_dir_path ->
+                        Buffer.add_string line
+                          " -f -a \"(__fish_complete_directories)\""
+                    | Hint_any_path | Hint_file_path ->
+                        Buffer.add_string line " -F"
+                    | Hint_other | Hint_unknown -> ()));
+              Buffer.add_char line '\n';
+              add (Buffer.contents line))
+            longs)
         node.args;
       List.iter
         (fun (name, sub) ->

@@ -1468,7 +1468,8 @@ let debug_sandbox_type_of_os = function
 type managed_requirements_mode = Managed_requirements_on | Managed_requirements_off
 
 let cli_overrides_use_legacy_sandbox_mode keys =
-  List.exists (fun k -> k = "sandbox_mode" || k = "sandbox_workspace_write") keys
+  (* upstream checks only the sandbox_mode override key *)
+  List.exists (fun k -> k = "sandbox_mode") keys
 
 (* ---- mcp_login.rs ---- *)
 
@@ -1486,11 +1487,17 @@ let queue_message_queued_message ~thread_id =
   Printf.sprintf "Queued message for thread %s." thread_id
 
 let migrate_rollouts_summary ~scanned ~eligible ~migrated ~failed =
-  Printf.sprintf "Scanned %d rollouts: %d eligible, %d migrated, %d failed."
-    scanned eligible migrated failed
+  (* superseded by migrate_human_report in the precision layer *)
+  ignore migrated;
+  Printf.sprintf
+    "Scanned %d rollouts: %d eligible, 0 already paginated, 0 skipped (0 \
+     empty, 0 busy), %d failed."
+    scanned eligible failed
 
 let migrate_nfs_db_summary ~source ~destination =
-  Printf.sprintf "Migrated state database from %s to %s." source destination
+  (* superseded by migrate_nfs_db_outcome_lines in the precision layer *)
+  ignore destination;
+  "Migrated database: " ^ source
 
 (* ---- cli/src/bin/logs_client.rs (codex-state-logs) ---- *)
 
@@ -1582,21 +1589,26 @@ type log_row = {
   log_message : string;
 }
 
-(* format_row plain form (ANSI colours upstream by level). *)
+(* format_row plain form: level padded to width 5 in original case,
+   non-compact timestamp RFC3339 millis (coloured form below). *)
 let format_log_row ~compact row =
-  let tm = Unix.gmtime (float_of_int row.log_ts) in
   let timestamp =
-    if compact then
-      Printf.sprintf "%02d:%02d:%02d" tm.Unix.tm_hour tm.Unix.tm_min
-        tm.Unix.tm_sec
+    if row.log_ts < 0 then
+      Printf.sprintf "%d.%09dZ" row.log_ts row.log_ts_nanos
     else
-      Printf.sprintf "%04d-%02d-%02dT%02d:%02d:%02d.%09dZ"
-        (tm.Unix.tm_year + 1900) (tm.Unix.tm_mon + 1) tm.Unix.tm_mday
-        tm.Unix.tm_hour tm.Unix.tm_min tm.Unix.tm_sec row.log_ts_nanos
+      let tm = Unix.gmtime (float_of_int row.log_ts) in
+      if compact then
+        Printf.sprintf "%02d:%02d:%02d" tm.Unix.tm_hour tm.Unix.tm_min
+          tm.Unix.tm_sec
+      else
+        Printf.sprintf "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ"
+          (tm.Unix.tm_year + 1900) (tm.Unix.tm_mon + 1) tm.Unix.tm_mday
+          tm.Unix.tm_hour tm.Unix.tm_min tm.Unix.tm_sec
+          (row.log_ts_nanos / 1_000_000)
   in
   let level =
-    let upper = String.uppercase_ascii row.log_level in
-    upper ^ String.make (max 0 (5 - String.length upper)) ' '
+    row.log_level
+    ^ String.make (max 0 (5 - String.length row.log_level)) ' '
   in
   if compact then
     Printf.sprintf "%s %s %s" timestamp level row.log_message
@@ -1608,3 +1620,723 @@ let format_log_row ~compact row =
 let logs_fetch_backfill_error e = "failed to fetch backfill logs: " ^ e
 let logs_fetch_new_error e = "failed to fetch new logs: " ^ e
 let logs_fetch_max_id_error e = "failed to fetch max log id: " ^ e
+
+(* ================================================================= *)
+(* Precision layer: debug_sandbox / migrate / queue / logs / nfs /   *)
+(* state_db_recovery decision logic after injection points.          *)
+(* Upstream: codex-rs/cli/src/{debug_sandbox.rs,debug_sandbox/       *)
+(* cloud_config.rs,migrate_rollouts.rs,migrate_nfs_db.rs,             *)
+(* queue_cmd.rs,state_db_recovery.rs,bin/logs_client.rs} @ 52baeae.  *)
+(* Bodies owned by other tracks (sandbox execution, rollout store,   *)
+(* SQLite, cloud bootstrap, app-server transport) stay injected.     *)
+(* ================================================================= *)
+
+(* ---- debug_sandbox.rs ---- *)
+
+let managed_requirements_mode ~has_permissions_profile
+    ~include_managed_config =
+  (* ManagedRequirementsMode::from_cli *)
+  if has_permissions_profile && not include_managed_config then
+    Managed_requirements_off
+  else Managed_requirements_on
+
+let sandbox_type_error ~os = function
+  | Seatbelt ->
+      if os = "macos" then Ok ()
+      else Error "Seatbelt sandbox is only available on macOS"
+  | Windows_sandbox ->
+      if os = "windows" then Ok ()
+      else Error "Windows sandbox is only available on Windows"
+  | Linux_sandbox -> Ok ()
+
+let sandbox_state_parse_error err =
+  "invalid --sandbox-state-json value: " ^ err
+
+let sandbox_state_cwd_error = "sandbox state cwd is not native to this host"
+
+let debug_sandbox_includes_managed_requirements ~has_sandbox_state
+    ~loader_ignores_managed_requirements ~managed_mode =
+  (not has_sandbox_state)
+  && (not loader_ignores_managed_requirements)
+  && managed_mode = Managed_requirements_on
+
+(* Permission profile kinds as classified by the protocol/config
+   track: Disabled | External | Managed. *)
+type debug_permission_profile_kind =
+  | Profile_disabled
+  | Profile_external
+  | Profile_managed
+
+let debug_sandbox_state_profile_kind = function
+  (* external state profiles become locally enforceable read-only *)
+  | Profile_external -> Profile_managed
+  | kind -> kind
+
+let debug_sandbox_apply_state_options ~profile_kind
+    ~additional_readable_roots ~disable_network =
+  if profile_kind = Profile_disabled && disable_network then
+    Error
+      "--sandbox-state-disable-network cannot be applied to a disabled \
+       permission profile"
+  else
+    Ok
+      ( profile_kind,
+        additional_readable_roots,
+        disable_network && profile_kind <> Profile_disabled )
+
+type debug_sandbox_backend =
+  | Backend_none
+  | Backend_macos_seatbelt
+  | Backend_linux_seccomp
+  | Backend_windows_mxc
+  | Backend_windows_session
+
+let debug_sandbox_backend ~profile_kind ~enforcement_external ~os
+    ~windows_mxc_selected ~transparent_tcp ~managed_network_proxy =
+  if transparent_tcp && os <> "linux" then
+    Error "--transparent-tcp requires a managed Linux sandbox"
+  else if transparent_tcp && not managed_network_proxy then
+    Error "--transparent-tcp requires a managed network proxy"
+  else if profile_kind = Profile_disabled || enforcement_external then
+    if transparent_tcp then
+      Error "--transparent-tcp requires a managed Linux sandbox"
+    else Ok Backend_none
+  else
+    match os with
+    | "macos" -> Ok Backend_macos_seatbelt
+    | "linux" -> Ok Backend_linux_seccomp
+    | "windows" ->
+        Ok (if windows_mxc_selected then Backend_windows_mxc else Backend_windows_session)
+    | _ -> Ok Backend_none
+
+(* Linux credential-file rules (debug_sandbox.rs): duplicate paths,
+   managed-config requirement, bubblewrap + explicit managed proxy. *)
+let debug_sandbox_credential_rules_check ~paths ~managed_mode
+    ~has_permissions_profile ~bubblewrap_available ~managed_network_proxy =
+  let rec dup = function
+    | [] -> false
+    | p :: rest -> List.mem p rest || dup rest
+  in
+  if paths = [] then Ok ()
+  else if dup paths then
+    Error "conflicting credential rules for the same file"
+  else if has_permissions_profile && managed_mode = Managed_requirements_off
+  then
+    Error
+      "use --include-managed-config with --permission-profile to check \
+       credential file policy"
+  else if not bubblewrap_available then
+    Error
+      "credential files require bubblewrap with an explicit managed \
+       network proxy"
+  else if not managed_network_proxy then
+    Error "credential files require a managed network proxy"
+  else Ok ()
+
+let debug_sandbox_spawn_plan ~command ~network_disabled ~piped =
+  if command = [] then Error "sandbox command must not be empty"
+  else
+    Ok
+      ( command,
+        (if network_disabled then [ ("CODEX_SANDBOX_NETWORK_DISABLED", "1") ]
+         else []),
+        piped (* stdin/stdout/stderr piped; kill-on-drop *) )
+
+(* macOS seatbelt denial report (debug_sandbox.rs print_denials). *)
+let sandbox_denials_report denials =
+  "\n=== Sandbox denials ===\n"
+  ^ (match denials with
+    | [] -> "None found.\n"
+    | _ ->
+        String.concat ""
+          (List.map
+             (fun (name, capability) ->
+               Printf.sprintf "(%s) %s\n" name capability)
+             denials))
+
+(* parse_message (debug_sandbox/seatbelt.rs):
+   Sandbox: processname(1234) deny(1) capability-name args... *)
+let parse_sandbox_denial_message msg =
+  let prefix = "Sandbox:" in
+  let n = String.length msg in
+  if n < String.length prefix || String.sub msg 0 (String.length prefix) <> prefix
+  then None
+  else
+    let rest = String.trim (String.sub msg (String.length prefix) (n - String.length prefix)) in
+    match String.index_opt rest '(' with
+    | None -> None
+    | Some open_paren -> (
+        match String.index_from_opt rest open_paren ')' with
+        | None -> None
+        | Some close_paren ->
+            let name = String.trim (String.sub rest 0 open_paren) in
+            let pid_s =
+              String.sub rest (open_paren + 1) (close_paren - open_paren - 1)
+            in
+            let after =
+              String.trim
+                (String.sub rest (close_paren + 1)
+                   (String.length rest - close_paren - 1))
+            in
+            if
+              String.length after >= 5
+              && String.sub after 0 5 = "deny("
+            then
+              match String.index_opt after ')' with
+              | Some deny_close ->
+                  let capability =
+                    String.trim
+                      (String.sub after (deny_close + 1)
+                         (String.length after - deny_close - 1))
+                  in
+                  Option.map
+                    (fun pid -> (pid, name, capability))
+                    (int_of_string_opt (String.trim pid_s))
+              | None -> None
+            else None)
+
+let sandbox_denial_log_predicate =
+  "(((processID == 0) AND (senderImagePath CONTAINS \"/Sandbox\")) OR \
+   (subsystem == \"com.apple.sandbox.reporting\"))"
+
+(* Config loading decision (debug_sandbox.rs load_config): a
+   permissions profile appends default_permissions; otherwise keep an
+   effective default_permissions / explicit legacy sandbox_mode, else
+   rebuild with legacy read-only (historical `codex sandbox` default). *)
+type debug_sandbox_config_plan =
+  | Config_with_permissions_profile of string
+  | Config_keep_effective
+  | Config_rebuild_legacy_read_only
+
+let debug_sandbox_config_plan ~permissions_profile
+    ~effective_default_permissions ~cli_override_keys =
+  match permissions_profile with
+  | Some profile -> Config_with_permissions_profile profile
+  | None ->
+      if
+        effective_default_permissions
+        || cli_overrides_use_legacy_sandbox_mode cli_override_keys
+      then Config_keep_effective
+      else Config_rebuild_legacy_read_only
+
+(* cloud_config.rs bootstrap decision. *)
+let debug_sandbox_cloud_bootstrap_needed ~has_sandbox_state_json
+    ~managed_mode =
+  (not has_sandbox_state_json) && managed_mode = Managed_requirements_on
+
+(* ---- migrate_rollouts.rs ---- *)
+
+type migrate_rollout_status =
+  | Migrate_eligible
+  | Migrate_migrated
+  | Migrate_already_paginated
+  | Migrate_skipped_empty
+  | Migrate_skipped_busy
+  | Migrate_failed
+
+let migrate_rollout_status_label = function
+  | Migrate_eligible -> "eligible"
+  | Migrate_migrated -> "migrated"
+  | Migrate_already_paginated -> "already-paginated"
+  | Migrate_skipped_empty -> "skipped-empty"
+  | Migrate_skipped_busy -> "skipped-busy"
+  | Migrate_failed -> "failed"
+
+type migrate_rollout_outcome = {
+  migrate_thread_id : string option;
+  migrate_status : migrate_rollout_status;
+  migrate_message : string option;
+}
+
+type migrate_rollouts_counts = {
+  migrate_total : int;
+  migrate_eligible_count : int;
+  migrate_migrated_count : int;
+  migrate_already_count : int;
+  migrate_skipped_empty_count : int;
+  migrate_skipped_busy_count : int;
+  migrate_failed_count : int;
+}
+
+let migrate_counts_of_outcomes outcomes =
+  List.fold_left
+    (fun acc o ->
+      let acc = { acc with migrate_total = acc.migrate_total + 1 } in
+      match o.migrate_status with
+      | Migrate_eligible ->
+          { acc with migrate_eligible_count = acc.migrate_eligible_count + 1 }
+      | Migrate_migrated ->
+          { acc with migrate_migrated_count = acc.migrate_migrated_count + 1 }
+      | Migrate_already_paginated ->
+          { acc with migrate_already_count = acc.migrate_already_count + 1 }
+      | Migrate_skipped_empty ->
+          {
+            acc with
+            migrate_skipped_empty_count = acc.migrate_skipped_empty_count + 1;
+          }
+      | Migrate_skipped_busy ->
+          {
+            acc with
+            migrate_skipped_busy_count = acc.migrate_skipped_busy_count + 1;
+          }
+      | Migrate_failed ->
+          { acc with migrate_failed_count = acc.migrate_failed_count + 1 })
+    {
+      migrate_total = 0;
+      migrate_eligible_count = 0;
+      migrate_migrated_count = 0;
+      migrate_already_count = 0;
+      migrate_skipped_empty_count = 0;
+      migrate_skipped_busy_count = 0;
+      migrate_failed_count = 0;
+    }
+    outcomes
+
+type migrate_progress_mode = Migrate_quiet | Migrate_tty | Migrate_plain
+
+let migrate_progress_mode ~json ~stderr_is_tty ~term =
+  if json then Migrate_quiet
+  else if stderr_is_tty && term <> Some "dumb" then Migrate_tty
+  else Migrate_plain
+
+let migrate_progress_should_render mode ~processed ~total
+    ~ms_since_last_render =
+  match mode with
+  | Migrate_quiet -> false
+  | Migrate_tty -> processed >= total || ms_since_last_render >= 250
+  | Migrate_plain -> processed >= total || processed mod 1000 = 0
+
+let format_migrate_elapsed seconds =
+  if seconds < 60 then Printf.sprintf "%ds" seconds
+  else Printf.sprintf "%dm%02ds" (seconds / 60) (seconds mod 60)
+
+let format_migrate_bytes bytes =
+  let b = Int64.to_float bytes in
+  if b >= 1073741824.0 then Printf.sprintf "%.1f GiB" (b /. 1073741824.0)
+  else if b >= 1048576.0 then Printf.sprintf "%.1f MiB" (b /. 1048576.0)
+  else if b >= 1024.0 then Printf.sprintf "%.1f KiB" (b /. 1024.0)
+  else Printf.sprintf "%Ld B" bytes
+
+let migrate_progress_line ~apply ~processed ~total ~counts ~elapsed_s =
+  let percent = if total = 0 then 100 else processed * 100 / total in
+  let action = if apply then "Migrating" else "Checking" in
+  let primary_label, primary =
+    if apply then ("migrated", counts.migrate_migrated_count)
+    else ("eligible", counts.migrate_eligible_count)
+  in
+  Printf.sprintf
+    "%s %d/%d (%d%%) | %s %d | already paginated %d | skipped %d | failed \
+     %d | %s"
+    action processed total percent primary_label primary
+    counts.migrate_already_count
+    (counts.migrate_skipped_empty_count + counts.migrate_skipped_busy_count)
+    counts.migrate_failed_count
+    (format_migrate_elapsed elapsed_s)
+
+let migrate_outcome_line outcome =
+  migrate_rollout_status_label outcome.migrate_status
+  ^ "\t"
+  ^ Option.value outcome.migrate_thread_id ~default:"unknown"
+  ^ (match outcome.migrate_message with
+    | Some message -> "\t" ^ message
+    | None -> "")
+
+let migrate_exception_limit = 20
+
+(* Human report (migrate_rollouts.rs print_human_report). *)
+let migrate_human_report ~apply ~verbose ~elapsed_s ~counts ~outcomes
+    ~storage_before ~storage_after =
+  let lines = ref [] in
+  let push line = lines := !lines @ [ line ] in
+  push
+    (Printf.sprintf "%s complete in %s."
+       (if apply then "Migration" else "Scan")
+       (format_migrate_elapsed elapsed_s));
+  let primary_label, primary =
+    if apply then ("migrated", counts.migrate_migrated_count)
+    else ("eligible", counts.migrate_eligible_count)
+  in
+  push
+    (Printf.sprintf
+       "Scanned %d rollouts: %d %s, %d already paginated, %d skipped (%d \
+        empty, %d busy), %d failed."
+       counts.migrate_total primary primary_label counts.migrate_already_count
+       (counts.migrate_skipped_empty_count + counts.migrate_skipped_busy_count)
+       counts.migrate_skipped_empty_count counts.migrate_skipped_busy_count
+       counts.migrate_failed_count);
+  (match (storage_before, storage_after) with
+  | Some before, Some after ->
+      push
+        (Printf.sprintf "Thread storage: %s -> %s."
+           (format_migrate_bytes before) (format_migrate_bytes after))
+  | _ -> ());
+  if (not apply) && counts.migrate_eligible_count > 0 then
+    push "Run `codex migrate-rollouts --apply` to migrate eligible rollouts.";
+  if verbose then List.iter (fun o -> push (migrate_outcome_line o)) outcomes
+  else (
+    let exceptions =
+      List.filter
+        (fun o ->
+          o.migrate_status = Migrate_skipped_busy
+          || o.migrate_status = Migrate_failed)
+        outcomes
+    in
+    if exceptions <> [] then (
+      push "";
+      List.iteri
+        (fun i o ->
+          if i < migrate_exception_limit then push (migrate_outcome_line o))
+        exceptions;
+      let overflow = List.length exceptions - migrate_exception_limit in
+      if overflow > 0 then
+        push
+          (Printf.sprintf
+             "... and %d more; rerun with --json for the complete report."
+             overflow)));
+  !lines
+
+let migrate_rollouts_result ~counts =
+  if counts.migrate_failed_count > 0 then
+    Error "one or more rollout migrations failed"
+  else Ok ()
+
+let migrate_scan_begin_line = "Scanning local rollouts..."
+
+(* Thread storage bytes: sessions + archived_sessions recursive file
+   sizes plus thread-history DB (-wal/-shm), saturating. *)
+let rec directory_file_bytes path =
+  match Unix.stat path with
+  | st when st.Unix.st_kind = Unix.S_REG -> Int64.of_int st.Unix.st_size
+  | st when st.Unix.st_kind = Unix.S_DIR -> (
+      match Sys.readdir path with
+      | entries ->
+          Array.fold_left
+            (fun acc name ->
+              Int64.add acc (directory_file_bytes (Filename.concat path name)))
+            0L entries
+      | exception Sys_error _ -> 0L)
+  | _ -> 0L
+  | exception Unix.Unix_error _ -> 0L
+
+let thread_storage_bytes ~codex_home ~thread_history_db =
+  let roots =
+    [
+      Filename.concat codex_home "sessions";
+      Filename.concat codex_home "archived_sessions";
+    ]
+  in
+  let base =
+    List.fold_left
+      (fun acc root -> Int64.add acc (directory_file_bytes root))
+      0L roots
+  in
+  List.fold_left
+    (fun acc suffix ->
+      let path = thread_history_db ^ suffix in
+      match Unix.stat path with
+      | st -> Int64.add acc (Int64.of_int st.Unix.st_size)
+      | exception Unix.Unix_error _ -> acc)
+    base [ ""; "-wal"; "-shm" ]
+
+let migrate_storage_measurement_plan ~apply ~json =
+  (* before only for apply + non-JSON; after only if before succeeded *)
+  if apply && not json then `Measure_before_then_after else `Skip
+
+(* ---- migrate_nfs_db.rs ---- *)
+
+let migrate_nfs_db_unix_error =
+  "migrate-nfs-db currently requires Unix filesystem locking and directory \
+   fsync"
+
+let migrate_nfs_db_warning_lines =
+  [
+    "WARNING: This operation is unsafe under concurrency.";
+    "Stop all Codex instances on every host that can access these \
+     databases, and keep them stopped until migration finishes.";
+  ]
+
+let migrate_nfs_db_permission_warning_lines =
+  [
+    "Some database files have permissions other than 0600. Migration may \
+     change file ownership, group, or ACLs.";
+    "Back up the databases first and make sure you have write access to \
+     every file.";
+  ]
+
+let migrate_nfs_db_prompt ~needs_permission_confirmation =
+  if needs_permission_confirmation then
+    "Migrate databases, including files with permissions other than 0600? \
+     [y/N]:"
+  else "Continue? [y/N]:"
+
+let confirm_answer_accepted answer =
+  let answer = String.lowercase_ascii (String.trim answer) in
+  answer = "y" || answer = "yes"
+
+let migrate_nfs_db_cancelled_error =
+  "Migration cancelled. No databases were changed."
+
+let migrate_nfs_db_no_databases_line = "No databases found."
+let migrate_nfs_db_success_line =
+  "Migration completed successfully. You can restart Codex."
+
+let migrate_nfs_db_skip_logs_line =
+  "Skipped logs database: log_dir is configured."
+
+type migrate_nfs_db_outcome =
+  | Nfs_db_skipped_logs
+  | Nfs_db_missing
+  | Nfs_db_already_delete of string
+  | Nfs_db_migrated of { path : string; wal_backup : string }
+  | Nfs_db_failed of { path : string; error : string }
+
+let migrate_nfs_db_outcome_lines = function
+  | Nfs_db_skipped_logs -> [ migrate_nfs_db_skip_logs_line ]
+  | Nfs_db_missing -> []
+  | Nfs_db_already_delete path -> [ "Already in DELETE mode: " ^ path ]
+  | Nfs_db_migrated { path; wal_backup } ->
+      [ "Migrated database: " ^ path; "WAL backup: " ^ wal_backup ]
+  | Nfs_db_failed { path; error } ->
+      [
+        Printf.sprintf
+          "migration failed for %s. Keep all Codex instances stopped. \
+           Correct the error and rerun codex migrate-nfs-db: %s"
+          path error;
+      ]
+
+let migrate_nfs_db_counted = function
+  | Nfs_db_missing -> false
+  | _ -> true
+
+let migrate_nfs_db_skip_logs ~log_dir_configured = log_dir_configured
+
+(* ---- queue_cmd.rs ---- *)
+
+let queue_visible_inherited_longs_full =
+  [
+    "remote";
+    "remote-auth-token-env";
+    "config";
+    "enable";
+    "disable";
+    "profile";
+    "strict-config";
+  ]
+
+let queue_config_help_full =
+  (* configure_help: long_help removed, help replaced *)
+  "Deprecated. Override a legacy startup configuration key. Queued messages \
+   use the thread's model."
+
+let queue_cd_help_heading = "Local server options (without --remote)"
+
+(* validate_queue_args: supplied longs in root+queue scopes. *)
+let queue_validate_args ~supplied_longs ~has_remote ~has_positional_prompt
+    ~config_override_keys =
+  let rec go = function
+    | [] -> Ok ()
+    | "worktree" :: rest | "no-daemon" :: rest -> go rest
+    | "cd" :: rest ->
+        if has_remote then
+          Error "`codex queue` does not support `--cd` with `--remote`"
+        else go rest
+    | "model" :: _ ->
+        Error
+          "`codex queue` does not support `--model`; queued messages use \
+           the thread's model"
+    | "image" :: _ ->
+        Error "`codex queue` does not support image attachments"
+    | name :: rest ->
+        if List.mem name queue_visible_inherited_longs_full then go rest
+        else Error (Printf.sprintf "`codex queue` does not support `--%s`" name)
+  in
+  match go supplied_longs with
+  | Error e -> Error e
+  | Ok () ->
+      if has_positional_prompt then
+        Error
+          "`codex queue` does not accept a positional prompt; use \
+           `--message`"
+      else if
+        List.exists
+          (fun key -> String.trim key = "model")
+          config_override_keys
+      then
+        Error
+          "`codex queue` does not support a `model` config override; queued \
+           messages use the thread's model"
+      else Ok ()
+
+(* ---- state_db_recovery.rs ---- *)
+
+let sqlite_error_detail_is_lock detail =
+  let lower = String.lowercase_ascii detail in
+  let contains needle =
+    let n = String.length needle and h = String.length lower in
+    let rec go i = i + n <= h && (String.sub lower i n = needle || go (i + 1)) in
+    go 0
+  in
+  contains "database is locked" || contains "database is busy"
+
+type state_db_startup_error =
+  | State_db_locked of string
+  | State_db_damaged of string
+  | State_db_other of string
+
+let state_db_guidance_lines ~database_path = function
+  | State_db_locked detail -> state_db_locked_guidance ~database_path ~detail
+  | State_db_damaged detail ->
+      state_db_damaged_guidance ~database_path ~detail
+  | State_db_other _ -> []
+
+(* ---- bin/logs_client.rs ---- *)
+
+type logs_filter = {
+  logs_level : log_level_threshold;
+  logs_modules : string list;
+  logs_files : string list;
+  logs_thread_ids : string list;
+  logs_search : string option;
+  logs_threadless : bool;
+  logs_from : int option;
+  logs_to : int option;
+}
+
+let logs_filter_of_args ~level ~modules ~files ~thread_ids ~search ~threadless
+    ~from_value ~to_value =
+  let parse_bound name = function
+    | None -> Ok None
+    | Some value -> (
+        match parse_log_timestamp value with
+        | Ok ts -> Ok (Some ts)
+        | Error e -> Error (Printf.sprintf "failed to parse %s: %s" name e))
+  in
+  match parse_bound "--from" from_value with
+  | Error e -> Error e
+  | Ok from_ts -> (
+      match parse_bound "--to" to_value with
+      | Error e -> Error e
+      | Ok to_ts ->
+          Ok
+            {
+              logs_level = level;
+              logs_modules = List.filter (fun s -> s <> "") modules;
+              logs_files = List.filter (fun s -> s <> "") files;
+              logs_thread_ids = List.filter (fun s -> s <> "") thread_ids;
+              logs_search = search;
+              logs_threadless = threadless;
+              logs_from = from_ts;
+              logs_to = to_ts;
+            })
+
+(* Direct DB resolution: --db overrides codex home and skips config
+   parsing; sqlite home is the DB parent or ".". *)
+let logs_db_resolution ~db_override ~codex_home =
+  match db_override with
+  | Some db ->
+      let parent = Filename.dirname db in
+      (db, (if parent = "" then "." else parent), false)
+  | None -> (Filename.concat codex_home "logs_2.sqlite", codex_home, false)
+
+type logs_query = {
+  logs_query_limit : int option;
+  logs_query_after_id : int option;
+  logs_query_descending : bool;
+}
+
+let logs_backfill_query backfill =
+  {
+    logs_query_limit = Some backfill;
+    logs_query_after_id = None;
+    logs_query_descending = true;
+  }
+
+let logs_new_rows_query last_id =
+  {
+    logs_query_limit = None;
+    logs_query_after_id = Some last_id;
+    logs_query_descending = false;
+  }
+
+let logs_max_id_query =
+  {
+    logs_query_limit = None;
+    logs_query_after_id = None;
+    logs_query_descending = false;
+  }
+
+(* Backfill after injection: rows arrive descending, print reversed;
+   last_id is the max printed id (0 -> caller fetches max id). *)
+let logs_backfill_plan ~backfill ~rows_descending =
+  if backfill = 0 then ([], 0)
+  else
+    let rows = List.rev rows_descending in
+    let last_id =
+      List.fold_left (fun acc row -> max acc row.log_id) 0 rows
+    in
+    (rows, last_id)
+
+let logs_tail_step ~last_id ~new_rows =
+  ( List.fold_left (fun acc row -> max acc row.log_id) last_id new_rows,
+    new_rows )
+
+(* Row formatting (logs_client.rs format_row): level padded to width
+   5 in its original case; non-compact timestamp RFC3339 millis;
+   invalid ts fallback "<ts>.<nanos:09>Z". *)
+let format_log_timestamp ~compact ~ts ~nanos =
+  if ts < 0 then Printf.sprintf "%d.%09dZ" ts nanos
+  else
+    let tm = Unix.gmtime (float_of_int ts) in
+    if compact then
+      Printf.sprintf "%02d:%02d:%02d" tm.Unix.tm_hour tm.Unix.tm_min
+        tm.Unix.tm_sec
+    else
+      Printf.sprintf "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ"
+        (tm.Unix.tm_year + 1900) (tm.Unix.tm_mon + 1) tm.Unix.tm_mday
+        tm.Unix.tm_hour tm.Unix.tm_min tm.Unix.tm_sec (nanos / 1_000_000)
+
+let format_log_level_padded level =
+  level ^ String.make (max 0 (5 - String.length level)) ' '
+
+let log_row_is_apply_patch row =
+  let needle = "ToolCall: apply_patch" in
+  let n = String.length needle and h = String.length row.log_message in
+  let rec go i =
+    i + n <= h && (String.sub row.log_message i n = needle || go (i + 1))
+  in
+  go 0
+
+(* Coloured form: owo-colors ANSI by level; apply_patch diff lines
+   green/red bold, other message lines bold. *)
+let format_log_row_colored ~compact row =
+  let level_color =
+    match String.uppercase_ascii row.log_level with
+    | "ERROR" -> "\027[31m"
+    | "WARN" -> "\027[33m"
+    | "INFO" -> "\027[32m"
+    | "DEBUG" -> "\027[34m"
+    | _ -> "\027[35m"
+  in
+  let timestamp =
+    format_log_timestamp ~compact ~ts:row.log_ts ~nanos:row.log_ts_nanos
+  in
+  let message =
+    if log_row_is_apply_patch row then
+      row.log_message |> String.split_on_char '\n'
+      |> List.map (fun line ->
+             if String.length line > 0 && line.[0] = '+' then
+               "\027[1;32m" ^ line ^ "\027[0m"
+             else if String.length line > 0 && line.[0] = '-' then
+               "\027[1;31m" ^ line ^ "\027[0m"
+             else "\027[1m" ^ line ^ "\027[0m")
+      |> String.concat "\n"
+    else "\027[1m" ^ row.log_message ^ "\027[0m"
+  in
+  if compact then
+    Printf.sprintf "%s %s%s\027[0m %s" timestamp level_color
+      (format_log_level_padded row.log_level) message
+  else
+    Printf.sprintf "%s %s%s\027[0m [%s] %s - %s" timestamp level_color
+      (format_log_level_padded row.log_level)
+      (Option.value row.log_thread_id ~default:"-")
+      row.log_target message

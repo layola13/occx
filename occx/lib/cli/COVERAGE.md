@@ -229,9 +229,10 @@ login/dialogue testing, wording/logic transcribed from upstream
 - Windows/macOS arms transcribed (batch alias body, sandbox
   setup/uninstall, desktop plan, security endpoint) but not
   executable on Linux x64, matching upstream cfg.
-- json_value parse errors carry byte offset but not serde_json's
-  exact wording; completion byte-identity vs oracle remains the
-  registered version-skew known diff (see above).
+- completion byte-identity vs oracle remains the registered
+  version-skew known diff (see above); arg ordering semantics are
+  now modelled explicitly (see precision pass below), no oracle
+  differential was run (hard rule).
 - Nothing in this pass was run against a live backend, login flow
   or dialogue (12h hard rule); byte-exactness of new wording is
   transcription-only until the differential round.
@@ -249,3 +250,115 @@ login/dialogue testing, wording/logic transcribed from upstream
   json_value, environ scrub C stub, proxy relay and all decision
   layers are fresh transcriptions of the codex upstream named in
   each module header.  No ococ code carried verbatim this pass.
+
+## Precision pass (2026-12-23, T3 cli long tail, no-network/no-debug)
+
+Cleared registered precision items; minimum compile sanity only
+(dune build -j 2 occx/lib/cli/codex_cli_parse.cma), no network,
+login/dialogue or oracle differential work; wording/logic is
+transcription from upstream 52baeae, not personally verified.
+
+1. doctor output (doctor/output.rs + output/detail.rs): full human
+   report -- Notes section (update/desktop/rollout/sandbox/non-OK/
+   mixed-auth), per-category display summaries, row description
+   (issue summary / remediation suffix), detail-row conversion
+   (category layouts, PATH-entry and feature-flag truncation,
+   database path+integrity rows, rollout summary, issue expected/
+   remedy attachment, path shortening to ~/48 chars, timestamp
+   humanization), redaction (secret keys, credential-prefix and AWS
+   key identifiers, URL userinfo/query/fragment/path segments,
+   env-var presence rules), owo-colors styling helpers, summary
+   idle/notes counts, detailed/summary footers.  Redacted JSON:
+   serde_json pretty print, checks keyed by id in BTreeMap order,
+   structured details (redact, split on first ": ", repeated keys
+   as arrays, sorted keys, editor/pager collapse to "set"), issues
+   and notes omitted when empty.
+2. doctor producers (doctor.rs + doctor/*.rs): build-report check
+   order per config arm, run/exit decision, colour enablement,
+   config-load-failure report, config override decisions;
+   installation (install context/layout, managed-by npm/bun/Vite+/
+   pnpm, PATH codex entries), config (scope/overrides, feature
+   flags, legacy flags, startup-warning counts), auth (provider
+   requirement, workload identity, stored-mode issue tables, env
+   vars), MCP (stdio resolution/cwd/env, HTTP bearer/header env,
+   transport counts, required vs optional), terminal (name/
+   multiplexer, size, colour, terminfo, locale, issue table),
+   state (path readiness, DB integrity injection, local rollout
+   stats), network (proxy env wording, CA cert file checks, 407 /
+   error classification), search (bundled vs system rg), sandbox
+   helpers, security endpoint (complete/partial/unavailable,
+   macOS systemextensionsctl and Windows sc.exe classification),
+   filesystem paths (budgets, literal-path merge, fs-probe exit
+   codes), background server (daemon state/settings bounded read,
+   socket status, concise probe error), desktop (log discovery
+   limits, handshake log parsing, correct
+   desktop.app_server.handshake id), updates (strict version
+   compare, install-method actions, cached version, Windows Store
+   manifest), thread inventory (real rollout scan of sessions/
+   archived_sessions, header thread-id extraction, filename parse
+   incl. reverted rollouts, DB parity: missing/stale/archive
+   mismatch/duplicates, capped samples, correct
+   state.rollout_db_parity id), progress (Checking/Still checking
+   heartbeat, quiet/TTY gating).  In-place fixes: disk format
+   (GiB/MiB only) + remedies + statvfs available_space
+   (codex_doctor_stubs.c, first-dir-ancestor measure), git
+   (selected/PATH candidates/.git entry, warning only when repo
+   detected without git), system (locale/editor/pager env, OS
+   language summary), title (full item-id table, dedup invalid
+   items, project source/value, 24-char truncation), network env
+   wording, search rg-only, state summary, background/desktop ids,
+   full_known_checks in build-report order with real ids.
+3. debug sandbox (debug_sandbox.rs + cloud_config.rs): managed
+   requirements mode, seatbelt/windows platform errors, sandbox
+   state parse/cwd errors, managed-requirements inclusion rule,
+   external-profile read-only conversion, disable-network guard,
+   transparent-TCP guards, backend selection, Linux credential
+   file rules, spawn plan (empty command, network-disabled env,
+   piped/kill-on-drop), macOS denial report + seatbelt message
+   parse + log predicate, config plan (permissions profile /
+   keep effective / legacy read-only rebuild; legacy override key
+   is sandbox_mode only), cloud bootstrap decision.
+4. migrate/queue/logs/nfs/state-db: migrate-rollouts progress
+   modes/cadence/line, human report (counts, storage before/after,
+   dry-run hint, verbose outcomes, 20-exception cap + overflow),
+   thread storage bytes (recursive sessions/archived + DB -wal/
+   -shm), failed-outcome error; migrate-nfs-db Unix gate, warnings,
+   permission prompt/cancel, per-DB outcome lines; queue restricted
+   options, help configuration (deprecated config help, cd heading),
+   validation errors (cd+remote/model/image/other/positional/model
+   config override); logs_client filter construction (--from/--to
+   parse context, empty entries dropped), direct-DB resolution,
+   backfill/new-rows/max-id queries, backfill reversal + last_id,
+   tail step, row formatting (millis RFC3339, level padded in
+   original case, invalid-ts fallback, apply_patch coloured form);
+   state DB locked/damaged guidance selection +
+   sqlite_error_detail_is_lock.
+5. completion (clap_complete semantics): explicit arg ordering --
+   own declaration order, inherited globals top-down (nearer
+   ancestor first), dedup by id keeping first, then --help, then
+   --version (clap_effective_args/clap_child_inherited); fish now
+   emits one complete line per long and visible alias (short on
+   the first), matching bash/zsh/elvish/powershell alias handling.
+   Byte identity vs the older oracle stays version-skew registered.
+6. exec_events json_value: serde_json error wording with line/
+   column (expected value, key must be a string, expected `:` /
+   `,` or `}` / `,` or `]`, trailing characters, EOF while parsing
+   value/object/list/string, control character in string, invalid
+   number/escape, lone leading surrogate); lossless number
+   spelling and object order preserved.
+
+Remaining long tail after this pass: other-track bodies/transports/
+stores as above; .jsonl.zst decoding injected by the protocol
+track (cli owns scan/parity/header logic after line-reader
+injection); full RolloutItem/SessionSource decode and TOML parse
+verdicts injected; Windows/macOS arms not executable on Linux x64;
+exact nested ANSI composition (owo-colors) and a few dependency
+error wordings (which missing-binary, cached-version parse) are
+transcription approximations; completion byte identity is
+version-skew registered.  Nothing was run live (hard rule).
+
+Reuse this pass: no ococ code carried verbatim.  Doctor/debug/
+migrate/queue/logs logic has no ococ counterpart without opencode
+semantics (lion criterion) and is fresh transcription; ococ
+lib/json.ml and auth_login.ml again not reused.  Prior reuse notes
+(did-you-mean technique, static completion generation) unchanged.

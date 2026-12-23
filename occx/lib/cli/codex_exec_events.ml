@@ -299,14 +299,28 @@ let mcp_result_json r =
           | None -> "null" );
       ])
 
-(* Lossless JSON parser for integrator-supplied payloads
-   (serde_json::from_str error surface is reduced to a message with
-   the byte offset; upstream wording is serde_json's). *)
+(* Lossless JSON parser for integrator-supplied payloads.
+   Error wording/positions follow serde_json::from_str:
+   "<message> at line <line> column <column>". *)
 let json_value_of_string input =
   let n = String.length input in
   let pos = ref 0 in
+  let line_col index =
+    let line = ref 1 and line_start = ref 0 in
+    for i = 0 to min index n - 1 do
+      if input.[i] = '\n' then (
+        incr line;
+        line_start := i + 1)
+    done;
+    (!line, index - !line_start)
+  in
   let fail msg =
-    raise (Failure (Printf.sprintf "%s at position %d" msg !pos))
+    (* offending byte is at !pos (or EOF) *)
+    let index = !pos in
+    let line, col = line_col index in
+    let column = if index >= n then col else col + 1 in
+    raise
+      (Failure (Printf.sprintf "%s at line %d column %d" msg line column))
   in
   let peek () = if !pos < n then Some input.[!pos] else None in
   let skip_ws () =
@@ -318,11 +332,19 @@ let json_value_of_string input =
       incr pos
     done
   in
-  let expect lit =
+  let expect_lit lit =
     let m = String.length lit in
-    if !pos + m > n || String.sub input !pos m <> lit then
-      fail ("expected " ^ lit)
-    else pos := !pos + m
+    let rec go i =
+      if i = m then pos := !pos + m
+      else if !pos + i >= n then (
+        pos := n;
+        fail "EOF while parsing a value")
+      else if input.[!pos + i] <> lit.[i] then (
+        pos := !pos + i;
+        fail "expected value")
+      else go (i + 1)
+    in
+    go 0
   in
   let utf8 buf cp =
     if cp < 0x80 then Buffer.add_char buf (Char.chr cp)
@@ -340,17 +362,22 @@ let json_value_of_string input =
       Buffer.add_char buf (Char.chr (0x80 lor (cp land 0x3F))))
   in
   let parse_string () =
-    expect "\"";
+    (* caller verified the opening quote *)
+    incr pos;
     let buf = Buffer.create 16 in
     let hex4 () =
-      if !pos + 4 > n then fail "truncated \\u escape";
+      if !pos + 4 > n then (
+        pos := n;
+        fail "EOF while parsing a string");
       let v = int_of_string_opt ("0x" ^ String.sub input !pos 4) in
       pos := !pos + 4;
-      match v with Some v -> v | None -> fail "invalid \\u escape"
+      match v with
+      | Some v -> v
+      | None -> fail "invalid escape"
     in
     let rec go () =
       match peek () with
-      | None -> fail "unterminated string"
+      | None -> fail "EOF while parsing a string"
       | Some '"' ->
           incr pos;
           Buffer.contents buf
@@ -391,13 +418,20 @@ let json_value_of_string input =
                     let lo = hex4 () in
                     if lo >= 0xDC00 && lo <= 0xDFFF then
                       0x10000 + ((cp - 0xD800) lsl 10) + (lo - 0xDC00)
-                    else fail "invalid surrogate pair")
-                  else fail "lone leading surrogate")
+                    else fail "lone leading surrogate in hex escape")
+                  else fail "lone leading surrogate in hex escape")
+                else if cp >= 0xDC00 && cp <= 0xDFFF then
+                  fail "lone leading surrogate in hex escape"
                 else cp
               in
               utf8 buf cp;
               go ()
-          | _ -> fail "invalid escape")
+          | Some _ -> fail "invalid escape"
+          | None -> fail "EOF while parsing a string")
+      | Some c when Char.code c < 0x20 ->
+          fail
+            "control character (\\u0000-\\u001F) found while parsing a \
+             string"
       | Some c ->
           Buffer.add_char buf c;
           incr pos;
@@ -412,9 +446,12 @@ let json_value_of_string input =
     in
     if peek () = Some '-' then incr pos;
     if not (digit ()) then fail "invalid number";
-    while digit () do
-      incr pos
-    done;
+    (* serde_json rejects leading zeros *)
+    if input.[!pos] = '0' then incr pos
+    else
+      while digit () do
+        incr pos
+      done;
     if peek () = Some '.' then (
       incr pos;
       if not (digit ()) then fail "invalid number";
@@ -435,6 +472,7 @@ let json_value_of_string input =
   let rec parse_value () =
     skip_ws ();
     match peek () with
+    | None -> fail "EOF while parsing a value"
     | Some '{' ->
         incr pos;
         skip_ws ();
@@ -444,10 +482,22 @@ let json_value_of_string input =
         else
           let rec fields acc =
             skip_ws ();
+            (match peek () with
+            | None -> fail "EOF while parsing an object"
+            | Some '"' -> ()
+            | Some _ -> fail "key must be a string");
             let key = parse_string () in
             skip_ws ();
-            expect ":";
-            let value = parse_value () in
+            (match peek () with
+            | None -> fail "EOF while parsing an object"
+            | Some ':' -> incr pos
+            | Some _ -> fail "expected `:`");
+            let value =
+              skip_ws ();
+              match peek () with
+              | None -> fail "EOF while parsing an object"
+              | Some _ -> parse_value ()
+            in
             skip_ws ();
             match peek () with
             | Some ',' ->
@@ -456,7 +506,8 @@ let json_value_of_string input =
             | Some '}' ->
                 incr pos;
                 Json_object (List.rev ((key, value) :: acc))
-            | _ -> fail "expected , or } in object"
+            | None -> fail "EOF while parsing an object"
+            | Some _ -> fail "expected `,` or `}`"
           in
           fields []
     | Some '[' ->
@@ -467,6 +518,10 @@ let json_value_of_string input =
           Json_array [])
         else
           let rec items acc =
+            skip_ws ();
+            (match peek () with
+            | None -> fail "EOF while parsing a list"
+            | Some _ -> ());
             let value = parse_value () in
             skip_ws ();
             match peek () with
@@ -476,21 +531,22 @@ let json_value_of_string input =
             | Some ']' ->
                 incr pos;
                 Json_array (List.rev (value :: acc))
-            | _ -> fail "expected , or ] in array"
+            | None -> fail "EOF while parsing a list"
+            | Some _ -> fail "expected `,` or `]`"
           in
           items []
     | Some '"' -> Json_string (parse_string ())
     | Some 't' ->
-        expect "true";
+        expect_lit "true";
         Json_bool true
     | Some 'f' ->
-        expect "false";
+        expect_lit "false";
         Json_bool false
     | Some 'n' ->
-        expect "null";
+        expect_lit "null";
         Json_null
     | Some ('-' | '0' .. '9') -> parse_number ()
-    | _ -> fail "expected value"
+    | Some _ -> fail "expected value"
   in
   try
     let value = parse_value () in
