@@ -425,3 +425,81 @@ type text_stage =
 let text_pipeline =
   [ Grapheme_segment; Joining_evaluate; Bidi_evaluate;
     Width_measure; Visual_project; Cursor_walk ]
+
+(* ---- Round 8 pipeline wiring order (integrator) ---- *)
+
+(* Cloud backend pipeline (T1/T4): delivered bundle fragments
+   convert through openapi models (double-option absent/null/
+   value preserved, managed_layers dropped) before config
+   layering; backend-client URL/header assembly precedes the
+   injected transport; accounts/check inventory decides
+   workspace routing before settings/messages fetch. *)
+type cloud_stage =
+  | Cloud_bundle_deliver
+  | Cloud_fragment_convert
+  | Cloud_config_layer
+  | Backend_url_header_assemble
+  | Backend_transport_inject
+  | Accounts_inventory_route
+
+let cloud_pipeline =
+  [ Cloud_bundle_deliver; Cloud_fragment_convert;
+    Cloud_config_layer; Backend_url_header_assemble;
+    Backend_transport_inject; Accounts_inventory_route ]
+
+(* Live execution pipeline (T3/T4/T6): arg0 helper dispatch
+   scrub and role resolution precede dotenv and PATH aliases;
+   installer fetch guard checks precede subprocess spawn and
+   stderr drain; sqrequest host acquire precedes submit, head
+   failure replays once one-shot, post-head never; sandbox
+   transform precedes wrapped spawn, helper re-entry last. *)
+type live_stage =
+  | Arg0_scrub_resolve
+  | Dotenv_path_alias
+  | Installer_fetch_guard
+  | Subprocess_spawn_drain
+  | Host_acquire_submit
+  | Head_replay_decision
+  | Sandbox_transform_spawn
+  | Helper_reentry
+
+let live_pipeline =
+  [ Arg0_scrub_resolve; Dotenv_path_alias;
+    Installer_fetch_guard; Subprocess_spawn_drain;
+    Host_acquire_submit; Head_replay_decision;
+    Sandbox_transform_spawn; Helper_reentry ]
+
+(* Generated schema pipeline (T2/T8): TS schema types are the
+   single transcription, Python synthetic classes and SDK
+   aliases reference them; optional (absent) stays distinct
+   from nullable (null) through field/variant mapping tables;
+   test-client harness plans consume typed wrappers, never
+   re-derive wire shapes. *)
+type schema_stage =
+  | Ts_schema_transcribe
+  | Python_synthetic_reference
+  | Sdk_alias_reference
+  | Mapping_table_emit
+  | Test_client_consume
+
+let schema_pipeline =
+  [ Ts_schema_transcribe; Python_synthetic_reference;
+    Sdk_alias_reference; Mapping_table_emit;
+    Test_client_consume ]
+
+(* Text pipeline deepening (T5/T7): tree-sitter LR stepping
+   (shift/reduce/fork) precedes node-types projection; UAX #9
+   paragraph resolution (P/X/W/N/I/L) precedes visual reorder;
+   emoji RGI longest-prefix scan precedes width fallback to
+   component sum for non-RGI ZWJ. *)
+type text8_stage =
+  | Lr_step
+  | Node_types_project
+  | Bidi_paragraph_resolve
+  | Bidi_visual_reorder
+  | Emoji_rgi_scan
+  | Width_fallback
+
+let text8_pipeline =
+  [ Lr_step; Node_types_project; Bidi_paragraph_resolve;
+    Bidi_visual_reorder; Emoji_rgi_scan; Width_fallback ]

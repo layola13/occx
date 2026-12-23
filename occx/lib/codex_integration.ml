@@ -45,3 +45,16 @@ module Tui_grapheme_emoji = Codex_tui.Codex_grapheme_emoji_corners
 module Appserver_responses = Codex_appserver.Codex_responses
 module Appserver_responses_table = Codex_appserver.Codex_responses_table
 module Appserver_client_sdk = Codex_appserver.Codex_client_sdk
+
+(* Round 8 long-tail modules, reachable from occx_lib. *)
+module Config_cloud_backend = Codex_config.Codex_config_cloud_backend
+module Protocol_generated_schema = Codex_protocol.Codex_generated_schema
+module Protocol_generated_python = Codex_protocol.Codex_generated_python
+module Protocol_sdk_types = Codex_protocol.Codex_sdk_types
+module Cli_live_exec = Codex_cli_parse.Live_exec
+module Provider_live_pipeline = Codex_provider.Codex_live_pipeline
+module Tools_tree_sitter_lr = Codex_tools.Codex_tree_sitter_lr
+module Sandbox_live_spawn = Codex_sandbox.Codex_live_spawn_wiring
+module Tui_bidi_paragraph = Codex_tui.Codex_bidi_paragraph
+module Tui_emoji_rgi = Codex_tui.Codex_emoji_rgi
+module Appserver_test_client = Codex_appserver.Codex_test_client
