@@ -471,6 +471,13 @@ type state = {
   (* autocomplete.tsx scrollbox offset: wheel scrolls the view,
      syncSelectionWindow reconciles the selected row into it *)
   autocomplete_offset : int;
+  (* prompt textarea scrollY: the first visual row shown in the
+     maxHeight window. The textarea scrolls only enough to reveal
+     the cursor (component/prompt/index.tsx reads input.scrollY
+     for history previous/next), so moving up inside a long draft
+     leaves the window where it was instead of pinning the cursor
+     to its bottom row. *)
+  prompt_scroll : int;
   (* prompt textarea mouse: press offset / word-or-line span
      being drag-extended in the composer editor *)
   composer_press : int option;
@@ -3067,8 +3074,19 @@ let prompt_visual ~terminal_width ~prompt_width ~height state =
   let total = List.length ranges in
   let max_lines = max 6 (height / 3) in
   let shown = min total max_lines in
+  (* the textarea keeps its scrollY and moves it only enough to
+     reveal the cursor: a cursor inside the window leaves the
+     window alone (the old formula pinned the cursor to the
+     bottom row, so every Up through a long draft shifted the
+     whole view) *)
   let start =
-    max 0 (min (total - shown) (cursor_row - shown + 1))
+    let scroll =
+      max 0 (min state.prompt_scroll (max 0 (total - shown)))
+    in
+    if cursor_row < scroll then cursor_row
+    else if cursor_row >= scroll + shown then
+      cursor_row - shown + 1
+    else scroll
   in
   {
     pv_rows =
@@ -3080,6 +3098,16 @@ let prompt_visual ~terminal_width ~prompt_width ~height state =
     pv_cursor_row = cursor_row;
     pv_cursor_col = cursor_col;
   }
+
+(* The scrollY the render actually shows for this state: paths
+   that replace the draft outright (append/restore/editor result)
+   leave the stored scroll stale, and the next key or click must
+   continue from the window on screen, not the stale value. *)
+let effective_prompt_scroll state =
+  (prompt_visual ~terminal_width:(width state)
+     ~prompt_width:(prompt_box_width state) ~height:(height state)
+     state)
+    .pv_start
 
 (* --- theme fan-out --- *)
 
@@ -3452,6 +3480,7 @@ let create ?(width = 80) ?(height = 24) ?sidebar ?tabs ?composer
       perm_drag = None;
       dialog_dismiss_blocked = false;
       autocomplete_offset = 0;
+      prompt_scroll = 0;
       composer_press = None;
       composer_span = None;
       tab_hovered = None;
@@ -5834,6 +5863,12 @@ let switch_session state (session : Session.t) =
       live;
       live_by_session;
       input;
+      (* the prompt textarea remounts on a route/tab change:
+         scrollY starts at 0 and the restored cursor is revealed
+         from there *)
+      prompt_scroll =
+        (if Session.id session = outgoing then state.prompt_scroll
+         else 0);
       tab_drafts;
       tab_scroll;
       split;
@@ -15139,7 +15174,7 @@ and apply_clipboard state content =
        | None -> (state, Continue))
   | Prompt_attach.Text text -> apply_paste_text state text
 
-and step_input state key =
+and step_input_inner state key =
   match key with
   | Tui_input.Paste text -> apply_paste_text state text
   | Tui_input.Enter
@@ -15398,6 +15433,27 @@ and step_input state key =
         | Tui_input.Normal ->
             submit_prompt ~files ~mentions:submitted_mentions state text
       end)
+
+(* Keep the textarea scrollY in step with the window on screen:
+   normalize the stored value to the shown window before the key
+   (a direct draft replacement may have left it stale), then, if
+   the key moved the cursor or changed the text, reveal the new
+   cursor from that window. Keys that leave both alone
+   (autocomplete navigation, escape) never scroll the draft. *)
+let step_input state key =
+  let scroll = effective_prompt_scroll state in
+  let state = { state with prompt_scroll = scroll } in
+  let text_before = state.input.text in
+  let cursor_before = state.input.cursor in
+  let state, action = step_input_inner state key in
+  let prompt_scroll =
+    if
+      state.input.text = text_before
+      && state.input.cursor = cursor_before
+    then scroll
+    else effective_prompt_scroll state
+  in
+  ({ state with prompt_scroll }, action)
 
 (* prompt/move.tsx finishSubmit + submitInner restore: both
    outcomes clear the destination and progress and put the
@@ -17435,7 +17491,7 @@ let autocomplete_lines ?color ?(max_rows = 10) ~width state =
 (* Prompt area from the input state: multiline textarea lines
    (maxHeight max(6, height/3), component/prompt), metadata row,
    bottomLeft ╹. Same border/padding/background as Tui.prompt_lines. *)
-let prompt_lines ?color ~width ~height state =
+let prompt_lines ?color ~width ~height:_height state =
   let tui = tui state in
   let theme = tui.Tui.theme in
   let padding = narrow_pad state.live.app.width in
@@ -17478,9 +17534,11 @@ let prompt_lines ?color ~width ~height state =
              (Tui.truncate inner placeholder));
       ]
     else
+      (* maxHeight counts terminal rows (dimensions().height/3),
+         not the content column height *)
       let visual =
         prompt_visual ~terminal_width:state.live.app.width
-          ~prompt_width:width ~height state
+          ~prompt_width:width ~height:state.live.app.height state
       in
       let ranges =
         Tui_util.wrap_rows
@@ -21813,7 +21871,7 @@ let prompt_mouse_geometry state =
     let padding = narrow_pad (width state) in
     let visual =
       prompt_visual ~terminal_width:(width state) ~prompt_width
-        ~height:body_height state
+        ~height:(height state) state
     in
     let shown = visual.pv_shown in
     let visible_index = visual.pv_cursor_row - visual.pv_start in
@@ -22664,6 +22722,16 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
          expanded); double/triple press selects word/line *)
       let geom = Option.get (prompt_mouse_geometry state) in
       let offset = prompt_offset_at geom state x y in
+      (* a press lands inside the shown window: record that
+         window as the scrollY so the next cursor move continues
+         from it even if a direct draft replacement left the
+         stored value stale *)
+      let state =
+        match kind with
+        | `Press `Left ->
+            { state with prompt_scroll = geom.pm_visual.pv_start }
+        | `Drag | `Release -> state
+      in
       (match kind with
        | `Press `Left -> (
            let chip =
@@ -30427,7 +30495,7 @@ let cursor_of_state state =
     let prompt_left = (inner_width - prompt_width + 1) / 2 in
     let padding = narrow_pad (width state) in
     let visual = prompt_visual ~terminal_width:(width state) ~prompt_width
-      ~height:body_height state in
+      ~height:(height state) state in
     (* FindBar input row: one shown row, cursor after the query
        prefix (tail-windowed like the bar) *)
     let col, shown, visible_index =
