@@ -1829,3 +1829,153 @@ codex_config_r17_goldens.ml (48 entries).
 | cfg-48 | machine constant-time structure | ring 0.17.14 / aws-lc-rs 1.18.1 bodies | Codex_config_r15_ct/Codex_config_r16_ct | crate golden | crate pin @52baeae Cargo.lock |
 
 Method census (48 total): PTY 2, crate golden 14, mock SSE 11, oracle 字节 6, 平台捕获 5, 状态对比 10.
+
+## Round 18 T1: windows proxy auth本体 / CA probe / fingerprint精度 / goldens + 扫描扩充
+
+New modules (each <=2000 lines, registered last in dune in
+order): codex_config_r18_live.ml (798),
+codex_config_r18_precision.ml (692),
+codex_config_r18_goldens.ml (551).  Closing the round-17
+remaining long tail on the semantic side where upstream
+source exists locally; per-module checklists live in-code
+(live18_coverage, precision18_coverage, goldens18_coverage).
+
+- [x] Live execution本体 (http-client/src/windows_proxy_auth.rs
+  282 + windows_proxy_auth/pipe.rs 121, previously only a
+  plan note in Codex_config_effects): can_authenticate_route
+  gate (Proxy route + https target + parseable proxy),
+  parse_proxy_url guards (http/https scheme, empty username,
+  no password incl. empty), invalid_proxy InvalidInput
+  wording, curl option sequence in upstream order (proxy to
+  local listener, resolve entry keeping the real proxy host
+  for the HTTP/<host> identity, noproxy "", target URL,
+  tunnel + connect-only, empty proxy credentials, Auth
+  gssnegotiate+ntlm, progress cancellation), open_socket
+  handler (bind 127.0.0.1:0, readiness clone, expected_peer,
+  any failure = None), authentication select fold
+  (expected-peer accept gate, poisoned-lock wording,
+  reconnect shutdown of earlier jobs, join completions
+  ignored), per-connection job (selected by curl local port,
+  shutdown to-curl only, copy pair try_join), authenticated
+  selection (send_replace, first Some halves, verbatim
+  exhaustion/readiness errors), prefix drain (8192 buffer,
+  Again -> readable wait -> WouldBlock mapping, Cursor
+  prefix chain), connect_to_proxy (domain/IPv4/IPv6 host,
+  port_or_known_default, set_nodelay, HTTPS-proxy TLS
+  Default/Custom + ServerName failure = invalid_proxy),
+  named-pipe adapter (NEXT_PIPE counter, pipe path format,
+  first-instance + reject-remote options, prepare-next-
+  before-serve, first-upstream reuse vs reconnect,
+  copy_bidirectional, debug-log wording, Drop abort,
+  connect_with_timeout TimedOut wording, pipe TLS selection
+  with io::Error::other parse failure).
+- [x] custom_ca_probe binary (http-client/src/bin/
+  custom_ca_probe.rs 100, previously untranscribed): env
+  names copied 1:1, env::var vs var_os distinction
+  (non-UTF8 proxy/url = absent, TLS13 presence counts),
+  5s timeout iff target URL, min TLS 1.3 switch, proxy vs
+  subprocess-tests client branch + verbatim error wordings,
+  POST shape (content type + fixed grant body copied),
+  status-before-body verdict wordings, runtime/main exit
+  codes and ok output.
+- [x] 精度边角 (config/src/fingerprint.rs, key_aliases.rs,
+  host_name.rs): precise canonical JSON for
+  version_for_toml (toml->serde_json conversion: datetime
+  private-key map, non-finite float = null, zmij/ryu
+  shortest float via Codex_config_effects, serde_json
+  escape table incl. b/f, sort_all_objects byte order,
+  last-wins dedup) + divergence classifier vs the earlier
+  Codex_config_state body (float/datetime/escape);
+  record_origins exact (include gate, array index paths,
+  structured-toggle double recording only for guardianv2 /
+  network_proxy / send_message_to_user_async);
+  key-alias normalization exact (remove-first drop when
+  destination parent is non-table or canonical present,
+  preserve_order append, base-only overlay-reached variant);
+  host_name exact (Unicode White_Space trim via transcribed
+  tables, all trailing dots stripped, ASCII-only lowercase,
+  from_utf8_lossy maximal-subpart U+FFFD, FQDN candidate
+  rule, unix canonname find_map / windows
+  PhysicalDnsFullyQualified / other-platform fallback order,
+  LazyLock cache shape).
+- [x] Crate goldens语义 r18: 11 computed (proxy-auth gate,
+  curl plan, auth-loop fold, prefix drain, pipe adapter,
+  CA probe, fingerprint canonical, record_origins, key
+  aliases, host name, scan expansion) + 8 pending
+  differentials (Windows Negotiate/NTLM, pipe lifecycle,
+  toml Datetime Display, fingerprint bytes, host-name
+  platform, CA probe live, curl setter errors, ryu/zmij
+  bytes), each pending mapped to a scan-registry id;
+  pending never passes.
+- [x] Differential scan registry expansion: cfg-49..cfg-72
+  (24 new surfaces, table below; code mirror
+  differential_scan_expansion_r18 in
+  codex_config_r18_goldens.ml, merged registry 72 entries
+  validated unique/non-empty).  Registration only, no
+  comparison executed.
+
+Reuse (copy-style, not linked; config links only unix/str):
+route/407 decision shape from Codex_config_effects, SHA-256
+from Codex_config_state, ryu/zmij digits from
+Codex_config_effects (ococ lib/json.ml lineage), structured
+toggle field + alias table from Codex_config_merge, Unicode
+White_Space from Codex_config_unicode, registry types from
+Codex_config_r17_goldens, precomputed gate from
+Codex_config_interp.  ococ has no Windows proxy
+Negotiate/NTLM auth, named-pipe adapter, custom-CA probe,
+config fingerprint/origins/key-alias/FQDN bodies; those are
+new, transcribed from upstream.  照抄登记: curl Auth flags,
+resolve-entry and pipe-path formats, probe env names /
+timeout / POST body / expected body, invalid-proxy and
+timeout wordings, toml private datetime key, toggle leaf
+names; values live in code only, none in this report beyond
+names already in upstream source.
+
+Self-checks: +3 in codex_config_test.ml (compile-checked
+only, per instruction).  Build sanity only: dune build
+-j 2 (separate --build-dir ~/.cache/occx-config-r18,
+TMPDIR under ~/.cache) codex_config.cma +
+codex_config_test.exe OK.  No network testing, no
+login/dialogue testing, per hard instruction.
+No git commit/push.
+
+Remaining long tail: real libcurl/SSPI + named-pipe OS
+behaviour and getaddrinfo/computer-name platform calls
+behind the injected surfaces (Windows/macOS capture);
+toml Datetime Display normalization spellings and
+fingerprint byte identity (crate/oracle capture);
+integrator swap of Codex_config_state canonical_json /
+origins / host_name call sites to the precise r18 bodies;
+pending goldens r18-*; differential scan execution itself
+(72 surfaces: cfg-01..cfg-48 above + cfg-49..cfg-72 below).
+
+### Differential scan registry expansion (round 18, registration only)
+
+| ID | 差异面 | 上游来源文件 | occx 对应模块 | 对拍方法 | 已知版本偏差 |
+|---|---|---|---|---|---|
+| cfg-49 | windows proxy CONNECT 407 auth (Negotiate/NTLM) | http-client/src/windows_proxy_auth.rs | Codex_config_r18_live | 平台捕获 | 平台行为, Linux oracle 不可定 |
+| cfg-50 | custom CA probe binary env/exit behaviour | http-client/src/bin/custom_ca_probe.rs, custom_ca.rs | Codex_config_r18_live | 状态对比 | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-51 | toml Datetime Display normalization in fingerprint | config/src/fingerprint.rs (toml crate Datetime) | Codex_config_r18_precision | crate golden | crate pin @52baeae Cargo.lock |
+| cfg-52 | config version fingerprint canonical JSON bytes | config/src/fingerprint.rs, state.rs | Codex_config_r18_precision/Codex_config_state | 状态对比 | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-53 | host name FQDN resolution + normalization | config/src/host_name.rs | Codex_config_r18_precision/Codex_config_state | 平台捕获 | 平台行为, Linux oracle 不可定 |
+| cfg-54 | config origins map incl. structured toggles | config/src/fingerprint.rs record_origins, merge.rs | Codex_config_r18_precision/Codex_config_merge | 状态对比 | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-55 | key alias normalization + base-only variant | config/src/key_aliases.rs | Codex_config_r18_precision/Codex_config_merge | 状态对比 | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-56 | windows proxy named-pipe adapter lifecycle | http-client/src/windows_proxy_auth/pipe.rs | Codex_config_r18_live | 平台捕获 | 平台行为, Linux oracle 不可定 |
+| cfg-57 | application + storage requirements | config/src/application_requirements.rs, application_storage_requirements.rs | Codex_config_requirements | 状态对比 | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-58 | browser/computer-use + in-app browser requirements | config/src/browser_computer_use_requirements.rs, in_app_browser_requirements.rs, browser_use.rs, computer_use.rs | Codex_config_requirements/Codex_config_extensions | oracle 字节 | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-59 | filesystem constraints + permission profiles | config/src/filesystem_constraints.rs, permission_config.rs | Codex_config_requirements/Codex_config_permissions | PTY | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-60 | OTel requirements exact merge + headers helper | config/src/config_requirements.rs (otel), requirements_layers/* | Codex_config_requirements | 状态对比 | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-61 | network requirements domains + header injections | config/src/requirements_layers/network.rs | Codex_config_requirements | 状态对比 | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-62 | credential file requirements + profile rename | config/src/requirements_layers/* (credentials) | Codex_config_requirements | 状态对比 | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-63 | marketplace/plugin/mcp edit write-back details | config/src/marketplace_edit.rs, plugin_edit.rs, mcp_edit.rs | Codex_toml_edit | 状态对比 | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-64 | TUI keymap chords + mouse scroll + announcements | config/src/tui_keymap.rs, tui_mouse_scroll.rs, workspace_announcements.rs | Codex_config_tui | PTY | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-65 | guardian policy + feature policy constraints | config/src/guardian.rs, guardian_policy.rs, feature_policy.rs | Codex_config_extensions | oracle 字节 | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-66 | skills config + hooks composition conflicts | config/src/skills_config.rs, hook_config.rs, requirements_layers/hooks.rs | Codex_config_extensions/Codex_config_requirements | 状态对比 | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-67 | cloud config metrics tags + validation errors | cloud-config/src/metrics.rs, validation.rs | Codex_config_cloud | mock SSE | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-68 | config-server source identity + cache namespace | config/src/config_server.rs, cloud-config/src/config_server.rs, config_source.rs | Codex_config_cloud | mock SSE | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-69 | MCP header helper + EMA cancellation | config/src/mcp_header_helper.rs, mcp_ema.rs, mcp_ema_cancellation.rs | Codex_config_mcp | mock SSE | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-70 | model provider defaults + requirements fallback | config/src/model_provider_defaults.rs, model_provider_requirements.rs | Codex_config_model_provider | oracle 字节 | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-71 | exec policy requirements rules composition | config/src/requirements_exec_policy.rs, requirements_layers/rules.rs | Codex_config_requirements | 状态对比 | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-72 | codex-home symlink + project root markers | config/src/codex_home_symlink.rs, project_root_markers.rs, loader/project_discovery.rs | Codex_config_state | 状态对比 | none known |
+
+Method census (72 total): PTY 4, crate golden 15, mock SSE 14, oracle 字节 9, 平台捕获 8, 状态对比 22.

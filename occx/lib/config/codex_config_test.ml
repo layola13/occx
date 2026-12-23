@@ -42,6 +42,9 @@ module Live16 = Codex_config.Codex_config_r16_live
 module Live17 = Codex_config.Codex_config_r17_live
 module Prec17 = Codex_config.Codex_config_r17_precision
 module Gold17 = Codex_config.Codex_config_r17_goldens
+module Live18 = Codex_config.Codex_config_r18_live
+module Prec18 = Codex_config.Codex_config_r18_precision
+module Gold18 = Codex_config.Codex_config_r18_goldens
 
 let failures = ref 0
 let checks = ref 0
@@ -1873,6 +1876,33 @@ code_mode = { enabled = true }
         = Ok ()
      && List.length Gold17.pending_differentials_r17 = 8
      && (let report = Gold17.precomputed_verify_r17 () in
+         report.Interp.pr_mismatch = []
+         && List.length report.Interp.pr_pending = 8));
+
+  check "r18 live proxy-auth + probe shape"
+    (Live18.invalid_proxy_message
+     = "invalid Windows authentication proxy route"
+     && Live18.prefix_buffer_size = 8192
+     && Live18.pipe_path ~pid:1 ~id:0L
+        = "\\\\.\\pipe\\codex-proxy-auth-1-0"
+     && (Live18.probe_plan ~proxy_env:Live18.Env_absent
+           ~url_env:(Live18.Env_utf8 "https://example.com/")
+           ~tls13_env:Live18.Env_absent)
+          .Live18.pp_timeout_seconds
+        = Some 5);
+  check "r18 precision fingerprint + hostname shape"
+    (Prec18.canonical_json_precise
+       (Codex_config.Codex_toml.Table
+          [ ("a", Codex_config.Codex_toml.Float infinity) ])
+     = "{\"a\":null}"
+     && Prec18.normalize_fqdn_candidate "RUNNER-01.CI.EXAMPLE.COM."
+        = Some "runner-01.ci.example.com");
+  check "r18 goldens + scan expansion"
+    (Gold18.scan_expansion_count = 24
+     && Gold18.scan_registry_r18_count = 72
+     && Gold18.scan_registry_r18_validate () = Ok ()
+     && List.length Gold18.pending_differentials_r18 = 8
+     && (let report = Gold18.precomputed_verify_r18 () in
          report.Interp.pr_mismatch = []
          && List.length report.Interp.pr_pending = 8));
 
