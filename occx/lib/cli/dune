@@ -16,6 +16,9 @@
   codex_cli_round18_root codex_cli_round18_live
   codex_cli_round18_goldens codex_cli_round18_precision
   codex_cli_round18_scan codex_cli_round18
+  codex_cli_round19_exec_tests codex_cli_round19_manifests
+  codex_cli_round19_env codex_cli_round19_unit_tests
+  codex_cli_round19_scan codex_cli_round19
   codex_cli_parse)
  (foreign_stubs (language c) (names codex_arg0_stubs codex_doctor_stubs))
  (libraries unix))

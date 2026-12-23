@@ -2043,3 +2043,178 @@ Registration only -- no comparison was run this round
 | root-argv-smoke-set | cli/src/main.rs main + arg0/src/lib.rs | codex_cli_round18_root | exit code + stdout/stderr separation | per-example stream/exit | none known; transcription only |
 | arm-registry-gap-report | cli/src/main.rs dispatch_cli inventory | codex_cli_round17_root | exit code + stdout/stderr separation | 1, stderr on gaps | none known; transcription only |
 | bin-main-replacement-source | cli/src/main.rs main | codex_cli_round18_root | format-determined goldens | n/a, source text | none known; transcription only |
+## Round-19 exec/unit tests, manifests, env surface, nested-help scan (2026-12-23, no-network/no-debug)
+
+No build, commit, push or relay this round (task
+instruction); no network, login/dialogue or oracle
+differential work.  New modules
+codex_cli_round19_exec_tests.ml (383 lines),
+codex_cli_round19_manifests.ml (449),
+codex_cli_round19_env.ml (332),
+codex_cli_round19_unit_tests.ml (606),
+codex_cli_round19_scan.ml (167) + facade
+codex_cli_round19.ml (40), wired into dune +
+codex_cli_parse as Round19; every new file <= 2000
+lines, STUB markers still 0.  bin/main untouched.
+
+- [x] Exec integration tests (exec/tests): the symmetric
+  counterpart of round-18 cli/tests -- 24 .rs files,
+  8,697 lines, 136 tests (40 sync, 24 tokio default,
+  72 multi_thread worker_threads 1/2/4 = 1/66/5) plus
+  the apply_patch freeform fixture byte-pinned.  Harness
+  semantics: autotests=false single "all" binary,
+  suite/mod.rs 21-module order with two #[path] renames
+  (completion_backfill, cyber_access_program), seatbelt
+  macos-only (15 tests not executable on Linux), Bazel
+  exec-all-test x8 shards + no-sandbox tag + fixture
+  compile data; per-file surface and full (file, name,
+  kind) inventory; Linux replay set = 121.
+- [x] Src unit tests (cli/src + exec/src + arg0/src):
+  447 tests in 49 files (359 sync, 87 tokio, 1
+  start_paused doctor MCP probe), 28 *_tests.rs files +
+  inline #[cfg(test)] modules; concentrations main.rs
+  124, doctor.rs 45, exec lib_tests 33.  Full (file,
+  name, kind) inventory for selftest-coverage replay.
+- [x] Build manifests: cli/exec/arg0 Cargo.toml packages
+  (workspace version/edition/license/lints, doctest
+  off, cli default-run codex + build.rs, exec
+  autotests=false), 8 explicit bin/lib/test targets,
+  all 169 dependency entries with sections + feature
+  lists verbatim (cli 100 / exec 51 / arg0 18, incl.
+  linux/musl/windows/unix cfg and dev sections),
+  cargo-shear e2e_benches ignore, three BUILD.bazel
+  files (bwrap extra binary, sandbox local tag, python
+  test, snapshot glob, daemon package rust_test
+  exclusive/long/linux-macos, exec shards), cli/build.rs
+  macos -ObjC directive as a function, and the Bazel-only
+  codex-help divan bench (sample 20x1, --help success
+  assert, expect wordings verbatim).
+- [x] Env surface: whole cli/exec/arg0 inventory -- 76
+  literal env names, 442 var/set/remove/.env sites with
+  per-scope counts, 6 const-only names (OSC7577_TOKEN,
+  PROGRAM_RESUME_TOKEN, 4 test CHILD markers), family
+  classification (codex/openai/proxy both-cases/
+  terminal/locale/platform), credential-shape
+  classification (names only, no values), arg0 dotenv
+  filter decision 1:1 (CODEX_* uppercase-prefix and
+  resume-token drop, InvalidData skip vs io break) and
+  linux scrub contract restated over codex_arg0_stubs.c.
+- [x] Differential scan list expanded by 64 surfaces
+  (176 total in this partition): nested-help 45 (closes
+  the help tree below the 29 arms: login status, sandbox
+  uninstall, debug 6, app-server 14 incl. daemon 9,
+  features 3, mcp 6, plugin 8 incl. marketplace 4,
+  remote-control 3, exec resume/fork/review), exec-tests
+  8, manifests 4, build-bench 2, env-surface 4,
+  unit-tests 1.  Registry in code:
+  Codex_cli_round19_scan.scan_entries_19
+  (render_scan_table_19 reproduces the table below).
+  Registration only -- no comparison was run this round
+  (hard rule).
+
+Reuse this pass: ococ lib/cli.ml, lib/json.ml,
+lib/platform.ml, sqrequest/ and ococ manifests checked
+-- opencode/Bun semantics and package names, nothing
+carried verbatim per lion criterion; no link to
+ocaml_opencode_lib (copy-style reuse only).  In-library
+reuse: Codex_cli_round17_scan entry type/methods,
+Codex_cli_round18_scan cumulative list, Codex_arg0
+scrub/dotenv bodies, Codex_doctor env rows.  New-write
+share: 100% of the new modules (inventories are
+upstream data copied 1:1).
+照抄登记: upstream wording/constants copied 1:1 into
+code (136 exec + 447 unit test names, 169 dependency
+specs incl. feature lists, 76 env names, fixture bytes,
+bench expect strings, build.rs directive); no
+credential values involved -- env names only, masking
+decision deferred per copy rule.
+
+Remaining long tail: bin/main actual rewiring +
+integrator (non-cli-owned) arm bodies themselves,
+scan/integration/unit replay execution (differential
+round, after the hard rule), miniz compressed-block
+byte identity at the crate's exact code-buffer schedule
+(crate-captured vectors still needed), Windows/macOS
+OS-bound effects (named as plan steps, not executable
+on Linux x64).  Within cli/exec/arg0's own directories
+the file surface is now fully inventoried: src, tests,
+snapshots, manifests, build script, bench, fixture.
+Nothing was run live (hard rule to 2026-12-24 07:36
+CST).
+
+### Differential scan list expansion (registered round-19, not executed)
+
+64 new surfaces in 6 categories (nested-help 45,
+exec-tests 8, manifests 4, build-bench 2, env-surface
+4, unit-tests 1); 176 total with rounds 17+18.  Oracle:
+codex-cli 0.164.0-alpha.9 captures; upstream source
+baseline 52baeae.  Registration only -- no comparison
+was run this round (hard rule); the differential loop
+executes it after 2026-12-24 07:36 CST.
+
+| surface | upstream | occx module | method | exit/streams | known deviation |
+|---|---|---|---|---|---|
+| help-login-status | cli/src/login.rs LoginCommand::status | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-sandbox-uninstall | cli/src/main.rs SandboxCommand::uninstall | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-debug-models | cli/src/main.rs DebugCommand::models | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-debug-app-server | cli/src/main.rs DebugCommand::app-server | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-debug-app-server-send-message-v2 | cli/src/main.rs DebugAppServerCommand::send-message-v2 | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-debug-prompt-input | cli/src/main.rs DebugCommand::prompt-input | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-debug-trace-reduce | cli/src/main.rs DebugCommand::trace-reduce | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-debug-clear-memories | cli/src/main.rs DebugCommand::clear-memories | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-app-server-daemon | cli/src/main.rs AppServerCommand::daemon | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-app-server-daemon-bootstrap | cli/src/main.rs DaemonCommand::bootstrap | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-app-server-daemon-start | cli/src/main.rs DaemonCommand::start | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-app-server-daemon-restart | cli/src/main.rs DaemonCommand::restart | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-app-server-daemon-update | cli/src/main.rs DaemonCommand::update | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-app-server-daemon-enable-remote-control | cli/src/main.rs DaemonCommand::enable-remote-control | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-app-server-daemon-disable-remote-control | cli/src/main.rs DaemonCommand::disable-remote-control | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-app-server-daemon-stop | cli/src/main.rs DaemonCommand::stop | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-app-server-daemon-version | cli/src/main.rs DaemonCommand::version | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-app-server-daemon-pid-update-loop | cli/src/main.rs DaemonCommand::pid-update-loop | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-app-server-proxy | cli/src/main.rs AppServerCommand::proxy | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-app-server-generate-ts | cli/src/main.rs AppServerCommand::generate-ts | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-app-server-generate-json-schema | cli/src/main.rs AppServerCommand::generate-json-schema | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-app-server-generate-internal-json-schema | cli/src/main.rs AppServerCommand::generate-internal-json-schema | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-features-list | cli/src/main.rs FeaturesCommand::list | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-features-enable | cli/src/main.rs FeaturesCommand::enable | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-features-disable | cli/src/main.rs FeaturesCommand::disable | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-mcp-list | cli/src/mcp_cmd.rs McpCommand::list | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-mcp-get | cli/src/mcp_cmd.rs McpCommand::get | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-mcp-add | cli/src/mcp_cmd.rs McpCommand::add | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-mcp-remove | cli/src/mcp_cmd.rs McpCommand::remove | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-mcp-login | cli/src/mcp_cmd.rs McpCommand::login | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-mcp-logout | cli/src/mcp_cmd.rs McpCommand::logout | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-plugin-add | cli/src/plugin_cmd.rs PluginCommand::add | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-plugin-list | cli/src/plugin_cmd.rs PluginCommand::list | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-plugin-marketplace | cli/src/plugin_cmd.rs PluginCommand::marketplace | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-plugin-marketplace-add | cli/src/marketplace_cmd.rs MarketplaceCommand::add | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-plugin-marketplace-list | cli/src/marketplace_cmd.rs MarketplaceCommand::list | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-plugin-marketplace-upgrade | cli/src/marketplace_cmd.rs MarketplaceCommand::upgrade | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-plugin-marketplace-remove | cli/src/marketplace_cmd.rs MarketplaceCommand::remove | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-plugin-remove | cli/src/plugin_cmd.rs PluginCommand::remove | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-remote-control-start | cli/src/remote_control_cmd.rs RemoteControlCommand::start | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-remote-control-stop | cli/src/remote_control_cmd.rs RemoteControlCommand::stop | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-remote-control-pair | cli/src/remote_control_cmd.rs RemoteControlCommand::pair | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-exec-resume | exec/src/cli.rs ExecCommand::resume | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-exec-fork | exec/src/cli.rs ExecCommand::fork | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| help-exec-review | exec/src/cli.rs ExecCommand::review | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
+| exec-tests-suite-replay | exec/tests/suite (21 modules) | codex_cli_round19_exec_tests | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | seatbelt macos-only; replay after hard rule |
+| exec-tests-json-output | exec/tests/event_processor_with_json_output.rs | codex_cli_round19_exec_tests | exit code + stdout/stderr separation | JSONL event lines | none known; transcription only, replay after hard rule |
+| exec-tests-resume | exec/tests/suite/resume.rs | codex_exec_logic | exit code + stdout/stderr separation | per-test status, rollout state | none known; transcription only, replay after hard rule |
+| exec-tests-apply-patch | exec/tests/suite/apply_patch.rs + fixture | codex_cli_round19_exec_tests | exit code + stdout/stderr separation | per-test status, filesystem effects | fixture byte-pinned round-19 |
+| exec-tests-auth-env | exec/tests/suite/auth_env.rs + daybreak.rs | codex_cli_round19_env | exit code + stdout/stderr separation | per-test status, env-driven auth | credential values synthetic only |
+| exec-tests-sandbox | exec/tests/suite/sandbox.rs | codex_cli_round19_exec_tests | exit code + stdout/stderr separation | per-test status, filesystem effects | linux/macos arms per cfg |
+| exec-tests-seatbelt | exec/tests/suite/seatbelt.rs | codex_cli_round19_exec_tests | exit code + stdout/stderr separation | per-test status, filesystem effects | not executable on linux x64 |
+| exec-tests-worktree | exec/tests/suite/worktree.rs | codex_cli_dispatch | exit code + stdout/stderr separation | per-test status, checkout state | none known; transcription only, replay after hard rule |
+| manifest-cli-targets | cli/Cargo.toml bins/lib/test | codex_cli_round19_manifests | format-determined goldens | n/a, target table | none known; transcription only |
+| manifest-exec-arg0-targets | exec/Cargo.toml + arg0/Cargo.toml | codex_cli_round19_manifests | format-determined goldens | n/a, target table | autotests=false exec only |
+| manifest-dependencies | cli/exec/arg0 Cargo.toml dependencies (169) | codex_cli_round19_manifests | format-determined goldens | n/a, dependency table | feature lists verbatim |
+| manifest-bazel | cli/exec/arg0 BUILD.bazel | codex_cli_round19_manifests | format-determined goldens | n/a, rule table | daemon package test linux/macos only |
+| build-rs-macos-link | cli/build.rs | codex_cli_round19_manifests | format-determined goldens | n/a, directive list | macos arm not executable on linux x64 |
+| bench-codex-help | cli/e2e_benches/codex_help.rs | codex_cli_round19_manifests | exit code + stdout/stderr separation | 0, --help success asserted | Bazel-only, sample 20x1 |
+| env-inventory | cli/exec/arg0 env names (76 names, 442 sites) | codex_cli_round19_env | format-determined goldens | n/a, name/site table | values never transcribed |
+| env-dotenv-filter | arg0/src/lib.rs load_dotenv/set_filtered | codex_cli_round19_env | format-determined goldens | n/a, filter verdicts | CODEX_* and resume tokens dropped |
+| env-proxy-both-cases | cli doctor proxy env rows | codex_doctor + codex_cli_round19_env | oracle stdout bytes | 0, stdout | proxy diagnostics raw verbatim round-6 |
+| env-credential-classification | cli/exec/arg0 credential-shaped names | codex_cli_round19_env | format-determined goldens | n/a, classification | synthetic values only in replay |
+| unit-tests-replay | cli/src + exec/src + arg0/src unit tests (447) | codex_cli_round19_unit_tests | exit code + stdout/stderr separation | per-test status vs occx selftest coverage | none known; transcription only, replay after hard rule |
