@@ -5218,7 +5218,10 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
     ||
     match list_item line with
     | Some (_, `Number label, item) ->
-        (label <> "1." && label <> "1)") || trim item = ""
+        (* the start number is the marker's numeric value, so
+           "01."/"001)" start at 1 and interrupt like "1." *)
+        let digits = String.sub label 0 (String.length label - 1) in
+        int_of_string digits <> 1 || trim item = ""
     | Some (_, `Bullet _, item) ->
         trim item = "" && setext_level line = None
     | None -> false
