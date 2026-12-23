@@ -24,7 +24,8 @@
   codex_config_injection
   codex_config_schema
   codex_config_longtail
-  codex_config_bundle)
+  codex_config_bundle
+  codex_config_cloud_backend)
  (libraries unix str))
 
 (test

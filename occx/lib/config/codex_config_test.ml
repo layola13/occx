@@ -20,6 +20,7 @@ module State = Codex_config.Codex_config_state
 module Thread = Codex_config.Codex_config_thread
 module LT = Codex_config.Codex_config_longtail
 module Bundle = Codex_config.Codex_config_bundle
+module CB = Codex_config.Codex_config_cloud_backend
 
 let failures = ref 0
 let checks = ref 0
@@ -1058,5 +1059,84 @@ code_mode = { enabled = true }
      in
      granted.Bundle.logs && not revoked.Bundle.logs);
 
+  check "cloud backend double_option missing vs null"
+    (match CB.config_bundle_response_of_json
+             (Cloud.Json_object [ ("config_toml", Cloud.Json_null) ]) with
+     | Ok r -> r.CB.bundle_config_toml = Some None
+               && r.CB.bundle_requirements_toml = None
+     | Error _ -> false);
+  check "cloud backend managed_layers dropped in bundle conversion"
+    (let frag = CB.delivered_toml_fragment_new "a" "n" "x=1" in
+     let resp =
+       { CB.bundle_config_toml =
+           Some (Some { CB.config_enterprise_managed = Some (Some [ frag ]);
+                        CB.config_managed_layers =
+                          Some (Some (CB.delivered_managed_layers_new
+                                        [ frag ] [ frag ])) });
+         CB.bundle_requirements_toml = None }
+     in
+     let bundle = CB.bundle_from_openapi_response resp in
+     List.length bundle.Cloud.config_enterprise_managed = 1
+     && bundle.Cloud.requirements_enterprise_managed = []);
+  check "backend client base url normalization + bundle url"
+    (let c = CB.backend_client_new "https://chatgpt.com/" in
+     c.CB.client_base_url = "https://chatgpt.com/backend-api"
+     && CB.config_bundle_url c
+        = "https://chatgpt.com/backend-api/wham/config/bundle"
+     && CB.accounts_check_url c
+        = "https://chatgpt.com/backend-api/wham/accounts/check");
+  check "config endpoint bundle url strips one slash"
+    (CB.config_bundle_url
+       (CB.backend_client_for_config_endpoint "https://cfg.example/")
+     = "https://cfg.example/codex/config/bundle");
+  check "accounts check legacy map inventory"
+    (match Cloud.json_parse
+             "{\"accounts\":{\"default\":{\"account\":{\"account_id\":\"a1\"}},\"a1\":{\"account\":{\"account_id\":\"a1\",\"is_fedramp_compliant_workspace\":true}}},\"account_ordering\":[\"a1\"]}"
+     with
+     | Ok v -> (match CB.accounts_check_of_json v with
+                | Ok r -> r.CB.inventory_complete
+                          && List.length r.CB.accounts = 1
+                          && CB.account_entry_is_government_workspace
+                               (List.hd r.CB.accounts)
+                | Error _ -> false)
+     | Error _ -> false);
+  check "user settings default disabled"
+    (match CB.codex_user_settings_of_json (Cloud.Json_object []) with
+     | Ok s -> not s.CB.commit_attribution_enabled
+     | Error _ -> false);
+  check "catalog filter + dedup"
+    (let entry =
+       { CB.catalog_environment =
+           { CB.environment_id = "e1"; CB.environment_name = "Env";
+             CB.workspace_shared = false };
+         CB.catalog_status = "ready";
+         CB.latest_ready_version_id = Some "v2";
+         CB.version_revision = Some 2 }
+     in
+     (match CB.catalog_entry_accepted ~scope:"workspace" entry with
+      | Some env -> env.CB.workspace_shared
+      | None -> false)
+     && CB.catalog_entry_accepted ~scope:"user"
+          { entry with CB.version_revision = Some 1 } = None);
+  check "prewarm project selection mapping"
+    (let req =
+       CB.prewarm_request_of ~model:None ~model_provider:None
+         ~environment:(Some (CB.Selection_project
+                               { CB.project_name = "p";
+                                 CB.origin_urls = [ "https://github.com/a/b" ];
+                                 CB.project_cwd = Some "sub" }))
+         ~service_name:None ~effort:(Some "high")
+     in
+     req.CB.prewarm_deferred_environment = Some true
+     && req.CB.prewarm_managed.CB.managed_environment_config_id
+        = Some "asenvcfg_base"
+     && CB.prewarm_thread_bytes "x" = "\xfa\x01\x00x");
+  check "request error unauthorized wording"
+    (CB.request_error_to_string
+       (CB.Request_unexpected_status
+          { method_ = "GET"; url = "https://x"; status = 401;
+            content_type = "application/json"; body = "{}";
+            identity_error_code = None })
+     = "GET https://x failed: 401 Unauthorized; content-type=application/json; body={}");
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

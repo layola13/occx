@@ -727,3 +727,83 @@ transcribed here are not byte-verified (no-network window);
 curated-marketplace git/zipball startup sync
 (core-plugins/src/startup_sync.rs) is not archive-signed
 upstream and stays with the marketplace track.
+
+## Round 8 T1: cloud backend semantics (codex_config_cloud_backend.ml)
+
+New module `codex_config_cloud_backend.ml` (registered last in dune),
+closing the config-relevant cloud/backend gap left by earlier rounds.
+Per-module checklist also lives in-code as `cloud_backend_coverage`.
+
+- [x] cloud-config crate (lib/backend/bundle_loader/cache/chatgpt/
+  config_server/config_source/discovery/metrics/service/validation,
+  2,322 non-test lines): already in Codex_config_cloud; this round
+  adds the upstream-named fragment converters
+  (config_fragment_from_delivered / requirements_fragment_from_delivered)
+  and pins the managed_layers drop. Test files (3,081 lines) remain
+  differential references, covered by decision checks, not transcribed
+  test-by-test.
+- [x] codex-backend-openapi-models config models (config_bundle_response,
+  delivered_config_toml, delivered_requirements_toml,
+  delivered_managed_layers, delivered_toml_fragment,
+  config_file_response): full serde shapes incl. double_option
+  (absent vs null vs value) decode and skip_serializing_if encode;
+  bundle_from_openapi_response flattens exactly like upstream
+  backend.rs (managed_layers baseline/system_overlay delivered but
+  dropped).
+- [x] backend-client config slice: lib.rs export list verbatim;
+  client.rs PathStyle/from_base_url, with_http normalization
+  (trailing-slash trim, chatgpt.com/chat.openai.com -> /backend-api),
+  constructor redirect/cookie postures, for_config_endpoint,
+  config_bundle_url (config-server /codex/config/bundle vs
+  /api/codex/... vs /wham/...), accounts_check/user_settings/
+  workspace_messages URLs, headers assembly order (user-agent or
+  "codex-cli", auth, chatgpt-account-id, X-OpenAI-Fedramp: true),
+  with_bearer_token fedramp-claim decision + verbatim bail wording,
+  RequestError/DeleteRequestError + Display + status/is_unauthorized
+  (runtime-auth-denial via Codex_config_injection), From conversions,
+  exec_bootstrap_get 5s + system-proxy fallback decision, decode_json
+  wording, get_config_bundle/get_user_settings/get_accounts_check
+  wiring order over injected transport (cache-control headers
+  verbatim). Non-config backend-client surface (rate limits, usage,
+  analytics, profile, statsig, ...) stays with provider track.
+- [x] backend-client types.rs config slice: AccountsCheckResponse /
+  AccountEntry full deserialize (list + legacy map forms,
+  inventory_complete computation, "default" duplicate handling,
+  enableAccountSwitching alias, defaults, malformed-SKU -> None,
+  is_government_workspace incl. https://gov.chatgpt.com origin),
+  CodexUserSettingsResponse (commit_attribution_enabled default
+  false), CodexWorkspaceMessage(s)Response (unknown type -> Unknown),
+  VoiceSettings/VoiceOption, "Invalid accounts response." wording.
+- [x] cloud-client config slice: environments.rs SavedEnvironment
+  catalog (scope user->workspace, limit=100/omitDraft=true query,
+  filter guard order revision>1/ready-version/status/id/default-id/
+  non-blank name, cursor-repeat = unavailable, id dedup first-wins,
+  10s catalog timeout, 1 MiB page bound), environment file preview
+  (id ""/"."/".." guard, /v1/environments/<id>/file URL + form query,
+  30s timeout, error collapsing), prewarm.rs ProjectEnvironment
+  (redacted Debug) / EnvironmentSelection -> ManagedEnvironment
+  mapping, deferred_environment flag, PrewarmRequest wire tags,
+  product_sku "codex", RPC path, tag-31 empty ThreadTurns prefix;
+  types.rs Credentials header guard + Error wording for the
+  environment/config variants; lib.rs timeout/size constants.
+
+Reuse: JSON value/parser/printer + bundle model from
+Codex_config_cloud (ococ lib/json.ml value shape), trim from
+Codex_config_longtail, is_runtime_auth_denial from
+Codex_config_injection, "chatgpt-account-id" spelling from ococ
+lib/runner_provider.ml. New code only where ococ has no counterpart
+(double_option serde, accounts/check map inventory, catalog filter,
+prewarm wire mapping -- opencode has no cloud config bundle).
+
+Remaining long tail: real HTTP/gRPC transport, proxy routing, auth
+header application and JWT claim parsing behind injected facts
+(provider/http tracks); cloud-client thread discovery/turns/history/
+items/realtime/activation/transport (owning tracks, not config);
+backend-client non-config endpoints (provider track); serde_json
+error-message byte-exactness for malformed payloads (differential
+pass); cloud-config *_tests.rs transcribed only as decision checks.
+
+Self-checks: +9 in codex_config_test.ml (127 checks, 0 failures).
+Build sanity only: dune build -j 2 (separate --build-dir)
+codex_config.cma + codex_config_test.exe OK. No network testing,
+no login/dialogue testing, per hard instruction.
