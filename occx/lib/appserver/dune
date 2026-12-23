@@ -2,7 +2,7 @@
  (name codex_appserver)
  (modules codex_json codex_rpc codex_methods codex_protocol codex_mcp
   codex_inventory codex_protocol_surface codex_thread_store
-  codex_mcp_client codex_transport codex_longtail codex_deep codex_backends codex_processors codex_live codex_server)
+  codex_mcp_client codex_transport codex_longtail codex_deep codex_backends codex_processors codex_live codex_semantics5 codex_server)
  (libraries unix))
 
 (executable

@@ -30,6 +30,7 @@ module M = Codex_methods
 module Store = Codex_thread_store
 module Processors = Codex_processors
 module Transport = Codex_transport
+module Sem5 = Codex_semantics5
 
 type config = {
   codex_home : string;
@@ -120,40 +121,49 @@ let respond_error id error = R.Error_message { id; error }
 
 let notify method_ params = R.Notification { method_; params = Some params }
 
-(* optOutNotificationMethods filtering (DeliveryPolicy);
-   emittedAtMs envelope applied by codex_transport. *)
+(* DeliveryPolicy filtering (transport.rs select, via
+   codex_semantics5): experimental notifications dropped when
+   the connection did not opt in (checked before opt-out),
+   then optOutNotificationMethods.  emittedAtMs envelope
+   applied by codex_transport. *)
 let server_notification session wire params =
-  let opted_out =
+  let policy =
     match session.initialized with
-    | Some { P.capabilities = { P.opt_out_notification_methods = Some ms; _ }; _ }
-      ->
-        List.mem wire ms
-    | _ -> false
+    | Some parsed ->
+        Some
+          {
+            Sem5.experimental_api = parsed.P.capabilities.P.experimental_api;
+            opted_out =
+              Option.value
+                parsed.P.capabilities.P.opt_out_notification_methods
+                ~default:[];
+            broadcasts_open = true;
+          }
+    | None -> None
   in
-  if opted_out then [] else [ notify wire params ]
+  if
+    Sem5.delivery_select ~policy ~audience:Sem5.Targeted
+      ~kind:(Sem5.Outgoing_notification wire)
+  then [ notify wire params ]
+  else []
 
 (* ---------- initialize ---------- *)
 
-(* HeaderValue::from_str validation, approximated: visible ASCII
-   plus space/tab, no CR/LF.  Wording verbatim from
-   initialize_processor.rs. *)
-let valid_header_value s =
-  let ok = ref (String.length s > 0) in
-  String.iter
-    (fun c ->
-      let code = Char.code c in
-      if not ((code >= 0x20 && code <= 0x7E) || c = '\t') then ok := false)
-    s;
-  !ok
+(* HeaderValue::from_str validation, exact predicate in
+   codex_semantics5 (empty and obs-text are valid).  Wording
+   verbatim from initialize_processor.rs. *)
+let valid_header_value = Sem5.valid_header_value
 
 let handle_initialize session id params =
-  match session.initialized with
-  | Some _ -> [ respond_error id (R.invalid_request "Already initialized") ]
-  | None -> (
-      match P.initialize_params_of_json params with
-      | Error err ->
-          [ respond_error id (R.invalid_request ("Invalid request: " ^ err)) ]
-      | Ok parsed ->
+  (* deserialize first (message_processor), then Already, then
+     clientInfo.name header validation (initialize_processor) *)
+  match P.initialize_params_of_json params with
+  | Error err ->
+      [ respond_error id (R.invalid_request ("Invalid request: " ^ err)) ]
+  | Ok parsed -> (
+      match session.initialized with
+      | Some _ -> [ respond_error id (R.invalid_request "Already initialized") ]
+      | None ->
           let name = parsed.P.client_info.P.name in
           if not (valid_header_value name) then
             [
@@ -546,7 +556,9 @@ let dispatch_initialized session id method_ params =
   match M.find_client_request method_ with
   | None -> [ respond_error id (unknown_method_error method_) ]
   | Some entry -> (
-      match entry.M.experimental with
+      (* experimental gate: method reason wins, else field-level
+         reasons for inspect_params methods (codex_semantics5) *)
+      match Sem5.client_request_experimental_reason entry params with
       | Some reason when not (experimental_api_enabled session) ->
           [
             respond_error id
@@ -572,7 +584,15 @@ let handle_message session (message : R.message) : outcome =
         match reject_removed_permission_profile method_ params with
         | Some error -> [ respond_error id error ]
         | None ->
-            if method_ = "initialize" then handle_initialize session id params
+            (* deserialize_client_request runs before the
+               initialized gate upstream: an unknown method is
+               "Invalid request: unknown variant ..." even on an
+               uninitialized connection (codex_semantics5
+               dispatch_decision order) *)
+            if M.find_client_request method_ = None then
+              [ respond_error id (unknown_method_error method_) ]
+            else if method_ = "initialize" then
+              handle_initialize session id params
             else if session.initialized = None then
               (* dispatch_initialized_client_request gate, verbatim *)
               [ respond_error id (R.invalid_request "Not initialized") ]
@@ -605,11 +625,13 @@ let make_server_request session wire params =
   match M.find_server_request wire with
   | None -> None
   | Some _ ->
+      (* AtomicI64 fetch_add from 0: first server request id is 0 *)
+      let request_id = session.next_server_request_id in
       session.next_server_request_id <- session.next_server_request_id + 1;
       Some
         (R.Request
            {
-             id = R.Integer_id (Int64.of_int session.next_server_request_id);
+             id = R.Integer_id (Int64.of_int request_id);
              method_ = wire;
              params = Some params;
              trace = None;

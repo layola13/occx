@@ -392,6 +392,71 @@ model/list serves `entry_options.model_catalog`; thread/start
 tail approvalPolicy/approvalsReviewer/sandbox come from entry
 options instead of constants.
 
+## Semantic round 5 (codex_semantics5.ml)
+
+Dispatch/ordering/backpressure/negotiation corners as pure
+decisions + state machines, wired into codex_server dispatch:
+error-code classification table (no -32700/-32000 anywhere;
+undecodable lines dropped), turnTransition error shape,
+RequestId Ord (String < Integer, "1" != 1); experimentalApi
+field-level gating -- all 113 #[experimental] annotations in
+protocol/v2 (declaration order, derive presence semantics:
+Option null does not trigger, bool value, Vec/Map non-empty),
+15 inspect_params methods, method reason wins over field,
+nested approvalPolicy granular + deferOutput, login variant
+tags, strip_experimental_fields clears additionalPermissions
+only (availableDecisions unstripped, bug-compatible),
+experimental notification drop before opt-out; initialize
+negotiation (Already after deserialize, exact HeaderValue
+predicate, human-approval = experimental && required,
+user-verification eligibility, remote-control mobile opt-out
+insert, non-originating names); message_processor dispatch
+order (permissionProfile -> unknown-method deserialize ->
+initialize / Not initialized -> experimental -> turn-admission
+classes admit vs admit+recheck with verbatim method lists ->
+serialization enqueue vs spawn), connection_closed /
+finish_json_initialize sequencing, 30s rpc drain;
+connection_rpc_gate, turn_admission (closed beats paused,
+10s pause bound, wording verbatim), connection_cleanup;
+request_serialization queues (scope-expr resolution incl.
+thread_or_path + optional_*, FIFO, SharedRead batch coalescing
+incl. late joiners, discard_closed); outgoing backpressure
+(128 channel, ws writer 32*1024, DeliveryPolicy select with
+broadcasts_open gate, reserved slots ThreadSearchPartial=1 /
+McpToolCallProgress=2, slow-connection disconnect vs stdio
+block, optional-progress leave-room-for-response, incoming
+overload -32001 only for requests while responses wait,
+serialize-failure -32603 replacement for responses only,
+first server request id 0, human-approval recipient +
+verification-owner callback eligibility, replay ordering);
+transport frames (stdio buffer-1 forwarding, 64KiB file
+buffer, 45s EOF/SIGTERM watchdog, initialize name sniff;
+websocket inbound classification incl. compressed-text break
+/ plain-binary drop / ping-pong control-full break, Origin
+403 wraps health routes; unix control socket is
+websocket-over-unix, 0o600/0o700, /daemon/shutdown pid
+handshake, accept-error retry policy); thread_status watch
+state machine (precedence, change-only notification,
+running count); thread_state turn summaries + finish_prompt
+biased-select ordering; bespoke approval/elicitation/
+user-input/permissions response mapping (turn-transition
+submits nothing except elicitation Cancel, decline vs cancel
+fallbacks, mcp-tool-approval cancellation-reason meta,
+fail_exec_approval log lines, turn terminal failed-on-error
+shape); filters source-kind post-filter decision.
+Server wiring fixes: unknown method before Not initialized,
+field-level experimental gate, experimental notification
+drop, server request ids from 0, exact header validation,
+initialize deserialize-before-Already.
+
+Uncopied long tail after round 5: the async runtime behind
+the decisions (tokio task spawning per queue/connection,
+concurrent multi-connection writer loop in lib.rs,
+listener task + replay execution, watchdog/signal threads),
+typed params deserialization for the 200 methods (raw JSON
+presence checks stand in for field gating), and the live
+backends already listed under Deep/Live rounds.
+
 ## Verification
 
 Live round per user direction (12h hard rule to
