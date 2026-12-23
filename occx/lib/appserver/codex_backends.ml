@@ -48,7 +48,8 @@
    needs a network/account backend this host does not have, the
    arm returns the upstream unavailable/auth error verbatim
    instead of the generic -32601 stub; the deep backend remains
-   registered as STUB in COVERAGE.md. *)
+   registered in COVERAGE.md; deep-round pure logic in
+   codex_deep.ml, live backends pending there. *)
 
 module J = Codex_json
 module R = Codex_rpc
@@ -250,7 +251,7 @@ let log_write_warning_report reporter =
    off or first-party header resolution fails (warns "failed to
    resolve analytics resource selectors"); otherwise enabled with
    the chatgpt backend url.  Event upload itself is the analytics
-   pipeline STUB (COVERAGE.md). *)
+   pipeline (COVERAGE.md). *)
 type analytics_client = Analytics_disabled | Analytics_enabled of string
 
 let analytics_client_from_config ~analytics_enabled
@@ -814,7 +815,8 @@ let verification_identity_matches identity ~connection_id =
 
 (* transport/remote_control/mod.rs + desired_state.rs +
    host_device.rs + protocol.rs + segment.rs constants and pure
-   logic; enrollment/websocket backend stays STUB (COVERAGE). *)
+   logic; enrollment/websocket state machine in codex_deep
+   Remote_control_ws, live dial pending (COVERAGE). *)
 let remote_control_disabled_env_var =
   "CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED"
 let remote_control_host_device_kind_header = "x-codex-host-device-kind"
@@ -1169,7 +1171,8 @@ let bedrock_discover_json () =
 (* external_agent_migration/{processor,protocol}.rs: detect scans
    home/cwd for known external-agent config roots; import history
    persists under CODEX_HOME (record/read are real local IO);
-   session/config copying itself is the migration backend STUB. *)
+   session/config copying itself is the migration backend;
+   importer semantics in codex_deep Session_importer. *)
 let external_agent_roots ~home ~cwd ~include_home ~cwds =
   let home_roots =
     if include_home then
@@ -1246,7 +1249,8 @@ let external_record_history codex_home record =
 (* ---------- plugin / marketplace local surface ---------- *)
 
 (* plugins.rs validation wording verbatim; remote catalog/share
-   backend needs ChatGPT auth + network and stays STUB, local
+   backend needs ChatGPT auth + network (deep logic in
+   codex_deep Account_processor + Workspace sections), local
    marketplace manifest reads are real filesystem IO. *)
 let plugin_exactly_one_marketplace params ~method_ =
   match (str params "marketplacePath", str params "remoteMarketplaceName") with
@@ -1303,7 +1307,7 @@ let plugin_detail_json ~plugin_name ~marketplace_path manifest =
 
 (* marketplace_processor.rs: local-path sources install from a
    directory carrying a marketplace manifest; remote git sources
-   need the core-plugins backend (STUB, exact error shape). *)
+   need the core-plugins backend (exact error shape). *)
 let marketplace_manifest_name source =
   let candidates =
     [

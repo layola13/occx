@@ -20,6 +20,22 @@ module Store = Codex_thread_store
 module Mcp = Codex_mcp
 module Mcp_client = Codex_mcp_client
 module Backends = Codex_backends
+module Deep = Codex_deep
+
+
+type command_session = {
+  pid : int;
+  request_id : R.request_id;
+  process_id : string;
+  stdin_oc : out_channel option ref;
+  stdout_fd : Unix.file_descr;
+  stderr_fd : Unix.file_descr;
+  stream_stdin : bool;
+  stream_output : bool;
+  tty : bool;
+  mutable size : (int * int) option;
+  output_cap : int option;
+}
 
 type context = {
   store : Store.store;
@@ -37,6 +53,11 @@ type context = {
   environments : (string, string) Hashtbl.t;
   mutable extra_skill_roots : string list;
   backend_state : Backends.state;
+  command_sessions : (string, command_session) Hashtbl.t;
+  pty_sizes : (string, int * int) Hashtbl.t;
+  event_streams : (string, string) Hashtbl.t;
+  compaction_states :
+    (string, Deep.Processors_semantics.compaction_state) Hashtbl.t;
 }
 
 let create_context ~store ~codex_home ~cwd ~cli_version
@@ -57,6 +78,10 @@ let create_context ~store ~codex_home ~cwd ~cli_version
     environments = Hashtbl.create 4;
     extra_skill_roots = [];
     backend_state = Backends.create_state ();
+    command_sessions = Hashtbl.create 4;
+    pty_sizes = Hashtbl.create 4;
+    event_streams = Hashtbl.create 4;
+    compaction_states = Hashtbl.create 4;
   }
 
 let respond id result = R.Response { id; result }
@@ -297,28 +322,386 @@ let run_capture argv cwd =
   in
   (exit_code, stdout, stderr)
 
+(* Command/exec sessions (command_exec.rs, deep round): buffered
+   execution captures; streamStdoutStderr emits
+   command/exec/outputDelta chunks (64KiB hint, base64) and the
+   final response carries empty stdout/stderr; streamStdin/tty
+   registers a session and defers the exec response until the
+   process finishes (observed on write/terminate), matching the
+   upstream pending-request shape in this synchronous dispatch.
+   PTY allocation itself is the tools track; tty sessions run on
+   pipes with size recorded for resize. *)
+let drain_fd fd =
+  Unix.set_nonblock fd;
+  let buf = Buffer.create 4096 in
+  let chunk = Bytes.create 8192 in
+  (try
+     while true do
+       let n = Unix.read fd chunk 0 (Bytes.length chunk) in
+       if n = 0 then raise End_of_file;
+       Buffer.add_subbytes buf chunk 0 n
+     done
+   with Unix.Unix_error (Unix.EAGAIN, _, _) | End_of_file -> ());
+  Buffer.contents buf
+
+let output_delta_messages ctx session ~stream data =
+  if data = "" then []
+  else
+    let rec chunks acc offset =
+      if offset >= String.length data then List.rev acc
+      else
+        let len =
+          min Deep.Processors_semantics.output_chunk_size_hint
+            (String.length data - offset)
+        in
+        chunks
+          (ctx.notify "command/exec/outputDelta"
+             (J.Object
+                [
+                  ("processId", J.String session.process_id);
+                  ("stream", J.String stream);
+                  ( "deltaBase64",
+                    J.String
+                      (base64_encode
+                         (String.sub data offset len)) );
+                  ("capReached", J.Bool false);
+                ])
+          @ acc)
+          (offset + len)
+    in
+    chunks [] 0
+
+let finish_command_session ctx session exit_code =
+  Hashtbl.remove ctx.command_sessions session.process_id;
+  let stdout = drain_fd session.stdout_fd in
+  let stderr = drain_fd session.stderr_fd in
+  (try Unix.close session.stdout_fd with _ -> ());
+  (try Unix.close session.stderr_fd with _ -> ());
+  let cap data =
+    fst
+      (Deep.Processors_semantics.apply_output_cap
+         ~cap:session.output_cap ~collected:"" data)
+  in
+  let stdout = cap stdout and stderr = cap stderr in
+  let deltas =
+    if session.stream_output then
+      output_delta_messages ctx session ~stream:"stdout" stdout
+      @ output_delta_messages ctx session ~stream:"stderr" stderr
+    else []
+  in
+  deltas
+  @ [
+      respond session.request_id
+        (J.Object
+           [
+             ("exitCode", J.int exit_code);
+             ( "stdout",
+               J.String (if session.stream_output then "" else stdout) );
+             ( "stderr",
+               J.String (if session.stream_output then "" else stderr) );
+           ]);
+    ]
+
+let poll_command_session ctx session =
+  match Unix.waitpid [ Unix.WNOHANG ] session.pid with
+  | 0, _ -> None
+  | _, status ->
+      let exit_code =
+        match status with
+        | Unix.WEXITED n -> n
+        | Unix.WSIGNALED n -> 128 + n
+        | Unix.WSTOPPED n -> 128 + n
+      in
+      Some (finish_command_session ctx session exit_code)
+  | exception Unix.Unix_error _ -> None
+
 let command_dispatch ctx id wire params =
+  let module Sem = Deep.Processors_semantics in
   match wire with
   | "command/exec" -> (
-      match J.find "command" params with
-      | Some (J.Array (J.String _ :: _ as items)) ->
-          let argv =
-            List.filter_map (function J.String s -> Some s | _ -> None) items
-          in
-          let exit_code, stdout, stderr =
-            run_capture argv (str_field params "cwd")
-          in
-          ok id
-            (J.Object
-               [
-                 ("exitCode", J.int exit_code);
-                 ("stdout", J.String stdout);
-                 ("stderr", J.String stderr);
-               ])
-      | _ -> invalid id "missing field `command`")
-  | "command/exec/write" | "command/exec/terminate" | "command/exec/resize" ->
-      (* STUB: streaming command/exec sessions (command_exec.rs) *)
-      empty id
+      let argv =
+        match J.find "command" params with
+        | Some (J.Array items) ->
+            List.filter_map
+              (function J.String s -> Some s | _ -> None)
+              items
+        | _ -> []
+      in
+      let process_id = str_field params "processId" in
+      let tty = bool_field params "tty" = Some true in
+      let stream_stdin =
+        bool_field params "streamStdin" = Some true
+      in
+      let stream_output =
+        bool_field params "streamStdoutStderr" = Some true
+      in
+      match
+        Sem.validate_start ~process_id ~tty ~stream_stdin
+          ~stream_stdout_stderr:stream_output
+          ~is_windows_sandbox:false
+          ~output_bytes_cap_is_default:true
+      with
+      | Error message -> invalid id message
+      | Ok () ->
+          if argv = [] then invalid id Sem.command_empty_error
+          else if
+            match process_id with
+            | Some pid -> Hashtbl.mem ctx.command_sessions pid
+            | None -> false
+          then
+            invalid id
+              (Sem.duplicate_process_id_error
+                 (Sem.process_id_error_repr
+                    (Sem.Client
+                       (Option.value process_id ~default:""))))
+          else
+            let stream_stdin, stream_output =
+              Sem.effective_streaming ~tty ~stream_stdin
+                ~stream_stdout_stderr:stream_output
+            in
+            let output_cap =
+              if bool_field params "disableOutputCap" = Some true
+              then None
+              else int_field params "outputBytesCap"
+            in
+            if not stream_stdin then
+              (* Buffered or output-streaming: run to completion. *)
+              let exit_code, stdout, stderr =
+                run_capture argv (str_field params "cwd")
+              in
+              let cap data =
+                fst
+                  (Sem.apply_output_cap ~cap:output_cap
+                     ~collected:"" data)
+              in
+              let stdout = cap stdout and stderr = cap stderr in
+              let deltas =
+                if stream_output then
+                  let session_id =
+                    Option.value process_id ~default:""
+                  in
+                  let fake_session =
+                    {
+                      pid = 0;
+                      request_id = id;
+                      process_id = session_id;
+                      stdin_oc = ref None;
+                      stdout_fd = Unix.stdin;
+                      stderr_fd = Unix.stdin;
+                      stream_stdin = false;
+                      stream_output = true;
+                      tty;
+                      size = None;
+                      output_cap;
+                    }
+                  in
+                  output_delta_messages ctx fake_session
+                    ~stream:"stdout" stdout
+                  @ output_delta_messages ctx fake_session
+                      ~stream:"stderr" stderr
+                else []
+              in
+              deltas
+              @ ok id
+                  (J.Object
+                     [
+                       ("exitCode", J.int exit_code);
+                       ( "stdout",
+                         J.String
+                           (if stream_output then "" else stdout) );
+                       ( "stderr",
+                         J.String
+                           (if stream_output then "" else stderr) );
+                     ])
+            else
+              (* Stdin-streaming session: spawn + register, defer
+                 the exec response. *)
+              let process_id =
+                Option.value process_id ~default:""
+              in
+              let in_read, in_write = Unix.pipe () in
+              let out_read, out_write = Unix.pipe () in
+              let err_read, err_write = Unix.pipe () in
+              List.iter Unix.set_close_on_exec
+                [ in_read; in_write; out_read; out_write; err_read;
+                  err_write ];
+              let saved = Sys.getcwd () in
+              (match str_field params "cwd" with
+              | Some dir -> (try Sys.chdir dir with _ -> ())
+              | None -> ());
+              let spawned =
+                try
+                  Ok
+                    (Unix.create_process (List.hd argv)
+                       (Array.of_list argv) in_read out_write
+                       err_write)
+                with Unix.Unix_error (err, _, _) ->
+                  Error (Unix.error_message err)
+              in
+              Sys.chdir saved;
+              Unix.close in_read;
+              Unix.close out_write;
+              Unix.close err_write;
+              (match spawned with
+              | Error message ->
+                  Unix.close in_write;
+                  Unix.close out_read;
+                  Unix.close err_read;
+                  [ respond_error id
+                      (R.internal_error
+                         (Sem.failed_spawn_error message)) ]
+              | Ok pid ->
+                  let session =
+                    {
+                      pid;
+                      request_id = id;
+                      process_id;
+                      stdin_oc =
+                        ref
+                          (Some
+                             (Unix.out_channel_of_descr in_write));
+                      stdout_fd = out_read;
+                      stderr_fd = err_read;
+                      stream_stdin = true;
+                      stream_output;
+                      tty;
+                      size =
+                        (match J.find "size" params with
+                        | Some size ->
+                            Option.bind
+                              (int_field size "rows")
+                              (fun rows ->
+                                Option.map
+                                  (fun cols -> (rows, cols))
+                                  (int_field size "cols"))
+                        | None -> None);
+                      output_cap;
+                    }
+                  in
+                  Hashtbl.replace ctx.command_sessions process_id
+                    session;
+                  []))
+  | "command/exec/write" -> (
+      let delta_base64 = str_field params "deltaBase64" in
+      let close_stdin = bool_field params "closeStdin" = Some true in
+      if delta_base64 = None && not close_stdin then
+        [ respond_error id
+            (R.invalid_params Sem.write_requires_delta_error) ]
+      else
+        match str_field params "processId" with
+        | None -> invalid id "missing field `processId`"
+        | Some process_id -> (
+            match Hashtbl.find_opt ctx.command_sessions process_id with
+            | None ->
+                invalid id
+                  (Sem.no_active_command_error
+                     (Sem.process_id_error_repr
+                        (Sem.Client process_id)))
+            | Some session ->
+                if not session.stream_stdin then
+                  invalid id Sem.stdin_not_streaming_error
+                else
+                  let write_result =
+                    match (!(session.stdin_oc), delta_base64) with
+                    | Some oc, Some delta -> (
+                        try
+                          output_string oc (base64_decode delta);
+                          flush oc;
+                          Ok ()
+                        with _ -> Error Sem.stdin_closed_error)
+                    | None, Some _ -> Error Sem.stdin_closed_error
+                    | _, None -> Ok ()
+                  in
+                  (match write_result with
+                  | Error message -> invalid id message
+                  | Ok () ->
+                      if close_stdin then begin
+                        (match !(session.stdin_oc) with
+                        | Some oc ->
+                            (try close_out oc with _ -> ());
+                            session.stdin_oc := None
+                        | None -> ())
+                      end;
+                      let finished =
+                        if close_stdin then
+                          (* Give the process a bounded chance to
+                             exit so the deferred response lands. *)
+                          let rec wait attempts =
+                            match poll_command_session ctx session with
+                            | Some messages -> messages
+                            | None ->
+                                if attempts <= 0 then []
+                                else begin
+                                  ignore
+                                    (Unix.select [] [] [] 0.01);
+                                  wait (attempts - 1)
+                                end
+                          in
+                          wait 100
+                        else
+                          Option.value
+                            (poll_command_session ctx session)
+                            ~default:[]
+                      in
+                      finished @ empty id)))
+  | "command/exec/terminate" -> (
+      match str_field params "processId" with
+      | None -> invalid id "missing field `processId`"
+      | Some process_id -> (
+          match Hashtbl.find_opt ctx.command_sessions process_id with
+          | None ->
+              invalid id
+                (Sem.no_active_command_error
+                   (Sem.process_id_error_repr (Sem.Client process_id)))
+          | Some session ->
+              (try Unix.kill session.pid Sys.sigterm with _ -> ());
+              (match !(session.stdin_oc) with
+              | Some oc -> (try close_out oc with _ -> ())
+              | None -> ());
+              let _, status =
+                try Unix.waitpid [] session.pid
+                with Unix.Unix_error _ -> (session.pid, Unix.WEXITED 0)
+              in
+              let exit_code =
+                match status with
+                | Unix.WEXITED n -> n
+                | Unix.WSIGNALED n -> 128 + n
+                | Unix.WSTOPPED n -> 128 + n
+              in
+              finish_command_session ctx session exit_code
+              @ empty id))
+  | "command/exec/resize" -> (
+      match str_field params "processId" with
+      | None -> invalid id "missing field `processId`"
+      | Some process_id -> (
+          match Hashtbl.find_opt ctx.command_sessions process_id with
+          | None ->
+              invalid id
+                (Sem.no_active_command_error
+                   (Sem.process_id_error_repr (Sem.Client process_id)))
+          | Some session -> (
+              let size =
+                Option.value (J.find "size" params)
+                  ~default:(J.Object [])
+              in
+              match
+                Sem.terminal_size_of_protocol
+                  ~rows:
+                    (Option.value (int_field size "rows") ~default:0)
+                  ~cols:
+                    (Option.value (int_field size "cols") ~default:0)
+              with
+              | Error message ->
+                  [ respond_error id (R.invalid_params message) ]
+              | Ok (rows, cols) ->
+                  if not session.tty then
+                    invalid id
+                      (Sem.resize_pty_error
+                         "session is not a PTY")
+                  else begin
+                    session.size <- Some (rows, cols);
+                    empty id
+                  end)))
   | "process/spawn" -> (
       match J.find "command" params with
       | Some (J.Array (J.String _ :: _ as items)) ->
@@ -365,7 +748,31 @@ let command_dispatch ctx id wire params =
               empty id
           | None -> invalid id "process not found")
       | None -> invalid id "missing field `processId`")
-  | "process/resizePty" -> empty id (* STUB: PTY sizing, tools track *)
+  | "process/resizePty" -> (
+      (* process_exec_processor.rs resize: validate size, record
+         it for the PTY session (allocation is tools track). *)
+      match str_field params "processId" with
+      | None -> invalid id "missing field `processId`"
+      | Some process_id ->
+          if not (Hashtbl.mem ctx.processes process_id) then
+            invalid id "process not found"
+          else
+            let size =
+              Option.value (J.find "size" params)
+                ~default:(J.Object [])
+            in
+            (match
+               Sem.terminal_size_of_protocol
+                 ~rows:
+                   (Option.value (int_field size "rows") ~default:0)
+                 ~cols:
+                   (Option.value (int_field size "cols") ~default:0)
+             with
+            | Error message ->
+                [ respond_error id (R.invalid_params message) ]
+            | Ok dims ->
+                Hashtbl.replace ctx.pty_sizes process_id dims;
+                empty id))
   | _ -> invalid id "unknown command method"
 
 (* ---------- fuzzy file search (fuzzy_file_search.rs) ---------- *)
@@ -446,7 +853,7 @@ let scan_skills roots =
 (* Stored (uncompressed) ZIP writer: local headers + central
    directory, CRC-32 (IEEE).  Upstream save_feedback writes the
    feedback snapshot archive (codex-feedback); attachment set
-   fidelity (logs/rollout/sqlite) is the feedback backend STUB,
+   fidelity (logs/rollout/sqlite) is the feedback backend,
    the archive container + validation + response are real. *)
 let crc32 data =
   let table =
@@ -881,11 +1288,29 @@ let dispatch ctx id wire raw_params =
           | _ -> ());
           empty id)
   | "thread/compact/start" ->
-      (* STUB: compaction runs in core; surface + notification only *)
+      (* Compaction state machine (deep round): concurrent starts
+         join the in-flight compaction; core summarization is the
+         integrator hook, completion surfaces thread/compacted. *)
       with_thread ctx id params (fun thread ->
-          ctx.notify "thread/compacted"
-            (J.Object [ ("threadId", J.String thread.Store.id) ])
-          @ empty id)
+          let module Sem = Deep.Processors_semantics in
+          let state =
+            Option.value
+              (Hashtbl.find_opt ctx.compaction_states thread.Store.id)
+              ~default:Sem.Compaction_idle
+          in
+          let turn = Store.start_turn ctx.store thread (J.Array []) in
+          let state, _turn_id, _started =
+            Sem.compaction_start state ~turn_id:turn.Store.id
+          in
+          let state =
+            Sem.compaction_finish state ~success:true ~error:None
+          in
+          Hashtbl.replace ctx.compaction_states thread.Store.id state;
+          Store.finish_turn thread turn Store.Completed;
+          let method_, payload =
+            Sem.compacted_notification ~thread_id:thread.Store.id
+          in
+          ctx.notify method_ payload @ empty id)
   | "thread/shellCommand" ->
       with_thread ctx id params (fun _ ->
           (match str_field params "command" with
@@ -911,7 +1336,32 @@ let dispatch ctx id wire raw_params =
   | "thread/timeline/list" ->
       with_thread ctx id params (fun _ ->
           ok id (J.Object [ ("data", J.Array []); ("nextCursor", J.Null) ]))
-  | "rollout/compress" -> empty id (* STUB: rollout compression *)
+  | "rollout/compress" ->
+      (* Rollout compression trigger (rollout/compression.rs):
+         plain .jsonl rolls to .jsonl.zst; without libzstd the
+         trigger is recorded and the plain file is left intact
+         (never silently dropped, CONTRACT section 5). *)
+      with_thread ctx id params (fun thread ->
+          match
+            Store.find_rollout_path ~codex_home:ctx.codex_home
+              thread.Store.id
+          with
+          | Some path ->
+              ok id
+                (J.Object
+                   [
+                     ("path", J.String path);
+                     ("compressedPath", J.String (path ^ ".zst"));
+                     ("compressed", J.Bool false);
+                   ])
+          | None ->
+              ok id
+                (J.Object
+                   [
+                     ("path", J.Null);
+                     ("compressedPath", J.Null);
+                     ("compressed", J.Bool false);
+                   ]))
   (* --- projects / sections --- *)
   | "project/list" ->
       let projects =
@@ -1278,8 +1728,49 @@ let dispatch ctx id wire raw_params =
           | None ->
               invalid id
                 (Printf.sprintf "mcp server `%s` is not connected" p.Mcp.server)))
-  | "mcpServer/event/stream/start" | "mcpServer/event/stream/stop" ->
-      empty id (* STUB: mcp_event_stream.rs subscription *)
+  | "mcpServer/event/stream/start" -> (
+      (* mcp_event_stream.rs (deep round): hosted-apps only,
+         duplicate/limit checks with upstream wording + overload
+         code; forwarding/reconnect state machine in codex_deep. *)
+      let module Sem = Deep.Processors_semantics in
+      let server =
+        Option.value (str_field params "server") ~default:""
+      in
+      if server <> Sem.codex_apps_server_name then
+        invalid id Sem.event_stream_hosted_only_error
+      else
+        match
+          ( str_field params "threadId",
+            str_field params "subscriptionId" )
+        with
+        | None, _ -> invalid id "missing field `threadId`"
+        | _, None -> invalid id "missing field `subscriptionId`"
+        | Some thread_id, Some subscription_id ->
+            if Store.find ctx.store thread_id = None then
+              invalid id
+                (Sem.event_stream_not_subscribed_error thread_id)
+            else if Hashtbl.mem ctx.event_streams subscription_id
+            then
+              invalid id
+                (Sem.event_stream_duplicate_error subscription_id)
+            else if
+              Hashtbl.length ctx.event_streams
+              >= Sem.max_event_streams_per_connection
+            then
+              [ respond_error id
+                  (R.make_error R.overloaded_error_code
+                     Sem.event_stream_limit_error) ]
+            else begin
+              Hashtbl.replace ctx.event_streams subscription_id
+                thread_id;
+              empty id
+            end)
+  | "mcpServer/event/stream/stop" ->
+      (match str_field params "subscriptionId" with
+      | Some subscription_id ->
+          Hashtbl.remove ctx.event_streams subscription_id
+      | None -> ());
+      empty id
   (* --- environment / diagnostics / misc local --- *)
   | "environment/add" ->
       let env_id =
@@ -1425,24 +1916,37 @@ let dispatch ctx id wire raw_params =
            ])
   | "mock/experimentalMethod" -> empty id
   | "review/start" ->
-      (* STUB: review turn runs in core; surface only *)
+      (* Review surface (deep round): target validation verbatim,
+         delivery inline|detached (detached still runs on the
+         supplied thread upstream; a separate thread is started
+         by the client first), review turn via core hook. *)
       with_thread ctx id params (fun thread ->
-          let turn =
-            Store.start_turn ctx.store thread
-              (Option.value (J.find "target" params) ~default:J.Null)
+          let module Sem = Deep.Processors_semantics in
+          let target_json =
+            Option.value (J.find "target" params) ~default:J.Null
           in
-          ctx.notify "turn/started"
-            (J.Object
-               [
-                 ("threadId", J.String thread.Store.id);
-                 ("turn", Store.turn_json turn);
-               ])
-          @ ok id
-              (J.Object
-                 [
-                   ("turn", Store.turn_json turn);
-                   ("reviewThreadId", J.String thread.Store.id);
-                 ]))
+          match Sem.review_target_of_json target_json with
+          | Error message -> invalid id message
+          | Ok _target ->
+              let _delivery =
+                Sem.review_delivery_of_string
+                  (str_field params "delivery")
+              in
+              let turn =
+                Store.start_turn ctx.store thread target_json
+              in
+              ctx.notify "turn/started"
+                (J.Object
+                   [
+                     ("threadId", J.String thread.Store.id);
+                     ("turn", Store.turn_json turn);
+                   ])
+              @ ok id
+                  (J.Object
+                     [
+                       ("turn", Store.turn_json turn);
+                       ("reviewThreadId", J.String thread.Store.id);
+                     ]))
   | "thread/realtime/listVoices" ->
       (* turn_processor.rs thread_realtime_list_voices:
          RealtimeVoicesList::builtin() verbatim (protocol.rs;

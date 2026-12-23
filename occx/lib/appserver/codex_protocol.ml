@@ -14,10 +14,12 @@
    - approval server requests: protocol/v2/item.rs
      (CommandExecutionApprovalDecision, FileChangeApprovalDecision)
    Field names below are the serde camelCase wire names, verbatim.
-   Nested enum/object payloads that belong to other tracks (config,
-   protocol, provider) stay as raw Codex_json.t here and are marked
-   STUB with the upstream type name; the field tables preserve the
-   full upstream field inventory so nothing is silently dropped. *)
+   Nested payloads are typed at the end of this file (deep round:
+   AskForApproval/SandboxMode/ApprovalsReviewer/Personality/
+   WebSearchMode/ReasoningEffort/MultiAgentMode/ThreadStatus/
+   SessionSource/ThreadHistoryMode/NetworkAccess); remaining raw
+   Codex_json.t fields preserve the full upstream field inventory
+   so nothing is silently dropped. *)
 
 module J = Codex_json
 
@@ -337,10 +339,10 @@ let user_input_of_json json : (user_input, string) result =
 
 (* ---------- core params decoding (dispatch skeleton) ---------- *)
 
-(* STUB: nested payload types (AskForApproval, SandboxMode,
-   Personality, DynamicToolSpec, ...) belong to the protocol/config
-   tracks; they are carried as raw JSON in [raw] until those types
-   land.  Upstream: v2/thread.rs ThreadStartParams. *)
+(* Nested payload types are typed below (deep round) and decoded
+   by [thread_start_nested_of_json]; [raw] keeps the full params
+   for fields owned by other tracks (DynamicToolSpec etc.).
+   Upstream: v2/thread.rs ThreadStartParams. *)
 type thread_start_params = {
   model : string option;
   model_provider : string option;
@@ -497,8 +499,8 @@ let config_read_params_of_json params =
 
 (* ThreadStatus (v2/thread.rs): notLoaded | idle | systemError |
    active{activeFlags:[waitingOnApproval|waitingOnUserInput]}.
-   STUB: verify activeFlags variant list against thread.rs when the
-   thread lifecycle lands (OCCX-038). *)
+   Typed form + codec at the end of this file (deep round,
+   verified against v2/thread.rs ThreadActiveFlag). *)
 let thread_status_idle = J.Object [ ("type", J.String "idle") ]
 let thread_status_not_loaded = J.Object [ ("type", J.String "notLoaded") ]
 
@@ -511,11 +513,9 @@ let turn_status_to_json = function
   | `In_progress -> J.String "inProgress"
 
 (* Skeleton Thread object with every upstream field present.
-   STUB: source is the SessionSource default "vscode"
-   (protocol/src/protocol.rs, serde rename_all lowercase; variants
-   cli/vscode/exec/mcp/custom/internal/subAgent/unknown) and
-   historyMode the ThreadHistoryMode default "legacy" until the
-   core thread store lands (OCCX-008/038). *)
+   source is the SessionSource default "vscode" and historyMode
+   the ThreadHistoryMode default "legacy" (typed codecs at the
+   end of this file, deep round). *)
 let thread_to_json ~id ~session_id ~model_provider ~model ~cwd ~cli_version
     ~created_at ~updated_at ~status ~ephemeral ~preview =
   J.Object
@@ -603,3 +603,502 @@ let command_execution_approval_decisions =
    cancel. *)
 let file_change_approval_decisions =
   [ "accept"; "acceptForSession"; "decline"; "cancel" ]
+
+(* ---------- nested payload types, typed (deep round) ----------
+   Upstream: protocol/src/protocol.rs (AskForApproval,
+   GranularApprovalConfig, NetworkAccess, SandboxPolicy core shape,
+   ThreadHistoryMode, SessionSource), protocol/src/config_types.rs
+   (SandboxMode, ApprovalsReviewer, Personality, WebSearchMode,
+   MultiAgentMode), protocol/src/openai_models.rs (ReasoningEffort),
+   app-server-protocol v2/thread.rs (ThreadStatus/ThreadActiveFlag),
+   v2/thread_data.rs (SessionSource wire), v2/permissions.rs
+   (SandboxPolicy wire; full permissions module in codex_deep.ml).
+   Serde spellings verbatim; unknown variants produce the serde
+   unknown-variant message shape used elsewhere in this file.
+   Reuse note: no ococ equivalent (opencode permission modes carry
+   opencode semantics, lion criterion: re-transcribe). *)
+
+type granular_approval_config = {
+  sandbox_approval : bool;
+  rules : bool;
+  skill_approval : bool; (* #[serde(default)] *)
+  request_permissions : bool; (* #[serde(default)] *)
+  mcp_elicitations : bool;
+}
+
+(* GranularApprovalConfig fields are snake_case on the wire (no
+   rename_all on the struct).  sandbox_approval/rules/
+   mcp_elicitations are required; skill_approval and
+   request_permissions default false. *)
+let granular_of_json json : (granular_approval_config, string) result =
+  let required name =
+    match J.bool_field name json with
+    | Some b -> Ok b
+    | None -> Error (Printf.sprintf "missing field `%s`" name)
+  in
+  match
+    ( required "sandbox_approval",
+      required "rules",
+      required "mcp_elicitations" )
+  with
+  | Ok sandbox_approval, Ok rules, Ok mcp_elicitations ->
+      Ok
+        {
+          sandbox_approval;
+          rules;
+          skill_approval =
+            Option.value (J.bool_field "skill_approval" json) ~default:false;
+          request_permissions =
+            Option.value (J.bool_field "request_permissions" json)
+              ~default:false;
+          mcp_elicitations;
+        }
+  | Error e, _, _ | _, Error e, _ | _, _, Error e -> Error e
+
+let granular_to_json g =
+  J.Object
+    [
+      ("sandbox_approval", J.Bool g.sandbox_approval);
+      ("rules", J.Bool g.rules);
+      ("skill_approval", J.Bool g.skill_approval);
+      ("request_permissions", J.Bool g.request_permissions);
+      ("mcp_elicitations", J.Bool g.mcp_elicitations);
+    ]
+
+(* AskForApproval: #[serde(rename_all="kebab-case")], UnlessTrusted
+   renamed "untrusted", OnRequest alias "on-failure" (decode only),
+   Granular is externally tagged: {"granular": {...}}.  Default
+   OnRequest. *)
+type ask_for_approval =
+  | Unless_trusted
+  | On_request
+  | Granular of granular_approval_config
+  | Never
+
+let default_ask_for_approval = On_request
+
+let ask_for_approval_to_json = function
+  | Unless_trusted -> J.String "untrusted"
+  | On_request -> J.String "on-request"
+  | Never -> J.String "never"
+  | Granular g -> J.Object [ ("granular", granular_to_json g) ]
+
+let ask_for_approval_of_json json : (ask_for_approval, string) result =
+  match json with
+  | J.String "untrusted" -> Ok Unless_trusted
+  | J.String ("on-request" | "on-failure") -> Ok On_request
+  | J.String "never" -> Ok Never
+  | J.Object [ ("granular", payload) ] -> (
+      match granular_of_json payload with
+      | Ok g -> Ok (Granular g)
+      | Error e -> Error e)
+  | J.String other ->
+      Error
+        (Printf.sprintf
+           "unknown variant `%s`, expected one of `untrusted`, \
+            `on-request`, `granular`, `never`"
+           other)
+  | _ -> Error "invalid type: expected enum AskForApproval"
+
+(* Display/strum spelling: same kebab-case strings; Granular
+   displays as "granular" (payload dropped). *)
+let ask_for_approval_to_string = function
+  | Unless_trusted -> "untrusted"
+  | On_request -> "on-request"
+  | Granular _ -> "granular"
+  | Never -> "never"
+
+(* GranularApprovalConfig::allows_* accessors; non-granular
+   policies allow every category to prompt (the prompt decision
+   itself is made by the policy, not gated here). *)
+let approval_allows_sandbox_approval = function
+  | Granular g -> g.sandbox_approval
+  | _ -> true
+
+let approval_allows_rules_approval = function
+  | Granular g -> g.rules
+  | _ -> true
+
+let approval_allows_skill_approval = function
+  | Granular g -> g.skill_approval
+  | _ -> true
+
+let approval_allows_request_permissions = function
+  | Granular g -> g.request_permissions
+  | _ -> true
+
+let approval_allows_mcp_elicitations = function
+  | Granular g -> g.mcp_elicitations
+  | _ -> true
+
+(* SandboxMode (config_types.rs): read-only (default) |
+   workspace-write | danger-full-access. *)
+type sandbox_mode = Read_only | Workspace_write | Danger_full_access
+
+let default_sandbox_mode = Read_only
+
+let sandbox_mode_to_string = function
+  | Read_only -> "read-only"
+  | Workspace_write -> "workspace-write"
+  | Danger_full_access -> "danger-full-access"
+
+let sandbox_mode_of_string = function
+  | "read-only" -> Ok Read_only
+  | "workspace-write" -> Ok Workspace_write
+  | "danger-full-access" -> Ok Danger_full_access
+  | other ->
+      Error
+        (Printf.sprintf
+           "unknown variant `%s`, expected one of `read-only`, \
+            `workspace-write`, `danger-full-access`"
+           other)
+
+let sandbox_mode_to_json m = J.String (sandbox_mode_to_string m)
+
+let sandbox_mode_of_json = function
+  | J.String s -> sandbox_mode_of_string s
+  | _ -> Error "invalid type: expected enum SandboxMode"
+
+(* ApprovalsReviewer: "user" (default) | "auto_review", legacy
+   alias "guardian_subagent" decodes to AutoReview, never encodes. *)
+type approvals_reviewer = Reviewer_user | Reviewer_auto_review
+
+let default_approvals_reviewer = Reviewer_user
+
+let approvals_reviewer_to_string = function
+  | Reviewer_user -> "user"
+  | Reviewer_auto_review -> "auto_review"
+
+let approvals_reviewer_of_string = function
+  | "user" -> Ok Reviewer_user
+  | "auto_review" | "guardian_subagent" -> Ok Reviewer_auto_review
+  | other ->
+      Error
+        (Printf.sprintf
+           "unknown variant `%s`, expected `user` or `auto_review`" other)
+
+(* Personality: lowercase none|friendly|pragmatic (deprecated as a
+   style selector upstream, wire shape retained). *)
+type personality = Personality_none | Friendly | Pragmatic
+
+let personality_to_string = function
+  | Personality_none -> "none"
+  | Friendly -> "friendly"
+  | Pragmatic -> "pragmatic"
+
+let personality_of_string = function
+  | "none" -> Ok Personality_none
+  | "friendly" -> Ok Friendly
+  | "pragmatic" -> Ok Pragmatic
+  | other ->
+      Error
+        (Printf.sprintf
+           "unknown variant `%s`, expected one of `none`, `friendly`, \
+            `pragmatic`"
+           other)
+
+(* WebSearchMode: disabled|cached (default)|indexed|live,
+   restrict_to verbatim: the more restrictive mode wins, in
+   Disabled < Cached < Indexed < Live order. *)
+type web_search_mode = Search_disabled | Search_cached | Search_indexed | Search_live
+
+let default_web_search_mode = Search_cached
+
+let web_search_mode_to_string = function
+  | Search_disabled -> "disabled"
+  | Search_cached -> "cached"
+  | Search_indexed -> "indexed"
+  | Search_live -> "live"
+
+let web_search_mode_of_string = function
+  | "disabled" -> Ok Search_disabled
+  | "cached" -> Ok Search_cached
+  | "indexed" -> Ok Search_indexed
+  | "live" -> Ok Search_live
+  | other ->
+      Error
+        (Printf.sprintf
+           "unknown variant `%s`, expected one of `disabled`, `cached`, \
+            `indexed`, `live`"
+           other)
+
+let web_search_restrict_to self requested =
+  match (self, requested) with
+  | Search_disabled, _ | _, Search_disabled -> Search_disabled
+  | Search_cached, _ | _, Search_cached -> Search_cached
+  | Search_indexed, _ | _, Search_indexed -> Search_indexed
+  | Search_live, Search_live -> Search_live
+
+(* ReasoningEffort: none|minimal|low|medium (default)|high|xhigh|
+   max|ultra|persistent, anything else is Custom(String) and
+   round-trips verbatim (as_str). *)
+type reasoning_effort =
+  | Effort_none
+  | Effort_minimal
+  | Effort_low
+  | Effort_medium
+  | Effort_high
+  | Effort_xhigh
+  | Effort_max
+  | Effort_ultra
+  | Effort_persistent
+  | Effort_custom of string
+
+let default_reasoning_effort = Effort_medium
+
+let reasoning_effort_to_string = function
+  | Effort_none -> "none"
+  | Effort_minimal -> "minimal"
+  | Effort_low -> "low"
+  | Effort_medium -> "medium"
+  | Effort_high -> "high"
+  | Effort_xhigh -> "xhigh"
+  | Effort_max -> "max"
+  | Effort_ultra -> "ultra"
+  | Effort_persistent -> "persistent"
+  | Effort_custom s -> s
+
+let reasoning_effort_of_string = function
+  | "none" -> Effort_none
+  | "minimal" -> Effort_minimal
+  | "low" -> Effort_low
+  | "medium" -> Effort_medium
+  | "high" -> Effort_high
+  | "xhigh" -> Effort_xhigh
+  | "max" -> Effort_max
+  | "ultra" -> Effort_ultra
+  | "persistent" -> Effort_persistent
+  | other -> Effort_custom other
+
+(* MultiAgentMode: camelCase custom(string, externally tagged via
+   MultiAgentModeWire) | explicitRequestOnly (default) | proactive.
+   The wire form of Custom is {"custom": "..."} like other
+   externally-tagged newtype variants. *)
+type multi_agent_mode =
+  | Multi_agent_custom of string
+  | Explicit_request_only
+  | Proactive
+
+let default_multi_agent_mode = Explicit_request_only
+
+let multi_agent_mode_to_json = function
+  | Multi_agent_custom s -> J.Object [ ("custom", J.String s) ]
+  | Explicit_request_only -> J.String "explicitRequestOnly"
+  | Proactive -> J.String "proactive"
+
+let multi_agent_mode_of_json = function
+  | J.String "explicitRequestOnly" -> Ok Explicit_request_only
+  | J.String "proactive" -> Ok Proactive
+  | J.Object [ ("custom", J.String s) ] -> Ok (Multi_agent_custom s)
+  | J.String other ->
+      Error
+        (Printf.sprintf
+           "unknown variant `%s`, expected one of `custom`, \
+            `explicitRequestOnly`, `proactive`"
+           other)
+  | _ -> Error "invalid type: expected enum MultiAgentMode"
+
+(* ThreadStatus (v2/thread.rs), internally tagged on "type",
+   camelCase: notLoaded | idle | systemError |
+   active{activeFlags:[waitingOnApproval|waitingOnUserInput]}.
+   This replaces the earlier stub note: the activeFlags variant
+   list is exactly those two. *)
+type thread_active_flag = Waiting_on_approval | Waiting_on_user_input
+
+let thread_active_flag_to_string = function
+  | Waiting_on_approval -> "waitingOnApproval"
+  | Waiting_on_user_input -> "waitingOnUserInput"
+
+let thread_active_flag_of_string = function
+  | "waitingOnApproval" -> Ok Waiting_on_approval
+  | "waitingOnUserInput" -> Ok Waiting_on_user_input
+  | other ->
+      Error
+        (Printf.sprintf
+           "unknown variant `%s`, expected `waitingOnApproval` or \
+            `waitingOnUserInput`"
+           other)
+
+type thread_status =
+  | Status_not_loaded
+  | Status_idle
+  | Status_system_error
+  | Status_active of thread_active_flag list
+
+let thread_status_to_json = function
+  | Status_not_loaded -> J.Object [ ("type", J.String "notLoaded") ]
+  | Status_idle -> J.Object [ ("type", J.String "idle") ]
+  | Status_system_error -> J.Object [ ("type", J.String "systemError") ]
+  | Status_active flags ->
+      J.Object
+        [
+          ("type", J.String "active");
+          ( "activeFlags",
+            J.Array
+              (List.map
+                 (fun f -> J.String (thread_active_flag_to_string f))
+                 flags) );
+        ]
+
+let thread_status_of_json json : (thread_status, string) result =
+  match J.string_field "type" json with
+  | Some "notLoaded" -> Ok Status_not_loaded
+  | Some "idle" -> Ok Status_idle
+  | Some "systemError" -> Ok Status_system_error
+  | Some "active" -> (
+      match J.find "activeFlags" json with
+      | Some (J.Array items) ->
+          let rec go acc = function
+            | [] -> Ok (Status_active (List.rev acc))
+            | J.String s :: rest -> (
+                match thread_active_flag_of_string s with
+                | Ok f -> go (f :: acc) rest
+                | Error e -> Error e)
+            | _ :: _ -> Error "invalid type: expected enum ThreadActiveFlag"
+          in
+          go [] items
+      | _ -> Error "missing field `activeFlags`")
+  | Some other ->
+      Error
+        (Printf.sprintf
+           "unknown variant `%s`, expected one of `notLoaded`, `idle`, \
+            `systemError`, `active`"
+           other)
+  | None -> Error "missing field `type`"
+
+(* SessionSource wire (v2/thread_data.rs mirrors
+   protocol/src/protocol.rs): cli | vscode (default) | exec | mcp |
+   custom{...} | internal{...} | subAgent{...} | unknown
+   (#[serde(other)] catch-all on decode).  Payload variants ride
+   as raw JSON; the tag is typed. *)
+type session_source =
+  | Source_cli
+  | Source_vscode
+  | Source_exec
+  | Source_mcp
+  | Source_custom of J.t
+  | Source_internal of J.t
+  | Source_sub_agent of J.t
+  | Source_unknown
+
+let default_session_source = Source_vscode
+
+let session_source_to_json = function
+  | Source_cli -> J.String "cli"
+  | Source_vscode -> J.String "vscode"
+  | Source_exec -> J.String "exec"
+  | Source_mcp -> J.String "mcp"
+  | Source_custom payload -> J.Object [ ("custom", payload) ]
+  | Source_internal payload -> J.Object [ ("internal", payload) ]
+  | Source_sub_agent payload -> J.Object [ ("subAgent", payload) ]
+  | Source_unknown -> J.String "unknown"
+
+let session_source_of_json = function
+  | J.String "cli" -> Source_cli
+  | J.String "vscode" -> Source_vscode
+  | J.String "exec" -> Source_exec
+  | J.String "mcp" -> Source_mcp
+  | J.Object [ ("custom", payload) ] -> Source_custom payload
+  | J.Object [ ("internal", payload) ] -> Source_internal payload
+  | J.Object [ ("subAgent", payload) ] -> Source_sub_agent payload
+  | _ -> Source_unknown (* #[serde(other)] *)
+
+(* ThreadHistoryMode: legacy (default) | paginated; FromStr error
+   wording verbatim. *)
+type thread_history_mode = History_legacy | History_paginated
+
+let default_thread_history_mode = History_legacy
+
+let thread_history_mode_to_string = function
+  | History_legacy -> "legacy"
+  | History_paginated -> "paginated"
+
+let thread_history_mode_of_string = function
+  | "legacy" -> Ok History_legacy
+  | "paginated" -> Ok History_paginated
+  | other ->
+      Error (Printf.sprintf "unknown thread history mode `%s`" other)
+
+(* NetworkAccess (core, kebab-case): restricted (default) |
+   enabled.  The v2 permissions spelling is camelCase and lives
+   in codex_deep.ml; do not mix the two tables. *)
+type network_access = Network_restricted | Network_enabled
+
+let default_network_access = Network_restricted
+
+let network_access_to_string = function
+  | Network_restricted -> "restricted"
+  | Network_enabled -> "enabled"
+
+let network_access_is_enabled = function
+  | Network_enabled -> true
+  | Network_restricted -> false
+
+(* Typed views over ThreadStartParams nested fields (v2/thread.rs):
+   approvalPolicy / approvalsReviewer / sandbox / permissions /
+   personality / reasoning effort arrive nullable-optional; absent
+   and explicit null both decode to None (double-option fields
+   like serviceTier keep the distinction in [raw]). *)
+type thread_start_nested = {
+  approval_policy : ask_for_approval option;
+  approvals_reviewer : approvals_reviewer option;
+  sandbox : sandbox_mode option;
+  permissions : string option;
+  personality : personality option;
+  use_search_mcp : bool option;
+  allow_provider_model_fallback : bool;
+  disable_implicit_project_trust : bool;
+}
+
+let thread_start_nested_of_json params
+    : (thread_start_nested, string) result =
+  let params = match params with Some p -> p | None -> J.Object [] in
+  let opt_field name decode =
+    match J.find name params with
+    | None | Some J.Null -> Ok None
+    | Some value -> (
+        match decode value with
+        | Ok v -> Ok (Some v)
+        | Error e -> Error e)
+  in
+  let string_enum decode = function
+    | J.String s -> decode s
+    | _ -> Error "invalid type: expected a string"
+  in
+  match
+    ( opt_field "approvalPolicy" ask_for_approval_of_json,
+      opt_field "approvalsReviewer"
+        (string_enum approvals_reviewer_of_string),
+      opt_field "sandbox" sandbox_mode_of_json,
+      opt_field "personality" (string_enum personality_of_string) )
+  with
+  | Ok approval_policy, Ok approvals_reviewer, Ok sandbox, Ok personality ->
+      Ok
+        {
+          approval_policy;
+          approvals_reviewer;
+          sandbox;
+          permissions = J.string_field "permissions" params;
+          personality;
+          use_search_mcp = J.bool_field "useSearchMcp" params;
+          allow_provider_model_fallback =
+            Option.value
+              (J.bool_field "allowProviderModelFallback" params)
+              ~default:false;
+          disable_implicit_project_trust =
+            Option.value
+              (J.bool_field "disableImplicitProjectTrust" params)
+              ~default:false;
+        }
+  | Error e, _, _, _ | _, Error e, _, _ | _, _, Error e, _
+  | _, _, _, Error e ->
+      Error e
+
+(* "Cannot be combined with `sandbox`" (ThreadStartParams.permissions
+   doc): both set is a client error; wording is the doc sentence
+   until the processor arm that enforces it is transcribed. *)
+let thread_start_permissions_conflict nested =
+  match (nested.sandbox, nested.permissions) with
+  | Some _, Some _ ->
+      Some "permissions cannot be combined with sandbox"
+  | _ -> None

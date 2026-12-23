@@ -17,10 +17,13 @@
    local SHA-1 below (new write: ococ sha1 lives in the main lib,
    CONTRACT section 6 forbids the dune dependency).  sqrequest
    WebSocket is a client transport, not a listener, so not reused.
-   STUB: zstd compression, ws-auth capability/signed-bearer tokens
-   (connection_auth.rs), remote-control transport, daemon control
-   socket shutdown protocol, concurrent multi-connection writer
-   queues (sequential accept here). *)
+   Deep round: zstd negotiation/limits/stats + connection-auth
+   generation at the end of this file; ws-auth capability/
+   signed-bearer validation in codex_deep.ml (Ws_auth); zstd byte
+   codec needs libzstd FFI (integrator).  Remaining: remote-
+   control transport (codex_deep.ml state machine), daemon
+   control socket shutdown protocol, concurrent multi-connection
+   writer queues (sequential accept here). *)
 
 module J = Codex_json
 module R = Codex_rpc
@@ -579,3 +582,169 @@ let run handler = function
       run_unix_socket handler path;
       Ok ()
   | Web_socket (ip, port) -> run_websocket handler ip port
+
+(* ---------- zstd compression negotiation (deep round) ----------
+   Upstream: app-server-remote-client/src/websocket_compression.rs
+   (re-exported by app-server-transport lib.rs) +
+   transport/websocket.rs upgrade handler and
+   transport/unix_socket.rs negotiation.  Semantics: the upgrade
+   request AND response must both carry
+   `x-codex-app-server-compression: zstd-stream-v1`; without the
+   acknowledgment messages remain JSON text.  Each binary message
+   is one UTF-8 JSON message flushed with ZSTD_e_flush on a
+   persistent per-direction stream (level -7, window log 20,
+   32KiB buffers); the frame is never finished between messages
+   and streams start fresh on reconnect.  The codec itself needs
+   libzstd (not in the apt OCaml toolchain); negotiation, limits,
+   error wording, and stats accounting are transcribed here and
+   the byte codec is the integrator's FFI step.
+   Reuse note: ococ lib/websocket.ml has no compression; frame
+   codec reuse is noted in the header. *)
+
+let websocket_compression_header = "x-codex-app-server-compression"
+let zstd_stream_protocol = "zstd-stream-v1"
+let zstd_compression_level = -7
+let zstd_window_log = 20
+let zstd_buffer_size = 32 * 1024
+let zstd_stats_interval_seconds = 60
+
+type websocket_compression = Plain | Zstd
+
+(* WebSocketCompression::from_response_header: missing echo is
+   Plain (older peers), exact protocol string is Zstd, anything
+   else is InvalidData with this wording. *)
+let compression_of_response_header = function
+  | None -> Ok Plain
+  | Some value when value = zstd_stream_protocol -> Ok Zstd
+  | Some _ ->
+      Error "unsupported app-server WebSocket compression protocol"
+
+(* Server side (websocket.rs): Zstd only when the listener is
+   configured for it AND the request header equals the protocol;
+   the response echoes the header only in that case. *)
+let negotiate_compression ~configured ~request_header =
+  if configured = Zstd && request_header = Some zstd_stream_protocol
+  then Zstd
+  else Plain
+
+let compression_response_header = function
+  | Zstd -> Some (websocket_compression_header, zstd_stream_protocol)
+  | Plain -> None
+
+(* Decoder bounds (ZstdDecoder::decode): decoded size is capped
+   at max_decompressed_message_size (64MiB); overflow and
+   no-progress-with-input-remaining are InvalidData with these
+   wordings; any error invalidates the stream, caller closes. *)
+let zstd_decompressed_too_large_message =
+  "decompressed app-server WebSocket message exceeds size limit"
+
+let zstd_invalid_message =
+  "invalid app-server WebSocket compressed message"
+
+let zstd_decode_step ~max_message_size ~decoded_so_far ~bytes_read
+    ~bytes_written ~input_remaining =
+  if bytes_written > max_message_size - decoded_so_far then
+    Error zstd_decompressed_too_large_message
+  else if bytes_read = 0 && bytes_written = 0 && input_remaining > 0
+  then Error zstd_invalid_message
+  else Ok ()
+
+(* CompressionStats: cumulative per connection+direction, report
+   every 60s and on drop ("periodic"/"final"), saved_percent is
+   None until something uncompressed was recorded. *)
+type compression_stats = {
+  connection_id : int;
+  connection_kind : string; (* "listener" | "native_client" *)
+  direction : string; (* "tx" | "rx" *)
+  mutable uncompressed_bytes : int;
+  mutable compressed_bytes : int;
+  mutable messages : int;
+  mutable last_report : float;
+}
+
+let next_native_connection_id = ref 1
+
+let compression_stats_pair ~connection_id ~connection_kind =
+  let make direction =
+    {
+      connection_id;
+      connection_kind;
+      direction;
+      uncompressed_bytes = 0;
+      compressed_bytes = 0;
+      messages = 0;
+      last_report = Unix.time ();
+    }
+  in
+  (make "tx", make "rx")
+
+let native_compression_stats_pair () =
+  let id = !next_native_connection_id in
+  incr next_native_connection_id;
+  compression_stats_pair ~connection_id:id
+    ~connection_kind:"native_client"
+
+let compression_record stats ~uncompressed ~compressed =
+  stats.uncompressed_bytes <- stats.uncompressed_bytes + uncompressed;
+  stats.compressed_bytes <- stats.compressed_bytes + compressed;
+  stats.messages <- stats.messages + 1;
+  if Unix.time () -. stats.last_report
+     >= float_of_int zstd_stats_interval_seconds
+  then begin
+    stats.last_report <- Unix.time ();
+    Some "periodic"
+  end
+  else None
+
+let compression_saved_percent stats =
+  if stats.uncompressed_bytes = 0 then None
+  else
+    Some
+      (100.0
+      *. (1.0
+         -. (float_of_int stats.compressed_bytes
+            /. float_of_int stats.uncompressed_bytes)))
+
+(* ---------- connection auth generation (deep round) ----------
+   Upstream: app-server-transport/src/connection_auth.rs.
+   A connection is bound to the auth owner generation that
+   established it; owner revisions invalidate queued work even
+   before transport closure is delivered.  ensure_current error
+   is Interrupted/"remote control authentication changed". *)
+
+type connection_auth = {
+  owner_generation : int;
+  current_generation : unit -> int option;
+  (* None = watch channel closed (has_changed is Err upstream) *)
+}
+
+let connection_auth_capture ~current_generation =
+  {
+    owner_generation =
+      Option.value (current_generation ()) ~default:0;
+    current_generation;
+  }
+
+let connection_auth_is_current auth =
+  match auth.current_generation () with
+  | Some generation -> generation = auth.owner_generation
+  | None -> false
+
+let connection_auth_ensure_current auth =
+  if connection_auth_is_current auth then Ok ()
+  else Error "remote control authentication changed"
+
+(* ---------- ws-auth policy surface (deep round) ----------
+   Full capability-token / signed-bearer-token validation
+   (websocket-auth/src/lib.rs) is transcribed in codex_deep.ml
+   (Ws_auth section, needs SHA-256/HMAC from codex_longtail);
+   the listener refusal wording is already verbatim in
+   run_websocket above.  Mode spellings for --ws-auth: *)
+let ws_auth_modes = [ "capability-token"; "signed-bearer-token" ]
+
+let ws_auth_refusal_message bind_address =
+  Printf.sprintf
+    "refusing to start non-loopback websocket listener %s without \
+     auth; configure `--ws-auth capability-token` or `--ws-auth \
+     signed-bearer-token`"
+    bind_address

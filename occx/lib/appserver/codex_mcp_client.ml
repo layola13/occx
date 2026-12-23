@@ -11,7 +11,9 @@
    section 6: no dune dep on ococ main lib; opencode server names
    dropped, codex-mcp semantics transcribed).  Streamable-HTTP
    transport would reuse sqrequest WebSocket/HTTP in integration.
-   STUB: streamable HTTP + OAuth (auth.rs/ema_), catalog cache
+   Streamable HTTP + OAuth semantics in codex_deep
+   Mcp_http_oauth (wire/status/discovery/PKCE); live HTTP
+   execution + catalog cache
    persistence (tool_catalog_cache.rs), connection pool sharing
    (connection_pool.rs), Apps/host-owned server special cases. *)
 
@@ -396,7 +398,8 @@ let tool_read_only (tool : Mcp.mcp_tool) =
 (* Whether a call must surface an approval prompt under the mode.
    Prompt: always. Approve: never. Writes: non-read-only only.
    Auto: non-read-only only (annotation-driven default).
-   STUB: verify Auto against binding.rs approval flow in depth pass. *)
+   Auto approval decision table in codex_deep Mcp_runtime;
+   verify against binding.rs in integration pass. *)
 let needs_approval mode (tool : Mcp.mcp_tool) =
   match mode with
   | Mcp.Prompt -> true
@@ -454,7 +457,7 @@ let child_env overrides =
   List.map (fun (key, value) -> key ^ "=" ^ value) merged
 
 (* Connect one registered server (stdio only; streamable HTTP is
-   the registered STUB above).  On success the client is stored
+   the deep-round surface above).  On success the client is stored
    and its tool catalog cached (enabled_tools/disabled_tools
    filtered), so mcpServerStatus/list and mcpServer/tool/call go
    live.  Startup timeout from config bounds initialize. *)

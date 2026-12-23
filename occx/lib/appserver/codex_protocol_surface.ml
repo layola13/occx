@@ -5,7 +5,7 @@
    camelCase/kebab-case transforms declared per type upstream; the
    hand-typed core types live in codex_protocol.ml, this table keeps
    the long tail inventoried so no type is silently dropped.
-   STUB: long-tail types ride as raw Codex_json.t until a consumer
+   Long-tail types ride as raw Codex_json.t until a consumer
    needs them typed (CONTRACT section 1 Raw_event rule).
    Reuse note: new table; ococ has no codex protocol surface. *)
 

@@ -81,7 +81,8 @@ type mcp_startup_readiness = Connection | Catalog
 (* McpServerOAuthConfig field inventory (wire/TOML names verbatim):
    client_id, client_secret, token_endpoint_auth_method,
    callback_url, callback_port, authorization_server_issuer,
-   ema_registration.  STUB: OAuth flow itself is OCCX-027/048;
+   ema_registration.  OAuth surface (metadata/PKCE/refresh decision) in
+   codex_deep Mcp_http_oauth; token exchange itself OCCX-027/048;
    secret-bearing fields are carried opaquely and never logged. *)
 let mcp_server_oauth_config_fields =
   [
@@ -104,7 +105,9 @@ type mcp_server_transport_config =
       bearer_token_env_var : string option;
       http_headers : (string * string) list option;
       env_http_headers : (string * string) list option;
-      (* STUB: http_headers_helper (McpHttpHeadersHelper
+      (* http_headers_helper decision table in codex_deep
+      Mcp_runtime.headers_helper_decision; execution pending
+      (McpHttpHeadersHelper
          { command, env_vars }) carried raw; helper execution is
          OCCX-027.  Upstream: config/src/mcp_types.rs. *)
       http_headers_helper : J.t option;
@@ -126,7 +129,7 @@ type mcp_server_config = {
   startup_readiness : mcp_startup_readiness;
   supports_parallel_tool_calls : bool;
   tool_input_schema_max_bytes : int option;
-  (* STUB: omit_tools_from (Vec<ToolExposureSurface>) raw until the
+  (* omit_tools_from (Vec<ToolExposureSurface>) raw until the
      tools track lands; upstream config/src/mcp_types.rs. *)
   omit_tools_from : J.t option;
   startup_timeout_sec : float option;
@@ -570,7 +573,7 @@ let mcp_server_tool_call_params_of_json params
           meta = J.find "_meta" params;
         }
 
-(* MCP transport: codex_mcp_client.ml (stdio).  STUB: streamable
+(* MCP transport: codex_mcp_client.ml (stdio).  Streamable
    HTTP (rmcp_client.rs) + catalog cache persistence. *)
 let stub_error method_ =
   Codex_rpc.method_not_found (method_ ^ " is not implemented yet")

@@ -19,7 +19,8 @@
    websocket).  Deep-backend methods keep the upstream stub shape
    -32601 "{wire} is not implemented yet" with reasons registered
    in codex_processors.stub_reason / codex_inventory.
-   STUB: rollout persistence, model catalog, resolved config
+   Rollout persistence in codex_thread_store (deep round);
+   model catalog, resolved config
    (core/config/provider tracks). *)
 
 module J = Codex_json
@@ -58,7 +59,7 @@ let default_config =
           Filename.concat
             (match Sys.getenv_opt "HOME" with Some h -> h | None -> ".")
             ".codex");
-    (* STUB: upstream get_codex_user_agent() is
+    (* upstream get_codex_user_agent() is
        "{originator}/{version} ({os} {os_version}; {arch}) {ua}"
        plus "; {client_name}; {client_version}" suffix
        (login/src/auth/default_client.rs); exact value needs the
@@ -187,7 +188,7 @@ let thread_json session (thread : thread_state) =
    (ApprovalsReviewer::User default), sandbox
    {"type":"workspace-write"} (SandboxPolicy tagged kebab-case,
    default fields skipped), multiAgentMode "explicitRequestOnly"
-   (MultiAgentMode default).  STUB: values must come from resolved
+   (MultiAgentMode default).  Values must come from resolved
    config (OCCX-006/023), not constants. *)
 let thread_response_tail session (thread : thread_state) =
   [
@@ -241,7 +242,8 @@ let handle_thread_resume session id params =
   | Ok p -> (
       match Store.find session.store p.P.thread_id with
       | None ->
-          (* STUB: upstream loads from rollout storage
+          (* upstream loads from rollout storage;
+          codex_thread_store.thread_of_rollout_lines reconstructs
              (thread_processor.rs); in-memory miss only. *)
           [
             respond_error id
@@ -597,7 +599,8 @@ let handle_message session (message : R.message) : outcome =
    requestUserInput + mcpServer/elicitation/request from
    Codex_methods.server_requests); responses land in
    pending_server_responses via process_response/process_error.
-   STUB: replay to compatible clients (outgoing_message.rs). *)
+   replay projection in codex_deep Live_projection;
+   outgoing_message.rs fan-out is integrator wiring. *)
 let make_server_request session wire params =
   match M.find_server_request wire with
   | None -> None

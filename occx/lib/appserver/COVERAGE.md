@@ -1,4 +1,4 @@
-# T8 appserver — coverage (breadth + depth + backend + long-tail rounds)
+# T8 appserver — coverage (breadth + depth + backend + long-tail + deep rounds)
 
 Upstream baseline openai/codex 52baeae. Scope crates:
 `app-server`, `app-server-protocol`, `codex-mcp`,
@@ -10,15 +10,16 @@ Upstream baseline openai/codex 52baeae. Scope crates:
   122 (55,902 lines) counted, not transcribed.
 - Every module is listed exactly once in `codex_inventory.ml`
   (path, line count, public item names, status, reason):
-  **285 Partial** (hand-transcribed surface in this directory),
-  **15 Stub** (19,409 upstream lines; constants/error wording in
-  `codex_longtail.ml`, deep backend pending: remote-control
-  websocket 3722, export 3142, codex-mcp runtime 2029,
-  thread_history 1974, account_processor 1870, config_manager
-  1230, permissions 894, workspace_routing 700, mcp_refresh 670,
-  extensions 647, session_importer 645, workspace_switching 493,
-  schema_fixtures 467, item_builders 471, live_thread_projection
-  455).  Long-tail round flipped 104 Stub modules to Partial via
+  **300 Partial, 0 Stub** (deep round flipped the last 15,
+  19,409 upstream lines: remote-control websocket 3722, export
+  3142, codex-mcp runtime 2029, thread_history 1974,
+  account_processor 1870, config_manager 1230, permissions 894,
+  workspace_routing 700, mcp_refresh 670, extensions 647,
+  session_importer 645, workspace_switching 493, item_builders
+  471, schema_fixtures 467, live_thread_projection 455 — pure
+  logic/error shapes/state machines in `codex_deep.ml`, one
+  section per module; live network/core backends behind them
+  remain pending, see Deep round).  Long-tail round flipped 104 Stub modules to Partial via
   `codex_longtail.ml` (pure logic/validation/constants/wire shapes:
   turn-metadata extractors+schema+reader/worker, feedback
   index/history/attachment/doctor/model-share, account
@@ -107,10 +108,11 @@ against the live MCP registry), ChatGPT-gated account reads
 "codex account authentication required to ..." vs "chatgpt
 authentication required to ..." by auth.json kind),
 thread/sample|prediction|guardianReview|prepareApprovedPlan
-validation.  Deep backends still STUB: OAuth login flows,
-remote-control enrollment/websocket, plugin remote catalog/
-share, realtime voice transport, feedback upload, guardian/
-sample core execution, account backend fetches.
+validation.  Deep backends pending (logic transcribed in codex_deep):
+OAuth token exchange, remote-control enrollment/websocket dial,
+plugin remote catalog/share, realtime voice transport, feedback
+upload, guardian/sample core execution, account backend
+fetches.
 
 Small-module transcription in the same file (73 inventory
 flips): image_url, request_errors, diagnostics (real /proc
@@ -145,7 +147,11 @@ item/completed → turn/completed; hook error → `error`
 notification (TurnError shape) + turn/completed(failed);
 all-empty result (no core wired) leaves the turn inProgress.
 `Codex_server.mock_core_hook` echoes input for bring-up only.
-STUB: rollout persistence/resume-from-disk, SQLite, UUIDv7 ids.
+Deep round: rollout persistence wired (sessions/YYYY/MM/DD
+JSONL, 13 RolloutItem classes, session_meta + turn event lines
+with ordinals, tolerant read + resume reconstruction,
+session_index.jsonl latest-wins, UUIDv7 ids); SQLite
+projections remain OCCX-009 (explicit error, never silent).
 
 ## MCP client
 
@@ -164,8 +170,12 @@ char-wise UTF-8 (one '_' per char), initialize params carry
 elicitation capability + clientInfo title "Codex" +
 network-policy-meta capability constant, remote-control disabled
 env var corrected to CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_
-DISABLED.  STUB: streamable HTTP + OAuth, catalog cache
-persistence, Apps host-owned special cases.
+DISABLED.  Deep round: streamable HTTP + OAuth semantics in
+codex_deep Mcp_http_oauth (Accept/session-id/protocol-version
+headers, 200 JSON|SSE / 202 / 401 discovery / 404 re-init / 405,
+WWW-Authenticate resource_metadata, PKCE S256 params, refresh
+decision); live HTTP execution, catalog cache persistence, Apps
+host-owned special cases pending.
 
 ## Transports
 
@@ -175,9 +185,70 @@ off), stdio NDJSON, unix-socket NDJSON, websocket server
 (RFC6455 upgrade, Origin→403, /readyz+/healthz→200,
 non-loopback-without-auth refusal wording verbatim, ping→pong,
 binary dropped, fragmentation), emittedAtMs notification
-envelope, overload -32001 wording. STUB: zstd compression,
-ws-auth tokens, remote-control transport, daemon shutdown
-protocol, concurrent writer queues.
+envelope, overload -32001 wording. Deep round: zstd
+negotiation semantics (x-codex-app-server-compression:
+zstd-stream-v1, level -7, window log 20, stats; byte codec is
+libzstd FFI, integrator step), ws-auth full transcription in
+codex_deep Ws_auth (capability/signed-bearer policy, JWT HS256
+claims validation verbatim), remote-control websocket state
+machine in codex_deep Remote_control_ws; daemon shutdown
+protocol + concurrent writer queues pending.
+
+## Deep round (codex_deep.ml, 6,422 lines)
+
+15 formerly-Stub modules transcribed as pure logic / error
+shapes / state machines, one section each: Permissions (full
+v2/permissions.rs: special paths, sandbox entries, profiles,
+SandboxPolicy codec + legacy rejection, amendments),
+Item_builders (parsed-command presentation, review text,
+file-change conversion, guardian synthesis), Live_projection
+(retention/caps/observe), Thread_history (builder, change
+accumulator, TurnItemIndex, rollout-item dispatch), Export
+(constants, TS/JSON bundle shaping/pruning/ref rewrite),
+Schema_fixtures (env validation verbatim, canonicalize,
+normalization), Config_manager (reload generations, EMA
+revoke, managed-loader decisions, provider validation/resume
+wording, session-flags, protected keys), Extensions (install
+gates in upstream order, sink routing, warning limits),
+Mcp_refresh (reload state machine, fail-closed host load),
+Session_importer (stages/sub-errors verbatim, aggregation),
+Account_processor (login dispatch/gating order, ActiveLogin,
+cancel/refresh outcomes, rate-limit/usage gating),
+Workspace_routing (error enum verbatim, backend-url rules,
+resolve order, redaction), Workspace_switching (all error
+strings verbatim, membership mapping, rollback),
+Mcp_runtime (startup policies, publication gate, auth matching,
+headers-helper table), Remote_control_ws (ack buffer, status
+publisher, backoff/jitter, connect-error classification,
+enrollment decisions).  Plus Ws_auth (websocket-auth crate),
+Mcp_http_oauth (rmcp streamable HTTP + OAuth surface),
+Processors_semantics (command-exec validation/sessions,
+compaction, review target/delivery, mcp_event_stream limits/
+reconnect/auth-change).
+
+Wiring: codex_protocol nested payloads typed (AskForApproval/
+Granular, SandboxMode, ApprovalsReviewer, Personality,
+WebSearchMode.restrict_to, ReasoningEffort+Custom,
+MultiAgentMode, ThreadStatus/ActiveFlag, SessionSource,
+ThreadHistoryMode, NetworkAccess; thread/start nested parse +
+permissions-vs-sandbox conflict); thread_store rollout
+persistence (above); transport zstd/ws-auth semantics (above);
+processors command/exec sessions real (streamStdoutStderr
+outputDelta chunks, streamStdin/tty session registry with
+deferred exec response, write/terminate/resize validation
+verbatim, duplicate/no-active errors), process/resizePty
+validation, thread/compact/start state machine, review/start
+target validation, mcpServer/event/stream registry (hosted-only,
+duplicate, 64-limit overload -32001), rollout/compress surface.
+
+Uncopied long tail: live network/account/core execution (OAuth
+token exchange + feedback upload, remote-control dial/enrollment
+HTTP, plugin remote catalog/share, realtime voice, guardian/
+sample core, account backend fetches), zstd byte codec (FFI),
+SQLite projections (OCCX-009), exact redact_secrets pattern
+table (secrets track; conservative approximation in code),
+TS/JSON schema generation from the typed surface, config value
+loading itself (config track).
 
 ## ococ reuse
 
@@ -186,7 +257,10 @@ protocol, concurrent writer queues.
   (ococ's lives in main lib, CONTRACT §6 no dune dependency).
 - `lib/mcp.ml` + `lib/acp.ml`: MCP/JSON-RPC framing shape
   adapted; opencode names/semantics dropped, codex-mcp
-  transcribed.
+  transcribed.  Deep round reuses the same framing shape for
+  streamable-HTTP semantics and the websocket codec/base64 for
+  remote-control/ws-auth (headers noted in codex_deep.ml);
+  SHA-256/HMAC/PKCE via codex_longtail.
 - `lib/json.ml`: accessor shape (first pass).
 - New write: inventory/surface tables, thread store, processors,
   SHA-1 — no ococ equivalent (session semantics are opencode's,
@@ -253,7 +327,7 @@ enabled stdio servers (inherited env + env overrides, startup
 timeout bounds initialize, tools/list cached with
 enabled/disabled_tools filter); disabled stay registered
 notStarted; required-server failures are fatal in `make_session`;
-streamable HTTP remains STUB. `set_mcp_servers` on a live
+streamable HTTP semantics in codex_deep Mcp_http_oauth. `set_mcp_servers` on a live
 session invalidates the processors context.
 
 config/read overlays `entry_options.resolved_config` (camelCase
@@ -264,6 +338,11 @@ options instead of constants.
 
 ## Verification
 
+Deep round per user direction (12h hard rule to
+2026-12-24 07:36 CST): transcription only, no network/login/
+dialogue testing, no debugging; minimal build sanity only
+(`dune build -j 2 occx/lib/appserver` passes).  Methods remain
+200/200 real arms, 0 stub-registered (unchanged, not re-run).
 Long-tail round per user direction (12h hard rule to
 2026-12-24 07:36 CST): transcription only, no network/login/
 dialogue testing, no debugging; minimal build sanity only
