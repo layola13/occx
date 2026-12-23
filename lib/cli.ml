@@ -5948,6 +5948,34 @@ let apply_memory_command ctx args =
              (Home_memory.status_message enabled
               ^ " Saved to global config."))
 
+(* /fps on|off|status (user addition): persist debug.show_fps
+   in cli.json and apply to the TUI overlay immediately. *)
+let apply_fps_command args =
+  match Tui_app.parse_fps_command args with
+  | Tui_app.Fps_usage -> Error Tui_app.fps_usage
+  | Tui_app.Fps_status ->
+      Ok
+        (Tui_app.fps_status_message
+           (Tui_app.debug_fps_is_enabled ()))
+  | (Tui_app.Fps_on | Tui_app.Fps_off) as command ->
+      let enabled = command = Tui_app.Fps_on in
+      let path =
+        Filename.concat (Platform.Paths.current ()).config "cli.json"
+      in
+      let config = Tui_effects.load_config path in
+      let _config, error =
+        Tui_effects.update_config_result ~path config (fun current ->
+            Tui_effects.set_path current [ "debug"; "show_fps" ]
+              (Json.Bool enabled))
+      in
+      (match error with
+       | Some message -> Error message
+       | None ->
+           Tui_app.set_debug_fps enabled;
+           Ok
+             (Tui_app.fps_status_message enabled
+              ^ " Saved to cli config."))
+
 let reference_service_of ?directory ctx =
   let directory = Option.value directory ~default:(Sys.getcwd ()) in
   match
@@ -18080,6 +18108,30 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
                         };
                     });
                 paint_current ()
+            | Mini_live.Fps args ->
+                let message =
+                  match apply_fps_command args with
+                  | Ok message -> message
+                  | Error message -> message
+                in
+                Mini_live.engine_update engine (fun state ->
+                    {
+                      state with
+                      Mini_live.mini =
+                        {
+                          state.Mini_live.mini with
+                          Mini.entries =
+                            state.Mini_live.mini.Mini.entries
+                            @ [
+                                {
+                                  Mini.kind = Mini.System;
+                                  text = message;
+                                  detail = "";
+                                };
+                              ];
+                        };
+                    });
+                paint_current ()
             | Mini_live.Compact ->
                 compact_session_now ctx
                   (Mini_live.engine_state engine).Mini_live.mini.Mini
@@ -20831,6 +20883,13 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
                 in
                 Tui_app.notify_memory_result
                   (apply_memory_command ctx args);
+                true
+              end
+              else if String.starts_with ~prefix:"fps:" name then begin
+                let args =
+                  String.sub name 4 (String.length name - 4)
+                in
+                Tui_app.notify_memory_result (apply_fps_command args);
                 true
               end
               else if String.starts_with ~prefix:"btw:" name then begin

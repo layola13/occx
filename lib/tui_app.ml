@@ -784,6 +784,33 @@ let debug_fps_enabled =
 
 let debug_fps_stats = ref (0., 0.)
 let toggle_debug_fps () = debug_fps_enabled := not !debug_fps_enabled
+let set_debug_fps enabled = debug_fps_enabled := enabled
+
+(* /fps on|off|status (user addition 2026-12-23, like /memory):
+   upstream has no such slash; app.debug / OPENCODE_DEBUG_FPS
+   toggle the same overlay. The host persists debug.show_fps
+   in cli.json and applies it here immediately. *)
+type fps_command = Fps_on | Fps_off | Fps_status | Fps_usage
+
+let parse_fps_command args =
+  match String.lowercase_ascii (String.trim args) with
+  | "on" | "enable" | "enabled" | "true" -> Fps_on
+  | "off" | "disable" | "disabled" | "false" -> Fps_off
+  | "" | "status" -> Fps_status
+  | _ -> Fps_usage
+
+let fps_usage = "Usage: /fps on|off|status"
+
+let fps_status_message enabled =
+  "Show FPS is " ^ (if enabled then "on" else "off")
+  ^ ". /fps on|off to change."
+
+(* cli.json debug.show_fps at startup; OPENCODE_DEBUG_FPS wins. *)
+let apply_config_show_fps = function
+  | Some enabled
+    when Sys.getenv_opt "OPENCODE_DEBUG_FPS" = None ->
+      debug_fps_enabled := enabled
+  | _ -> ()
 
 (* Renderer console (app.tsx app.console -> renderer.console
    .toggle()): an overlay of captured log lines over the bottom
@@ -13414,6 +13441,7 @@ let submit_prompt ?(files = []) ?(mentions = []) state text =
                 ( start_btw state ~question:args,
                   Command ("btw:" ^ args) )
           | "memory.toggle" -> (state, Command ("memory:" ^ args))
+          | "fps.toggle" -> (state, Command ("fps:" ^ args))
           | "mcp.list" ->
               (* dialogs/mcp.rs show_server(input, details): a named
                  failed server opens its error detail directly, any

@@ -401,6 +401,14 @@ let memory_command_args input =
     && String.sub text 0 8 = "/memory "
   then Some (trim (String.sub text 8 (String.length text - 8)))
   else None
+(* /fps on|off|status (user addition): returns the argument *)
+let fps_command_args input =
+  let text = trim input in
+  if text = "/fps" then Some ""
+  else if
+    String.length text > 5 && String.sub text 0 5 = "/fps "
+  then Some (trim (String.sub text 5 (String.length text - 5)))
+  else None
 let is_editor_command input = lower (trim_rust input) = "/editor"
 
 (* /goal server command (parseSlashHead, case-sensitive) *)
@@ -2316,6 +2324,7 @@ type action =
   | New_session
   | Compact
   | Memory of string
+  | Fps of string
   | Settings
   | Editor
   | Interrupt
@@ -2608,7 +2617,9 @@ let submit ?message_id ?admitted_at ?(mentions = []) state =
         text,
       Compact )
   else if
-    state.mode <> Shell && memory_command_args text <> None
+    state.mode <> Shell
+    && (memory_command_args text <> None
+       || fps_command_args text <> None)
   then
     ( push_history ~has_file:draft_has_file ~key:(draft_key false)
         ~parts:(draft_parts false)
@@ -2620,7 +2631,11 @@ let submit ?message_id ?admitted_at ?(mentions = []) state =
           draft_mentions = [];
         }
         text,
-      Memory (Option.value (memory_command_args text) ~default:"") )
+      (match fps_command_args text with
+       | Some args -> Fps args
+       | None ->
+           Memory
+             (Option.value (memory_command_args text) ~default:"")) )
   else if state.mode <> Shell && is_goal_command text then
     (* server command: no user message; transport executes the
        goal command, kickoff synthetic drives the turn *)

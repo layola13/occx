@@ -130,6 +130,10 @@ let registry =
     cmd ~context:App ~arguments:true
       ~description:"Global memory on|off|status" "memory.toggle"
       (I18n.tr "Global memory") (I18n.tr "System") "memory";
+    (* user addition 2026-12-23: no upstream /fps slash *)
+    cmd ~context:App ~arguments:true
+      ~description:"Show FPS on|off|status" "fps.toggle"
+      (I18n.tr "Show FPS") (I18n.tr "System") "fps";
   ]
 
 let resolve name =
@@ -294,6 +298,7 @@ let mini_builtins =
     ("new", "start a new session");
     ("compact", "compact older session context to free space");
     ("memory", "global memory on|off|status");
+    ("fps", "show FPS on|off|status");
     ("exit", "close OpenCode");
     ("quit", "close OpenCode");
     ("q", "close OpenCode");

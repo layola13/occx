@@ -418,6 +418,8 @@ let decode_cli_config json =
           [
             ("devtools", v_bool);
             ("timing", v_bool);
+            (* user addition: /fps persists here *)
+            ("show_fps", v_bool);
             ( "turn_tokens",
               fun value ->
                 match value with
