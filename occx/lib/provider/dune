@@ -63,7 +63,10 @@
   codex_provider_r15
   codex_provider_r15b
   codex_provider_r16
-  codex_provider_r16b))
+  codex_provider_r16b
+  codex_provider_r17
+  codex_provider_r17b
+  codex_provider_r17c))
 
 (executable
  (name codex_provider_selftest)

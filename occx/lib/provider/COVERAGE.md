@@ -2066,3 +2066,218 @@ transcribed), QUIC/HTTP3 and native media/platform stacks
 executing only in their engines/helpers/OSes, connectors
 runtime persistence bodies, live registration and all online
 behaviour unverified per hard instruction.
+
+## Nineteenth pass (2026-12-23, round-17 dispatch long tail)
+
+New modules codex_provider_r17.ml (1,795 lines) +
+codex_provider_r17b.ml (1,828 lines) + codex_provider_r17c.ml
+(480 lines) + dune registration; all new files rechecked
+<= 2000 lines, pre-existing over-cap files untouched. No
+network/login/dialogue verification per hard instruction;
+only `dune build -j 2 --build-dir ~/.cache/occx-provider-r17
+occx/lib/provider/` sanity (passed; TMPDIR redirected under
+~/.cache). STUB markers 0. Reuse: sqrequest engine 100% via
+Codex_transport / Codex_root_wiring / Codex_longtail senders
+unchanged; Codex_json, Codex_util SHA-1/SHA-256, Codex_connectors
+app records/slug/install-url executed, r12-r16 precision
+surfaces aggregated in r17_stack. Embedded upstream constants
+copied 1:1 (cache dirs/schema versions, metric names,
+endpoints, wording, signed-cache key material in code only,
+never in comments/logs/reports).
+
+- Connectors runtime persistence bodies (connector_runtime
+  mod/catalog_persistence/disk_persistence/noop_persistence):
+  shared vs private entries, manager constructors
+  (default/without-cache/without-shared/with-persistence),
+  live-catalog scope refinement + dead-catalog pruning,
+  discovery revision capture rules, generation tickets
+  (first = 1), publish order (equal tools retain prior
+  storage/tools_version, stale ticket returns live snapshot
+  with stale metric and no persist, persist under accepted
+  generation order), initial shared load with client-scope
+  hash gate, revision-change and changed-during-load
+  verdicts, model-scoped/discovery-scope load filtering
+  (drop vs meta-strip), startup fetch join-or-fetch with
+  verbatim unavailable error, disk cache paths (sha1 of
+  identity JSON, codex_home outside hash), bounded read
+  (32MiB stat bound + take(max+1) growth check, verbatim
+  errors), atomic temp+rename write, tools schema 4 vs
+  model-scoped 5, server-info schema 1, persist both-files
+  warnings + success/failure duration metric, noop backend.
+- Connectors directory/policy bodies (accessible,
+  directory_cache, filter, plugin_config, snapshot,
+  runtime_projection, app_tool_policy, metadata): accessible
+  collection merge/sort/install-url, directory disk cache
+  schema 1 (missing/invalid/remove-on-parse-or-schema,
+  non-atomic pretty write, silent failures), discoverable
+  filter with lazy directory load, plugin app config parse
+  (category trim/drop, whole-file id failure), plugin-source
+  snapshot selection (disabled/canonical-disabled/order/
+  name dedup), runtime projection (synthetic/blank skip,
+  first name, callable, id-sorted rows), app-tool policy
+  (approval precedence managed>tool>link>app>default>Auto,
+  enablement app>tool>default-tools>destructive/open-world
+  with hint defaults, reviewer precedence, requirements
+  force-disable, overlay ordering plugins-reversed+top-last,
+  origin projection excluding plugin _default, _default
+  disabled inheritance, preapproval removal, empty
+  encrypted-arguments registry), slug/sanitize/label.
+- Statsig crate bodies (statsig lib/evaluations/telemetry):
+  HTTP adapter (Accept-Encoding identity replace, non-identity
+  Content-Encoding reject, saturating body limit, error
+  mapping timeout/policy/URL-stripped), failure classification
+  order (policy chain > http > sdk > json > fixed contexts),
+  evaluation/update metric shapes incl. invalid_name fallback
+  and snapshot histograms, gate/config defaults with
+  pre_setup/published/identity_changed reasons, sdk_reason
+  mapping, worker step (bootstrap vs refresh, error publish
+  only on bootstrap, waiting_auth metric suppression,
+  60s/600s intervals, auth-generation wake predicate),
+  start plan (client- key gate, bootstrap vs anonymous
+  apikey/anonymous, unsupported sign-in bail, tier default
+  production), anonymous user shape, bootstrap parse,
+  last-owner finish.
+- Cloud-config bodies (backend/cache/chatgpt/config_source/
+  discovery/metrics/service/validation/bundle_loader/
+  config_server): bundle flatten/optional, discovery URL
+  precedence + fedramp defaults, request-error classification,
+  metric shapes + bundle_shape tag, validation verdict order,
+  signed cache (HMAC-SHA256 sign/verify executed, payload/file
+  JSON shape, TTL, load gate order identity>signature>version>
+  cached-identity>match>expiry, log levels, verbatim status
+  wording), plan eligibility sets, auth-recovery verdicts,
+  service retry machine (5 attempts, attempt/final metrics,
+  policy/fatal/unauthorized exits, backoff recording),
+  auth-recovery fetch loop, startup cache/fetch decision,
+  refresh interval 900s vs 5s timeout recovery,
+  publish-refresh replace rules, load-for-login cache gate,
+  OAuth discovery verdicts (explicit precedence, metadata/
+  client-id/device-endpoint errors, scope fallback),
+  resolution reuse gate, config-server namespace sha256,
+  identity anonymous fallback, recover gate 401+first-attempt,
+  auth error classification, anonymous protected-login
+  rejection, loader-after-failure first-error-then-retry,
+  sign-in/device-code messages and gates, saved-account and
+  managed-for-auth verdicts.
+- Realtime WebRTC boundary (realtime-webrtc protocol/client/
+  session/voice_call/message_reader/helper_exit/linux_alsa):
+  message serde shapes with deny-unknown-fields, frame
+  encode/decode bounds and error wording, SDP bound +
+  redacted Debug, bootstrap event JSON, runtime environment,
+  helper exit stage codes (34/38 unassigned), message-reader
+  chunk bound/partial retention, ConnectionError display,
+  exchange deadlines (5s/20s/30s), answer/claim/close
+  verdicts, child-env allowlist + ALSA plugin dirs, session
+  waits (95s/40s), command capacity 8 saturation semantics,
+  run-loop answer/controls verdicts, startup-controls drain,
+  failure-kind classification, peak accumulate/take, voice
+  lock paths/claim order/mode.
+- Headers helper + response debug + environment id:
+  shell command shapes, run bounds/verdict order, header
+  parse (wire order, case-insensitive duplicates, sensitive
+  marking, name/value validity), preferred request-id order
+  with empty-id absence, cf-ray/auth-error/x-error-json
+  extraction, telemetry error message tables (bodies omitted),
+  environment-id pair.
+- Crate goldens registry extension measured at 52baeae:
+  connectors/statsig/cloud-config/realtime-webrtc/
+  environment-id/http-headers-helper/response-debug-context
+  (63 .rs, 22 test files, 15,530 lines, 0 .snap); differing
+  goldens never auto-accepted.
+- Precision corners VI: 48 checks (sha1 vector, context-key
+  gate, cache path/schema split/reject, noop, stale publish,
+  equal-tools version, model-scope load, accessible merge,
+  plugin config, snapshot selection, lazy filter, policy
+  precedence/gates/requirements/overlays, projection,
+  statsig encoding/limit/classify/reason/worker/key gate,
+  bundle shape, cache sign/expiry, plan eligibility, retry
+  exhaustion, auth-recovery loop, discovery gate, namespace,
+  voice frame/deny-unknown/bootstrap/exit gaps/reader/env/
+  drain/lock paths, headers duplicates/sensitive, debug id,
+  telemetry, goldens, root trace); precision_r17_report
+  aggregates, r17_stack binds r12-r17.
+
+Remaining long tail: integrator adoption of the root plans in
+bin/main (checklists supplied; root files integrator-owned),
+sqrequest engine speaking the four capabilities, zstd
+sequence+Huffman activation after differential testing
+resumes, OTLP/cloud protobuf byte-exact differential vs the
+external SDKs, statsig SDK internals (external crate, boundary
+transcribed), QUIC/HTTP3 and native media/platform stacks
+executing only in their engines/helpers/OSes, live
+registration and all online behaviour unverified per hard
+instruction.
+
+## Differential scan registry (provider; register only, do not execute)
+
+Prepared for the differential loop after the hard instruction
+expires. Each entry: surface name, upstream source, occx
+module, comparison method, known version deviation. Methods:
+mock SSE replay = feed identical recorded SSE bytes to both
+and diff emitted events/state; request bytes = capture the
+exact request (method/URL/headers/body) against a local mock
+and diff byte-for-byte modulo named volatile fields; state
+compare = drive identical inputs and diff files/JSON/state
+transitions; golden diff = run upstream test fixtures and
+diff outputs (never auto-accept). Global known deviation:
+upstream baseline is codex 52baeae while the on-machine oracle
+binary is codex-cli 0.164.0-alpha.9, so any surface changed
+between those revisions must be re-baselined before diffing;
+entries below note surface-specific deviations on top of that.
+
+| # | Surface | Upstream source | occx module | Method | Known deviation |
+|---|---|---|---|---|---|
+| 1 | Responses request body assembly | codex-api/src/requests/responses.rs, common.rs | codex_responses, codex_turn_assembly | request bytes | volatile: ids/timestamps masked |
+| 2 | Responses SSE event parsing | codex-api/src/sse/responses.rs | codex_sse | mock SSE replay | none known |
+| 3 | SSE error/refusal mapping | codex-api/src/sse/{responses_error,cyber_refusal}.rs | codex_sse, codex_api_error | mock SSE replay | none known |
+| 4 | API error taxonomy/wording | codex-api/src/error.rs | codex_api_error | state compare | wording may drift post-52baeae |
+| 5 | Rate-limit header parsing | codex-api/src/rate_limits.rs | codex_retry | state compare | none known |
+| 6 | Retry/backoff schedule | codex-client/src/retry.rs | codex_retry | state compare (seeded jitter) | jitter source differs by design |
+| 7 | Transport headers/auth injection | codex-api/src/requests/headers.rs, auth.rs | codex_api_endpoints, codex_transport | request bytes | sqrequest header order is the surface |
+| 8 | Models list/refresh merge | codex-api/src/endpoint/models.rs, models-manager | codex_models, codex_models_refresh | request bytes + state compare | models.json snapshot age |
+| 9 | Provider info/builtin providers | model-provider-info, model-provider | codex_provider_info | state compare | none known |
+| 10 | Login OAuth authorize/token exchange | login/src/oauth/* | codex_login_flow, codex_oauth_session_store | request bytes (mock IdP) | no live IdP; mock only |
+| 11 | Device-code login polling | login/src/device_code* | codex_login_flow | state compare (mock) | poll jitter |
+| 12 | Auth storage/keyring fallback | login/src/auth/*, keyring-store | codex_auth, codex_keyring, codex_saved_accounts | state compare (temp home) | OS keyring absent in VM |
+| 13 | Unauthorized recovery sequence | login/src/unauthorized* | codex_unauthorized_recovery | state compare (mock 401s) | none known |
+| 14 | Backend client endpoints | backend-client/src/client/* | codex_backend | request bytes | statsig bootstrap shape |
+| 15 | ChatGPT connectors directory | chatgpt/src/connectors.rs, connectors/src/lib.rs | codex_connectors | request bytes + state compare | directory cache TTL |
+| 16 | Connector runtime disk cache | connectors/src/connector_runtime/disk_persistence.rs | codex_provider_r17 | state compare (temp home, file bytes) | pretty-JSON spacing |
+| 17 | Connector publish/generation order | connectors/src/connector_runtime/mod.rs | codex_provider_r17 | state compare | timing interleavings sampled |
+| 18 | App tool policy evaluation | connectors/src/app_tool_policy.rs | codex_provider_r17 | golden diff (policy tests) | config decode is config-track |
+| 19 | Statsig bootstrap/evaluation defaults | statsig/src/evaluations.rs, backend-client statsig.rs | codex_provider_r17b, codex_backend | request bytes (mock) + state compare | external SDK internals not diffable |
+| 20 | Statsig HTTP adapter limits | statsig/src/lib.rs | codex_provider_r17b | state compare (mock chunks) | none known |
+| 21 | Cloud config bundle fetch/retry | cloud-config/src/service.rs, backend.rs | codex_provider_r17b | request bytes (mock) + state compare | backoff jitter |
+| 22 | Cloud config signed cache file | cloud-config/src/cache.rs | codex_provider_r17b | state compare (file bytes) | RFC3339 spelling of timestamps |
+| 23 | Config-server OAuth discovery | cloud-config/src/discovery.rs, config_server.rs | codex_provider_r17b | request bytes (mock discovery) | RMCP discovery internals |
+| 24 | Realtime websocket protocol v1/v2 | codex-api/src/endpoint/realtime_websocket/* | codex_realtime | mock SSE/WS replay | media path excluded |
+| 25 | Realtime call SDP exchange | codex-api/src/endpoint/realtime_call.rs | codex_realtime, codex_webrtc_signaling | request bytes (mock) | ICE credentials volatile |
+| 26 | Voice helper frame protocol | realtime-webrtc/src/protocol.rs, message_reader.rs | codex_provider_r17b | state compare (frame bytes) | helper binary absent |
+| 27 | Responses websocket connector | codex-api/src/endpoint/responses_websocket/* | codex_ws | mock WS replay | sqrequest --ws framing |
+| 28 | HTTP client proxy/TLS policy | http-client/src/client*.rs | codex_http_client, codex_http_engine, codex_platform_proxy | request bytes (local mock + CONNECT) | TLS fingerprint is sqrequest surface |
+| 29 | Headers helper execution | http-headers-helper/src/lib.rs | codex_provider_r17b | state compare (local helper script) | none known |
+| 30 | Response debug context extraction | response-debug-context/src/lib.rs, http-client header_map.rs | codex_provider_r17b | golden diff | none known |
+| 31 | AWS/Bedrock signing chain | aws-auth/src/* | codex_bedrock, codex_aws_chain | request bytes (fixed clock/creds) | IMDS/ECS endpoints mocked |
+| 32 | Agent identity sealed box/JWKS | agent-identity/src/lib.rs | codex_agent_identity, codex_crypto25519 | state compare (fixed keys) | randomness seeded |
+| 33 | Workload identity token exchange | workload-identity/src/* | codex_workload_identity | request bytes (mock) | none known |
+| 34 | Files upload flow | codex-api/src/files.rs | codex_files_upload | request bytes (mock) | multipart boundary volatile |
+| 35 | Images/search/memories endpoints | codex-api/src/endpoint/{images,search,memories}.rs | codex_api_endpoints | request bytes | none known |
+| 36 | Guardian reviewer call | codex-api guardian + core guardian | codex_guardian_call, codex_guardian_reviewer | mock SSE replay | prompt text versioned |
+| 37 | Sentry/feedback upload shape | feedback/src/* | codex_sentry_feedback | request bytes (mock) | rollout archive packing |
+| 38 | OTEL export payloads | otel/src/* | codex_provider_r14, codex_provider_r15 | state compare (protobuf bytes) | external SDK byte-exactness pending |
+| 39 | Cloud gRPC wire bodies | cloud-client/src/*_wire.rs | codex_provider_r16 | state compare (protobuf bytes) | prost unknown-field retention |
+| 40 | TCP tunnel admission/relay | tcp-tunnel/src/* | codex_provider_r16 | state compare (mock gateway) | QUIC/HTTP3 engine excluded |
+| 41 | Attachment store/diagnostics | attachment-store, diagnostics | codex_provider_r16b | state compare | /proc statm platform shape |
+| 42 | Direct tool timing segments | direct-tool-timing/src/* | codex_provider_r16b | state compare (fixed clock) | none known |
+| 43 | Zstd request compression | codex-api compression path | codex_compress, codex_zstd_fse | request bytes | sequence+Huffman not yet activated |
+| 44 | Secrets/age local store | secrets/src/* | codex_secrets_local, codex_age | state compare (temp home) | none known |
+| 45 | Plugin fetch/materialization calls | plugin-host fetch path | codex_plugin_fetch | request bytes (mock) | archive verification is plugin track |
+| 46 | Gateway discovery | login gateway discovery | codex_gateway_discovery | request bytes (mock) | none known |
+| 47 | Remote control pairing/session | remote-control path | codex_remote_control | state compare (mock) | none known |
+| 48 | Crate goldens (all provider-adjacent) | */src/*_tests.rs, *.snap | codex_provider_r12-r17c registries | golden diff | 0 .snap in r17 crates; never auto-accept |
+
+Scan order suggestion for the loop: request-bytes surfaces
+first (1, 7, 8, 14, 15), then mock SSE replay (2, 3, 36),
+then state compare with temp homes (12, 16, 22, 44), then
+golden diffs (18, 30, 48); engine-bound surfaces (28, 38,
+39, 40, 43) last because they need sqrequest/helper support.
