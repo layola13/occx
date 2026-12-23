@@ -32,7 +32,8 @@
   codex_record_codecs
   codex_sdk_surface
   codex_protocol_longtail
-  codex_protocol_r12))
+  codex_protocol_r12
+  codex_protocol_r13))
 
 (executable
  (name codex_protocol_selfcheck)

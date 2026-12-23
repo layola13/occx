@@ -1619,3 +1619,161 @@ Remaining long tail (honest list):
   integrator retype; SDK behaviour unexecuted.
 None verified beyond compile sanity (hard rule until
 2026-12-24 07:36 CST).
+
+## Round 13 (T2 protocol): generator bodies + precomputed + goldens + precision
+
+New module codex_protocol_r13 (6,513 lines), dune module
+list +1; protocol *.ml total 93,615 lines. `dune build -j 2
+--build-dir ~/.cache/occx-protocol-r13/build
+occx/lib/protocol` OK incl. selfcheck executable (compile
+sanity only; hard rule until 2026-12-24 07:36 CST, no
+network/login/dialogue testing, no debugging, no compare/
+golden execution; TMPDIR/build-dir under ~/.cache because
+/tmp tmpfs was 100% full). Only occx/lib/protocol/ touched;
+no commit/push. STUB markers in new module: 0.
+
+Task areas cleared (逐 COVERAGE 登记项):
+- [x] 生成 schema 体 TS: export.rs (cfg(test) generation
+  body) TS filtering transcribed as tree transforms --
+  ScanState/Depth (angle clamp asymmetry, comment/string
+  states), split_type_alias/type_body_brace_span/
+  split_top_level(_multi), parse_property(_name),
+  extract_discriminator_from_arm, prune_unused_type_
+  imports (single-name imports only, substring usage),
+  filter_request_ts_contents, filter_experimental_type_
+  fields_ts_contents, filter_experimental_ts_tree
+  (request unions -> per-file fields + user-verification
+  filter -> remove experimental type entries),
+  trim_trailing_line_whitespace, header prepend,
+  index_ts_entries/generate_index_ts_tree (EventMsg
+  excluded, v2 barrel).
+- [x] 生成 schema 体 JSON Schema: build_schema_bundle
+  (namespace routing, forced-namespace ref rewriting,
+  SPECIAL/IGNORED definitions, v1-dir no-route rule),
+  build_flat_v2_schema (shared root definitions + non-v2
+  transitive deps, title V2, ref-prefix rewrite + both
+  ensure checks with upstream wording), annotate_schema/
+  variant lists (generated titles, collision panic
+  wording + collision key, discriminator titles),
+  write_json_schema transform (ClientRequest/
+  ServerNotification/DynamicToolCallResponse special
+  cases, CodexErrorInfo open-ended, emittedAtMs replace,
+  numbered-collision panic, v1 allowlist, file path/
+  pretty text), filter_experimental_schema (root/
+  definition fields, method-variant pruning const+enum
+  forms, definition removal, user-verification filter),
+  sort_all_objects + serde_json pretty formatter.
+- [x] experimental registry: 86 experimental client
+  methods with param/response type entries (stable_schema
+  wins, Option<()> params kept), server lists empty,
+  94 ExperimentalField inventory entries (snake_to_camel
+  field names, macro semantics), 5 enum-variant gates,
+  derive presence rules (Option/collection/bool/always),
+  nested/blanket delegation, required-message wording.
+- [x] 生成 schema 体 Python: update_sdk_artifacts.py body
+  -- flatten_string_enum_one_of, normalize_open_ended_
+  enum, py variant naming/annotate (x-title move, title
+  rewrite/drop rules, collision RuntimeError), email-
+  nullable + guardian path wrappers + ThreadItem timing
+  merge + required relaxations + ReviewDelivery/
+  CodexErrorInfo handling, normalized bundle text
+  (json.dumps indent=2 sort_keys ensure_ascii), datamodel-
+  codegen flag list verbatim, post-passes (inline-media
+  renames, legacy alias, open enums incl. ReasoningEffort/
+  ThreadSource bodies, display fallback validator,
+  timestamp normalization), notification registry
+  generation (specs/turn-id classification/tuple source/
+  full file render), public-API field tables, camel_to_
+  snake executable.
+- [x] 生成 codec 体: descriptor AST -> schemars JSON
+  Schema rendering (struct/enum tagging shapes, formats,
+  unsigned minimum, anyOf-null Option, definitions
+  document), ts-rs TS rendering (bigint/number split,
+  optional vs optional-nullable, index-signature maps,
+  imports + file render), datamodel-codegen Python
+  rendering (BaseModel/Enum/RootModel, alias/title Field,
+  populate_by_name/extra-forbid config), serde codec
+  decode/encode over descriptors (missing/unknown/
+  duplicate wording, deny-unknown, defaults, skip-if-none,
+  flatten merge, exact integer range checks, untagged
+  first-match).
+- [x] precomputed 比对语义深化: runtime write plans
+  (validated_relative_path incl. CurDir rejection,
+  typescript index/header rules, prettier plan + contexts,
+  generate_ts plan), internal RolloutLine schema
+  construction (envelope oneOf over 13 variants, ordinal
+  anyOf-null, annotate + pretty text), per-map diff
+  classification (identical/only-archive/only-tree/
+  header-only/index-only/content+first-byte), experimental
+  superset verdict. Compare still NOT executed.
+- [x] crate goldens 语义: export.rs 9 tests as verdicts
+  (optional-nullable full scanner with legacy envelopes/
+  allow stems/legacy sites + panic wording, experimental
+  retention, bundle/flat-v2 checks, 3 TS field-filter
+  shapes, generate_json stable/experimental) +
+  experimental_api derive 5 tests. Not executed.
+- [x] 精度边角 serde: strict parser (grammar, duplicate
+  last-wins, number storage classification i64/u64/f64,
+  -0 -> 0, overflow -> f64 / number out of range,
+  recursion limit 128, surrogate rules, control-char/
+  trailing-comma/key/colon/comma error wording with
+  line/column), escape table, Number is/as semantics.
+- [x] 精度边角 ryu: shortest-digit generation + pretty
+  rendering (plain -4<=e<16 with .0, scientific d[.ddd]e<e>
+  no plus), f32 rounding simulation + shortest f32,
+  serde_json null for NaN/inf. (Supersedes r12 ryu_json_
+  float shape, which started at precision 15 and kept
+  %g exponent spelling.)
+- [x] 精度边角 ECMA: Number::toString spec cases
+  (21/-6 thresholds, signed exponent), parseFloat/
+  parseInt grammars, UTF-16 length/codeUnitAt, replace
+  $ substitutions ($$/ $&/ $`/ $'/ $n/ $nn/ $<name>),
+  AdvanceStringIndex + lastIndex rules.
+- [x] 精度边角 zstd: window descriptor formula, FCS/
+  dictionary-ID field sizes + frame header encode
+  (single-segment/FCS classes), block header encode/
+  decode + types, skippable frame encode/magic range,
+  dictionary format registry, repeat-offset/code bounds,
+  accuracy-log/table-log caps, checksum via ZE.
+
+Reuse (iron rule): Codex_json.t (ococ lib/json.ml shape,
+source-text numbers), r12 scan/filter/golden shapes +
+serde_value_equal, precomputed-payload normalize/compare,
+schema-semantics utf8_decode, longtail RolloutItem
+registry, zstd-entropy frame checksum. ococ codemode_
+schema/schema_contracts are opencode schema semantics,
+no codex export/codegen/precomputed body to reuse; no
+dune dependency on the ococ library.
+
+Remaining long tail (honest list):
+- Precomputed compare/goldens still NOT executed (hard
+  rule); internal RolloutLine payload definition schemas
+  are referenced by name, their bodies belong to owning
+  types (envelope construction transcribed).
+- Generator bodies are descriptor/tree interpreters:
+  schemars/ts-rs/datamodel-codegen per-type attribute
+  surface beyond the descriptor (ts(type=...), schemars
+  rename/with, pydantic Field constraints from schema
+  keywords) is recorded in earlier rounds, not re-derived
+  here; prettier/ruff formatting stays external.
+- Ryu digit generation uses printf correctly-rounded
+  search (same shortest digits, not the Ryu table
+  algorithm); serde error columns follow the peek-index
+  convention and are not core-verified by execution.
+- zstd match-length base/extra table and sequence
+  bitstream initial-state/extra-bit order still not
+  transcribed (not derivable from the codex tree; bulk
+  decode stays with the system zstd CLI child). Provider
+  track ml_bases (58 entries) disagrees with ml_max_code
+  52 and was not adopted.
+- Prior long tail unchanged: ts_number field types float
+  pending integrator retype, SDK behaviour unexecuted,
+  permissions Windows/glob + enforcement projection,
+  compression true async concurrency, IDNA UTS46 tables,
+  Retry-After RFC850/asctime, redact Unicode word table,
+  SQLite execution_time/quick-check interrupt, Op
+  CodexResult string wording, emoji-data per-code-point
+  tables, smart-union named-branch heuristics, URL IDNA,
+  Decimal context rounding, input_value truncation cap.
+None verified beyond compile sanity (hard rule until
+2026-12-24 07:36 CST).
