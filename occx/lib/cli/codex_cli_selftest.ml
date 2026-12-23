@@ -1095,5 +1095,107 @@ let () =
        .Round12.gv_class
      = Round12.Diff_exit_code);
 
+  (* round-13: executable root, daemon/remote-control entry,
+     TLS record/X.509/HKDF, miniz flushing + byte goldens.
+     Added under the no-debug hard rule; not run this round. *)
+  check "anyhow chain rendering"
+    (Round13.render_anyhow_debug
+       (Round13.anyhow_context "outer" (Round13.anyhow "inner"))
+     = "outer\n\nCaused by:\n    inner");
+  check "remote control disabled env exact 1"
+    (fst
+       (Round13.take_remote_control_disabled_env_pure
+          [ (Round13.remote_control_disabled_env_var, "1") ])
+     && not
+          (fst
+             (Round13.take_remote_control_disabled_env_pure
+                [ (Round13.remote_control_disabled_env_var, "true") ])));
+  check "sandbox launcher arity"
+    (match
+       Round13.sandbox_launcher_decide ~os:"linux"
+         ~args:[ "--codex-run-as-sandbox-launcher"; "extra" ]
+         ~linux_sandbox_exe:None
+     with
+    | Round13.Launcher_arity_error _ -> true
+    | _ -> false);
+  check "daemon feature alias precedence"
+    (match
+       Round13.daemon_feature_overrides ~action:"start"
+         ~known_feature:(fun n -> Some n)
+         [
+           ("imagegenext", Round13.Tv_bool true);
+           ("image_generation", Round13.Tv_bool false);
+         ]
+     with
+    | Ok [ ("image_generation", false) ] -> true
+    | _ -> false);
+  check "daemon unknown feature wording"
+    (match
+       Round13.daemon_feature_overrides ~action:"restart"
+         ~known_feature:(fun _ -> None)
+         [ ("nope", Round13.Tv_bool true) ]
+     with
+    | Error e ->
+         e.Round13.ae_message
+         = "daemon restart requires a boolean feature toggle: nope"
+    | Ok _ -> false);
+  check "remote-control no-daemon subcommand bail"
+    (match
+       Round13.run_remote_control
+         {
+           Round13.rcf_progress = (fun _ -> Ok ());
+           rcf_daemon_eligible = (fun () -> Ok true);
+           rcf_run_foreground = (fun ~json:_ -> Ok ());
+           rcf_start_daemon = (fun () -> Ok None);
+           rcf_start_daemon_detached_restricted = false;
+           rcf_enable_on_socket = (fun _ -> Ok "");
+           rcf_ensure_ready = (fun () -> Ok "");
+           rcf_stop_daemon = (fun () -> Ok "");
+           rcf_start_pairing = (fun () -> Ok "");
+           rcf_print = (fun _ -> ());
+           rcf_os = "linux";
+         }
+         ~json:false ~no_daemon:true ~subcommand:Round13.Rc_start
+     with
+    | Error _ -> true
+    | Ok () -> false);
+  check "tls record roundtrip"
+    (match
+       Round13.tls_record_encode Round13.Ct_handshake "hello"
+     with
+    | Ok wire -> (
+        match Round13.tls_record_decode wire with
+        | Ok (record, "") -> record.Round13.tr_payload = "hello"
+        | _ -> false)
+    | Error _ -> false);
+  check "tls alert name"
+    (Round13.tls_alert_name 48 = "unknown_ca");
+  check "dns wildcard one label"
+    (Round13.dns_name_matches ~pattern:"*.example.com"
+       ~host:"a.example.com"
+     && not
+          (Round13.dns_name_matches ~pattern:"*.example.com"
+             ~host:"a.b.example.com"));
+  check "hkdf expand label length"
+    (String.length
+       (Round13.hkdf_expand_label ~secret:(String.make 32 '\x01')
+          ~label:"key" ~context:"" ~length:16)
+     = 16);
+  check "miniz code lengths kraft"
+    (let lengths =
+       Round13.miniz_code_lengths ~max_bits:15 [| 10; 5; 3; 1; 1 |]
+     in
+     Array.fold_left
+       (fun acc l -> acc +. (2. ** float_of_int (-l)))
+       0. lengths
+     <= 1.0);
+  check "byte goldens all match"
+    (List.for_all
+       (fun v -> v.Round12.gv_divergences = [])
+       (Round13.byte_goldens_check ()));
+  check "miniz flushed roundtrip"
+    (Round13.miniz_flushed_roundtrip ~level:6
+       (String.make 5000 'a' ^ "hello hello hello"));
+
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1

@@ -1328,3 +1328,123 @@ goldens are hand-derived, not crate-captured), TLS record
 layer + chain verification (provider track), Windows/macOS
 arms transcribed not executable on Linux x64.  Nothing was run
 live (hard rule to 2026-12-24 07:36 CST).
+
+## Round-13 executable root / live backend / miniz flushing (2026-12-23, no-network/no-debug)
+
+Minimum compile sanity only (dune build -j 2 --build-dir
+~/.cache/occx-cli-r13/build occx/lib/cli/codex_cli_parse.cma +
+codex_cli_selftest.exe, ok; TMPDIR redirected under ~/.cache);
+selftest cases added but not run (hard rule), no network,
+login/dialogue or oracle work.  New module
+codex_cli_round13.ml (2,556 lines, wired into dune +
+codex_cli_parse as Round13), STUB markers still 0.  bin/main
+untouched; bin_main_replacement is the exact one-expression
+wiring for the integrator.
+
+- [x] bin/main root wiring as executable semantics (cli/src/
+  main.rs main + dispatch_cli): concrete run_main driver --
+  build-info init, resume-token capture + scrub keys,
+  take_remote_control_disabled_env (exact "1", unconditional
+  removal, CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED),
+  arg0 helper dispatch via Codex_arg0.run_dispatch,
+  sandbox-launcher linux/macos arity gate, clap parse with
+  help/version stdout exit 0 and error stderr exit 2, guard
+  sequence over parsed matches (cloud, worktree,
+  server-validation XOR override-usage, expand-flags, session
+  remote conflict, root strict, profile-v2), completion arm
+  executed cli-side, other arms through the root_effects record
+  with classified not-wired defaults naming the owning track,
+  deferred-TUI await only after dispatch, anyhow Error:{:?}
+  exit-1 shape, arm wiring table vs the round-12 bin/main model.
+- [x] Helper mains executable semantics: arg0-exec-helper plan
+  + real Unix.execv with missing-command/exec-failure wording,
+  apply_patch standalone 0/1/2 exit table, fs-helper step order
+  (handshake, fd transfer before response, windows handle hold,
+  reuse-or-exit), MXC codes 1000001-1000005, linux-sandbox panic
+  + bwrap digest exit 8, shared launcher protocol v4 ready
+  frame + 16MiB cap + id/error-frame classification.
+- [x] Daemon entry semantics (app-server arm + daemon match):
+  entry gate order (startup flags, strict/remote rejection,
+  startup-config early return, server validation last),
+  RemoteControlStartupMode table, transport choice +
+  managed-daemon stderr-log maintain, feature-override
+  extraction (BTreeMap order, imagegenext alias skip, table
+  toggle field, silent skip, exact start/restart wording),
+  daemon command driver (bootstrap/lifecycle/remote-control
+  JSON print, update-from-cli telemetry "this_cli" before
+  propagate + print-on-Some, silent check-package-ownership,
+  public update/pid-loop factory build + "public_stable").
+- [x] Remote-control entry semantics (remote_control_cmd.rs
+  run/daemon_eligible/run_foreground): --no-daemon+subcommand
+  bail, bare foreground-vs-daemon decision (json/no-daemon/
+  eligibility), windows detached-restricted and backend-absent
+  foreground fallback, enable-on-socket 10s/50ms budget,
+  start/stop/pair progress+output order, daemon_eligible order
+  (overrides/workload-identity/CODEX_EXEC_SERVER_URL, windows
+  elevation, config-build failure = ineligible, DaemonAutoStart
+  + WSL drvfs), progress suppression in JSON + flush context
+  wording, foreground socket paths (codex-rc-*/rc.sock,
+  windows rc-<pid>.sock), foreground wait/abort state machine
+  (1s abort timeout, exit-before-ready error).
+- [x] Live execution backend: TLS record layer (framing, 2^14 /
+  2^14+2048 caps, legacy-version and unknown-type fatal alert
+  classification, plaintext fragmentation, alert table +
+  close_notify), handshake framing + record-spanning
+  reassembler, ClientHello construction (SNI/ALPN/
+  supported_versions/groups/signature_algorithms/key_share/
+  psk modes, rustls extension order), ServerHello parse
+  (HelloRetryRequest magic, suite, version/key-share/ALPN),
+  Certificate message parse, X.509 DER parse (issuer/subject/CN,
+  UTCTime/GeneralizedTime normalisation, SAN dNSName,
+  basicConstraints CA/path-len, SPKI, signature), chain
+  verification (validity, SAN hostname with single-label
+  wildcard, CA + path-len, anchor matching, RSA PKCS#1 v1.5
+  SHA-256 link verify over the round-10 primitive, other
+  schemes classified, alert mapping), HMAC/HKDF +
+  HKDF-Expand-Label, derive-secret, transcript hash +
+  message_hash, early/handshake/master secret schedule,
+  Finished verify_data, constant-time compare.
+- [x] Crate goldens, miniz flushing/Huffman (miniz_oxide
+  0.8.9): code-buffer flush thresholds + flush-kind table
+  (sync empty stored tail 00 00 FF FF, full-flush dictionary
+  reset, partial/finish), minimum-redundancy package-merge
+  code lengths (15/7-bit caps, single-symbol 1-bit), dynamic
+  header over miniz lengths, block choice (static forced
+  level <= 3, dynamic strictly-smaller estimate, stored on
+  expansion), flushed whole-stream encoder + streaming
+  feed/flush state machine, hand-derived byte goldens
+  (deflate empty/stored, gzip empty, zlib empty, CRC-32,
+  Adler-32, SHA-256, BLAKE3, sync-flush tail) checked through
+  the round-12 golden comparator.
+- [x] Precision corners: anyhow Debug chain rendering (single
+  indented cause, numbered multi-cause), clap error.exit
+  stream/exit assignment, Rust println broken-pipe panic shape
+  + exit 101 vs writeln! propagation, forced app-server
+  process::exit(0) flush/destructor semantics, ssh_stdout
+  redirect plan (/dev/null vs NUL), non-UTF8 argv
+  classification (OsStr marker match vs clap invalid-utf8).
+
+Reuse this pass: ococ lib/cli.ml, lib/platform.ml,
+lib/http_server.ml and sqrequest/ checked -- opencode/Bun
+semantics, no codex root/daemon/remote-control/TLS-record/miniz
+wording, nothing carried verbatim per lion criterion.
+In-library reuse: Codex_arg0 (decide/run_dispatch/scrub),
+Codex_clap + Codex_cli_spec (parse), Codex_completion
+(generate), Codex_cli_dispatch (guards/inventory),
+Codex_cli_live_bodies (daemon JSON), Codex_cli_live_primitives
+(SHA-256, RSA verify, bit writer, canonical codes, CRC/Adler,
+BLAKE3), Codex_cli_longtail (deflate emission/RLE),
+Codex_cli_round12 (miniz tokenisation, golden compare).
+New-write share: 100% of the new module.
+
+Remaining long tail: bin/main actual rewiring to
+bin_main_replacement + integrator effect bodies for
+tui/provider/tools/sandbox/appserver/protocol arms (cli-side
+driver, defaults and gap table are in place), TLS cipher record
+protection + ECDSA/Ed25519 chain signatures (provider track /
+sqrequest shape; framing, X.509 and RSA links are cli-side),
+miniz byte identity at the crate's exact code-buffer schedule
+(flushing/construction semantics pinned, goldens hand-derived
+not crate-captured), Windows/macOS arms transcribed not
+executable on Linux x64.  Nothing was run live (hard rule to
+2026-12-24 07:36 CST).
