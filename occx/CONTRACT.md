@@ -1,0 +1,117 @@
+# occx shared contract (frozen 2026-12-23, integrator-owned)
+
+Per lion's guidance (relay 86489, adopted): before integrating the
+8 first-pass transcription tracks, freeze the shared contract.
+Only the integrator edits this file. A track that needs more than
+the contract provides reports the gap; it does not privately
+extend shared types. Each track's checklist is locked to upstream
+modules, ticked off item by item; no original invention.
+Acceptance means really running, not only help alignment.
+
+Upstream baseline: openai/codex 52baeae (see ALIGNMENT.md).
+Binary name: codex, fully 1:1. Linux x64 first.
+
+## 1. Core types (owner: protocol track, occx/lib/protocol)
+
+- Session/thread identity: ThreadId (UUIDv7); conversation_id is
+  ThreadId (upstream removed ConversationId). SessionId distinct.
+- Turn/item: ResponseItem (17 variants, serde tags verbatim),
+  ContentItem, UserInput, Event/EventMsg, Op. Long-tail EventMsg
+  variants ride as Raw_event (lossless JSON) until a consumer
+  needs them typed; typing them is a contract change.
+- Tool call: function_call / custom_tool_call items and their
+  outputs (string or array wire) as in protocol models.rs.
+- Approval: AskForApproval four states (untrusted / on-request
+  with on-failure alias / granular / never), GranularApprovalConfig,
+  ReviewDecision eight states with opaque strings. Sandbox and
+  approval semantics are transcribed from upstream, never adapted
+  from ococ.
+- Config-facing enums (SandboxMode, ReasoningEffort incl. Custom,
+  WebSearchMode restrict_to, Personality, ApprovalsReviewer) live
+  in protocol config_types; config track decodes into the same
+  spellings. One spelling table, no per-track variants.
+
+## 2. Event stream order (owner: provider + protocol)
+
+- Responses SSE order transcribed from codex-api sse/responses.rs:
+  created, output_item.added, output_text.delta /
+  custom_tool_call_input.delta / reasoning deltas,
+  output_item.done, completed / incomplete / failed / error.
+  function_call_arguments.delta is unhandled upstream (trace only)
+  and stays unhandled here.
+- No top-level instructions field in the request at this baseline;
+  base instructions travel as a developer message input item.
+- Exec JSONL events and app-server notifications keep upstream
+  names and ordering; app-server wire has no jsonrpc 2.0 field.
+
+## 3. Error classification
+
+- CLI parse errors: clap 4 shape, exit code 2, stderr.
+- Provider/API errors: codex-api error.rs classification and
+  Display wording verbatim (incl. rate-limit retry delay parsing).
+- App-server errors: -32600/-32601/-32602/-32603/-32001 with
+  upstream wording; unknown method is the serde unknown-variant
+  message; unimplemented registered methods return -32601
+  "{wire} is not implemented yet" until implemented.
+- Config errors: serde-shaped decode errors, diagnostics rendered
+  path:line:col with gutter and caret; strict mode reports
+  unknown configuration field with upstream migration hints.
+
+## 4. Config discovery order (owner: config track)
+
+packaged defaults (-10) < MDM (0) < system /etc/codex (10) <
+enterprise (15) < user $CODEX_HOME/config.toml (20) <
+user+profile <name>.config.toml (21) < project .codex/config.toml
+(25, disabled when untrusted, denylist stripped when trusted) <
+session flags (30) < legacy file (40) < legacy MDM (50).
+Environment variables do not carry config values; CODEX_HOME only
+locates. config.toml shape is transcribed from upstream, never
+adapted from ococ config.
+
+## 5. Persistence format (owner: protocol track)
+
+- Rollout JSONL is canonical history: tagged envelope
+  {"type":...,"payload":...}, 13 RolloutItem classes, timestamp /
+  ordinal / images envelope, sessions/YYYY/MM/DD paths,
+  session_index.jsonl latest-wins, history.jsonl.
+- Persistence carries version awareness from day one: old
+  CODEX_HOME, old config, old sessions are tested from the first
+  integration round, not retrofitted. SQLite projections are a
+  stub (OCCX-009) and must error explicitly, never silently drop.
+- auth.json: upstream AuthDotJson fields, atomic write, 0600.
+
+## 6. Reuse criterion (lion)
+
+If ococ code carries opencode names and semantics, drop or
+rewrite it; only code without opencode semantics may be carried
+over. Rollout, app-server protocol, sandbox/approval semantics
+and config.toml shape are re-transcribed from upstream, never
+fitted onto ococ shapes. First pass: tracks reference ococ assets
+in module headers only, no dune dependency on the ococ main
+library; wiring sqrequest/PTY/mini/notty is a later, explicit
+integration step per module, with the checklist asked to lion
+when unsure.
+
+## 7. Differential testing (lion)
+
+- Oracle: upstream codex binary (OCCX-001, not yet captured;
+  until then source-extracted fixtures only, labelled as such).
+- Compare help/version byte-for-byte, argument errors, exit
+  codes, stdout and stderr separately.
+- Golden classes: (a) CLI output, (b) config parsing,
+  (c) provider local mock SSE replay, (d) TUI pty screen capture.
+  Stateful comparisons included. Goldens update only on upstream
+  evidence.
+- Reports separate "transcribed" from "personally verified" and
+  give conformance case/pass counts. Release gate: real TUI,
+  send hi, real inference plus one tool-call round.
+- TUI gets pty real-terminal verification as early as possible.
+
+## 8. Integration order (vertical slice first)
+
+Serial per track: integrate -> test -> commit -> report to muse;
+questions to lion. No batching. Priority is the vertical slice:
+CLI entry, config, provider one streaming round, one read-only
+tool, session persistence, TUI minimal loop, end to end.
+Track order for first-pass integration: cli, config, protocol,
+provider, tools, sandbox, tui, appserver.
