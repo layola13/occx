@@ -107,7 +107,11 @@
   codex_sqlite_state_runtime
   codex_v8_isolate_runtime
   codex_process_spawn_socket_runtime
-  codex_differential_scan_sqlite_v8_spawn)
+  codex_differential_scan_sqlite_v8_spawn
+  codex_mcp_elicitation_resource_body
+  codex_rmcp_http_adapter_body
+  codex_mcp_catalog_cache_body
+  codex_differential_scan_mcp_catalog_http)
  (libraries unix)
  (foreign_stubs
   (language c)

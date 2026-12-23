@@ -1,5 +1,89 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+MCP elicitation/resource + rmcp HTTP adapter + catalog
+cache round (2026-12-23, transcription only, no network/
+tests/build): tools library +3,471 lines .ml in four new
+modules, each <=2,000 lines (max 1,360), STUB markers
+stay 0.  Filename self-check: no serial/index/filler
+names in new files; grep hits are the pre-existing v8
+proper-name modules only.
+- codex_mcp_elicitation_resource_body.ml (1,360):
+  elicitation_client_service (capability projection,
+  dispatch order incl invalid-mode, early-cancellation
+  saturation 1024/1024-byte, biased create race,
+  restore_context_meta, form parsing, modern/legacy
+  result rendering), logging_client_handler (log lines,
+  severity routing), resource_client (page/read/event
+  shapes, event-stream recv/cancel, cache-key identity,
+  codex-apps routing, conversion contexts),
+  resource_origin (64/1024 bounds, checkpoint validation,
+  remember/annotate anti-spoofing, observe/rollback,
+  read gates + meta order), event_stream opener (auth
+  matching, access-change race, decline response).
+- codex_rmcp_http_adapter_body.ml (1,245):
+  http_client_adapter (error wordings, handshake state,
+  post preparation/header order, early status gates,
+  transient/task-poll/discovery rejection matrix,
+  rejection classification, legacy discovery fallback
+  incl evidence parsing, body preview, collect cap, SSE
+  size limit, get/delete outcomes), http_client_redirect
+  (same-origin hop validation, method/body rewrite,
+  header retention/referer, shared deadline, limit 10),
+  www_authenticate (insufficient-scope parsing,
+  discovery challenge origin pinning + escaping).
+- codex_mcp_catalog_cache_body.ml (572):
+  client_tool_catalog (revisions, live adoption,
+  notification refresh cooldown/churn, hard refresh
+  order, call admission, stable catalog equality),
+  tool_catalog_cache (capacity 32, TTL 30min, snapshot
+  acceptance, generations, publish/annotation strip,
+  identity + SHA-1 fingerprint fields, cacheability
+  vetoes), client_capabilities projection/selection,
+  tool_request_meta hook gates, server_key identity.
+- codex_differential_scan_mcp_catalog_http.ml (294):
+  scan registry expansion, 37 new detailed entries
+  (tools combined 328), verdict not-run each;
+  registration only.
+  ococ reuse: Codex_json, Codex_utils_text_body
+  sha1_digest, Codex_differential_scan{,_diagnostics
+  _policy,_sqlite_v8_spawn} entry/detailed/combined
+  reused unchanged; no ocaml_opencode_lib link; ococ
+  mcp/http opencode shapes not reused.  All 1:1 copied
+  first, masking later; credential handling is
+  presence/shape/fingerprint-input only, no values in
+  code or this record; upstream wordings verbatim.
+
+Registered long tail after this round: actual effect
+execution by owner lines against the wiring registry
+(elicitation/resource/http/catalog bodies now
+transcribed); rmcp oauth/EMA/perform-login body
+precision beyond lifecycle shapes; tree-sitter table
+data extraction + node-types byte-verify; unicode/
+nucleo/regex table byte-verify; legacy_fields +
+migration inventory regeneration byte-verify;
+miniz_oxide byte-identity differential; regex/V8/
+sqlite precision gaps registered in-module; byte-verify
+execution post-hard-rule (328-entry tools scan registry
+ready, filename-norm standing entry included).
+
+## Differential scan registry (mcp/catalog/http expansion)
+
+37 surfaces added in
+codex_differential_scan_mcp_catalog_http.ml (combined
+328), each with concrete command, input and expected
+surface, verdict not-run.  New surfaces: elicitation
+capabilities/dispatch/cancellation/race/meta/parsing/
+result, logging notifications, resource listing, event
+stream, origin bounds/remember/observe/gates, event
+opener auth, http adapter errors/preparation/gates/
+retry/discovery/rejection/fallback/preview/collect/
+SSE-limit/get/delete, redirect hops, www-authenticate
+scope/discovery, capability projection, request-meta
+hook, catalog refresh/admission/equality, catalog
+cache acceptance/generations/vetoes, server key.
+Known deviations per entry in code.  No comparison
+executed (hard rule).
+
 Sqlite/V8/spawn-socket body round
 (2026-12-23, transcription only, no network/tests;
 minimum build sanity only): library 85,105 -> 87,165
