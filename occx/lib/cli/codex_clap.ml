@@ -133,11 +133,13 @@ type positional = {
   pvalue_hint : value_hint;
   pdefault_value : string option;
   ptrailing_var_arg : bool;
+  pconflicts_with : string list; (* arg ids, e.g. SessionTuiCli prompt vs last *)
 }
 
 let positional ?long_help ?(required = false) ?(possible_values = [])
     ?(value_hint = Hint_unknown) ?default_value
-    ?(trailing_var_arg = false) ~id ~value_name ~help () =
+    ?(trailing_var_arg = false) ?(conflicts_with = []) ~id ~value_name ~help
+    () =
   {
     pid = id;
     pvalue_name = value_name;
@@ -148,6 +150,7 @@ let positional ?long_help ?(required = false) ?(possible_values = [])
     pvalue_hint = value_hint;
     pdefault_value = default_value;
     ptrailing_var_arg = trailing_var_arg;
+    pconflicts_with = conflicts_with;
   }
 
 type command = {
@@ -1103,6 +1106,24 @@ let parse root argv =
                       | None -> r)
                     missing))))
       cmd.args;
+    (* positional conflicts (clap mut_arg conflicts_with, e.g. resume/fork
+       prompt vs --last): positional display is <VALUE_NAME>. *)
+    List.iter
+      (fun p ->
+        if List.mem_assoc p.pid positional_values then
+          List.iter
+            (fun other_id ->
+              if is_present other_id then
+                match List.find_opt (fun x -> x.id = other_id) available with
+                | Some b ->
+                    raise_err
+                      (Error
+                         (Printf.sprintf
+                            "error: the argument '<%s>' cannot be used with                              '%s'%s"
+                            p.pvalue_name (arg_display b) (error_footer cmd)))
+                | None -> ())
+            p.pconflicts_with)
+      cmd.positionals;
     if !sub_result = None then (
       (* required args / positionals / subcommand *)
       let missing_args =

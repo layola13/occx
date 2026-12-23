@@ -362,3 +362,70 @@ migrate/queue/logs logic has no ococ counterpart without opencode
 semantics (lion criterion) and is fresh transcription; ococ
 lib/json.ml and auth_login.ml again not reused.  Prior reuse notes
 (did-you-mean technique, static completion generation) unchanged.
+
+## Round-3 dispatch/session depth (2026-12-23, no-network/no-debug)
+
+New module codex_cli_dispatch.ml (992 lines) + positional conflicts
+in codex_clap.ml + SessionTuiCli prompt/last conflict in
+codex_cli_spec.ml; minimum compile sanity only
+(dune build -j 2 occx/lib/cli/codex_cli_parse.cma, ok), no network,
+login/dialogue or oracle differential work.
+
+- [x] cli/src/main.rs dispatch_cli pure guards in upstream order:
+  --cloud surface, session/agents/exec conflicting remote endpoints,
+  agents inheritance + launch guards (prompt/images, remote local
+  provider/add-dir incl. sandbox_workspace_write writable_roots
+  override scan), exec cloud guard + error exit, tcp-tunnel OAuth
+  wording, app-server startup-flag/startup-config guards, sandbox
+  unsupported-OS + launcher args, git-credential quit line.
+- [x] reject_* helpers verbatim: remote mode, worktree (exec
+  plain/resume/review/fork table), root/app-server strict-config
+  name tables (incl. daemon subcommand names), profile_v2 guard +
+  loader overrides shape, prepend_config_flags precedence.
+- [x] Session selection: finalize resume/fork (--last positional
+  reinterpreted as prompt, picker/last/session_id/show_all,
+  include_non_interactive), merge_interactive_cli_flags precedence +
+  CRLF normalisation + auto-review preset rule, finalize archive
+  overrides/strict-config; spec now models SessionTuiCli
+  prompt conflicts_with "last" (positional pconflicts_with in
+  codex_clap, clap conflict error shape).
+- [x] archive/delete/unarchive execution semantics
+  (tui/src/session_archive_commands.rs): delete_action --force UUID
+  rule, success messages, UUID-precedence target plan (delete-prompt
+  reads first), name-lookup scope/collections per action,
+  source kinds (cli/vsCode + local exec), not-found / invalid-id /
+  confirm prompt / cancelled / no-daemon-remote / classified
+  start-app-server error wording, unarchive name precedence.
+- [x] resume/fork startup lookup (tui/src/lib.rs): cloud UUID/name
+  plan, thread-not-loaded invalid-request rule, unexpected session
+  ID error, model-provider filter per action, --last
+  StateDbOnly->ScanAndRepair fallthrough + candidate acceptance.
+- [x] doctor/debug/migrate/queue/agents adjacent dispatch wording:
+  debug subcommand remote-reject names, trace-reduce default
+  state.json output, prompt-input item building + bypass
+  approval/sandbox mapping, models runtime-auth condition,
+  clear-memories message; doctor/migrate/queue bodies were already
+  covered in prior passes (see above) and are unchanged.
+- [x] handle_app_exit plan, run_update_action / run_update_command /
+  update_cli_and_daemon wording + daemon skip priority, features
+  stage_str/to_overrides/list formatting/enable-disable/policy/
+  under-development warning, login dispatch decision table,
+  run_interactive_tui guards (no-daemon+remote, terminal warning,
+  agents TTY), confirm answer rule, finish_tui disconnect flag,
+  completion binary name/default shell (generator unchanged;
+  oracle byte diff stays version-skew registered, spec not rolled
+  back per lion policy).
+
+Reuse this pass: checked ococ lib/cli.ml session archive/resume --
+opencode store semantics (time_archived, compaction resume hook),
+no codex wording; per lion criterion nothing carried verbatim,
+fresh transcription noted in module header.
+
+Remaining long tail: effectful bodies owned by other tracks
+(TUI launch/picker rendering, app-server RPC + named-session lookup
+transport, config load, updater spawn, debug prompt construction /
+model catalog fetch, trace replay) enter as classified inputs;
+Windows update-command resolution transcribed, not executable on
+Linux x64; completion byte identity vs older oracle remains the
+registered version-skew known diff.  STUB markers in lib/cli code:
+0.  Nothing was run live (hard rule to 2026-12-24 07:36 CST).

@@ -208,6 +208,13 @@ let prompt_positional ~help =
   (* tui/src/cli.rs + exec/src/cli.rs: value_hint = ValueHint::Other *)
   positional ~id:"prompt" ~value_name:"PROMPT" ~value_hint:Hint_other ~help ()
 
+(* SessionTuiCli (cli/src/main.rs): prompt conflicts_with "last" on
+   resume/fork so `--last SESSION_ID PROMPT` is rejected while
+   `--last PROMPT` stays valid via finalize reinterpretation. *)
+let session_prompt_positional ~help =
+  positional ~id:"prompt" ~value_name:"PROMPT" ~value_hint:Hint_other
+    ~conflicts_with:[ "last" ] ~help ()
+
 (* ---- exec (codex-rs/exec/src/cli.rs + launch_flags.rs +
         conversation_options.rs) ---- *)
 
@@ -808,7 +815,8 @@ let resume_command =
             "Session id (UUID) or session name. UUIDs take precedence if it \
              parses. If omitted, use --last to pick the most recent recorded \
              session.";
-        prompt_positional ~help:"Optional user prompt to start the session.";
+        session_prompt_positional
+          ~help:"Optional user prompt to start the session.";
       ]
     ()
 
@@ -835,7 +843,8 @@ let fork_command =
             "Conversation/session id (UUID). When provided, forks this \
              session. If omitted, use --last to pick the most recent recorded \
              session.";
-        prompt_positional ~help:"Optional user prompt to start the session.";
+        session_prompt_positional
+          ~help:"Optional user prompt to start the session.";
       ]
     ()
 
