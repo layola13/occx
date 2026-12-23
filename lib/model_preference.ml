@@ -309,11 +309,19 @@ let set_favorite ?path model enabled =
       favorite = sanitized_models (favorite_models model pref.favorite enabled);
     }
 
-(* local.model.toggleFavorite *)
+(* local.model.toggleFavorite: existence reads the provider/model
+   pair, not the joined key -- with "a/b"+"c" favorited, toggling
+   its key twin "a"+"b/c" turns on (and favorite_models then
+   replaces the twin, since its removal is by key) *)
 let toggle_favorite ?path model =
   let pref = load ?path () in
   let enabled =
-    not (List.exists (fun item -> key item = key model) pref.favorite)
+    not
+      (List.exists
+         (fun item ->
+           item.provider_id = model.provider_id
+           && item.model_id = model.model_id)
+         pref.favorite)
   in
   save ?path
     {

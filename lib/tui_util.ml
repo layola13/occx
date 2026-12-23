@@ -2495,47 +2495,80 @@ type added_patch_chunk = {
   rows : int;
 }
 
+(* A JS regex ^ under the m flag matches at the start of the
+   string and after every LineTerminator -- \n, \r, U+2028 and
+   U+2029 -- not only after \n.  The three hunk-header regexes
+   in util/diff.ts and component/patch-diff.tsx all carry m, so
+   a header following a bare \r or a line/paragraph separator
+   inside one \n-line still counts; splitting the patch on \n
+   alone missed it.  Byte offsets of those candidate starts. *)
+let js_line_starts s =
+  let len = String.length s in
+  let rec go i acc =
+    if i >= len then List.rev acc
+    else if s.[i] = '\n' || s.[i] = '\r' then go (i + 1) ((i + 1) :: acc)
+    else if
+      i + 2 < len
+      && s.[i] = '\xe2'
+      && s.[i + 1] = '\x80'
+      && (s.[i + 2] = '\xa8' || s.[i + 2] = '\xa9')
+    then go (i + 3) ((i + 3) :: acc)
+    else go (i + 1) acc
+  in
+  go 0 [ 0 ]
+
 let split_added_patch patch size =
   if size <= 0 then None
   else
-  (* util/diff.ts splitAddedPatch: the first line matching
+  (* util/diff.ts splitAddedPatch: the first match of
      /^@@ -0,0 \+1,(\d+) @@[^\n]*\n/m decides -- a malformed
-     earlier header line is skipped, not fatal (cli-rs ui/diff.rs
+     earlier header is skipped, not fatal (cli-rs ui/diff.rs
      let the first "@@ -0,0 +1," line block a later clean one and
      accepted a leading '+' in the count; the TS TUI is the
      shipped surface, align to TS).  The count is a JS Number, so
-     an overflowing count simply never equals the body length. *)
-  let lines_all = String.split_on_char '\n' patch in
-  let total = List.length lines_all in
-  let header_count line =
-    if not (starts_with "@@ -0,0 +1," line) then None
+     an overflowing count simply never equals the body length.
+     [^\n]* runs to the first \n, \r included, and the prefix
+     before the match is kept verbatim. *)
+  let len = String.length patch in
+  let header_at start =
+    if
+      start + 11 > len
+      || String.sub patch start 11 <> "@@ -0,0 +1,"
+    then None
     else
-      let len = String.length line in
       let rec digits j =
-        if j < len && line.[j] >= '0' && line.[j] <= '9' then
+        if j < len && patch.[j] >= '0' && patch.[j] <= '9' then
           digits (j + 1)
         else j
       in
-      let stop = digits 11 in
-      if stop = 11 || stop + 3 > len || String.sub line stop 3 <> " @@"
+      let stop = digits (start + 11) in
+      if
+        stop = start + 11
+        || stop + 3 > len
+        || String.sub patch stop 3 <> " @@"
       then None
       else
-        Some
-          (float_of_string (String.sub line 11 (stop - 11)))
+        match String.index_from_opt patch stop '\n' with
+        | None -> None
+        | Some newline ->
+            Some
+              ( float_of_string
+                  (String.sub patch (start + 11) (stop - start - 11)),
+                newline + 1 )
   in
-  let rec find_header index = function
+  let rec find_header = function
     | [] -> None
-    | line :: rest -> (
-        (* the regex needs the header line's terminating \n *)
-        match header_count line with
-        | Some count when index < total - 1 -> Some (index, count)
-        | _ -> find_header (index + 1) rest)
+    | start :: rest -> (
+        match header_at start with
+        | Some (count, body_start) -> Some (start, count, body_start)
+        | None -> find_header rest)
   in
-  match find_header 0 lines_all with
+  match find_header (js_line_starts patch) with
   | None -> None
-  | Some (header_index, count) ->
+  | Some (header_start, count, body_start) ->
       let body =
-        List.filteri (fun i _ -> i > header_index) lines_all
+        String.split_on_char '\n'
+          (String.sub patch body_start (len - body_start))
       in
       (* slice.replace(/\n$/, ""): one trailing newline goes; an
          empty slice still splits to [""] *)
@@ -2557,14 +2590,7 @@ let split_added_patch patch size =
       then None
       else
         let count = List.length body in
-        let prefix_lines =
-          List.filteri (fun i _ -> i < header_index) lines_all
-        in
-        let prefix =
-          match prefix_lines with
-          | [] -> ""
-          | _ -> String.concat "\n" prefix_lines ^ "\n"
-        in
+        let prefix = String.sub patch 0 header_start in
         let chunks = (count + size - 1) / size in
         Some
           (List.init chunks (fun index ->
@@ -2601,7 +2627,7 @@ type patch_hunk = {
    Returns (old_start, old_count, new_start, new_count), counts
    defaulting to 1. Shared by the diff renderers so a content line
    like "@@ foo" is never mistaken for a header. *)
-let parse_hunk_header line =
+let parse_hunk_header_at line offset =
   let len = String.length line in
   let digits i =
     let rec go j acc =
@@ -2622,9 +2648,11 @@ let parse_hunk_header line =
           | None -> None
         else Some (start, 1, j)
   in
-  if not (starts_with "@@ -" line) then None
+  if
+    offset + 4 > len || String.sub line offset 4 <> "@@ -"
+  then None
   else
-    match range 4 with
+    match range (offset + 4) with
     | Some (old_start, old_count, j)
       when j + 2 < len && line.[j] = ' ' && line.[j + 1] = '+' -> (
         match range (j + 2) with
@@ -2633,6 +2661,8 @@ let parse_hunk_header line =
             Some (old_start, old_count, new_start, new_count)
         | _ -> None)
     | _ -> None
+
+let parse_hunk_header line = parse_hunk_header_at line 0
 
 (* component/patch-diff.tsx gutter minDigits: over every line
    matching /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gm the
@@ -2643,11 +2673,11 @@ let parse_hunk_header line =
    wider signed/junk-tolerant shape; the TS TUI is the shipped
    surface, align to TS. *)
 let diff_gutter_digits patch =
-  let header_ends line =
-    let len = String.length line in
+  let len = String.length patch in
+  let header_ends offset =
     let digits i =
       let rec go j =
-        if j < len && line.[j] >= '0' && line.[j] <= '9' then
+        if j < len && patch.[j] >= '0' && patch.[j] <= '9' then
           go (j + 1)
         else j
       in
@@ -2655,27 +2685,29 @@ let diff_gutter_digits patch =
       if stop = i then None
       else
         Some
-          ( float_of_string (String.sub line i (stop - i)),
+          ( float_of_string (String.sub patch i (stop - i)),
             stop )
     in
     let range i =
       match digits i with
       | None -> None
       | Some (start, j) ->
-          if j < len && line.[j] = ',' then
+          if j < len && patch.[j] = ',' then
             match digits (j + 1) with
             | Some (count, k) -> Some (start, count, k)
             | None -> None
           else Some (start, 1., j)
     in
-    if not (starts_with "@@ -" line) then None
+    if
+      offset + 4 > len || String.sub patch offset 4 <> "@@ -"
+    then None
     else
-      match range 4 with
+      match range (offset + 4) with
       | Some (old_start, old_count, j)
-        when j + 2 < len && line.[j] = ' ' && line.[j + 1] = '+' -> (
+        when j + 2 < len && patch.[j] = ' ' && patch.[j + 1] = '+' -> (
           match range (j + 2) with
           | Some (new_start, new_count, k)
-            when k + 2 < len && String.sub line k 3 = " @@" ->
+            when k + 2 < len && String.sub patch k 3 = " @@" ->
               Some
                 ( old_start +. old_count -. 1.,
                   new_start +. new_count -. 1. )
@@ -2684,12 +2716,12 @@ let diff_gutter_digits patch =
   in
   let widest =
     List.fold_left
-      (fun acc line ->
-        match header_ends line with
+      (fun acc offset ->
+        match header_ends offset with
         | Some (old_end, new_end) ->
             max acc (max old_end new_end)
         | None -> acc)
-      1. (String.split_on_char '\n' patch)
+      1. (js_line_starts patch)
   in
   String.length (Json.js_number_text widest)
 
@@ -2734,20 +2766,15 @@ let split_hunk_rows hunk =
   go 0 lines
 
 let split_patch_hunks patch =
-  let lines = String.split_on_char '\n' patch in
-  (* byte offset of each line start *)
-  let offsets =
-    let rec go offset acc = function
-      | [] -> List.rev acc
-      | line :: rest -> go (offset + String.length line + 1) (offset :: acc) rest
-    in
-    go 0 [] lines
-  in
+  (* matchAll(/^@@ -\\d+(?:,\\d+)? \\+\\d+(?:,\\d+)? @@.*$/gm):
+     .* stops at any LineTerminator and $ sits before it, so the
+     header proper is all that must match at a js_line_starts
+     offset; the header field below still runs to the next \n,
+     \r tail included, as patch.slice(start, indexOf("\n")) *)
   let starts =
-    List.filter_map
-      (fun (line, offset) ->
-        if parse_hunk_header line <> None then Some offset else None)
-      (List.combine lines offsets)
+    List.filter
+      (fun offset -> parse_hunk_header_at patch offset <> None)
+      (js_line_starts patch)
   in
   match starts with
   | [] | [ _ ] -> [ { hunk_patch = patch; hunk_header = None; hunk_rows = None } ]

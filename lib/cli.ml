@@ -16712,6 +16712,19 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
              the file walk is the main TUI's candidate walk,
              ranked per query like reference completion. *)
           Mini_live.set_completion_enabled (not plugin_frontend);
+          (* variants.rs context_limit for the mini statusline
+             usage percent *)
+          Mini_live.set_context_limit_hook (fun mini ->
+              live_models ()
+              |> List.find_opt
+                   (fun (model : Models_catalog.model_info) ->
+                     model.provider_id = mini.Mini.provider
+                     && model.id = mini.Mini.model)
+              |> Option.map
+                   (fun (model : Models_catalog.model_info) ->
+                     model.limit_context)
+              |> Option.value ~default:0
+              |> fun limit -> if limit > 0 then Some limit else None);
           let mini_catalog_cache = ref None in
           let mini_file_cache = ref None in
           Mini_live.set_catalog_hook (fun mini ->

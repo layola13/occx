@@ -1761,6 +1761,199 @@ let footer_statusline_policy ~width ~mono ?status ?escape ?(work = [])
     in
     go selected stages
 
+(* replay.rs Usage + shell.rs apply_usage_percent /
+   usage_cache_label + prompt/status.rs context_usage / money:
+   the statusline context and cost groups. A step measurement
+   (session.step.ended) replaces the token total and freezes the
+   percent against the current model's context limit; a
+   session.usage.updated only moves the authoritative cost and
+   keeps the last step's tokens/percent/cache. Step costs sum
+   into a fallback that never adds onto the authoritative cost
+   (the shown cost is the larger of the two). *)
+type usage = {
+  usage_tokens : int;
+  usage_percent : int option;
+  (* locale format_percent's number, without the % sign *)
+  usage_cache_hit : string option;
+  usage_cost : float option;
+}
+
+type usage_tracker = {
+  tracker_session_cost : float option;
+  tracker_fallback_cost : float option;
+  tracker_last : usage option;
+}
+
+let empty_usage_tracker =
+  {
+    tracker_session_cost = None;
+    tracker_fallback_cost = None;
+    tracker_last = None;
+  }
+
+let positive_finite value =
+  match value with
+  | Some value when Float.is_finite value && value > 0. -> Some value
+  | _ -> None
+
+(* session.usage.updated: with neither a step measurement nor a
+   positive session cost there is nothing to show yet. *)
+let usage_updated tracker ~cost =
+  let session_cost = positive_finite cost in
+  let tracker = { tracker with tracker_session_cost = session_cost } in
+  match tracker.tracker_last with
+  | Some last ->
+      {
+        tracker with
+        tracker_last = Some { last with usage_cost = session_cost };
+      }
+  | None -> (
+      match session_cost with
+      | None -> tracker
+      | Some _ ->
+          {
+            tracker with
+            tracker_last =
+              Some
+                {
+                  usage_tokens = 0;
+                  usage_percent = None;
+                  usage_cache_hit = None;
+                  usage_cost = session_cost;
+                };
+          })
+
+(* session.step.ended: total is the five token fields summed as
+   floats, truncated to an integer count; a non-finite or zero
+   total clears the step measurement (the cost may still show).
+   The cache hit is read only when cache.read > 0. *)
+let usage_step tracker ~(tokens : Message.tokens) ~cost ~limit =
+  let total =
+    tokens.input +. tokens.output +. tokens.reasoning +. tokens.cache_read
+    +. tokens.cache_write
+  in
+  let total_tokens =
+    if Float.is_finite total && total > 0. then
+      if total >= float_of_int max_int then max_int
+      else int_of_float total
+    else 0
+  in
+  let cache_hit =
+    if tokens.cache_read > 0. then
+      Tui_util.cache_hit_percent ~input:tokens.input
+        ~cache_read:tokens.cache_read ~cache_write:tokens.cache_write
+    else None
+  in
+  let fallback_cost =
+    match positive_finite cost with
+    | None -> tracker.tracker_fallback_cost
+    | Some step_cost -> (
+        let sum =
+          Option.value tracker.tracker_fallback_cost ~default:0. +. step_cost
+        in
+        if Float.is_finite sum then Some sum
+        else tracker.tracker_fallback_cost)
+  in
+  let next_cost =
+    positive_finite
+      (match tracker.tracker_session_cost with
+       | Some session_cost ->
+           Some
+             (max session_cost
+                (Option.value fallback_cost ~default:0.))
+       | None -> fallback_cost)
+  in
+  let percent =
+    match limit with
+    | Some limit when total_tokens > 0 && limit > 0 ->
+        let value =
+          Float.floor
+            (float_of_int total_tokens /. float_of_int limit *. 100. +. 0.5)
+        in
+        Some
+          (if value >= float_of_int max_int then max_int
+           else int_of_float value)
+    | _ -> None
+  in
+  let last =
+    if total_tokens > 0 || next_cost <> None then
+      Some
+        {
+          usage_tokens = total_tokens;
+          usage_percent = percent;
+          usage_cache_hit =
+            (if total_tokens > 0 then cache_hit else None);
+          usage_cost = next_cost;
+        }
+    else None
+  in
+  {
+    tracker with
+    tracker_fallback_cost = fallback_cost;
+    tracker_last = last;
+  }
+
+(* prompt/status.rs context_usage: Locale.number of the tokens,
+   then the percent. *)
+let context_usage_text tokens percent =
+  let value =
+    if tokens >= 999_950 then
+      Printf.sprintf "%.1fM" (float_of_int tokens /. 1_000_000.)
+    else if tokens >= 1000 then
+      Printf.sprintf "%.1fK" (float_of_int tokens /. 1000.)
+    else string_of_int tokens
+  in
+  match percent with
+  | Some percent -> Printf.sprintf "%s (%d%%)" value percent
+  | None -> value
+
+(* prompt/status.rs money: Intl USD currency, cents rounded half
+   away from zero, a negative that rounds to zero loses its sign. *)
+let money_text value =
+  let cents_float = Float.round (Float.abs value *. 100.) in
+  let cents =
+    if cents_float >= float_of_int max_int then max_int
+    else int_of_float cents_float
+  in
+  let dollars = string_of_int (cents / 100) in
+  let grouped =
+    let length = String.length dollars in
+    let first = if length mod 3 = 0 then 3 else length mod 3 in
+    let rec go index acc =
+      if index >= length then acc
+      else
+        let take = if index = 0 then first else 3 in
+        go (index + take)
+          (acc ^ (if index = 0 then "" else ",")
+          ^ String.sub dollars index take)
+    in
+    go 0 ""
+  in
+  let sign = if value < 0. && cents > 0 then "-" else "" in
+  Printf.sprintf "%s$%s.%02d" sign grouped (cents mod 100)
+
+(* shell.rs statusline context pair: compact is "N% ctx" when a
+   percent is known, else the full base; full appends the cache
+   label. Hidden at zero tokens. *)
+let usage_context_pair usage =
+  if usage.usage_tokens <= 0 then None
+  else
+    let base = context_usage_text usage.usage_tokens usage.usage_percent in
+    let compact =
+      match usage.usage_percent with
+      | Some percent -> Printf.sprintf "%d%% ctx" percent
+      | None -> base
+    in
+    let full =
+      match usage.usage_cache_hit with
+      | Some hit -> base ^ " \u{b7} " ^ hit ^ "% cache"
+      | None -> base
+    in
+    Some (compact, full)
+
+let usage_cost_text usage =
+  Option.map money_text (positive_finite usage.usage_cost)
+
 (* footer.view.tsx statusText: the armed exit/interrupt phrases
    shrink to fit statusWidth (width less the busy spinner box
    and its gap); a busy "reconnecting" status wins over the
@@ -1872,7 +2065,9 @@ let statusline_groups ?(queued = 0) ?(subagents = 0) ?context ?cost ~width
     ~work ?model
     ?agent:
       (if details && prompt then Some (display_label state.agent) else None)
-    ?context:(if details && prompt then context else None)
+    (* shell.rs: usage is filtered by details alone, so the
+       context group survives shell mode unlike model/agent *)
+    ?context:(if details then context else None)
     ?cost:(if details then cost else None)
     ?provider:
       (match model with

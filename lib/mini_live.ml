@@ -91,6 +91,14 @@ let catalog_hook : (Mini.state -> catalog) ref =
 
 let set_catalog_hook hook = catalog_hook := hook
 
+(* variants.rs context_limit: the current model's context window
+   from the catalog, for the statusline usage percent. Installed
+   by the host beside the catalog hook. *)
+let context_limit_hook : (Mini.state -> int option) ref =
+  ref (fun _ -> None)
+
+let set_context_limit_hook hook = context_limit_hook := hook
+
 (* plugin frontends own their composer/menu surface; the core
    completion/palette stays out of their way *)
 let completion_enabled = ref true
@@ -145,6 +153,8 @@ type state = {
      (question/form footer); permission still wins over it. *)
   form_view : Form_present.view option;
   leader : bool; (* ctrl+x pressed: next Enter queues *)
+  (* statusline context/cost usage (replay.rs Usage tracker) *)
+  usage : Mini.usage_tracker;
   frame : int;
   started_at : float option;
   last_error : string option;
@@ -177,9 +187,26 @@ type action =
   | Form_outcome of Form_present.outcome
   | Form_cancelled
 
+(* A resumed session seeds the usage tracker from its last
+   assistant measurement and stored cost (the hydration
+   session.usage.updated); the percent waits for the next step,
+   whose limit lookup needs the catalog hook. *)
+let seed_usage session =
+  let tracker =
+    Mini.usage_updated Mini.empty_usage_tracker
+      ~cost:(Some session.Session.cost)
+  in
+  match
+    Context_usage.last_assistant_with_usage (Session.history session)
+  with
+  | Some (tokens, _model) ->
+      Mini.usage_step tracker ~tokens ~cost:None ~limit:None
+  | None -> tracker
+
 let create ?options session =
   {
     mini = Mini.create ?options session;
+    usage = seed_usage session;
     completion = None;
     panel = None;
     mentions = [];
@@ -200,6 +227,7 @@ let create ?options session =
 let of_mini mini =
   {
     mini;
+    usage = seed_usage mini.Mini.session;
     completion = None;
     panel = None;
     mentions = [];
@@ -467,7 +495,21 @@ let turn_summary_entry ?tokens state ~now =
     in
     [ { Mini.kind = Mini.Summary; text = String.concat separator parts; detail = "" } ]
 
-let settle ?(now = Unix.gettimeofday ()) state ?error ?tokens () =
+let settle ?(now = Unix.gettimeofday ()) state ?error ?tokens ?cost () =
+  (* session.step.ended: the settled measurement replaces the
+     statusline usage, percent against the current model's
+     context limit (shell.rs apply_usage_percent) *)
+  let state =
+    match tokens with
+    | None -> state
+    | Some tokens ->
+        {
+          state with
+          usage =
+            Mini.usage_step state.usage ~tokens ~cost
+              ~limit:(!context_limit_hook state.mini);
+        }
+  in
   let structured =
     match error with Some text -> take_structured_error text | None -> None
   in
@@ -612,7 +654,13 @@ let finish_turn state =
                    ~default:"The model returned an error.")
             else None
           in
-          let state = settle state ?error ~tokens:result.Turn.tokens () in
+          let state =
+            settle state ?error ~tokens:result.Turn.tokens
+              ?cost:
+                (Option.bind result.Turn.usage (fun usage ->
+                     usage.Turn.cost_usd))
+              ()
+          in
           let state, next = promote_next state in
           (state, next, error))
 
@@ -1592,6 +1640,12 @@ let footer_lines ~width ~height state =
                  "N pending") admitted by the statusline policy,
                  not a notice takeover hiding agent/model/menu *)
               Mini.footer_lines ~queued:(List.length state.pending)
+                ?context:
+                  (Option.bind state.usage.Mini.tracker_last
+                     Mini.usage_context_pair)
+                ?cost:
+                  (Option.bind state.usage.Mini.tracker_last
+                     Mini.usage_cost_text)
                 ~width ~height state.mini))
 
 (* (row, col) of the insertion point within footer_lines, when
@@ -2460,8 +2514,9 @@ let refresh_panel ?limit state =
 
 let close_panel state = { state with panel = None }
 
-(* footerStatus (footer.view.tsx): running/idle, agent, model
-   [variant], pending count *)
+(* footerStatus (footer.view.tsx / shell.rs summary): running/
+   idle, agent, model [variant], context usage, cache hit, cost,
+   pending count *)
 let footer_status state =
   let mini = state.mini in
   let separator = if mini.Mini.options.mono then " - " else " · " in
@@ -2478,6 +2533,22 @@ let footer_status state =
              | None -> "";
          ]
        else [])
+    @ (match state.usage.Mini.tracker_last with
+       | None -> []
+       | Some usage ->
+           (if usage.Mini.usage_tokens > 0 then
+              [
+                Mini.context_usage_text usage.Mini.usage_tokens
+                  usage.Mini.usage_percent;
+              ]
+            else [])
+           @ (match usage.Mini.usage_cache_hit with
+              | Some hit -> [ hit ^ "% cache" ]
+              | None -> [])
+           @
+           match Mini.usage_cost_text usage with
+           | Some cost -> [ cost ]
+           | None -> [])
     @
     if state.pending <> [] then
       [ string_of_int (List.length state.pending) ^ " pending" ]
@@ -3491,7 +3562,11 @@ let rec engine_run_loop engine (prompt : Mini_service.prompt) =
                            ~default:"The model returned an error.")
                     else None
                   in
-                  settle state ?error ~tokens:turn_result.Turn.tokens ()))
+                  settle state ?error ~tokens:turn_result.Turn.tokens
+                    ?cost:
+                      (Option.bind turn_result.Turn.usage (fun usage ->
+                           usage.Turn.cost_usd))
+                    ()))
   in
   let state, next, locals = promote_next_locals state in
   List.iter

@@ -3829,6 +3829,14 @@ let with_recent_model state value =
    snapshot) until the dialog is reopened. *)
 let model_favorite_toggled_identity state (provider_id, model_id)
     enabled =
+  (* favoriteModels removes by joined key: enabling a model
+     unfavorites its key twin ("a/b"+"c" vs "a"+"b/c"), whose
+     marker and rank go with it *)
+  let key_twin provider model =
+    enabled
+    && provider ^ "/" ^ model = provider_id ^ "/" ^ model_id
+    && (provider <> provider_id || model <> model_id)
+  in
   let models =
     List.map
       (fun (model : Tui_dialog.model_entry) ->
@@ -3840,6 +3848,8 @@ let model_favorite_toggled_identity state (provider_id, model_id)
             (* favoriteModels: newly favorited goes first *)
             favorite_rank = (if enabled then Some 0 else None);
           }
+        else if key_twin model.provider_id model.model_id then
+          { model with favorite = false; favorite_rank = None }
         else if enabled then
           {
             model with
@@ -3855,13 +3865,21 @@ let model_favorite_toggled_identity state (provider_id, model_id)
       let options =
         List.map
           (fun (item : Tui_dialog.item) ->
-            if item.Tui_dialog.model_identity = Some (provider_id, model_id)
+            let twin =
+              match item.Tui_dialog.model_identity with
+              | Some (provider, model) -> key_twin provider model
+              | None -> false
+            in
+            if
+              item.Tui_dialog.model_identity = Some (provider_id, model_id)
+              || twin
             then
+              let shown = enabled && not twin in
               {
                 item with
-                footer = (if enabled then Some "*" else None);
+                footer = (if shown then Some "*" else None);
                 footer_fg =
-                  (if enabled then
+                  (if shown then
                      Some dialog.Tui_dialog.theme.text_formfield.selected
                    else None);
                 search_footer =
@@ -3869,7 +3887,7 @@ let model_favorite_toggled_identity state (provider_id, model_id)
                      footer (dialogs/model.rs section) *)
                   (match item.search_footer with
                    | None -> None
-                   | Some _ -> Some (if enabled then "*" else ""));
+                   | Some _ -> Some (if shown then "*" else ""));
               }
             else item)
           dialog.Tui_dialog.options
