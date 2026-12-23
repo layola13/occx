@@ -260,9 +260,80 @@ let run_exec ?resume_id (m : Clap.matches) =
           emit (Events.Turn_completed { usage });
           if not json then print_endline turn.Codex_turn.text)
 
+(* Depth round integration: `codex app-server` single-point entry
+   (Codex_server.run_entry); core hook adapter lands with the
+   post-transcription debugging phase, mock hook proves the
+   thread/turn path shape only. *)
+let run_app_server (m : Clap.matches) =
+  let result = load_config m in
+  let home =
+    match Codex_home.find_codex_home () with
+    | Ok home -> home
+    | Error err -> fatal err
+  in
+  let cwd =
+    match Clap.get_one m "cwd" with
+    | Some dir -> dir
+    | None -> Sys.getcwd ()
+  in
+  let module Cfg = Codex_integration.Config_types in
+  let module Mcp = Codex_integration.Appserver_mcp in
+  let module Server = Codex_integration.Appserver_server in
+  let mcp_input (s : Cfg.mcp_server_config) : Mcp.mcp_server_input =
+    {
+      name = s.name;
+      command = s.command;
+      args = s.args;
+      env = s.env;
+      env_vars = s.env_vars;
+      cwd = s.cwd;
+      url = s.url;
+      http_headers = s.http_headers;
+      env_http_headers = s.env_http_headers;
+      bearer_token_env_var = s.bearer_token_env_var;
+      enabled = s.enabled;
+      required = s.required;
+      startup_timeout_sec = s.startup_timeout_sec;
+      tool_timeout_sec = s.tool_timeout_sec;
+      enabled_tools = s.enabled_tools;
+      disabled_tools = s.disabled_tools;
+      default_tools_approval_mode =
+        Option.map
+          (function
+            | Cfg.Approval_auto -> "auto"
+            | Cfg.Approval_prompt -> "prompt"
+            | Cfg.Approval_writes -> "writes"
+            | Cfg.Approval_approve -> "approve")
+          s.default_tools_approval_mode;
+      environment_id = s.environment_id;
+    }
+  in
+  match
+    Server.run_entry
+      {
+        Server.default_entry_options with
+        listen_url =
+          (if Clap.get_flag m "stdio" then "stdio://"
+           else
+             Option.value (Clap.get_one m "listen") ~default:"stdio://");
+        codex_home = home;
+        cwd;
+        default_model = result.Loader.config.model;
+        default_model_provider =
+          Option.value result.Loader.config.model_provider
+            ~default:"openai";
+        mcp_servers =
+          List.map mcp_input result.Loader.config.mcp_servers;
+        core_hook = Some (Server.mock_core_hook ());
+      }
+  with
+  | Ok () -> ()
+  | Error msg -> fatal msg
+
 let dispatch (m : Clap.matches) =
   match m.Clap.command_path with
   | [ "codex"; "completion" ] -> run_completion m
+  | [ "codex"; "app-server" ] -> run_app_server m
   | [ "codex"; "exec" ] -> run_exec m
   | [ "codex"; "exec"; "resume" ] ->
       let id =
@@ -289,6 +360,9 @@ let dispatch (m : Clap.matches) =
       exit 1
 
 let () =
+  (* argv0=codex-linux-sandbox helper stage, before any CLI work
+     (upstream arg0 dispatch order). *)
+  Codex_integration.Sandbox_linux.dispatch_arg0 ();
   let argv = List.tl (Array.to_list Sys.argv) in
   match Cli.parse argv with
   | Cli.Help text -> print_string text

@@ -21,9 +21,13 @@ module Tools_apply_patch = Codex_tools.Codex_apply_patch
 
 module Sandbox_bwrap = Codex_sandbox.Codex_bwrap
 module Sandbox_execpolicy = Codex_sandbox.Codex_execpolicy
+module Sandbox_linux = Codex_sandbox.Codex_linux_sandbox
+
+module Config_types = Codex_config.Codex_config_types
 
 module Tui_slash = Codex_tui.Codex_slash
 module Tui_chatwidget = Codex_tui.Codex_chatwidget
 
 module Appserver_server = Codex_appserver.Codex_server
 module Appserver_methods = Codex_appserver.Codex_methods
+module Appserver_mcp = Codex_appserver.Codex_mcp

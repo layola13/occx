@@ -12,11 +12,11 @@
 # server flags did not.  Spec tables follow the source baseline;
 # renderer behaviour (next-line help, long/short forms, period
 # rules, global-arg flattening) is oracle-verified and shared.
-completion-bash	completion-generator	clap_complete full-tree output; occx generator covers a subset of the command tree
-completion-elvish	completion-generator	clap_complete full-tree output; occx generator covers a subset of the command tree
-completion-fish	completion-generator	clap_complete full-tree output; occx generator covers a subset of the command tree
-completion-powershell	completion-generator	clap_complete full-tree output; occx generator covers a subset of the command tree
-completion-zsh	completion-generator	clap_complete full-tree output; occx generator covers a subset of the command tree
+completion-bash	completion-generator	clap_complete full-tree output; occx full-tree generator, diff is version skew (oracle 0.164.0-alpha.9 vs source 52baeae command tree) plus clap internal arg ordering
+completion-elvish	completion-generator	clap_complete full-tree output; occx full-tree generator, diff is version skew (oracle 0.164.0-alpha.9 vs source 52baeae command tree) plus clap internal arg ordering
+completion-fish	completion-generator	clap_complete full-tree output; occx full-tree generator, diff is version skew (oracle 0.164.0-alpha.9 vs source 52baeae command tree) plus clap internal arg ordering
+completion-powershell	completion-generator	clap_complete full-tree output; occx full-tree generator, diff is version skew (oracle 0.164.0-alpha.9 vs source 52baeae command tree) plus clap internal arg ordering
+completion-zsh	completion-generator	clap_complete full-tree output; occx full-tree generator, diff is version skew (oracle 0.164.0-alpha.9 vs source 52baeae command tree) plus clap internal arg ordering
 help	version-skew-command-set	apply/cloud vs migrate-nfs-db, agents about, cloud args, -c wording
 help-agents	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
 help-app-server	version-skew-global-text	-c/--enable/--disable wording and per-command spec drift between oracle and source baseline
