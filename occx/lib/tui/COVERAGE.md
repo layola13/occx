@@ -630,3 +630,109 @@ is the White_Space table, char::is_whitespace exactness
 pinned for oracle round; ratatui painting execution,
 async wiring, pty/byte-exact goldens, selftest run,
 login/dialogue flows -- all deferred by instruction.
+
+## Feedback/guardian round 6 (2026-12-23 night, T7 continuation 6)
+
+Transcription only per user hard rule (until 2026-12-24
+07:36 CST: no online/network testing, no login/dialogue
+testing, no debugging, no pty capture). Only
+`occx/lib/tui/` touched; no git commit/push by this round.
+Build sanity: `dune build -j 2 occx/lib/tui/` passes clean
+(one fix: shlex_try_quote returns result, not option).
+No tests run. Inventory unchanged (936 surface / 593
+test / 0 stub); this round deepens feedback + guardian
+presentation and closes round 5's two cursor walks.
+
+Result: 3 new modules, 1,989 lines; lib/tui now 74 .ml
+files, 50,952 lines.
+
+New modules (task area -> semantics):
+- codex_feedback_archive (781): feedback archive TUI
+  presentation -- selection popup (5 categories, order/
+  wording, OpenFeedbackConsent), consent disclosure
+  header (attachment list order incl. doctor report/
+  apps-tools/directory caches/guardian message board/
+  windows sandbox log/rollout/auto-review rollouts/
+  connectivity diagnostics, can_save ZIP wording,
+  Yes keeps share / No drops share), note form (titles/
+  placeholders, employee/external/disabled disclosure,
+  hyperlink targets, Ctrl+S save gate, PageUp/Down
+  disclosure scroll, Esc cancel, Enter paste-burst/
+  modified/upload-enabled + share-only-on-Press rules,
+  trimmed reason, geometry: 4-row disclosure-only,
+  input clamp 1..8+1, footer reserve, hint short-label
+  fallback), cloud consent (paged disclosure unlock
+  state machine, resize note, choices geometry),
+  success cell (audience x category issue URL, Sentry
+  vs GitHub vs thread-id bodies, cloud Feedback ID
+  rule), open gates (Remote/Cloud disabled, cloud no
+  thread, can_save=Embedded only), submit guards
+  (LocalZip remote info, consent/thread/enabled match
+  error), build_feedback_params (extra_log_files,
+  tags, include_logs), share-target eligibility,
+  delivery staging (1 MiB client-log tail, staging dir,
+  omission note append, partial tui-log removal for
+  LocalZip), ZIP save naming/errors, archive shape
+  (report.json/attachments/<NNNN>/<basename>/manifest
+  order, basename fallback, required vs optional
+  append/drop decisions, count/byte limits verbatim
+  errors, images-omitted note), guardian failures
+  attachment (auto-review-failures.jsonl), receipt
+  cells + cloud flush gate + receipt routing.
+- codex_guardian_transcript (677): guardian transcript
+  cell rendering -- PendingGuardianReviewStatus
+  aggregation (1 = detail/1 line, many = 3 bullets +
+  "+N more"/4 lines, header count, is_guardian_review
+  header-text test), action_summary (WriteStdin debug-
+  quoted 80-grapheme stdin, execve shlex join fallback,
+  patch/network/MCP/permission wording),
+  guardian_command argv extraction, approval decision
+  cells exact span/style model for all 7 decisions x
+  command/network subjects x User/Guardian actors
+  (supersedes approximate guardian lines in
+  codex_history_cells), guardian denied/timed-out
+  patch/action cells, review status accent line,
+  on_guardian_assessment full effect order (footer
+  ownership, terminal finish/restore, Approved silent,
+  TimedOut/Denied cells, denial recorded before cell,
+  Aborted footer-only), recent-denials ring (10, dedup,
+  newest first, take), notification status mapping +
+  localization error, clear/streaming gates.
+- codex_tui_longtail6 (531): remaining long tail --
+  named.rs probe scan full walk (token/editable-end
+  quote rejection, probe word-count guard, Mcp login
+  subcommand removal, tail/terminator bounds, used/
+  pending/positional two-sided scan, Title/Statusline
+  --clear, value_target occupied/own-use, Model
+  --speed tiers, option_names boolean pairs) and
+  mcp.rs server target full range walk (hidden-login
+  collapsed detection, trailing partial --environment
+  scan, option-before-name + "--" separator, line
+  clamp, shell-quoted prefix join/quote-strip, atomic
+  overlap collapsed), over slash_command_settings
+  tables. Closes round 5's named/MCP walk remainder.
+
+ococ reuse (header-named, no dune dep per CONTRACT
+section 6): tui_dialog picker + tui_input editor +
+permission.ml hybrid confirm shape for feedback forms;
+mini/mini_live scrollback + tui_message cell shape for
+guardian cells; grapheme truncation via
+Codex_buffer_depth (ococ tui_util UAX #29 engine);
+shlex via Codex_slash_corners; paste-burst via
+Codex_paste_burst. New-written (codex surface per lion
+criterion): all feedback/guardian wording, gating,
+aggregation, archive presentation, cursor walks.
+Estimate: 0 lines moved, 100% codex-surface
+transcription over already-carried engines.
+
+Remaining long tail (depth, not stub-registered):
+ratatui painting execution of the note/cloud views
+(geometry transcribed, Buffer goldens deferred),
+word-wrap of disclosure paragraphs (wrap engine is
+Codex_text/Codex_width_corners), unicode
+char::is_whitespace in mcp.rs approximated ASCII,
+feedback upload/save RPC execution + ZIP writing
+(app-server/feedback crate tracks), guardian review
+execution itself (core track), pty/byte-exact goldens,
+selftest run, login/dialogue flows -- deferred by
+instruction.

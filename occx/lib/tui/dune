@@ -71,7 +71,10 @@
   codex_picker_theme_status_corners
   codex_composer_corners
   codex_slash_corners
-  codex_keymap_conflict_corners))
+  codex_keymap_conflict_corners
+  codex_feedback_archive
+  codex_guardian_transcript
+  codex_tui_longtail6))
 
 (executable
  (name codex_tui_selftest)
