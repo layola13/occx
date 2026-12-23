@@ -31,7 +31,8 @@
   codex_pattern_ecma
   codex_record_codecs
   codex_sdk_surface
-  codex_protocol_longtail))
+  codex_protocol_longtail
+  codex_protocol_r12))
 
 (executable
  (name codex_protocol_selfcheck)

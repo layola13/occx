@@ -1412,14 +1412,22 @@ let sequences_parse_header data offset =
       else if byte0 < 255 then
         if offset + 2 > String.length data then Error err_src_size
         else
+          (* RFC 8878 3.1.1.3.2.1.1: the 2-byte form is
+             ((byte0 - 0x80) lsl 8) + byte1 with NO additive
+             bias; it covers counts below the 0x7F00 partition
+             (canonically 128..0x7EFF, byte0 in 0x80..0xFE).
+             The 0x7F00 bias belongs only to the 3-byte form. *)
           Ok
-            ( ((byte0 - 0x80) lsl 8) + Char.code data.[offset + 1] + 0x7f00,
+            ( ((byte0 - 0x80) lsl 8) + Char.code data.[offset + 1],
               2 )
       else if offset + 3 > String.length data then Error err_src_size
       else
+        (* 3-byte form: 0xFF, then the little-endian 16-bit
+           value (count - 0x7F00); partition point 0x7F00 =
+           32512, maximum 0x7F00 + 0xFFFF = 0x17EFF. *)
         Ok
           ( Char.code data.[offset + 1]
-            + (Char.code data.[offset + 2] lsl 8) + 0x7f00 + 0x100,
+            + (Char.code data.[offset + 2] lsl 8) + 0x7f00,
             3 )
     in
     match count_and_len with
@@ -1448,6 +1456,46 @@ let sequences_parse_header data offset =
                 sh_ml_mode = symbol_mode_of_int ((modes lsr 2) land 3);
                 sh_header_bytes = len + 1;
               }
+
+(* Canonical encoder inverse of the count field (libzstd
+   ZSTD_seqStore... header write): 0..127 one byte (0 is the
+   no-sequences form, no modes byte follows), 128..0x7EFF two
+   bytes ((count lsr 8) + 0x80, count land 0xFF),
+   0x7F00..0x17EFF three bytes (0xFF, LE16 (count - 0x7F00)).
+   Counts above 0x17EFF cannot be represented in one block's
+   sequences header. *)
+let sequences_count_partition = 0x7f00
+let sequences_count_max = 0x7f00 + 0xffff
+
+let sequences_encode_count count =
+  if count < 0 || count > sequences_count_max then
+    Error err_parameter
+  else if count < 128 then Ok (String.make 1 (Char.chr count))
+  else if count < sequences_count_partition then
+    Ok
+      (String.init 2 (fun i ->
+           Char.chr
+             (if i = 0 then (count lsr 8) + 0x80
+              else count land 0xff)))
+  else
+    let biased = count - sequences_count_partition in
+    Ok
+      (String.init 3 (fun i ->
+           Char.chr
+             (match i with
+              | 0 -> 0xff
+              | 1 -> biased land 0xff
+              | _ -> (biased lsr 8) land 0xff)))
+
+(* Partition boundary table, decoder side: (first byte range,
+   header bytes, count formula, canonical count range). *)
+let sequences_count_partitions =
+  [ ("0x00", 1, "0 (no modes byte)", (0, 0));
+    ("0x01..0x7F", 1, "byte0", (1, 127));
+    ( "0x80..0xFE", 2, "((byte0 - 0x80) lsl 8) + byte1",
+      (128, 0x7eff) );
+    ( "0xFF", 3, "byte1 + (byte2 lsl 8) + 0x7F00",
+      (0x7f00, 0x17eff) ) ]
 
 (* Literal-length codes 0..35: base value and extra bits. *)
 let ll_base =
@@ -1885,8 +1933,12 @@ let is_skippable_magic magic =
 let zstd_magic = 0xFD2FB528L
 
 (* ================= XXH64 content checksum =========================
-   The optional 4-byte frame checksum is the low 32 bits of
-   XXH64(content, seed 0), stored little-endian. *)
+   The optional 4-byte frame checksum is NOT the low 32 bits
+   of XXH64(content, seed 0): RFC 8878 3.1.1 and libzstd
+   (ZSTD_writeLE32(op, (U32)(xxh64 >> 11)) on encode, the
+   same shift on decode) store bits 11..42 of the hash,
+   i.e. (XXH64 lsr 11) land 0xFFFFFFFF, little-endian. The
+   shift discards the low bits, whose avalanche is weakest. *)
 
 let xxh64_prime1 = 0x9E3779B185EBCA87L
 let xxh64_prime2 = 0xC2B2AE3D27D4EB4FL
@@ -1989,8 +2041,10 @@ let xxh64 ?(seed = 0L) data =
   let acc = Int64.mul acc xxh64_prime3 in
   Int64.logxor acc (Int64.shift_right_logical acc 32)
 
-let frame_checksum content =
-  Int64.logand (xxh64 content) 0xFFFFFFFFL
+let frame_checksum_of_hash hash =
+  Int64.logand (Int64.shift_right_logical hash 11) 0xFFFFFFFFL
+
+let frame_checksum content = frame_checksum_of_hash (xxh64 content)
 
 let frame_checksum_bytes content = le_bytes (frame_checksum content) 4
 

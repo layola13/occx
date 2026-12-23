@@ -1510,3 +1510,112 @@ Remaining long tail (honest list):
   integrator retype; SDK behaviour unexecuted.
 None verified beyond compile sanity (hard rule until
 2026-12-24 07:36 CST).
+
+## Round 12 (T2 protocol): live interpreter + goldens + zstd flag fixes
+
+New module codex_protocol_r12 (3,443 lines), dune module
+list +1; codex_zstd_entropy +54 net. `dune build -j 2
+--build-dir ~/.cache/occx-protocol-r12 occx/lib/protocol`
+OK incl. selfcheck executable (compile sanity only; hard
+rule until 2026-12-24 07:36 CST, no network/login/dialogue
+testing, no debugging, no compare/golden execution;
+TMPDIR redirected under ~/.cache because /tmp tmpfs was
+again 100% full). Only occx/lib/protocol/ touched; no
+commit/push.
+
+- [x] Provider flag, zstd semantics核对修正 in
+  codex_zstd_entropy: sequences_parse_header count decode
+  0x7F00 partition -- 2-byte form is ((byte0-0x80) lsl 8)
+  + byte1 with NO bias (was +0x7F00, wrong), 3-byte form
+  byte1+(byte2 lsl 8)+0x7F00 exactly (was +0x7F00+0x100,
+  wrong); canonical ranges tile [0,0x17EFF] (0 / 1..127 /
+  128..0x7EFF / 0x7F00..0x17EFF), non-canonical small
+  2-byte counts accepted as libzstd does; encoder inverse
+  sequences_encode_count + partition/boundary tables.
+  Frame checksum is (XXH64 lsr 11) land 0xFFFFFFFF
+  (bits 11..42, RFC 8878/libzstd), NOT the low 32 bits
+  (was low-32, wrong); frame_checksum_of_hash split out.
+- [x] Live interpreter本体: ECMA pattern interpreter with
+  v-flag classes as string-matching atoms (alternation,
+  capturing/named groups, backreferences, lookahead/
+  lookbehind, greedy/lazy quantifiers over multi-code-
+  point classes, anchors, \b/\B, dot, \p atom), class-set
+  algebra over strings (union/intersect/subtract member
+  ends longest-first, negated-class-contains-strings and
+  \P{property-of-strings} early errors, \q escapes,
+  \x/\u range endpoints).
+- [x] ECMA property-of-strings contents: all 7 RGI sets
+  generative (basic emoji presentation + FE0F text bases,
+  modifier base+1F3FB..FF, RI flag pair, 1F3F4 tag
+  sequence, keycap, ZWJ component chains, RGI union) with
+  end-position matchers + whole-string membership.
+- [x] Smart-union exactness tiers (exact/near/coerced/
+  Any/no-match): bool-vs-int subclass, float-spelling vs
+  integer-spelling, Literal hit, container kind, named
+  enum string exact, named model required-fields +
+  Literal discriminator tag exact/near/no-match,
+  Annotated unwrap, T|None error collapse, branch-index
+  loc tagging; validation authoritative via RC.
+- [x] Pydantic validators strict grammars: URL (scheme/
+  userinfo/host domain|IPv4|[IPv6]/port<=65535/percent-
+  encoding/host-required schemes/2083 cap, HttpUrl scheme
+  check), UUID canonical+version+variant, date/datetime/
+  time with civil epoch arithmetic + offset forms +
+  leap-second rejection, Decimal exact tuple + max_digits/
+  places/whole checks, complex grammar, timedelta ISO
+  8601, IPv4/IPv6; catalog wording retained.
+- [x] ts_number语义 live on source text: strict JSON
+  number grammar, arbitrary-precision exact compare/
+  normalize/render, per-precision range proofs (uint32/
+  int64/uint64 bounds), double-holds-exactly via shortest
+  round-trip, per-site decode (float-lossy flag) / encode
+  over the round-11 11-site registry. Field labels remain
+  float pending integrator retype (contract).
+- [x] 精度边角: serde_json Value equality representation-
+  sensitive numbers (1 <> 1.0, -0.0 == 0.0 float class,
+  duplicate keys last-wins, object key-set equality),
+  BTreeMap byte order, Ryu JSON float shape (.0 kept,
+  NaN/inf -> null), integer boundary table.
+- [x] Precomputed比对 live interpreter (transcribed, NOT
+  executed): collect_export_files_recursive /
+  read_schema_fixture_subtree over real directories with
+  upstream contexts, assert_json_export_trees_match
+  (keys + per-path Value equality + parse contexts),
+  compare_precomputed_live / decompress_compare_live
+  end-to-end, validated write plan, filter_ts/filter_json
+  (export_user_verification.rs) with export.rs ScanState/
+  split_top_level/split_type_alias/discriminator helpers.
+- [x] Crate goldens语义: all 10 tests of
+  app-server-protocol (precomputed_exports_tests 2,
+  schema_fixtures_tests 5+1 ignored writer,
+  export_user_verification_tests 2) registered with
+  assertions; verdict functions incl.
+  assert_schema_trees_match panic wording + LCS unified
+  diff (fixture/generated headers), ts-options,
+  ConfigRequirements/PathUri, bundled DynamicToolCall
+  Response $ref/pointer required check, verification
+  ts/json, write-from-env contract. Not executed.
+
+Reuse (iron rule): Codex_json.t (ococ lib/json.ml shape),
+schema-semantics utf8/plans/precomputed decode, pattern-
+ecma property tables/flags, longtail class-set/registry,
+record-codecs validate_type/catalog, precomputed-payload
+compare/normalize. No dune dependency on ococ.
+
+Remaining long tail (honest list):
+- Precomputed compare/goldens transcribed as live
+  functions but still NOT executed (hard rule); internal
+  schema contents beyond shape unregistered.
+- Basic-emoji/modifier-base ranges block-rounded in
+  pictograph planes (sequence structure exact; per-code-
+  point emoji-data tables not transcribed).
+- Smart-union tiers are pydantic-core-shaped heuristics
+  for named branches beyond discriminator/required
+  fields; encode revalidation still opt-in (model_dump).
+- URL IDNA/punycode host rewriting and Decimal context
+  rounding not modelled; input_value truncation cap
+  still modelled (50), not core-verified.
+- ts_number OCaml field types remain float pending
+  integrator retype; SDK behaviour unexecuted.
+None verified beyond compile sanity (hard rule until
+2026-12-24 07:36 CST).
