@@ -42,7 +42,12 @@
   codex_protocol_r14_live
   codex_protocol_r14_permissions
   codex_protocol_r14_precision
-  codex_protocol_r14_goldens))
+  codex_protocol_r14_goldens
+  codex_protocol_r15_unicode
+  codex_protocol_r15_idna
+  codex_protocol_r15_smart_generator
+  codex_protocol_r15_ryu_cover
+  codex_protocol_r15_longtail))
 
 (executable
  (name codex_protocol_selfcheck)

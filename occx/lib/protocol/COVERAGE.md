@@ -1883,3 +1883,138 @@ Remaining long tail (honest list):
   spec-valid, not byte-identical to libzstd level 3.
 None verified beyond compile sanity (hard rule until
 2026-12-24 07:36 CST).
+
+## Round 15 (T2 protocol): emoji/IDNA/redact tables + smart-union/generator attributes + Ryu table algorithm + zstd COVER + remaining tail
+
+New modules codex_protocol_r15_unicode (1,351 lines) +
+codex_protocol_r15_idna (1,841) +
+codex_protocol_r15_smart_generator (1,148) +
+codex_protocol_r15_ryu_cover (978) +
+codex_protocol_r15_longtail (689) = 6,007 new lines, dune
+module list +5; each new file <= 2,000 lines (reviewed).
+`dune build -j 2 --build-dir ~/.cache/occx-protocol-r15/build
+occx/lib/protocol` OK incl. selfcheck executable (compile
+sanity only; hard rule until 2026-12-24 07:36 CST, no
+network/login/dialogue testing, no debugging, no compare/
+golden execution; TMPDIR/build-dir under ~/.cache because
+/tmp tmpfs was 100% full). Only occx/lib/protocol/ touched;
+no commit/push. STUB markers in new modules: 0.
+照抄登记 (user rule 2026-12-23: copy 1:1 first, masking
+decisions later; values live in code, not in reports):
+upstream/dependency embedded constants, error-message
+wording, and documentation/schema endpoint strings that
+occur in these modules are transcribed verbatim.
+
+Task areas cleared (逐 COVERAGE 长尾登记项):
+- [x] emoji-data 逐码点表: exact UTS #51 property ranges,
+  Unicode 17.0 (Emoji 1,438 cps/151 intervals,
+  Emoji_Presentation 1,219/81, Emoji_Modifier 5/1,
+  Emoji_Modifier_Base 134/40, Emoji_Component 146/10,
+  Extended_Pictographic 2,848/156); RGI sequence ends
+  re-derived over exact tables, superseding round-12
+  block-rounded ranges.
+- [x] IdnaMappingTable 全区间: complete status tiling of
+  U+0000..U+10FFFF (2,928 merged intervals: valid/ignored/
+  mapped/deviation/disallowed/disallowed_STD3_valid) plus
+  every mapping replacement (6,243 cps as 279 constant-delta
+  runs + 3,762 explicit entries), Unicode 15.1.0;
+  UTS46 process (map/NFC/split/validity/punycode/xn--
+  round-trip/ToUnicode), CONTEXTJ registry, joiner virama
+  predicate. NFC itself transcribed (canonical decomposition
+  2,061 entries, combining-class 388 intervals, composition
+  exclusions, Hangul algorithmic) at the same UCD version.
+- [x] redact Unicode word 表: exact regex-crate \w union
+  (Alphabetic+Mark+Nd+Pc+Join_Control, Unicode 17.0, 802
+  intervals/149,366 cps), word-boundary predicates over
+  UTF-8 offsets and code points, \s table; supersedes the
+  round-5 broad-range approximation for adopters.
+- [x] smart-union 命名分支: full named-branch scoring
+  (discriminator decisive/eliminating, required/alias
+  presence, unknown-field policy, per-field demotion, enum
+  membership/open-enum fallback, RootModel root kind,
+  sub-ordering inside tiers), discriminated-union dispatch
+  table + union_tag_not_found/union_tag_invalid wording,
+  input_value truncation cap named + hide_input rendering.
+- [x] generator per-type attribute: upstream attribute
+  census at 52baeae (serde/ts/schemars shapes counted over
+  app-server-protocol + protocol), attribute text parser,
+  serde rename_all eight rules + wire-name resolution, Rust
+  type-expression parser for schemars(with)/ts(as),
+  per-field fate (skip family, ts type/as/inline, schemars
+  with/rename, alias/flatten/codec routes) with TS/schema
+  field renders, per-type attributes (export_to, concrete,
+  optional_fields, tagging, rename_all_fields,
+  deny_unknown, transparent, title), pydantic Field
+  constraints from JSON Schema keywords (Annotated render +
+  predicates).
+- [x] Ryu 表算法语义: Ryu digit generation proper (accept
+  interval mm/mv/mp, lower-closer rule, even-boundary
+  inclusivity, closer-candidate + roundEven tie-break)
+  over exact bignum power-of-ten scaling, f64 + f32,
+  pretty + scientific rendering; supersedes round-13
+  printf precision search as the digit source.
+- [x] zstd 字典 (COVER) 语义: COVER/fastCover parameters +
+  defaults, d-mer frequencies (exact + hashed), segment
+  scoring, greedy selection with frequency zeroing,
+  content assembly (best segments last), optimize loop
+  (split-point train/evaluate, parameter grid bounded by
+  steps), shrink-dict regression, dictionary finalization
+  (magic, dictID from content hash, Huffman weights
+  length-limited 11 via package-merge, FSE tables from
+  sequence statistics, repeat offsets), raw-content form.
+- [x] COVERAGE 剩余项逐项清: RolloutLine payload definition
+  registry (13 variants, wire tags, payload types, envelope
+  schema + definitions list); prettier/ruff formatting
+  semantics for generated subsets (width/indent/quote/
+  trailing-comma rules as formatters); ts_number integrator
+  retype edit plan over the 11-field registry; SDK
+  model_dump/model_dump_json semantics (by_alias,
+  exclude_none/unset/defaults, opt-in revalidation note);
+  compression async queue state machine (FIFO order,
+  flush barrier, backpressure, shutdown drain); SQLite
+  quick-check interrupt registry (codes, sources, pragma
+  shape); macOS ACL/Windows guard predicate registry;
+  serde error position convention formalized; libzstd
+  level-3 byte-identity parameter surface; sandbox
+  projection input contract + extraction from round-14
+  resolved permissions.
+
+Reuse (iron rule): UTF-8 decode shapes from
+Codex_schema_semantics/Codex_protocol_semantics, RGI
+structure from round 12, punycode encode/decode + label
+shape from semantics/round 14, codec plans + validate_type
++ py_error + ts_number migrations from
+schema-semantics/record-codecs, exactness tiers from round
+12, descriptor AST + renderers + Ryu pretty/f32 rounding
+from round 13, entropy writers + dictionary format + XXH64
+from Codex_zstd_entropy, code tables from round 14 live,
+RolloutItem variants from longtail, projection types from
+round 14 permissions. ococ has no emoji-data/IDNA/NFC/
+smart-union/generator-attribute/Ryu/COVER code with codex
+semantics; no dune dependency on the ococ library.
+
+Remaining long tail (honest list):
+- Precomputed compare/goldens and the 1,036 registered
+  crate tests still NOT executed (hard rule); SDK behaviour
+  transcribed, unexecuted.
+- IdnaMappingTable/NFC at Unicode 15.1.0 vs pinned
+  idna_adapter/icu_normalizer possibly newer: code points
+  assigned after 15.1 read disallowed here. Bidi validity
+  (RFC 5893) and full CONTEXTJ joining-type tables
+  registered by rule, not tabulated; spacing-mark (Mc)
+  label-start check uses principal ranges.
+- Ryu table entries are exact bignum powers, not the
+  128-bit POW10_SPLIT constants; digit output is Ryu's by
+  construction, constant-for-constant transcription of the
+  split tables remains. serde error columns and
+  input_value truncation cap modelled, not core-verified.
+- COVER segment enumeration is exhaustive-window greedy,
+  not libzstd's suffix-array enumeration; parameter-grid
+  defaults (k derivation, evaluation estimator) modelled;
+  trainer byte-identity not claimed. Encoder byte-identity
+  with libzstd level 3 registered as parameter surface.
+- ts_number retype is an edit plan; applying it edits
+  Codex_generated_schema (integrator-owned, not this
+  track). bwrap/seatbelt rendering stays sandbox track's.
+None verified beyond compile sanity (hard rule until
+2026-12-24 07:36 CST).
