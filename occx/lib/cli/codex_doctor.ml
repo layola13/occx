@@ -15,9 +15,11 @@
    (network, auth, sandbox helpers, thread inventory) are integration
    work; their ids/categories/summaries surface is recorded here.
 
-   STUB: live check producers in doctor.rs + doctor/*.rs (probing
-   config/auth/network/runtime); report model + rendering below is
-   the transcribed surface they feed. *)
+   STUB: live-probe producers in doctor.rs + doctor/*.rs (provider
+   HTTP/WebSocket reachability, auth, sandbox helpers, thread
+   inventory, updates); report model, rendering and the local
+   producers (terminal.env/state.paths/network.environment/
+   runtime.search, bottom of file) are transcribed/real. *)
 
 type check_status = Ok_status | Warning | Fail
 
@@ -334,3 +336,198 @@ let report_to_json report =
        (List.map
           (fun c -> json_string c.id ^ ":" ^ check_to_json c)
           checks))
+
+(* ---- local check producers (no network): doctor.rs terminal_env
+   check subset, state.paths, network.environment, runtime search.
+   Live probes (provider HTTP/WebSocket, auth, sandbox helpers,
+   thread inventory, updates) remain integrator wiring. ---- *)
+
+let env_opt name = Sys.getenv_opt name
+
+let is_non_utf8_locale locale =
+  let lower = String.lowercase_ascii locale in
+  not
+    (let rec contains i =
+       i + 5 <= String.length lower
+       && (String.sub lower i 5 = "utf-8"
+           || String.sub lower i 5 = "utf8 "
+           || contains (i + 1))
+     in
+     contains 0 || String.length lower >= 4 && String.sub lower (String.length lower - 4) 4 = "utf8")
+
+let terminal_env_check () =
+  let details = ref [] in
+  let push s = details := !details @ [ s ] in
+  (match env_opt "TERM_PROGRAM" with
+  | Some v -> push ("TERM_PROGRAM: " ^ v)
+  | None -> ());
+  (match env_opt "TERM" with Some v -> push ("TERM: " ^ v) | None -> ());
+  push
+    (Printf.sprintf "stdin is terminal: %b" (Unix.isatty Unix.stdin));
+  push
+    (Printf.sprintf "stdout is terminal: %b" (Unix.isatty Unix.stdout));
+  push
+    (Printf.sprintf "stderr is terminal: %b" (Unix.isatty Unix.stderr));
+  List.iter
+    (fun name ->
+      match env_opt name with
+      | Some v -> push (Printf.sprintf "%s: %s" name v)
+      | None -> ())
+    (terminal_dimension_env_vars @ color_env_vars);
+  let locale =
+    List.find_map env_opt locale_env_vars
+  in
+  (match locale with
+  | Some l -> push ("effective locale: " ^ l)
+  | None -> ());
+  List.iter
+    (fun name ->
+      if env_opt name <> None then push (name ^ ": present"))
+    remote_terminal_env_vars;
+  let issues = ref [] in
+  if env_opt "TERM" = Some "dumb" then
+    issues :=
+      {
+        (issue
+           (if Unix.isatty Unix.stdin || Unix.isatty Unix.stdout then Fail
+            else Warning)
+           (if Unix.isatty Unix.stdin || Unix.isatty Unix.stdout then
+              "TERM=dumb - colors and cursor control are disabled"
+            else
+              "TERM=dumb - colors and cursor control are disabled in this \
+               non-interactive run"))
+        with
+        measured = Some "TERM=dumb";
+        expected = Some "TERM=xterm-256color or another real terminal type";
+        remedy = Some "set TERM to a real value, for example xterm-256color";
+        fields = [ "TERM" ];
+      }
+      :: !issues;
+  (match locale with
+  | Some l when is_non_utf8_locale l ->
+      issues :=
+        {
+          (issue Warning
+             "locale is not UTF-8 - unicode glyphs may render incorrectly")
+          with
+          measured = Some l;
+          expected = Some "UTF-8 locale, for example en_US.UTF-8";
+          remedy = Some "export LANG=en_US.UTF-8 or another UTF-8 locale";
+          fields = [ "effective locale" ];
+        }
+        :: !issues
+  | _ -> ());
+  let status =
+    if List.exists (fun i -> i.severity = Fail) !issues then Fail
+    else if !issues <> [] then Warning
+    else Ok_status
+  in
+  let summary =
+    match !issues with
+    | first :: _ -> first.cause
+    | [] -> "terminal metadata was detected"
+  in
+  {
+    (check ~id:"terminal.env" ~category:"terminal" ~status ~summary) with
+    details = !details;
+    issues = !issues;
+  }
+
+let state_paths_check ~codex_home =
+  let exists = Sys.file_exists codex_home in
+  let is_dir = exists && Sys.is_directory codex_home in
+  let writable =
+    is_dir
+    &&
+    try
+      Unix.access codex_home [ Unix.W_OK ];
+      true
+    with Unix.Unix_error _ -> false
+  in
+  let details =
+    [
+      "CODEX_HOME: " ^ codex_home;
+      Printf.sprintf "exists: %b" exists;
+      Printf.sprintf "writable: %b" writable;
+    ]
+  in
+  if is_dir && writable then
+    {
+      (check ~id:"state.paths" ~category:"state" ~status:Ok_status
+         ~summary:"state paths and databases are inspectable")
+      with
+      details;
+    }
+  else
+    {
+      (check ~id:"state.paths" ~category:"state" ~status:Fail
+         ~summary:"state paths are not inspectable")
+      with
+      details;
+      issues =
+        [
+          {
+            (issue Fail "CODEX_HOME is missing or not writable") with
+            measured = Some codex_home;
+            remedy = Some "create the directory or fix its permissions";
+            fields = [ "CODEX_HOME" ];
+          };
+        ];
+    }
+
+let network_env_check () =
+  let present =
+    List.filter (fun name -> env_opt name <> None) proxy_env_vars
+  in
+  {
+    (check ~id:"network.environment" ~category:"network" ~status:Ok_status
+       ~summary:"network environment is readable")
+    with
+    details =
+      List.map (fun name -> name ^ ": present") present
+      @ if present = [] then [ "proxy env: none set" ] else [];
+  }
+
+let find_on_path program =
+  match env_opt "PATH" with
+  | None -> None
+  | Some path ->
+      String.split_on_char ':' path
+      |> List.find_map (fun dir ->
+             let candidate = Filename.concat dir program in
+             if Sys.file_exists candidate then Some candidate else None)
+
+let runtime_search_check () =
+  let rg = find_on_path "rg" in
+  let git = find_on_path "git" in
+  let details =
+    [
+      "ripgrep: " ^ Option.value rg ~default:"not found on PATH";
+      "git: " ^ Option.value git ~default:"not found on PATH";
+    ]
+  in
+  match (rg, git) with
+  | Some _, Some _ ->
+      {
+        (check ~id:"runtime.search" ~category:"search" ~status:Ok_status
+           ~summary:"search tools are available")
+        with
+        details;
+      }
+  | _ ->
+      {
+        (check ~id:"runtime.search" ~category:"search" ~status:Warning
+           ~summary:"some search tools are missing from PATH")
+        with
+        details;
+      }
+
+(* Local-only doctor run: the checks above, in known_checks order.
+   Integrator appends live-probe checks before rendering. *)
+let local_checks ~codex_home =
+  [
+    terminal_env_check ();
+    state_paths_check ~codex_home;
+    network_env_check ();
+    runtime_search_check ();
+  ]

@@ -27,9 +27,10 @@
    / remote-control / exec-server / tcp-tunnel / git-credential /
    execpolicy check / app-server flatten groups / sandbox uninstall
    transcribed from the upstream files noted at each definition.
-   Remaining approximations: clap ArgGroup transport (mcp add) and
-   required_unless_present (tcp-tunnel) have no engine support yet;
-   recorded in occx/lib/cli/COVERAGE.md. *)
+   ArgGroup transport (mcp add) and required_unless_present
+   (tcp-tunnel) are engine-supported (codex_clap arg_groups /
+   required_unless).  Remaining approximations are recorded in
+   occx/lib/cli/COVERAGE.md. *)
 
 open Codex_clap
 
@@ -156,6 +157,7 @@ let shared_args ?(tui = false) ?(hide_worktree = false) () =
     flag ~id:"worktree" ~long:"worktree" ~hidden:hide_worktree
       ~help:"Run the session in a new managed Git worktree." ();
     arg ~id:"add_dir" ~kind:Append ~long:"add-dir" ~value_name:"DIR"
+      ~value_hint:Hint_dir_path (* shared_options.rs value_hint = DirPath *)
       ~help:
         "Additional directories that should be writable alongside the \
          primary workspace."
@@ -171,6 +173,13 @@ let tui_args ?(hide_worktree = false) () =
       value ~id:"approval_policy" ~long:"ask-for-approval" ~short:'a'
         ~value_name:"APPROVAL_POLICY"
         ~possible_values:[ "on-request"; "never" ]
+        ~possible_value_help:
+          [
+            ("on-request", "The model decides when to ask the user for approval");
+            ( "never",
+              "Never ask for user approval Execution failures are \
+               immediately returned to the model" );
+          ]
         ~help:
           "Configure when the model requires human approval before executing \
            a command."
@@ -196,7 +205,8 @@ let tui_args ?(hide_worktree = false) () =
     ]
 
 let prompt_positional ~help =
-  positional ~id:"prompt" ~value_name:"PROMPT" ~help ()
+  (* tui/src/cli.rs + exec/src/cli.rs: value_hint = ValueHint::Other *)
+  positional ~id:"prompt" ~value_name:"PROMPT" ~value_hint:Hint_other ~help ()
 
 (* ---- exec (codex-rs/exec/src/cli.rs + launch_flags.rs +
         conversation_options.rs) ---- *)
@@ -1332,6 +1342,7 @@ let mcp_command =
             ]
           ();
         command ~name:"add" ~bin_path:"codex mcp add" ~about:""
+          ~arg_groups:[ ("transport", [ "command"; "url" ], true, false) ]
           ~override_usage:
             "codex mcp add [OPTIONS] <NAME> (--url <URL> | -- <COMMAND>...)"
           ~args:
@@ -1744,8 +1755,8 @@ let exec_server_command =
 
 (* ---- tcp-tunnel (tcp-tunnel/src/lib.rs Args; transport Mode in
    tcp-tunnel/src/transport.rs, PUBLIC_GATEWAY in tcp-tunnel/src/ssh.rs).
-   required_unless_present environment_id/target approximated, see
-   COVERAGE.md. ---- *)
+   required_unless_present environment_id/target via
+   ~required_unless. ---- *)
 
 let tcp_tunnel_command =
   command ~name:"tcp-tunnel" ~bin_path:"codex tcp-tunnel" ~hidden:true
@@ -1759,6 +1770,7 @@ let tcp_tunnel_command =
           ~help:"Verified HTTPS gateway origin." ();
         value ~id:"environment_id" ~long:"environment-id"
           ~value_name:"ENVIRONMENT_ID" ~conflicts_with:[ "target" ]
+          ~required_unless:[ "target" ]
           ~help:"Canonical Cloud environment ID." ();
         value ~id:"port" ~long:"port" ~value_name:"PORT"
           ~requires:[ "environment_id" ] ~help:"Published SSH port." ();

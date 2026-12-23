@@ -15,10 +15,13 @@
    opencode auth semantics; per lion's criterion not reused.  WSL path
    conversion and exit-status mapping have no ococ counterpart.
 
-   STUB: the effectful bodies (OAuth flows, config edits, daemon
-   lifecycle, marketplace fetch/install, sandbox provisioning) —
-   integration wiring against config/provider/appserver tracks.
-   Wording/validation/formatting transcribed here. *)
+   STUB: the effectful bodies that need other tracks (OAuth flows,
+   daemon lifecycle, marketplace fetch/install, sandbox
+   provisioning, auth/config store IO) — integration wiring against
+   config/provider/appserver tracks.  Wording/validation/formatting
+   and the pure execution layer (features list/edit, mcp add
+   transport validation, login-status decision, git-credential
+   handling) are transcribed at the bottom of this module. *)
 
 (* ---- exit_status.rs ---- *)
 
@@ -457,3 +460,218 @@ let feature_stage_label = function
   | `Stable -> "stable"
   | `Deprecated -> "deprecated"
   | `Removed -> "removed"
+
+(* ---- execution layer (vertical depth): pure logic the integrator
+   wires to config/auth stores.  Wording transcribed from upstream;
+   no network/OAuth flow is performed here. ---- *)
+
+(* main.rs FeaturesSubcommand::List row formatting: rows sorted by
+   name, name/stage columns padded to the widest row, enabled as
+   Rust bool Display. *)
+let format_features_list rows =
+  let rows =
+    List.sort (fun (a, _, _) (b, _, _) -> compare a b) rows
+  in
+  let width f =
+    List.fold_left (fun acc row -> max acc (String.length (f row))) 0 rows
+  in
+  let name_width = width (fun (name, _, _) -> name) in
+  let stage_width = width (fun (_, stage, _) -> stage) in
+  let pad w s = s ^ String.make (max 0 (w - String.length s)) ' ' in
+  List.map
+    (fun (name, stage, enabled) ->
+      Printf.sprintf "%s  %s  %s" (pad name_width name)
+        (pad stage_width stage)
+        (if enabled then "true" else "false"))
+    rows
+
+let unknown_feature_error feature = "Unknown feature flag: " ^ feature
+
+let feature_policy_error feature =
+  Printf.sprintf
+    "Cannot enable `features.%s` under the current feature policy." feature
+
+let feature_enabled_message feature =
+  Printf.sprintf "Enabled feature `%s` in config.toml." feature
+
+let feature_disabled_message feature =
+  Printf.sprintf "Disabled feature `%s` in config.toml." feature
+
+let under_development_feature_warning ~config_path feature =
+  Printf.sprintf
+    "Under-development features enabled: %s. Under-development features are \
+     incomplete and may behave unpredictably. To suppress this warning, set \
+     `suppress_unstable_features_warning = true` in %s."
+    feature config_path
+
+(* set_feature_enabled over config.toml text: replace or insert
+   `key = true/false` inside the [features] table, appending the
+   table when absent.  Other lines are preserved verbatim.  The
+   config track's ConfigEditsBuilder owns the on-disk apply; this is
+   the cli-side pure edit it can delegate to. *)
+let set_feature_in_config_toml text ~feature ~enabled =
+  let value = if enabled then "true" else "false" in
+  let lines = String.split_on_char '\n' text in
+  let is_table_header line =
+    let t = String.trim line in
+    String.length t >= 2 && t.[0] = '['
+  in
+  let is_features_header line = String.trim line = "[features]" in
+  let key_of_line line =
+    match String.index_opt line '=' with
+    | Some i ->
+        let key = String.trim (String.sub line 0 i) in
+        if key = feature then Some () else None
+    | None -> None
+  in
+  let rec go in_features done_ = function
+    | [] ->
+        if done_ then []
+        else if in_features then [ feature ^ " = " ^ value ]
+        else [ "[features]"; feature ^ " = " ^ value ]
+    | line :: rest ->
+        if is_features_header line then
+          line :: go true done_ rest
+        else if in_features && is_table_header line then
+          (if done_ then [] else [ feature ^ " = " ^ value ])
+          @ line :: go false true rest
+        else if in_features && not done_ && key_of_line line <> None then
+          (feature ^ " = " ^ value) :: go in_features true rest
+        else line :: go in_features done_ rest
+  in
+  let out = go false false lines in
+  let joined = String.concat "\n" out in
+  if joined = "" || joined.[String.length joined - 1] = '\n' then joined
+  else joined ^ "\n"
+
+(* ---- mcp_cmd.rs add validation / transport construction ---- *)
+
+type mcp_transport =
+  | Mcp_stdio of {
+      command : string;
+      args : string list;
+      env : (string * string) list;
+    }
+  | Mcp_streamable_http of {
+      url : string;
+      bearer_token_env_var : string option;
+    }
+
+(* validate_server_name (mcp_cmd.rs). *)
+let validate_mcp_server_name name =
+  let valid_char c =
+    (c >= 'a' && c <= 'z')
+    || (c >= 'A' && c <= 'Z')
+    || (c >= '0' && c <= '9')
+    || c = '-' || c = '_' || c = ':' || c = '@' || c = '/' || c = '.'
+  in
+  if name <> "" && String.for_all valid_char name then Ok ()
+  else
+    Error
+      (Printf.sprintf
+         "invalid server name '%s' (use letters, numbers, '-', '_', ':', '@', '/', '.')"
+         name)
+
+let build_mcp_transport ~command ~env ~url ~bearer_token_env_var
+    ~oauth_client_id ~oauth_client_secret =
+  let transport_result =
+    match (command, url) with
+    | Some (bin :: args), None ->
+        let rec parse_env acc = function
+          | [] -> Ok (List.rev acc)
+          | pair :: rest -> (
+              match parse_env_pair pair with
+              | Ok kv -> parse_env (kv :: acc) rest
+              | Error e -> Error e)
+        in
+        (match parse_env [] env with
+        | Ok env -> Ok (Mcp_stdio { command = bin; args; env })
+        | Error e -> Error e)
+    | Some [], None -> Error "command is required"
+    | None, Some url ->
+        Ok (Mcp_streamable_http { url; bearer_token_env_var })
+    | _ -> Error "exactly one of --command or --url must be provided"
+  in
+  match transport_result with
+  | Error e -> Error e
+  | Ok transport -> (
+      match oauth_client_secret with
+      | Some secret when String.trim secret = "" ->
+          Error "--oauth-client-secret must not be empty"
+      | Some _ -> (
+          match oauth_client_id with
+          | Some id when String.trim id <> "" -> (
+              match transport with
+              | Mcp_streamable_http _ -> Ok transport
+              | Mcp_stdio _ ->
+                  Error "OAuth client IDs require a streamable HTTP MCP server")
+          | _ ->
+              Error "--oauth-client-secret requires a nonempty --oauth-client-id")
+      | None -> (
+          match (oauth_client_id, transport) with
+          | Some _, Mcp_stdio _ ->
+              Error "OAuth client IDs require a streamable HTTP MCP server"
+          | _ -> Ok transport))
+
+(* mcp get/list disabled rendering (mcp_cmd.rs). *)
+let mcp_disabled_line ~name ~reason =
+  match reason with
+  | Some reason -> Printf.sprintf "%s (disabled: %s)" name reason
+  | None -> Printf.sprintf "%s (disabled)" name
+
+(* ---- login.rs status decision (no credential material handled) ---- *)
+
+type auth_mode =
+  | Auth_api_key
+  | Auth_chatgpt
+  | Auth_chatgpt_auth_tokens
+  | Auth_agent_identity
+  | Auth_personal_access_token
+  | Auth_bedrock_api_key
+  | Auth_bedrock_access_keys
+
+(* safe_format_key (login.rs): first/last fragments only. *)
+let safe_format_key key =
+  let n = String.length key in
+  let is_ascii = String.for_all (fun c -> Char.code c < 128) key in
+  if n <= 13 || not is_ascii then "***"
+  else String.sub key 0 8 ^ "***" ^ String.sub key (n - 5) 5
+
+(* run_login_status outcome: (lines for stderr, exit code).  The API
+   key itself is only ever passed through safe_format_key. *)
+let login_status_outcome = function
+  | None -> ([ login_status_line `Not_logged_in ], 1)
+  | Some (Auth_api_key, Some key) ->
+      ( [
+          "API key configured - " ^ safe_format_key key;
+          api_key_authentication_notice;
+        ],
+        0 )
+  | Some (Auth_api_key, None) ->
+      ([ "Unexpected error retrieving API key: no API key stored" ], 1)
+  | Some (Auth_chatgpt, _) | Some (Auth_chatgpt_auth_tokens, _) ->
+      ([ login_status_line `Chatgpt ], 0)
+  | Some (Auth_agent_identity, _) -> ([ login_status_line `Access_token ], 0)
+  | Some (Auth_personal_access_token, _) ->
+      ([ login_status_line `Personal_access_token ], 0)
+  | Some (Auth_bedrock_api_key, _) ->
+      ([ login_status_line `Bedrock_api_key ], 0)
+  | Some (Auth_bedrock_access_keys, _) ->
+      ([ login_status_line `Bedrock_aws_keys ], 0)
+
+(* ---- git_credential.rs request handling ---- *)
+
+(* Decide the stdout for one git credential helper invocation.
+   [token] is supplied by the auth store wiring; None renders the
+   upstream quit/unavailable behaviour per operation. *)
+let git_credential_handle ~operation ~fields ~token =
+  match operation with
+  | Capability -> Ok git_credential_capability_output
+  | Store | Erase -> Ok ""
+  | Get -> (
+      if not (git_credential_request_eligible fields) then
+        Ok git_credential_quit_output
+      else
+        match token with
+        | Some token -> Ok (git_credential_output token)
+        | None -> Error git_credential_unavailable)

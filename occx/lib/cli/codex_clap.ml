@@ -32,6 +32,16 @@ type arg_kind =
   | Append (* repeatable single value, ArgAction::Append *)
   | Multi (* num_args = 1.., value_delimiter = ',' *)
 
+(* clap ValueHint (completion generation only).  PathBuf-typed fields
+   get Any_path from clap derive; explicit value_hint = DirPath /
+   FilePath / Other in upstream is transcribed where it differs. *)
+type value_hint =
+  | Hint_unknown
+  | Hint_any_path
+  | Hint_file_path
+  | Hint_dir_path
+  | Hint_other (* value_hint = ValueHint::Other, e.g. PROMPT *)
+
 type arg = {
   id : string; (* clap arg id (Rust field name) *)
   long : string option;
@@ -43,6 +53,8 @@ type arg = {
   help : string;
   long_help : string option;
   possible_values : string list;
+  possible_value_help : (string * string) list; (* ValueEnum variant docs *)
+  value_hint : value_hint;
   default_value : string option;
   default_missing_value : string option; (* num_args = 0..=1 *)
   hidden : bool;
@@ -51,14 +63,16 @@ type arg = {
   requires : string list; (* arg ids *)
   overrides_with : string list; (* arg ids, last occurrence wins *)
   required : bool;
+  required_unless : string list; (* required_unless_present *)
   delimiter : bool; (* value_delimiter = ',' *)
 }
 
 let arg ?long ?short ?(aliases = []) ?(visible_aliases = []) ?value_name
-    ?long_help ?(possible_values = []) ?default_value ?default_missing_value
+    ?long_help ?(possible_values = []) ?(possible_value_help = [])
+    ?(value_hint = Hint_unknown) ?default_value ?default_missing_value
     ?(hidden = false) ?(global_ = false) ?(conflicts_with = [])
     ?(requires = []) ?(overrides_with = []) ?(required = false)
-    ?(delimiter = false) ~id ~kind
+    ?(required_unless = []) ?(delimiter = false) ~id ~kind
     ~help () =
   {
     id;
@@ -71,6 +85,8 @@ let arg ?long ?short ?(aliases = []) ?(visible_aliases = []) ?value_name
     help;
     long_help;
     possible_values;
+    possible_value_help;
+    value_hint;
     default_value;
     default_missing_value;
     hidden;
@@ -79,6 +95,7 @@ let arg ?long ?short ?(aliases = []) ?(visible_aliases = []) ?value_name
     requires;
     overrides_with;
     required;
+    required_unless;
     delimiter;
   }
 
@@ -88,11 +105,15 @@ let flag ?long ?short ?aliases ?visible_aliases ?long_help ?hidden ?global_
     ?conflicts_with ?requires ?overrides_with ~id ~kind:Flag ~help ()
 
 let value ?long ?short ?aliases ?visible_aliases ?value_name ?long_help
-    ?possible_values ?default_value ?default_missing_value ?hidden ?global_
-    ?conflicts_with ?requires ?overrides_with ?required ~id ~help () =
+    ?possible_values ?possible_value_help ?value_hint ?default_value
+    ?default_missing_value ?hidden ?global_
+    ?conflicts_with ?requires ?overrides_with ?required ?required_unless ~id
+    ~help () =
   arg ?long ?short ?aliases ?visible_aliases ?value_name ?long_help
-    ?possible_values ?default_value ?default_missing_value ?hidden ?global_
-    ?conflicts_with ?requires ?overrides_with ?required ~id ~kind:Value ~help
+    ?possible_values ?possible_value_help ?value_hint ?default_value
+    ?default_missing_value ?hidden ?global_
+    ?conflicts_with ?requires ?overrides_with ?required ?required_unless ~id
+    ~kind:Value ~help
     ()
 
 type positional = {
@@ -102,12 +123,14 @@ type positional = {
   plong_help : string option;
   prequired : bool;
   ppossible_values : string list;
+  pvalue_hint : value_hint;
   pdefault_value : string option;
   ptrailing_var_arg : bool;
 }
 
 let positional ?long_help ?(required = false) ?(possible_values = [])
-    ?default_value ?(trailing_var_arg = false) ~id ~value_name ~help () =
+    ?(value_hint = Hint_unknown) ?default_value
+    ?(trailing_var_arg = false) ~id ~value_name ~help () =
   {
     pid = id;
     pvalue_name = value_name;
@@ -115,6 +138,7 @@ let positional ?long_help ?(required = false) ?(possible_values = [])
     plong_help = long_help;
     prequired = required;
     ppossible_values = possible_values;
+    pvalue_hint = value_hint;
     pdefault_value = default_value;
     ptrailing_var_arg = trailing_var_arg;
   }
@@ -137,11 +161,14 @@ type command = {
      not an unrecognized-subcommand error (upstream test
      import_remains_an_interactive_prompt, cli/src/main.rs). *)
   positional_fallback : bool;
+  (* clap ArgGroup: (name, member arg/positional ids, required, multiple) *)
+  arg_groups : (string * string list * bool * bool) list;
 }
 
 let command ?long_about ?alias ?(hidden = false) ?(version_flag = false)
     ?override_usage ?after_help ?(args = []) ?(positionals = []) ?(subcommands = [])
-    ?(subcommand_required = false) ?(positional_fallback = false) ~name
+    ?(subcommand_required = false) ?(positional_fallback = false)
+    ?(arg_groups = []) ~name
     ~bin_path ~about () =
   {
     name;
@@ -158,6 +185,7 @@ let command ?long_about ?alias ?(hidden = false) ?(version_flag = false)
     subcommands;
     subcommand_required;
     positional_fallback;
+    arg_groups;
   }
 
 (* ---------- parse result ---------- *)
@@ -989,11 +1017,51 @@ let parse root argv =
             && not (List.mem_assoc p.pid positional_values))
           cmd.positionals
       in
-      if missing_args <> [] || missing_pos <> [] then
+      let missing_unless =
+        List.filter
+          (fun a ->
+            a.required_unless <> []
+            && (not (is_present a.id))
+            && not (List.exists is_present a.required_unless))
+          cmd.args
+      in
+      if missing_args <> [] || missing_pos <> [] || missing_unless <> [] then
         raise_err
           (err_required cmd
-             (List.map arg_display missing_args
+             (List.map arg_display (missing_args @ missing_unless)
              @ List.map (fun p -> "<" ^ p.pvalue_name ^ ">") missing_pos));
+      (* ArgGroup validation: required groups need a member present;
+         non-multiple groups reject two distinct members.  Members may
+         be args or positionals (mcp add transport: command | url). *)
+      let display_of_id id =
+        match List.find_opt (fun a -> a.id = id) available with
+        | Some a -> arg_display a
+        | None -> (
+            match List.find_opt (fun p -> p.pid = id) cmd.positionals with
+            | Some p ->
+                "<" ^ p.pvalue_name ^ ">"
+                ^ if p.ptrailing_var_arg then "..." else ""
+            | None -> id)
+      in
+      let member_present id =
+        is_present id || List.mem_assoc id positional_values
+      in
+      List.iter
+        (fun (_name, members, required, multiple) ->
+          let present = List.filter member_present members in
+          if required && present = [] then
+            raise_err
+              (err_required cmd
+                 [ "<" ^ String.concat "|" (List.map display_of_id members) ^ ">" ]);
+          if (not multiple) && List.length present > 1 then
+            raise_err
+              (Error
+                 (Printf.sprintf
+                    "error: the argument '%s' cannot be used with '%s'%s"
+                    (display_of_id (List.nth present 1))
+                    (display_of_id (List.hd present))
+                    (error_footer cmd))))
+        cmd.arg_groups;
       if cmd.subcommand_required && cmd.subcommands <> [] then
         raise_err
           (Error

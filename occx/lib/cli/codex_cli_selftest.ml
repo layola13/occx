@@ -45,6 +45,14 @@ let expect_parsed name argv =
       failwith name
 
 let () =
+  if Array.length Sys.argv > 2 && Sys.argv.(1) = "--dump-completion" then (
+    (match Completion.shell_of_string Sys.argv.(2) with
+    | Some shell -> (
+        match Completion.generate shell Spec.root with
+        | Some script -> print_string script
+        | None -> ())
+    | None -> ());
+    exit 0);
   if Array.length Sys.argv > 1 && Sys.argv.(1) = "--dump-help" then (
     (match parse [ "--help" ] with Help t -> print_string t | _ -> ());
     print_string "\n===== exec --help (width 80) =====\n";
@@ -190,8 +198,8 @@ let () =
   (* completion generation *)
   (match Completion.generate Completion.Bash Spec.root with
   | Some script ->
-      check "bash completion" (contains script "complete -F _codex codex");
-      check "bash completion exec" (contains script "\"codex exec\"")
+      check "bash completion" (contains script "complete -F _codex -o nosort");
+      check "bash completion exec" (contains script "codex__exec")
   | None -> check "bash completion exists" false);
   (match Completion.generate Completion.Zsh Spec.root with
   | Some script -> check "zsh completion" (contains script "#compdef codex")
@@ -202,13 +210,13 @@ let () =
   (match Completion.generate Completion.Elvish Spec.root with
   | Some script ->
       check "elvish completion" (contains script "edit:completion:arg-completer[codex]");
-      check "elvish completion exec" (contains script "complex-candidate exec")
+      check "elvish completion exec" (contains script "cand exec")
   | None -> check "elvish completion exists" false);
   (match Completion.generate Completion.Powershell Spec.root with
   | Some script ->
       check "powershell completion"
-        (contains script "Register-ArgumentCompleter -CommandName 'codex'");
-      check "powershell completion exec" (contains script "'codex exec'")
+        (contains script "Register-ArgumentCompleter -Native -CommandName 'codex'");
+      check "powershell completion exec" (contains script "'codex;exec'")
   | None -> check "powershell completion exists" false);
   List.iter
     (fun shell ->

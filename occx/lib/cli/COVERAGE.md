@@ -1,4 +1,4 @@
-# T3 cli coverage (second pass, 2026-12-23)
+# T3 cli coverage (vertical depth pass, 2026-12-23)
 
 Upstream baseline 52baeae. Scope: codex-rs/cli/src, exec/src,
 arg0/src (97 .rs files: 69 non-test + 28 test files), plus the
@@ -121,35 +121,65 @@ line-by-line.
 - [x] `codex-rs/app-server/src/{startup_config,code_mode_host,plugin_mcp_launch}.rs` arg groups -> codex_cli_spec.ml
 - [x] `codex-rs/tui/src/cli.rs` TuiCli (flattened at root/resume/fork) -> codex_cli_spec.ml
 
+## Completion generator (vertical depth, 2026-12-23)
+
+codex_completion.ml re-implements the clap_complete 4 generators for
+bash/zsh/fish/elvish/powershell over the full spec tree: hidden
+commands/args included, visible aliases (subtree duplicated for
+elvish/fish/powershell, transitions/dispatch for bash/zsh), the
+synthetic `help` subcommand tree, global-arg propagation,
+long-help-first-paragraph descriptions, possible values, DirPath /
+PathBuf value hints (codex_clap value_hint + possible_value_help).
+Generated size vs oracle captures (codex-cli 0.164.0-alpha.9,
+fixtures/golden/oracle/); remaining diff is version skew (apply/
+cloud/stdio-to-uds vs git-credential/migrate-nfs-db, -c/--enable/
+--disable wording incl. the long config description repeated per
+command) plus clap internal arg ordering, registered as
+completion-* known diffs.  Spec is not rolled back (lion policy).
+
+| shell      | occx bytes | oracle bytes |
+|------------|-----------:|-------------:|
+| bash       |     232084 |       239174 |
+| zsh        |     205406 |       242593 |
+| fish       |     225185 |       194233 |
+| elvish     |     126896 |       164699 |
+| powershell |     232165 |       268495 |
+
+## Subcommand execution layer (vertical depth, 2026-12-23)
+
+Real logic in this partition, integrator wires stores/IO:
+features list formatting + config.toml [features] edit + messages
+(cli/src/main.rs), mcp add transport validation/construction +
+server-name validation (mcp_cmd.rs), login-status decision +
+safe_format_key (login.rs), git-credential request handling
+(git_credential.rs), doctor local producers terminal.env /
+state.paths / network.environment / runtime.search (doctor.rs, no
+network), clap ArgGroup (mcp add transport) + required_unless_present
+(tcp-tunnel environment_id) engine validation (codex_clap.ml).
+
 ## Remaining STUBs (registered, with upstream file)
 
-1. Byte-exact clap_complete output for all five shells
-   (cli/src/main.rs CompletionCommand); functional scripts generated
-   for bash/elvish/fish/powershell/zsh. Blocked on upstream binary
-   capture (OCCX-001).
-2. clap ArgGroup / required_unless_present / num_args=3 semantics:
-   mcp add transport group (cli/src/mcp_cmd.rs), tcp-tunnel
-   environment_id/target (tcp-tunnel/src/lib.rs), plugin-mcp-launch-*
-   num_args=3 (app-server/src/plugin_mcp_launch.rs), startup_mode
-   group (app-server/src/startup_config.rs). Flags all present;
-   group validation approximated by requires/conflicts.
-3. Effectful subcommand bodies: login OAuth (cli/src/login.rs),
-   mcp/plugin/marketplace config edits + fetch (mcp_cmd.rs,
-   plugin_cmd.rs, marketplace_cmd.rs), daemon lifecycle
+1. clap num_args=3 semantics: plugin-mcp-launch-* (app-server/src/
+   plugin_mcp_launch.rs) and startup_mode group (app-server/src/
+   startup_config.rs).  Flags present; one value per occurrence.
+2. Effectful subcommand bodies needing other tracks: login OAuth
+   (cli/src/login.rs), plugin/marketplace fetch+install
+   (plugin_cmd.rs, marketplace_cmd.rs), daemon lifecycle
    (remote_control_cmd.rs, daemon_install.rs), doctor live probes
-   (doctor.rs + doctor/*.rs), debug sandbox execution
+   (provider HTTP/WebSocket, auth, sandbox helpers, thread
+   inventory, updates), debug sandbox execution
    (debug_sandbox.rs), sandbox setup/uninstall provisioning
    (sandbox_setup.rs, sandbox_uninstall.rs), shared sandbox launcher
    process relay (shared_sandbox_launcher.rs), app-server proxy relay
    (app_server_proxy.rs), desktop app launch (app_cmd.rs,
    desktop_app/*, macOS/Windows only upstream), logs_client bin
    (cli/src/bin/logs_client.rs, standalone binary).
-4. exec turn loop against app-server client (exec/src/lib.rs
+3. exec turn loop against app-server client (exec/src/lib.rs
    run_exec_session, exec/src/remote.rs, exec/src/worktree.rs
    fork_source) and arg0 helper-main execution + environ scrub
    (arg0/src/lib.rs, arg0/src/linux_startup_env.rs): decisions and
    wording transcribed, execution is integrator wiring.
-5. exec_events raw-JSON fields: WebSearchItem.action,
+4. exec_events raw-JSON fields: WebSearchItem.action,
    McpToolCallItem arguments/result (exec/src/exec_events.rs),
    pending protocol-track typed variants.
 
