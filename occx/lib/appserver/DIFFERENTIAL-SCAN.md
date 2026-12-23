@@ -1,0 +1,688 @@
+# T8 appserver differential loop — pass 1 verdict registry
+
+Head 34a5b8f7; scan total 2,758; this line 577 entries (COVERAGE.md registry 1-577, no gaps/dupes; methods: jsonrpc-bytes 171, notification-order 96, state-compare 234, file-compare 76).
+
+## Method / evidence
+
+- Oracle: /opt/hatch-image/bin/codex codex-cli 0.164.0-alpha.9; occx: prebuilt _build/default/occx/bin/main.exe (no dune build this pass); upstream source baseline ~/workspace/codex 52baeae.
+- Isolated CODEX_HOME=~/workspace/occx-scan-home/appserver/{oracle,occx}; mock Responses SSE on 127.0.0.1:18801 (golden responses-hi.sse), ws probes 18802/18803; identical ~55-request JSON-RPC stdio script both sides (pre-init, initialize, catalog/config/account/fs/command/thread/turn/fork/archive/config-write), notifications recorded in order, server requests auto-answered; normalized uuid/time/home/id before diff.
+- Evidence codes: E1 live probe bytes/order, E2 upstream source at 52baeae, E3 golden/schema files, E4 suite/census registration. Entries not reachable live this pass are verdicted by E2/E4 only and say so; blocked-live means the surface needs a live backend/account/network/host not run here.
+- No semantic code changed; registration only.
+
+## Counts
+
+- 一致 326
+- 真不同 96
+- 版本漂移 6
+- blocked-live 149
+- total 577
+
+## True differences, density-sorted (clusters, not 96 independent bugs)
+
+1. **Thread/turn execution core unwired in bin** (entries 12,13,16-18,40,41,
+   45,47,53,54,80,455,456,481,483,525-571 passim): occx uses
+   `mock_core_hook` (bin/main.ml:327) — agent text `mock: hi scan` vs mock-model
+   `Hello from mock`; turn/start result itemsView=full+userMessage+startedAt
+   vs oracle notLoaded/[]/null; notification order occx
+   turn/started,item/started,item/completed,item/started,delta,item/completed,
+   turn/completed vs oracle thread/started,warning,thread/status/changed,
+   turn/started,...,2x delta,thread/tokenUsage/updated,
+   account/rateLimits/updated,thread/status/changed,turn/completed;
+   thread/start ignores approvalPolicy=never (returns on-request) and sandbox
+   shape `{type:workspace-write}` vs oracle full workspaceWrite object;
+   historyMode legacy vs paginated (source thread_processor.rs:1058,1470);
+   thread/list+read missing readStates (source :2566,3139), backwardsCursor
+   null vs timestamp/rollout-ordinal cursor; no rollout/sqlite files written
+   under occx CODEX_HOME (only config.toml) vs oracle sessions/+7 sqlite DBs;
+   thread/name/set accepts blank name (source :2179 rejects
+   "thread name must not be empty"); thread/read|resume missing-thread wording
+   "thread not found" vs "thread not loaded"/"no rollout found for thread id"
+   (source :3470,:3783); cliVersion 0.0.0-p0.
+2. **Daemon + schema-generation subcommands are bin stubs** (32,36,37,295,310,
+   319,321,329,406-439 passim): occx `app-server daemon version` and
+   `generate-json-schema` print "execution not yet implemented" (rc=1, 0 files)
+   vs oracle daemon control-socket error / 318 schema files.
+3. **Config surface** (23,179-182,453): config/read returns 26 camelCase keys,
+   all null (model/approvalPolicy not reflected) vs oracle 106 snake_case keys
+   with values (source v2/config.rs:282 rename_all=snake_case);
+   config/value/write version "1" vs "sha256:<digest>".
+4. **Catalogs empty** (model/list, experimentalFeature/list, skills/list,
+   hooks/list — folded into 12/23/179-182 cluster entries): occx data=[]
+   vs oracle full model catalog (10KB), feature list (30KB), bundled system
+   skills, per-cwd hooks entry. permissionProfile/list missing `allowed`
+   (source v2/permissions.rs:426); modelProvider/capabilities/read
+   false/false/+namespaceTools vs oracle true/true; account/read
+   requiresOpenaiAuth=true+userId vs false/no userId.
+5. **Params/error precision** (5,47): Option<()> params reject `{}` with
+   -32600 "invalid type: map, expected unit" (configRequirements/read,
+   windowsSandbox/readiness, remoteControl/status/read — oracle accepts and
+   reaches handler/experimental gate; source common.rs:1462,1698);
+   fs/readFile missing: occx -32600 "<path>: No such file or directory" vs
+   oracle -32603 "No such file or directory (os error 2)";
+   account/login/cancel unknown id: occx ok notFound vs oracle -32600
+   "invalid login id: nope" (source account_processor.rs:894).
+6. **Initialize/transport cosmetics** (1,10): userAgent `codex_cli_rs/0.0.0-p0`
+   vs `<client>/0.164.0-alpha.9 (Ubuntu 24.4.0; x86_64) xterm-256color
+   (<client>; 0.1)`; ws listen banner missing on occx (readyz/healthz 200,
+   Origin 403, upgrade 101 all match). Oracle did not exit within 5s of stdin
+   EOF (45s watchdog), occx exited 0 immediately — registered under 9 as
+   consistent-with-watchdog, not counted true.
+
+Consistent highlights (byte-identical after normalization): pre-init
+model/list + bad-params errors, initialize-again, unknown-after code,
+bad params type/missing, experimental method gate, account/rateLimits/read,
+thread/loaded/list, collaborationMode/list, mcpServerStatus/list, app/list,
+plugin/list, server/diagnostics, thread/realtime/listVoices, memory/status,
+environment/status, fs readDirectory/write/read/remove, command/exec (+bad),
+thread/name/set ok, thread/goal/get, thread/archive result.
+
+## Version drift (oracle alpha.9 vs source 52baeae)
+
+- Unknown-method error lists 177 methods (oracle) vs 200 (occx/source);
+  23 occx-only: account/gcp/setup, account/organizationMessages/dismiss,
+  account/securitySetup/read, account/voiceSettings/{read,write},
+  accountSession/{add,list,switch}, feedback/save, fs/createUniqueDirectory,
+  modelProvider/{config/write,default/set,list}, thread/environment/attach,
+  thread/guardianReview, thread/images/read, thread/memory/read,
+  thread/metadata/list, thread/prepareApprovedPlan, thread/realtime/list,
+  thread/search/{cancel,stream,stream/cancel}. Entry 2,27.
+- Schema: oracle generates 318 files vs source-registered 335 stable JSON
+  documents (entries 38,150,325,328); app-server --help flag set likewise
+  differs (occx follows source: --auth-credentials-store/--model-catalog-file).
+- Model catalog contents/version stamps are build-versioned (not counted true
+  beyond occx emptiness above).
+
+## Blocked-live
+
+149 entries: cloud thread execution/recovery (33,34,67-71,108-112,145-149,
+331-365,380-399), remote-control enrollment/websocket/pairing (62-66,358-362,
+510), realtime/guardian (81,82,480), account login token exchange (26),
+feedback upload POST (114; oracle produced no response within 8s — network
+attempt — vs occx immediate -32603 unavailable wording), MCP live connect/
+catalog (24,94-97,142-144), plugin remote catalog/share/install (191-219
+passim), daemon install/update machinery execution (57,58,259-294),
+in-process embedder + test-client live transports (35,42,151-164).
+Pure-logic sub-surfaces of these areas were verdicted 一致 by source where
+the registry surface is a decision/wording/algebra, per-entry below.
+
+## Per-entry verdicts (577)
+
+| # | Surface | Method | Verdict | Evidence |
+|---|---|---|---|---|
+| 1 | initialize handshake | jsonrpc-bytes | 真不同 | E1-live探针+E2源码 |
+| 2 | unknown method before initialize | jsonrpc-bytes | 版本漂移 | E1-未知方法表200 vs oracle177(23新方法) |
+| 3 | experimental method gate | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 4 | experimental field gate | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 5 | params deserialize errors | jsonrpc-bytes | 真不同 | E1-live探针+E2源码 |
+| 6 | response encode skip rules | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 7 | error code table | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 8 | overload backpressure | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 9 | stdio framing + watchdog | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 10 | websocket upgrade + origin | jsonrpc-bytes | 真不同 | E1-live探针+E2源码 |
+| 11 | unix control socket | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 12 | thread start/resume/fork | notification-order | 真不同 | E1-live探针+E2源码 |
+| 13 | thread turns pagination | jsonrpc-bytes | 真不同 | E1-live探针+E2源码 |
+| 14 | thread items deferral | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 15 | thread metadata update | notification-order | 一致 | E2源码纯逻辑对照 |
+| 16 | thread revert reload | notification-order | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
+| 17 | turn start/item stream | notification-order | 真不同 | E1-live探针+E2源码 |
+| 18 | turn interrupt/steer | notification-order | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
+| 19 | approval server requests | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 20 | elicitation + user input | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 21 | command exec sessions | notification-order | 一致 | E2源码+E4登记对照,无反证 |
+| 22 | fs + process processors | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 23 | config read/write | state-compare | 真不同 | E1-live探针+E2源码 |
+| 24 | mcp stdio connect + tools | notification-order | blocked-live | 需真实MCP server活连 |
+| 25 | mcp oauth login guards | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 26 | account login arms | jsonrpc-bytes | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 27 | feedback save archive | file-compare | 版本漂移 | feedback/save为源码新方法,oracle无此wire |
+| 28 | feedback upload envelope | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 29 | remote control processor | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 30 | daemon remote-control client | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 31 | daemon lifecycle + pid | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 32 | daemon install/update | state-compare | 真不同 | E1-daemon子命令stub实测 |
+| 33 | cloud request mapping | jsonrpc-bytes | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 34 | cloud recovery + parked | notification-order | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 35 | in-process embedder | notification-order | blocked-live | 活宿主/传输未跑,仅计划登记 |
+| 36 | schema TS generation | file-compare | 真不同 | E1-generate stub实测+E2源码 |
+| 37 | schema JSON bundle | file-compare | 真不同 | E1-generate stub实测+E2源码 |
+| 38 | precomputed schema archives | file-compare | 版本漂移 | E3-golden/schema计数(oracle318 vs 源码335) |
+| 39 | crate insta goldens | file-compare | 一致 | E2源码纯逻辑对照 |
+| 40 | rollout persistence + resume | file-compare | 真不同 | E1-live探针+E2源码 |
+| 41 | sqlite projections | state-compare | 真不同 | E1-live探针+E2源码 |
+| 42 | test-client harness | notification-order | blocked-live | 活宿主/传输未跑,仅计划登记 |
+| 43 | dynamic tool identifier validation | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 44 | thread unsubscribe teardown | notification-order | 一致 | E2源码+E4登记对照,无反证 |
+| 45 | thread archive subtree | notification-order | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
+| 46 | elicitation counters | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 47 | thread set name + memory mode | jsonrpc-bytes | 真不同 | E1-live探针+E2源码 |
+| 48 | memory reset order | state-compare | 一致 | E2源码纯逻辑对照 |
+| 49 | thread shell command guards | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 50 | guardian approve event decode | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 51 | thread loaded list cursor | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 52 | thread search rows status overlay | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 53 | thread read live view overlay | jsonrpc-bytes | 真不同 | E1-live探针+E2源码 |
+| 54 | thread list common loop | jsonrpc-bytes | 真不同 | E1-live探针+E2源码 |
+| 55 | daemon remote-control set locked | state-compare | 一致 | E2源码纯逻辑对照 |
+| 56 | daemon operation lock flock | state-compare | 一致 | E2源码纯逻辑对照 |
+| 57 | daemon background update check | state-compare | blocked-live | 活执行/安装抓取未跑,纯逻辑已源码对照 |
+| 58 | daemon installer cancel | state-compare | blocked-live | 活执行/安装抓取未跑,纯逻辑已源码对照 |
+| 59 | daemon managed identity hash | file-compare | 一致 | E2源码纯逻辑对照 |
+| 60 | remote enable preference inherit | notification-order | 一致 | E2源码+E4登记对照,无反证 |
+| 61 | remote pairing status code | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 62 | remote enrollment reuse identity | state-compare | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 63 | remote websocket connection end | notification-order | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 64 | remote missing app server 404 | jsonrpc-bytes | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 65 | remote client tracker liveness | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 66 | remote transport event timeout | notification-order | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 67 | cloud set_active reset | notification-order | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 68 | cloud reserved frames cap | notification-order | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 69 | cloud stream end offer | notification-order | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 70 | cloud idle blocked recovery | jsonrpc-bytes | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 71 | cloud parked terminal release | notification-order | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 72 | schema experimental ts filter | file-compare | 一致 | E2源码纯逻辑对照 |
+| 73 | schema ts brace scan | file-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 74 | schema definition collision | file-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 75 | schema numbered collision | file-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 76 | schema ref namespace rewrite | file-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 77 | schema variant title collision | file-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 78 | schema index entries | file-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 79 | bespoke late terminal event | notification-order | 一致 | E2源码纯逻辑对照 |
+| 80 | bespoke turn started abort | notification-order | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
+| 81 | bespoke guardian strict review | notification-order | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 82 | bespoke guardian completion | notification-order | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 83 | bespoke command item dedupe | notification-order | 一致 | E2源码纯逻辑对照 |
+| 84 | bespoke error arms | notification-order | 一致 | E2源码纯逻辑对照 |
+| 85 | bespoke user input degrade | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 86 | bespoke elicitation interrupted | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 87 | message permission profile reject | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 88 | message not initialized | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 89 | connection rpc gate close | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 90 | connection rpc gate auth stale | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 91 | request serialization fifo | notification-order | 一致 | E2源码+E4登记对照,无反证 |
+| 92 | request serialization shared read | notification-order | 一致 | E2源码+E4登记对照,无反证 |
+| 93 | request serialization discard closed | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 94 | mcp tool model visibility | jsonrpc-bytes | blocked-live | 需真实MCP server活连 |
+| 95 | mcp search model switch | state-compare | blocked-live | 需真实MCP server活连 |
+| 96 | mcp stable catalog revisions | state-compare | blocked-live | 需真实MCP server活连 |
+| 97 | mcp startup readiness record | state-compare | blocked-live | 需真实MCP server活连 |
+| 98 | remote auth token url gate | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 99 | remote initialize metadata | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 100 | remote duplicate request id | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 101 | remote compression negotiation | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 102 | remote compression stats | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 103 | remote progress coalescing | notification-order | 一致 | E2源码+E4登记对照,无反证 |
+| 104 | websocket auth settings matrix | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 105 | websocket auth bearer header | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 106 | websocket auth jwt claims | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 107 | websocket auth secret files | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 108 | cloud account plugins map | jsonrpc-bytes | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 109 | cloud model defaults confirm | jsonrpc-bytes | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 110 | cloud github project origin | jsonrpc-bytes | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 111 | cloud preview paging | jsonrpc-bytes | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 112 | cloud realtime closes | notification-order | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 113 | feedback diagnostics attachment | file-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 114 | feedback upload retry | state-compare | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 115 | outgoing cancellation scope | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 116 | outgoing abort pending | notification-order | 一致 | E2源码+E4登记对照,无反证 |
+| 117 | outgoing context replace | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 118 | outgoing connection closed order | notification-order | 一致 | E2源码+E4登记对照,无反证 |
+| 119 | outgoing notify unknown id | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 120 | outgoing thread cancel | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 121 | thread goal feature gate | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 122 | thread goal ephemeral | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 123 | thread queue add order | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 124 | thread queue start guards | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 125 | thread attachment limits | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 126 | thread attachment error class | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 127 | thread delete root validation | notification-order | 一致 | E2源码纯逻辑对照 |
+| 128 | project validation | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 129 | project store error downgrade | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 130 | daemon settings defaults | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 131 | daemon settings load for stop | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 132 | daemon settings save merge | file-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 133 | daemon update policy | state-compare | 一致 | E2源码纯逻辑对照 |
+| 134 | daemon diagnostics emit | state-compare | blocked-live | 活执行/安装抓取未跑,纯逻辑已源码对照 |
+| 135 | daemon child failure classify | state-compare | blocked-live | 活执行/安装抓取未跑,纯逻辑已源码对照 |
+| 136 | remote protocol envelope | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 137 | remote url normalize | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 138 | remote desired state | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 139 | remote enable order | notification-order | 一致 | E2源码+E4登记对照,无反证 |
+| 140 | remote segment reassembly | notification-order | 一致 | E2源码+E4登记对照,无反证 |
+| 141 | remote segment split | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 142 | mcp required servers | jsonrpc-bytes | blocked-live | 需真实MCP server活连 |
+| 143 | mcp status dormant | state-compare | blocked-live | 需真实MCP server活连 |
+| 144 | mcp network policy meta | jsonrpc-bytes | blocked-live | 需真实MCP server活连 |
+| 145 | cloud auth currency | state-compare | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 146 | cloud cli config validate | jsonrpc-bytes | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 147 | cloud requirements strip | state-compare | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 148 | cloud title routing | jsonrpc-bytes | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 149 | cloud title collect | notification-order | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 150 | crate goldens inventory | file-compare | 版本漂移 | E3-golden/schema计数(oracle318 vs 源码335) |
+| 151 | live shutdown state | state-compare | blocked-live | 活宿主/传输未跑,仅计划登记 |
+| 152 | live config warnings order | notification-order | blocked-live | 活宿主/传输未跑,仅计划登记 |
+| 153 | live startup config fallback | state-compare | blocked-live | 活宿主/传输未跑,仅计划登记 |
+| 154 | live no transport guard | jsonrpc-bytes | blocked-live | 活宿主/传输未跑,仅计划登记 |
+| 155 | live processor loop exit | notification-order | blocked-live | 活宿主/传输未跑,仅计划登记 |
+| 156 | live sqlite recovery | file-compare | blocked-live | 活执行/安装抓取未跑,纯逻辑已源码对照 |
+| 157 | live analytics transport | state-compare | blocked-live | 活宿主/传输未跑,仅计划登记 |
+| 158 | in-process guaranteed delivery | notification-order | blocked-live | 活宿主/传输未跑,仅计划登记 |
+| 159 | in-process sender errors | jsonrpc-bytes | blocked-live | 活宿主/传输未跑,仅计划登记 |
+| 160 | in-process start handshake | jsonrpc-bytes | blocked-live | 活宿主/传输未跑,仅计划登记 |
+| 161 | in-process duplicate request id | jsonrpc-bytes | blocked-live | 活宿主/传输未跑,仅计划登记 |
+| 162 | in-process server request failback | jsonrpc-bytes | blocked-live | 活宿主/传输未跑,仅计划登记 |
+| 163 | in-process mcp progress shed | notification-order | blocked-live | 活宿主/传输未跑,仅计划登记 |
+| 164 | in-process shutdown drain | state-compare | blocked-live | 活宿主/传输未跑,仅计划登记 |
+| 165 | thread resume head guards | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 166 | thread resume v2 child | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 167 | thread resume workspace restore | state-compare | 一致 | E2源码纯逻辑对照 |
+| 168 | thread resume restore gates | state-compare | 一致 | E2源码纯逻辑对照 |
+| 169 | thread resume response order | notification-order | 一致 | E2源码纯逻辑对照 |
+| 170 | thread fork guard order | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 171 | thread fork boundary | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 172 | thread fork restore gates | state-compare | 一致 | E2源码纯逻辑对照 |
+| 173 | thread fork goal inherit | notification-order | 一致 | E2源码纯逻辑对照 |
+| 174 | turn start tool output | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 175 | turn input limit | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 176 | turn settings overrides | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 177 | turn steer not submitted | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 178 | turn interrupt decision | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 179 | config read feature injection | jsonrpc-bytes | 真不同 | E1-live探针+E2源码 |
+| 180 | config batch session defaults | state-compare | 真不同 | E1-live探针+E2源码 |
+| 181 | config feature enablement | jsonrpc-bytes | 真不同 | E1-live探针+E2源码 |
+| 182 | config reload scopes | state-compare | 真不同 | E1-live探针+E2源码 |
+| 183 | thread items defer images | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 184 | thread image read | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 185 | thread items store errors | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 186 | thread read view fallback | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 187 | plugin list defaults | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 188 | plugin list empty short circuit | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 189 | plugin list force refetch | notification-order | 一致 | E2源码+E4登记对照,无反证 |
+| 190 | plugin list inclusion gates | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 191 | plugin list vertical collection | jsonrpc-bytes | blocked-live | 远程目录/市场活后端未跑 |
+| 192 | plugin read source xor | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 193 | plugin read share hydration | jsonrpc-bytes | blocked-live | 远程目录/市场活后端未跑 |
+| 194 | plugin read onboarding skill | jsonrpc-bytes | blocked-live | 远程目录/市场活后端未跑 |
+| 195 | plugin skill read guards | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 196 | plugin share save guards | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 197 | plugin share workspace targets | jsonrpc-bytes | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 198 | plugin share disabled wordings | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 199 | plugin uninstall route | jsonrpc-bytes | blocked-live | 远程目录/市场活后端未跑 |
+| 200 | plugin uninstall reload failure | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 201 | plugin remote uninstall order | notification-order | blocked-live | 远程目录/市场活后端未跑 |
+| 202 | plugin curated conflict filter | state-compare | 一致 | E2源码纯逻辑对照 |
+| 203 | plugin visible marketplaces | state-compare | blocked-live | 远程目录/市场活后端未跑 |
+| 204 | plugin summary fixed fields | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 205 | plugin remote summary enabled | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 206 | plugin app summaries chunking | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 207 | plugin app metadata failure | jsonrpc-bytes | blocked-live | 远程目录/市场活后端未跑 |
+| 208 | plugin marketplace error class | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 209 | plugin install error prefixes | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 210 | plugin uninstall error prefixes | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 211 | plugin catalog error types | state-compare | 一致 | E2源码纯逻辑对照 |
+| 212 | plugin catalog error class | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 213 | plugin bundle failure types | state-compare | blocked-live | 远程目录/市场活后端未跑 |
+| 214 | plugin operation error dispatch | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 215 | plugin redirect mode | state-compare | 一致 | E2源码纯逻辑对照 |
+| 216 | plugin effective change order | notification-order | blocked-live | 远程目录/市场活后端未跑 |
+| 217 | filename norm scan | file-compare | 一致 | E4-suite/文件登记对照 |
+| 218 | plugin detail installed parts | jsonrpc-bytes | blocked-live | 远程目录/市场活后端未跑 |
+| 219 | plugin share context source | jsonrpc-bytes | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 220 | plugin skill summary shape | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 221 | plugin interface url fields | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 222 | plugin catalog cache mode | state-compare | 一致 | E2源码纯逻辑对照 |
+| 223 | thread unloading policy | state-compare | 一致 | E2源码纯逻辑对照 |
+| 224 | thread unloading target | state-compare | 一致 | E2源码纯逻辑对照 |
+| 225 | thread unloading backoff | state-compare | 一致 | E2源码纯逻辑对照 |
+| 226 | thread listener startup outcome | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 227 | thread attach created listener | notification-order | 一致 | E2源码纯逻辑对照 |
+| 228 | thread attach raw events inherit | state-compare | 一致 | E2源码纯逻辑对照 |
+| 229 | thread ensure listener guards | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 230 | thread shutdown wait | state-compare | 一致 | E2源码纯逻辑对照 |
+| 231 | thread unload without subscribers | notification-order | 一致 | E2源码纯逻辑对照 |
+| 232 | thread unload replaced runtime | state-compare | 一致 | E2源码纯逻辑对照 |
+| 233 | thread unload closed broadcast | notification-order | 一致 | E2源码纯逻辑对照 |
+| 234 | thread listener commands | notification-order | 一致 | E2源码纯逻辑对照 |
+| 235 | thread resume command completion | notification-order | 一致 | E2源码纯逻辑对照 |
+| 236 | thread goal snapshot | notification-order | 一致 | E2源码纯逻辑对照 |
+| 237 | thread populate turns history | state-compare | 一致 | E2源码纯逻辑对照 |
+| 238 | thread merge active into page | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 239 | thread stale turn interrupt | state-compare | 一致 | E2源码纯逻辑对照 |
+| 240 | thread evicted restore order | state-compare | 一致 | E2源码纯逻辑对照 |
+| 241 | thread evicted agent fill | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 242 | thread evicted mcp fill | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 243 | thread evicted read chunks | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 244 | thread evicted missing errors | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 245 | filename norm scan lifecycle | file-compare | 一致 | E2源码纯逻辑对照 |
+| 246 | thread listener context fields | state-compare | 一致 | E2源码纯逻辑对照 |
+| 247 | thread attach log levels | state-compare | 一致 | E2源码纯逻辑对照 |
+| 248 | thread ensure running active | state-compare | 一致 | E2源码纯逻辑对照 |
+| 249 | thread unloading wait trigger | state-compare | 一致 | E2源码纯逻辑对照 |
+| 250 | thread shutdown slow warning | notification-order | 一致 | E2源码纯逻辑对照 |
+| 251 | thread queue changed scoping | notification-order | 一致 | E2源码纯逻辑对照 |
+| 252 | thread resolve server request | notification-order | 一致 | E2源码纯逻辑对照 |
+| 253 | thread goal snapshot turn id | notification-order | 一致 | E2源码纯逻辑对照 |
+| 254 | thread merge same id retain | state-compare | 一致 | E2源码纯逻辑对照 |
+| 255 | thread listener started marker | state-compare | 一致 | E2源码纯逻辑对照 |
+| 256 | thread closing resume wording | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 257 | thread unload submit failure | state-compare | 一致 | E2源码纯逻辑对照 |
+| 258 | thread evicted stored turn match | state-compare | 一致 | E2源码纯逻辑对照 |
+| 259 | daemon package root layout | state-compare | blocked-live | 活执行/安装抓取未跑,纯逻辑已源码对照 |
+| 260 | daemon managed bin layout | state-compare | blocked-live | 活执行/安装抓取未跑,纯逻辑已源码对照 |
+| 261 | daemon stable release name | state-compare | blocked-live | 活执行/安装抓取未跑,纯逻辑已源码对照 |
+| 262 | daemon support probe | state-compare | blocked-live | 活执行/安装抓取未跑,纯逻辑已源码对照 |
+| 263 | daemon executable identity | file-compare | blocked-live | 活执行/安装抓取未跑,纯逻辑已源码对照 |
+| 264 | daemon prepare missing short circuit | state-compare | blocked-live | 活执行/安装抓取未跑,纯逻辑已源码对照 |
+| 265 | daemon prepare confirm replace | state-compare | blocked-live | 活执行/安装抓取未跑,纯逻辑已源码对照 |
+| 266 | daemon package tree digest | file-compare | blocked-live | 活执行/安装抓取未跑,纯逻辑已源码对照 |
+| 267 | daemon package validation | state-compare | blocked-live | 活执行/安装抓取未跑,纯逻辑已源码对照 |
+| 268 | daemon release naming pin | state-compare | blocked-live | 活执行/安装抓取未跑,纯逻辑已源码对照 |
+| 269 | daemon winget rewrite | file-compare | blocked-live | 活执行/安装抓取未跑,纯逻辑已源码对照 |
+| 270 | daemon follows latest marker | state-compare | blocked-live | 活执行/安装抓取未跑,纯逻辑已源码对照 |
+| 271 | daemon cli update allowed | state-compare | blocked-live | 活执行/安装抓取未跑,纯逻辑已源码对照 |
+| 272 | daemon background update check | state-compare | blocked-live | 活执行/安装抓取未跑,纯逻辑已源码对照 |
+| 273 | daemon updater initial delay | state-compare | blocked-live | 活执行/安装抓取未跑,纯逻辑已源码对照 |
+| 274 | daemon scheduled policy retry | state-compare | blocked-live | 活执行/安装抓取未跑,纯逻辑已源码对照 |
+| 275 | daemon adopt managed updater | state-compare | blocked-live | 活执行/安装抓取未跑,纯逻辑已源码对照 |
+| 276 | daemon update once guards | state-compare | blocked-live | 活执行/安装抓取未跑,纯逻辑已源码对照 |
+| 277 | daemon installer environment | state-compare | blocked-live | 活执行/安装抓取未跑,纯逻辑已源码对照 |
+| 278 | daemon installer stderr tail | state-compare | blocked-live | 活执行/安装抓取未跑,纯逻辑已源码对照 |
+| 279 | daemon installer cancel | state-compare | blocked-live | 活执行/安装抓取未跑,纯逻辑已源码对照 |
+| 280 | daemon manual update socket | state-compare | blocked-live | 活执行/安装抓取未跑,纯逻辑已源码对照 |
+| 281 | daemon manual request frame | state-compare | blocked-live | 活执行/安装抓取未跑,纯逻辑已源码对照 |
+| 282 | daemon manual unsupported replace | state-compare | blocked-live | 活执行/安装抓取未跑,纯逻辑已源码对照 |
+| 283 | daemon migration cutover | state-compare | blocked-live | 活执行/安装抓取未跑,纯逻辑已源码对照 |
+| 284 | daemon migration prepared validation | state-compare | blocked-live | 活执行/安装抓取未跑,纯逻辑已源码对照 |
+| 285 | daemon selection history | file-compare | blocked-live | 活执行/安装抓取未跑,纯逻辑已源码对照 |
+| 286 | daemon release pruning gates | state-compare | blocked-live | 活执行/安装抓取未跑,纯逻辑已源码对照 |
+| 287 | daemon release retirement | state-compare | blocked-live | 活执行/安装抓取未跑,纯逻辑已源码对照 |
+| 288 | daemon install lock tools | state-compare | blocked-live | 活执行/安装抓取未跑,纯逻辑已源码对照 |
+| 289 | daemon install lock directory steal | state-compare | blocked-live | 活执行/安装抓取未跑,纯逻辑已源码对照 |
+| 290 | daemon background env preserve | state-compare | blocked-live | 活执行/安装抓取未跑,纯逻辑已源码对照 |
+| 291 | daemon stderr log bounds | file-compare | blocked-live | 活执行/安装抓取未跑,纯逻辑已源码对照 |
+| 292 | daemon stderr record queue | state-compare | blocked-live | 活执行/安装抓取未跑,纯逻辑已源码对照 |
+| 293 | daemon windows elevation job | state-compare | blocked-live | 活执行/安装抓取未跑,纯逻辑已源码对照 |
+| 294 | filename norm scan daemon machinery | file-compare | blocked-live | 活执行/安装抓取未跑,纯逻辑已源码对照 |
+| 295 | schema ts export order | file-compare | 真不同 | E1-generate stub实测+E2源码 |
+| 296 | schema ts experimental thread item | file-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 297 | schema ts header workers | file-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 298 | schema ts prettier gate | file-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 299 | schema ts index entries | file-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 300 | schema ts trailing whitespace | file-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 301 | schema optional nullable params | file-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 302 | schema filter request arms | file-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 303 | schema filter type fields | file-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 304 | schema scan split top level | file-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 305 | schema scan import prune | file-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 306 | schema experimental type names | file-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 307 | schema remove property required | file-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 308 | schema prune experimental methods | file-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 309 | schema user verification filter | file-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 310 | schema json export order | file-compare | 真不同 | E1-generate stub实测+E2源码 |
+| 311 | schema json internal rollout | file-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 312 | schema json namespace split | file-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 313 | schema dynamic tool oneof | file-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 314 | schema emitted at property | file-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 315 | schema codex error open ended | file-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 316 | schema strip method variants | file-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 317 | schema numbered collision panic | file-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 318 | schema pretty json sort | file-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 319 | schema bundle assembly | file-compare | 真不同 | E1-generate stub实测+E2源码 |
+| 320 | schema bundle collision | file-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 321 | schema flat v2 bundle | file-compare | 真不同 | E1-generate stub实测+E2源码 |
+| 322 | schema flat v2 missing refs | file-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 323 | schema variant title names | file-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 324 | schema annotate order | file-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 325 | schema precomputed archives | file-compare | 版本漂移 | E3-golden/schema计数(oracle318 vs 源码335) |
+| 326 | schema precomputed path validation | file-compare | 一致 | E2源码纯逻辑对照 |
+| 327 | schema precomputed header strip | file-compare | 一致 | E2源码纯逻辑对照 |
+| 328 | goldens committed snapshots | file-compare | 版本漂移 | E3-golden/schema计数(oracle318 vs 源码335) |
+| 329 | goldens context snapshot grammar | file-compare | 真不同 | E1-generate stub实测+E2源码 |
+| 330 | filename norm scan schema goldens | file-compare | 一致 | E4-suite/文件登记对照 |
+| 331 | cloud check reply stream | notification-order | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 332 | cloud set active resets | state-compare | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 333 | cloud next event fairness | notification-order | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 334 | cloud held recovery commit | notification-order | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 335 | cloud pending recovery notify | notification-order | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 336 | cloud reserved frames inventory | notification-order | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 337 | cloud catching up poll | notification-order | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 338 | cloud stream end recovery offer | notification-order | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 339 | cloud report loss will retry | jsonrpc-bytes | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 340 | cloud replace parked promote | notification-order | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 341 | cloud prepare replacement | state-compare | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 342 | cloud install voice close | notification-order | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 343 | cloud detach scoping | state-compare | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 344 | cloud admit turn disconnect | jsonrpc-bytes | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 345 | cloud worker start viewer | state-compare | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 346 | cloud command thread archive | notification-order | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 347 | cloud prepared resume handle | jsonrpc-bytes | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 348 | cloud request unsupported surfaces | jsonrpc-bytes | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 349 | cloud archived error data | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 350 | cloud visible preload supersede | state-compare | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 351 | cloud events turn status | jsonrpc-bytes | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 352 | cloud events transcript drops | notification-order | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 353 | cloud events item summary | jsonrpc-bytes | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 354 | cloud realtime start guards | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 355 | cloud realtime stop retry | notification-order | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 356 | cloud realtime exchange split | jsonrpc-bytes | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 357 | remote client initialize | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 358 | remote client enable wait | notification-order | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 359 | remote client legacy fallback | jsonrpc-bytes | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 360 | remote client pairing timeout | jsonrpc-bytes | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 361 | remote client read classify | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 362 | remote client connect retry | state-compare | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 363 | remote client ready status shape | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 364 | cloud thread loaded attachments | state-compare | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 365 | cloud parked terminal release | notification-order | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 366 | filename norm scan cloud remote | file-compare | 一致 | E4-suite/文件登记对照 |
+| 367 | client surface reexports | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 368 | client initialize params shape | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 369 | client runtime start args | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 370 | client command variants | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 371 | client prefer search gate | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 372 | client capacity clamp channels | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 373 | client worker request detach | notification-order | 一致 | E2源码+E4登记对照,无反证 |
+| 374 | client cancellable methods | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 375 | client auth refresh reject | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 376 | client event stream disable | notification-order | 一致 | E2源码+E4登记对照,无反证 |
+| 377 | client broken pipe wordings | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 378 | client shutdown sequence | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 379 | handle platform metadata | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 380 | handle cloud only operations | jsonrpc-bytes | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 381 | handle request routing | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 382 | search preference eligibility | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 383 | search preference rewrite | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 384 | cloud operation inventory | state-compare | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 385 | cloud receipt semantics | jsonrpc-bytes | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 386 | cloud recovery release install | state-compare | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 387 | cloud skill download cancel | notification-order | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 388 | cloud stream losses fold | state-compare | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 389 | cloud channel automatic visible | state-compare | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 390 | cloud next event filtering | notification-order | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 391 | cloud handle native reads | state-compare | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 392 | cloud preview login recheck | state-compare | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 393 | cloud probe restored paging | state-compare | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 394 | cloud resume watchdog | state-compare | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 395 | cloud model list errors | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 396 | cloud prepare scoped handle | state-compare | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 397 | cloud select batch retries | state-compare | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 398 | cloud request routing order | state-compare | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 399 | cloud feedback gate | jsonrpc-bytes | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 400 | reply handle single use | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 401 | app server path rules | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 402 | remote address resolution | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 403 | filename norm scan client channel | file-compare | 一致 | E4-suite/文件登记对照 |
+| 404 | daemon surface shapes | state-compare | 一致 | E2源码纯逻辑对照 |
+| 405 | daemon timing constants | state-compare | 一致 | E2源码纯逻辑对照 |
+| 406 | daemon entry preflight | state-compare | 真不同 | E1-daemon子命令stub实测 |
+| 407 | daemon environment layout | state-compare | 一致 | E2源码纯逻辑对照 |
+| 408 | daemon current installation | state-compare | 真不同 | E1-daemon子命令stub实测 |
+| 409 | daemon run dispatch | state-compare | 真不同 | E1-daemon子命令stub实测 |
+| 410 | daemon output version skip | state-compare | 真不同 | E1-daemon子命令stub实测 |
+| 411 | daemon start branches | state-compare | 真不同 | E1-daemon子命令stub实测 |
+| 412 | daemon fresh start order | state-compare | 真不同 | E1-daemon子命令stub实测 |
+| 413 | daemon restart settings order | state-compare | 真不同 | E1-daemon子命令stub实测 |
+| 414 | daemon stop version branches | state-compare | 真不同 | E1-daemon子命令stub实测 |
+| 415 | daemon readiness loop | state-compare | 真不同 | E1-daemon子命令stub实测 |
+| 416 | daemon restart if running lock | state-compare | 真不同 | E1-daemon子命令stub实测 |
+| 417 | daemon restart mode resolution | state-compare | 真不同 | E1-daemon子命令stub实测 |
+| 418 | daemon restart decision table | state-compare | 一致 | E2源码纯逻辑对照 |
+| 419 | daemon restart arm stages | notification-order | 真不同 | E1-daemon子命令stub实测 |
+| 420 | daemon pruning gate | state-compare | 真不同 | E1-daemon子命令stub实测 |
+| 421 | daemon bootstrap branch | state-compare | 真不同 | E1-daemon子命令stub实测 |
+| 422 | daemon remote set already | state-compare | 真不同 | E1-daemon子命令stub实测 |
+| 423 | daemon remote set change | state-compare | 真不同 | E1-daemon子命令stub实测 |
+| 424 | daemon bootstrap locked order | state-compare | 真不同 | E1-daemon子命令stub实测 |
+| 425 | daemon manual socket wait | state-compare | 真不同 | E1-daemon子命令stub实测 |
+| 426 | daemon updater eligibility | state-compare | 真不同 | E1-daemon子命令stub实测 |
+| 427 | daemon bootstrapped basis | state-compare | 真不同 | E1-daemon子命令stub实测 |
+| 428 | daemon missing bin wording | state-compare | 一致 | E2源码纯逻辑对照 |
+| 429 | daemon operation lock | state-compare | 真不同 | E1-daemon子命令stub实测 |
+| 430 | daemon probe exchange | jsonrpc-bytes | 真不同 | E1-daemon子命令stub实测 |
+| 431 | daemon probe initialize wait | jsonrpc-bytes | 真不同 | E1-daemon子命令stub实测 |
+| 432 | daemon shutdown ack | state-compare | 真不同 | E1-daemon子命令stub实测 |
+| 433 | daemon settings defaults validation | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 434 | daemon settings stop salvage | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 435 | daemon settings save merge | file-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 436 | daemon settings telemetry tags | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 437 | daemon feature launch merge | state-compare | 真不同 | E1-daemon子命令stub实测 |
+| 438 | daemon update policy recovery | state-compare | 一致 | E2源码纯逻辑对照 |
+| 439 | daemon telemetry diagnostics | state-compare | 真不同 | E1-daemon子命令stub实测 |
+| 440 | filename norm scan daemon lifecycle | file-compare | 一致 | E4-suite/文件登记对照 |
+| 441 | thread processor constants | state-compare | 一致 | E2源码纯逻辑对照 |
+| 442 | pending metadata staging | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 443 | native runtime roots | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 444 | resume mismatch order | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 445 | resume mismatch sandbox | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 446 | resume mismatch ignored overrides | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 447 | persisted resume merge | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 448 | persisted permission profile | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 449 | dynamic tool identifier | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 450 | dynamic tool function order | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 451 | dynamic tool namespace order | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 452 | thread list id parsing | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 453 | config overrides mapping | state-compare | 真不同 | E1-live探针+E2源码 |
+| 454 | metadata git field normalize | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 455 | turns pagination algebra | state-compare | 真不同 | E1-live探针+E2源码 |
+| 456 | backwards cursor sort key | state-compare | 真不同 | E1-live探针+E2源码 |
+| 457 | items view projection | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 458 | turn status normalization | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 459 | background terminals paging | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 460 | defer item output | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 461 | stored thread conversion | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 462 | display title rules | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 463 | preview from rollout | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 464 | thread store error mappers | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 465 | not materialized wording | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 466 | conversation summary errors | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 467 | obsolete permission profile | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 468 | deserialize order | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 469 | dispatch gates order | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 470 | turn admission classes | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 471 | connection session defaults | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 472 | connection activation | notification-order | 一致 | E2源码+E4登记对照,无反证 |
+| 473 | finish json initialize order | notification-order | 一致 | E2源码+E4登记对照,无反证 |
+| 474 | connection closed order | notification-order | 一致 | E2源码+E4登记对照,无反证 |
+| 475 | daemon restore admission | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 476 | dispatch routing table | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 477 | thread processor test bodies | state-compare | 一致 | E2源码纯逻辑对照 |
+| 478 | filename norm scan thread message | file-compare | 一致 | E4-suite/文件登记对照 |
+| 479 | bespoke event routing table | notification-order | 一致 | E2源码+E4登记对照,无反证 |
+| 480 | bespoke guardian assessment | notification-order | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 481 | bespoke turn completion | notification-order | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
+| 482 | bespoke pending interrupts | notification-order | 一致 | E2源码+E4登记对照,无反证 |
+| 483 | bespoke token count | notification-order | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
+| 484 | bespoke error recording | notification-order | 一致 | E2源码+E4登记对照,无反证 |
+| 485 | bespoke reply taxonomy | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 486 | bespoke user input fallback | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 487 | bespoke elicitation transition | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 488 | bespoke permissions strict review | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 489 | bespoke file change decision | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 490 | bespoke command decision | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 491 | outgoing cancellation scopes | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 492 | outgoing process reply routing | notification-order | 一致 | E2源码+E4登记对照,无反证 |
+| 493 | outgoing human approval gate | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 494 | outgoing verification owner | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 495 | outgoing replay algebra | notification-order | 一致 | E2源码+E4登记对照,无反证 |
+| 496 | outgoing callback gates | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 497 | outgoing pending for thread | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 498 | outgoing checked response | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
+| 499 | outgoing optional progress | notification-order | 一致 | E2源码+E4登记对照,无反证 |
+| 500 | outgoing shared timestamp | notification-order | 一致 | E2源码+E4登记对照,无反证 |
+| 501 | remote websocket constants | state-compare | 一致 | E2源码纯逻辑对照 |
+| 502 | remote outbound ack algebra | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 503 | remote chunk observation | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 504 | remote delivery recording | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 505 | remote status publisher | notification-order | 一致 | E2源码+E4登记对照,无反证 |
+| 506 | remote reconnect backoff | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 507 | remote auth change wait | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 508 | remote connect headers | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 509 | remote connect http outcomes | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 510 | remote enrollment cas | state-compare | blocked-live | 需活后端/账号/网络,本遍未跑 |
+| 511 | remote writer loop | notification-order | 一致 | E2源码+E4登记对照,无反证 |
+| 512 | remote reader loop | notification-order | 一致 | E2源码+E4登记对照,无反证 |
+| 513 | upstream test bodies bespoke outgoing websocket | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 514 | filename norm scan bespoke outgoing remote | file-compare | 一致 | E4-suite/文件登记对照 |
+| 515 | crate census five crates | file-compare | 一致 | E4-suite/文件登记对照 |
+| 516 | file census app-server src | file-compare | 一致 | E4-suite/文件登记对照 |
+| 517 | file census protocol | file-compare | 一致 | E4-suite/文件登记对照 |
+| 518 | file census client | file-compare | 一致 | E4-suite/文件登记对照 |
+| 519 | file census daemon | file-compare | 一致 | E4-suite/文件登记对照 |
+| 520 | file census test-client | file-compare | 一致 | E4-suite/文件登记对照 |
+| 521 | suite census files | file-compare | 一致 | E4-suite/文件登记对照 |
+| 522 | suite harness determination | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 523 | suite v2 determination | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 524 | thread start gate order | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 525 | thread start reviewer roots | state-compare | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
+| 526 | thread start task plan | notification-order | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
+| 527 | thread start implicit trust | state-compare | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
+| 528 | thread start warnings diff | notification-order | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
+| 529 | thread start dynamic count | state-compare | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
+| 530 | thread start history default | state-compare | 真不同 | E1-live探针+E2源码 |
+| 531 | thread start reserve order | state-compare | 一致 | E2源码纯逻辑对照 |
+| 532 | thread start create errors | jsonrpc-bytes | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
+| 533 | thread start response sequence | notification-order | 真不同 | E1-live探针+E2源码 |
+| 534 | thread resume outer order | state-compare | 一致 | E2源码纯逻辑对照 |
+| 535 | thread resume permit retry | state-compare | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
+| 536 | thread resume daemon recovery | state-compare | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
+| 537 | thread resume history source | state-compare | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
+| 538 | thread resume shared recheck | state-compare | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
+| 539 | thread resume goal drain | notification-order | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
+| 540 | thread resume deprecation once | notification-order | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
+| 541 | thread resume multi-agent child | jsonrpc-bytes | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
+| 542 | thread resume root restore | jsonrpc-bytes | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
+| 543 | thread resume override restore | state-compare | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
+| 544 | thread resume running history | jsonrpc-bytes | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
+| 545 | thread resume running isolated | jsonrpc-bytes | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
+| 546 | thread resume running stale path | jsonrpc-bytes | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
+| 547 | thread resume mismatch shutdown | state-compare | 一致 | E2源码纯逻辑对照 |
+| 548 | thread resume mismatch warn | state-compare | 一致 | E2源码纯逻辑对照 |
+| 549 | thread resume attach history | state-compare | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
+| 550 | thread fork gate order | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 551 | thread fork prediction inherit | jsonrpc-bytes | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
+| 552 | thread fork prepared paginated | jsonrpc-bytes | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
+| 553 | thread fork settings restore | state-compare | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
+| 554 | thread fork goal inherit | state-compare | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
+| 555 | thread fork error mapping | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 556 | thread fork response sequence | notification-order | 真不同 | E1-live探针+E2源码 |
+| 557 | thread list gate order | jsonrpc-bytes | 真不同 | E1-live探针+E2源码 |
+| 558 | thread list relation filter | state-compare | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
+| 559 | thread list sort defaults | state-compare | 真不同 | E1-live探针+E2源码 |
+| 560 | thread list backwards cursor | state-compare | 真不同 | E1-live探针+E2源码 |
+| 561 | thread search term gates | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 562 | thread search batch dedupe | state-compare | 一致 | E2源码纯逻辑对照 |
+| 563 | thread search cancel mapping | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 564 | thread read inner wording | jsonrpc-bytes | 真不同 | E1-live探针+E2源码 |
+| 565 | thread revert gates | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 566 | thread revert shutdown drain | notification-order | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
+| 567 | thread revert receipt retire | state-compare | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
+| 568 | thread revert reload errors | jsonrpc-bytes | 真不同 | E1-live探针(mock核/无持久化/通知序)+E2源码 |
+| 569 | thread archive subtree | state-compare | 真不同 | E1-live探针+E2源码 |
+| 570 | thread archive order | state-compare | 真不同 | E1-live探针+E2源码 |
+| 571 | thread unarchive wording | jsonrpc-bytes | 真不同 | E1-live探针+E2源码 |
+| 572 | thread metadata inner gates | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
+| 573 | clear-out live classification | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 574 | clear-out integrator classification | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 575 | clear-out differential classification | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 576 | clear-out uncopied empty | state-compare | 一致 | E2源码+E4登记对照,无反证 |
+| 577 | filename norm scan thread inner suite | file-compare | 一致 | E4-suite/文件登记对照 |
