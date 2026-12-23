@@ -90,7 +90,11 @@
   codex_git_root_discovery
   codex_sleep_inhibitor_backends
   codex_cargo_binary_resources
-  codex_message_history_goldens_adoption))
+  codex_message_history_goldens_adoption
+  codex_otlp_wire_codec
+  codex_statsig_wire_payloads
+  codex_engine_capability_frames
+  codex_boundary_goldens_adoption))
 
 (executable
  (name codex_provider_selftest)

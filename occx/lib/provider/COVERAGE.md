@@ -3125,3 +3125,125 @@ Verdict for every entry below: not-run.
 | 130 | Cargo bin env resolution | utils/cargo-bin/src/lib.rs | codex_cargo_binary_resources | state compare (scripted env) | assert_cmd internals external |
 | 131 | Runfile resource and repo root | utils/cargo-bin/src/lib.rs | codex_cargo_binary_resources | state compare (scripted runfiles) | runfiles crate internals external |
 | 132 | Executable fixture write and copy | utils/cargo-bin/src/executable.rs | codex_cargo_binary_resources | state compare (temp files, mode) | none known |
+
+## Twenty-sixth pass (2026-12-23, boundary wire dispatch)
+
+Census first: provider scope files are 231/231 transcribed
+and the adjacent utils/telemetry crates were swept in
+earlier rounds; the remaining semantic (not live/differential)
+surface was the four named long-tail boundaries, each
+previously verdict/encode-only. This round transcribes
+their wire halves. New modules codex_otlp_wire_codec.ml
+(1,354 lines) + codex_statsig_wire_payloads.ml (760 lines) +
+codex_engine_capability_frames.ml (873 lines) +
+codex_boundary_goldens_adoption.ml (167 lines) + dune
+registration; net +3,154 lines, all new files <= 2000
+lines, pre-existing over-cap files untouched. No
+network/login/dialogue verification and no build per hard
+instruction this round (parse-only syntax check); precision
+checks registered (10 + 8 + 7 in the bodies, 11 in
+codex_boundary_goldens_adoption, not executed). STUB
+markers 0. Reuse: Codex_analytics_events_traces protobuf
+encoders/record types executed by the OTLP decoder,
+Codex_engine_acceptance acceptance decisions executed by
+frame admission, Codex_statsig_native_boundary URLs,
+Codex_json and Codex_encoding_utilities (SHA-1, base64,
+percent-encoding) executed; copy-style, no
+ocaml_opencode_lib link; sqrequest stays the subprocess
+engine behind the frame codec. Embedded upstream constants
+copied 1:1 (proto field numbers, gRPC status table, OTLP
+signal paths, statsig URLs/intervals/wording, RFC 6455
+GUID, HTTP/2 preface/settings/error tables); the statsig
+SDK key and target-app values are caller parameters, never
+constants.
+
+- OTLP wire codec (otel otlp/provider/metrics-client +
+  external opentelemetry-proto): generic protobuf decoder
+  (varint overflow/truncation/invalid wire type/field
+  number errors, unknown-field retention and canonical
+  re-encode, zigzag, packed/unpacked repeated), typed
+  decode of AnyValue/KeyValue/Resource/Scope/LogRecord/
+  Span/NumberDataPoint and export envelopes, the
+  metrics.proto bodies not previously carried (Exemplar,
+  ExponentialHistogram + Buckets, Summary), proto3 JSON
+  mapping both ways (camelCase, int64 strings, padded
+  standard base64 bytes, oneof member names, tolerant
+  reader), gRPC length-prefixed framing, grpc-status
+  retryable table, grpc-message percent codec, partial-
+  success decode, HTTP signal paths/endpoint join,
+  retryable statuses and Retry-After parsing. Known
+  asymmetry registered: section 9 encoder omits explicit
+  Av_bool false / Av_int 0 oneof members the decoder
+  accepts.
+- Statsig wire payloads (statsig lib/evaluations/telemetry
+  + backend-client client/statsig): StatsigUser JSON shape
+  and parse, bootstrap context body in declaration order,
+  anonymous_user builder verbatim (ua- id, custom ids, five
+  custom attributes, apikey/anonymous arms), bootstrap
+  paths/timeout/statsigPayload unwrap, bootstrap payload
+  user+tier parse with production default, initialize
+  request shape (?k= query, content-type, {"user":...}
+  body), evaluations tables (feature_gates/dynamic_configs,
+  unknown members retained), sdk_reason mapping and read
+  defaults per state, gate/config exposure events with
+  dedupe and disable-all-logging flush gate, sdk_exception
+  shape, HTTP adapter (accept-encoding identity forcing,
+  content-encoding rejection, saturating body limit,
+  map_error), telemetry classify_failure and metric tag
+  tables, refresh worker scheduling (600s/60s/10s/2s,
+  generation wake predicate, waiting_auth publish/metric
+  suppression, identity plan and exact error wording).
+- Engine capability frames (sqrequest four capabilities):
+  NDJSON capability frame envelope encode/decode with
+  unknown-key retention, per-frame capability extraction
+  and admission composed from the acceptance layer
+  (admitted / parent-enforced list / refused wording),
+  timeout deadline wheel (arm/disarm/order, host cancel vs
+  one-shot kill expiry, cancel and synthesized timeout
+  error lines), ws accept-head validation (Sec-WebSocket-
+  Accept SHA-1/base64, status-first order, cookie storage
+  on accepted and rejected heads, affinity only on
+  accepted), client identity presentation plan and PEM
+  chain splitting with mismatch errors, h2 ALPN selection/
+  negotiation, connection preface, frame header codec,
+  SETTINGS encode/decode/ACK validation, PING and GOAWAY
+  codecs, error-code names, response/error frame
+  classification (is_timeout/is_policy), capability
+  session composition (probe once per generation, restart
+  reset).
+- Crate goldens registry extension measured at 52baeae:
+  otel, statsig, realtime-webrtc, voice-host, cloud-client,
+  cloud-config (159 .rs, 38,475 lines, 0 .snap); differing
+  goldens never auto-accepted.
+
+Remaining long tail: integrator adoption of the root plans
+in bin/main (checklists supplied; root files integrator-
+owned), sqrequest engine process speaking the four
+capabilities behind the frame codec (live/differential,
+not semantic), OTLP/cloud protobuf byte-exact differential
+vs the external SDKs (not-run registry below), statsig SDK
+server-side/SDK-internal gate evaluation hashing (external
+crate; evaluated tables transcribed), native media/platform
+stacks in their helpers/OSes, live registration and all
+online behaviour unverified per hard instruction. Semantic
+transcription in provider scope is otherwise cleared: no
+STUB markers, no untranscribed in-scope files.
+
+### Differential scan registry additions, boundary wire (register only)
+
+Verdict for every entry below: not-run.
+
+| # | Surface | Upstream source | occx module | Method | Known deviation |
+|---|---|---|---|---|---|
+| 133 | OTLP protobuf decode round trip | otel/src/otlp.rs, opentelemetry-proto | codex_otlp_wire_codec | golden diff (fixed payloads) | explicit false/0 oneof encode asymmetry |
+| 134 | OTLP proto3 JSON mapping | otel/src/provider.rs, metrics/client.rs | codex_otlp_wire_codec | golden diff (fixed records) | enum numeric spelling |
+| 135 | OTLP gRPC framing and partial success | otel/src/otlp.rs, collector protos | codex_otlp_wire_codec | state compare (scripted frames) | gzip flag carried, not decoded |
+| 136 | Statsig initialize request shape | statsig/src/evaluations.rs, http_client_tests.rs | codex_statsig_wire_payloads | request bytes (mock endpoint) | SDK metadata members external |
+| 137 | Statsig bootstrap unwrap and tier | backend-client/src/client/statsig.rs | codex_statsig_wire_payloads | request bytes (mock endpoint) | none known |
+| 138 | Statsig exposure batching | statsig/src/evaluations.rs | codex_statsig_wire_payloads | request bytes (mock endpoint) | SDK flush timing external |
+| 139 | Statsig HTTP adapter limits | statsig/src/lib.rs | codex_statsig_wire_payloads | state compare (scripted chunks) | none known |
+| 140 | Engine capability frame admission | sqrequest frame contract, engine acceptance | codex_engine_capability_frames | golden diff (frame lines) | engine process absent |
+| 141 | Timeout deadline wheel expiry | timeout knob contract | codex_engine_capability_frames | state compare (fixed clock) | monotonic clock injected |
+| 142 | WebSocket accept-head validation | websocket-client dialer head handling | codex_engine_capability_frames | golden diff (fixed heads) | none known |
+| 143 | Client identity presentation | client identity contract | codex_engine_capability_frames | state compare (scripted handshake) | TLS stack in engine |
+| 144 | HTTP/2 settings ping goaway codec | http2 frame surface | codex_engine_capability_frames | golden diff (frame bytes) | HPACK in root wiring |
