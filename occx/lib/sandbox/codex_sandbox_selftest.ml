@@ -1303,6 +1303,14 @@ let () =
      && Codex_crate_goldens_tail.differential_extension_count = 40
      && Codex_crate_goldens_tail.differential_extension_ids_unique
      && Codex_crate_goldens_tail.differential_extension_nonempty);
+  check "round19 embedded assets"
+    (Codex_embedded_assets.round19_assets_hold
+     && Codex_embedded_assets.embedded_asset_count = 6
+     && Codex_embedded_assets.asset_bodies_match_registry);
+  check "round19 testfn registry + scan 120-159"
+    (Codex_testfn_registry.round19_registry_hold
+     && Codex_testfn_registry.differential_round19_count = 40
+     && Codex_testfn_registry.unmentioned_test_fn_count > 0);
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

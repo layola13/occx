@@ -1867,3 +1867,114 @@ differential_surfaces_extension. Registration only.
 | 117 | crate goldens linux suite recheck | linux-sandbox/tests | codex_crate_goldens_live |
 | 118 | crate goldens windows suite recheck | windows-sandbox-rs/src | codex_differential_goldens |
 | 119 | tree-sitter grammar version pins | shell-command/Cargo.toml | codex_windows_shell_tail |
+
+## Round 19 (2026-12-23, transcription only, 12h hard rule)
+No network/login/dialogue testing, no debugging, no platform
+real-run (seatbelt/windows/MXC P2 semantics only, OCCX-057/058),
+no differential check executed (registry extension below is
+registration only), no build this round per instruction;
+selftest checks appended, not run. Net +2,959 lines .ml in
+this directory (2 new modules 1,982 + 969, selftest checks 8);
+STUB mentions in sandbox .ml remain 0. Only occx/lib/sandbox/
+touched; bin/main not edited, no git commit/push.
+
+- codex_embedded_assets.ml (new): every non-Rust sandbox asset
+  not named by earlier rounds, copied 1:1 verbatim and
+  byte-length pinned -- powershell_parser.ps1 (281 lines,
+  include_str! oracle script; round 18 pinned the contract),
+  removal.ps1 (191, include_str! SYSTEM removal script; round
+  16 pinned the gate table), codex-windows-sandbox-setup.
+  manifest (10, asInvoker/uiAccess=false) + windows-sandbox-rs
+  build.rs embed arms (rerun line, non-Windows early return,
+  msvc/gnu-llvm link args, wildcard silence, helper-only
+  scope), execpolicy/examples/example.codexpolicy (78),
+  credential_file_probe.py (89, rotation fixture),
+  sandbox_smoketests.py (936, manual Windows suite) + its 58
+  case-name registry + runner semantics (CLI resolution order,
+  20s timeout, USERPROFILE roots, RO TEMP probe adaptation);
+  documented contracts from linux-sandbox/README.md (helper
+  shape, transparent TCP/DNS/relay/PID-mode, bwrap selection,
+  WSL, landlock rejection, mount layering, glob scan,
+  deny_read, proc/inherit-pid), mxc-sandbox/README.md (route,
+  availability, precedence, volume-root identity, selection/
+  rollout, exit-code taxonomy, reserved env, limits) and
+  execpolicy/README.md (shapes, host-executable fallback, CLI,
+  response, canonical matching) as 62 (topic, contract) pairs.
+- codex_testfn_registry.ml (new): all 639 functions in 91
+  upstream sandbox test files (linux-sandbox, sandboxing,
+  windows-sandbox-rs, windows-sandbox-service, execpolicy,
+  shell-command, arg0, bwrap, mxc-sandbox) whose names no
+  earlier sandbox module mentions, registered (file, name,
+  class) for the post-hard-rule differential loop;
+  shell_snapshot_tests.rs excluded (tools track),
+  network-proxy tests excluded (OCCX-054/067 track);
+  managed_tcp_test_bwrap.bzl fixture pin (Ubuntu 24.04 bwrap
+  0.9.0-1ubuntu0.3 deb URL + sha256 copied 1:1, usr/bin/bwrap
+  export); differential scan extension entries 120-159
+  (40 surfaces, table below; executable copy in
+  differential_surfaces_round19).
+- codex_sandbox_selftest.ml: pure round-19 checks appended
+  (not run this round).
+- dune: codex_embedded_assets + codex_testfn_registry added
+  to codex_sandbox modules.
+
+Remaining registered wiring (not sandbox transcription):
+executing the differential registry (1-159) post-hard-rule
+(bwrap/seccomp/managed-proxy/daemon probes on Linux; seatbelt
+OCCX-057 and windows/MXC OCCX-058 on platform), bin/main
+section-1 + `codex sandbox` CLI wiring (integrator),
+tree-sitter C grammar compile + parser.c table extraction
+execution (tools track owns grammar modules + shell_snapshot),
+golden byte-verify on platform, network-proxy
+credential-broker/MITM executor bodies (network-proxy track,
+OCCX-054/067).
+
+## Differential-loop scan registry extension (round 19)
+Entries 120-159 extend the round-17 registry (1-79) and
+round-18 extension (80-119). Methods and deviation rules as
+in the round-17 registry; executable copy:
+codex_testfn_registry.differential_surfaces_round19.
+Registration only.
+
+| # | surface | upstream | occx module |
+|---|---|---|---|
+| 120 | powershell parser script bytes | shell-command/src/command_safety/powershell_parser.ps1 | codex_embedded_assets |
+| 121 | removal script bytes | windows-sandbox-service/src/registered_runtime/removal.ps1 | codex_embedded_assets |
+| 122 | setup manifest + build.rs embed arms | windows-sandbox-rs/build.rs | codex_embedded_assets |
+| 123 | example codexpolicy load + match examples | execpolicy/examples/example.codexpolicy | codex_embedded_assets |
+| 124 | credential file probe fixture rotation | linux-sandbox/tests/suite/credential_file_probe.py | codex_embedded_assets |
+| 125 | windows smoketests RO/WS write cases | windows-sandbox-rs/sandbox_smoketests.py | codex_embedded_assets |
+| 126 | windows smoketests junction/symlink/ADS cases | windows-sandbox-rs/sandbox_smoketests.py | codex_embedded_assets |
+| 127 | windows smoketests loopback proxy fixtures | windows-sandbox-rs/sandbox_smoketests.py | codex_embedded_assets |
+| 128 | linux README transparent-tcp contract | linux-sandbox/README.md | codex_embedded_assets |
+| 129 | linux README bwrap selection + WSL contract | linux-sandbox/README.md | codex_embedded_assets |
+| 130 | linux README mount layering + glob contract | linux-sandbox/README.md | codex_embedded_assets |
+| 131 | linux README proc + inherit-pid contract | linux-sandbox/README.md | codex_embedded_assets |
+| 132 | mxc README selection + rollout contract | mxc-sandbox/README.md | codex_embedded_assets |
+| 133 | mxc README exit-code taxonomy | mxc-sandbox/README.md | codex_embedded_assets |
+| 134 | mxc README volume-root + identity contract | mxc-sandbox/README.md | codex_embedded_assets |
+| 135 | mxc README limits contract | mxc-sandbox/README.md | codex_embedded_assets |
+| 136 | execpolicy README shapes + host-executable contract | execpolicy/README.md | codex_embedded_assets |
+| 137 | execpolicy README CLI + response contract | execpolicy/README.md | codex_embedded_assets |
+| 138 | test-fn registry linux unit suites | linux-sandbox/src/*_tests.rs | codex_testfn_registry |
+| 139 | test-fn registry linux suite sandbox.rs | linux-sandbox/tests/suite/sandbox.rs | codex_testfn_registry |
+| 140 | test-fn registry sandboxing manager/policy | sandboxing/src/{manager,policy_transforms}_tests.rs | codex_testfn_registry |
+| 141 | test-fn registry seatbelt suites | sandboxing/src/seatbelt*_tests.rs | codex_testfn_registry |
+| 142 | test-fn registry windows unit suites | windows-sandbox-rs/src/**/*_tests.rs | codex_testfn_registry |
+| 143 | test-fn registry windows service suites | windows-sandbox-service/src/**/*_tests.rs | codex_testfn_registry |
+| 144 | test-fn registry mxc policy/transport | mxc-sandbox/src/{policy,transport}_tests.rs | codex_testfn_registry |
+| 145 | test-fn registry execpolicy/shell remainder | execpolicy/tests/basic.rs | codex_testfn_registry |
+| 146 | managed tcp bwrap bazel fixture pin | linux-sandbox/managed_tcp_test_bwrap.bzl | codex_testfn_registry |
+| 147 | bwrap suite signal forwarder + pid namespace | linux-sandbox/tests/suite/sandbox.rs | codex_testfn_registry |
+| 148 | seatbelt args unix-socket matrix | sandboxing/src/seatbelt_tests.rs | codex_testfn_registry |
+| 149 | windows runtime ownership suite | windows-sandbox-rs/src/runtime_ownership_tests.rs | codex_testfn_registry |
+| 150 | windows no-reparse-dir suite | windows-sandbox-rs/src/no_reparse_dir_tests.rs | codex_testfn_registry |
+| 151 | service ipc + machine policy suites | windows-sandbox-service/src/{ipc,machine_policy}_tests.rs | codex_testfn_registry |
+| 152 | linux run-main unit suite | linux-sandbox/src/linux_run_main_tests.rs | codex_testfn_registry |
+| 153 | bwrap unit suite mount masking | linux-sandbox/src/bwrap_tests.rs | codex_testfn_registry |
+| 154 | daemon mounts + fd mount suites | linux-sandbox/src/{daemon_mounts,fd_mount}_tests.rs | codex_testfn_registry |
+| 155 | violation + terminal queries suites | sandboxing/src/{violation,terminal_queries}_tests.rs | codex_testfn_registry |
+| 156 | windows token/desktop/acl suites | windows-sandbox-rs/src/{token,desktop,acl}_tests.rs | codex_testfn_registry |
+| 157 | helper manifest + support harness | windows-sandbox-rs/tests/helper_manifest.rs | codex_testfn_registry |
+| 158 | asset byte-length registry self-check | occx/lib/sandbox/codex_embedded_assets.ml | codex_embedded_assets |
+| 159 | scan registry 120-159 uniqueness | occx/lib/sandbox/codex_testfn_registry.ml | codex_testfn_registry |

@@ -20,7 +20,8 @@
   codex_crate_goldens_live codex_live_backend_service
   codex_live_service_lifecycle
   codex_differential_goldens codex_windows_shell_tail
-  codex_crate_goldens_tail)
+  codex_crate_goldens_tail codex_embedded_assets
+  codex_testfn_registry)
  (libraries unix)
  (foreign_stubs
   (language c)
