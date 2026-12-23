@@ -8,7 +8,7 @@
      An unrecognised first word is the interactive PROMPT, matching
      upstream (positional fallback), not an unknown-subcommand error.
    - `completion [shell]` generates bash/zsh/fish scripts from the
-     spec tables (elvish/powershell still STUB in the generator).
+     spec tables (all five shells generated).
    - Every other parsed command resolves CODEX_HOME (fatal on a bad
      path, upstream wording) and loads the layered config
      (packaged defaults -> system -> user -> profile-v2 -> project
