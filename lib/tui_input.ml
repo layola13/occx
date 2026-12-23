@@ -477,6 +477,43 @@ let selected_text state =
   | None -> ""
   | Some (a, b) -> String.sub state.text a (b - a)
 
+(* prompt/part.ts expandTrackedPastedText: ranges expand right
+   to left (descending start, stable for equal starts) over the
+   result, but each slice index is promptOffsetIndex(text,
+   offset) -- the last grapheme boundary at most the offset in
+   the ORIGINAL text, so a stale range a history entry carried
+   past the text clamps to its end (the part appends), a
+   negative one to 0, an inverted one duplicates the span
+   between its ends, and an offset inside a grapheme snaps to
+   the boundary before it.  JS slice then clamps an index past
+   the (possibly shrunk) result to its length. *)
+let expand_tracked text ranges =
+  let boundaries =
+    let _, acc =
+      List.fold_left
+        (fun (at, acc) grapheme ->
+          let next = at + String.length grapheme in
+          (next, next :: acc))
+        (0, [ 0 ]) (Tui_util.graphemes text)
+    in
+    List.rev acc
+  in
+  let offset_index offset =
+    List.fold_left
+      (fun best boundary -> if boundary <= offset then boundary else best)
+      0 boundaries
+  in
+  ranges
+  |> List.stable_sort (fun (a, _, _) (b, _, _) -> compare b a)
+  |> List.fold_left
+       (fun result (start, stop, part) ->
+         let a = offset_index start and b = offset_index stop in
+         let len = String.length result in
+         String.sub result 0 (min a len)
+         ^ part
+         ^ String.sub result (min b len) (len - min b len))
+       text
+
 (* component/prompt/index.tsx getClipboardText: a selection inside
    the composer expands only the pasted chips fully inside its
    range, at their tracked offsets (prompt/part.ts
@@ -489,19 +526,14 @@ let selected_text_expanded state =
   | None -> ""
   | Some (a, b) ->
       let parts =
-        List.filter
-          (fun (p : pasted) -> p.start >= a && p.stop <= b)
+        List.filter_map
+          (fun (p : pasted) ->
+            if p.start >= a && p.stop <= b then
+              Some (p.start - a, p.stop - a, p.text)
+            else None)
           state.pasted
-        |> List.sort (fun (x : pasted) y -> compare y.start x.start)
       in
-      List.fold_left
-        (fun text (p : pasted) ->
-          String.sub text 0 (p.start - a)
-          ^ p.text
-          ^ String.sub text (p.stop - a)
-              (String.length text - (p.stop - a)))
-        (String.sub state.text a (b - a))
-        parts
+      expand_tracked (String.sub state.text a (b - a)) parts
 
 let snapshot_of state =
   {
@@ -1085,16 +1117,8 @@ let insert_pasted_chip state ~text ~label =
 
 (* expandTrackedPastedText: submission/editor text with chips expanded. *)
 let expanded_text state =
-  let ranges =
-    List.sort (fun (a : pasted) (b : pasted) -> compare b.start a.start) state.pasted
-  in
-  List.fold_left
-    (fun text (p : pasted) ->
-      if p.stop <= String.length text && p.start >= 0 then
-        String.sub text 0 p.start ^ p.text
-        ^ String.sub text p.stop (String.length text - p.stop)
-      else text)
-    state.text ranges
+  expand_tracked state.text
+    (List.map (fun (p : pasted) -> (p.start, p.stop, p.text)) state.pasted)
 
 (* --- autocomplete triggers (prompt/display.ts) --- *)
 
