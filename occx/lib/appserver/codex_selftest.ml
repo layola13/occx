@@ -943,5 +943,24 @@ for line in sys.stdin:
       ignore (Unix.waitpid [] pid);
       (try Sys.remove control_socket with _ -> ()));
 
+  (* differential fix round 3: catalog registries + daemon
+     prepare wording *)
+  check "features registry = 265"
+    (List.length Codex_appserver.Codex_appserver_catalog_registry.features = 265);
+  check "bundled model catalog = 15"
+    (List.length
+       Codex_appserver.Codex_appserver_catalog_registry.bundled_model_catalog
+     = 15);
+  check "daemon start no local package wording"
+    (let outcome =
+       Daemon_driver.run_command ~codex_home:test_home
+         ~cli_version:"0.0.0-p0" Daemon_driver.Start
+     in
+     outcome.exit_code = 1
+     && outcome.stderr
+        = "Error: this CLI has no complete local package; \
+           install a packaged Codex CLI or use the standalone \
+           installer\n");
+
   Printf.printf "%d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1

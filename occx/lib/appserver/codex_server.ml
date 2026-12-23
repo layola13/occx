@@ -235,18 +235,29 @@ let terminal_token () =
       | _ -> "unknown")
 
 let codex_user_agent session (parsed : P.initialize_params) =
-  if session.config.user_agent <> default_config.user_agent then
-    session.config.user_agent
-  else
-    let os_name =
+  (* initialize_processor sets the default originator from
+     clientInfo.name (unless CODEX_INTERNAL_ORIGINATOR_OVERRIDE
+     is set, then set_default_originator is a no-op) and the
+     "{name}; {version}" suffix, then get_codex_user_agent()
+     builds "{originator}/{cli_version} ({os} {ver}; {arch})
+     {term} ({name}; {version})".  A prebuilt
+     config.user_agent from the integrator carries the
+     codex_cli_rs originator and no suffix, so it is never
+     echoed verbatim here. *)
+  let originator =
+    match Sys.getenv_opt "CODEX_INTERNAL_ORIGINATOR_OVERRIDE" with
+    | Some value when value <> "" -> value
+    | _ -> parsed.P.client_info.P.name
+  in
+  let os_name =
       Option.value (os_release_field "NAME") ~default:"Linux"
     in
     let os_version =
       normalize_os_version
         (Option.value (os_release_field "VERSION_ID") ~default:"0")
     in
-    Printf.sprintf "%s/%s (%s %s; %s) %s (%s; %s)"
-      parsed.P.client_info.P.name session.config.cli_version os_name
+    Printf.sprintf "%s/%s (%s %s; %s) %s (%s; %s)" originator
+      session.config.cli_version os_name
       os_version (machine_arch ()) (terminal_token ())
       parsed.P.client_info.P.name parsed.P.client_info.P.version
 
@@ -899,12 +910,21 @@ let handle_model_list session id params =
      transcribed from catalog_processor list_models: cursor is
      a decimal start offset, limit defaults to total (min 1),
      includeHidden filters hidden models. *)
+  (* Bundled catalog fallback (models-manager/models.json via
+     codex_appserver_catalog_registry) when the integrator
+     supplied none: upstream list_models serves the bundled
+     snapshot, never an empty catalog. *)
+  let catalog =
+    if session.config.model_catalog = [] then
+      Codex_appserver_catalog_registry.bundled_model_catalog
+    else session.config.model_catalog
+  in
   let models =
-    if p.P.include_hidden = Some true then session.config.model_catalog
+    if p.P.include_hidden = Some true then catalog
     else
       List.filter
         (fun model -> J.bool_field "hidden" model <> Some true)
-        session.config.model_catalog
+        catalog
   in
   let total = List.length models in
   if total = 0 then

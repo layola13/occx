@@ -805,6 +805,226 @@ let rollout_path_for ~codex_home thread =
       (rollout_path ~codex_home ~archived:thread.archived
          ~thread_id:thread.id thread.created_at)
 
+
+(* ---------- SQLite projection (state_5 / thread_history_1) ----------
+
+   Upstream thread-store projects every materialized thread into
+   state_5.sqlite [threads] and finished turns/items into
+   thread_history_1.sqlite [thread_turns]/[thread_items]
+   (state/src/runtime + thread-store projection).  The DB files
+   and migrations are created by the state runtime at startup;
+   here we only upsert rows when the DB already exists (never
+   create a schema-less file).  Execution shape mirrors ococ
+   lib/sqlite_store.ml: sqlite3 CLI child, SQL on stdin,
+   failures ignored (projection is rebuildable from rollout).
+   Column set is the intersection of the oracle alpha.9 schema
+   and the source schema (source-new columns keep defaults). *)
+
+let sql_quote value =
+  "'" ^ String.concat "''" (String.split_on_char '\'' value) ^ "'"
+
+let sql_opt_string = function
+  | Some value -> sql_quote value
+  | None -> "NULL"
+
+let sql_opt_int = function
+  | Some value -> string_of_int value
+  | None -> "NULL"
+
+let run_sqlite_projection db_path sql =
+  if Sys.file_exists db_path then
+    try
+      let ic, oc, ec =
+        Unix.open_process_args_full "sqlite3"
+          [| "sqlite3"; "-batch"; db_path |]
+          (Unix.environment ())
+      in
+      output_string oc sql;
+      close_out oc;
+      (try
+         while true do
+           ignore (input_line ic)
+         done
+       with End_of_file -> ());
+      (try
+         while true do
+           ignore (input_line ec)
+         done
+       with End_of_file -> ());
+      ignore (Unix.close_process_full (ic, oc, ec))
+    with Unix.Unix_error _ | Sys_error _ -> ()
+
+let first_user_text thread =
+  let text_of_item item =
+    if J.string_field "type" item = Some "userMessage" then
+      match J.find "content" item with
+      | Some (J.Array parts) ->
+          List.find_map
+            (fun part ->
+              if J.string_field "type" part = Some "text" then
+                J.string_field "text" part
+              else None)
+            parts
+      | _ -> None
+    else None
+  in
+  List.find_map
+    (fun (turn : turn) -> List.find_map text_of_item turn.items)
+    thread.turns
+
+let approval_mode_of thread =
+  match thread.approval_policy with
+  | J.String mode -> mode
+  | J.Object _ as policy ->
+      Option.value (J.string_field "type" policy) ~default:"on-request"
+  | _ -> "on-request"
+
+let project_thread_sql ~cli_version thread =
+  let first_user = Option.value (first_user_text thread) ~default:"" in
+  let preview =
+    if thread.preview <> "" then thread.preview else first_user
+  in
+  let title = preview in
+  let now = now_seconds () in
+  Printf.sprintf
+    "INSERT INTO threads (id, rollout_path, created_at, updated_at, \
+     source, model_provider, cwd, title, sandbox_policy, \
+     approval_mode, tokens_used, has_user_event, archived, \
+     archived_at, cli_version, first_user_message, memory_mode, \
+     model, preview, recency_at, recency_at_ms, history_mode, \
+     name, originator) VALUES (%s, %s, %d, %d, 'vscode', %s, %s, \
+     %s, %s, %s, 0, 0, %d, %s, %s, %s, %s, %s, %s, %d, %d, %s, \
+     %s, %s) ON CONFLICT(id) DO UPDATE SET rollout_path = \
+     excluded.rollout_path, updated_at = excluded.updated_at, \
+     title = excluded.title, sandbox_policy = \
+     excluded.sandbox_policy, approval_mode = \
+     excluded.approval_mode, archived = excluded.archived, \
+     archived_at = excluded.archived_at, cli_version = \
+     excluded.cli_version, first_user_message = \
+     excluded.first_user_message, memory_mode = \
+     excluded.memory_mode, model = excluded.model, preview = \
+     excluded.preview, recency_at = excluded.recency_at, \
+     recency_at_ms = excluded.recency_at_ms, history_mode = \
+     excluded.history_mode, name = excluded.name, originator = \
+     excluded.originator;\n"
+    (sql_quote thread.id)
+    (sql_quote (Option.value thread.rollout_path ~default:""))
+    thread.created_at thread.updated_at
+    (sql_quote thread.model_provider) (sql_quote thread.cwd)
+    (sql_quote title)
+    (sql_quote (J.to_string thread.sandbox_policy))
+    (sql_quote (approval_mode_of thread))
+    (if thread.archived then 1 else 0)
+    (if thread.archived then string_of_int now else "NULL")
+    (sql_quote cli_version) (sql_quote first_user)
+    (sql_quote thread.memory_mode) (sql_opt_string thread.model)
+    (sql_quote preview) thread.recency_at
+    (thread.recency_at * 1000)
+    (sql_quote thread.history_mode) (sql_opt_string thread.name)
+    (sql_opt_string thread.originator)
+
+let project_history_sql thread =
+  let buf = Buffer.create 1024 in
+  List.iter
+    (fun (turn : turn) ->
+      if turn.status <> In_progress then begin
+        let item_id item = J.string_field "id" item in
+        let first_user_item_id =
+          List.find_map
+            (fun item ->
+              if J.string_field "type" item = Some "userMessage" then
+                item_id item
+              else None)
+            turn.items
+        in
+        let final_agent_item_id =
+          List.fold_left
+            (fun acc item ->
+              if J.string_field "type" item = Some "agentMessage" then
+                item_id item
+              else acc)
+            None turn.items
+        in
+        Buffer.add_string buf
+          (Printf.sprintf
+             "INSERT INTO thread_turns (thread_id, turn_id, \
+              rollout_ordinal, status, error_json, started_at, \
+              completed_at, duration_ms, first_user_item_id, \
+              final_agent_item_id, root_turn_id) VALUES (%s, %s, \
+              %d, %s, %s, %s, %s, %s, %s, %s, %s) ON \
+              CONFLICT(thread_id, turn_id) DO UPDATE SET \
+              rollout_ordinal = excluded.rollout_ordinal, status = \
+              excluded.status, error_json = excluded.error_json, \
+              started_at = excluded.started_at, completed_at = \
+              excluded.completed_at, duration_ms = \
+              excluded.duration_ms, first_user_item_id = \
+              excluded.first_user_item_id, final_agent_item_id = \
+              excluded.final_agent_item_id, root_turn_id = \
+              excluded.root_turn_id;\n"
+             (sql_quote thread.id) (sql_quote turn.id) turn.ordinal
+             (sql_quote (turn_status_string turn.status))
+             (sql_opt_string (Option.map J.to_string turn.error))
+             (sql_opt_int turn.started_at)
+             (sql_opt_int turn.completed_at)
+             (sql_opt_int turn.duration_ms)
+             (sql_opt_string first_user_item_id)
+             (sql_opt_string final_agent_item_id)
+             (sql_opt_string
+                (match turn.root_turn_id with
+                 | Some _ as root -> root
+                 | None -> Some turn.id)));
+        List.iteri
+          (fun index item ->
+            match item_id item with
+            | None -> ()
+            | Some id ->
+                let item_json =
+                  match item with
+                  | J.Object fields ->
+                      J.Object
+                        (List.filter
+                           (fun (key, _) ->
+                             key <> "moderation"
+                             && key <> "fileEnvironment")
+                           fields)
+                  | other -> other
+                in
+                let ordinal = turn.ordinal + 1 + index in
+                let ms = int_of_float turn.started_ms in
+                Buffer.add_string buf
+                  (Printf.sprintf
+                     "INSERT INTO thread_items (thread_id, turn_id, \
+                      item_id, rollout_ordinal, created_at_ms, \
+                      item_json, item_type, updated_at_ordinal, \
+                      started_at_ms, completed_at_ms) VALUES (%s, \
+                      %s, %s, %d, %d, %s, %s, %d, %d, %d) ON \
+                      CONFLICT(thread_id, turn_id, item_id) DO UPDATE SET \
+                      rollout_ordinal = excluded.rollout_ordinal, \
+                      item_json = excluded.item_json, item_type = \
+                      excluded.item_type, updated_at_ordinal = \
+                      excluded.updated_at_ordinal;\n"
+                     (sql_quote thread.id) (sql_quote turn.id)
+                     (sql_quote id) ordinal ms
+                     (sql_quote (J.to_string item_json))
+                     (sql_quote
+                        (Option.value (J.string_field "type" item)
+                           ~default:""))
+                     ordinal ms ms))
+          turn.items
+      end)
+    thread.turns;
+  Buffer.contents buf
+
+let project_thread_to_sqlite ~codex_home ~cli_version thread =
+  if not thread.ephemeral then begin
+    run_sqlite_projection
+      (Filename.concat codex_home "state_5.sqlite")
+      ("BEGIN;\n" ^ project_thread_sql ~cli_version thread ^ "COMMIT;\n");
+    run_sqlite_projection
+      (Filename.concat codex_home "thread_history_1.sqlite")
+      ("BEGIN;\n" ^ project_history_sql thread ^ "COMMIT;\n")
+  end
+
 (* Persist finished turns incrementally: session_meta first
    (ordinal 0), then per turn turn_started (its HistoryCursor
    ordinal) + response_item lines + terminal event_msg.
@@ -884,11 +1104,24 @@ let persist_thread ~codex_home ~cli_version ~originator thread =
           end
     in
     persist_from 0 thread.turns;
+    project_thread_to_sqlite ~codex_home ~cli_version thread;
     Some path
 
 (* Archive/unarchive move the rollout between sessions/ and
    archived_sessions/ (thread_processor archive subtree). *)
 let move_rollout ~codex_home thread ~archived =
+  let project_moved () =
+    if not thread.ephemeral then
+      run_sqlite_projection
+        (Filename.concat codex_home "state_5.sqlite")
+        (Printf.sprintf
+           "UPDATE threads SET archived = %d, archived_at = %s,             rollout_path = %s, updated_at = %d WHERE id = %s;\n"
+           (if archived then 1 else 0)
+           (if archived then string_of_int (now_seconds ())
+            else "NULL")
+           (sql_quote (Option.value thread.rollout_path ~default:""))
+           thread.updated_at (sql_quote thread.id))
+  in
   match thread.rollout_path with
   | Some old_path when Sys.file_exists old_path ->
       let new_path =
@@ -906,7 +1139,8 @@ let move_rollout ~codex_home thread ~archived =
          else
            Some
              (rollout_path ~codex_home ~archived
-                ~thread_id:thread.id thread.created_at))
+                ~thread_id:thread.id thread.created_at));
+  project_moved ()
 
 (* Read a rollout file back: undecodable lines are skipped like
    upstream's tolerant reader, unknown tags are an error only
@@ -1096,6 +1330,10 @@ let find_rollout_path ~codex_home thread_id =
 (* session_index.jsonl: append-only {id, thread_name, updated_at}
    entries; lookup is latest-wins (session_index.rs). *)
 let append_thread_name ~codex_home ~thread_id ~thread_name =
+  run_sqlite_projection
+    (Filename.concat codex_home "state_5.sqlite")
+    (Printf.sprintf "UPDATE threads SET name = %s WHERE id = %s;\n"
+       (sql_quote thread_name) (sql_quote thread_id));
   append_rollout_line
     (Filename.concat codex_home session_index_file_name)
     (J.Object

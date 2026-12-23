@@ -682,6 +682,70 @@ let effective_config ~user ~session_values ~resolved =
     List.sort String.compare
       (List.map fst additional_config_defaults @ extra_user)
   in
+  (* config_processor read: SUPPORTED_EXPERIMENTAL_FEATURE_
+     ENABLEMENT (19 keys verbatim) injected into
+     config.additional.features with the resolved enabled value
+     (user [features] override, else registry default from
+     codex_appserver_catalog_registry). *)
+  let supported_feature_enablement =
+    [
+      "api_key_cyber_access_programs";
+      "api_key_model_discovery";
+      "auth_elicitation";
+      "background_paginated_rollout_migration";
+      "codex_apps_mcp_2026_07_28";
+      "daybreak_program_propagation";
+      "mcp_2026_07_28";
+      "mcp_connection_sharing";
+      "mcp_lazy_stdio_startup";
+      "mcp_shared_repl_cwd";
+      "memories";
+      "mentions_v2";
+      "realtime_frames_local";
+      "remote_control";
+      "remote_plugin";
+      "chatgpt_account_switching";
+      "tool_suggest";
+      "truncate_mcp_arguments";
+      "windows_sandbox_service";
+    ]
+  in
+  let features_value user_features =
+    let user_fields =
+      match user_features with
+      | Some (J.Object fields) -> fields
+      | _ -> []
+    in
+    let injected =
+      List.filter_map
+        (fun key ->
+          match
+            List.find_opt
+              (fun (spec :
+                     Codex_appserver_catalog_registry.feature_spec) ->
+                spec.key = key)
+              Codex_appserver_catalog_registry.features
+          with
+          | None -> None
+          | Some spec ->
+              let enabled =
+                match List.assoc_opt key user_fields with
+                | Some (J.Bool b) -> b
+                | Some (J.Object fields) -> (
+                    match List.assoc_opt "enabled" fields with
+                    | Some (J.Bool b) -> b
+                    | _ -> spec.default_enabled)
+                | _ -> spec.default_enabled
+              in
+              Some (key, J.Bool enabled))
+        supported_feature_enablement
+    in
+    J.Object
+      (List.filter
+         (fun (k, _) -> not (List.mem_assoc k injected))
+         user_fields
+       @ injected)
+  in
   let additional =
     List.map
       (fun key ->
@@ -701,7 +765,61 @@ let effective_config ~user ~session_values ~resolved =
               | _ -> v)
           | None -> default
         in
-        (key, value))
+        ( key,
+          if key = "features" then features_value (value_of key)
+          else if key = "model_providers" then
+            (* ModelProviderInfo typed expansion
+               (model-provider-info/src/lib.rs declaration order;
+               Option fields null, bool fields false, wire_api
+               default "responses") *)
+            match value with
+            | J.Object providers ->
+                J.Object
+                  (List.map
+                     (fun (provider_id, provider) ->
+                       let fields =
+                         match provider with
+                         | J.Object fields -> fields
+                         | _ -> []
+                       in
+                       let field name default =
+                         ( name,
+                           Option.value (List.assoc_opt name fields)
+                             ~default )
+                       in
+                       ( provider_id,
+                         J.Object
+                           [
+                             field "name" (J.String provider_id);
+                             field "base_url" J.Null;
+                             field "model_catalog_url" J.Null;
+                             field "usage_url" J.Null;
+                             field "env_key" J.Null;
+                             field "env_key_instructions" J.Null;
+                             field "experimental_bearer_token" J.Null;
+                             field "auth" J.Null;
+                             field "gateway_oauth" J.Null;
+                             field "aws" J.Null;
+                             field "project_id" J.Null;
+                             field "location" J.Null;
+                             field "credential_file" J.Null;
+                             field "wire_api" (J.String "responses");
+                             field "capabilities" J.Null;
+                             field "query_params" J.Null;
+                             field "http_headers" J.Null;
+                             field "env_http_headers" J.Null;
+                             field "request_max_retries" J.Null;
+                             field "stream_max_retries" J.Null;
+                             field "stream_idle_timeout_ms" J.Null;
+                             field "websocket_connect_timeout_ms" J.Null;
+                             field "requires_openai_auth" (J.Bool false);
+                             field "supports_websockets" (J.Bool false);
+                             field "supports_standalone_web_search"
+                               (J.Bool false);
+                           ] ))
+                     providers)
+            | other -> other
+          else value ))
       additional_keys
   in
   J.Object (typed @ additional)

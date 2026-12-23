@@ -413,14 +413,68 @@ let stop_managed ~codex_home =
       (try Unix.unlink (socket_path ~codex_home) with _ -> ())
   | _ -> ()
 
+(* prepare_install::prepare (InstallMode::Missing) failure
+   wordings, verbatim: an existing but incomplete [current]
+   selection goes through ensure_managed_codex_bin; no selection
+   and no complete local CLI package (install-context
+   CodexPackageLayout::from_exe: exe under bin/ or resources/
+   with codex-package.json at the package root) is the
+   standalone-installer error.  Installing from a complete
+   local package is the install machinery (blocked-live). *)
+let local_package_dir () =
+  let exe = Sys.executable_name in
+  let exe =
+    if Filename.is_relative exe then
+      Filename.concat (Sys.getcwd ()) exe
+    else exe
+  in
+  let exe_dir = Filename.dirname exe in
+  let package_dir =
+    match Filename.basename exe_dir with
+    | "bin" -> Some (Filename.dirname exe_dir)
+    | "resources" -> Some (Filename.dirname exe_dir)
+    | _ -> None
+  in
+  match package_dir with
+  | Some dir
+    when Sys.file_exists (Filename.concat dir "codex-package.json") ->
+      Some dir
+  | _ -> None
+
+let prepare_missing_error ~codex_home =
+  let managed = managed_codex_path ~codex_home in
+  let current =
+    Filename.concat
+      (Filename.concat
+         (Filename.concat codex_home "packages")
+         "app-server-daemon")
+      "current"
+  in
+  let current_exists =
+    match Unix.lstat current with
+    | _ -> true
+    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> false
+    | exception Unix.Unix_error _ -> true
+  in
+  if current_exists then
+    Printf.sprintf
+      "daemon executable not found at %s; run `codex app-server \
+       daemon update --from-cli` from a complete CLI package to \
+       repair and pin the daemon"
+      managed
+  else
+    match local_package_dir () with
+    | Some _ ->
+        "daemon package installation from the local CLI package \
+         is not yet implemented"
+    | None ->
+        "this CLI has no complete local package; install a \
+         packaged Codex CLI or use the standalone installer"
+
 let start_managed ~codex_home ~cli_version =
   let managed = managed_codex_path ~codex_home in
   if not (Sys.file_exists managed) then
-    Error
-      (Printf.sprintf
-         "managed app-server binary is not installed at %s; run \
-          `codex app-server daemon bootstrap` to install it"
-         managed)
+    Error (prepare_missing_error ~codex_home)
   else begin
     let control_dir =
       Filename.concat codex_home "app-server-control"

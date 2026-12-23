@@ -2889,3 +2889,78 @@ config features/provider expansion + project layers,
 cliVersion/userAgent stamp, sqlite projections, catalogs
 (model/skills/experimentalFeature empty), fork tokenUsage
 trailing, notification payload descriptors.
+
+## Differential fix round 3 (T8)
+
+Pass-4 acceptance of the root wiring (daemon/schema dispatch,
+sqrequest companion, version stamp 0.164.0-alpha.9): identical
+JSON-RPC stdio script + daemon subcommands + generate commands
+against oracle alpha.9 and occx, fresh CODEX_HOMEs, mock
+Responses SSE.  50/68 script surfaces byte-identical after
+normalization (was 49/68); daemon version/stop/start/restart
+byte-identical; generate-json-schema 333 files (oracle 318 =
+drift), generate-ts 994 files (oracle 748, source stable 851).
+Remaining script diffs: source-new drift fields
+(attachedToThreadId/daybreak/clientTurnId/moderation/
+fileEnvironment/userId/config keys), catalog contents
+(source-newer), skills install, feedback network, archive
+trailing notifications.
+
+- Catalog registry (new codex_appserver_catalog_registry.ml,
+  515 lines): FEATURES 265-spec registry transcribed from
+  features/src/lib.rs (stage/default verbatim, beta menu
+  copy); bundled model catalog from models-manager/models.json
+  mapped ModelInfo->ModelPreset->v2 Model (15 rows, priority
+  order, first visible default).  experimentalFeature/list now
+  serves the registry with names filter, cursor/limit algebra
+  and compact states verbatim, enabled from enablement/set
+  overlay > config.toml [features] > spec default; model/list
+  falls back to the bundled catalog when the integrator
+  supplied none.
+- Config surface: config/read injects the 19
+  SUPPORTED_EXPERIMENTAL_FEATURE_ENABLEMENT keys with resolved
+  enabled values and expands model_providers entries to the
+  full ModelProviderInfo typed shape (null/false defaults,
+  declaration order).  Pass-4 config/read now matches oracle
+  modulo source-new keys/features/provider fields (drift).
+- SQLite projection (codex_thread_store): persist_thread
+  upserts state_5.threads + thread_history_1.thread_turns/
+  thread_items via sqlite3 CLI child (ococ sqlite_store
+  shape) when the state-runtime-created DBs exist;
+  move_rollout updates archived/path, append_thread_name
+  updates threads.name.  Pass-4: threads 2 = oracle, turns/
+  items projected (residual entry 590: fork turn row,
+  tokens_used, sandbox_policy wire shape).
+- Skills: skills/list per-cwd entries, full SkillMetadata
+  shape (frontmatter name/description/short-description,
+  agents/openai.yaml interface with resolved icon paths,
+  scope system/user/repo, pluginId null).  System-skills
+  asset installation into CODEX_HOME/skills/.system remains
+  the skills track (entry 591).
+- Daemon: start/restart missing-package errors verbatim from
+  prepare_install (no complete local package / incomplete
+  current selection repair wording); local-package detection
+  per install-context layout.
+- Initialize: userAgent originator from clientInfo.name (env
+  override honored) + "{name}; {version}" suffix, never the
+  integrator's prebuilt codex_cli_rs string; byte-identical
+  to oracle in pass 4.
+- Schema TS: all params+responses descriptor types emitted
+  (namespace by defining file, v2/ vs root), ts-rs banner,
+  import lines for referenced types, envelope types
+  (ClientRequest/ServerRequest/ClientNotification/
+  ServerNotification(+Envelope)/RequestId unions from the
+  method tables).  Overshoot vs source stable set and missing
+  doc comments registered as entry 593.
+
+Verdicts: 一致 350 -> 364, 真不同 84 -> 75 (14 flips: 1, 23,
+41, 179, 181, 295, 310, 406, 409, 411, 414, 430, 431, 453;
+new entries 590-597), 版本漂移 6 -> 9, blocked-live 149,
+total 597.  Selftest 106 checks pass; dune build
+occx/bin/main.exe passes.  Remaining true clusters: daemon
+install/update machinery + settings/lock/bootstrap arms,
+schema JSON/TS byte precision (descriptions/doc comments,
+notification payload descriptors 589), thread resume/fork/
+revert/archive inner bodies (525-571 passim, mostly
+mock-core-era evidence now stale), config batch/reload
+scopes, system skills install, rollout core lines.

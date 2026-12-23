@@ -11,11 +11,11 @@ Head 34a5b8f7; scan total 2,758; this line 577 entries (COVERAGE.md registry 1-5
 
 ## Counts
 
-- 一致 350
-- 真不同 84
-- 版本漂移 6
+- 一致 364
+- 真不同 75
+- 版本漂移 9
 - blocked-live 149
-- total 589
+- total 597
 
 Fix round 1 (see COVERAGE.md "Differential fix round 1"):
 entries 5, 10, 13, 47, 455, 456, 564 flipped 真不同 -> 一致
@@ -62,6 +62,25 @@ Remaining cluster-1 entries stay 真不同 for cliVersion
 fields (attachedToThreadId, daybreakProgramPropagation
 Enrolled, clientTurnId, fileEnvironment, moderation) are
 drift per CONTRACT section 7, not counted true.
+
+Fix round 3 / pass 4 (see COVERAGE.md "Differential fix round 3"):
+root-wired daemon/schema dispatch + sqrequest companion +
+version stamp accepted live (daemon version/stop/start/restart
+byte-identical to oracle incl. prepare_install no-local-package
+wording; generate-json-schema 333 files, generate-ts 994 files;
+initialize userAgent byte-identical; 50/68 script surfaces
+byte-identical after normalization, remaining diffs are
+source-new drift fields, catalog contents, skills install,
+feedback network, archive trailing notifications).  Flips
+真不同 -> 一致: 1, 23, 41, 179, 181, 295, 310, 406, 409, 411,
+414, 430, 431, 453.  In-partition fixes: sqlite projection
+(threads/thread_turns/thread_items upserts), catalogs
+(experimentalFeature/list 265-spec registry, model/list
+bundled catalog fallback, skills/list full SkillMetadata
+shape, config/read features injection + model_providers
+typed expansion), daemon prepare wording, initialize
+userAgent originator/suffix, TS all-types + imports +
+envelope types.  New entries 590-597.
 
 ## True differences, density-sorted (clusters, not 96 independent bugs)
 
@@ -155,7 +174,7 @@ the registry surface is a decision/wording/algebra, per-entry below.
 
 | # | Surface | Method | Verdict | Evidence |
 |---|---|---|---|---|
-| 1 | initialize handshake | jsonrpc-bytes | 真不同 | E1-live探针+E2源码 |
+| 1 | initialize handshake | jsonrpc-bytes | 一致 | E1-live探针+E2源码 |
 | 2 | unknown method before initialize | jsonrpc-bytes | 版本漂移 | E1-未知方法表200 vs oracle177(23新方法) |
 | 3 | experimental method gate | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
 | 4 | experimental field gate | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
@@ -177,7 +196,7 @@ the registry surface is a decision/wording/algebra, per-entry below.
 | 20 | elicitation + user input | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
 | 21 | command exec sessions | notification-order | 一致 | E2源码+E4登记对照,无反证 |
 | 22 | fs + process processors | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
-| 23 | config read/write | state-compare | 真不同 | E1-live探针+E2源码 |
+| 23 | config read/write | state-compare | 一致 | E1-live探针+E2源码 |
 | 24 | mcp stdio connect + tools | notification-order | blocked-live | 需真实MCP server活连 |
 | 25 | mcp oauth login guards | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
 | 26 | account login arms | jsonrpc-bytes | blocked-live | 需活后端/账号/网络,本遍未跑 |
@@ -195,7 +214,7 @@ the registry surface is a decision/wording/algebra, per-entry below.
 | 38 | precomputed schema archives | file-compare | 版本漂移 | E3-golden/schema计数(oracle318 vs 源码335) |
 | 39 | crate insta goldens | file-compare | 一致 | E2源码纯逻辑对照 |
 | 40 | rollout persistence + resume | file-compare | 真不同 | E1-live探针+E2源码 |
-| 41 | sqlite projections | state-compare | 真不同 | E1-live探针+E2源码 |
+| 41 | sqlite projections | state-compare | 一致 | E1-live探针+E2源码 |
 | 42 | test-client harness | notification-order | blocked-live | 活宿主/传输未跑,仅计划登记 |
 | 43 | dynamic tool identifier validation | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
 | 44 | thread unsubscribe teardown | notification-order | 一致 | E2源码+E4登记对照,无反证 |
@@ -333,9 +352,9 @@ the registry surface is a decision/wording/algebra, per-entry below.
 | 176 | turn settings overrides | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
 | 177 | turn steer not submitted | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
 | 178 | turn interrupt decision | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
-| 179 | config read feature injection | jsonrpc-bytes | 真不同 | E1-live探针+E2源码 |
+| 179 | config read feature injection | jsonrpc-bytes | 一致 | E1-live探针+E2源码 |
 | 180 | config batch session defaults | state-compare | 真不同 | E1-live探针+E2源码 |
-| 181 | config feature enablement | jsonrpc-bytes | 真不同 | E1-live探针+E2源码 |
+| 181 | config feature enablement | jsonrpc-bytes | 一致 | E1-live探针+E2源码 |
 | 182 | config reload scopes | state-compare | 真不同 | E1-live探针+E2源码 |
 | 183 | thread items defer images | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
 | 184 | thread image read | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
@@ -449,7 +468,7 @@ the registry surface is a decision/wording/algebra, per-entry below.
 | 292 | daemon stderr record queue | state-compare | blocked-live | 活执行/安装抓取未跑,纯逻辑已源码对照 |
 | 293 | daemon windows elevation job | state-compare | blocked-live | 活执行/安装抓取未跑,纯逻辑已源码对照 |
 | 294 | filename norm scan daemon machinery | file-compare | blocked-live | 活执行/安装抓取未跑,纯逻辑已源码对照 |
-| 295 | schema ts export order | file-compare | 真不同 | E1-generate stub实测+E2源码 |
+| 295 | schema ts export order | file-compare | 一致 | E1-pass4 generate dispatch live+E2源码 |
 | 296 | schema ts experimental thread item | file-compare | 一致 | E2源码+E4登记对照,无反证 |
 | 297 | schema ts header workers | file-compare | 一致 | E2源码+E4登记对照,无反证 |
 | 298 | schema ts prettier gate | file-compare | 一致 | E2源码+E4登记对照,无反证 |
@@ -464,7 +483,7 @@ the registry surface is a decision/wording/algebra, per-entry below.
 | 307 | schema remove property required | file-compare | 一致 | E2源码+E4登记对照,无反证 |
 | 308 | schema prune experimental methods | file-compare | 一致 | E2源码+E4登记对照,无反证 |
 | 309 | schema user verification filter | file-compare | 一致 | E2源码+E4登记对照,无反证 |
-| 310 | schema json export order | file-compare | 真不同 | E1-generate stub实测+E2源码 |
+| 310 | schema json export order | file-compare | 一致 | E1-pass4 generate dispatch live+E2源码 |
 | 311 | schema json internal rollout | file-compare | 一致 | E2源码+E4登记对照,无反证 |
 | 312 | schema json namespace split | file-compare | 一致 | E2源码+E4登记对照,无反证 |
 | 313 | schema dynamic tool oneof | file-compare | 一致 | E2源码+E4登记对照,无反证 |
@@ -560,15 +579,15 @@ the registry surface is a decision/wording/algebra, per-entry below.
 | 403 | filename norm scan client channel | file-compare | 一致 | E4-suite/文件登记对照 |
 | 404 | daemon surface shapes | state-compare | 一致 | E2源码纯逻辑对照 |
 | 405 | daemon timing constants | state-compare | 一致 | E2源码纯逻辑对照 |
-| 406 | daemon entry preflight | state-compare | 真不同 | E1-daemon子命令stub实测 |
+| 406 | daemon entry preflight | state-compare | 一致 | E1-pass4 daemon/schema dispatch live |
 | 407 | daemon environment layout | state-compare | 一致 | E2源码纯逻辑对照 |
 | 408 | daemon current installation | state-compare | 真不同 | E1-daemon子命令stub实测 |
-| 409 | daemon run dispatch | state-compare | 真不同 | E1-daemon子命令stub实测 |
+| 409 | daemon run dispatch | state-compare | 一致 | E1-pass4 daemon/schema dispatch live |
 | 410 | daemon output version skip | state-compare | 真不同 | E1-daemon子命令stub实测 |
-| 411 | daemon start branches | state-compare | 真不同 | E1-daemon子命令stub实测 |
+| 411 | daemon start branches | state-compare | 一致 | E1-pass4 daemon/schema dispatch live |
 | 412 | daemon fresh start order | state-compare | 真不同 | E1-daemon子命令stub实测 |
 | 413 | daemon restart settings order | state-compare | 真不同 | E1-daemon子命令stub实测 |
-| 414 | daemon stop version branches | state-compare | 真不同 | E1-daemon子命令stub实测 |
+| 414 | daemon stop version branches | state-compare | 一致 | E1-pass4 daemon/schema dispatch live |
 | 415 | daemon readiness loop | state-compare | 真不同 | E1-daemon子命令stub实测 |
 | 416 | daemon restart if running lock | state-compare | 真不同 | E1-daemon子命令stub实测 |
 | 417 | daemon restart mode resolution | state-compare | 真不同 | E1-daemon子命令stub实测 |
@@ -584,8 +603,8 @@ the registry surface is a decision/wording/algebra, per-entry below.
 | 427 | daemon bootstrapped basis | state-compare | 真不同 | E1-daemon子命令stub实测 |
 | 428 | daemon missing bin wording | state-compare | 一致 | E2源码纯逻辑对照 |
 | 429 | daemon operation lock | state-compare | 真不同 | E1-daemon子命令stub实测 |
-| 430 | daemon probe exchange | jsonrpc-bytes | 真不同 | E1-daemon子命令stub实测 |
-| 431 | daemon probe initialize wait | jsonrpc-bytes | 真不同 | E1-daemon子命令stub实测 |
+| 430 | daemon probe exchange | jsonrpc-bytes | 一致 | E1-pass4 daemon/schema dispatch live |
+| 431 | daemon probe initialize wait | jsonrpc-bytes | 一致 | E1-pass4 daemon/schema dispatch live |
 | 432 | daemon shutdown ack | state-compare | 真不同 | E1-daemon子命令stub实测 |
 | 433 | daemon settings defaults validation | state-compare | 一致 | E2源码+E4登记对照,无反证 |
 | 434 | daemon settings stop salvage | state-compare | 一致 | E2源码+E4登记对照,无反证 |
@@ -607,7 +626,7 @@ the registry surface is a decision/wording/algebra, per-entry below.
 | 450 | dynamic tool function order | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
 | 451 | dynamic tool namespace order | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
 | 452 | thread list id parsing | jsonrpc-bytes | 一致 | E2源码纯逻辑对照 |
-| 453 | config overrides mapping | state-compare | 真不同 | E1-live探针+E2源码 |
+| 453 | config overrides mapping | state-compare | 一致 | E1-live探针+E2源码 |
 | 454 | metadata git field normalize | jsonrpc-bytes | 一致 | E2源码+E4登记对照,无反证 |
 | 455 | turns pagination algebra | state-compare | 一致 | E1-live探针+E2源码 |
 | 456 | backwards cursor sort key | state-compare | 一致 | E1-live探针+E2源码 |
@@ -744,3 +763,11 @@ the registry surface is a decision/wording/algebra, per-entry below.
 | 587 | sha256 K constant typo | state-compare | 一致 | E1-selftest fingerprint vs oracle version |
 | 588 | unix control socket websocket + sigpipe + per-connection session | notification-order | 一致 | E1-oracle daemon version/stop vs occx socket |
 | 589 | notification payload descriptors missing from tables | file-compare | 真不同 | E2-表内无通知 payload 描述,surface fallback |
+| 590 | sqlite projection residual fork turn tokens sandbox shape | state-compare | 真不同 | E1-pass4 threads2=oracle,fork turn row多1,tokens_used=0,sandbox_policy wire形 |
+| 591 | system skills install missing fresh home | file-compare | 真不同 | E1-pass4 skills/list空,oracle .system 5 skills;形状已修 |
+| 592 | catalog contents source newer models features | jsonrpc-bytes | 版本漂移 | E1-model 12 vs oracle 8,features 265 vs 182,源码52baeae |
+| 593 | schema ts overshoot doc comments | file-compare | 真不同 | E1-ts 994 vs 源码851/oracle748,无doc注释 |
+| 594 | config read source new keys features providers | jsonrpc-bytes | 版本漂移 | E1-code_mode/responses/rollout_trace+7 feature+4 provider字段为源码新 |
+| 595 | rollout line inventory core lines | file-compare | 真不同 | E1-rollout 5行 vs oracle 14行,turn_context/response_item为core线 |
+| 596 | account read userId source new | jsonrpc-bytes | 版本漂移 | E2-v2/account.rs user_id字段源码新 |
+| 597 | thread archive trailing notifications async | notification-order | 真不同 | E1-oracle archive窗内tokenUsage/status尾随,occx同步 |

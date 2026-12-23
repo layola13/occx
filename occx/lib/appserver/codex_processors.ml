@@ -22,6 +22,8 @@ module Mcp_client = Codex_mcp_client
 module Account_marketplace = Codex_appserver_account_marketplace_processors
 module Permissions_history = Codex_appserver_permissions_history_account_semantics
 module Archive = Codex_feedback_archive
+module Catalog = Codex_appserver_catalog_registry
+module Config_origins = Codex_appserver_config_origins
 
 
 type command_session = {
@@ -881,27 +883,196 @@ let fuzzy_search roots query =
 
 (* ---------- skills scan (skills_watcher / catalog) ---------- *)
 
+(* SkillMetadata shape (v2/plugin.rs): name/description from
+   SKILL.md YAML frontmatter (metadata.short-description ->
+   shortDescription, omitted when absent), interface from
+   agents/openai.yaml (display_name/short_description/
+   icon_small/icon_large/brand_color/default_prompt, icon paths
+   resolved against the skill dir), scope by root, enabled,
+   pluginId null for non-plugin skills.  System skills live
+   under CODEX_HOME/skills/.system (skills/src/lib.rs
+   install_system_skills; asset installation itself is the
+   skills track). *)
+let read_text_file path =
+  match open_in_bin path with
+  | exception Sys_error _ -> None
+  | ic ->
+      let buf = Buffer.create 4096 in
+      (try
+         while true do
+           Buffer.add_channel buf ic 4096
+         done
+       with End_of_file -> ());
+      close_in ic;
+      Some (Buffer.contents buf)
+
+let yaml_scalar raw =
+  let value = String.trim raw in
+  let n = String.length value in
+  if n >= 2 && value.[0] = '"' && value.[n - 1] = '"' then
+    let inner = String.sub value 1 (n - 2) in
+    let buf = Buffer.create n in
+    let rec go i =
+      if i < String.length inner then begin
+        if inner.[i] = '\\' && i + 1 < String.length inner then begin
+          (match inner.[i + 1] with
+           | 'n' -> Buffer.add_char buf '\n'
+           | 't' -> Buffer.add_char buf '\t'
+           | c -> Buffer.add_char buf c);
+          go (i + 2)
+        end
+        else begin
+          Buffer.add_char buf inner.[i];
+          go (i + 1)
+        end
+      end
+    in
+    go 0;
+    Buffer.contents buf
+  else if n >= 2 && value.[0] = '\'' && value.[n - 1] = '\'' then
+    String.sub value 1 (n - 2)
+  else value
+
+(* Flat "key: value" pairs from a YAML block; nested keys keep
+   their leaf name (metadata.short-description and interface.*
+   are read by leaf). *)
+let yaml_pairs text =
+  String.split_on_char '\n' text
+  |> List.filter_map (fun line ->
+         let line = String.trim line in
+         match String.index_opt line ':' with
+         | Some i when i > 0 ->
+             let key = String.trim (String.sub line 0 i) in
+             let value =
+               yaml_scalar
+                 (String.sub line (i + 1)
+                    (String.length line - i - 1))
+             in
+             if value = "" then None else Some (key, value)
+         | _ -> None)
+
+let skill_frontmatter text =
+  let lines = String.split_on_char '\n' text in
+  match lines with
+  | first :: rest when String.trim first = "---" ->
+      let rec take acc = function
+        | [] -> List.rev acc
+        | line :: _ when String.trim line = "---" -> List.rev acc
+        | line :: rest -> take (line :: acc) rest
+      in
+      yaml_pairs (String.concat "\n" (take [] rest))
+  | _ -> []
+
 let scan_skills roots =
-  List.concat_map
-    (fun root ->
-      match Sys.readdir root with
-      | exception Sys_error _ -> []
-      | names ->
-          Array.to_list names
-          |> List.filter_map (fun name ->
-                 let skill_md =
-                   Filename.concat (Filename.concat root name) "SKILL.md"
-                 in
-                 if Sys.file_exists skill_md then
-                   Some
-                     (J.Object
-                        [
-                          ("name", J.String name);
-                          ("path", J.String skill_md);
-                          ("enabled", J.Bool true);
-                        ])
-                 else None))
-    roots
+  let skills =
+    List.concat_map
+      (fun (root, scope) ->
+        match Sys.readdir root with
+        | exception Sys_error _ -> []
+        | names ->
+            Array.to_list names
+            |> List.sort String.compare
+            |> List.filter_map (fun name ->
+                   let dir = Filename.concat root name in
+                   let skill_md = Filename.concat dir "SKILL.md" in
+                   match read_text_file skill_md with
+                   | None -> None
+                   | Some text ->
+                       let front = skill_frontmatter text in
+                       let skill_name =
+                         Option.value (List.assoc_opt "name" front)
+                           ~default:name
+                       in
+                       let description =
+                         Option.value
+                           (List.assoc_opt "description" front)
+                           ~default:""
+                       in
+                       let interface =
+                         match
+                           read_text_file
+                             (Filename.concat
+                                (Filename.concat dir "agents")
+                                "openai.yaml")
+                         with
+                         | None -> J.Null
+                         | Some yaml ->
+                             let pairs = yaml_pairs yaml in
+                             let field key =
+                               match List.assoc_opt key pairs with
+                               | Some value -> J.String value
+                               | None -> J.Null
+                             in
+                             let icon key =
+                               match List.assoc_opt key pairs with
+                               | Some value ->
+                                   let path =
+                                     if Filename.is_relative value then
+                                       Filename.concat dir value
+                                     else value
+                                   in
+                                   (* normalize ./ segments *)
+                                   let parts =
+                                     String.split_on_char '/' path
+                                     |> List.filter (fun part ->
+                                            part <> ".")
+                                   in
+                                   J.String (String.concat "/" parts)
+                               | None -> J.Null
+                             in
+                             J.Object
+                               [
+                                 ("displayName", field "display_name");
+                                 ( "shortDescription",
+                                   field "short_description" );
+                                 ("iconSmall", icon "icon_small");
+                                 ("iconLarge", icon "icon_large");
+                                 ("iconSmallUrl", J.Null);
+                                 ("iconLargeUrl", J.Null);
+                                 ("brandColor", field "brand_color");
+                                 ( "defaultPrompt",
+                                   field "default_prompt" );
+                               ]
+                       in
+                       let fields =
+                         [
+                           ("name", J.String skill_name);
+                           ("description", J.String description);
+                         ]
+                       in
+                       let fields =
+                         match
+                           List.assoc_opt "short-description" front
+                         with
+                         | Some short ->
+                             fields
+                             @ [ ("shortDescription", J.String short) ]
+                         | None -> fields
+                       in
+                       Some
+                         ( skill_name,
+                           J.Object
+                             (fields
+                              @ [
+                                  ("interface", interface);
+                                  ("path", J.String skill_md);
+                                  ("scope", J.String scope);
+                                  ("enabled", J.Bool true);
+                                  ("pluginId", J.Null);
+                                ]) )))
+      roots
+  in
+  (* first root wins on duplicate names, then name order *)
+  let seen = Hashtbl.create 16 in
+  skills
+  |> List.filter (fun (name, _) ->
+         if Hashtbl.mem seen name then false
+         else begin
+           Hashtbl.add seen name ();
+           true
+         end)
+  |> List.sort (fun (a, _) (b, _) -> String.compare a b)
+  |> List.map snd
 
 (* ---------- stub register ---------- *)
 
@@ -1688,24 +1859,41 @@ let dispatch ctx id wire raw_params =
       command_dispatch ctx id wire params
   (* --- catalog-ish lists (empty local catalogs, upstream shapes) --- *)
   | "skills/list" ->
-      let roots =
-        Filename.concat ctx.codex_home "skills"
-        :: Filename.concat (Filename.concat ctx.cwd ".codex") "skills"
-        :: ctx.extra_skill_roots
+      let cwds =
+        match J.find "cwds" params with
+        | Some (J.Array items) ->
+            List.filter_map
+              (function J.String s -> Some s | _ -> None)
+              items
+        | _ -> [ ctx.cwd ]
       in
+      let home_skills = Filename.concat ctx.codex_home "skills" in
       ok id
         (J.Object
            [
              ( "data",
                J.Array
-                 [
-                   J.Object
-                     [
-                       ("cwd", J.String ctx.cwd);
-                       ("skills", J.Array (scan_skills roots));
-                       ("errors", J.Array []);
-                     ];
-                 ] );
+                 (List.map
+                    (fun cwd ->
+                      let roots =
+                        [
+                          (Filename.concat home_skills ".system", "system");
+                          (home_skills, "user");
+                          ( Filename.concat
+                              (Filename.concat cwd ".codex") "skills",
+                            "repo" );
+                        ]
+                        @ List.map
+                            (fun root -> (root, "user"))
+                            ctx.extra_skill_roots
+                      in
+                      J.Object
+                        [
+                          ("cwd", J.String cwd);
+                          ("skills", J.Array (scan_skills roots));
+                          ("errors", J.Array []);
+                        ])
+                    cwds) );
            ])
   | "skills/extraRoots/set" ->
       (match J.find "extraRoots" params with
@@ -1800,8 +1988,119 @@ let dispatch ctx id wire raw_params =
              ("nextCursor", J.Null);
            ])
   | "experimentalFeature/list" ->
-      ok id
-        (J.Object [ ("data", J.Array []); ("nextCursor", J.Null) ])
+      (* catalog_processor experimental_feature_list_response over
+         the FEATURES registry (codex_appserver_catalog_registry):
+         names filter, cursor/limit pagination algebra verbatim
+         ("invalid cursor: {cursor}", "cursor {start} exceeds
+         total feature flags {total}"), compact states tuples for
+         display-less features.  enabled = enablement/set overlay,
+         else config.toml [features], else spec default. *)
+      let config_features =
+        match Config_origins.load_user_layer ~codex_home:ctx.codex_home with
+        | Some layer -> (
+            match J.find "features" layer.Config_origins.value with
+            | Some (J.Object fields) -> fields
+            | _ -> [])
+        | None -> []
+      in
+      let enabled_of (spec : Catalog.feature_spec) =
+        match Hashtbl.find_opt ctx.experimental spec.Catalog.key with
+        | Some b -> b
+        | None -> (
+            match List.assoc_opt spec.Catalog.key config_features with
+            | Some (J.Bool b) -> b
+            | Some (J.Object fields) -> (
+                match List.assoc_opt "enabled" fields with
+                | Some (J.Bool b) -> b
+                | _ -> spec.Catalog.default_enabled)
+            | _ -> spec.Catalog.default_enabled)
+      in
+      let names =
+        match J.find "names" params with
+        | Some (J.Array items) ->
+            Some
+              (List.filter_map
+                 (function J.String s -> Some s | _ -> None)
+                 items)
+        | _ -> None
+      in
+      let data =
+        List.filter
+          (fun (spec : Catalog.feature_spec) ->
+            match names with
+            | None -> true
+            | Some names -> List.mem spec.Catalog.key names)
+          Catalog.features
+      in
+      let total = List.length data in
+      let effective_limit =
+        min total
+          (max 1
+             (Option.value (int_field params "limit") ~default:total))
+      in
+      let start =
+        match str_field params "cursor" with
+        | None -> Ok 0
+        | Some cursor -> (
+            match int_of_string_opt cursor with
+            | Some n when n >= 0 -> Ok n
+            | _ -> Error (Printf.sprintf "invalid cursor: %s" cursor))
+      in
+      (match start with
+       | Error message -> invalid id message
+       | Ok start when start > total ->
+           invalid id
+             (Printf.sprintf
+                "cursor %d exceeds total feature flags %d" start total)
+       | Ok start ->
+           let page =
+             data
+             |> List.filteri (fun i _ ->
+                    i >= start && i < start + effective_limit)
+           in
+           let next_cursor =
+             if start + effective_limit < total then
+               J.String (string_of_int (start + effective_limit))
+             else J.Null
+           in
+           if bool_field params "compact" = Some true then
+             let states =
+               List.map
+                 (fun (spec : Catalog.feature_spec) ->
+                   match spec.Catalog.stage with
+                   | Catalog.Beta _ ->
+                       Catalog.feature_json
+                         ~enabled:(enabled_of spec) spec
+                   | _ ->
+                       J.Array
+                         [
+                           J.String spec.Catalog.key;
+                           J.String (Catalog.stage_wire spec.Catalog.stage);
+                           J.Bool (enabled_of spec);
+                           J.Bool spec.Catalog.default_enabled;
+                         ])
+                 page
+             in
+             ok id
+               (J.Object
+                  [
+                    ("data", J.Array []);
+                    ("states", J.Array states);
+                    ("nextCursor", next_cursor);
+                  ])
+           else
+             ok id
+               (J.Object
+                  [
+                    ( "data",
+                      J.Array
+                        (List.map
+                           (fun spec ->
+                             Catalog.feature_json
+                               ~enabled:(enabled_of spec) spec)
+                           page) );
+                    ("nextCursor", next_cursor);
+                  ]))
   | "experimentalFeature/enablement/set" ->
       (match J.find "enablement" params with
       | Some (J.Object fields) ->
