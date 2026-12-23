@@ -704,6 +704,49 @@ let () =
        ~proxy_enforced:true ~has_restricting_sid:true
      = Codex_live_spawn_wiring.Unified_bail
          Codex_live_spawn_wiring.windows_managed_network_elevated_error);
+  check "seatbelt off-platform wording"
+    (Codex_platform_host.seatbelt_host_decision
+       ~platform:Codex_platform_host.Host_linux
+       ~operation:Codex_platform_host.Seatbelt_op_command
+       ~build_args:(fun ~profile:_ ~sockets:_ -> Ok [])
+     = Error Codex_platform_host.seatbelt_unavailable_error);
+  check "seatbelt argv head"
+    (match
+       Codex_platform_host.seatbelt_host_decision
+         ~platform:Codex_platform_host.Host_macos
+         ~operation:Codex_platform_host.Seatbelt_op_command
+         ~build_args:(fun ~profile:_ ~sockets:_ -> Ok [ "-p"; "x" ])
+     with
+     | Ok ("/usr/bin/sandbox-exec" :: _) -> true
+     | _ -> false);
+  check "mxc probe usable"
+    (Codex_platform_host.mxc_probe_usable
+       { Codex_platform_host.probe_ok = true;
+         probe_has_error = false;
+         probe_base_container_api_present = true });
+  check "mxc build empty command first"
+    (Codex_platform_host.mxc_build_decision ~command_empty:true
+       ~inherited_metadata:true ~policy_cwd_absolute:false
+       ~command_cwd_absolute:false []
+     = Error Codex_platform_host.Mxc_empty_command);
+  check "mxc drive roots mask"
+    (Codex_platform_host.mxc_drive_roots_of_mask 0b101
+     = [ "A:\\"; "C:\\" ]);
+  check "arg0 alias names linux"
+    (Codex_platform_host.arg0_alias_names
+       ~platform:Codex_platform_host.Host_linux
+     = [ "apply_patch"; "applypatch"; "codex-linux-sandbox" ]);
+  check "arg0 janitor first error"
+    (Codex_platform_host.arg0_janitor_result
+       [ Codex_platform_host.Janitor_vanished;
+         Codex_platform_host.Janitor_failed "e1";
+         Codex_platform_host.Janitor_failed "e2" ]
+     = Error "e1");
+  check "win token empty capabilities refused"
+    (Codex_platform_host.win_token_decision ~capability_sids:[] []
+     = Error Codex_platform_host.win_no_capability_sids_error);
+  check "bin registrations count"
+    (Codex_platform_host.bin_registration_count = 9);
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

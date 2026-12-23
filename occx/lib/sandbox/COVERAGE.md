@@ -850,3 +850,75 @@ Windows restricted-token/elevated/MXC OCCX-058),
 windows-sandbox setup/ACL/token/desktop host mechanics, MXC
 native/policy/transport internals, arg0 PATH-alias filesystem
 mechanics, tree-sitter grammar binding.
+
+## Round 9 (2026-12-23, transcription only, 12h hard rule)
+No network/login/dialogue testing, no debugging, no platform
+real-run (seatbelt/windows/MXC P2 semantics only, OCCX-057/058);
+minimum compile sanity only (`dune build -j 2
+--build-dir /tmp/occx-r9-sandbox occx/lib/sandbox`, pass;
+selftest compile-checked, not run). Net +1,753 lines .ml in
+this directory (1 new module 1,710 + selftest checks 43);
+STUB mentions in sandbox .ml remain 0. Only occx/lib/sandbox/
+touched; bin/main not edited (registration table only), no
+git commit/push.
+
+- codex_platform_host.ml (new): platform spawn host-execution
+  semantics behind the round-8 arms. (1) Seatbelt host
+  (OCCX-057): operation->profile/sockets, mem::take command
+  semantics, SeatbeltPreparationError mapping, /usr/bin-only
+  exec, plain-spawn handoff facts, off-macOS wording.
+  (2) Windows setup (OCCX-058): sandbox/bin/secrets dirs,
+  marker/users files, singleflight shared-error semantics,
+  is_elevated wording, elevated setup + provisioning +
+  refresh step orders, setup-exe launch/verify/clear-error
+  wording, sensitive write-root filter, offline proxy ports,
+  quote_arg, setup-exe candidates. (3) ACL: handle-based
+  edit order, root refusal, ACE scopes, verbatim contexts/
+  errors. (4) Token: restricted-token flags/access mask,
+  world/LocalSid, token_groups bounds, logon SID extraction,
+  capability-SID refusal, default-DACL OWNER RIGHTS rule,
+  creation order. (5) Desktop: DesktopPolicy sharing key,
+  elevated/legacy policy construction order, shared-cache
+  poison/reuse/create, name validation + OpenDesktopW,
+  participant access exclusions, create steps. (6) spawn_prep
+  legacy/elevated order + capability refusals. (7) MXC
+  internals: availability OnceLock probe, transport host-key
+  pinning + decode scrub/clear, prepare phase-log order,
+  volume roots mask/UNC, implicit-read remote rule,
+  same_final_directory NT-name decision, platform roots
+  COM/known-folder order + HRESULT wording, PolicyError
+  taxonomy verbatim, temp-path materialization, deny-parent
+  .chatgptcreated sentinel mechanics, build_request
+  first-failure order, volume materialize/prune/expand
+  rules, grant-collection retain rules, network/UI/
+  containment assembly, env split, native launch/wait.
+  (8) arg0 PATH-alias FS mechanics: non-fatal warning +
+  fallback PATH order, temp-home validation wording,
+  prepare_aliases_in_home order (per-OS tmp root, 0o700,
+  janitor, codex-arg0 tempdir, .lock try_lock), alias names
+  per platform, Windows .bat script + %~dp0 relative path,
+  PATH prepend separators, janitor stale-entry rules
+  (rename-while-locked unix / drop-handle windows, first
+  error retained), try_lock_dir outcomes incl. sharing
+  violation 32, guard lifetime. (9) tree-sitter grammar
+  binding contract (bash/PowerShell crates, parser lifecycle,
+  no-tree/ERROR fail-closed, C symbol surface; grammar tables
+  registered for host injection). (10) bin/main section-1
+  sandbox-side registration rows (arm/spelling/cfg/owner
+  module/never-returns/exit/wired-today) + invariants.
+  Reuse: Codex_platform_spawn host_platform, Codex_live_
+  spawn_wiring helper_arm, seatbelt policy text in
+  Codex_seatbelt_windows, lowering wording in
+  Codex_shell_lowering; ococ checked -- no seatbelt/windows/
+  MXC/arg0-alias/tree-sitter code to carry over (pty/tool_bash
+  opencode semantics, CONTRACT section 6), noted in header.
+- codex_sandbox_selftest.ml: pure round-9 checks appended
+  (compile-checked only this round).
+- dune: codex_platform_host added to codex_sandbox modules.
+
+Remaining registered wiring (not sandbox transcription):
+real platform execution of the arms above (macOS seatbelt
+spawn OCCX-057; Windows setup helper/ACL/token/desktop/MXC
+SDK calls OCCX-058), bin/main section-1 wiring (integrator),
+tree-sitter C grammar binding + table extraction, host error
+wording byte-verify on platform post-hard-rule.
