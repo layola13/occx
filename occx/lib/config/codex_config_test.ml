@@ -48,6 +48,9 @@ module Gold18 = Codex_config.Codex_config_r18_goldens
 module Dt19 = Codex_config.Codex_config_r19_datetime
 module Live19 = Codex_config.Codex_config_r19_live
 module Gold19 = Codex_config.Codex_config_r19_goldens
+module Prec20 = Codex_config.Codex_config_r20_precision
+module Live20 = Codex_config.Codex_config_r20_live
+module Gold20 = Codex_config.Codex_config_r20_goldens
 
 let failures = ref 0
 let checks = ref 0
@@ -1925,6 +1928,27 @@ code_mode = { enabled = true }
      && Gold19.scan_registry_r19_validate () = Ok ()
      && List.length Gold19.pending_differentials_r19 = 8
      && (let report = Gold19.precomputed_verify_r19 () in
+         report.Interp.pr_mismatch = []
+         && List.length report.Interp.pr_pending = 8));
+
+  check "r20 headers helper parse shape"
+    (Live20.parse_headers20 "{\"Authorization\":\"s\",\"authorization\":\"t\"}"
+     = Error Live20.err_duplicate20
+     && (match Live20.parse_headers20 "{\"X-A\":\"1\"}" with
+         | Ok [ h ] -> h.Live20.he20_name = "x-a"
+         | _ -> false));
+  check "r20 codex-home + diagnostics shape"
+    (Prec20.parse_string_map20 "{\"a\":\"1\",\"a\":\"2\"}"
+     = Ok [ ("a", "1"); ("a", "2") ]
+     && Prec20.exit_status_display20 (Prec20.Exit_signal (9, false))
+        = "exit status: signal: 9 (SIGKILL)");
+  check "r20 goldens + scan expansion"
+    (Gold20.scan_expansion_r20_count = 24
+     && Gold20.scan_registry_r20_count = 120
+     && Gold20.scan_registry_r20_validate () = Ok ()
+     && Gold20.scan_detail_r20_complete ()
+     && List.length Gold20.pending_differentials_r20 = 8
+     && (let report = Gold20.precomputed_verify_r20 () in
          report.Interp.pr_mismatch = []
          && List.length report.Interp.pr_pending = 8));
 

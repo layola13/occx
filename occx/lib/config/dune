@@ -58,7 +58,10 @@
   codex_config_r18_goldens
   codex_config_r19_datetime
   codex_config_r19_live
-  codex_config_r19_goldens)
+  codex_config_r19_goldens
+  codex_config_r20_precision
+  codex_config_r20_live
+  codex_config_r20_goldens)
  (libraries unix str))
 
 (test

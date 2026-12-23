@@ -2118,3 +2118,140 @@ cfg-01..cfg-72 above + cfg-73..cfg-96 below).
 | cfg-96 | route-aware client pool reuse keys | http-client/src/route_aware_client_pool.rs | Codex_config_exec_pool | 平台捕获 | 平台行为, Linux oracle 不可定 |
 
 Method census (96 total): PTY 4, crate golden 20, mock SSE 18, oracle 字节 12, 平台捕获 13, 状态对比 29.
+
+## Round 20 T1: headers-helper/codex-home/keyring本体 + diagnostics + goldens + 扫描扩充
+
+New modules (each <=2000 lines, registered last in dune in
+order): codex_config_r20_precision.ml (602),
+codex_config_r20_live.ml (758),
+codex_config_r20_goldens.ml (793).  Closing config-adjacent
+crates earlier rounds only touched through injected shapes
+or scan rows; per-module checklists live in-code
+(precision20_coverage, live20_coverage, goldens20_coverage).
+
+- [x] http-headers-helper本体 (lib.rs 193 + utils/process
+  background_command): shell_command shapes (Windows COMSPEC
+  var_os present-but-empty kept, /Q /D /C + quoted raw arg,
+  CREATE_NO_WINDOW; unix sh -c), run fold (job created before
+  spawn on Windows, pid-unavailable after spawn, stdin/stderr
+  null, stdout piped, process_group(0), 10s timeout racing
+  read+wait, take(64KiB+1) bound checked before wait,
+  HelperProcess drop kill-group/terminate-job + start_kill on
+  every path, no drop events on spawn failure),
+  parse_headers (strict UTF-8, Unicode trim, wire-order
+  string map, name -> value -> sensitive -> duplicate order,
+  credential-free fixed error wordings).
+- [x] codex-home instructions本体 (mod.rs 113): override
+  before default, metadata/read gates with NotFound silent
+  vs other-error warning asymmetry, non-file skip, lossy
+  UTF-8 + Unicode trim, empty fallthrough, first non-empty
+  immediate return; provider state (last-good retained only
+  on warning-only refresh, confirmed absence clears,
+  warnings once until disappear-and-return, intra-load
+  duplicates once, poisoned mutex into_inner).
+- [x] keyring-store residue (lib.rs 277, error_kind.rs 51,
+  secret_service_read.rs 53): DefaultKeyringStore trace
+  order (Entry::new failure = start trace only), NoEntry
+  load/delete mapping, secret-service headless gate
+  (DISPLAY/WAYLAND_DISPLAY non-empty, target=default,
+  unlocked-then-locked, zero-item legacy pop, many-item
+  Ambiguous construction), MockKeyringStore (account-keyed,
+  service ignored, creation points, delete map removal
+  after Ok incl. NoEntry-false, kept on error),
+  CredentialStoreError Display/Debug/source hiding,
+  classify chain walk (io -> Arc io -> native per node,
+  Linux secret-service other falls through, Ambiguous/
+  BadEncoding chain ends).
+- [x] diagnostics本体 (lib.rs 210): gauge register-on-
+  increment/track only (decrement never registers),
+  wrapping u64 increment, saturating decrement, guard drop,
+  snapshot sort by name, Linux statm field-2 pages x
+  sysconf page size (filter >0, saturating mul, footprint
+  None), macOS rusage resident+footprint, Windows working
+  set, failure/other-platform id-only.
+- [x] Precision: serde_json deserialize_map string-map
+  scanner (wire order + exact duplicates, string-only
+  entries, surrogate-pair rules, control-char/trailing-
+  comma/trailing-data rejection, JSON ws vs caller Unicode
+  trim so NBSP parses and BOM does not), ExitStatus Unix
+  Display, HeaderMap Debug sensitive redaction shape.
+- [x] Crate goldens语义 r20: 13 computed (helper command/
+  run/parse, codex-home load/state, keyring default/secret-
+  service/mock/error-surface, diagnostics gauges/process,
+  string-map scanner, scan expansion) + 8 pending
+  differentials (process lifetime, COMSPEC empty, header
+  OWS, HeaderMap Debug bytes, ExitStatus windows, gauge
+  equal-name order, secret-service decode, AGENTS path
+  display), each pending mapped to a scan-registry id;
+  pending never passes.
+- [x] Differential scan registry expansion: cfg-97..cfg-120
+  (24 new surfaces, table below with concrete command/
+  input/expected per entry; code mirror
+  differential_scan_expansion_r20 +
+  differential_scan_detail_r20 in codex_config_r20_goldens.ml,
+  merged registry 120 entries validated unique/non-empty,
+  detail completeness checked).  Registration only, no
+  comparison executed.
+
+Reuse (copy-style, not linked; config links only unix/str):
+header validation from Codex_config_exec_http, rust_trim +
+maximal-subpart lossy UTF-8 from Codex_config_r18_precision,
+strict UTF-8 from Codex_config_body, keyring error type/
+failure_reason/io-kind from Codex_config_injection,
+registry types from Codex_config_r17_goldens + merged
+registry from Codex_config_r19_goldens, precomputed gate
+from Codex_config_interp.  ococ has no headers helper,
+AGENTS.md home provider, keyring store or diagnostics
+gauge registry; those bodies are new, transcribed from
+upstream.  照抄登记: env/file names, timeout/size constants,
+creation flag, trace labels, error/warning/Display
+wordings; values live in code only.
+
+Self-checks: +3 in codex_config_test.ml (compile-checked
+only).  Build sanity only: dune build -j 2 (separate
+--build-dir ~/.cache/occx-config-r20, TMPDIR=~/.cache/tmp)
+codex_config.cma + codex_config_test.exe OK.  No network
+testing, no login/dialogue testing, no debugging, per hard
+instruction.  No git commit/push.
+
+Remaining long tail: real process spawn/job-object/
+process-group kill + tokio timeout race, secret-service
+D-Bus decode_error/legacy matching, keyring crate
+Entry::new validation + native Display, AGENTS.md path
+display for non-UTF8/Windows home, HeaderValue OWS +
+HeaderMap Debug byte shape, ExitStatus Windows/stopped
+wording, sort_unstable equal-name gauge order (all
+platform/crate capture, pending r20-*); differential scan
+execution itself (120 surfaces: cfg-01..cfg-96 above +
+cfg-97..cfg-120 below).
+
+### Differential scan registry expansion (round 20, registration only)
+
+| ID | 差异面 | 上游来源文件 | occx 对应模块 | 对拍方法 | 命令/输入 | 预期表面 |
+|---|---|---|---|---|---|---|
+| cfg-97 | headers helper shell command (unix) | http-headers-helper/src/lib.rs, utils/process/src/lib.rs | Codex_config_r20_live | 状态对比 | strace execve; command=printf JSON | sh -c argv; x-test sensitive |
+| cfg-98 | headers helper shell command (windows COMSPEC) | http-headers-helper/src/lib.rs, utils/process/src/lib.rs | Codex_config_r20_live | 平台捕获 | COMSPEC absent/empty/custom | /Q /D /C quoted raw arg; CREATE_NO_WINDOW; empty kept |
+| cfg-99 | headers helper run timeout + output bound | http-headers-helper/src/lib.rs | Codex_config_r20_live | 状态对比 | sleep 11; 65536/65537 bytes; exit 3 | timeout/exceeds/accepted/status wordings |
+| cfg-100 | headers helper parse + duplicate/sensitive | http-headers-helper/src/lib.rs, headers_helper_tests.rs | Codex_config_r20_live | crate golden | dup case variants, bad name, CRLF value, [] | fixed wordings; no secret substring |
+| cfg-101 | codex-home AGENTS.md candidate precedence | codex-home/src/instructions/mod.rs | Codex_config_r20_live | 状态对比 | temp home override/default variants, invalid UTF-8 | first non-empty wins; lossy; source path |
+| cfg-102 | codex-home warning retention + last-good | codex-home/src/instructions/mod.rs, tests.rs | Codex_config_r20_live | 状态对比 | symlink loop load sequence loop/loop/removed/loop | warn once/suppress/silent/again; retention rule |
+| cfg-103 | keyring default store trace + NoEntry | keyring-store/src/lib.rs | Codex_config_r20_live | 状态对比 | tracing capture load/save/delete, Entry failure | trace sequence; Entry failure start only |
+| cfg-104 | keyring secret-service headless gate | keyring-store/src/secret_service_read.rs | Codex_config_r20_live | 平台捕获 | 0/1/2 items, DISPLAY set/unset/empty | direct vs fallback; legacy pop; Ambiguous count |
+| cfg-105 | keyring mock store account keying | keyring-store/src/lib.rs (pub mod tests) | Codex_config_r20_live | 状态对比 | save svc A, load svc B, delete, error arm | service ignored; removal/keep rules |
+| cfg-106 | diagnostics gauge registry + snapshot sort | diagnostics/src/lib.rs, tests.rs | Codex_config_r20_precision | 状态对比 | dup names, decrement-fresh, guard drop | register once; saturate; sorted names |
+| cfg-107 | diagnostics linux statm resident | diagnostics/src/lib.rs | Codex_config_r20_precision | 平台捕获 | snapshot vs statm field 2 + PAGESIZE | resident=pages*size; footprint None |
+| cfg-108 | diagnostics macOS/Windows snapshot | diagnostics/src/lib.rs | Codex_config_r20_precision | 平台捕获 | macOS/Windows live snapshot | resident/footprint Some/None per platform |
+| cfg-109 | serde_json string-map visitor | http-headers-helper/src/lib.rs (HeaderEntries) | Codex_config_r20_precision | crate golden | dup keys, trailing comma, lone surrogates, NBSP, BOM | wire-order entries or collapsed error |
+| cfg-110 | ExitStatus Display in helper wording | http-headers-helper/src/lib.rs (std) | Codex_config_r20_precision | crate golden | exit 3; kill -9 self | exit code: 3 / signal: 9 (SIGKILL) |
+| cfg-111 | HeaderMap Debug sensitive redaction | headers_helper_tests.rs (http crate) | Codex_config_r20_precision | crate golden | sensitive + plain header map | Sensitive redaction bytes |
+| cfg-112 | config layer source display + ordering | config/src/config_layer_source.rs | Codex_config_layer | oracle 字节 | layered sources config dump | source labels + precedence |
+| cfg-113 | profile TOML decode + selector errors | config/src/profile_toml.rs | Codex_config_types | oracle 字节 | partial profile; absent selector | defaults + error wording |
+| cfg-114 | workspace announcements rendering | config/src/workspace_announcements.rs | Codex_config_tui | PTY | TUI with announcements fixture | rendered text + dismissal |
+| cfg-115 | tui effects/rendering/mouse-scroll gates | config/src/tui_effects.rs, tui_rendering.rs, tui_mouse_scroll.rs | Codex_config_tui | PTY | toggle values, scroll extremes | frame diffs + accepted ranges |
+| cfg-116 | hook config decode + managed hooks | config/src/hook_config.rs, hooks_tests.rs | Codex_config_extensions | 状态对比 | hook fixtures, managed_dir twice | decoded hooks + conflict wording |
+| cfg-117 | MCP EMA config + cancellation | config/src/mcp_ema.rs, mcp_ema_cancellation.rs | Codex_config_mcp | mock SSE | EMA endpoint cancel mid-stream | cancellation wording + terminal state |
+| cfg-118 | cloud config validation wording | cloud-config/src/validation.rs, validation_tests.rs | Codex_config_cloud | mock SSE | malformed delivered fragments | validation error per rule |
+| cfg-119 | gateway OAuth session store | model-provider-info/src/oauth_session.rs, gateway_oauth.rs | Codex_config_model_provider | mock SSE | store file/keyring, expired session | path, refresh decision, wording |
+| cfg-120 | thread config remote auth + capabilities | config/src/thread_config/remote.rs | Codex_config_thread | mock SSE | capability/auth variants | wire fields + domain mapping |
+
+Method census (120 total): PTY 6, crate golden 24, mock SSE 22, oracle 字节 14, 平台捕获 17, 状态对比 37.
