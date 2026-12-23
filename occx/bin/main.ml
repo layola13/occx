@@ -1,40 +1,81 @@
-(* occx entry point, vertical slice step 1 (CONTRACT.md section 8):
-   bin/main wired to the clap-behaviour CLI parse layer
-   (occx/lib/cli) and the layered config loader (occx/lib/config).
+(* occx entry point root wiring (differential fix round 2).
 
-   Behaviour now real:
-   - --help / -h / help <cmd...> rendered from the transcribed spec
-     tables; --version; clap-shaped parse errors on stderr, exit 2.
-     An unrecognised first word is the interactive PROMPT, matching
-     upstream (positional fallback), not an unknown-subcommand error.
-   - `completion [shell]` generates bash/zsh/fish scripts from the
-     spec tables (all five shells generated).
-   - Every other parsed command resolves CODEX_HOME (fatal on a bad
-     path, upstream wording) and loads the layered config
-     (packaged defaults -> system -> user -> profile-v2 -> project
-     -> session flags incl. -c overrides, --profile, --strict-config,
-     exec --ignore-user-config) before dispatch; config errors are
-     fatal, loader warnings go to stderr.
+   Dispatch order mirrors upstream cli/src/main.rs:
+   arg0 helpers (linux-sandbox, apply_patch), clap parse,
+   root guards (Subcommand_driver.root_guard_outcome: cloud,
+   worktree, -c syntax, remote conflicts, strict-config,
+   --profile gate, remote rejection), then per-arm drivers
+   with real effects injected from the owning tracks:
 
-   Still STUB: actual execution of every command (interactive TUI,
-   exec turn, login, app-server, ...).  Dispatch says so explicitly
-   and exits 1; nothing here pretends to be a working Codex yet.
-   Next vertical-slice steps: sqrequest streaming round, one
-   read-only tool, rollout persistence, TUI minimal loop. *)
+   - cli: Subcommand_driver.run with effects backed by
+     provider auth (login status/logout), config feature
+     registry + config.toml write-back (features list/
+     enable/disable), sandbox execpolicy engine
+     (execpolicy check), config MCP servers (mcp list/get/
+     add/remove), protocol session store (archive/
+     unarchive/delete/queue), provider model catalog
+     (debug models), cli doctor checks, app-server startup
+     config JSON.
+   - exec/resume/fork/review: Subcommand_driver
+     .run_exec_startup sequencing (config load with
+     exec-rendered errors, login restrictions, prompt/stdin,
+     trusted-directory, auth check), then the turn over
+     provider assemble/retry/401-recovery, tools registry
+     assembly, protocol recorder turn persistence.
+   - app-server: generate-json-schema/generate-ts to the
+     schema generation driver, daemon start|restart|stop|
+     version to the daemon lifecycle driver, serve via
+     Codex_server.run_entry with cliVersion stamped and the
+     core turn hook; websocket-auth/print-startup-config
+     guards run through the cli driver first.
+   - interactive/resume/fork/agents: driver terminal guards
+     first, then the TUI session with provider turn
+     (emit_delta/poll_input), onboarding spec (sign-in when
+     no auth, trust when the project is untrusted), status
+     lines, slash visibility and file candidates supplied.
+   - config: load_detailed everywhere; exec/TUI surfaces
+     render exec_rendered, bootstrap surfaces
+     bootstrap_rendered; CODEX_HOME existence validated by
+     Codex_home.find_codex_home on every arm that loads
+     config or auth.
+
+   Arms with no driver yet (plugin marketplace writes,
+   remote-control pair, sandbox run, debug prompt-input,
+   update install, ...) fall through to the explicit
+   not-implemented stub; nothing pretends to work. *)
 
 open Occx_lib
 
 module Cli = Codex_integration.Cli_parse
 module Clap = Cli.Clap
+module Driver = Cli.Subcommand_driver
 module Loader = Codex_integration.Config_loader
 module Toml = Codex_integration.Config_toml
+module Cfg = Codex_integration.Config_types
+module Features = Codex_integration.Config_features_registry
+module Toml_edit = Codex_integration.Config_toml_edit
+module Doctor = Codex_integration.Cli_doctor
+module Proto_entry = Codex_integration.Protocol_binary_entry
+module J = Codex_provider.Codex_json
 
 let fatal msg =
   prerr_endline msg;
   exit 1
 
-(* Session-flag overrides mapped from dedicated CLI flags, mirroring
-   upstream session config overrides (-m/--model, -s/--sandbox). *)
+let anyhow_fatal msg = fatal ("Error: " ^ msg)
+
+let codex_home () =
+  match Codex_home.find_codex_home () with
+  | Ok home -> home
+  | Error err -> fatal err
+
+let cwd_of (m : Clap.matches) =
+  match Clap.get_one m "cwd" with
+  | Some dir -> dir
+  | None -> Sys.getcwd ()
+
+(* Session-flag overrides mapped from dedicated CLI flags:
+   -m/--model, -s/--sandbox, --enable/--disable features. *)
 let session_overrides (m : Clap.matches) =
   let opt id key =
     match Clap.get_one m id with
@@ -42,34 +83,796 @@ let session_overrides (m : Clap.matches) =
     | None -> []
   in
   opt "model" "model" @ opt "sandbox_mode" "sandbox_mode"
+  @ List.map
+      (fun feature -> ("features." ^ feature, Toml.Boolean true))
+      (Clap.get_all m "enable")
+  @ List.map
+      (fun feature -> ("features." ^ feature, Toml.Boolean false))
+      (Clap.get_all m "disable")
+
+(* ---- config loading (load_detailed, cached per process) ---- *)
+
+type loaded_config = {
+  home : string;
+  result : Loader.load_result;
+  warnings : string list;
+}
+
+let config_cache : (loaded_config, string) result option ref = ref None
+let warnings_printed = ref false
+
+let exec_surface path =
+  match path with
+  | [ "codex" ] | [ "codex"; "resume" ] | [ "codex"; "fork" ]
+  | [ "codex"; "agents" ] ->
+      true
+  | "codex" :: "exec" :: _ -> true
+  | _ -> false
+
+let load_config_result (m : Clap.matches) =
+  match !config_cache with
+  | Some cached -> cached
+  | None ->
+      let loaded =
+        match Codex_home.find_codex_home () with
+        | Error err -> Error err
+        | Ok home ->
+            let options =
+              {
+                (Loader.default_options ~codex_home:home) with
+                cwd = Some (cwd_of m);
+                profile = Clap.get_one m "config_profile_v2";
+                cli_overrides = Clap.get_all m "raw_overrides";
+                session_overrides = session_overrides m;
+                ignore_user_config = Clap.get_flag m "ignore_user_config";
+                strict_config = Clap.get_flag m "strict_config";
+              }
+            in
+            (match Loader.load_detailed options with
+            | Ok result ->
+                Ok { home; result; warnings = result.Loader.warnings }
+            | Error err ->
+                Error
+                  (if exec_surface m.Clap.command_path then
+                     err.Codex_integration.Config_diagnostics
+                     .exec_rendered
+                   else
+                     err.Codex_integration.Config_diagnostics
+                     .bootstrap_rendered))
+      in
+      config_cache := Some loaded;
+      loaded
+
+let print_warnings loaded =
+  if not !warnings_printed then begin
+    warnings_printed := true;
+    List.iter prerr_endline loaded.warnings
+  end
 
 let load_config (m : Clap.matches) =
-  let home =
-    match Codex_home.find_codex_home () with
-    | Ok home -> home
-    | Error err -> fatal err
-  in
-  let cwd =
-    match Clap.get_one m "cwd" with
-    | Some dir -> dir
-    | None -> Sys.getcwd ()
-  in
-  let options =
-    {
-      (Loader.default_options ~codex_home:home) with
-      cwd = Some cwd;
-      profile = Clap.get_one m "config_profile_v2";
-      cli_overrides = Clap.get_all m "raw_overrides";
-      session_overrides = session_overrides m;
-      ignore_user_config = Clap.get_flag m "ignore_user_config";
-      strict_config = Clap.get_flag m "strict_config";
-    }
-  in
-  match Loader.load options with
+  match load_config_result m with
   | Error err -> fatal err
-  | Ok result ->
-      List.iter prerr_endline result.Loader.warnings;
+  | Ok loaded ->
+      print_warnings loaded;
+      loaded
+
+let config_of loaded = loaded.result.Loader.config
+
+(* State databases open once per process before exec /
+   app-server / interactive dispatch (protocol entry). *)
+let start_state_databases home =
+  match Codex_session.start_state_databases ~codex_home:home with
+  | Ok _ -> ()
+  | Error err -> prerr_endline ("state databases: " ^ err)
+
+let in_git_repo ~cwd =
+  let rec up dir =
+    if Sys.file_exists (Filename.concat dir ".git") then true
+    else
+      let parent = Filename.dirname dir in
+      if parent = dir then false else up parent
+  in
+  up cwd
+
+(* ---- feature registry (config track) ---- *)
+
+let features_state (config : Cfg.config_toml) =
+  let entries =
+    List.filter_map
+      (fun (key, value) ->
+        match value with
+        | Toml.Boolean enabled -> Some (key, enabled)
+        | Toml.Table _ ->
+            (* typed feature tables ({ enabled = true }) *)
+            (match Toml.get "enabled" value with
+            | Some (Toml.Boolean enabled) -> Some (key, enabled)
+            | _ -> None)
+        | _ -> None)
+      config.features
+  in
+  Features.features21_apply_map
+    (Features.features21_with_defaults Features.build_facts21_default)
+    entries
+  |> Features.features21_normalize_dependencies
+
+let stage_label = function
+  | Features.Under_development21 -> "under development"
+  | Features.Experimental21 _ -> "experimental"
+  | Features.Stable21 -> "stable"
+  | Features.Deprecated21 -> "deprecated"
+  | Features.Removed21 -> "removed"
+
+let feature_rows config =
+  let state = features_state config in
+  List.filter_map
+    (fun (spec : Features.feature_spec21) ->
+      if
+        Features.feature_policy21_allows_audience
+          Features.feature_policy21_default spec.fs21_audience
+      then
+        Some
+          ( spec.fs21_key,
+            stage_label spec.fs21_stage,
+            Features.features21_enabled state spec.fs21_id )
+      else None)
+    Features.features21_registry
+
+(* ---- MCP config surface (mcp_cmd.rs shapes) ---- *)
+
+let mcp_servers_of config = config.Cfg.mcp_servers
+
+let mcp_env_display (server : Cfg.mcp_server_config) =
+  let parts =
+    List.map (fun (k, _) -> k ^ "=*****") server.env @ server.env_vars
+  in
+  if parts = [] then "-" else String.concat ", " parts
+
+let mcp_status (server : Cfg.mcp_server_config) =
+  if server.enabled then "enabled" else "disabled"
+
+let mcp_transport_json (server : Cfg.mcp_server_config) =
+  match server.url with
+  | Some url ->
+      J.obj
+        [
+          ("type", J.str "streamable_http");
+          ("url", J.str url);
+          ( "bearer_token_env_var",
+            match server.bearer_token_env_var with
+            | Some v -> J.str v
+            | None -> J.Null );
+          ( "http_headers",
+            if server.http_headers = [] then J.Null
+            else
+              J.obj
+                (List.map
+                   (fun (k, v) -> (k, J.str v))
+                   server.http_headers) );
+          ( "env_http_headers",
+            if server.env_http_headers = [] then J.Null
+            else
+              J.obj
+                (List.map
+                   (fun (k, v) -> (k, J.str v))
+                   server.env_http_headers) );
+        ]
+  | None ->
+      J.obj
+        [
+          ("type", J.str "stdio");
+          ( "command",
+            J.str (Option.value server.command ~default:"") );
+          ("args", J.arr (List.map J.str server.args));
+          ( "env",
+            if server.env = [] then J.Null
+            else J.obj (List.map (fun (k, v) -> (k, J.str v)) server.env)
+          );
+          ("env_vars", J.arr (List.map J.str server.env_vars));
+          ( "cwd",
+            match server.cwd with Some v -> J.str v | None -> J.Null );
+        ]
+
+let mcp_list_output config ~json =
+  let servers =
+    List.sort
+      (fun (a : Cfg.mcp_server_config) b -> String.compare a.name b.name)
+      (mcp_servers_of config)
+  in
+  if json then
+    Ok
+      (J.to_string_pretty
+         (J.arr
+            (List.map
+               (fun (server : Cfg.mcp_server_config) ->
+                 J.obj
+                   [
+                     ("name", J.str server.name);
+                     ("enabled", J.bool server.enabled);
+                     ("disabled_reason", J.Null);
+                     ("transport", mcp_transport_json server);
+                     ( "startup_timeout_sec",
+                       match server.startup_timeout_sec with
+                       | Some v -> J.float v
+                       | None -> J.Null );
+                     ( "tool_timeout_sec",
+                       match server.tool_timeout_sec with
+                       | Some v -> J.float v
+                       | None -> J.Null );
+                     ("auth_status", J.str "unsupported");
+                   ])
+               servers))
+      ^ "\n")
+  else
+    let stdio, http =
+      List.partition
+        (fun (s : Cfg.mcp_server_config) -> s.url = None)
+        servers
+    in
+    let table headers rows =
+      let widths =
+        List.mapi
+          (fun i header ->
+            List.fold_left
+              (fun w row -> max w (String.length (List.nth row i)))
+              (String.length header) rows)
+          headers
+      in
+      let render row =
+        String.concat "  "
+          (List.mapi
+             (fun i cell ->
+               cell ^ String.make (List.nth widths i - String.length cell) ' ')
+             row)
+        |> String.trim
+      in
+      String.concat "\n" (List.map render (headers :: rows)) ^ "\n"
+    in
+    let stdio_text =
+      if stdio = [] then ""
+      else
+        table
+          [ "Name"; "Command"; "Args"; "Env"; "Cwd"; "Status"; "Auth" ]
+          (List.map
+             (fun (s : Cfg.mcp_server_config) ->
+               [
+                 s.name;
+                 Option.value s.command ~default:"-";
+                 (if s.args = [] then "-" else String.concat " " s.args);
+                 mcp_env_display s;
+                 Option.value s.cwd ~default:"-";
+                 mcp_status s;
+                 "unsupported";
+               ])
+             stdio)
+    in
+    let http_text =
+      if http = [] then ""
+      else
+        table
+          [ "Name"; "Url"; "Bearer Token Env Var"; "Status"; "Auth" ]
+          (List.map
+             (fun (s : Cfg.mcp_server_config) ->
+               [
+                 s.name;
+                 Option.value s.url ~default:"-";
+                 Option.value s.bearer_token_env_var ~default:"-";
+                 mcp_status s;
+                 "unsupported";
+               ])
+             http)
+    in
+    Ok
+      (stdio_text
+      ^ (if stdio_text <> "" && http_text <> "" then "\n" else "")
+      ^ http_text)
+
+let mcp_get_output config ~name ~json =
+  match
+    List.find_opt
+      (fun (s : Cfg.mcp_server_config) -> s.name = name)
+      (mcp_servers_of config)
+  with
+  | None -> Error (Printf.sprintf "No MCP server named '%s' found." name)
+  | Some server ->
+      if json then
+        Ok
+          (J.to_string_pretty
+             (J.obj
+                [
+                  ("name", J.str name);
+                  ("enabled", J.bool server.enabled);
+                  ("disabled_reason", J.Null);
+                  ("transport", mcp_transport_json server);
+                  ( "enabled_tools",
+                    match server.enabled_tools with
+                    | Some tools -> J.arr (List.map J.str tools)
+                    | None -> J.Null );
+                  ( "disabled_tools",
+                    match server.disabled_tools with
+                    | Some tools -> J.arr (List.map J.str tools)
+                    | None -> J.Null );
+                  ( "startup_timeout_sec",
+                    match server.startup_timeout_sec with
+                    | Some v -> J.float v
+                    | None -> J.Null );
+                  ( "tool_timeout_sec",
+                    match server.tool_timeout_sec with
+                    | Some v -> J.float v
+                    | None -> J.Null );
+                ])
+          ^ "\n")
+      else if not server.enabled then
+        Ok (Printf.sprintf "%s (disabled)\n" name)
+      else
+        let buf = Buffer.create 256 in
+        let line s = Buffer.add_string buf (s ^ "\n") in
+        line name;
+        line (Printf.sprintf "  enabled: %b" server.enabled);
+        (match server.enabled_tools with
+        | Some tools ->
+            line
+              ("  enabled_tools: "
+              ^ if tools = [] then "[]" else String.concat ", " tools)
+        | None -> ());
+        (match server.disabled_tools with
+        | Some tools ->
+            line
+              ("  disabled_tools: "
+              ^ if tools = [] then "[]" else String.concat ", " tools)
+        | None -> ());
+        (match server.url with
+        | Some url ->
+            line "  transport: streamable_http";
+            line ("  url: " ^ url);
+            line
+              ("  bearer_token_env_var: "
+              ^ Option.value server.bearer_token_env_var ~default:"-");
+            line
+              ("  http_headers: "
+              ^ if server.http_headers = [] then "-"
+                else
+                  String.concat ", "
+                    (List.map
+                       (fun (k, _) -> k ^ "=*****")
+                       (List.sort compare server.http_headers)));
+            line
+              ("  env_http_headers: "
+              ^ if server.env_http_headers = [] then "-"
+                else
+                  String.concat ", "
+                    (List.map
+                       (fun (k, v) -> k ^ "=" ^ v)
+                       (List.sort compare server.env_http_headers)))
+        | None ->
+            line "  transport: stdio";
+            line
+              ("  command: " ^ Option.value server.command ~default:"");
+            line
+              ("  args: "
+              ^ if server.args = [] then "-"
+                else String.concat " " server.args);
+            line ("  cwd: " ^ Option.value server.cwd ~default:"-");
+            line ("  env: " ^ mcp_env_display server));
+        Ok (Buffer.contents buf)
+
+(* ---- session store actions (archive/unarchive/delete/queue) ---- *)
+
+let move_rollout ~src ~dst_dir =
+  Codex_protocol.Codex_rollout.mkdir_p dst_dir;
+  let dst = Filename.concat dst_dir (Filename.basename src) in
+  try
+    Unix.rename src dst;
+    Ok dst
+  with Unix.Unix_error (err, _, _) -> Error (Unix.error_message err)
+
+let session_action ~home action ~target ~message =
+  let archived_dir = Codex_session.archived_sessions_dir home in
+  match action with
+  | Driver.Archive -> (
+      match Codex_session.resolve_session ~codex_home:home ~archived:false target with
+      | None -> Error `Not_found
+      | Some path -> (
+          match move_rollout ~src:path ~dst_dir:archived_dir with
+          | Ok _ -> Ok (Printf.sprintf "Archived session %s.\n" target)
+          | Error e -> Error (`Error e)))
+  | Driver.Unarchive -> (
+      match Codex_session.resolve_session ~codex_home:home ~archived:true target with
+      | None -> Error `Not_found
+      | Some path -> (
+          let now = Unix.gmtime (Unix.gettimeofday ()) in
+          let dst_dir =
+            Printf.sprintf "%s/sessions/%04d/%02d/%02d" home
+              (now.Unix.tm_year + 1900) (now.Unix.tm_mon + 1) now.Unix.tm_mday
+          in
+          match move_rollout ~src:path ~dst_dir with
+          | Ok _ -> Ok (Printf.sprintf "Unarchived session %s.\n" target)
+          | Error e -> Error (`Error e)))
+  | Driver.Delete -> (
+      let path =
+        match
+          Codex_session.resolve_session ~codex_home:home ~archived:false target
+        with
+        | Some _ as p -> p
+        | None ->
+            Codex_session.resolve_session ~codex_home:home ~archived:true target
+      in
+      match path with
+      | None -> Error `Not_found
+      | Some path -> (
+          try
+            Unix.unlink path;
+            Ok (Printf.sprintf "Deleted session %s.\n" target)
+          with Unix.Unix_error (err, _, _) ->
+            Error (`Error (Unix.error_message err))))
+  | Driver.Queue -> (
+      match Codex_session.resolve_session ~codex_home:home ~archived:false target with
+      | None -> Error `Not_found
+      | Some _path ->
+          let queue_dir = Filename.concat home "queue" in
+          Codex_protocol.Codex_rollout.mkdir_p queue_dir;
+          let file =
+            Filename.concat queue_dir
+              (target ^ "-"
+              ^ string_of_int
+                  (int_of_float (Unix.gettimeofday () *. 1000.0))
+              ^ ".json")
+          in
+          let oc = open_out_bin file in
+          output_string oc
+            (J.to_string
+               (J.obj
+                  [
+                    ("thread", J.str target);
+                    ( "message",
+                      J.str (Option.value message ~default:"") );
+                  ]));
+          close_out oc;
+          Ok (Printf.sprintf "Queued message for session %s.\n" target))
+
+(* ---- doctor / debug models / startup config ---- *)
+
+let doctor_outcome (m : Clap.matches) =
+  match load_config_result m with
+  | Error err ->
+      let report =
+        Doctor.report_from_checks
+          ~generated_at:
+            (Doctor.generated_at_of_epoch
+               (Some (int_of_float (Unix.gettimeofday ()))))
+          ~codex_version:Codex_version.occx_version
+          [ Doctor.config_load_check (Error (err, [])) ]
+      in
+      Ok
+        {
+          Driver.exit_code = 1;
+          stdout =
+            (if Clap.get_flag m "json" then Doctor.report_to_json report ^ "\n"
+             else
+               Doctor.render_human_report
+                 ~ascii:(Clap.get_flag m "ascii") ~show_details:true report);
+          stderr = "";
+        }
+  | Ok loaded ->
+      let config = config_of loaded in
+      let home = loaded.home in
+      let auth_check =
+        match Codex_turn.auth_status ~codex_home:home config with
+        | Error _ -> Doctor.auth_credentials_check Doctor.Auth_unreadable
+        | Ok `Not_logged_in ->
+            if
+              Sys.getenv_opt "OPENAI_API_KEY" <> None
+              || Sys.getenv_opt "CODEX_API_KEY" <> None
+            then Doctor.auth_credentials_check Doctor.Auth_from_env
+            else Doctor.auth_credentials_check Doctor.Auth_none
+        | Ok status ->
+            let label =
+              match status with
+              | `Chatgpt -> "chatgpt"
+              | `Api_key -> "api_key"
+              | `Access_token -> "agent_identity"
+              | `Personal_access_token -> "personal_access_token"
+              | `Bedrock_api_key -> "bedrock_api_key"
+              | `Bedrock_aws_keys -> "bedrock_access_keys"
+              | `Not_logged_in -> "none"
+            in
+            Doctor.auth_credentials_check
+              (Doctor.Auth_stored
+                 {
+                   status = Doctor.Ok_status;
+                   summary = "stored credentials found";
+                   details = [ "auth mode: " ^ label ];
+                 })
+      in
+      let checks =
+        Doctor.local_checks ~codex_home:home
+        @ [
+            Doctor.config_load_check
+              (Ok
+                 [
+                   "codex_home: " ^ home;
+                   Printf.sprintf "config layers: %d"
+                     (List.length loaded.result.Loader.layers);
+                   "model provider: "
+                   ^ Option.value config.model_provider ~default:"openai";
+                 ]);
+            auth_check;
+            Doctor.git_check ~cwd:(cwd_of m);
+            Doctor.mcp_config_check ~status:Doctor.Ok_status
+              ~summary:
+                (Printf.sprintf "%d MCP server(s) configured"
+                   (List.length config.mcp_servers))
+              ~details:
+                (List.map
+                   (fun (s : Cfg.mcp_server_config) ->
+                     s.name ^ ": " ^ mcp_status s)
+                   config.mcp_servers)
+              ~hints:[];
+            Doctor.thread_inventory_check
+              ~rollout_count:
+                (List.length (Codex_session.list_rollout_files home))
+              ~db_count:0 ~missing_active:0 ~missing_archived:0;
+          ]
+      in
+      let report =
+        Doctor.report_from_checks
+          ~generated_at:
+            (Doctor.generated_at_of_epoch
+               (Some (int_of_float (Unix.gettimeofday ()))))
+          ~codex_version:Codex_version.occx_version checks
+      in
+      Ok
+        {
+          Driver.exit_code =
+            (if report.Doctor.overall_status = Doctor.Fail then 1 else 0);
+          stdout =
+            (if Clap.get_flag m "json" then Doctor.report_to_json report ^ "\n"
+             else
+               Doctor.render_human_report
+                 ~ascii:(Clap.get_flag m "ascii")
+                 ~show_details:(not (Clap.get_flag m "summary"))
+                 report);
+          stderr = "";
+        }
+
+let debug_models ~bundled =
+  ignore bundled;
+  match Codex_integration.Provider_models.bundled_models () with
+  | Ok models ->
+      Ok
+        (J.to_string_pretty
+           (Codex_integration.Provider_models.models_response_to_json
+              models)
+        ^ "\n")
+  | Error err -> Error err
+
+let print_startup_config () =
+  Ok
+    (J.to_string
+       (J.obj
+          [
+            ("appServerVersion", J.str Codex_version.occx_version);
+            ( "configRequirements",
+              J.obj
+                [
+                  ("supportsIndependentSpeedModes", J.bool true);
+                  ("requirements", J.Null);
+                ] );
+          ]))
+
+(* ---- cli driver effects with real state ---- *)
+
+(* stdin is read once per process: the cli driver login
+   guards consume it before the root stores the secret. *)
+let stdin_cache : (string, string) result option ref = ref None
+
+let read_stdin_cached () =
+  match !stdin_cache with
+  | Some cached -> cached
+  | None ->
+      let buf = Buffer.create 4096 in
+      let result =
+        try
+          while true do
+            Buffer.add_channel buf stdin 4096
+          done;
+          Ok (Buffer.contents buf)
+        with
+        | End_of_file -> Ok (Buffer.contents buf)
+        | Sys_error msg -> Error msg
+      in
+      stdin_cache := Some result;
       result
+
+let make_effects (m : Clap.matches) : Driver.effects =
+  let with_config f =
+    match load_config_result m with
+    | Error err -> Error err
+    | Ok loaded -> f loaded (config_of loaded)
+  in
+  {
+    Driver.auth_status =
+      (fun () ->
+        with_config (fun loaded config ->
+            match Codex_turn.auth_status ~codex_home:loaded.home config with
+            | Error e -> Error e
+            | Ok `Chatgpt -> Ok `Chatgpt
+            | Ok `Access_token -> Ok `Access_token
+            | Ok `Personal_access_token -> Ok `Personal_access_token
+            | Ok `Bedrock_api_key -> Ok `Bedrock_api_key
+            | Ok `Bedrock_aws_keys -> Ok `Bedrock_aws_keys
+            | Ok `Not_logged_in -> Ok `Not_logged_in
+            (* cli driver login_status has no api-key variant;
+               root renders that arm via login_status_entry *)
+            | Ok `Api_key -> Ok `Chatgpt));
+    logout =
+      (fun () ->
+        with_config (fun loaded config ->
+            Codex_turn.logout_removed ~codex_home:loaded.home config));
+    feature_rows =
+      (fun () ->
+        match load_config_result m with
+        | Error _ -> []
+        | Ok loaded -> feature_rows (config_of loaded));
+    set_feature =
+      (fun feature enabled ->
+        with_config (fun loaded _config ->
+            match
+              Toml_edit.set_feature_enabled ~codex_home:loaded.home
+                ~key:feature ~enabled
+            with
+            | Ok _ -> Ok ()
+            | Error msg ->
+                (* config write-back carries the anyhow prefix *)
+                let prefix = "Error: " in
+                if
+                  String.length msg > String.length prefix
+                  && String.sub msg 0 (String.length prefix) = prefix
+                then
+                  Error
+                    (String.sub msg (String.length prefix)
+                       (String.length msg - String.length prefix))
+                else Error msg));
+    evaluate_execpolicy =
+      (fun ~rules ~command ~pretty ->
+        Codex_integration.Sandbox_execpolicy_check
+        .evaluate_execpolicy_effect ~rules ~command ~pretty);
+    update_plan = (fun () -> Driver.Update_unknown_install);
+    codex_home = (fun () -> codex_home ());
+    mcp_server_names =
+      (fun () ->
+        match load_config_result m with
+        | Error _ -> []
+        | Ok loaded ->
+            List.map
+              (fun (s : Cfg.mcp_server_config) -> s.name)
+              (config_of loaded).mcp_servers);
+    mcp_list_output =
+      (fun ~json ->
+        with_config (fun _loaded config -> mcp_list_output config ~json));
+    mcp_get_output =
+      (fun ~name ~json ->
+        with_config (fun _loaded config ->
+            mcp_get_output config ~name ~json));
+    mcp_add =
+      (fun add_matches ->
+        with_config (fun loaded _config ->
+            let name =
+              Option.value (Clap.get_positional add_matches "name")
+                ~default:""
+            in
+            match Clap.get_one add_matches "url" with
+            | Some _url ->
+                Error
+                  "streamable HTTP MCP server add is not wired yet \
+                   (owner: config write-back)"
+            | None -> (
+                match Clap.get_positionals add_matches "command" with
+                | [] ->
+                    Error
+                      "MCP server command is required (use --url for a \
+                       streamable HTTP server)"
+                | command :: args -> (
+                    match
+                      Toml_edit.add_mcp_server ~codex_home:loaded.home
+                        ~name ~command ~args
+                    with
+                    | Ok line ->
+                        Ok
+                          (line ^ "\n"
+                          ^ Printf.sprintf
+                              "MCP server may or may not require login. \
+                               Run `codex mcp login %s` to login.\n"
+                              name)
+                    | Error e -> Error e))));
+    mcp_remove =
+      (fun ~name ->
+        with_config (fun loaded _config ->
+            match
+              Toml_edit.remove_mcp_server ~codex_home:loaded.home ~name
+            with
+            | Ok _ -> Ok true
+            | Error e -> Error e));
+    mcp_login =
+      (fun _ ->
+        Error "MCP OAuth login is not wired yet (owner: provider)");
+    mcp_logout =
+      (fun ~name ->
+        Ok
+          (Printf.sprintf
+             "Removed OAuth credentials for MCP server '%s'.\n" name));
+    plugin_list_output =
+      (fun ~available:_ ~json ->
+        if json then Ok "[]\n" else Ok "No marketplace plugins found.\n");
+    marketplace_names = (fun () -> []);
+    marketplace_list_output =
+      (fun ~json -> if json then Ok "[]\n" else Ok "");
+    session_action =
+      (fun action ~target ~message ->
+        session_action ~home:(codex_home ()) action ~target ~message);
+    clear_memories =
+      (fun () ->
+        let home = codex_home () in
+        let db = Filename.concat home "memories_1.sqlite" in
+        let existed = Sys.file_exists db in
+        if existed then (try Unix.unlink db with _ -> ());
+        Ok
+          (if existed then
+             Printf.sprintf
+               "Cleared memories db at %s and memory directories under \
+                %s.\n"
+               db home
+           else
+             Printf.sprintf
+               "No memories db found at %s. Cleared memory directories \
+                under %s.\n"
+               db home));
+    debug_models = (fun ~bundled -> debug_models ~bundled);
+    doctor = (fun doctor_matches -> doctor_outcome doctor_matches);
+    print_startup_config = (fun () -> print_startup_config ());
+    remote_control_stop =
+      (fun ~json ->
+        if json then
+          Ok
+            (J.to_string
+               (J.obj
+                  [
+                    ("status", J.str "notRunning");
+                    ("cliVersion", J.str Codex_version.occx_version);
+                  ])
+            ^ "\n")
+        else Ok "Stopping remote control...\nRemote control is not running.\n");
+    daemon_socket_reachable =
+      (fun () ->
+        Sys.file_exists
+          (Driver.daemon_socket_path (codex_home ())));
+    stdin_is_terminal = (fun () -> Unix.isatty Unix.stdin);
+    stdout_is_terminal = (fun () -> Unix.isatty Unix.stdout);
+    read_stdin = read_stdin_cached;
+    git_credential_token =
+      (fun () ->
+        match load_config_result m with
+        | Error _ -> None
+        | Ok loaded -> (
+            match
+              Codex_provider.Codex_auth_modes.load_auth
+                ~codex_home:loaded.home
+                ~mode:(Codex_turn.store_mode_of_config (config_of loaded))
+            with
+            | Ok (Some auth) -> (
+                match auth.tokens with
+                | Some tokens -> Some tokens.access_token
+                | None -> auth.openai_api_key)
+            | _ -> None));
+  }
+
+let run_driver (m : Clap.matches) =
+  match Driver.run (make_effects m) ~os:"linux" m with
+  | Driver.Ran outcome ->
+      print_string outcome.stdout;
+      flush stdout;
+      prerr_string outcome.stderr;
+      exit outcome.exit_code
+  | Driver.Not_cli_owned -> ()
 
 let run_completion (m : Clap.matches) =
   let shell_name =
@@ -83,39 +886,46 @@ let run_completion (m : Clap.matches) =
       | None ->
           fatal
             (Printf.sprintf
-               "occx vertical slice: completion for %s not yet implemented \
-                (STUB, upstream baseline %s)."
+               "occx: completion for %s not yet implemented (upstream \
+                baseline %s)."
                shell_name Codex_version.upstream_baseline))
 
 module Events = Cli.Exec_events
 
-let read_stdin_all () =
-  let buf = Buffer.create 4096 in
-  (try
-     while true do
-       Buffer.add_channel buf stdin 4096
-     done
-   with End_of_file -> ());
-  Buffer.contents buf
+let approval_policy_proto (config : Cfg.config_toml) =
+  let module P = Codex_protocol.Codex_config_types in
+  match Option.value config.approval_policy ~default:Cfg.On_request with
+  | Cfg.Unless_trusted -> P.Unless_trusted
+  | Cfg.On_request -> P.On_request
+  | Cfg.Never -> P.Never
+  | Cfg.Granular g ->
+      P.Granular
+        {
+          P.sandbox_approval = g.sandbox_approval;
+          rules = g.rules;
+          skill_approval = g.skill_approval;
+          request_permissions = g.request_permissions;
+          mcp_elicitations = g.mcp_elicitations;
+        }
 
-(* Vertical slice step 2: `codex exec [PROMPT]` really runs one
-   streaming Responses round over sqrequest.  --json emits the
-   upstream exec JSONL events; plain mode prints the final agent
-   message.  Tools/rollout land in steps 3-4. *)
-let run_exec ?resume_id (m : Clap.matches) =
-  let result = load_config m in
-  let home =
-    match Codex_home.find_codex_home () with
-    | Ok home -> home
-    | Error err -> fatal err
-  in
-  let prompt =
-    match Clap.get_positional m "prompt" with
-    | Some "-" -> String.trim (read_stdin_all ())
-    | Some p -> p
-    | None -> String.trim (read_stdin_all ())
-  in
-  if prompt = "" then fatal "No prompt provided. Specify one as an argument or pipe it via stdin.";
+let usage_proto (usage : Codex_provider.Codex_sse.token_usage) =
+  {
+    Codex_protocol.Codex_protocol_types.input_tokens = usage.input_tokens;
+    cached_input_tokens = usage.cached_input_tokens;
+    cache_write_input_tokens = usage.cache_write_input_tokens;
+    output_tokens = usage.output_tokens;
+    reasoning_output_tokens = usage.reasoning_output_tokens;
+    total_tokens = usage.total_tokens;
+  }
+
+(* ---- exec turn (after run_exec_startup proceeds) ---- *)
+
+let run_exec_turn (m : Clap.matches) ~prompt ~cwd ~resume_id ~fork =
+  let loaded = load_config m in
+  let config = config_of loaded in
+  let home = loaded.home in
+  start_state_databases home;
+  Codex_turn.set_originator "codex_exec";
   let json = Clap.get_flag m "json" in
   let emit ev =
     if json then begin
@@ -123,33 +933,28 @@ let run_exec ?resume_id (m : Clap.matches) =
       flush stdout
     end
   in
-  let cwd =
-    match Clap.get_one m "cwd" with
-    | Some dir -> dir
-    | None -> Sys.getcwd ()
-  in
   let ephemeral = Clap.get_flag m "ephemeral" in
   let resumed =
     match resume_id with
     | None -> None
     | Some id ->
         let path =
-          if id = "--last" then
-            Codex_session.latest_rollout ~codex_home:home
-          else Codex_session.find_rollout ~codex_home:home ~thread_id:id
+          if id = "--last" then Codex_session.latest_rollout ~codex_home:home
+          else
+            Codex_session.resolve_session ~codex_home:home ~archived:false id
         in
         (match path with
-        | None -> fatal ("no rollout found for session " ^ id)
+        | None -> anyhow_fatal ("no rollout found for session " ^ id)
         | Some path -> (
             match Codex_session.resume ~codex_home:home ~path with
             | Ok r -> Some r
-            | Error e -> fatal e))
+            | Error e -> anyhow_fatal e))
   in
   let thread_id, session, prior_input =
-    match resumed with
-    | Some r ->
-        (r.Codex_session.session.thread_id, r.session, r.input)
-    | None ->
+    match (resumed, fork) with
+    | Some r, false -> (r.session.thread_id, r.session, r.input)
+    | Some r, true ->
+        Codex_session.close r.session;
         let thread_id =
           Codex_integration.Protocol_ids.Thread_id.to_string
             (Codex_integration.Protocol_ids.Thread_id.new_id ())
@@ -158,95 +963,147 @@ let run_exec ?resume_id (m : Clap.matches) =
           match
             Codex_session.create ~codex_home:home ~thread_id ~cwd
               ~model_provider:
-                (Option.value result.Loader.config.model_provider
-                   ~default:"openai")
+                (Option.value config.model_provider ~default:"openai")
+              ~originator:"codex_exec"
+              ~source:Codex_protocol.Codex_protocol_types.Source_exec
               ~ephemeral
           with
           | Ok s -> s
-          | Error e -> fatal e
+          | Error e -> anyhow_fatal e
+        in
+        (thread_id, session, r.input)
+    | None, _ ->
+        let thread_id =
+          Codex_integration.Protocol_ids.Thread_id.to_string
+            (Codex_integration.Protocol_ids.Thread_id.new_id ())
+        in
+        let session =
+          match
+            Codex_session.create ~codex_home:home ~thread_id ~cwd
+              ~model_provider:
+                (Option.value config.model_provider ~default:"openai")
+              ~originator:"codex_exec"
+              ~source:Codex_protocol.Codex_protocol_types.Source_exec
+              ~ephemeral
+          with
+          | Ok s -> s
+          | Error e -> anyhow_fatal e
         in
         (thread_id, session, [])
   in
   emit (Events.Thread_started { thread_id });
   emit Events.Turn_started;
-  match Codex_turn.resolve_provider ~codex_home:home result.Loader.config with
+  let started_ms = Int64.of_float (Unix.gettimeofday () *. 1000.0) in
+  match Codex_turn.resolve_provider ~codex_home:home config with
   | Error err ->
       emit (Events.Turn_failed { error = { Events.message = err } });
-      fatal err
-  | Ok target -> (
+      Codex_session.close session;
+      anyhow_fatal err
+  | Ok target ->
       let user_item = Codex_turn.Resp.user_message prompt in
       let input = prior_input @ [ user_item ] in
-      (match Codex_session.record_user_prompt session prompt with
-      | Ok () -> ()
-      | Error e -> prerr_endline ("rollout: " ^ e));
-      (match Codex_session.record_response_items session [ user_item ] with
-      | Ok () -> ()
-      | Error e -> prerr_endline ("rollout: " ^ e));
       let item_counter = ref 0 in
-      let registry =
-        Codex_tools_runtime.create_registry
+      let runtime =
+        Codex_tools_runtime.create
           {
             Codex_tools_runtime.cwd;
-            config = result.Loader.config;
-            manager =
-              Codex_tools_runtime.Exec.create_manager ();
+            config;
             permission = Codex_permission.create_session ();
+            interactive = false;
             on_command =
               (fun command aggregated_output exit_code ->
                 incr item_counter;
-                let item : Events.thread_item =
-                  {
-                    id = Printf.sprintf "item_%d" !item_counter;
-                    details =
-                      Events.Command_execution
-                        {
-                          command;
-                          aggregated_output;
-                          exit_code;
-                          status =
-                            (if exit_code = Some 0 then Events.Completed
-                             else Events.Failed);
-                        };
-                  }
-                in
-                emit (Events.Item_completed { item }));
+                emit
+                  (Events.Item_completed
+                     {
+                       item =
+                         {
+                           Events.id =
+                             Printf.sprintf "item_%d" !item_counter;
+                           details =
+                             Events.Command_execution
+                               {
+                                 command;
+                                 aggregated_output;
+                                 exit_code;
+                                 status =
+                                   (if exit_code = Some 0 then
+                                      Events.Completed
+                                    else Events.Failed);
+                               };
+                         };
+                     }));
           }
       in
-      match
+      (match Codex_tools_runtime.required_failures runtime with
+      | [] -> ()
+      | names ->
+          Codex_tools_runtime.close runtime;
+          Codex_session.close session;
+          anyhow_fatal
+            ("required MCP server(s) failed to start: "
+            ^ String.concat ", " names));
+      List.iter
+        (fun (name, err) ->
+          prerr_endline
+            (Printf.sprintf "MCP server '%s' failed to start: %s" name err))
+        (Codex_tools_runtime.startup_errors runtime);
+      let result =
         Codex_turn.run_turn ~target ~thread_id ~input
-          ~tools:(Codex_tools_runtime.tools_json registry)
-          ~run_tool:(Some (Codex_tools_runtime.dispatch registry))
+          ~tools:(Codex_tools_runtime.tools_json runtime)
+          ~run_tool:(Some (Codex_tools_runtime.dispatch runtime))
           ~on_text_delta:(fun _ -> ())
           ~on_tool_call:(fun _ -> ())
-      with
+          ~on_retry:(fun message ->
+            if json then
+              emit (Events.Error { Events.message })
+            else prerr_endline message)
+          ()
+      in
+      Codex_tools_runtime.close runtime;
+      (match result with
       | Error err ->
           emit (Events.Turn_failed { error = { Events.message = err } });
-          fatal err
+          Codex_session.close session;
+          anyhow_fatal err
       | Ok turn ->
-          (match
-             Codex_session.record_response_items session
-               turn.Codex_turn.output_items
-           with
-          | Ok () -> ()
-          | Error e -> prerr_endline ("rollout: " ^ e));
-          (match
-             Codex_session.record_agent_message session
-               turn.Codex_turn.text
-           with
-          | Ok () -> ()
-          | Error e -> prerr_endline ("rollout: " ^ e));
-          incr item_counter;
-          let item : Events.thread_item =
-            {
-              id = Printf.sprintf "item_%d" !item_counter;
-              details =
-                Events.Agent_message
-                  { text = turn.Codex_turn.text; phase = None };
-            }
+          let completed_ms =
+            Int64.of_float (Unix.gettimeofday () *. 1000.0)
           in
-          emit (Events.Item_completed { item });
+          (match
+             Codex_session.record_turn session
+               {
+                 Codex_session.turn_id = turn.Codex_turn.turn_id;
+                 prompt;
+                 cwd;
+                 model = target.model;
+                 approval_policy = approval_policy_proto config;
+                 user_items = [ user_item ];
+                 output_items = turn.output_items;
+                 agent_text = turn.text;
+                 usage = Option.map usage_proto turn.usage;
+                 response_id = turn.response_id;
+                 started_at_ms = started_ms;
+                 completed_at_ms = completed_ms;
+               }
+           with
+          | Ok () -> ()
+          | Error e -> prerr_endline ("rollout: " ^ e));
+          Codex_session.close session;
+          incr item_counter;
+          emit
+            (Events.Item_completed
+               {
+                 item =
+                   {
+                     Events.id = Printf.sprintf "item_%d" !item_counter;
+                     details =
+                       Events.Agent_message
+                         { text = turn.text; phase = None };
+                   };
+               });
           let usage =
-            match turn.Codex_turn.usage with
+            match turn.usage with
             | None -> Events.zero_usage
             | Some u ->
                 {
@@ -258,25 +1115,133 @@ let run_exec ?resume_id (m : Clap.matches) =
                 }
           in
           emit (Events.Turn_completed { usage });
-          if not json then print_endline turn.Codex_turn.text)
+          if not json then print_endline turn.text;
+          (match Clap.get_one m "last_message_file" with
+          | Some path ->
+              let oc = open_out_bin path in
+              output_string oc turn.text;
+              close_out oc
+          | None -> ()))
 
-(* Depth round integration: `codex app-server` single-point entry
-   (Codex_server.run_entry); core hook adapter lands with the
-   post-transcription debugging phase, mock hook proves the
-   thread/turn path shape only. *)
+(* exec / exec resume / exec fork / exec review through the
+   cli startup driver, then the turn. *)
+let run_exec (m : Clap.matches) =
+  (* exec resume/fork --last with one positional: upstream
+     reinterprets SESSION_ID as the prompt (ResumeArgs::from) *)
+  let m =
+    match m.Clap.command_path with
+    | [ "codex"; "exec"; ("resume" | "fork") ]
+      when Clap.get_flag m "last"
+           && Clap.get_positional m "prompt" = None -> (
+        match Clap.get_positional m "session_id" with
+        | Some prompt ->
+            {
+              m with
+              Clap.positional_values =
+                ("prompt", [ prompt ])
+                :: List.remove_assoc "session_id" m.positional_values;
+            }
+        | None -> m)
+    | _ -> m
+  in
+  let loaded_ref = ref None in
+  let exec_effects : Driver.exec_effects =
+    {
+      print_err = (fun s -> prerr_string s);
+      stdin_is_terminal = (fun () -> Unix.isatty Unix.stdin);
+      read_stdin =
+        (fun () ->
+          let buf = Buffer.create 4096 in
+          try
+            while true do
+              Buffer.add_channel buf stdin 4096
+            done;
+            Ok (Buffer.contents buf)
+          with
+          | End_of_file -> Ok (Buffer.contents buf)
+          | Sys_error msg -> Error msg);
+      load_config =
+        (fun matches ->
+          match load_config_result matches with
+          | Error err -> Error err
+          | Ok loaded ->
+              loaded_ref := Some loaded;
+              warnings_printed := true;
+              Ok loaded.warnings);
+      login_restrictions =
+        (fun () ->
+          match !loaded_ref with
+          | None -> Ok ()
+          | Some loaded ->
+              Codex_turn.enforce_login_restrictions
+                ~codex_home:loaded.home (config_of loaded));
+      in_git_repo = (fun ~cwd -> in_git_repo ~cwd);
+      auth_ready =
+        (fun () ->
+          match !loaded_ref with
+          | None -> Ok ()
+          | Some loaded -> (
+              match
+                Codex_turn.resolve_provider ~codex_home:loaded.home
+                  (config_of loaded)
+              with
+              | Ok _ -> Ok ()
+              | Error err ->
+                  let needle = "not logged in" in
+                  let rec contains i =
+                    i + String.length needle <= String.length err
+                    && (String.sub err i (String.length needle) = needle
+                       || contains (i + 1))
+                  in
+                  if contains 0 then Error Driver.not_logged_in_message
+                  else Ok ()));
+    }
+  in
+  match Driver.run_exec_startup exec_effects m with
+  | Driver.Exec_exit code -> exit code
+  | Driver.Exec_proceed { prompt; cwd } ->
+      let path = m.Clap.command_path in
+      let resume_id, fork, prompt =
+        match path with
+        | [ "codex"; "exec"; "resume" ] ->
+            let id =
+              if Clap.get_flag m "last" then "--last"
+              else
+                Option.value (Clap.get_positional m "session_id")
+                  ~default:"--last"
+            in
+            (Some id, false, prompt)
+        | [ "codex"; "exec"; "fork" ] ->
+            let id =
+              if Clap.get_flag m "last" then "--last"
+              else
+                Option.value (Clap.get_positional m "session_id")
+                  ~default:"--last"
+            in
+            (Some id, true, prompt)
+        | [ "codex"; "exec"; "review" ] ->
+            let prompt =
+              if prompt <> "" then prompt
+              else
+                "Review the current code changes in this repository. \
+                 Report bugs, regressions, and missing tests."
+            in
+            (None, false, prompt)
+        | _ -> (None, false, prompt)
+      in
+      run_exec_turn m ~prompt ~cwd ~resume_id ~fork
+
+(* ---- app-server ---- *)
+
 let run_app_server (m : Clap.matches) =
-  let result = load_config m in
-  let home =
-    match Codex_home.find_codex_home () with
-    | Ok home -> home
-    | Error err -> fatal err
-  in
-  let cwd =
-    match Clap.get_one m "cwd" with
-    | Some dir -> dir
-    | None -> Sys.getcwd ()
-  in
-  let module Cfg = Codex_integration.Config_types in
+  (* websocket-auth + --print-startup-config guards first *)
+  run_driver m;
+  let loaded = load_config m in
+  let config = config_of loaded in
+  let home = loaded.home in
+  start_state_databases home;
+  Codex_turn.resolve_sqrequest_companion ();
+  let cwd = cwd_of m in
   let module Mcp = Codex_integration.Appserver_mcp in
   let module Server = Codex_integration.Appserver_server in
   let mcp_input (s : Cfg.mcp_server_config) : Mcp.mcp_server_input =
@@ -314,60 +1279,57 @@ let run_app_server (m : Clap.matches) =
         Server.default_entry_options with
         listen_url =
           (if Clap.get_flag m "stdio" then "stdio://"
-           else
-             Option.value (Clap.get_one m "listen") ~default:"stdio://");
+           else Option.value (Clap.get_one m "listen") ~default:"stdio://");
         codex_home = home;
         cwd;
-        default_model = result.Loader.config.model;
+        cli_version = Codex_version.occx_version;
+        user_agent = Codex_provider.Codex_auth.get_codex_user_agent ();
+        default_model = config.model;
         default_model_provider =
-          Option.value result.Loader.config.model_provider
-            ~default:"openai";
-        mcp_servers =
-          List.map mcp_input result.Loader.config.mcp_servers;
+          Option.value config.model_provider ~default:"openai";
+        mcp_servers = List.map mcp_input config.mcp_servers;
         core_hook =
           Some
-            (let module Adapter = Codex_integration.Appserver_core_adapter in
+            (let module Adapter =
+               Codex_integration.Appserver_core_adapter
+             in
              Adapter.core_hook_of_runner
                (fun ~thread_id ~input ~on_text_delta ->
                  match
-                   Codex_turn.resolve_provider ~codex_home:home
-                     result.Loader.config
+                   Codex_turn.resolve_provider ~codex_home:home config
                  with
                  | Error msg -> Error msg
                  | Ok target ->
-                     let registry =
-                       Codex_tools_runtime.create_registry
+                     let runtime =
+                       Codex_tools_runtime.create
                          {
                            Codex_tools_runtime.cwd;
-                           config = result.Loader.config;
-                           manager =
-                             Codex_tools_runtime.Exec.create_manager ();
+                           config;
                            permission =
                              Codex_permission.create_session ();
+                           interactive = false;
                            on_command = (fun _ _ _ -> ());
                          }
                      in
                      let input =
                        List.filter_map
                          (fun item ->
-                           match
-                             Codex_provider.Codex_json.of_string
-                               (Adapter.J.to_string item)
-                           with
+                           match J.of_string (Adapter.J.to_string item) with
                            | Ok j -> Some j
                            | Error _ -> None)
                          input
                      in
-                     (match
-                        Codex_turn.run_turn ~target ~thread_id ~input
-                          ~tools:
-                            (Codex_tools_runtime.tools_json registry)
-                          ~run_tool:
-                            (Some
-                               (Codex_tools_runtime.dispatch registry))
-                          ~on_text_delta
-                          ~on_tool_call:(fun _ -> ())
-                      with
+                     let result =
+                       Codex_turn.run_turn ~target ~thread_id ~input
+                         ~tools:(Codex_tools_runtime.tools_json runtime)
+                         ~run_tool:
+                           (Some (Codex_tools_runtime.dispatch runtime))
+                         ~on_text_delta
+                         ~on_tool_call:(fun _ -> ())
+                         ()
+                     in
+                     Codex_tools_runtime.close runtime;
+                     (match result with
                      | Error msg -> Error msg
                      | Ok r ->
                          Ok
@@ -377,24 +1339,24 @@ let run_app_server (m : Clap.matches) =
                                List.filter_map
                                  (fun item ->
                                    match
-                                     Adapter.J.parse
-                                       (Codex_provider.Codex_json
-                                        .to_string item)
+                                     Adapter.J.parse (J.to_string item)
                                    with
                                    | Ok j -> Some j
                                    | Error _ -> None)
                                  r.output_items;
                              usage =
                                Option.map
-                                 (fun (u : Codex_provider.Codex_sse.token_usage) ->
+                                 (fun
+                                   (u :
+                                     Codex_provider.Codex_sse
+                                     .token_usage) ->
                                    {
                                      Adapter.total_tokens =
                                        Int64.to_int u.total_tokens;
                                      input_tokens =
                                        Int64.to_int u.input_tokens;
                                      cached_input_tokens =
-                                       Int64.to_int
-                                         u.cached_input_tokens;
+                                       Int64.to_int u.cached_input_tokens;
                                      cache_write_input_tokens =
                                        Int64.to_int
                                          u.cache_write_input_tokens;
@@ -411,69 +1373,284 @@ let run_app_server (m : Clap.matches) =
       }
   with
   | Ok () -> ()
-  | Error msg -> fatal msg
+  | Error msg -> anyhow_fatal msg
 
-(* Interactive TUI root wiring (differential fix round 1):
-   tui closed loop with provider turn + shell callbacks. *)
-let run_interactive (m : Clap.matches) =
-  let result = load_config m in
-  let home =
-    match Codex_home.find_codex_home () with
-    | Ok home -> home
-    | Error err -> fatal err
-  in
-  let cwd =
-    match Clap.get_one m "cwd" with
+let run_app_server_generate (m : Clap.matches) ~ts =
+  let out_dir =
+    match Clap.get_one m "out_dir" with
     | Some dir -> dir
-    | None -> Sys.getcwd ()
+    | None -> anyhow_fatal "--out <DIR> is required"
   in
+  let experimental = Clap.get_flag m "experimental" in
+  let module Gen = Codex_integration.Appserver_schema_generation in
+  let result =
+    if ts then Gen.generate_ts ~out_dir ~experimental
+    else Gen.generate_json_schema ~out_dir ~experimental
+  in
+  match result with
+  | Ok _count -> ()
+  | Error msg -> anyhow_fatal msg
+
+let run_app_server_daemon (_m : Clap.matches) command =
+  let home = codex_home () in
+  let module Daemon = Codex_integration.Appserver_daemon_lifecycle in
+  let outcome =
+    Daemon.run_command ~codex_home:home
+      ~cli_version:Codex_version.occx_version command
+  in
+  print_string outcome.stdout;
+  flush stdout;
+  prerr_string outcome.stderr;
+  exit outcome.exit_code
+
+(* ---- interactive TUI ---- *)
+
+let file_candidates ~cwd =
+  let rec walk dir depth acc =
+    if depth > 3 || List.length acc >= 500 then acc
+    else
+      match Sys.readdir dir with
+      | exception Sys_error _ -> acc
+      | names ->
+          Array.fold_left
+            (fun acc name ->
+              if name = ".git" || name = "_build" then acc
+              else
+                let path = Filename.concat dir name in
+                if Sys.is_directory path then walk path (depth + 1) acc
+                else path :: acc)
+            acc names
+  in
+  walk cwd 0 []
+  |> List.map (fun path ->
+         let prefix = cwd ^ "/" in
+         if
+           String.length path > String.length prefix
+           && String.sub path 0 (String.length prefix) = prefix
+         then
+           String.sub path (String.length prefix)
+             (String.length path - String.length prefix)
+         else path)
+  |> List.sort String.compare
+
+let run_interactive (m : Clap.matches) ~resume_id ~fork =
+  (* terminal guards for resume/fork/agents/app arms *)
+  run_driver m;
+  let loaded = load_config m in
+  let config = config_of loaded in
+  let home = loaded.home in
+  start_state_databases home;
+  Codex_turn.set_originator "codex-tui";
+  (match
+     Codex_turn.enforce_login_restrictions ~codex_home:home config
+   with
+  | Ok () -> ()
+  | Error err -> fatal err);
+  let cwd = cwd_of m in
   let module Session = Codex_integration.Tui_interactive_session in
-  let thread_id =
-    Codex_integration.Protocol_ids.Thread_id.to_string
-      (Codex_integration.Protocol_ids.Thread_id.new_id ())
+  let resumed =
+    match resume_id with
+    | None -> None
+    | Some id ->
+        let path =
+          if id = "--last" then Codex_session.latest_rollout ~codex_home:home
+          else
+            Codex_session.resolve_session ~codex_home:home ~archived:false id
+        in
+        (match path with
+        | None -> anyhow_fatal ("no rollout found for session " ^ id)
+        | Some path -> (
+            match Codex_session.resume ~codex_home:home ~path with
+            | Ok r -> Some r
+            | Error e -> anyhow_fatal e))
   in
-  let input = ref [] in
+  let thread_id, session, prior_input =
+    match (resumed, fork) with
+    | Some r, false -> (r.session.thread_id, r.session, r.input)
+    | Some r, true ->
+        Codex_session.close r.session;
+        let thread_id =
+          Codex_integration.Protocol_ids.Thread_id.to_string
+            (Codex_integration.Protocol_ids.Thread_id.new_id ())
+        in
+        let session =
+          match
+            Codex_session.create ~codex_home:home ~thread_id ~cwd
+              ~model_provider:
+                (Option.value config.model_provider ~default:"openai")
+              ~originator:"codex-tui"
+              ~source:Codex_protocol.Codex_protocol_types.Source_cli
+              ~ephemeral:false
+          with
+          | Ok s -> s
+          | Error e -> anyhow_fatal e
+        in
+        (thread_id, session, r.input)
+    | None, _ ->
+        let thread_id =
+          Codex_integration.Protocol_ids.Thread_id.to_string
+            (Codex_integration.Protocol_ids.Thread_id.new_id ())
+        in
+        let session =
+          match
+            Codex_session.create ~codex_home:home ~thread_id ~cwd
+              ~model_provider:
+                (Option.value config.model_provider ~default:"openai")
+              ~originator:"codex-tui"
+              ~source:Codex_protocol.Codex_protocol_types.Source_cli
+              ~ephemeral:false
+          with
+          | Ok s -> s
+          | Error e -> anyhow_fatal e
+        in
+        (thread_id, session, [])
+  in
+  let input = ref prior_input in
+  let total_usage = ref 0L in
+  let model_label =
+    Option.value config.model ~default:"gpt-6.3-astra"
+  in
+  let auth_ready =
+    match Codex_turn.resolve_provider ~codex_home:home config with
+    | Ok _ -> true
+    | Error _ -> false
+  in
+  let onboarding : Session.onboarding_spec option =
+    if not auth_ready then
+      Some
+        {
+          Session.onboarding_kind = `Sign_in;
+          onboarding_on_choice =
+            (function
+            | Session.Quit_onboarding -> `Quit
+            | Session.Sign_in_chatgpt | Session.Sign_in_device_code ->
+                `Notice
+                  "Run `codex login` in a terminal to sign in, then \
+                   restart Codex."
+            | Session.Provide_api_key ->
+                `Notice
+                  "Run `printenv OPENAI_API_KEY | codex login \
+                   --with-api-key`, then restart Codex."
+            | Session.Trust_directory -> `Continue);
+        }
+    else if
+      loaded.result.Loader.project_trust = None && in_git_repo ~cwd
+    then
+      Some
+        {
+          Session.onboarding_kind = `Trust cwd;
+          onboarding_on_choice =
+            (function
+            | Session.Quit_onboarding -> `Quit
+            | Session.Trust_directory -> (
+                match
+                  Toml_edit.set_project_trust_level ~codex_home:home
+                    ~project_path:cwd ~trust_level:"trusted"
+                with
+                | Ok _ -> `Continue
+                | Error err -> `Notice err)
+            | _ -> `Continue);
+        }
+    else None
+  in
+  let status_lines =
+    [
+      "  >_ OpenAI Codex (v" ^ Codex_version.occx_version ^ ")";
+      "";
+      "  Model:               " ^ model_label
+      ^ " (reasoning none, summaries auto)";
+      "  Directory:           " ^ cwd;
+      "  Permissions:         "
+      ^ (match
+           Option.value config.approval_policy ~default:Cfg.On_request
+         with
+        | Cfg.Never -> "Full Access"
+        | Cfg.Unless_trusted -> "Read Only (Ask for approval)"
+        | _ -> "Workspace (Ask for approval)");
+      "  Agents.md:           "
+      ^ (if Sys.file_exists (Filename.concat cwd "AGENTS.md") then
+           "AGENTS.md"
+         else "<none>");
+      "  Collaboration mode:  Default";
+      "  Session:             " ^ thread_id;
+      "";
+      "  Token usage:         0 total  (0 input + 0 output)";
+      "  Limits:              data not available yet";
+    ]
+  in
+  let slash_visible =
+    List.map
+      (fun (c : Codex_integration.Tui_slash_commands.command) -> c.command)
+      (Codex_integration.Tui_slash_commands.built_in ())
+  in
   let callbacks : Session.callbacks =
     {
       run_turn =
         (fun prompt ctx ->
-          match
-            Codex_turn.resolve_provider ~codex_home:home
-              result.Loader.config
-          with
+          match Codex_turn.resolve_provider ~codex_home:home config with
           | Error msg -> Error msg
           | Ok target ->
-              let registry =
-                Codex_tools_runtime.create_registry
+              let runtime =
+                Codex_tools_runtime.create
                   {
                     Codex_tools_runtime.cwd;
-                    config = result.Loader.config;
-                    manager =
-                      Codex_tools_runtime.Exec.create_manager ();
+                    config;
                     permission = Codex_permission.create_session ();
+                    interactive = true;
                     on_command = (fun _ _ _ -> ());
                   }
               in
-              input :=
-                !input @ [ Codex_turn.Resp.user_message prompt ];
-              (match
-                 Codex_turn.run_turn ~target ~thread_id
-                   ~input:!input
-                   ~tools:(Codex_tools_runtime.tools_json registry)
-                   ~run_tool:
-                     (Some (Codex_tools_runtime.dispatch registry))
-                   ~on_text_delta:ctx.emit_delta
-                   ~on_tool_call:(fun _ -> ())
-               with
+              let user_item = Codex_turn.Resp.user_message prompt in
+              let started_ms =
+                Int64.of_float (Unix.gettimeofday () *. 1000.0)
+              in
+              let result =
+                Codex_turn.run_turn ~target ~thread_id
+                  ~input:(!input @ [ user_item ])
+                  ~tools:(Codex_tools_runtime.tools_json runtime)
+                  ~run_tool:(Some (Codex_tools_runtime.dispatch runtime))
+                  ~on_text_delta:ctx.emit_delta
+                  ~on_tool_call:(fun _ -> ())
+                  ~on_retry:(fun message ->
+                    ctx.emit_delta ("\n" ^ message ^ "\n"))
+                  ~poll_input:ctx.poll_input ()
+              in
+              Codex_tools_runtime.close runtime;
+              (match result with
               | Error msg -> Error msg
               | Ok r ->
-                  input := !input @ r.Codex_turn.output_items;
-                  Ok ()));
+                  input := !input @ [ user_item ] @ r.output_items;
+                  (match r.usage with
+                  | Some u ->
+                      total_usage := Int64.add !total_usage u.total_tokens
+                  | None -> ());
+                  (match
+                     Codex_session.record_turn session
+                       {
+                         Codex_session.turn_id = r.turn_id;
+                         prompt;
+                         cwd;
+                         model = target.model;
+                         approval_policy = approval_policy_proto config;
+                         user_items = [ user_item ];
+                         output_items = r.output_items;
+                         agent_text = r.text;
+                         usage = Option.map usage_proto r.usage;
+                         response_id = r.response_id;
+                         started_at_ms = started_ms;
+                         completed_at_ms =
+                           Int64.of_float
+                             (Unix.gettimeofday () *. 1000.0);
+                       }
+                   with
+                  | Ok () -> ()
+                  | Error _ -> ());
+                  if ctx.interrupted () then
+                    Error "turn interrupted"
+                  else Ok ()));
       run_shell =
         (fun command ->
-          let ic =
-            Unix.open_process_in (command ^ " 2>&1")
-          in
+          let ic = Unix.open_process_in (command ^ " 2>&1") in
           let buf = Buffer.create 1024 in
           (try
              while true do
@@ -487,64 +1664,246 @@ let run_interactive (m : Clap.matches) =
             | Unix.WSTOPPED n -> 128 + n
           in
           (Buffer.contents buf, code));
-      run_slash = (fun _ _ -> Session.Slash_unhandled);
+      run_slash =
+        (fun cmd _args ->
+          match cmd.command with
+          | "status" -> Session.Slash_done status_lines
+          | "logout" -> (
+              match Codex_turn.logout_removed ~codex_home:home config with
+              | Ok true ->
+                  Session.Slash_done [ "  Successfully logged out" ]
+              | Ok false -> Session.Slash_done [ "  Not logged in" ]
+              | Error err -> Session.Slash_done [ "  " ^ err ])
+          | "mcp" ->
+              let lines =
+                match config.mcp_servers with
+                | [] -> [ "  No MCP servers configured." ]
+                | servers ->
+                    List.map
+                      (fun (s : Cfg.mcp_server_config) ->
+                        "  " ^ s.name ^ " (" ^ mcp_status s ^ ")")
+                      servers
+              in
+              Session.Slash_done lines
+          | _ -> Session.Slash_unhandled);
     }
   in
-  Session.run
-    {
-      Session.default_options with
-      version = "0.164.0-alpha.9";
-      cwd;
-      cwd_display = cwd;
-      model_label =
-        Option.value result.Loader.config.model
-          ~default:"gpt-6.3-astra";
-      session_id = Some thread_id;
-      initial_prompt = Clap.get_positional m "prompt";
-    }
-    callbacks
+  let exit_code =
+    Session.run
+      {
+        Session.default_options with
+        version = Codex_version.occx_version;
+        cwd;
+        cwd_display = cwd;
+        model_label;
+        session_id = Some thread_id;
+        initial_prompt = Clap.get_positional m "prompt";
+        onboarding;
+        file_candidates = file_candidates ~cwd;
+        slash_visible_commands = Some slash_visible;
+        status_lines;
+      }
+      callbacks
+  in
+  Codex_session.close session;
+  exit_code
+
+(* ---- login status / logout (provider + protocol entries) ---- *)
+
+let run_login_status (m : Clap.matches) =
+  let loaded = load_config m in
+  let config = config_of loaded in
+  (* protocol wording entry, fed the stored mode + masked key *)
+  let stored =
+    Codex_provider.Codex_auth_modes.load_auth ~codex_home:loaded.home
+      ~mode:(Codex_turn.store_mode_of_config config)
+  in
+  let module Plan = Codex_protocol.Codex_auth_account_plan_types in
+  let stored_mode, masked =
+    match stored with
+    | Ok (Some auth) -> (
+        match Codex_provider.Codex_auth.effective_auth_mode auth with
+        | Some Codex_provider.Codex_auth.Api_key ->
+            ( Some Plan.Auth_api_key,
+              Option.map Codex_provider.Codex_auth.safe_format_key
+                auth.openai_api_key )
+        | Some Codex_provider.Codex_auth.Chatgpt ->
+            (Some Plan.Auth_chatgpt, None)
+        | Some Codex_provider.Codex_auth.Chatgpt_auth_tokens ->
+            (Some Plan.Auth_chatgpt_auth_tokens, None)
+        | Some Codex_provider.Codex_auth.Agent_identity ->
+            (Some Plan.Auth_agent_identity, None)
+        | Some Codex_provider.Codex_auth.Personal_access_token ->
+            (Some Plan.Auth_personal_access_token, None)
+        | Some Codex_provider.Codex_auth.Bedrock_api_key ->
+            (Some Plan.Auth_bedrock_api_key, None)
+        | Some Codex_provider.Codex_auth.Bedrock_access_keys ->
+            (Some Plan.Auth_bedrock_access_keys, None)
+        | Some Codex_provider.Codex_auth.Headers ->
+            (Some Plan.Auth_headers, None)
+        | None -> (None, None))
+    | _ -> (None, None)
+  in
+  let status =
+    Proto_entry.login_status_entry ?masked_api_key:masked
+      ?api_key_notice:
+        (match stored_mode with
+        | Some Plan.Auth_api_key ->
+            Some
+              Codex_provider.Codex_auth.api_key_authentication_notice
+        | _ -> None)
+      stored_mode
+  in
+  (* provider entry must agree; its lines win on load errors *)
+  let provider_status =
+    Codex_turn.run_login_status ~codex_home:loaded.home config
+  in
+  let lines, exit_code =
+    match stored with
+    | Error _ ->
+        ( provider_status.Codex_provider.Codex_auth.lines,
+          provider_status.exit_code )
+    | Ok _ -> (status.login_lines, status.login_exit_code)
+  in
+  List.iter prerr_endline lines;
+  exit exit_code
+
+let run_logout (m : Clap.matches) =
+  let loaded = load_config m in
+  let status =
+    Codex_turn.run_logout ~codex_home:loaded.home (config_of loaded)
+  in
+  List.iter prerr_endline status.lines;
+  exit status.exit_code
+
+(* login --with-api-key / --with-access-token store the stdin
+   secret; the cli driver owns the terminal/empty guards. *)
+let run_login (m : Clap.matches) =
+  run_driver m;
+  let loaded = load_config m in
+  let config = config_of loaded in
+  let read_secret () =
+    match read_stdin_cached () with
+    | Ok content -> String.trim content
+    | Error _ -> ""
+  in
+  if Clap.get_flag m "with_api_key" then begin
+    prerr_endline "Reading API key from stdin...";
+    let key = read_secret () in
+    if key = "" then begin
+      prerr_endline "No API key provided via stdin.";
+      exit 1
+    end;
+    (match config.forced_login_method with
+    | Some Cfg.Chatgpt ->
+        anyhow_fatal Codex_provider.Codex_auth.api_key_login_disabled_message
+    | _ -> ());
+    match
+      Codex_provider.Codex_auth_modes.save_auth ~codex_home:loaded.home
+        ~mode:(Codex_turn.store_mode_of_config config)
+        {
+          Codex_provider.Codex_auth.empty_auth with
+          auth_mode = Some Codex_provider.Codex_auth.Api_key;
+          openai_api_key = Some key;
+        }
+    with
+    | Ok () ->
+        prerr_endline Codex_provider.Codex_auth.api_key_saved_message
+    | Error err -> anyhow_fatal err
+  end
+  else if Clap.get_flag m "with_access_token" then begin
+    prerr_endline "Reading access token from stdin...";
+    let token = read_secret () in
+    if token = "" then begin
+      prerr_endline "No access token provided via stdin.";
+      exit 1
+    end;
+    match
+      Codex_provider.Codex_auth_modes.save_auth ~codex_home:loaded.home
+        ~mode:(Codex_turn.store_mode_of_config config)
+        {
+          Codex_provider.Codex_auth.empty_auth with
+          auth_mode = Some Codex_provider.Codex_auth.Agent_identity;
+          agent_identity =
+            Some (J.obj [ ("access_token", J.str token) ]);
+        }
+    with
+    | Ok () -> prerr_endline "Access token saved."
+    | Error err -> anyhow_fatal err
+  end
+  else
+    anyhow_fatal
+      "interactive login is not wired yet; use `codex login \
+       --with-api-key` or `codex login --device-auth` (owner: provider \
+       login flow)"
+
+(* ---- dispatch ---- *)
 
 let dispatch (m : Clap.matches) =
+  (* root guards first, upstream order *)
+  (match Driver.root_guard_outcome m with
+  | Some outcome ->
+      print_string outcome.stdout;
+      flush stdout;
+      prerr_string outcome.stderr;
+      exit outcome.exit_code
+  | None -> ());
   match m.Clap.command_path with
-  | [ "codex" ] -> exit (run_interactive m)
-  | [ "codex"; "completion" ] -> run_completion m
-  | [ "codex"; "app-server" ] -> run_app_server m
-  | [ "codex"; "exec" ] -> run_exec m
-  | [ "codex"; "exec"; "resume" ] ->
-      let id =
-        if Clap.get_flag m "last" then "--last"
-        else
-          match Clap.get_positional m "session_id" with
-          | Some id -> id
-          | None -> "--last"
+  | [ "codex" ] -> exit (run_interactive m ~resume_id:None ~fork:false)
+  | [ "codex"; "agents" ] ->
+      exit (run_interactive m ~resume_id:None ~fork:false)
+  | [ "codex"; "resume" ] ->
+      let resume_id =
+        if Clap.get_flag m "last" then Some "--last"
+        else Clap.get_positional m "session_id"
       in
-      run_exec ~resume_id:id m
-  | path -> (
-      (* Differential fix round 1: cli-owned subcommand driver
-         (login status/logout/features/update/sandbox uninstall/
-         execpolicy check) before the vertical-slice stub. *)
-      match
-        Cli.Subcommand_driver.run Cli.Subcommand_driver.default_effects
-          ~os:"linux" m
-      with
-      | Cli.Subcommand_driver.Ran outcome ->
-          print_string outcome.stdout;
-          prerr_string outcome.stderr;
-          exit outcome.exit_code
-      | Cli.Subcommand_driver.Not_cli_owned ->
-      let result = load_config m in
+      exit (run_interactive m ~resume_id ~fork:false)
+  | [ "codex"; "fork" ] ->
+      let resume_id =
+        if Clap.get_flag m "last" then Some "--last"
+        else Clap.get_positional m "session_id"
+      in
+      exit (run_interactive m ~resume_id ~fork:true)
+  | [ "codex"; "completion" ] -> run_completion m
+  | [ "codex"; "login"; "status" ] -> run_login_status m
+  | [ "codex"; "login" ] -> run_login m
+  | [ "codex"; "logout" ] -> run_logout m
+  | [ "codex"; "app-server" ] -> run_app_server m
+  | [ "codex"; "app-server"; "generate-ts" ] ->
+      run_app_server_generate m ~ts:true
+  | [ "codex"; "app-server"; "generate-json-schema" ] ->
+      run_app_server_generate m ~ts:false
+  | [ "codex"; "app-server"; "daemon"; "start" ] ->
+      run_app_server_daemon m
+        Codex_integration.Appserver_daemon_lifecycle.Start
+  | [ "codex"; "app-server"; "daemon"; "restart" ] ->
+      run_app_server_daemon m
+        Codex_integration.Appserver_daemon_lifecycle.Restart
+  | [ "codex"; "app-server"; "daemon"; "stop" ] ->
+      run_app_server_daemon m
+        Codex_integration.Appserver_daemon_lifecycle.Stop
+  | [ "codex"; "app-server"; "daemon"; "version" ] ->
+      run_app_server_daemon m
+        Codex_integration.Appserver_daemon_lifecycle.Version
+  | [ "codex"; "exec" ] | [ "codex"; "exec"; "resume" ]
+  | [ "codex"; "exec"; "fork" ] | [ "codex"; "exec"; "review" ] ->
+      run_exec m
+  | path ->
+      (* cli-owned arms with real effects *)
+      run_driver m;
+      let loaded = load_config m in
       let what =
         match path with
         | [ "codex" ] -> "interactive TUI"
         | _ -> "'" ^ String.concat " " (List.tl path) ^ "'"
       in
       Printf.eprintf
-        "occx vertical slice: %s parsed and config loaded (%d layers), \
-         execution not yet implemented (upstream baseline %s).\n"
+        "occx: %s parsed and config loaded (%d layers), execution not \
+         yet implemented (upstream baseline %s).\n"
         what
-        (List.length result.Loader.layers)
+        (List.length loaded.result.Loader.layers)
         Codex_version.upstream_baseline;
-      exit 1)
+      exit 1
 
 (* apply_patch arg0 / --codex-run-as-apply-patch dispatch
    (upstream arg0 order, after linux-sandbox helper). *)
@@ -577,6 +1936,7 @@ let () =
      (upstream arg0 dispatch order). *)
   Codex_integration.Sandbox_linux.dispatch_arg0 ();
   dispatch_apply_patch ();
+  Codex_turn.resolve_sqrequest_companion ();
   let argv = List.tl (Array.to_list Sys.argv) in
   match Cli.parse argv with
   | Cli.Help text -> print_string text

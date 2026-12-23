@@ -88,3 +88,23 @@ module Sandbox_execpolicy_check =
 
 module Sandbox_debug_command = Codex_sandbox.Codex_debug_sandbox_command
 module Tui_interactive_session = Codex_tui.Codex_interactive_session
+
+(* Differential fix round 2 root wiring: track entry points the
+   integrator drives from bin/main / root modules. *)
+module Cli_subcommand_driver = Codex_cli_parse.Subcommand_driver
+module Cli_doctor = Codex_cli_parse.Doctor
+module Config_features_registry =
+  Codex_config.Codex_config_features_registry
+module Config_toml_edit = Codex_config.Codex_toml_edit
+module Config_diagnostics = Codex_config.Codex_config_diagnostics
+module Protocol_binary_entry = Codex_protocol.Codex_binary_protocol_entry
+module Provider_auth_modes = Codex_provider.Codex_auth_modes
+module Provider_unauthorized_recovery =
+  Codex_provider.Codex_unauthorized_recovery
+module Provider_models = Codex_provider.Codex_models
+module Tools_registry_assembly = Codex_tools.Codex_tool_registry_assembly
+module Appserver_schema_generation =
+  Codex_appserver.Codex_appserver_schema_generation_driver
+module Appserver_daemon_lifecycle =
+  Codex_appserver.Codex_appserver_daemon_lifecycle_driver
+module Tui_slash_commands = Codex_tui.Codex_slash

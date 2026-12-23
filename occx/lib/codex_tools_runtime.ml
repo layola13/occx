@@ -1,113 +1,231 @@
-(* Vertical-slice step 3: one read-only tool end to end.
-   exec_command registered in the transcribed tool registry and
-   gated by the stage-1 hybrid permission gate
-   (Codex_permission: opencode popup interaction, codex overlay
-   wording/keys).  Stage-1 user decision: sandbox execution
-   layer deferred, commands run directly; known deviation
-   registered in CONTRACT.md/P0.md.  Output rendering is
-   Codex_exec.response_text (Chunk ID / Wall time / exit code /
-   Original token count header, upstream wording).
-   Sandbox (bwrap/seccomp) execution, tty/PTY sessions,
-   write_stdin, apply_patch and execpolicy amendment persistence
-   semantics are transcribed in the sandbox/tools tracks
-   (semantic rounds 1-4, sandbox 1:1); wiring them into this
-   runtime is post-transcription integration, deferred under
-   the 12h hard rule. *)
+(* Tool runtime root wiring (differential fix round 2).
+
+   Builds the tools track's registry assembly
+   (Codex_tool_registry_assembly.build) once per turn/session:
+   exec_command/write_stdin, apply_patch, update_plan,
+   view_image, request_user_input/permissions when enabled,
+   and configured MCP stdio servers catalogued through
+   tools/list.  Session-owned effects enter through the
+   assembly [host] record:
+
+   - approve_exec / approve_patch: the stage-1 hybrid
+     permission gate (Codex_permission, opencode popup
+     interaction, codex overlay wording/keys) under the
+     configured approval policy.
+   - approve_mcp: same gate for MCP calls the approval mode
+     flags; None in non-interactive surfaces denies with the
+     upstream exec-mode wording (assembly-owned).
+   - on_command: exec observation hook (exec JSONL items).
+   - request_user_input: terminal prompt when interactive,
+     None otherwise.
+   - mcp_servers: config [mcp_servers.*] mapped onto the
+     assembly input shape.
+
+   The provider consumes [tools_json] (assembly
+   tools_json_text) and each model call routes through
+   [dispatch] (dispatch_model_call); [close] terminates MCP
+   server processes.  Required MCP servers that fail to
+   start surface via [required_failures] for the root gate. *)
 
 module Cfg = Codex_config.Codex_config_toml_types
+module Assembly = Codex_tools.Codex_tool_registry_assembly
 module Exec = Codex_tools.Codex_exec
-module Registry = Codex_tools.Codex_registry
-module Spec = Codex_tools.Codex_tool_spec
 module Permission = Codex_permission
 
 type context = {
   cwd : string;
   config : Cfg.config_toml;
-  manager : Exec.manager;
   permission : Permission.session;
+  interactive : bool;
   (* observation hook: (command, aggregated_output, exit_code) *)
   on_command : string -> string -> int option -> unit;
 }
 
-let exec_command_handler ctx : Registry.handler =
+type runtime = {
+  host : Assembly.host;
+  assembly : Assembly.assembly;
+}
+
+let approval_policy (config : Cfg.config_toml) =
+  Option.value config.approval_policy ~default:Cfg.On_request
+
+let mcp_server_input (server : Cfg.mcp_server_config) :
+    Assembly.mcp_server_input =
   {
-    Registry.tool_name = Spec.plain "exec_command";
-    spec =
-      Exec.create_exec_command_tool Exec.default_exec_command_options
-        Exec.Direct;
-    supports_parallel_tool_calls = true;
-    handle =
-      (fun payload ->
-        match payload with
-        | Registry.Function_payload { arguments } -> (
-            match Exec.parse_exec_command_args arguments with
-            | Error e -> Error e
-            | Ok args -> (
-                let approval =
-                  Option.value ctx.config.approval_policy
-                    ~default:Cfg.On_request
-                in
-                let escalated =
-                  match args.sandbox_permissions with
-                  | Some
-                      (Exec.Require_escalated
-                      | Exec.With_additional_permissions) ->
-                      true
-                  | _ -> false
-                in
-                let prefix =
-                  match args.prefix_rule with
-                  | Some p when p <> [] -> p
-                  | _ -> (
-                      match Permission.split_words args.cmd with
-                      | w :: _ -> [ w ]
-                      | [] -> [ args.cmd ])
-                in
-                match
-                  Permission.gate ctx.permission ~approval
-                    ~cmd:args.cmd ~escalated ~prefix
-                with
-                | Error e -> Error e
-                | Ok () -> (
-                    match
-                      Exec.run_exec_command ctx.manager ~cwd:ctx.cwd
-                        ~allow_login_shell:true args
-                    with
-                    | Error e -> Error (Exec.exec_error_to_string e)
-                    | Ok output ->
-                        ctx.on_command args.cmd output.raw_output
-                          output.exit_code;
-                        Ok
-                          {
-                            Registry.text = Exec.response_text output;
-                            success = Some (output.exit_code = Some 0);
-                          })))
-        | _ ->
-            Error
-              (Registry.unsupported_tool_call_message payload
-                 (Spec.plain "exec_command")));
+    (Assembly.mcp_server_input ~name:server.name ()) with
+    program = server.command;
+    args = server.args;
+    env = (if server.env = [] then None else Some server.env);
+    env_var_names = server.env_vars;
+    cwd = server.cwd;
+    url = server.url;
+    enabled = server.enabled;
+    required = server.required;
+    startup_timeout_secs =
+      Option.map int_of_float server.startup_timeout_sec;
+    tool_timeout_secs = Option.map int_of_float server.tool_timeout_sec;
+    enabled_tools = server.enabled_tools;
+    disabled_tools = Option.value server.disabled_tools ~default:[];
+    default_tools_approval_mode =
+      Option.map
+        (function
+          | Cfg.Approval_auto -> Assembly.Auto
+          | Cfg.Approval_prompt -> Assembly.Prompt
+          | Cfg.Approval_writes -> Assembly.Writes
+          | Cfg.Approval_approve -> Assembly.Approve)
+        server.default_tools_approval_mode;
   }
 
-let create_registry ctx =
-  let registry = Registry.create_registry () in
-  Registry.register_trusted registry (exec_command_handler ctx);
-  registry
+(* Terminal request_user_input: print each question with its
+   options on stderr, read one line per question from
+   /dev/tty, answer in the upstream JSON shape
+   {"answers":{"<id>":{"answers":["..."]}}}. *)
+let terminal_request_user_input
+    (args : Codex_tools.Codex_plan_view_image_context_tools
+            .request_user_input_args) =
+  try
+    let tty_in = open_in "/dev/tty" in
+    let tty_out = open_out "/dev/tty" in
+    let answers =
+      List.map
+        (fun (q :
+               Codex_tools.Codex_plan_view_image_context_tools
+               .request_user_input_question) ->
+          output_string tty_out (q.question ^ "\n");
+          (match q.options with
+          | Some options ->
+              List.iteri
+                (fun i (o :
+                         Codex_tools.Codex_plan_view_image_context_tools
+                         .request_user_input_option) ->
+                  Printf.fprintf tty_out "  %d. %s\n" (i + 1) o.label)
+                options
+          | None -> ());
+          output_string tty_out "> ";
+          flush tty_out;
+          let line = String.trim (input_line tty_in) in
+          let answer =
+            match (q.options, int_of_string_opt line) with
+            | Some options, Some n
+              when n >= 1 && n <= List.length options ->
+                (List.nth options (n - 1)).label
+            | _ -> line
+          in
+          (q.id, answer))
+        args.questions
+    in
+    close_in tty_in;
+    close_out tty_out;
+    let escape s =
+      let buf = Buffer.create (String.length s + 2) in
+      Buffer.add_char buf '"';
+      String.iter
+        (fun c ->
+          match c with
+          | '"' -> Buffer.add_string buf "\\\""
+          | '\\' -> Buffer.add_string buf "\\\\"
+          | '\n' -> Buffer.add_string buf "\\n"
+          | c -> Buffer.add_char buf c)
+        s;
+      Buffer.add_char buf '"';
+      Buffer.contents buf
+    in
+    Ok
+      (Printf.sprintf "{\"answers\":{%s}}"
+         (String.concat ","
+            (List.map
+               (fun (id, answer) ->
+                 Printf.sprintf "%s:{\"answers\":[%s]}" (escape id)
+                   (escape answer))
+               answers)))
+  with Sys_error msg -> Error msg | End_of_file -> Error "request_user_input cancelled"
+
+(* Feature gates from the config registry (spec_plan.rs):
+   shell_tool / unified_exec / view_image toggles in
+   [features] drive the assembly host switches. *)
+let feature_enabled (config : Cfg.config_toml) key =
+  let module Features = Codex_config.Codex_config_features_registry in
+  let entries =
+    List.filter_map
+      (fun (k, value) ->
+        match value with
+        | Codex_config.Codex_toml.Boolean enabled -> Some (k, enabled)
+        | _ -> None)
+      config.features
+  in
+  let state =
+    Features.features21_apply_map
+      (Features.features21_with_defaults Features.build_facts21_default)
+      entries
+    |> Features.features21_normalize_dependencies
+  in
+  match Features.feature21_for_key key with
+  | Some (id, _) -> Features.features21_enabled state id
+  | None -> false
+
+let create ctx =
+  let approval = approval_policy ctx.config in
+  let host =
+    {
+      (Assembly.default_host ~cwd:ctx.cwd) with
+      client_version = Codex_version.occx_version;
+      approve_exec =
+        (fun ~cmd ~escalated ~prefix ->
+          Permission.gate ctx.permission ~approval ~cmd ~escalated ~prefix);
+      approve_patch =
+        (fun ~patch ->
+          Permission.gate ctx.permission ~approval
+            ~cmd:("apply_patch\n" ^ patch) ~escalated:false
+            ~prefix:[ "apply_patch" ]);
+      approve_mcp =
+        (if ctx.interactive then
+           Some
+             (fun ~server ~tool ~arguments:_ ->
+               match
+                 Permission.gate ctx.permission ~approval
+                   ~cmd:(server ^ "/" ^ tool) ~escalated:false
+                   ~prefix:[ server; tool ]
+               with
+               | Ok () -> Codex_tools.Codex_mcp_dispatch.Approved
+               | Error msg ->
+                   Codex_tools.Codex_mcp_dispatch.Denied msg)
+         else None);
+      on_command = ctx.on_command;
+      request_user_input =
+        (if ctx.interactive then Some terminal_request_user_input
+         else None);
+      request_user_input_enabled = ctx.interactive;
+      shell_enabled = feature_enabled ctx.config "shell_tool";
+      unified_exec = feature_enabled ctx.config "unified_exec";
+      view_image_enabled = feature_enabled ctx.config "view_image";
+      mcp_servers = List.map mcp_server_input ctx.config.mcp_servers;
+    }
+  in
+  { host; assembly = Assembly.build host }
+
+let required_failures runtime =
+  Assembly.required_failures runtime.host runtime.assembly
+
+let startup_errors runtime = runtime.assembly.startup_errors
+
+let close runtime = runtime.assembly.close ()
 
 (* Responses tools array JSON (provider JSON type; converted via
    string because each track library carries its own JSON copy). *)
-let tools_json registry =
-  let text =
-    Codex_tools.Codex_json.to_string
-      (Spec.create_tools_json_for_responses_api (Registry.specs registry))
-  in
-  match Codex_provider.Codex_json.of_string text with
+let tools_json runtime =
+  match
+    Codex_provider.Codex_json.of_string
+      (Assembly.tools_json_text runtime.assembly)
+  with
   | Ok j -> Some j
   | Error _ -> None
 
-let dispatch registry (call : Codex_turn.tool_call) =
-  match
-    Registry.dispatch registry (Spec.plain call.name)
-      (Registry.Function_payload { arguments = call.arguments })
-  with
-  | Ok output -> output.Registry.text
-  | Error e -> e
+let dispatch runtime (call : Codex_turn.tool_call) =
+  Assembly.dispatch_model_call runtime.assembly
+    {
+      Assembly.call_id = call.call_id;
+      namespace = call.namespace;
+      name = call.name;
+      arguments = call.arguments;
+      custom_input = call.custom_input;
+    }
