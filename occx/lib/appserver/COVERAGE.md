@@ -1462,6 +1462,73 @@ replacement (integrator-owned), differential execution against the
 oracle (registered below, deferred past the hard rule), upstream
 test bodies beyond counts/snapshot registry.
 
+## Semantic round 21 (codex_appserver_r21.ml 1,829 + codex_appserver_r21b.ml 1,131 lines)
+
+COVERAGE long tail item by item, executable pure folds / decision
+functions / ordered plans, nothing run: Live21 (lib.rs live body:
+log-format env, outbound-router biased fold, ShutdownState
+signal/update logs, config/project/exec-policy warnings, runtime
+options defaults, startup plan order, startup-config fallback
+(untrusted-approval always propagates, strict vs defaults),
+code-mode/environment/otel gates, config-warning collection
+order, stderr filter, remote-control policy + no-transport +
+persisted-preference guards, transport acceptor arms,
+processor-loop arms, admissions-before-turns sampling,
+ready-to-exit/snapshot/connection/message/status/thread-created
+decisions, processor/post-processor exit plans, sqlite fresh-start
+recovery loop + notice + backup dedupe, debug test-config,
+analytics transport mapping); In_process21 (in_process.rs
+guaranteed-delivery three layers, start-args/capacity clamp,
+permissions reader, sender try_send error mapping, handle
+shutdown order, start handshake id 0, outbound router, runtime/
+processor wiring and loop arms, duplicate-id/queue-full/closed
+routing, server-request fail-back, MCP progress shed at capacity
+<=2, notification parking, shutdown drain with ack last);
+Thread_resume21 (thread_resume_inner head guards, client/daemon
+targets, running-probe outcomes, shared-permit rechecks, V2-child
+attach, workspace-root restore, approval-policy override class,
+persisted restore gates, prepared-config reuse, client/daemon
+success plans, usage-after-response, core error mapping);
+Thread_fork21 (thread_fork_inner prediction/attach/source guard
+order, boundary + prepared-fork error mapping, unload-delay
+validation, windows sandbox persistence, restore gates,
+multi-agent version recovery, truncation, ephemeral projection,
+core error mapping, post-fork inheritance order); Turn21
+(turn_processor toolOutput guards, 1Mi-char input limit + data
+shape, settings-override guards, steer not-submitted mapping +
+recency, interrupt decision + terminal-id resolution, review
+target, realtime option/error arms, guardian/plan/environment
+wordings); Config21 (config_processor read feature injection,
+session-defaults batch shortcut, plugin-toggle collect-before-
+write, provider catalog invalidation, feature-enablement
+retain/warn/bind order, background-migration start gate, reload
+scopes/generation/guardian pending, per-thread reload attempts +
+MCP promotion, requirements-to-API sections incl. computer/
+browser/hooks/sandbox/residency mapping); Thread_read21 (items
+25/100 page clamp, metadata local-store gate, cursor-kind log,
+defer-images NFS gating, item-rows/image-read worker errors,
+timeline fields, anchor/defer-output guards, itemIds 1..100,
+store error class mapping, read-view no-rollout fallthrough,
+occurrences/summary/local-history scoping); Differential_scan21
+(36-entry extension, below); Precision21 (13 constants, embedded
+constants copied verbatim into code per copy-first rule -- no
+credential value exists in this surface -- 32 ordering corners,
+pure self-check values). Reuse: Codex_json/Codex_rpc (ococ
+json/mcp framing ancestry), Codex_round18 string helpers,
+Codex_appserver_r21 shared wordings in r21b; live/in-process/
+thread/turn/config bodies are new writes (ococ has no
+equivalents).
+
+Uncopied long tail after round 21: live execution behind every
+fold above (transport acceptors + processor/outbound tasks,
+in-process runtime tasks + channels, resume/fork store and core
+operations, turn submission/steer/interrupt against a live
+thread, config reload publication, items/image store reads),
+bin/main subcommand arms + mock-hook replacement
+(integrator-owned), differential execution against the oracle
+(registered below, deferred past the hard rule), upstream test
+bodies beyond counts/snapshot registry.
+
 ## Differential scan registry (round 17, registration only)
 
 For the post-transcription differential loop.  Methods:
@@ -1659,8 +1726,64 @@ notification order, file or state) to compare post-hard-rule.
 | 149 | cloud title collect | `app-server-client/src/cloud_backend/thread_title.rs` | `codex_round20 Cloud20` | notification-order | last non commentary 8KiB cap empty bail |
 | 150 | crate goldens inventory | `app-server/tests/suite/v2/snapshots` | `codex_round20 Goldens20` | file-compare | 6 snapshots header excluded |
 
+## Differential scan registry extension (round 21, registration only)
+
+36 further entries (151-186), same methods and normalization rules
+as the round-17 registry above; mirrored in
+codex_appserver_r21b.ml Differential_scan21.  No comparison was
+executed this round.  Entries name the concrete command/input
+surface (method or operation) and the expected observable surface
+(response bytes, notification order, file or state) to compare
+post-hard-rule.
+
+| # | Surface | Upstream source | occx module | Method | Known version deviation |
+|---|---|---|---|---|---|
+| 151 | live shutdown state | `app-server/src/lib.rs` | `codex_appserver_r21 Live21` | state-compare | graceful-only repeat never forces |
+| 152 | live config warnings order | `app-server/src/lib.rs` | `codex_appserver_r21 Live21` | notification-order | sqlite exec-policy project startup bwrap |
+| 153 | live startup config fallback | `app-server/src/lib.rs` | `codex_appserver_r21 Live21` | state-compare | untrusted approval always propagates |
+| 154 | live no transport guard | `app-server/src/lib.rs` | `codex_appserver_r21 Live21` | jsonrpc-bytes | wording splits on requirements policy |
+| 155 | live processor loop exit | `app-server/src/lib.rs` | `codex_appserver_r21 Live21` | notification-order | disconnect all once snapshot gates break |
+| 156 | live sqlite recovery | `app-server/src/lib.rs` | `codex_appserver_r21 Live21` | file-compare | each damaged path backed up at most once |
+| 157 | live analytics transport | `app-server/src/lib.rs` | `codex_appserver_r21 Live21` | state-compare | off and unix report websocket |
+| 158 | in-process guaranteed delivery | `app-server/src/in_process.rs` | `codex_appserver_r21 In_process21` | notification-order | exec extras and mcp boundaries park |
+| 159 | in-process sender errors | `app-server/src/in_process.rs` | `codex_appserver_r21 In_process21` | jsonrpc-bytes | full would-block closed broken-pipe |
+| 160 | in-process start handshake | `app-server/src/in_process.rs` | `codex_appserver_r21 In_process21` | jsonrpc-bytes | initialize id zero failure shuts down |
+| 161 | in-process duplicate request id | `app-server/src/in_process.rs` | `codex_appserver_r21 In_process21` | jsonrpc-bytes | duplicate answered not forwarded |
+| 162 | in-process server request failback | `app-server/src/in_process.rs` | `codex_appserver_r21 In_process21` | jsonrpc-bytes | full overloaded closed internal |
+| 163 | in-process mcp progress shed | `app-server/src/in_process.rs` | `codex_appserver_r21 In_process21` | notification-order | capacity at most two sheds progress |
+| 164 | in-process shutdown drain | `app-server/src/in_process.rs` | `codex_appserver_r21 In_process21` | state-compare | ack fires last after statsig |
+| 165 | thread resume head guards | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_r21 Thread_resume21` | jsonrpc-bytes | closing before sandbox conflict |
+| 166 | thread resume v2 child | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_r21 Thread_resume21` | jsonrpc-bytes | unloaded sub-agent wording pinned |
+| 167 | thread resume workspace restore | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_r21 Thread_resume21` | state-compare | owned snapshot authoritative retarget first |
+| 168 | thread resume restore gates | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_r21 Thread_resume21` | state-compare | effort cleared without model override |
+| 169 | thread resume response order | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_r21 Thread_resume21` | notification-order | restored usage after response |
+| 170 | thread fork guard order | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_r21 Thread_fork21` | jsonrpc-bytes | prediction attach source guards pinned |
+| 171 | thread fork boundary | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_r21 Thread_fork21` | jsonrpc-bytes | paginated unsupported is method not found |
+| 172 | thread fork restore gates | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_r21 Thread_fork21` | state-compare | latest settings only when restoring |
+| 173 | thread fork goal inherit | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_r21 Thread_fork21` | notification-order | flush before inherit deferred skips |
+| 174 | turn start tool output | `app-server/src/request_processors/turn_processor.rs` | `codex_appserver_r21b Turn21` | jsonrpc-bytes | guard order input name kind |
+| 175 | turn input limit | `app-server/src/request_processors/turn_processor.rs` | `codex_appserver_r21b Turn21` | jsonrpc-bytes | one mebichar cap data fields pinned |
+| 176 | turn settings overrides | `app-server/src/request_processors/turn_processor.rs` | `codex_appserver_r21b Turn21` | jsonrpc-bytes | writable roots environment gates |
+| 177 | turn steer not submitted | `app-server/src/request_processors/turn_processor.rs` | `codex_appserver_r21b Turn21` | jsonrpc-bytes | review compact schema wordings |
+| 178 | turn interrupt decision | `app-server/src/request_processors/turn_processor.rs` | `codex_appserver_r21b Turn21` | jsonrpc-bytes | empty turn id immediate success |
+| 179 | config read feature injection | `app-server/src/request_processors/config_processor.rs` | `codex_appserver_r21b Config21` | jsonrpc-bytes | non-object features replaced |
+| 180 | config batch session defaults | `app-server/src/request_processors/config_processor.rs` | `codex_appserver_r21b Config21` | state-compare | five keys skip reload |
+| 181 | config feature enablement | `app-server/src/request_processors/config_processor.rs` | `codex_appserver_r21b Config21` | jsonrpc-bytes | invalid keys dropped joined warning |
+| 182 | config reload scopes | `app-server/src/request_processors/config_processor.rs` | `codex_appserver_r21b Config21` | state-compare | incomplete forces all generation bumps |
+| 183 | thread items defer images | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_r21b Thread_read21` | jsonrpc-bytes | nfs or unknown keeps inline |
+| 184 | thread image read | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_r21b Thread_read21` | jsonrpc-bytes | unavailable vs worker failure |
+| 185 | thread items store errors | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_r21b Thread_read21` | jsonrpc-bytes | anchor invalid params plain invalid request |
+| 186 | thread read view fallback | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_r21b Thread_read21` | jsonrpc-bytes | exact no-rollout message falls through |
+
 ## Verification
 
+Semantic round 21 per user direction (12h hard rule to
+2026-12-24 07:36 CST): transcription only, no network/login/
+dialogue testing, no debugging, server not run, differential
+registry extended but not executed; minimal build sanity only
+(`dune build -j 2 --build-dir ~/.cache/occx-appserver-r21-build
+occx/lib/appserver` passes, no warnings, TMPDIR redirected to
+~/.cache/tmp; selftest not run).
 Semantic round 20 per user direction (12h hard rule to
 2026-12-24 07:36 CST): transcription only, no network/login/
 dialogue testing, no debugging, server not run, differential
