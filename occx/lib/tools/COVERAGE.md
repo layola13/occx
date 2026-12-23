@@ -1,5 +1,56 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Live-backend semantics round 4 (2026-12-23, transcription only,
+no network/tests): library 20,227 -> 24,773 lines .ml
+(+4,546), STUB markers stay 0, `dune build -j 2
+occx/lib/tools` OK. Eleven new modules transcribe the
+host-side semantics behind the previous injection points
+(processes/sockets/JS engine/SQLite remain host injection):
+- codex_spec_plan.ml: full planning — exposure_when_
+  discoverable, MCP exposure policy (omit sets, encrypted
+  gate, apply_mcp_exposures table), finalize order, search
+  exposure/promotion, strict-3p, hosted specs, core source
+  order, code-mode tool collection, namespace merge.
+- codex_parallel_sched.ml: parallel-call scheduling —
+  RwLock admission state machine, waves, cancellation points,
+  abort classification/wording, failure items, timing guard,
+  incomplete-reason table.
+- codex_session_trace.ml: events/emitter pairing, turn-diff
+  tracker updates, executed-call recorder + cell invalidation,
+  dispatch-trace adapter, orchestrator approval/sandbox-retry.
+- codex_mcp_rmcp.ml: rmcp client/server process semantics —
+  transport recipes, ClientState, JSON-RPC stdio framing +
+  pending/cancel, error classification/redaction, startup
+  outcome, apps reconnect backoff/state, pagination, pause
+  accounting, server gates, stdio process lifecycle.
+- codex_guardian_elicitation.ml: elicitation router
+  (phase/terminal/abandon/close), make_sender decision order,
+  strict-auto-review validation, policy table; guardian
+  ReviewDecision mapping, preparation errors, budget marker,
+  hybrid popup mapping.
+- codex_agent_control.ml: AgentControl runtime — status,
+  depth/limit, spawn slots/validation, mailbox, v2 residency
+  LRU/eviction, interrupt/completion/budget, target resolve.
+- codex_code_mode_host.ml: host process protocol — limits,
+  listen URL, cell lifecycle/wait/terminate, delegate permits,
+  yield grace, bounded output, error classification, binding
+  reconnect/generation, routing. No JS engine embedded.
+- codex_goals.ml: goals persistence — status codec, schema,
+  replace/insert/update version guards, pause/usage-limit,
+  accounting modes + budget promotion, deferrals, goal tools.
+- codex_exec_server_rpc.ml: RPC server/client — error wording
+  + recoverability, connection/environment state, request
+  correlation, server dispatch gate, ordered process events,
+  session recovery, reconnect backoff/jitter.
+- codex_bm25_precision.ml: sparse-vector embedding (doc tf
+  saturation, query idf), f32-rounded dot product in
+  query-term order, matches ordering/limit.
+- codex_image_decision.ml: decode/resize decisions — patch
+  budget dimension math verbatim, header sniffing/dimensions
+  (PNG/GIF/WebP/JPEG), orientation, preserve/re-encode and
+  sanitizer gates, error classification, data-URL caps, LRU
+  cache cost/eviction. Pixel work remains host injection.
+
 Session-wiring round 3 (2026-12-23, transcription only):
 cross-line session wiring, tools side. Four new modules,
 library 14,944 -> 20,227 lines .ml (+5,283), STUB markers
@@ -259,24 +310,19 @@ output.rs CapturedStream render — done.
 
 No STUB marker lines remain in the .ml sources.
 
-Registered long tail, by owner:
-1. BM25 exact score values: the `bm25` crate embeds documents
-   and query as weighted sparse vectors scored by dot
-   product; stop words, Porter stemming, IDF inputs and
-   query dedup are transcribed, tie-level score parity is not
-   claimed.
+Registered long tail, by owner (after round 4):
+1. BM25: sparse embedding + f32 dot product transcribed
+   (codex_bm25_precision.ml); bit-exact parity with the crate
+   still needs differential verification once testing resumes.
 2. apply_patch sandbox FS + follow_symlinks=false (T6/exec-server);
-   image decode/resize pixels (utils/image, history line) —
-   decision logic and dimensions transcribed.
-3. Host-side transports behind the injection points:
-   guardian review + elicitation transport, MCP rmcp
-   client/server processes, AgentControl thread runtime,
-   code-mode JS engine/host process, goals persistence
-   (OCCX-032), exec-server RPC server/client (OCCX-040),
-   parallel-call scheduling, spec_plan full planning,
-   events/executed_tool_calls/tool_dispatch_trace/runtimes
-   (session orchestration), approvals/network_approval/
-   sandboxing/orchestrator policy objects (T6; profile-level
-   transforms transcribed in codex_request_permissions.ml,
-   resolve_access is the tools-side approximation of the
-   sandbox policy resolver).
+   image pixel decode/resize/encode (host injection) —
+   decision logic, header parsing and dimensions transcribed.
+3. Live execution behind the transcribed semantics: actual
+   rmcp server processes/sockets/HTTP+OAuth, guardian model
+   call + UI transport, AgentControl thread/session objects,
+   code-mode JS engine (V8) + gRPC host process, goals SQLite
+   pool, exec-server sockets/processes, approvals/
+   network_approval/sandboxing policy objects (T6;
+   profile-level transforms in codex_request_permissions.ml).
+   All decision/ordering/error semantics for these now live
+   in the round-4 modules; wiring is integrator/session work.
