@@ -2649,21 +2649,13 @@ let media_mentioned_videos ~directory ?home text =
         0x200A; 0x2028; 0x2029; 0x202F; 0x205F; 0x3000; 0xFEFF;
       ]
   in
-  (* \p{L} / \p{N}, approximated outside ASCII *)
-  let is_letter_digit cp =
-    (cp >= 0x30 && cp <= 0x39)
-    || (cp >= 0x41 && cp <= 0x5A)
-    || (cp >= 0x61 && cp <= 0x7A)
-    || (cp >= 0xAA && cp <> 0xD7 && cp <> 0xF7
-       && not (cp >= 0xA1 && cp <= 0xBF && cp <> 0xAA && cp <> 0xB5 && cp <> 0xBA)
-       && not (cp >= 0x2000 && cp <= 0x206F)
-       && not (cp >= 0x3000 && cp <= 0x303F)
-       && not (cp >= 0xFE30 && cp <= 0xFE6F)
-       && not (cp >= 0xFF01 && cp <= 0xFF0F)
-       && not (cp >= 0xFF1A && cp <= 0xFF20)
-       && not (cp >= 0xFF3B && cp <= 0xFF40)
-       && not (cp >= 0xFF5B && cp <= 0xFF65))
-  in
+  (* \p{L} / \p{N}: the span guards are
+     (?<![\p{L}\p{N}_]) / (?![\p{L}\p{N}_]), so a symbol, emoji,
+     combining mark or unassigned code point flanking a quote
+     still lets the span open -- the former "everything from
+     U+00AA up" approximation counted those as letters and a
+     spaced quoted file after one was never collected *)
+  let is_letter_digit = Unicode_norm.is_letter_or_number in
   let trim text =
     let points = decode_utf8 text in
     let count = Array.length points in
