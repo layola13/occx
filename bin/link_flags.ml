@@ -79,7 +79,10 @@ let () =
      this plus strip -x -S is the size lever there. *)
   if enabled "OCC_DEAD_STRIP" then
     flags := "-ccopt -Wl,-dead_strip" :: !flags;
-  if enabled "OCC_NO_EXPORT_DYNAMIC" then
+  (* OCC_TERMUX wins over OCC_NO_EXPORT_DYNAMIC: the glibc
+     -l:lib*.so.N pins and --no-as-needed below do not exist /
+     must not apply on bionic (see OCC_TERMUX branch). *)
+  if enabled "OCC_NO_EXPORT_DYNAMIC" && not (enabled "OCC_TERMUX") then
     flags :=
       "-ccopt -Wl,--no-export-dynamic -ccopt -Wl,--no-as-needed \
        -cclib -l:libdl.so.2 -cclib -l:libpthread.so.0 \

@@ -38,7 +38,9 @@ let () =
         flags := "-ccopt -- -ccopt -Wl,--exclude-all-symbols" :: !flags;
       if enabled "OCC_DEAD_STRIP" then
         flags := "-ccopt -Wl,-dead_strip" :: !flags;
-      if enabled "OCC_NO_EXPORT_DYNAMIC" then
+      (* OCC_TERMUX wins: its branch below already carries
+         --no-export-dynamic plus --as-needed. *)
+      if enabled "OCC_NO_EXPORT_DYNAMIC" && not (enabled "OCC_TERMUX") then
         flags := "-ccopt -Wl,--no-export-dynamic" :: !flags;
       (* Termux/bionic (OCC_TERMUX=1): same size lever as
          bin/link_flags.ml; -Wl,--no-export-dynamic alone
