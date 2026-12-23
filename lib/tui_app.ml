@@ -314,6 +314,14 @@ type state = {
      shell-tab.tsx select opens it, dialog-shell-output.tsx polls
      shell.get + shell.output every 1s while open *)
   shell_job : (string * float) option;
+  (* DialogShellOutput accumulation (dialog-shell-output.tsx
+     load): (job id, byte cursor, shown output, omitted). Pages
+     append at the cursor and the shown text tail-caps at
+     PAGE_BYTES UTF-16 units, so output that grows while the
+     dialog is open keeps more than the last PAGE_BYTES bytes
+     when it is multibyte; re-reading the file tail each poll
+     cut it back to a byte page. *)
+  shell_accum : (string * int * string * bool) option;
   error_copied : bool;
   stash_to_delete : string option;
   workspace_to_delete : string option;
@@ -3331,6 +3339,7 @@ let create ?(width = 80) ?(height = 24) ?sidebar ?tabs ?composer
       media_tick_at = 0.;
       shell_copied = None;
       shell_job = None;
+      shell_accum = None;
       error_copied = false;
       mcp_detail = None;
       mcp_return = None;
@@ -8377,14 +8386,21 @@ let close_image_preview state =
 
 (* DialogShellOutput (shell-tab.tsx select / mouse-up on a running
    shell entry; component/dialog-shell-output.tsx): command +
-   status header, output tail page (last 64KiB, omitted marker),
-   1s poll while open. The in-process shell job carries its output
-   file path (tool_bash background register), so the tail read is
-   bounded to the page size, never the whole file. *)
-let shell_view_of_job (job : Background_jobs.job) =
-  let output, omitted, error =
+   status header, 1s poll while open. The in-process shell job
+   carries its output file path (tool_bash background register).
+   load() seeks the first read to size-PAGE_BYTES, then appends
+   PAGE_BYTES pages at the cursor (immediately while more is
+   waiting) and tail-caps the accumulated text at PAGE_BYTES
+   UTF-16 units (Tui_screens.shell_tail); the accumulation rides
+   in state.shell_accum so multibyte output that grows while the
+   dialog is open is not cut back to the last byte page on every
+   poll. A read error keeps the shown output, as the original's
+   output signal does. *)
+let shell_view_of_job ?accum (job : Background_jobs.job) =
+  let page = Tui_screens.shell_page_bytes in
+  let output, omitted, error, accum =
     match job.path with
-    | None -> (Some "", false, None)
+    | None -> (Some "", false, None, None)
     | Some path -> (
         try
           let fd = Unix.openfile path [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 in
@@ -8392,40 +8408,92 @@ let shell_view_of_job (job : Background_jobs.job) =
             ~finally:(fun () -> Unix.close fd)
             (fun () ->
               let size = (Unix.fstat fd).Unix.st_size in
-              let start = max 0 (size - Tui_screens.shell_page_bytes) in
-              ignore (Unix.lseek fd start Unix.SEEK_SET);
-              let buffer = Bytes.create (size - start) in
-              let rec fill offset =
-                if offset < Bytes.length buffer then
-                  let read =
-                    Unix.read fd buffer offset (Bytes.length buffer - offset)
-                  in
-                  if read > 0 then fill (offset + read) else offset
-                else offset
+              let cursor, shown, omitted, first =
+                match accum with
+                | Some (cursor, shown, omitted) -> (cursor, shown, omitted, false)
+                | None ->
+                    let start = max 0 (size - page) in
+                    (start, "", start > 0, start > 0)
               in
-              let length = fill 0 in
-              (* core shell output: a character straddling the
-                 page start is dropped whole, not shown as its
-                 trailing continuation bytes *)
-              let first =
-                if start = 0 then 0
+              let rec load cursor shown omitted first =
+                if cursor >= size then (cursor, shown, omitted)
                 else
-                  let rec skip i =
-                    if
-                      i < length
-                      && Char.code (Bytes.get buffer i) >= 0x80
-                      && Char.code (Bytes.get buffer i) < 0xc0
-                    then skip (i + 1)
-                    else i
+                  let want = min page (size - cursor) in
+                  ignore (Unix.lseek fd cursor Unix.SEEK_SET);
+                  let buffer = Bytes.create want in
+                  let rec fill offset =
+                    if offset < want then
+                      let read = Unix.read fd buffer offset (want - offset) in
+                      if read > 0 then fill (offset + read) else offset
+                    else offset
                   in
-                  skip 0
+                  let length = fill 0 in
+                  if length = 0 then (cursor, shown, omitted)
+                  else
+                    (* core shell output: a character straddling
+                       the first page start is dropped whole, not
+                       shown as its trailing continuation bytes *)
+                    let first_byte =
+                      if not first then 0
+                      else
+                        let rec skip i =
+                          if
+                            i < length
+                            && Char.code (Bytes.get buffer i) >= 0x80
+                            && Char.code (Bytes.get buffer i) < 0xc0
+                          then skip (i + 1)
+                          else i
+                        in
+                        skip 0
+                    in
+                    (* a character straddling the page end waits
+                       for the next read: the server keeps the
+                       cursor before it (dialogs/shell_output.rs) *)
+                    let last_byte =
+                      let rec lead i =
+                        if i < first_byte then length
+                        else
+                          let byte = Char.code (Bytes.get buffer i) in
+                          if byte >= 0xc0 then
+                            let expected =
+                              if byte >= 0xf0 then 4
+                              else if byte >= 0xe0 then 3
+                              else 2
+                            in
+                            if i + expected > length then i else length
+                          else if byte >= 0x80 then lead (i - 1)
+                          else length
+                      in
+                      lead (length - 1)
+                    in
+                    if last_byte <= first_byte then (cursor, shown, omitted)
+                    else
+                      let text =
+                        Bytes.sub_string buffer first_byte
+                          (last_byte - first_byte)
+                      in
+                      let shown, tail_omitted =
+                        Tui_screens.shell_tail (shown ^ text)
+                      in
+                      load (cursor + last_byte) shown
+                        (omitted || tail_omitted) false
               in
-              ( Some (Bytes.sub_string buffer first (length - first)),
-                start > 0,
-                None ))
+              let cursor, shown, omitted = load cursor shown omitted first in
+              (Some shown, omitted, None, Some (cursor, shown, omitted)))
         with Unix.Unix_error (Unix.ENOENT, _, _) ->
-          (None, false, Some Tui_screens.shell_missing)
-        | Unix.Unix_error _ -> (None, false, Some Tui_screens.shell_retrying))
+          let shown, omitted =
+            match accum with
+            | Some (_, shown, omitted) -> (Some shown, omitted)
+            | None -> (None, false)
+          in
+          (shown, omitted, Some Tui_screens.shell_missing, accum)
+        | Unix.Unix_error _ ->
+            let shown, omitted =
+              match accum with
+              | Some (_, shown, omitted) -> (Some shown, omitted)
+              | None -> (None, false)
+            in
+            (shown, omitted, Some Tui_screens.shell_retrying, accum))
   in
   let exit_code =
     match List.assoc_opt "exit" !(job.notice_metadata) with
@@ -8439,24 +8507,29 @@ let shell_view_of_job (job : Background_jobs.job) =
     | Background_jobs.Completed | Background_jobs.Error_status ->
         Tui_screens.Shell_exited exit_code
   in
-  {
-    Tui_screens.shell_command = Option.value job.command ~default:"";
-    shell_status = status;
-    shell_output = output;
-    shell_omitted = omitted;
-    shell_error = error;
-  }
+  ( {
+      Tui_screens.shell_command = Option.value job.command ~default:"";
+      shell_status = status;
+      shell_output = output;
+      shell_omitted = omitted;
+      shell_error = error;
+    },
+    accum )
 
 let open_shell_output state job_id =
   let session_id = (tui state).Tui.session.Session.id in
   match Background_jobs.find session_id job_id with
   | Some job when job.kind = Background_jobs.Shell ->
+      let view, accum = shell_view_of_job job in
       open_panel
         {
           state with
-          screens =
-            { state.screens with shell_view = Some (shell_view_of_job job) };
+          screens = { state.screens with shell_view = Some view };
           shell_job = Some (job_id, Unix.gettimeofday ());
+          shell_accum =
+            Option.map
+              (fun (cursor, shown, omitted) -> (job_id, cursor, shown, omitted))
+              accum;
           shell_copied = None;
           screen_scroll = 0;
         }
@@ -13373,15 +13446,21 @@ let tick ?now state =
   let state = split_refresh ~now state in
   let state =
     (* DialogShellOutput 1s poll (dialog-shell-output.tsx): while
-       the panel is open, re-read the job tail; a vanished job
-       shows the missing-output error, identity between polls *)
+       the panel is open, append pages at the cursor; a vanished
+       job shows the missing-output error over the shown output *)
     match (state.panel, state.shell_job) with
     | Some (Shell_output, _), Some (job_id, last)
       when now -. last >= 1.0 ->
         let session_id = (tui state).Tui.session.Session.id in
-        let view =
+        let accum =
+          match state.shell_accum with
+          | Some (id, cursor, shown, omitted) when id = job_id ->
+              Some (cursor, shown, omitted)
+          | _ -> None
+        in
+        let view, accum =
           match Background_jobs.find session_id job_id with
-          | Some job -> shell_view_of_job job
+          | Some job -> shell_view_of_job ?accum job
           | None ->
               let previous =
                 Option.value state.screens.shell_view
@@ -13394,16 +13473,22 @@ let tick ?now state =
                       shell_error = None;
                     }
               in
-              {
-                previous with
-                Tui_screens.shell_error = Some Tui_screens.shell_missing;
-              }
+              ( {
+                  previous with
+                  Tui_screens.shell_error = Some Tui_screens.shell_missing;
+                },
+                accum )
         in
         open_panel
           {
             state with
             screens = { state.screens with shell_view = Some view };
             shell_job = Some (job_id, now);
+            shell_accum =
+              Option.map
+                (fun (cursor, shown, omitted) ->
+                  (job_id, cursor, shown, omitted))
+                accum;
           }
           Shell_output
     | _ -> state
