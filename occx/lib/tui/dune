@@ -108,7 +108,11 @@
   codex_clipboard_paste_body
   codex_emoji_data
   codex_fsmonitor_probe
-  codex_integrator_root15))
+  codex_integrator_root15
+  codex_live_body16
+  codex_precision16
+  codex_crate_goldens16
+  codex_integrator_root16))
 
 (executable
  (name codex_tui_selftest)

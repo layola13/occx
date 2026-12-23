@@ -1894,3 +1894,128 @@ clipboard effects -- data ready in
 codex_integrator_root15), daemon lifecycle + app-server
 session bodies (other tracks), selftest run,
 login/dialogue flows -- deferred by instruction.
+
+## Live-body / goldens / precision round 16 (2026-12-23 night, T7 continuation 16)
+
+Transcription only per user hard rule (until 2026-12-24
+07:36 CST: no online/network testing, no login/dialogue
+testing, no debugging, no pty capture). Only
+`occx/lib/tui/` touched by this round (other tracks'
+parallel changes in the tree are not this round's); no
+git commit/push. Build sanity: `dune build -j 2
+--build-dir ~/.cache/occx-tui-r16 occx/lib/tui` passes
+clean (one constructor-arity fix in codex_live_body16).
+No tests run. Inventory unchanged (936 surface / 593
+test / 0 stub); this round transcribes live execution
+bodies that prior rounds held at surface level only
+(transcript reflow, insert history, rendered/text
+selection, motion/shimmer, screen-reader/system-motion,
+thread colour, statusline metrics, terminal palette),
+plus their deciding goldens and precision corners.
+
+Result: 4 new modules, 1,945 lines; lib/tui now 112 .ml
+files, 78,004 lines. New-file cap review: live_body16
+988, precision16 574, crate_goldens16 252,
+integrator_root16 131 -- all <= 2000. Stock over-cap
+files untouched.
+
+New modules (task area -> semantics):
+- codex_live_body16 (988): live执行本体.
+  transcript_reflow state machine (75ms trailing
+  debounce always-false return, height-only keeps width
+  target, first-width baseline, reflow-needed vs actual
+  rebuilt width + pending target, immediate post-
+  consolidation, stream-finish draining read, visible
+  rows max(1), 13 upstream test names);
+  insert_history escape plan (wrap policy cap strictly
+  below width, URL-intact vs adaptive vs source-wrap
+  decision, leading-whitespace prefix, Standard scroll-
+  region sequence with reverse-index pre-scroll vs
+  FullScreen clear/raw/CRLF/height empty rows, u16
+  wrapping cast of wrapped_lines, write_buffered error
+  no-drain, write_history_line continuation clear,
+  write_spans modifier/colour diff + unconditional
+  final reset, scroll-region ANSI verbatim + WinAPI
+  panic wording); text_selection (unit of clicks,
+  floor_char_boundary, character/word/line ranges,
+  400ms strict multi-click cycle, is_copy_key exact
+  modifier sets); rendered_selection (register/
+  invalidate exact-area, render snapshot lifecycle,
+  event routing, mouse capture/click-replay/scroll-
+  clear/drag clamp, surface_lines trim); motion/shimmer
+  (loading frames + delay scheduling, reduced glyph,
+  600ms blink, RTL dim, shimmer geometry/levels,
+  summary_shimmer fade/reveal/sweep geometry + cell
+  alpha); screen_reader seeding (marker any-value skip,
+  450ms probe, re-read race, animations=false gates,
+  session default on persist failure, AT-SPI/Orca/
+  VoiceOver/Narrator surfaces, invalid-TOML wording) +
+  system_motion (portal 1=Reduced, 250ms cap);
+  thread_color (FNV-1a 64, theme-accents filter/dedup,
+  revision cache); statusline_metrics (Statsig
+  eligibility gates + env keys verbatim, consent
+  capture, first-prompt once-per-visit modes);
+  ui_consts (LIVE_PREFIX_COLS=2, transcript hint).
+- codex_precision16 (574): 精度边角. terminal_palette
+  (XTERM_COLORS 256 copied 1:1, fixed colours skip(16),
+  OSC 10/11 query bytes, ColorReplies slots, cache
+  attempted latch, blend truncation, CIE76 Lab
+  perceptual distance, best_color per level) + 15
+  checkable corner predicates (debounce boundary/
+  reschedule, multi-click, loading glyph, blink,
+  shimmer thresholds, summary fade/reveal, detection
+  budgets, history cap, wrapped-lines cast, standard-
+  bottom/fullscreen clamp, FNV vectors incl. canonical
+  "a"/"foobar", thread colour, best colour).
+- codex_crate_goldens16 (252): crate goldens. 19
+  deciding cases with route (crate data / oracle pty /
+  upstream snapshot / platform / host library), probe,
+  pinned expectation, alternative, classifier
+  (pin/convention/resolution/inconclusive); tree counts
+  with method (1,670 .snap under tui, 1,665 under src,
+  2,002 insta assert sites); insert_history 33 upstream
+  test names verbatim + per-file test counts; pinned
+  values recomputed by transcribed engines. Registered
+  delta: word-boundary segments are an alphanumeric-run
+  approximation of UAX #29 WB (unicode-segmentation
+  crate surface), named in the deciding case.
+- codex_integrator_root16 (131): integrator接线数据.
+  Cumulative aliases rounds 11-16 (+4) validated as
+  data, stage 16 Tui_reflow_history_selection_motion,
+  effect notes for clock/mouse/palette/config, golden
+  aggregation, checklist (4 done tui-side / 4 awaiting
+  integrator / 3 post-hard-rule).
+
+照抄登记 (copied 1:1, masking later per user rule):
+XTERM_COLORS table (256 RGB triples), scroll-region /
+reverse-index / OSC 10-11 query escape bytes, loading
+frame glyphs, FNV-1a constants, Statsig env-gate key
+names, AT-SPI/Orca/portal identifiers, upstream test
+names, invalid-TOML and WinAPI panic wordings. No
+credential values in this round's sources.
+
+ococ reuse (header-named, no dune dep per CONTRACT
+section 6): mini/mini_live scrollback+footer+loop+
+frame scheduling, tui_notty paint/events/OSC/winsize,
+tui_input editor/grapheme, tui_dialog picker,
+permission.ml hybrid Once/Always/Reject popup,
+tui_util width engine under Codex_buffer_depth. ococ
+has no reflow debounce, scroll-region history
+insertion, rendered-region selection, motion modes,
+screen-reader seeding, thread colours, statusline
+metrics or palette quantisation; all new-written codex
+surface. Estimate: 0 lines moved.
+
+Remaining long tail (depth, not stub-registered):
+actual captures behind every deciding case (oracle pty
+frames for reflow/insert/selection/motion, AT-SPI/
+portal/VoiceOver platform oracles, unicode-segmentation
+WB table for exact word segments -- all post-hard-rule;
+inputs, expectations, routes and classifiers
+registered), integrator root edits (cumulative aliases
+rounds 11-16, stages, inject config domain_to_ascii,
+connect mini/notty/permission/clock/mouse/palette
+effects -- data ready in codex_integrator_root16),
+daemon lifecycle + app-server session bodies (other
+tracks), selftest run, login/dialogue flows -- deferred
+by instruction.
