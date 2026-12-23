@@ -389,6 +389,7 @@ let begin_prompt ?(now = Unix.gettimeofday ()) state
       state.mini with
       Mini.input = prompt.text;
       attachments = prompt.files;
+      draft_mentions = prompt.Mini_service.mentions;
       cursor = List.length (Mini.codepoints prompt.text);
       mode = (if prompt.shell then Mini.Shell else Mini.Normal);
     }
@@ -651,7 +652,8 @@ let submit_text state ?delivery ?(shell = false) ?files text =
       state with
       mentions = [];
       completion = None;
-      mini = { state.mini with Mini.attachments = [] };
+      mini =
+        { state.mini with Mini.attachments = []; draft_mentions = [] };
     }
   in
   (* /settings and /editor are local footer actions, never model
@@ -2955,8 +2957,16 @@ let step_key ?(async = false) ?height state key =
                     Queued Mini_service.Steer )
               | _ ->
                   let state = { state with leader = false } in
-                  let mini, action = Mini.step state.mini key in
-                  let state = { state with mini } in
+                  (* history recall restores the draft's mentions
+                     (and the stash on the way back): sync the live
+                     list in before the step, adopt it after *)
+                  let mini =
+                    { state.mini with Mini.draft_mentions = state.mentions }
+                  in
+                  let mini, action = Mini.step mini key in
+                  let state =
+                    { state with mini; mentions = mini.Mini.draft_mentions }
+                  in
                   (match action with
                    | Mini.Continue ->
                        (refresh_completion state, Continue)

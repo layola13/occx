@@ -284,6 +284,20 @@ let merge_input piped prompt =
   | Some prompt, Some "" -> Some prompt
   | Some prompt, Some piped -> Some (piped ^ "\n" ^ prompt)
 
+(* One history entry's restorable draft (footer.prompt.tsx
+   restore(value): shell mode plus the file/agent/skill parts;
+   the stash is the same shape for the live draft). File parts
+   ride as attachment chips (an @file mention's label is its
+   mention text, so resubmit emits the same file shape);
+   agent/skill parts ride as mentions. *)
+type history_parts = {
+  shell : bool;
+  attachments : Tui_input.file_chip list;
+  mentions : Tui_input.mention list;
+}
+
+let empty_history_parts = { shell = false; attachments = []; mentions = [] }
+
 type state = {
   session : Session.t;
   options : options;
@@ -305,10 +319,21 @@ type state = {
   (* promptSame keys parallel to [history]: shell flag + the
      normalized part list, so push dedup compares the whole
      RunPrompt (prompt.shared.ts promptSame / parts.rs same),
-     not the text alone. The ring still restores text only. *)
+     not the text alone. *)
   history_keys : string list;
+  (* Restorable parts parallel to [history] (restore(value) on
+     recall); a hand-built ring without them reads as plain
+     normal prompts, like the keys. *)
+  history_parts_list : history_parts list;
   history_index : int option;
   history_draft : string;
+  (* stash: the live draft's parts, saved on the first Up and
+     restored when stepping past the newest entry *)
+  history_draft_parts : history_parts;
+  (* current draft's agent/skill/file mentions as last restored
+     or synced by the live layer (footer.prompt.tsx draft
+     parts); the live layer adopts it after a history step *)
+  draft_mentions : Tui_input.mention list;
   (* Pasted file attachments (footer.prompt.tsx draftParts file
      parts): chips whose label text sits in [input]; synced against
      the input text at submit (syncParts drops a chip whose label
@@ -618,8 +643,8 @@ let replay_entries options session =
 
 (* session.shared.ts sessionHistory: user prompts with text or a
    file part, adjacent duplicates (text+parts) dropped, newest 200.
-   The ring restores text only; attachment chips do not restore,
-   but each entry keeps its promptSame key for push dedup.
+   Each entry keeps its promptSame key for push dedup and its
+   parts for restore on recall.
    promptSame / RunPrompt::same compare the whole part list, so
    the dedup key is the normalized parts (prompt/parts.rs
    from_message: file uri from source.uri, else uri, else a
@@ -717,6 +742,79 @@ let history_key ~shell files agents skills =
   (if shell then "shell\n" else "normal\n")
   ^ Json.to_string (history_parts_key files agents skills)
 
+(* messagePrompt parts as restorable draft parts: files become
+   chips carrying their mention label (or none), agents/skills
+   become mentions (mentionless ones keep empty text). *)
+let history_parts_of_message files agents skills =
+  let field json key =
+    match json with
+    | Message.Object fields -> List.assoc_opt key fields
+    | _ -> None
+  in
+  let mention_of json =
+    let mention =
+      Option.value (field json "mention") ~default:Message.Null
+    in
+    match
+      ( field mention "start",
+        field mention "end",
+        file_json_string mention "text" )
+    with
+    | Some (Message.Int start), Some (Message.Int stop), Some text
+      when start >= 0 && stop >= 0 ->
+        (start, stop, text)
+    | _ -> (0, 0, "")
+  in
+  let file_chip file =
+    let source = Option.value (field file "source") ~default:Message.Null in
+    let uri =
+      match
+        (if file_json_string source "type" = Some "uri" then
+           file_json_string source "uri"
+         else None)
+      with
+      | Some uri -> uri
+      | None -> (
+          match file_json_string file "uri" with
+          | Some uri -> uri
+          | None ->
+              Printf.sprintf "data:%s;base64,%s"
+                (Option.value (file_json_string file "mime") ~default:"")
+                (Option.value (file_json_string file "data") ~default:""))
+    in
+    let start, stop, label = mention_of file in
+    {
+      Tui_input.uri;
+      name = file_json_string file "name";
+      description = file_json_string file "description";
+      path = None;
+      server = None;
+      label;
+      start;
+      stop;
+    }
+  in
+  let named kind key item =
+    let start, stop, text = mention_of item in
+    {
+      Tui_input.kind;
+      name = Option.value (file_json_string item key) ~default:"";
+      start;
+      stop;
+      text;
+      path = None;
+    }
+  in
+  {
+    shell = false;
+    attachments = List.map file_chip (Option.value files ~default:[]);
+    mentions =
+      List.map (named Tui_input.Agent "name")
+        (Option.value agents ~default:[])
+      @ List.map (named Tui_input.Skill "id")
+          (Option.value skills ~default:[]);
+  }
+
 let prompt_history_entries_of_session session =
   Session.history session
   |> List.filter_map (function
@@ -726,7 +824,10 @@ let prompt_history_entries_of_session session =
            in
            if trim_rust text = "" && not has_file then None
            else
-             Some (text, history_key ~shell:false files agents skills)
+             Some
+               ( text,
+                 history_key ~shell:false files agents skills,
+                 history_parts_of_message files agents skills )
        | _ -> None)
   |> List.fold_left
        (fun acc item ->
@@ -737,7 +838,7 @@ let prompt_history_entries_of_session session =
   |> take_last history_limit
 
 let prompt_history_of_session session =
-  List.map fst (prompt_history_entries_of_session session)
+  List.map (fun (text, _, _) -> text) (prompt_history_entries_of_session session)
 
 let create ?(options = default_options) session =
   let model, provider, variant =
@@ -766,10 +867,14 @@ let create ?(options = default_options) session =
     interrupt_armed = false;
     exit_armed = false;
     entries = replay_entries options session;
-    history = List.map fst history_entries;
-    history_keys = List.map snd history_entries;
+    history = List.map (fun (text, _, _) -> text) history_entries;
+    history_keys = List.map (fun (_, key, _) -> key) history_entries;
+    history_parts_list =
+      List.map (fun (_, _, parts) -> parts) history_entries;
     history_index = None;
     history_draft = "";
+    history_draft_parts = empty_history_parts;
+    draft_mentions = [];
     attachments = [];
   }
 
@@ -2008,7 +2113,8 @@ let insert_at_cursor state text =
    key; the default is a plain normal prompt. A ring built by
    hand without keys reads as plain normal prompts. *)
 let push_history ?(has_file = false)
-    ?(key = history_key ~shell:false None None None) state text =
+    ?(key = history_key ~shell:false None None None)
+    ?(parts = empty_history_parts) state text =
   if trim_rust text = "" && not has_file then state
   else
     let keys =
@@ -2019,16 +2125,29 @@ let push_history ?(has_file = false)
           (fun _ -> history_key ~shell:false None None None)
           state.history
     in
+    let parts_list =
+      if List.length state.history_parts_list = List.length state.history
+      then state.history_parts_list
+      else List.map (fun _ -> empty_history_parts) state.history
+    in
     match (List.rev state.history, List.rev keys) with
     | last :: _, last_key :: _ when last = text && last_key = key ->
-        { state with history_index = None; history_draft = "" }
+        {
+          state with
+          history_index = None;
+          history_draft = "";
+          history_draft_parts = empty_history_parts;
+        }
     | _ ->
         {
           state with
           history = take_last history_limit (state.history @ [ text ]);
           history_keys = take_last history_limit (keys @ [ key ]);
+          history_parts_list =
+            take_last history_limit (parts_list @ [ parts ]);
           history_index = None;
           history_draft = "";
+          history_draft_parts = empty_history_parts;
         }
 
 
@@ -2142,6 +2261,9 @@ let paste_clipboard state =
 
 let submit ?message_id ?admitted_at ?(mentions = []) state =
   let text = state.input in
+  (* a recalled draft carries its mentions in the state; the
+     live layer passes its own list explicitly when it has one *)
+  let mentions = if mentions = [] then state.draft_mentions else mentions in
   (* the draft's promptSame key (mode + synced parts), for the
      history push on every submit path *)
   let draft_mentions =
@@ -2151,7 +2273,7 @@ let submit ?message_id ?admitted_at ?(mentions = []) state =
         let rec go i =
           i + m <= n && (String.sub text i m = mention.text || go (i + 1))
         in
-        m > 0 && go 0)
+        m = 0 || go 0)
       mentions
   in
   let draft_key shell =
@@ -2174,6 +2296,14 @@ let submit ?message_id ?admitted_at ?(mentions = []) state =
     sync_attachments text state.attachments <> []
     || Prompt_attach.mention_files_json draft_mentions <> []
   in
+  (* the pushed entry's restorable parts (restore on recall) *)
+  let draft_parts shell =
+    {
+      shell;
+      attachments = sync_attachments text state.attachments;
+      mentions = draft_mentions;
+    }
+  in
   if trim_rust text = "" then
     let message =
       if state.phase = Running then "waiting for current response"
@@ -2182,9 +2312,11 @@ let submit ?message_id ?admitted_at ?(mentions = []) state =
     ({ state with notice = message }, Status message)
   else if state.mode <> Shell && is_exit_command text then (state, Exit)
   else if state.mode <> Shell && is_settings_command text then
-    ({ state with input = ""; cursor = 0; attachments = [] }, Settings)
+    ( { state with input = ""; cursor = 0; attachments = []; draft_mentions = [] },
+      Settings )
   else if state.mode <> Shell && is_editor_command text then
-    ({ state with input = ""; cursor = 0; attachments = [] }, Editor)
+    ( { state with input = ""; cursor = 0; attachments = []; draft_mentions = [] },
+      Editor )
   else if state.mode <> Shell && is_new_command text then begin
     (* /new creates a fresh session (new id, empty history); the
        old session keeps its history in the store. Clearing the
@@ -2217,8 +2349,11 @@ let submit ?message_id ?admitted_at ?(mentions = []) state =
             ];
         history = [];
         history_keys = [];
+        history_parts_list = [];
         history_index = None;
         history_draft = "";
+        history_draft_parts = empty_history_parts;
+        draft_mentions = [];
         notice = "";
         attachments = [];
       },
@@ -2226,7 +2361,14 @@ let submit ?message_id ?admitted_at ?(mentions = []) state =
   end
   else if state.mode <> Shell && is_compact_command text then
     ( push_history ~has_file:draft_has_file ~key:(draft_key false)
-        { state with input = ""; cursor = 0; attachments = [] }
+        ~parts:(draft_parts false)
+        {
+          state with
+          input = "";
+          cursor = 0;
+          attachments = [];
+          draft_mentions = [];
+        }
         text,
       Compact )
   else if state.mode <> Shell && is_goal_command text then
@@ -2234,6 +2376,7 @@ let submit ?message_id ?admitted_at ?(mentions = []) state =
        goal command, kickoff synthetic drives the turn *)
     let state =
       push_history ~has_file:draft_has_file ~key:(draft_key false)
+        ~parts:(draft_parts false)
         {
           state with
           input = "";
@@ -2241,6 +2384,7 @@ let submit ?message_id ?admitted_at ?(mentions = []) state =
           first = false;
           notice = "";
           attachments = [];
+          draft_mentions = [];
         }
         text
     in
@@ -2252,6 +2396,7 @@ let submit ?message_id ?admitted_at ?(mentions = []) state =
        Shell message (shell_output defaults to hide). *)
     let state =
       push_history ~has_file:draft_has_file ~key:(draft_key true)
+        ~parts:(draft_parts true)
         {
           state with
           input = "";
@@ -2260,6 +2405,7 @@ let submit ?message_id ?admitted_at ?(mentions = []) state =
           notice = "";
           mode = Normal;
           attachments = [];
+          draft_mentions = [];
           entries = state.entries @ [ { kind = System; text = "$ " ^ text; detail = "" } ];
         }
         text
@@ -2278,7 +2424,7 @@ let submit ?message_id ?admitted_at ?(mentions = []) state =
           let rec go i =
             i + m <= n && (String.sub text i m = mention.text || go (i + 1))
           in
-          m > 0 && go 0)
+          m = 0 || go 0)
         mentions
     in
     let mention_files = Prompt_attach.mention_files_json mentions in
@@ -2299,6 +2445,7 @@ let submit ?message_id ?admitted_at ?(mentions = []) state =
             text));
     let state =
       push_history ~has_file:draft_has_file ~key:(draft_key false)
+        ~parts:(draft_parts false)
         {
           state with
           input = "";
@@ -2306,6 +2453,7 @@ let submit ?message_id ?admitted_at ?(mentions = []) state =
           first = false;
           notice = "";
           attachments = [];
+          draft_mentions = [];
           entries =
             state.entries @ [ { kind = User; text; detail = "" } ]
             @ user_image_entries (Prompt_attach.files_json files);
@@ -2319,7 +2467,14 @@ let request_exit state =
   (* prompt.clear: ctrl+c clears a live draft first; otherwise the
      two-press exit pattern (5s window in the terminal loop). *)
   if state.input <> "" then
-    ( { state with input = ""; cursor = 0; exit_armed = false; attachments = [] },
+    ( {
+        state with
+        input = "";
+        cursor = 0;
+        exit_armed = false;
+        attachments = [];
+        draft_mentions = [];
+      },
       Continue )
   else if state.exit_armed then (state, Exit)
   else ({ state with exit_armed = true; interrupt_armed = false }, Continue)
@@ -2495,7 +2650,11 @@ let step state key =
       (* prompt.history.previous: only from cursor offset 0;
          otherwise move up a line, then to the start. At the
          oldest entry the step does not apply (history.rs step:
-         up at index 0 is None), so an edited recall stays. *)
+         up at index 0 is None), so an edited recall stays.
+         A successful step restores the entry whole
+         (footer.prompt.tsx move + restore(value)): shell mode
+         and file/agent/skill parts, not text alone; the first
+         step stashes the live draft's parts beside its text. *)
       if state.cursor <> 0 || state.history = [] then
         (move_line state true, Continue)
       else if state.history_index = Some 0 then (state, Continue)
@@ -2505,18 +2664,32 @@ let step state key =
           | None -> List.length state.history - 1
           | Some i -> max 0 (i - 1)
         in
-        let draft =
+        let draft, draft_parts =
           match state.history_index with
-          | None -> state.input
-          | Some _ -> state.history_draft
+          | None ->
+              ( state.input,
+                {
+                  shell = state.mode = Shell;
+                  attachments = state.attachments;
+                  mentions = state.draft_mentions;
+                } )
+          | Some _ -> (state.history_draft, state.history_draft_parts)
+        in
+        let parts =
+          Option.value
+            (List.nth_opt state.history_parts_list index)
+            ~default:empty_history_parts
         in
         ( {
             state with
             input = List.nth state.history index;
-            attachments = [];
+            attachments = parts.attachments;
+            draft_mentions = parts.mentions;
+            mode = (if parts.shell then Shell else Normal);
             cursor = 0;
             history_index = Some index;
             history_draft = draft;
+            history_draft_parts = draft_parts;
           },
           Continue )
   | Down ->
@@ -2526,18 +2699,31 @@ let step state key =
         (match state.history_index with
          | None -> (state, Continue)
          | Some i when i + 1 >= List.length state.history ->
+             (* stepping past the newest restores the stash whole *)
+             let parts = state.history_draft_parts in
              ( {
                  state with
                  input = state.history_draft;
+                 attachments = parts.attachments;
+                 draft_mentions = parts.mentions;
+                 mode = (if parts.shell then Shell else Normal);
                  cursor = List.length (codepoints state.history_draft);
                  history_index = None;
                },
                Continue )
          | Some i ->
              let text = List.nth state.history (i + 1) in
+             let parts =
+               Option.value
+                 (List.nth_opt state.history_parts_list (i + 1))
+                 ~default:empty_history_parts
+             in
              ( {
                  state with
                  input = text;
+                 attachments = parts.attachments;
+                 draft_mentions = parts.mentions;
+                 mode = (if parts.shell then Shell else Normal);
                  cursor = List.length (codepoints text);
                  history_index = Some (i + 1);
                },
