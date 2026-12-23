@@ -1562,21 +1562,25 @@ let slash_candidates ~query commands =
     |> List.map (fun i -> arr.(i))
 
 (* files memo: a file display is the shortest @path suffix that
-   fits the menu width (directory values drop the trailing empty
-   segment first). *)
+   fits the menu width.  For a directory, parts.slice(0, -1) only
+   limits how many suffixes there are; each suffix still joins the
+   full parts from its index, trailing empty segment included, so
+   a directory display keeps its trailing slash ("@src/",
+   "@components/") and that slash counts toward the width. *)
 let file_display ~width candidate =
   let parts = String.split_on_char '/' candidate.value in
-  let parts =
-    if candidate.directory then
-      match List.rev parts with _ :: rest -> List.rev rest | [] -> []
-    else parts
+  let count =
+    if candidate.directory then List.length parts - 1 else List.length parts
   in
-  let rec suffixes = function
+  let rec drop n = function
     | [] -> []
-    | (_ :: rest) as all ->
-        ("@" ^ String.concat "/" all) :: suffixes rest
+    | _ :: rest when n > 0 -> drop (n - 1) rest
+    | all -> all
   in
-  let paths = suffixes parts in
+  let paths =
+    List.init (max 0 count) (fun index ->
+        "@" ^ String.concat "/" (drop index parts))
+  in
   match
     List.find_opt (fun path -> Tui_util.string_width path <= width) paths
   with
