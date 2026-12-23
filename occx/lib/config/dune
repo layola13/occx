@@ -68,7 +68,11 @@
   codex_config_home_directory
   codex_config_json_value_conversion
   codex_config_approval_presets
-  codex_config_scan_home_json_values)
+  codex_config_scan_home_json_values
+  codex_config_cli_override_vocabulary
+  codex_config_cli_config_overrides
+  codex_config_string_truncation_template
+  codex_config_scan_cli_overrides)
  (libraries unix str))
 
 (test

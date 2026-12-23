@@ -2628,3 +2628,187 @@ scan re-runs every round.
 | cfg-169 | profile migration + validate_client_config | config/src/loader/mod.rs, profile_toml.rs | Codex_config_path_and_shell_env | oracle 字节 | profile conflict, invalid config | migration + validation wording |
 
 Method census (169 total): PTY 8, crate golden 43, mock SSE 25, oracle 字节 20, 平台捕获 21, 状态对比 52.
+
+## CLI config overrides / string truncation / template + scan expansion
+
+New modules (each <=2000 lines, registered last in dune in
+order): codex_config_cli_override_vocabulary.ml (1175),
+codex_config_cli_config_overrides.ml (1204),
+codex_config_string_truncation_template.ml (621),
+codex_config_scan_cli_overrides.ml (806).  Closing the
+utils/cli crate (config-adjacent, previously only met
+through -c surfaces in other lines) plus utils/string and
+utils/template; per-module checklists live in-code
+(cli_override_vocabulary_coverage,
+cli_config_overrides_coverage,
+string_truncation_template_coverage,
+scan_cli_overrides_coverage).  Resident cfg-145 filename
+norm scan re-run first: zero violations in this directory,
+no renames needed; new filenames are semantic class names.
+
+- [x] legacy_fields本体 (355): frozen field vocabulary
+  verbatim, 125 match arms / 295 paths, root 109 fields,
+  features 244 (incl. guardianv2.thread_context and
+  guardianv3.shadow_enabled dotted spellings), `*` one map
+  key, `**` opaque payload, unlisted path yields empty.
+- [x] config_override本体 (384): CliConfigOverrides arg
+  spec, entries (validating filter drops missing-= and
+  empty-key, first-= split, trim, sentinel-wrapped TOML
+  parse, literal fallback with quote-run strip,
+  canonicalize use_legacy_landlock), legacy_field unknown
+  wording, name_guardian_positions (profiles.* strip,
+  validating converts all three guardian arrays, loading
+  recurses except housekeeper which converts, too-many
+  wording, table child-path walk), collect_legacy_keys
+  (table/array recursion, five alias coalescings),
+  legacy_keys masking/dedup, prepend_root_overrides,
+  collect_config_overrides scope flatten +
+  localize_config_arg tree transform (clap modelled as
+  data).
+- [x] override_usage + conversation_flag本体 (66+57):
+  capture/contains/explicit_entries, record analytics gate
+  (Some false or empty suppresses, None records), launch
+  and per-key counters with wildcard masked in tag values;
+  conversation keys table (9 keys, model bare), eight named
+  flags with usage spellings, select warning wording,
+  apply pushes key=<toml Display>.
+- [x] cloud_options + shared_options本体 (87+228):
+  inherit rules, validate every rejection arm in upstream
+  order (env-without-cloud, local-option bundle, blank env
+  id, saved-settings model/env, allowed override keys incl.
+  tui.* prefix); SharedCliOptions field/flag/help census,
+  take_auto_review three-override expansion, inherit_exec_
+  root_options (root images/add-dir prepend, sandbox bundle
+  only when self unselected, usage cloned from root),
+  apply_subcommand_overrides (images replace, add-dir
+  extend, sandbox bundle only when subcommand selected).
+- [x] server_startup本体 (191): five options with flag/help
+  census, credential_stores dev-build arm (keyring withheld
+  when version is 0.0.0), startup_path tilde-component rule
+  with injected absolute/UTF-8 check, options() order
+  log/forced-login/catalog/provider/auth-store with
+  dev-build flag wording, apply warnings + appends,
+  tui_migration_hint grouping and warn_about_server_options
+  wording (stderr returned as values).
+- [x] approval/sandbox cli args, format_env_display,
+  resume_command, terminal_text本体 (25+46+72+103+79):
+  kebab value tables + protocol mapping; env display
+  sorted map keys then env_vars in order, dash when empty
+  (upstream tests disagree with the body on the env_vars
+  placeholder; body transcribed, discrepancy cfg-185);
+  resume command/hint (name over id, dash double-dash,
+  shlex single-token quoting, NUL placeholder); sanitize
+  terminal text CSI (ESC[ and C1), OSC 8 (BEL/ST/C1
+  terminators), other controls stripped, tab/newline kept,
+  unterminated sequences swallow the tail.
+- [x] utils/string本体 (lib 168 + json 190 + truncate
+  319): take_bytes_at_char_boundary, sanitize_metric_tag_
+  value (replace/trim/unspecified/256 cap), find_uuids
+  leftmost non-overlapping shape, markdown hash location
+  conversion without digit validation; truncate.rs
+  approx-token arithmetic, split_budget/split_string,
+  plan_token_truncation marker outside budget,
+  truncate_middle_chars/marker/token_budget arms incl.
+  marker-overflow prefix; json.rs byte counter saturating
+  add, ascii formatter \uXXXX per UTF-16 unit over string
+  fragments, bounded writer WriteZero wording (serde
+  modelled over serialized text).
+- [x] utils/template本体 (442): parse with literal
+  delimiter escapes and segment merging, empty/nested/
+  unmatched/unterminated errors with byte positions,
+  sorted unique placeholders, render duplicate-then-
+  missing-then-extra precedence, error Display wordings.
+- [x] Crate goldens语义 cli/string/template: 13 computed
+  (vocabulary census, legacy-keys masking, guardian
+  positions, parse fallback, usage record + migration
+  hint, conversation/cloud/shared, server startup, env/
+  resume/terminal, truncation, string helpers + json,
+  template, filename-norm rescan, scan expansion) + 8
+  pending differentials (clap scope flatten, toml-crate
+  edges, format-env discrepancy, shlex table, server
+  platform arms, serde chunking, template unicode trim,
+  cli help rendering), each pending mapped to a
+  scan-registry id; pending never passes.
+- [x] Differential scan registry expansion:
+  cfg-170..cfg-193 (24 new surfaces, table below with
+  concrete command/input/expected per entry; code mirror
+  differential_scan_expansion_cli_overrides +
+  differential_scan_detail_cli_overrides in
+  codex_config_scan_cli_overrides.ml, merged registry 193
+  entries validated unique/non-empty, detail completeness
+  checked).  Registration only, no comparison executed.
+
+Reuse (copy-style, not linked; config links only
+unix/str): TOML value model/parser/rendering from
+Codex_toml, sorted-set ordering style from
+Codex_config_merge, UTF-8 boundary walking from
+Codex_config_unicode, registry types/validation from
+Codex_config_differential_scan, merged registry and
+filename-norm checker from
+Codex_config_scan_home_json_values, precomputed gate from
+Codex_config_pac_javascript_interpreter.  ococ has no
+frozen config-field vocabulary, legacy override gate,
+override-usage accounting, conversation-flag migration,
+cloud validation, shared-option inheritance, server
+startup expansion, token-budget truncation, metric-tag
+sanitizer, ASCII JSON formatter or strict template
+engine; those bodies are new, transcribed from upstream.
+照抄登记: frozen field names and wildcard arms, flag
+spellings/aliases/help text, deprecation and validation
+wordings, counter and tag names, allowed cloud override
+keys, auto-review override strings, credential-store
+spellings, truncation markers, template error wordings;
+values live in code only.
+
+Self-checks: +3 in codex_config_test.ml (compile-checked
+only).  Syntax sanity only per instruction:
+ocamlc -stop-after parsing on each new file and the test
+file, all OK after fixing one comment terminator; no
+build, no network testing, no login/dialogue testing, no
+debugging.  No git commit/push.
+
+Remaining long tail: clap derive help/error rendering and
+global-arg localization on the real command tree,
+ProfileV2Name validation and ThreadId parsing (cli /
+protocol lines), toml-crate parse edges and Unicode trim,
+format_env_display test/body placeholder discrepancy,
+shlex quoting safe-char table, std::path::absolute and
+dev-build arms on real platforms, serde_json formatter
+chunking at the bounded writer, template Unicode trim,
+utils/cli consumers in cli/app-server lines (all
+oracle/crate/platform/PTY capture, pending
+cli/string/template); differential scan execution itself
+(193 surfaces: cfg-01..cfg-169 above + cfg-170..cfg-193
+below); resident cfg-145 filename norm scan re-runs every
+round.
+
+### Differential scan registry expansion (cli overrides, registration only)
+
+| ID | 差异面 | 上游来源文件 | occx 对应模块 | 对拍方法 | 命令/输入 | 预期表面 |
+|---|---|---|---|---|---|---|
+| cfg-170 | legacy field vocabulary census | utils/cli/src/legacy_fields.rs | Codex_config_cli_override_vocabulary | oracle 字节 | oracle -c probes over frozen vocabulary; root/features/profile field names, wildcard map keys | accepted set matches 295-path table, no new fields |
+| cfg-171 | unknown legacy field error wording | utils/cli/src/config_override.rs (legacy_field) | Codex_config_cli_config_overrides | oracle 字节 | oracle -c unknown fields; future_setting=true, nested unknown, unknown in table | unknown configuration field wording byte-exact |
+| cfg-172 | legacy_keys masking dedup alias coalescing | utils/cli/src/config_override.rs (legacy_keys) | Codex_config_cli_config_overrides | 状态对比 | harness legacy_keys over override sets; mcp env secrets, aliases, dotted table keys, dup spellings | masked sorted key set, dynamic names never returned |
+| cfg-173 | guardian positional field naming | utils/cli/src/config_override.rs (name_guardian_positions) | Codex_config_cli_config_overrides | 状态对比 | harness guardian positional arrays; guardianv3/housekeeper/reviewer arrays, profiles prefix, extra item | named fields per frozen order, too-many wording |
+| cfg-174 | parse_overrides TOML-or-literal fallback | utils/cli/src/config_override.rs (entries, toml crate) | Codex_config_cli_config_overrides | crate golden | pinned toml crate parse_toml_value; scalars, arrays, inline tables, bare words, quoted runs, = in value | TOML value or literal-string fallback per arm |
+| cfg-175 | collect_config_overrides clap scope flatten | utils/cli/src/config_override.rs (collect/localize) | Codex_config_cli_config_overrides | oracle 字节 | oracle -c before/after subcommand; root and subcommand -c interleavings, deepest scope only | argument-order flatten, root lower precedence |
+| cfg-176 | override usage launch/key counters | utils/cli/src/override_usage.rs | Codex_config_cli_config_overrides | 状态对比 | harness override usage record; analytics on/off/unset, single/multiple keys, wildcard keys | launch + per-key counters, wildcard masked in tags |
+| cfg-177 | conversation flag deprecation warnings | utils/cli/src/conversation_flag.rs | Codex_config_cli_config_overrides | oracle 字节 | oracle deprecated conversation keys; each conversation key via -c with and without flag | deprecation warning wording, flag value wins |
+| cfg-178 | cloud options validation arms | utils/cli/src/cloud_options.rs | Codex_config_cli_config_overrides | 状态对比 | harness cloud validate matrix; --env without --cloud, local options, saved-settings resume | rejection wording per arm in upstream order |
+| cfg-179 | shared options inherit/apply merging | utils/cli/src/shared_options.rs | Codex_config_cli_config_overrides | 状态对比 | harness shared options merge; root vs subcommand sandbox/images/add-dir/model combos | inherit and apply results per merge rule |
+| cfg-180 | auto-review override expansion order | utils/cli/src/shared_options.rs (take_auto_review) | Codex_config_cli_config_overrides | oracle 字节 | oracle --approve-for-me expansion; flag alone, with -c approvals keys, conflict flags | three overrides appended in order, conflicts rejected |
+| cfg-181 | server startup apply order and warnings | utils/cli/src/server_startup.rs | Codex_config_cli_config_overrides | 状态对比 | harness server startup apply; all five options set, matching -c keys present/absent | append order log/forced/catalog/provider/auth, warnings |
+| cfg-182 | credential stores dev arm + startup path | utils/cli/src/server_startup.rs (credential_stores) | Codex_config_cli_config_overrides | 平台捕获 | dev vs release build credential stores; version 0.0.0 vs release, ~/relative/absolute/non-UTF8 paths | keyring offered only in release, tilde left unresolved |
+| cfg-183 | tui migration hint + server option warnings | utils/cli/src/server_startup.rs (OverrideUsage impl) | Codex_config_cli_config_overrides | oracle 字节 | oracle tui migration hint surfaces; model only, migrating keys, path keys, server keys | hint and warning wording byte-exact |
+| cfg-184 | approval/sandbox CLI arg kebab values | utils/cli/src/approval_mode_cli_arg.rs, sandbox_mode_cli_arg.rs | Codex_config_cli_config_overrides | oracle 字节 | oracle --approval-mode/--sandbox values; valid kebab values, invalid values, help listing | accepted values and possible-values error wording |
+| cfg-185 | format_env_display redaction placeholder | utils/cli/src/format_env_display.rs | Codex_config_cli_config_overrides | 状态对比 | harness format_env_display; env map + env_vars, empty, duplicates (upstream test/impl disagree) | placeholder spelling settled against live body |
+| cfg-186 | resume command/hint shlex quoting | utils/cli/src/resume_command.rs (shlex crate) | Codex_config_cli_config_overrides | crate golden | pinned shlex try_join quoting; dash names, spaces, quotes, empty, NUL, unicode names | quoted resume command byte-exact |
+| cfg-187 | sanitize terminal text CSI/OSC8/controls | utils/cli/src/terminal_text.rs | Codex_config_cli_config_overrides | crate golden | pinned sanitize_terminal_text; CSI, OSC8 open/close, C1 controls, unterminated sequences | visible text only, tab/newline preserved |
+| cfg-188 | middle truncation token/chars/marker budgets | utils/string/src/truncate.rs | Codex_config_string_truncation_template | crate golden | pinned truncate.rs budgets; token/chars/marker at boundaries, multibyte ends, marker overflow | retained head/tail and marker counts byte-exact |
+| cfg-189 | metric tag sanitize, uuid find, hash location | utils/string/src/lib.rs | Codex_config_string_truncation_template | crate golden | pinned string lib helpers; metric tags over cap, uuid adjacency, #L ranges without digits | sanitized/found/normalized results per arm |
+| cfg-190 | ascii JSON escape + bounded JSON writer | utils/string/src/json.rs (serde_json) | Codex_config_string_truncation_template | crate golden | pinned serde_json ascii/bounded; non-ascii keys/values, astral chars, bound at/over limit | \\uXXXX fragments, WriteZero wording on overflow |
+| cfg-191 | template parse errors and positions | utils/template/src/lib.rs | Codex_config_string_truncation_template | crate golden | pinned template parse; empty/nested/unmatched/unterminated, delimiter escapes, unicode | error variant and byte position per case |
+| cfg-192 | template render duplicate/extra/missing | utils/template/src/lib.rs | Codex_config_string_truncation_template | crate golden | pinned template render; duplicate, extra, missing, repeated placeholder, sorted order | error precedence duplicate then missing then extra |
+| cfg-193 | shared/cloud/server flag help surfaces | utils/cli/src/shared_options.rs, cloud_options.rs, server_startup.rs | Codex_config_cli_config_overrides | PTY | PTY --help for shared/cloud/server flags; root, exec, app-server help frames | flag spellings, aliases, conflicts, help text verbatim |
+
+Method census (193 total): PTY 9, crate golden 51, mock SSE 25, oracle 字节 27, 平台捕获 22, 状态对比 59.

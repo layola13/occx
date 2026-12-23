@@ -58,6 +58,10 @@ module HomeDirectory = Codex_config.Codex_config_home_directory
 module JsonValues = Codex_config.Codex_config_json_value_conversion
 module ApprovalPresets = Codex_config.Codex_config_approval_presets
 module ScanHomeJson = Codex_config.Codex_config_scan_home_json_values
+module CliVocabulary = Codex_config.Codex_config_cli_override_vocabulary
+module CliOverrides = Codex_config.Codex_config_cli_config_overrides
+module StringTemplate = Codex_config.Codex_config_string_truncation_template
+module ScanCliOverrides = Codex_config.Codex_config_scan_cli_overrides
 
 let failures = ref 0
 let checks = ref 0
@@ -2013,6 +2017,35 @@ code_mode = { enabled = true }
      && ScanHomeJson.scan_detail_home_json_complete ()
      && List.length ScanHomeJson.pending_differentials_home_json = 8
      && (let report = ScanHomeJson.precomputed_verify_home_json () in
+         report.Interp.pr_mismatch = []
+         && List.length report.Interp.pr_pending = 8));
+
+  check "cli override vocabulary + legacy keys shape"
+    (CliVocabulary.legacy_field_table_path_count = 295
+     && CliOverrides.legacy_keys
+          { CliOverrides.raw_overrides =
+              [ "tui.whimsy=false"; "use_legacy_landlock=true" ] }
+        = Ok
+            [ "features.use_legacy_landlock";
+              "tui.effects.starfield" ]);
+  check "string truncation + template shape"
+    (StringTemplate.truncate_middle_chars "abcdefghij" 4
+     = "ab\xe2\x80\xa66 chars truncated\xe2\x80\xa6ij"
+     && StringTemplate.render_template "Hi {{ name }}"
+          [ ("name", "Codex") ]
+        = Ok "Hi Codex");
+  check "cli overrides scan expansion"
+    (ScanCliOverrides.scan_expansion_cli_overrides_count = 24
+     && ScanCliOverrides.scan_registry_cli_overrides_count = 193
+     && ScanCliOverrides.scan_registry_cli_overrides_validate ()
+        = Ok ()
+     && ScanCliOverrides.scan_detail_cli_overrides_complete ()
+     && List.length
+          ScanCliOverrides.pending_differentials_cli_overrides
+        = 8
+     && (let report =
+           ScanCliOverrides.precomputed_verify_cli_overrides ()
+         in
          report.Interp.pr_mismatch = []
          && List.length report.Interp.pr_pending = 8));
 
