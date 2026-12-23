@@ -736,3 +736,99 @@ feedback upload/save RPC execution + ZIP writing
 execution itself (core track), pty/byte-exact goldens,
 selftest run, login/dialogue flows -- deferred by
 instruction.
+
+## Unicode CONTEXTO round 7 (2026-12-23 night, T7 continuation 7)
+
+Transcription only per user hard rule (until 2026-12-24
+07:36 CST: no online/network testing, no login/dialogue
+testing, no debugging, no pty capture). Only
+`occx/lib/tui/` touched; no git commit/push by this round.
+Build sanity: `dune build -j 2 occx/lib/tui/` passes clean.
+No tests run. Inventory unchanged (936 surface / 593
+test / 0 stub); this round transcribes the Unicode
+contextual-joining substrate under width/cursor/bidi.
+
+Result: 2 new modules, 2,534 lines; lib/tui now 76 .ml
+files, 53,486 lines.
+
+New modules (task area -> semantics):
+- codex_unicode_context (1,473): CONTEXTJ/CONTEXTO +
+  Joining_Type + bidi classes. Generated tables from
+  local UCD 15.1.0: Joining_Type (506 merged ranges,
+  default Non_Joining; ZWJ=Join_causing vs ZWNJ=
+  Join_non asymmetry), Bidi_Class (1,530 ranges + the
+  @missing RTL-block defaults R/AL/ET/L), BidiMirroring
+  pairs (428), Scripts Greek/Hebrew/Hiragana/Katakana/
+  Han/Arabic, ccc=Virama ranges. Evaluation: RFC 5892
+  Appendix A contextual rules A.1-A.8 (ZWNJ virama /
+  (L|D) T* ZWNJ T* (R|D) regexp over transparent
+  skipping, ZWJ virama-only, middle-dot between 'l's,
+  Greek numeral, Hebrew geresh, Katakana dot script
+  presence, Arabic-Indic digit set exclusion both
+  ways) + label_contextual_ok; cursive joining
+  (pair_joins, isolated/initial/medial/final/transparent
+  forms skipping T, deletion_changes_joining for
+  ZWNJ/ZWJ/bridge letters, joined-vs-per-grapheme width
+  pair for lam-alef); bidi consumers verbatim
+  (contains_rtl_or_arabic_number, get_base_direction
+  Ltr/Rtl/Mixed, Level 0..125 raise-fails, reorder_visual
+  UAX #9 L2, disguising-zero-width guard where CONTEXTJ
+  BN passes, shell-operator + resolve gate); visual
+  projection (per-grapheme level, zero-width skip,
+  RTL mirroring of first cp keeping cluster tail,
+  per-cell logical byte offsets) and cursor walking
+  (logical index <-> visual column, visual step landing
+  on logically-previous grapheme in RTL runs, grapheme
+  boundaries never splitting CONTEXTJ from its base,
+  textarea position_at_display_col straddle rule +
+  display_col_of_pos via ambiguous measure).
+- codex_grapheme_emoji_corners (1,061): grapheme/emoji
+  sequence corners. Generated UCD 15.1 tables:
+  GraphemeBreakProperty (1,371 ranges), Indic_Conjunct_
+  Break (201), emoji-data properties (Emoji 151 /
+  Presentation 81 / Modifier 1 / Modifier_Base 40 /
+  Component 10 / Extended_Pictographic 78 merged
+  ranges), variation-sequence bases (371). Evaluation:
+  UAX #29 GB1-GB13 break_before with rule names incl.
+  exact GB9c InCB conjunct scan (replacing carried
+  virama-list approximation) and GB11/GB12-13, exact
+  graphemes + engine-delta vs Codex_buffer_depth;
+  emoji sequence classification (keycap, RI pair/lone,
+  subdivision flag vs orphan tags, modifier vs orphan
+  skin tone, ZWJ emoji vs non-emoji, VS16/VS15,
+  presentation vs text-default) and sequence width
+  corners (keycap 2 without VS16, lone RI 2, orphan
+  tags per-cp sum, non-emoji ZWJ per-cp sum, VS16
+  forcing only on pictographic/variation bases) +
+  display_width_exact with FF9E/FF9F bump and width
+  delta; cursor walking over exact clusters
+  (delete backward/forward whole-cluster ranges,
+  move_by_clusters clamped, byte_at_column wide-
+  trailing-cell maps to cluster start, column_of_byte,
+  truncate_to_cells keeping zero-width tails with base).
+
+ococ reuse (header-named, no dune dep per CONTRACT
+section 6): grapheme engine + display_width are
+Codex_buffer_depth (ococ lib/tui_util.ml UAX #29 carried
+verbatim; tui_input editor, mini/notty paint at wiring),
+per-codepoint width Codex_unicode_width, ambiguous
+measure Codex_width_corners, codepoints/encode_cp
+Codex_fuzzy_match, in_ranges carried engine helper.
+New-written: joining/bidi/contextual/emoji tables and
+all evaluation (codex surface per lion criterion;
+upstream has no CONTEXTJ/CONTEXTO consumer -- these
+classes are transcribed because width/cursor/bidi
+behaviour observes them). Estimate: 0 lines moved.
+
+Remaining long tail (depth, not stub-registered):
+full UAX #9 paragraph level resolution (X/W/N/I rules
+behind ParagraphBidiInfo::new; this round has classes,
+base direction, L2 reorder, guards, projection --
+levels are an input), URL/literal masking + colour-
+prose checks inside resolve_paragraphs (source model),
+UCD version delta vs unicode-bidi 0.3.18 / unicode-
+width 0.2.1 / segmentation 1.12 tables (pinned 15.1),
+emoji ZWJ sequence validity list (emoji-zwj-sequences
+RGI set; classification here is structural), ratatui
+painting execution, pty/byte-exact goldens, selftest
+run, login/dialogue flows -- deferred by instruction.

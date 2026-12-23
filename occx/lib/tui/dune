@@ -74,7 +74,9 @@
   codex_keymap_conflict_corners
   codex_feedback_archive
   codex_guardian_transcript
-  codex_tui_longtail6))
+  codex_tui_longtail6
+  codex_unicode_context
+  codex_grapheme_emoji_corners))
 
 (executable
  (name codex_tui_selftest)
