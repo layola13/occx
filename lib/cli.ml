@@ -5793,6 +5793,110 @@ let register_reference_config ?directory ctx service =
          (fun (cached, dir, _) -> cached != ctx || dir <> directory)
          !reference_registrations
 
+(* HomeMemoryPlugin (plugin/home-memory.ts): when the
+   home_memory flag is on (off by default in release builds),
+   every location gets the shared personal workspace as the
+   "files" reference and an hourly maintenance tick (daily
+   inside) runs while the location is active. Activation is
+   once per context+directory, alongside the reference service
+   that carries the description into the system prompt. *)
+let home_memory_wake_hook : (context -> string -> unit) option ref = ref None
+
+let home_memory_activated : (context * string) list ref = ref []
+
+let activate_home_memory ctx service =
+  if flag_enabled ctx "home_memory" then begin
+    let paths = Platform.Paths.current () in
+    let directory = Platform.Paths.join paths.data "files" in
+    let skills = Platform.Paths.join paths.config "skills" in
+    Home_memory.ensure_dirs ~directory ~skills;
+    Reference.transform service (fun editor ->
+        editor.Reference.add "files"
+          (Reference.Local
+             {
+               path = directory;
+               description =
+                 Some (Home_memory.description ~directory ~skills);
+               hidden = None;
+             }));
+    let db = Option.map Store_wiring.db ctx.wired in
+    let info_of (session : Session.t) : Home_memory.session_info =
+      {
+        id = session.id;
+        title = session.title;
+        directory = session.location.directory;
+        updated_ms = session.time_updated;
+        metadata = session.metadata;
+        archived = session.time_archived <> None;
+      }
+    in
+    let deps : Home_memory.deps =
+      {
+        storage_get =
+          (fun key ->
+            Option.bind db (fun db ->
+                Kv.get db (Home_memory.storage_key key)));
+        storage_set =
+          (fun key value ->
+            Option.iter
+              (fun db -> Kv.set db (Home_memory.storage_key key) value)
+              db);
+        list_sessions =
+          (fun () ->
+            Session_store.list ctx.store ~parent:Session_store.Root
+              ~limit:100 ()
+            |> List.map info_of);
+        context =
+          (fun session_id ->
+            Option.map Session.history
+              (Session_store.get ctx.store session_id));
+        get_session =
+          (fun session_id ->
+            Option.map info_of (Session_store.get ctx.store session_id));
+        create_session =
+          (fun ~title ~directory:home ~metadata ->
+            match
+              Session_store.create ctx.store ~title
+                ~location:{ Session.directory = home; workspaceID = None }
+                ~metadata ()
+            with
+            | Ok session ->
+                persist_session ctx session;
+                session.id
+            | Error _ -> failwith "home-memory: session create failed");
+        archive_session =
+          (fun session_id ->
+            match
+              Session_store.update ctx.store session_id ~archived:true ()
+            with
+            | Ok session -> persist_session ctx session
+            | Error _ -> ());
+        prompt =
+          (fun ~session_id ~text ->
+            ignore
+              (Session_deep.admit ctx.deep ~session_id
+                 ~id:("msg_" ^ Message.Identifier.ascending ())
+                 ~kind:"user"
+                 ~payload:(Json.Object [ ("text", Json.String text) ])
+                 ~delivery:"queue" ~admitted_after:0);
+            Option.iter
+              (fun wake -> wake ctx session_id)
+              !home_memory_wake_hook);
+      }
+    in
+    let rec tick () =
+      (try
+         Home_memory.run_maintenance deps ~directory ~skills
+           ~home:paths.home ~now_ms:(Message.now_ms ())
+       with exn ->
+         Logging.warn
+           ("memory maintenance failed: " ^ Printexc.to_string exn));
+      Thread.delay 3600.;
+      tick ()
+    in
+    ignore (Thread.create tick ())
+  end
+
 let reference_service_of ?directory ctx =
   let directory = Option.value directory ~default:(Sys.getcwd ()) in
   match
@@ -5850,6 +5954,15 @@ let reference_service_of ?directory ctx =
       in
       reference_services := (ctx, directory, service) :: !reference_services;
       register_reference_config ~directory ctx service;
+      if
+        not
+          (List.exists
+             (fun (cached, dir) -> cached == ctx && dir = directory)
+             !home_memory_activated)
+      then begin
+        home_memory_activated := (ctx, directory) :: !home_memory_activated;
+        activate_home_memory ctx service
+      end;
       service
 
 let namespace_mcp_registry : Mcp_wiring.t option ref = ref None
@@ -13595,6 +13708,8 @@ let () =
   notice_wake_hook :=
     Some (fun ctx session_id -> wake_session ctx session_id);
   console_watch_wake_hook :=
+    Some (fun ctx session_id -> wake_session ctx session_id);
+  home_memory_wake_hook :=
     Some (fun ctx session_id -> wake_session ctx session_id);
   compaction_wake_ctx_hook :=
     Some
