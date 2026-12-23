@@ -72,7 +72,11 @@
   codex_config_cli_override_vocabulary
   codex_config_cli_config_overrides
   codex_config_string_truncation_template
-  codex_config_scan_cli_overrides)
+  codex_config_scan_cli_overrides
+  codex_config_path_utilities
+  codex_config_blocking_lru_cache
+  codex_config_capped_output_buffer
+  codex_config_scan_path_cache_buffer)
  (libraries unix str))
 
 (test

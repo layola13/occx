@@ -62,6 +62,10 @@ module CliVocabulary = Codex_config.Codex_config_cli_override_vocabulary
 module CliOverrides = Codex_config.Codex_config_cli_config_overrides
 module StringTemplate = Codex_config.Codex_config_string_truncation_template
 module ScanCliOverrides = Codex_config.Codex_config_scan_cli_overrides
+module PathUtils = Codex_config.Codex_config_path_utilities
+module BlockingCache = Codex_config.Codex_config_blocking_lru_cache
+module CappedBuffer = Codex_config.Codex_config_capped_output_buffer
+module ScanPathCache = Codex_config.Codex_config_scan_path_cache_buffer
 
 let failures = ref 0
 let checks = ref 0
@@ -2045,6 +2049,42 @@ code_mode = { enabled = true }
         = 8
      && (let report =
            ScanCliOverrides.precomputed_verify_cli_overrides ()
+         in
+         report.Interp.pr_mismatch = []
+         && List.length report.Interp.pr_pending = 8));
+
+  check "path utilities wsl + replace shape"
+    (PathUtils.normalize_for_wsl_with_flag "/mnt/C/Users/Dev" true
+     = "/mnt/c/users/dev"
+     && PathUtils.replace_path_and_deduplicate
+          [ "old"; "extra"; "old/child"; "new"; "extra" ] "old" "new"
+        = [ "new"; "extra"; "old/child" ]
+     && PathUtils.private_sddl PathUtils.Private_file "S-1-5-21-1"
+        = "O:S-1-5-21-1D:P(A;;FA;;;S-1-5-21-1)");
+  check "blocking lru cache + sha1 + elapsed shape"
+    (BlockingCache.sha1_hex "abc"
+     = "a9993e364706816aba3e25717850c26c9cd0d89d"
+     && BlockingCache.format_elapsed_millis 59_999L = "60.00s"
+     && BlockingCache.get_default_model_for_oss_provider "unknown"
+        = None
+     && (let cache = BlockingCache.blocking_lru_with_runtime 2 false in
+         ignore (BlockingCache.blocking_insert cache "first" 1);
+         BlockingCache.blocking_get cache "first" = None));
+  check "capped buffer + path cache scan expansion"
+    ((let buffer = CappedBuffer.capped_buffer_new 10 in
+      CappedBuffer.push_chunk buffer "0123456789ab";
+      CappedBuffer.buffer_to_bytes_with_omission_marker buffer
+      = "01234\n... 2 bytes omitted ...\n789ab")
+     && ScanPathCache.scan_expansion_path_cache_buffer_count = 24
+     && ScanPathCache.scan_registry_path_cache_buffer_count = 217
+     && ScanPathCache.scan_registry_path_cache_buffer_validate ()
+        = Ok ()
+     && ScanPathCache.scan_detail_path_cache_buffer_complete ()
+     && List.length
+          ScanPathCache.pending_differentials_path_cache_buffer
+        = 8
+     && (let report =
+           ScanPathCache.precomputed_verify_path_cache_buffer ()
          in
          report.Interp.pr_mismatch = []
          && List.length report.Interp.pr_pending = 8));

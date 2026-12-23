@@ -2812,3 +2812,184 @@ round.
 | cfg-193 | shared/cloud/server flag help surfaces | utils/cli/src/shared_options.rs, cloud_options.rs, server_startup.rs | Codex_config_cli_config_overrides | PTY | PTY --help for shared/cloud/server flags; root, exec, app-server help frames | flag spellings, aliases, conflicts, help text verbatim |
 
 Method census (193 total): PTY 9, crate golden 51, mock SSE 25, oracle 字节 27, 平台捕获 22, 状态对比 59.
+
+## Path utilities / blocking LRU cache / capped buffer + scan expansion
+
+New modules (each <=2000 lines, registered last in dune in
+order): codex_config_path_utilities.ml (957),
+codex_config_blocking_lru_cache.ml (502),
+codex_config_capped_output_buffer.ml (219),
+codex_config_scan_path_cache_buffer.ml (815).  Closing the
+config-adjacent utility crates earlier rounds only met
+through injected path/cache/output facts (utils/path-utils,
+utils/cache, utils/elapsed, utils/oss,
+utils/head-tail-buffer, utils/process); per-module
+checklists live in-code (path_utilities_coverage,
+blocking_lru_cache_coverage, capped_output_buffer_coverage,
+scan_path_cache_buffer_coverage).  Resident cfg-145 filename
+norm scan re-run first: zero violations in this directory,
+no renames needed; new filenames are semantic class names.
+
+- [x] path-utils lib本体 (272): symlink_metadata_if_exists
+  (NotFound-only None), normalize_for_path_comparison
+  (canonicalize then WSL /mnt/<drive> ASCII lowering,
+  component-checked), paths_match_after_normalization
+  (identical-spelling shortcut, raw component-equality
+  fallback), replace_path_and_deduplicate (descendants
+  untouched, first-seen order), normalize_for_native_workdir
+  (dunce simplified verbatim drive/UNC arms),
+  resolve_symlink_write_paths (relative/absolute chain,
+  visited-set cycle fallback to root, dangling target),
+  write_atomically (parent gate wording, temp-in-parent,
+  keep, rename-not-persist, cleanup disable only after
+  rename) over injected filesystem ops.
+- [x] env is_wsl本体 (19): WSL_DISTRO_NAME presence wins,
+  /proc/version microsoft substring, read error false,
+  non-Linux false.
+- [x] regular_file本体 (91): Read/ReadNoFollow/Replace open
+  options (truncate deferred to post-validation set_len),
+  unix O_NONBLOCK/O_NOFOLLOW and Windows reparse/QoS flag
+  policy, validate_regular_file handle checks with verbatim
+  InvalidInput wordings, open-validate-truncate order.
+- [x] system_commands本体 (180): trusted installation roots
+  and system directory tables verbatim, WSL pair only for
+  All scope, canonicalize+root-filter (nix profiles must
+  resolve into the store), executable_in_directories bare-
+  name guard / installed-root check / file+execute-bit
+  gates / first match, system_path empty-directory Other
+  wording and join, Windows Git-layout candidate expansion
+  and known-folder roots as injected facts.
+- [x] windows_private本体 (330, cfg(windows) upstream):
+  private_path parent-only canonicalize, trailing-separator
+  rejection, SDDL owner-only protected DACL shape with
+  directory inheritance arm, validate_handle trust matrix
+  (reparse, owner, single allow ACE, protected-or-sidecar,
+  directory flags/mask) with verbatim PermissionDenied
+  wordings, prepare/open/create/check step order and
+  AlreadyExists tolerance, tokens_have_same_user decision.
+- [x] cache本体 (167): lru core (get promotes, put returns
+  previous, eviction drops LRU, MRU-first iter, unbounded),
+  BlockingLruCache runtime gate (disabled insert/get/remove/
+  clear no-ops, factory runs uncached, with_mut over a fresh
+  discarded unbounded cache, blocking_lock None),
+  get_or_try_insert_with failure never cached,
+  try_with_capacity zero gate, get_or_init OnceLock cells
+  (init outside the lock, evicted in-flight cell
+  re-initializes; upstream initialization trace as a state
+  transition), sha1_digest written out (20-byte SHA-1).
+- [x] elapsed本体 (71): format_duration arms (ms,
+  two-decimal seconds incl. 59_999ms rounding to 60.00s,
+  unbounded minutes), as_millis truncation.
+- [x] oss本体 (114): default model per provider id,
+  ensure_oss_provider_ready base_url gate (NotFound missing
+  provider, InvalidData missing base_url), wrapping
+  asymmetry transcribed exactly (LM Studio setup-wrapped
+  early return; Ollama base_url/connect/responses errors
+  bare, only final ensure wrapped; unknown provider Ok
+  without evaluating the gate), Ollama connect ->
+  responses-support -> ensure order.
+- [x] head-tail-buffer本体 (170): symmetric budgets (head
+  MAX/2 floor, tail remainder), push_chunk fill-head then
+  newest-tail with omission accounting, saturating
+  counters, to_bytes / omission-marker line, push_buffer
+  concatenation summary (full-tail displacement counts old
+  tail + overflow omitted, partial-tail adoption), Eq/Debug
+  shape.
+- [x] process本体: background_command CREATE_NO_WINDOW
+  decision on Windows, plain elsewhere, flag-retention
+  composition.
+- [x] Crate goldens语义 path/cache/buffer: 13 computed
+  (WSL normalization, path match/replace, symlink write
+  resolution, atomic/regular-file, system executable,
+  windows private, LRU blocking, get-or-init eviction,
+  sha1/elapsed, oss readiness, capped chunks, push_buffer,
+  scan expansion) + 8 pending differentials (dunce safety
+  table, tempfile mechanics, regular-file platform flags,
+  real system installs, windows DACL syscalls, lru
+  unexposed surfaces, Tokio contention, oss HTTP probes),
+  each pending mapped to a scan-registry id; pending never
+  passes.
+- [x] Differential scan registry expansion:
+  cfg-194..cfg-217 (24 new surfaces, table below with
+  concrete command/input/expected per entry; code mirror
+  differential_scan_expansion_path_cache_buffer +
+  differential_scan_detail_path_cache_buffer in
+  codex_config_scan_path_cache_buffer.ml, merged registry
+  217 entries validated unique/non-empty, detail
+  completeness checked).  Registration only, no comparison
+  executed.
+
+Reuse (copy-style, not linked; config links only
+unix/str): io error shape from
+Codex_config_home_directory, absolute-path lexical
+normalization from Codex_config_path_and_shell_env,
+provider-id spellings from Codex_config_model_provider,
+byte-string handling from
+Codex_config_string_truncation_template, registry
+types/validation from Codex_config_differential_scan,
+merged registry and filename-norm checker from
+Codex_config_scan_home_json_values via
+Codex_config_scan_cli_overrides, precomputed gate from
+Codex_config_pac_javascript_interpreter.  ococ has no
+trusted-system-executable discovery, symlink write-path
+resolution, regular-file no-follow policy, Windows
+private-path DACL body, runtime-gated blocking LRU,
+OnceLock-cell cache initialization, elapsed formatter with
+these arms, OSS readiness gate, symmetric capped buffer or
+CREATE_NO_WINDOW policy; those bodies are new, transcribed
+from upstream.
+照抄登记: trusted directory tables, WSL mount spelling,
+error wordings and kinds, open-flag values, SDDL template
+and DACL trust conditions, provider ids and default model
+names, duration format arms, omission marker wording,
+creation-flag value; values live in code only.
+
+Self-checks: +3 in codex_config_test.ml (compile-checked
+only).  Syntax sanity only per instruction:
+ocamlc -stop-after parsing on each new file and the test
+file, all OK after fixing one parenthesis; no build, no
+network testing, no login/dialogue testing, no debugging.
+No git commit/push.
+
+Remaining long tail: real std::fs/tempfile/dunce mechanics
+and Windows known-folder/token/DACL syscalls behind the
+injected facts (platform capture, inert on Linux upstream
+for windows_private), Tokio runtime detection and
+concurrent init waits behind the runtime flag, lru crate
+surfaces the wrapper never exposes, lmstudio/ollama HTTP
+readiness probes (provider track), VecDeque allocation
+shape of the capped buffer, join_paths Windows quoting;
+differential scan execution itself (217 surfaces:
+cfg-01..cfg-193 above + cfg-194..cfg-217 below); resident
+cfg-145 filename norm scan re-runs every round.
+
+### Differential scan registry expansion (path/cache/buffer, registration only)
+
+| ID | 差异面 | 上游来源文件 | occx 对应模块 | 对拍方法 | 命令/输入 | 预期表面 |
+|---|---|---|---|---|---|---|
+| cfg-194 | symlink metadata missing vs error | utils/path-utils/src/lib.rs (symlink_metadata_if_exists) | Codex_config_path_utilities | 状态对比 | harness symlink_metadata_if_exists; file, directory, dangling link, missing, NUL spelling | Some metadata / None only on NotFound, errors propagate |
+| cfg-195 | WSL mnt drive case lowering | utils/path-utils/src/lib.rs (normalize_for_wsl) | Codex_config_path_utilities | 状态对比 | harness normalize_for_wsl_with_flag; /mnt/C/Users, /mnt/cc, /home/Dev, flag off | drive paths ASCII-lowered, others unchanged |
+| cfg-196 | paths match after normalization fallback | utils/path-utils/src/lib.rs (paths_match_after_normalization) | Codex_config_path_utilities | 状态对比 | harness paths_match_after_normalization; identical, dot-relative, missing pair, canonical pair | shortcut, normalized equality, raw component fallback |
+| cfg-197 | replace path and deduplicate order | utils/path-utils/src/lib.rs (replace_path_and_deduplicate) | Codex_config_path_utilities | 状态对比 | harness replace_path_and_deduplicate; old/extra/descendant/new/extra list | replaced first-seen order, descendant untouched |
+| cfg-198 | native workdir dunce simplification | utils/path-utils/src/lib.rs (dunce crate) | Codex_config_path_utilities | 平台捕获 | platform dunce simplified capture; verbatim drive, verbatim UNC, device path, long path | simplified only where dunce deems it safe |
+| cfg-199 | symlink write path chain and cycle | utils/path-utils/src/lib.rs (resolve_symlink_write_paths) | Codex_config_path_utilities | 状态对比 | harness resolve_symlink_write_paths; relative chain, absolute chain, cycle, dangling, error | target read/write path or None plus root fallback |
+| cfg-200 | atomic write temp rename sequence | utils/path-utils/src/lib.rs (write_atomically, tempfile) | Codex_config_path_utilities | 状态对比 | harness write_atomically ops; no-parent path, rename failure, success sequence | verbatim parent wording, cleanup only after rename |
+| cfg-201 | is_wsl env and proc version probe | utils/path-utils/src/env.rs | Codex_config_path_utilities | 平台捕获 | platform is_wsl capture; WSL_DISTRO_NAME set/empty, proc version variants | env presence wins, microsoft substring, error false |
+| cfg-202 | regular file open mode flags | utils/path-utils/src/regular_file.rs | Codex_config_path_utilities | 平台捕获 | platform regular file open capture; FIFO, final symlink, replace with denied metadata | nonblock/no-follow arms, contents preserved on denial |
+| cfg-203 | validate regular file wording | utils/path-utils/src/regular_file.rs (validate_regular_file) | Codex_config_path_utilities | 状态对比 | harness validate_regular_file; disk file, directory handle, non-disk handle | InvalidInput wording per arm, metadata error propagates |
+| cfg-204 | trusted system directories filter | utils/path-utils/src/system_commands.rs (system_directories) | Codex_config_path_utilities | 平台捕获 | platform system_directories capture; nix profile, workspace-symlinked bin, WSL scopes | only canonical dirs under installation roots survive |
+| cfg-205 | executable in trusted directories | utils/path-utils/src/system_commands.rs (executable_in_directories) | Codex_config_path_utilities | 状态对比 | harness executable_in_directories; bare name, ../ escape, workspace symlink, non-exec file | first trusted executable or None per guard |
+| cfg-206 | system path empty and join | utils/path-utils/src/system_commands.rs (system_path) | Codex_config_path_utilities | 状态对比 | harness system_path; empty directory list, separator-bearing directory | Other wording on empty, joined PATH otherwise |
+| cfg-207 | windows private SDDL and DACL trust | utils/path-utils/src/windows_private.rs | Codex_config_path_utilities | 平台捕获 | platform windows private capture; trailing separator, dangling link, foreign DACL, sidecar | SDDL owner-only, trust decision per ACE condition |
+| cfg-208 | LRU promotion and eviction order | utils/cache/src/lib.rs (lru crate) | Codex_config_blocking_lru_cache | crate golden | pinned lru crate put/get/pop; capacity two, promotion, eviction, replace existing | MRU-first order, previous value, LRU dropped |
+| cfg-209 | blocking cache disabled without runtime | utils/cache/src/lib.rs (lock_if_runtime) | Codex_config_blocking_lru_cache | 状态对比 | harness blocking cache no runtime; insert/get/remove/clear/with_mut/blocking_lock disabled | all no-ops, factory runs, disabled cache discarded |
+| cfg-210 | get_or_init cell eviction re-init | utils/cache/src/lib.rs (get_or_init) | Codex_config_blocking_lru_cache | 状态对比 | harness get_or_init eviction trace; hot resident, busy in flight, other evicts busy cell | resident busy/other, both initializers return value |
+| cfg-211 | sha1 digest cache key vectors | utils/cache/src/lib.rs (sha1 crate) | Codex_config_blocking_lru_cache | crate golden | pinned sha1 crate digest; empty, abc, multi-block and padding-boundary inputs | 20-byte digest byte-exact |
+| cfg-212 | elapsed duration format arms | utils/elapsed/src/lib.rs | Codex_config_blocking_lru_cache | crate golden | pinned elapsed format_duration; 0ms, 250ms, 1.5s, 59.999s, 60s, 3601s | ms / two-decimal / minutes arms verbatim |
+| cfg-213 | oss default model per provider | utils/oss/src/lib.rs (get_default_model_for_oss_provider) | Codex_config_blocking_lru_cache | 状态对比 | harness oss default models; lmstudio, ollama, unknown provider ids | default model per known id, None otherwise |
+| cfg-214 | oss readiness error wrapping asymmetry | utils/oss/src/lib.rs (ensure_oss_provider_ready) | Codex_config_blocking_lru_cache | 状态对比 | harness ensure_oss_provider_ready; missing provider/base_url, connect failure, ready failure | wrapping asymmetry per provider and stage |
+| cfg-215 | capped buffer head tail omission | utils/head-tail-buffer/src/lib.rs (push_chunk) | Codex_config_capped_output_buffer | crate golden | pinned head-tail buffer push_chunk; budget 10 overflow, budget 0, budget 1, oversize chunk | head/tail retained, omitted count exact |
+| cfg-216 | capped buffer push_buffer and marker | utils/head-tail-buffer/src/lib.rs (push_buffer) | Codex_config_capped_output_buffer | crate golden | pinned head-tail push_buffer; full-tail displacement, partial tail, marker rendering | concatenation summary and marker line preserved |
+| cfg-217 | background command console flag | utils/process/src/lib.rs (background_command) | Codex_config_capped_output_buffer | 平台捕获 | platform background_command capture; windows and non-windows command construction | CREATE_NO_WINDOW set only on Windows |
+
+Method census (217 total): PTY 9, crate golden 56, mock SSE 25, oracle 字节 27, 平台捕获 28, 状态对比 72.
