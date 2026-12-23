@@ -2190,7 +2190,77 @@ let parse_history text =
    prompt silently lost them. A media:<hash> ref stays a ref
    here (the original reads its bytes back and warns when the
    blob is gone; this replica has no media-blob read on this
-   path yet). *)
+   path yet).
+
+   prompt/mention.ts promptMentionsToCells (restore.ts applies
+   it): the web composer stores mention ranges as string
+   indexes (UTF-16 units), the TUI as its own offsets; a range
+   that covers its text as string indexes but has no occurrence
+   of the text already sitting at that offset is converted.
+   ococ's composer offsets are byte offsets, so the conversion
+   target is the byte offset of the string index. A range
+   already in composer offsets, a stale range, and a
+   mentionless part stay as written. *)
+let mentions_to_byte_offsets (entry : Tui_input.history_entry) =
+  let text = entry.text in
+  let units = Tui_input.utf16_length text in
+  (* byte offset of a UTF-16 index; None inside a surrogate pair,
+     where a JS slice would hold a lone surrogate and could not
+     equal the mention text *)
+  let byte_of_unit target =
+    let rec go byte unit =
+      if unit = target then Some byte
+      else if byte >= String.length text then None
+      else
+        let width = if Tui_input.cp_at text byte >= 0x10000 then 2 else 1 in
+        if unit + width > target then None
+        else go (Tui_input.next_cp text byte) (unit + width)
+    in
+    go 0 0
+  in
+  (* JS String.slice index normalization *)
+  let normalize index =
+    if index < 0 then max (units + index) 0 else min index units
+  in
+  let convert start stop mention_text =
+    if mention_text = "" then (start, stop)
+    else
+      match
+        (byte_of_unit (normalize start), byte_of_unit (normalize stop))
+      with
+      | Some from, Some upto
+        when upto >= from
+             && String.sub text from (upto - from) = mention_text ->
+          let rec occurrence_at from =
+            let h = String.length text and n = String.length mention_text in
+            let rec find i =
+              if i + n > h then None
+              else if String.sub text i n = mention_text then Some i
+              else find (i + 1)
+            in
+            match find from with
+            | None -> false
+            | Some at -> at = start || occurrence_at (at + 1)
+          in
+          if occurrence_at 0 then (start, stop) else (from, upto)
+      | _ -> (start, stop)
+  in
+  {
+    entry with
+    mentions =
+      List.map
+        (fun (m : Tui_input.mention) ->
+          let start, stop = convert m.start m.stop m.text in
+          { m with start; stop })
+        entry.mentions;
+    files =
+      List.map
+        (fun (f : Tui_input.file_chip) ->
+          let start, stop = convert f.start f.stop f.label in
+          { f with start; stop })
+        entry.files;
+  }
+
 let restored_prompt_entry (message : Message.t) =
   let rec json_of_message = function
     | Message.Null -> Json.Null
@@ -2247,8 +2317,9 @@ let restored_prompt_entry (message : Message.t) =
   in
   match message with
   | Message.User { text; files; agents; skills; _ } ->
-      entry_of_json
-        (Json.Object
+      Option.map mentions_to_byte_offsets
+        (entry_of_json
+           (Json.Object
            [
              ("text", Json.String text);
              ( "files",
@@ -2264,7 +2335,7 @@ let restored_prompt_entry (message : Message.t) =
                  (List.map json_of_message (Option.value skills ~default:[]))
              );
              ("pasted", Json.Array []);
-           ])
+           ]))
   | _ -> None
 
 let write_history path entries =
