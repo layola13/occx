@@ -1278,6 +1278,31 @@ let () =
      && Codex_differential_goldens.junction_mklink_raw_args
           ~link:"C:\\j" ~target:"C:\\t"
         = [ "/c"; "mklink"; "/J"; "\"C:\\j\""; "\"C:\\t\"" ]);
+  check "round18 deny glob scan"
+    (let s =
+       Codex_windows_shell_tail.windows_deny_read_glob_scan
+         ~configured_max_depth:None "C:\\work\\**\\*.env"
+     in
+     s.Codex_windows_shell_tail.scan_root = "C:\\work"
+     && s.Codex_windows_shell_tail.scan_max_depth = None
+     && Codex_windows_shell_tail.file_filter_glob "*.env" = "**/*.env");
+  check "round18 shell detect + startup"
+    (Codex_windows_shell_tail.detect_shell_type ~windows:true
+       "C:\\Program Files\\PowerShell\\7\\PwSh.EXE"
+     = Some Codex_windows_shell_tail.Power_shell
+     && Codex_windows_shell_tail.shell_startup_script
+          Codex_windows_shell_tail.Cmd
+        = "");
+  check "round18 ps lowering + fixture"
+    (Codex_windows_shell_tail.lower_command_text "Get-Content 'foo bar'"
+     = Ok [ "Get-Content"; "foo bar" ]
+     && Codex_crate_goldens_tail.powershell_lowering_case_count = 68);
+  check "round18 goldens + scan extension"
+    (Codex_crate_goldens_tail.golden_names_unique
+       Codex_crate_goldens_tail.all_tail_goldens
+     && Codex_crate_goldens_tail.differential_extension_count = 40
+     && Codex_crate_goldens_tail.differential_extension_ids_unique
+     && Codex_crate_goldens_tail.differential_extension_nonempty);
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

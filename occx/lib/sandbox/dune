@@ -19,7 +19,8 @@
   codex_live_interpreter codex_daemon_remote_spawn
   codex_crate_goldens_live codex_live_backend_service
   codex_live_service_lifecycle
-  codex_differential_goldens)
+  codex_differential_goldens codex_windows_shell_tail
+  codex_crate_goldens_tail)
  (libraries unix)
  (foreign_stubs
   (language c)

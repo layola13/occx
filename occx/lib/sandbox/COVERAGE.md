@@ -1763,3 +1763,107 @@ Executable copy: codex_differential_goldens.differential_surfaces.
 | 78 | crate goldens: windows test suites (38 files) | windows-sandbox-rs/src/**/*_tests.rs | codex_differential_goldens | platform-state | P2 platform (OCCX-057/058), not runnable on Linux |
 
 | 79 | host error wording goldens registry | sandboxing + linux-sandbox error sites | codex_platform_live_effect | golden-bytes | oracle 0.164.0-alpha.9 vs tree 52baeae HEAD; diff vs tree first |
+
+## Round 18 (2026-12-23, transcription only, 12h hard rule)
+No network/login/dialogue testing, no debugging, no platform
+real-run (seatbelt/windows/MXC P2 semantics only, OCCX-057/058),
+no differential check executed (registry extension below is
+registration only); minimum compile sanity only (`TMPDIR=~/.cache/tmp
+dune build -j 2 --build-dir ~/.cache/occx-sandbox-r18
+occx/lib/sandbox`, pass; selftest compile-checked, not run).
+Net +2,719 lines .ml in this directory (2 new modules 1,870 + 824,
+selftest checks 25); STUB mentions in sandbox .ml remain 0.
+Only occx/lib/sandbox/ touched by this track; bin/main not
+edited, no git commit/push.
+
+- codex_windows_shell_tail.ml (new): every windows-sandbox-rs
+  non-test file not named by earlier rounds — deny_read_resolver
+  (+ protocol windows_glob scan plan/merge/root refusal/expand
+  decision), setup_provisioning/sandbox_users (provision order,
+  ensure-local-user rotation, Users-group best-effort, secret
+  shape, secrets/marker JSON + SDDL, retained-vs-reopen marker),
+  unified_exec legacy/elevated/windows_common (refusals, ConPTY
+  vs pipes, wait/terminate/finalize, runner frames),
+  uninstall processes/principals (5s drain, PID-reuse recheck,
+  logon blocker, disable/validate/restore/remove), desktop/ssh
+  (gates, station/desktop masks, ACE scan), helper copy
+  freshness/rename race, setup_launch retained handles,
+  token_user bounded SID, group_change retry; shell-command
+  shell_detect (type/stem, passwd buffer, WindowsApps filter,
+  fallback order, desktop bundle gate), startup scripts,
+  shell_snapshot_restore brokered exports, powershell_parser
+  AST oracle contract (cache/retry/framing/base64-UTF16),
+  tree-sitter tables (bash + PowerShell allowlists, version
+  pins, inline --flag=value masking, #requires, backtick table,
+  bare-word refusals, literal command lowering). Snapshot
+  capture/render/literals + grammar tables stay tools track.
+- codex_crate_goldens_tail.ml (new): execpolicy/tests/basic.rs
+  32 goldens, linux managed_proxy.rs helpers/skip decisions +
+  13 goldens, daemon_sockets_tests.rs 5 goldens, powershell
+  parser oracle 6 + shell_detect 4 + deny-resolver 22 goldens,
+  powershell_lowering.json 68 cases verbatim, differential
+  scan extension entries 80-119 (40 surfaces, table below;
+  executable copy in differential_surfaces_extension).
+- codex_sandbox_selftest.ml: pure round-18 checks appended
+  (compile-checked only this round).
+- dune: codex_windows_shell_tail + codex_crate_goldens_tail
+  added to codex_sandbox modules.
+
+Remaining registered wiring (not sandbox transcription):
+executing the differential registry (1-119) post-hard-rule
+(bwrap/seccomp/managed-proxy/daemon probes on Linux; seatbelt
+OCCX-057 and windows/MXC OCCX-058 on platform), bin/main
+section-1 + `codex sandbox` CLI wiring (integrator),
+tree-sitter C grammar compile + parser.c table extraction
+execution (tools track owns grammar modules), golden
+byte-verify on platform, network-proxy credential-broker/MITM
+executor bodies (network-proxy track, OCCX-054/067).
+
+## Differential-loop scan registry extension (round 18)
+Entries 80-119 extend the round-17 registry (1-79 above).
+Methods and deviation rules as in the round-17 registry;
+executable copy: codex_crate_goldens_tail.
+differential_surfaces_extension. Registration only.
+
+| # | surface | upstream | occx module |
+|---|---|---|---|
+| 80 | windows deny-read glob scan plan + merge | windows-sandbox-rs/src/deny_read_resolver.rs | codex_windows_shell_tail |
+| 81 | windows deny-read expansion snapshot | windows-sandbox-rs/src/deny_read_resolver.rs | codex_windows_shell_tail |
+| 82 | sandbox users provision + secrets JSON | windows-sandbox-rs/src/setup_provisioning/sandbox_users.rs | codex_windows_shell_tail |
+| 83 | setup marker SDDL + commit JSON | windows-sandbox-rs/src/setup_provisioning/sandbox_users.rs | codex_windows_shell_tail |
+| 84 | legacy backend spawn/wait/terminate | windows-sandbox-rs/src/unified_exec/backends/legacy.rs | codex_windows_shell_tail |
+| 85 | elevated backend runner transport retry | windows-sandbox-rs/src/unified_exec/backends/elevated.rs | codex_windows_shell_tail |
+| 86 | runner frame reader/writer semantics | windows-sandbox-rs/src/unified_exec/backends/windows_common.rs | codex_windows_shell_tail |
+| 87 | uninstall stop processes + logon drain | windows-sandbox-rs/src/uninstall_windows/processes.rs | codex_windows_shell_tail |
+| 88 | uninstall principals disable/restore/remove | windows-sandbox-rs/src/uninstall_windows/principals.rs | codex_windows_shell_tail |
+| 89 | ssh desktop access grant | windows-sandbox-rs/src/desktop/ssh.rs | codex_windows_shell_tail |
+| 90 | helper copy freshness + rename race | windows-sandbox-rs/src/helper_materialization/copy.rs | codex_windows_shell_tail |
+| 91 | setup launch retained handles | windows-sandbox-rs/src/setup_launch.rs | codex_windows_shell_tail |
+| 92 | token user bounded SID copy | windows-sandbox-rs/src/token_user.rs | codex_windows_shell_tail |
+| 93 | group change retry deadline | windows-sandbox-rs/src/provisioning_client/group_change.rs | codex_windows_shell_tail |
+| 94 | shell detect type + fallback order | shell-command/src/shell_detect.rs | codex_windows_shell_tail |
+| 95 | windowsapps powershell compatibility filter | shell-command/src/shell_detect.rs | codex_windows_shell_tail |
+| 96 | shell startup scripts zsh/bash | shell-command/src/startup.rs | codex_windows_shell_tail |
+| 97 | brokered credential restore exports | shell-command/src/shell_snapshot_restore.rs | codex_windows_shell_tail |
+| 98 | powershell AST oracle cache/retry | shell-command/src/command_safety/powershell_parser.rs | codex_windows_shell_tail |
+| 99 | powershell parser request/response framing | shell-command/src/command_safety/powershell_parser.rs | codex_windows_shell_tail |
+| 100 | bash tree-sitter allowlist walk | shell-command/src/bash.rs | codex_windows_shell_tail |
+| 101 | powershell tree-sitter allowlist + lowering order | shell-command/src/command_safety/powershell_tree_sitter.rs | codex_windows_shell_tail |
+| 102 | powershell lowering fixture 68 cases | shell-command/src/command_safety/fixtures/powershell_lowering.json | codex_crate_goldens_tail |
+| 103 | execpolicy basic goldens 32 tests | execpolicy/tests/basic.rs | codex_crate_goldens_tail |
+| 104 | managed proxy skip probe decision | linux-sandbox/tests/suite/managed_proxy.rs | codex_crate_goldens_tail |
+| 105 | managed proxy reaper + bridges behaviour | linux-sandbox/tests/suite/managed_proxy.rs | codex_crate_goldens_tail |
+| 106 | managed proxy fail-closed + egress routing | linux-sandbox/tests/suite/managed_proxy.rs | codex_crate_goldens_tail |
+| 107 | daemon socket isolation private tmp | linux-sandbox/tests/suite/daemon_sockets_tests.rs | codex_crate_goldens_tail |
+| 108 | daemon socket alias startup rejection | linux-sandbox/tests/suite/daemon_sockets_tests.rs | codex_crate_goldens_tail |
+| 109 | legacy landlock read-only rejection | linux-sandbox/tests/suite/daemon_sockets_tests.rs | codex_crate_goldens_tail |
+| 110 | deny resolver test suite 22 cases | windows-sandbox-rs/src/deny_read_resolver.rs | codex_crate_goldens_tail |
+| 111 | shell detect test suite | shell-command/src/shell_detect.rs | codex_crate_goldens_tail |
+| 112 | powershell parser oracle test suite | shell-command/src/command_safety/powershell_parser.rs | codex_crate_goldens_tail |
+| 113 | seatbelt daemon/scratch precision recheck | sandboxing/src/seatbelt_daemon.rs | codex_seatbelt_windows |
+| 114 | windows MXC report/metric precision recheck | mxc-sandbox/src/lib.rs | codex_platform_live_effect |
+| 115 | live backend service IPC precision recheck | windows-sandbox-service/src/ipc.rs | codex_live_backend_service |
+| 116 | daemon remote spawn precision recheck | exec-server/src/remote_process.rs | codex_daemon_remote_spawn |
+| 117 | crate goldens linux suite recheck | linux-sandbox/tests | codex_crate_goldens_live |
+| 118 | crate goldens windows suite recheck | windows-sandbox-rs/src | codex_differential_goldens |
+| 119 | tree-sitter grammar version pins | shell-command/Cargo.toml | codex_windows_shell_tail |
