@@ -527,3 +527,106 @@ version skew), grapheme/width vs unicode-segmentation/
 unicode_width crate goldens. Not verified (deferred by
 instruction): pty capture, byte-exact goldens, selftest
 run, login/dialogue flows, network/audio behavior.
+
+## Corner-semantics round 5 (2026-12-23 night, T7 continuation 5)
+
+Transcription only per user hard rule (until 2026-12-24
+07:36 CST: no online/network testing, no login/dialogue
+testing, no debugging, no pty capture). Only
+`occx/lib/tui/` touched; no git commit/push by this round.
+Build sanity: `dune build -j 2 occx/lib/tui/` passes
+clean (run with `--build-dir /tmp/occx-t7-build` because
+the shared `_build` lock was held by another track;
+same target, -j 2). No tests run.
+
+Result: 6 new modules, 3,095 lines; lib/tui now 71 .ml
+files, 52,058 lines. No new STUB markers (0 in the new
+modules; named STUB count stays 0). Inventory unchanged
+(936 surface / 593 test / 0 stub) -- this round deepens
+already-surface areas at their corners.
+
+New modules (task area -> semantics):
+- codex_width_corners (435): grapheme/width precision
+  -- width.rs widens (first-char, box/block exclusion,
+  display_width=1 gate), measure/line_width, exact
+  physical_row_count (promoted vs narrow-first-char
+  cluster straddle: ｶﾞ/क्ष no gap, wide/promoted gap),
+  usable_content_width strict-positive; line_truncation
+  per-grapheme span_width (lam-alef), truncate spans
+  (zero-width spans kept, wide grapheme dropped whole),
+  ellipsis style inheritance, document/filename/middle
+  labels; live_wrap RowBuilder (buffered fit, indivisible
+  grapheme row, boundary empty explicit row, set_width
+  rewrap, drain_commit_ready) + take_prefix_by_width.
+- codex_markdown_diff_corners (514): table_detect
+  (escaped pipes, outer-pipe rule, delimiter segment,
+  fence tracker incl. blockquoted close rules, 4-space/
+  tab indent), DecodedTextMerge, task-list marker
+  rewrite (ordered numbering kept), UniformList
+  separator removal, web-link hide rule; diff
+  compact_change_label byte budgets (72/160/40, char
+  boundaries), display_path_for, add/remove counts
+  (unparsable = 0,0), background resolution
+  (ANSI-16 none, scope RGB override, terminal-default
+  disables one side).
+- codex_picker_theme_status_corners (546): scroll_state
+  (wheel 3 rows, scroll_offset clamps, wrap vs page
+  clamp, ensure_visible resets), picker_rows geometry
+  (+2 height, 24-cell description floor, layout
+  insets), theme preview rows/centered_offset/subtitle
+  fit rule/effective-name+initial index, status_line
+  height/wrap budget (non-whitespace cells, lookahead
+  row, cache height max 4), picker_items ordering
+  (alias keeps first position), rate-limit preview
+  copy prefixes, title separators/all-or-nothing parse,
+  sanitize_terminal_title (240 cap, pending-space rule,
+  bidi ranges, cloud VS16 exception, ASCII spinner map).
+- codex_composer_corners (652): completion_target
+  full @/$ arbitration (separator affinity, bound vs
+  editable atomic ranges, cross-sigil rules, allow-empty
+  early return + fallthrough), dollar_query_kind
+  (env-var/definite/ambiguous shell), mention_codec
+  terminators, DismissedToken occurrence identity,
+  paste classification (blockquote continuation before
+  collapse, >1000 collapse, 2..=1000 image gate,
+  placeholder suffix numbering), shell '!' sync rules,
+  paste-window/typing-preview holds.
+- codex_slash_corners (561): shlex split/quote,
+  parse_slash_name + element clipping, settings table,
+  named-argument parse with verbatim errors (duplicate,
+  boolean pair, missing/extra value, unknown), argument
+  choices/popup matches+rows+empty messages, restricted
+  gating, key actions, option_names, MCP environment
+  parse + hidden-login/collapsed blocks.
+- codex_keymap_conflict_corners (387): validate_unique/
+  shadow/reserved/approval-overlay with verbatim errors,
+  normalized Ctrl+5=Ctrl+] (reserved uses raw parts),
+  MAIN_RESERVED_BINDINGS, special guards in order
+  (vim digits, consent ASCII, Ctrl+Space scroll,
+  printable, Ctrl-Z, AltGr, agents backspace), side-
+  toggle legacy Ctrl+7, full pass-order + allowed-
+  overlap inventory.
+
+ococ reuse (header-named, no dune dep per CONTRACT
+section 6): grapheme/emoji width via Codex_buffer_depth
+(carries ococ lib/tui_util.ml UAX #29 engine), width
+table Codex_unicode_width; tui_dialog picker,
+tui_input editor/paste folding, tui_message markdown/
+diff kernel, tui_keybind structure are wiring targets.
+New-written (codex surface per lion criterion): all
+corner policy above; shlex reimplemented pure (no ococ
+counterpart, Rust crate semantics). Estimate: ~0 lines
+moved this round (engine reuse is by reference to
+already-carried modules), 100% codex-surface
+transcription.
+
+Remaining long tail (depth, not stub-registered):
+named-setting target probe scan (named.rs used/pending
+walk) and MCP server target range walk are transcribed
+at guard/parse level, not the full cursor walk;
+calculate_add_remove parse validity is a hunk-shape
+approximation of diffy; title sanitize whitespace set
+is the White_Space table, char::is_whitespace exactness
+pinned for oracle round; ratatui painting execution,
+async wiring, pty/byte-exact goldens, selftest run,
+login/dialogue flows -- all deferred by instruction.

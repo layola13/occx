@@ -65,7 +65,13 @@
   codex_buffer_depth
   codex_nucleo_fold
   codex_elicitation_exec
-  codex_realtime_transport))
+  codex_realtime_transport
+  codex_width_corners
+  codex_markdown_diff_corners
+  codex_picker_theme_status_corners
+  codex_composer_corners
+  codex_slash_corners
+  codex_keymap_conflict_corners))
 
 (executable
  (name codex_tui_selftest)
