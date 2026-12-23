@@ -18,11 +18,12 @@
    for metadata directories), ReadOnlyBytes/FileMask/EmptyFile
    render through real memfd//dev/null backing fds, unreadable
    globs expand + mask, and restricted-read plans (tmpfs root +
-   scoped --ro-bind read roots) are transcribed. Remaining STUBs
-   (bwrap.rs): fd-pinned sources with verify_pin TOCTOU checks,
-   daemon/credential/helper mounts, synthetic mount registry
-   cleanup across concurrent launches, WSLg duplicate-root
-   rejection -- see COVERAGE.md. ococ reuse: platform.ml [which]
+   scoped --ro-bind read roots) are transcribed. Depth round:
+   resolved filesystem_plan mount planning and host-modifiable
+   PATH candidate rejection. Remaining STUBs (bwrap.rs): fd-pinned
+   sources with verify_pin TOCTOU checks, daemon/credential/helper
+   mounts, synthetic mount registry cleanup across concurrent
+   launches -- see COVERAGE.md. ococ reuse: platform.ml [which]
    shape for probing; no ococ mount planner exists to reuse. *)
 
 open Codex_sandbox_policy
@@ -159,6 +160,18 @@ let should_unshare_network = function
   | Isolated | Proxy_only -> true
   | Full_access | Prepared_proxy -> false
 
+(* Resolved FileSystemSandboxPolicy plan (permissions.rs
+   resolve_for_enforcement output shape): [read_roots = None] is the
+   full-read planner (ro-bind / /); [Some roots] is the restricted
+   planner (tmpfs root + scoped ro-binds, platform defaults already
+   expanded by the caller for :minimal). Writable roots carry their
+   protected read-only subpaths; unreadable paths are deny masks. *)
+type filesystem_plan = {
+  read_roots : string list option;
+  writable_roots : writable_root list;
+  unreadable_paths : string list;
+}
+
 type bwrap_options = {
   mount_proc : bool;
   require_command_cwd : bool;
@@ -166,6 +179,9 @@ type bwrap_options = {
   network_mode : bwrap_network_mode;
   mask_wsl_interop : bool;
   mask_wslg_distro : bool;
+  (* When set, the mount plan comes from the resolved permission
+     profile entries instead of the legacy SandboxPolicy shape. *)
+  filesystem_plan : filesystem_plan option;
 }
 
 let default_bwrap_options =
@@ -174,7 +190,8 @@ let default_bwrap_options =
     inherit_pid_namespace = false;
     network_mode = Full_access;
     mask_wsl_interop = false;
-    mask_wslg_distro = false }
+    mask_wslg_distro = false;
+    filesystem_plan = None }
 
 (* Network mode the linux sandbox helper derives from a policy:
    restricted network is isolated unless a managed proxy routes it. *)
@@ -231,6 +248,71 @@ let filesystem_mounts policy ~cwd options =
   if options.mount_proc then mounts := !mounts @ [ at Proc "/proc" ];
   !mounts
 
+(* Mounts for a resolved [filesystem_plan]: full-read plans reuse
+   the ro-bind / / shape with the plan's exact writable roots (no
+   legacy cwd/tmp defaults are added); restricted plans are the
+   tmpfs-root scoped planner (same order as
+   [restricted_filesystem_mounts] below, which predates the plan
+   option). Deny entries render as unreadable masks after writable
+   binds, before --proc. *)
+let filesystem_plan_mounts plan options =
+  let writable =
+    List.sort (fun a b -> String.compare a.root b.root) plan.writable_roots
+  in
+  let mounts =
+    ref
+      (match plan.read_roots with
+       | None -> [ at (Read (Path "/")) "/"; at Dev "/dev" ]
+       | Some _ -> [ at (Tmpfs None) "/"; at Dev "/dev" ])
+  in
+  (match plan.read_roots with
+   | None -> ()
+   | Some roots ->
+       List.iter
+         (fun root ->
+           if path_exists root then
+             mounts := !mounts @ [ at (Read (Path root)) root ])
+         roots);
+  List.iter
+    (fun wr ->
+      if path_exists wr.root then begin
+        mounts := !mounts @ [ at (Write (Path wr.root)) wr.root ];
+        if wr.root = "/" then
+          mounts :=
+            !mounts @ [ at Dev "/dev"; at Shared_memory "/dev/shm" ];
+        List.iter
+          (fun sub ->
+            if path_exists sub then
+              mounts := !mounts @ [ at (Read (Path sub)) sub ]
+            else
+              let base =
+                match String.rindex_opt sub '/' with
+                | Some i -> String.sub sub (i + 1) (String.length sub - i - 1)
+                | None -> sub
+              in
+              if is_protected_metadata_name base then
+                mounts :=
+                  !mounts
+                  @ [ at (Tmpfs (Some 0o555)) sub; at Remount_read_only sub ]
+              else mounts := !mounts @ [ at Empty_file sub ])
+          wr.read_only_subpaths
+      end)
+    writable;
+  List.iter
+    (fun path ->
+      if is_dir path then
+        mounts :=
+          !mounts @ [ at (Tmpfs (Some 0o555)) path; at Remount_read_only path ]
+      else if path_exists path then
+        mounts := !mounts @ [ at File_mask path ])
+    plan.unreadable_paths;
+  if options.mask_wsl_interop then
+    mounts := !mounts @ [ at (Tmpfs None) wsl_interop_dir ];
+  if options.mask_wslg_distro then
+    mounts := !mounts @ [ at (Tmpfs None) wslg_distro_root ];
+  if options.mount_proc then mounts := !mounts @ [ at Proc "/proc" ];
+  !mounts
+
 (* create_bwrap_command_args (bwrap.rs). Returns the argv after the
    program name, or the command unchanged when both filesystem and
    network are unrestricted. Mounts are spliced in right after
@@ -238,11 +320,17 @@ let filesystem_mounts policy ~cwd options =
 let create_bwrap_command_args ~command ~policy ~sandbox_policy_cwd
     ~command_cwd options =
   let full_filesystem = has_full_disk_write_access policy in
-  if full_filesystem && options.network_mode = Full_access then Ok command
+  if
+    full_filesystem && options.network_mode = Full_access
+    && options.filesystem_plan = None
+  then Ok command
   else
     let mounts =
-      if full_filesystem then full_filesystem_mounts options
-      else filesystem_mounts policy ~cwd:sandbox_policy_cwd options
+      match options.filesystem_plan with
+      | Some plan -> filesystem_plan_mounts plan options
+      | None ->
+          if full_filesystem then full_filesystem_mounts options
+          else filesystem_mounts policy ~cwd:sandbox_policy_cwd options
     in
     match render_mounts ~fd_binds:true mounts with
     | Error e -> Error e
@@ -333,29 +421,97 @@ let is_executable_file path =
     st.Unix.st_kind = Unix.S_REG && st.Unix.st_perm land 0o111 <> 0
   with _ -> false
 
-(* sandboxing/src/bwrap.rs::find_executable_candidate_in_path, core
-   selection: first canonical PATH executable. STUB(sandboxing/
-   src/bwrap.rs): upstream additionally skips candidates under a
-   non-root process cwd and candidates the filesystem policy lets the
-   agent modify/replace (host_modifiable checks); those need the
-   resolved FileSystemSandboxPolicy from the protocol line. *)
-let find_system_bwrap_in_path ?path_env () =
+(* sandboxing/src/bwrap.rs::find_executable_candidate_in_path:
+   first canonical PATH executable, skipping candidates under a
+   non-root process cwd and candidates the filesystem policy lets
+   the agent modify or replace (policy-writable path, or a writable
+   ancestor directory without the sticky bit protecting the entry).
+   The policy input here is the resolved writable-root set (the
+   protocol line's FileSystemSandboxPolicy resolve_for_enforcement
+   output reduced to what selection consults); an unresolved policy
+   (None) is treated conservatively as policy_can_write = true for
+   host-writable candidates, matching upstream's is_none_or. *)
+let current_user_can_modify path =
+  try
+    Unix.access path [ Unix.W_OK ];
+    true
+  with _ -> false
+
+let candidate_agent_modifiable ~writable_roots ~full_disk_write candidate =
+  let canonical =
+    try Unix.realpath candidate with _ -> candidate
+  in
+  let policy_can_write path =
+    match writable_roots with
+    | None -> true
+    | Some roots ->
+        full_disk_write
+        || List.exists (fun wr -> writable_root_is_path_writable wr path) roots
+  in
+  (* The executable itself: policy write + host write. *)
+  (policy_can_write canonical && current_user_can_modify canonical)
+  ||
+  (* Replacement through a writable ancestor: policy-writable parent
+     the host user can write, unless sticky-bit protected and the
+     entry is owned by someone else. *)
+  let rec ancestors path =
+    match String.rindex_opt path '/' with
+    | Some 0 -> [ "/" ]
+    | Some i -> String.sub path 0 i :: ancestors (String.sub path 0 i)
+    | None -> []
+  in
+  List.exists
+    (fun parent ->
+      policy_can_write parent && current_user_can_modify parent
+      &&
+      let sticky_protected =
+        try
+          let st = Unix.stat parent in
+          st.Unix.st_perm land 0o1000 <> 0
+          && st.Unix.st_uid <> Unix.geteuid ()
+        with _ -> false
+      in
+      not sticky_protected)
+    (ancestors canonical)
+
+let find_executable_in_path_for_policy ?path_env ~program ~cwd
+    ~writable_roots ~full_disk_write () =
   let path_env =
     match path_env with
     | Some p -> p
     | None -> ( try Sys.getenv "PATH" with Not_found -> "" )
   in
+  let cwd_canonical = try Unix.realpath cwd with _ -> cwd in
+  let cwd_is_root = cwd_canonical = "/" in
   let dirs = String.split_on_char ':' path_env in
   let rec search = function
     | [] -> None
     | dir :: rest ->
         let dir = if dir = "" then "." else dir in
-        let candidate = join dir system_bwrap_program in
-        if is_executable_file candidate then
-          Some (try Unix.realpath candidate with _ -> candidate)
-        else search rest
+        let candidate = join dir program in
+        if not (is_executable_file candidate) then search rest
+        else
+          let canonical =
+            try Unix.realpath candidate with _ -> candidate
+          in
+          if
+            (not cwd_is_root) && path_starts_with canonical cwd_canonical
+          then search rest
+          else if
+            candidate_agent_modifiable ~writable_roots ~full_disk_write
+              canonical
+          then search rest
+          else Some canonical
   in
   search dirs
+
+(* Unrestricted-policy convenience used before a policy is resolved
+   (launcher probing): selection without agent-modifiable rejection
+   beyond the cwd rule, as in the first pass. *)
+let find_system_bwrap_in_path ?path_env () =
+  find_executable_in_path_for_policy ?path_env
+    ~program:system_bwrap_program ~cwd:"/"
+    ~writable_roots:(Some []) ~full_disk_write:false ()
 
 (* bundled_bwrap.rs::legacy_candidates_for_exe *)
 let bundled_bwrap_candidates ~exe =
