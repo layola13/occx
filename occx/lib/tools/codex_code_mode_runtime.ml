@@ -1173,6 +1173,7 @@ let registry_handlers handler service ~call_id ~delegate ~notify ~now_seconds
                 {
                   Registry.text = tool_output_text output;
                   success = Some output.success;
+                  content_items = None;
                 }
           | Error err -> Error (Registry.function_call_error_to_string err));
     }
@@ -1193,6 +1194,7 @@ let registry_handlers handler service ~call_id ~delegate ~notify ~now_seconds
                 {
                   Registry.text = tool_output_text output;
                   success = Some output.success;
+                  content_items = None;
                 }
           | Error err -> Error (Registry.function_call_error_to_string err));
     }

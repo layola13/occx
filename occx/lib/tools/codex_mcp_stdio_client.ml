@@ -325,7 +325,9 @@ let request client ~method_ ~params ~timeout_secs =
     client.next_id <- client.next_id + 1;
     let id = Rmcp.Id_number client.next_id in
     match
-      write_all client (Rmcp.encode_request ~id ~method_ ~params)
+      write_all client
+        (Rmcp.encode_request ~id ~method_
+           ~params:(Rmcp.with_progress_meta ~method_ ~id params))
     with
     | Error e -> Error e
     | Ok () ->
@@ -390,11 +392,14 @@ let list_tools client ?(timeout_secs = Rmcp.default_tool_timeout_secs) () =
   in
   go None []
 
-let call_tool client ~name ~arguments
+let call_tool client ~name ~arguments ?meta
     ?(timeout_secs = Rmcp.default_tool_timeout_secs) () =
   let params =
     Json.Object
-      [ ("name", Json.String name); ("arguments", arguments) ]
+      ((match meta with
+        | Some meta -> [ ("_meta", meta) ]
+        | None -> [])
+       @ [ ("name", Json.String name); ("arguments", arguments) ])
   in
   match request client ~method_:"tools/call" ~params ~timeout_secs with
   | Error e -> Error e

@@ -462,14 +462,42 @@ let is_three_way_failure line =
        "error: repository lacks the necessary blob to perform 3-way merge"
   || eq_ignore_ascii_case (strip_optional_dot line)
        "error: repository lacks the necessary blob to fall back on 3-way merge"
-(* Priority per line: checking (track only), applied
-   clean, applied conflicts, applying-with-rejects
-   (shape-registered; matched via suffix scan),
-   unmerged, patch-failed/does-not-apply (skipped,
-   last_seen = raw capture), narration ignored,
-   three-way failure -> skipped at last_seen,
-   skip-family, binary-merge warning -> conflicted.
-   Final precedence conflicts > applied > skipped. *)
+(* Priority per line (upstream apply.rs order): checking
+   (track only), applied clean, applied conflicts,
+   applying-with-rejects, unmerged, patch-failed/
+   does-not-apply (skipped, last_seen = raw capture),
+   narration ignored, three-way failure -> skipped at
+   last_seen, skip-family, binary-merge warning ->
+   conflicted.  Final precedence conflicts > applied >
+   skipped.  Patterns compiled with the regex-syntax
+   body (pass5: replaces the shape-matcher approximation
+   that missed the binary/skipped/rejects families). *)
+module Regex_body = Codex_regex_unicode_syntax_body
+
+let apply_output_compiled =
+  lazy
+    (List.map
+       (fun (name, pattern) ->
+         ( name,
+           match Regex_body.compile_regex ("(?i)" ^ pattern) with
+           | Ok compiled -> Some compiled
+           | Error _ -> None ))
+       apply_output_patterns)
+
+let apply_capture name line =
+  match List.assoc_opt name (Lazy.force apply_output_compiled) with
+  | Some (Some compiled) -> (
+      match Regex_body.search_regex compiled line with
+      | Some found ->
+          Regex_body.regex_capture_text compiled line found "path"
+      | None -> None)
+  | _ -> None
+
+let apply_matches name line =
+  match List.assoc_opt name (Lazy.force apply_output_compiled) with
+  | Some (Some compiled) -> Regex_body.regex_is_match compiled line
+  | _ -> false
+
 let parse_git_apply_output ~stdout ~stderr =
   let combined =
     String.concat "\n"
@@ -487,80 +515,91 @@ let parse_git_apply_output ~stdout ~stderr =
         last_seen := Some p
     | None -> ()
   in
+  let first_capture names line =
+    List.fold_left
+      (fun acc name ->
+        match acc with
+        | Some _ -> acc
+        | None -> apply_capture name line)
+      None names
+  in
   List.iter
     (fun raw_line ->
       let line = trim raw_line in
       if line = "" then ()
       else
-        match match_checking line with
+        match apply_capture "CHECKING_PATCH" line with
         | Some p -> last_seen := Some p
-        | None ->
-            (match match_applied line "cleanly" with
-             | Some p -> add_to applied [ conflicted; skipped ] p
-             | None ->
-                 (match match_applied line "with conflicts" with
-                  | Some p ->
-                      add_to conflicted [ applied; skipped ] p
-                  | None ->
-                      (match match_unmerged line with
-                       | Some p ->
-                           add_to conflicted
-                             [ applied; skipped ] p
-                       | None ->
-                           let failed =
-                             match match_patch_failed line with
-                             | Some _ as r -> r
-                             | None ->
-                                 if
-                                   ci_ends line
-                                     ": patch does not apply"
-                                 then
-                                   match_error_suffix line
-                                     ": patch does not apply"
-                                 else None
-                           in
-                           (match failed with
-                            | Some p ->
-                                skipped :=
-                                  apply_output_add !skipped p;
-                                last_seen := Some p
-                            | None ->
-                                if is_three_way_narration line
-                                then ()
-                                else if is_three_way_failure line
-                                then
-                                  (match !last_seen with
-                                   | Some p ->
-                                       skipped :=
-                                         apply_output_add
-                                           !skipped p;
-                                       applied :=
-                                         set_remove !applied p;
-                                       conflicted :=
-                                         set_remove !conflicted p
-                                   | None -> ())
-                                else
-                                  let skip_family =
-                                    List.fold_left
-                                      (fun acc suffix ->
-                                        match acc with
-                                        | Some _ -> acc
-                                        | None ->
-                                            match_error_suffix
-                                              line suffix)
-                                      None
-                                      [ ": does not match index";
-                                        ": does not exist in index";
-                                        " already exists in the working directory";
-                                        " already exists in working directory";
-                                        " has been renamed/deleted" ]
-                                  in
-                                  (match skip_family with
-                                   | Some p ->
-                                       add_to skipped
-                                         [ applied; conflicted ]
-                                         p
-                                   | None -> ()))))))
+        | None -> (
+            match apply_capture "APPLIED_CLEAN" line with
+            | Some p -> add_to applied [ conflicted; skipped ] p
+            | None -> (
+                match
+                  first_capture
+                    [
+                      "APPLIED_CONFLICTS";
+                      "APPLYING_WITH_REJECTS";
+                      "UNMERGED_LINE";
+                    ]
+                    line
+                with
+                | Some p ->
+                    add_to conflicted [ applied; skipped ] p
+                | None -> (
+                    match
+                      first_capture
+                        [ "PATCH_FAILED"; "DOES_NOT_APPLY" ]
+                        line
+                    with
+                    | Some p ->
+                        skipped := apply_output_add !skipped p;
+                        last_seen := Some p
+                    | None ->
+                        if
+                          apply_matches "THREE_WAY_START" line
+                          || apply_matches "FALLBACK_DIRECT" line
+                        then ()
+                        else if
+                          apply_matches "THREE_WAY_FAILED" line
+                          || apply_matches "LACKS_BLOB" line
+                        then (
+                          match !last_seen with
+                          | Some p ->
+                              skipped :=
+                                apply_output_add !skipped p;
+                              applied := set_remove !applied p;
+                              conflicted :=
+                                set_remove !conflicted p
+                          | None -> ())
+                        else
+                          match
+                            first_capture
+                              [
+                                "INDEX_MISMATCH";
+                                "NOT_IN_INDEX";
+                                "ALREADY_EXISTS_WT";
+                                "FILE_EXISTS";
+                                "RENAMED_DELETED";
+                                "CANNOT_APPLY_BINARY";
+                                "BINARY_DOES_NOT_APPLY";
+                                "BINARY_INCORRECT_RESULT";
+                                "CANNOT_READ_CURRENT";
+                                "SKIPPED_PATCH";
+                              ]
+                              line
+                          with
+                          | Some p ->
+                              add_to skipped
+                                [ applied; conflicted ] p
+                          | None -> (
+                              match
+                                apply_capture
+                                  "CANNOT_MERGE_BINARY_WARN" line
+                              with
+                              | Some p ->
+                                  add_to conflicted
+                                    [ applied; skipped ] p
+                              | None -> ())))))
     (rust_lines combined);
   List.iter
     (fun p ->

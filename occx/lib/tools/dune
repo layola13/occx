@@ -122,7 +122,7 @@
   codex_mcp_http_client
   codex_git_process_effect
   codex_tool_registry_assembly)
- (libraries unix)
+ (libraries unix threads)
  (foreign_stubs
   (language c)
   (names codex_pty_stubs)

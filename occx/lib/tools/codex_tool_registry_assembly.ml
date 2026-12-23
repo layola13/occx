@@ -37,6 +37,8 @@ module Patch = Codex_apply_patch
 module Extra = Codex_plan_view_image_context_tools
 module Mcp = Codex_mcp_tools
 module Dispatch = Codex_mcp_dispatch
+module Multi_agents = Codex_multi_agents
+module Multi_agent_handlers = Codex_multi_agent_handlers
 module Stdio = Codex_mcp_stdio_client
 module Http = Codex_mcp_http_client
 module Goals = Codex_goals
@@ -208,8 +210,31 @@ type host = {
   (* MCP tools deferred behind tool_search when true
      (can_defer_tools); direct otherwise *)
   defer_mcp_tools : bool;
+  (* collaboration (spec_plan collab_tools_enabled, v1
+     default: Feature::MultiAgent default on, depth gate
+     is the root's); host None = specs exposed, execution
+     refused as collab manager unavailable until the root
+     supplies AgentControl *)
+  multi_agent_enabled : bool;
+  multi_agent_host : Multi_agent_handlers.host option;
+  multi_agent_spawn_options : Multi_agents.spawn_agent_tool_options;
+  multi_agent_wait_options : Multi_agents.wait_agent_timeout_options;
+  (* hosted web_search (hosted_spec.rs): mode None or
+     Disabled suppresses; root supplies config mode +
+     provider capability + model tool type *)
+  web_search_mode : [ `Cached | `Indexed | `Live | `Disabled ] option;
+  web_search_text_and_image : bool;
+  web_search_filters : Spec.web_search_filters option;
+  web_search_user_location : Spec.web_search_user_location option;
+  web_search_context_size : string option;
   prefix_mcp_tool_names : bool;
   mcp_servers : mcp_server_input list;
+  (* tools/call _meta (callId, x-codex-turn-metadata,
+     threadId/sessionId/windowId/itemId): root/session
+     supplied per call; progressToken is added by the
+     transport.  None = progressToken only. *)
+  mcp_call_meta :
+    call_id:string -> item_id:string -> Json.t option;
   on_mcp_notification : string -> string -> Json.t -> unit;
   on_mcp_server_request :
     string -> string -> Json.t -> Stdio.server_request_outcome;
@@ -256,8 +281,21 @@ let default_host ~cwd =
     exec_options =
       { Exec.default_exec_command_options with allow_tty = true };
     defer_mcp_tools = false;
+    multi_agent_enabled = true;
+    multi_agent_host = None;
+    multi_agent_spawn_options =
+      Multi_agents.default_spawn_agent_tool_options;
+    multi_agent_wait_options =
+      Multi_agents.default_wait_agent_timeout_options;
+    (* zero-config oracle probe: web_search cached *)
+    web_search_mode = Some `Cached;
+    web_search_text_and_image = false;
+    web_search_filters = None;
+    web_search_user_location = None;
+    web_search_context_size = None;
     prefix_mcp_tool_names = true;
     mcp_servers = [];
+    mcp_call_meta = (fun ~call_id:_ ~item_id:_ -> None);
     on_mcp_notification = (fun _ _ _ -> ());
     on_mcp_server_request =
       (fun _ _ _ ->
@@ -319,6 +357,7 @@ let exec_command_handler host manager : Registry.handler =
                           {
                             Registry.text = Exec.response_text output;
                             success = Some (output.Exec.exit_code = Some 0);
+                            content_items = None;
                           })))
         | _ -> Error Exec.exec_command_unsupported_payload_message);
   }
@@ -342,6 +381,7 @@ let write_stdin_handler manager : Registry.handler =
                       {
                         Registry.text = Exec.response_text output;
                         success = Some (output.Exec.exit_code = Some 0);
+                        content_items = None;
                       }))
         | _ -> Error Exec.write_stdin_unsupported_payload_message);
   }
@@ -365,13 +405,13 @@ let apply_patch_handler host : Registry.handler =
                 in
                 match result with
                 | Ok _ ->
-                    Ok { Registry.text = stdout; success = Some true }
+                    Ok { Registry.text = stdout; success = Some true; content_items = None }
                 | Error error ->
                     let text =
                       if stderr <> "" then stderr
                       else Patch.apply_error_to_string error ^ "\n"
                     in
-                    Ok { Registry.text; success = Some false }))
+                    Ok { Registry.text; success = Some false; content_items = None }))
         | _ -> Error Patch.apply_patch_unsupported_payload_message);
   }
 
@@ -398,7 +438,7 @@ let update_plan_handler host : Registry.handler =
                 | Error e -> Error e
                 | Ok (args, message) ->
                     host.on_plan args;
-                    Ok { Registry.text = message; success = Some true }))
+                    Ok { Registry.text = message; success = Some true; content_items = None }))
         | _ -> Error "update_plan handler received unsupported payload");
   }
 
@@ -450,6 +490,7 @@ let view_image_handler host : Registry.handler =
                                      ("detail", Json.String output.Extra.detail);
                                    ]);
                             success = Some true;
+                            content_items = None;
                           })
                 | _ ->
                     Error
@@ -502,6 +543,7 @@ let request_user_input_handler host ask : Registry.handler =
                                 {
                                   Registry.text = answers;
                                   success = Some true;
+                                  content_items = None;
                                 }))))
         | _ -> Error "request_user_input handler received unsupported payload");
   }
@@ -522,7 +564,7 @@ let request_permissions_handler _host ask : Registry.handler =
                 match ask args with
                 | Error e -> Error e
                 | Ok granted ->
-                    Ok { Registry.text = granted; success = Some true }))
+                    Ok { Registry.text = granted; success = Some true; content_items = None }))
         | _ -> Error Exec.request_permissions_unsupported_payload_message);
   }
 
@@ -556,6 +598,7 @@ let goal_handler host kind : Registry.handler =
                       Json.to_string
                         (Goals.goal_response_json ~include_report goal);
                     success = Some true;
+                    content_items = None;
                   }
               in
               (match kind with
@@ -698,11 +741,11 @@ let transport_request connected ~method_ ~params =
           in
           Error (Http.error_to_string error, code))
 
-let transport_call_tool connected ~name ~arguments =
+let transport_call_tool connected ~name ~arguments ?meta () =
   match connected.transport with
   | Stdio_transport client -> (
       match
-        Stdio.call_tool client ~name ~arguments
+        Stdio.call_tool client ~name ~arguments ?meta
           ~timeout_secs:connected.tool_timeout_secs ()
       with
       | Ok result -> Ok result
@@ -715,7 +758,7 @@ let transport_call_tool connected ~name ~arguments =
           Error (Stdio.error_to_string error, code))
   | Http_transport client -> (
       match
-        Http.call_tool client ~name ~arguments
+        Http.call_tool client ~name ~arguments ?meta
           ~timeout_secs:connected.tool_timeout_secs ()
       with
       | Ok result -> Ok result
@@ -737,6 +780,9 @@ type assembly = {
   manager : Exec.manager;
   servers : connected_server list;
   startup_errors : (string * string) list;
+  hosted_specs : Spec.tool_spec list;
+  current_mcp_meta : Json.t option ref;
+  mcp_call_meta : call_id:string -> item_id:string -> Json.t option;
   close : unit -> unit;
 }
 
@@ -783,7 +829,8 @@ let tool_info_of_list_entry server entry =
           title )
   | _ -> None
 
-let mcp_dispatch_host host connected annotations approval_mode : Dispatch.host =
+let mcp_dispatch_host host connected annotations approval_mode
+    ~current_meta : Dispatch.host =
   {
     Dispatch.prepare = (fun _ -> Ok ());
     approval_policy_error = (fun () -> None);
@@ -813,7 +860,7 @@ let mcp_dispatch_host host connected annotations approval_mode : Dispatch.host =
         in
         match
           transport_call_tool connected ~name:invocation.Dispatch.tool
-            ~arguments
+            ~arguments ?meta:!current_meta ()
         with
         | Ok result -> Ok result
         | Error (message, code) -> Error (`Transport (message, code)));
@@ -994,6 +1041,67 @@ let register_mcp_resource_tools registry connected_servers =
 (* ---- assembly (spec_plan ordering: shell, MCP tools,
    MCP resources, utility, tool_search last) ---- *)
 
+let unavailable_multi_agent_host : Multi_agent_handlers.host =
+  let unavailable _ =
+    Error (Multi_agents.Unsupported_operation "thread manager dropped")
+  in
+  {
+    sender_thread_id = "";
+    session_depth = 0;
+    agent_max_depth = 1;
+    prepare_spawn =
+      (fun ~role_name:_ ~model:_ ~reasoning_effort:_ ~service_tier:_
+           ~fork_context:_ -> Ok None);
+    spawn =
+      (fun ~input_items:_ ~role_name:_ ~fork_context:_ ->
+        unavailable ());
+    get_agent_metadata = (fun _ -> None);
+    owned_live_thread = unavailable;
+    ensure_agent_in_session = unavailable;
+    ensure_v2_agent_loaded = unavailable;
+    interrupt_thread = unavailable;
+    send_input =
+      (fun ~target:_ ~input_items:_ -> unavailable ());
+    agent_status = (fun _ -> Multi_agent_handlers.Not_found);
+    wait_final =
+      (fun ~targets:_ ~timeout_ms:_ ->
+        Error
+          (Registry.Respond_to_model "collab manager unavailable"));
+    resolve_owner_session = unavailable;
+    session_id = "";
+    close_agent = unavailable;
+    close_unloaded_agent = unavailable;
+    resume_agent = unavailable;
+    emit_started = (fun _ -> ());
+    emit_completed = (fun _ -> ());
+  }
+
+(* hosted_spec.rs create_web_search_tool *)
+let hosted_web_search_spec host =
+  match host.web_search_mode with
+  | None | Some `Disabled -> None
+  | Some mode ->
+      let external_web_access, indexed_web_access =
+        match mode with
+        | `Cached -> (false, None)
+        | `Indexed -> (true, Some true)
+        | `Live -> (true, None)
+        | `Disabled -> assert false
+      in
+      Some
+        (Spec.Web_search
+           {
+             external_web_access = Some external_web_access;
+             indexed_web_access;
+             filters = host.web_search_filters;
+             user_location = host.web_search_user_location;
+             search_context_size = host.web_search_context_size;
+             search_content_types =
+               (if host.web_search_text_and_image then
+                  Some [ "text"; "image" ]
+                else None);
+           })
+
 let build host =
   let registry = Registry.create_registry () in
   let manager = Exec.create_manager () in
@@ -1140,6 +1248,18 @@ let build host =
     Registry.register_runtime_trusted registry (apply_patch_runtime host);
   if host.view_image_enabled then
     Registry.register_trusted registry (view_image_handler host);
+  if host.multi_agent_enabled then begin
+    let multi_host =
+      Option.value host.multi_agent_host
+        ~default:unavailable_multi_agent_host
+    in
+    List.iter
+      (Registry.register_trusted registry)
+      (Multi_agent_handlers.v1_registry_handlers multi_host
+         ~call_id:"" ~spawn_options:host.multi_agent_spawn_options
+         ~wait_options:host.multi_agent_wait_options)
+  end;
+  let current_mcp_meta = ref None in
   List.iter
     (fun (entry, info, annotations, title) ->
       let definition =
@@ -1152,7 +1272,8 @@ let build host =
       in
       let runtime =
         Dispatch.registry_runtime
-          (mcp_dispatch_host host entry annotations approval_mode)
+          (mcp_dispatch_host host entry annotations approval_mode
+             ~current_meta:current_mcp_meta)
           definition ~call_id:""
       in
       let runtime =
@@ -1178,6 +1299,12 @@ let build host =
     manager;
     servers = connected;
     startup_errors = List.rev !startup_errors;
+    hosted_specs =
+      (match hosted_web_search_spec host with
+       | Some spec -> [ spec ]
+       | None -> []);
+    current_mcp_meta;
+    mcp_call_meta = host.mcp_call_meta;
     close =
       (fun () ->
         if not !closed then begin
@@ -1278,7 +1405,8 @@ let tools_json_text assembly =
   in
   Json.to_string
     (Spec.create_tools_json_for_responses_api
-       (merge_into_namespaces specs mcp_namespaces))
+       (merge_into_namespaces specs mcp_namespaces
+        @ assembly.hosted_specs))
 
 let tool_names assembly =
   List.map Spec.tool_name_to_string (Registry.tool_names assembly.registry)
@@ -1348,7 +1476,13 @@ type model_call = {
 }
 
 let model_call ~name ~arguments =
-  { call_id = ""; namespace = None; name; arguments; custom_input = None }
+  {
+    call_id = "";
+    namespace = None;
+    name;
+    arguments;
+    custom_input = None;
+  }
 
 (* Payload-kind selection from the registered spec:
    freeform -> Custom, tool_search -> ToolSearch, else
@@ -1368,6 +1502,12 @@ let payload_for_call registry tool_name call =
       | None -> Registry.Function_payload { arguments = call.arguments })
 
 let dispatch_model_call_result assembly call =
+  assembly.current_mcp_meta :=
+    (* item_id left empty: root maps call_id to the
+       function-call item id inside mcp_call_meta (adding
+       a model_call field would break root record
+       literals outside this partition). *)
+    assembly.mcp_call_meta ~call_id:call.call_id ~item_id:"";
   match
     resolve_tool_name assembly.registry ~namespace:call.namespace
       ~name:call.name
@@ -1408,3 +1548,15 @@ let dispatch_model_call assembly call =
   match dispatch_model_call_result assembly call with
   | Ok output -> output.Registry.text
   | Error message -> message
+
+(* function_call_output.output value: content-item array
+   for MCP items bodies, plain string otherwise.  Root
+   must emit this (not dispatch_model_call text) for the
+   MCP content-items shape to reach the model. *)
+let dispatch_model_call_output_json assembly call =
+  match dispatch_model_call_result assembly call with
+  | Ok output -> (
+      match output.Registry.content_items with
+      | Some items -> Json.Array items
+      | None -> Json.String output.Registry.text)
+  | Error message -> Json.String message

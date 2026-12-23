@@ -407,7 +407,7 @@ let blake3_hash_hex input = hex_of_bytes (blake3_hash input)
 let blake3_known_vectors =
   [
     ("", "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262");
-    ("abc", "6437b3ac38465133ffb63b75273a8db54885f8ecc0351b4a5a0a6d30dfd9e48f");
+    ("abc", "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85");
   ]
 
 (* ============================================================ *)
@@ -547,11 +547,9 @@ let uuid_namespace_url = "6ba7b811-9dad-11d1-80b4-00c04fd430c8"
 let uuid_namespace_oid = "6ba7b812-9dad-11d1-80b4-00c04fd430c8"
 let uuid_namespace_x500 = "6ba7b814-9dad-11d1-80b4-00c04fd430c8"
 
-(* NOTE: Small.uuid_namespace_oid holds the thread-
-   context-ids constant as transcribed round 20; the
-   wiring below passes it through unchanged (stock
-   module untouched) and the differential registry
-   records the namespace byte-compare. *)
+(* Small.uuid_namespace_oid is NAMESPACE_OID
+   (6ba7b812-...); pass5 fixed a DNS-constant (6ba7b810)
+   transcription error there and byte-verified v5. *)
 let request_ids_wired thread_id =
   Small.request_ids
     ~uuid_v5:(fun ~namespace ~name ->

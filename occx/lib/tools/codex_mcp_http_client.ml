@@ -449,6 +449,7 @@ type client = {
   on_notification : string -> Json.t -> unit;
   on_server_request :
     string -> Json.t -> Stdio.server_request_outcome;
+  mutable get_stream_fd : Unix.file_descr option;
 }
 
 let initialize_result client = client.initialize_result
@@ -753,7 +754,8 @@ let request client ~method_ ~params ~timeout_secs =
              ("jsonrpc", Json.String "2.0");
              ("id", Rmcp.request_id_to_json id);
              ("method", Json.String method_);
-             ("params", params);
+             ( "params",
+               Rmcp.with_progress_meta ~method_ ~id params );
            ])
     in
     let deadline = Unix.gettimeofday () +. float_of_int timeout_secs in
@@ -837,10 +839,14 @@ let list_tools client ?(timeout_secs = Rmcp.default_tool_timeout_secs) () =
   in
   go None []
 
-let call_tool client ~name ~arguments
+let call_tool client ~name ~arguments ?meta
     ?(timeout_secs = Rmcp.default_tool_timeout_secs) () =
   let params =
-    Json.Object [ ("name", Json.String name); ("arguments", arguments) ]
+    Json.Object
+      ((match meta with
+        | Some meta -> [ ("_meta", meta) ]
+        | None -> [])
+       @ [ ("name", Json.String name); ("arguments", arguments) ])
   in
   match request client ~method_:"tools/call" ~params ~timeout_secs with
   | Error e -> Error e
@@ -887,18 +893,179 @@ let delete_session client =
 let terminate client =
   if not client.closed then begin
     client.closed <- true;
+    (match client.get_stream_fd with
+     | Some fd ->
+         client.get_stream_fd <- None;
+         (try Unix.shutdown fd Unix.SHUTDOWN_ALL with _ -> ());
+         (try Unix.close fd with _ -> ())
+     | None -> ());
     ignore (delete_session client)
   end
 
 (* get_stream (http_client_adapter.rs): the rmcp worker
    opens the standalone SSE GET stream after initialize;
-   405 (server offers no stream) is tolerated.  This
-   synchronous client cannot hold the stream alongside
-   POSTs, so it issues the GET with a bounded header wait
-   and closes: wire shape matches, server-initiated
-   notifications on the standalone stream are not received
-   (registered limitation; POST-response SSE still carries
-   server requests/notifications). *)
+   405 (server offers no stream) is tolerated.  Pass5:
+   held open on a reader thread dispatching server
+   notifications/requests (replies POSTed back), instead
+   of the previous bounded probe-and-close. *)
+let dispatch_stream_message client data =
+  match Rmcp.decode_line data with
+  | Rmcp.Server_notification { method_; params } ->
+      (try client.on_notification method_ params with _ -> ())
+  | Rmcp.Server_request { id; method_; params } ->
+      let outcome =
+        try client.on_server_request method_ params
+        with _ ->
+          Stdio.Server_request_error
+            { code = -32603; message = "Internal error" }
+      in
+      respond_to_server_request client id outcome
+        ~deadline:(Unix.gettimeofday () +. 30.0)
+  | _ -> ()
+
+let get_stream_thread client fd =
+  let buffer = ref "" in
+  let chunk = Bytes.create 8192 in
+  let headers_done = ref false in
+  let chunked = ref false in
+  let chunk_remaining = ref (-1) in
+  let sse_data = ref [] in
+  let feed_sse text =
+    buffer := !buffer ^ text;
+    let rec lines () =
+      match String.index_opt !buffer '\n' with
+      | None -> ()
+      | Some newline ->
+          let line = String.sub !buffer 0 newline in
+          buffer :=
+            String.sub !buffer (newline + 1)
+              (String.length !buffer - newline - 1);
+          let line =
+            if String.length line > 0
+               && line.[String.length line - 1] = '\r'
+            then String.sub line 0 (String.length line - 1)
+            else line
+          in
+          if line = "" then begin
+            if !sse_data <> [] then
+              dispatch_stream_message client
+                (String.concat "\n" (List.rev !sse_data));
+            sse_data := []
+          end
+          else if starts_with "data:" line then begin
+            let data =
+              String.sub line 5 (String.length line - 5)
+            in
+            let data =
+              if String.length data > 0 && data.[0] = ' ' then
+                String.sub data 1 (String.length data - 1)
+              else data
+            in
+            sse_data := data :: !sse_data
+          end;
+          lines ()
+    in
+    lines ()
+  in
+  let feed_body text =
+    if not !chunked then feed_sse text
+    else begin
+      (* incremental chunked decoding *)
+      let data = ref text in
+      let rec go () =
+        if !chunk_remaining < 0 then begin
+          match String.index_opt !data '\n' with
+          | None -> buffer := !buffer ^ !data
+          | Some newline ->
+              let size_line =
+                trim (String.sub !data 0 newline)
+              in
+              let size_text =
+                match String.index_opt size_line ';' with
+                | Some semi -> String.sub size_line 0 semi
+                | None -> size_line
+              in
+              (match int_of_string_opt ("0x" ^ trim size_text) with
+               | Some size ->
+                   chunk_remaining := size;
+                   data :=
+                     String.sub !data (newline + 1)
+                       (String.length !data - newline - 1);
+                   if size = 0 then chunk_remaining := -2;
+                   go ()
+               | None -> chunk_remaining := -2)
+        end
+        else if !chunk_remaining = -2 then ()
+        else if !chunk_remaining = 0 then begin
+          (* trailing CRLF after chunk *)
+          if String.length !data >= 2 then begin
+            data :=
+              String.sub !data 2 (String.length !data - 2);
+            chunk_remaining := -1;
+            go ()
+          end
+          else buffer := !buffer ^ !data
+        end
+        else begin
+          let take = min !chunk_remaining (String.length !data) in
+          feed_sse (String.sub !data 0 take);
+          chunk_remaining := !chunk_remaining - take;
+          data :=
+            String.sub !data take (String.length !data - take);
+          if !data <> "" then go ()
+        end
+      in
+      go ()
+    end
+  in
+  let rec read_loop () =
+    if client.closed then ()
+    else
+      match
+        (try Unix.read fd chunk 0 (Bytes.length chunk)
+         with Unix.Unix_error _ -> 0)
+      with
+      | 0 -> ()
+      | read ->
+          let text = Bytes.sub_string chunk 0 read in
+          if not !headers_done then begin
+            buffer := !buffer ^ text;
+            match parse_response !buffer with
+            | Ok response ->
+                headers_done := true;
+                if response.status = 405
+                   || not (Adapter.status_is_success response.status)
+                then ()
+                else begin
+                  chunked :=
+                    (match
+                       header_value response.headers
+                         "transfer-encoding"
+                     with
+                     | Some encoding ->
+                         String.lowercase_ascii encoding = "chunked"
+                     | None -> false);
+                  let body = response.body in
+                  buffer := "";
+                  (* parse_response already decoded chunked
+                     for the buffered prefix; feed as SSE *)
+                  let saved = !chunked in
+                  chunked := false;
+                  feed_sse body;
+                  chunked := saved;
+                  read_loop ()
+                end
+            | Error _ ->
+                if String.length !buffer > 65536 then ()
+                else read_loop ()
+          end
+          else begin
+            feed_body text;
+            read_loop ()
+          end
+  in
+  read_loop ()
+
 let get_stream_probe client =
   let headers = default_headers client in
   let headers = headers @ [ ("accept", "text/event-stream") ] in
@@ -917,7 +1084,7 @@ let get_stream_probe client =
     | Some version -> headers @ [ ("mcp-protocol-version", version) ]
     | None -> headers
   in
-  let deadline = Unix.gettimeofday () +. 1.0 in
+  let deadline = Unix.gettimeofday () +. 5.0 in
   match connect_socket client.parsed ~deadline with
   | Error _ -> ()
   | Ok fd ->
@@ -937,19 +1104,10 @@ let get_stream_probe client =
       in
       (match write_all_fd fd request ~deadline with
        | Ok () ->
-           (* bounded wait for response headers, then close *)
-           Unix.set_nonblock fd;
-           let chunk = Bytes.create 4096 in
-           let remaining = deadline -. Unix.gettimeofday () in
-           if remaining > 0.0 then begin
-             match Unix.select [ fd ] [] [] remaining with
-             | [], _, _ -> ()
-             | _ -> (
-                 try ignore (Unix.read fd chunk 0 (Bytes.length chunk))
-                 with Unix.Unix_error _ -> ())
-           end
-       | Error _ -> ());
-      Unix.close fd
+           client.get_stream_fd <- Some fd;
+           ignore
+             (Thread.create (fun () -> get_stream_thread client fd) ())
+       | Error _ -> Unix.close fd)
 
 let connect ?(startup_timeout_secs = Rmcp.default_startup_timeout_secs)
     ?(client_version = "0.164.0-alpha.9")
@@ -973,6 +1131,7 @@ let connect ?(startup_timeout_secs = Rmcp.default_startup_timeout_secs)
           initialize_result = None;
           on_notification;
           on_server_request;
+          get_stream_fd = None;
         }
       in
       let params =

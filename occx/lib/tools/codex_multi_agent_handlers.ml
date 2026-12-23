@@ -339,11 +339,11 @@ let agent_error agent_id error =
 
 let output_of_json tool_name result =
   let output = Multi.agent_tool_output tool_name result in
-  { Registry.text = Multi.agent_tool_output_text output; success = output.success }
+  { Registry.text = Multi.agent_tool_output_text output; success = output.success; content_items = None }
 
 let wait_output_of_json result =
   let output = Multi.wait_agent_output result in
-  { Registry.text = Multi.agent_tool_output_text output; success = output.success }
+  { Registry.text = Multi.agent_tool_output_text output; success = output.success; content_items = None }
 
 (* ---- v1 spawn_agent ---- *)
 
@@ -1032,7 +1032,7 @@ let handle_message_tool_v2 host ~source ~mode payload =
                           | Some agent_path ->
                               host.emit_activity
                                 ~agent_thread_id:receiver_thread_id ~agent_path;
-                              Ok { Registry.text = ""; success = Some true }))))
+                              Ok { Registry.text = ""; success = Some true; content_items = None }))))
           | _ ->
               Error
                 (Registry.Respond_to_model

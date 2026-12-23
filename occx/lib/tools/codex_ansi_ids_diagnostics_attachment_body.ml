@@ -238,7 +238,7 @@ let assign_prefix_ids _items = ()
    string bytes); per-item id = with_suffix(kind,
    UUIDv5(namespace, content)).  UUIDv5 itself (SHA-1 based)
    is an injected oracle. *)
-let uuid_namespace_oid = "6ba7b810-9dad-11d1-80b4-00c04fd430c8"
+let uuid_namespace_oid = "6ba7b812-9dad-11d1-80b4-00c04fd430c8"
 
 type request_ids = { request_namespace : uuid }
 

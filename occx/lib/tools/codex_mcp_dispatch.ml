@@ -853,17 +853,24 @@ let registry_handler host definition ~call_id : Registry.handler =
         match handle_call host definition ~call_id ~encrypted:None payload with
         | Ok output ->
             let payload = response_payload output in
-            let text =
+            let text, content_items =
               match payload.body with
-              | Text_body text -> text
-              | Items_body items -> (
-                  match content_items_to_text items with
-                  | Some text -> text
-                  | None ->
-                      Json.to_string
-                        (Json.Array (List.map content_item_to_json items)))
+              | Text_body text -> (text, None)
+              | Items_body items ->
+                  (* model-visible output is the content-item
+                     array (header item first); text is the
+                     log rendering *)
+                  let text =
+                    match content_items_to_text items with
+                    | Some text -> text
+                    | None ->
+                        Json.to_string
+                          (Json.Array
+                             (List.map content_item_to_json items))
+                  in
+                  (text, Some (List.map content_item_to_json items))
             in
-            Ok { Registry.text; success = payload.success }
+            Ok { Registry.text; success = payload.success; content_items }
         | Error err -> Error (Registry.function_call_error_to_string err));
   }
 
@@ -1169,7 +1176,7 @@ let run_resource_operation host invocation operation =
   match result with
   | Ok full ->
       Ok
-        ( { Registry.text = host.truncate full; success = Some true },
+        ( { Registry.text = host.truncate full; success = Some true; content_items = None },
           full )
   | Error _ as e -> e
 
@@ -1395,7 +1402,7 @@ let dynamic_handle_call host ~tool_name payload =
                  dynamic_output_of_response response
                in
                host.emit_completed ~tool_name ~success ~error:None;
-               Ok { Registry.text; success = Some success }))
+               Ok { Registry.text; success = Some success; content_items = None }))
   | _ ->
       Error
         (Registry.Respond_to_model

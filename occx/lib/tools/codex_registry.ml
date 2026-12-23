@@ -33,7 +33,19 @@ let payload_log_payload = function
       | Ok args -> args.Codex_tool_search.query
       | Error _ -> arguments)
 
-type tool_output = { text : string; success : bool option }
+(* FunctionCallOutputPayload: Text body, or ContentItems
+   body (MCP results without structured content).  [text]
+   is the log/text rendering; [content_items], when
+   present, is the model-visible output array and the
+   root must emit it instead of the string. *)
+type tool_output = {
+  text : string;
+  success : bool option;
+  content_items : Json.t list option;
+}
+
+let tool_output_of_text text success =
+  { text; success; content_items = None }
 
 (* FunctionToolOutput::success_for_logging: success.unwrap_or(true) *)
 let success_for_logging output = match output.success with Some b -> b | None -> true
@@ -681,6 +693,7 @@ let dispatch_any_with_state registry hooks call_state invocation =
                               Printf.sprintf "aborted before handler start: %s"
                                 reason;
                             success = None;
+                            content_items = None;
                           }
                         in
                         notify_finish Outcome_aborted;
@@ -764,7 +777,7 @@ let dispatch_any_with_state registry hooks call_state invocation =
                                     let output =
                                       match outcome.feedback_message with
                                       | Some feedback ->
-                                          { text = feedback; success = None }
+                                          { text = feedback; success = None; content_items = None }
                                       | None -> output
                                     in
                                     runtime.on_tool_result_accepted invocation
@@ -970,6 +983,7 @@ let tool_search_handle_call ?(model_only = false) registry ~nested payload =
                                     tools) );
                            ]);
                     success = Some true;
+                    content_items = None;
                   }
               else
                 (match
@@ -982,6 +996,7 @@ let tool_search_handle_call ?(model_only = false) registry ~nested payload =
                          text =
                            Json.to_string (loadable_specs_to_json loadable_specs);
                          success = Some true;
+                         content_items = None;
                        })))
 
 (* The tool_search handler itself: Direct exposure, parallel

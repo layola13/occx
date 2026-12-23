@@ -1031,6 +1031,10 @@ type ansi_style = {
   dim : bool;
   italic : bool;
   underline : bool;
+  (* ratatui Modifier underline style from 4:n subparams:
+     0 none, 1 single, 2 double, 3 curly, 4 dotted,
+     5 dashed; plain 4 is single *)
+  underline_style : int;
   underline_color : ansi_color;
   blink : bool;
   reverse : bool;
@@ -1046,6 +1050,7 @@ let ansi_style_default =
     dim = false;
     italic = false;
     underline = false;
+    underline_style = 0;
     underline_color = Ansi_reset_color;
     blink = false;
     reverse = false;
@@ -1067,7 +1072,8 @@ let ansi_apply_sgr style codes =
     | 1 :: rest -> go { style with bold = true } rest
     | 2 :: rest -> go { style with dim = true } rest
     | 3 :: rest -> go { style with italic = true } rest
-    | 4 :: rest -> go { style with underline = true } rest
+    | 4 :: rest ->
+        go { style with underline = true; underline_style = 1 } rest
     | 5 :: rest -> go { style with blink = true } rest
     | 6 :: rest -> go { style with blink = true } rest
     | 7 :: rest -> go { style with reverse = true } rest
@@ -1076,7 +1082,8 @@ let ansi_apply_sgr style codes =
     | 21 :: rest -> go { style with bold = false } rest
     | 22 :: rest -> go { style with bold = false; dim = false } rest
     | 23 :: rest -> go { style with italic = false } rest
-    | 24 :: rest -> go { style with underline = false } rest
+    | 24 :: rest ->
+        go { style with underline = false; underline_style = 0 } rest
     | 25 :: rest -> go { style with blink = false } rest
     | 27 :: rest -> go { style with reverse = false } rest
     | 28 :: rest -> go { style with hidden = false } rest
@@ -1155,19 +1162,40 @@ let ansi_parse_wide s =
       if j < len && s.[j] = 'm' then begin
         flush_span ();
         let params = String.sub s (i + 2) (j - i - 2) in
-        let params =
-          String.map (fun c -> if c = ':' then ';' else c) params
-        in
-        let codes =
-          if params = "" then [ 0 ]
+        (* SGR params: ';' separates codes, ':' introduces
+           subparams (4:3 curly underline, 38:2::r:g:b
+           colon RGB with empty colorspace id, 38:5:n).
+           Flatten colon groups to the semicolon code list,
+           except 4:n which sets the underline style. *)
+        let groups =
+          if params = "" then [ [ 0 ] ]
           else
             List.map
               (fun part ->
-                if part = "" then 0
-                else Option.value (int_of_string_opt part) ~default:0)
+                List.map
+                  (fun sub ->
+                    if sub = "" then 0
+                    else
+                      Option.value (int_of_string_opt sub)
+                        ~default:0)
+                  (String.split_on_char ':' part))
               (String.split_on_char ';' params)
         in
-        style := ansi_apply_sgr !style codes
+        List.iter
+          (fun group ->
+            match group with
+            | [ 4; n ] ->
+                style :=
+                  {
+                    !style with
+                    underline = n <> 0;
+                    underline_style = n;
+                  }
+            | [ (38 | 48 | 58) as code; 2; _cs; r; g; b ] ->
+                style :=
+                  ansi_apply_sgr !style [ code; 2; r; g; b ]
+            | codes -> style := ansi_apply_sgr !style codes)
+          groups
       end;
       go (min len (j + 1))
     end

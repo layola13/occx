@@ -169,6 +169,33 @@ let request_id_of_json = function
   | Json.String s -> Some (Id_string s)
   | _ -> None
 
+(* rmcp worker: every post-initialize request carries
+   _meta.progressToken = request_id - 1 (initialize is
+   id 0 with no _meta; oracle wire-verified).  Existing
+   _meta fields (call metadata) keep order, progressToken
+   appended last; _meta is the first params field. *)
+let with_progress_meta ~method_ ~id params =
+  if method_ = "initialize" then params
+  else
+    let token =
+      match id with Id_number n -> max 0 (n - 1) | Id_string _ -> 0
+    in
+    match params with
+    | Json.Object fields ->
+        let meta_fields =
+          match List.assoc_opt "_meta" fields with
+          | Some (Json.Object meta) -> meta
+          | _ -> []
+        in
+        let meta_fields =
+          List.filter (fun (k, _) -> k <> "progressToken") meta_fields
+          @ [ ("progressToken", Json.Int token) ]
+        in
+        Json.Object
+          (("_meta", Json.Object meta_fields)
+           :: List.filter (fun (k, _) -> k <> "_meta") fields)
+    | other -> other
+
 let encode_request ~id ~method_ ~params =
   Json.to_string
     (Json.Object

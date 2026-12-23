@@ -689,6 +689,7 @@ let handle_call handler ~turn_id ~call_id ~mode ~root_capabilities_restricted
                               Registry.text =
                                 Json.to_string (response_to_json resp);
                               success = Some true;
+                              content_items = None;
                             }))))
   | _ ->
       Error
@@ -783,7 +784,7 @@ let agent_message_item_to_json item =
         ])
 
 let accepted_output =
-  { Registry.text = "{\"accepted\":true}"; success = Some true }
+  { Registry.text = "{\"accepted\":true}"; success = Some true; content_items = None }
 
 (* emit_turn_item_started then emit_turn_item_completed *)
 let emit_agent_message ~emit_started ~emit_completed item =

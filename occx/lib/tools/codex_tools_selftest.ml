@@ -307,7 +307,7 @@ let () =
       Registry.tool_name = Spec.plain name;
       spec = fn_tool name "d";
       supports_parallel_tool_calls = true;
-      handle = (fun _ -> Ok { Registry.text = "ok"; success = Some true });
+      handle = (fun _ -> Ok { Registry.text = "ok"; success = Some true; content_items = None });
     }
   in
   Registry.register_trusted_with_exposure registry (handler "visible")
@@ -1077,7 +1077,12 @@ let () =
                String.sub request start (String.length request - start)
            | None -> ""
          in
-         (if contains first_line "DELETE" then
+         (if contains first_line "GET " then
+            respond fd 200
+              [ ("content-type", "text/event-stream") ]
+              "data: {\"jsonrpc\":\"2.0\",\"method\":\
+               \"notifications/tools/list_changed\",\"params\":{}}\n\n"
+          else if contains first_line "DELETE" then
             respond fd 405 [] ""
           else if contains body "\"method\":\"initialize\"" then
             respond fd 200
@@ -1150,6 +1155,7 @@ let () =
          }
        in
        let elicitations = ref [] in
+       let stream_notifications = ref [] in
        let assembly =
          Assembly.build
            {
@@ -1187,6 +1193,8 @@ let () =
           Http.connect
             (Http.server_config ~url ()
              |> fun config -> config)
+            ~on_notification:(fun method_ _ ->
+              stream_notifications := method_ :: !stream_notifications)
             ~on_server_request:(fun method_ _ ->
               elicitations := method_ :: !elicitations;
               Mcp_client.Server_request_result
@@ -1206,6 +1214,10 @@ let () =
                    ("http elicitation call: " ^ Http.error_to_string error)
                    false);
             Http.terminate client);
+       Unix.sleepf 0.3;
+       check "http get stream notification"
+         (List.mem "notifications/tools/list_changed"
+            !stream_notifications);
        check "http elicitation dispatched"
          (List.mem "elicitation/create" !elicitations);
        assembly.Assembly.close ();
@@ -1242,6 +1254,54 @@ let () =
           | Some message -> contains message "host injection"
           | None -> false);
        https_assembly.Assembly.close ())
+
+(* ---- pass5 assembly exposure / content items / meta ---- *)
+
+let () =
+  let dir = Filename.temp_file "occx-tools-pass5" "" in
+  Sys.remove dir;
+  Unix.mkdir dir 0o755;
+  let assembly = Assembly.build (Assembly.default_host ~cwd:dir) in
+  let tools = Assembly.tools_json_text assembly in
+  check "multi_agent_v1 namespace exposed"
+    (contains tools "\"name\":\"multi_agent_v1\"");
+  check "spawn_agent exposed" (contains tools "\"name\":\"spawn_agent\"");
+  check "web_search hosted cached exposed"
+    (contains tools
+       "{\"type\":\"web_search\",\"external_web_access\":false}");
+  check "web_search last in tools"
+    (let needle = "\"type\":\"web_search\"" in
+     let rec find i =
+       if i + String.length needle > String.length tools then -1
+       else if String.sub tools i (String.length needle) = needle
+       then i
+       else find (i + 1)
+     in
+     find 0 > String.length tools - 80);
+  assembly.Assembly.close ();
+  let module Rmcp = Codex_tools.Codex_mcp_rmcp in
+  check "progress meta initialize untouched"
+    (Rmcp.with_progress_meta ~method_:"initialize"
+       ~id:(Rmcp.Id_number 0) (Json.Object [])
+     = Json.Object []);
+  check "progress meta token id-1 first field"
+    (Json.to_string
+       (Rmcp.with_progress_meta ~method_:"resources/read"
+          ~id:(Rmcp.Id_number 3)
+          (Json.Object [ ("uri", Json.String "mock://one") ]))
+     = "{\"_meta\":{\"progressToken\":2},\"uri\":\"mock://one\"}");
+  check "progress meta appended after call meta"
+    (Json.to_string
+       (Rmcp.with_progress_meta ~method_:"tools/call"
+          ~id:(Rmcp.Id_number 4)
+          (Json.Object
+             [
+               ( "_meta",
+                 Json.Object [ ("callId", Json.String "call_1") ] );
+               ("name", Json.String "echo");
+             ]))
+     = "{\"_meta\":{\"callId\":\"call_1\",\"progressToken\":3},\
+        \"name\":\"echo\"}")
 
 (* ---- git process effect (fix round 3) ---- *)
 
@@ -1329,6 +1389,410 @@ let () =
     (match Http.parse_url "https://example.com/mcp" with
      | Error (Http.Unsupported_scheme "https") -> true
      | _ -> false)
+
+
+(* ---- pass5 byte precision: blake3/sha/uuid/model-id ---- *)
+let () =
+  let module C = Codex_tools.Codex_crypto_hash_uuid_body in
+  let pattern n = String.init n (fun i -> Char.chr (i mod 251)) in
+  List.iter
+    (fun (n, expected) ->
+      check_eq (Printf.sprintf "blake3 len %d" n) expected
+        (C.blake3_hash_hex (pattern n)))
+    [
+      (0, "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262");
+      (1, "2d3adedff11b61f14c886e35afa036736dcd87a74d27b5c1510225d0f592e213");
+      (63, "e9bc37a594daad83be9470df7f7b3798297c3d834ce80ba85d6e207627b7db7b");
+      (64, "4eed7141ea4a5cd4b788606bd23f46e212af9cacebacdc7d1f4c6dc7f2511b98");
+      (65, "de1e5fa0be70df6d2be8fffd0e99ceaa8eb6e8c93a63f2d8d1c30ecb6b263dee");
+      (1023, "10108970eeda3eb932baac1428c7a2163b0e924c9a9e25b35bba72b28f70bd11");
+      (1024, "42214739f095a406f3fc83deb889744ac00df831c10daa55189b5d121c855af7");
+      (1025, "d00278ae47eb27b34faecf67b4fe263f82d5412916c1ffd97c8cb7fb814b8444");
+      (2048, "e776b6028c7cd22a4d0ba182a8bf62205d2ef576467e838ed6f2529b85fba24a");
+      (2049, "5f4d72f40d7a5f82b15ca2b2e44b1de3c2ef86c426c95c1af0b6879522563030");
+      (3072, "b98cb0ff3623be03326b373de6b9095218513e64f1ee2edd2525c7ad1e5cffd2");
+      (10240, "dccc225642830d32489c56d1e65478fb790324dc9ebbcc0de9aaa64944e6fe7e");
+    ];
+  check_eq "blake3 abc"
+    "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85"
+    (C.blake3_hash_hex "abc");
+  check_eq "blake3 keyed"
+    "6da54495d8152f2bcba87bd7282df70901cdb66b4448ed5f4c7bd2852b8b5532"
+    (C.hex_of_bytes
+       (C.blake3_keyed_hash (String.init 32 Char.chr) "abc"));
+  check_eq "blake3 derive"
+    "fa9780297680f494488c926e7e70908aa2e5bec4092d2b2fbb5e1668512d244c"
+    (C.hex_of_bytes (C.blake3_derive_key "context" "abc"));
+  check_eq "blake3 xof64"
+    "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85\
+     1fb250ae7393f5d02813b65d521a0d492d9ba09cf7ce7f4cffd900f23374bf0b"
+    (C.hex_of_bytes (C.blake3_hash_xof "abc" 64));
+  (* incremental update across chunk boundary equals one-shot *)
+  let h = C.blake3_hasher_new () in
+  C.blake3_hasher_update h (pattern 1000);
+  C.blake3_hasher_update h (String.sub (pattern 2049) 1000 1049);
+  check_eq "blake3 incremental"
+    "5f4d72f40d7a5f82b15ca2b2e44b1de3c2ef86c426c95c1af0b6879522563030"
+    (C.hex_of_bytes (C.blake3_hasher_finalize h));
+  check_eq "sha256 abc"
+    "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    (Codex_tools.Codex_plugin_bundle.sha256_hex "abc");
+  check_eq "sha256 empty"
+    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    (Codex_tools.Codex_plugin_bundle.sha256_hex "");
+  check_eq "sha1 abc" "a9993e364706816aba3e25717850c26c9cd0d89d"
+    (C.hex_of_bytes (Codex_tools.Codex_utils_text_body.sha1_digest "abc"));
+  check_eq "uuid v5 dns python.org" "886313e1-3b8a-5372-9b90-0c9aee199e5d"
+    (C.uuid_to_string
+       (C.uuid_v5 ~namespace:C.uuid_namespace_dns ~name:"python.org"));
+  check_eq "uuid v5 oid example" "5c9ef7cb-8c94-5df0-8168-aaa47e3d5da2"
+    (C.uuid_to_string
+       (C.uuid_v5 ~namespace:C.uuid_namespace_oid ~name:"example"));
+  check_eq "thread-context oid constant"
+    "6ba7b812-9dad-11d1-80b4-00c04fd430c8"
+    Codex_tools.Codex_ansi_ids_diagnostics_attachment_body
+    .uuid_namespace_oid;
+  let v4 = C.uuid_v4_of_random (String.make 16 '\255') in
+  check_eq "uuid v4 bits" "ffffffff-ffff-4fff-bfff-ffffffffffff"
+    (C.uuid_to_string v4);
+  let v7 =
+    C.uuid_v7 ~unix_ms:0x0123456789abL ~rand_a:0xabc
+      ~rand_b:0x123456789abcdef0L
+  in
+  check_eq "uuid v7 layout" "01234567-89ab-7abc-9234-56789abcdef0"
+    (C.uuid_to_string v7);
+  check "uuid v7 timestamp" (C.uuid_v7_timestamp_ms v7 = 0x0123456789abL);
+  check "uuid parse braced"
+    (match C.uuid_parse "{886313e1-3b8a-5372-9b90-0c9aee199e5d}" with
+     | Ok b -> C.uuid_to_string b = "886313e1-3b8a-5372-9b90-0c9aee199e5d"
+     | Error _ -> false);
+  check "uuid parse urn"
+    (match C.uuid_parse "urn:uuid:886313e13b8a53729b900c9aee199e5d" with
+     | Ok _ -> true
+     | Error _ -> false);
+  check "build_id wired"
+    (C.build_id_wired ("52baeae" ^ String.make 33 '0')
+       "x86_64-unknown-linux-gnu"
+     = Some
+         "sha256:b7813e49f4d605c178a1d8ec7d949b88375b57b46f39734ce8c8dec42e4e8d42");
+  check "build_id rejects short"
+    (C.build_id_wired "52baeae" "x" = None);
+  (* model-facing id: pool boundaries + permutation bijection *)
+  check "model id pool 0" (C.model_id_pool 999L = (0L, 999L));
+  check "model id pool 1" (C.model_id_pool 1000L = (1000L, 999999L));
+  check "model id pool 2"
+    (C.model_id_pool 1000000L = (1000000L, 999999999L));
+  let gen = C.model_id_generator_new ~seed:42L ~salt:"environment" in
+  let seen = Hashtbl.create 1024 in
+  let ok = ref true in
+  for _ = 1 to 1000 do
+    let _ordinal, value, wrapped = C.model_id_fetch_next gen in
+    if wrapped || value < 0L || value > 999L || Hashtbl.mem seen value
+    then ok := false;
+    Hashtbl.replace seen value ()
+  done;
+  check "model id first pool bijection" !ok;
+  check_eq "model id padded 0" "000" (C.model_id_padded_digits 0L);
+  check_eq "model id padded 1000" "001000" (C.model_id_padded_digits 1000L);
+  check_eq "model id padded 999999" "999999"
+    (C.model_id_padded_digits 999999L)
+
+
+
+(* ---- pass5 regex error display / ansi / git apply ---- *)
+let () =
+  let module R = Codex_tools.Codex_regex_unicode_syntax_body in
+  let err_of pattern =
+    match R.compile_regex pattern with
+    | Error e -> e
+    | Ok _ -> "<ok>"
+  in
+  let expect_err pattern expected =
+    check_eq ("regex err " ^ pattern) expected (err_of pattern)
+  in
+  expect_err "(?=a"
+    "regex parse error:\n    (?=a\n    ^^^\nerror: look-around, \
+     including look-ahead and look-behind, is not supported";
+  expect_err "(?<=a)b"
+    "regex parse error:\n    (?<=a)b\n    ^^^^\nerror: look-around, \
+     including look-ahead and look-behind, is not supported";
+  expect_err "(a)\\1"
+    "regex parse error:\n    (a)\\1\n       ^^\nerror: \
+     backreferences are not supported";
+  expect_err "\\k<n>"
+    "regex parse error:\n    \\k<n>\n    ^^\nerror: unrecognized \
+     escape sequence";
+  expect_err "a{2,1}"
+    "regex parse error:\n    a{2,1}\n     ^^^^^\nerror: invalid \
+     repetition count range, the start must be <= the end";
+  expect_err "a{,5}"
+    "regex parse error:\n    a{,5}\n      ^\nerror: repetition \
+     quantifier expects a valid decimal";
+  expect_err "a{x}"
+    "regex parse error:\n    a{x}\n      ^\nerror: repetition \
+     quantifier expects a valid decimal";
+  expect_err "a{1,2"
+    "regex parse error:\n    a{1,2\n     ^^^^\nerror: unclosed \
+     counted repetition";
+  expect_err "(?z)a"
+    "regex parse error:\n    (?z)a\n      ^\nerror: unrecognized flag";
+  expect_err "(?i-i)a"
+    "regex parse error:\n    (?i-i)a\n      ^ ^\nerror: duplicate flag";
+  expect_err "(?--i)a"
+    "regex parse error:\n    (?--i)a\n      ^^\nerror: flag negation \
+     operator repeated";
+  expect_err "\\p{Foo}"
+    "regex parse error:\n    \\p{Foo}\n    ^^^^^^^\nerror: Unicode \
+     property not found";
+  expect_err "\\p{gc=Foo}"
+    "regex parse error:\n    \\p{gc=Foo}\n    ^^^^^^^^^^\nerror: \
+     Unicode property value not found";
+  expect_err "[a-"
+    "regex parse error:\n    [a-\n    ^\nerror: unclosed character \
+     class";
+  expect_err "[]"
+    "regex parse error:\n    []\n    ^^\nerror: unclosed character \
+     class";
+  expect_err "[^]"
+    "regex parse error:\n    [^]\n    ^^^\nerror: unclosed character \
+     class";
+  expect_err "(a"
+    "regex parse error:\n    (a\n    ^\nerror: unclosed group";
+  expect_err "x)"
+    "regex parse error:\n    x)\n     ^\nerror: unopened group";
+  expect_err "*a"
+    "regex parse error:\n    *a\n    ^\nerror: repetition operator \
+     missing expression";
+  expect_err "{5}"
+    "regex parse error:\n    {5}\n    ^\nerror: repetition operator \
+     missing expression";
+  expect_err "a\\"
+    "regex parse error:\n    a\\\n     ^\nerror: incomplete escape \
+     sequence, reached end of pattern prematurely";
+  expect_err "\\xZZ"
+    "regex parse error:\n    \\xZZ\n      ^\nerror: invalid \
+     hexadecimal digit";
+  expect_err "\\x{110000}"
+    "regex parse error:\n    \\x{110000}\n       ^^^^^^\nerror: \
+     hexadecimal literal is not a Unicode scalar value";
+  expect_err "\\x{}"
+    "regex parse error:\n    \\x{}\n      ^^\nerror: hexadecimal \
+     literal empty";
+  expect_err "(?P<n>a)(?P<n>b)"
+    "regex parse error:\n    (?P<n>a)(?P<n>b)\n        ^       ^\n\
+     error: duplicate capture group name";
+  expect_err "[z-a]"
+    "regex parse error:\n    [z-a]\n     ^^^\nerror: invalid \
+     character class range, the start must be <= the end";
+  expect_err "(?i"
+    "regex parse error:\n    (?i\n       ^\nerror: expected flag but \
+     got end of regex";
+  expect_err "[\\b]"
+    "regex parse error:\n    [\\b]\n     ^^\nerror: invalid escape \
+     sequence found in character class";
+  expect_err "[a-\\d]"
+    "regex parse error:\n    [a-\\d]\n       ^^\nerror: invalid range \
+     boundary, must be a literal";
+  expect_err "[\\d-a]"
+    "regex parse error:\n    [\\d-a]\n     ^^\nerror: invalid range \
+     boundary, must be a literal";
+  expect_err "(?P<>a)"
+    "regex parse error:\n    (?P<>a)\n        ^\nerror: empty capture \
+     group name";
+  expect_err "(?<1a>a)"
+    "regex parse error:\n    (?<1a>a)\n       ^\nerror: invalid \
+     capture group character";
+  check "regex a** valid"
+    (Result.is_ok (R.compile_regex "a**"));
+  check "regex [[:foo:]] valid"
+    (Result.is_ok (R.compile_regex "[[:foo:]]"));
+  check "regex [a~~b] valid"
+    (Result.is_ok (R.compile_regex "[a~~b]"));
+  check "regex a{100000} valid"
+    (Result.is_ok (R.compile_regex "a{100000}"));
+  (* ansi underline styles + colon colors *)
+  let module U = Codex_tools.Codex_unicode_nucleo_ansi_body in
+  (match U.ansi_parse_wide "\x1b[4:3mcurly\x1b[24m plain" with
+   | [ [ span; _ ] ] ->
+       check "ansi curly underline"
+         (span.U.span_style.U.underline_style = 3
+          && span.U.span_style.U.underline)
+   | _ -> check "ansi curly underline shape" false);
+  (match U.ansi_parse_wide "\x1b[38:2::10:20:30m rgb" with
+   | [ [ span ] ] ->
+       check "ansi colon rgb"
+         (span.U.span_style.U.fg = U.Ansi_rgb (10, 20, 30))
+   | _ -> check "ansi colon rgb shape" false);
+  (match U.ansi_parse_wide "\x1b[58:5:9m u" with
+   | [ [ span ] ] ->
+       check "ansi colon underline color"
+         (span.U.span_style.U.underline_color = U.Ansi_indexed 9)
+   | _ -> check "ansi colon underline color shape" false);
+  (* git apply output families *)
+  let module G = Codex_tools.Codex_git_apply_baseline_body in
+  let applied, skipped, conflicted =
+    G.parse_git_apply_output
+      ~stdout:
+        "Checking patch a.txt...\n\
+         Applied patch a.txt cleanly.\n\
+         Applying patch b.txt with 2 rejects...\n\
+         Skipped patch 'c.txt'.\n\
+         error: cannot apply binary patch to 'd.bin' without full \
+         index line\n\
+         warning: Cannot merge binary files: e.bin (ours vs. theirs)\n"
+      ~stderr:"error: patch failed: f.txt:12\n"
+  in
+  check "git apply applied" (applied = [ "a.txt" ]);
+  check "git apply skipped"
+    (skipped = [ "c.txt"; "d.bin"; "f.txt" ]);
+  check "git apply conflicted" (conflicted = [ "b.txt"; "e.bin" ]);
+  let module D = Codex_tools.Codex_diff_regex_quote_body in
+  check "decode git path unquoted"
+    (D.decode_git_path_wired "plain.txt" = Some "plain.txt");
+  check "decode git path quoted"
+    (D.decode_git_path_wired "\"a\\tb.txt\"" = Some "a\tb.txt");
+  check "decode git path trailing junk"
+    (D.decode_git_path_wired "\"a.txt\"junk" = None);
+  check "decode git path invalid utf8"
+    (D.decode_git_path_wired "\"\\377.txt\"" = None);
+  (* ryu / serde float rendering *)
+  let module F = Codex_tools.Codex_ryu_float_rendering_body in
+  List.iter
+    (fun (value, expected) ->
+      check_eq
+        (Printf.sprintf "serde_json_f64 %g" value)
+        expected (F.serde_json_f64 value))
+    [
+      (0.0, "0.0");
+      (1.0, "1.0");
+      (0.1, "0.1");
+      (1e15, "1000000000000000.0");
+      (1e16, "1e16");
+      (1e-4, "0.0001");
+      (1e-5, "1e-5");
+      (123456789.123456789, "123456789.12345679");
+      (5e-324, "5e-324");
+      (1.7976931348623157e308, "1.7976931348623157e308");
+    ];
+  check_eq "serde_json nan" "null" (F.serde_json_f64 Float.nan);
+  check_eq "rust display 1e16" "10000000000000000"
+    (F.rust_display_f64 1e16);
+  check_eq "rust display 1.0" "1" (F.rust_display_f64 1.0);
+  (* deflate round trip *)
+  let module Z = Codex_tools.Codex_deflate_miniz_body in
+  check "deflate roundtrip empty" (Z.round_trip_ok "");
+  check "deflate roundtrip text"
+    (Z.round_trip_ok (String.make 5000 'a' ^ "hello world"));
+  check "deflate gzip magic"
+    (let gz = Z.gzip_encode_default "abc" in
+     String.length gz > 18 && gz.[0] = '\x1f' && gz.[1] = '\x8b')
+
+
+(* ---- pass5 execpolicy / plugin framing ---- *)
+
+let () =
+  let module E = Codex_tools.Codex_execpolicy_body in
+  let rule pattern decision justification =
+    match
+      E.builtin_prefix_rule E.policy_builder_new ~pattern
+        ~decision:(Some decision) ~matches:None ~not_matches:None
+        ~justification ~canonical_matching:None ~location:None
+    with
+    | Ok builder -> builder
+    | Error e -> failwith (E.rule_error_display e)
+  in
+  let str x = E.Star_string x in
+  let builder =
+    rule [ str "git"; str "status" ] "allow" (Some "read only")
+  in
+  let builder =
+    match
+      E.builtin_prefix_rule builder
+        ~pattern:[ str "git"; E.Star_list [ str "push"; str "pull" ] ]
+        ~decision:(Some "forbidden") ~matches:None ~not_matches:None
+        ~justification:None ~canonical_matching:None ~location:None
+    with
+    | Ok b -> b
+    | Error e -> failwith (E.rule_error_display e)
+  in
+  let policy = E.builder_build builder in
+  let check_cmd ?(resolve=false) cmd =
+    E.exec_policy_check_run ~windows:false policy
+      {
+        E.check_rules = [];
+        check_pretty = false;
+        check_resolve_host_executables = resolve;
+        check_command = cmd;
+      }
+  in
+  check_eq "execpolicy check allow json"
+    "{\"matchedRules\":[{\"prefixRuleMatch\":{\"matchedPrefix\":[\"git\",\"status\"],\"decision\":\"allow\",\"justification\":\"read only\"}}],\"decision\":\"allow\"}\n"
+    (check_cmd [ "git"; "status"; "--short" ]);
+  check_eq "execpolicy check no match json"
+    "{\"matchedRules\":[]}\n" (check_cmd [ "ls" ]);
+  check "execpolicy alts forbidden"
+    (contains (check_cmd [ "git"; "push" ]) "\"decision\":\"forbidden\"");
+  (* host executable resolution *)
+  let builder2 =
+    match
+      E.builtin_host_executable ~windows:false builder ~name:"git"
+        ~paths:[ E.Star_string "/usr/bin/git" ]
+    with
+    | Ok b -> b
+    | Error e -> failwith (E.rule_error_display e)
+  in
+  let policy2 = E.builder_build builder2 in
+  let resolved =
+    E.exec_policy_check_run ~windows:false policy2
+      {
+        E.check_rules = [];
+        check_pretty = false;
+        check_resolve_host_executables = true;
+        check_command = [ "/usr/bin/git"; "status" ];
+      }
+  in
+  check "execpolicy resolvedProgram"
+    (contains resolved "\"resolvedProgram\":\"/usr/bin/git\"");
+  let gated =
+    E.exec_policy_check_run ~windows:false policy2
+      {
+        E.check_rules = [];
+        check_pretty = false;
+        check_resolve_host_executables = true;
+        check_command = [ "/tmp/git"; "status" ];
+      }
+  in
+  check_eq "execpolicy host path gated" "{\"matchedRules\":[]}\n" gated;
+  check "execpolicy bad decision rejected"
+    (match
+       E.builtin_prefix_rule E.policy_builder_new
+         ~pattern:[ str "git" ] ~decision:(Some "bogus") ~matches:None
+         ~not_matches:None ~justification:None
+         ~canonical_matching:None ~location:None
+     with
+     | Error _ -> true
+     | Ok _ -> false);
+  (* plugin framing codec *)
+  let module P = Codex_tools.Codex_context_plugin_body in
+  check "plugin frame encode le header"
+    (P.plugin_frame_encode "hi" = Ok "\x02\x00\x00\x00hi");
+  check "plugin frame decode roundtrip rest"
+    (P.plugin_frame_decode "\x02\x00\x00\x00hiXYZ"
+     = P.Frame ("hi", "XYZ"));
+  check "plugin frame incomplete"
+    (P.plugin_frame_decode "\x05\x00\x00\x00hi"
+     = P.Frame_incomplete);
+  check "plugin frame too big"
+    (match
+       P.plugin_frame_decode "\xff\xff\xff\x7f"
+     with
+     | P.Frame_too_big _ -> true
+     | _ -> false);
+  check "plugin frame encode too big"
+    (match P.plugin_frame_encode (String.make (1024 * 1024 + 1) 'x') with
+     | Error _ -> true
+     | Ok _ -> false)
+
 
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"

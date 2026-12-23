@@ -160,44 +160,39 @@ let tokenize ~level data =
     done
   end
   else begin
+    (* Lazy evaluation: a match at i is deferred (literal
+       emitted) when i+1 offers a strictly longer match.
+       Invariant: matcher contains exactly positions < i
+       at loop head (plus i itself while probing i+1).
+       Pass5: previous pending-match loop dropped the
+       first literal before a match (invalid distance). *)
     let i = ref 0 in
-    let pending_len = ref 0 in
-    let pending_dist = ref 0 in
     while !i < n do
       let len, dist = matcher_longest matcher !i in
-      if !pending_len >= min_match && len <= !pending_len then begin
-        (* Previous match wins: emit it, insert covered
-           positions except the one already inserted. *)
-        emit
-          (Match { length = !pending_len; distance = !pending_dist });
-        for k = 1 to !pending_len - 1 do
-          matcher_insert matcher (!i - 1 + k)
-        done;
-        i := !i - 1 + !pending_len;
-        pending_len := 0;
-        pending_dist := 0
+      if len >= min_match then begin
+        matcher_insert matcher !i;
+        let len2, _ =
+          if !i + 1 < n then matcher_longest matcher (!i + 1)
+          else (0, 0)
+        in
+        if len2 > len then begin
+          emit (Literal (Char.code data.[!i]));
+          incr i
+        end
+        else begin
+          emit (Match { length = len; distance = dist });
+          for k = 1 to len - 1 do
+            matcher_insert matcher (!i + k)
+          done;
+          i := !i + len
+        end
       end
       else begin
-        if !pending_len >= min_match then
-          emit (Literal (Char.code data.[!i - 1]));
+        emit (Literal (Char.code data.[!i]));
         matcher_insert matcher !i;
-        pending_len := len;
-        pending_dist := dist;
         incr i
       end
-    done;
-    if !pending_len >= min_match then
-      emit (Match { length = !pending_len; distance = !pending_dist })
-    else if n > 0 && !i = n then
-      (* Last position was inserted but not emitted when
-         its match was too short and no pending existed
-         before it; the loop emits it as a literal on the
-         next iteration, which never runs at EOF. Track
-         by re-emitting only when the final byte is not
-         covered: pending_len < min_match at EOF means
-         the final byte still needs a literal unless the
-         input ended exactly on a match boundary. *)
-      ()
+    done
   end;
   List.rev !tokens
 

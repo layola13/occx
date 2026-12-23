@@ -1480,6 +1480,7 @@ let handle_call handler ~approval_policy ~select_environment ~call_id ~turn_id
                     {
                       Registry.text = Json.to_string (response_to_json response);
                       success = Some true;
+                      content_items = None;
                     })))
   | _ -> Error (Registry.Respond_to_model unsupported_payload_message)
 
