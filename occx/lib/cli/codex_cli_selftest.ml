@@ -524,5 +524,78 @@ let () =
        (Cli_logic.Exit_child_status { code = None; signal = Some 9 })
      = 137);
 
+  (* Round 6: feedback archive + plugin bundle CLI semantics.
+     Cases transcribed from upstream tests/wording; not run under
+     the no-debug hard rule, compile-checked only. *)
+  check "no feedback subcommand"
+    (not Feedback_bundle.feedback_cli_subcommand_exists);
+  check "feedback save guard order"
+    (Feedback_bundle.feedback_save_guard ~is_absolute:false ~exists:true
+       ~has_parent:false
+     = Error "feedback save path must be absolute");
+  check "archive basename traversal"
+    (Feedback_bundle.feedback_archive_basename "../.." = "attachment");
+  check "archive entry numbering"
+    (Feedback_bundle.feedback_archive_entry_name ~index:3
+       ~filename:"a/b\\c.log"
+     = "attachments/0003/c.log");
+  check "optional append at cap omitted"
+    (Feedback_bundle.feedback_append_decision
+       ~role:Feedback_bundle.Role_images ~index:128
+       ~limits:Feedback_bundle.feedback_archive_default_limits
+       ~remaining:100 ~buffer_len:1 ~manifest_len_with_entry:2
+     = Feedback_bundle.Append_omitted_optional);
+  check "diagnostics raw proxy value"
+    (Feedback_bundle.feedback_diagnostics_text
+       [ ("HTTPS_PROXY", "https://user:password@proxy.example:443") ]
+     = Some
+         "Connectivity diagnostics\n\n- Proxy environment variables are \
+          set and may affect connectivity.\n  - HTTPS_PROXY = \
+          https://user:password@proxy.example:443");
+  check "rollout custom rename"
+    (Feedback_bundle.rollout_append_decision ~filename:"x/y.jsonl"
+       ~content_type:(Some "application/jsonl") ~buffer_len:1
+       ~max_bytes:10 ~existing:[]
+     = Feedback_bundle.Rollout_append_as "custom-rollout-0.jsonl");
+  check "plugin selection mismatch"
+    (match
+       Feedback_bundle.parse_plugin_selection ~plugin:"sample@debug"
+         ~marketplace_name:(Some "other")
+     with
+     | Error msg -> contains msg "belongs to marketplace `debug`"
+     | Ok _ -> false);
+  check "plugin selection requires marketplace"
+    (Feedback_bundle.parse_plugin_selection ~plugin:"sample"
+       ~marketplace_name:None
+     = Error
+         "plugin requires --marketplace unless passed as \
+          <plugin>@<marketplace>");
+  check "bundle url http rejected in release"
+    (not
+       (Feedback_bundle.bundle_download_url_allowed ~scheme:"http"
+          ~host:(Feedback_bundle.Host_domain "localhost")
+          ~allow_loopback_http:false));
+  check "detached signature uppercase sha rejected"
+    (match
+       Feedback_bundle.detached_signature_guard
+         ~algorithm:"RSA_PKCS1_SHA256"
+         ~sha256:(String.make 64 'A') ~signature_b64_len:10
+         ~signature_decoded_len:5 ~key_id:"k"
+     with
+     | Error Feedback_bundle.Malformed_metadata -> true
+     | _ -> false);
+  check "tar escape rejected"
+    (match
+       Feedback_bundle.checked_tar_output_path ~destination:"/tmp/x"
+         ~entry_display:"../evil" ~windows:false
+         [ Feedback_bundle.Tar_parent_dir; Feedback_bundle.Tar_normal "evil" ]
+     with
+     | Error msg -> contains msg "escapes extraction root"
+     | Ok _ -> false);
+  check "subcommand inventory count"
+    (Feedback_bundle.subcommand_count = 29);
+  check "plugin runtime exit anyhow"
+    (Feedback_bundle.plugin_runtime_error_exit = 1);
+
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1

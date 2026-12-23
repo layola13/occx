@@ -626,3 +626,125 @@ env args inherited into subcommands are not re-read); live
 backends/other-track bodies as before; Windows/macOS arms not
 executable on Linux x64.  Nothing was run live (hard rule to
 2026-12-24 07:36 CST).
+
+## Round-6 feedback archive + plugin bundle + subcommand tail (2026-12-23, no-network/no-debug)
+
+Minimum compile sanity only (dune build -j 2
+occx/lib/cli/codex_cli_parse.cma and codex_cli_selftest.exe);
+selftest cases added but not run (hard rule), no network,
+login/dialogue or oracle differential work.  New module
+codex_cli_feedback_bundle.ml (wired into dune + codex_cli_parse
+as Feedback_bundle), STUB markers still 0.
+
+- [x] Feedback command surface (cli/src/main.rs,
+  app-server-protocol common.rs, feedback_processor.rs,
+  tui/src/app/feedback_upload.rs): NO `codex feedback`
+  subcommand upstream (clap unknown-subcommand, exit 2); entry
+  points feedback/upload + feedback/save RPCs, TUI LocalZip
+  destination ($CODEX_HOME/feedback/codex-diagnostics-<ts>-
+  <suffix>.zip, staging dir/client-log tail 1 MiB, omitted-logs
+  note, method-unsupported wording), doctor --json --feedback
+  subprocess.  Save has no feedback_enabled gate; upload does;
+  savePath absolute/conversion guards, semaphore cap 3 +
+  overloaded wording, response field shapes.
+- [x] Feedback archive packaging (feedback/src/archive.rs,
+  lib.rs save_feedback, archive_tests.rs): Limits default
+  200 MiB uncompressed / 128 attachments, BudgetWriter
+  check-before-write FileTooLarge, guard order/wording
+  (absolute/exists/parent), entry order report.json ->
+  attachments/%04d/<sanitised basename> -> manifest.json,
+  deflated+large_file, manifest JSON shape incl. imageOmissions
+  note, Role append decision (optional-at-cap silent omit,
+  required count error, path read/missing contexts, manifest-
+  priced optional fit check), images-omitted substitution +
+  warn, atomic NamedTempFile-in-parent + fsync +
+  persist_noclobber (failure publishes nothing), save vs upload
+  attachment ordering, event size gate, title/level/fingerprint,
+  upload_tags reserved/vacant merge + reason preview, ring
+  buffer tail semantics, logger/metadata layer filter tables,
+  attachment read rules (regular/size/growth, filename/content-
+  type, raw .zst fallback, custom .zst preservation).
+- [x] Rollout upload archive (feedback/src/rollout_archive.rs):
+  rollouts.tar.gz, tar gnu/0600/mtime 0, invalid/duplicate name
+  rules + custom-rollout-<n>.jsonl rename for trusted rollouts,
+  oversize skip, envelope framing bytes+ilog10 formula,
+  FileTooLarge retry-without-optional, individual fallback.
+- [x] Redaction rules (feedback_diagnostics.rs, daemon_logs.rs,
+  guardian.rs, feedback_doctor_report.rs, doctor output):
+  proxy-env diagnostics reported RAW verbatim (no redaction,
+  table order, attachment text format); daemon updater log
+  tails (2x256 KiB, legacy fallback break, symlink/nonregular
+  reject, warn wording); guardian auto-review-failures.jsonl;
+  doctor report subprocess contract (argv, 35 s, stdin null,
+  kill_on_drop, first-'{' JSON slice, pretty fallback, tag
+  counts/truncate-256, failure-skip warns, --feedback 1 s DB
+  scan budget); editor/pager env -> "set" in JSON; transport
+  error re-rendered without URL; doctor detail redaction reused
+  from Codex_doctor.redact_detail; Sentry DSN still not
+  transcribed (credential-shaped).
+- [x] Plugin bundle materialization CLI entry (cli/src/main.rs
+  plugin dispatch, cli/src/plugin_cmd.rs): reject-remote gate,
+  config-override prepend order, add/list/marketplace/remove
+  routing + after_help, parse_plugin_selection table, PluginId
+  parse/new + validate_plugin_segment/version_segment wording,
+  run_plugin_add remote arm (PreferFreshCache -> ForceRefetch
+  -> resolve -> install_remote_plugin, attempt-id/effective-
+  change None) wrapped in with_archive_verification_telemetry
+  (two event names, provider args, dispatch filter, 2 s
+  shutdown, bare run without provider).
+- [x] Bundle validation/download (plugin-materialization
+  remote_bundle.rs, error_subtype.rs): guard order, limits
+  (60 s, 100 MiB download, 8 KiB error body + truncation
+  suffixes, 512 MiB extracted, 1024-byte remote id), https-only
+  scheme + debug loopback-http env hatch, final-URL check
+  before status, host-only errors (unknown-host, without_url),
+  full error Display taxonomy, download_failure_reason and
+  sub_error_type classification (http status table, context
+  slug).
+- [x] Archive verification (plugin-archive-verification):
+  signing metadata serde shape (null absent / object present /
+  else malformed-deferred, skip_serializing, Debug omission),
+  bundle size/release-id/download-error deserialisation rules,
+  RSA_PKCS1_SHA256 + lowercase-hex sha256 + signature/key-id
+  bounds, verify order (digest before key fetch), 12-failure
+  Display/slug taxonomy, telemetry events/tags, install
+  telemetry fields.
+- [x] Bundle pack/unpack/stage (plugin_bundle_archive.rs,
+  remote_bundle.rs stage/install/checkout): pack guards +
+  sorted tree + size-limited buffer, unpack component-checked
+  paths (Windows colon rule, empty/escape/link/unsupported
+  wording, extracted-size accounting), npm 250 MiB variant,
+  .plugin-install- staging, standard-root requirement,
+  global-only manifest/app overwrites (Agent Plugin manifest
+  untouched, pretty JSON + newline), workspace-hooks condition
+  (workspace-directory), replacement backup cleanup rule,
+  checkout-to-path guards/prefix/rename + name mismatch.
+- [x] Remaining subcommand long tail (cli/src/main.rs): full
+  29-subcommand inventory with hidden flags (tcp-tunnel,
+  git-credential, execpolicy, responses-api-proxy), exec=e
+  alias, app cfg(macos|windows) only -- correctly absent from
+  the Linux spec (unknown subcommand, exit 2 there), debug
+  sub-inventory, root MultitoolCli usage/about, completion
+  bash default, update long about.  Exit codes: plugin clap 2 /
+  anyhow 1 / success 0; feedback has no CLI exit code (RPC
+  errors; doctor subprocess status ignored).
+
+Reuse this pass: ococ lib/cli.ml, lib/json.ml, lib/blob_store.ml
+and sqrequest/ checked -- opencode/Bun shapes, no codex feedback
+or plugin wording, nothing carried verbatim per lion criterion.
+In-library reuse: Codex_cli_effects size budgets,
+Codex_doctor.redact_detail, Codex_cli_logic exit classes.
+New-write share: 100% of the new module.
+
+Remaining long tail: live codecs/transports themselves (ZIP/
+tar/gzip, HTTP download + signing-key fetch, RSA verify, Sentry
+upload, OTEL provider, filesystem staging/replace, doctor
+subprocess spawn) enter as classified inputs for the integrator/
+owning tracks; feedback_processor/feedback_rollout_* bodies
+(appserver track), TUI consent rendering (tui track), plugin
+store/manager/reconcile bodies (core-plugins owner), guardian
+record caps (state track), ROLLOUT_IMAGES_FILENAME value
+(rollout crate, protocol track), mime_guess full table reduced
+to feedback extensions + octet-stream fallback; Windows/macOS
+arms transcribed, not executable on Linux x64.  Nothing was run
+live (hard rule to 2026-12-24 07:36 CST).

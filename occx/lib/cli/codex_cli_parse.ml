@@ -14,6 +14,7 @@ module Arg0 = Codex_arg0
 module Exec_logic = Codex_exec_logic
 module Doctor = Codex_doctor
 module Cli_logic = Codex_cli_logic
+module Feedback_bundle = Codex_cli_feedback_bundle
 
 type outcome = Codex_clap.outcome =
   | Parsed of Codex_clap.matches
