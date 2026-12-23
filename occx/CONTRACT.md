@@ -115,3 +115,18 @@ CLI entry, config, provider one streaming round, one read-only
 tool, session persistence, TUI minimal loop, end to end.
 Track order for first-pass integration: cli, config, protocol,
 provider, tools, sandbox, tui, appserver.
+
+## 9. Stage-1 known deviations (user decision 2026-12-23, revisitable)
+
+- Sandbox execution layer deferred: exec_command runs directly,
+  no bwrap/seccomp containment, regardless of sandbox_mode.
+  Transcribed sandbox modules stay in tree for the later layer.
+- Permission gate is a hybrid: opencode popup interaction
+  (ococ lib/permission.ml Allow/Deny/Ask ruleset, last-match,
+  wildcard patterns, Once/Always/Reject) with codex approval
+  overlay wording and keybindings (y/a/p/d/esc/n). Mapping:
+  AskForApproval + execpolicy prefix_rule evaluation become a
+  permission ruleset; Once = approve, Always =
+  approve-for-session and amend prefix_rule (session policy;
+  rules-file persistence STUB), Reject = deny. Non-interactive
+  Ask rejects with the opencode feedback wording.

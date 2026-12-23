@@ -12,9 +12,9 @@ import http.server
 import json
 import sys
 
-sse_path, capture_path = sys.argv[1], sys.argv[2]
-with open(sse_path, "rb") as f:
-    SSE = f.read()
+sse_paths, capture_path = sys.argv[1].split(","), sys.argv[2]
+SSES = [open(p, "rb").read() for p in sse_paths]
+count = [0]
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -28,13 +28,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 "content_type": self.headers.get("Content-Type"),
                 "body": json.loads(body or b"{}"),
             }).encode() + b"\n")
+        sse = SSES[min(count[0], len(SSES) - 1)]
+        count[0] += 1
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
-        self.send_header("Content-Length", str(len(SSE)))
+        self.send_header("Content-Length", str(len(sse)))
         self.end_headers()
         # drip in small chunks so the client really streams
-        for i in range(0, len(SSE), 97):
-            self.wfile.write(SSE[i:i + 97])
+        for i in range(0, len(sse), 97):
+            self.wfile.write(sse[i:i + 97])
             self.wfile.flush()
 
     def log_message(self, *args):

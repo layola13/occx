@@ -137,18 +137,56 @@ let run_exec (m : Clap.matches) =
       let input =
         [ Codex_turn.Resp.user_message prompt ]
       in
+      let cwd =
+        match Clap.get_one m "cwd" with
+        | Some dir -> dir
+        | None -> Sys.getcwd ()
+      in
+      let item_counter = ref 0 in
+      let registry =
+        Codex_tools_runtime.create_registry
+          {
+            Codex_tools_runtime.cwd;
+            config = result.Loader.config;
+            manager =
+              Codex_tools_runtime.Exec.create_manager ();
+            permission = Codex_permission.create_session ();
+            on_command =
+              (fun command aggregated_output exit_code ->
+                incr item_counter;
+                let item : Events.thread_item =
+                  {
+                    id = Printf.sprintf "item_%d" !item_counter;
+                    details =
+                      Events.Command_execution
+                        {
+                          command;
+                          aggregated_output;
+                          exit_code;
+                          status =
+                            (if exit_code = Some 0 then Events.Completed
+                             else Events.Failed);
+                        };
+                  }
+                in
+                emit (Events.Item_completed { item }));
+          }
+      in
       match
-        Codex_turn.run_turn ~target ~thread_id ~input ~tools:None
-          ~run_tool:None ~on_text_delta:(fun _ -> ())
+        Codex_turn.run_turn ~target ~thread_id ~input
+          ~tools:(Codex_tools_runtime.tools_json registry)
+          ~run_tool:(Some (Codex_tools_runtime.dispatch registry))
+          ~on_text_delta:(fun _ -> ())
           ~on_tool_call:(fun _ -> ())
       with
       | Error err ->
           emit (Events.Turn_failed { error = { Events.message = err } });
           fatal err
       | Ok turn ->
+          incr item_counter;
           let item : Events.thread_item =
             {
-              id = "item_0";
+              id = Printf.sprintf "item_%d" !item_counter;
               details =
                 Events.Agent_message
                   { text = turn.Codex_turn.text; phase = None };

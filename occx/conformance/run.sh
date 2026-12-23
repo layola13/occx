@@ -132,6 +132,82 @@ PYEOF
   else
     echo "FAIL - exec plain exit"; cat "$tmp/out" "$tmp/err"; fail=1
   fi
+
+  # vertical slice step 3: one read-only tool end to end.  Mock
+  # round 1 asks exec_command to cat a file and try a write.
+  # Stage-1 decision: sandbox execution deferred, command runs
+  # directly behind the hybrid permission gate (on-request allows
+  # ordinary commands); round 2 completes after
+  # function_call_output.  The write succeeding is the registered
+  # known deviation, asserted here so it cannot pass silently.
+  kill $mock_pid 2>/dev/null || true
+  printf 'hello from greeting\n' > "$tmp/work/greeting.txt"
+  rm -f "$tmp/capture2.jsonl" "$tmp/port2"
+  python3 occx/conformance/mock_responses.py \
+    "$FIX/sse/responses-tool-call.sse,$FIX/sse/responses-tool-done.sse" \
+    "$tmp/capture2.jsonl" > "$tmp/port2" &
+  mock_pid=$!
+  for i in 1 2 3 4 5 6 7 8 9 10; do [ -s "$tmp/port2" ] && break; sleep 0.3; done
+  port=$(cat "$tmp/port2")
+  cat > "$tmp/home/config.toml" <<EOF2
+model = "gpt-mock"
+model_provider = "mock"
+sandbox_mode = "read-only"
+approval_policy = "on-request"
+[model_providers.mock]
+name = "Mock"
+base_url = "http://127.0.0.1:$port/v1"
+env_key = "OCCX_MOCK_KEY"
+wire_api = "responses"
+EOF2
+  if CODEX_HOME="$tmp/home" OCCX_MOCK_KEY=test-key OCCX_SQREQUEST_PATH="$SQREQ" \
+      "$BIN" exec --json -C "$tmp/work" "read greeting" >"$tmp/out" 2>"$tmp/err"; then
+    grep -q '"type":"command_execution"' "$tmp/out" \
+      && grep -q 'hello from greeting' "$tmp/out" \
+      && grep -q '"text":"Tool round complete"' "$tmp/out" \
+      && [ -e "$tmp/work/should_not_exist.txt" ] \
+      && echo "ok - exec tool round (direct run, stage-1 deviation)" \
+      || { echo "FAIL - exec tool round"; cat "$tmp/out" "$tmp/err"; ls "$tmp/work"; fail=1; }
+  else
+    echo "FAIL - exec tool round exit"; cat "$tmp/out" "$tmp/err"; fail=1
+  fi
+  python3 - "$tmp/capture2.jsonl" <<'PYEOF' && echo "ok - tool output header + tools array" || { echo "FAIL - tool capture"; cat "$tmp/capture2.jsonl"; fail=1; }
+import json, sys
+caps = [json.loads(l) for l in open(sys.argv[1])]
+assert len(caps) == 2, caps
+tools = caps[0]["body"]["tools"]
+assert any(t.get("name") == "exec_command" for t in tools), tools
+items = caps[1]["body"]["input"]
+outs = [i for i in items if i.get("type") == "function_call_output"]
+assert len(outs) == 1 and outs[0]["call_id"] == "call_mock_1", items
+out = outs[0]["output"]
+for needle in ["Chunk ID: ", "Wall time: ", "Process exited with code 0",
+               "Original token count: ", "Output:", "hello from greeting"]:
+    assert needle in out, (needle, out)
+PYEOF
+
+  # permission popup under a real pty: approval_policy=untrusted
+  # asks, overlay wording/keys are codex, interaction opencode
+  kill $mock_pid 2>/dev/null || true
+  rm -f "$tmp/capture3.jsonl" "$tmp/port3" "$tmp/work/should_not_exist.txt"
+  python3 occx/conformance/mock_responses.py \
+    "$FIX/sse/responses-tool-call.sse,$FIX/sse/responses-tool-done.sse" \
+    "$tmp/capture3.jsonl" > "$tmp/port3" &
+  mock_pid=$!
+  for i in 1 2 3 4 5 6 7 8 9 10; do [ -s "$tmp/port3" ] && break; sleep 0.3; done
+  port=$(cat "$tmp/port3")
+  cat > "$tmp/home/config.toml" <<EOF2
+model = "gpt-mock"
+model_provider = "mock"
+approval_policy = "untrusted"
+[model_providers.mock]
+name = "Mock"
+base_url = "http://127.0.0.1:$port/v1"
+env_key = "OCCX_MOCK_KEY"
+wire_api = "responses"
+EOF2
+  python3 occx/conformance/pty_approval.py "$BIN" "$tmp/home" "$tmp/work" "$SQREQ" \
+    || fail=1
   kill $mock_pid 2>/dev/null || true
 else
   echo "skip - mock SSE round (no sqrequest binary found)"

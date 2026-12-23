@@ -749,7 +749,7 @@ let check_exited session =
       | _, Unix.WSTOPPED _ -> None
       | exception Unix.Unix_error (Unix.ECHILD, _, _) -> session.exited)
 
-let run_exec_command manager ~cwd ~allow_login_shell args =
+let run_exec_command_with_prefix manager ~cwd ~allow_login_shell ~prefix args =
   let use_login_shell =
     match args.login with
     | Some true when not allow_login_shell -> Error Login_shell_disabled
@@ -771,17 +771,22 @@ let run_exec_command manager ~cwd ~allow_login_shell args =
       try
         let stdin_read, stdin_write = Unix.pipe () in
         let stdout_read, stdout_write = Unix.pipe () in
+        Unix.set_close_on_exec stdin_write;
+        Unix.set_close_on_exec stdout_read;
         Unix.set_nonblock stdout_read;
         let argv =
-          if use_login_shell then [| shell; "-lc"; args.cmd |]
-          else [| shell; "-c"; args.cmd |]
+          Array.of_list
+            (prefix
+            @ (if use_login_shell then [ shell; "-lc"; args.cmd ]
+               else [ shell; "-c"; args.cmd ]))
         in
+        let prog = match prefix with p :: _ -> p | [] -> shell in
         let saved_cwd = Sys.getcwd () in
         let pid =
           try
             Sys.chdir workdir;
             let pid =
-              Unix.create_process_env shell argv (Unix.environment ())
+              Unix.create_process_env prog argv (Unix.environment ())
                 stdin_read stdout_write stdout_write
             in
             Sys.chdir saved_cwd;
@@ -843,6 +848,10 @@ let run_exec_command manager ~cwd ~allow_login_shell args =
       | Unix.Unix_error (err, fn, _) ->
           Error (Create_process (fn ^ ": " ^ Unix.error_message err))
       | Sys_error msg -> Error (Create_process msg))
+
+let run_exec_command manager ~cwd ~allow_login_shell args =
+  run_exec_command_with_prefix manager ~cwd ~allow_login_shell ~prefix:[]
+    args
 
 let run_write_stdin manager args =
   match Hashtbl.find_opt manager.sessions args.session_id with
