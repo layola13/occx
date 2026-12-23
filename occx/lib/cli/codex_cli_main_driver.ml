@@ -354,18 +354,7 @@ let main_sequence_of ~dispatch ~tui_result =
 (* Reverse of Dispatch.subcommand_name over a clap command_path:
    ["codex"] is interactive (None), ["codex"; name; ...] resolves
    the top-level subcommand; nested names stay in the matches. *)
-let subcommand_of_name name =
-  let all =
-    [
-      D.Agents; D.Tcp_tunnel; D.Exec; D.Review; D.Mcp; D.Plugin;
-      D.App_server; D.Remote_control; D.App; D.Resume; D.Archive;
-      D.Queue; D.Delete; D.Migrate_rollouts; D.Migrate_nfs_db;
-      D.Unarchive; D.Fork; D.Git_credential; D.Login; D.Logout;
-      D.Completion; D.Update; D.Doctor; D.Sandbox; D.Debug;
-      D.Execpolicy; D.Responses_api_proxy; D.Exec_server; D.Features;
-    ]
-  in
-  List.find_opt (fun s -> D.subcommand_name s = name) all
+let subcommand_of_name = D.subcommand_of_name
 
 let subcommand_of_path = function
   | [ "codex"; name ] | "codex" :: name :: _ -> subcommand_of_name name
@@ -418,10 +407,18 @@ let root_guards effects (m : Clap.matches) subcommand =
   in
   let* () =
     let root_worktree = Clap.get_flag m "worktree" in
+    let exec_kind =
+      match m.Clap.command_path with
+      | [ "codex"; "exec"; "resume" ] -> D.Exec_resume
+      | [ "codex"; "exec"; "review" ] -> D.Exec_review
+      | [ "codex"; "exec"; "fork" ] -> D.Exec_fork
+      | _ -> D.Exec_plain
+    in
     match
       D.reject_unsupported_worktree ~root_worktree
-        ~subcommand_worktree:false ~subcommand ~fork_session_id:false
-        ~fork_last:false ~exec_kind:D.Exec_plain
+        ~subcommand_worktree:false ~subcommand
+        ~fork_session_id:(Clap.get_positional m "session_id" <> None)
+        ~fork_last:(Clap.get_flag m "last") ~exec_kind
     with
     | Ok () -> Ok ()
     | Error msg -> Error (anyhow msg)
@@ -461,18 +458,45 @@ let root_guards effects (m : Clap.matches) subcommand =
   let* () =
     match
       D.reject_root_strict_config ~strict_config:root_strict
-        ~app_server_sub:D.As_none ~remote_control_name:"remote-control"
+        ~app_server_sub:
+          (Codex_cli_subcommand_driver.app_server_sub_of_path
+             m.Clap.command_path)
+        ~remote_control_name:
+          (Codex_cli_subcommand_driver.remote_control_name_of_path
+             m.Clap.command_path)
         subcommand
     with
     | Ok () -> Ok ()
     | Error msg -> Error (anyhow msg)
   in
   let has_profile = Clap.get_one m "config_profile_v2" <> None in
-  match subcommand with
+  let* () =
+    match subcommand with
+    | None -> Ok ()
+    | Some sub -> (
+        match
+          D.profile_v2_guard ~has_profile
+            ~debug_prompt_input:
+              (m.Clap.command_path = [ "codex"; "debug"; "prompt-input" ])
+            sub
+        with
+        | Ok () -> Ok ()
+        | Error msg -> Error (anyhow msg))
+  in
+  (* Per-arm remote rejection (reject_remote_mode_for_subcommand
+     call sites): interactive surfaces accept root --remote,
+     every other arm bails with its display name. *)
+  match
+    Codex_cli_subcommand_driver.remote_reject_name m.Clap.command_path
+      subcommand
+  with
   | None -> Ok ()
-  | Some sub -> (
+  | Some name -> (
       match
-        D.profile_v2_guard ~has_profile ~debug_prompt_input:false sub
+        D.reject_remote_mode ~remote:(Clap.get_one m "remote")
+          ~remote_auth_token_env:
+            (Clap.get_one m "remote_auth_token_env" <> None)
+          ~subcommand:name
       with
       | Ok () -> Ok ()
       | Error msg -> Error (anyhow msg))
@@ -691,9 +715,14 @@ type arm_wiring = Arm_cli_owned | Arm_integrator_effect of string
 
 let arm_wiring = function
   | D.Completion | D.Login | D.Logout | D.Features | D.Execpolicy
-  | D.Update ->
+  | D.Update | D.Mcp | D.Plugin | D.Archive | D.Unarchive | D.Delete
+  | D.Queue | D.Remote_control | D.App_server | D.Debug | D.Doctor
+  | D.Responses_api_proxy | D.Agents | D.Resume | D.Fork | D.App ->
       (* sequencing/wording/streams cli-owned via
-         Codex_cli_subcommand_driver; state via its effects *)
+         Codex_cli_subcommand_driver (round 2: mcp/plugin/session/
+         remote-control/app-server guards/debug/doctor arms);
+         state via its effects, Not_cli_owned falls through to
+         the integrator executor *)
       Arm_cli_owned
   | sub -> Arm_integrator_effect (executor_owner sub)
 

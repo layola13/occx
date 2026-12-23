@@ -2125,6 +2125,11 @@ let parse root argv =
       go 0 rest
     in
     loop argv false;
+    (* Args supplied at this level only (ancestors do not count):
+       clap arg_required_else_help shows short help for a bare
+       required-subcommand group, but the requires-a-subcommand
+       error once any local arg was given. *)
+    let local_arg_count = List.length !occurrences + List.length !positionals in
     (* merge subcommand result *)
     let occurrences, positional_values, final_path =
       match !sub_result with
@@ -2380,11 +2385,28 @@ let parse root argv =
                     (error_footer cmd))))
         cmd.arg_groups;
       if cmd.subcommand_required && cmd.subcommands <> [] then
-        raise_err
-          (Error
-             (Printf.sprintf
-                "error: '%s' requires a subcommand but one was not provided%s"
-                cmd.bin_path (error_footer cmd))));
+        (* clap derive required subcommand: bare group prints short
+           help to stderr, exit 2 (arg_required_else_help); with
+           local args it is the requires-a-subcommand error naming
+           the subcommands (help included, hidden excluded). *)
+        if local_arg_count = 0 then
+          raise_err
+            (Error
+               (render_help
+                  ~globals:(List.filter (fun a -> a.global_) available)
+                  cmd))
+        else
+          raise_err
+            (Error
+               (Printf.sprintf
+                  "error: '%s' requires a subcommand but one was not \
+                   provided\n  [subcommands: %s]%s"
+                  cmd.bin_path
+                  (String.concat ", "
+                     (List.map (fun c -> c.name)
+                        (List.filter (fun c -> not c.hidden) cmd.subcommands)
+                     @ [ "help" ]))
+                  (error_footer cmd))));
     {
       command_path = final_path;
       occurrences;

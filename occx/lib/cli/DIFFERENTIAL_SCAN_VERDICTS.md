@@ -557,3 +557,81 @@ New findings registered this round (8):
 Blocked-live unchanged (54): no blocked entry became
 executable this round; driver effects for auth/feature/
 execpolicy state remain other-track wiring, not blocked-live.
+
+## Fix round 2 (2026-12-24, T3 cli) + pass-3 acceptance
+
+Baseline: pass-2 record cli true differences 147.  This round
+worked the effects-injection interface and exec startup order
+clusters.  Binary probes re-run against oracle
+0.164.0-alpha.9 (isolated CODEX_HOME under
+~/workspace/occx-scan-home/cli2, stdin closed, dead proxy):
+47-case matrix, byte-exact on 13 (was 5 at head 353e9336).
+
+Cli-side fixes (bin/main untouched; coordinator wires):
+
+- Effects interface completed in codex_cli_subcommand_driver:
+  codex_home, mcp names/list/get/add/remove/login/logout,
+  plugin/marketplace list, session_action (archive/unarchive/
+  delete/queue with `Not_found), clear_memories, debug_models,
+  doctor, print_startup_config, remote_control_stop,
+  daemon_socket_reachable, tty state, read_stdin,
+  git_credential_token.  Default effects compute upstream
+  empty states cli-side (no MCP servers, no marketplaces,
+  plugin list empty, daemon socket absent, clear-memories
+  no-db, remote-control not running); populated state is the
+  owning track's callback.
+- New driver arms: mcp list/get/add/remove/login/logout
+  not-found wording per arm/stream, plugin list, marketplace
+  list, archive/unarchive/delete/queue not-found, remote-
+  control stop/pair, app-server websocket-auth guard
+  (try_into_settings order) + --print-startup-config,
+  app-server daemon connect-error chain, debug clear-memories/
+  models, doctor outcome, responses-api-proxy empty-stdin
+  refusal, login --with-api-key/--with-access-token stdin
+  guards, agents/resume/fork/app terminal guards.
+- Exec startup as executable driver (run_exec_startup):
+  launch-flag guards -> -c parse (bare "Error parsing -c
+  overrides:") -> config load warnings -> login restrictions
+  -> prompt/stdin notices -> trust check -> auth
+  ("Not logged in. Run `codex login` or set CODEX_API_KEY.").
+  Streaming print_err effect; Exec_proceed carries resolved
+  prompt+cwd.  Verdicts stay 真不同 until bin/main sequences
+  run_exec through it (currently auth-first occx wording).
+- Root dispatch guards as outcome (root_guard_outcome) +
+  main_driver.root_guards extraction fixes (app-server sub,
+  remote-control name, debug prompt-input profile, fork
+  session/last, exec kind, per-arm remote rejection).
+  bin/main still bypasses both; guard entries stay 真不同
+  until wired.
+- Bare required-subcommand groups (features/mcp/plugin/
+  plugin marketplace/debug/debug app-server/app-server daemon/
+  execpolicy): short help to stderr exit 2; with local args
+  the requires-a-subcommand error now names [subcommands: ...].
+  Residual diff is -c/--enable/--disable wording drift only.
+
+Verdict flips at binary level this round (default effects,
+current bin/main): archive-delete-messages, plugin-list-json,
+remote-control-dispatch, itest-debug-clear-memories:
+真不同 -> 一致 (empty/not-found states byte-exact; populated
+success paths remain effects).  mcp list empty, resume/fork
+--last tty guard byte-exact inside still-真不同 entries
+(mcp-list-and-add-validation add arm pending effects).
+
+New findings registered this round (2):
+
+| entry | verdict | category | evidence |
+|---|---|---|---|
+| bare-group-help | 版本漂移 | subcommand-help | 8 groups short-help stderr exit2; residual -c Deprecated + Equivalent-sentence drift |
+| features-list-default-effects | 真不同 | subcommand-output | feature_rows unwired: driver returns Not_cli_owned, bin stub exit1 (was empty stdout exit0); flips when config registry injected |
+
+Counts: true 147 -> 143 net (-4 flips, +0 new true beyond the
+already-counted features-list), drift +1 (bare-group-help),
+blocked-live unchanged 54, no 一致 -> 真不同 flips.
+Pending-wiring flips once bin/main injects effects + guards +
+exec startup (cli-side done): remote-reject-names,
+strict-config-reject, worktree-reject-table, profile-v2-guard,
+cloud-exec-guard, agents-launch-guards,
+app-server-startup-guards, ws-auth-no-mode-flags,
+login-status, logout, features-list, mcp-list-and-add-
+validation, doctor-human-report, doctor-json-report,
+debug-models-bundled, exec-tests-* (7), queue-validation.

@@ -81,6 +81,19 @@ let subcommand_name = function
   | Exec_server -> "exec-server"
   | Features -> "features"
 
+let all_subcommands =
+  [
+    Agents; Tcp_tunnel; Exec; Review; Mcp; Plugin; App_server;
+    Remote_control; App; Resume; Archive; Queue; Delete;
+    Migrate_rollouts; Migrate_nfs_db; Unarchive; Fork; Git_credential;
+    Login; Logout; Completion; Update; Doctor; Sandbox; Debug;
+    Execpolicy; Responses_api_proxy; Exec_server; Features;
+  ]
+
+(* Reverse of subcommand_name over a clap command_path head. *)
+let subcommand_of_name name =
+  List.find_opt (fun s -> subcommand_name s = name) all_subcommands
+
 (* parse_socket_path: AbsolutePathBuf::relative_to_current_dir error
    wrapping (app-server proxy --sock value parser). *)
 let parse_socket_path_error ~raw ~err =

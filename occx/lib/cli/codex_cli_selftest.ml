@@ -1209,6 +1209,97 @@ let () =
   check "exec startup stdin notice before trust"
     (plan.notices <> [] && plan.trust_error <> None
     && plan.prompt_error = None);
+  (* fix round 2: bare required-subcommand groups print short
+     help (stderr, exit 2); with local args the error names the
+     subcommands. *)
+  expect_error "bare features group short help" [ "features" ]
+    "Inspect feature flags";
+  expect_error "bare mcp group short help" [ "mcp" ]
+    "Manage external MCP servers";
+  expect_error "features with arg requires subcommand"
+    [ "features"; "-c"; "a=b" ] "[subcommands: list, enable, disable, help]";
+  (* fix round 2 driver arms with default effects. *)
+  let driver_outcome name argv =
+    match
+      Subcommand_driver.run Subcommand_driver.default_effects ~os:"linux"
+        (expect_parsed name argv)
+    with
+    | Subcommand_driver.Ran outcome -> Some outcome
+    | Not_cli_owned -> None
+  in
+  check "mcp list empty state"
+    (match driver_outcome "mcp list parse" [ "mcp"; "list" ] with
+    | Some o -> o.exit_code = 0 && contains o.stdout "No MCP servers"
+    | None -> false);
+  check "mcp remove not found stdout exit 0"
+    (match driver_outcome "mcp remove parse" [ "mcp"; "remove"; "nope" ] with
+    | Some o -> o.exit_code = 0 && contains o.stdout "No MCP server named"
+    | None -> false);
+  check "archive not found wording"
+    (match driver_outcome "archive parse" [ "archive"; "abc" ] with
+    | Some o ->
+        o.exit_code = 1
+        && contains o.stderr "No active session found matching 'abc'."
+    | None -> false);
+  check "app-server ws token guard"
+    (match
+       driver_outcome "app-server ws parse"
+         [ "app-server"; "--ws-token-file"; "/nonexistent" ]
+     with
+    | Some o ->
+        o.exit_code = 1 && contains o.stderr "websocket auth flags require"
+    | None -> false);
+  check "remote-control stop not running"
+    (match
+       driver_outcome "rc stop parse" [ "remote-control"; "stop" ]
+     with
+    | Some o ->
+        o.exit_code = 0 && contains o.stdout "Remote control is not running."
+    | None -> false);
+  check "root guard remote reject doctor"
+    (match
+       Subcommand_driver.root_guard_outcome
+         (expect_parsed "remote doctor parse"
+            [ "--remote"; "ws://x"; "doctor" ])
+     with
+    | Some o ->
+        o.exit_code = 1
+        && contains o.stderr "only supported for interactive TUI commands"
+    | None -> false);
+  check "root guard -c bare prefix"
+    (match
+       Subcommand_driver.root_guard_outcome
+         (expect_parsed "bad override parse" [ "-c"; "badpair"; "doctor" ])
+     with
+    | Some o ->
+        o.exit_code = 1
+        && contains o.stderr "Error parsing -c overrides:"
+    | None -> false);
+  (* exec startup driver: stdin notice, then trust, auth last. *)
+  let exec_log = ref [] in
+  let exec_fx : Subcommand_driver.exec_effects =
+    {
+      print_err = (fun s -> exec_log := s :: !exec_log);
+      stdin_is_terminal = (fun () -> false);
+      read_stdin = (fun () -> Ok "");
+      load_config = (fun _ -> Ok []);
+      login_restrictions = (fun () -> Ok ());
+      in_git_repo = (fun ~cwd:_ -> false);
+      auth_ready =
+        (fun () -> Error Subcommand_driver.not_logged_in_message);
+    }
+  in
+  check "exec startup trust before auth"
+    (match
+       Subcommand_driver.run_exec_startup exec_fx
+         (expect_parsed "exec hello parse" [ "exec"; "hello" ])
+     with
+    | Subcommand_driver.Exec_exit 1 ->
+        let text = String.concat "" (List.rev !exec_log) in
+        contains text "Reading additional input from stdin"
+        && contains text "Not inside a trusted directory"
+        && not (contains text "Not logged in")
+    | _ -> false);
 
 
   (* round-13: executable root, daemon/remote-control entry,
