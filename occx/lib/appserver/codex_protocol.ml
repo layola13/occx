@@ -612,7 +612,7 @@ let file_change_approval_decisions =
    MultiAgentMode), protocol/src/openai_models.rs (ReasoningEffort),
    app-server-protocol v2/thread.rs (ThreadStatus/ThreadActiveFlag),
    v2/thread_data.rs (SessionSource wire), v2/permissions.rs
-   (SandboxPolicy wire; full permissions module in codex_deep.ml).
+   (SandboxPolicy wire; full permissions module in codex_appserver_permissions_history_account_semantics.ml).
    Serde spellings verbatim; unknown variants produce the serde
    unknown-variant message shape used elsewhere in this file.
    Reuse note: no ococ equivalent (opencode permission modes carry
@@ -1021,7 +1021,7 @@ let thread_history_mode_of_string = function
 
 (* NetworkAccess (core, kebab-case): restricted (default) |
    enabled.  The v2 permissions spelling is camelCase and lives
-   in codex_deep.ml; do not mix the two tables. *)
+   in codex_appserver_permissions_history_account_semantics.ml; do not mix the two tables. *)
 type network_access = Network_restricted | Network_enabled
 
 let default_network_access = Network_restricted

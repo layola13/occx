@@ -1042,7 +1042,7 @@ let payload_into_client_response variant =
    client's result value as the server method's response type;
    failure is a serde_json::Error the caller maps (bespoke
    approval/elicitation handling falls back per
-   codex_semantics5; the raw error is preserved here). *)
+   codex_appserver_dispatch_semantics; the raw error is preserved here). *)
 let decode_server_response wire result =
   match T.find_server wire with
   | None ->

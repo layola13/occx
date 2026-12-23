@@ -758,7 +758,7 @@ end
 
 (* ================================================================= *)
 (* Feedback_fx: archive/upload effect order.  codex_feedback_        *)
-(* archive.ml owns the container; codex_exec_body.Feedback_exec      *)
+(* archive.ml owns the container; codex_appserver_stdio_turn_mcp_execution.Feedback_exec      *)
 (* owns collection order; this module is the end-to-end fold from    *)
 (* feedback/save|upload request to receipt, incl. budget, atomic     *)
 (* publication, retry-without-images and permit release order.       *)
@@ -1241,7 +1241,7 @@ module Root_entry = struct
         occx_today = "load_config m before Server.run_entry; \
                       warnings to stderr, errors fatal exit 1";
         delta = "startup warnings/config resolution order moves \
-                 into host root (Codex_host.Host_root plan)";
+                 into host root (Codex_appserver_daemon_transport_wiring.Host_root plan)";
       };
       {
         upstream = "AppServerRuntimeOptions + auth settings";
@@ -1265,7 +1265,7 @@ module Root_entry = struct
         occx_today = "dispatch only matches [codex; app-server]; \
                       other paths fall to not-implemented exit 1";
         delta = "wire subcommand_plan rows; daemon bodies in \
-                 Codex_host.Daemon, proxy is byte relay only";
+                 Codex_appserver_daemon_transport_wiring.Daemon, proxy is byte relay only";
       };
       {
         upstream = "AppServerExit::Forced -> exit(0)";
@@ -1428,7 +1428,7 @@ module Crate_goldens = struct
      rolled back to the older oracle binary"
 
   (* Committed schema documents: 335 stable JSON documents under
-     app-server-protocol/schema/json (Codex_host.Schema_ref owns
+     app-server-protocol/schema/json (Codex_appserver_daemon_transport_wiring.Schema_ref owns
      the path table), plus stable/experimental precomputed
      archives.  These are the appserver crate's largest golden
      surface and are generated, not hand-edited. *)
@@ -1482,11 +1482,11 @@ module Root_pipeline = struct
         failure_exit = "clap error, stderr, exit 2" };
       { name = "server_override_validation"; owner = "Root_entry";
         failure_exit = "anyhow bail, exit 1" };
-      { name = "config_resolution"; owner = "Codex_host.Host_root";
+      { name = "config_resolution"; owner = "Codex_appserver_daemon_transport_wiring.Host_root";
         failure_exit = "config error fatal; warnings to stderr" };
       { name = "transport_select"; owner = "Codex_transport";
         failure_exit = "invalid listen URL error string" };
-      { name = "transport_open"; owner = "Stdio_effects/Codex_host";
+      { name = "transport_open"; owner = "Stdio_effects/Codex_appserver_daemon_transport_wiring";
         failure_exit = "bind/connect error; unix socket guards" };
       { name = "mcp_manager_new"; owner = "Mcp_connect";
         failure_exit = "required server failure blocks gate" };
@@ -1502,18 +1502,18 @@ module Root_pipeline = struct
       { name = "inspect_params_fields"; owner = "Codex_params";
         failure_exit = "field-level -32602/-32600 in decl order" };
       { name = "admission_and_serialization";
-        owner = "Codex_host.Session_live";
+        owner = "Codex_appserver_daemon_transport_wiring.Session_live";
         failure_exit = "queue/discard-closed; overload -32001" };
       { name = "dispatch_handler"; owner = "Codex_processors";
         failure_exit = "handler error envelope, codes -3260x" };
       { name = "core_op_submission"; owner = "Mock_turn";
         failure_exit = "turn stays inProgress without core hook" };
-      { name = "event_fanout_bespoke"; owner = "Codex_exec_body.Turn_round";
+      { name = "event_fanout_bespoke"; owner = "Codex_appserver_stdio_turn_mcp_execution.Turn_round";
         failure_exit = "late terminal preserved, never clears" };
       { name = "typed_response_encode"; owner = "Codex_responses";
         failure_exit = "serialize failure -> -32603 replacement" };
       { name = "outgoing_reserve_route";
-        owner = "Codex_exec_body.Backpressure";
+        owner = "Codex_appserver_stdio_turn_mcp_execution.Backpressure";
         failure_exit = "reserved slots; slow connection dropped" };
       { name = "transport_write"; owner = "Stdio_effects";
         failure_exit = "notification serialize failure dropped" };

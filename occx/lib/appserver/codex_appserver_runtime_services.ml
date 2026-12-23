@@ -8,7 +8,7 @@
    live runtime behind every fold stays deferred past the hard rule.
    All 1:1 first, masking later (user rule): upstream embedded
    constants/endpoints/env names in scope are copied verbatim into
-   code below (Precision16.embedded_constants); no credential value
+   code below (Precision.embedded_constants); no credential value
    was found in the transcribed app-server surface, so none is
    registered -- shapes/names only where upstream reads them from
    config/env at runtime.
@@ -27,13 +27,13 @@
    - Workers_live   turn_cost_worker.rs (565) + thread_sample.rs
                     (561) + fs_watch.rs (377) + fuzzy_file_search.rs
                     (287)
-   - Root_wiring16  cli/src/main.rs AppServerCommand (578..760) +
+   - Root_wiring  cli/src/main.rs AppServerCommand (578..760) +
                     arm (1385..1680) + guards (2545..2604) vs
                     occx/bin/main.ml run_app_server at e3ab8830
                     (read-only audit; bin/main not edited)
-   - Crate_goldens16 per-crate rs/lines/snap/tokio+unit counts
+   - Crate_goldens per-crate rs/lines/snap/tokio+unit counts
                     measured locally at 52baeae this round
-   - Precision16    constants + ordering corners + embedded table
+   - Precision    constants + ordering corners + embedded table
 
    Reuse (iron rule, CONTRACT section 6, copy-style only, no dune
    dependency on ocaml_opencode_lib): Codex_json/Codex_rpc (ococ
@@ -1481,10 +1481,10 @@ module Workers_live = struct
 end
 
 (* ================================================================= *)
-(* Root_wiring16: cli AppServer arm vs occx bin/main at e3ab8830     *)
+(* Root_wiring: cli AppServer arm vs occx bin/main at e3ab8830     *)
 (* ================================================================= *)
 
-module Root_wiring16 = struct
+module Root_wiring = struct
   (* AppServerCommand fields in clap declaration order. *)
   let upstream_fields =
     [ "server_startup (flatten ServerStartupOptions)";
@@ -1679,10 +1679,10 @@ module Root_wiring16 = struct
 end
 
 (* ================================================================= *)
-(* Crate_goldens16: measured at 52baeae this round                   *)
+(* Crate_goldens: measured at 52baeae this round                   *)
 (* ================================================================= *)
 
-module Crate_goldens16 = struct
+module Crate_goldens = struct
   (* (crate, rs files, rs lines, .snap, #[tokio::test], #[test]) *)
   let crate_table =
     [ ("app-server", 436, 243372, 5, 1668, 163);
@@ -1749,10 +1749,10 @@ module Crate_goldens16 = struct
 end
 
 (* ================================================================= *)
-(* Precision16: constants, embedded table, ordering corners          *)
+(* Precision: constants, embedded table, ordering corners          *)
 (* ================================================================= *)
 
-module Precision16 = struct
+module Precision = struct
   let constants =
     [ ("command_exec.EXEC_TIMEOUT_EXIT_CODE", "124");
       ("command_exec.OUTPUT_CHUNK_SIZE_HINT", "65536");
@@ -1868,6 +1868,6 @@ module Precision16 = struct
          ~outcome:(`Status 429)
        = Workers_live.Retry_probe);
       ("golden totals snap",
-       (let (_, _, snap, _, _) = Crate_goldens16.totals in snap) = 6);
-      ("wiring deltas", Root_wiring16.delta_count = 15) ]
+       (let (_, _, snap, _, _) = Crate_goldens.totals in snap) = 6);
+      ("wiring deltas", Root_wiring.delta_count = 15) ]
 end

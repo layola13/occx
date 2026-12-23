@@ -19,31 +19,31 @@
    registered.
 
    Upstream (openai/codex 52baeae):
-   - Live21         app-server/src/lib.rs (run_main,
+   - Live         app-server/src/lib.rs (run_main,
                     run_main_with_transport_options, ShutdownState,
                     config/project/exec-policy warnings, sqlite
                     recovery, analytics transport mapping)
-   - In_process21   app-server/src/in_process.rs
+   - In_process   app-server/src/in_process.rs
                     (server_notification_requires_delivery,
                     InProcessClientSender/Handle, start,
                     run_outbound_router, start_uninitialized)
-   - Thread_resume21 app-server/src/request_processors/
+   - Thread_resume app-server/src/request_processors/
                     thread_processor.rs thread_resume_inner +
                     thread_lifecycle.rs thread_closing_for_resume
-   - Thread_fork21  app-server/src/request_processors/
+   - Thread_fork  app-server/src/request_processors/
                     thread_processor.rs thread_fork_inner
 
    Reuse (iron rule, CONTRACT section 6, copy-style only, no dune
    dependency on ocaml_opencode_lib): Codex_json/Codex_rpc (ococ
    lib/json.ml accessor shape, lib/mcp.ml + lib/acp.ml JSON-RPC
    framing ancestry) for wire values and error constructors;
-   Codex_round18 string helpers.  ococ has no app-server live host,
+   Codex_appserver_thread_daemon_remote string helpers.  ococ has no app-server live host,
    in-process runtime, or thread resume/fork processor, so those
    bodies are new writes over the reused wire/error shapes. *)
 
 module J = Codex_json
 module R = Codex_rpc
-module H = Codex_round18
+module H = Codex_appserver_thread_daemon_remote
 
 let trim = H.trim
 let starts_with = H.starts_with
@@ -62,10 +62,10 @@ let wire_string s = J.String (lowercase s)
 let error_code_of e = e.R.code
 
 (* ---------------------------------------------------------------- *)
-(* Live21: app-server/src/lib.rs live body.                          *)
+(* Live: app-server/src/lib.rs live body.                          *)
 (* ---------------------------------------------------------------- *)
 
-module Live21 = struct
+module Live = struct
   let sqlite_recovery_summary = "Codex rebuilt its local database"
   let log_format_env_var = "LOG_FORMAT"
   let otel_service_name = "codex-app-server"
@@ -914,7 +914,7 @@ module Live21 = struct
     | other -> other
 
   (* MessageProcessorArgs wiring differences between the standalone
-     server and the in-process host (see In_process21). *)
+     server and the in-process host (see In_process). *)
   let standalone_processor_args =
     [ ("cloud_skill_provider", "snapshot_or_none");
       ("log_db", "some"); ("state_db", "some");
@@ -932,17 +932,17 @@ module Live21 = struct
 end
 
 (* ---------------------------------------------------------------- *)
-(* In_process21: app-server/src/in_process.rs.                       *)
+(* In_process: app-server/src/in_process.rs.                       *)
 (* ---------------------------------------------------------------- *)
 
-module In_process21 = struct
+module In_process = struct
   let in_process_connection_id = 0
   let shutdown_timeout_secs = 5
   (* Covers both bounded runtime drains plus the analytics client's
      25-second best-effort flush. *)
   let shutdown_ack_timeout_secs = 35
   let analytics_flush_budget_secs = 25
-  let default_channel_capacity = Live21.channel_capacity
+  let default_channel_capacity = Live.channel_capacity
   let mcp_input_slots = 2
 
   let lifecycle_plan =
@@ -1371,10 +1371,10 @@ module In_process21 = struct
 end
 
 (* ---------------------------------------------------------------- *)
-(* Thread_resume21: thread_resume_inner remainder.                   *)
+(* Thread_resume: thread_resume_inner remainder.                   *)
 (* ---------------------------------------------------------------- *)
 
-module Thread_resume21 = struct
+module Thread_resume = struct
   (* thread_closing_for_resume (thread_lifecycle.rs). *)
   let thread_closing_for_resume thread_id =
     R.invalid_request
@@ -1584,10 +1584,10 @@ module Thread_resume21 = struct
 end
 
 (* ---------------------------------------------------------------- *)
-(* Thread_fork21: thread_fork_inner remainder.                       *)
+(* Thread_fork: thread_fork_inner remainder.                       *)
 (* ---------------------------------------------------------------- *)
 
-module Thread_fork21 = struct
+module Thread_fork = struct
   (* Guard order, part 1 (before params destructure completes):
      disable-prediction-mcp requires prediction mode; prediction
      mode rejects config overrides; prediction mode requires

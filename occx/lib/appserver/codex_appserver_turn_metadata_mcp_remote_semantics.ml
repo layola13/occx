@@ -1597,7 +1597,7 @@ let validate_writable_root path =
    connection_pool,codex_apps/file_params,connection_manager/{network_policy,
    resources,startup},rmcp_client/managed_client,runtime/status},
    remote_control/{auth,clients,controller,enroll,mod,persistence,server_api,
-   client_tracker,websocket}.  Deep backends (network/account/core wiring)
+   client_tracker,websocket}.  Permissions_history backends (network/account/core wiring)
    remain registered in COVERAGE.md. *)
 
 (* ---------- SHA-256 (FIPS 180-4) for PKCE / prompt hash ----------

@@ -49,7 +49,7 @@
    arm returns the upstream unavailable/auth error verbatim
    instead of the generic -32601 stub; the deep backend remains
    registered in COVERAGE.md; deep-round pure logic in
-   codex_deep.ml, live backends pending there. *)
+   codex_appserver_permissions_history_account_semantics.ml, live backends pending there. *)
 
 module J = Codex_json
 module R = Codex_rpc
@@ -815,7 +815,7 @@ let verification_identity_matches identity ~connection_id =
 
 (* transport/remote_control/mod.rs + desired_state.rs +
    host_device.rs + protocol.rs + segment.rs constants and pure
-   logic; enrollment/websocket state machine in codex_deep
+   logic; enrollment/websocket state machine in codex_appserver_permissions_history_account_semantics
    Remote_control_ws, live dial pending (COVERAGE). *)
 let remote_control_disabled_env_var =
   "CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED"
@@ -1172,7 +1172,7 @@ let bedrock_discover_json () =
    home/cwd for known external-agent config roots; import history
    persists under CODEX_HOME (record/read are real local IO);
    session/config copying itself is the migration backend;
-   importer semantics in codex_deep Session_importer. *)
+   importer semantics in codex_appserver_permissions_history_account_semantics Session_importer. *)
 let external_agent_roots ~home ~cwd ~include_home ~cwds =
   let home_roots =
     if include_home then
@@ -1250,7 +1250,7 @@ let external_record_history codex_home record =
 
 (* plugins.rs validation wording verbatim; remote catalog/share
    backend needs ChatGPT auth + network (deep logic in
-   codex_deep Account_processor + Workspace sections), local
+   codex_appserver_permissions_history_account_semantics Account_processor + Workspace sections), local
    marketplace manifest reads are real filesystem IO. *)
 let plugin_exactly_one_marketplace params ~method_ =
   match (str params "marketplacePath", str params "remoteMarketplaceName") with
@@ -1348,7 +1348,7 @@ let with_notify result notifications = Some (result, notifications)
    request upstream (request_device_code) and returns its exact
    start-error shape. *)
 
-module Longtail = Codex_longtail
+module Turn_metadata_mcp = Codex_appserver_turn_metadata_mcp_remote_semantics
 
 let login_chatgpt_timeout_seconds = 10 * 60
 let login_issuer_override_env_var = "CODEX_APP_SERVER_LOGIN_ISSUER"
@@ -1478,7 +1478,7 @@ let login_start env state params =
         in
         let auth_url =
           build_authorize_url ~issuer ~client_id ~redirect_uri
-            ~challenge:(Longtail.pkce_challenge verifier)
+            ~challenge:(Turn_metadata_mcp.pkce_challenge verifier)
             ~state:oauth_state ~streamlined
         in
         state.active_login_id <- Some login_id;
@@ -1590,7 +1590,7 @@ let feedback_upload env state params =
   | None -> no_notify (missing "classification")
   | Some _classification ->
       if state.feedback_uploads_in_progress
-         >= Longtail.feedback_max_concurrent_uploads
+         >= Turn_metadata_mcp.feedback_max_concurrent_uploads
       then
         Some
           ( Error

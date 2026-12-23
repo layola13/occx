@@ -37,7 +37,7 @@
 
    Reuse (iron rule, CONTRACT section 6): Codex_json (ococ
    lib/json.ml accessor shape), Codex_rpc error constructors,
-   Codex_longtail SHA-256/PKCE/base64url (ococ has no codex PKCE;
+   Codex_appserver_turn_metadata_mcp_remote_semantics SHA-256/PKCE/base64url (ococ has no codex PKCE;
    longtail transcribed it), Codex_protocol_surface +
    Codex_methods tables as schema-emitter input.  ococ
    lib/sqlite_store.ml (sqlite3 CLI child, no bindings) and

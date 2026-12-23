@@ -1,7 +1,7 @@
 (* Semantic round 18, part B (T8 appserver): cloud backend bodies,
    schema generation bodies, crate goldens semantics, differential
    scan registry extension, precision corners.  Companion to
-   codex_round18.ml (thread/daemon/remote-control); split only for
+   codex_appserver_thread_daemon_remote.ml (thread/daemon/remote-control); split only for
    the 2000-line new-file cap.  Pure folds / decision functions /
    ordered plans only: nothing dials cloud, emits schema to disk, or
    runs a login/dialogue flow (12h hard rule to 2026-12-24 07:36
@@ -10,31 +10,31 @@
    exists in this surface, so none is registered.
 
    Upstream (openai/codex 52baeae):
-   - Cloud18    app-server-client/src/cloud_backend/mod.rs, idle.rs,
+   - Cloud    app-server-client/src/cloud_backend/mod.rs, idle.rs,
                 parked.rs, auth.rs, realtime.rs;
                 app-server-client/src/cloud.rs
-   - Schema18   app-server-protocol/src/export.rs
-   - Goldens18  per-crate counts measured locally + insta semantics
-   - Differential_scan18  registry extension, registration only
-   - Precision18  constants + ordering corners
+   - Schema   app-server-protocol/src/export.rs
+   - Goldens  per-crate counts measured locally + insta semantics
+   - Differential_scan  registry extension, registration only
+   - Precision  constants + ordering corners
 
    Reuse (iron rule, CONTRACT section 6, copy-style only, no dune
    dependency on ocaml_opencode_lib): Codex_json/Codex_rpc (ococ
    lib/json.ml accessor shape, lib/mcp.ml + lib/acp.ml JSON-RPC
-   framing ancestry); Codex_round18 helpers (trim/starts_with/
+   framing ancestry); Codex_appserver_thread_daemon_remote helpers (trim/starts_with/
    basename/file_stem/extension/sort_dedupe).  ococ has no cloud
    backend, schema generator or insta suite, so those bodies are new
    writes over the reused shapes. *)
 
 module J = Codex_json
 module R = Codex_rpc
-module H = Codex_round18
+module H = Codex_appserver_thread_daemon_remote
 
 (* ---------------------------------------------------------------- *)
-(* Cloud18: cloud_backend mod/idle/parked + cloud.rs surface.        *)
+(* Cloud: cloud_backend mod/idle/parked + cloud.rs surface.        *)
 (* ---------------------------------------------------------------- *)
 
-module Cloud18 = struct
+module Cloud = struct
   let origin = "https://codex-cloud-backend.chatgpt.com"
   let reopen_cloud_thread =
     "Cloud stream ended. Reopen the conversation to reconnect."
@@ -396,10 +396,10 @@ module Cloud18 = struct
 end
 
 (* ---------------------------------------------------------------- *)
-(* Schema18: export.rs generation bodies.                            *)
+(* Schema: export.rs generation bodies.                            *)
 (* ---------------------------------------------------------------- *)
 
-module Schema18 = struct
+module Schema = struct
   let generated_ts_header = "// GENERATED CODE! DO NOT MODIFY BY HAND!\n\n"
   let ignored_definitions = [ "Option<()>" ]
   let discriminator_keys = [ "type"; "method"; "mode"; "status"; "role"; "reason" ]
@@ -1023,10 +1023,10 @@ module Schema18 = struct
 end
 
 (* ---------------------------------------------------------------- *)
-(* Goldens18: crate goldens semantics, re-measured at 52baeae.       *)
+(* Goldens: crate goldens semantics, re-measured at 52baeae.       *)
 (* ---------------------------------------------------------------- *)
 
-module Goldens18 = struct
+module Goldens = struct
   (* (crate, rs files, rs lines, snap files, tokio tests, unit
      tests) measured locally from the upstream tree; counts include
      test files.  Registration only: no suite or golden was executed
@@ -1127,48 +1127,48 @@ module Goldens18 = struct
 end
 
 (* ---------------------------------------------------------------- *)
-(* Differential_scan18: registry extension, registration only.       *)
+(* Differential_scan: registry extension, registration only.       *)
 (* Entries continue round 17's 42; mirrored in COVERAGE.md.          *)
 (* ---------------------------------------------------------------- *)
 
-module Differential_scan18 = struct
+module Differential_scan = struct
   let entries =
-    [ "dynamic tool identifier validation|app-server/src/request_processors/thread_processor.rs|codex_round18 Thread_body18|jsonrpc-bytes|escape_default wording pinned";
-      "thread unsubscribe teardown|app-server/src/request_processors/thread_processor.rs|codex_round18 Thread_body18|notification-order|goal-resume lock held across unsubscribe";
-      "thread archive subtree|app-server/src/request_processors/thread_processor.rs|codex_round18 Thread_body18|notification-order|descendants reversed, writer locks whole subtree";
-      "elicitation counters|app-server/src/request_processors/thread_processor.rs|codex_round18 Thread_body18|jsonrpc-bytes|paused = count > 0 both directions";
-      "thread set name + memory mode|app-server/src/request_processors/thread_processor.rs|codex_round18 Thread_body18|jsonrpc-bytes|trim then empty rejected";
-      "memory reset order|app-server/src/request_processors/thread_processor.rs|codex_round18 Thread_body18|state-compare|sqlite rows before directories";
-      "thread shell command guards|app-server/src/request_processors/thread_processor.rs|codex_round18 Thread_body18|jsonrpc-bytes|timeoutMs is invalid_params not invalid_request";
-      "guardian approve event decode|app-server/src/request_processors/thread_processor.rs|codex_round18 Thread_body18|jsonrpc-bytes|decode precedes load_thread";
-      "thread loaded list cursor|app-server/src/request_processors/thread_processor.rs|codex_round18 Thread_body18|jsonrpc-bytes|empty page skips cursor validation";
-      "thread search rows status overlay|app-server/src/request_processors/thread_processor.rs|codex_round18 Thread_body18|jsonrpc-bytes|provisional overlays watch status only";
-      "thread read live view overlay|app-server/src/request_processors/thread_processor.rs|codex_round18 Thread_body18|jsonrpc-bytes|ephemeral includeTurns rejected";
-      "thread list common loop|app-server/src/request_processors/thread_processor.rs|codex_round18 Thread_body18|jsonrpc-bytes|repeated cursor internal error";
-      "daemon remote-control set locked|app-server-daemon/src/lib.rs|codex_round18 Daemon18|state-compare|settings saved before backend stop";
-      "daemon operation lock flock|app-server-daemon/src/lib.rs|codex_round18 Daemon18|state-compare|EWOULDBLOCK is false not error";
-      "daemon background update check|app-server-daemon/src/update_loop.rs|codex_round18 Daemon18|state-compare|launch at most once, delay cap 1s";
-      "daemon installer cancel|app-server-daemon/src/update_loop.rs|codex_round18 Daemon18|state-compare|group SIGTERM, 2s, group SIGKILL unreaped";
-      "daemon managed identity hash|app-server-daemon/src/managed_install.rs|codex_round18 Daemon18|file-compare|parallel only at 8MiB and workers>1";
-      "remote enable preference inherit|app-server-transport/src/transport/remote_control/mod.rs|codex_round18 Remote18|notification-order|None inherits Some(true) persistence";
-      "remote pairing status code|app-server-transport/src/transport/remote_control/mod.rs|codex_round18 Remote18|jsonrpc-bytes|both/neither distinct wordings";
-      "remote enrollment reuse identity|app-server-transport/src/transport/remote_control/mod.rs|codex_round18 Remote18|state-compare|identity is account+server+environment";
-      "remote websocket connection end|app-server-transport/src/transport/remote_control/websocket.rs|codex_round18 Remote18|notification-order|biased end-reason order";
-      "remote missing app server 404|app-server-transport/src/transport/remote_control/websocket.rs|codex_round18 Remote18|jsonrpc-bytes|detail string must match exactly";
-      "remote client tracker liveness|app-server-transport/src/transport/remote_control/client_tracker.rs|codex_round18 Remote18|state-compare|backend_ relay clients never controllers";
-      "remote transport event timeout|app-server-transport/src/transport/remote_control/client_tracker.rs|codex_round18 Remote18|notification-order|connection_closed unbounded, others 5s";
-      "cloud set_active reset|app-server-client/src/cloud_backend/mod.rs|codex_round18b Cloud18|notification-order|generation increments only on install";
-      "cloud reserved frames cap|app-server-client/src/cloud_backend/mod.rs|codex_round18b Cloud18|notification-order|inventory passes, cap 256 drops reservation";
-      "cloud stream end offer|app-server-client/src/cloud_backend/mod.rs|codex_round18b Cloud18|notification-order|stable 15s + idle + transient gates";
-      "cloud idle blocked recovery|app-server-client/src/cloud_backend/idle.rs|codex_round18b Cloud18|jsonrpc-bytes|rpc codes 5/7/16 only";
-      "cloud parked terminal release|app-server-client/src/cloud_backend/parked.rs|codex_round18b Cloud18|notification-order|only known turn terminal releases";
-      "schema experimental ts filter|app-server-protocol/src/export.rs|codex_round18b Schema18|file-compare|file stem must match type name";
-      "schema ts brace scan|app-server-protocol/src/export.rs|codex_round18b Schema18|file-compare|strings/comments ignored, angle depth tracked";
-      "schema definition collision|app-server-protocol/src/export.rs|codex_round18b Schema18|file-compare|identical schema silent, different errors";
-      "schema numbered collision|app-server-protocol/src/export.rs|codex_round18b Schema18|file-compare|panic payload shape pinned";
-      "schema ref namespace rewrite|app-server-protocol/src/export.rs|codex_round18b Schema18|file-compare|already-namespaced refs untouched";
-      "schema variant title collision|app-server-protocol/src/export.rs|codex_round18b Schema18|file-compare|collision key part order pinned";
-      "schema index entries|app-server-protocol/src/export.rs|codex_round18b Schema18|file-compare|EventMsg and index excluded, v2 last" ]
+    [ "dynamic tool identifier validation|app-server/src/request_processors/thread_processor.rs|codex_appserver_thread_daemon_remote Thread_body|jsonrpc-bytes|escape_default wording pinned";
+      "thread unsubscribe teardown|app-server/src/request_processors/thread_processor.rs|codex_appserver_thread_daemon_remote Thread_body|notification-order|goal-resume lock held across unsubscribe";
+      "thread archive subtree|app-server/src/request_processors/thread_processor.rs|codex_appserver_thread_daemon_remote Thread_body|notification-order|descendants reversed, writer locks whole subtree";
+      "elicitation counters|app-server/src/request_processors/thread_processor.rs|codex_appserver_thread_daemon_remote Thread_body|jsonrpc-bytes|paused = count > 0 both directions";
+      "thread set name + memory mode|app-server/src/request_processors/thread_processor.rs|codex_appserver_thread_daemon_remote Thread_body|jsonrpc-bytes|trim then empty rejected";
+      "memory reset order|app-server/src/request_processors/thread_processor.rs|codex_appserver_thread_daemon_remote Thread_body|state-compare|sqlite rows before directories";
+      "thread shell command guards|app-server/src/request_processors/thread_processor.rs|codex_appserver_thread_daemon_remote Thread_body|jsonrpc-bytes|timeoutMs is invalid_params not invalid_request";
+      "guardian approve event decode|app-server/src/request_processors/thread_processor.rs|codex_appserver_thread_daemon_remote Thread_body|jsonrpc-bytes|decode precedes load_thread";
+      "thread loaded list cursor|app-server/src/request_processors/thread_processor.rs|codex_appserver_thread_daemon_remote Thread_body|jsonrpc-bytes|empty page skips cursor validation";
+      "thread search rows status overlay|app-server/src/request_processors/thread_processor.rs|codex_appserver_thread_daemon_remote Thread_body|jsonrpc-bytes|provisional overlays watch status only";
+      "thread read live view overlay|app-server/src/request_processors/thread_processor.rs|codex_appserver_thread_daemon_remote Thread_body|jsonrpc-bytes|ephemeral includeTurns rejected";
+      "thread list common loop|app-server/src/request_processors/thread_processor.rs|codex_appserver_thread_daemon_remote Thread_body|jsonrpc-bytes|repeated cursor internal error";
+      "daemon remote-control set locked|app-server-daemon/src/lib.rs|codex_appserver_thread_daemon_remote Daemon|state-compare|settings saved before backend stop";
+      "daemon operation lock flock|app-server-daemon/src/lib.rs|codex_appserver_thread_daemon_remote Daemon|state-compare|EWOULDBLOCK is false not error";
+      "daemon background update check|app-server-daemon/src/update_loop.rs|codex_appserver_thread_daemon_remote Daemon|state-compare|launch at most once, delay cap 1s";
+      "daemon installer cancel|app-server-daemon/src/update_loop.rs|codex_appserver_thread_daemon_remote Daemon|state-compare|group SIGTERM, 2s, group SIGKILL unreaped";
+      "daemon managed identity hash|app-server-daemon/src/managed_install.rs|codex_appserver_thread_daemon_remote Daemon|file-compare|parallel only at 8MiB and workers>1";
+      "remote enable preference inherit|app-server-transport/src/transport/remote_control/mod.rs|codex_appserver_thread_daemon_remote Remote|notification-order|None inherits Some(true) persistence";
+      "remote pairing status code|app-server-transport/src/transport/remote_control/mod.rs|codex_appserver_thread_daemon_remote Remote|jsonrpc-bytes|both/neither distinct wordings";
+      "remote enrollment reuse identity|app-server-transport/src/transport/remote_control/mod.rs|codex_appserver_thread_daemon_remote Remote|state-compare|identity is account+server+environment";
+      "remote websocket connection end|app-server-transport/src/transport/remote_control/websocket.rs|codex_appserver_thread_daemon_remote Remote|notification-order|biased end-reason order";
+      "remote missing app server 404|app-server-transport/src/transport/remote_control/websocket.rs|codex_appserver_thread_daemon_remote Remote|jsonrpc-bytes|detail string must match exactly";
+      "remote client tracker liveness|app-server-transport/src/transport/remote_control/client_tracker.rs|codex_appserver_thread_daemon_remote Remote|state-compare|backend_ relay clients never controllers";
+      "remote transport event timeout|app-server-transport/src/transport/remote_control/client_tracker.rs|codex_appserver_thread_daemon_remote Remote|notification-order|connection_closed unbounded, others 5s";
+      "cloud set_active reset|app-server-client/src/cloud_backend/mod.rs|codex_appserver_cloud_schema_export Cloud|notification-order|generation increments only on install";
+      "cloud reserved frames cap|app-server-client/src/cloud_backend/mod.rs|codex_appserver_cloud_schema_export Cloud|notification-order|inventory passes, cap 256 drops reservation";
+      "cloud stream end offer|app-server-client/src/cloud_backend/mod.rs|codex_appserver_cloud_schema_export Cloud|notification-order|stable 15s + idle + transient gates";
+      "cloud idle blocked recovery|app-server-client/src/cloud_backend/idle.rs|codex_appserver_cloud_schema_export Cloud|jsonrpc-bytes|rpc codes 5/7/16 only";
+      "cloud parked terminal release|app-server-client/src/cloud_backend/parked.rs|codex_appserver_cloud_schema_export Cloud|notification-order|only known turn terminal releases";
+      "schema experimental ts filter|app-server-protocol/src/export.rs|codex_appserver_cloud_schema_export Schema|file-compare|file stem must match type name";
+      "schema ts brace scan|app-server-protocol/src/export.rs|codex_appserver_cloud_schema_export Schema|file-compare|strings/comments ignored, angle depth tracked";
+      "schema definition collision|app-server-protocol/src/export.rs|codex_appserver_cloud_schema_export Schema|file-compare|identical schema silent, different errors";
+      "schema numbered collision|app-server-protocol/src/export.rs|codex_appserver_cloud_schema_export Schema|file-compare|panic payload shape pinned";
+      "schema ref namespace rewrite|app-server-protocol/src/export.rs|codex_appserver_cloud_schema_export Schema|file-compare|already-namespaced refs untouched";
+      "schema variant title collision|app-server-protocol/src/export.rs|codex_appserver_cloud_schema_export Schema|file-compare|collision key part order pinned";
+      "schema index entries|app-server-protocol/src/export.rs|codex_appserver_cloud_schema_export Schema|file-compare|EventMsg and index excluded, v2 last" ]
 
   let count = List.length entries
   let first_index = 43
@@ -1190,10 +1190,10 @@ module Differential_scan18 = struct
 end
 
 (* ---------------------------------------------------------------- *)
-(* Precision18: constants + ordering corners.                        *)
+(* Precision: constants + ordering corners.                        *)
 (* ---------------------------------------------------------------- *)
 
-module Precision18 = struct
+module Precision = struct
   let constants =
     [ ("dynamic_tool_name_max_len", "128");
       ("dynamic_tool_namespace_max_len", "64");
@@ -1222,20 +1222,20 @@ module Precision18 = struct
       ("cloud_idle_stable_secs", "15");
       ("cloud_idle_offer_attach_timeout_secs", "8");
       ("cloud_worker_channel_capacity", "32");
-      ("differential_scan18_entries", string_of_int Differential_scan18.count);
-      ("goldens18_crates", string_of_int (List.length Goldens18.crates)) ]
+      ("differential_scan18_entries", string_of_int Differential_scan.count);
+      ("goldens18_crates", string_of_int (List.length Goldens.crates)) ]
 
   (* Embedded constants/endpoints/env names copied verbatim into
      code this round (copy-first rule); no credential value exists
      in this surface. *)
   let embedded_constants =
-    [ Codex_round18.Daemon18.install_url_unix;
-      Codex_round18.Daemon18.install_url_windows;
-      Cloud18.origin;
-      Codex_round18.Remote18.installation_id_header;
-      Codex_round18.Remote18.subscribe_cursor_header;
-      Codex_round18.Remote18.host_device_kind_header;
-      Schema18.generated_ts_header ]
+    [ Codex_appserver_thread_daemon_remote.Daemon.install_url_unix;
+      Codex_appserver_thread_daemon_remote.Daemon.install_url_windows;
+      Cloud.origin;
+      Codex_appserver_thread_daemon_remote.Remote.installation_id_header;
+      Codex_appserver_thread_daemon_remote.Remote.subscribe_cursor_header;
+      Codex_appserver_thread_daemon_remote.Remote.host_device_kind_header;
+      Schema.generated_ts_header ]
 
   let ordering_corners =
     [ "dynamic tool byte-class check before char-length check";
@@ -1266,40 +1266,40 @@ module Precision18 = struct
     [ ( "identifier byte check first",
         H.contains_sub
           (match
-             Codex_round18.Thread_body18.validate_dynamic_tool_identifier
+             Codex_appserver_thread_daemon_remote.Thread_body.validate_dynamic_tool_identifier
                ~value:"a b" ~label:"name" ~max_len:1
            with
            | Error e -> e
            | Ok () -> "")
           "must match" );
       ( "loaded list cursor hit skips cursor",
-        Codex_round18.Thread_body18.thread_loaded_list_page
+        Codex_appserver_thread_daemon_remote.Thread_body.thread_loaded_list_page
           ~ids:[ "b"; "a"; "c" ] ~cursor:(Some "a") ~limit:(Some 1)
         = Ok ([ "b" ], Some "b") );
       ( "daemon lock would-block is false",
-        Codex_round18.Daemon18.try_lock_file
-          Codex_round18.Daemon18.Flock_would_block
+        Codex_appserver_thread_daemon_remote.Daemon.try_lock_file
+          Codex_appserver_thread_daemon_remote.Daemon.Flock_would_block
         = Ok false );
       ( "remote pairing both codes rejected",
         match
-          Codex_round18.Remote18.pairing_status_code
+          Codex_appserver_thread_daemon_remote.Remote.pairing_status_code
             ~pairing_code:(Some "x") ~manual_pairing_code:(Some "y")
         with
         | Error _ -> true
         | Ok _ -> false );
-      ("cloud blocked code 5", Cloud18.blocked_recovery (Some 5) <> None);
+      ("cloud blocked code 5", Cloud.blocked_recovery (Some 5) <> None);
       ( "schema brace span skips string brace",
-        Schema18.find_top_level_brace_span "{ a: \"}\" }" = Some (0, 9) );
+        Schema.find_top_level_brace_span "{ a: \"}\" }" = Some (0, 9) );
       ( "schema index excludes EventMsg",
         not
           (H.contains_sub
-             (Schema18.index_ts_entries
+             (Schema.index_ts_entries
                 ~paths:[ "EventMsg.ts"; "Thread.ts" ] ~has_v2_ts:true)
              "EventMsg") );
       ( "scan entries parse",
         List.for_all
-          (fun e -> Differential_scan18.split_entry e <> None)
-          Differential_scan18.entries );
-      ("goldens snap total", (fun (_, _, s, _, _) -> s) Goldens18.totals = 6)
+          (fun e -> Differential_scan.split_entry e <> None)
+          Differential_scan.entries );
+      ("goldens snap total", (fun (_, _, s, _, _) -> s) Goldens.totals = 6)
     ]
 end

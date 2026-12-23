@@ -17,11 +17,11 @@
    local SHA-1 below (new write: ococ sha1 lives in the main lib,
    CONTRACT section 6 forbids the dune dependency).  sqrequest
    WebSocket is a client transport, not a listener, so not reused.
-   Deep round: zstd negotiation/limits/stats + connection-auth
+   Permissions_history round: zstd negotiation/limits/stats + connection-auth
    generation at the end of this file; ws-auth capability/
-   signed-bearer validation in codex_deep.ml (Ws_auth); zstd byte
+   signed-bearer validation in codex_appserver_permissions_history_account_semantics.ml (Ws_auth); zstd byte
    codec needs libzstd FFI (integrator).  Remaining: remote-
-   control transport (codex_deep.ml state machine), daemon
+   control transport (codex_appserver_permissions_history_account_semantics.ml state machine), daemon
    control socket shutdown protocol, concurrent multi-connection
    writer queues (sequential accept here). *)
 
@@ -736,8 +736,8 @@ let connection_auth_ensure_current auth =
 
 (* ---------- ws-auth policy surface (deep round) ----------
    Full capability-token / signed-bearer-token validation
-   (websocket-auth/src/lib.rs) is transcribed in codex_deep.ml
-   (Ws_auth section, needs SHA-256/HMAC from codex_longtail);
+   (websocket-auth/src/lib.rs) is transcribed in codex_appserver_permissions_history_account_semantics.ml
+   (Ws_auth section, needs SHA-256/HMAC from codex_appserver_turn_metadata_mcp_remote_semantics);
    the listener refusal wording is already verbatim in
    run_websocket above.  Mode spellings for --ws-auth: *)
 let ws_auth_modes = [ "capability-token"; "signed-bearer-token" ]

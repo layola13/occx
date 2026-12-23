@@ -11,7 +11,7 @@
    section 6: no dune dep on ococ main lib; opencode server names
    dropped, codex-mcp semantics transcribed).  Streamable-HTTP
    transport would reuse sqrequest WebSocket/HTTP in integration.
-   Streamable HTTP + OAuth semantics in codex_deep
+   Streamable HTTP + OAuth semantics in codex_appserver_permissions_history_account_semantics
    Mcp_http_oauth (wire/status/discovery/PKCE); live HTTP
    execution + catalog cache
    persistence (tool_catalog_cache.rs), connection pool sharing
@@ -398,7 +398,7 @@ let tool_read_only (tool : Mcp.mcp_tool) =
 (* Whether a call must surface an approval prompt under the mode.
    Prompt: always. Approve: never. Writes: non-read-only only.
    Auto: non-read-only only (annotation-driven default).
-   Auto approval decision table in codex_deep Mcp_runtime;
+   Auto approval decision table in codex_appserver_permissions_history_account_semantics Mcp_runtime;
    verify against binding.rs in integration pass. *)
 let needs_approval mode (tool : Mcp.mcp_tool) =
   match mode with

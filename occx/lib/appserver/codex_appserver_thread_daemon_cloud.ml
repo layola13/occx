@@ -17,29 +17,29 @@
    - Thread_pagination  app-server/src/request_processors/
                         thread_processor.rs tail (6540..7333) +
                         head constants/stage-pending (83..430)
-   - Thread_inner17     thread_processor.rs metadata-update /
+   - Thread_inner     thread_processor.rs metadata-update /
                         unarchive / revert / reload bodies and
                         resume-override mismatch collection
-   - Daemon_backend17   app-server-daemon/src/backend/pid.rs,
+   - Daemon_backend   app-server-daemon/src/backend/pid.rs,
                         pid_identity.rs, install_lock.rs,
                         manual_update.rs, update_loop.rs,
                         release_pruning.rs, diagnostics.rs,
                         telemetry.rs, backend/stderr_log.rs,
                         background_command.rs
-   - Remote_control17   app-server/src/request_processors/
+   - Remote_control   app-server/src/request_processors/
                         remote_control_processor.rs (239) +
                         app-server-daemon/src/remote_control_client.rs
-   - Cloud_backend17    app-server-client/src/cloud_backend/
+   - Cloud_backend    app-server-client/src/cloud_backend/
                         requests.rs, mod.rs, idle/parked/visible/
                         events/preview/realtime/thread_title/
                         auth/model_defaults/account_plugins/
                         cloud_project/realtime_closes
-   - Schema_gen17       app-server-protocol/src/export.rs (3142)
+   - Schema_gen       app-server-protocol/src/export.rs (3142)
                         generation + experimental-filter bodies
-   - Crate_goldens17    per-crate counts measured locally at 52baeae
+   - Crate_goldens    per-crate counts measured locally at 52baeae
    - Differential_scan  scan registry mirrored in COVERAGE.md;
                         registration only, no comparison executed
-   - Precision17        constants + ordering corners
+   - Precision        constants + ordering corners
 
    Reuse (iron rule, CONTRACT section 6, copy-style only, no dune
    dependency on ocaml_opencode_lib): Codex_json/Codex_rpc (ococ
@@ -620,10 +620,10 @@ module Thread_pagination = struct
 end
 
 (* ---------------------------------------------------------------- *)
-(* Thread_inner17: metadata / revert / resume-override bodies.       *)
+(* Thread_inner: metadata / revert / resume-override bodies.       *)
 (* ---------------------------------------------------------------- *)
 
-module Thread_inner17 = struct
+module Thread_inner = struct
   (* stage_pending_thread_metadata: empty patch reserves nothing
      and returns None without touching the store; otherwise a
      thread id is reserved first, then staged.  Unsupported ->
@@ -945,10 +945,10 @@ module Thread_inner17 = struct
 end
 
 (* ---------------------------------------------------------------- *)
-(* Daemon_backend17: pid / install lock / update machinery bodies.   *)
+(* Daemon_backend: pid / install lock / update machinery bodies.   *)
 (* ---------------------------------------------------------------- *)
 
-module Daemon_backend17 = struct
+module Daemon_backend = struct
   let stop_poll_interval_ms = 50
   let stop_force_timeout_secs = 10
   let start_timeout_secs = 10
@@ -1107,10 +1107,10 @@ module Daemon_backend17 = struct
 end
 
 (* ---------------------------------------------------------------- *)
-(* Remote_control17: processor + daemon client bodies.               *)
+(* Remote_control: processor + daemon client bodies.               *)
 (* ---------------------------------------------------------------- *)
 
-module Remote_control17 = struct
+module Remote_control = struct
   (* Processor handle gate, evaluated before every operation
      (including status_read): no handle -> internal_error
      "remote control is unavailable for this app-server";
@@ -1279,10 +1279,10 @@ module Remote_control17 = struct
 end
 
 (* ---------------------------------------------------------------- *)
-(* Cloud_backend17: cloud_backend request-mapping bodies.            *)
+(* Cloud_backend: cloud_backend request-mapping bodies.            *)
 (* ---------------------------------------------------------------- *)
 
-module Cloud_backend17 = struct
+module Cloud_backend = struct
   let origin = "https://codex-cloud-backend.chatgpt.com"
   let reopen_cloud_thread = "Cloud stream ended. Reopen the conversation to reconnect."
   let recovery_failed =
@@ -1511,10 +1511,10 @@ module Cloud_backend17 = struct
 end
 
 (* ---------------------------------------------------------------- *)
-(* Schema_gen17: export.rs generation bodies.                        *)
+(* Schema_gen: export.rs generation bodies.                        *)
 (* ---------------------------------------------------------------- *)
 
-module Schema_gen17 = struct
+module Schema_gen = struct
   let generated_ts_header = "// GENERATED CODE! DO NOT MODIFY BY HAND!\n\n"
   let ignored_definitions = [ "Option<()>" ]
   let json_v1_allowlist = [ "InitializeParams"; "InitializeResponse" ]
@@ -1758,10 +1758,10 @@ module Schema_gen17 = struct
 end
 
 (* ---------------------------------------------------------------- *)
-(* Crate_goldens17: re-measured at 52baeae this round.               *)
+(* Crate_goldens: re-measured at 52baeae this round.               *)
 (* ---------------------------------------------------------------- *)
 
-module Crate_goldens17 = struct
+module Crate_goldens = struct
   (* (crate, rs files, rs lines, snap files, tokio tests, unit
      tests) measured locally from the upstream tree; counts
      include test files.  Registration only: no suite or golden
@@ -1812,47 +1812,47 @@ end
 
 module Differential_scan = struct
   let entries =
-    [ "initialize handshake|app-server/src/request_processors/initialize_processor.rs|codex_server/codex_round15|jsonrpc-bytes|version stamps + userAgent differ by build";
-      "unknown method before initialize|app-server/src/message_processor.rs|codex_server/codex_semantics5|jsonrpc-bytes|none known";
-      "experimental method gate|app-server-protocol/src/experimental_api.rs|codex_semantics5/codex_params|jsonrpc-bytes|none known";
-      "experimental field gate|app-server-protocol/src/protocol/v2|codex_params/codex_semantics5|jsonrpc-bytes|none known";
+    [ "initialize handshake|app-server/src/request_processors/initialize_processor.rs|codex_server/codex_appserver_live_processors|jsonrpc-bytes|version stamps + userAgent differ by build";
+      "unknown method before initialize|app-server/src/message_processor.rs|codex_server/codex_appserver_dispatch_semantics|jsonrpc-bytes|none known";
+      "experimental method gate|app-server-protocol/src/experimental_api.rs|codex_appserver_dispatch_semantics/codex_params|jsonrpc-bytes|none known";
+      "experimental field gate|app-server-protocol/src/protocol/v2|codex_params/codex_appserver_dispatch_semantics|jsonrpc-bytes|none known";
       "params deserialize errors|app-server-protocol/src/protocol/common.rs|codex_params_table/codex_params|jsonrpc-bytes|serde wording pinned at 52baeae";
       "response encode skip rules|app-server-protocol/src/protocol|codex_responses_table/codex_responses|jsonrpc-bytes|none known";
       "error code table|app-server/src/error_code.rs|codex_rpc/codex_responses|jsonrpc-bytes|no -32700/-32000 on server wire";
-      "overload backpressure|app-server-transport/src/transport/mod.rs|codex_transport/codex_semantics5|jsonrpc-bytes|timing-dependent, compare codes only";
-      "stdio framing + watchdog|app-server-transport/src/transport/stdio.rs|codex_transport/codex_round15|jsonrpc-bytes|45s watchdog not waited out";
+      "overload backpressure|app-server-transport/src/transport/mod.rs|codex_transport/codex_appserver_dispatch_semantics|jsonrpc-bytes|timing-dependent, compare codes only";
+      "stdio framing + watchdog|app-server-transport/src/transport/stdio.rs|codex_transport/codex_appserver_live_processors|jsonrpc-bytes|45s watchdog not waited out";
       "websocket upgrade + origin|app-server-transport/src/transport/websocket.rs|codex_transport|jsonrpc-bytes|zstd codec pending FFI";
-      "unix control socket|app-server-transport/src/transport/unix_socket.rs|codex_transport/codex_host|state-compare|socket perms 0o600/0o700";
-      "thread start/resume/fork|app-server/src/request_processors/thread_processor.rs|codex_thread_store/codex_bodies|notification-order|core hook mock vs real model";
-      "thread turns pagination|app-server/src/request_processors/thread_processor.rs|codex_round17 Thread_pagination|jsonrpc-bytes|cursor JSON shape pinned";
-      "thread items deferral|app-server/src/request_processors/thread_processor.rs|codex_round17 Thread_pagination|jsonrpc-bytes|none known";
-      "thread metadata update|app-server/src/request_processors/thread_processor.rs|codex_round17 Thread_inner17|notification-order|project notification only on change";
-      "thread revert reload|app-server/src/request_processors/thread_processor.rs|codex_round17 Thread_inner17|notification-order|paginated threads only";
-      "turn start/item stream|app-server/src/request_processors/turn_processor.rs|codex_processors/codex_exec_body|notification-order|model output nondeterministic";
+      "unix control socket|app-server-transport/src/transport/unix_socket.rs|codex_transport/codex_appserver_daemon_transport_wiring|state-compare|socket perms 0o600/0o700";
+      "thread start/resume/fork|app-server/src/request_processors/thread_processor.rs|codex_thread_store/codex_appserver_thread_lifecycle_daemon_machinery|notification-order|core hook mock vs real model";
+      "thread turns pagination|app-server/src/request_processors/thread_processor.rs|codex_appserver_thread_daemon_cloud Thread_pagination|jsonrpc-bytes|cursor JSON shape pinned";
+      "thread items deferral|app-server/src/request_processors/thread_processor.rs|codex_appserver_thread_daemon_cloud Thread_pagination|jsonrpc-bytes|none known";
+      "thread metadata update|app-server/src/request_processors/thread_processor.rs|codex_appserver_thread_daemon_cloud Thread_inner|notification-order|project notification only on change";
+      "thread revert reload|app-server/src/request_processors/thread_processor.rs|codex_appserver_thread_daemon_cloud Thread_inner|notification-order|paginated threads only";
+      "turn start/item stream|app-server/src/request_processors/turn_processor.rs|codex_processors/codex_appserver_stdio_turn_mcp_execution|notification-order|model output nondeterministic";
       "turn interrupt/steer|app-server/src/request_processors/turn_processor.rs|codex_processors|notification-order|race window compare terminal state";
-      "approval server requests|app-server/src/bespoke_event_handling.rs|codex_exec_body/codex_semantics5|jsonrpc-bytes|server ids from 0";
-      "elicitation + user input|app-server/src/bespoke_event_handling.rs|codex_exec_body|jsonrpc-bytes|none known";
-      "command exec sessions|app-server/src/command_exec.rs|codex_round16 Command_live|notification-order|output chunking timing-dependent";
+      "approval server requests|app-server/src/bespoke_event_handling.rs|codex_appserver_stdio_turn_mcp_execution/codex_appserver_dispatch_semantics|jsonrpc-bytes|server ids from 0";
+      "elicitation + user input|app-server/src/bespoke_event_handling.rs|codex_appserver_stdio_turn_mcp_execution|jsonrpc-bytes|none known";
+      "command exec sessions|app-server/src/command_exec.rs|codex_appserver_runtime_services Command_live|notification-order|output chunking timing-dependent";
       "fs + process processors|app-server/src/request_processors/fs_processor.rs|codex_processors|jsonrpc-bytes|path normalization host-dependent";
-      "config read/write|app-server/src/config_manager_service.rs|codex_round16 Config_live|state-compare|layer stack from config track";
-      "mcp stdio connect + tools|codex-mcp/src/rmcp_client.rs|codex_mcp_client/codex_exec_body|notification-order|server-dependent tool lists";
-      "mcp oauth login guards|app-server/src/request_processors/mcp_processor.rs|codex_round15 Mcp_connect|jsonrpc-bytes|browser flow deferred";
-      "account login arms|app-server/src/request_processors/account_processor.rs|codex_backends/codex_live|jsonrpc-bytes|token exchange deferred";
+      "config read/write|app-server/src/config_manager_service.rs|codex_appserver_runtime_services Config_live|state-compare|layer stack from config track";
+      "mcp stdio connect + tools|codex-mcp/src/rmcp_client.rs|codex_mcp_client/codex_appserver_stdio_turn_mcp_execution|notification-order|server-dependent tool lists";
+      "mcp oauth login guards|app-server/src/request_processors/mcp_processor.rs|codex_appserver_live_processors Mcp_connect|jsonrpc-bytes|browser flow deferred";
+      "account login arms|app-server/src/request_processors/account_processor.rs|codex_appserver_account_marketplace_processors/codex_appserver_oauth_feedback_remote_semantics|jsonrpc-bytes|token exchange deferred";
       "feedback save archive|feedback/src/lib.rs|codex_feedback_archive|file-compare|zip timestamps/container bytes differ";
-      "feedback upload envelope|feedback/src/upload.rs|codex_live Feedback|jsonrpc-bytes|network POST deferred";
-      "remote control processor|app-server/src/request_processors/remote_control_processor.rs|codex_round17 Remote_control17|jsonrpc-bytes|enrollment network deferred";
-      "daemon remote-control client|app-server-daemon/src/remote_control_client.rs|codex_round17 Remote_control17|jsonrpc-bytes|legacy -32602 fallback pinned";
-      "daemon lifecycle + pid|app-server-daemon/src/backend/pid.rs|codex_host/codex_round17 Daemon_backend17|state-compare|pid/start-time host-dependent";
-      "daemon install/update|app-server-daemon/src/update_loop.rs|codex_bodies/codex_round17|state-compare|installer fetch deferred";
-      "cloud request mapping|app-server-client/src/cloud_backend/requests.rs|codex_round17 Cloud_backend17|jsonrpc-bytes|cloud stream deferred";
-      "cloud recovery + parked|app-server-client/src/cloud_backend/idle.rs|codex_bodies/codex_round17|notification-order|backoff timing compare bounds";
-      "in-process embedder|app-server-client/src/lib.rs|codex_bodies In_process|notification-order|guaranteed-delivery set pinned";
-      "schema TS generation|app-server-protocol/src/export.rs|codex_round17 Schema_gen17|file-compare|prettier version affects bytes";
-      "schema JSON bundle|app-server-protocol/src/export.rs|codex_round17 Schema_gen17|file-compare|key sort makes compare canonical";
-      "precomputed schema archives|app-server-protocol/src/precomputed_exports.rs|codex_interpreter/codex_host|file-compare|stable 851ts/335json at 52baeae";
-      "crate insta goldens|app-server/tests/suite/v2/snapshots|codex_round17 Crate_goldens17|file-compare|6 snapshots, header excluded";
-      "rollout persistence + resume|app-server/src/thread_history.rs|codex_thread_store/codex_deep|file-compare|uuidv7/timestamps normalized";
-      "sqlite projections|state/src/sqlite.rs|codex_live Sqlite|state-compare|OCCX-009 explicit error until wired";
+      "feedback upload envelope|feedback/src/upload.rs|codex_appserver_oauth_feedback_remote_semantics Feedback|jsonrpc-bytes|network POST deferred";
+      "remote control processor|app-server/src/request_processors/remote_control_processor.rs|codex_appserver_thread_daemon_cloud Remote_control|jsonrpc-bytes|enrollment network deferred";
+      "daemon remote-control client|app-server-daemon/src/remote_control_client.rs|codex_appserver_thread_daemon_cloud Remote_control|jsonrpc-bytes|legacy -32602 fallback pinned";
+      "daemon lifecycle + pid|app-server-daemon/src/backend/pid.rs|codex_appserver_daemon_transport_wiring/codex_appserver_thread_daemon_cloud Daemon_backend|state-compare|pid/start-time host-dependent";
+      "daemon install/update|app-server-daemon/src/update_loop.rs|codex_appserver_thread_lifecycle_daemon_machinery/codex_appserver_thread_daemon_cloud|state-compare|installer fetch deferred";
+      "cloud request mapping|app-server-client/src/cloud_backend/requests.rs|codex_appserver_thread_daemon_cloud Cloud_backend|jsonrpc-bytes|cloud stream deferred";
+      "cloud recovery + parked|app-server-client/src/cloud_backend/idle.rs|codex_appserver_thread_lifecycle_daemon_machinery/codex_appserver_thread_daemon_cloud|notification-order|backoff timing compare bounds";
+      "in-process embedder|app-server-client/src/lib.rs|codex_appserver_thread_lifecycle_daemon_machinery In_process|notification-order|guaranteed-delivery set pinned";
+      "schema TS generation|app-server-protocol/src/export.rs|codex_appserver_thread_daemon_cloud Schema_gen|file-compare|prettier version affects bytes";
+      "schema JSON bundle|app-server-protocol/src/export.rs|codex_appserver_thread_daemon_cloud Schema_gen|file-compare|key sort makes compare canonical";
+      "precomputed schema archives|app-server-protocol/src/precomputed_exports.rs|codex_appserver_task_topology_root_driver/codex_appserver_daemon_transport_wiring|file-compare|stable 851ts/335json at 52baeae";
+      "crate insta goldens|app-server/tests/suite/v2/snapshots|codex_appserver_thread_daemon_cloud Crate_goldens|file-compare|6 snapshots, header excluded";
+      "rollout persistence + resume|app-server/src/thread_history.rs|codex_thread_store/codex_appserver_permissions_history_account_semantics|file-compare|uuidv7/timestamps normalized";
+      "sqlite projections|state/src/sqlite.rs|codex_appserver_oauth_feedback_remote_semantics Sqlite|state-compare|OCCX-009 explicit error until wired";
       "test-client harness|app-server-test-client/src/lib.rs|codex_test_client|notification-order|live transports deferred" ]
 
   let count = List.length entries
@@ -1874,10 +1874,10 @@ module Differential_scan = struct
 end
 
 (* ---------------------------------------------------------------- *)
-(* Precision17: constants + ordering corners.                        *)
+(* Precision: constants + ordering corners.                        *)
 (* ---------------------------------------------------------------- *)
 
-module Precision17 = struct
+module Precision = struct
   let constants =
     [ ("thread_list_max_filter_ids", "100");
       ("max_stream_search_term_bytes", "65536");
@@ -1906,11 +1906,11 @@ module Precision17 = struct
      code this round (copy-first rule); no credential value
      exists in this surface. *)
   let embedded_constants =
-    [ Daemon_backend17.install_url_unix;
-      Daemon_backend17.install_url_windows;
-      Daemon_backend17.telemetry_handoff_env;
-      Cloud_backend17.origin;
-      Schema_gen17.bundle_schema_uri ]
+    [ Daemon_backend.install_url_unix;
+      Daemon_backend.install_url_windows;
+      Daemon_backend.telemetry_handoff_env;
+      Cloud_backend.origin;
+      Schema_gen.bundle_schema_uri ]
 
   let ordering_corners =
     [ "empty turns page returns before cursor parse";
@@ -1937,5 +1937,5 @@ module Precision17 = struct
        List.for_all
          (fun e -> Differential_scan.split_entry e <> None)
          Differential_scan.entries);
-      ("goldens totals snap", (fun (_, _, s, _, _) -> s) Crate_goldens17.totals = 6) ]
+      ("goldens totals snap", (fun (_, _, s, _, _) -> s) Crate_goldens.totals = 6) ]
 end

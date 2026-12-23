@@ -19,30 +19,30 @@
    registered.
 
    Upstream (openai/codex 52baeae):
-   - Outgoing20    app-server/src/outgoing_message.rs
-   - Thread_sub20  app-server/src/request_processors/
+   - Outgoing    app-server/src/outgoing_message.rs
+   - Thread_sub  app-server/src/request_processors/
                    {thread_goal_processor,thread_queue_processor,
                    thread_attachments,thread_delete,projects}.rs
-   - Daemon20      app-server-daemon/src/{settings,update_policy,
+   - Daemon      app-server-daemon/src/{settings,update_policy,
                    diagnostics,telemetry,background_command}.rs
-   - Remote20      app-server-transport/src/transport/remote_control/
+   - Remote      app-server-transport/src/transport/remote_control/
                    {protocol,desired_state,segment}.rs
-   - Mcp_conn20    codex-mcp/src/connection_manager/
+   - Mcp_conn    codex-mcp/src/connection_manager/
                    {required,status,network_policy,resources}.rs
-   - Cloud20       app-server-client/src/cloud_backend/
+   - Cloud       app-server-client/src/cloud_backend/
                    {auth,thread_title,visible,events}.rs
-   - Goldens20     per-crate counts re-measured locally at 52baeae +
+   - Goldens     per-crate counts re-measured locally at 52baeae +
                    insta snapshot header/naming semantics
-   - Differential_scan20  scan registry extension mirrored in
+   - Differential_scan  scan registry extension mirrored in
                    COVERAGE.md; registration only, no comparison
                    executed
-   - Precision20   constants + ordering corners
+   - Precision   constants + ordering corners
 
    Reuse (iron rule, CONTRACT section 6, copy-style only, no dune
    dependency on ocaml_opencode_lib): Codex_json/Codex_rpc (ococ
    lib/json.ml accessor shape, lib/mcp.ml + lib/acp.ml JSON-RPC
    framing ancestry) for wire values and error constructors;
-   Codex_round18 string helpers; Codex_transport websocket shape
+   Codex_appserver_thread_daemon_remote string helpers; Codex_transport websocket shape
    (ococ lib/websocket.ml ancestry) referenced for the remote
    envelope plans.  ococ has no app-server outgoing sender, thread
    goal/queue/attachment processors, daemon settings/policy,
@@ -52,7 +52,7 @@
 
 module J = Codex_json
 module R = Codex_rpc
-module H = Codex_round18
+module H = Codex_appserver_thread_daemon_remote
 
 let trim = H.trim
 let starts_with = H.starts_with
@@ -85,10 +85,10 @@ let wire_string s = J.String (lowercase s)
 let first_present xs = first_some xs
 
 (* ---------------------------------------------------------------- *)
-(* Outgoing20: outgoing_message.rs sender semantics.                 *)
+(* Outgoing: outgoing_message.rs sender semantics.                 *)
 (* ---------------------------------------------------------------- *)
 
-module Outgoing20 = struct
+module Outgoing = struct
   let in_flight_gauge = "app.requests.in_flight"
   let pending_server_requests_gauge = "app.server_requests.pending"
 
@@ -238,10 +238,10 @@ module Outgoing20 = struct
 end
 
 (* ---------------------------------------------------------------- *)
-(* Thread_sub20: goal / queue / attachments / delete / projects.     *)
+(* Thread_sub: goal / queue / attachments / delete / projects.     *)
 (* ---------------------------------------------------------------- *)
 
-module Thread_sub20 = struct
+module Thread_sub = struct
   (* --- thread_goal_processor --- *)
   let goals_disabled_wording = "goals feature is disabled"
 
@@ -561,10 +561,10 @@ module Thread_sub20 = struct
 end
 
 (* ---------------------------------------------------------------- *)
-(* Daemon20: settings / update_policy / diagnostics / telemetry.     *)
+(* Daemon: settings / update_policy / diagnostics / telemetry.     *)
 (* ---------------------------------------------------------------- *)
 
-module Daemon20 = struct
+module Daemon = struct
   let default_update_interval_minutes = 60
   let default_shutdown_grace_seconds = 60
   let max_shutdown_grace_seconds = 5 * 60
@@ -905,10 +905,10 @@ module Daemon20 = struct
 end
 
 (* ---------------------------------------------------------------- *)
-(* Remote20: protocol envelope / desired state / segmenter.          *)
+(* Remote: protocol envelope / desired state / segmenter.          *)
 (* ---------------------------------------------------------------- *)
 
-module Remote20 = struct
+module Remote = struct
   (* Target paths joined onto the normalized base URL. *)
   let enroll_path = "wham/remote/control/server/enroll"
   let refresh_path = "wham/remote/control/server/refresh"
@@ -1202,10 +1202,10 @@ module Remote20 = struct
 end
 
 (* ---------------------------------------------------------------- *)
-(* Mcp_conn20: connection_manager required/status/policy/resources.  *)
+(* Mcp_conn: connection_manager required/status/policy/resources.  *)
 (* ---------------------------------------------------------------- *)
 
-module Mcp_conn20 = struct
+module Mcp_conn = struct
   (* --- required --- *)
   (* Readiness is recorded before waiting; a missing required server
      is a failure entry, not an early return; cached-catalog
@@ -1303,10 +1303,10 @@ module Mcp_conn20 = struct
 end
 
 (* ---------------------------------------------------------------- *)
-(* Cloud20: auth currency / CLI config / thread title / visible.     *)
+(* Cloud: auth currency / CLI config / thread title / visible.     *)
 (* ---------------------------------------------------------------- *)
 
-module Cloud20 = struct
+module Cloud = struct
   let cloud_origin = "https://codex-cloud-backend.chatgpt.com"
 
   (* --- auth currency --- *)
@@ -1491,10 +1491,10 @@ module Cloud20 = struct
 end
 
 (* ---------------------------------------------------------------- *)
-(* Goldens20: crate goldens semantics (registration only).           *)
+(* Goldens: crate goldens semantics (registration only).           *)
 (* ---------------------------------------------------------------- *)
 
-module Goldens20 = struct
+module Goldens = struct
   (* (crate, .rs files, lines, .snap files, tokio tests, unit
      tests); re-measured from the upstream tree at 52baeae during
      transcription, same method and totals as round 19 (11 crates
@@ -1547,47 +1547,47 @@ module Goldens20 = struct
 end
 
 (* ---------------------------------------------------------------- *)
-(* Differential_scan20: registry extension, registration only.       *)
+(* Differential_scan: registry extension, registration only.       *)
 (* ---------------------------------------------------------------- *)
 
-module Differential_scan20 = struct
+module Differential_scan = struct
   let entries =
-    [ "outgoing cancellation scope|app-server/src/outgoing_message.rs|codex_round20 Outgoing20|jsonrpc-bytes|process userVerification sample search scopes by method";
-      "outgoing abort pending|app-server/src/outgoing_message.rs|codex_round20 Outgoing20|notification-order|turn state changed wording for every pending";
-      "outgoing context replace|app-server/src/outgoing_message.rs|codex_round20 Outgoing20|state-compare|replaced unresolved context warns";
-      "outgoing connection closed order|app-server/src/outgoing_message.rs|codex_round20 Outgoing20|notification-order|replays stop before pending abort";
-      "outgoing notify unknown id|app-server/src/outgoing_message.rs|codex_round20 Outgoing20|jsonrpc-bytes|dropped receiver vs missing callback warnings";
-      "outgoing thread cancel|app-server/src/outgoing_message.rs|codex_round20 Outgoing20|state-compare|unrecorded requests never thread-cancelled";
-      "thread goal feature gate|app-server/src/request_processors/thread_goal_processor.rs|codex_round20 Thread_sub20|jsonrpc-bytes|goals disabled before thread parse";
-      "thread goal ephemeral|app-server/src/request_processors/thread_goal_processor.rs|codex_round20 Thread_sub20|jsonrpc-bytes|ephemeral wording with thread id";
-      "thread queue add order|app-server/src/request_processors/thread_queue_processor.rs|codex_round20 Thread_sub20|jsonrpc-bytes|image urls before require thread";
-      "thread queue start guards|app-server/src/request_processors/thread_queue_processor.rs|codex_round20 Thread_sub20|jsonrpc-bytes|resume first then active turn";
-      "thread attachment limits|app-server/src/request_processors/thread_attachments.rs|codex_round20 Thread_sub20|jsonrpc-bytes|64KiB payload 256 type identity 100 page";
-      "thread attachment error class|app-server/src/request_processors/thread_attachments.rs|codex_round20 Thread_sub20|jsonrpc-bytes|invalid_params not invalid_request";
-      "thread delete root validation|app-server/src/request_processors/thread_delete.rs|codex_round20 Thread_sub20|notification-order|validate prepare delete notify order";
-      "project validation|app-server/src/request_processors/projects.rs|codex_round20 Thread_sub20|jsonrpc-bytes|name idempotency roots thread ids order";
-      "project store error downgrade|app-server/src/request_processors/projects.rs|codex_round20 Thread_sub20|jsonrpc-bytes|not found text downgrades to invalid_params";
-      "daemon settings defaults|app-server-daemon/src/settings.rs|codex_round20 Daemon20|state-compare|60 minute interval 60s grace 300s max";
-      "daemon settings load for stop|app-server-daemon/src/settings.rs|codex_round20 Daemon20|state-compare|over max grace discarded not clamped";
-      "daemon settings save merge|app-server-daemon/src/settings.rs|codex_round20 Daemon20|file-compare|unknown keys survive tmp rename";
-      "daemon update policy|app-server-daemon/src/update_policy.rs|codex_round20 Daemon20|state-compare|absent feature entry allows updates";
-      "daemon diagnostics emit|app-server-daemon/src/diagnostics.rs|codex_round20 Daemon20|state-compare|terminal drops redirected stderr writes";
-      "daemon child failure classify|app-server-daemon/src/telemetry.rs|codex_round20 Daemon20|state-compare|reverse line scan fixed labels only";
-      "remote protocol envelope|app-server-transport/src/transport/remote_control/protocol.rs|codex_round20 Remote20|jsonrpc-bytes|optional keys skipped never null";
-      "remote url normalize|app-server-transport/src/transport/remote_control/protocol.rs|codex_round20 Remote20|jsonrpc-bytes|chatgpt https localhost http trailing slash";
-      "remote desired state|app-server-transport/src/transport/remote_control/desired_state.rs|codex_round20 Remote20|state-compare|persisted 1 enabled null disabled";
-      "remote enable order|app-server-transport/src/transport/remote_control/desired_state.rs|codex_round20 Remote20|notification-order|account recheck before set preference";
-      "remote segment reassembly|app-server-transport/src/transport/remote_control/segment.rs|codex_round20 Remote20|notification-order|in order chunks metadata mismatch drops";
-      "remote segment split|app-server-transport/src/transport/remote_control/segment.rs|codex_round20 Remote20|state-compare|150KiB pass 100KiB target count growth";
-      "mcp required servers|codex-mcp/src/connection_manager/required.rs|codex_round20 Mcp_conn20|jsonrpc-bytes|failures accumulate joined semicolon";
-      "mcp status dormant|codex-mcp/src/connection_manager/status.rs|codex_round20 Mcp_conn20|state-compare|observing never starts dormant server";
-      "mcp network policy meta|codex-mcp/src/connection_manager/network_policy.rs|codex_round20 Mcp_conn20|jsonrpc-bytes|caller meta stripped trusted inserted once";
-      "cloud auth currency|app-server-client/src/cloud_backend/auth.rs|codex_round20 Cloud20|state-compare|owner same login expiry fedramp gates";
-      "cloud cli config validate|app-server-client/src/cloud_backend/auth.rs|codex_round20 Cloud20|jsonrpc-bytes|workload identity production backend bails";
-      "cloud requirements strip|app-server-client/src/cloud_backend/auth.rs|codex_round20 Cloud20|state-compare|hooks apps rules stripped remainder bails";
-      "cloud title routing|app-server-client/src/cloud_backend/thread_title.rs|codex_round20 Cloud20|jsonrpc-bytes|unique account origin routing override";
-      "cloud title collect|app-server-client/src/cloud_backend/thread_title.rs|codex_round20 Cloud20|notification-order|last non commentary 8KiB cap empty bail";
-      "crate goldens inventory|app-server/tests/suite/v2/snapshots|codex_round20 Goldens20|file-compare|6 snapshots header excluded" ]
+    [ "outgoing cancellation scope|app-server/src/outgoing_message.rs|codex_appserver_outgoing_thread_subprocessors Outgoing|jsonrpc-bytes|process userVerification sample search scopes by method";
+      "outgoing abort pending|app-server/src/outgoing_message.rs|codex_appserver_outgoing_thread_subprocessors Outgoing|notification-order|turn state changed wording for every pending";
+      "outgoing context replace|app-server/src/outgoing_message.rs|codex_appserver_outgoing_thread_subprocessors Outgoing|state-compare|replaced unresolved context warns";
+      "outgoing connection closed order|app-server/src/outgoing_message.rs|codex_appserver_outgoing_thread_subprocessors Outgoing|notification-order|replays stop before pending abort";
+      "outgoing notify unknown id|app-server/src/outgoing_message.rs|codex_appserver_outgoing_thread_subprocessors Outgoing|jsonrpc-bytes|dropped receiver vs missing callback warnings";
+      "outgoing thread cancel|app-server/src/outgoing_message.rs|codex_appserver_outgoing_thread_subprocessors Outgoing|state-compare|unrecorded requests never thread-cancelled";
+      "thread goal feature gate|app-server/src/request_processors/thread_goal_processor.rs|codex_appserver_outgoing_thread_subprocessors Thread_sub|jsonrpc-bytes|goals disabled before thread parse";
+      "thread goal ephemeral|app-server/src/request_processors/thread_goal_processor.rs|codex_appserver_outgoing_thread_subprocessors Thread_sub|jsonrpc-bytes|ephemeral wording with thread id";
+      "thread queue add order|app-server/src/request_processors/thread_queue_processor.rs|codex_appserver_outgoing_thread_subprocessors Thread_sub|jsonrpc-bytes|image urls before require thread";
+      "thread queue start guards|app-server/src/request_processors/thread_queue_processor.rs|codex_appserver_outgoing_thread_subprocessors Thread_sub|jsonrpc-bytes|resume first then active turn";
+      "thread attachment limits|app-server/src/request_processors/thread_attachments.rs|codex_appserver_outgoing_thread_subprocessors Thread_sub|jsonrpc-bytes|64KiB payload 256 type identity 100 page";
+      "thread attachment error class|app-server/src/request_processors/thread_attachments.rs|codex_appserver_outgoing_thread_subprocessors Thread_sub|jsonrpc-bytes|invalid_params not invalid_request";
+      "thread delete root validation|app-server/src/request_processors/thread_delete.rs|codex_appserver_outgoing_thread_subprocessors Thread_sub|notification-order|validate prepare delete notify order";
+      "project validation|app-server/src/request_processors/projects.rs|codex_appserver_outgoing_thread_subprocessors Thread_sub|jsonrpc-bytes|name idempotency roots thread ids order";
+      "project store error downgrade|app-server/src/request_processors/projects.rs|codex_appserver_outgoing_thread_subprocessors Thread_sub|jsonrpc-bytes|not found text downgrades to invalid_params";
+      "daemon settings defaults|app-server-daemon/src/settings.rs|codex_appserver_outgoing_thread_subprocessors Daemon|state-compare|60 minute interval 60s grace 300s max";
+      "daemon settings load for stop|app-server-daemon/src/settings.rs|codex_appserver_outgoing_thread_subprocessors Daemon|state-compare|over max grace discarded not clamped";
+      "daemon settings save merge|app-server-daemon/src/settings.rs|codex_appserver_outgoing_thread_subprocessors Daemon|file-compare|unknown keys survive tmp rename";
+      "daemon update policy|app-server-daemon/src/update_policy.rs|codex_appserver_outgoing_thread_subprocessors Daemon|state-compare|absent feature entry allows updates";
+      "daemon diagnostics emit|app-server-daemon/src/diagnostics.rs|codex_appserver_outgoing_thread_subprocessors Daemon|state-compare|terminal drops redirected stderr writes";
+      "daemon child failure classify|app-server-daemon/src/telemetry.rs|codex_appserver_outgoing_thread_subprocessors Daemon|state-compare|reverse line scan fixed labels only";
+      "remote protocol envelope|app-server-transport/src/transport/remote_control/protocol.rs|codex_appserver_outgoing_thread_subprocessors Remote|jsonrpc-bytes|optional keys skipped never null";
+      "remote url normalize|app-server-transport/src/transport/remote_control/protocol.rs|codex_appserver_outgoing_thread_subprocessors Remote|jsonrpc-bytes|chatgpt https localhost http trailing slash";
+      "remote desired state|app-server-transport/src/transport/remote_control/desired_state.rs|codex_appserver_outgoing_thread_subprocessors Remote|state-compare|persisted 1 enabled null disabled";
+      "remote enable order|app-server-transport/src/transport/remote_control/desired_state.rs|codex_appserver_outgoing_thread_subprocessors Remote|notification-order|account recheck before set preference";
+      "remote segment reassembly|app-server-transport/src/transport/remote_control/segment.rs|codex_appserver_outgoing_thread_subprocessors Remote|notification-order|in order chunks metadata mismatch drops";
+      "remote segment split|app-server-transport/src/transport/remote_control/segment.rs|codex_appserver_outgoing_thread_subprocessors Remote|state-compare|150KiB pass 100KiB target count growth";
+      "mcp required servers|codex-mcp/src/connection_manager/required.rs|codex_appserver_outgoing_thread_subprocessors Mcp_conn|jsonrpc-bytes|failures accumulate joined semicolon";
+      "mcp status dormant|codex-mcp/src/connection_manager/status.rs|codex_appserver_outgoing_thread_subprocessors Mcp_conn|state-compare|observing never starts dormant server";
+      "mcp network policy meta|codex-mcp/src/connection_manager/network_policy.rs|codex_appserver_outgoing_thread_subprocessors Mcp_conn|jsonrpc-bytes|caller meta stripped trusted inserted once";
+      "cloud auth currency|app-server-client/src/cloud_backend/auth.rs|codex_appserver_outgoing_thread_subprocessors Cloud|state-compare|owner same login expiry fedramp gates";
+      "cloud cli config validate|app-server-client/src/cloud_backend/auth.rs|codex_appserver_outgoing_thread_subprocessors Cloud|jsonrpc-bytes|workload identity production backend bails";
+      "cloud requirements strip|app-server-client/src/cloud_backend/auth.rs|codex_appserver_outgoing_thread_subprocessors Cloud|state-compare|hooks apps rules stripped remainder bails";
+      "cloud title routing|app-server-client/src/cloud_backend/thread_title.rs|codex_appserver_outgoing_thread_subprocessors Cloud|jsonrpc-bytes|unique account origin routing override";
+      "cloud title collect|app-server-client/src/cloud_backend/thread_title.rs|codex_appserver_outgoing_thread_subprocessors Cloud|notification-order|last non commentary 8KiB cap empty bail";
+      "crate goldens inventory|app-server/tests/suite/v2/snapshots|codex_appserver_outgoing_thread_subprocessors Goldens|file-compare|6 snapshots header excluded" ]
 
   let count = List.length entries
   let first_index = 115
@@ -1609,10 +1609,10 @@ module Differential_scan20 = struct
 end
 
 (* ---------------------------------------------------------------- *)
-(* Precision20: constants + ordering corners.                        *)
+(* Precision: constants + ordering corners.                        *)
 (* ---------------------------------------------------------------- *)
 
-module Precision20 = struct
+module Precision = struct
   let constants =
     [ ("attachment_payload_max_bytes", "65536");
       ("attachment_type_max_bytes", "256");
@@ -1631,20 +1631,20 @@ module Precision20 = struct
       ("cloud_title_timeout_secs", "30");
       ("cloud_title_max_bytes", "8192");
       ("differential_scan20_entries",
-       string_of_int Differential_scan20.count);
+       string_of_int Differential_scan.count);
       ("goldens20_crates",
-       string_of_int (List.length Goldens20.crates)) ]
+       string_of_int (List.length Goldens.crates)) ]
 
   (* Embedded constants/endpoints/env names copied verbatim into
      code this round (copy-first rule); no credential value exists
      in this surface. *)
   let embedded_constants =
-    [ Outgoing20.in_flight_gauge;
-      Outgoing20.pending_server_requests_gauge;
-      Thread_sub20.delete_metric; Daemon20.handoff_env;
-      Daemon20.windows_detach_restricted; Daemon20.diagnostics_target;
-      Remote20.enroll_path; Remote20.websocket_path;
-      Cloud20.cloud_origin; Cloud20.title_instructions ]
+    [ Outgoing.in_flight_gauge;
+      Outgoing.pending_server_requests_gauge;
+      Thread_sub.delete_metric; Daemon.handoff_env;
+      Daemon.windows_detach_restricted; Daemon.diagnostics_target;
+      Remote.enroll_path; Remote.websocket_path;
+      Cloud.cloud_origin; Cloud.title_instructions ]
 
   let ordering_corners =
     [ "goal feature gate before thread id parse";
@@ -1674,47 +1674,47 @@ module Precision20 = struct
   (* Pure self-check values (not executed this round). *)
   let self_checks =
     [ ( "scope process",
-        Outgoing20.cancellation_scope_of_method "process/kill"
-        = Outgoing20.Process );
+        Outgoing.cancellation_scope_of_method "process/kill"
+        = Outgoing.Process );
       ( "scope default",
-        Outgoing20.cancellation_scope_of_method "thread/start"
-        = Outgoing20.Default );
+        Outgoing.cancellation_scope_of_method "thread/start"
+        = Outgoing.Default );
       ( "goal gate disabled",
-        Thread_sub20.goal_gate ~goals_enabled:false <> Ok () );
+        Thread_sub.goal_gate ~goals_enabled:false <> Ok () );
       ( "attachment payload cap",
-        Thread_sub20.validate_attachment_payload ~payload_bytes:65537
+        Thread_sub.validate_attachment_payload ~payload_bytes:65537
         <> Ok () );
       ( "project duplicate root",
-        Thread_sub20.validate_project_roots
+        Thread_sub.validate_project_roots
           [ ("/a", "/a"); ("/a", "/b") ]
         <> Ok () );
       ( "grace over max discarded",
-        Daemon20.load_for_stop_grace (Some 301) = 60 );
-      ( "updates absent allowed", Daemon20.updates_allowed None );
+        Daemon.load_for_stop_grace (Some 301) = 60 );
+      ( "updates absent allowed", Daemon.updates_allowed None );
       ( "child failure socket",
-        Daemon20.child_failure
+        Daemon.child_failure
           "Error: app-server control socket is already in use at /x"
         = "socket_already_exists" );
       ( "chatgpt subdomain",
-        Remote20.is_allowed_chatgpt_host "api.chatgpt.com" );
+        Remote.is_allowed_chatgpt_host "api.chatgpt.com" );
       ( "desired persisted null",
-        Remote20.desired_from_persisted None = Remote20.Disabled );
+        Remote.desired_from_persisted None = Remote.Disabled );
       ( "chunk invalid count",
         not
-          (Remote20.chunk_fields_valid ~segment_id:0 ~segment_count:0
+          (Remote.chunk_fields_valid ~segment_id:0 ~segment_count:0
              ~message_size_bytes:10 ~chunk_base64_empty:false) );
       ( "initial segment count",
-        Remote20.initial_segment_count (250 * 1024) = 3 );
+        Remote.initial_segment_count (250 * 1024) = 3 );
       ( "required failures join",
         contains_sub
-          (Mcp_conn20.required_failures_error [ ("a", "boom") ])
+          (Mcp_conn.required_failures_error [ ("a", "boom") ])
           "a: boom" );
       ( "routing override us",
-        Cloud20.routing_override (Some "us") = Ok (Some "us") );
+        Cloud.routing_override (Some "us") = Ok (Some "us") );
       ( "scan entries parse",
         List.for_all
-          (fun e -> Differential_scan20.split_entry e <> None)
-          Differential_scan20.entries );
+          (fun e -> Differential_scan.split_entry e <> None)
+          Differential_scan.entries );
       ( "goldens snap total",
-        (fun (_, _, s, _, _) -> s) Goldens20.totals = 6) ]
+        (fun (_, _, s, _, _) -> s) Goldens.totals = 6) ]
 end

@@ -1,4 +1,4 @@
-(* Deep-backend semantic transcription (round 3, T8 appserver).
+(* Permissions_history-backend semantic transcription (round 3, T8 appserver).
    The 15 inventory Stub modules, one section each, pure logic /
    error shapes / state machines transcribed 1:1 from upstream
    openai/codex 52baeae; network/account/core execution behind
@@ -31,7 +31,7 @@
      codex_transport (remote-control + ws-auth sections).
    - lib/mcp.ml + lib/acp.ml MCP/JSON-RPC framing shape via
      codex_mcp_client (mcp_runtime + mcp_http_oauth sections).
-   - SHA-256 from codex_longtail (ococ Provider_bedrock shape).
+   - SHA-256 from codex_appserver_turn_metadata_mcp_remote_semantics (ococ Provider_bedrock shape).
    Everything else is new write: upstream semantics never fitted
    onto opencode shapes (lion criterion). *)
 
@@ -5696,7 +5696,7 @@ module Ws_auth = struct
     else Ok ()
 
   let sha256_bytes input =
-    Codex_transport.hex_to_bytes (Codex_longtail.sha256_hex input)
+    Codex_transport.hex_to_bytes (Codex_appserver_turn_metadata_mcp_remote_semantics.sha256_hex input)
 
   let policy_of_config ~read_file = function
     | None -> Ok No_auth
@@ -6055,7 +6055,7 @@ module Mcp_http_oauth = struct
   (* OAuth discovery: parse resource_metadata from
      WWW-Authenticate, then protected-resource metadata ->
      authorization server -> authorization/token endpoints,
-     PKCE S256 (codex_longtail.pkce_challenge), dynamic client
+     PKCE S256 (codex_appserver_turn_metadata_mcp_remote_semantics.pkce_challenge), dynamic client
      registration when no client id is configured. *)
   let resource_metadata_url www_authenticate =
     let needle = "resource_metadata=\"" in

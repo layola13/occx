@@ -16,7 +16,7 @@
      FeedbackAttachmentPath::read_attachment, constants)
    - feedback/src/daemon_logs.rs (updater log tails)
    No network step runs here (12h hard rule): upload sequencing
-   decisions are transcribed in codex_live Feedback; this module
+   decisions are transcribed in codex_appserver_oauth_feedback_remote_semantics Feedback; this module
    is the local archive container + RPC validation/response.
    Reuse note (iron rule): the CRC-32 + ZIP writer shape is
    carried from codex_processors' stored-ZIP writer (itself new
@@ -24,7 +24,7 @@
    serves stored entries), upgraded to the upstream deflated
    method (stored DEFLATE blocks, valid RFC 1951 stream),
    budget accounting, manifest and no-clobber publication.
-   Codex_json / Codex_rpc / Codex_longtail (SHA-256) reused
+   Codex_json / Codex_rpc / Codex_appserver_turn_metadata_mcp_remote_semantics (SHA-256) reused
    in-directory. *)
 
 module J = Codex_json
@@ -237,7 +237,7 @@ let log_attachment ~logs_override ~snapshot_bytes =
    within the caller's remaining budget; oversized / non-regular
    files are skipped (Ok None, logged upstream), IO errors
    propagate.  Rollout .jsonl.zst decoding is the rollout
-   track's codec (codex_longtail notes); plain files here. *)
+   track's codec (codex_appserver_turn_metadata_mcp_remote_semantics notes); plain files here. *)
 
 let content_type_of_filename filename =
   let extension =
@@ -975,4 +975,4 @@ let normalized_prompt_hash prompt =
     |> List.filter (fun word -> word <> "")
     |> String.concat " "
   in
-  Codex_longtail.sha256_hex normalized
+  Codex_appserver_turn_metadata_mcp_remote_semantics.sha256_hex normalized

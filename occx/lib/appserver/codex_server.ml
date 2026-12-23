@@ -16,7 +16,7 @@
    (core execution via its core_hook, wired by the integrator to
    codex_turn), the other ~190 methods dispatch to
    codex_processors, transports to codex_transport (stdio/unix/
-   websocket).  Deep-backend methods keep the upstream stub shape
+   websocket).  Permissions_history-backend methods keep the upstream stub shape
    -32601 "{wire} is not implemented yet" with reasons registered
    in codex_processors.stub_reason / codex_inventory.
    Rollout persistence in codex_thread_store (deep round);
@@ -30,7 +30,7 @@ module M = Codex_methods
 module Store = Codex_thread_store
 module Processors = Codex_processors
 module Transport = Codex_transport
-module Sem5 = Codex_semantics5
+module Dispatch_semantics = Codex_appserver_dispatch_semantics
 module Params = Codex_params
 
 type config = {
@@ -123,7 +123,7 @@ let respond_error id error = R.Error_message { id; error }
 let notify method_ params = R.Notification { method_; params = Some params }
 
 (* DeliveryPolicy filtering (transport.rs select, via
-   codex_semantics5): experimental notifications dropped when
+   codex_appserver_dispatch_semantics): experimental notifications dropped when
    the connection did not opt in (checked before opt-out),
    then optOutNotificationMethods.  emittedAtMs envelope
    applied by codex_transport. *)
@@ -133,7 +133,7 @@ let server_notification session wire params =
     | Some parsed ->
         Some
           {
-            Sem5.experimental_api = parsed.P.capabilities.P.experimental_api;
+            Dispatch_semantics.experimental_api = parsed.P.capabilities.P.experimental_api;
             opted_out =
               Option.value
                 parsed.P.capabilities.P.opt_out_notification_methods
@@ -143,17 +143,17 @@ let server_notification session wire params =
     | None -> None
   in
   if
-    Sem5.delivery_select ~policy ~audience:Sem5.Targeted
-      ~kind:(Sem5.Outgoing_notification wire)
+    Dispatch_semantics.delivery_select ~policy ~audience:Dispatch_semantics.Targeted
+      ~kind:(Dispatch_semantics.Outgoing_notification wire)
   then [ notify wire params ]
   else []
 
 (* ---------- initialize ---------- *)
 
 (* HeaderValue::from_str validation, exact predicate in
-   codex_semantics5 (empty and obs-text are valid).  Wording
+   codex_appserver_dispatch_semantics (empty and obs-text are valid).  Wording
    verbatim from initialize_processor.rs. *)
-let valid_header_value = Sem5.valid_header_value
+let valid_header_value = Dispatch_semantics.valid_header_value
 
 let handle_initialize session id params =
   (* deserialize first (message_processor), then Already, then
@@ -584,7 +584,7 @@ let handle_message session (message : R.message) : outcome =
                initialized gate upstream: an unknown method or
                malformed params is "Invalid request: ..." even
                on an uninitialized connection, and before the
-               experimentalApi gate (codex_semantics5
+               experimentalApi gate (codex_appserver_dispatch_semantics
                dispatch_decision order) *)
             match Params.decode_client_params method_ params with
             | Error err ->
@@ -623,7 +623,7 @@ let handle_message session (message : R.message) : outcome =
    requestUserInput + mcpServer/elicitation/request from
    Codex_methods.server_requests); responses land in
    pending_server_responses via process_response/process_error.
-   replay projection in codex_deep Live_projection;
+   replay projection in codex_appserver_permissions_history_account_semantics Live_projection;
    outgoing_message.rs fan-out is integrator wiring. *)
 let make_server_request session wire params =
   match M.find_server_request wire with

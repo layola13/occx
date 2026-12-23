@@ -19,8 +19,8 @@ module R = Codex_rpc
 module Store = Codex_thread_store
 module Mcp = Codex_mcp
 module Mcp_client = Codex_mcp_client
-module Backends = Codex_backends
-module Deep = Codex_deep
+module Account_marketplace = Codex_appserver_account_marketplace_processors
+module Permissions_history = Codex_appserver_permissions_history_account_semantics
 module Archive = Codex_feedback_archive
 
 
@@ -53,12 +53,12 @@ type context = {
   experimental : (string, bool) Hashtbl.t;
   environments : (string, string) Hashtbl.t;
   mutable extra_skill_roots : string list;
-  backend_state : Backends.state;
+  backend_state : Account_marketplace.state;
   command_sessions : (string, command_session) Hashtbl.t;
   pty_sizes : (string, int * int) Hashtbl.t;
   event_streams : (string, string) Hashtbl.t;
   compaction_states :
-    (string, Deep.Processors_semantics.compaction_state) Hashtbl.t;
+    (string, Permissions_history.Processors_semantics.compaction_state) Hashtbl.t;
 }
 
 let create_context ~store ~codex_home ~cwd ~cli_version
@@ -78,7 +78,7 @@ let create_context ~store ~codex_home ~cwd ~cli_version
     experimental = Hashtbl.create 8;
     environments = Hashtbl.create 4;
     extra_skill_roots = [];
-    backend_state = Backends.create_state ();
+    backend_state = Account_marketplace.create_state ();
     command_sessions = Hashtbl.create 4;
     pty_sizes = Hashtbl.create 4;
     event_streams = Hashtbl.create 4;
@@ -352,7 +352,7 @@ let output_delta_messages ctx session ~stream data =
       if offset >= String.length data then List.rev acc
       else
         let len =
-          min Deep.Processors_semantics.output_chunk_size_hint
+          min Permissions_history.Processors_semantics.output_chunk_size_hint
             (String.length data - offset)
         in
         chunks
@@ -380,7 +380,7 @@ let finish_command_session ctx session exit_code =
   (try Unix.close session.stderr_fd with _ -> ());
   let cap data =
     fst
-      (Deep.Processors_semantics.apply_output_cap
+      (Permissions_history.Processors_semantics.apply_output_cap
          ~cap:session.output_cap ~collected:"" data)
   in
   let stdout = cap stdout and stderr = cap stderr in
@@ -417,7 +417,7 @@ let poll_command_session ctx session =
   | exception Unix.Unix_error _ -> None
 
 let command_dispatch ctx id wire params =
-  let module Sem = Deep.Processors_semantics in
+  let module Sem = Permissions_history.Processors_semantics in
   match wire with
   | "command/exec" -> (
       let argv =
@@ -855,7 +855,7 @@ let scan_skills roots =
 
 let stub_reason _wire =
   (* No stub-registered methods remain: account/login/start and
-     feedback/upload landed in codex_backends (local variants real,
+     feedback/upload landed in codex_appserver_account_marketplace_processors (local variants real,
      network steps return upstream error shapes).  Kept for the
      selftest coverage assertion shape. *)
   None
@@ -1206,7 +1206,7 @@ let dispatch ctx id wire raw_params =
          join the in-flight compaction; core summarization is the
          integrator hook, completion surfaces thread/compacted. *)
       with_thread ctx id params (fun thread ->
-          let module Sem = Deep.Processors_semantics in
+          let module Sem = Permissions_history.Processors_semantics in
           let state =
             Option.value
               (Hashtbl.find_opt ctx.compaction_states thread.Store.id)
@@ -1645,8 +1645,8 @@ let dispatch ctx id wire raw_params =
   | "mcpServer/event/stream/start" -> (
       (* mcp_event_stream.rs (deep round): hosted-apps only,
          duplicate/limit checks with upstream wording + overload
-         code; forwarding/reconnect state machine in codex_deep. *)
-      let module Sem = Deep.Processors_semantics in
+         code; forwarding/reconnect state machine in codex_appserver_permissions_history_account_semantics. *)
+      let module Sem = Permissions_history.Processors_semantics in
       let server =
         Option.value (str_field params "server") ~default:""
       in
@@ -1835,7 +1835,7 @@ let dispatch ctx id wire raw_params =
          supplied thread upstream; a separate thread is started
          by the client first), review turn via core hook. *)
       with_thread ctx id params (fun thread ->
-          let module Sem = Deep.Processors_semantics in
+          let module Sem = Permissions_history.Processors_semantics in
           let target_json =
             Option.value (J.find "target" params) ~default:J.Null
           in
@@ -2003,8 +2003,8 @@ let dispatch ctx id wire raw_params =
                            ~prompt_hash:None)
                   | Error err ->
                       [ respond_error id (Archive.save_error err) ]))))
-  | wire when Backends.handles wire -> (
-      let env : Backends.env =
+  | wire when Account_marketplace.handles wire -> (
+      let env : Account_marketplace.env =
         {
           codex_home = ctx.codex_home;
           cwd = ctx.cwd;
@@ -2022,7 +2022,7 @@ let dispatch ctx id wire raw_params =
               ctx.mcp_registry.Mcp_client.configs;
         }
       in
-      match Backends.dispatch env ctx.backend_state wire params with
+      match Account_marketplace.dispatch env ctx.backend_state wire params with
       | Some (Ok result, notifications) ->
           List.concat_map
             (fun (method_, payload) -> ctx.notify method_ payload)

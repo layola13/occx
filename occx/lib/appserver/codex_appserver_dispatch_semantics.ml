@@ -83,7 +83,7 @@ let server_draining_error = R.server_draining_error
 (* Which JSON-RPC code each dispatch-stage failure carries.
    Transcribed from message_processor.rs + initialize_processor
    + transport/mod.rs; processor-internal maps stay in
-   codex_processors/codex_backends/codex_live. *)
+   codex_processors/codex_appserver_account_marketplace_processors/codex_appserver_oauth_feedback_remote_semantics. *)
 type dispatch_failure =
   | Deserialize_client_request (* invalid_request "Invalid request: {err}" *)
   | Removed_permission_profile (* invalid_params, wording below *)

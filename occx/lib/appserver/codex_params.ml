@@ -35,7 +35,7 @@
    closure); server response types are in the registry because
    response_from_result deserializes them.
    Reuse note (iron rule): Codex_json / Codex_rpc /
-   Codex_methods / Codex_semantics5 reused in-directory (ococ
+   Codex_methods / Codex_appserver_dispatch_semantics reused in-directory (ococ
    lib/json.ml + lib/mcp.ml framing ancestry, see COVERAGE.md);
    ococ has no serde-derive equivalent, so the decoder is new
    write over the extracted descriptors. *)
@@ -1137,7 +1137,7 @@ let unknown_field_policy (spec : T.method_spec) =
    trigger -- bool value, Vec/Map non-empty, anything else
    always; #[experimental(nested)] recurses).  The walk below
    runs over the normalized (typed) params, which is what the
-   derive sees after deserialize.  Codex_semantics5 carries the
+   derive sees after deserialize.  Codex_appserver_dispatch_semantics carries the
    same table as raw-JSON presence checks; this is the typed
    wiring used by dispatch. *)
 

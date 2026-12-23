@@ -82,7 +82,7 @@ type mcp_startup_readiness = Connection | Catalog
    client_id, client_secret, token_endpoint_auth_method,
    callback_url, callback_port, authorization_server_issuer,
    ema_registration.  OAuth surface (metadata/PKCE/refresh decision) in
-   codex_deep Mcp_http_oauth; token exchange itself OCCX-027/048;
+   codex_appserver_permissions_history_account_semantics Mcp_http_oauth; token exchange itself OCCX-027/048;
    secret-bearing fields are carried opaquely and never logged. *)
 let mcp_server_oauth_config_fields =
   [
@@ -105,7 +105,7 @@ type mcp_server_transport_config =
       bearer_token_env_var : string option;
       http_headers : (string * string) list option;
       env_http_headers : (string * string) list option;
-      (* http_headers_helper decision table in codex_deep
+      (* http_headers_helper decision table in codex_appserver_permissions_history_account_semantics
       Mcp_runtime.headers_helper_decision; execution pending
       (McpHttpHeadersHelper
          { command, env_vars }) carried raw; helper execution is

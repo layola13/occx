@@ -16,7 +16,7 @@
    none is registered.
 
    Upstream (openai/codex 52baeae):
-   - Thread_body18   app-server/src/request_processors/
+   - Thread_body   app-server/src/request_processors/
                      thread_processor.rs (escape/validate identifier,
                      deprecation notice, item rows, teardown,
                      unsubscribe, archive, elicitation counters,
@@ -24,24 +24,24 @@
                      guardian approve, loaded list, search rows,
                      read views, list_threads_common, cursor codec,
                      store error maps, conversation-summary errors)
-   - Daemon18        app-server-daemon/src/lib.rs, update_loop.rs,
+   - Daemon        app-server-daemon/src/lib.rs, update_loop.rs,
                      managed_install.rs
-   - Remote18        app-server-transport/src/transport/
+   - Remote        app-server-transport/src/transport/
                      remote_control/mod.rs, websocket.rs,
                      client_tracker.rs, enroll.rs, clients.rs,
                      segment.rs, server_api.rs, host_device.rs
-   - Cloud18         app-server-client/src/cloud_backend/mod.rs,
+   - Cloud         app-server-client/src/cloud_backend/mod.rs,
                      idle.rs, parked.rs, auth.rs, realtime.rs and
                      app-server-client/src/cloud.rs
-   - Schema18        app-server-protocol/src/export.rs (experimental
+   - Schema        app-server-protocol/src/export.rs (experimental
                      TS filter scan state, JSON definitions/ref
                      transforms, annotate/variant titles, index)
-   - Goldens18       per-crate counts measured locally at 52baeae +
+   - Goldens       per-crate counts measured locally at 52baeae +
                      insta snapshot header/naming semantics
-   - Differential_scan18  scan registry extension mirrored in
+   - Differential_scan  scan registry extension mirrored in
                      COVERAGE.md; registration only, no comparison
                      executed
-   - Precision18     constants + ordering corners
+   - Precision     constants + ordering corners
 
    Reuse (iron rule, CONTRACT section 6, copy-style only, no dune
    dependency on ocaml_opencode_lib): Codex_json/Codex_rpc (ococ
@@ -208,10 +208,10 @@ let trim_end_digits s =
   String.sub s 0 !i
 
 (* ---------------------------------------------------------------- *)
-(* Thread_body18: thread_processor.rs inner bodies.                  *)
+(* Thread_body: thread_processor.rs inner bodies.                  *)
 (* ---------------------------------------------------------------- *)
 
-module Thread_body18 = struct
+module Thread_body = struct
   let dynamic_tool_name_max_len = 128
   let dynamic_tool_namespace_max_len = 64
   let dynamic_tool_namespace_description_max_len = 1024
@@ -794,11 +794,11 @@ module Thread_body18 = struct
 end
 
 (* ---------------------------------------------------------------- *)
-(* Daemon18: app-server-daemon lib.rs / update_loop.rs /             *)
+(* Daemon: app-server-daemon lib.rs / update_loop.rs /             *)
 (* managed_install.rs bodies.                                        *)
 (* ---------------------------------------------------------------- *)
 
-module Daemon18 = struct
+module Daemon = struct
   let start_poll_interval_ms = 50
   (* START_TIMEOUT: 30s on macOS/Linux, 10s elsewhere. *)
   let start_timeout_secs ~macos_or_linux = if macos_or_linux then 30 else 10
@@ -1141,10 +1141,10 @@ module Daemon18 = struct
 end
 
 (* ---------------------------------------------------------------- *)
-(* Remote18: remote_control mod/websocket/client_tracker runtime.    *)
+(* Remote: remote_control mod/websocket/client_tracker runtime.    *)
 (* ---------------------------------------------------------------- *)
 
-module Remote18 = struct
+module Remote = struct
   let client_idle_timeout_secs = 10 * 60
   let idle_sweep_interval_secs = 30
   (* Transport-event send timeout: 5s, 10ms under cfg(test). *)

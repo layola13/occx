@@ -23,18 +23,18 @@
    - Feedback_body request_processors/feedback_processor.rs (1118) +
                    feedback_processor/model_request_share.rs (263) +
                    feedback crate constants (filenames, byte cap)
-   - Root_wiring15 cli/src/main.rs AppServerCommand (578..760) + arm
+   - Root_wiring cli/src/main.rs AppServerCommand (578..760) + arm
                    (1385..) vs occx/bin/main.ml run_app_server at
                    e3f4dd17 (read-only audit; bin/main not edited)
-   - Crate_goldens15 per-crate rs/snap/tokio-test counts measured
+   - Crate_goldens per-crate rs/snap/tokio-test counts measured
                    locally at 52baeae this round
-   - Precision15   constants + ordering corners
+   - Precision   constants + ordering corners
 
    Reuse (iron rule, CONTRACT section 6, copy-style only, no dune
    dependency on ocaml_opencode_lib): Codex_json/Codex_rpc (ococ
    lib/json.ml accessor shape, lib/mcp.ml + lib/acp.ml JSON-RPC
    framing ancestry) for wire values and error constructors;
-   Codex_longtail.sha256_hex (ococ Provider_bedrock SHA-256 shape,
+   Codex_appserver_turn_metadata_mcp_remote_semantics.sha256_hex (ococ Provider_bedrock SHA-256 shape,
    carried in round 10) for the feedback prompt hash;
    Codex_thread_store.preview_of_input/core_text (ococ session
    preview shape) for the mock hook; Codex_server.entry_options /
@@ -66,7 +66,7 @@ let split_whitespace s =
   (* Rust str::split_whitespace: Unicode whitespace; ASCII subset
      here, which is exact for the prompt-hash inputs that matter
      (developer prompt text) up to exotic spaces -- pinned in
-     Precision15. *)
+     Precision. *)
   let n = String.length s in
   let rec go i acc cur =
     if i >= n then List.rev (if cur = "" then acc else cur :: acc)
@@ -1222,7 +1222,7 @@ module Feedback_body = struct
     String.concat " " (split_whitespace prompt)
 
   let normalized_prompt_hash prompt =
-    Codex_longtail.sha256_hex (normalized_prompt prompt)
+    Codex_appserver_turn_metadata_mcp_remote_semantics.sha256_hex (normalized_prompt prompt)
 
   (* feedback_turn_metadata scan: first SessionMeta with
      base_instructions sets prompt_hash (later ones ignored);
@@ -1442,10 +1442,10 @@ module Feedback_body = struct
 end
 
 (* ================================================================= *)
-(* Root_wiring15: cli AppServerCommand vs occx bin/main e3f4dd17      *)
+(* Root_wiring: cli AppServerCommand vs occx bin/main e3f4dd17      *)
 (* ================================================================= *)
 
-module Root_wiring15 = struct
+module Root_wiring = struct
   (* Upstream AppServerCommand fields in declaration order with
      clap shape.  --stdio conflicts_with --listen at clap level
      (parse error, exit 2), listen default stdio:// parsed as
@@ -1582,10 +1582,10 @@ module Root_wiring15 = struct
 end
 
 (* ================================================================= *)
-(* Crate_goldens15: measured at 52baeae this round                    *)
+(* Crate_goldens: measured at 52baeae this round                    *)
 (* ================================================================= *)
 
-module Crate_goldens15 = struct
+module Crate_goldens = struct
   (* (crate, .rs files, .snap files, #[tokio::test] count),
      measured locally: find/grep over the upstream tree. *)
   let measured =
@@ -1625,10 +1625,10 @@ module Crate_goldens15 = struct
 end
 
 (* ================================================================= *)
-(* Precision15                                                        *)
+(* Precision                                                        *)
 (* ================================================================= *)
 
-module Precision15 = struct
+module Precision = struct
   let constants =
     [ ("CHANNEL_CAPACITY", "128");
       ("FILE_RESPONSE_BUFFER_SIZE", "65536");
@@ -1684,6 +1684,6 @@ module Precision15 = struct
       Feedback_body.normalized_prompt " a  b\n c " = "a b c";
       Mcp_connect.http_origin "https://example.com/a?b" =
         Some "https://example.com";
-      Root_wiring15.remote_control_mode ~flag:true ~disabled:true
+      Root_wiring.remote_control_mode ~flag:true ~disabled:true
       = `Enabled_ephemeral ]
 end

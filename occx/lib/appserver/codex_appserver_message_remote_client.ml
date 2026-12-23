@@ -20,35 +20,35 @@
    credentials are deliberately not transcribed).
 
    Upstream (openai/codex 52baeae):
-   - Bespoke19       app-server/src/bespoke_event_handling.rs
-   - Message19       app-server/src/message_processor.rs,
+   - Bespoke       app-server/src/bespoke_event_handling.rs
+   - Message       app-server/src/message_processor.rs,
                      connection_rpc_gate.rs,
                      request_serialization.rs, outgoing_message.rs
-   - Mcp_catalog19   codex-mcp/src/connection_manager/
+   - Mcp_catalog   codex-mcp/src/connection_manager/
                      tool_catalog.rs
-   - Remote_client19 app-server-remote-client/src/{lib,remote,
+   - Remote_client app-server-remote-client/src/{lib,remote,
                      remote_websocket,websocket_compression,
                      event_queue}.rs, websocket-auth/src/lib.rs
-   - Cloud19         app-server-client/src/cloud_backend/
+   - Cloud         app-server-client/src/cloud_backend/
                      {account_plugins,model_defaults,cloud_project,
                      preview,realtime_closes,events}.rs
-   - Feedback19      feedback/src/{feedback_diagnostics,upload,
+   - Feedback      feedback/src/{feedback_diagnostics,upload,
                      rollout_archive}.rs,
                      app-server-test-client/src/
                      plugin_analytics_{smoke,mutation_smoke,
                      capture}.rs
-   - Goldens19       per-crate counts measured locally at 52baeae +
+   - Goldens       per-crate counts measured locally at 52baeae +
                      insta snapshot header/naming semantics
-   - Differential_scan19  scan registry extension mirrored in
+   - Differential_scan  scan registry extension mirrored in
                      COVERAGE.md; registration only, no comparison
                      executed
-   - Precision19     constants + ordering corners
+   - Precision     constants + ordering corners
 
    Reuse (iron rule, CONTRACT section 6, copy-style only, no dune
    dependency on ocaml_opencode_lib): Codex_json/Codex_rpc (ococ
    lib/json.ml accessor shape, lib/mcp.ml + lib/acp.ml JSON-RPC
    framing ancestry) for wire values and error constructors;
-   Codex_round18 string helpers; Codex_transport websocket shape
+   Codex_appserver_thread_daemon_remote string helpers; Codex_transport websocket shape
    (ococ lib/websocket.ml ancestry) referenced for the remote-client
    plans.  ococ has no app-server bespoke handler, message processor,
    MCP catalog binder, remote client, websocket-auth policy, cloud
@@ -57,7 +57,7 @@
 
 module J = Codex_json
 module R = Codex_rpc
-module H = Codex_round18
+module H = Codex_appserver_thread_daemon_remote
 
 let trim = H.trim
 let starts_with = H.starts_with
@@ -88,10 +88,10 @@ let first_some = function
   | [] -> None
 
 (* ---------------------------------------------------------------- *)
-(* Bespoke19: bespoke_event_handling.rs arm decisions.               *)
+(* Bespoke: bespoke_event_handling.rs arm decisions.               *)
 (* ---------------------------------------------------------------- *)
 
-module Bespoke19 = struct
+module Bespoke = struct
   (* A late terminal event must preserve the newer turn's requests
      and watch status: finishes_latest_turn is true only for
      TurnComplete/TurnAborted whose turn id is the last started
@@ -425,10 +425,10 @@ module Bespoke19 = struct
 end
 
 (* ---------------------------------------------------------------- *)
-(* Message19: message_processor + gate + serialization queues.       *)
+(* Message: message_processor + gate + serialization queues.       *)
 (* ---------------------------------------------------------------- *)
 
-module Message19 = struct
+module Message = struct
   let connection_rpc_drain_timeout_secs = 30
   let drain_timeout_wording = "timed out waiting for connection RPCs to drain"
   let not_initialized_wording = "Not initialized"
@@ -605,10 +605,10 @@ module Message19 = struct
 end
 
 (* ---------------------------------------------------------------- *)
-(* Mcp_catalog19: connection_manager/tool_catalog.rs decisions.      *)
+(* Mcp_catalog: connection_manager/tool_catalog.rs decisions.      *)
 (* ---------------------------------------------------------------- *)
 
-module Mcp_catalog19 = struct
+module Mcp_catalog = struct
   let search_model_switch_timeout_secs = 2
   let mcp_ui_meta_key = "ui"
   let mcp_ui_visibility_meta_key = "visibility"
@@ -799,10 +799,10 @@ module Mcp_catalog19 = struct
 end
 
 (* ---------------------------------------------------------------- *)
-(* Remote_client19: remote client + websocket-auth + compression.    *)
+(* Remote_client: remote client + websocket-auth + compression.    *)
 (* ---------------------------------------------------------------- *)
 
-module Remote_client19 = struct
+module Remote_client = struct
   let connect_timeout_secs = 10
   let initialize_timeout_secs = 10
   let shutdown_timeout_secs = 5
@@ -1175,10 +1175,10 @@ module Remote_client19 = struct
 end
 
 (* ---------------------------------------------------------------- *)
-(* Cloud19: account plugins / model defaults / project / preview.    *)
+(* Cloud: account plugins / model defaults / project / preview.    *)
 (* ---------------------------------------------------------------- *)
 
-module Cloud19 = struct
+module Cloud = struct
   (* Account plugin catalog maps the signed-in account catalog to
      picker data without consulting local installations; every
      fetch failure collapses to -32603 with a pinned message, the
@@ -1404,10 +1404,10 @@ module Cloud19 = struct
 end
 
 (* ---------------------------------------------------------------- *)
-(* Feedback19: diagnostics, upload retry, plugin analytics smoke.    *)
+(* Feedback: diagnostics, upload retry, plugin analytics smoke.    *)
 (* ---------------------------------------------------------------- *)
 
-module Feedback19 = struct
+module Feedback = struct
   let diagnostics_attachment_filename =
     "codex-connectivity-diagnostics.txt"
 
@@ -1610,10 +1610,10 @@ module Feedback19 = struct
 end
 
 (* ---------------------------------------------------------------- *)
-(* Goldens19: crate counts re-measured locally at 52baeae.           *)
+(* Goldens: crate counts re-measured locally at 52baeae.           *)
 (* ---------------------------------------------------------------- *)
 
-module Goldens19 = struct
+module Goldens = struct
   (* (crate, .rs files, lines, .snap files, tokio tests, unit
      tests); measured from the upstream tree during transcription,
      same method as rounds 14-18, now 11 crates including
@@ -1671,47 +1671,47 @@ module Goldens19 = struct
 end
 
 (* ---------------------------------------------------------------- *)
-(* Differential_scan19: registry extension, registration only.       *)
+(* Differential_scan: registry extension, registration only.       *)
 (* ---------------------------------------------------------------- *)
 
-module Differential_scan19 = struct
+module Differential_scan = struct
   let entries =
-    [ "bespoke late terminal event|app-server/src/bespoke_event_handling.rs|codex_round19 Bespoke19|notification-order|late terminal preserves newer turn requests";
-      "bespoke turn started abort|app-server/src/bespoke_event_handling.rs|codex_round19 Bespoke19|notification-order|abort pending before note_turn_started";
-      "bespoke guardian strict review|app-server/src/bespoke_event_handling.rs|codex_round19 Bespoke19|notification-order|five review reasons while InProgress only";
-      "bespoke guardian completion|app-server/src/bespoke_event_handling.rs|codex_round19 Bespoke19|notification-order|denied/aborted declined, timed out failed";
-      "bespoke command item dedupe|app-server/src/bespoke_event_handling.rs|codex_round19 Bespoke19|notification-order|first start only, completion needs observed start";
-      "bespoke error arms|app-server/src/bespoke_event_handling.rs|codex_round19 Bespoke19|notification-order|stream error will_retry, summary untouched";
-      "bespoke user input degrade|app-server/src/bespoke_event_handling.rs|codex_round19 Bespoke19|jsonrpc-bytes|turn-transition error gets no reply";
-      "bespoke elicitation interrupted|app-server/src/bespoke_event_handling.rs|codex_round19 Bespoke19|jsonrpc-bytes|interrupted is anything but ok-ok";
-      "message permission profile reject|app-server/src/message_processor.rs|codex_round19 Message19|jsonrpc-bytes|four entry methods only";
-      "message not initialized|app-server/src/message_processor.rs|codex_round19 Message19|jsonrpc-bytes|wording pinned";
-      "connection rpc gate close|app-server/src/connection_rpc_gate.rs|codex_round19 Message19|state-compare|queued dropped unpolled, started finish";
-      "connection rpc gate auth stale|app-server/src/connection_rpc_gate.rs|codex_round19 Message19|state-compare|non-current auth closes gate";
-      "request serialization fifo|app-server/src/request_serialization.rs|codex_round19 Message19|notification-order|same key fifo, different keys concurrent";
-      "request serialization shared read|app-server/src/request_serialization.rs|codex_round19 Message19|notification-order|consecutive reads batch, late reads join";
-      "request serialization discard closed|app-server/src/request_serialization.rs|codex_round19 Message19|state-compare|background requests retained";
-      "mcp tool model visibility|codex-mcp/src/connection_manager/tool_catalog.rs|codex_round19 Mcp_catalog19|jsonrpc-bytes|no metadata visible, model entry required";
-      "mcp search model switch|codex-mcp/src/connection_manager/tool_catalog.rs|codex_round19 Mcp_catalog19|state-compare|2s cap, shared inventory untouched";
-      "mcp stable catalog revisions|codex-mcp/src/connection_manager/tool_catalog.rs|codex_round19 Mcp_catalog19|state-compare|explicit requirement blocks cached fallback";
-      "mcp startup readiness record|codex-mcp/src/connection_manager/tool_catalog.rs|codex_round19 Mcp_catalog19|state-compare|catalog readiness servers only";
-      "remote auth token url gate|app-server-remote-client/src/remote.rs|codex_round19 Remote_client19|jsonrpc-bytes|wss or loopback ws only";
-      "remote initialize metadata|app-server-remote-client/src/remote.rs|codex_round19 Remote_client19|jsonrpc-bytes|unknown server request rejected during initialize";
-      "remote duplicate request id|app-server-remote-client/src/remote.rs|codex_round19 Remote_client19|jsonrpc-bytes|wording pinned";
-      "remote compression negotiation|app-server-remote-client/src/websocket_compression.rs|codex_round19 Remote_client19|state-compare|missing echo plain, unknown invalid data";
-      "remote compression stats|app-server-remote-client/src/websocket_compression.rs|codex_round19 Remote_client19|state-compare|tx counts failed writes, final on drop";
-      "remote progress coalescing|app-server-remote-client/src/event_queue.rs|codex_round19 Remote_client19|notification-order|first reserves position, later replace in place";
-      "websocket auth settings matrix|websocket-auth/src/lib.rs|codex_round19 Remote_client19|state-compare|flag exclusivity order pinned";
-      "websocket auth bearer header|websocket-auth/src/lib.rs|codex_round19 Remote_client19|jsonrpc-bytes|scheme case-insensitive, empty token invalid";
-      "websocket auth jwt claims|websocket-auth/src/lib.rs|codex_round19 Remote_client19|jsonrpc-bytes|exp then nbf then issuer then audience";
-      "websocket auth secret files|websocket-auth/src/lib.rs|codex_round19 Remote_client19|state-compare|trimmed non-empty, 32 byte signed minimum";
-      "cloud account plugins map|app-server-client/src/cloud_backend/account_plugins.rs|codex_round19 Cloud19|jsonrpc-bytes|fetch failure collapses to -32603";
-      "cloud model defaults confirm|app-server-client/src/cloud_backend/model_defaults.rs|codex_round19 Cloud19|jsonrpc-bytes|ultra filtered, 10 pages, 2s";
-      "cloud github project origin|app-server-client/src/cloud_backend/cloud_project.rs|codex_round19 Cloud19|jsonrpc-bytes|relative path is not an origin";
-      "cloud preview paging|app-server-client/src/cloud_backend/preview.rs|codex_round19 Cloud19|jsonrpc-bytes|24 items, 4 pages, repeated cursor errors";
-      "cloud realtime closes|app-server-client/src/cloud_backend/realtime_closes.rs|codex_round19 Cloud19|notification-order|close once, captions drain, no reopen";
-      "feedback diagnostics attachment|feedback/src/feedback_diagnostics.rs|codex_round19 Feedback19|file-compare|proxy order fixed, values verbatim";
-      "feedback upload retry|feedback/src/upload.rs|codex_round19 Feedback19|state-compare|event never replayed, 250/500ms" ]
+    [ "bespoke late terminal event|app-server/src/bespoke_event_handling.rs|codex_appserver_message_remote_client Bespoke|notification-order|late terminal preserves newer turn requests";
+      "bespoke turn started abort|app-server/src/bespoke_event_handling.rs|codex_appserver_message_remote_client Bespoke|notification-order|abort pending before note_turn_started";
+      "bespoke guardian strict review|app-server/src/bespoke_event_handling.rs|codex_appserver_message_remote_client Bespoke|notification-order|five review reasons while InProgress only";
+      "bespoke guardian completion|app-server/src/bespoke_event_handling.rs|codex_appserver_message_remote_client Bespoke|notification-order|denied/aborted declined, timed out failed";
+      "bespoke command item dedupe|app-server/src/bespoke_event_handling.rs|codex_appserver_message_remote_client Bespoke|notification-order|first start only, completion needs observed start";
+      "bespoke error arms|app-server/src/bespoke_event_handling.rs|codex_appserver_message_remote_client Bespoke|notification-order|stream error will_retry, summary untouched";
+      "bespoke user input degrade|app-server/src/bespoke_event_handling.rs|codex_appserver_message_remote_client Bespoke|jsonrpc-bytes|turn-transition error gets no reply";
+      "bespoke elicitation interrupted|app-server/src/bespoke_event_handling.rs|codex_appserver_message_remote_client Bespoke|jsonrpc-bytes|interrupted is anything but ok-ok";
+      "message permission profile reject|app-server/src/message_processor.rs|codex_appserver_message_remote_client Message|jsonrpc-bytes|four entry methods only";
+      "message not initialized|app-server/src/message_processor.rs|codex_appserver_message_remote_client Message|jsonrpc-bytes|wording pinned";
+      "connection rpc gate close|app-server/src/connection_rpc_gate.rs|codex_appserver_message_remote_client Message|state-compare|queued dropped unpolled, started finish";
+      "connection rpc gate auth stale|app-server/src/connection_rpc_gate.rs|codex_appserver_message_remote_client Message|state-compare|non-current auth closes gate";
+      "request serialization fifo|app-server/src/request_serialization.rs|codex_appserver_message_remote_client Message|notification-order|same key fifo, different keys concurrent";
+      "request serialization shared read|app-server/src/request_serialization.rs|codex_appserver_message_remote_client Message|notification-order|consecutive reads batch, late reads join";
+      "request serialization discard closed|app-server/src/request_serialization.rs|codex_appserver_message_remote_client Message|state-compare|background requests retained";
+      "mcp tool model visibility|codex-mcp/src/connection_manager/tool_catalog.rs|codex_appserver_message_remote_client Mcp_catalog|jsonrpc-bytes|no metadata visible, model entry required";
+      "mcp search model switch|codex-mcp/src/connection_manager/tool_catalog.rs|codex_appserver_message_remote_client Mcp_catalog|state-compare|2s cap, shared inventory untouched";
+      "mcp stable catalog revisions|codex-mcp/src/connection_manager/tool_catalog.rs|codex_appserver_message_remote_client Mcp_catalog|state-compare|explicit requirement blocks cached fallback";
+      "mcp startup readiness record|codex-mcp/src/connection_manager/tool_catalog.rs|codex_appserver_message_remote_client Mcp_catalog|state-compare|catalog readiness servers only";
+      "remote auth token url gate|app-server-remote-client/src/remote.rs|codex_appserver_message_remote_client Remote_client|jsonrpc-bytes|wss or loopback ws only";
+      "remote initialize metadata|app-server-remote-client/src/remote.rs|codex_appserver_message_remote_client Remote_client|jsonrpc-bytes|unknown server request rejected during initialize";
+      "remote duplicate request id|app-server-remote-client/src/remote.rs|codex_appserver_message_remote_client Remote_client|jsonrpc-bytes|wording pinned";
+      "remote compression negotiation|app-server-remote-client/src/websocket_compression.rs|codex_appserver_message_remote_client Remote_client|state-compare|missing echo plain, unknown invalid data";
+      "remote compression stats|app-server-remote-client/src/websocket_compression.rs|codex_appserver_message_remote_client Remote_client|state-compare|tx counts failed writes, final on drop";
+      "remote progress coalescing|app-server-remote-client/src/event_queue.rs|codex_appserver_message_remote_client Remote_client|notification-order|first reserves position, later replace in place";
+      "websocket auth settings matrix|websocket-auth/src/lib.rs|codex_appserver_message_remote_client Remote_client|state-compare|flag exclusivity order pinned";
+      "websocket auth bearer header|websocket-auth/src/lib.rs|codex_appserver_message_remote_client Remote_client|jsonrpc-bytes|scheme case-insensitive, empty token invalid";
+      "websocket auth jwt claims|websocket-auth/src/lib.rs|codex_appserver_message_remote_client Remote_client|jsonrpc-bytes|exp then nbf then issuer then audience";
+      "websocket auth secret files|websocket-auth/src/lib.rs|codex_appserver_message_remote_client Remote_client|state-compare|trimmed non-empty, 32 byte signed minimum";
+      "cloud account plugins map|app-server-client/src/cloud_backend/account_plugins.rs|codex_appserver_message_remote_client Cloud|jsonrpc-bytes|fetch failure collapses to -32603";
+      "cloud model defaults confirm|app-server-client/src/cloud_backend/model_defaults.rs|codex_appserver_message_remote_client Cloud|jsonrpc-bytes|ultra filtered, 10 pages, 2s";
+      "cloud github project origin|app-server-client/src/cloud_backend/cloud_project.rs|codex_appserver_message_remote_client Cloud|jsonrpc-bytes|relative path is not an origin";
+      "cloud preview paging|app-server-client/src/cloud_backend/preview.rs|codex_appserver_message_remote_client Cloud|jsonrpc-bytes|24 items, 4 pages, repeated cursor errors";
+      "cloud realtime closes|app-server-client/src/cloud_backend/realtime_closes.rs|codex_appserver_message_remote_client Cloud|notification-order|close once, captions drain, no reopen";
+      "feedback diagnostics attachment|feedback/src/feedback_diagnostics.rs|codex_appserver_message_remote_client Feedback|file-compare|proxy order fixed, values verbatim";
+      "feedback upload retry|feedback/src/upload.rs|codex_appserver_message_remote_client Feedback|state-compare|event never replayed, 250/500ms" ]
 
   let count = List.length entries
   let first_index = 79
@@ -1733,10 +1733,10 @@ module Differential_scan19 = struct
 end
 
 (* ---------------------------------------------------------------- *)
-(* Precision19: constants + ordering corners.                         *)
+(* Precision: constants + ordering corners.                         *)
 (* ---------------------------------------------------------------- *)
 
-module Precision19 = struct
+module Precision = struct
   let constants =
     [ ("connection_rpc_drain_timeout_secs", "30");
       ("mcp_search_model_switch_timeout_secs", "2");
@@ -1763,24 +1763,24 @@ module Precision19 = struct
       ("plugin_capture_poll_ms", "50");
       ("plugin_ready_timeout_secs", "30");
       ("differential_scan19_entries",
-       string_of_int Differential_scan19.count);
+       string_of_int Differential_scan.count);
       ("goldens19_crates",
-       string_of_int (List.length Goldens19.crates)) ]
+       string_of_int (List.length Goldens.crates)) ]
 
   (* Embedded constants/endpoints/env names copied verbatim into
      code this round (copy-first rule); no credential value exists
      in this surface. *)
   let embedded_constants =
-    [ Remote_client19.uds_websocket_handshake_url;
-      Remote_client19.compression_header;
-      Remote_client19.zstd_stream_protocol;
-      Remote_client19.max_unfragmented_header;
-      Mcp_catalog19.codex_apps_server_name;
-      Feedback19.diagnostics_attachment_filename;
-      Feedback19.analytics_capture_env_var;
-      Feedback19.test_user_config_env_var;
-      Feedback19.mock_model_slug;
-      Feedback19.remote_marketplace_hint ]
+    [ Remote_client.uds_websocket_handshake_url;
+      Remote_client.compression_header;
+      Remote_client.zstd_stream_protocol;
+      Remote_client.max_unfragmented_header;
+      Mcp_catalog.codex_apps_server_name;
+      Feedback.diagnostics_attachment_filename;
+      Feedback.analytics_capture_env_var;
+      Feedback.test_user_config_env_var;
+      Feedback.mock_model_slug;
+      Feedback.remote_marketplace_hint ]
 
   let ordering_corners =
     [ "late terminal event preserves newer turn pending requests";
@@ -1816,55 +1816,55 @@ module Precision19 = struct
   let self_checks =
     [ ( "late terminal preserves newer",
         not
-          (Bespoke19.finishes_latest_turn ~event_kind:"TurnComplete"
+          (Bespoke.finishes_latest_turn ~event_kind:"TurnComplete"
              ~event_turn_id:"t1" ~last_started:(Some "t2")) );
       ( "strict review reason gate",
-        Bespoke19.strict_review_required ~status:"InProgress"
+        Bespoke.strict_review_required ~status:"InProgress"
           ~review_reason:(Some "ElevatedRisk") );
       ( "permission profile wording",
-        Message19.reject_removed_permission_profile
+        Message.reject_removed_permission_profile
           ~method_name:"turn/start" ~has_field:true <> None );
       ( "shared read batching",
-        Message19.drain_batches
-          [ Message19.Shared_read; Message19.Shared_read;
-            Message19.Exclusive; Message19.Shared_read ]
-        = [ [ Message19.Shared_read; Message19.Shared_read ];
-            [ Message19.Exclusive ]; [ Message19.Shared_read ] ] );
+        Message.drain_batches
+          [ Message.Shared_read; Message.Shared_read;
+            Message.Exclusive; Message.Shared_read ]
+        = [ [ Message.Shared_read; Message.Shared_read ];
+            [ Message.Exclusive ]; [ Message.Shared_read ] ] );
       ( "tool visibility default",
-        Mcp_catalog19.tool_is_model_visible ~visibility:None );
+        Mcp_catalog.tool_is_model_visible ~visibility:None );
       ( "tool visibility hidden",
         not
-          (Mcp_catalog19.tool_is_model_visible
+          (Mcp_catalog.tool_is_model_visible
              ~visibility:(Some [ Some "app" ])) );
       ( "compression missing echo plain",
-        Remote_client19.compression_from_response_header None
-        = Ok Remote_client19.Plain );
+        Remote_client.compression_from_response_header None
+        = Ok Remote_client.Plain );
       ( "bearer scheme case",
-        Remote_client19.bearer_from_header (Some "bearer abc")
+        Remote_client.bearer_from_header (Some "bearer abc")
         = Ok "abc" );
       ( "jwt expired first",
-        Remote_client19.validate_jwt_claims ~now:100 ~exp:10
+        Remote_client.validate_jwt_claims ~now:100 ~exp:10
           ~nbf:(Some 200) ~iss:None ~aud:[] ~issuer:None
           ~audience:None ~skew:30
         = Error "expired websocket jwt" );
       ( "sha256 hex length",
-        Remote_client19.parse_sha256_hex (String.make 64 'a')
+        Remote_client.parse_sha256_hex (String.make 64 'a')
         <> None );
       ( "project part dotdot",
-        not (Cloud19.project_part_ok "..") );
+        not (Cloud.project_part_ok "..") );
       ( "preview repeated cursor",
-        Cloud19.preview_page_decision ~items_empty:true
+        Cloud.preview_page_decision ~items_empty:true
           ~has_next_cursor:true ~cursor_repeated:true ~pages_left:3
         = `Error_repeated_cursor );
       ( "feedback event no retry",
-        Feedback19.envelope_retry_decision ~kind:"event"
+        Feedback.envelope_retry_decision ~kind:"event"
           ~retryable:true ~retries_left:2 ~status:(Some 500)
           ~has_retry_after:false
         = `Stop );
       ( "scan entries parse",
         List.for_all
-          (fun e -> Differential_scan19.split_entry e <> None)
-          Differential_scan19.entries );
+          (fun e -> Differential_scan.split_entry e <> None)
+          Differential_scan.entries );
       ( "goldens snap total",
-        (fun (_, _, s, _, _) -> s) Goldens19.totals = 6) ]
+        (fun (_, _, s, _, _) -> s) Goldens.totals = 6) ]
 end

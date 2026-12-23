@@ -33,7 +33,7 @@
      (read-only audit; integrator owns bin/main)
    - Crate_goldens    12 crates' test/snapshot surface measured at
      52baeae + the 6 insta snapshots in app-server/codex-mcp scope
-   - Precision14      constants/ordering/pagination corners
+   - Precision      constants/ordering/pagination corners
 
    Reuse (iron rule, CONTRACT section 6, copy-style only, no dune
    dependency on ocaml_opencode_lib): Codex_json/Codex_rpc (ococ
@@ -43,7 +43,7 @@
    lib/websocket.ml) for the live fold's channel capacities;
    Codex_server.entry_options/default_entry_options field names for
    the root-wiring audit; rounds 11-13 registries
-   (Codex_live_effects/Codex_interpreter/Codex_bodies) referenced,
+   (Codex_appserver_stdio_turn_mcp_feedback_effects/Codex_appserver_task_topology_root_driver/Codex_appserver_thread_lifecycle_daemon_machinery) referenced,
    not duplicated.  ococ has no app-server request processors,
    daemon continuation, token-usage replay or insta suite, so those
    bodies are new writes over the reused wire/error shapes. *)
@@ -1235,10 +1235,10 @@ module Crate_goldens = struct
 end
 
 (* ================================================================= *)
-(* Precision14: constants / ordering / pagination corners             *)
+(* Precision: constants / ordering / pagination corners             *)
 (* ================================================================= *)
 
-module Precision14 = struct
+module Precision = struct
   let constants =
     [ ("skills_list_cwd_concurrency", "5");
       ("app_list_load_timeout_sec", "90");

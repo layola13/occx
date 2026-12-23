@@ -17,10 +17,10 @@ Upstream baseline openai/codex 52baeae. Scope crates:
   workspace_routing 700, mcp_refresh 670, extensions 647,
   session_importer 645, workspace_switching 493, item_builders
   471, schema_fixtures 467, live_thread_projection 455 — pure
-  logic/error shapes/state machines in `codex_deep.ml`, one
+  logic/error shapes/state machines in `codex_appserver_permissions_history_account_semantics.ml`, one
   section per module; live network/core backends behind them
-  remain pending, see Deep round).  Long-tail round flipped 104 Stub modules to Partial via
-  `codex_longtail.ml` (pure logic/validation/constants/wire shapes:
+  remain pending, see Permissions_history round).  Long-tail round flipped 104 Stub modules to Partial via
+  `codex_appserver_turn_metadata_mcp_remote_semantics.ml` (pure logic/validation/constants/wire shapes:
   turn-metadata extractors+schema+reader/worker, feedback
   index/history/attachment/doctor/model-share, account
   switching/enterprise/gcp/org-messages/rate-limit-resets,
@@ -35,7 +35,7 @@ Upstream baseline openai/codex 52baeae. Scope crates:
   file-params/network-policy/resources/startup/managed-client/
   status, remote-control auth/clients/controller/enroll/mod/
   persistence/server-api/client-tracker constants+validation,
-  SHA-256+PKCE).  Deep network/account/core backends behind those
+  SHA-256+PKCE).  Permissions_history network/account/core backends behind those
   surfaces remain pending as noted per section.
 - `app-server-protocol` type surface: **985 pub struct/enum**
   (3,226 fields/variants) in `codex_protocol_surface.ml`; core
@@ -47,7 +47,7 @@ Upstream baseline openai/codex 52baeae. Scope crates:
 - **200 real arms**: 8 core in `codex_server.ml` (initialize,
   thread/start|resume, turn/start|steer|interrupt, model/list,
   config/read) + 128 in `codex_processors.ml` + 62 in
-  `codex_backends.ml` (backend round, below) (thread lifecycle/
+  `codex_appserver_account_marketplace_processors.ml` (backend round, below) (thread lifecycle/
   goal/queue/attachments/sections/projects/search, fs/* real
   filesystem, command/exec + process/* real processes,
   fuzzyFileSearch, skills scan, catalog list shapes, config
@@ -59,7 +59,7 @@ Upstream baseline openai/codex 52baeae. Scope crates:
   (absolute-path validation verbatim + stored-ZIP snapshot write),
   and config/mcpServer/reload now reconnects the registry).
 - **0 stub-registered** (long-tail round): `account/login/start`
-  and `feedback/upload` are real arms in `codex_backends.ml`.
+  and `feedback/upload` are real arms in `codex_appserver_account_marketplace_processors.ml`.
   Login: apiKey/amazonBedrock{,AccessKeys}/chatgptAuthTokens
   validation verbatim + atomic 0600 auth.json write +
   account/login/completed; chatgpt builds the authorize URL
@@ -77,7 +77,7 @@ Upstream baseline openai/codex 52baeae. Scope crates:
   (0 uncovered, 0 stub-registered).
 
 
-## Backend round (codex_backends.ml)
+## Backend round (codex_appserver_account_marketplace_processors.ml)
 
 62 formerly stub-registered methods now have real arms.  Where
 upstream behaviour is local it is implemented for real:
@@ -108,7 +108,7 @@ against the live MCP registry), ChatGPT-gated account reads
 "codex account authentication required to ..." vs "chatgpt
 authentication required to ..." by auth.json kind),
 thread/sample|prediction|guardianReview|prepareApprovedPlan
-validation.  Deep backends pending (logic transcribed in codex_deep):
+validation.  Permissions_history backends pending (logic transcribed in codex_appserver_permissions_history_account_semantics):
 OAuth token exchange, remote-control enrollment/websocket dial,
 plugin remote catalog/share, realtime voice transport, feedback
 upload, guardian/sample core execution, account backend
@@ -147,7 +147,7 @@ item/completed → turn/completed; hook error → `error`
 notification (TurnError shape) + turn/completed(failed);
 all-empty result (no core wired) leaves the turn inProgress.
 `Codex_server.mock_core_hook` echoes input for bring-up only.
-Deep round: rollout persistence wired (sessions/YYYY/MM/DD
+Permissions_history round: rollout persistence wired (sessions/YYYY/MM/DD
 JSONL, 13 RolloutItem classes, session_meta + turn event lines
 with ordinals, tolerant read + resume reconstruction,
 session_index.jsonl latest-wins, UUIDv7 ids); SQLite
@@ -170,8 +170,8 @@ char-wise UTF-8 (one '_' per char), initialize params carry
 elicitation capability + clientInfo title "Codex" +
 network-policy-meta capability constant, remote-control disabled
 env var corrected to CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_
-DISABLED.  Deep round: streamable HTTP + OAuth semantics in
-codex_deep Mcp_http_oauth (Accept/session-id/protocol-version
+DISABLED.  Permissions_history round: streamable HTTP + OAuth semantics in
+codex_appserver_permissions_history_account_semantics Mcp_http_oauth (Accept/session-id/protocol-version
 headers, 200 JSON|SSE / 202 / 401 discovery / 404 re-init / 405,
 WWW-Authenticate resource_metadata, PKCE S256 params, refresh
 decision); live HTTP execution, catalog cache persistence, Apps
@@ -185,16 +185,16 @@ off), stdio NDJSON, unix-socket NDJSON, websocket server
 (RFC6455 upgrade, Origin→403, /readyz+/healthz→200,
 non-loopback-without-auth refusal wording verbatim, ping→pong,
 binary dropped, fragmentation), emittedAtMs notification
-envelope, overload -32001 wording. Deep round: zstd
+envelope, overload -32001 wording. Permissions_history round: zstd
 negotiation semantics (x-codex-app-server-compression:
 zstd-stream-v1, level -7, window log 20, stats; byte codec is
 libzstd FFI, integrator step), ws-auth full transcription in
-codex_deep Ws_auth (capability/signed-bearer policy, JWT HS256
+codex_appserver_permissions_history_account_semantics Ws_auth (capability/signed-bearer policy, JWT HS256
 claims validation verbatim), remote-control websocket state
-machine in codex_deep Remote_control_ws; daemon shutdown
+machine in codex_appserver_permissions_history_account_semantics Remote_control_ws; daemon shutdown
 protocol + concurrent writer queues pending.
 
-## Deep round (codex_deep.ml, 6,422 lines)
+## Permissions_history round (codex_appserver_permissions_history_account_semantics.ml, 6,422 lines)
 
 15 formerly-Stub modules transcribed as pure logic / error
 shapes / state machines, one section each: Permissions (full
@@ -252,7 +252,7 @@ zstd CLI at integration), SQLite backend wiring (OCCX-009
 explicit error until wired), config value loading itself
 (config track).
 
-## Live round (codex_live.ml, 3,410 lines)
+## Live round (codex_appserver_oauth_feedback_remote_semantics.ml, 3,410 lines)
 
 Live execution-backend semantics transcribed as request
 builders + response/error classification + validation order +
@@ -307,15 +307,15 @@ maps, handler sequencing plans, review-turn shape).
   (ococ's lives in main lib, CONTRACT §6 no dune dependency).
 - `lib/mcp.ml` + `lib/acp.ml`: MCP/JSON-RPC framing shape
   adapted; opencode names/semantics dropped, codex-mcp
-  transcribed.  Deep round reuses the same framing shape for
+  transcribed.  Permissions_history round reuses the same framing shape for
   streamable-HTTP semantics and the websocket codec/base64 for
-  remote-control/ws-auth (headers noted in codex_deep.ml);
-  SHA-256/HMAC/PKCE via codex_longtail.
+  remote-control/ws-auth (headers noted in codex_appserver_permissions_history_account_semantics.ml);
+  SHA-256/HMAC/PKCE via codex_appserver_turn_metadata_mcp_remote_semantics.
 - `lib/json.ml`: accessor shape (first pass).
 - New write: inventory/surface tables, thread store, processors,
   SHA-1 — no ococ equivalent (session semantics are opencode's,
   lion criterion: rewrite surface).
-- Live round: Codex_json/Codex_rpc/Codex_longtail (SHA-256/PKCE)
+- Live round: Codex_json/Codex_rpc/Codex_appserver_turn_metadata_mcp_remote_semantics (SHA-256/PKCE)
   and the surface/methods tables reused in-directory; ococ
   lib/sqlite_store.ml (sqlite3 CLI child) and lib/ai_core.ml
   (zstd CLI capture) process shapes mirrored in command specs
@@ -383,7 +383,7 @@ enabled stdio servers (inherited env + env overrides, startup
 timeout bounds initialize, tools/list cached with
 enabled/disabled_tools filter); disabled stay registered
 notStarted; required-server failures are fatal in `make_session`;
-streamable HTTP semantics in codex_deep Mcp_http_oauth. `set_mcp_servers` on a live
+streamable HTTP semantics in codex_appserver_permissions_history_account_semantics Mcp_http_oauth. `set_mcp_servers` on a live
 session invalidates the processors context.
 
 config/read overlays `entry_options.resolved_config` (camelCase
@@ -392,7 +392,7 @@ model/list serves `entry_options.model_catalog`; thread/start
 tail approvalPolicy/approvalsReviewer/sandbox come from entry
 options instead of constants.
 
-## Semantic round 5 (codex_semantics5.ml)
+## Semantic round 5 (codex_appserver_dispatch_semantics.ml)
 
 Dispatch/ordering/backpressure/negotiation corners as pure
 decisions + state machines, wired into codex_server dispatch:
@@ -455,7 +455,7 @@ concurrent multi-connection writer loop in lib.rs,
 listener task + replay execution, watchdog/signal threads),
 typed params deserialization for the 200 methods (landed in
 round 6 below), and the live backends already listed under
-Deep/Live rounds.
+Permissions_history/Live rounds.
 
 ## Semantic round 6 (codex_params_table.ml + codex_params.ml + codex_feedback_archive.ml)
 
@@ -516,7 +516,7 @@ the normalized typed params (method reason wins, params not
 inspected; inspect_params field-level in declaration order,
 presence by type shape, nested recursion incl. AskForApproval
 granular and LoginAccountParams variants) -- same semantics
-as codex_semantics5's raw-JSON table, typed wiring.
+as codex_appserver_dispatch_semantics's raw-JSON table, typed wiring.
 Client response types are name-only in the table (params
 closure); server response types are registered
 (response_from_result decode).
@@ -560,7 +560,7 @@ descriptors/timestamps (container semantics, not bytes),
 uuid error position text, feedback collection backends
 (rollout selection/thread index/doctor/guardian/model-share)
 behind the save/upload arms, and the async/live backends
-already listed under Deep/Live rounds.
+already listed under Permissions_history/Live rounds.
 
 
 ## Semantic round 7 (codex_responses_table.ml + codex_responses.ml + codex_client_sdk.ml)
@@ -645,7 +645,7 @@ generated TS/Python schema types (sdk generated/ + protocol
 schema/typescript, derived from the same descriptors),
 serde_as DefaultOnError attribute spelling in descriptors
 (behaviour covered via deserialize_with path), and the
-live/async backends already listed under Deep/Live rounds.
+live/async backends already listed under Permissions_history/Live rounds.
 
 
 ## Semantic round 8 (codex_test_client.ml)
@@ -706,7 +706,7 @@ thread, analytics capture file IO/polling against a real
 debug binary), plus the round-7 tail above minus
 app-server-test-client.
 
-## Semantic round 9 (codex_host.ml)
+## Semantic round 9 (codex_appserver_daemon_transport_wiring.ml)
 
 Live host-root wiring semantics transcribed as decisions / state
 machines / ordered plans, no server run, no network/login/dialogue:
@@ -757,7 +757,7 @@ order, finish-initialize ordering, thread-created subscribers,
 daemon thread restore plan).  Reuse: Codex_json/Codex_rpc (ococ
 json/mcp framing ancestry), Codex_transport constants + websocket
 codec shape (ococ websocket.ml), Codex_methods/params/responses
-tables and codecs, Codex_live.Schema/Codex_deep.Export constants;
+tables and codecs, Codex_appserver_oauth_feedback_remote_semantics.Schema/Codex_appserver_permissions_history_account_semantics.Export constants;
 host root/daemon/codec-registry decision layers are new writes (ococ
 has no app-server host or daemon lifecycle).
 
@@ -770,7 +770,7 @@ remote_control_client, diagnostics/telemetry, stderr_log worker,
 windows backend), remote-control transport runtime, in-process
 embedder body, and the round-8 tail above.
 
-## Semantic round 10 (codex_exec_body.ml, 2,450 lines)
+## Semantic round 10 (codex_appserver_stdio_turn_mcp_execution.ml, 2,450 lines)
 
 Live execution-body wiring semantics transcribed as ordered
 side-effect plans / decisions / state machines, no server run, no
@@ -859,7 +859,7 @@ startup orchestration above rmcp_client, and the round-9 tail
 above.
 
 
-## Semantic round 11 (codex_live_effects.ml, 1,623 lines)
+## Semantic round 11 (codex_appserver_stdio_turn_mcp_feedback_effects.ml, 1,623 lines)
 
 Live-effect execution semantics as event->ordered-effects folds
 (state machines + ordering only, nothing run): Stdio_effects
@@ -925,7 +925,7 @@ embedder body, cloud backend, generated TS/Python schema
 bodies, golden/suite execution (registered, not run), and
 the round-10 tail minus connection_manager orchestration.
 
-## Semantic round 12 (codex_interpreter.ml, 2,149 lines)
+## Semantic round 12 (codex_appserver_task_topology_root_driver.ml, 2,149 lines)
 
 Live interpreter body + root driver + precomputed comparison +
 crate goldens deepened, semantics only, nothing run: Interpreter
@@ -962,7 +962,7 @@ feedback archive canonical traces + invariants + deferred
 verification, subsequence trace legality); Precision (28-entry
 constants table, RequestId ordering, 12 ordering corners).
 Reuse: Codex_json/Codex_rpc (ococ json/mcp ancestry),
-Codex_transport constants, Codex_live_effects round-11 folds/
+Codex_transport constants, Codex_appserver_stdio_turn_mcp_feedback_effects round-11 folds/
 registries, Codex_feedback_archive limits; interpreter topology,
 root driver, precomputed compare and golden semantics are new
 writes (ococ has no tokio runtime, app-server driver, schema
@@ -977,7 +977,7 @@ precomputed archives, golden/suite execution + differential
 traces (registered, deferred past the hard rule).
 
 
-## Semantic round 13 (codex_bodies.ml, 1,815 lines)
+## Semantic round 13 (codex_appserver_thread_lifecycle_daemon_machinery.ml, 1,815 lines)
 
 Registered long tail after round 12 transcribed as validation
 orders / decision functions / state machines / ordered plans,
@@ -1011,10 +1011,10 @@ header-worker chunking, experimental filter bodies, SDK TS/Python
 generated bodies registered as renderings of the descriptor
 tables); Goldens_exec (suite layout 193 v2 files / 1,378 tokio
 tests, harness plan, insta INSTA_UPDATE execution modes,
-differential trace comparison rules); Precision13 (41-entry
+differential trace comparison rules); Precision (41-entry
 constants table, 13 ordering corners).  Reuse: Codex_json/
 Codex_rpc (ococ json/mcp ancestry), Codex_transport constants,
-Codex_longtail SHA-256 shape, rounds 11-12 registries,
+Codex_appserver_turn_metadata_mcp_remote_semantics SHA-256 shape, rounds 11-12 registries,
 params/responses descriptor tables; bodies are new writes (ococ
 has no thread processor, daemon installer, remote-control
 runtime, cloud backend, embedder, schema generator or insta
@@ -1028,7 +1028,7 @@ suite/golden execution + differential traces against the oracle)
 -- all deferred past the hard rule; plus upstream test files
 counted, not transcribed.
 
-## Semantic round 14 (codex_round14.ml, 1,327 lines)
+## Semantic round 14 (codex_appserver_catalog_fs_git_processors.ml, 1,327 lines)
 
 COVERAGE long tail item by item, semantics only, nothing run:
 Processor_bodies (request-processor inner bodies previously only
@@ -1058,7 +1058,7 @@ argv classification, guard order, integrator checklist; bin/main
 not edited); Crate_goldens (measured per-crate surface for 12
 crates: rs files/tokio+unit tests/snapshots, 6 insta snapshots
 with source/kind, executable insta header parser, INSTA_UPDATE
-modes, CONTRACT s7 class mapping); Precision14 (18 constants,
+modes, CONTRACT s7 class mapping); Precision (18 constants,
 16 ordering corners, pagination arithmetic).  Reuse: Codex_json/
 Codex_rpc (ococ json/mcp framing ancestry), Codex_transport
 constants (ococ websocket.ml shape), Codex_server entry_options
@@ -1076,7 +1076,7 @@ TS/Python schema bodies beyond descriptor tables -- all deferred
 past the hard rule.
 
 
-## Semantic round 15 (codex_round15.ml, 1,689 lines)
+## Semantic round 15 (codex_appserver_live_processors.ml, 1,689 lines)
 
 Live execution backend bodies deepened as executable pure folds /
 decision functions, semantics only, nothing run: Stdio_live
@@ -1110,15 +1110,15 @@ rule, rollout-path/cwd resolution, collect-logs decision,
 attachment order/dedup/filenames, save-vs-upload error wordings,
 model-request-share gates/allows_direct_share/share_turn_ids
 rposition+UUID+truncate+reverse, silent publish failure);
-Root_wiring15 (cli AppServerCommand 13 fields + daemon
+Root_wiring (cli AppServerCommand 13 fields + daemon
 subcommands + arm guard order + remote-control mode vs occx
 bin/main run_app_server at e3f4dd17: 13 wiring rows, stdio/listen
 conflict delta, mock hook, 13 unwired arms, integrator checklist;
-bin/main not edited); Crate_goldens15 (9 crates re-measured
+bin/main not edited); Crate_goldens (9 crates re-measured
 rs/snap/tokio counts, totals, CONTRACT s7 class mapping, insta
-update modes); Precision15 (13 constants, 12 ordering corners,
+update modes); Precision (13 constants, 12 ordering corners,
 pure self-check values).  Reuse: Codex_json/Codex_rpc (ococ
-json/mcp ancestry), Codex_longtail.sha256_hex (ococ bedrock
+json/mcp ancestry), Codex_appserver_turn_metadata_mcp_remote_semantics.sha256_hex (ococ bedrock
 SHA-256 shape) for prompt hash, Codex_thread_store preview/core
 shape for mock hook, Codex_server entry_options field names;
 stdio/initialize/turn/mcp/feedback bodies are new writes (ococ
@@ -1134,7 +1134,7 @@ differential traces against the oracle, upstream test bodies
 beyond counts -- all deferred past the hard rule.
 
 
-## Semantic round 16 (codex_round16.ml, 1,873 lines)
+## Semantic round 16 (codex_appserver_runtime_services.ml, 1,873 lines)
 
 COVERAGE long tail item by item, executable pure folds / decision
 functions, nothing run: Thread_live (thread_state.rs: listener
@@ -1160,14 +1160,14 @@ search, provider prepare/commit); Workers_live
 caps and classification, thread_sample admission/guard order/
 collect_response fold + snapshot note verbatim, fs_watch
 debounce/duplicate/unwatch, fuzzy limits/threads/sort/stale
-snapshot); Root_wiring16 (cli AppServerCommand 13 fields + daemon
+snapshot); Root_wiring (cli AppServerCommand 13 fields + daemon
 9 subcommands + arm guard order + remote-mode match + feature-
 override extraction vs occx bin/main run_app_server at e3ab8830:
 17 wiring rows, 15 deltas, integrator checklist; bin/main not
-edited); Crate_goldens16 (9 crates re-measured rs/lines/snap/
+edited); Crate_goldens (9 crates re-measured rs/lines/snap/
 tokio+unit: totals 734 rs / 378,005 lines / 6 snap / 2,106 tokio /
 834 unit, complete 6-snapshot inventory, insta header parser);
-Precision16 (24 constants, embedded constants/endpoints/env names
+Precision (24 constants, embedded constants/endpoints/env names
 copied verbatim into code per copy-first rule -- no credential
 value exists in this surface, auth read from config/env at
 runtime -- 29 ordering corners, pure self-check values).  Reuse:
@@ -1186,7 +1186,7 @@ upstream test bodies beyond counts -- all deferred past the hard
 rule.
 
 
-## Semantic round 17 (codex_round17.ml, 1,941 lines)
+## Semantic round 17 (codex_appserver_thread_daemon_cloud.ml, 1,941 lines)
 
 COVERAGE long tail item by item, executable pure folds / decision
 functions / ordered plans, nothing run: Thread_pagination
@@ -1198,36 +1198,36 @@ items-view projection gate, status normalization, defer_item_
 output command/MCP gates + completed_at gate, store error-map
 family, not-materialized rewrites, conversation-summary errors,
 title/preview rules, background-terminal pagination);
-Thread_inner17 (stage-pending metadata, runtime roots validation,
+Thread_inner (stage-pending metadata, runtime roots validation,
 resume override mismatch collection in field order incl.
 sandbox external-sandbox match and presence-only mismatches,
 persisted metadata/profile merge gates, cwd filter error,
 metadata-update guard order + git-field normalization + project
 notification rule, unarchive plan, revert guard/sequence incl.
 reload-before-error propagation, reload reviewer resolution);
-Daemon_backend17 (pid record serde/alias, lock-file naming, log
+Daemon_backend (pid record serde/alias, lock-file naming, log
 tail append, identity source, install-lock tool probe/directory
 fallback/stale-steal 600s, manual-update request/replacement/
 unsupported rules + 7-byte disposition, update-loop constants,
 stderr-log caps/tail preserve, diagnostics/telemetry tags);
-Remote_control17 (processor handle gate vs pairing-params order,
+Remote_control (processor handle gate vs pairing-params order,
 enable/disable ephemeral + persist-after-update, error-map
 families, daemon-preference try-lock persistence plan, daemon
 client fixed id 2, legacy -32602 fallback, status wait fold,
-connect retry); Cloud_backend17 (unsupported-operation wording,
+connect retry); Cloud_backend (unsupported-operation wording,
 list-turns/read-thread guards, thread-list filter gate + section
 sort rules, thread-start normalization/bail, paginated-history
 forcing, cloud_message trigger/tier/input mapping + plain-text
 merge, admission receipt/turn split, builtin-skill span parsing,
-timeouts, auth/project/preview rules); Schema_gen17 (export.rs
+timeouts, auth/project/preview rules); Schema_gen (export.rs
 constants verbatim, TS/JSON generation orders, header worker
 chunking, bundle/flat-v2 construction rules, emittedAtMs +
 DynamicToolCallResponse + CodexErrorInfo fixups, experimental
 TS/JSON filtering incl. namespace-map predicate, ref rewriting,
-variant naming, index/trim rules); Crate_goldens17 (9 crates
+variant naming, index/trim rules); Crate_goldens (9 crates
 re-measured: 748 rs / 381,526 lines / 6 snap / 2,118 tokio /
 854 unit, complete 6-snapshot inventory, insta modes);
-Differential_scan (42-entry registry, below); Precision17
+Differential_scan (42-entry registry, below); Precision
 (22 constants, embedded constants copied verbatim into code per
 copy-first rule -- no credential value exists in this surface --
 14 ordering corners, pure self-check values).  Reuse:
@@ -1245,11 +1245,11 @@ execution), bin/main subcommand arms + mock-hook replacement
 (registered below, deferred past the hard rule), upstream test
 bodies beyond counts/snapshot registry.
 
-## Semantic round 18 (codex_round18.ml 1,614 + codex_round18b.ml 1,305 lines)
+## Semantic round 18 (codex_appserver_thread_daemon_remote.ml 1,614 + codex_appserver_cloud_schema_export.ml 1,305 lines)
 
 COVERAGE long tail item by item, executable pure folds / decision
 functions / ordered plans, nothing run; split into two files only
-for the 2000-line new-file cap: Thread_body18 (thread_processor
+for the 2000-line new-file cap: Thread_body (thread_processor
 inner bodies not previously named: escape/validate dynamic-tool
 identifier byte-class-before-length, deprecation notice targeting,
 can_defer_images NFS rule, item-rows blocking projection, teardown
@@ -1264,7 +1264,7 @@ short-circuit, search stored/provisional/enriched rows, read-view
 error taxonomy + persisted/live overlay plans, local-history
 account gate, list_threads_common provider/source resolution +
 repeated-cursor loop, turns cursor JSON codec, store/summary error
-maps); Daemon18 (lib.rs probe/platform guards/context suffix,
+maps); Daemon (lib.rs probe/platform guards/context suffix,
 set_remote_control_locked unmanaged-error + same-mode re-assert +
 save-before-stop restart, backend paths, home/marker resolution,
 operation-lock open + flock EWOULDBLOCK=false; update_loop
@@ -1274,7 +1274,7 @@ cancellation, selected_release, reexec pid-update-loop,
 cancel_installer group TERM/2s/KILL unreaped + lock-owner check,
 fetch_installer_script status bail; managed_install update-loop
 probe, canonicalize context, BLAKE3 identity parallel gate
-8MiB/4 workers, file name); Remote18 (mod.rs lock_for_request
+8MiB/4 workers, file name); Remote (mod.rs lock_for_request
 double retry-after check, enable preference inheritance +
 Connected/Connecting early return, transition_disabled,
 load_or_enroll reuse/persist/publish order, pairing persistence
@@ -1291,7 +1291,7 @@ strict <10min, backend_ relay never controller, activity
 sampling, outbound loop, legacy stream removal, transport-event
 timeout vs unbounded closed, inbound delivery recording,
 initialize-request starts connection; segment/enroll/server-api/
-host-device constants verbatim); Cloud18 (set_active reset +
+host-device constants verbatim); Cloud (set_active reset +
 generation-on-install, held-open foreground commit-through-ack,
 reserved frames inventory pass + 256 cap, catching-up drain,
 stream-end stable-15s offer gates + will_retry rule,
@@ -1302,7 +1302,7 @@ blocked codes 5/7/16 + reply-stream error classes + permit/
 history-login/observe-busy/notify-connected/offer 8s attach,
 parked known-turn terminal release, cloud.rs handle surface
 inventory + backend-closed/unsupported-metadata wordings);
-Schema18 (export.rs experimental TS filter stem matching, JSON
+Schema (export.rs experimental TS filter stem matching, JSON
 prune recursion, five experimental type tables, generated-type
 removal root/v1/v2, walk sort rules, split_type_alias first-=/
 last-;, ScanState string/comment/depth machine executable,
@@ -1314,16 +1314,16 @@ numbered-collision panic payload, string_literal const-over-enum,
 method-variant predicate, reachable definitions, namespace ref
 rewrites, namespaced-type first-wins + digit-trim fallback,
 discriminator titles, variant collision key order, index entries
-EventMsg/index exclusion + v2 last + header); Goldens18 (10
+EventMsg/index exclusion + v2 last + header); Goldens (10
 crates re-measured incl. websocket-auth: 750 rs / 382,295 lines /
 6 snap / 2,118 tokio / 868 unit, complete 6-snapshot inventory,
 insta header parser + naming segments + update modes + body
-compare); Differential_scan18 (36-entry extension, below);
-Precision18 (29 constants, embedded constants copied verbatim
+compare); Differential_scan (36-entry extension, below);
+Precision (29 constants, embedded constants copied verbatim
 into code per copy-first rule -- no credential value exists in
 this surface -- 22 ordering corners, pure self-check values).
 Reuse: Codex_json/Codex_rpc (ococ json/mcp framing ancestry),
-Codex_round18 helpers in part B; thread/daemon/remote/cloud/
+Codex_appserver_thread_daemon_remote helpers in part B; thread/daemon/remote/cloud/
 schema/golden bodies are new writes (ococ has no equivalents).
 
 Uncopied long tail after round 18: live execution behind every
@@ -1336,10 +1336,10 @@ execution against the oracle (registered below, deferred past
 the hard rule), upstream test bodies beyond counts/snapshot
 registry.
 
-## Semantic round 19 (codex_round19.ml, 1,870 lines)
+## Semantic round 19 (codex_appserver_message_remote_client.ml, 1,870 lines)
 
 COVERAGE long tail item by item, executable pure folds / decision
-functions / ordered plans, nothing run: Bespoke19
+functions / ordered plans, nothing run: Bespoke
 (bespoke_event_handling arms: late-terminal preservation,
 turn-started abort order, pending-interrupt extraction, guardian
 strict-review five reasons + completion status map, command item
@@ -1349,46 +1349,46 @@ stream-error/permission-reply arms, swallowed + delta +
 canonical-only event sets, realtime payload map, user-input
 degrade-to-empty vs turn-transition no-reply, elicitation
 interrupted rule, strict-auto-review turn-scope gate, file-change
-decision map, pinned approval wordings); Message19
+decision map, pinned approval wordings); Message
 (message_processor permissionProfile rejection on four entry
 methods, Not-initialized/drain wordings, guard wordings,
 connection open/close plans; connection_rpc_gate
 accepting/tasks-closed/auth-current fold; request_serialization
 scope->key/access table, enqueue spawn rule, drain batching of
 maximal consecutive shared reads with late-read join,
-discard_closed retention); Mcp_catalog19 (tool_catalog
+discard_closed retention); Mcp_catalog (tool_catalog
 ui.visibility model-visibility, search-tool connector key,
 cached revision, optional startup deadline pinning, tool-list
 change tracking excl. codex_apps, search model-switch relist
 2s cap + route-only replacement, startup-readiness recording
 gates, stable-revision blocked conditions, wait outcomes/spans/
 wordings, prepare-call and apps-refresh wordings);
-Remote_client19 (remote endpoint timeouts/sizes, auth-token URL
+Remote_client (remote endpoint timeouts/sizes, auth-token URL
 gate wss-or-loopback, initialize metadata + error wordings,
 duplicate-id/unsupported wordings; websocket_compression
 negotiation, persistent-stream rules, decode bound, stats
 saved-percent/report kinds; event_queue progress coalescing
 capacity/replace/drop; websocket-auth flag matrix in upstream
 order, bearer header parse, JWT exp/nbf/issuer/audience order,
-secret-file and sha256-hex rules); Cloud19 (account-plugins
+secret-file and sha256-hex rules); Cloud (account-plugins
 -32603 collapse + installed mapping none-fields, model-defaults
 layer merge/Ultra filter/catalog confirmation 2s/10 pages/
 cyber/gpt-reserve rejection, github project origin rules,
 preview chronological/login-check/file-containment/24x4 paging,
-realtime closes state machine); Feedback19 (diagnostics proxy
+realtime closes state machine); Feedback (diagnostics proxy
 order + attachment text, upload gzip-magic/retry 250-500ms/
 event-never-replayed/429 rate-limit marking, Sentry quota
 parsing, retry-after, gzip-worth rule, plugin-analytics smoke/
-mutation constants and plans); Goldens19 (11 crates re-measured
+mutation constants and plans); Goldens (11 crates re-measured
 incl. remote-client + noop-macros: 751 rs / 382,315 lines / 6
 snap / 2,118 tokio / 868 unit, complete 6-snapshot inventory,
-insta header split); Differential_scan19 (36-entry extension,
-below); Precision19 (26 constants, embedded constants copied
+insta header split); Differential_scan (36-entry extension,
+below); Precision (26 constants, embedded constants copied
 verbatim into code per copy-first rule -- no credential value
 exists in this surface, upstream example proxy credentials in
 feedback tests deliberately not transcribed -- 27 ordering
 corners, pure self-check values). Reuse: Codex_json/Codex_rpc
-(ococ json/mcp framing ancestry), Codex_round18 string helpers;
+(ococ json/mcp framing ancestry), Codex_appserver_thread_daemon_remote string helpers;
 bespoke/message/catalog/remote/cloud/feedback bodies are new
 writes (ococ has no equivalents).
 
@@ -1403,16 +1403,16 @@ execution), bin/main subcommand arms + mock-hook replacement
 (registered below, deferred past the hard rule), upstream test
 bodies beyond counts/snapshot registry.
 
-## Semantic round 20 (codex_round20.ml, 1,720 lines)
+## Semantic round 20 (codex_appserver_outgoing_thread_subprocessors.ml, 1,720 lines)
 
 COVERAGE long tail item by item, executable pure folds / decision
-functions / ordered plans, nothing run: Outgoing20
+functions / ordered plans, nothing run: Outgoing
 (outgoing_message.rs cancellation scopes by method, turn gate,
 abort-pending wording, context replace warning, connection-closed
 order, send eligibility snapshot/register/recheck, server ids from
 0, notify dropped-vs-missing warnings, thread cancel recorded-only,
 write-once turn id, withdraw silent, global vs filtered
-notifications); Thread_sub20 (thread_goal feature gate before
+notifications); Thread_sub (thread_goal feature gate before
 parse + ephemeral/not-found/ownership/sqlite wordings + snapshot
 enqueue warnings; thread_queue add/start order, cursor offset,
 archived/ephemeral/active-turn wordings; thread_attachments
@@ -1420,35 +1420,35 @@ archived/ephemeral/active-turn wordings; thread_attachments
 metrics, root validation order, store error map; projects
 sortDirection gate, name/idempotency 512B, roots raw-then-resolved
 duplicates, thread-id duplicates, store-error downgrade);
-Daemon20 (settings defaults 60m/60s/300s, stored camelCase shape,
+Daemon (settings defaults 60m/60s/300s, stored camelCase shape,
 load vs updater-load validation order, load_for_stop discard-not-
 clamp, save merge/tmp/rename preserving unknown keys, telemetry
 presence tags; update_policy managed gate default-allow + wording;
 diagnostics record shape + emit terminal/tracing/stderr decision;
 telemetry child_failure reverse-scan classification incl. config
-location rule, StartError reason/stage + os-kind tags); Remote20
+location rule, StartError reason/stage + os-kind tags); Remote
 (protocol target paths, enroll/refresh/pairing field sets, event
 tags, envelope optional-key omission, chatgpt/localhost host rules,
 trailing-slash + scheme wording; desired_state persisted mapping,
 resolve short-circuit, enable order + account recheck + error
 kinds; segment caps 100KiB/150KiB/100MiB/1024/128, chunk validity,
 ignore rule, assembly decision, eviction, split decision/growth
-loop/drop warnings); Mcp_conn20 (required-server accumulation +
+loop/drop warnings); Mcp_conn (required-server accumulation +
 join wording, dormant status never starts, retry detection,
 reusable catalog gate, network-policy meta strip/capture-once/
-capability pair, resources operations); Cloud20 (auth currency
+capability pair, resources operations); Cloud (auth currency
 owner/same-login/expiry/fedramp gates, before-and-after catalog
 recheck wordings, validate_cli_config order, requirements strip
 sets + remainder bail, thread-title backend/origin/routing/
 account-uniqueness/collect rules 30s/8KiB, visible/events);
-Goldens20 (11 crates re-measured, totals unchanged from round 19:
+Goldens (11 crates re-measured, totals unchanged from round 19:
 751 rs / 382,315 lines / 6 snap / 2,118 tokio / 868 unit, complete
-6-snapshot inventory, insta header split); Differential_scan20
-(36-entry extension, below); Precision20 (18 constants, embedded
+6-snapshot inventory, insta header split); Differential_scan
+(36-entry extension, below); Precision (18 constants, embedded
 constants copied verbatim into code per copy-first rule -- no
 credential value exists in this surface -- 23 ordering corners,
 pure self-check values). Reuse: Codex_json/Codex_rpc (ococ
-json/mcp framing ancestry), Codex_round18 string helpers;
+json/mcp framing ancestry), Codex_appserver_thread_daemon_remote string helpers;
 outgoing/thread-sub/daemon/remote/mcp/cloud bodies are new writes
 (ococ has no equivalents).
 
@@ -1462,10 +1462,10 @@ replacement (integrator-owned), differential execution against the
 oracle (registered below, deferred past the hard rule), upstream
 test bodies beyond counts/snapshot registry.
 
-## Semantic round 21 (codex_appserver_r21.ml 1,829 + codex_appserver_r21b.ml 1,131 lines)
+## Semantic round 21 (codex_appserver_live_in_process.ml 1,829 + codex_appserver_turn_config_processors.ml 1,131 lines)
 
 COVERAGE long tail item by item, executable pure folds / decision
-functions / ordered plans, nothing run: Live21 (lib.rs live body:
+functions / ordered plans, nothing run: Live (lib.rs live body:
 log-format env, outbound-router biased fold, ShutdownState
 signal/update logs, config/project/exec-policy warnings, runtime
 options defaults, startup plan order, startup-config fallback
@@ -1477,45 +1477,45 @@ processor-loop arms, admissions-before-turns sampling,
 ready-to-exit/snapshot/connection/message/status/thread-created
 decisions, processor/post-processor exit plans, sqlite fresh-start
 recovery loop + notice + backup dedupe, debug test-config,
-analytics transport mapping); In_process21 (in_process.rs
+analytics transport mapping); In_process (in_process.rs
 guaranteed-delivery three layers, start-args/capacity clamp,
 permissions reader, sender try_send error mapping, handle
 shutdown order, start handshake id 0, outbound router, runtime/
 processor wiring and loop arms, duplicate-id/queue-full/closed
 routing, server-request fail-back, MCP progress shed at capacity
 <=2, notification parking, shutdown drain with ack last);
-Thread_resume21 (thread_resume_inner head guards, client/daemon
+Thread_resume (thread_resume_inner head guards, client/daemon
 targets, running-probe outcomes, shared-permit rechecks, V2-child
 attach, workspace-root restore, approval-policy override class,
 persisted restore gates, prepared-config reuse, client/daemon
 success plans, usage-after-response, core error mapping);
-Thread_fork21 (thread_fork_inner prediction/attach/source guard
+Thread_fork (thread_fork_inner prediction/attach/source guard
 order, boundary + prepared-fork error mapping, unload-delay
 validation, windows sandbox persistence, restore gates,
 multi-agent version recovery, truncation, ephemeral projection,
-core error mapping, post-fork inheritance order); Turn21
+core error mapping, post-fork inheritance order); Turn
 (turn_processor toolOutput guards, 1Mi-char input limit + data
 shape, settings-override guards, steer not-submitted mapping +
 recency, interrupt decision + terminal-id resolution, review
 target, realtime option/error arms, guardian/plan/environment
-wordings); Config21 (config_processor read feature injection,
+wordings); Config (config_processor read feature injection,
 session-defaults batch shortcut, plugin-toggle collect-before-
 write, provider catalog invalidation, feature-enablement
 retain/warn/bind order, background-migration start gate, reload
 scopes/generation/guardian pending, per-thread reload attempts +
 MCP promotion, requirements-to-API sections incl. computer/
-browser/hooks/sandbox/residency mapping); Thread_read21 (items
+browser/hooks/sandbox/residency mapping); Thread_read (items
 25/100 page clamp, metadata local-store gate, cursor-kind log,
 defer-images NFS gating, item-rows/image-read worker errors,
 timeline fields, anchor/defer-output guards, itemIds 1..100,
 store error class mapping, read-view no-rollout fallthrough,
-occurrences/summary/local-history scoping); Differential_scan21
-(36-entry extension, below); Precision21 (13 constants, embedded
+occurrences/summary/local-history scoping); Differential_scan
+(36-entry extension, below); Precision (13 constants, embedded
 constants copied verbatim into code per copy-first rule -- no
 credential value exists in this surface -- 32 ordering corners,
 pure self-check values). Reuse: Codex_json/Codex_rpc (ococ
-json/mcp framing ancestry), Codex_round18 string helpers,
-Codex_appserver_r21 shared wordings in r21b; live/in-process/
+json/mcp framing ancestry), Codex_appserver_thread_daemon_remote string helpers,
+Codex_appserver_live_in_process shared wordings in r21b; live/in-process/
 thread/turn/config bodies are new writes (ococ has no
 equivalents).
 
@@ -1539,198 +1539,198 @@ payloads per turn/operation; `state-compare` = compare resulting
 files/process/settings state; `file-compare` = compare generated
 files (canonicalized where noted).  Known version deviation is
 the expected diff class to normalize or pin, not a failure.
-Registry mirrored in codex_round17.ml Differential_scan
+Registry mirrored in codex_appserver_thread_daemon_cloud.ml Differential_scan
 (42 entries); no comparison was executed this round.
 
 | # | Surface | Upstream source | occx module | Method | Known version deviation |
 |---|---|---|---|---|---|
-| 1 | initialize handshake | `app-server/src/request_processors/initialize_processor.rs` | `codex_server/codex_round15` | jsonrpc-bytes | version stamps + userAgent differ by build |
-| 2 | unknown method before initialize | `app-server/src/message_processor.rs` | `codex_server/codex_semantics5` | jsonrpc-bytes | none known |
-| 3 | experimental method gate | `app-server-protocol/src/experimental_api.rs` | `codex_semantics5/codex_params` | jsonrpc-bytes | none known |
-| 4 | experimental field gate | `app-server-protocol/src/protocol/v2` | `codex_params/codex_semantics5` | jsonrpc-bytes | none known |
+| 1 | initialize handshake | `app-server/src/request_processors/initialize_processor.rs` | `codex_server/codex_appserver_live_processors` | jsonrpc-bytes | version stamps + userAgent differ by build |
+| 2 | unknown method before initialize | `app-server/src/message_processor.rs` | `codex_server/codex_appserver_dispatch_semantics` | jsonrpc-bytes | none known |
+| 3 | experimental method gate | `app-server-protocol/src/experimental_api.rs` | `codex_appserver_dispatch_semantics/codex_params` | jsonrpc-bytes | none known |
+| 4 | experimental field gate | `app-server-protocol/src/protocol/v2` | `codex_params/codex_appserver_dispatch_semantics` | jsonrpc-bytes | none known |
 | 5 | params deserialize errors | `app-server-protocol/src/protocol/common.rs` | `codex_params_table/codex_params` | jsonrpc-bytes | serde wording pinned at 52baeae |
 | 6 | response encode skip rules | `app-server-protocol/src/protocol` | `codex_responses_table/codex_responses` | jsonrpc-bytes | none known |
 | 7 | error code table | `app-server/src/error_code.rs` | `codex_rpc/codex_responses` | jsonrpc-bytes | no -32700/-32000 on server wire |
-| 8 | overload backpressure | `app-server-transport/src/transport/mod.rs` | `codex_transport/codex_semantics5` | jsonrpc-bytes | timing-dependent, compare codes only |
-| 9 | stdio framing + watchdog | `app-server-transport/src/transport/stdio.rs` | `codex_transport/codex_round15` | jsonrpc-bytes | 45s watchdog not waited out |
+| 8 | overload backpressure | `app-server-transport/src/transport/mod.rs` | `codex_transport/codex_appserver_dispatch_semantics` | jsonrpc-bytes | timing-dependent, compare codes only |
+| 9 | stdio framing + watchdog | `app-server-transport/src/transport/stdio.rs` | `codex_transport/codex_appserver_live_processors` | jsonrpc-bytes | 45s watchdog not waited out |
 | 10 | websocket upgrade + origin | `app-server-transport/src/transport/websocket.rs` | `codex_transport` | jsonrpc-bytes | zstd codec pending FFI |
-| 11 | unix control socket | `app-server-transport/src/transport/unix_socket.rs` | `codex_transport/codex_host` | state-compare | socket perms 0o600/0o700 |
-| 12 | thread start/resume/fork | `app-server/src/request_processors/thread_processor.rs` | `codex_thread_store/codex_bodies` | notification-order | core hook mock vs real model |
-| 13 | thread turns pagination | `app-server/src/request_processors/thread_processor.rs` | `codex_round17 Thread_pagination` | jsonrpc-bytes | cursor JSON shape pinned |
-| 14 | thread items deferral | `app-server/src/request_processors/thread_processor.rs` | `codex_round17 Thread_pagination` | jsonrpc-bytes | none known |
-| 15 | thread metadata update | `app-server/src/request_processors/thread_processor.rs` | `codex_round17 Thread_inner17` | notification-order | project notification only on change |
-| 16 | thread revert reload | `app-server/src/request_processors/thread_processor.rs` | `codex_round17 Thread_inner17` | notification-order | paginated threads only |
-| 17 | turn start/item stream | `app-server/src/request_processors/turn_processor.rs` | `codex_processors/codex_exec_body` | notification-order | model output nondeterministic |
+| 11 | unix control socket | `app-server-transport/src/transport/unix_socket.rs` | `codex_transport/codex_appserver_daemon_transport_wiring` | state-compare | socket perms 0o600/0o700 |
+| 12 | thread start/resume/fork | `app-server/src/request_processors/thread_processor.rs` | `codex_thread_store/codex_appserver_thread_lifecycle_daemon_machinery` | notification-order | core hook mock vs real model |
+| 13 | thread turns pagination | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_daemon_cloud Thread_pagination` | jsonrpc-bytes | cursor JSON shape pinned |
+| 14 | thread items deferral | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_daemon_cloud Thread_pagination` | jsonrpc-bytes | none known |
+| 15 | thread metadata update | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_daemon_cloud Thread_inner` | notification-order | project notification only on change |
+| 16 | thread revert reload | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_daemon_cloud Thread_inner` | notification-order | paginated threads only |
+| 17 | turn start/item stream | `app-server/src/request_processors/turn_processor.rs` | `codex_processors/codex_appserver_stdio_turn_mcp_execution` | notification-order | model output nondeterministic |
 | 18 | turn interrupt/steer | `app-server/src/request_processors/turn_processor.rs` | `codex_processors` | notification-order | race window compare terminal state |
-| 19 | approval server requests | `app-server/src/bespoke_event_handling.rs` | `codex_exec_body/codex_semantics5` | jsonrpc-bytes | server ids from 0 |
-| 20 | elicitation + user input | `app-server/src/bespoke_event_handling.rs` | `codex_exec_body` | jsonrpc-bytes | none known |
-| 21 | command exec sessions | `app-server/src/command_exec.rs` | `codex_round16 Command_live` | notification-order | output chunking timing-dependent |
+| 19 | approval server requests | `app-server/src/bespoke_event_handling.rs` | `codex_appserver_stdio_turn_mcp_execution/codex_appserver_dispatch_semantics` | jsonrpc-bytes | server ids from 0 |
+| 20 | elicitation + user input | `app-server/src/bespoke_event_handling.rs` | `codex_appserver_stdio_turn_mcp_execution` | jsonrpc-bytes | none known |
+| 21 | command exec sessions | `app-server/src/command_exec.rs` | `codex_appserver_runtime_services Command_live` | notification-order | output chunking timing-dependent |
 | 22 | fs + process processors | `app-server/src/request_processors/fs_processor.rs` | `codex_processors` | jsonrpc-bytes | path normalization host-dependent |
-| 23 | config read/write | `app-server/src/config_manager_service.rs` | `codex_round16 Config_live` | state-compare | layer stack from config track |
-| 24 | mcp stdio connect + tools | `codex-mcp/src/rmcp_client.rs` | `codex_mcp_client/codex_exec_body` | notification-order | server-dependent tool lists |
-| 25 | mcp oauth login guards | `app-server/src/request_processors/mcp_processor.rs` | `codex_round15 Mcp_connect` | jsonrpc-bytes | browser flow deferred |
-| 26 | account login arms | `app-server/src/request_processors/account_processor.rs` | `codex_backends/codex_live` | jsonrpc-bytes | token exchange deferred |
+| 23 | config read/write | `app-server/src/config_manager_service.rs` | `codex_appserver_runtime_services Config_live` | state-compare | layer stack from config track |
+| 24 | mcp stdio connect + tools | `codex-mcp/src/rmcp_client.rs` | `codex_mcp_client/codex_appserver_stdio_turn_mcp_execution` | notification-order | server-dependent tool lists |
+| 25 | mcp oauth login guards | `app-server/src/request_processors/mcp_processor.rs` | `codex_appserver_live_processors Mcp_connect` | jsonrpc-bytes | browser flow deferred |
+| 26 | account login arms | `app-server/src/request_processors/account_processor.rs` | `codex_appserver_account_marketplace_processors/codex_appserver_oauth_feedback_remote_semantics` | jsonrpc-bytes | token exchange deferred |
 | 27 | feedback save archive | `feedback/src/lib.rs` | `codex_feedback_archive` | file-compare | zip timestamps/container bytes differ |
-| 28 | feedback upload envelope | `feedback/src/upload.rs` | `codex_live Feedback` | jsonrpc-bytes | network POST deferred |
-| 29 | remote control processor | `app-server/src/request_processors/remote_control_processor.rs` | `codex_round17 Remote_control17` | jsonrpc-bytes | enrollment network deferred |
-| 30 | daemon remote-control client | `app-server-daemon/src/remote_control_client.rs` | `codex_round17 Remote_control17` | jsonrpc-bytes | legacy -32602 fallback pinned |
-| 31 | daemon lifecycle + pid | `app-server-daemon/src/backend/pid.rs` | `codex_host/codex_round17 Daemon_backend17` | state-compare | pid/start-time host-dependent |
-| 32 | daemon install/update | `app-server-daemon/src/update_loop.rs` | `codex_bodies/codex_round17` | state-compare | installer fetch deferred |
-| 33 | cloud request mapping | `app-server-client/src/cloud_backend/requests.rs` | `codex_round17 Cloud_backend17` | jsonrpc-bytes | cloud stream deferred |
-| 34 | cloud recovery + parked | `app-server-client/src/cloud_backend/idle.rs` | `codex_bodies/codex_round17` | notification-order | backoff timing compare bounds |
-| 35 | in-process embedder | `app-server-client/src/lib.rs` | `codex_bodies In_process` | notification-order | guaranteed-delivery set pinned |
-| 36 | schema TS generation | `app-server-protocol/src/export.rs` | `codex_round17 Schema_gen17` | file-compare | prettier version affects bytes |
-| 37 | schema JSON bundle | `app-server-protocol/src/export.rs` | `codex_round17 Schema_gen17` | file-compare | key sort makes compare canonical |
-| 38 | precomputed schema archives | `app-server-protocol/src/precomputed_exports.rs` | `codex_interpreter/codex_host` | file-compare | stable 851ts/335json at 52baeae |
-| 39 | crate insta goldens | `app-server/tests/suite/v2/snapshots` | `codex_round17 Crate_goldens17` | file-compare | 6 snapshots, header excluded |
-| 40 | rollout persistence + resume | `app-server/src/thread_history.rs` | `codex_thread_store/codex_deep` | file-compare | uuidv7/timestamps normalized |
-| 41 | sqlite projections | `state/src/sqlite.rs` | `codex_live Sqlite` | state-compare | OCCX-009 explicit error until wired |
+| 28 | feedback upload envelope | `feedback/src/upload.rs` | `codex_appserver_oauth_feedback_remote_semantics Feedback` | jsonrpc-bytes | network POST deferred |
+| 29 | remote control processor | `app-server/src/request_processors/remote_control_processor.rs` | `codex_appserver_thread_daemon_cloud Remote_control` | jsonrpc-bytes | enrollment network deferred |
+| 30 | daemon remote-control client | `app-server-daemon/src/remote_control_client.rs` | `codex_appserver_thread_daemon_cloud Remote_control` | jsonrpc-bytes | legacy -32602 fallback pinned |
+| 31 | daemon lifecycle + pid | `app-server-daemon/src/backend/pid.rs` | `codex_appserver_daemon_transport_wiring/codex_appserver_thread_daemon_cloud Daemon_backend` | state-compare | pid/start-time host-dependent |
+| 32 | daemon install/update | `app-server-daemon/src/update_loop.rs` | `codex_appserver_thread_lifecycle_daemon_machinery/codex_appserver_thread_daemon_cloud` | state-compare | installer fetch deferred |
+| 33 | cloud request mapping | `app-server-client/src/cloud_backend/requests.rs` | `codex_appserver_thread_daemon_cloud Cloud_backend` | jsonrpc-bytes | cloud stream deferred |
+| 34 | cloud recovery + parked | `app-server-client/src/cloud_backend/idle.rs` | `codex_appserver_thread_lifecycle_daemon_machinery/codex_appserver_thread_daemon_cloud` | notification-order | backoff timing compare bounds |
+| 35 | in-process embedder | `app-server-client/src/lib.rs` | `codex_appserver_thread_lifecycle_daemon_machinery In_process` | notification-order | guaranteed-delivery set pinned |
+| 36 | schema TS generation | `app-server-protocol/src/export.rs` | `codex_appserver_thread_daemon_cloud Schema_gen` | file-compare | prettier version affects bytes |
+| 37 | schema JSON bundle | `app-server-protocol/src/export.rs` | `codex_appserver_thread_daemon_cloud Schema_gen` | file-compare | key sort makes compare canonical |
+| 38 | precomputed schema archives | `app-server-protocol/src/precomputed_exports.rs` | `codex_appserver_task_topology_root_driver/codex_appserver_daemon_transport_wiring` | file-compare | stable 851ts/335json at 52baeae |
+| 39 | crate insta goldens | `app-server/tests/suite/v2/snapshots` | `codex_appserver_thread_daemon_cloud Crate_goldens` | file-compare | 6 snapshots, header excluded |
+| 40 | rollout persistence + resume | `app-server/src/thread_history.rs` | `codex_thread_store/codex_appserver_permissions_history_account_semantics` | file-compare | uuidv7/timestamps normalized |
+| 41 | sqlite projections | `state/src/sqlite.rs` | `codex_appserver_oauth_feedback_remote_semantics Sqlite` | state-compare | OCCX-009 explicit error until wired |
 | 42 | test-client harness | `app-server-test-client/src/lib.rs` | `codex_test_client` | notification-order | live transports deferred |
 
 
 ## Differential scan registry extension (round 18, registration only)
 
 36 further entries (43-78), same methods and normalization rules
-as the round-17 registry above; mirrored in codex_round18b.ml
-Differential_scan18.  No comparison was executed this round.
+as the round-17 registry above; mirrored in codex_appserver_cloud_schema_export.ml
+Differential_scan.  No comparison was executed this round.
 
 | # | Surface | Upstream source | occx module | Method | Known version deviation |
 |---|---|---|---|---|---|
-| 43 | dynamic tool identifier validation | `app-server/src/request_processors/thread_processor.rs` | `codex_round18 Thread_body18` | jsonrpc-bytes | escape_default wording pinned |
-| 44 | thread unsubscribe teardown | `app-server/src/request_processors/thread_processor.rs` | `codex_round18 Thread_body18` | notification-order | goal-resume lock held across unsubscribe |
-| 45 | thread archive subtree | `app-server/src/request_processors/thread_processor.rs` | `codex_round18 Thread_body18` | notification-order | descendants reversed, writer locks whole subtree |
-| 46 | elicitation counters | `app-server/src/request_processors/thread_processor.rs` | `codex_round18 Thread_body18` | jsonrpc-bytes | paused = count > 0 both directions |
-| 47 | thread set name + memory mode | `app-server/src/request_processors/thread_processor.rs` | `codex_round18 Thread_body18` | jsonrpc-bytes | trim then empty rejected |
-| 48 | memory reset order | `app-server/src/request_processors/thread_processor.rs` | `codex_round18 Thread_body18` | state-compare | sqlite rows before directories |
-| 49 | thread shell command guards | `app-server/src/request_processors/thread_processor.rs` | `codex_round18 Thread_body18` | jsonrpc-bytes | timeoutMs is invalid_params not invalid_request |
-| 50 | guardian approve event decode | `app-server/src/request_processors/thread_processor.rs` | `codex_round18 Thread_body18` | jsonrpc-bytes | decode precedes load_thread |
-| 51 | thread loaded list cursor | `app-server/src/request_processors/thread_processor.rs` | `codex_round18 Thread_body18` | jsonrpc-bytes | empty page skips cursor validation |
-| 52 | thread search rows status overlay | `app-server/src/request_processors/thread_processor.rs` | `codex_round18 Thread_body18` | jsonrpc-bytes | provisional overlays watch status only |
-| 53 | thread read live view overlay | `app-server/src/request_processors/thread_processor.rs` | `codex_round18 Thread_body18` | jsonrpc-bytes | ephemeral includeTurns rejected |
-| 54 | thread list common loop | `app-server/src/request_processors/thread_processor.rs` | `codex_round18 Thread_body18` | jsonrpc-bytes | repeated cursor internal error |
-| 55 | daemon remote-control set locked | `app-server-daemon/src/lib.rs` | `codex_round18 Daemon18` | state-compare | settings saved before backend stop |
-| 56 | daemon operation lock flock | `app-server-daemon/src/lib.rs` | `codex_round18 Daemon18` | state-compare | EWOULDBLOCK is false not error |
-| 57 | daemon background update check | `app-server-daemon/src/update_loop.rs` | `codex_round18 Daemon18` | state-compare | launch at most once, delay cap 1s |
-| 58 | daemon installer cancel | `app-server-daemon/src/update_loop.rs` | `codex_round18 Daemon18` | state-compare | group SIGTERM, 2s, group SIGKILL unreaped |
-| 59 | daemon managed identity hash | `app-server-daemon/src/managed_install.rs` | `codex_round18 Daemon18` | file-compare | parallel only at 8MiB and workers>1 |
-| 60 | remote enable preference inherit | `app-server-transport/src/transport/remote_control/mod.rs` | `codex_round18 Remote18` | notification-order | None inherits Some(true) persistence |
-| 61 | remote pairing status code | `app-server-transport/src/transport/remote_control/mod.rs` | `codex_round18 Remote18` | jsonrpc-bytes | both/neither distinct wordings |
-| 62 | remote enrollment reuse identity | `app-server-transport/src/transport/remote_control/mod.rs` | `codex_round18 Remote18` | state-compare | identity is account+server+environment |
-| 63 | remote websocket connection end | `app-server-transport/src/transport/remote_control/websocket.rs` | `codex_round18 Remote18` | notification-order | biased end-reason order |
-| 64 | remote missing app server 404 | `app-server-transport/src/transport/remote_control/websocket.rs` | `codex_round18 Remote18` | jsonrpc-bytes | detail string must match exactly |
-| 65 | remote client tracker liveness | `app-server-transport/src/transport/remote_control/client_tracker.rs` | `codex_round18 Remote18` | state-compare | backend_ relay clients never controllers |
-| 66 | remote transport event timeout | `app-server-transport/src/transport/remote_control/client_tracker.rs` | `codex_round18 Remote18` | notification-order | connection_closed unbounded, others 5s |
-| 67 | cloud set_active reset | `app-server-client/src/cloud_backend/mod.rs` | `codex_round18b Cloud18` | notification-order | generation increments only on install |
-| 68 | cloud reserved frames cap | `app-server-client/src/cloud_backend/mod.rs` | `codex_round18b Cloud18` | notification-order | inventory passes, cap 256 drops reservation |
-| 69 | cloud stream end offer | `app-server-client/src/cloud_backend/mod.rs` | `codex_round18b Cloud18` | notification-order | stable 15s + idle + transient gates |
-| 70 | cloud idle blocked recovery | `app-server-client/src/cloud_backend/idle.rs` | `codex_round18b Cloud18` | jsonrpc-bytes | rpc codes 5/7/16 only |
-| 71 | cloud parked terminal release | `app-server-client/src/cloud_backend/parked.rs` | `codex_round18b Cloud18` | notification-order | only known turn terminal releases |
-| 72 | schema experimental ts filter | `app-server-protocol/src/export.rs` | `codex_round18b Schema18` | file-compare | file stem must match type name |
-| 73 | schema ts brace scan | `app-server-protocol/src/export.rs` | `codex_round18b Schema18` | file-compare | strings/comments ignored, angle depth tracked |
-| 74 | schema definition collision | `app-server-protocol/src/export.rs` | `codex_round18b Schema18` | file-compare | identical schema silent, different errors |
-| 75 | schema numbered collision | `app-server-protocol/src/export.rs` | `codex_round18b Schema18` | file-compare | panic payload shape pinned |
-| 76 | schema ref namespace rewrite | `app-server-protocol/src/export.rs` | `codex_round18b Schema18` | file-compare | already-namespaced refs untouched |
-| 77 | schema variant title collision | `app-server-protocol/src/export.rs` | `codex_round18b Schema18` | file-compare | collision key part order pinned |
-| 78 | schema index entries | `app-server-protocol/src/export.rs` | `codex_round18b Schema18` | file-compare | EventMsg and index excluded, v2 last |
+| 43 | dynamic tool identifier validation | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_daemon_remote Thread_body` | jsonrpc-bytes | escape_default wording pinned |
+| 44 | thread unsubscribe teardown | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_daemon_remote Thread_body` | notification-order | goal-resume lock held across unsubscribe |
+| 45 | thread archive subtree | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_daemon_remote Thread_body` | notification-order | descendants reversed, writer locks whole subtree |
+| 46 | elicitation counters | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_daemon_remote Thread_body` | jsonrpc-bytes | paused = count > 0 both directions |
+| 47 | thread set name + memory mode | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_daemon_remote Thread_body` | jsonrpc-bytes | trim then empty rejected |
+| 48 | memory reset order | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_daemon_remote Thread_body` | state-compare | sqlite rows before directories |
+| 49 | thread shell command guards | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_daemon_remote Thread_body` | jsonrpc-bytes | timeoutMs is invalid_params not invalid_request |
+| 50 | guardian approve event decode | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_daemon_remote Thread_body` | jsonrpc-bytes | decode precedes load_thread |
+| 51 | thread loaded list cursor | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_daemon_remote Thread_body` | jsonrpc-bytes | empty page skips cursor validation |
+| 52 | thread search rows status overlay | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_daemon_remote Thread_body` | jsonrpc-bytes | provisional overlays watch status only |
+| 53 | thread read live view overlay | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_daemon_remote Thread_body` | jsonrpc-bytes | ephemeral includeTurns rejected |
+| 54 | thread list common loop | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_thread_daemon_remote Thread_body` | jsonrpc-bytes | repeated cursor internal error |
+| 55 | daemon remote-control set locked | `app-server-daemon/src/lib.rs` | `codex_appserver_thread_daemon_remote Daemon` | state-compare | settings saved before backend stop |
+| 56 | daemon operation lock flock | `app-server-daemon/src/lib.rs` | `codex_appserver_thread_daemon_remote Daemon` | state-compare | EWOULDBLOCK is false not error |
+| 57 | daemon background update check | `app-server-daemon/src/update_loop.rs` | `codex_appserver_thread_daemon_remote Daemon` | state-compare | launch at most once, delay cap 1s |
+| 58 | daemon installer cancel | `app-server-daemon/src/update_loop.rs` | `codex_appserver_thread_daemon_remote Daemon` | state-compare | group SIGTERM, 2s, group SIGKILL unreaped |
+| 59 | daemon managed identity hash | `app-server-daemon/src/managed_install.rs` | `codex_appserver_thread_daemon_remote Daemon` | file-compare | parallel only at 8MiB and workers>1 |
+| 60 | remote enable preference inherit | `app-server-transport/src/transport/remote_control/mod.rs` | `codex_appserver_thread_daemon_remote Remote` | notification-order | None inherits Some(true) persistence |
+| 61 | remote pairing status code | `app-server-transport/src/transport/remote_control/mod.rs` | `codex_appserver_thread_daemon_remote Remote` | jsonrpc-bytes | both/neither distinct wordings |
+| 62 | remote enrollment reuse identity | `app-server-transport/src/transport/remote_control/mod.rs` | `codex_appserver_thread_daemon_remote Remote` | state-compare | identity is account+server+environment |
+| 63 | remote websocket connection end | `app-server-transport/src/transport/remote_control/websocket.rs` | `codex_appserver_thread_daemon_remote Remote` | notification-order | biased end-reason order |
+| 64 | remote missing app server 404 | `app-server-transport/src/transport/remote_control/websocket.rs` | `codex_appserver_thread_daemon_remote Remote` | jsonrpc-bytes | detail string must match exactly |
+| 65 | remote client tracker liveness | `app-server-transport/src/transport/remote_control/client_tracker.rs` | `codex_appserver_thread_daemon_remote Remote` | state-compare | backend_ relay clients never controllers |
+| 66 | remote transport event timeout | `app-server-transport/src/transport/remote_control/client_tracker.rs` | `codex_appserver_thread_daemon_remote Remote` | notification-order | connection_closed unbounded, others 5s |
+| 67 | cloud set_active reset | `app-server-client/src/cloud_backend/mod.rs` | `codex_appserver_cloud_schema_export Cloud` | notification-order | generation increments only on install |
+| 68 | cloud reserved frames cap | `app-server-client/src/cloud_backend/mod.rs` | `codex_appserver_cloud_schema_export Cloud` | notification-order | inventory passes, cap 256 drops reservation |
+| 69 | cloud stream end offer | `app-server-client/src/cloud_backend/mod.rs` | `codex_appserver_cloud_schema_export Cloud` | notification-order | stable 15s + idle + transient gates |
+| 70 | cloud idle blocked recovery | `app-server-client/src/cloud_backend/idle.rs` | `codex_appserver_cloud_schema_export Cloud` | jsonrpc-bytes | rpc codes 5/7/16 only |
+| 71 | cloud parked terminal release | `app-server-client/src/cloud_backend/parked.rs` | `codex_appserver_cloud_schema_export Cloud` | notification-order | only known turn terminal releases |
+| 72 | schema experimental ts filter | `app-server-protocol/src/export.rs` | `codex_appserver_cloud_schema_export Schema` | file-compare | file stem must match type name |
+| 73 | schema ts brace scan | `app-server-protocol/src/export.rs` | `codex_appserver_cloud_schema_export Schema` | file-compare | strings/comments ignored, angle depth tracked |
+| 74 | schema definition collision | `app-server-protocol/src/export.rs` | `codex_appserver_cloud_schema_export Schema` | file-compare | identical schema silent, different errors |
+| 75 | schema numbered collision | `app-server-protocol/src/export.rs` | `codex_appserver_cloud_schema_export Schema` | file-compare | panic payload shape pinned |
+| 76 | schema ref namespace rewrite | `app-server-protocol/src/export.rs` | `codex_appserver_cloud_schema_export Schema` | file-compare | already-namespaced refs untouched |
+| 77 | schema variant title collision | `app-server-protocol/src/export.rs` | `codex_appserver_cloud_schema_export Schema` | file-compare | collision key part order pinned |
+| 78 | schema index entries | `app-server-protocol/src/export.rs` | `codex_appserver_cloud_schema_export Schema` | file-compare | EventMsg and index excluded, v2 last |
 
 ## Differential scan registry extension (round 19, registration only)
 
 36 further entries (79-114), same methods and normalization rules
-as the round-17 registry above; mirrored in codex_round19.ml
-Differential_scan19.  No comparison was executed this round.
+as the round-17 registry above; mirrored in codex_appserver_message_remote_client.ml
+Differential_scan.  No comparison was executed this round.
 
 | # | Surface | Upstream source | occx module | Method | Known version deviation |
 |---|---|---|---|---|---|
-| 79 | bespoke late terminal event | `app-server/src/bespoke_event_handling.rs` | `codex_round19 Bespoke19` | notification-order | late terminal preserves newer turn requests |
-| 80 | bespoke turn started abort | `app-server/src/bespoke_event_handling.rs` | `codex_round19 Bespoke19` | notification-order | abort pending before note_turn_started |
-| 81 | bespoke guardian strict review | `app-server/src/bespoke_event_handling.rs` | `codex_round19 Bespoke19` | notification-order | five review reasons while InProgress only |
-| 82 | bespoke guardian completion | `app-server/src/bespoke_event_handling.rs` | `codex_round19 Bespoke19` | notification-order | denied/aborted declined, timed out failed |
-| 83 | bespoke command item dedupe | `app-server/src/bespoke_event_handling.rs` | `codex_round19 Bespoke19` | notification-order | first start only, completion needs observed start |
-| 84 | bespoke error arms | `app-server/src/bespoke_event_handling.rs` | `codex_round19 Bespoke19` | notification-order | stream error will_retry, summary untouched |
-| 85 | bespoke user input degrade | `app-server/src/bespoke_event_handling.rs` | `codex_round19 Bespoke19` | jsonrpc-bytes | turn-transition error gets no reply |
-| 86 | bespoke elicitation interrupted | `app-server/src/bespoke_event_handling.rs` | `codex_round19 Bespoke19` | jsonrpc-bytes | interrupted is anything but ok-ok |
-| 87 | message permission profile reject | `app-server/src/message_processor.rs` | `codex_round19 Message19` | jsonrpc-bytes | four entry methods only |
-| 88 | message not initialized | `app-server/src/message_processor.rs` | `codex_round19 Message19` | jsonrpc-bytes | wording pinned |
-| 89 | connection rpc gate close | `app-server/src/connection_rpc_gate.rs` | `codex_round19 Message19` | state-compare | queued dropped unpolled, started finish |
-| 90 | connection rpc gate auth stale | `app-server/src/connection_rpc_gate.rs` | `codex_round19 Message19` | state-compare | non-current auth closes gate |
-| 91 | request serialization fifo | `app-server/src/request_serialization.rs` | `codex_round19 Message19` | notification-order | same key fifo, different keys concurrent |
-| 92 | request serialization shared read | `app-server/src/request_serialization.rs` | `codex_round19 Message19` | notification-order | consecutive reads batch, late reads join |
-| 93 | request serialization discard closed | `app-server/src/request_serialization.rs` | `codex_round19 Message19` | state-compare | background requests retained |
-| 94 | mcp tool model visibility | `codex-mcp/src/connection_manager/tool_catalog.rs` | `codex_round19 Mcp_catalog19` | jsonrpc-bytes | no metadata visible, model entry required |
-| 95 | mcp search model switch | `codex-mcp/src/connection_manager/tool_catalog.rs` | `codex_round19 Mcp_catalog19` | state-compare | 2s cap, shared inventory untouched |
-| 96 | mcp stable catalog revisions | `codex-mcp/src/connection_manager/tool_catalog.rs` | `codex_round19 Mcp_catalog19` | state-compare | explicit requirement blocks cached fallback |
-| 97 | mcp startup readiness record | `codex-mcp/src/connection_manager/tool_catalog.rs` | `codex_round19 Mcp_catalog19` | state-compare | catalog readiness servers only |
-| 98 | remote auth token url gate | `app-server-remote-client/src/remote.rs` | `codex_round19 Remote_client19` | jsonrpc-bytes | wss or loopback ws only |
-| 99 | remote initialize metadata | `app-server-remote-client/src/remote.rs` | `codex_round19 Remote_client19` | jsonrpc-bytes | unknown server request rejected during initialize |
-| 100 | remote duplicate request id | `app-server-remote-client/src/remote.rs` | `codex_round19 Remote_client19` | jsonrpc-bytes | wording pinned |
-| 101 | remote compression negotiation | `app-server-remote-client/src/websocket_compression.rs` | `codex_round19 Remote_client19` | state-compare | missing echo plain, unknown invalid data |
-| 102 | remote compression stats | `app-server-remote-client/src/websocket_compression.rs` | `codex_round19 Remote_client19` | state-compare | tx counts failed writes, final on drop |
-| 103 | remote progress coalescing | `app-server-remote-client/src/event_queue.rs` | `codex_round19 Remote_client19` | notification-order | first reserves position, later replace in place |
-| 104 | websocket auth settings matrix | `websocket-auth/src/lib.rs` | `codex_round19 Remote_client19` | state-compare | flag exclusivity order pinned |
-| 105 | websocket auth bearer header | `websocket-auth/src/lib.rs` | `codex_round19 Remote_client19` | jsonrpc-bytes | scheme case-insensitive, empty token invalid |
-| 106 | websocket auth jwt claims | `websocket-auth/src/lib.rs` | `codex_round19 Remote_client19` | jsonrpc-bytes | exp then nbf then issuer then audience |
-| 107 | websocket auth secret files | `websocket-auth/src/lib.rs` | `codex_round19 Remote_client19` | state-compare | trimmed non-empty, 32 byte signed minimum |
-| 108 | cloud account plugins map | `app-server-client/src/cloud_backend/account_plugins.rs` | `codex_round19 Cloud19` | jsonrpc-bytes | fetch failure collapses to -32603 |
-| 109 | cloud model defaults confirm | `app-server-client/src/cloud_backend/model_defaults.rs` | `codex_round19 Cloud19` | jsonrpc-bytes | ultra filtered, 10 pages, 2s |
-| 110 | cloud github project origin | `app-server-client/src/cloud_backend/cloud_project.rs` | `codex_round19 Cloud19` | jsonrpc-bytes | relative path is not an origin |
-| 111 | cloud preview paging | `app-server-client/src/cloud_backend/preview.rs` | `codex_round19 Cloud19` | jsonrpc-bytes | 24 items, 4 pages, repeated cursor errors |
-| 112 | cloud realtime closes | `app-server-client/src/cloud_backend/realtime_closes.rs` | `codex_round19 Cloud19` | notification-order | close once, captions drain, no reopen |
-| 113 | feedback diagnostics attachment | `feedback/src/feedback_diagnostics.rs` | `codex_round19 Feedback19` | file-compare | proxy order fixed, values verbatim |
-| 114 | feedback upload retry | `feedback/src/upload.rs` | `codex_round19 Feedback19` | state-compare | event never replayed, 250/500ms |
+| 79 | bespoke late terminal event | `app-server/src/bespoke_event_handling.rs` | `codex_appserver_message_remote_client Bespoke` | notification-order | late terminal preserves newer turn requests |
+| 80 | bespoke turn started abort | `app-server/src/bespoke_event_handling.rs` | `codex_appserver_message_remote_client Bespoke` | notification-order | abort pending before note_turn_started |
+| 81 | bespoke guardian strict review | `app-server/src/bespoke_event_handling.rs` | `codex_appserver_message_remote_client Bespoke` | notification-order | five review reasons while InProgress only |
+| 82 | bespoke guardian completion | `app-server/src/bespoke_event_handling.rs` | `codex_appserver_message_remote_client Bespoke` | notification-order | denied/aborted declined, timed out failed |
+| 83 | bespoke command item dedupe | `app-server/src/bespoke_event_handling.rs` | `codex_appserver_message_remote_client Bespoke` | notification-order | first start only, completion needs observed start |
+| 84 | bespoke error arms | `app-server/src/bespoke_event_handling.rs` | `codex_appserver_message_remote_client Bespoke` | notification-order | stream error will_retry, summary untouched |
+| 85 | bespoke user input degrade | `app-server/src/bespoke_event_handling.rs` | `codex_appserver_message_remote_client Bespoke` | jsonrpc-bytes | turn-transition error gets no reply |
+| 86 | bespoke elicitation interrupted | `app-server/src/bespoke_event_handling.rs` | `codex_appserver_message_remote_client Bespoke` | jsonrpc-bytes | interrupted is anything but ok-ok |
+| 87 | message permission profile reject | `app-server/src/message_processor.rs` | `codex_appserver_message_remote_client Message` | jsonrpc-bytes | four entry methods only |
+| 88 | message not initialized | `app-server/src/message_processor.rs` | `codex_appserver_message_remote_client Message` | jsonrpc-bytes | wording pinned |
+| 89 | connection rpc gate close | `app-server/src/connection_rpc_gate.rs` | `codex_appserver_message_remote_client Message` | state-compare | queued dropped unpolled, started finish |
+| 90 | connection rpc gate auth stale | `app-server/src/connection_rpc_gate.rs` | `codex_appserver_message_remote_client Message` | state-compare | non-current auth closes gate |
+| 91 | request serialization fifo | `app-server/src/request_serialization.rs` | `codex_appserver_message_remote_client Message` | notification-order | same key fifo, different keys concurrent |
+| 92 | request serialization shared read | `app-server/src/request_serialization.rs` | `codex_appserver_message_remote_client Message` | notification-order | consecutive reads batch, late reads join |
+| 93 | request serialization discard closed | `app-server/src/request_serialization.rs` | `codex_appserver_message_remote_client Message` | state-compare | background requests retained |
+| 94 | mcp tool model visibility | `codex-mcp/src/connection_manager/tool_catalog.rs` | `codex_appserver_message_remote_client Mcp_catalog` | jsonrpc-bytes | no metadata visible, model entry required |
+| 95 | mcp search model switch | `codex-mcp/src/connection_manager/tool_catalog.rs` | `codex_appserver_message_remote_client Mcp_catalog` | state-compare | 2s cap, shared inventory untouched |
+| 96 | mcp stable catalog revisions | `codex-mcp/src/connection_manager/tool_catalog.rs` | `codex_appserver_message_remote_client Mcp_catalog` | state-compare | explicit requirement blocks cached fallback |
+| 97 | mcp startup readiness record | `codex-mcp/src/connection_manager/tool_catalog.rs` | `codex_appserver_message_remote_client Mcp_catalog` | state-compare | catalog readiness servers only |
+| 98 | remote auth token url gate | `app-server-remote-client/src/remote.rs` | `codex_appserver_message_remote_client Remote_client` | jsonrpc-bytes | wss or loopback ws only |
+| 99 | remote initialize metadata | `app-server-remote-client/src/remote.rs` | `codex_appserver_message_remote_client Remote_client` | jsonrpc-bytes | unknown server request rejected during initialize |
+| 100 | remote duplicate request id | `app-server-remote-client/src/remote.rs` | `codex_appserver_message_remote_client Remote_client` | jsonrpc-bytes | wording pinned |
+| 101 | remote compression negotiation | `app-server-remote-client/src/websocket_compression.rs` | `codex_appserver_message_remote_client Remote_client` | state-compare | missing echo plain, unknown invalid data |
+| 102 | remote compression stats | `app-server-remote-client/src/websocket_compression.rs` | `codex_appserver_message_remote_client Remote_client` | state-compare | tx counts failed writes, final on drop |
+| 103 | remote progress coalescing | `app-server-remote-client/src/event_queue.rs` | `codex_appserver_message_remote_client Remote_client` | notification-order | first reserves position, later replace in place |
+| 104 | websocket auth settings matrix | `websocket-auth/src/lib.rs` | `codex_appserver_message_remote_client Remote_client` | state-compare | flag exclusivity order pinned |
+| 105 | websocket auth bearer header | `websocket-auth/src/lib.rs` | `codex_appserver_message_remote_client Remote_client` | jsonrpc-bytes | scheme case-insensitive, empty token invalid |
+| 106 | websocket auth jwt claims | `websocket-auth/src/lib.rs` | `codex_appserver_message_remote_client Remote_client` | jsonrpc-bytes | exp then nbf then issuer then audience |
+| 107 | websocket auth secret files | `websocket-auth/src/lib.rs` | `codex_appserver_message_remote_client Remote_client` | state-compare | trimmed non-empty, 32 byte signed minimum |
+| 108 | cloud account plugins map | `app-server-client/src/cloud_backend/account_plugins.rs` | `codex_appserver_message_remote_client Cloud` | jsonrpc-bytes | fetch failure collapses to -32603 |
+| 109 | cloud model defaults confirm | `app-server-client/src/cloud_backend/model_defaults.rs` | `codex_appserver_message_remote_client Cloud` | jsonrpc-bytes | ultra filtered, 10 pages, 2s |
+| 110 | cloud github project origin | `app-server-client/src/cloud_backend/cloud_project.rs` | `codex_appserver_message_remote_client Cloud` | jsonrpc-bytes | relative path is not an origin |
+| 111 | cloud preview paging | `app-server-client/src/cloud_backend/preview.rs` | `codex_appserver_message_remote_client Cloud` | jsonrpc-bytes | 24 items, 4 pages, repeated cursor errors |
+| 112 | cloud realtime closes | `app-server-client/src/cloud_backend/realtime_closes.rs` | `codex_appserver_message_remote_client Cloud` | notification-order | close once, captions drain, no reopen |
+| 113 | feedback diagnostics attachment | `feedback/src/feedback_diagnostics.rs` | `codex_appserver_message_remote_client Feedback` | file-compare | proxy order fixed, values verbatim |
+| 114 | feedback upload retry | `feedback/src/upload.rs` | `codex_appserver_message_remote_client Feedback` | state-compare | event never replayed, 250/500ms |
 
 ## Differential scan registry extension (round 20, registration only)
 
 36 further entries (115-150), same methods and normalization rules
-as the round-17 registry above; mirrored in codex_round20.ml
-Differential_scan20.  No comparison was executed this round.
+as the round-17 registry above; mirrored in codex_appserver_outgoing_thread_subprocessors.ml
+Differential_scan.  No comparison was executed this round.
 Entries name the concrete command/input surface (method or
 operation) and the expected observable surface (response bytes,
 notification order, file or state) to compare post-hard-rule.
 
 | # | Surface | Upstream source | occx module | Method | Known version deviation |
 |---|---|---|---|---|---|
-| 115 | outgoing cancellation scope | `app-server/src/outgoing_message.rs` | `codex_round20 Outgoing20` | jsonrpc-bytes | process userVerification sample search scopes by method |
-| 116 | outgoing abort pending | `app-server/src/outgoing_message.rs` | `codex_round20 Outgoing20` | notification-order | turn state changed wording for every pending |
-| 117 | outgoing context replace | `app-server/src/outgoing_message.rs` | `codex_round20 Outgoing20` | state-compare | replaced unresolved context warns |
-| 118 | outgoing connection closed order | `app-server/src/outgoing_message.rs` | `codex_round20 Outgoing20` | notification-order | replays stop before pending abort |
-| 119 | outgoing notify unknown id | `app-server/src/outgoing_message.rs` | `codex_round20 Outgoing20` | jsonrpc-bytes | dropped receiver vs missing callback warnings |
-| 120 | outgoing thread cancel | `app-server/src/outgoing_message.rs` | `codex_round20 Outgoing20` | state-compare | unrecorded requests never thread-cancelled |
-| 121 | thread goal feature gate | `app-server/src/request_processors/thread_goal_processor.rs` | `codex_round20 Thread_sub20` | jsonrpc-bytes | goals disabled before thread parse |
-| 122 | thread goal ephemeral | `app-server/src/request_processors/thread_goal_processor.rs` | `codex_round20 Thread_sub20` | jsonrpc-bytes | ephemeral wording with thread id |
-| 123 | thread queue add order | `app-server/src/request_processors/thread_queue_processor.rs` | `codex_round20 Thread_sub20` | jsonrpc-bytes | image urls before require thread |
-| 124 | thread queue start guards | `app-server/src/request_processors/thread_queue_processor.rs` | `codex_round20 Thread_sub20` | jsonrpc-bytes | resume first then active turn |
-| 125 | thread attachment limits | `app-server/src/request_processors/thread_attachments.rs` | `codex_round20 Thread_sub20` | jsonrpc-bytes | 64KiB payload 256 type identity 100 page |
-| 126 | thread attachment error class | `app-server/src/request_processors/thread_attachments.rs` | `codex_round20 Thread_sub20` | jsonrpc-bytes | invalid_params not invalid_request |
-| 127 | thread delete root validation | `app-server/src/request_processors/thread_delete.rs` | `codex_round20 Thread_sub20` | notification-order | validate prepare delete notify order |
-| 128 | project validation | `app-server/src/request_processors/projects.rs` | `codex_round20 Thread_sub20` | jsonrpc-bytes | name idempotency roots thread ids order |
-| 129 | project store error downgrade | `app-server/src/request_processors/projects.rs` | `codex_round20 Thread_sub20` | jsonrpc-bytes | not found text downgrades to invalid_params |
-| 130 | daemon settings defaults | `app-server-daemon/src/settings.rs` | `codex_round20 Daemon20` | state-compare | 60 minute interval 60s grace 300s max |
-| 131 | daemon settings load for stop | `app-server-daemon/src/settings.rs` | `codex_round20 Daemon20` | state-compare | over max grace discarded not clamped |
-| 132 | daemon settings save merge | `app-server-daemon/src/settings.rs` | `codex_round20 Daemon20` | file-compare | unknown keys survive tmp rename |
-| 133 | daemon update policy | `app-server-daemon/src/update_policy.rs` | `codex_round20 Daemon20` | state-compare | absent feature entry allows updates |
-| 134 | daemon diagnostics emit | `app-server-daemon/src/diagnostics.rs` | `codex_round20 Daemon20` | state-compare | terminal drops redirected stderr writes |
-| 135 | daemon child failure classify | `app-server-daemon/src/telemetry.rs` | `codex_round20 Daemon20` | state-compare | reverse line scan fixed labels only |
-| 136 | remote protocol envelope | `app-server-transport/src/transport/remote_control/protocol.rs` | `codex_round20 Remote20` | jsonrpc-bytes | optional keys skipped never null |
-| 137 | remote url normalize | `app-server-transport/src/transport/remote_control/protocol.rs` | `codex_round20 Remote20` | jsonrpc-bytes | chatgpt https localhost http trailing slash |
-| 138 | remote desired state | `app-server-transport/src/transport/remote_control/desired_state.rs` | `codex_round20 Remote20` | state-compare | persisted 1 enabled null disabled |
-| 139 | remote enable order | `app-server-transport/src/transport/remote_control/desired_state.rs` | `codex_round20 Remote20` | notification-order | account recheck before set preference |
-| 140 | remote segment reassembly | `app-server-transport/src/transport/remote_control/segment.rs` | `codex_round20 Remote20` | notification-order | in order chunks metadata mismatch drops |
-| 141 | remote segment split | `app-server-transport/src/transport/remote_control/segment.rs` | `codex_round20 Remote20` | state-compare | 150KiB pass 100KiB target count growth |
-| 142 | mcp required servers | `codex-mcp/src/connection_manager/required.rs` | `codex_round20 Mcp_conn20` | jsonrpc-bytes | failures accumulate joined semicolon |
-| 143 | mcp status dormant | `codex-mcp/src/connection_manager/status.rs` | `codex_round20 Mcp_conn20` | state-compare | observing never starts dormant server |
-| 144 | mcp network policy meta | `codex-mcp/src/connection_manager/network_policy.rs` | `codex_round20 Mcp_conn20` | jsonrpc-bytes | caller meta stripped trusted inserted once |
-| 145 | cloud auth currency | `app-server-client/src/cloud_backend/auth.rs` | `codex_round20 Cloud20` | state-compare | owner same login expiry fedramp gates |
-| 146 | cloud cli config validate | `app-server-client/src/cloud_backend/auth.rs` | `codex_round20 Cloud20` | jsonrpc-bytes | workload identity production backend bails |
-| 147 | cloud requirements strip | `app-server-client/src/cloud_backend/auth.rs` | `codex_round20 Cloud20` | state-compare | hooks apps rules stripped remainder bails |
-| 148 | cloud title routing | `app-server-client/src/cloud_backend/thread_title.rs` | `codex_round20 Cloud20` | jsonrpc-bytes | unique account origin routing override |
-| 149 | cloud title collect | `app-server-client/src/cloud_backend/thread_title.rs` | `codex_round20 Cloud20` | notification-order | last non commentary 8KiB cap empty bail |
-| 150 | crate goldens inventory | `app-server/tests/suite/v2/snapshots` | `codex_round20 Goldens20` | file-compare | 6 snapshots header excluded |
+| 115 | outgoing cancellation scope | `app-server/src/outgoing_message.rs` | `codex_appserver_outgoing_thread_subprocessors Outgoing` | jsonrpc-bytes | process userVerification sample search scopes by method |
+| 116 | outgoing abort pending | `app-server/src/outgoing_message.rs` | `codex_appserver_outgoing_thread_subprocessors Outgoing` | notification-order | turn state changed wording for every pending |
+| 117 | outgoing context replace | `app-server/src/outgoing_message.rs` | `codex_appserver_outgoing_thread_subprocessors Outgoing` | state-compare | replaced unresolved context warns |
+| 118 | outgoing connection closed order | `app-server/src/outgoing_message.rs` | `codex_appserver_outgoing_thread_subprocessors Outgoing` | notification-order | replays stop before pending abort |
+| 119 | outgoing notify unknown id | `app-server/src/outgoing_message.rs` | `codex_appserver_outgoing_thread_subprocessors Outgoing` | jsonrpc-bytes | dropped receiver vs missing callback warnings |
+| 120 | outgoing thread cancel | `app-server/src/outgoing_message.rs` | `codex_appserver_outgoing_thread_subprocessors Outgoing` | state-compare | unrecorded requests never thread-cancelled |
+| 121 | thread goal feature gate | `app-server/src/request_processors/thread_goal_processor.rs` | `codex_appserver_outgoing_thread_subprocessors Thread_sub` | jsonrpc-bytes | goals disabled before thread parse |
+| 122 | thread goal ephemeral | `app-server/src/request_processors/thread_goal_processor.rs` | `codex_appserver_outgoing_thread_subprocessors Thread_sub` | jsonrpc-bytes | ephemeral wording with thread id |
+| 123 | thread queue add order | `app-server/src/request_processors/thread_queue_processor.rs` | `codex_appserver_outgoing_thread_subprocessors Thread_sub` | jsonrpc-bytes | image urls before require thread |
+| 124 | thread queue start guards | `app-server/src/request_processors/thread_queue_processor.rs` | `codex_appserver_outgoing_thread_subprocessors Thread_sub` | jsonrpc-bytes | resume first then active turn |
+| 125 | thread attachment limits | `app-server/src/request_processors/thread_attachments.rs` | `codex_appserver_outgoing_thread_subprocessors Thread_sub` | jsonrpc-bytes | 64KiB payload 256 type identity 100 page |
+| 126 | thread attachment error class | `app-server/src/request_processors/thread_attachments.rs` | `codex_appserver_outgoing_thread_subprocessors Thread_sub` | jsonrpc-bytes | invalid_params not invalid_request |
+| 127 | thread delete root validation | `app-server/src/request_processors/thread_delete.rs` | `codex_appserver_outgoing_thread_subprocessors Thread_sub` | notification-order | validate prepare delete notify order |
+| 128 | project validation | `app-server/src/request_processors/projects.rs` | `codex_appserver_outgoing_thread_subprocessors Thread_sub` | jsonrpc-bytes | name idempotency roots thread ids order |
+| 129 | project store error downgrade | `app-server/src/request_processors/projects.rs` | `codex_appserver_outgoing_thread_subprocessors Thread_sub` | jsonrpc-bytes | not found text downgrades to invalid_params |
+| 130 | daemon settings defaults | `app-server-daemon/src/settings.rs` | `codex_appserver_outgoing_thread_subprocessors Daemon` | state-compare | 60 minute interval 60s grace 300s max |
+| 131 | daemon settings load for stop | `app-server-daemon/src/settings.rs` | `codex_appserver_outgoing_thread_subprocessors Daemon` | state-compare | over max grace discarded not clamped |
+| 132 | daemon settings save merge | `app-server-daemon/src/settings.rs` | `codex_appserver_outgoing_thread_subprocessors Daemon` | file-compare | unknown keys survive tmp rename |
+| 133 | daemon update policy | `app-server-daemon/src/update_policy.rs` | `codex_appserver_outgoing_thread_subprocessors Daemon` | state-compare | absent feature entry allows updates |
+| 134 | daemon diagnostics emit | `app-server-daemon/src/diagnostics.rs` | `codex_appserver_outgoing_thread_subprocessors Daemon` | state-compare | terminal drops redirected stderr writes |
+| 135 | daemon child failure classify | `app-server-daemon/src/telemetry.rs` | `codex_appserver_outgoing_thread_subprocessors Daemon` | state-compare | reverse line scan fixed labels only |
+| 136 | remote protocol envelope | `app-server-transport/src/transport/remote_control/protocol.rs` | `codex_appserver_outgoing_thread_subprocessors Remote` | jsonrpc-bytes | optional keys skipped never null |
+| 137 | remote url normalize | `app-server-transport/src/transport/remote_control/protocol.rs` | `codex_appserver_outgoing_thread_subprocessors Remote` | jsonrpc-bytes | chatgpt https localhost http trailing slash |
+| 138 | remote desired state | `app-server-transport/src/transport/remote_control/desired_state.rs` | `codex_appserver_outgoing_thread_subprocessors Remote` | state-compare | persisted 1 enabled null disabled |
+| 139 | remote enable order | `app-server-transport/src/transport/remote_control/desired_state.rs` | `codex_appserver_outgoing_thread_subprocessors Remote` | notification-order | account recheck before set preference |
+| 140 | remote segment reassembly | `app-server-transport/src/transport/remote_control/segment.rs` | `codex_appserver_outgoing_thread_subprocessors Remote` | notification-order | in order chunks metadata mismatch drops |
+| 141 | remote segment split | `app-server-transport/src/transport/remote_control/segment.rs` | `codex_appserver_outgoing_thread_subprocessors Remote` | state-compare | 150KiB pass 100KiB target count growth |
+| 142 | mcp required servers | `codex-mcp/src/connection_manager/required.rs` | `codex_appserver_outgoing_thread_subprocessors Mcp_conn` | jsonrpc-bytes | failures accumulate joined semicolon |
+| 143 | mcp status dormant | `codex-mcp/src/connection_manager/status.rs` | `codex_appserver_outgoing_thread_subprocessors Mcp_conn` | state-compare | observing never starts dormant server |
+| 144 | mcp network policy meta | `codex-mcp/src/connection_manager/network_policy.rs` | `codex_appserver_outgoing_thread_subprocessors Mcp_conn` | jsonrpc-bytes | caller meta stripped trusted inserted once |
+| 145 | cloud auth currency | `app-server-client/src/cloud_backend/auth.rs` | `codex_appserver_outgoing_thread_subprocessors Cloud` | state-compare | owner same login expiry fedramp gates |
+| 146 | cloud cli config validate | `app-server-client/src/cloud_backend/auth.rs` | `codex_appserver_outgoing_thread_subprocessors Cloud` | jsonrpc-bytes | workload identity production backend bails |
+| 147 | cloud requirements strip | `app-server-client/src/cloud_backend/auth.rs` | `codex_appserver_outgoing_thread_subprocessors Cloud` | state-compare | hooks apps rules stripped remainder bails |
+| 148 | cloud title routing | `app-server-client/src/cloud_backend/thread_title.rs` | `codex_appserver_outgoing_thread_subprocessors Cloud` | jsonrpc-bytes | unique account origin routing override |
+| 149 | cloud title collect | `app-server-client/src/cloud_backend/thread_title.rs` | `codex_appserver_outgoing_thread_subprocessors Cloud` | notification-order | last non commentary 8KiB cap empty bail |
+| 150 | crate goldens inventory | `app-server/tests/suite/v2/snapshots` | `codex_appserver_outgoing_thread_subprocessors Goldens` | file-compare | 6 snapshots header excluded |
 
 ## Differential scan registry extension (round 21, registration only)
 
 36 further entries (151-186), same methods and normalization rules
 as the round-17 registry above; mirrored in
-codex_appserver_r21b.ml Differential_scan21.  No comparison was
+codex_appserver_turn_config_processors.ml Differential_scan.  No comparison was
 executed this round.  Entries name the concrete command/input
 surface (method or operation) and the expected observable surface
 (response bytes, notification order, file or state) to compare
@@ -1738,45 +1738,225 @@ post-hard-rule.
 
 | # | Surface | Upstream source | occx module | Method | Known version deviation |
 |---|---|---|---|---|---|
-| 151 | live shutdown state | `app-server/src/lib.rs` | `codex_appserver_r21 Live21` | state-compare | graceful-only repeat never forces |
-| 152 | live config warnings order | `app-server/src/lib.rs` | `codex_appserver_r21 Live21` | notification-order | sqlite exec-policy project startup bwrap |
-| 153 | live startup config fallback | `app-server/src/lib.rs` | `codex_appserver_r21 Live21` | state-compare | untrusted approval always propagates |
-| 154 | live no transport guard | `app-server/src/lib.rs` | `codex_appserver_r21 Live21` | jsonrpc-bytes | wording splits on requirements policy |
-| 155 | live processor loop exit | `app-server/src/lib.rs` | `codex_appserver_r21 Live21` | notification-order | disconnect all once snapshot gates break |
-| 156 | live sqlite recovery | `app-server/src/lib.rs` | `codex_appserver_r21 Live21` | file-compare | each damaged path backed up at most once |
-| 157 | live analytics transport | `app-server/src/lib.rs` | `codex_appserver_r21 Live21` | state-compare | off and unix report websocket |
-| 158 | in-process guaranteed delivery | `app-server/src/in_process.rs` | `codex_appserver_r21 In_process21` | notification-order | exec extras and mcp boundaries park |
-| 159 | in-process sender errors | `app-server/src/in_process.rs` | `codex_appserver_r21 In_process21` | jsonrpc-bytes | full would-block closed broken-pipe |
-| 160 | in-process start handshake | `app-server/src/in_process.rs` | `codex_appserver_r21 In_process21` | jsonrpc-bytes | initialize id zero failure shuts down |
-| 161 | in-process duplicate request id | `app-server/src/in_process.rs` | `codex_appserver_r21 In_process21` | jsonrpc-bytes | duplicate answered not forwarded |
-| 162 | in-process server request failback | `app-server/src/in_process.rs` | `codex_appserver_r21 In_process21` | jsonrpc-bytes | full overloaded closed internal |
-| 163 | in-process mcp progress shed | `app-server/src/in_process.rs` | `codex_appserver_r21 In_process21` | notification-order | capacity at most two sheds progress |
-| 164 | in-process shutdown drain | `app-server/src/in_process.rs` | `codex_appserver_r21 In_process21` | state-compare | ack fires last after statsig |
-| 165 | thread resume head guards | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_r21 Thread_resume21` | jsonrpc-bytes | closing before sandbox conflict |
-| 166 | thread resume v2 child | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_r21 Thread_resume21` | jsonrpc-bytes | unloaded sub-agent wording pinned |
-| 167 | thread resume workspace restore | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_r21 Thread_resume21` | state-compare | owned snapshot authoritative retarget first |
-| 168 | thread resume restore gates | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_r21 Thread_resume21` | state-compare | effort cleared without model override |
-| 169 | thread resume response order | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_r21 Thread_resume21` | notification-order | restored usage after response |
-| 170 | thread fork guard order | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_r21 Thread_fork21` | jsonrpc-bytes | prediction attach source guards pinned |
-| 171 | thread fork boundary | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_r21 Thread_fork21` | jsonrpc-bytes | paginated unsupported is method not found |
-| 172 | thread fork restore gates | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_r21 Thread_fork21` | state-compare | latest settings only when restoring |
-| 173 | thread fork goal inherit | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_r21 Thread_fork21` | notification-order | flush before inherit deferred skips |
-| 174 | turn start tool output | `app-server/src/request_processors/turn_processor.rs` | `codex_appserver_r21b Turn21` | jsonrpc-bytes | guard order input name kind |
-| 175 | turn input limit | `app-server/src/request_processors/turn_processor.rs` | `codex_appserver_r21b Turn21` | jsonrpc-bytes | one mebichar cap data fields pinned |
-| 176 | turn settings overrides | `app-server/src/request_processors/turn_processor.rs` | `codex_appserver_r21b Turn21` | jsonrpc-bytes | writable roots environment gates |
-| 177 | turn steer not submitted | `app-server/src/request_processors/turn_processor.rs` | `codex_appserver_r21b Turn21` | jsonrpc-bytes | review compact schema wordings |
-| 178 | turn interrupt decision | `app-server/src/request_processors/turn_processor.rs` | `codex_appserver_r21b Turn21` | jsonrpc-bytes | empty turn id immediate success |
-| 179 | config read feature injection | `app-server/src/request_processors/config_processor.rs` | `codex_appserver_r21b Config21` | jsonrpc-bytes | non-object features replaced |
-| 180 | config batch session defaults | `app-server/src/request_processors/config_processor.rs` | `codex_appserver_r21b Config21` | state-compare | five keys skip reload |
-| 181 | config feature enablement | `app-server/src/request_processors/config_processor.rs` | `codex_appserver_r21b Config21` | jsonrpc-bytes | invalid keys dropped joined warning |
-| 182 | config reload scopes | `app-server/src/request_processors/config_processor.rs` | `codex_appserver_r21b Config21` | state-compare | incomplete forces all generation bumps |
-| 183 | thread items defer images | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_r21b Thread_read21` | jsonrpc-bytes | nfs or unknown keeps inline |
-| 184 | thread image read | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_r21b Thread_read21` | jsonrpc-bytes | unavailable vs worker failure |
-| 185 | thread items store errors | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_r21b Thread_read21` | jsonrpc-bytes | anchor invalid params plain invalid request |
-| 186 | thread read view fallback | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_r21b Thread_read21` | jsonrpc-bytes | exact no-rollout message falls through |
+| 151 | live shutdown state | `app-server/src/lib.rs` | `codex_appserver_live_in_process Live` | state-compare | graceful-only repeat never forces |
+| 152 | live config warnings order | `app-server/src/lib.rs` | `codex_appserver_live_in_process Live` | notification-order | sqlite exec-policy project startup bwrap |
+| 153 | live startup config fallback | `app-server/src/lib.rs` | `codex_appserver_live_in_process Live` | state-compare | untrusted approval always propagates |
+| 154 | live no transport guard | `app-server/src/lib.rs` | `codex_appserver_live_in_process Live` | jsonrpc-bytes | wording splits on requirements policy |
+| 155 | live processor loop exit | `app-server/src/lib.rs` | `codex_appserver_live_in_process Live` | notification-order | disconnect all once snapshot gates break |
+| 156 | live sqlite recovery | `app-server/src/lib.rs` | `codex_appserver_live_in_process Live` | file-compare | each damaged path backed up at most once |
+| 157 | live analytics transport | `app-server/src/lib.rs` | `codex_appserver_live_in_process Live` | state-compare | off and unix report websocket |
+| 158 | in-process guaranteed delivery | `app-server/src/in_process.rs` | `codex_appserver_live_in_process In_process` | notification-order | exec extras and mcp boundaries park |
+| 159 | in-process sender errors | `app-server/src/in_process.rs` | `codex_appserver_live_in_process In_process` | jsonrpc-bytes | full would-block closed broken-pipe |
+| 160 | in-process start handshake | `app-server/src/in_process.rs` | `codex_appserver_live_in_process In_process` | jsonrpc-bytes | initialize id zero failure shuts down |
+| 161 | in-process duplicate request id | `app-server/src/in_process.rs` | `codex_appserver_live_in_process In_process` | jsonrpc-bytes | duplicate answered not forwarded |
+| 162 | in-process server request failback | `app-server/src/in_process.rs` | `codex_appserver_live_in_process In_process` | jsonrpc-bytes | full overloaded closed internal |
+| 163 | in-process mcp progress shed | `app-server/src/in_process.rs` | `codex_appserver_live_in_process In_process` | notification-order | capacity at most two sheds progress |
+| 164 | in-process shutdown drain | `app-server/src/in_process.rs` | `codex_appserver_live_in_process In_process` | state-compare | ack fires last after statsig |
+| 165 | thread resume head guards | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_live_in_process Thread_resume` | jsonrpc-bytes | closing before sandbox conflict |
+| 166 | thread resume v2 child | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_live_in_process Thread_resume` | jsonrpc-bytes | unloaded sub-agent wording pinned |
+| 167 | thread resume workspace restore | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_live_in_process Thread_resume` | state-compare | owned snapshot authoritative retarget first |
+| 168 | thread resume restore gates | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_live_in_process Thread_resume` | state-compare | effort cleared without model override |
+| 169 | thread resume response order | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_live_in_process Thread_resume` | notification-order | restored usage after response |
+| 170 | thread fork guard order | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_live_in_process Thread_fork` | jsonrpc-bytes | prediction attach source guards pinned |
+| 171 | thread fork boundary | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_live_in_process Thread_fork` | jsonrpc-bytes | paginated unsupported is method not found |
+| 172 | thread fork restore gates | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_live_in_process Thread_fork` | state-compare | latest settings only when restoring |
+| 173 | thread fork goal inherit | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_live_in_process Thread_fork` | notification-order | flush before inherit deferred skips |
+| 174 | turn start tool output | `app-server/src/request_processors/turn_processor.rs` | `codex_appserver_turn_config_processors Turn` | jsonrpc-bytes | guard order input name kind |
+| 175 | turn input limit | `app-server/src/request_processors/turn_processor.rs` | `codex_appserver_turn_config_processors Turn` | jsonrpc-bytes | one mebichar cap data fields pinned |
+| 176 | turn settings overrides | `app-server/src/request_processors/turn_processor.rs` | `codex_appserver_turn_config_processors Turn` | jsonrpc-bytes | writable roots environment gates |
+| 177 | turn steer not submitted | `app-server/src/request_processors/turn_processor.rs` | `codex_appserver_turn_config_processors Turn` | jsonrpc-bytes | review compact schema wordings |
+| 178 | turn interrupt decision | `app-server/src/request_processors/turn_processor.rs` | `codex_appserver_turn_config_processors Turn` | jsonrpc-bytes | empty turn id immediate success |
+| 179 | config read feature injection | `app-server/src/request_processors/config_processor.rs` | `codex_appserver_turn_config_processors Config` | jsonrpc-bytes | non-object features replaced |
+| 180 | config batch session defaults | `app-server/src/request_processors/config_processor.rs` | `codex_appserver_turn_config_processors Config` | state-compare | five keys skip reload |
+| 181 | config feature enablement | `app-server/src/request_processors/config_processor.rs` | `codex_appserver_turn_config_processors Config` | jsonrpc-bytes | invalid keys dropped joined warning |
+| 182 | config reload scopes | `app-server/src/request_processors/config_processor.rs` | `codex_appserver_turn_config_processors Config` | state-compare | incomplete forces all generation bumps |
+| 183 | thread items defer images | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_turn_config_processors Thread_read` | jsonrpc-bytes | nfs or unknown keeps inline |
+| 184 | thread image read | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_turn_config_processors Thread_read` | jsonrpc-bytes | unavailable vs worker failure |
+| 185 | thread items store errors | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_turn_config_processors Thread_read` | jsonrpc-bytes | anchor invalid params plain invalid request |
+| 186 | thread read view fallback | `app-server/src/request_processors/thread_processor.rs` | `codex_appserver_turn_config_processors Thread_read` | jsonrpc-bytes | exact no-rollout message falls through |
+
+
+## Filename norm rename + plugin/listener transcription
+
+User rule (strict): filenames must be true semantic class/module
+names; no serial numbers, round/index suffixes, or vague suffixes
+(tail/longtail/deep/misc/extra/body/host/live alone and similar).
+All such files in this directory were renamed with `git mv`, dune
+and in-directory module references (including scan-registry
+strings and internal serial submodule names such as PrecisionNN)
+synced; semantics unchanged.  Mapping (old -> new module):
+
+| Old file | New file |
+|---|---|
+| codex_semantics5.ml | codex_appserver_dispatch_semantics.ml |
+| codex_round14.ml | codex_appserver_catalog_fs_git_processors.ml |
+| codex_round15.ml | codex_appserver_live_processors.ml |
+| codex_round16.ml | codex_appserver_runtime_services.ml |
+| codex_round17.ml | codex_appserver_thread_daemon_cloud.ml |
+| codex_round18.ml | codex_appserver_thread_daemon_remote.ml |
+| codex_round18b.ml | codex_appserver_cloud_schema_export.ml |
+| codex_round19.ml | codex_appserver_message_remote_client.ml |
+| codex_round20.ml | codex_appserver_outgoing_thread_subprocessors.ml |
+| codex_appserver_r21.ml | codex_appserver_live_in_process.ml |
+| codex_appserver_r21b.ml | codex_appserver_turn_config_processors.ml |
+| codex_backends.ml | codex_appserver_account_marketplace_processors.ml |
+| codex_bodies.ml | codex_appserver_thread_lifecycle_daemon_machinery.ml |
+| codex_deep.ml | codex_appserver_permissions_history_account_semantics.ml |
+| codex_exec_body.ml | codex_appserver_stdio_turn_mcp_execution.ml |
+| codex_host.ml | codex_appserver_daemon_transport_wiring.ml |
+| codex_interpreter.ml | codex_appserver_task_topology_root_driver.ml |
+| codex_live.ml | codex_appserver_oauth_feedback_remote_semantics.ml |
+| codex_live_effects.ml | codex_appserver_stdio_turn_mcp_feedback_effects.ml |
+| codex_longtail.ml | codex_appserver_turn_metadata_mcp_remote_semantics.ml |
+
+Remaining filenames (codex_json/rpc/methods/protocol/params/
+responses/mcp/mcp_client/transport/server/thread_store/
+client_sdk/test_client/feedback_archive/processors/
+protocol_surface/params_table/responses_table/inventory/
+selftest) are already semantic class names and were kept.
+
+Standing scan item (registered, every round): filename-norm
+scan -- list occx/lib/appserver filenames and register any
+serial/index/vague name (roundNN, _rNN, semanticsNN, precisionNN,
+_N, partN, vN, tail/longtail/deep/misc/extra/body/bodies/host/
+live/backends/interpreter suffixes); zero residue required.
+Mirrored in codex_appserver_plugin_request_processor.ml
+Filename_scan.  This round: zero residue after the rename above.
+
+New transcription, executable pure folds / decision functions /
+ordered plans, nothing run:
+codex_appserver_plugin_request_processor.ml (947 lines;
+Plugin_processor list/read/skill-read/share/install/uninstall
+guard order and plans, Plugin_conversion summary/detail/share/
+app shapes and curated-conflict filter, Plugin_errors
+marketplace/install/uninstall/catalog/bundle/operation
+classification, Differential_scan, Filename_scan, Precision)
+and codex_appserver_thread_listener_lifecycle.ml (530 lines;
+Thread_listener unloading/startup/attach/ensure, Thread_unload
+shutdown/unload/listener commands, Evicted_restore goal
+snapshot/history merge/evicted payload restore,
+Differential_scan, Precision).  Reuse: Codex_json/Codex_rpc
+(ococ json/mcp framing ancestry),
+Codex_appserver_thread_daemon_remote string helpers; ococ has
+no plugin share processor or thread listener, so those bodies
+are new writes over the reused shapes.  Embedded constants and
+error wordings copied verbatim per copy-first rule; no
+credential value exists in this surface, none registered.
+
+Uncopied long tail after this round: live execution behind
+every fold above (remote catalog/share/install network paths,
+listener tasks and channels, shutdown/unload against live
+threads, evicted-payload store reads), bin/main subcommand arms
++ mock-hook replacement (integrator-owned), differential
+execution against the oracle (registered below, deferred past
+the hard rule), upstream test bodies beyond counts/snapshot
+registry.
+
+## Differential scan registry extension (plugin processor, registration only)
+
+36 further entries (187-222), same methods and normalization
+rules as the earlier registry; mirrored in
+codex_appserver_plugin_request_processor.ml Differential_scan.
+No comparison was executed this round.
+
+| # | Surface | Upstream source | occx module | Method | Known version deviation |
+|---|---|---|---|---|---|
+| 187 | plugin list defaults | `app-server/src/request_processors/plugins.rs` | `codex_appserver_plugin_request_processor Plugin_processor` | jsonrpc-bytes | kinds default local explicitness remembered |
+| 188 | plugin list empty short circuit | `app-server/src/request_processors/plugins.rs` | `codex_appserver_plugin_request_processor Plugin_processor` | jsonrpc-bytes | disabled plus no load errors returns empty ok |
+| 189 | plugin list force refetch | `app-server/src/request_processors/plugins.rs` | `codex_appserver_plugin_request_processor Plugin_processor` | notification-order | hook only when refresh returns true |
+| 190 | plugin list inclusion gates | `app-server/src/request_processors/plugins.rs` | `codex_appserver_plugin_request_processor Plugin_processor` | state-compare | global remote only without explicit kinds |
+| 191 | plugin list vertical collection | `app-server/src/request_processors/plugins.rs` | `codex_appserver_plugin_request_processor Plugin_processor` | jsonrpc-bytes | direct fetch only while remote plugin off |
+| 192 | plugin read source xor | `app-server/src/request_processors/plugins.rs` | `codex_appserver_plugin_request_processor Plugin_processor` | jsonrpc-bytes | exactly one source wording pinned |
+| 193 | plugin read share hydration | `app-server/src/request_processors/plugins.rs` | `codex_appserver_plugin_request_processor Plugin_processor` | jsonrpc-bytes | hydration failure never fails read |
+| 194 | plugin read onboarding skill | `app-server/src/request_processors/plugins.rs` | `codex_appserver_plugin_request_processor Plugin_processor` | jsonrpc-bytes | enabled skill at exact path only |
+| 195 | plugin skill read guards | `app-server/src/request_processors/plugins.rs` | `codex_appserver_plugin_request_processor Plugin_processor` | jsonrpc-bytes | feature id empty-name order pinned |
+| 196 | plugin share save guards | `app-server/src/request_processors/plugins.rs` | `codex_appserver_plugin_request_processor Plugin_processor` | jsonrpc-bytes | listed rejected create-only fields |
+| 197 | plugin share workspace targets | `app-server/src/request_processors/plugins.rs` | `codex_appserver_plugin_request_processor Plugin_processor` | jsonrpc-bytes | unlisted wording pinned |
+| 198 | plugin share disabled wordings | `app-server/src/request_processors/plugins.rs` | `codex_appserver_plugin_request_processor Plugin_processor` | jsonrpc-bytes | not enabled vs disabled split |
+| 199 | plugin uninstall route | `app-server/src/request_processors/plugins.rs` | `codex_appserver_plugin_request_processor Plugin_processor` | jsonrpc-bytes | valid remote id wins over local parse |
+| 200 | plugin uninstall reload failure | `app-server/src/request_processors/plugins.rs` | `codex_appserver_plugin_request_processor Plugin_processor` | state-compare | caches only still ok |
+| 201 | plugin remote uninstall order | `app-server/src/request_processors/plugins.rs` | `codex_appserver_plugin_request_processor Plugin_processor` | notification-order | telemetry before cache error |
+| 202 | plugin curated conflict filter | `app-server/src/request_processors/plugins.rs` | `codex_appserver_plugin_request_processor Plugin_conversion` | state-compare | installed copies only empty marketplaces dropped |
+| 203 | plugin visible marketplaces | `app-server/src/request_processors/plugins.rs` | `codex_appserver_plugin_request_processor Plugin_conversion` | state-compare | workspace always shared trio gated |
+| 204 | plugin summary fixed fields | `app-server/src/request_processors/plugins.rs` | `codex_appserver_plugin_request_processor Plugin_conversion` | jsonrpc-bytes | availability available nulls pinned |
+| 205 | plugin remote summary enabled | `app-server/src/request_processors/plugins.rs` | `codex_appserver_plugin_request_processor Plugin_conversion` | jsonrpc-bytes | policy allowance anded |
+| 206 | plugin app summaries chunking | `app-server/src/request_processors/plugins.rs` | `codex_appserver_plugin_request_processor Plugin_conversion` | jsonrpc-bytes | dedupe first seen chunks of 100 |
+| 207 | plugin app metadata failure | `app-server/src/request_processors/plugins.rs` | `codex_appserver_plugin_request_processor Plugin_conversion` | jsonrpc-bytes | warn and stop summaries still produced |
+| 208 | plugin marketplace error class | `app-server/src/request_processors/plugins.rs` | `codex_appserver_plugin_request_processor Plugin_errors` | jsonrpc-bytes | only io internal |
+| 209 | plugin install error prefixes | `app-server/src/request_processors/plugins.rs` | `codex_appserver_plugin_request_processor Plugin_errors` | jsonrpc-bytes | invalid request passes through first |
+| 210 | plugin uninstall error prefixes | `app-server/src/request_processors/plugins.rs` | `codex_appserver_plugin_request_processor Plugin_errors` | jsonrpc-bytes | invalid id unreachable wording |
+| 211 | plugin catalog error types | `app-server/src/request_processors/plugins.rs` | `codex_appserver_plugin_request_processor Plugin_errors` | state-compare | 21 telemetry tags pinned |
+| 212 | plugin catalog error class | `app-server/src/request_processors/plugins.rs` | `codex_appserver_plugin_request_processor Plugin_errors` | jsonrpc-bytes | 404 invalid other status internal |
+| 213 | plugin bundle failure types | `app-server/src/request_processors/plugins.rs` | `codex_appserver_plugin_request_processor Plugin_errors` | state-compare | early telemetry arms pinned |
+| 214 | plugin operation error dispatch | `app-server/src/request_processors/plugins.rs` | `codex_appserver_plugin_request_processor Plugin_errors` | jsonrpc-bytes | sync context prefix internal |
+| 215 | plugin redirect mode | `app-server/src/request_processors/plugins.rs` | `codex_appserver_plugin_request_processor Plugin_processor` | state-compare | agent manifest selects v1 redirect |
+| 216 | plugin effective change order | `app-server/src/request_processors/plugins.rs` | `codex_appserver_plugin_request_processor Plugin_processor` | notification-order | caches mcp hooks order pinned |
+| 217 | filename norm scan | `occx/lib/appserver` | `codex_appserver_plugin_request_processor Filename_scan` | file-compare | no serial index vague filenames |
+| 218 | plugin detail installed parts | `app-server/src/request_processors/plugins.rs` | `codex_appserver_plugin_request_processor Plugin_conversion` | jsonrpc-bytes | hooks only when installed |
+| 219 | plugin share context source | `app-server/src/request_processors/plugins.rs` | `codex_appserver_plugin_request_processor Plugin_conversion` | jsonrpc-bytes | local source mapping only |
+| 220 | plugin skill summary shape | `app-server/src/request_processors/plugins.rs` | `codex_appserver_plugin_request_processor Plugin_conversion` | jsonrpc-bytes | icon urls always null |
+| 221 | plugin interface url fields | `app-server/src/request_processors/plugins.rs` | `codex_appserver_plugin_request_processor Plugin_conversion` | jsonrpc-bytes | screenshot urls empty |
+| 222 | plugin catalog cache mode | `app-server/src/request_processors/plugins.rs` | `codex_appserver_plugin_request_processor Plugin_processor` | state-compare | force refetch selects force mode |
+
+## Differential scan registry extension (thread listener, registration only)
+
+36 further entries (223-258), same methods and normalization
+rules as the earlier registry; mirrored in
+codex_appserver_thread_listener_lifecycle.ml Differential_scan.
+No comparison was executed this round.
+
+| # | Surface | Upstream source | occx module | Method | Known version deviation |
+|---|---|---|---|---|---|
+| 223 | thread unloading policy | `app-server/src/request_processors/thread_lifecycle.rs` | `codex_appserver_thread_listener_lifecycle Thread_listener` | state-compare | owned never observed relay split |
+| 224 | thread unloading target | `app-server/src/request_processors/thread_lifecycle.rs` | `codex_appserver_thread_listener_lifecycle Thread_listener` | state-compare | max since plus delay checked |
+| 225 | thread unloading backoff | `app-server/src/request_processors/thread_lifecycle.rs` | `codex_appserver_thread_listener_lifecycle Thread_listener` | state-compare | zero delay still one second backoff |
+| 226 | thread listener startup outcome | `app-server/src/request_processors/thread_lifecycle.rs` | `codex_appserver_thread_listener_lifecycle Thread_listener` | jsonrpc-bytes | stale and rejected wordings differ |
+| 227 | thread attach created listener | `app-server/src/request_processors/thread_lifecycle.rs` | `codex_appserver_thread_listener_lifecycle Thread_listener` | notification-order | pending unload awaited stale retries |
+| 228 | thread attach raw events inherit | `app-server/src/request_processors/thread_lifecycle.rs` | `codex_appserver_thread_listener_lifecycle Thread_listener` | state-compare | parent only with connections |
+| 229 | thread ensure listener guards | `app-server/src/request_processors/thread_lifecycle.rs` | `codex_appserver_thread_listener_lifecycle Thread_listener` | jsonrpc-bytes | not found before closing |
+| 230 | thread shutdown wait | `app-server/src/request_processors/thread_lifecycle.rs` | `codex_appserver_thread_listener_lifecycle Thread_unload` | state-compare | ten second timeout submit split |
+| 231 | thread unload without subscribers | `app-server/src/request_processors/thread_lifecycle.rs` | `codex_appserver_thread_listener_lifecycle Thread_unload` | notification-order | cancel requests before state removal |
+| 232 | thread unload replaced runtime | `app-server/src/request_processors/thread_lifecycle.rs` | `codex_appserver_thread_listener_lifecycle Thread_unload` | state-compare | only scheduling runtime removes |
+| 233 | thread unload closed broadcast | `app-server/src/request_processors/thread_lifecycle.rs` | `codex_appserver_thread_listener_lifecycle Thread_unload` | notification-order | watch removal before thread closed |
+| 234 | thread listener commands | `app-server/src/request_processors/thread_lifecycle.rs` | `codex_appserver_thread_listener_lifecycle Thread_unload` | notification-order | seven arms scoped split pinned |
+| 235 | thread resume command completion | `app-server/src/request_processors/thread_lifecycle.rs` | `codex_appserver_thread_listener_lifecycle Thread_unload` | notification-order | completion after response replay may cancel |
+| 236 | thread goal snapshot | `app-server/src/request_processors/thread_lifecycle.rs` | `codex_appserver_thread_listener_lifecycle Evicted_restore` | notification-order | none clears error warns only |
+| 237 | thread populate turns history | `app-server/src/request_processors/thread_lifecycle.rs` | `codex_appserver_thread_listener_lifecycle Evicted_restore` | state-compare | active turn merged last |
+| 238 | thread merge active into page | `app-server/src/request_processors/thread_lifecycle.rs` | `codex_appserver_thread_listener_lifecycle Evicted_restore` | jsonrpc-bytes | desc inserts first asc pushes |
+| 239 | thread stale turn interrupt | `app-server/src/request_processors/thread_lifecycle.rs` | `codex_appserver_thread_listener_lifecycle Evicted_restore` | state-compare | non active interrupts in progress |
+| 240 | thread evicted restore order | `app-server/src/request_processors/thread_lifecycle.rs` | `codex_appserver_thread_listener_lifecycle Evicted_restore` | state-compare | mcp results before agent content |
+| 241 | thread evicted agent fill | `app-server/src/request_processors/thread_lifecycle.rs` | `codex_appserver_thread_listener_lifecycle Evicted_restore` | jsonrpc-bytes | empty text without ui never fills |
+| 242 | thread evicted mcp fill | `app-server/src/request_processors/thread_lifecycle.rs` | `codex_appserver_thread_listener_lifecycle Evicted_restore` | jsonrpc-bytes | completed with result only |
+| 243 | thread evicted read chunks | `app-server/src/request_processors/thread_lifecycle.rs` | `codex_appserver_thread_listener_lifecycle Evicted_restore` | jsonrpc-bytes | chunks of one hundred defer images false |
+| 244 | thread evicted missing errors | `app-server/src/request_processors/thread_lifecycle.rs` | `codex_appserver_thread_listener_lifecycle Evicted_restore` | jsonrpc-bytes | assistant and mcp wordings split |
+| 245 | filename norm scan lifecycle | `occx/lib/appserver` | `codex_appserver_thread_listener_lifecycle Differential_scan` | file-compare | standing item zero residue |
+| 246 | thread listener context fields | `app-server/src/request_processors/thread_lifecycle.rs` | `codex_appserver_thread_listener_lifecycle Thread_listener` | state-compare | nine fields declaration order |
+| 247 | thread attach log levels | `app-server/src/request_processors/thread_lifecycle.rs` | `codex_appserver_thread_listener_lifecycle Thread_listener` | state-compare | attached silent closed debug |
+| 248 | thread ensure running active | `app-server/src/request_processors/thread_lifecycle.rs` | `codex_appserver_thread_listener_lifecycle Thread_listener` | state-compare | active startup result discarded |
+| 249 | thread unloading wait trigger | `app-server/src/request_processors/thread_lifecycle.rs` | `codex_appserver_thread_listener_lifecycle Thread_listener` | state-compare | closed watch stops waiting |
+| 250 | thread shutdown slow warning | `app-server/src/request_processors/thread_lifecycle.rs` | `codex_appserver_thread_listener_lifecycle Thread_unload` | notification-order | deadline bounds warning not cleanup |
+| 251 | thread queue changed scoping | `app-server/src/request_processors/thread_lifecycle.rs` | `codex_appserver_thread_listener_lifecycle Thread_unload` | notification-order | subscribers only goal broadcast |
+| 252 | thread resolve server request | `app-server/src/request_processors/thread_lifecycle.rs` | `codex_appserver_thread_listener_lifecycle Evicted_restore` | notification-order | thread scoped subscribed set |
+| 253 | thread goal snapshot turn id | `app-server/src/request_processors/thread_lifecycle.rs` | `codex_appserver_thread_listener_lifecycle Evicted_restore` | notification-order | snapshot turn id always none |
+| 254 | thread merge same id retain | `app-server/src/request_processors/thread_lifecycle.rs` | `codex_appserver_thread_listener_lifecycle Evicted_restore` | state-compare | same id dropped before push |
+| 255 | thread listener started marker | `app-server/src/request_processors/thread_lifecycle.rs` | `codex_appserver_thread_listener_lifecycle Thread_listener` | state-compare | exact runtime marked after startup |
+| 256 | thread closing resume wording | `app-server/src/request_processors/thread_lifecycle.rs` | `codex_appserver_thread_listener_lifecycle Thread_listener` | jsonrpc-bytes | retry thread resume pinned |
+| 257 | thread unload submit failure | `app-server/src/request_processors/thread_lifecycle.rs` | `codex_appserver_thread_listener_lifecycle Thread_unload` | state-compare | pending entry dropped warn only |
+| 258 | thread evicted stored turn match | `app-server/src/request_processors/thread_lifecycle.rs` | `codex_appserver_thread_listener_lifecycle Evicted_restore` | state-compare | stored turns filtered by turn id |
 
 ## Verification
 
+Filename-norm rename + plugin/listener transcription per user
+direction (12h hard rule to 2026-12-24 07:36 CST): rename only
+for existing files (git mv, dune/module/scan-string sync, no
+semantic change), transcription only for the two new semantic
+files, no network/login/dialogue testing, no debugging, server
+not run, differential registry extended to 258 entries but not
+executed, filename-norm scan registered as a standing item with
+zero residue this round; minimal build sanity only
+(`dune build -j 2 --build-dir ~/.cache/occx-appserver-rename-build
+occx/lib/appserver` passes, no warnings, TMPDIR redirected to
+~/.cache/tmp; selftest not run).
 Semantic round 21 per user direction (12h hard rule to
 2026-12-24 07:36 CST): transcription only, no network/login/
 dialogue testing, no debugging, server not run, differential
@@ -1864,7 +2044,7 @@ warnings; selftest not run).
 Semantic round 9 per user direction (12h hard rule to
 2026-12-24 07:36 CST): transcription only, no network/login/
 dialogue testing, no debugging, server not run; minimal build
-sanity only (codex_host.ml + its direct dependency chain compile
+sanity only (codex_appserver_daemon_transport_wiring.ml + its direct dependency chain compile
 clean under ocamlc and ocamlopt, no warnings; the full
 `dune build -j 2 --build-dir /tmp/occx-r9-appserver
 occx/lib/appserver` was attempted but /tmp (512M tmpfs, shared
@@ -1896,7 +2076,7 @@ Live round per user direction (12h hard rule to
 2026-12-24 07:36 CST): transcription only, no network/login/
 dialogue testing, no debugging; minimal build sanity only
 (`dune build -j 2 occx/lib/appserver` passes, no warnings).
-Deep round per user direction (12h hard rule to
+Permissions_history round per user direction (12h hard rule to
 2026-12-24 07:36 CST): transcription only, no network/login/
 dialogue testing, no debugging; minimal build sanity only
 (`dune build -j 2 occx/lib/appserver` passes).  Methods remain

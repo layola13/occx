@@ -43,14 +43,14 @@
    - Goldens_exec      app-server/tests/{all.rs,common/,suite/}
                        (193 v2 suite files, 1,378 #[tokio::test])
                        + the 6 insta snapshots' execution rules
-   - Precision13       constants/ordering corners from the above
+   - Precision       constants/ordering corners from the above
 
    Reuse (iron rule, CONTRACT section 6, copy-style only):
    Codex_json/Codex_rpc (ococ lib/json.ml accessor shape, lib/mcp.ml
    + lib/acp.ml JSON-RPC framing ancestry), Codex_transport
    constants + websocket codec shape (ococ lib/websocket.ml),
-   Codex_longtail SHA-256 (executable-identity digest shape),
-   Codex_interpreter/Codex_live_effects registries (rounds 11-12),
+   Codex_appserver_turn_metadata_mcp_remote_semantics SHA-256 (executable-identity digest shape),
+   Codex_appserver_task_topology_root_driver/Codex_appserver_stdio_turn_mcp_feedback_effects registries (rounds 11-12),
    Codex_params/Codex_responses descriptor tables (schema bodies
    derive from them), Codex_feedback_archive ZIP/tar container
    shape (daemon package staging mirrors its no-clobber publish).
@@ -1727,10 +1727,10 @@ module Goldens_exec = struct
 end
 
 (* ---------------------------------------------------------------- *)
-(* Precision13: cross-cutting corners.                               *)
+(* Precision: cross-cutting corners.                               *)
 (* ---------------------------------------------------------------- *)
 
-module Precision13 = struct
+module Precision = struct
   let constants =
     [ ("thread_list_default_limit", 25); ("thread_list_max_limit", 100);
       ("thread_list_max_filter_ids", 100);
@@ -1803,7 +1803,7 @@ module Precision13 = struct
        "cloud.rs + cloud_backend/* + in_process.rs");
       ("Schema_gen", "export.rs 3142 + sdk ts/python generated");
       ("Goldens_exec", "app-server/tests suite+harness, insta exec");
-      ("Precision13", "constants + corners") ]
+      ("Precision", "constants + corners") ]
 
   let summary_json () =
     J.obj

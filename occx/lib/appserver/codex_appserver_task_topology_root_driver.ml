@@ -41,8 +41,8 @@
                    v2/snapshots + codex-mcp/src/snapshots, their
                    assert_snapshot! call sites, insta header /
                    naming / compare semantics
-   - Flow_registry rounds 10-11 folds (codex_exec_body,
-                   codex_live_effects) registered as canonical
+   - Flow_registry rounds 10-11 folds (codex_appserver_stdio_turn_mcp_execution,
+                   codex_appserver_stdio_turn_mcp_feedback_effects) registered as canonical
                    traces + invariants, verification deferred
    - Precision     cross-cutting constants/ordering corners
                    gathered from the same files
@@ -51,8 +51,8 @@
    lib/json.ml accessor shape), Codex_rpc error codes (ococ
    mcp/acp framing ancestry), Codex_transport constants +
    websocket codec shape (ococ lib/websocket.ml),
-   Codex_feedback_archive limits, Codex_live_effects folds and
-   registries (round 11), Codex_host schema reference surface
+   Codex_feedback_archive limits, Codex_appserver_stdio_turn_mcp_feedback_effects folds and
+   registries (round 11), Codex_appserver_daemon_transport_wiring schema reference surface
    (round 9).  ococ has no tokio-style task runtime, app-server
    root driver, precomputed schema archives, or insta goldens,
    so those layers are new writes over the reused tables.  No
@@ -61,7 +61,7 @@
 module J = Codex_json
 module R = Codex_rpc
 module Transport = Codex_transport
-module Fx = Codex_live_effects
+module Fx = Codex_appserver_stdio_turn_mcp_feedback_effects
 
 let starts_with prefix s =
   String.length s >= String.length prefix
@@ -1867,9 +1867,9 @@ module Flow_registry = struct
             "app-server/src/message_processor.rs";
             "app-server/src/request_processors/initialize_processor.rs" ];
         occx =
-          [ "Codex_exec_body.Stdio_handshake";
-            "Codex_live_effects.Stdio_effects";
-            "Codex_interpreter.Interpreter" ];
+          [ "Codex_appserver_stdio_turn_mcp_execution.Stdio_handshake";
+            "Codex_appserver_stdio_turn_mcp_feedback_effects.Stdio_effects";
+            "Codex_appserver_task_topology_root_driver.Interpreter" ];
         canonical_trace =
           [ "register signal handlers before opening stdio";
             "spawn stdin reader thread (buffer-1 forward)";
@@ -1904,7 +1904,7 @@ module Flow_registry = struct
             "app-server/src/request_processors/turn_processor.rs" ];
         occx =
           [ "Codex_server.mock_core_hook";
-            "Codex_live_effects.Mock_turn";
+            "Codex_appserver_stdio_turn_mcp_feedback_effects.Mock_turn";
             "Codex_thread_store" ];
         canonical_trace =
           [ "thread/start -> thread/started";
@@ -1937,8 +1937,8 @@ module Flow_registry = struct
             "app-server/src/request_processors/mcp_processor.rs" ];
         occx =
           [ "Codex_mcp_client"; "Codex_mcp";
-            "Codex_exec_body.Mcp_connect";
-            "Codex_live_effects.Mcp_connect" ];
+            "Codex_appserver_stdio_turn_mcp_execution.Mcp_connect";
+            "Codex_appserver_stdio_turn_mcp_feedback_effects.Mcp_connect" ];
         canonical_trace =
           [ "collect enabled servers; required sorted first";
             "resolve registration names; retain elicitation router \
@@ -1969,8 +1969,8 @@ module Flow_registry = struct
             "feedback/src/upload.rs"; "feedback/src/report_upload.rs";
             "app-server/src/request_processors/feedback_processor.rs" ];
         occx =
-          [ "Codex_feedback_archive"; "Codex_exec_body.Feedback_exec";
-            "Codex_live_effects.Feedback_fx" ];
+          [ "Codex_feedback_archive"; "Codex_appserver_stdio_turn_mcp_execution.Feedback_exec";
+            "Codex_appserver_stdio_turn_mcp_feedback_effects.Feedback_fx" ];
         canonical_trace =
           [ "validate classification/thread id; save path absolute";
             "acquire 1 of 3 concurrency permits (held to the end)";

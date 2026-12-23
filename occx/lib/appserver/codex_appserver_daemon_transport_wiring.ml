@@ -49,7 +49,7 @@
    transcribed there), Codex_methods registry,
    Codex_params/Codex_params_table params codec,
    Codex_responses/Codex_responses_table response codec,
-   Codex_live.Schema / Codex_deep.Export emitter constants.
+   Codex_appserver_oauth_feedback_remote_semantics.Schema / Codex_appserver_permissions_history_account_semantics.Export emitter constants.
    ococ has no app-server host root, daemon lifecycle, or
    generated-codec registry (opencode server semantics differ),
    so those decision layers are new writes over the reused

@@ -34,7 +34,7 @@
    Reuse (iron rule, CONTRACT section 6): Codex_json (ococ
    lib/json.ml accessor shape), Codex_rpc envelope + error
    constructors, Codex_transport channel constants (ococ
-   lib/websocket.ml ancestry), Codex_longtail SHA-256 for the
+   lib/websocket.ml ancestry), Codex_appserver_turn_metadata_mcp_remote_semantics SHA-256 for the
    normalized prompt hash.  ococ has no app-server execution body,
    bespoke event fan-out, rmcp startup, or feedback collection
    (opencode session semantics differ), so those decision layers are
@@ -1603,7 +1603,7 @@ module Feedback_exec = struct
     | `Unparseable | `Other -> ()
 
   (* normalized_prompt_hash: split_whitespace join with single
-     spaces, SHA-256 hex.  Reuses codex_longtail SHA-256. *)
+     spaces, SHA-256 hex.  Reuses codex_appserver_turn_metadata_mcp_remote_semantics SHA-256. *)
   let normalize_prompt prompt =
     let parts =
       String.split_on_char ' ' prompt

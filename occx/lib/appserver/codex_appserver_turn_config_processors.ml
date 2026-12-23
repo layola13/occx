@@ -19,31 +19,31 @@
    registered.
 
    Upstream (openai/codex 52baeae):
-   - Turn21        app-server/src/request_processors/
+   - Turn        app-server/src/request_processors/
                    turn_processor.rs
-   - Config21      app-server/src/request_processors/
+   - Config      app-server/src/request_processors/
                    config_processor.rs
-   - Thread_read21 app-server/src/request_processors/
+   - Thread_read app-server/src/request_processors/
                    thread_processor.rs (items/timeline/metadata/
                    occurrences/read-view remainder)
-   - Differential_scan21  scan registry extension mirrored in
+   - Differential_scan  scan registry extension mirrored in
                    COVERAGE.md; registration only, no comparison
                    executed
-   - Precision21   constants + ordering corners
+   - Precision   constants + ordering corners
 
    Reuse (iron rule, CONTRACT section 6, copy-style only, no dune
    dependency on ocaml_opencode_lib): Codex_json/Codex_rpc (ococ
    lib/json.ml accessor shape, lib/mcp.ml + lib/acp.ml JSON-RPC
    framing ancestry) for wire values and error constructors;
-   Codex_round18 string helpers; Codex_appserver_r21 Live21 /
-   Thread_resume21 wordings shared with this round.  ococ has no
+   Codex_appserver_thread_daemon_remote string helpers; Codex_appserver_live_in_process Live /
+   Thread_resume wordings shared with this round.  ococ has no
    turn/config/thread-read processors, so those bodies are new
    writes over the reused wire/error shapes. *)
 
 module J = Codex_json
 module R = Codex_rpc
-module H = Codex_round18
-module A = Codex_appserver_r21
+module H = Codex_appserver_thread_daemon_remote
+module A = Codex_appserver_live_in_process
 
 let trim = H.trim
 let starts_with = H.starts_with
@@ -58,10 +58,10 @@ let opt_or fallback = function None -> fallback | Some x -> x
 let wire_string s = J.String (lowercase s)
 
 (* ---------------------------------------------------------------- *)
-(* Turn21: turn_processor.rs inner bodies.                           *)
+(* Turn: turn_processor.rs inner bodies.                           *)
 (* ---------------------------------------------------------------- *)
 
-module Turn21 = struct
+module Turn = struct
   (* MAX_USER_INPUT_TEXT_CHARS = 1 << 20 (protocol user_input.rs). *)
   let max_user_input_text_chars = 1 lsl 20
 
@@ -133,7 +133,7 @@ module Turn21 = struct
      found: {id}" (the core error is discarded). *)
   let load_thread_error ~parse_error ~thread_id =
     match parse_error with
-    | Some err -> A.Thread_resume21.invalid_thread_id_error err
+    | Some err -> A.Thread_resume.invalid_thread_id_error err
     | None ->
         R.invalid_request (Printf.sprintf "thread not found: %s" thread_id)
 
@@ -451,10 +451,10 @@ module Turn21 = struct
 end
 
 (* ---------------------------------------------------------------- *)
-(* Config21: config_processor.rs remainder.                          *)
+(* Config: config_processor.rs remainder.                          *)
 (* ---------------------------------------------------------------- *)
 
-module Config21 = struct
+module Config = struct
   let background_migration_feature = "background_paginated_rollout_migration"
 
   (* SUPPORTED_EXPERIMENTAL_FEATURE_ENABLEMENT, declaration order
@@ -738,10 +738,10 @@ module Config21 = struct
 end
 
 (* ---------------------------------------------------------------- *)
-(* Thread_read21: thread_processor read remainder.                   *)
+(* Thread_read: thread_processor read remainder.                   *)
 (* ---------------------------------------------------------------- *)
 
-module Thread_read21 = struct
+module Thread_read = struct
   let items_default_limit = 25
   let items_max_limit = 100
 
@@ -941,47 +941,47 @@ module Thread_read21 = struct
 end
 
 (* ---------------------------------------------------------------- *)
-(* Differential_scan21: registry extension, registration only.       *)
+(* Differential_scan: registry extension, registration only.       *)
 (* ---------------------------------------------------------------- *)
 
-module Differential_scan21 = struct
+module Differential_scan = struct
   let entries =
-    [ "live shutdown state|app-server/src/lib.rs|codex_appserver_r21 Live21|state-compare|graceful-only repeat never forces";
-      "live config warnings order|app-server/src/lib.rs|codex_appserver_r21 Live21|notification-order|sqlite exec-policy project startup bwrap";
-      "live startup config fallback|app-server/src/lib.rs|codex_appserver_r21 Live21|state-compare|untrusted approval always propagates";
-      "live no transport guard|app-server/src/lib.rs|codex_appserver_r21 Live21|jsonrpc-bytes|wording splits on requirements policy";
-      "live processor loop exit|app-server/src/lib.rs|codex_appserver_r21 Live21|notification-order|disconnect all once snapshot gates break";
-      "live sqlite recovery|app-server/src/lib.rs|codex_appserver_r21 Live21|file-compare|each damaged path backed up at most once";
-      "live analytics transport|app-server/src/lib.rs|codex_appserver_r21 Live21|state-compare|off and unix report websocket";
-      "in-process guaranteed delivery|app-server/src/in_process.rs|codex_appserver_r21 In_process21|notification-order|exec extras and mcp boundaries park";
-      "in-process sender errors|app-server/src/in_process.rs|codex_appserver_r21 In_process21|jsonrpc-bytes|full would-block closed broken-pipe";
-      "in-process start handshake|app-server/src/in_process.rs|codex_appserver_r21 In_process21|jsonrpc-bytes|initialize id zero failure shuts down";
-      "in-process duplicate request id|app-server/src/in_process.rs|codex_appserver_r21 In_process21|jsonrpc-bytes|duplicate answered not forwarded";
-      "in-process server request failback|app-server/src/in_process.rs|codex_appserver_r21 In_process21|jsonrpc-bytes|full overloaded closed internal";
-      "in-process mcp progress shed|app-server/src/in_process.rs|codex_appserver_r21 In_process21|notification-order|capacity at most two sheds progress";
-      "in-process shutdown drain|app-server/src/in_process.rs|codex_appserver_r21 In_process21|state-compare|ack fires last after statsig";
-      "thread resume head guards|app-server/src/request_processors/thread_processor.rs|codex_appserver_r21 Thread_resume21|jsonrpc-bytes|closing before sandbox conflict";
-      "thread resume v2 child|app-server/src/request_processors/thread_processor.rs|codex_appserver_r21 Thread_resume21|jsonrpc-bytes|unloaded sub-agent wording pinned";
-      "thread resume workspace restore|app-server/src/request_processors/thread_processor.rs|codex_appserver_r21 Thread_resume21|state-compare|owned snapshot authoritative retarget first";
-      "thread resume restore gates|app-server/src/request_processors/thread_processor.rs|codex_appserver_r21 Thread_resume21|state-compare|effort cleared without model override";
-      "thread resume response order|app-server/src/request_processors/thread_processor.rs|codex_appserver_r21 Thread_resume21|notification-order|restored usage after response";
-      "thread fork guard order|app-server/src/request_processors/thread_processor.rs|codex_appserver_r21 Thread_fork21|jsonrpc-bytes|prediction attach source guards pinned";
-      "thread fork boundary|app-server/src/request_processors/thread_processor.rs|codex_appserver_r21 Thread_fork21|jsonrpc-bytes|paginated unsupported is method not found";
-      "thread fork restore gates|app-server/src/request_processors/thread_processor.rs|codex_appserver_r21 Thread_fork21|state-compare|latest settings only when restoring";
-      "thread fork goal inherit|app-server/src/request_processors/thread_processor.rs|codex_appserver_r21 Thread_fork21|notification-order|flush before inherit deferred skips";
-      "turn start tool output|app-server/src/request_processors/turn_processor.rs|codex_appserver_r21b Turn21|jsonrpc-bytes|guard order input name kind";
-      "turn input limit|app-server/src/request_processors/turn_processor.rs|codex_appserver_r21b Turn21|jsonrpc-bytes|one mebichar cap data fields pinned";
-      "turn settings overrides|app-server/src/request_processors/turn_processor.rs|codex_appserver_r21b Turn21|jsonrpc-bytes|writable roots environment gates";
-      "turn steer not submitted|app-server/src/request_processors/turn_processor.rs|codex_appserver_r21b Turn21|jsonrpc-bytes|review compact schema wordings";
-      "turn interrupt decision|app-server/src/request_processors/turn_processor.rs|codex_appserver_r21b Turn21|jsonrpc-bytes|empty turn id immediate success";
-      "config read feature injection|app-server/src/request_processors/config_processor.rs|codex_appserver_r21b Config21|jsonrpc-bytes|non-object features replaced";
-      "config batch session defaults|app-server/src/request_processors/config_processor.rs|codex_appserver_r21b Config21|state-compare|five keys skip reload";
-      "config feature enablement|app-server/src/request_processors/config_processor.rs|codex_appserver_r21b Config21|jsonrpc-bytes|invalid keys dropped joined warning";
-      "config reload scopes|app-server/src/request_processors/config_processor.rs|codex_appserver_r21b Config21|state-compare|incomplete forces all generation bumps";
-      "thread items defer images|app-server/src/request_processors/thread_processor.rs|codex_appserver_r21b Thread_read21|jsonrpc-bytes|nfs or unknown keeps inline";
-      "thread image read|app-server/src/request_processors/thread_processor.rs|codex_appserver_r21b Thread_read21|jsonrpc-bytes|unavailable vs worker failure";
-      "thread items store errors|app-server/src/request_processors/thread_processor.rs|codex_appserver_r21b Thread_read21|jsonrpc-bytes|anchor invalid params plain invalid request";
-      "thread read view fallback|app-server/src/request_processors/thread_processor.rs|codex_appserver_r21b Thread_read21|jsonrpc-bytes|exact no-rollout message falls through" ]
+    [ "live shutdown state|app-server/src/lib.rs|codex_appserver_live_in_process Live|state-compare|graceful-only repeat never forces";
+      "live config warnings order|app-server/src/lib.rs|codex_appserver_live_in_process Live|notification-order|sqlite exec-policy project startup bwrap";
+      "live startup config fallback|app-server/src/lib.rs|codex_appserver_live_in_process Live|state-compare|untrusted approval always propagates";
+      "live no transport guard|app-server/src/lib.rs|codex_appserver_live_in_process Live|jsonrpc-bytes|wording splits on requirements policy";
+      "live processor loop exit|app-server/src/lib.rs|codex_appserver_live_in_process Live|notification-order|disconnect all once snapshot gates break";
+      "live sqlite recovery|app-server/src/lib.rs|codex_appserver_live_in_process Live|file-compare|each damaged path backed up at most once";
+      "live analytics transport|app-server/src/lib.rs|codex_appserver_live_in_process Live|state-compare|off and unix report websocket";
+      "in-process guaranteed delivery|app-server/src/in_process.rs|codex_appserver_live_in_process In_process|notification-order|exec extras and mcp boundaries park";
+      "in-process sender errors|app-server/src/in_process.rs|codex_appserver_live_in_process In_process|jsonrpc-bytes|full would-block closed broken-pipe";
+      "in-process start handshake|app-server/src/in_process.rs|codex_appserver_live_in_process In_process|jsonrpc-bytes|initialize id zero failure shuts down";
+      "in-process duplicate request id|app-server/src/in_process.rs|codex_appserver_live_in_process In_process|jsonrpc-bytes|duplicate answered not forwarded";
+      "in-process server request failback|app-server/src/in_process.rs|codex_appserver_live_in_process In_process|jsonrpc-bytes|full overloaded closed internal";
+      "in-process mcp progress shed|app-server/src/in_process.rs|codex_appserver_live_in_process In_process|notification-order|capacity at most two sheds progress";
+      "in-process shutdown drain|app-server/src/in_process.rs|codex_appserver_live_in_process In_process|state-compare|ack fires last after statsig";
+      "thread resume head guards|app-server/src/request_processors/thread_processor.rs|codex_appserver_live_in_process Thread_resume|jsonrpc-bytes|closing before sandbox conflict";
+      "thread resume v2 child|app-server/src/request_processors/thread_processor.rs|codex_appserver_live_in_process Thread_resume|jsonrpc-bytes|unloaded sub-agent wording pinned";
+      "thread resume workspace restore|app-server/src/request_processors/thread_processor.rs|codex_appserver_live_in_process Thread_resume|state-compare|owned snapshot authoritative retarget first";
+      "thread resume restore gates|app-server/src/request_processors/thread_processor.rs|codex_appserver_live_in_process Thread_resume|state-compare|effort cleared without model override";
+      "thread resume response order|app-server/src/request_processors/thread_processor.rs|codex_appserver_live_in_process Thread_resume|notification-order|restored usage after response";
+      "thread fork guard order|app-server/src/request_processors/thread_processor.rs|codex_appserver_live_in_process Thread_fork|jsonrpc-bytes|prediction attach source guards pinned";
+      "thread fork boundary|app-server/src/request_processors/thread_processor.rs|codex_appserver_live_in_process Thread_fork|jsonrpc-bytes|paginated unsupported is method not found";
+      "thread fork restore gates|app-server/src/request_processors/thread_processor.rs|codex_appserver_live_in_process Thread_fork|state-compare|latest settings only when restoring";
+      "thread fork goal inherit|app-server/src/request_processors/thread_processor.rs|codex_appserver_live_in_process Thread_fork|notification-order|flush before inherit deferred skips";
+      "turn start tool output|app-server/src/request_processors/turn_processor.rs|codex_appserver_turn_config_processors Turn|jsonrpc-bytes|guard order input name kind";
+      "turn input limit|app-server/src/request_processors/turn_processor.rs|codex_appserver_turn_config_processors Turn|jsonrpc-bytes|one mebichar cap data fields pinned";
+      "turn settings overrides|app-server/src/request_processors/turn_processor.rs|codex_appserver_turn_config_processors Turn|jsonrpc-bytes|writable roots environment gates";
+      "turn steer not submitted|app-server/src/request_processors/turn_processor.rs|codex_appserver_turn_config_processors Turn|jsonrpc-bytes|review compact schema wordings";
+      "turn interrupt decision|app-server/src/request_processors/turn_processor.rs|codex_appserver_turn_config_processors Turn|jsonrpc-bytes|empty turn id immediate success";
+      "config read feature injection|app-server/src/request_processors/config_processor.rs|codex_appserver_turn_config_processors Config|jsonrpc-bytes|non-object features replaced";
+      "config batch session defaults|app-server/src/request_processors/config_processor.rs|codex_appserver_turn_config_processors Config|state-compare|five keys skip reload";
+      "config feature enablement|app-server/src/request_processors/config_processor.rs|codex_appserver_turn_config_processors Config|jsonrpc-bytes|invalid keys dropped joined warning";
+      "config reload scopes|app-server/src/request_processors/config_processor.rs|codex_appserver_turn_config_processors Config|state-compare|incomplete forces all generation bumps";
+      "thread items defer images|app-server/src/request_processors/thread_processor.rs|codex_appserver_turn_config_processors Thread_read|jsonrpc-bytes|nfs or unknown keeps inline";
+      "thread image read|app-server/src/request_processors/thread_processor.rs|codex_appserver_turn_config_processors Thread_read|jsonrpc-bytes|unavailable vs worker failure";
+      "thread items store errors|app-server/src/request_processors/thread_processor.rs|codex_appserver_turn_config_processors Thread_read|jsonrpc-bytes|anchor invalid params plain invalid request";
+      "thread read view fallback|app-server/src/request_processors/thread_processor.rs|codex_appserver_turn_config_processors Thread_read|jsonrpc-bytes|exact no-rollout message falls through" ]
 
   let count = List.length entries
   let first_index = 151
@@ -1003,10 +1003,10 @@ module Differential_scan21 = struct
 end
 
 (* ---------------------------------------------------------------- *)
-(* Precision21: constants + ordering corners.                        *)
+(* Precision: constants + ordering corners.                        *)
 (* ---------------------------------------------------------------- *)
 
-module Precision21 = struct
+module Precision = struct
   let constants =
     [ ("channel_capacity", "128");
       ("in_process_connection_id", "0");
@@ -1019,21 +1019,21 @@ module Precision21 = struct
       ("thread_items_max_limit", "100");
       ("config_reload_attempts_max", "4");
       ("supported_experimental_features",
-       string_of_int (List.length Config21.supported_experimental_features));
+       string_of_int (List.length Config.supported_experimental_features));
       ("differential_scan21_entries",
-       string_of_int Differential_scan21.count);
-      ("scan_first_index", string_of_int Differential_scan21.first_index) ]
+       string_of_int Differential_scan.count);
+      ("scan_first_index", string_of_int Differential_scan.first_index) ]
 
   (* Embedded constants/endpoints/env names copied verbatim into
      code this round (copy-first rule); no credential value exists
      in this surface. *)
   let embedded_constants =
-    [ A.Live21.sqlite_recovery_summary; A.Live21.log_format_env_var;
-      A.Live21.otel_service_name;
-      A.Live21.test_user_config_file_env_var;
-      A.Live21.message_board_client_name;
-      Config21.background_migration_feature;
-      Turn21.thread_settings_method ]
+    [ A.Live.sqlite_recovery_summary; A.Live.log_format_env_var;
+      A.Live.otel_service_name;
+      A.Live.test_user_config_file_env_var;
+      A.Live.message_board_client_name;
+      Config.background_migration_feature;
+      Turn.thread_settings_method ]
 
   let ordering_corners =
     [ "admissions sampled before running turn count";
@@ -1072,60 +1072,60 @@ module Precision21 = struct
   (* Pure self-check values (not executed this round). *)
   let self_checks =
     [ ( "log format json",
-        A.Live21.log_format_of_env_value (Some " JSON ") = A.Live21.Log_json );
+        A.Live.log_format_of_env_value (Some " JSON ") = A.Live.Log_json );
       ( "log format default",
-        A.Live21.log_format_of_env_value (Some "yaml") = A.Live21.Log_default );
+        A.Live.log_format_of_env_value (Some "yaml") = A.Live.Log_default );
       ( "shutdown graceful repeat",
         (let state, _, _ =
-           A.Live21.shutdown_on_signal A.Live21.shutdown_state_default
-             A.Live21.Forceable ~connection_count:1 ~running_turn_count:1
+           A.Live.shutdown_on_signal A.Live.shutdown_state_default
+             A.Live.Forceable ~connection_count:1 ~running_turn_count:1
          in
          let state, _, _ =
-           A.Live21.shutdown_on_signal state A.Live21.Graceful_only
+           A.Live.shutdown_on_signal state A.Live.Graceful_only
              ~connection_count:1 ~running_turn_count:1
          in
-         not state.A.Live21.forced) );
+         not state.A.Live.forced) );
       ( "no transport wording",
-        snd (A.Live21.no_transport_error A.Live21.Allowed)
+        snd (A.Live.no_transport_error A.Live.Allowed)
         = "no transport configured; use --listen or enable remote control" );
       ( "analytics off websocket",
-        A.Live21.analytics_rpc_transport "off" = "websocket" );
+        A.Live.analytics_rpc_transport "off" = "websocket" );
       ( "exec goal delivery",
-        A.In_process21.requires_delivery ~client_name:"codex_exec"
+        A.In_process.requires_delivery ~client_name:"codex_exec"
           ~notification:"thread_goal_updated" ~will_retry:None
           ~item_payload:None ~agent_delivery:None );
       ( "tui goal not guaranteed",
         not
-          (A.In_process21.requires_delivery ~client_name:"codex-tui"
+          (A.In_process.requires_delivery ~client_name:"codex-tui"
              ~notification:"thread_goal_updated" ~will_retry:None
              ~item_payload:None ~agent_delivery:None) );
       ( "mcp progress shed at two",
-        A.In_process21.mcp_progress_shed
+        A.In_process.mcp_progress_shed
           ~notification:"mcp_tool_call_progress" ~event_capacity:2 );
-      ( "capacity clamp", A.In_process21.channel_capacity_of 0 = 1 );
+      ( "capacity clamp", A.In_process.channel_capacity_of 0 = 1 );
       ( "resume usage paginated",
-        A.Thread_resume21.token_usage_turn_id_present ~include_turns:false
+        A.Thread_resume.token_usage_turn_id_present ~include_turns:false
           ~paginated_resume:true );
       ( "fork boundary latest",
-        A.Thread_fork21.fork_boundary_of ~last_turn_id:None
+        A.Thread_fork.fork_boundary_of ~last_turn_id:None
           ~before_turn_id:None
-        = A.Thread_fork21.Latest );
+        = A.Thread_fork.Latest );
       ( "input limit exact ok",
-        Turn21.input_limit_guard Turn21.max_user_input_text_chars = Ok () );
+        Turn.input_limit_guard Turn.max_user_input_text_chars = Ok () );
       ( "input limit over",
-        Turn21.input_limit_guard (Turn21.max_user_input_text_chars + 1)
+        Turn.input_limit_guard (Turn.max_user_input_text_chars + 1)
         <> Ok () );
       ( "session defaults",
-        Config21.session_defaults_only [ "model"; "personality" ] );
+        Config.session_defaults_only [ "model"; "personality" ] );
       ( "session defaults empty",
-        not (Config21.session_defaults_only []) );
-      ( "page size clamp", Thread_read21.page_size_of (Some 500) = 100 );
-      ( "page size default", Thread_read21.page_size_of None = 25 );
+        not (Config.session_defaults_only []) );
+      ( "page size clamp", Thread_read.page_size_of (Some 500) = 100 );
+      ( "page size default", Thread_read.page_size_of None = 25 );
       ( "defer images nfs",
-        not (Thread_read21.can_defer_images (Ok true)) );
+        not (Thread_read.can_defer_images (Ok true)) );
       ( "scan entries parse",
         List.for_all
-          (fun e -> Differential_scan21.split_entry e <> None)
-          Differential_scan21.entries );
-      ( "scan count", Differential_scan21.count = 36) ]
+          (fun e -> Differential_scan.split_entry e <> None)
+          Differential_scan.entries );
+      ( "scan count", Differential_scan.count = 36) ]
 end

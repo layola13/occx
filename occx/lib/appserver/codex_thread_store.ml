@@ -644,7 +644,7 @@ let read_rollout_lines path : (rollout_line list * int, string) result =
    session_meta supplies identity/cwd/provider; event_msg
    turn_started/turn_complete/turn_aborted/error supply turn
    boundaries; response_item payloads attach to the open turn.
-   Full history projection is thread_history (codex_deep.ml). *)
+   Full history projection is thread_history (codex_appserver_permissions_history_account_semantics.ml). *)
 let thread_of_rollout_lines lines : (thread, string) result =
   let meta =
     List.find_opt (fun line -> line.tag = "session_meta") lines
