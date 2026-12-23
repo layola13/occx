@@ -1186,8 +1186,134 @@ upstream test bodies beyond counts -- all deferred past the hard
 rule.
 
 
+## Semantic round 17 (codex_round17.ml, 1,941 lines)
+
+COVERAGE long tail item by item, executable pure folds / decision
+functions / ordered plans, nothing run: Thread_pagination
+(thread_processor tail: list-id cap+wording, page-size clamps,
+section-rank vs timestamp+-1ms backwards cursors, turns cursor
+JSON shape + paginate anchor/include semantics incl. empty-page
+short-circuit before cursor parse, resume-initial defaults,
+items-view projection gate, status normalization, defer_item_
+output command/MCP gates + completed_at gate, store error-map
+family, not-materialized rewrites, conversation-summary errors,
+title/preview rules, background-terminal pagination);
+Thread_inner17 (stage-pending metadata, runtime roots validation,
+resume override mismatch collection in field order incl.
+sandbox external-sandbox match and presence-only mismatches,
+persisted metadata/profile merge gates, cwd filter error,
+metadata-update guard order + git-field normalization + project
+notification rule, unarchive plan, revert guard/sequence incl.
+reload-before-error propagation, reload reviewer resolution);
+Daemon_backend17 (pid record serde/alias, lock-file naming, log
+tail append, identity source, install-lock tool probe/directory
+fallback/stale-steal 600s, manual-update request/replacement/
+unsupported rules + 7-byte disposition, update-loop constants,
+stderr-log caps/tail preserve, diagnostics/telemetry tags);
+Remote_control17 (processor handle gate vs pairing-params order,
+enable/disable ephemeral + persist-after-update, error-map
+families, daemon-preference try-lock persistence plan, daemon
+client fixed id 2, legacy -32602 fallback, status wait fold,
+connect retry); Cloud_backend17 (unsupported-operation wording,
+list-turns/read-thread guards, thread-list filter gate + section
+sort rules, thread-start normalization/bail, paginated-history
+forcing, cloud_message trigger/tier/input mapping + plain-text
+merge, admission receipt/turn split, builtin-skill span parsing,
+timeouts, auth/project/preview rules); Schema_gen17 (export.rs
+constants verbatim, TS/JSON generation orders, header worker
+chunking, bundle/flat-v2 construction rules, emittedAtMs +
+DynamicToolCallResponse + CodexErrorInfo fixups, experimental
+TS/JSON filtering incl. namespace-map predicate, ref rewriting,
+variant naming, index/trim rules); Crate_goldens17 (9 crates
+re-measured: 748 rs / 381,526 lines / 6 snap / 2,118 tokio /
+854 unit, complete 6-snapshot inventory, insta modes);
+Differential_scan (42-entry registry, below); Precision17
+(22 constants, embedded constants copied verbatim into code per
+copy-first rule -- no credential value exists in this surface --
+14 ordering corners, pure self-check values).  Reuse:
+Codex_json/Codex_rpc (ococ json/mcp framing ancestry),
+Codex_transport websocket shape referenced; thread/daemon/
+remote/cloud/schema bodies are new writes (ococ has no
+equivalents).
+
+Uncopied long tail after round 17: live execution behind every
+fold above (core thread start/resume/revert, daemon spawn/
+install/update fetch, remote-control dial/enrollment, cloud
+stream, schema emission to disk + prettier, suite/golden
+execution), bin/main subcommand arms + mock-hook replacement
+(integrator-owned), differential execution against the oracle
+(registered below, deferred past the hard rule), upstream test
+bodies beyond counts/snapshot registry.
+
+## Differential scan registry (round 17, registration only)
+
+For the post-transcription differential loop.  Methods:
+`jsonrpc-bytes` = same request bytes to oracle and occx, compare
+response/error bytes after normalizing ids/timestamps/uuids;
+`notification-order` = compare notification method sequence and
+payloads per turn/operation; `state-compare` = compare resulting
+files/process/settings state; `file-compare` = compare generated
+files (canonicalized where noted).  Known version deviation is
+the expected diff class to normalize or pin, not a failure.
+Registry mirrored in codex_round17.ml Differential_scan
+(42 entries); no comparison was executed this round.
+
+| # | Surface | Upstream source | occx module | Method | Known version deviation |
+|---|---|---|---|---|---|
+| 1 | initialize handshake | `app-server/src/request_processors/initialize_processor.rs` | `codex_server/codex_round15` | jsonrpc-bytes | version stamps + userAgent differ by build |
+| 2 | unknown method before initialize | `app-server/src/message_processor.rs` | `codex_server/codex_semantics5` | jsonrpc-bytes | none known |
+| 3 | experimental method gate | `app-server-protocol/src/experimental_api.rs` | `codex_semantics5/codex_params` | jsonrpc-bytes | none known |
+| 4 | experimental field gate | `app-server-protocol/src/protocol/v2` | `codex_params/codex_semantics5` | jsonrpc-bytes | none known |
+| 5 | params deserialize errors | `app-server-protocol/src/protocol/common.rs` | `codex_params_table/codex_params` | jsonrpc-bytes | serde wording pinned at 52baeae |
+| 6 | response encode skip rules | `app-server-protocol/src/protocol` | `codex_responses_table/codex_responses` | jsonrpc-bytes | none known |
+| 7 | error code table | `app-server/src/error_code.rs` | `codex_rpc/codex_responses` | jsonrpc-bytes | no -32700/-32000 on server wire |
+| 8 | overload backpressure | `app-server-transport/src/transport/mod.rs` | `codex_transport/codex_semantics5` | jsonrpc-bytes | timing-dependent, compare codes only |
+| 9 | stdio framing + watchdog | `app-server-transport/src/transport/stdio.rs` | `codex_transport/codex_round15` | jsonrpc-bytes | 45s watchdog not waited out |
+| 10 | websocket upgrade + origin | `app-server-transport/src/transport/websocket.rs` | `codex_transport` | jsonrpc-bytes | zstd codec pending FFI |
+| 11 | unix control socket | `app-server-transport/src/transport/unix_socket.rs` | `codex_transport/codex_host` | state-compare | socket perms 0o600/0o700 |
+| 12 | thread start/resume/fork | `app-server/src/request_processors/thread_processor.rs` | `codex_thread_store/codex_bodies` | notification-order | core hook mock vs real model |
+| 13 | thread turns pagination | `app-server/src/request_processors/thread_processor.rs` | `codex_round17 Thread_pagination` | jsonrpc-bytes | cursor JSON shape pinned |
+| 14 | thread items deferral | `app-server/src/request_processors/thread_processor.rs` | `codex_round17 Thread_pagination` | jsonrpc-bytes | none known |
+| 15 | thread metadata update | `app-server/src/request_processors/thread_processor.rs` | `codex_round17 Thread_inner17` | notification-order | project notification only on change |
+| 16 | thread revert reload | `app-server/src/request_processors/thread_processor.rs` | `codex_round17 Thread_inner17` | notification-order | paginated threads only |
+| 17 | turn start/item stream | `app-server/src/request_processors/turn_processor.rs` | `codex_processors/codex_exec_body` | notification-order | model output nondeterministic |
+| 18 | turn interrupt/steer | `app-server/src/request_processors/turn_processor.rs` | `codex_processors` | notification-order | race window compare terminal state |
+| 19 | approval server requests | `app-server/src/bespoke_event_handling.rs` | `codex_exec_body/codex_semantics5` | jsonrpc-bytes | server ids from 0 |
+| 20 | elicitation + user input | `app-server/src/bespoke_event_handling.rs` | `codex_exec_body` | jsonrpc-bytes | none known |
+| 21 | command exec sessions | `app-server/src/command_exec.rs` | `codex_round16 Command_live` | notification-order | output chunking timing-dependent |
+| 22 | fs + process processors | `app-server/src/request_processors/fs_processor.rs` | `codex_processors` | jsonrpc-bytes | path normalization host-dependent |
+| 23 | config read/write | `app-server/src/config_manager_service.rs` | `codex_round16 Config_live` | state-compare | layer stack from config track |
+| 24 | mcp stdio connect + tools | `codex-mcp/src/rmcp_client.rs` | `codex_mcp_client/codex_exec_body` | notification-order | server-dependent tool lists |
+| 25 | mcp oauth login guards | `app-server/src/request_processors/mcp_processor.rs` | `codex_round15 Mcp_connect` | jsonrpc-bytes | browser flow deferred |
+| 26 | account login arms | `app-server/src/request_processors/account_processor.rs` | `codex_backends/codex_live` | jsonrpc-bytes | token exchange deferred |
+| 27 | feedback save archive | `feedback/src/lib.rs` | `codex_feedback_archive` | file-compare | zip timestamps/container bytes differ |
+| 28 | feedback upload envelope | `feedback/src/upload.rs` | `codex_live Feedback` | jsonrpc-bytes | network POST deferred |
+| 29 | remote control processor | `app-server/src/request_processors/remote_control_processor.rs` | `codex_round17 Remote_control17` | jsonrpc-bytes | enrollment network deferred |
+| 30 | daemon remote-control client | `app-server-daemon/src/remote_control_client.rs` | `codex_round17 Remote_control17` | jsonrpc-bytes | legacy -32602 fallback pinned |
+| 31 | daemon lifecycle + pid | `app-server-daemon/src/backend/pid.rs` | `codex_host/codex_round17 Daemon_backend17` | state-compare | pid/start-time host-dependent |
+| 32 | daemon install/update | `app-server-daemon/src/update_loop.rs` | `codex_bodies/codex_round17` | state-compare | installer fetch deferred |
+| 33 | cloud request mapping | `app-server-client/src/cloud_backend/requests.rs` | `codex_round17 Cloud_backend17` | jsonrpc-bytes | cloud stream deferred |
+| 34 | cloud recovery + parked | `app-server-client/src/cloud_backend/idle.rs` | `codex_bodies/codex_round17` | notification-order | backoff timing compare bounds |
+| 35 | in-process embedder | `app-server-client/src/lib.rs` | `codex_bodies In_process` | notification-order | guaranteed-delivery set pinned |
+| 36 | schema TS generation | `app-server-protocol/src/export.rs` | `codex_round17 Schema_gen17` | file-compare | prettier version affects bytes |
+| 37 | schema JSON bundle | `app-server-protocol/src/export.rs` | `codex_round17 Schema_gen17` | file-compare | key sort makes compare canonical |
+| 38 | precomputed schema archives | `app-server-protocol/src/precomputed_exports.rs` | `codex_interpreter/codex_host` | file-compare | stable 851ts/335json at 52baeae |
+| 39 | crate insta goldens | `app-server/tests/suite/v2/snapshots` | `codex_round17 Crate_goldens17` | file-compare | 6 snapshots, header excluded |
+| 40 | rollout persistence + resume | `app-server/src/thread_history.rs` | `codex_thread_store/codex_deep` | file-compare | uuidv7/timestamps normalized |
+| 41 | sqlite projections | `state/src/sqlite.rs` | `codex_live Sqlite` | state-compare | OCCX-009 explicit error until wired |
+| 42 | test-client harness | `app-server-test-client/src/lib.rs` | `codex_test_client` | notification-order | live transports deferred |
+
+
 ## Verification
 
+Semantic round 17 per user direction (12h hard rule to
+2026-12-24 07:36 CST): transcription only, no network/login/
+dialogue testing, no debugging, server not run, differential
+registry registered but not executed; minimal build sanity only
+(`dune build -j 2 --build-dir ~/.cache/occx-appserver-r17-build
+occx/lib/appserver` passes, no warnings, TMPDIR redirected to
+~/.cache; selftest not run).  Crate counts measured locally from
+the upstream tree during transcription.
 Semantic round 16 per user direction (12h hard rule to
 2026-12-24 07:36 CST): transcription only, no network/login/
 dialogue testing, no debugging, server not run; minimal build
