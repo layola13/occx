@@ -3340,3 +3340,55 @@ Verdict for every entry below: not-run.
 | 150 | OTLP encode/decode pairing | otel/src/otlp.rs, provider.rs | codex_provider_clearance_census | golden diff (fixed records) | enum numeric spelling |
 | 151 | sqrequest four-capability clearance | sqrequest frame contract, engine acceptance | codex_provider_clearance_census | golden diff (frame lines) | engine process absent |
 | 152 | Adjacent crate census totals | 14 adjacent crates at 52baeae | codex_provider_clearance_census | file-list diff (upstream tree) | none known |
+
+## Differential fix round 1 (2026-12-24, provider partition)
+
+Build sanity: dune build (separate --build-dir under
+~/.cache, TMPDIR redirected) provider selftest OK and run;
+root/bin wiring is another partition and was not touched.
+
+- Protocol error surface (codex_api_error): unexpected_response
+  record with url/cf-ray/preferred-request-id/identity fields,
+  ProviderRejection Http/Stream, verbatim CodexErrorDetails
+  Display for every codex_err arm, retry_policy + retry_delay
+  (Never/ServerDirected/Backoff/FallBackToHttp, async-utils
+  200ms backoff), runtime-auth-denial gate. Transport maps
+  non-2xx through the api_bridge ladder and stream failures
+  through map_api_error, so exec surfaces "unexpected status
+  401 Unauthorized: ..., url: ..., request id: ..." / 500
+  high-demand / "stream disconnected before completion: ..."
+  instead of the internal ApiError Display.
+- Retry schedule (codex_transport.stream_responses): inner
+  request retry (5xx/transport, request_max_retries=4, 200ms
+  base, retry_429=false, Retry-After honoured) inside outer
+  stream reconnect (stream_max_retries=5, policy-gated,
+  on_retry "Reconnecting... n/5 (error)"). 500 -> 30 requests,
+  401/SSE disconnect -> 6, matching oracle. Same outer loop
+  wraps Codex_unauthorized_recovery.stream_responses.
+- Exec assembly (codex_responses): default_request reasoning
+  summary=auto; assemble_exec_request identity ->
+  client_metadata (installation/originator/session/thread/
+  window/turn/root-turn/turn-metadata JSON) + prompt_cache_key
+  + headers (x-codex-exclude, beta-features, window-id,
+  turn-metadata, session/thread, originator, user-agent).
+  Transport also injects default-client headers under caller
+  headers and derives compat headers from client_metadata, so
+  the sqrequest Bun User-Agent no longer leaks.
+- Default client identity (codex_auth): process originator
+  (set_default_originator, env override, invalid-value
+  fallback), get_codex_user_agent (originator/version, os_info
+  semver-normalized OS, terminal token env subset, suffix),
+  default_headers, resolve_installation_id (persisted UUID,
+  0644, regenerate on non-UUID).
+- MCP/OAuth effect (codex_oauth_session_store):
+  refresh_stored_token + exchange_code_and_store_with over
+  the gateway endpoint preset (form, 20s, 8KiB limit) with
+  persistence, invalid_grant-class 400 -> login-required,
+  redacted endpoint diagnostics; credential values never in
+  errors.
+
+Remaining: root integration (#153 in DIFFERENTIAL-VERDICT.md:
+codex_exec originator, installation_id, assemble_exec_request,
+on_retry Reconnecting events + accumulator reset, recovery
+routing), usage-limit snapshot Display arms (#156), full
+terminal-detection table (#155).

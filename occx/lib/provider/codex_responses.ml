@@ -341,7 +341,13 @@ let request_to_json r =
   in
   J.obj fields
 
-(* Defaults from core/src/client.rs build_responses_request. *)
+(* Defaults from core/src/client.rs build_responses_request.
+   Reasoning carries summary=auto (ReasoningSummaryConfig
+   default Auto, gated upstream by provider/model capability;
+   the fallback model metadata advertises the parameter, so
+   exec sends {"summary":"auto"} even for unknown models).
+   Effort stays absent until the caller resolves the model's
+   default reasoning level. *)
 let default_request ~model ~input =
   {
     model;
@@ -351,7 +357,9 @@ let default_request ~model ~input =
     tools = None;
     tool_choice = "auto";
     parallel_tool_calls = true;
-    reasoning = None;
+    reasoning =
+      Some
+        { effort = None; summary = Some M.Summary_auto; context = None };
     store = false;
     stream_options_reasoning_summary_delivery = None;
     include_ = [ "reasoning.encrypted_content" ];
@@ -464,3 +472,111 @@ let web_search_tool ~external_web_access =
       ("type", J.str "web_search");
       ("external_web_access", J.bool external_web_access);
     ]
+
+(* ---------- exec request assembly (core/src/client.rs +
+   responses_metadata.rs, HTTP compatibility surface) ---------- *)
+
+(* build_responses_headers: x-codex-exclude always, beta
+   features when non-empty and header-valid, turn state when
+   captured. *)
+let build_responses_headers ~beta_features ~turn_state =
+  let headers = [ ("x-codex-exclude", "tools,usage.attribution") ] in
+  let headers =
+    match beta_features with
+    | Some value when value <> "" && Codex_auth.header_value_valid value ->
+        headers @ [ ("x-codex-beta-features", value) ]
+    | _ -> headers
+  in
+  match turn_state with
+  | Some state when Codex_auth.header_value_valid state ->
+      headers @ [ ("x-codex-turn-state", state) ]
+  | _ -> headers
+
+(* Default beta-features value for the exec surface at this
+   baseline (remote_compaction_v2 enabled by default). *)
+let default_beta_features = "remote_compaction_v2"
+
+type exec_request_identity = {
+  installation_id : string;
+  session_id : string;
+  thread_id : string;
+  turn_id : string;
+  window_number : int;
+  context_window_id : string;
+  agent_name : string;
+}
+
+let window_id_of identity =
+  Printf.sprintf "%s:%d" identity.thread_id identity.window_number
+
+(* CodexTurnMetadataPayload (turn request kind): the JSON that
+   travels both as the x-codex-turn-metadata header and inside
+   client_metadata. *)
+let turn_metadata_json identity =
+  J.to_string
+    (J.obj
+       [
+         ("installation_id", J.str identity.installation_id);
+         ("session_id", J.str identity.session_id);
+         ("thread_id", J.str identity.thread_id);
+         ("agent_name", J.str identity.agent_name);
+         ("turn_id", J.str identity.turn_id);
+         ("window_id", J.str (window_id_of identity));
+         ("window_number", J.int identity.window_number);
+         ("context_window_id", J.str identity.context_window_id);
+         ("request_kind", J.str "turn");
+         ("history_initialization", J.str "new");
+         ("root_turn_id", J.str identity.turn_id);
+       ])
+
+(* responses_metadata.client_metadata (include_internal=false
+   surface): installation/originator/session/thread/window,
+   turn + root turn, and the turn-metadata JSON. *)
+let exec_client_metadata identity ~originator =
+  [
+    ("x-codex-installation-id", identity.installation_id);
+    ("originator", originator);
+    ("session_id", identity.session_id);
+    ("thread_id", identity.thread_id);
+    ("x-codex-window-id", window_id_of identity);
+    ("turn_id", identity.turn_id);
+    ("root_turn_id", identity.turn_id);
+    ("x-codex-turn-metadata", turn_metadata_json identity);
+  ]
+
+(* compatibility_headers + session headers + default-client
+   headers, in wire order: beta/window/turn-metadata first,
+   then session/thread/client-request, accept/content-type are
+   added by the transport, originator/user-agent last (the
+   default client's headers merge under request headers). *)
+let exec_request_headers identity ~beta_features =
+  build_responses_headers ~beta_features:(Some beta_features)
+    ~turn_state:None
+  @ [
+      ("x-codex-window-id", window_id_of identity);
+      ("x-codex-turn-metadata", turn_metadata_json identity);
+    ]
+  @ session_headers ~session_id:(Some identity.session_id)
+      ~thread_id:(Some identity.thread_id)
+  @ Codex_auth.default_headers ()
+
+(* One-call exec assembly for the root integrator: request
+   body fields (reasoning summary, client_metadata,
+   prompt_cache_key = thread id) plus the full header set.
+   Input items (developer base instructions + context + user)
+   and the tool array remain caller-owned: they come from the
+   session/tools tracks. *)
+let assemble_exec_request ~identity ~model ~input ~tools =
+  let request =
+    {
+      (default_request ~model ~input) with
+      tools;
+      prompt_cache_key = Some identity.thread_id;
+      client_metadata =
+        Some (exec_client_metadata identity ~originator:(Codex_auth.originator ()));
+    }
+  in
+  let headers =
+    exec_request_headers identity ~beta_features:default_beta_features
+  in
+  (request, headers)

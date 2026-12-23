@@ -1,5 +1,63 @@
 # T4 provider differential loop pass 1 — verdict registry (2026-12-23)
 
+## Fix round 1 (2026-12-24, provider partition only)
+
+Provider-side fixes landed in occx/lib/provider (root/bin wiring
+is another partition; items that still need it stay 真不同 with
+the remaining step named). Build: dune build provider selftest
+OK (separate --build-dir, shared _build locked by other tracks);
+selftest run: new checks pass, 2 pre-existing failures fixed
+along the way (rate-limit header whitespace parse, discovery
+gate expectation vs upstream).
+
+- #4 API error wording FIXED provider-side: transport maps
+  non-2xx through the api_bridge ladder to Protocol errors;
+  401 = "unexpected status 401 Unauthorized: mock error 401,
+  url: ..., request id: req_mock_1", 500 = high-demand line.
+  codex_api_error gains unexpected_response record (url/cf-ray/
+  preferred request-id/identity fields), protocol Display for
+  all codex_err arms, retry_policy/retry_delay transcription.
+- #3 SSE error mapping FIXED provider-side: stream failures
+  surface as "stream disconnected before completion: ...".
+- #6 Retry schedule FIXED provider-side: inner request retry
+  (5xx/transport, max 4, 200ms base, retry_429=false) x outer
+  stream reconnect (max 5, policy-gated, "Reconnecting...
+  n/5 (error)" via on_retry). 500 -> 30 requests, 401/SSE -> 6,
+  matching oracle counts. unauthorized_recovery path gets the
+  same outer loop. Root must pass on_retry to emit the
+  Reconnecting events and reset partial accumulators (#154).
+- #1 Request assembly PARTIAL: default_request reasoning
+  summary=auto; Codex_responses.assemble_exec_request builds
+  client_metadata + prompt_cache_key + full header set from an
+  exec_request_identity. Developer/context input items and the
+  9-tool array remain session/tools/root-owned.
+- #7 Headers PARTIAL: transport injects originator/User-Agent
+  default-client headers (sqrequest Bun UA no longer leaks)
+  and derives x-codex-window-id/x-codex-turn-metadata/
+  x-codex-beta-features from client_metadata. Root must call
+  Codex_auth.set_default_originator "codex_exec" and supply
+  installation_id (Codex_auth.resolve_installation_id) via
+  assemble_exec_request identity (#153).
+- #13 Unauthorized recovery PARTIAL: outer reconnect wraps
+  recovery; root still routes exec through plain
+  Transport.stream_responses without auth recovery.
+- MCP/OAuth effect: oauth_session refresh + authorization-code
+  exchange effects added (Codex_oauth_session_store
+  refresh_stored_token / exchange_code_and_store_with):
+  gateway endpoint preset, persist, 400 invalid_grant/
+  unauthorized_client/unsupported_grant_type -> login-required,
+  redacted endpoint diagnostics. Tools-partition MCP items
+  (329-372) still need main wiring.
+- New findings: #153 root integration steps (originator,
+  installation_id, assemble_exec_request, on_retry);
+  #154 partial-output duplication on reconnect if root does
+  not reset accumulators in on_retry; #155 UA OS version
+  normalization (os-release 24.04 -> os_info 24.4.0) done
+  provider-side, terminal token env-subset only;
+  #156 usage-limit Display snapshot arms (limit_name/
+  reached_type/promo) not carried by bridge record yet.
+
+
 Head 34a5b8f7; provider registry items 1-152 of 2,758 total. Oracle: codex-cli 0.164.0-alpha.9 (/opt/hatch-image/bin/codex), which predates transcribed source baseline 52baeae — oracle/source disagreements attributable to that gap are 版本漂移, not occx defects. occx binary: existing _build/default/occx/bin/main.exe (no dune build this pass). Isolated CODEX_HOME=~/workspace/occx-scan-home/provider/{occx,oracle}, mock ports 18401-18410 (within 18401-18420), evidence captures in ~/workspace/occx-scan-home/provider/evidence/. No real credentials used or recorded; statsig key value not recorded. Verdict registration only; no semantic code changed.
 
 ## Counts
@@ -53,19 +111,19 @@ Head 34a5b8f7; provider registry items 1-152 of 2,758 total. Oracle: codex-cli 0
 
 | # | Surface | Verdict | Evidence / deviation |
 |---|---|---|---|
-| 1 | Responses request body assembly | 真不同 | live mock: occx body 1842B, input=user only, no client_metadata, reasoning=null, tools=[exec_command]; oracle 39290B developer+user input, client_metadata, reasoning summary=auto, 9 tools. Provider modules carry assembly (codex_turn_assembly client_metadata) but bin path does not wire it |
+| 1 | Responses request body assembly | 真不同 | fix round 1: reasoning summary=auto default + assemble_exec_request (client_metadata/prompt_cache_key/headers) in provider; developer/context input + 9 tools still root/session/tools wiring (#153) |
 | 2 | Responses SSE event parsing | 一致 | live mock SSE replay both binaries: agent_message 'Hello from mock', usage 11/3/0/5/2 identical, turn.completed; occx lacks only model-metadata warning item (item 8) |
-| 3 | SSE error/refusal mapping | 真不同 | live SSE error replay: occx single attempt, message 'stream error: stream closed before response.completed' (error code/message lost); oracle retries 5x with 'stream disconnected before completion: ...' |
-| 4 | API error taxonomy/wording | 真不同 | live 401/500: occx 'api error 401: {raw json}'; oracle 'unexpected status 401 Unauthorized: mock error 401, url:..., request id:...' / 500 high-demand wording. codex_api_error.ml:62 wording is the gap |
+| 3 | SSE error/refusal mapping | 一致 | fix round 1 provider-side: Protocol(Err_stream) Display 'stream disconnected before completion: ...' + outer reconnect x5; not live-rerun (no toolchain) |
+| 4 | API error taxonomy/wording | 一致 | fix round 1 provider-side: api_bridge ladder + protocol Display (401 unexpected-status w/ url+request-id, 500 high-demand); selftest checks added, not live-rerun |
 | 5 | Rate-limit header parsing | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 6 | Retry/backoff schedule | 真不同 | live: occx 1 request on 401/500/SSE-error; oracle 6 (401/SSE) and 30 (500, inner+outer retry) requests, Reconnecting 1/5..5/5 events absent in occx exec path |
-| 7 | Transport headers/auth injection | 真不同 | live headers: occx User-Agent Bun/1.4.4 (sqrequest), no originator/x-codex-turn-metadata/x-codex-window-id/x-codex-beta-features; oracle codex_exec UA + all four. session/thread/x-client-request-id match |
+| 6 | Retry/backoff schedule | 真不同 | fix round 1 provider-side: inner 5xx/transport x4 + outer policy-gated reconnect x5 (500->30, 401/SSE->6); Reconnecting events need root on_retry wiring (#153/#154) |
+| 7 | Transport headers/auth injection | 真不同 | fix round 1 provider-side: originator/UA default headers injected, window/turn-metadata/beta derived from client_metadata; root must set codex_exec originator + installation_id identity (#153) |
 | 8 | Models list/refresh merge | 真不同 | occx 'debug models' and model-metadata fallback warning unwired in binary (vertical-slice stub, exit 1; no item_0 error event in exec --json); oracle emits warning + catalog. models.json itself byte-identical to upstream 52baeae (diff 0 lines); oracle catalog older (see drift) |
 | 9 | Provider info/builtin providers | 一致 | source: builtin provider registry transcribed; live exec used custom mock provider successfully both binaries |
 | 10 | Login OAuth authorize/token exchange | 真不同 | occx 'login status'/'logout' binary stub exit 1 vs oracle 'Not logged in' exit 1/0; OAuth module transcribed, live IdP additionally blocked (no credentials) |
 | 11 | Device-code login polling | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
 | 12 | Auth storage/keyring fallback | 真不同 | same binary stub for login/logout; OS keyring absent in VM so keyring fallback arm unexercised |
-| 13 | Unauthorized recovery sequence | 真不同 | live 401 with env-key provider: occx no recovery/retry attempt (1 request); unauthorized-recovery module not in exec path |
+| 13 | Unauthorized recovery sequence | 真不同 | fix round 1: outer reconnect wraps recovery loop; exec path still does not route through recovery (root wiring, #153) |
 | 14 | Backend client endpoints | blocked-live | backend endpoints need ChatGPT credentials; none available, not attempted |
 | 15 | ChatGPT connectors directory | blocked-live | connectors directory needs ChatGPT credentials |
 | 16 | Connector runtime disk cache | 真不同 | registered: pretty-JSON spacing of disk cache may differ (source-level) |
@@ -205,3 +263,8 @@ Head 34a5b8f7; provider registry items 1-152 of 2,758 total. Oracle: codex-cli 0
 | 150 | OTLP encode/decode pairing | 真不同 | registered: OTLP encode/decode pairing enum numeric spelling (cf. 134) |
 | 151 | sqrequest four-capability clearance | 真不同 | registered: sqrequest four-capability clearance verdicts only; engine process absent |
 | 152 | Adjacent crate census totals | 一致 | census re-measured: 14 adjacent crates, non-test .rs counts sum 180 |
+
+| 153 | Root integration for provider fixes | 真不同 | new fix round 1: root/bin must set_default_originator "codex_exec", resolve_installation_id, assemble_exec_request identity, pass on_retry (Reconnecting events), route exec through unauthorized recovery |
+| 154 | Partial output on reconnect | 真不同 | new fix round 1: transport retries deliver events live; root accumulators duplicate partial text unless reset in on_retry |
+| 155 | User-Agent OS/terminal shape | 版本漂移 | fix round 1: os-release version normalized to os_info semver (24.04->24.4.0); terminal token is env subset (TERM_PROGRAM/TERM), full terminal-detection table not transcribed |
+| 156 | Usage-limit Display snapshot arms | 真不同 | new fix round 1: plan-branch Display done; limit_name/rate_limit_reached_type/promo_message arms need snapshot fields in bridge record |

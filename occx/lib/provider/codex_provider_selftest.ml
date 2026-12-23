@@ -636,9 +636,11 @@ let () =
        ~supports_api_key_models:true ~uses_api_key_auth:(fun () -> true)
        ~api_key_discovery_enabled:false ()
    in
+   (* upstream: supports_api_key_discovery ignores the enabled
+      flag; api_key_discovery_disabled carries the opt-out *)
    check "api key discovery disabled gate"
      (MR.api_key_discovery_disabled manager
-      && not (MR.supports_api_key_discovery manager)));
+      && MR.supports_api_key_discovery manager));
 
   (* --- login callback server loopback --- *)
   (let options =
@@ -926,7 +928,7 @@ let () =
   check "api bridge 429 quota ladder"
     (match
        P.Codex_api_error.map_transport_http ~status:429 ~headers:[]
-         ~body:"{\"error\":{\"type\":\"insufficient_quota\"}}"
+         ~body:"{\"error\":{\"type\":\"insufficient_quota\"}}" ()
      with
      | P.Codex_api_error.Err_quota_exceeded, None -> true
      | _ -> false);
@@ -938,6 +940,172 @@ let () =
      in
      P.Codex_encoding_utilities.contains_substring page "&lt;bad&gt;"
      && P.Codex_encoding_utilities.contains_substring page "code&amp;value");
+
+  (* --- differential fix round: protocol error wording --- *)
+  check "401 unexpected status wording"
+    (P.Codex_api_error.to_string
+       (P.Codex_transport.http_error_of_body
+          ~url:"http://127.0.0.1:18404/v1/responses"
+          ~headers:[ ("x-request-id", "req_mock_1") ] ~status:401
+          "{\"error\": {\"message\": \"mock error 401\", \"type\": \"mock_error\", \"code\": \"mock_code\"}}")
+     = "unexpected status 401 Unauthorized: mock error 401, url: \
+        http://127.0.0.1:18404/v1/responses, request id: req_mock_1");
+  check "500 high demand wording"
+    (P.Codex_api_error.to_string
+       (P.Codex_transport.http_error_of_body ~status:500
+          "{\"error\": {\"message\": \"mock error 500\"}}")
+     = "We\u{2019}re currently experiencing high demand, which may \
+        cause temporary errors.");
+  check "stream closed protocol wording"
+    (P.Codex_api_error.to_string
+       (P.Codex_transport.protocol_error_of_api_error
+          P.Codex_sse.stream_closed_error)
+     = "stream disconnected before completion: stream closed before \
+        response.completed");
+  check "retry policy classification"
+    (P.Codex_api_error.retry_policy_of_codex_err
+       P.Codex_api_error.Err_internal_server_error
+     = P.Codex_api_error.Retry_backoff
+     && P.Codex_api_error.retry_policy_of_codex_err
+          P.Codex_api_error.Err_quota_exceeded
+        = P.Codex_api_error.Retry_never
+     && P.Codex_api_error.retry_delay_ms
+          P.Codex_api_error.Err_server_overloaded ~retry_count:1
+          ~server_retry_after_ms:None
+        = None);
+  check "default request reasoning summary auto"
+    (let req =
+       P.Codex_responses.default_request ~model:"gpt-mock"
+         ~input:[ P.Codex_responses.user_message "hi" ]
+     in
+     let body = P.Codex_responses.request_to_json req in
+     match J.get "reasoning" body with
+     | Some reasoning -> J.get_string "summary" reasoning = Some "auto"
+     | None -> false);
+  check "exec assembly metadata and headers"
+    (let identity =
+       {
+         P.Codex_responses.installation_id =
+           "ceed8cc4-60aa-4a42-b6de-3de041dab09e";
+         session_id = "thread-1";
+         thread_id = "thread-1";
+         turn_id = "turn-1";
+         window_number = 0;
+         context_window_id = "ctx-1";
+         agent_name = "/root";
+       }
+     in
+     let request, headers =
+       P.Codex_responses.assemble_exec_request ~identity ~model:"gpt-mock"
+         ~input:[ P.Codex_responses.user_message "hi" ] ~tools:None
+     in
+     request.P.Codex_responses.prompt_cache_key = Some "thread-1"
+     && List.assoc_opt "x-codex-window-id" headers = Some "thread-1:0"
+     && List.assoc_opt "x-codex-beta-features" headers
+        = Some "remote_compaction_v2"
+     && List.mem_assoc "originator" headers
+     && List.mem_assoc "user-agent" headers
+     && (match request.P.Codex_responses.client_metadata with
+        | Some metadata ->
+            List.assoc_opt "x-codex-installation-id" metadata
+            = Some "ceed8cc4-60aa-4a42-b6de-3de041dab09e"
+        | None -> false));
+  check "user agent shape"
+    (let ua = P.Codex_auth.get_codex_user_agent () in
+     P.Codex_encoding_utilities.contains_substring ua
+       ("/" ^ P.Codex_auth.build_version ^ " ("));
+  check "installation id persists"
+    (let dir =
+       Filename.concat (Filename.get_temp_dir_name ())
+         (Printf.sprintf "occx-install-id-%d" (Unix.getpid ()))
+     in
+     match P.Codex_auth.resolve_installation_id dir with
+     | Ok first -> (
+         match P.Codex_auth.resolve_installation_id dir with
+         | Ok second -> first = second && P.Codex_auth.uuid_parseable first
+         | Error _ -> false)
+     | Error _ -> false);
+  check "oauth session refresh effect persists"
+    (let saved = ref None in
+     let storage = P.Codex_oauth_session_store.In_memory saved in
+     let config =
+       {
+         P.Codex_provider_info.authorization_url =
+           "https://example.com/oauth/authorize";
+         token_url = "https://example.com/oauth/token";
+         device_authorization_url = None;
+         client_id = "client-1";
+         scopes = [];
+         resource = None;
+         redirect_port = None;
+         credentials_store = P.Codex_provider_info.File;
+       }
+     in
+     let previous =
+       {
+         P.Codex_oauth_session_store.access_token = "old-access";
+         authorization_id = Some "auth-1";
+         refresh_token = Some "old-refresh";
+         expires_at = Some 0L;
+       }
+     in
+     let send _req =
+       Ok
+         {
+           P.Codex_transport.status = 200;
+           headers = [];
+           body =
+             "{\"access_token\":\"new-access\",\"token_type\":\"Bearer\",\"expires_in\":3600}";
+         }
+     in
+     match
+       P.Codex_oauth_session_store.refresh_stored_token_with ~send ~storage
+         ~credential_id:"provider-oauth|abc" ~config (Some previous)
+     with
+     | P.Codex_oauth_session_store.Refreshed stored ->
+         stored.P.Codex_oauth_session_store.access_token = "new-access"
+         && stored.P.Codex_oauth_session_store.refresh_token
+            = Some "old-refresh"
+         && !saved <> None
+     | _ -> false);
+  check "oauth session refresh invalid_grant needs login"
+    (let saved = ref None in
+     let storage = P.Codex_oauth_session_store.In_memory saved in
+     let config =
+       {
+         P.Codex_provider_info.authorization_url =
+           "https://example.com/oauth/authorize";
+         token_url = "https://example.com/oauth/token";
+         device_authorization_url = None;
+         client_id = "client-1";
+         scopes = [];
+         resource = None;
+         redirect_port = None;
+         credentials_store = P.Codex_provider_info.File;
+       }
+     in
+     let previous =
+       {
+         P.Codex_oauth_session_store.access_token = "old-access";
+         authorization_id = None;
+         refresh_token = Some "old-refresh";
+         expires_at = None;
+       }
+     in
+     let send _req =
+       Ok
+         {
+           P.Codex_transport.status = 400;
+           headers = [];
+           body = "{\"error\":\"invalid_grant\"}";
+         }
+     in
+     match
+       P.Codex_oauth_session_store.refresh_stored_token_with ~send ~storage
+         ~credential_id:"provider-oauth|abc" ~config (Some previous)
+     with
+     | P.Codex_oauth_session_store.Login_required_outcome -> true
+     | _ -> false);
 
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;

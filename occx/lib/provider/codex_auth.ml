@@ -63,10 +63,269 @@ let oauth_client_id () =
   | Some v when U.trim v <> "" -> v
   | _ -> client_id
 
+(* Process originator (default_client.rs ORIGINATOR): set once
+   by the entry point (exec sets "codex_exec", TUI "codex-tui");
+   the env override wins over the provided value, an invalid
+   header value falls back to the default. *)
+let process_originator : string option ref = ref None
+
+let header_value_valid value =
+  value <> ""
+  && String.for_all
+       (fun c ->
+         let code = Char.code c in
+         code = 9 || (code >= 32 && code <> 127))
+       value
+
+let get_originator_value provided =
+  let value =
+    match Sys.getenv_opt internal_originator_override_env_var with
+    | Some v -> v
+    | None -> Option.value provided ~default:default_originator
+  in
+  if header_value_valid value then value else default_originator
+
+type set_originator_error = Invalid_header_value | Already_initialized
+
+let set_default_originator value =
+  if not (header_value_valid value) then Error Invalid_header_value
+  else if !process_originator <> None then Error Already_initialized
+  else begin
+    process_originator := Some (get_originator_value (Some value));
+    Ok ()
+  end
+
 let originator () =
-  match Sys.getenv_opt internal_originator_override_env_var with
-  | Some v when U.trim v <> "" -> v
-  | _ -> default_originator
+  match !process_originator with
+  | Some value -> value
+  | None ->
+      if Sys.getenv_opt internal_originator_override_env_var <> None then begin
+        let value = get_originator_value None in
+        (match !process_originator with
+        | Some existing -> existing
+        | None ->
+            process_originator := Some value;
+            value)
+      end
+      else get_originator_value None
+
+let is_first_party_originator value =
+  value = default_originator || value = "codex-tui" || value = "codex_vscode"
+  || U.starts_with ~prefix:"Codex " value
+
+(* add_originator_header: only a valid non-default thread
+   originator overrides the default client's header. *)
+let add_originator_header headers originator_value =
+  if originator_value = originator () then headers
+  else if header_value_valid originator_value then
+    ("originator", originator_value)
+    :: List.filter (fun (name, _) -> String.lowercase_ascii name <> "originator") headers
+  else headers
+
+(* Build version reported in the User-Agent; mirrors
+   occx/lib/codex_version.ml (provider cannot depend on the
+   root library). Keep the two in sync. *)
+let build_version = "0.164.0-alpha.9"
+
+(* USER_AGENT_SUFFIX: MCP clients set this to differentiate
+   themselves; trimmed, empty ignored, parenthesized. *)
+let user_agent_suffix : string option ref = ref None
+
+let set_user_agent_suffix value = user_agent_suffix := value
+
+(* os_info equivalent for Linux: /etc/os-release NAME +
+   VERSION_ID (oracle: "Ubuntu 24.4.0" from os_info), arch from
+   uname -m via /proc/sys/kernel/arch when present. *)
+let os_info_string () =
+  let read_file path =
+    try
+      let ic = open_in path in
+      let contents =
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr ic)
+          (fun () -> really_input_string ic (in_channel_length ic))
+      in
+      Some contents
+    with _ -> None
+  in
+  let field name contents =
+    String.split_on_char '\n' contents
+    |> List.find_map (fun line ->
+           match String.split_on_char '=' line with
+           | key :: rest when key = name ->
+               let value = String.concat "=" rest |> U.trim in
+               let value =
+                 if
+                   String.length value >= 2
+                   && value.[0] = '"'
+                   && value.[String.length value - 1] = '"'
+                 then String.sub value 1 (String.length value - 2)
+                 else value
+               in
+               Some value
+           | _ -> None)
+  in
+  let os_name, os_version =
+    match read_file "/etc/os-release" with
+    | Some contents ->
+        ( Option.value (field "NAME" contents) ~default:"Linux",
+          Option.value (field "VERSION_ID" contents) ~default:"" )
+    | None -> ("Linux", "")
+  in
+  let arch =
+    match read_file "/proc/sys/kernel/arch" with
+    | Some contents when U.trim contents <> "" -> U.trim contents
+    | _ -> (
+        match Sys.getenv_opt "HOSTTYPE" with
+        | Some arch when arch <> "" -> arch
+        | _ -> "unknown")
+  in
+  (* os_info normalizes the release to a semantic version:
+     Ubuntu VERSION_ID "24.04" reports as "24.4.0". *)
+  let os_version =
+    let parts =
+      String.split_on_char '.' os_version
+      |> List.filter_map int_of_string_opt
+    in
+    match parts with
+    | [] -> os_version
+    | _ ->
+        let padded = parts @ [ 0; 0; 0 ] in
+        Printf.sprintf "%d.%d.%d" (List.nth padded 0) (List.nth padded 1)
+          (List.nth padded 2)
+  in
+  if os_version = "" then Printf.sprintf "%s; %s" os_name arch
+  else Printf.sprintf "%s %s; %s" os_name os_version arch
+
+(* terminal-detection user_agent_token, env-driven subset:
+   TERM_PROGRAM[/version], else TERM, else "unknown". *)
+let terminal_user_agent_token () =
+  match Sys.getenv_opt "TERM_PROGRAM" with
+  | Some program when program <> "" -> (
+      match Sys.getenv_opt "TERM_PROGRAM_VERSION" with
+      | Some version when version <> "" -> program ^ "/" ^ version
+      | _ -> program)
+  | _ -> (
+      match Sys.getenv_opt "TERM" with
+      | Some term when term <> "" -> term
+      | _ -> "unknown")
+
+let sanitize_user_agent candidate fallback =
+  if header_value_valid candidate then candidate
+  else
+    let sanitized =
+      String.map
+        (fun c -> if c >= ' ' && c <= '~' then c else '_')
+        candidate
+    in
+    if sanitized <> "" && header_value_valid sanitized then sanitized
+    else if header_value_valid fallback then fallback
+    else originator ()
+
+(* get_codex_user_agent: "{originator}/{version} ({os} {ver};
+   {arch}) {terminal}[ ({suffix})]". *)
+let get_codex_user_agent () =
+  let prefix =
+    Printf.sprintf "%s/%s (%s) %s" (originator ()) build_version
+      (os_info_string ()) (terminal_user_agent_token ())
+  in
+  let suffix =
+    match !user_agent_suffix with
+    | Some value ->
+        let value = U.trim value in
+        if value = "" then "" else Printf.sprintf " (%s)" value
+    | None -> ""
+  in
+  sanitize_user_agent (prefix ^ suffix) prefix
+
+(* default_headers (default_client.rs): originator +
+   User-Agent on every default-client request; the residency
+   header is added by the managed-policy layer. Without these
+   the sqrequest engine's own User-Agent (Bun) leaks onto the
+   wire. *)
+let default_headers () =
+  [ ("originator", originator ()); ("user-agent", get_codex_user_agent ()) ]
+
+(* resolve_installation_id (runtime-agent-instance): persisted
+   UUID in $CODEX_HOME/installation_id, mode 0644, regenerated
+   when the stored value is not a UUID. *)
+let installation_id_filename = "installation_id"
+
+let uuid_parseable value =
+  let hex c =
+    (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+    || (c >= 'A' && c <= 'F')
+  in
+  String.length value = 36
+  && List.for_all
+       (fun i ->
+         if i = 8 || i = 13 || i = 18 || i = 23 then value.[i] = '-'
+         else hex value.[i])
+       (List.init 36 Fun.id)
+
+let new_uuid_v4 () =
+  let bytes = Bytes.create 16 in
+  (try
+     let ic = open_in_bin "/dev/urandom" in
+     Fun.protect
+       ~finally:(fun () -> close_in_noerr ic)
+       (fun () -> really_input ic bytes 0 16)
+   with _ ->
+     Random.self_init ();
+     for i = 0 to 15 do
+       Bytes.set bytes i (Char.chr (Random.int 256))
+     done);
+  Bytes.set bytes 6
+    (Char.chr ((Char.code (Bytes.get bytes 6) land 0x0f) lor 0x40));
+  Bytes.set bytes 8
+    (Char.chr ((Char.code (Bytes.get bytes 8) land 0x3f) lor 0x80));
+  let hex = Buffer.create 32 in
+  Bytes.iter (fun c -> Buffer.add_string hex (Printf.sprintf "%02x" (Char.code c))) bytes;
+  let h = Buffer.contents hex in
+  Printf.sprintf "%s-%s-%s-%s-%s" (String.sub h 0 8) (String.sub h 8 4)
+    (String.sub h 12 4) (String.sub h 16 4) (String.sub h 20 12)
+
+let resolve_installation_id codex_home =
+  let rec mkdir_p dir =
+    if dir <> "" && dir <> "." && not (Sys.file_exists dir) then begin
+      mkdir_p (Filename.dirname dir);
+      try Unix.mkdir dir 0o755 with Unix.Unix_error _ -> ()
+    end
+  in
+  mkdir_p codex_home;
+  let path = Filename.concat codex_home installation_id_filename in
+  let read_existing () =
+    try
+      let ic = open_in path in
+      let contents =
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr ic)
+          (fun () -> really_input_string ic (in_channel_length ic))
+      in
+      let trimmed = U.trim contents in
+      if uuid_parseable trimmed then Some (String.lowercase_ascii trimmed)
+      else None
+    with _ -> None
+  in
+  match read_existing () with
+  | Some existing -> Ok existing
+  | None ->
+      let installation_id = new_uuid_v4 () in
+      (try
+         let fd =
+           Unix.openfile path [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ]
+             0o644
+         in
+         Fun.protect
+           ~finally:(fun () -> Unix.close fd)
+           (fun () ->
+             ignore
+               (Unix.write fd (Bytes.of_string installation_id) 0
+                  (String.length installation_id));
+             Unix.fsync fd);
+         (try Unix.chmod path 0o644 with Unix.Unix_error _ -> ());
+         Ok installation_id
+       with Unix.Unix_error (err, _, _) -> Error (Unix.error_message err))
 
 (* ---------- AuthMode (protocol/src/auth.rs) ---------- *)
 

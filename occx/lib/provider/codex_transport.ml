@@ -369,18 +369,24 @@ type stream_outcome =
     }
   | Stream_failed of Codex_api_error.t
 
-let http_error_of_body ~status body =
-  let parsed =
-    match Codex_json.of_string body with
-    | Ok j ->
-        Codex_api_error.parse_terminal_provider_error
-          (Codex_json.get "error" j)
-          (Some status)
-    | Error _ -> None
+(* Non-2xx Responses response -> protocol error via the
+   api_bridge ladder (terminal provider error, 503 capacity,
+   400 invalid-request, 500 high-demand, 429 usage/retry-limit,
+   else UnexpectedStatus with url/cf-ray/request-id). This is
+   the wording exec surfaces; the raw ApiError Display
+   ("api error 401: {json}") never reaches the user upstream. *)
+let http_error_of_body ?url ?(headers = []) ~status body =
+  let codex_err, _subreason =
+    Codex_api_error.map_transport_http ?url ~status ~headers ~body ()
   in
-  match parsed with
-  | Some e -> e
-  | None -> Codex_api_error.Api { status; message = String.trim body }
+  Codex_api_error.Protocol codex_err
+
+(* Stream-side failure -> protocol error: ApiError::Stream and
+   friends map through map_api_error (Stream becomes
+   "stream disconnected before completion: ..."). *)
+let protocol_error_of_api_error err =
+  let codex_err, _retry_after = Codex_api_error.map_api_error err in
+  Codex_api_error.Protocol codex_err
 
 (* One Responses streaming attempt over an injectable streaming
    transport (sqrequest in production). Events are delivered
@@ -397,14 +403,51 @@ let stream_responses_attempt
     ~base_url ~headers ~request ~on_event () =
   let url = Codex_responses.responses_url ~base_url () in
   let body = Codex_json.to_string (Codex_responses.request_to_json request) in
+  (* Default-client headers (originator/User-Agent) merge under
+     caller headers; without them the sqrequest engine's own
+     User-Agent leaks. Compatibility headers are derived from
+     client_metadata when the caller assembled it but did not
+     pass the header forms (x-codex-window-id /
+     x-codex-turn-metadata / x-codex-beta-features). *)
+  let has_header name =
+    List.exists
+      (fun (k, _) -> String.lowercase_ascii k = name)
+      headers
+  in
+  let metadata_value key =
+    match request.Codex_responses.client_metadata with
+    | Some metadata -> List.assoc_opt key metadata
+    | None -> None
+  in
+  let compat_headers =
+    let add name value acc =
+      match value with
+      | Some value when not (has_header name) -> (name, value) :: acc
+      | _ -> acc
+    in
+    []
+    |> add "x-codex-turn-metadata"
+         (metadata_value "x-codex-turn-metadata")
+    |> add "x-codex-window-id" (metadata_value "x-codex-window-id")
+    |> add "x-codex-beta-features"
+         (if metadata_value "x-codex-window-id" <> None then
+            Some Codex_responses.default_beta_features
+          else None)
+  in
+  let default_headers =
+    List.filter
+      (fun (name, _) -> not (has_header name))
+      (Codex_auth.default_headers ())
+  in
   let req =
     {
       meth = "POST";
       url;
       headers =
-        ("content-type", "application/json")
-        :: ("accept", "text/event-stream")
-        :: headers;
+        compat_headers
+        @ [ ("content-type", "application/json");
+            ("accept", "text/event-stream") ]
+        @ headers @ default_headers;
       body = Some body;
     }
   in
@@ -443,15 +486,19 @@ let stream_responses_attempt
       ~activity:(fun () -> !last_activity)
       req ~on_head on_chunk
   with
-  | Error Idle_timeout -> Stream_failed Codex_sse.idle_timeout_error
-  | Error (Transport_error msg) -> Stream_failed (Codex_api_error.Transport msg)
+  | Error Idle_timeout ->
+      Stream_failed (protocol_error_of_api_error Codex_sse.idle_timeout_error)
+  | Error (Transport_error msg) ->
+      Stream_failed (Codex_api_error.Protocol (Codex_api_error.Err_connection_failed msg))
   | Ok (status, hdrs) ->
       if status >= 200 && status < 300 then
         match !stream_error with
-        | Some e -> Stream_failed e
+        | Some e -> Stream_failed (protocol_error_of_api_error e)
         | None ->
             if !completed then Stream_ok
-            else Stream_failed Codex_sse.stream_closed_error
+            else
+              Stream_failed
+                (protocol_error_of_api_error Codex_sse.stream_closed_error)
       else
         let body = Buffer.contents error_body in
         Http_status
@@ -459,13 +506,123 @@ let stream_responses_attempt
             status;
             headers = hdrs;
             body;
-            error = http_error_of_body ~status body;
+            error = http_error_of_body ~url ~headers:hdrs ~status body;
           }
 
-(* Single attempt, no 401 recovery (callers that need recovery
-   use Codex_unauthorized_recovery.stream_responses). *)
+(* Retry schedule (model-provider-info ApiRetryConfig +
+   core/src/responses_retry.rs): the inner request layer
+   retries 5xx/transport failures up to request_max_retries
+   (default 4, base delay 200ms, retry_429=false); the outer
+   sampling layer reconnects up to stream_max_retries
+   (default 5) when the protocol error's retry policy allows
+   it, notifying "Reconnecting... {n}/{max} ({error})" before
+   each wait. A 500 therefore makes (1+4) x (1+5) = 30
+   requests, a 401 or SSE disconnect 6. [on_retry] lets the
+   caller drop partial accumulators from the failed attempt;
+   [sleep_ms] is injectable for tests. *)
+let reconnecting_message ~retry_count ~max_retries error =
+  Printf.sprintf "Reconnecting... %d/%d (%s)" retry_count max_retries
+    (Codex_api_error.to_string error)
+
+let server_retry_after_ms headers =
+  let now_epoch_ms =
+    Int64.of_float (Unix.gettimeofday () *. 1000.0)
+  in
+  match Codex_retry.retry_after_from_headers ~now_epoch_ms headers with
+  | Some retry_after ->
+      Some
+        (Int64.to_int
+           (Codex_retry.retry_after_remaining_delay_ms ~now_epoch_ms
+              retry_after))
+  | None -> None
+
+type stream_retry_options = {
+  request_max_retries : int;
+  stream_max_retries : int;
+  on_retry : string -> unit;
+  sleep_ms : int -> unit;
+}
+
+let default_stream_retry_options =
+  {
+    request_max_retries = Codex_responses.default_request_max_retries;
+    stream_max_retries = Codex_responses.default_stream_max_retries;
+    on_retry = (fun _message -> ());
+    sleep_ms = (fun ms -> Unix.sleepf (float_of_int ms /. 1000.0));
+  }
+
+let stream_responses_with_options options ~base_url ~headers ~request
+    ~on_event =
+  let request_max_retries = options.request_max_retries in
+  let stream_max_retries = options.stream_max_retries in
+  let on_retry = options.on_retry in
+  let sleep_ms = options.sleep_ms in
+  let rec inner attempt =
+    match
+      stream_responses_attempt ~base_url ~headers ~request ~on_event ()
+    with
+    | Http_status { status; headers = resp_headers; error; _ } as outcome ->
+        if
+          attempt < request_max_retries && status >= 500 && status < 600
+        then begin
+          let retry_attempt = attempt + 1 in
+          let delay_ms =
+            match server_retry_after_ms resp_headers with
+            | Some advised -> advised
+            | None ->
+                Int64.to_int
+                  (Codex_retry.backoff ~base_delay_ms:200L
+                     ~attempt:(Int64.of_int retry_attempt))
+          in
+          sleep_ms delay_ms;
+          inner retry_attempt
+        end
+        else
+          let _ = error in
+          outcome
+    | Stream_failed (Codex_api_error.Protocol
+                       (Codex_api_error.Err_connection_failed _)) as outcome ->
+        if attempt < request_max_retries then begin
+          let retry_attempt = attempt + 1 in
+          sleep_ms
+            (Int64.to_int
+               (Codex_retry.backoff ~base_delay_ms:200L
+                  ~attempt:(Int64.of_int retry_attempt)));
+          inner retry_attempt
+        end
+        else outcome
+    | outcome -> outcome
+  in
+  let rec outer retries =
+    match inner 0 with
+    | Stream_ok -> Ok ()
+    | (Http_status { error; _ } | Stream_failed error) as outcome ->
+        let codex_err =
+          match error with
+          | Codex_api_error.Protocol err -> err
+          | other -> fst (Codex_api_error.map_api_error other)
+        in
+        let retry_count = retries + 1 in
+        let advised =
+          match outcome with
+          | Http_status { headers = resp_headers; _ } ->
+              server_retry_after_ms resp_headers
+          | _ -> None
+        in
+        (match
+           Codex_api_error.retry_delay_ms codex_err ~retry_count
+             ~server_retry_after_ms:advised
+         with
+        | Some delay_ms when retries < stream_max_retries ->
+            on_retry
+              (reconnecting_message ~retry_count
+                 ~max_retries:stream_max_retries error);
+            sleep_ms delay_ms;
+            outer retry_count
+        | _ -> Error error)
+  in
+  outer 0
+
 let stream_responses ~base_url ~headers ~request ~on_event =
-  match stream_responses_attempt ~base_url ~headers ~request ~on_event () with
-  | Stream_ok -> Ok ()
-  | Http_status { error; _ } -> Error error
-  | Stream_failed e -> Error e
+  stream_responses_with_options default_stream_retry_options ~base_url
+    ~headers ~request ~on_event

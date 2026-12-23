@@ -404,9 +404,17 @@ let header_get headers name =
 
 (* parse_header_*: upstream parses the raw header value with
    no trimming, so surrounding whitespace fails the parse. *)
+(* Rust f64/i64 FromStr rejects surrounding whitespace and
+   underscores; OCaml's parsers accept leading space, so gate
+   explicitly. *)
+let header_number_raw v =
+  v <> ""
+  && (not (String.contains v '_'))
+  && String.for_all (fun c -> c <> ' ' && c <> '\t' && c <> '\n' && c <> '\r') v
+
 let parse_header_f64 headers name =
   match header_get headers name with
-  | Some v when not (String.contains v '_') -> (
+  | Some v when header_number_raw v -> (
       match float_of_string_opt v with
       | Some f when Float.is_finite f -> Some f
       | _ -> None)
@@ -414,7 +422,7 @@ let parse_header_f64 headers name =
 
 let parse_header_i64 headers name =
   match header_get headers name with
-  | Some v when not (String.contains v '_') -> Int64.of_string_opt v
+  | Some v when header_number_raw v -> Int64.of_string_opt v
   | _ -> None
 
 let parse_header_bool headers name =

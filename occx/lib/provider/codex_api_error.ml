@@ -15,6 +15,356 @@ type audio_input_error_kind =
   | Combined_too_large
   | Unknown_size_limit
 
+(* ---------- protocol/src/error.rs: CodexErrorDetails ----------
+   The bridge (codex-api/src/api_bridge.rs map_api_error) turns
+   ApiError/TransportError into these; Display wording below is
+   verbatim from the #[error(...)] attributes, because that is
+   what exec/TUI surface (e.g. "unexpected status 401
+   Unauthorized: ..., url: ..., request id: ...", "stream
+   disconnected before completion: ...", the 500 high-demand
+   line). ApiError's own Display ("api error {status}: ...",
+   "stream error: ...") is internal and never user-facing. *)
+
+(* UnexpectedResponseError: every field participates in Display. *)
+type unexpected_response = {
+  status : int;
+  body : string;
+  user_message : string option;
+  url : string option;
+  cf_ray : string option;
+  request_id : string option;
+  identity_authorization_error : string option;
+  identity_error_code : string option;
+}
+
+(* ProviderRejection: Http carries the full unexpected-response
+   record, Stream only the message. *)
+type provider_rejection =
+  | Rejection_http of unexpected_response
+  | Rejection_stream of string
+
+type codex_err =
+  | Err_context_window_exceeded
+  | Err_spend_limit_exceeded of spend_limit_scope
+  | Err_gateway_spend_limit_exceeded of string
+  | Err_quota_exceeded
+  | Err_usage_not_included
+  | Err_session_budget_exceeded
+  | Err_stream of string
+  | Err_websocket_message_too_large
+  | Err_content_filter
+  | Err_response_incomplete of { reason : string }
+  | Err_server_overloaded
+  | Err_policy_capacity_unavailable
+  | Err_flex_unavailable
+  | Err_rate_limit_exceeded of string
+  | Err_unexpected_status of unexpected_response
+  | Err_workspace_access_denied of unexpected_response
+  | Err_invalid_request of string
+  | Err_invalid_image_request
+  | Err_access_program_not_enabled of provider_rejection
+  | Err_strong_session_required of provider_rejection
+  | Err_invalid_audio_input of {
+      message : string;
+      kind : audio_input_error_kind;
+    }
+  | Err_model_not_found of { message : string; status : int option }
+  | Err_invalid_prompt of string
+  | Err_inference_hook_denied of string
+  | Err_content_policy_violation of {
+      message : string;
+      status : int option;
+    }
+  | Err_cyber_policy of string
+  | Err_bio_policy of string
+  | Err_misalignment_policy_violation of string
+  | Err_internal_server_error
+  | Err_usage_limit_reached of {
+      plan_type : string option;
+      resets_at : int64 option;
+      limit_window_minutes : int option;
+    }
+  | Err_retry_limit of { status : int; request_id : string option }
+  | Err_request_timeout
+  | Err_fatal of string
+  | Err_connection_failed of string
+
+let unexpected_response ?user_message ?url ?cf_ray ?request_id
+    ?identity_authorization_error ?identity_error_code ~status ~body () =
+  {
+    status;
+    body;
+    user_message;
+    url;
+    cf_ray;
+    request_id;
+    identity_authorization_error;
+    identity_error_code;
+  }
+
+(* extract_error_message: error.message trimmed, non-empty. *)
+let extract_error_message body =
+  match J.of_string body with
+  | Error _ -> None
+  | Ok json -> (
+      match Option.bind (J.get "error" json) (J.get_string "message") with
+      | Some message ->
+          let message = U.trim message in
+          if message = "" then None else Some message
+      | None -> None)
+
+let unexpected_response_body_max_bytes = 1000
+
+(* truncate_with_ellipsis: byte cap, back off to a char
+   boundary (UTF-8 continuation bytes are 0x80..0xBF). *)
+let truncate_with_ellipsis text max_bytes =
+  if String.length text <= max_bytes then text
+  else
+    let cut = ref max_bytes in
+    while
+      !cut > 0
+      && Char.code text.[!cut] >= 0x80
+      && Char.code text.[!cut] < 0xc0
+    do
+      decr cut
+    done;
+    String.sub text 0 !cut ^ "..."
+
+let unexpected_response_display_body (r : unexpected_response) =
+  match extract_error_message r.body with
+  | Some message -> message
+  | None ->
+      let trimmed = U.trim r.body in
+      if trimmed = "" then "Unknown error"
+      else truncate_with_ellipsis trimmed unexpected_response_body_max_bytes
+
+let unexpected_response_to_string (r : unexpected_response) =
+  let message =
+    match r.user_message with
+    | Some user_message -> user_message
+    | None ->
+        Printf.sprintf "unexpected status %s: %s"
+          (U.http_status_display r.status)
+          (unexpected_response_display_body r)
+  in
+  let append label = function
+    | Some value -> Printf.sprintf ", %s: %s" label value
+    | None -> ""
+  in
+  message ^ append "url" r.url ^ append "cf-ray" r.cf_ray
+  ^ append "request id" r.request_id
+  ^ append "auth error" r.identity_authorization_error
+  ^ append "auth error code" r.identity_error_code
+
+let provider_rejection_to_string = function
+  | Rejection_http r -> unexpected_response_to_string r
+  | Rejection_stream message -> message
+
+(* UsageLimitReachedError Display (plan branches; the
+   limit-name / reached-type / promo arms need snapshot fields
+   the bridge record does not carry yet). *)
+let format_retry_timestamp resets_at =
+  let reset = Unix.localtime (Int64.to_float resets_at) in
+  let now = Unix.localtime (Unix.gettimeofday ()) in
+  let hour12 = match reset.Unix.tm_hour mod 12 with 0 -> 12 | h -> h in
+  let am_pm = if reset.Unix.tm_hour < 12 then "AM" else "PM" in
+  let time =
+    Printf.sprintf "%d:%02d %s" hour12 reset.Unix.tm_min am_pm
+  in
+  if
+    reset.Unix.tm_year = now.Unix.tm_year
+    && reset.Unix.tm_yday = now.Unix.tm_yday
+  then time
+  else
+    let months =
+      [|
+        "Jan"; "Feb"; "Mar"; "Apr"; "May"; "Jun"; "Jul"; "Aug"; "Sep";
+        "Oct"; "Nov"; "Dec";
+      |]
+    in
+    let day = reset.Unix.tm_mday in
+    let suffix =
+      if day >= 11 && day <= 13 then "th"
+      else
+        match day mod 10 with
+        | 1 -> "st"
+        | 2 -> "nd"
+        | 3 -> "rd"
+        | _ -> "th"
+    in
+    Printf.sprintf "%s %d%s, %d %s" months.(reset.Unix.tm_mon) day suffix
+      (reset.Unix.tm_year + 1900) time
+
+let usage_limit_to_string ~plan_type ~resets_at =
+  let retry_suffix =
+    match resets_at with
+    | Some at -> Printf.sprintf " Try again at %s." (format_retry_timestamp at)
+    | None -> " Try again later."
+  in
+  let retry_suffix_after_or =
+    match resets_at with
+    | Some at ->
+        Printf.sprintf " or try again at %s." (format_retry_timestamp at)
+    | None -> " or try again later."
+  in
+  match plan_type with
+  | Some "plus" ->
+      Printf.sprintf
+        "You\u{2019}ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits%s"
+        retry_suffix_after_or
+  | Some
+      ( "team" | "self_serve_business_prolite"
+      | "self_serve_business_usage_based" | "business" | "ent26" | "hc_consumption"
+      | "law" | "finserv" | "enterprise_cbp_automation"
+      | "enterprise_cbp_usage_based" | "sci" | "sci_plus" ) ->
+      Printf.sprintf
+        "You\u{2019}ve hit your usage limit. To get more access now, send a request to your admin%s"
+        retry_suffix_after_or
+  | Some ("free" | "go") ->
+      Printf.sprintf
+        "You\u{2019}ve hit your usage limit. Upgrade to Plus to continue using Codex (https://chatgpt.com/explore/plus),%s"
+        retry_suffix_after_or
+  | Some ("pro" | "pro_lite" | "pro_max") ->
+      Printf.sprintf
+        "You\u{2019}ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits%s"
+        retry_suffix_after_or
+  | _ ->
+      Printf.sprintf "You\u{2019}ve hit your usage limit.%s" retry_suffix
+
+let codex_err_to_string = function
+  | Err_context_window_exceeded ->
+      "Codex ran out of room in the model's context window. Start a new thread or clear earlier history before retrying."
+  | Err_spend_limit_exceeded scope ->
+      Printf.sprintf "Your API %s has reached its spend limit."
+        (match scope with
+        | Api_key_scope -> "key"
+        | Project_scope -> "project"
+        | Organization_scope -> "organization")
+  | Err_gateway_spend_limit_exceeded message -> message
+  | Err_quota_exceeded -> "Quota exceeded. Check your plan and billing details."
+  | Err_usage_not_included ->
+      "To use Codex with your ChatGPT plan, upgrade to Plus: https://chatgpt.com/explore/plus."
+  | Err_session_budget_exceeded -> "budget reached"
+  | Err_stream message -> "stream disconnected before completion: " ^ message
+  | Err_websocket_message_too_large ->
+      "websocket request exceeds the peer's message size limit"
+  | Err_content_filter ->
+      "stream disconnected before completion: Incomplete response returned, reason: content_filter"
+  | Err_response_incomplete { reason } ->
+      Printf.sprintf "Incomplete response returned, reason: %s" reason
+  | Err_server_overloaded ->
+      "Selected model is at capacity. Please try a different model."
+  | Err_policy_capacity_unavailable ->
+      "Policy-restricted capacity is unavailable. Please try again later."
+  | Err_flex_unavailable -> "Flex capacity unavailable."
+  | Err_rate_limit_exceeded message -> "rate limit exceeded: " ^ message
+  | Err_unexpected_status r | Err_workspace_access_denied r ->
+      unexpected_response_to_string r
+  | Err_invalid_request message -> message
+  | Err_invalid_image_request -> "Image poisoning"
+  | Err_access_program_not_enabled rejection
+  | Err_strong_session_required rejection ->
+      provider_rejection_to_string rejection
+  | Err_invalid_audio_input { message; _ } -> message
+  | Err_model_not_found { message; _ } -> message
+  | Err_invalid_prompt message -> message
+  | Err_inference_hook_denied message -> message
+  | Err_content_policy_violation { message; _ } -> message
+  | Err_cyber_policy message -> message
+  | Err_bio_policy message -> message
+  | Err_misalignment_policy_violation message -> message
+  | Err_internal_server_error ->
+      "We\u{2019}re currently experiencing high demand, which may cause temporary errors."
+  | Err_usage_limit_reached { plan_type; resets_at; _ } ->
+      usage_limit_to_string ~plan_type ~resets_at
+  | Err_retry_limit { status; request_id } ->
+      Printf.sprintf "exceeded retry limit, last status: %s%s"
+        (U.http_status_display status)
+        (match request_id with
+        | Some id -> ", request id: " ^ id
+        | None -> "")
+  | Err_request_timeout -> "request timed out"
+  | Err_fatal message -> "Fatal error: " ^ message
+  | Err_connection_failed source -> "Connection failed: " ^ source
+
+(* CodexErr::retry_policy (protocol/src/error.rs): which
+   protocol errors the sampling loop reconnects on, and how the
+   delay is chosen. ServerDirected without server advice does
+   not retry; Backoff uses async-utils backoff (200ms doubling,
+   jitter [0.9, 1.1)) unless the server advised a deadline. *)
+type retry_policy_kind =
+  | Retry_never
+  | Retry_server_directed
+  | Retry_backoff
+  | Retry_fall_back_to_http
+
+let is_runtime_auth_denial ~status ~body ~identity_error_code =
+  if status <> 401 && status <> 403 then false
+  else
+    let is_terminal = function
+      | Some
+          ( "runtime_assertion_invalid" | "runtime_instance_paused"
+          | "runtime_instance_revoked" | "invalid_agent_instance_assertion" ) ->
+          true
+      | _ -> false
+    in
+    is_terminal identity_error_code
+    ||
+    match J.of_string body with
+    | Ok json ->
+        is_terminal
+          (Option.bind (J.get "error" json) (J.get_string "code"))
+    | Error _ -> false
+
+let retry_policy_of_codex_err = function
+  | Err_unexpected_status r
+    when is_runtime_auth_denial ~status:r.status ~body:r.body
+           ~identity_error_code:r.identity_error_code ->
+      Retry_never
+  | Err_session_budget_exceeded | Err_usage_not_included | Err_quota_exceeded
+  | Err_spend_limit_exceeded _ | Err_gateway_spend_limit_exceeded _
+  | Err_invalid_image_request | Err_invalid_request _
+  | Err_invalid_audio_input _ | Err_response_incomplete _
+  | Err_model_not_found _ | Err_invalid_prompt _
+  | Err_inference_hook_denied _ | Err_content_policy_violation _
+  | Err_flex_unavailable | Err_cyber_policy _ | Err_bio_policy _
+  | Err_workspace_access_denied _ | Err_access_program_not_enabled _
+  | Err_strong_session_required _ | Err_misalignment_policy_violation _
+  | Err_context_window_exceeded | Err_usage_limit_reached _
+  | Err_fatal _ ->
+      Retry_never
+  | Err_server_overloaded | Err_policy_capacity_unavailable
+  | Err_retry_limit _ ->
+      Retry_server_directed
+  | Err_websocket_message_too_large -> Retry_fall_back_to_http
+  | Err_stream _ | Err_content_filter | Err_rate_limit_exceeded _
+  | Err_request_timeout | Err_unexpected_status _
+  | Err_internal_server_error | Err_connection_failed _ ->
+      Retry_backoff
+
+(* async-utils backoff(attempt): 200ms * 2^(attempt-1), jitter
+   [0.9, 1.1); attempts 0 and 1 both use the initial delay. *)
+let stream_backoff_ms ~retry_count =
+  let exp =
+    if retry_count <= 1 then 1.0
+    else 2.0 ** float_of_int (min (retry_count - 1) 40)
+  in
+  let base = 200.0 *. exp in
+  int_of_float (base *. (0.9 +. Random.float 0.2))
+
+(* CodexErr::retry_delay: None means do not reconnect.
+   [server_retry_after_ms] is the remaining server-advised
+   delay when present (expired advice stays zero). *)
+let retry_delay_ms err ~retry_count ~server_retry_after_ms =
+  match retry_policy_of_codex_err err with
+  | Retry_never -> None
+  | Retry_server_directed -> server_retry_after_ms
+  | Retry_backoff | Retry_fall_back_to_http -> (
+      match server_retry_after_ms with
+      | Some _ as advised -> advised
+      | None -> Some (stream_backoff_ms ~retry_count))
+
+
 type t =
   | Transport of string
   | Api of { status : int; message : string }
@@ -55,6 +405,10 @@ type t =
      handle_unauthorized. Display is the carried message. *)
   | Refresh_token_failed of string
   | Fatal of string
+  (* Bridge result (api_bridge map_api_error): the protocol
+     error the session loop and UI actually see. to_string is
+     its Display, verbatim. *)
+  | Protocol of codex_err
 
 (* Display wording verbatim from the #[error(...)] attributes. *)
 let to_string = function
@@ -92,6 +446,7 @@ let to_string = function
   | Server_overloaded _ -> "server overloaded"
   | Refresh_token_failed msg -> msg
   | Fatal msg -> msg
+  | Protocol err -> codex_err_to_string err
 
 let strong_session_required_code = "daybreak_red_strong_session_required"
 
@@ -345,56 +700,6 @@ let parse_failed_response response =
    preserved across the mapping for Retryable/RateLimitExceeded/
    ServerOverloaded/PolicyCapacityUnavailable and HTTP
    transport errors, without making hard failures retryable. *)
-type codex_err =
-  | Err_context_window_exceeded
-  | Err_spend_limit_exceeded of spend_limit_scope
-  | Err_gateway_spend_limit_exceeded of string
-  | Err_quota_exceeded
-  | Err_usage_not_included
-  | Err_session_budget_exceeded
-  | Err_stream of string
-  | Err_websocket_message_too_large
-  | Err_content_filter
-  | Err_response_incomplete of { reason : string }
-  | Err_server_overloaded
-  | Err_policy_capacity_unavailable
-  | Err_flex_unavailable
-  | Err_rate_limit_exceeded of string
-  | Err_unexpected_status of {
-      status : int;
-      body : string;
-      user_message : string option;
-    }
-  | Err_workspace_access_denied of { status : int; body : string }
-  | Err_invalid_request of string
-  | Err_invalid_image_request
-  | Err_access_program_not_enabled of string
-  | Err_strong_session_required of string
-  | Err_invalid_audio_input of {
-      message : string;
-      kind : audio_input_error_kind;
-    }
-  | Err_model_not_found of { message : string; status : int option }
-  | Err_invalid_prompt of string
-  | Err_inference_hook_denied of string
-  | Err_content_policy_violation of {
-      message : string;
-      status : int option;
-    }
-  | Err_cyber_policy of string
-  | Err_bio_policy of string
-  | Err_misalignment_policy_violation of string
-  | Err_internal_server_error
-  | Err_usage_limit_reached of {
-      plan_type : string option;
-      resets_at : int64 option;
-      limit_window_minutes : int option;
-    }
-  | Err_retry_limit of { status : int; request_id : string option }
-  | Err_request_timeout
-  | Err_fatal of string
-  | Err_connection_failed of string
-
 type subreason =
   | Unsupported_value
   | Route_rate_limit_exceeded
@@ -441,15 +746,14 @@ let map_api_error_details = function
   | Flex_unavailable -> Err_flex_unavailable
   | Api { status; message } ->
       Err_unexpected_status
-        {
-          status;
-          body = message;
-          user_message = api_error_user_message ~status ~body:message;
-        }
+        (unexpected_response ~status ~body:message
+           ?user_message:(api_error_user_message ~status ~body:message)
+           ())
   | Invalid_request { message } -> Err_invalid_request message
   | Access_program_not_enabled { message } ->
-      Err_access_program_not_enabled message
-  | Strong_session_required { message } -> Err_strong_session_required message
+      Err_access_program_not_enabled (Rejection_stream message)
+  | Strong_session_required { message } ->
+      Err_strong_session_required (Rejection_stream message)
   | Invalid_audio_input { message; kind } ->
       Err_invalid_audio_input { message; kind }
   | Model_not_found { message; status } ->
@@ -466,6 +770,7 @@ let map_api_error_details = function
   | Transport msg -> Err_stream msg
   | Refresh_token_failed msg -> Err_fatal msg
   | Fatal msg -> Err_fatal msg
+  | Protocol err -> err
 
 let map_api_error err = (map_api_error_details err, retry_after_of err)
 
@@ -500,7 +805,14 @@ let header_value headers name =
       if String.lowercase_ascii k = name && v <> "" then Some v else None)
     headers
 
-let rec map_transport_http ~status ~headers ~body =
+(* CodexHeaderMap::preferred_request_id order, empty = absent. *)
+let preferred_request_id headers =
+  List.find_map
+    (header_value headers)
+    [ "x-request-id"; "x-oai-request-id"; "x-openai-request-id";
+      "x-ms-request-id" ]
+
+let rec map_transport_http ?url ~status ~headers ~body () =
   let parsed_body =
     match J.of_string body with Ok json -> Some json | Error _ -> None
   in
@@ -532,14 +844,15 @@ let rec map_transport_http ~status ~headers ~body =
             ( Err_rate_limit_exceeded
                 (Option.value error_message ~default:""),
               None )
-        | _ -> map_transport_http_fallback ~status ~headers ~body
-          ~parsed_body ~provider_error ~error_code ~error_message
+        | _ ->
+            map_transport_http_fallback ?url ~status ~headers ~body
+              ~parsed_body ~provider_error ~error_code ~error_message ()
       else
-        map_transport_http_fallback ~status ~headers ~body ~parsed_body
-          ~provider_error ~error_code ~error_message
+        map_transport_http_fallback ?url ~status ~headers ~body ~parsed_body
+          ~provider_error ~error_code ~error_message ()
 
-and map_transport_http_fallback ~status ~headers ~body ~parsed_body
-    ~provider_error ~error_code ~error_message =
+and map_transport_http_fallback ?url ~status ~headers ~body ~parsed_body
+    ~provider_error ~error_code ~error_message () =
   if
     (status = 400 || status = 403)
     && error_code = Some "misalignment_policy_violation"
@@ -620,7 +933,7 @@ and map_transport_http_fallback ~status ~headers ~body ~parsed_body
         else None
       in
       let request_id =
-        match header_value headers "x-request-id" with
+        match preferred_request_id headers with
         | Some _ as id -> id
         | None -> header_value headers "cf-ray"
       in
@@ -642,35 +955,35 @@ and map_transport_http_fallback ~status ~headers ~body ~parsed_body
     let code =
       match body_code with Some _ -> body_code | None -> identity_error_code
     in
+    let response =
+      unexpected_response ~status ~body ?url
+        ?user_message:(api_error_user_message ~status ~body)
+        ?cf_ray:(header_value headers "cf-ray")
+        ?request_id:(preferred_request_id headers)
+        ?identity_authorization_error:
+          (header_value headers "x-openai-authorization-error")
+        ?identity_error_code ()
+    in
     match (status, code) with
     | 403, Some ("invalid_workspace_selected" | "codex_workspace_access_denied")
       ->
-        (Err_workspace_access_denied { status; body }, None)
+        (Err_workspace_access_denied response, None)
     | 403, Some code when code = strong_session_required_code ->
         ( Err_strong_session_required
-            (Option.value error_message ~default:strong_session_guidance),
+            (Rejection_http
+               {
+                 response with
+                 user_message =
+                   Some
+                     (Option.value (extract_error_message body)
+                        ~default:strong_session_guidance);
+               }),
           None )
     | 403, Some "access_program_not_enabled" ->
-        ( Err_access_program_not_enabled
-            (Option.value error_message
-               ~default:"The requested access program is not enabled."),
-          None )
+        (Err_access_program_not_enabled (Rejection_http response), None)
     | 403, Some "request_authorization_denied" when body_code <> None ->
-        ( Err_unexpected_status
-            {
-              status;
-              body;
-              user_message = api_error_user_message ~status ~body;
-            },
-          Some Request_authorization_denied )
-    | _ ->
-        ( Err_unexpected_status
-            {
-              status;
-              body;
-              user_message = api_error_user_message ~status ~body;
-            },
-          None )
+        (Err_unexpected_status response, Some Request_authorization_denied)
+    | _ -> (Err_unexpected_status response, None)
 
 (* Non-HTTP transport arms. *)
 let map_transport_error = function

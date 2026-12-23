@@ -528,3 +528,129 @@ let callback_redirect_uri port =
 let callback_bind_error = "failed to bind provider OAuth loopback callback"
 let callback_timeout_error = "timed out waiting for provider OAuth sign-in"
 let callback_cancelled_error = "provider OAuth sign-in was cancelled"
+
+(* ---------- token endpoint effect (oauth_session.rs refresh) ---------- *)
+
+type refresh_outcome =
+  | Refreshed of stored_token
+  | Login_required_outcome
+  | Refresh_failed of string
+
+(* One refresh attempt against the gateway token endpoint
+   (form encoding, 20s endpoint preset, 8KiB error-body limit
+   via Codex_login_flow.oauth_refresh over the sqrequest send
+   seam), then persist. A 400 invalid_grant /
+   unauthorized_client / unsupported_grant_type rejection
+   means the stored grant cannot refresh: browser login is
+   required, without disabling future refresh. Other
+   rejections surface the endpoint diagnostic (secrets
+   redacted by the exchange layer); transport failure surfaces
+   the sanitized endpoint wording. Credential values never
+   appear in errors or logs. *)
+let refresh_stored_token_with ~send ~storage ~credential_id
+    ~(config : P.oauth_session_config) previous =
+  match Option.bind previous (fun token -> token.refresh_token) with
+  | None -> Login_required_outcome
+  | Some refresh_token -> (
+      let endpoint =
+        Codex_login_flow.gateway_oauth_endpoint ~url:config.token_url
+          ~client_id:config.client_id
+      in
+      let decode body =
+        match J.of_string body with
+        | Ok json -> (
+            match token_response_of_json json with
+            | Some response -> Ok response
+            | None -> Error `Invalid)
+        | Error _ -> Error `Invalid
+      in
+      match
+        Codex_login_flow.oauth_refresh ~send ~endpoint ~refresh_token
+          ~resource:config.resource ~refresh_reason:None ~decode
+      with
+      | Ok response -> (
+          match token_response_into_stored response previous with
+          | Error message -> Refresh_failed message
+          | Ok stored -> (
+              match storage_save storage credential_id stored with
+              | Ok () -> Refreshed stored
+              | Error message -> Refresh_failed message))
+      | Error
+          (Codex_login_flow.Exchange_rejected rejection)
+        when rejection.Codex_login_flow.rejection_status = 400
+             && List.mem
+                  rejection.Codex_login_flow.rejection_detail
+                    .Codex_login_flow.detail_error_code
+                  [
+                    Some "invalid_grant";
+                    Some "unauthorized_client";
+                    Some "unsupported_grant_type";
+                  ] ->
+          Login_required_outcome
+      | Error (Codex_login_flow.Exchange_rejected rejection) ->
+          let _kind, message =
+            endpoint_error_rejected ~config ~grant_type:"refresh_token"
+              ~redirect_uri:None
+              {
+                status = rejection.Codex_login_flow.rejection_status;
+                detail =
+                  Codex_login_flow.token_error_detail_display
+                    rejection.Codex_login_flow.rejection_detail;
+                request_id = rejection.Codex_login_flow.rejection_request_id;
+              }
+          in
+          Refresh_failed message
+      | Error (Codex_login_flow.Exchange_transport _msg) ->
+          Refresh_failed (endpoint_error_transport ~config)
+      | Error Codex_login_flow.Exchange_invalid_response ->
+          Refresh_failed endpoint_error_invalid_response)
+
+let refresh_stored_token ~storage ~credential_id ~config previous =
+  refresh_stored_token_with
+    ~send:Codex_transport.Sqrequest_transport.send ~storage ~credential_id
+    ~config previous
+
+(* Authorization-code exchange effect with the same endpoint
+   preset and persistence; used after the loopback callback. *)
+let exchange_code_and_store_with ~send ~storage ~credential_id
+    ~(config : P.oauth_session_config) ~code ~redirect_uri ~pkce previous =
+  let endpoint =
+    Codex_login_flow.gateway_oauth_endpoint ~url:config.token_url
+      ~client_id:config.client_id
+  in
+  let decode body =
+    match J.of_string body with
+    | Ok json -> (
+        match token_response_of_json json with
+        | Some response -> Ok response
+        | None -> Error `Invalid)
+    | Error _ -> Error `Invalid
+  in
+  match
+    Codex_login_flow.oauth_exchange_code ~send ~endpoint ~code ~redirect_uri
+      ~pkce ~resource:config.resource ~decode
+  with
+  | Ok response -> (
+      match token_response_into_stored response previous with
+      | Error message -> Refresh_failed message
+      | Ok stored -> (
+          match storage_save storage credential_id stored with
+          | Ok () -> Refreshed stored
+          | Error message -> Refresh_failed message))
+  | Error (Codex_login_flow.Exchange_rejected rejection) ->
+      let _kind, message =
+        endpoint_error_rejected ~config ~grant_type:"authorization_code"
+          ~redirect_uri:(Some redirect_uri)
+          {
+            status = rejection.Codex_login_flow.rejection_status;
+            detail =
+              Codex_login_flow.token_error_detail_display
+                rejection.Codex_login_flow.rejection_detail;
+            request_id = rejection.Codex_login_flow.rejection_request_id;
+          }
+      in
+      Refresh_failed message
+  | Error (Codex_login_flow.Exchange_transport _msg) ->
+      Refresh_failed (endpoint_error_transport ~config)
+  | Error Codex_login_flow.Exchange_invalid_response ->
+      Refresh_failed endpoint_error_invalid_response

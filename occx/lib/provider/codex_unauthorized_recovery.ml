@@ -350,9 +350,13 @@ let handle_unauthorized ~provider_recovery ~provider_attempted
    gets at most three attempts (initial, after reload, after
    refresh); a 401 with no recovery left surfaces the mapped
    API error. Non-401 outcomes pass through untouched. *)
-let stream_responses ?send_streaming_idle ?idle_timeout_ms ~base_url
+let stream_responses ?send_streaming_idle ?idle_timeout_ms
+    ?(retry_options = T.default_stream_retry_options) ~base_url
     ~headers_of_auth ~request ~on_event ~auth_recovery
     ?(provider_recovery = fun () -> Provider_not_configured) () =
+  let stream_max_retries = retry_options.T.stream_max_retries in
+  let on_retry = retry_options.T.on_retry in
+  let sleep_ms = retry_options.T.sleep_ms in
   let provider_attempted = ref false in
   let rec attempt () =
     let headers = headers_of_auth () in
@@ -372,4 +376,31 @@ let stream_responses ?send_streaming_idle ?idle_timeout_ms ~base_url
           | Ok _execution -> attempt ()
           | Error e -> Error e
   in
-  attempt ()
+  (* Outer sampling reconnect (responses_retry.rs) wraps the
+     401 recovery loop: recovery state persists across
+     reconnects, so a still-401 after reload+refresh reconnects
+     on the UnexpectedStatus backoff schedule and then
+     surfaces. *)
+  let rec outer retries =
+    match attempt () with
+    | Ok () -> Ok ()
+    | Error error ->
+        let codex_err =
+          match error with
+          | Codex_api_error.Protocol err -> err
+          | other -> fst (Codex_api_error.map_api_error other)
+        in
+        let retry_count = retries + 1 in
+        (match
+           Codex_api_error.retry_delay_ms codex_err ~retry_count
+             ~server_retry_after_ms:None
+         with
+        | Some delay_ms when retries < stream_max_retries ->
+            on_retry
+              (T.reconnecting_message ~retry_count
+                 ~max_retries:stream_max_retries error);
+            sleep_ms delay_ms;
+            outer retry_count
+        | _ -> Error error)
+  in
+  outer 0
