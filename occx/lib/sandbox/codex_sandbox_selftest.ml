@@ -1316,6 +1316,13 @@ let () =
   check "round20 platform spawn tail + scan 160-199"
     (Codex_platform_spawn_tail.round20_spawn_tail_hold
      && Codex_platform_spawn_tail.differential_round20_count = 40);
+  check "round21 shell snapshot + guardian tail"
+    (Codex_sandbox_r21_shell_snapshot.round21_snapshot_hold
+     && Codex_sandbox_r21_shell_snapshot.snapshot_golden_count = 28);
+  check "round21 proxy goldens + scan 200-239"
+    (Codex_sandbox_r21_proxy_goldens.round21_proxy_hold
+     && Codex_sandbox_r21_proxy_goldens.differential_round21_count
+        = 40);
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

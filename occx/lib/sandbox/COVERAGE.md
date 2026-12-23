@@ -2094,3 +2094,142 @@ Registration only.
        BUILD.bazel | codex_platform_spawn_tail |
 | 198 | guardian tail constants registry | guardian-context/src (round-20 files) | codex_guardian_context_tail |
 | 199 | scan registry 160-199 uniqueness | occx/lib/sandbox/codex_platform_spawn_tail.ml | codex_platform_spawn_tail |
+
+## Round 21 (2026-12-23, transcription only, 12h hard rule)
+No network/login/dialogue testing, no debugging, no platform
+real-run (seatbelt/windows/MXC P2 semantics only, OCCX-057/058),
+no differential check executed (registry extension below is
+registration only); minimum compile sanity only (`TMPDIR=~/.cache/tmp
+dune build -j 2 --build-dir ~/.cache/occx-sandbox-r21
+occx/lib/sandbox`, pass after quoted-string delimiter + match
+parenthesization fixes; selftest compile-checked, not run).
+Net +3,035 lines .ml in this directory (2 new modules 1,767 +
+1,261, selftest checks 7; dune modules +2); STUB mentions in
+sandbox .ml remain 0. Only occx/lib/sandbox/ touched; bin/main
+not edited, no git commit/push.
+
+- codex_sandbox_r21_shell_snapshot.ml (new): every
+  shell-command snapshot file no earlier sandbox module named
+  -- shell_snapshot.rs (posix ENV expansion helper verbatim,
+  SnapshotStartup), shell_snapshot_exports.rs (bash compgen/
+  declare, zsh typeset readonly-skip, sh unset-export identity
+  confirmation, NUL record framing), shell_snapshot_capture.rs
+  (capture/source scripts with upstream replacement order,
+  zsh/bash/sh templates verbatim, CapturedSnapshot::parse
+  complete-record rejection, sh declaration-environment
+  synthesis with shlex quoting, CODEX_THREAD_ID/
+  CODEX_TOOL_CALL_ID retention drop, zsh tied-array literal
+  decode + separator), shell_snapshot_render.rs (render_state,
+  policy-admitted render_script, Value Literal/Credential
+  parts, Assignment/Array/ArrayBinding rendering),
+  shell_snapshot_credentials.rs (credential-alias detection
+  incl. short-dummy broker confirmation, alias assignment
+  splice to allowed key, tied-array crossing-element reject,
+  invalid_export poisoning, readonly-alias metadata retention,
+  literal-word final gate via injected literals callback),
+  shell_snapshot_restore.rs full build_brokered_credential_
+  exports (supersedes round-18 surface; xtrace suspend/restore,
+  fail-closed exit 1, sorted copies/unsets);
+  guardian-context guardian_tool_descriptions.rs (fragment
+  kind/role/markers, capture-without-shortening) +
+  sender_user_messages.rs (Shared scope, no-evidence notice);
+  shell_snapshot_tests.rs 28 goldens registered.
+  Reuse: shell_type + startup scripts from
+  Codex_windows_shell_tail, shlex quote shape from
+  Codex_execpolicy; ococ has no snapshot equivalent.
+- codex_sandbox_r21_proxy_goldens.ml (new): network-proxy pure
+  long tail no earlier sandbox module named --
+  authorization_path.rs (segment safety, encoded-dot rule),
+  body_budget.rs (8 slots, 5s reserve, lease reuse, eventstream/
+  transfer-framing/content-length predicates, collect_body
+  limit/trailers/capacity growth), environment_policy.rs
+  (from_config projection, apply compose: review-selector union,
+  denial preservation, socket retain/insert, both-grants rule,
+  local-binding denial wins), socket_path.rs (windows absolute
+  syntax incl. verbatim/device/UNC), request_cancellation.rs
+  (first reason wins), request_disconnect.rs (publish-on-drop),
+  system_dns.rs (windows absolute lookup name, TXT refusal,
+  family filter), secret_substitution.rs (validate bounds
+  16..256/32/16MiB, compile placeholder containment, header
+  support gate, apply search-work 256MiB bound, 65536
+  occurrences, overlap/expanded-size rejects, header rewrite),
+  transaction.rs (HttpTransaction validity, capture origin/
+  framing gates, sha256 fingerprints with length-prefixed
+  header hashing, not-reviewable deny gate), tcp_upstream.rs
+  (parse nonzero port, connect decision order, self-tunnel
+  refusal, CONNECT request shape, peer/status wording);
+  test goldens registered: guardian-context 87 (20 files),
+  utils/pty 67 (18 files), uds 12, network-proxy small suites
+  18; differential scan extension entries 200-239 (40 surfaces,
+  table below; executable copy in
+  differential_surfaces_round21).
+  Reuse: Codex_domain_matcher.normalize_host,
+  Codex_sandbox_edges IP predicates/numeric_host_address,
+  Codex_linux_mounts_extra.sha256_hex; ococ has no
+  network-proxy equivalent.
+- codex_sandbox_selftest.ml: pure round-21 checks appended
+  (compile-checked only this round).
+- dune: codex_sandbox_r21_shell_snapshot +
+  codex_sandbox_r21_proxy_goldens added to codex_sandbox modules.
+
+Remaining registered wiring (not sandbox transcription):
+executing the differential registry (1-239) post-hard-rule
+(bwrap/seccomp/managed-proxy/daemon/spawn-helper/snapshot
+probes on Linux; seatbelt OCCX-057 and windows/MXC OCCX-058 on
+platform), bin/main section-1 + `codex sandbox` CLI wiring
+(integrator), shell_snapshot_literals.rs literal decoder body
++ tree-sitter grammar binding (tools track; injected callback
+seam pinned here), network-proxy credential-broker/MITM-hook/
+AWS-SigV4 executor bodies (network-proxy track, OCCX-054/067),
+golden byte-verify on platform.
+
+## Differential-loop scan registry extension (round 21)
+Entries 200-239 extend the round-17 registry (1-79), round-18
+extension (80-119), round-19 extension (120-159) and round-20
+extension (160-199). Methods and deviation rules as in the
+round-17 registry; executable copy:
+codex_sandbox_r21_proxy_goldens.differential_surfaces_round21.
+Registration only.
+
+| # | surface | upstream | occx module |
+|---|---|---|---|
+| 200 | shell snapshot capture script bash/zsh/sh | shell-command/src/shell_snapshot_capture.rs | codex_sandbox_r21_shell_snapshot |
+| 201 | shell snapshot source replay group markers | shell-command/src/shell_snapshot_capture.rs | codex_sandbox_r21_shell_snapshot |
+| 202 | posix ENV path expansion helper forms | shell-command/src/shell_snapshot.rs | codex_sandbox_r21_shell_snapshot |
+| 203 | export declaration capture bash/zsh/sh | shell-command/src/shell_snapshot_exports.rs | codex_sandbox_r21_shell_snapshot |
+| 204 | captured snapshot parse complete records | shell-command/src/shell_snapshot_capture.rs | codex_sandbox_r21_shell_snapshot |
+| 205 | sh declaration environment synthesis quoting | shell-command/src/shell_snapshot_capture.rs | codex_sandbox_r21_shell_snapshot |
+| 206 | zsh tied array decode + separator | shell-command/src/shell_snapshot_capture.rs | codex_sandbox_r21_shell_snapshot |
+| 207 | snapshot render policy admitted exports | shell-command/src/shell_snapshot_render.rs | codex_sandbox_r21_shell_snapshot |
+| 208 | credential alias splice allowed key | shell-command/src/shell_snapshot_credentials.rs | codex_sandbox_r21_shell_snapshot |
+| 209 | credential alias short dummy confirmation | shell-command/src/shell_snapshot_credentials.rs | codex_sandbox_r21_shell_snapshot |
+| 210 | tied array credential crossing element reject | shell-command/src/shell_snapshot_credentials.rs | codex_sandbox_r21_shell_snapshot |
+| 211 | brokered credential restore exports xtrace | shell-command/src/shell_snapshot_restore.rs | codex_sandbox_r21_shell_snapshot |
+| 212 | guardian tool descriptions fragment markers | guardian-context/src/guardian_tool_descriptions.rs | codex_sandbox_r21_shell_snapshot |
+| 213 | sender user messages shared section notice | guardian-context/src/sender_user_messages.rs | codex_sandbox_r21_shell_snapshot |
+| 214 | shell snapshot test suite 28 goldens | shell-command/src/shell_snapshot_tests.rs | codex_sandbox_r21_shell_snapshot |
+| 215 | authorization path unambiguous segments | network-proxy/src/authorization_path.rs | codex_sandbox_r21_proxy_goldens |
+| 216 | body budget lease slots + framing predicates | network-proxy/src/body_budget.rs | codex_sandbox_r21_proxy_goldens |
+| 217 | body collect limit trailers capacity growth | network-proxy/src/body_budget.rs | codex_sandbox_r21_proxy_goldens |
+| 218 | environment policy compose denials sockets | network-proxy/src/environment_policy.rs | codex_sandbox_r21_proxy_goldens |
+| 219 | socket path absolute windows syntax | network-proxy/src/socket_path.rs | codex_sandbox_r21_proxy_goldens |
+| 220 | request cancellation first reason wins | network-proxy/src/request_cancellation.rs | codex_sandbox_r21_proxy_goldens |
+| 221 | request disconnect publish before cleanup | network-proxy/src/request_disconnect.rs | codex_sandbox_r21_proxy_goldens |
+| 222 | system dns lookup name + txt refusal | network-proxy/src/system_dns.rs | codex_sandbox_r21_proxy_goldens |
+| 223 | secret substitution config validate bounds | network-proxy/src/secret_substitution.rs | codex_sandbox_r21_proxy_goldens |
+| 224 | secret substitution apply search work limit | network-proxy/src/secret_substitution.rs | codex_sandbox_r21_proxy_goldens |
+| 225 | http transaction fingerprint validity | network-proxy/src/transaction.rs | codex_sandbox_r21_proxy_goldens |
+| 226 | http transaction capture origin + framing | network-proxy/src/transaction.rs | codex_sandbox_r21_proxy_goldens |
+| 227 | tcp upstream connect decision order | network-proxy/src/tcp_upstream.rs | codex_sandbox_r21_proxy_goldens |
+| 228 | guardian-context test goldens registry 87 | guardian-context/src/*_tests.rs | codex_sandbox_r21_proxy_goldens |
+| 229 | pty test goldens registry 67 | utils/pty/src/*_tests.rs | codex_sandbox_r21_proxy_goldens |
+| 230 | uds test goldens registry 12 | uds/src/lib_tests.rs | codex_sandbox_r21_proxy_goldens |
+| 231 | network-proxy small test goldens 18 | network-proxy/src/*_tests.rs | codex_sandbox_r21_proxy_goldens |
+| 232 | seatbelt profile bytes precision recheck | sandboxing/src/seatbelt.rs | codex_seatbelt_windows |
+| 233 | windows overrides resolve precision recheck | sandboxing/src/windows.rs | codex_seatbelt_windows |
+| 234 | mxc prepare exit taxonomy precision recheck | mxc-sandbox/src/lib.rs | codex_platform_live_effect |
+| 235 | linux helper stage order precision recheck | linux-sandbox/src/linux_run_main.rs | codex_helper_stage_order |
+| 236 | execpolicy starlark corners precision recheck | execpolicy/src/parser.rs | codex_starlark_corners |
+| 237 | guardian transcript composition recheck | guardian-context/src/transcript.rs | codex_guardian_transcript |
+| 238 | windows service ipc validate precision recheck | windows-sandbox-service/src/ipc.rs | codex_live_backend_service |
+| 239 | scan registry 200-239 uniqueness | occx/lib/sandbox/codex_sandbox_r21_proxy_goldens.ml | codex_sandbox_r21_proxy_goldens |

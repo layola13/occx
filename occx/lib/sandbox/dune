@@ -22,7 +22,8 @@
   codex_differential_goldens codex_windows_shell_tail
   codex_crate_goldens_tail codex_embedded_assets
   codex_testfn_registry
-  codex_guardian_context_tail codex_platform_spawn_tail)
+  codex_guardian_context_tail codex_platform_spawn_tail
+  codex_sandbox_r21_shell_snapshot codex_sandbox_r21_proxy_goldens)
  (libraries unix)
  (foreign_stubs
   (language c)
