@@ -770,8 +770,102 @@ remote_control_client, diagnostics/telemetry, stderr_log worker,
 windows backend), remote-control transport runtime, in-process
 embedder body, and the round-8 tail above.
 
+## Semantic round 10 (codex_exec_body.ml, 2,450 lines)
+
+Live execution-body wiring semantics transcribed as ordered
+side-effect plans / decisions / state machines, no server run, no
+network/login/dialogue: Stdio_handshake (transport stdio/mod:
+signal-before-open registration, buffer-1 stdin/stdout forwarding
+threads, FsReadFileBytes streaming bypass vs complete-frame lines,
+serialize-failure -32603 replacement vs silent drop, enqueue
+overload -32001 only for requests while responses wait, initialize
+client-name sniff once, EOF/SIGTERM 45s Once watchdog exit 1;
+initialize_processor execution order: Already before commit,
+header validation, user-verification host gate + extension
+injection, mobile opt-out exact names, session commit race,
+human-approval/verification enablement, gateway-login OnceLock
+stickiness, originator outcomes never failing initialize,
+analytics/residency/user-agent suffix ordering, response shape);
+Turn_round (bespoke_event_handling all EventMsg arms:
+finishes_latest_turn late-terminal preservation, turn
+started/complete/aborted ordering + summary shape, guardian
+command synthesis/strict-review/completion statuses, realtime
+payload drops + synthetic items + transcript roles, approval arms
+incl. invalid-cwd denial, network-approval guard storage,
+elicitation schema-failure Cancel, deprecated dropped arms,
+delta/token/error/stream-error arms, item start duplicate
+suppression + dynamic-tool dispatch, item-completed side effects,
+private/raw response clearing, goal global vs settings change
+gate, observe-before-omit-media; response mappers: finish_prompt
+turn-transition submits nothing except elicitation Cancel,
+user-input empty-answer fallbacks, elicitation Decline/Cancel +
+cancellation-reason meta keys verbatim, permissions empty/turn
+fallback + strict-session rejection + invalid-path withdraw,
+file-change/exec decision maps + failure wordings, pending
+interrupt extraction); Mcp_connect (rmcp_client: reconnect
+backoff/gates, startup measurement timing attribution, server
+name pattern, bearer-token three error wordings + executor-only
+gate, ManagedClientStartup order + timeout scope + cancelled/
+failed stdio shutdown, HTTP warning reason classification
+once-gated, AsyncManagedClient catalog advertisement + warning
+gate + predecessor wait + shutdown lease matrix + listed-catalog
+fallback, start_server_task order + cache opt-out/sandbox
+capabilities + first-page meta + deadline-biased tools/list,
+initialize params capability placement/filtering, discovery
+tags/metrics, make_rmcp_client validation order + desktop URL
+rewrite + redirect modes, tool preparation + untrusted meta
+strip + plugin provenance 1024-byte note builder); Feedback_exec
+(feedback_processor collection order: upload disabled gate vs
+save absolute-path gate, 3-permit try-acquire held through share
+publication, cot_removed/share/root-session/turn-metadata tag
+rules, subtree+attached+guardian+index+board+sqlite/legacy log
+collection, rollout/guardian/cache/explicit dedupe order,
+doctor tag merge, prepare-error fatal only for save, operation
+error wording; feedback lib ring buffer trailing-bytes rule,
+logger filter table, snapshot thread-id fallback, undecodable
+rollout fallback gate, tag cap); Handler_bodies (turn_processor:
+input limit 1<<20 + too-large data, load_thread errors, remote
+image URL rule + inspected variants, turn/start validation order
++ toolOutput shape + submission mapping, environment override
+kinds, settings override order + writableRoots containment +
+disallowed profile, collaboration normalization, settings-update
+no-op, inject-items agent-mail gate, steer NotSubmitted mapping
++ recency writer, interrupt decision matrix + terminal-id
+resolution, review target trimming, realtime defaults; verbatim
+error-wording table across request_processors); Backpressure
+(outgoing_message: request-context process/cancellation-scope
+classification, connection-close order, thread-scoped analytics,
+send-request eligibility snapshot/register/recheck order,
+callback deliver/keep/remove matrix, response analytics skips,
+cancel drain + pending sort RequestId Ord, replay turn/receipt/
+reserve/recheck order, process-reply write wait, checked
+response reserve-first, optional-notification leave-one-slot,
+progress optional path; transport routing: OnceLock policy
+publication + broadcasts-open gate, select audience/experimental/
+opt-out, reserved slots search=1 progress=2 capacity<=slots drop,
+slow-connection disconnect vs stdio await, unknown-connection
+drop, routing-time experimental strip, emittedAtMs clamp).
+Reuse: Codex_json/Codex_rpc (ococ json/mcp framing ancestry),
+Codex_transport constants; execution bodies are new writes
+(ococ has no app-server bespoke fan-out, rmcp startup, or
+feedback collection).
+
+Uncopied long tail after round 10: live execution behind these
+plans (actual threads/sockets/processes, core Op submission,
+rmcp transport dial, feedback upload POST, doctor/guardian
+collection backends), thread_processor start/resume/fork/list
+inner bodies beyond the wording table, connection_manager
+startup orchestration above rmcp_client, and the round-9 tail
+above.
+
+
 ## Verification
 
+Semantic round 10 per user direction (12h hard rule to
+2026-12-24 07:36 CST): transcription only, no network/login/
+dialogue testing, no debugging, server not run; minimal build
+sanity only (`dune build -j 2 occx/lib/appserver` passes, no
+warnings; selftest not run).
 Semantic round 9 per user direction (12h hard rule to
 2026-12-24 07:36 CST): transcription only, no network/login/
 dialogue testing, no debugging, server not run; minimal build
