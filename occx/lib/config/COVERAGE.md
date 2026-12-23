@@ -807,3 +807,92 @@ Self-checks: +9 in codex_config_test.ml (127 checks, 0 failures).
 Build sanity only: dune build -j 2 (separate --build-dir)
 codex_config.cma + codex_config_test.exe OK. No network testing,
 no login/dialogue testing, per hard instruction.
+
+## Round 9 T1: live wiring / JWT / proxy / serde_json / pins / schema keywords
+
+New module `codex_config_live.ml` (registered last in dune),
+closing the round-8 remaining long tail on the config side.
+Per-module checklist also lives in-code as `live_coverage`.
+
+- [x] JWT claim parsing (login/src/token_data.rs, 250 lines):
+  base64 URL_SAFE_NO_PAD decoder with base64-crate DecodeError
+  wording (invalid byte/length/last-symbol/padding, trailing-bit
+  strictness), decode_jwt_payload envelope incl. the unchecked
+  fourth segment quirk, parse_chatgpt_jwt_claims (email/profile
+  fallback, auth-namespace absent = all-None, user_id fallback),
+  parse_jwt_expiration (chrono range collapse to None),
+  parse_chatgpt_account_user_id guard order, IdTokenInfoError
+  Display, serialize/deserialize id_token, PlanType raw-value
+  table (protocol/src/auth.rs), and with_bearer_token outcome
+  over the real parser (config-server skip, data-error bail
+  "Invalid ChatGPT access token claims", opaque otherwise).
+- [x] Auth header application + request construction order
+  (backend-client/src/client.rs config slice): headers_with
+  six-step order over injected resolve/apply/validate (account
+  and fedramp inserts after auth application, validate error
+  always Other), exec_request vs exec_request_detailed error
+  classification (validate_destination first, identity_error_code
+  capture, bail string vs UnexpectedStatus), exec_bootstrap_get
+  retry sequence (5s bound, retryable shapes, header rebuild),
+  per-endpoint bootstrap/cache-control asymmetry.
+- [x] Proxy routing (http-client/src/outbound_proxy.rs, 965
+  lines): OutboundProxyPolicy/route/factory semantics,
+  resolve order system -> env -> direct, per-scheme env fallback
+  chains (https never reads HTTP_PROXY; wss reads both),
+  proxy_env_value case/empty rules, RequestOrigin parse,
+  NO_PROXY matching incl. wildcard/port/suffix, PAC proxy-list
+  token parsing, system-proxy cache TTLs (60s/5s), 256-entry
+  eviction, sha256 cache-key shape (digest injected),
+  BuildRouteAwareHttpClientError wording, route/failure class
+  Display strings. Platform PAC/WinHTTP resolver stays injected;
+  Linux unavailable decision transcribed.
+- [x] serde_json malformed-payload wording (1.0.157 pin):
+  ErrorCode message table, category classification
+  (io/syntax/data/eof), "at line L column C" position semantics
+  (byte columns), serde derive data-error templates (missing /
+  unknown / duplicate field, unknown variant, invalid
+  type/value with Unexpected spellings), and a structural
+  scanner mirroring read.rs decisions (trailing comma/characters,
+  expected colon/comma-or-end/ident/value, key must be a string,
+  escapes, surrogate pairs, control characters, recursion
+  limit 128).
+- [x] UCD/IDNA version pins + differential registration:
+  Cargo.lock pins (url 2.5.9, idna 1.1.0, idna_adapter 1.2.1,
+  icu 2.2.0, unicode-normalization 0.1.25) vs transcribed
+  Unicode 15.1.0 tables; upstream ICU Unicode version recorded
+  as unverified (not in Cargo.lock, not guessed); diff-entry
+  registry shape (kind taxonomy, golden line round-trip,
+  normalize/dedup later-wins, pin gate) labelled occx-side
+  bookkeeping, no fabricated upstream counts.
+- [x] Config JSON Schema constraint keywords: inventory counted
+  from core/config.schema.json (232 definitions; type 1422,
+  $ref 512, allOf 337, additionalProperties 189, enum 117,
+  format 100, minimum 85, oneOf 37, anyOf 25, not 2,
+  exclusiveMinimum 2, pattern 1, ...; absent: const,
+  exclusiveMaximum, minItems, uniqueItems, multipleOf, if/then),
+  draft-07 semantics + schemars 0.8.22 source per keyword, and a
+  validator-lite for the emitted subset (annotations never fail).
+
+Reuse: JSON value/parser from Codex_config_cloud (ococ
+lib/json.ml shape), backend client/RequestError/URL builders
+from Codex_config_cloud_backend, trim from Codex_config_longtail,
+schema JSON type from Codex_config_schema. New code where ococ
+has no counterpart: JWT claims (ococ auth is the opencode OAuth
+surface, rewritten per lion criterion), system/PAC/env proxy
+routing, serde_json error taxonomy/scanner, diff registry,
+schema validator-lite.
+
+Remaining long tail: real HTTP transport + platform PAC/WinHTTP
+resolvers behind injected facts (http/provider tracks);
+serde_json scanner byte-exactness vs the crate (number-out-of-
+range and invalid-UTF8 offsets) for the differential pass;
+upstream ICU Unicode version + post-15.1 differential goldens
+after the no-network window; full JSON Schema validation
+(pattern regex, format assertions) beyond the emitted subset.
+
+Self-checks: +8 in codex_config_test.ml (compile-checked only,
+per instruction). Build sanity only: dune build -j 2
+codex_config.cma + codex_config_test.exe OK (build-dir under
+~/.cache; /tmp tmpfs was full with other tracks' build dirs).
+No network testing, no login/dialogue testing, per hard
+instruction.

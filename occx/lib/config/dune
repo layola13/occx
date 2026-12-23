@@ -25,7 +25,8 @@
   codex_config_schema
   codex_config_longtail
   codex_config_bundle
-  codex_config_cloud_backend)
+  codex_config_cloud_backend
+  codex_config_live)
  (libraries unix str))
 
 (test

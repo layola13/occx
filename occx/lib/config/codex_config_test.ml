@@ -21,6 +21,7 @@ module Thread = Codex_config.Codex_config_thread
 module LT = Codex_config.Codex_config_longtail
 module Bundle = Codex_config.Codex_config_bundle
 module CB = Codex_config.Codex_config_cloud_backend
+module Live = Codex_config.Codex_config_live
 
 let failures = ref 0
 let checks = ref 0
@@ -1138,5 +1139,123 @@ code_mode = { enabled = true }
             content_type = "application/json"; body = "{}";
             identity_error_code = None })
      = "GET https://x failed: 401 Unauthorized; content-type=application/json; body={}");
+
+  (* ---- round 9: live wiring / JWT / proxy / serde_json ---- *)
+  check "jwt claims fedramp + plan + user fallback"
+    (let jwt =
+       "hdr.eyJlbWFpbCI6ImFAYi5jIiwiaHR0cHM6Ly9hcGkub3BlbmFpLmNvbS9hdXRoIjp7ImNoYXRncHRfcGxhbl90eXBlIjoicGx1cyIsImNoYXRncHRfYWNjb3VudF9pc19mZWRyYW1wIjp0cnVlLCJ1c2VyX2lkIjoidTEiLCJjaGF0Z3B0X2FjY291bnRfaWQiOiJhY2N0MSIsImNoYXRncHRfYWNjb3VudF91c2VyX2lkIjoiYXUxIn0sImV4cCI6MTg5MzQ1NjAwMH0.sig"
+     in
+     match Live.parse_chatgpt_jwt_claims jwt with
+     | Ok info ->
+         info.Live.email = Some "a@b.c"
+         && info.Live.chatgpt_account_is_fedramp
+         && info.Live.chatgpt_user_id = Some "u1"
+         && info.Live.chatgpt_plan_type
+            = Some (Live.Plan_known Live.Plan_plus)
+         && Live.parse_jwt_expiration jwt = Ok (Some 1893456000L)
+         && Live.parse_chatgpt_account_user_id jwt ~account_id:"acct1"
+            = Ok (Some "au1")
+         && Live.parse_chatgpt_account_user_id jwt ~account_id:" acct1"
+            = Ok None
+     | Error _ -> false);
+  check "jwt envelope quirks"
+    (Live.parse_chatgpt_jwt_claims "only.two"
+     = Error Live.Id_invalid_format
+     && Live.with_bearer_token_outcome ~is_config_server:false
+          ~token_present:true "opaque-token"
+        = Live.Bearer_opaque
+     && Live.with_bearer_token_outcome ~is_config_server:false
+          ~token_present:true
+          "h.eyJodHRwczovL2FwaS5vcGVuYWkuY29tL2F1dGgiOnsiY2hhdGdwdF9hY2NvdW50X2lzX2ZlZHJhbXAiOiJ5ZXMifX0.s"
+        = Live.Bearer_invalid_claims
+     && Live.base64_url_no_pad_decode "AB"
+        = Error (Live.B64_invalid_last_symbol (1, Char.code 'B')));
+  check "proxy env fallback chains"
+    (let env = function
+       | "ALL_PROXY" -> Some "http://all:8080"
+       | "HTTP_PROXY" -> Some "http://http:8080"
+       | _ -> None
+     in
+     Live.resolve_proxy_route ~env ~policy:Live.Reqwest_default
+       ~resolve_system:Live.resolve_platform_system_proxy_linux
+       "https://example.com"
+     = Live.Transport_default
+     && Live.resolve_proxy_route ~env
+          ~policy:Live.Respect_system_proxy
+          ~resolve_system:Live.resolve_platform_system_proxy_linux
+          "https://example.com"
+        = Live.Proxy { url = "http://all:8080"; no_proxy = None }
+     && Live.resolve_proxy_route ~env
+          ~policy:Live.Respect_system_proxy
+          ~resolve_system:Live.resolve_platform_system_proxy_linux
+          "wss://example.com"
+        = Live.Proxy { url = "http://http:8080"; no_proxy = None });
+  check "no_proxy + pac list matching"
+    (match Live.request_origin_parse "https://api.example.com:8443/x" with
+     | Some origin ->
+         Live.no_proxy_matches_origin ".example.com, other.test" origin
+         && Live.no_proxy_matches_origin "api.example.com:8443" origin
+         && not (Live.no_proxy_matches_origin "api.example.com:443" origin)
+         && Live.parse_proxy_list "PROXY p1:8080; DIRECT"
+              ~target_scheme:"https"
+            = Live.Parsed_proxy "http://p1:8080"
+         && Live.parse_proxy_list "SOCKS5 p:1080" ~target_scheme:"https"
+            = Live.Parsed_unsupported_scheme
+     | None -> false);
+  check "headers_with order account wins over auth"
+    (let client =
+       CB.backend_client_with_chatgpt_account_id
+         (CB.backend_client_new "https://chatgpt.com") "acct-real"
+     in
+     match
+       Live.headers client
+         ~resolve_auth:(fun _ -> Ok ())
+         ~apply_auth:(fun () h ->
+           Ok (Live.header_insert h "chatgpt-account-id" "acct-auth"))
+         ~validate_headers:(fun () _ -> Ok ())
+     with
+     | Ok h ->
+         Live.header_get h "chatgpt-account-id" = Some "acct-real"
+         && Live.header_get h "user-agent" = Some "codex-cli"
+     | Error _ -> false);
+  check "serde_json scan wording + position"
+    (Live.serde_json_scan_error_display "{\"a\":1,}"
+     = Some "trailing comma at line 1 column 8"
+     && Live.serde_json_scan_error_display "[1 2]"
+        = Some "expected `,` or `]` at line 1 column 4"
+     && Live.serde_json_scan_error_display "{\"a\" 1}"
+        = Some "expected `:` at line 1 column 6"
+     && Live.serde_json_scan_error_display "tru"
+        = Some "expected ident at line 1 column 1"
+     && Live.serde_json_error_message
+          (Live.Sj_missing_field "contents")
+        = "missing field `contents`");
+  check "ucd diff registry roundtrip + gate"
+    (let entry =
+       { Live.code_point = 0x11b00; kind = Live.Diff_newly_assigned;
+         occx_value = "unassigned"; upstream_value = "valid";
+         first_seen_unicode = "unverified";
+         disposition = `Undecided }
+     in
+     Live.ucd_diff_entry_of_line (Live.ucd_diff_entry_to_line entry)
+     = Some entry
+     && Live.ucd_pin_gate [ entry ] = Live.Gate_blocked_undecided 1
+     && Live.occx_table_unicode_version = "15.1.0");
+  check "schema keyword validator-lite"
+    (Live.schema_validate
+       ~resolve_ref:(fun _ -> None)
+       (S.Obj
+          [ ("type", S.Str "object");
+            ("properties",
+             S.Obj [ ("enabled", S.Obj [ ("type", S.Str "boolean") ]) ]);
+            ("additionalProperties", S.Bool false);
+            ("required", S.Arr [ S.Str "enabled" ]) ])
+       (S.Obj [ ("enabled", S.Bool true) ])
+     && not
+          (Live.schema_validate ~resolve_ref:(fun _ -> None)
+             (S.Obj [ ("additionalProperties", S.Bool false);
+                      ("properties", S.Obj []) ])
+             (S.Obj [ ("nope", S.Bool true) ]))
+     && List.length Live.schema_keyword_inventory = 23);
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1
