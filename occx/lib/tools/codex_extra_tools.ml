@@ -12,11 +12,6 @@
 module Json = Codex_json
 module Spec = Codex_tool_spec
 
-let stub tool upstream =
-  Error
-    (Printf.sprintf
-       "STUB: %s execution not wired yet (upstream %s)" tool upstream)
-
 (* ---- update_plan (plan_spec.rs, plan.rs) ---- *)
 
 let create_update_plan_tool () =
@@ -472,6 +467,7 @@ type request_user_input_question = {
   question : string;
   options : request_user_input_option list option;
   is_other : bool;
+  is_secret : bool;
 }
 
 type request_user_input_args = {
@@ -494,11 +490,13 @@ let normalize_request_user_input_args args =
           List.map (fun q -> { q with is_other = true }) args.questions;
       }
 
-(* Execution needs the TUI/app-server request channel
-   (handlers/request_user_input.rs); argument shaping above is
-   the transcribed surface. *)
-let run_request_user_input _args =
-  stub "request_user_input" "core/src/tools/handlers/request_user_input.rs"
+(* Execution (the TUI/app-server request channel, pending
+   registry, async variants) lives in
+   codex_request_user_input.ml, transcribed from
+   handlers/request_user_input{,_async}.rs,
+   handlers/send_message_to_user_async.rs,
+   protocol/src/request_user_input.rs and
+   core/src/session/{prompts,retained_context}.rs. *)
 
 (* ---- hosted web_search (hosted_spec.rs) ---- *)
 

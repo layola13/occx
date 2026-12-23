@@ -7,11 +7,14 @@
    Language::English embedder, coalesced loadable results).
    ococ reuse: none applicable — ococ has no deferred-tool BM25
    index (tool_namespace.ml is opencode namespace routing); the
-   ranking core is new-written. Deviation: the bm25 crate stems
-   and drops English stop words; this module tokenizes, drops a
-   stop-word set and applies a light suffix stem, so exact score
-   parity with the crate is not claimed (ranking order on
-   tool-metadata text is the contract exercised by the selftest). *)
+   ranking core is new-written. The embedder pipeline is
+   transcribed: English stop-word removal, Porter stemming,
+   BM25 (k1=1.2, b=0.75) over fit-to-corpus document
+   frequencies, query terms deduplicated as in the crate's
+   sparse embedding. Remaining deviation: the crate embeds
+   documents and query into weighted sparse vectors and scores
+   by dot product, so exact score values (not ranking inputs)
+   may differ in tie situations. *)
 
 module Json = Codex_json
 module Spec = Codex_tool_spec
@@ -182,31 +185,209 @@ let entry_to_loadable_spec entry =
 
 (* ---- BM25 index (handlers/tool_search.rs ToolSearchIndex) ---- *)
 
+(* English stop words (the bm25 crate's Language::English
+   embedder drops the standard NLTK English list before
+   stemming). *)
 let stop_words =
   [
-    "a"; "an"; "the"; "and"; "or"; "of"; "to"; "in"; "for"; "on"; "with";
-    "is"; "are"; "be"; "this"; "that"; "it"; "as"; "at"; "by"; "from";
-    "you"; "your"; "use"; "using"; "when"; "if"; "not"; "no"; "do"; "does";
+    "i"; "me"; "my"; "myself"; "we"; "our"; "ours"; "ourselves"; "you";
+    "you're"; "you've"; "you'll"; "you'd"; "your"; "yours"; "yourself";
+    "yourselves"; "he"; "him"; "his"; "himself"; "she"; "her"; "hers";
+    "herself"; "it"; "it's"; "its"; "itself"; "they"; "them"; "their";
+    "theirs"; "themselves"; "what"; "which"; "who"; "whom"; "this"; "that";
+    "that'll"; "these"; "those"; "am"; "is"; "are"; "was"; "were"; "be";
+    "been"; "being"; "have"; "has"; "had"; "having"; "do"; "does"; "did";
+    "doing"; "a"; "an"; "the"; "and"; "but"; "if"; "or"; "because"; "as";
+    "until"; "while"; "of"; "at"; "by"; "for"; "with"; "about"; "against";
+    "between"; "into"; "through"; "during"; "before"; "after"; "above";
+    "below"; "to"; "from"; "up"; "down"; "in"; "out"; "on"; "off"; "over";
+    "under"; "again"; "further"; "then"; "once"; "here"; "there"; "when";
+    "where"; "why"; "how"; "all"; "any"; "both"; "each"; "few"; "more";
+    "most"; "other"; "some"; "such"; "no"; "nor"; "not"; "only"; "own";
+    "same"; "so"; "than"; "too"; "very"; "s"; "t"; "can"; "will"; "just";
+    "don"; "don't"; "should"; "should've"; "now"; "d"; "ll"; "m"; "o"; "re";
+    "ve"; "y"; "ain"; "aren"; "aren't"; "couldn"; "couldn't"; "didn";
+    "didn't"; "doesn"; "doesn't"; "hadn"; "hadn't"; "hasn"; "hasn't";
+    "haven"; "haven't"; "isn"; "isn't"; "ma"; "mightn"; "mightn't"; "mustn";
+    "mustn't"; "needn"; "needn't"; "shan"; "shan't"; "shouldn"; "shouldn't";
+    "wasn"; "wasn't"; "weren"; "weren't"; "won"; "won't"; "wouldn"; "wouldn't";
   ]
 
+(* Porter stemmer (the English stemmer the bm25 crate applies
+   via rust-stemmers): steps 1a-5b with the standard measure
+   m = [C](VC)^m[V] and conditions *v*, *d, *o. *)
 let stem word =
   let n = String.length word in
-  let strip suffix =
-    let m = String.length suffix in
-    if n > m + 2 && String.sub word (n - m) m = suffix then
-      Some (String.sub word 0 (n - m))
-    else None
-  in
-  match strip "ing" with
-  | Some w -> w
-  | None -> (
-      match strip "ed" with
-      | Some w -> w
-      | None -> (
-          match strip "es" with
-          | Some w -> w
-          | None -> (
-              match strip "s" with Some w -> w | None -> word)))
+  if n <= 2 then word
+  else begin
+    let b = Bytes.of_string word in
+    let k = ref (n - 1) in
+    let j = ref 0 in
+    let rec cons i =
+      match Bytes.get b i with
+      | 'a' | 'e' | 'i' | 'o' | 'u' -> false
+      | 'y' -> if i = 0 then true else not (cons (i - 1))
+      | _ -> true
+    in
+    let m () =
+      let rec go i count =
+        if i > !j then count
+        else if cons i then go (i + 1) count
+        else begin
+          let rec skip_v i = if i <= !j && not (cons i) then skip_v (i + 1) else i in
+          let i = skip_v i in
+          if i > !j then count
+          else begin
+            let rec skip_c i = if i <= !j && cons i then skip_c (i + 1) else i in
+            go (skip_c i) (count + 1)
+          end
+        end
+      in
+      go 0 0
+    in
+    let vowel_in_stem () =
+      let rec go i = i <= !j && ((not (cons i)) || go (i + 1)) in
+      go 0
+    in
+    let doublec () = !k >= 1 && Bytes.get b !k = Bytes.get b (!k - 1) && cons !k in
+    let cvc i =
+      i >= 2 && cons (i - 2) && not (cons (i - 1)) && cons i
+      && (match Bytes.get b i with 'w' | 'x' | 'y' -> false | _ -> true)
+    in
+    let ends suffix =
+      let len = String.length suffix in
+      if len > !k + 1 then false
+      else if String.sub (Bytes.to_string b) (!k - len + 1) len <> suffix then false
+      else begin
+        j := !k - len;
+        true
+      end
+    in
+    let setto suffix =
+      let len = String.length suffix in
+      Bytes.blit_string suffix 0 b (!j + 1) len;
+      k := !j + len
+    in
+    let r suffix = if m () > 0 then setto suffix in
+    (* step 1a *)
+    if Bytes.get b !k = 's' then begin
+      if ends "sses" then k := !k - 2
+      else if ends "ies" then setto "i"
+      else if Bytes.get b (!k - 1) <> 's' then k := !k - 1
+    end;
+    (* step 1b *)
+    let step1b_flag = ref false in
+    if ends "eed" then begin
+      if m () > 0 then k := !k - 1
+    end
+    else if (ends "ed" || ends "ing") && vowel_in_stem () then begin
+      k := !j;
+      step1b_flag := true
+    end;
+    if !step1b_flag then begin
+      if ends "at" then setto "ate"
+      else if ends "bl" then setto "ble"
+      else if ends "iz" then setto "ize"
+      else if doublec () then begin
+        k := !k - 1;
+        match Bytes.get b !k with 'l' | 's' | 'z' -> k := !k + 1 | _ -> ()
+      end
+      else if m () = 1 && cvc !k then begin
+        k := !k + 1;
+        Bytes.set b !k 'e'
+      end
+    end;
+    (* step 1c *)
+    if ends "y" && vowel_in_stem () then Bytes.set b !k 'i';
+    (* step 2 *)
+    (match Bytes.get b (!k - 1) with
+     | 'a' ->
+         if ends "ational" then r "ate"
+         else if ends "tional" then r "tion"
+     | 'c' ->
+         if ends "enci" then r "ence"
+         else if ends "anci" then r "ance"
+     | 'e' -> if ends "izer" then r "ize"
+     | 'l' ->
+         if ends "bli" then r "ble"
+         else if ends "alli" then r "al"
+         else if ends "entli" then r "ent"
+         else if ends "eli" then r "e"
+         else if ends "ousli" then r "ous"
+     | 'o' ->
+         if ends "ization" then r "ize"
+         else if ends "ation" then r "ate"
+         else if ends "ator" then r "ate"
+     | 's' ->
+         if ends "alism" then r "al"
+         else if ends "iveness" then r "ive"
+         else if ends "fulness" then r "ful"
+         else if ends "ousness" then r "ous"
+     | 't' ->
+         if ends "aliti" then r "al"
+         else if ends "iviti" then r "ive"
+         else if ends "biliti" then r "ble"
+     | 'g' -> if ends "logi" then r "log"
+     | _ -> ());
+    (* step 3 *)
+    (match Bytes.get b !k with
+     | 'e' ->
+         if ends "icate" then r "ic"
+         else if ends "ative" then r ""
+         else if ends "alize" then r "al"
+     | 'i' -> if ends "iciti" then r "ic"
+     | 'l' ->
+         if ends "ical" then r "ic"
+         else if ends "ful" then r ""
+     | 's' -> if ends "ness" then r ""
+     | _ -> ());
+    (* step 4 *)
+    let step4_matched = ref false in
+    let ends4 suffix =
+      if ends suffix then begin
+        step4_matched := true;
+        true
+      end
+      else false
+    in
+    (match Bytes.get b (!k - 1) with
+     | 'a' -> if ends4 "al" then ()
+     | 'c' ->
+         if ends4 "ance" then ()
+         else if ends4 "ence" then ()
+     | 'e' -> if ends4 "er" then ()
+     | 'l' -> if ends4 "ic" then ()
+     | 'n' ->
+         if ends4 "able" then ()
+         else if ends4 "ible" then ()
+         else if ends4 "ant" then ()
+         else if ends4 "ement" then ()
+         else if ends4 "ment" then ()
+         else if ends4 "ent" then ()
+     | 'o' ->
+         if ends4 "ion" && !j >= 0
+            && (Bytes.get b !j = 's' || Bytes.get b !j = 't')
+         then ()
+         else if ends4 "ou" then ()
+     | 's' -> if ends4 "ism" then ()
+     | 't' ->
+         if ends4 "ate" then ()
+         else if ends4 "iti" then ()
+     | 'u' -> if ends4 "ous" then ()
+     | 'v' -> if ends4 "ive" then ()
+     | 'z' -> if ends4 "ize" then ()
+     | _ -> ());
+    if !step4_matched && m () > 1 then k := !j;
+    (* step 5a *)
+    j := !k;
+    if Bytes.get b !k = 'e' then begin
+      let a = m () in
+      if a > 1 || (a = 1 && not (cvc (!k - 1))) then k := !k - 1
+    end;
+    (* step 5b *)
+    if Bytes.get b !k = 'l' && doublec () && m () > 1 then k := !k - 1;
+    String.sub (Bytes.to_string b) 0 (!k + 1)
+  end
 
 let tokenize text =
   let buf = Buffer.create 16 in
@@ -302,7 +483,12 @@ let score index query_tokens doc_id =
 (* Ranked matching entries, best first; ties keep corpus order
    (the bm25 crate's matches() is score-descending). *)
 let search_entries index query =
-  let query_tokens = tokenize query in
+  (* sparse query embedding: duplicate terms collapse *)
+  let query_tokens =
+    List.fold_left
+      (fun acc tok -> if List.mem tok acc then acc else acc @ [ tok ])
+      [] (tokenize query)
+  in
   if query_tokens = [] || Array.length index.entries = 0 then []
   else
     let scored =
@@ -318,22 +504,32 @@ let search_entries index query =
 
 type tool_search_args = { query : string; limit : int option }
 
+(* SearchToolCallParams { query: String, limit: Option<usize> }:
+   limit null/absent is None; negative, fractional or non-number
+   limits are parse errors, as are non-string queries. Unknown
+   fields are ignored (no deny_unknown_fields upstream). *)
 let parse_tool_search_args arguments =
   match Json.of_string arguments with
   | Error err ->
       Error (Printf.sprintf "failed to parse function arguments: %s" err)
-  | Ok json -> (
-      match Json.member "query" json with
-      | Some (Json.String query) ->
-          Ok
-            {
-              query;
-              limit =
-                (match Json.member "limit" json with
-                 | Some v -> Json.to_int_opt v
-                 | None -> None);
-            }
-      | _ -> Error "failed to parse function arguments: missing field `query`")
+  | Ok (Json.Object fields) -> (
+      match List.assoc_opt "query" fields with
+      | Some (Json.String query) -> (
+          match List.assoc_opt "limit" fields with
+          | None | Some Json.Null -> Ok { query; limit = None }
+          | Some (Json.Int limit) when limit >= 0 ->
+              Ok { query; limit = Some limit }
+          | Some _ ->
+              Error
+                "failed to parse function arguments: invalid value for \
+                 `limit`, expected a non-negative integer")
+      | Some _ ->
+          Error
+            "failed to parse function arguments: invalid type for `query`, \
+             expected a string"
+      | None -> Error "failed to parse function arguments: missing field `query`")
+  | Ok _ ->
+      Error "failed to parse function arguments: invalid type for tool search arguments"
 
 (* Handler validation + selection (handlers/tool_search.rs
    handle_call/search): empty query and zero limit are
@@ -399,10 +595,42 @@ let handler_search ?select handler query limit =
    into the description for namespace tools. *)
 type code_mode_search_result = { name : string; description : string }
 
+(* code_mode_name_for_tool_name (tools/src/code_mode.rs):
+   default namespace is bare; a namespace already ending in
+   "_" (or a name starting with one) concatenates directly,
+   otherwise "__" joins them. *)
 let code_mode_name_of_tool_name (tool_name : Spec.tool_name) =
-  match tool_name.Spec.namespace with
-  | Some namespace -> namespace ^ "__" ^ tool_name.Spec.name
-  | None -> tool_name.Spec.name
+  if Spec.is_default_namespace tool_name then tool_name.Spec.name
+  else
+    match tool_name.Spec.namespace with
+    | Some namespace
+      when (String.length namespace > 0
+            && namespace.[String.length namespace - 1] = '_')
+           || (String.length tool_name.Spec.name > 0
+               && tool_name.Spec.name.[0] = '_') ->
+        namespace ^ tool_name.Spec.name
+    | Some namespace -> namespace ^ "__" ^ tool_name.Spec.name
+    | None -> tool_name.Spec.name
+
+(* normalize_code_mode_identifier
+   (code-mode-protocol/src/description.rs): JS identifier
+   shape, invalid chars become "_", empty becomes "_". *)
+let normalize_code_mode_identifier tool_key =
+  let identifier =
+    String.mapi
+      (fun index ch ->
+        let valid =
+          if index = 0 then
+            ch = '_' || ch = '$' || (ch >= 'a' && ch <= 'z')
+            || (ch >= 'A' && ch <= 'Z')
+          else
+            ch = '_' || ch = '$' || (ch >= 'a' && ch <= 'z')
+            || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')
+        in
+        if valid then ch else '_')
+      tool_key
+  in
+  if identifier = "" then "_" else identifier
 
 let handler_search_code_mode handler query limit =
   let results = ref [] in
@@ -447,8 +675,9 @@ let handler_search_code_mode handler query limit =
                      results :=
                        {
                          name =
-                           code_mode_name_of_tool_name
-                             (Spec.namespaced namespace.Spec.name name);
+                           normalize_code_mode_identifier
+                             (code_mode_name_of_tool_name
+                                (Spec.namespaced namespace.Spec.name name));
                          description;
                        }
                        :: !results)

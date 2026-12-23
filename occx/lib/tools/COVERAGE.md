@@ -1,15 +1,38 @@
-# T5 tools coverage (vertical-depth pass + STUB/long-tail round, 2026-12-23)
+# T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
+
+Precision/channel round (2026-12-23, transcription only):
+STUB markers in `*.ml` 1 -> 0. New module
+codex_request_user_input.ml (protocol wire types incl.
+isSecret, pending registry with bind-once reply handles /
+abandonment / acceptance ordering / verified answers,
+blocking handler order, async + send-message handlers with
+specs and AgentMessage item emission). Registry dispatch
+semantics transcribed (tool policy + intersect, trusted
+collision keep-original/error_or_panic, prepend, reserved
+external names, default-namespace normalization, Hidden
+parallel gate, dispatch_any outcome mapping around
+pre/post-hook, native-review and start-denial injection
+points, hook-input selector preservation, tool_search
+handler cache + nested code-mode result + model-only
+selection). Exec/write_stdin state machine (random/
+deterministic process-id reservation, generation-checked
+terminal handles, interaction lock, prune-at-insert skipping
+locked entries, one-shot lifetime with timeout termination,
+50ms post-exit cap, strict serde-typed argument parsing,
+handler error wording). Tool search precision (Porter
+stemmer, NLTK English stop words, query-term dedup, strict
+SearchToolCallParams, code-mode naming). Library 14,944
+lines .ml, `dune build -j 2 occx/lib/tools/codex_tools.cma`
+OK. No tests run/written this round (hard rule).
 
 Long-tail round (2026-12-23, transcription only): STUB marker
-lines in `*.ml` 18 -> 1 (the request_user_input TUI/app-server
-channel). New modules codex_namespace_prefixes.ml,
-codex_tool_surface_ext.ml, codex_unified_exec_ext.ml,
-codex_handler_ext.ml; codex_json_schema.ml rewritten to the
-full sanitize/prune/compaction pipeline; exec-server surface
-grown to rpc.rs + protocol/capabilities/network-policy/
-environment-config types. Library 12,292 lines .ml
-(was 8,600), `dune build -j 2 occx/lib/tools/codex_tools.cma`
-OK. No tests run/written this round (hard rule).
+lines in `*.ml` 18 -> 1. New modules
+codex_namespace_prefixes.ml, codex_tool_surface_ext.ml,
+codex_unified_exec_ext.ml, codex_handler_ext.ml;
+codex_json_schema.ml rewritten to the full
+sanitize/prune/compaction pipeline; exec-server surface grown
+to rpc.rs + protocol/capabilities/network-policy/
+environment-config types. Library was 12,292 lines .ml.
 
 Upstream baseline: `~/workspace/codex` HEAD 52baeae. Scope counted:
 non-test `.rs` under `core/src/tools/`, `tools/src/`,
@@ -100,7 +123,8 @@ codex_tool_search.ml, codex_code_mode_tools.ml:
 
 ## core/src/tools (non-handler)
 
-- registry.rs — done (collision, exposure tiers, dispatch).
+- registry.rs — done (policy, collision, exposure tiers,
+  dispatch_any outcome mapping, hook-input rewrite).
 - router.rs — surface (model-visible/deferred views done;
   spec_plan integration other).
 - spec_plan.rs — other/surface (tool planning; ordering subset
@@ -165,20 +189,24 @@ output.rs CapturedStream render — done.
 
 ## Remaining STUBs / other-line wiring
 
-One STUB marker line remains in the .ml sources:
-request_user_input execution (TUI/app-server request channel).
+No STUB marker lines remain in the .ml sources.
 
 Registered long tail, by owner:
-1. BM25 stemming parity with the `bm25` crate (ranking approx).
+1. BM25 exact score values: the `bm25` crate embeds documents
+   and query as weighted sparse vectors scored by dot
+   product; stop words, Porter stemming, IDF inputs and
+   query dedup are transcribed, tie-level score parity is not
+   claimed.
 2. apply_patch sandbox FS + follow_symlinks=false (T6/exec-server);
    image decode/resize pixels (utils/image, history line) —
    decision logic and dimensions transcribed.
 3. Session-wired execution: request_permissions approval,
-   request_user_input channel, MCP call/resource execution,
-   multi-agent handlers, goals persistence (OCCX-032),
-   code-mode JS runtime + delegate/tool_definitions,
-   exec-server RPC server/client (OCCX-040), parallel-call
-   scheduling, spec_plan full planning, events/
-   executed_tool_calls/tool_dispatch_trace/runtimes
-   (session orchestration), approvals/network_approval/
-   sandboxing/orchestrator (T6).
+   request_user_input host transport (TUI/app-server emit +
+   answer submission; channel logic done here), MCP
+   call/resource execution, multi-agent handlers, goals
+   persistence (OCCX-032), code-mode JS runtime +
+   delegate/tool_definitions, exec-server RPC server/client
+   (OCCX-040), parallel-call scheduling, spec_plan full
+   planning, events/executed_tool_calls/tool_dispatch_trace/
+   runtimes (session orchestration), approvals/
+   network_approval/sandboxing/orchestrator (T6).

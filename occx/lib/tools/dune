@@ -17,7 +17,8 @@
   codex_namespace_prefixes
   codex_tool_surface_ext
   codex_unified_exec_ext
-  codex_handler_ext)
+  codex_handler_ext
+  codex_request_user_input)
  (libraries unix)
  (foreign_stubs
   (language c)

@@ -19,10 +19,43 @@ type tool_name = { namespace : string option; name : string }
 let plain name = { namespace = None; name }
 let namespaced namespace name = { namespace = Some namespace; name }
 
+(* with_default_namespace: a missing or empty namespace becomes
+   the default function namespace; any other namespace is kept
+   verbatim (namespaces carry their own separator upstream,
+   e.g. "mcp__server__"). *)
+let with_default_namespace tn =
+  match tn.namespace with
+  | None | Some "" -> { tn with namespace = Some default_function_namespace }
+  | Some _ -> tn
+
+let is_default_namespace tn =
+  match tn.namespace with
+  | None | Some "" -> true
+  | Some ns -> ns = default_function_namespace
+
+(* Display (protocol/src/tool_name.rs): default-namespace tools
+   print bare; other namespaces concatenate with no added
+   separator. *)
 let tool_name_to_string tn =
   match tn.namespace with
+  | Some _ when is_default_namespace tn -> tn.name
+  | Some ns -> ns ^ tn.name
   | None -> tn.name
-  | Some ns -> ns ^ "." ^ tn.name
+
+(* flat_tool_name (core/src/tools/mod.rs): same rendering as
+   Display, used for hook names and code-mode identifiers. *)
+let flat_tool_name = tool_name_to_string
+
+(* Ord (protocol/src/tool_name.rs): compare (namespace, Some
+   name) against (name, None) for plain tools, so a plain tool
+   sorts by its bare name among namespaces. *)
+let compare_tool_name a b =
+  let key tn =
+    match tn.namespace with
+    | Some ns -> (ns, Some tn.name)
+    | None -> (tn.name, None)
+  in
+  compare (key a) (key b)
 
 (* ---- JsonSchema (tools/src/json_schema/types.rs) ---- *)
 
