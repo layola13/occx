@@ -13,19 +13,17 @@
    Baseline: openai/codex HEAD 52baeae. Decision 8-5: probe external
    bwrap first.
 
-   STUB(codex-rs/linux-sandbox/src/bwrap.rs): the full mount planner
-   (fd-pinned sources via --bind-fd/--ro-bind-fd, unreadable glob
-   expansion/masking, restricted-read tmpfs root with scoped
-   --ro-bind, daemon/credential/helper mounts, synthetic mount
-   registry, WSLg masking) is not transcribed in this pass. What is
-   transcribed is the SandboxPolicy-level plan upstream produces for
-   full-read policies (danger-full-access / external-sandbox /
-   read-only / workspace-write): --ro-bind / /, --dev /dev, sorted
-   --bind writable roots, --ro-bind protected subpaths, --proc /proc,
-   spliced after --die-with-parent, then the namespace/capability
-   tail. Missing protected subpaths (e.g. a not-yet-created .codex)
-   are masked upstream with synthetic empty mounts; here they are
-   skipped when absent on disk (STUB, same file). *)
+   Second pass: missing protected subpaths get synthetic empty
+   masks (mask_empty: EmptyFile, or Tmpfs 0o555 + RemountReadOnly
+   for metadata directories), ReadOnlyBytes/FileMask/EmptyFile
+   render through real memfd//dev/null backing fds, unreadable
+   globs expand + mask, and restricted-read plans (tmpfs root +
+   scoped --ro-bind read roots) are transcribed. Remaining STUBs
+   (bwrap.rs): fd-pinned sources with verify_pin TOCTOU checks,
+   daemon/credential/helper mounts, synthetic mount registry
+   cleanup across concurrent launches, WSLg duplicate-root
+   rejection -- see COVERAGE.md. ococ reuse: platform.ml [which]
+   shape for probing; no ococ mount planner exists to reuse. *)
 
 open Codex_sandbox_policy
 
@@ -71,7 +69,18 @@ let op_mode = function
 (* mounts.rs::render_argv, path-source subset. Fd sources render as
    --bind-fd/--ro-bind-fd when [fd_binds], else /proc/self/fd/<fd>
    plus a --verify-fd-mount marker collected for the launcher. *)
-let render_mounts ~fd_binds mounts =
+external memfd_overlay : string -> int = "caml_codex_memfd_overlay"
+external move_fd_above_stdio : int -> int = "caml_codex_move_fd_above_stdio"
+external clear_cloexec : int -> unit = "caml_codex_clear_cloexec"
+external fd_is_open : int -> bool = "caml_codex_fd_is_open"
+
+(* Backing fds opened at render time must stay open until bwrap
+   consumes them (mounts.rs preserved_files). [render_mounts]
+   keeps them in this registry; [render_mounts_preserved] returns
+   them to the launcher instead. *)
+let preserved_fds : Unix.file_descr list ref = ref []
+
+let render_mounts_preserved ~fd_binds mounts =
   let args = ref [] in
   let verify = ref [] in
   let push xs = args := !args @ xs in
@@ -106,14 +115,19 @@ let render_mounts ~fd_binds mounts =
                     end)
            | Shared_memory -> push [ "--bind-try"; "/dev/shm" ]
            | Read_only_bytes _ | Data _ | File_mask | Empty_file ->
-               (* STUB(mounts.rs): memfd//dev/null backing file is
-                  opened at render time upstream; the fd number is
-                  only known then. Render the flag shape with the
-                  Data fd when present, else -1 placeholder. *)
-               let n =
-                 match op with Data (fd, _) -> Obj.magic fd | _ -> -1
+               (* mounts.rs: backing file opened at render time --
+                  memfd "codex-overlay" for ReadOnlyBytes, the Data
+                  fd itself, /dev/null for FileMask/EmptyFile. *)
+               let fd =
+                 match op with
+                 | Data (fd, _) -> fd
+                 | Read_only_bytes bytes ->
+                     Obj.magic (move_fd_above_stdio (memfd_overlay bytes))
+                 | _ ->
+                     Unix.openfile "/dev/null" [ Unix.O_RDONLY ] 0
                in
-               push [ "--ro-bind-data"; string_of_int n ]
+               preserved_fds := fd :: !preserved_fds;
+               push [ "--ro-bind-data"; string_of_int (Obj.magic fd) ]
            | Tmpfs _ -> push [ "--tmpfs" ]
            | Dir _ -> push [ "--dir" ]
            | Remount_read_only -> push [ "--remount-ro" ]
@@ -126,7 +140,12 @@ let render_mounts ~fd_binds mounts =
     mounts;
   match !error with
   | Some e -> Error e
-  | None -> Ok (!args, !verify)
+  | None -> Ok (!args, !verify, List.rev !preserved_fds)
+
+let render_mounts ~fd_binds mounts =
+  match render_mounts_preserved ~fd_binds mounts with
+  | Ok (args, verify, _preserved) -> Ok (args, verify)
+  | Error e -> Error e
 
 (* ---- bwrap.rs: options / network mode ---- *)
 
@@ -187,11 +206,24 @@ let filesystem_mounts policy ~cwd options =
           !mounts @ [ at Dev "/dev"; at Shared_memory "/dev/shm" ];
       List.iter
         (fun sub ->
-          (* STUB(bwrap.rs append_read_only_subpath_args): missing
-             subpaths get synthetic empty-file/dir masks upstream;
-             skipped here when absent. *)
+          (* bwrap.rs append_read_only_subpath_args + mask_empty:
+             existing subpath is ro-bound; a missing one (e.g.
+             not-yet-created .codex) is masked with a synthetic
+             empty mount so it cannot be created writable --
+             Tmpfs 0o555 + remount-ro for protected metadata
+             directory names, EmptyFile otherwise. *)
           if path_exists sub then
-            mounts := !mounts @ [ at (Read (Path sub)) sub ])
+            mounts := !mounts @ [ at (Read (Path sub)) sub ]
+          else
+            let base =
+              match String.rindex_opt sub '/' with
+              | Some i -> String.sub sub (i + 1) (String.length sub - i - 1)
+              | None -> sub
+            in
+            if is_protected_metadata_name base then
+              mounts :=
+                !mounts @ [ at (Tmpfs (Some 0o555)) sub; at Remount_read_only sub ]
+            else mounts := !mounts @ [ at Empty_file sub ])
         wr.read_only_subpaths)
     writable;
   if options.mask_wsl_interop then
@@ -431,3 +463,231 @@ let bundled_bwrap_digest_mismatch_message ~path ~expected_hex ~actual_hex =
     "bundled bubblewrap digest mismatch for %s: expected sha256:%s, got \
      sha256:%s"
     path expected_hex actual_hex
+
+(* ---- unreadable globs (bwrap.rs expand_unreadable_globs) ---- *)
+
+(* Glob match with *, ?, [class], and ** crossing directories.
+   Upstream uses the ignore crate's Override matcher; semantics
+   transcribed: * and ? do not cross '/', ** does. *)
+let glob_match pattern path =
+  let lp = String.length pattern and ls = String.length path in
+  let memo = Hashtbl.create 64 in
+  let rec go pi si =
+    match Hashtbl.find_opt memo (pi, si) with
+    | Some r -> r
+    | None ->
+        let r =
+          if pi >= lp then si >= ls
+          else
+            match pattern.[pi] with
+            | '*' ->
+                if pi + 1 < lp && pattern.[pi + 1] = '*' then
+                  (* ** : any chars incl '/'; **/ also matches empty *)
+                  let rest = pi + 2 in
+                  let rest =
+                    if rest < lp && pattern.[rest] = '/' then rest + 1
+                    else rest
+                  in
+                  go rest si
+                  || (si < ls && go pi (si + 1))
+                else
+                  go (pi + 1) si
+                  || (si < ls && path.[si] <> '/' && go pi (si + 1))
+            | '?' -> si < ls && path.[si] <> '/' && go (pi + 1) (si + 1)
+            | '[' -> (
+                let neg, start =
+                  if pi + 1 < lp && (pattern.[pi + 1] = '!' || pattern.[pi + 1] = '^')
+                  then (true, pi + 2)
+                  else (false, pi + 1)
+                in
+                let rec scan j =
+                  if j >= lp then None
+                  else if pattern.[j] = ']' && j > start then Some j
+                  else scan (j + 1)
+                in
+                match scan start with
+                | None -> si < ls && path.[si] = '[' && go (pi + 1) (si + 1)
+                | Some close ->
+                    if si >= ls || path.[si] = '/' then false
+                    else
+                      let c = path.[si] in
+                      let rec mem j =
+                        if j >= close then false
+                        else if
+                          j + 2 < close && pattern.[j + 1] = '-'
+                        then
+                          (pattern.[j] <= c && c <= pattern.[j + 2])
+                          || mem (j + 3)
+                        else pattern.[j] = c || mem (j + 1)
+                      in
+                      (mem start <> neg) && go (close + 1) (si + 1))
+            | c -> si < ls && path.[si] = c && go (pi + 1) (si + 1)
+        in
+        Hashtbl.replace memo (pi, si) r;
+        r
+  in
+  go 0 0
+
+(* split_glob_pattern: static prefix before first metacharacter is
+   the search root; root-level scans are rejected verbatim. *)
+let split_glob_pattern pattern ~cwd =
+  let absolute =
+    if is_absolute pattern then pattern else join cwd pattern
+  in
+  let n = String.length absolute in
+  let rec first_glob i =
+    if i >= n then None
+    else
+      match absolute.[i] with
+      | '*' | '?' | '[' | ']' -> Some i
+      | _ -> first_glob (i + 1)
+  in
+  match first_glob 0 with
+  | None -> None
+  | Some idx ->
+      let static_prefix = String.sub absolute 0 idx in
+      if static_prefix = "" || static_prefix = "/" then None
+      else
+        let search_root_end =
+          if static_prefix.[String.length static_prefix - 1] = '/' then
+            String.length static_prefix - 1
+          else
+            match String.rindex_opt static_prefix '/' with
+            | Some i -> i
+            | None -> 0
+        in
+        let search_root =
+          if search_root_end = 0 then "/"
+          else String.sub absolute 0 search_root_end
+        in
+        let glob =
+          String.sub absolute (search_root_end + 1)
+            (n - search_root_end - 1)
+        in
+        if glob = "" then None else Some (search_root, glob, absolute)
+
+(* expand_unreadable_globs: walk each search root (max_depth cap),
+   collect logical matches plus canonical symlink targets, sorted,
+   capped at MAX_UNREADABLE_GLOB_MATCHES with upstream wording. *)
+let expand_unreadable_globs ~patterns ~cwd ~max_depth =
+  if patterns = [] || max_depth = Some 0 then Ok []
+  else
+    let by_root = ref [] in
+    let error = ref None in
+    List.iter
+      (fun pattern ->
+        if !error = None then
+          match split_glob_pattern pattern ~cwd with
+          | None ->
+              error :=
+                Some
+                  (Printf.sprintf
+                     "unreadable glob `%s` cannot be safely expanded; use a \
+                      pattern with a non-root directory prefix"
+                     pattern)
+          | Some (root, _glob, absolute) -> (
+              match (try Some (Unix.stat root) with _ -> None) with
+              | Some st when st.Unix.st_kind = Unix.S_DIR ->
+                  by_root := (root, absolute) :: !by_root
+              | Some _ -> ()
+              | None -> ()))
+      patterns;
+    match !error with
+    | Some e -> Error e
+    | None ->
+        let found = ref [] in
+        let add p = if not (List.mem p !found) then found := p :: !found in
+        List.iter
+          (fun (root, absolute_pattern) ->
+            let rec walk depth dir =
+              let entries =
+                try Array.to_list (Sys.readdir dir) with _ -> []
+              in
+              List.iter
+                (fun name ->
+                  let path = join dir name in
+                  if glob_match absolute_pattern path then begin
+                    add path;
+                    (try
+                       let canon = Unix.realpath path in
+                       if canon <> path then add canon
+                     with _ -> ())
+                  end;
+                  let depth_ok =
+                    match max_depth with
+                    | None -> true
+                    | Some d -> depth < d
+                  in
+                  if depth_ok && is_dir path then walk (depth + 1) path)
+                entries
+            in
+            walk 1 root)
+          !by_root;
+        let sorted = List.sort String.compare !found in
+        if List.length sorted > max_unreadable_glob_matches then
+          Error
+            (Printf.sprintf
+               "unreadable glob expansion matched more than %d paths"
+               max_unreadable_glob_matches)
+        else Ok sorted
+
+(* mask_denial / append_existing_unreadable_path_args: an existing
+   unreadable path is hidden by an empty file mask (file) or a
+   read-only tmpfs (directory); a missing one by a synthetic mask. *)
+let unreadable_mask_mounts paths =
+  List.concat_map
+    (fun path ->
+      if is_dir path then
+        [ at (Tmpfs (Some 0o555)) path; at Remount_read_only path ]
+      else [ at File_mask path ])
+    paths
+
+(* ---- restricted-read planner (bwrap.rs create_filesystem_args,
+   restricted branch): tmpfs root, scoped --ro-bind read roots
+   (platform defaults for :minimal), --dev, writable binds with
+   protected-subpath carveouts, unreadable masks, --proc last. ---- *)
+let restricted_filesystem_mounts ~read_roots ~writable_roots
+    ~unreadable_paths options =
+  let mounts = ref [ at (Tmpfs None) "/"; at Dev "/dev" ] in
+  List.iter
+    (fun root ->
+      if path_exists root then
+        mounts := !mounts @ [ at (Read (Path root)) root ])
+    read_roots;
+  let writable =
+    List.sort (fun a b -> String.compare a.root b.root) writable_roots
+  in
+  List.iter
+    (fun wr ->
+      mounts := !mounts @ [ at (Write (Path wr.root)) wr.root ];
+      List.iter
+        (fun sub ->
+          if path_exists sub then
+            mounts := !mounts @ [ at (Read (Path sub)) sub ]
+          else
+            let base =
+              match String.rindex_opt sub '/' with
+              | Some i -> String.sub sub (i + 1) (String.length sub - i - 1)
+              | None -> sub
+            in
+            if is_protected_metadata_name base then
+              mounts :=
+                !mounts
+                @ [ at (Tmpfs (Some 0o555)) sub; at Remount_read_only sub ]
+            else mounts := !mounts @ [ at Empty_file sub ])
+        wr.read_only_subpaths)
+    writable;
+  mounts := !mounts @ unreadable_mask_mounts unreadable_paths;
+  if options.mask_wsl_interop then
+    mounts := !mounts @ [ at (Tmpfs None) wsl_interop_dir ];
+  if options.mask_wslg_distro then
+    mounts := !mounts @ [ at (Tmpfs None) wslg_distro_root ];
+  if options.mount_proc then mounts := !mounts @ [ at Proc "/proc" ];
+  !mounts
+
+(* linux_run_main.rs is_proc_mount_failure / preflight: restrictive
+   containers deny --proc /proc; the launcher retries mount_proc=false. *)
+let is_proc_mount_failure stderr =
+  contains stderr "Can't mount proc"
+  || contains stderr "mounting proc"
+  || (contains stderr "/proc" && contains stderr "Operation not permitted")

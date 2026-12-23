@@ -51,6 +51,8 @@ let () =
            "--dev"; "/dev";
            "--bind"; ws; ws;
            "--ro-bind"; ws ^ "/.git"; ws ^ "/.git";
+           "--perms"; "555"; "--tmpfs"; ws ^ "/.codex";
+           "--remount-ro"; ws ^ "/.codex";
            "--proc"; "/proc";
            "--unshare-user"; "--unshare-ipc"; "--unshare-pid";
            "--unshare-net";
@@ -128,8 +130,40 @@ let () =
                     op = Codex_seccomp.Ne;
                     value = 1L } ] ])
        filter.rules);
-  check "seccomp apply is stub error"
-    (match Codex_seccomp.apply filter with Error _ -> true | Ok () -> false);
+  check "seccomp BPF compiles"
+    (String.length (Codex_seccomp.compile_bpf filter) mod 8 = 0
+     && String.length (Codex_seccomp.compile_bpf filter) > 64);
+  (* real install in a forked child: AF_INET socket + connect +
+     ptrace denied EPERM, AF_UNIX allowed, no_new_privs set *)
+  (match Unix.fork () with
+   | 0 ->
+       let code =
+         try
+           Codex_seccomp.apply_mode Codex_seccomp.Restricted;
+           if Codex_seccomp.get_no_new_privs () <> 1 then 10
+           else
+             let inet_denied =
+               try
+                 let s = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+                 Unix.close s;
+                 false
+               with Unix.Unix_error (Unix.EPERM, _, _) -> true
+             in
+             let unix_ok =
+               try
+                 let s = Unix.socket Unix.PF_UNIX Unix.SOCK_STREAM 0 in
+                 Unix.close s;
+                 true
+               with _ -> false
+             in
+             if inet_denied && unix_ok then 0 else 11
+         with _ -> 12
+       in
+       exit code
+   | pid ->
+       let _, status = Unix.waitpid [] pid in
+       check "seccomp real install: inet denied, unix ok, nnp=1"
+         (status = Unix.WEXITED 0));
   (* --- OCCX-018: execpolicy parse + match --- *)
   let rules_text =
     "# comment\n\
@@ -260,6 +294,155 @@ let () =
      = "untrusted"
      && Codex_approval.ask_for_approval_of_string "on-failure"
         = Some Codex_approval.On_request);
+
+  (* --- second pass: glob expansion + masks --- *)
+  let secret = Filename.concat ws "secret.txt" in
+  let oc = open_out secret in output_string oc "x"; close_out oc;
+  (match
+     Codex_bwrap.expand_unreadable_globs
+       ~patterns:[ ws ^ "/*.txt" ] ~cwd:ws ~max_depth:None
+   with
+   | Ok paths -> check "glob expands *.txt" (List.mem secret paths)
+   | Error e -> check ("glob: " ^ e) false);
+  check "glob root scan rejected"
+    (match
+       Codex_bwrap.expand_unreadable_globs ~patterns:[ "/*.txt" ] ~cwd:ws
+         ~max_depth:None
+     with Error _ -> true | Ok _ -> false);
+  check "glob_match ** crosses dirs, * does not"
+    (Codex_bwrap.glob_match "/a/**/b" "/a/x/y/b"
+     && not (Codex_bwrap.glob_match "/a/*/b" "/a/x/y/b")
+     && Codex_bwrap.glob_match "/a/*/b" "/a/x/b");
+  (* --- manager / violation / helper parse --- *)
+  check "manager select_initial linux"
+    (Codex_sandbox_manager.select_initial policy
+       Codex_sandbox_manager.Auto
+       ~windows_sandbox_type:Codex_sandbox_manager.None_type
+       ~has_managed_network_requirements:false
+     = Codex_sandbox_manager.Linux_seccomp);
+  check "danger does not require sandbox"
+    (not
+       (Codex_sandbox_manager.should_sandbox
+          Codex_sandbox_policy.Danger_full_access
+          Codex_sandbox_manager.Auto
+          ~has_managed_network_requirements:false));
+  let denial =
+    Codex_sandbox_manager.sandbox_denial_detect
+      Codex_sandbox_manager.Linux_seccomp
+      { exit_code = 1; stdout = "";
+        stderr = "touch: /etc/x: Read-only file system";
+        aggregated_output = "" }
+  in
+  check "violation detects read-only fs + path"
+    (match denial with
+     | Some d ->
+         d.Codex_sandbox_manager.reason = "read_only_file_system"
+         && Codex_sandbox_manager.sandbox_denial_denied_path d
+            = Some "/etc/x"
+     | None -> false);
+  check "violation sigsys"
+    (match
+       Codex_sandbox_manager.sandbox_denial_detect
+         Codex_sandbox_manager.Linux_seccomp
+         { exit_code = 128 + 31; stdout = ""; stderr = "";
+           aggregated_output = "" }
+     with
+     | Some d -> d.reason = "sigsys"
+     | None -> false);
+  (match
+     Codex_linux_sandbox.parse_linux_sandbox_command
+       [ "--sandbox-policy-cwd"; ws; "--command-cwd"; ws;
+         "--permission-profile"; "{}"; "--no-proc"; "--"; "/bin/true" ]
+   with
+   | Ok cmd ->
+       check "helper argv parse"
+         (cmd.no_proc && cmd.command = [ "/bin/true" ]
+          && Codex_linux_sandbox.validate_command cmd = Ok ())
+   | Error e -> check ("helper parse: " ^ e) false);
+  (* --- execpolicy check json + migration --- *)
+  let check_json =
+    Codex_execpolicy_extra.format_matches_json [] ~pretty:false
+  in
+  check "check json empty" (check_json = "{\"matchedRules\":[]}");
+  let mig_home = Filename.concat ws "mig-home" in
+  Unix.mkdir mig_home 0o755;
+  let mig_rules = Filename.concat ws "mig.rules" in
+  let oc = open_out mig_rules in
+  output_string oc
+    "prefix_rule(pattern=[\"rm\", \"-rf\"], decision=\"allow\")\n\
+     prefix_rule(pattern=[\"git\"], decision=\"allow\")\n";
+  close_out oc;
+  (match
+     Codex_execpolicy_extra.prefix_rule_migration ~codex_home:mig_home
+       ~policy_path:mig_rules ~banned_prefixes:[ [ "rm"; "-rf" ] ]
+   with
+   | Ok () ->
+       let ic = open_in mig_rules in
+       let content = really_input_string ic (in_channel_length ic) in
+       close_in ic;
+       check "migration strips banned allow + marker"
+         (content = "prefix_rule(pattern=[\"git\"], decision=\"allow\")\n"
+          && Sys.file_exists (Filename.concat mig_home ".sandbox_migration"))
+   | Error e -> check ("migration: " ^ e) false);
+  (* --- real bwrap runs (system bwrap) --- *)
+  (match Codex_bwrap.find_system_bwrap_in_path () with
+   | None -> Printf.printf "skip - no system bwrap on PATH\n"
+   | Some _ ->
+       let run policy cmd =
+         Codex_linux_sandbox.run_sandboxed ~policy
+           ~sandbox_policy_cwd:ws ~command_cwd:ws cmd
+       in
+       (* workspace-write: inside ok, outside + .git denied, net denied *)
+       (match
+          run policy
+            [ "/bin/sh"; "-c";
+              "echo hi > inside.txt && cat inside.txt" ]
+        with
+        | Ok r ->
+            check "bwrap ws-write inside write ok"
+              (r.exit_code = 0 && Codex_bwrap.contains r.stdout "hi")
+        | Error e -> check ("bwrap inside: " ^ e) false);
+       (match
+          run policy
+            [ "/bin/sh"; "-c"; "echo x > /etc/occx-outside-probe" ]
+        with
+        | Ok r ->
+            check "bwrap ws-write outside write denied" (r.exit_code <> 0)
+        | Error e -> check ("bwrap outside: " ^ e) false);
+       (match
+          run policy
+            [ "/bin/sh"; "-c"; "echo x > .git/probe; echo x > .codex/probe" ]
+        with
+        | Ok r ->
+            check "bwrap .git/.codex protected" (r.exit_code <> 0)
+        | Error e -> check ("bwrap protected: " ^ e) false);
+       (match
+          run policy
+            [ "/usr/bin/python3"; "-c";
+              "import socket; s=socket.socket(); s.settimeout(3); \
+               s.connect(('1.1.1.1',53)); print('connected')" ]
+        with
+        | Ok r ->
+            check "bwrap+seccomp network denied"
+              (r.exit_code <> 0
+               && not (Codex_bwrap.contains r.stdout "connected"))
+        | Error e -> check ("bwrap net: " ^ e) false);
+       (* read-only: workspace write denied *)
+       (match
+          run (Codex_sandbox_policy.Read_only { network_access = false })
+            [ "/bin/sh"; "-c"; "echo x > ro-probe.txt" ]
+        with
+        | Ok r -> check "bwrap read-only write denied" (r.exit_code <> 0)
+        | Error e -> check ("bwrap ro: " ^ e) false);
+       (* danger-full-access: unwrapped *)
+       (match
+          run Codex_sandbox_policy.Danger_full_access
+            [ "/bin/sh"; "-c"; "echo danger-ok" ]
+        with
+        | Ok r ->
+            check "danger unwrapped runs"
+              (r.exit_code = 0 && Codex_bwrap.contains r.stdout "danger-ok")
+        | Error e -> check ("danger: " ^ e) false));
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

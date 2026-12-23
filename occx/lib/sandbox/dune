@@ -1,8 +1,13 @@
 (library
  (name codex_sandbox)
  (modules codex_sandbox_policy codex_bwrap codex_seccomp
-  codex_dangerous_command codex_execpolicy codex_approval)
- (libraries unix))
+  codex_dangerous_command codex_execpolicy codex_execpolicy_extra
+  codex_approval codex_sandbox_manager codex_linux_sandbox)
+ (libraries unix)
+ (foreign_stubs
+  (language c)
+  (names sandbox_stubs)
+  (flags -D_GNU_SOURCE -fPIC)))
 
 (test
  (name codex_sandbox_selftest)

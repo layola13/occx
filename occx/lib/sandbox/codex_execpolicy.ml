@@ -1315,8 +1315,8 @@ let parent_dir path =
   | Some i -> Some (String.sub path 0 i)
   | None -> None
 
-(* append_rule_line + append_locked_line. STUB(amend.rs): advisory
-   file locking (file.lock()) is not taken in this pass. *)
+(* append_rule_line + append_locked_line (amend.rs): advisory
+   lock via lockf(F_LOCK) held across read-check-append. *)
 let append_rule_line policy_path rule =
   match parent_dir policy_path with
   | None -> Error (Missing_parent policy_path)
@@ -1334,6 +1334,23 @@ let append_rule_line policy_path rule =
       match mkdir_result with
       | Error _ as e -> e
       | Ok () -> (
+          let lock_fd =
+            try
+              Some
+                (Unix.openfile policy_path
+                   [ Unix.O_RDWR; Unix.O_CREAT ] 0o666)
+            with _ -> None
+          in
+          (match lock_fd with
+           | Some fd -> (try Unix.lockf fd Unix.F_LOCK 0 with _ -> ())
+           | None -> ());
+          let unlock () =
+            match lock_fd with
+            | Some fd ->
+                (try Unix.lockf fd Unix.F_ULOCK 0 with _ -> ());
+                Unix.close fd
+            | None -> ()
+          in
           let contents =
             try
               let ic = open_in_bin policy_path in
@@ -1350,7 +1367,7 @@ let append_rule_line policy_path rule =
           | Error _ as e -> e
           | Ok contents ->
               if List.mem rule (String.split_on_char '\n' contents) then
-                Ok ()
+                (unlock (); Ok ())
               else
                 try
                   let oc =
@@ -1362,6 +1379,7 @@ let append_rule_line policy_path rule =
                   then output_char oc '\n';
                   output_string oc (rule ^ "\n");
                   close_out oc;
+                  unlock ();
                   Ok ()
                 with Sys_error msg ->
                   Error

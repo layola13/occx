@@ -11,10 +11,13 @@
    (libc SYS_xx on the target); the x32 compat numbers/flag from
    upstream add_syscall_rules are included.
 
-   STUB(codex-rs/linux-sandbox/src/seccomp.rs): actually installing
-   the filter (seccompiler BPF program + apply_filter) and
-   prctl(PR_SET_NO_NEW_PRIVS) need C stubs; [apply] returns an error
-   until they land. *)
+   Second pass: the filter really installs. [compile_bpf] is the
+   seccompiler-equivalent classic-BPF lowering (arch check, nr
+   dispatch, Dword argument conditions, Errno(EPERM) on match,
+   Allow default); sandbox_stubs.c does prctl(PR_SET_NO_NEW_PRIVS)
+   + prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER). ococ has no
+   prctl/seccomp code to reuse (grep zero hits), so the stubs are
+   new, shaped after ococ lib/spawn_stubs.c. *)
 
 open Codex_sandbox_policy
 
@@ -215,11 +218,158 @@ let filter_for_mode ?dangerously_allow_all_unix_sockets mode =
     rules =
       expand_x32 (rules_for_mode ?dangerously_allow_all_unix_sockets mode) }
 
-(* STUB(codex-rs/linux-sandbox/src/seccomp.rs): set_no_new_privs
-   (prctl PR_SET_NO_NEW_PRIVS, 1) + apply_filter need C stubs
-   (decision 8-5). Seccomp requires no_new_privs; setting it also
-   disables setuid privilege elevation. *)
-let apply _filter =
-  Error
-    "STUB: seccomp filter installation requires C stubs \
-     (linux-sandbox/src/seccomp.rs)"
+(* ---- C stubs (sandbox_stubs.c) ---- *)
+
+external set_no_new_privs : unit -> unit = "caml_codex_set_no_new_privs"
+external get_no_new_privs : unit -> int = "caml_codex_get_no_new_privs"
+
+external apply_seccomp_filter : string -> unit
+  = "caml_codex_apply_seccomp_filter"
+
+(* ---- classic BPF lowering (seccompiler BpfProgram equivalent) ----
+
+   seccomp_data layout: nr @0 (u32), arch @4 (u32), instruction
+   pointer @8 (u64), args[6] @16 (u64 each). Dword conditions read
+   the low 32 bits of args[i] at 16 + 8*i (little-endian x86_64).
+   Program shape:
+     load arch; jne AUDIT_ARCH_X86_64 -> Errno(EPERM)
+     for each syscall entry: load nr; jne nr -> next entry;
+       for each rule: conditions (jump to Errno when all hold)
+       unconditional rule -> Errno
+     Allow
+     Errno(EPERM)
+   Jump offsets are u8; entries are small (<= 3 rules, <= 3
+   conditions), and the final Allow/Errno are reached by absolute
+   JA from entry blocks, so no offset exceeds 255 as long as one
+   entry block stays < 250 instructions (asserted). *)
+
+let audit_arch_x86_64 = 0xC000_003El
+
+type bpf_insn = { code : int; jt : int; jf : int; k : int32 }
+
+let bpf_ld_w_abs = 0x20 (* BPF_LD|BPF_W|BPF_ABS *)
+let bpf_jmp_ja = 0x05
+let bpf_jmp_jeq_k = 0x15
+let bpf_ret_k = 0x06
+let seccomp_ret_allow = 0x7fff_0000l
+let seccomp_ret_errno = 0x0005_0000l (* SECCOMP_RET_ERRNO *)
+
+let compile_bpf filter =
+  let errno_k =
+    Int32.logor seccomp_ret_errno (Int32.of_int eperm)
+  in
+  (* Build per-entry blocks with symbolic targets resolved by
+     position: each block ends with JA to the trailing Errno or
+     falls through to the next block; the program ends Allow, Errno. *)
+  let blocks =
+    List.map
+      (fun entry ->
+        let insns = ref [] in
+        let push i = insns := !insns @ [ i ] in
+        push { code = bpf_ld_w_abs; jt = 0; jf = 0; k = 0l };
+        (* jne nr -> skip block: patched below once length known *)
+        let jne_pos = ref 0 in
+        push
+          { code = bpf_jmp_jeq_k; jt = 0; jf = 0;
+            k = Int32.of_int entry.nr };
+        jne_pos := List.length !insns - 1;
+        List.iter
+          (fun rule ->
+            if rule = [] then
+              push { code = bpf_ret_k; jt = 0; jf = 0; k = errno_k }
+            else begin
+              (* condition chain: each failed condition jumps past
+                 the Errno return at the end of this rule *)
+              let cond_start = List.length !insns in
+              List.iter
+                (fun c ->
+                  push
+                    { code = bpf_ld_w_abs; jt = 0; jf = 0;
+                      k = Int32.of_int (16 + (8 * c.arg_index)) };
+                  (* Eq: jump over jf when equal; Ne: when not.
+                     jt/jf patched after rule length known. *)
+                  push
+                    { code = bpf_jmp_jeq_k; jt = 0; jf = 0;
+                      k = Int64.to_int32 c.value })
+                rule;
+              push { code = bpf_ret_k; jt = 0; jf = 0; k = errno_k };
+              let rule_len = List.length !insns - cond_start in
+              insns :=
+                List.mapi
+                  (fun idx insn ->
+                    if idx >= cond_start && idx < cond_start + rule_len - 1
+                       && insn.code = bpf_jmp_jeq_k
+                    then
+                      let remaining =
+                        cond_start + rule_len - 1 - idx
+                      in
+                      (* remaining counts insns after this jump up to
+                         and including the Errno ret; a failed
+                         condition must land just past the ret. *)
+                      let op =
+                        (List.nth rule ((idx - cond_start) / 2)).op
+                      in
+                      match op with
+                      | Eq -> { insn with jt = 0; jf = remaining }
+                      | Ne -> { insn with jt = remaining; jf = 0 }
+                    else insn)
+                  !insns
+            end)
+          entry.rules;
+        let block_len = List.length !insns in
+        assert (block_len < 250);
+        List.mapi
+          (fun idx insn ->
+            if idx = !jne_pos then
+              (* jeq nr: jt falls into block, jf skips to next block *)
+              { insn with jt = 0; jf = block_len - idx - 1 }
+            else insn)
+          !insns)
+      filter.rules
+  in
+  let header =
+    [ { code = bpf_ld_w_abs; jt = 0; jf = 0; k = 4l };
+      { code = bpf_jmp_jeq_k; jt = 1; jf = 0; k = audit_arch_x86_64 };
+      { code = bpf_ret_k; jt = 0; jf = 0; k = errno_k } ]
+  in
+  let tail =
+    [ { code = bpf_ret_k; jt = 0; jf = 0; k = seccomp_ret_allow };
+      { code = bpf_ret_k; jt = 0; jf = 0; k = errno_k } ]
+  in
+  let prog = header @ List.concat blocks @ tail in
+  let buf = Buffer.create (List.length prog * 8) in
+  List.iter
+    (fun i ->
+      Buffer.add_uint16_le buf i.code;
+      Buffer.add_uint8 buf i.jt;
+      Buffer.add_uint8 buf i.jf;
+      Buffer.add_int32_le buf i.k)
+    prog;
+  Buffer.contents buf
+
+(* install_network_seccomp_filter_on_current_thread: compile +
+   apply_filter. Errors surface as Unix.Unix_error from the stub,
+   matching upstream io::Error propagation. *)
+let install_filter filter = apply_seccomp_filter (compile_bpf filter)
+
+(* apply_seccomp_to_current_thread (seccomp.rs): when a mode
+   applies, set_no_new_privs first (seccomp requires it; it also
+   disables setuid privilege elevation), then install. *)
+let apply_mode ?dangerously_allow_all_unix_sockets mode =
+  set_no_new_privs ();
+  install_filter (filter_for_mode ?dangerously_allow_all_unix_sockets mode)
+
+let apply_to_current_thread policy ~managed_network ~proxy_routing
+    ?(dangerously_allow_all_unix_sockets = false) () =
+  match mode_for_policy policy ~managed_network ~proxy_routing with
+  | None -> ()
+  | Some mode -> apply_mode ~dangerously_allow_all_unix_sockets mode
+
+(* Kept for first-pass callers: really installs now (was STUB). *)
+let apply filter =
+  try
+    set_no_new_privs ();
+    install_filter filter;
+    Ok ()
+  with Unix.Unix_error (e, fn, _) ->
+    Error (Printf.sprintf "%s: %s" fn (Unix.error_message e))
