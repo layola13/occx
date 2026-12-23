@@ -131,10 +131,23 @@ let run_capture argv stdin_data =
 let zstd_bin () =
   match Sys.getenv_opt "OCCX_ZSTD_PATH" with Some p -> p | None -> "zstd"
 
-(* zstd frame read/write at upstream COMPRESSION_LEVEL=3 *)
+(* zstd frame read/write at upstream COMPRESSION_LEVEL=3.
+   Frame semantics match compression.rs encode_zstd_to_writer:
+   Encoder::new(level) + set_pledged_src_size(len) -- the frame header
+   carries Frame_Content_Size (seekable_reader/read_diagnostics read
+   it back), and no XXH64 content checksum (zstd default
+   checksumFlag=0; the CLI defaults to --check, hence --no-check).
+   --stream-size supplies the pledged size for stdin input. *)
 let zstd_compress data =
   run_capture
-    [| zstd_bin (); "-q"; "-c"; "-" ^ string_of_int compression_level |]
+    [|
+      zstd_bin ();
+      "-q";
+      "-c";
+      "--no-check";
+      "--stream-size=" ^ string_of_int (String.length data);
+      "-" ^ string_of_int compression_level;
+    |]
     (Some data)
 
 let zstd_decompress data =
@@ -266,18 +279,75 @@ let eligible_for_compression path =
   (not (is_compressed_path path))
   && rollout_age_secs path >= float_of_int min_rollout_age_secs
 
-(* seekable_reader.rs *)
+(* seekable_reader.rs: offsets address original JSONL bytes.
+   read_rollout_prefix returns None for nonregular files; plain wins
+   over .zst sibling for canonical rollout paths (RolloutReader::open
+   retries NotFound 4 attempts, 50ms apart). *)
+let is_regular_file path =
+  try (Unix.stat path).Unix.st_kind = Unix.S_REG with _ -> false
+
+let read_rollout_bytes path =
+  match existing_rollout_path path with
+  | None -> Error ("rollout not found: " ^ path)
+  | Some p ->
+      if not (is_regular_file p) then Ok None
+      else
+        let data = read_file_bytes p in
+        if is_compressed_path p then
+          match zstd_decompress data with
+          | Ok plain -> Ok (Some plain)
+          | Error e -> Error e
+        else Ok (Some data)
+
 let read_rollout_prefix path max_bytes =
-  match read_rollout_lines path with
+  match read_rollout_bytes path with
   | Error e -> Error e
-  | Ok lines ->
-      let s = String.concat "\n" lines in
-      Ok (String.sub s 0 (min max_bytes (String.length s)))
+  | Ok None -> Ok None
+  | Ok (Some s) -> Ok (Some (String.sub s 0 (min max_bytes (String.length s))))
 
 let rollout_contains_prefix path prefix =
   match read_rollout_prefix path (String.length prefix) with
-  | Ok p -> p = prefix
-  | Error _ -> false
+  | Ok (Some p) -> p = prefix
+  | _ -> false
+
+(* open_rollout_seekable_reader: decoded snapshot + cancellation.
+   Cancellation is an error, never EOF ("rollout read cancelled"). *)
+type seekable_reader = {
+  sr_bytes : string;
+  mutable sr_pos : int;
+  sr_is_cancelled : unit -> bool;
+}
+
+let rollout_read_cancelled_msg = "rollout read cancelled"
+
+let open_rollout_seekable_reader path is_cancelled =
+  if is_cancelled () then Error rollout_read_cancelled_msg
+  else
+    match read_rollout_bytes path with
+    | Error e -> Error e
+    | Ok None -> Error ("rollout not found: " ^ path)
+    | Ok (Some bytes) ->
+        if is_cancelled () then Error rollout_read_cancelled_msg
+        else Ok { sr_bytes = bytes; sr_pos = 0; sr_is_cancelled = is_cancelled }
+
+(* CancellableReader::read: at most 64KiB per call, checked both sides *)
+let seekable_reader_read reader max_bytes =
+  if reader.sr_is_cancelled () then Error rollout_read_cancelled_msg
+  else
+    let limit = min max_bytes (64 * 1024) in
+    let available = String.length reader.sr_bytes - reader.sr_pos in
+    let n = max 0 (min limit available) in
+    let chunk = String.sub reader.sr_bytes reader.sr_pos n in
+    reader.sr_pos <- reader.sr_pos + n;
+    if reader.sr_is_cancelled () then Error rollout_read_cancelled_msg
+    else Ok chunk
+
+let seekable_reader_seek reader pos =
+  if reader.sr_is_cancelled () then Error rollout_read_cancelled_msg
+  else begin
+    reader.sr_pos <- max 0 (min pos (String.length reader.sr_bytes));
+    Ok reader.sr_pos
+  end
 
 (* reverse_jsonl_scanner.rs: scan from end, newest first *)
 type scan_outcome = Scan_found of string | Scan_exhausted | Scan_error of string
@@ -2033,3 +2103,280 @@ let replace_unavailable_in_rollout_item u item_json =
         json_pointer_set item_json "/payload"
           (replace_unavailable_in_event u payload)
     | _ -> item_json
+
+(* ---- zstd frame semantics (round 4) --------------------------------
+   Upstream: compression.rs encode_zstd_to_writer/verify_zstd,
+   seekable_reader.rs rollout_contains_prefix (first-frame content
+   size is a lower bound; header at most 18 bytes),
+   compression/read_diagnostics.rs (first 18 header bytes retained,
+   first_frame_content_bytes, one failure report per minute),
+   compression/read_metrics.rs + error_metrics.rs (bounded failure
+   labels, exact zstd message classification).
+   Frame format: zstd frame header (magic 0xFD2FB528, skippable
+   0x184D2A50-5F), Frame_Header_Descriptor FCS flag / single-segment /
+   checksum / dictID fields, Window_Descriptor. This is the
+   get_frame_content_size surface; block decoding stays with the
+   system zstd child (no ococ zstd code to reuse). *)
+
+let zstd_magic = "\x28\xb5\x2f\xfd"
+let zstd_frame_header_max_bytes = 18
+
+type zstd_frame_header = {
+  zfh_skippable : bool;
+  zfh_frame_content_size : int64 option;
+  zfh_window_size : int64 option;
+  zfh_dictionary_id : int64;
+  zfh_content_checksum : bool;
+  zfh_single_segment : bool;
+  zfh_header_len : int;
+}
+
+let zstd_le_int data offset len =
+  let acc = ref 0L in
+  for i = len - 1 downto 0 do
+    acc :=
+      Int64.logor (Int64.shift_left !acc 8)
+        (Int64.of_int (Char.code data.[offset + i]))
+  done;
+  !acc
+
+(* ZSTD_getFrameContentSize: Ok (Some n) known, Ok None unknown,
+   Error msg for invalid/truncated header *)
+let zstd_parse_frame_header data =
+  let n = String.length data in
+  if n < 4 then Error "Unknown frame descriptor"
+  else
+    let magic = zstd_le_int data 0 4 in
+    if magic >= 0x184D2A50L && magic <= 0x184D2A5FL then begin
+      if n < 8 then Error "Unknown frame descriptor"
+      else
+        Ok
+          {
+            zfh_skippable = true;
+            zfh_frame_content_size = Some 0L;
+            zfh_window_size = None;
+            zfh_dictionary_id = 0L;
+            zfh_content_checksum = false;
+            zfh_single_segment = false;
+            zfh_header_len = 8;
+          }
+    end
+    else if magic <> 0xFD2FB528L then Error "Unknown frame descriptor"
+    else if n < 5 then Error "Unknown frame descriptor"
+    else begin
+      let descriptor = Char.code data.[4] in
+      let fcs_flag = descriptor lsr 6 in
+      let single_segment = descriptor land 0x20 <> 0 in
+      let checksum = descriptor land 0x04 <> 0 in
+      let dict_id_flag = descriptor land 0x03 in
+      let dict_id_len = match dict_id_flag with 0 -> 0 | 1 -> 1 | 2 -> 2 | _ -> 4 in
+      let fcs_len =
+        match fcs_flag with
+        | 0 -> if single_segment then 1 else 0
+        | 1 -> 2
+        | 2 -> 4
+        | _ -> 8
+      in
+      let window_len = if single_segment then 0 else 1 in
+      let header_len = 5 + window_len + dict_id_len + fcs_len in
+      if n < header_len then Error "Unknown frame descriptor"
+      else begin
+        let window_size =
+          if single_segment then None
+          else begin
+            let wd = Char.code data.[5] in
+            let exponent = wd lsr 3 and mantissa = wd land 7 in
+            let window_log = 10 + exponent in
+            let window_base = Int64.shift_left 1L window_log in
+            let window_add =
+              Int64.shift_right
+                (Int64.mul window_base (Int64.of_int mantissa)) 3
+            in
+            Some (Int64.add window_base window_add)
+          end
+        in
+        let dict_offset = 5 + window_len in
+        let dictionary_id = zstd_le_int data dict_offset dict_id_len in
+        let fcs_offset = dict_offset + dict_id_len in
+        let frame_content_size =
+          if fcs_len = 0 then None
+          else
+            let raw = zstd_le_int data fcs_offset fcs_len in
+            (* FCS_Field_Size=2 stores size-256 *)
+            Some (if fcs_len = 2 then Int64.add raw 256L else raw)
+        in
+        let window_size =
+          match (window_size, frame_content_size) with
+          | None, Some size -> Some size (* single segment: window = FCS *)
+          | w, _ -> w
+        in
+        Ok
+          {
+            zfh_skippable = false;
+            zfh_frame_content_size = frame_content_size;
+            zfh_window_size = window_size;
+            zfh_dictionary_id = dictionary_id;
+            zfh_content_checksum = checksum;
+            zfh_single_segment = single_segment;
+            zfh_header_len = header_len;
+          }
+      end
+    end
+
+let zstd_get_frame_content_size data =
+  match zstd_parse_frame_header data with
+  | Ok header -> Ok header.zfh_frame_content_size
+  | Error e -> Error e
+
+(* seekable_reader rollout_contains_prefix(path, end_byte_offset):
+   known first-frame size is a lower bound even for concatenated
+   frames; otherwise decode up to the bound *)
+let rollout_contains_prefix_bytes path end_byte_offset is_cancelled =
+  if is_cancelled () then Error rollout_read_cancelled_msg
+  else
+    match existing_rollout_path path with
+    | None -> Error ("rollout not found: " ^ path)
+    | Some p ->
+        if not (is_compressed_path p) then
+          Ok (end_byte_offset <= Int64.of_int (String.length (read_file_bytes p)))
+        else begin
+          let data = read_file_bytes p in
+          let header =
+            String.sub data 0 (min zstd_frame_header_max_bytes (String.length data))
+          in
+          match zstd_get_frame_content_size header with
+          | Ok (Some size) when end_byte_offset <= size -> Ok true
+          | _ -> (
+              match zstd_decompress data with
+              | Error e -> Error e
+              | Ok plain ->
+                  if is_cancelled () then Error rollout_read_cancelled_msg
+                  else Ok (end_byte_offset <= Int64.of_int (String.length plain)))
+        end
+
+(* read_metrics.rs zstd message classification, verbatim table *)
+let zstd_failure_reason message =
+  match message with
+  | "Unknown frame descriptor" -> "zstd_invalid_frame"
+  | "Data corruption detected"
+  | "Header of Literals' block doesn't respect format specification" ->
+      "zstd_corrupt_block"
+  | "Restored data doesn't match checksum" -> "zstd_checksum"
+  | "Frame requires too much memory for decoding"
+  | "Allocation error : not enough memory" -> "zstd_resource_limit"
+  | "Version not supported" | "Unsupported frame parameter" ->
+      "zstd_unsupported_frame"
+  | "Dictionary is corrupted" | "Dictionary mismatch" -> "zstd_dictionary"
+  | _ -> "stream_error"
+
+(* error_metrics.rs error_kind labels *)
+let io_error_kind_label = function
+  | Unix.ENOENT -> "not_found"
+  | Unix.EACCES | Unix.EPERM -> "permission_denied"
+  | Unix.EEXIST -> "already_exists"
+  | Unix.EINVAL -> "invalid_input"
+  | Unix.ETIMEDOUT -> "timed_out"
+  | Unix.EINTR -> "interrupted"
+  | Unix.ENOSPC -> "storage_full"
+  | Unix.EROFS -> "read_only_filesystem"
+  | Unix.ENOTDIR -> "not_a_directory"
+  | Unix.EISDIR -> "is_a_directory"
+  | _ -> "other"
+
+type read_failure_source = Read_stream | Read_reader_busy | Read_task_join
+
+type read_failure = {
+  rf_stage : string;
+  rf_error_kind : string;
+  rf_reason : string;
+  rf_read_progress : string;
+}
+
+type read_metrics = {
+  rm_format : string;
+  rm_reached_eof : bool;
+  rm_duration_ms : int64;
+  rm_read_any_line : bool;
+  rm_failure : read_failure option;
+}
+
+let read_metrics_default =
+  {
+    rm_format = "unknown";
+    rm_reached_eof = false;
+    rm_duration_ms = 0L;
+    rm_read_any_line = false;
+    rm_failure = None;
+  }
+
+(* first failure wins; zstd classification only for Other-kind stream
+   errors on zstd format, exact messages only *)
+let read_metrics_failed metrics ~stage ~source ~error_kind ~os_error ~message =
+  match metrics.rm_failure with
+  | Some _ -> metrics
+  | None ->
+      let reason =
+        match source with
+        | Read_reader_busy -> "reader_busy"
+        | Read_task_join -> "task_join"
+        | Read_stream when os_error -> "os_error"
+        | Read_stream when metrics.rm_format = "zstd" && error_kind = "other" ->
+            zstd_failure_reason message
+        | Read_stream -> "stream_error"
+      in
+      {
+        metrics with
+        rm_failure =
+          Some
+            {
+              rf_stage = stage;
+              rf_error_kind = error_kind;
+              rf_reason = reason;
+              rf_read_progress =
+                (if metrics.rm_read_any_line then "after_first_line"
+                 else "before_first_line");
+            };
+      }
+
+let read_metrics_outcome_tags metrics =
+  match metrics.rm_failure with
+  | Some f -> ("failed", f.rf_stage, f.rf_error_kind, f.rf_reason, f.rf_read_progress)
+  | None when metrics.rm_reached_eof -> ("eof", "none", "none", "none", "none")
+  | None -> ("partial", "none", "none", "none", "none")
+
+let read_metric_counter = "codex.rollout_compression.read"
+let read_metric_duration = "codex.rollout_compression.read.io_duration_ms"
+
+(* read_diagnostics.rs FailureDetails + one report per minute *)
+type diagnostic_failure_details = {
+  dfd_compressed_bytes : int64 option;
+  dfd_first_frame_content_bytes : int64 option;
+  dfd_decoded_bytes : int64;
+  dfd_file_changed : bool option;
+}
+
+let diagnostic_failure_details ~header ~compressed_bytes ~decoded_bytes
+    ~opened_len_mtime ~current_len_mtime =
+  {
+    dfd_compressed_bytes = compressed_bytes;
+    dfd_first_frame_content_bytes =
+      (match zstd_get_frame_content_size header with
+       | Ok size -> size
+       | Error _ -> None);
+    dfd_decoded_bytes = decoded_bytes;
+    dfd_file_changed =
+      (match (opened_len_mtime, current_len_mtime) with
+       | Some (len_before, mtime_before), Some (len_after, mtime_after) ->
+           Some (len_before <> len_after || mtime_before <> mtime_after)
+       | _ -> None);
+  }
+
+let diagnostic_report_interval_secs = 60.0
+let diagnostic_last_report : float option ref = ref None
+
+let diagnostic_should_report now =
+  match !diagnostic_last_report with
+  | Some last when now -. last < diagnostic_report_interval_secs -> false
+  | _ ->
+      diagnostic_last_report := Some now;
+      true

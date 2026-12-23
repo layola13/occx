@@ -104,18 +104,155 @@ let sql_bool v = if v then "1" else "0"
 let sqlite_bin () =
   match Sys.getenv_opt "OCCX_SQLITE3_PATH" with Some p -> p | None -> "sqlite3"
 
-(* connection.rs pragmas: WAL + synchronous NORMAL (local), busy 5s,
-   auto_vacuum INCREMENTAL for runtime DBs, foreign_keys on. *)
-let pragma_sql =
-  ".output /dev/null\nPRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; \
-   PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON; \
-   PRAGMA auto_vacuum=INCREMENTAL;\n.output stdout\n"
+(* sqlite/connection.rs JournalModePolicy + busy_retry.rs (round 4).
+   Only empty databases adopt the requested journal mode / auto_vacuum;
+   existing settings are preserved. DELETE connections use
+   synchronous=EXTRA, WAL uses NORMAL. RequireDelete rejects other
+   modes with upstream wording. Rollback-journal pools: busy 60s,
+   acquire 120s, max 2 connections; WAL: busy 5s, max 5. *)
+type journal_mode_policy =
+  | Journal_initialize_wal
+  | Journal_initialize_delete
+  | Journal_require_delete
 
-let exec_sql db_path sql =
-  let full = pragma_sql ^ "\n" ^ sql in
+let journal_mode_policy_prefers_rollback = function
+  | Journal_initialize_delete | Journal_require_delete -> true
+  | Journal_initialize_wal -> false
+
+type database_kind = Database_runtime | Database_private_images
+
+let rollback_journal_busy_timeout_secs = 60
+let rollback_journal_acquire_timeout_secs = 120
+
+let journal_mode_policy_busy_timeout_ms policy =
+  if journal_mode_policy_prefers_rollback policy then
+    rollback_journal_busy_timeout_secs * 1000
+  else default_busy_timeout_secs * 1000
+
+let journal_mode_policy_max_connections policy =
+  if journal_mode_policy_prefers_rollback policy then 2 else 5
+
+(* busy_retry.rs: SQLITE_BUSY / _RECOVERY / _SNAPSHOT / _TIMEOUT,
+   two more attempts after 100ms then 200ms (SQLite already waited
+   out the busy timeout per attempt). Never retry cancellation. *)
+let sqlite_busy_codes = [ 5; 261; 517; 773 ]
+let busy_retry_delays_ms = [ 100; 200 ]
+
+let sqlite_error_is_busy message =
+  let m = String.lowercase_ascii message in
+  let contains sub =
+    let n = String.length m and k = String.length sub in
+    let rec go i = i + k <= n && (String.sub m i k = sub || go (i + 1)) in
+    go 0
+  in
+  contains "database is locked" || contains "database table is locked"
+  || contains "sqlite_busy"
+
+let pragma_sql_for ~busy_timeout_ms ~synchronous =
+  Printf.sprintf
+    ".output /dev/null\nPRAGMA busy_timeout=%d; PRAGMA foreign_keys=ON; \
+     PRAGMA synchronous=%s;\n.output stdout\n"
+    busy_timeout_ms synchronous
+
+(* Per-path journal mode cache: the CLI-child engine opens a fresh
+   connection per statement batch, so connection.rs after_connect
+   state is memoized here instead of forcing WAL on every exec
+   (round 4; previously pragma_sql rewrote journal_mode=WAL and
+   auto_vacuum=INCREMENTAL unconditionally). *)
+let journal_mode_cache : (string, string) Hashtbl.t = Hashtbl.create 16
+
+let exec_sql_raw db_path sql =
   Codex_rollout_fs.run_capture
     [| sqlite_bin (); "-batch"; "-noheader"; db_path |]
-    (Some full)
+    (Some sql)
+
+let read_journal_mode db_path =
+  match Hashtbl.find_opt journal_mode_cache db_path with
+  | Some mode -> mode
+  | None ->
+      let mode =
+        match
+          exec_sql_raw db_path
+            (pragma_sql_for ~busy_timeout_ms:5000 ~synchronous:"NORMAL"
+             ^ "PRAGMA journal_mode;")
+        with
+        | Ok out -> String.lowercase_ascii (String.trim out)
+        | Error _ -> "delete"
+      in
+      Hashtbl.replace journal_mode_cache db_path mode;
+      mode
+
+let exec_sql db_path sql =
+  let journal = read_journal_mode db_path in
+  let synchronous = if journal = "delete" then "EXTRA" else "NORMAL" in
+  let busy_timeout_ms =
+    if journal = "delete" then rollback_journal_busy_timeout_secs * 1000
+    else default_busy_timeout_secs * 1000
+  in
+  let full =
+    pragma_sql_for ~busy_timeout_ms ~synchronous ^ "\n" ^ sql
+  in
+  let rec attempt delays =
+    match exec_sql_raw db_path full with
+    | Error e when sqlite_error_is_busy e -> (
+        match delays with
+        | delay :: rest ->
+            Unix.sleepf (float_of_int delay /. 1000.0);
+            attempt rest
+        | [] -> Error e)
+    | result -> result
+  in
+  attempt busy_retry_delays_ms
+
+(* connection.rs connect_once initialization, as one script:
+   RequireDelete check, empty-DB auto_vacuum (INCREMENTAL runtime /
+   FULL private images) + journal adoption, synchronous matched to
+   the resulting journal mode. *)
+let initialize_connection db_path policy kind =
+  let journal = read_journal_mode db_path in
+  if policy = Journal_require_delete && journal <> "delete" then
+    Error
+      (Printf.sprintf "NFS database requires DELETE journaling, found %s"
+         journal)
+  else begin
+    let auto_vacuum =
+      match kind with
+      | Database_runtime -> "INCREMENTAL"
+      | Database_private_images -> "FULL"
+    in
+    let journal_pragma =
+      match policy with
+      | Journal_initialize_wal -> "WAL"
+      | Journal_initialize_delete | Journal_require_delete -> "DELETE"
+    in
+    (* empty = no schema objects; only then adopt settings. The
+       synchronous=NORMAL pre-step for fresh WAL mirrors upstream
+       (avoid EXTRA rollback syncs on both header writes). *)
+    let script =
+      Printf.sprintf
+        "SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM sqlite_schema) \
+         THEN 'empty' ELSE 'full' END;"
+    in
+    match exec_sql db_path script with
+    | Error e -> Error e
+    | Ok out ->
+        if String.trim out <> "empty" then Ok journal
+        else begin
+          let init_sql =
+            (if policy = Journal_initialize_wal then
+               "PRAGMA synchronous=NORMAL;\n"
+             else "")
+            ^ Printf.sprintf
+                "PRAGMA auto_vacuum=%s;\nPRAGMA journal_mode=%s;\n"
+                auto_vacuum journal_pragma
+          in
+          match exec_sql_raw db_path init_sql with
+          | Error e -> Error e
+          | Ok _ ->
+              Hashtbl.remove journal_mode_cache db_path;
+              Ok (read_journal_mode db_path)
+        end
+  end
 
 let exec_sql_ok db_path sql =
   match exec_sql db_path sql with
@@ -503,7 +640,13 @@ let builder_build ~rollout_path ~created_at_ms ~source
             m.thread_source);
     agent_nickname = Option.bind meta (fun m -> m.agent_nickname);
     agent_role = Option.bind meta (fun m -> m.agent_role);
-    agent_path = Option.bind meta (fun m -> m.agent_path);
+    agent_path =
+      (match Option.bind meta (fun m -> m.agent_path) with
+       | Some _ as v -> v
+       | None ->
+           (* builder: agent_path.or_else(source.get_agent_path()) *)
+           Option.bind meta (fun m ->
+               Codex_protocol_types.session_source_get_agent_path m.source));
     originator =
       Option.bind meta (fun m ->
           if m.originator = "" then None else Some m.originator);
@@ -3528,3 +3671,113 @@ let max_consolidated_thread_count ~codex_home ?(version = Memory_v1) () =
               (Printf.sprintf "max_thread_count out of u32 range: %Ld" count)
           else Ok (Int64.to_int count)
       | Ok _ -> Error "consolidation_progress singleton row missing")
+
+(* ---- sqlite.rs RuntimeDbSpec table + validation.rs quick_check ----
+   (round 4) *)
+type recovery_mode = Recovery_backup_and_rebuild | Recovery_unavailable
+
+type runtime_db_spec = {
+  rds_label : string;
+  rds_filename : string;
+  rds_kind : db_kind;
+  rds_open_phase : string;
+  rds_migrate_phase : string;
+  rds_background_reclamation : bool;
+  rds_recovery : recovery_mode;
+}
+
+let runtime_db_specs =
+  [
+    {
+      rds_label = "state DB";
+      rds_filename = state_db_filename;
+      rds_kind = Db_state;
+      rds_open_phase = "open_state";
+      rds_migrate_phase = "migrate_state";
+      rds_background_reclamation = false;
+      rds_recovery = Recovery_backup_and_rebuild;
+    };
+    {
+      rds_label = "log DB";
+      rds_filename = logs_db_filename;
+      rds_kind = Db_logs;
+      rds_open_phase = "open_logs";
+      rds_migrate_phase = "migrate_logs";
+      rds_background_reclamation = true;
+      rds_recovery = Recovery_backup_and_rebuild;
+    };
+    {
+      rds_label = "goals DB";
+      rds_filename = goals_db_filename;
+      rds_kind = Db_goals;
+      rds_open_phase = "open_goals";
+      rds_migrate_phase = "migrate_goals";
+      rds_background_reclamation = false;
+      rds_recovery = Recovery_backup_and_rebuild;
+    };
+    {
+      rds_label = "memories DB";
+      rds_filename = memories_db_filename;
+      rds_kind = Db_memories;
+      rds_open_phase = "open_memories";
+      rds_migrate_phase = "migrate_memories";
+      rds_background_reclamation = false;
+      rds_recovery = Recovery_backup_and_rebuild;
+    };
+    {
+      rds_label = "memories v2 DB";
+      rds_filename = memories_v2_db_filename;
+      rds_kind = Db_memories_v2;
+      rds_open_phase = "open_memories";
+      rds_migrate_phase = "migrate_memories";
+      rds_background_reclamation = false;
+      rds_recovery = Recovery_backup_and_rebuild;
+    };
+    {
+      rds_label = "queue DB";
+      rds_filename = queue_db_filename;
+      rds_kind = Db_queue;
+      rds_open_phase = "open_queue";
+      rds_migrate_phase = "migrate_queue";
+      rds_background_reclamation = false;
+      rds_recovery = Recovery_backup_and_rebuild;
+    };
+    {
+      rds_label = "thread history DB";
+      rds_filename = thread_history_db_filename;
+      rds_kind = Db_thread_history;
+      rds_open_phase = "open_thread_history";
+      rds_migrate_phase = "migrate_thread_history";
+      rds_background_reclamation = false;
+      rds_recovery = Recovery_backup_and_rebuild;
+    };
+  ]
+
+(* validation.rs: quick_check(1) once per file identity per config;
+   attempts recorded before validation, including failed checks *)
+type quick_check_outcome =
+  | Quick_complete
+  | Quick_incomplete
+  | Quick_corrupted_needs_fixed
+  | Quick_skipped
+
+let quick_check_attempted : (int * int, unit) Hashtbl.t = Hashtbl.create 16
+
+let sqlite_quick_check_once db_path =
+  let identity =
+    try
+      let st = Unix.stat db_path in
+      Some (st.Unix.st_dev, st.Unix.st_ino)
+    with _ -> None
+  in
+  match identity with
+  | Some id when Hashtbl.mem quick_check_attempted id -> Ok Quick_skipped
+  | _ ->
+      (match identity with
+       | Some id -> Hashtbl.replace quick_check_attempted id ()
+       | None -> ());
+      (match query db_path [ "quick_check" ] "FROM pragma_quick_check(1)" with
+       | Error e -> Error e
+       | Ok [ [ Some "ok" ] ] -> Ok Quick_complete
+       | Ok [] -> Ok Quick_incomplete
+       | Ok _ -> Ok Quick_corrupted_needs_fixed)

@@ -374,3 +374,117 @@ let of_string s =
 
 let of_string_result s =
   try Ok (of_string s) with Parse_error msg -> Error msg
+
+(* ---------- serde_json::Number (typed, source-text preserving) -------
+   Upstream fields typed serde_json::Number (e.g. PersistentCostBudget
+   in openai_models.rs) keep the exact source spelling: "1.50e2" prints
+   back byte-identical, unlike an f64 round trip. This record is that
+   type; construction validates the JSON number grammar so a value can
+   never carry non-number text. Reuse: ococ lib/json.ml keeps numbers
+   as source text for the same reason (see header); the typed wrapper
+   is new because ococ has no Number-typed surface. *)
+
+type json_number = { number_text : string }
+
+let json_number_is_valid s =
+  let n = String.length s in
+  let digit i = i < n && s.[i] >= '0' && s.[i] <= '9' in
+  let i = ref 0 in
+  if !i < n && s.[!i] = '-' then incr i;
+  let int_ok =
+    if digit !i && s.[!i] = '0' then begin
+      incr i;
+      true
+    end
+    else if digit !i && s.[!i] <> '0' then begin
+      while digit !i do
+        incr i
+      done;
+      true
+    end
+    else false
+  in
+  let frac_ok =
+    if !i < n && s.[!i] = '.' then begin
+      incr i;
+      if digit !i then begin
+        while digit !i do
+          incr i
+        done;
+        true
+      end
+      else false
+    end
+    else true
+  in
+  let exp_ok =
+    if !i < n && (s.[!i] = 'e' || s.[!i] = 'E') then begin
+      incr i;
+      if !i < n && (s.[!i] = '+' || s.[!i] = '-') then incr i;
+      if digit !i then begin
+        while digit !i do
+          incr i
+        done;
+        true
+      end
+      else false
+    end
+    else true
+  in
+  int_ok && frac_ok && exp_ok && !i = n
+
+let json_number_of_string s =
+  if json_number_is_valid s then Ok { number_text = s }
+  else Error (Printf.sprintf "invalid number: %s" s)
+
+let json_number_of_json = function
+  | Number n -> json_number_of_string n
+  | _ -> Error "expected a JSON number"
+
+let json_number_to_json num = Number num.number_text
+let json_number_to_string num = num.number_text
+
+let json_number_of_int64 i = { number_text = Int64.to_string i }
+let json_number_of_int i = { number_text = string_of_int i }
+
+(* Number::from_f64: None for NaN/infinite *)
+let json_number_of_float f =
+  if Float.is_nan f || Float.is_infinite f then None
+  else
+    match float f with
+    | Number text -> Some { number_text = text }
+    | _ -> None
+
+let json_number_is_i64 num =
+  json_number_is_valid num.number_text
+  && (try
+        ignore (Int64.of_string num.number_text);
+        true
+      with _ -> false)
+
+let json_number_is_u64 num =
+  json_number_is_valid num.number_text
+  && String.length num.number_text > 0
+  && num.number_text.[0] <> '-'
+  && (try
+        let v = Int64.of_string num.number_text in
+        v >= 0L
+      with _ ->
+        (* > i64::MAX but <= u64::MAX still counts upstream *)
+        let max_u64 = "18446744073709551615" in
+        String.length num.number_text < String.length max_u64
+        || (String.length num.number_text = String.length max_u64
+            && num.number_text <= max_u64))
+
+let json_number_is_f64 num =
+  String.contains num.number_text '.'
+  || String.contains num.number_text 'e'
+  || String.contains num.number_text 'E'
+
+let json_number_as_i64 num =
+  try Some (Int64.of_string num.number_text) with _ -> None
+
+let json_number_as_f64 num =
+  try Some (float_of_string num.number_text) with _ -> None
+
+let json_number_zero = { number_text = "0" }

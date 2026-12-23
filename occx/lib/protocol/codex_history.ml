@@ -330,7 +330,7 @@ let retained_source_acceptance_order = function
   | Source_inherited -> None
 
 type 'a ordered = {
-  ord_revision : string option;
+  ord_revision : P.response_item_id option; (* retained_context.rs Ordered.revision *)
   ord_inherited : bool;
   ord_order : int64;
   ord_value : 'a;
@@ -461,7 +461,7 @@ let ordered_to_json value_to_json e =
   | J.Object fields ->
       J.Object
         ((match e.ord_revision with
-          | Some r -> [ ("revision", J.String r) ]
+          | Some r -> [ ("revision", P.response_item_id_to_json r) ]
           | None -> [])
          @ (if e.ord_inherited then [ ("inherited", J.Bool true) ] else [])
          @ [ ("order", J.int64 e.ord_order) ]
@@ -778,7 +778,7 @@ type retained_source_full = {
   source_message_id : string;
   source_turn_id : string;
   source_role : retained_source_role;
-  source_revision : string;
+  source_revision : P.response_item_id; (* retained_source.rs revision *)
   source_complete : bool;
 }
 
@@ -1252,7 +1252,8 @@ let verified_answer_of_json j =
         (J.array_or j "questions") }
 
 let ordered_of_json value_of_json j =
-  { ord_revision = J.opt_string j "revision";
+  { ord_revision =
+      Option.bind (J.find "revision" j) P.response_item_id_of_json;
     ord_inherited = J.bool_or j "inherited" false;
     ord_order = J.int64_or j "order" 0L;
     ord_value = value_of_json j }
@@ -1340,136 +1341,44 @@ let model_facing_id_of_json = P.model_facing_id_of_json
 let model_facing_id_digits = P.model_facing_id_digits
 let model_facing_id_to_string = P.model_facing_id_to_string
 
-(* ResponseItemId (untagged): Text string | Generated {id, id_allocation}.
-   On the rollout wire the allocation rides as a sibling "id_allocation"
-   field of the flattened item (rollout_payload ItemPayload), NOT inside
-   the id value; the untagged object form is the in-process/serde shape. *)
-type response_item_id_allocation = {
+(* ResponseItemId: canonical in Codex_event_payloads (round 4);
+   aliased here for existing callers. *)
+type response_item_id_allocation = P.response_item_id_allocation = {
   alloc_prefix : string option;
   alloc_model_id : model_facing_id;
   alloc_suffix : string option;
 }
 
-type response_item_id =
+type response_item_id = P.response_item_id =
   | Item_id_text of string
-  | Item_id_generated of { gen_id : string; gen_allocation : response_item_id_allocation }
+  | Item_id_generated of {
+      gen_id : string;
+      gen_allocation : response_item_id_allocation;
+    }
 
-let allocation_to_json a =
-  J.obj
-    [ ("prefix", J.opt (fun s -> J.String s) a.alloc_prefix);
-      ("salt", J.some (J.String a.alloc_model_id.mfi_salt));
-      ("ordinal", J.some (J.int64 a.alloc_model_id.mfi_ordinal));
-      ("value", J.some (J.int64 a.alloc_model_id.mfi_value));
-      ("suffix", J.opt (fun s -> J.String s) a.alloc_suffix) ]
+let allocation_to_json = P.allocation_to_json
+let allocation_of_json = P.allocation_of_json
+let response_item_id_to_json = P.response_item_id_to_json
+let response_item_id_of_json = P.response_item_id_of_json
+let response_item_id_as_str = P.response_item_id_as_str
+let response_item_id_allocation = P.response_item_id_allocation
+let item_ordinal = P.item_ordinal
+let response_item_id_with_suffix = P.response_item_id_with_suffix
+let response_item_id_generated = P.response_item_id_generated
+let response_item_id_with_allocation = P.response_item_id_with_allocation
+let response_item_id_with_generation_prefix =
+  P.response_item_id_with_generation_prefix
 
-let allocation_of_json j =
-  match model_facing_id_of_json j with
-  | None -> None
-  | Some model_id ->
-      Some
-        { alloc_prefix = J.opt_string j "prefix";
-          alloc_model_id = model_id;
-          alloc_suffix = J.opt_string j "suffix" }
+let response_item_id_for_admitted_user_input =
+  P.response_item_id_for_admitted_user_input
 
-let response_item_id_to_json = function
-  | Item_id_text s -> J.String s
-  | Item_id_generated { gen_id; gen_allocation } ->
-      J.obj
-        [ ("id", J.some (J.String gen_id));
-          ("id_allocation", J.some (allocation_to_json gen_allocation)) ]
+let response_item_id_user_message_item_id =
+  P.response_item_id_user_message_item_id
 
-let response_item_id_of_json = function
-  | J.String s -> Some (Item_id_text s)
-  | J.Object _ as j -> (
-      match (J.opt_string j "id", J.find "id_allocation" j) with
-      | Some id, Some alloc -> (
-          match allocation_of_json alloc with
-          | Some a -> Some (Item_id_generated { gen_id = id; gen_allocation = a })
-          | None -> None)
-      | _ -> None)
-  | _ -> None
+let response_item_id_is_admitted_user_input =
+  P.response_item_id_is_admitted_user_input
 
-let response_item_id_as_str = function
-  | Item_id_text s -> s
-  | Item_id_generated { gen_id; _ } -> gen_id
-
-let response_item_id_allocation = function
-  | Item_id_text _ -> None
-  | Item_id_generated { gen_allocation; _ } -> Some gen_allocation
-
-(* item_ordinal (model_id_ordinals.rs): allocation provenance only;
-   legacy/plain strings have none (trailing digits mean nothing). *)
-let item_ordinal id =
-  Option.map
-    (fun a -> a.alloc_model_id.mfi_ordinal)
-    (response_item_id_allocation id)
-
-let response_item_id_with_suffix prefix suffix =
-  Item_id_text (prefix ^ "_" ^ suffix)
-
-let response_item_id_generated kind model_id =
-  let prefix, id =
-    if kind = model_id.mfi_salt then (None, model_facing_id_to_string model_id)
-    else (Some kind, kind ^ "_" ^ model_facing_id_to_string model_id)
-  in
-  Item_id_generated
-    { gen_id = id;
-      gen_allocation =
-        { alloc_prefix = prefix; alloc_model_id = model_id; alloc_suffix = None } }
-
-let response_item_id_with_allocation id allocation =
-  Item_id_generated { gen_id = response_item_id_as_str id; gen_allocation = allocation }
-
-(* with_generation_prefix: provider may prepend a kind ("msg_item042_0"). *)
-let response_item_id_with_generation_prefix id reservation =
-  match response_item_id_allocation reservation with
-  | None -> id
-  | Some allocation ->
-      let self_str = response_item_id_as_str id in
-      let kind, handle =
-        match String.index_opt self_str '_' with
-        | Some i ->
-            let k = String.sub self_str 0 i in
-            if k <> "" && k <> response_item_id_as_str reservation then
-              (Some k, String.sub self_str (i + 1) (String.length self_str - i - 1))
-            else (None, self_str)
-        | None -> (None, self_str)
-      in
-      let reservation_str = response_item_id_as_str reservation in
-      let allocation =
-        if
-          String.length handle > String.length reservation_str
-          && String.sub handle 0 (String.length reservation_str) = reservation_str
-          && handle.[String.length reservation_str] = '_'
-        then
-          { allocation with
-            alloc_prefix = kind;
-            alloc_suffix =
-              Some
-                (String.sub handle (String.length reservation_str)
-                   (String.length handle - String.length reservation_str)) }
-        else allocation
-      in
-      response_item_id_with_allocation id allocation
-
-let response_item_id_for_admitted_user_input uuid =
-  response_item_id_with_suffix "msg_input" uuid
-
-let response_item_id_user_message_item_id id =
-  let s = response_item_id_as_str id in
-  if String.length s > 10 && String.sub s 0 10 = "msg_input_" then
-    String.sub s 10 (String.length s - 10)
-  else s
-
-let response_item_id_is_admitted_user_input id =
-  let s = response_item_id_as_str id in
-  String.length s >= 10 && String.sub s 0 10 = "msg_input_"
-
-let response_item_id_is_prefixed id =
-  let s = response_item_id_as_str id in
-  match String.index_opt s '_' with
-  | Some i -> i > 0 && i < String.length s - 1
-  | None -> false
+let response_item_id_is_prefixed = P.response_item_id_is_prefixed
 
 (* ContextWindowId: canonical definition in Codex_event_payloads
    (round 3); aliased here. allocation() only when salt = "window";
@@ -1888,7 +1797,7 @@ let retained_source_full_of_typed s =
   { source_message_id = s.rst_message_id;
     source_turn_id = s.rst_turn_id;
     source_role = s.rst_role;
-    source_revision = response_item_id_as_str s.rst_revision;
+    source_revision = s.rst_revision;
     source_complete = s.rst_complete }
 
 (* sender_user_messages.rs codecs (bound = sender_messages_bound,
@@ -2050,7 +1959,7 @@ let retained_event_typed_to_json = function
                          { rst_message_id = s.source_message_id;
                            rst_turn_id = s.source_turn_id;
                            rst_role = s.source_role;
-                           rst_revision = Item_id_text s.source_revision;
+                           rst_revision = s.source_revision;
                            rst_complete = s.source_complete } ) ]
                | None -> []))
       | other -> other)
@@ -2129,7 +2038,7 @@ let delivered_assistant_message_to_rollout_item message acceptance_order
                 { rst_message_id = s.source_message_id;
                   rst_turn_id = s.source_turn_id;
                   rst_role = s.source_role;
-                  rst_revision = Item_id_text s.source_revision;
+                  rst_revision = s.source_revision;
                   rst_complete = s.source_complete })
             retained_source );
         ("delivered_assistant_message", J.some (J.String marker));
@@ -2490,7 +2399,7 @@ let next_model_id_ordinals_full items =
           | Ok
               (Event_delivered_assistant_message
                  { retained_source = Some src; _ }) ->
-              bump item (item_ordinal (Item_id_text src.source_revision))
+              bump item (item_ordinal src.source_revision)
           | _ -> ())
       | _ -> ())
     items;

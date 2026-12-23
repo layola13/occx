@@ -3,6 +3,7 @@
  (libraries unix)
  (modules
   codex_json
+  codex_path_uri
   codex_ids
   codex_config_types
   codex_models

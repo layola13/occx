@@ -11,8 +11,8 @@
    Codex_event_payloads (P) and Codex_items (Items); the only J.t
    fields left in event payloads are upstream serde_json::Value
    fields (marked at their definitions in Codex_event_payloads).
-   Op is not serde-serialized upstream (in-process submission); we keep
-   variant + kind() string verbatim, payloads raw/unit. *)
+   Op is not serde-serialized upstream (in-process submission);
+   variant + kind() string verbatim, payloads fully typed (round 4). *)
 
 module J = Codex_json
 module Ids = Codex_ids
@@ -537,7 +537,9 @@ let session_source_to_json = function
   | Source_custom s -> J.obj [ ("custom", J.some (J.String s)) ]
   | Source_internal src ->
       J.obj [ ("internal", J.some (J.String (internal_session_source_to_string src))) ]
-  | Source_sub_agent sub -> J.obj [ ("sub_agent", J.some (sub_agent_source_to_json sub)) ]
+  | Source_sub_agent sub ->
+      (* serde rename_all="lowercase": SubAgent -> "subagent" *)
+      J.obj [ ("subagent", J.some (sub_agent_source_to_json sub)) ]
 
 let session_source_of_json = function
   | J.String "cli" -> Ok Source_cli
@@ -554,7 +556,11 @@ let session_source_of_json = function
           | Some "guardian" -> Ok (Source_internal Internal_guardian)
           | Some _ -> Ok Source_unknown
           | None -> (
-              match J.find "sub_agent" j with
+              match
+                match J.find "subagent" j with
+                | Some _ as v -> v
+                | None -> J.find "sub_agent" j (* legacy occx spelling *)
+              with
               | Some sub -> (
                   match sub_agent_source_of_json sub with
                   | Ok s -> Ok (Source_sub_agent s)
@@ -581,6 +587,11 @@ let session_source_to_string = function
            Printf.sprintf "thread_spawn_%s_d%d" parent_thread_id depth
        | Sub_other s -> s)
   | Source_unknown -> "unknown"
+
+(* SessionSource::get_agent_path *)
+let session_source_get_agent_path = function
+  | Source_sub_agent (Sub_thread_spawn { agent_path; _ }) -> agent_path
+  | _ -> None
 
 (* upstream SessionSource::from_startup_arg *)
 let session_source_from_startup_arg value =
@@ -4228,40 +4239,822 @@ let event_of_json j =
       | Error e -> Error e)
   | None -> Error "event: missing msg"
 
+(* ---------- Op payloads, fully typed (round 4) -----------------------
+   Upstream: protocol.rs (ConversationStartParams, RealtimeAttachment
+   Options, RealtimeSidebandTransport, Conversation{Audio,Text,Speech}
+   Params, TurnSettingsUpdate/Outcome, ThreadSettingsOverrides,
+   AdditionalContextEntry, ThreadMemoryMode, InterAgentCommunication
+   above), turn_input.rs (TurnStartOptions, TurnInputSubmission,
+   NotSubmittedReason, SuspendTurnOutcome, RecoverTurnRequest,
+   PromptCacheTtl, CyberFallback types), request_country.rs,
+   environment.rs (TurnEnvironmentRequest(s)/Selection(s),
+   EnvironmentConfigState/Config, has_full_access),
+   permission_profile_snapshot.rs, config_types.rs
+   (WindowsSandboxLevel, ShellEnvironmentPolicy), hooks.rs
+   (HookEventsToml/MatcherGroup/HookHandlerConfig).
+   Op is in-process upstream (not serde): reply channels are callback
+   shapes -- oneshot::Sender<T> = T -> bool (false = receiver dropped,
+   tokio send Err), watch::Receiver<bool> = unit -> bool,
+   mpsc Receiver/Sender<String> = unit -> string option / string -> bool.
+   CodexResult<T> = (T, string) result (CodexErr wording carried as
+   text; taxonomy in Codex_protocol_extra). Reuse: none from ococ
+   (opencode submission shapes carry opencode semantics). *)
+
+type 'a oneshot_sender = 'a -> bool
+type 'a codex_result = ('a, string) result
+
+(* request_country.rs *)
+type request_country =
+  | Country_omitted
+  | Country_unknown
+  | Country_known of string
+
+let request_country_default = Country_omitted
+let request_country_unknown = Country_unknown
+let cloudflare_tor_code = "T1"
+
+let request_country_from_iso_code code =
+  let code = String.trim code in
+  if String.lowercase_ascii code = String.lowercase_ascii cloudflare_tor_code
+  then Ok (Country_known cloudflare_tor_code)
+  else if
+    String.length code <> 2
+    || not
+         (String.for_all
+            (fun c -> (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))
+            code)
+  then Error "request country must be two ASCII letters or T1"
+  else
+    let code = String.uppercase_ascii code in
+    if code = "XX" then Ok Country_unknown else Ok (Country_known code)
+
+let request_country_known_country = function
+  | Country_known code -> Some code
+  | Country_omitted | Country_unknown -> None
+
+let request_country_is_omitted = function Country_omitted -> true | _ -> false
+
+let request_country_to_json country =
+  match request_country_known_country country with
+  | Some code -> J.String code
+  | None -> J.Null
+
+(* config_types.rs WindowsSandboxLevel (kebab-case) *)
+type windows_sandbox_level =
+  | Windows_sandbox_disabled
+  | Windows_sandbox_restricted_token
+  | Windows_sandbox_elevated
+
+let windows_sandbox_level_to_string = function
+  | Windows_sandbox_disabled -> "disabled"
+  | Windows_sandbox_restricted_token -> "restricted-token"
+  | Windows_sandbox_elevated -> "elevated"
+
+let windows_sandbox_level_of_string = function
+  | "disabled" -> Some Windows_sandbox_disabled
+  | "restricted-token" -> Some Windows_sandbox_restricted_token
+  | "elevated" -> Some Windows_sandbox_elevated
+  | _ -> None
+
+let windows_sandbox_level_default = Windows_sandbox_disabled
+
+(* config_types.rs ShellEnvironmentPolicy + EnvironmentVariablePattern
+   (WildMatchPattern<'*','?'>); populate_env in Codex_protocol_extra *)
+type environment_variable_pattern = {
+  evp_pattern : string;
+  evp_case_insensitive : bool;
+}
+
+let environment_variable_pattern_new pattern =
+  { evp_pattern = pattern; evp_case_insensitive = false }
+
+let environment_variable_pattern_new_case_insensitive pattern =
+  { evp_pattern = pattern; evp_case_insensitive = true }
+
+let environment_variable_pattern_matches pattern name =
+  let pat, name =
+    if pattern.evp_case_insensitive then
+      (String.lowercase_ascii pattern.evp_pattern, String.lowercase_ascii name)
+    else (pattern.evp_pattern, name)
+  in
+  let lp = String.length pat and ln = String.length name in
+  let memo = Hashtbl.create 64 in
+  let rec go i j =
+    match Hashtbl.find_opt memo (i, j) with
+    | Some v -> v
+    | None ->
+        let v =
+          if i >= lp then j >= ln
+          else
+            match pat.[i] with
+            | '*' -> go (i + 1) j || (j < ln && go i (j + 1))
+            | '?' -> j < ln && go (i + 1) (j + 1)
+            | c -> j < ln && name.[j] = c && go (i + 1) (j + 1)
+        in
+        Hashtbl.replace memo (i, j) v;
+        v
+  in
+  go 0 0
+
+type shell_environment_policy_inherit =
+  | Inherit_core
+  | Inherit_all
+  | Inherit_none
+
+type shell_environment_policy = {
+  sep_inherit : shell_environment_policy_inherit;
+  sep_ignore_default_excludes : bool;
+  sep_exclude : environment_variable_pattern list;
+  sep_set : (string * string) list;
+  sep_include_only : environment_variable_pattern list;
+  sep_use_profile : bool;
+}
+
+let shell_environment_policy_default =
+  {
+    sep_inherit = Inherit_all;
+    sep_ignore_default_excludes = true;
+    sep_exclude = [];
+    sep_set = [];
+    sep_include_only = [];
+    sep_use_profile = false;
+  }
+
+(* hooks.rs HookEventsToml / MatcherGroup / HookHandlerConfig *)
+type hook_failure_policy = Hook_on_failure_continue | Hook_on_failure_block
+
+let hook_failure_policy_to_string = function
+  | Hook_on_failure_continue -> "continue"
+  | Hook_on_failure_block -> "block"
+
+type hook_handler_config =
+  | Hook_handler_command of {
+      command : string;
+      command_windows : string option;
+      timeout_sec : int64 option;
+      async_ : bool;
+      status_message : string option;
+      on_failure : hook_failure_policy option;
+      include_workspace_roots : bool;
+      additional_context_limit : int64 option;
+    }
+  | Hook_handler_mcp_tool of {
+      server : string;
+      tool : string;
+      input : (string * J.t) list; (* Map<String,Value>, TOML-representable *)
+      timeout_sec : int64 option;
+      status_message : string option;
+      on_failure : hook_failure_policy option;
+      include_workspace_roots : bool;
+      additional_context_limit : int64 option;
+    }
+  | Hook_handler_prompt
+  | Hook_handler_agent
+
+let max_mcp_hook_context_tokens = 10_000
+
+type matcher_group = {
+  matcher : string option;
+  hooks : hook_handler_config list;
+}
+
+type hook_events_toml = {
+  pre_model_request : matcher_group list;
+  post_model_request : matcher_group list;
+  pre_tool_use : matcher_group list;
+  permission_request : matcher_group list;
+  post_tool_use : matcher_group list;
+  pre_compact : matcher_group list;
+  post_compact : matcher_group list;
+  session_start : matcher_group list;
+  session_end : matcher_group list;
+  user_prompt_submit : matcher_group list;
+  subagent_start : matcher_group list;
+  subagent_stop : matcher_group list;
+  stop : matcher_group list;
+  interrupt : matcher_group list;
+}
+
+let hook_events_toml_default =
+  {
+    pre_model_request = [];
+    post_model_request = [];
+    pre_tool_use = [];
+    permission_request = [];
+    post_tool_use = [];
+    pre_compact = [];
+    post_compact = [];
+    session_start = [];
+    session_end = [];
+    user_prompt_submit = [];
+    subagent_start = [];
+    subagent_stop = [];
+    stop = [];
+    interrupt = [];
+  }
+
+let hook_events_toml_groups e =
+  [
+    e.pre_model_request; e.post_model_request; e.pre_tool_use;
+    e.permission_request; e.post_tool_use; e.pre_compact; e.post_compact;
+    e.session_start; e.session_end; e.user_prompt_submit; e.subagent_start;
+    e.subagent_stop; e.stop; e.interrupt;
+  ]
+
+let hook_events_toml_is_empty e =
+  List.for_all (fun groups -> groups = []) (hook_events_toml_groups e)
+
+let hook_events_toml_handler_count e =
+  hook_events_toml_groups e
+  |> List.concat
+  |> List.fold_left (fun acc g -> acc + List.length g.hooks) 0
+
+(* permission_profile_snapshot.rs *)
+type profile_workspace_root = { pwr_uri : P.path_uri }
+
+let profile_workspace_root_of_path_uri uri = { pwr_uri = uri }
+
+let profile_workspace_root_of_abs_path path =
+  { pwr_uri = Codex_path_uri.from_abs_path path }
+
+let profile_workspace_root_as_uri root = root.pwr_uri
+
+(* PartialEq compares stored URI spelling, no Windows case folding *)
+let profile_workspace_root_equal a b =
+  P.path_uri_to_string a.pwr_uri = P.path_uri_to_string b.pwr_uri
+
+type permission_profile_snapshot = {
+  pps_permission_profile : Models.permission_profile;
+  pps_active_permission_profile : Models.active_permission_profile option;
+  pps_profile_workspace_roots : profile_workspace_root list;
+}
+
+let permission_profile_snapshot_legacy permission_profile =
+  {
+    pps_permission_profile = permission_profile;
+    pps_active_permission_profile = None;
+    pps_profile_workspace_roots = [];
+  }
+
+let permission_profile_snapshot_active permission_profile active =
+  {
+    pps_permission_profile = permission_profile;
+    pps_active_permission_profile = Some active;
+    pps_profile_workspace_roots = [];
+  }
+
+let permission_profile_snapshot_active_with_roots permission_profile active roots =
+  {
+    pps_permission_profile = permission_profile;
+    pps_active_permission_profile = Some active;
+    pps_profile_workspace_roots = roots;
+  }
+
+(* environment.rs plugins config *)
+type plugins_default_config = { pdc_enabled : bool }
+
+let plugins_default_config_default = { pdc_enabled = true }
+
+type environment_plugin_config = { epc_enabled : bool option }
+
+type environment_plugins_config = {
+  epg_default : plugins_default_config option;
+  epg_plugins : (string * environment_plugin_config) list;
+  epg_invalid_plugin_ids : string list; (* BTreeSet, serde skip *)
+}
+
+let environment_plugins_config_default =
+  { epg_default = None; epg_plugins = []; epg_invalid_plugin_ids = [] }
+
+(* Owner-managed policy payloads owned by config/network crates
+   upstream (RequirementsExecPolicy, EnvironmentMcpPolicy,
+   EnvironmentNetworkPolicy): named records carrying their wire JSON
+   until those lines type them; not anonymous J.t op payloads. *)
+type requirements_exec_policy = { rep_wire : J.t }
+type environment_mcp_policy = { emp_wire : J.t }
+type environment_network_policy = { enp_wire : J.t }
+
+type environment_config = {
+  ec_environment_hooks : hook_events_toml;
+  ec_allow_login_shell : bool;
+  ec_workspace_roots : P.path_uri list;
+  ec_permission_profile : permission_profile_snapshot;
+  ec_shell_environment_policy : shell_environment_policy;
+  ec_windows_sandbox_level : windows_sandbox_level;
+  ec_windows_sandbox_type : Items.sandbox_type;
+  ec_use_legacy_landlock : bool;
+  ec_exec_policy : requirements_exec_policy option;
+  ec_plugins : environment_plugins_config;
+  ec_mcp_policy : environment_mcp_policy option;
+  ec_network_policy : environment_network_policy option;
+  ec_selected_capability_roots : selected_capability_root list;
+}
+
+type environment_config_state =
+  | Env_config_from_thread
+  | Env_config_pending
+  | Env_config_ready of environment_config
+  | Env_config_failed of string
+
+(* environment.rs has_full_access *)
+let has_full_access approval_policy thread_profile environments =
+  approval_policy = Cfg.Never
+  &&
+  match environments with
+  | [] -> thread_profile = Models.Permission_disabled
+  | _ ->
+      List.for_all
+        (function
+          | Env_config_from_thread ->
+              thread_profile = Models.Permission_disabled
+          | Env_config_ready config ->
+              config.ec_permission_profile.pps_permission_profile
+              = Models.Permission_disabled
+          | Env_config_pending | Env_config_failed _ -> false)
+        environments
+
+type turn_environment_request = {
+  ter_environment_id : string;
+  ter_cwd : P.path_uri;
+  ter_workspace_roots : P.path_uri list;
+  ter_config : environment_config_state;
+}
+
+type turn_environment_selection = {
+  tes_environment_id : string;
+  tes_cwd : P.path_uri;
+  tes_workspace_roots : P.path_uri list;
+  tes_config : environment_config_state;
+  tes_selected_capability_roots : (int * selected_capability_root) list; (* EnvironmentCapabilityRoots *)
+}
+
+let turn_environment_selection_new request roots =
+  {
+    tes_selected_capability_roots =
+      capability_roots_for_environment request.ter_environment_id roots;
+    tes_environment_id = request.ter_environment_id;
+    tes_cwd = request.ter_cwd;
+    tes_workspace_roots = request.ter_workspace_roots;
+    tes_config = request.ter_config;
+  }
+
+let turn_environment_selection_select_all requests roots =
+  requests
+  |> List.map (fun r -> turn_environment_selection_new r roots)
+  |> List.sort (fun a b ->
+         String.compare a.tes_environment_id b.tes_environment_id)
+
+let turn_environment_selection_has_same_workspace a b =
+  a.tes_environment_id = b.tes_environment_id
+  && P.path_uri_to_string a.tes_cwd = P.path_uri_to_string b.tes_cwd
+  && List.map P.path_uri_to_string a.tes_workspace_roots
+     = List.map P.path_uri_to_string b.tes_workspace_roots
+
+let turn_environment_selection_into_request selection =
+  {
+    ter_environment_id = selection.tes_environment_id;
+    ter_cwd = selection.tes_cwd;
+    ter_workspace_roots = selection.tes_workspace_roots;
+    ter_config = selection.tes_config;
+  }
+
+type turn_environment_requests = {
+  ters_legacy_fallback_cwd : string; (* AbsolutePathBuf *)
+  ters_environment_requests : turn_environment_request list;
+}
+
+type turn_environment_selections = {
+  tess_legacy_fallback_cwd : string;
+  tess_environments : turn_environment_selection list;
+}
+
+let turn_environment_requests_select requests roots =
+  {
+    tess_legacy_fallback_cwd = requests.ters_legacy_fallback_cwd;
+    tess_environments =
+      turn_environment_selection_select_all requests.ters_environment_requests
+        roots;
+  }
+
+let turn_environment_selections_into_requests selections =
+  {
+    ters_legacy_fallback_cwd = selections.tess_legacy_fallback_cwd;
+    ters_environment_requests =
+      List.map turn_environment_selection_into_request
+        selections.tess_environments;
+  }
+
+(* protocol.rs ThreadSettingsOverrides / TurnSettingsUpdate *)
+type thread_settings_overrides = {
+  tso_request_country : request_country option;
+  tso_environments : turn_environment_requests option;
+  tso_runtime_workspace_roots : string list option; (* AbsolutePathBuf *)
+  tso_profile_workspace_roots : profile_workspace_root list option;
+  tso_approval_policy : Cfg.ask_for_approval option;
+  tso_approvals_reviewer : Cfg.approvals_reviewer option;
+  tso_sandbox_policy : Cfg.sandbox_policy option;
+  tso_permission_profile : Models.permission_profile option;
+  tso_active_permission_profile : Models.active_permission_profile option;
+  tso_windows_sandbox_level : windows_sandbox_level option;
+  tso_model : string option;
+  tso_effort : Cfg.reasoning_effort option option;
+  tso_summary : Cfg.reasoning_summary option;
+  tso_service_tier : string option option;
+  tso_collaboration_mode : Cfg.collaboration_mode option;
+  tso_personality : Cfg.personality option;
+  tso_disabled_plugin_ids : string list option;
+}
+
+let thread_settings_overrides_default =
+  {
+    tso_request_country = None;
+    tso_environments = None;
+    tso_runtime_workspace_roots = None;
+    tso_profile_workspace_roots = None;
+    tso_approval_policy = None;
+    tso_approvals_reviewer = None;
+    tso_sandbox_policy = None;
+    tso_permission_profile = None;
+    tso_active_permission_profile = None;
+    tso_windows_sandbox_level = None;
+    tso_model = None;
+    tso_effort = None;
+    tso_summary = None;
+    tso_service_tier = None;
+    tso_collaboration_mode = None;
+    tso_personality = None;
+    tso_disabled_plugin_ids = None;
+  }
+
+type turn_settings_update = {
+  tsu_request_country : request_country option;
+  tsu_approvals_reviewer : Cfg.approvals_reviewer option;
+  tsu_environments : turn_environment_request list option;
+  tsu_model : string option;
+  tsu_effort : Cfg.reasoning_effort option option;
+  tsu_summary : Cfg.reasoning_summary option;
+  tsu_service_tier : string option option;
+}
+
+let turn_settings_update_default =
+  {
+    tsu_request_country = None;
+    tsu_approvals_reviewer = None;
+    tsu_environments = None;
+    tsu_model = None;
+    tsu_effort = None;
+    tsu_summary = None;
+    tsu_service_tier = None;
+  }
+
+type turn_settings_update_outcome =
+  | Turn_settings_applied
+  | Turn_settings_target_unavailable
+  | Turn_settings_rejected of { reason : string }
+
+(* protocol.rs AdditionalContextEntry *)
+type additional_context_kind = Additional_untrusted | Additional_application
+
+type additional_context_entry = {
+  ace_value : string;
+  ace_kind : additional_context_kind;
+  ace_name : string option;
+}
+
+let additional_context_entry_new value kind =
+  { ace_value = value; ace_kind = kind; ace_name = None }
+
+let additional_context_entry_with_name entry name =
+  { entry with ace_name = Some name }
+
+let additional_context_entry_validate entry =
+  match entry.ace_name with
+  | None -> Ok ()
+  | Some name ->
+      if entry.ace_kind = Additional_application then
+        Error "additional context name is only supported for untrusted context"
+      else if
+        name = "" || String.length name > 64
+        || not (name.[0] >= 'a' && name.[0] <= 'z')
+        || not
+             (String.for_all
+                (fun c ->
+                  (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c = '_')
+                name)
+      then Error "additional context name must match [a-z][a-z0-9_]{0,63}"
+      else Ok ()
+
+(* protocol.rs W3cTraceContext / GitSha / ThreadMemoryMode *)
+type w3c_trace_context = {
+  traceparent : string option;
+  tracestate : string option;
+}
+
+let w3c_trace_context_to_json t =
+  J.obj
+    [
+      ("traceparent", J.opt (fun s -> J.String s) t.traceparent);
+      ("tracestate", J.opt (fun s -> J.String s) t.tracestate);
+    ]
+
+let w3c_trace_context_of_json j =
+  {
+    traceparent = J.opt_string j "traceparent";
+    tracestate = J.opt_string j "tracestate";
+  }
+
+type git_sha = string
+
+type thread_memory_mode = Memory_enabled | Memory_disabled
+
+let thread_memory_mode_to_string = function
+  | Memory_enabled -> "enabled"
+  | Memory_disabled -> "disabled"
+
+let thread_memory_mode_of_string = function
+  | "enabled" -> Some Memory_enabled
+  | "disabled" -> Some Memory_disabled
+  | _ -> None
+
+(* turn_input.rs *)
+type suspend_turn_outcome =
+  | Suspended of { turn_id : string }
+  | Suspend_not_active
+  | Suspend_unsupported_task
+
+type prompt_cache_ttl = Prompt_cache_30m | Prompt_cache_12h
+
+let prompt_cache_ttl_to_string = function
+  | Prompt_cache_30m -> "30m"
+  | Prompt_cache_12h -> "12h"
+
+type cyber_fallback_mode = Cyber_fallback_auto | Cyber_fallback_offer
+
+type cyber_fallback_outcome =
+  | Cyber_answered
+  | Cyber_refused
+  | Cyber_failed
+  | Cyber_cancelled
+
+type cyber_fallback_phase =
+  | Cyber_phase_offer
+  | Cyber_phase_started
+  | Cyber_phase_finished of cyber_fallback_outcome
+
+type cyber_fallback_progress = {
+  cfp_turn_id : string;
+  cfp_recovery_id : string;
+  cfp_from_model : string;
+  cfp_to_model : string;
+  cfp_to_program : cyber_access_program;
+  cfp_phase : cyber_fallback_phase;
+}
+
+(* CyberFallbackProgressSink: send returns false when listener lost *)
+type cyber_fallback_request = {
+  cfr_mode : cyber_fallback_mode;
+  cfr_progress : cyber_fallback_progress -> bool;
+}
+
+type turn_start_options = {
+  tsopt_client_turn_id : string option;
+  tsopt_inferred_workspace_kind : string option;
+  tsopt_turn_trigger : string option;
+  tsopt_final_output_json_schema : J.t option; (* upstream Value *)
+  tsopt_direct_only_tool_namespaces : string list option;
+  tsopt_service_tier : string option;
+  tsopt_prompt_cache_ttl : prompt_cache_ttl option;
+  tsopt_parent_turn_id : string option;
+  tsopt_initiating_agent_path : string option; (* AgentPath *)
+  tsopt_root_turn_id : string option;
+  tsopt_cyber_access_program : cyber_access_program option;
+  tsopt_cyber_fallback : cyber_fallback_request option;
+  tsopt_inherited_client_metadata : (string * string) list;
+}
+
+let turn_start_options_default =
+  {
+    tsopt_client_turn_id = None;
+    tsopt_inferred_workspace_kind = None;
+    tsopt_turn_trigger = None;
+    tsopt_final_output_json_schema = None;
+    tsopt_direct_only_tool_namespaces = None;
+    tsopt_service_tier = None;
+    tsopt_prompt_cache_ttl = None;
+    tsopt_parent_turn_id = None;
+    tsopt_initiating_agent_path = None;
+    tsopt_root_turn_id = None;
+    tsopt_cyber_access_program = None;
+    tsopt_cyber_fallback = None;
+    tsopt_inherited_client_metadata = [];
+  }
+
+type not_submitted_reason =
+  | Not_submitted_superseded
+  | Not_submitted_server_draining
+  | Not_submitted_not_idle
+  | Not_submitted_pending_trigger_turn
+  | Not_submitted_plan_mode
+  | Not_submitted_no_active_turn
+  | Not_submitted_expected_turn_mismatch of { expected : string; actual : string }
+  | Not_submitted_active_turn_not_steerable of {
+      turn_kind : P.non_steerable_turn_kind;
+    }
+  | Not_submitted_active_turn_output_schema_mismatch
+  | Not_submitted_empty_input
+
+type turn_input_submission =
+  | Submission_accepted
+  | Submission_started of {
+      turn_id : string;
+      root_turn_id : string;
+      user_item_uuid : string option;
+    }
+  | Submission_steered of {
+      turn_id : string;
+      root_turn_id : string;
+      user_item_uuid : string option;
+    }
+  | Submission_not_submitted of { reason : not_submitted_reason }
+
+type recover_turn_request = {
+  rtr_turn_id : string;
+  rtr_thread_settings : thread_settings_overrides;
+  rtr_trace : w3c_trace_context option;
+  rtr_prompt_cache_ttl : prompt_cache_ttl option;
+  rtr_cyber_access_program : cyber_access_program option;
+}
+
+(* protocol.rs realtime conversation params *)
+type realtime_output_modality = Realtime_output_text | Realtime_output_audio
+
+let realtime_output_modality_to_string = function
+  | Realtime_output_text -> "text"
+  | Realtime_output_audio -> "audio"
+
+let realtime_output_modality_of_string = function
+  | "text" -> Some Realtime_output_text
+  | "audio" -> Some Realtime_output_audio
+  | _ -> None
+
+type conversation_text_role = Text_role_user | Text_role_developer | Text_role_assistant
+
+let conversation_text_role_to_string = function
+  | Text_role_user -> "user"
+  | Text_role_developer -> "developer"
+  | Text_role_assistant -> "assistant"
+
+let conversation_text_role_of_string = function
+  | "user" -> Some Text_role_user
+  | "developer" -> Some Text_role_developer
+  | "assistant" -> Some Text_role_assistant
+  | _ -> None
+
+let conversation_text_role_default = Text_role_user
+
+type conversation_text_params = {
+  ctp_text : string;
+  ctp_role : conversation_text_role;
+}
+
+type conversation_audio_params = { cap_frame : P.realtime_audio_frame }
+type conversation_speech_params = { csp_text : string }
+
+type conversation_start_transport =
+  | Transport_websocket
+  | Transport_webrtc of { sdp : string }
+  | Transport_existing_call of {
+      call_id : string;
+      sideband_base_url : string option;
+    }
+
+type conversation_start_params = {
+  csp_client_managed_handoffs : bool;
+  csp_delegation_ack_filler : bool option;
+  csp_flush_transcript_tail_on_session_end : bool;
+  csp_codex_responses_as_items : bool;
+  csp_codex_response_item_prefix : string option;
+  csp_codex_response_handoff_mode : P.codex_response_handoff_mode;
+  csp_backend_reasoning_status : bool;
+  csp_codex_response_handoff_channel_prefixes :
+    (string * string list) list option;
+  csp_model : string option;
+  csp_output_modality : realtime_output_modality;
+  csp_include_startup_context : bool;
+  csp_initial_items : conversation_text_params list;
+  csp_realtime_start_instructions : string option;
+  csp_realtime_end_instructions : string option;
+  csp_prompt : string option option;
+  csp_realtime_session_id : string option;
+  csp_voice_session_id : string option;
+  csp_transport : conversation_start_transport option;
+  csp_version : P.realtime_conversation_version option;
+}
+
+type realtime_existing_call_auth =
+  | Existing_call_model_provider
+  | Existing_call_external_headers
+
+type realtime_attachment_options = {
+  rao_cancel : (unit -> bool) option; (* watch::Receiver<bool> *)
+  rao_start_before_ms : int64 option; (* SystemTime, epoch ms *)
+  rao_existing_call_auth : realtime_existing_call_auth;
+  rao_attest_realtime_origin : bool;
+}
+
+let realtime_attachment_options_default =
+  {
+    rao_cancel = None;
+    rao_start_before_ms = None;
+    rao_existing_call_auth = Existing_call_model_provider;
+    rao_attest_realtime_origin = false;
+  }
+
+type realtime_sideband_transport = {
+  rst_incoming : unit -> string option; (* mpsc::Receiver<String> *)
+  rst_outgoing : string -> bool; (* mpsc::Sender<String> *)
+}
+
 (* ---------- Op (protocol.rs; in-process, not serde) ---------- *)
 type op =
   | Op_interrupt
   | Op_interrupt_agent
-  | Op_interrupt_if_no_pending_input of { turn_id : string }
+  | Op_interrupt_if_no_pending_input of {
+      turn_id : string;
+      reply : bool oneshot_sender;
+    }
   | Op_clean_background_terminals
-  | Op_realtime_conversation_start of J.t
-  | Op_realtime_conversation_attach of J.t
-  | Op_realtime_conversation_attach_stream of J.t
-  | Op_realtime_conversation_audio of J.t
-  | Op_realtime_conversation_text of J.t
-  | Op_realtime_conversation_speech of J.t
+  | Op_realtime_conversation_start of conversation_start_params
+  | Op_realtime_conversation_attach of {
+      params : conversation_start_params;
+      options : realtime_attachment_options;
+      reply : unit codex_result oneshot_sender;
+    }
+  | Op_realtime_conversation_attach_stream of {
+      params : conversation_start_params;
+      transport : realtime_sideband_transport;
+      reply : unit codex_result oneshot_sender;
+    }
+  | Op_realtime_conversation_audio of conversation_audio_params
+  | Op_realtime_conversation_text of conversation_text_params
+  | Op_realtime_conversation_speech of conversation_speech_params
   | Op_realtime_conversation_close
-  | Op_realtime_conversation_end of { realtime_session_id : string }
-  | Op_realtime_conversation_detach of { realtime_session_id : string }
+  | Op_realtime_conversation_end of {
+      realtime_session_id : string;
+      reply : unit codex_result oneshot_sender;
+    }
+  | Op_realtime_conversation_detach of {
+      realtime_session_id : string;
+      reply : unit codex_result oneshot_sender;
+    }
   | Op_realtime_conversation_list_voices
-  | Op_recover_turn of J.t
-  | Op_suspend_turn_and_shutdown of J.t
-  | Op_thread_settings of J.t
-  | Op_replace_dynamic_tools of J.t
-  | Op_turn_settings of J.t
-  | Op_inter_agent_communication of J.t
-  | Op_exec_approval of { id : string; turn_id : string option; decision : Approvals.review_decision }
+  | Op_recover_turn of {
+      thread_settings : thread_settings_overrides;
+      start_options : turn_start_options;
+      reply : turn_input_submission codex_result oneshot_sender;
+    }
+  | Op_suspend_turn_and_shutdown of {
+      reply : suspend_turn_outcome codex_result oneshot_sender;
+    }
+  | Op_thread_settings of {
+      thread_settings : thread_settings_overrides;
+      reply : unit codex_result oneshot_sender option;
+    }
+  | Op_replace_dynamic_tools of {
+      tools : dynamic_tool_spec list;
+      reply : unit codex_result oneshot_sender;
+    }
+  | Op_turn_settings of {
+      turn_id : string;
+      update : turn_settings_update;
+      reply : turn_settings_update_outcome oneshot_sender;
+    }
+  | Op_inter_agent_communication of {
+      communication : inter_agent_communication;
+      start_options : turn_start_options;
+    }
+  | Op_exec_approval of {
+      id : string;
+      turn_id : string option;
+      decision : Approvals.review_decision;
+    }
   | Op_patch_approval of { id : string; decision : Approvals.review_decision }
   | Op_cancel_patch_approval of { id : string; turn_id : string }
-  | Op_resolve_elicitation of J.t
-  | Op_dynamic_tool_response of J.t
-  | Op_dynamic_tool_result of J.t
+  | Op_resolve_elicitation of {
+      server_name : string;
+      request_id : P.request_id;
+      decision : P.elicitation_action;
+      content : J.t option; (* upstream Option<Value> *)
+      meta : J.t option; (* upstream Option<Value> *)
+    }
+  | Op_dynamic_tool_response of { id : string; response : P.dynamic_tool_response }
+  | Op_dynamic_tool_result of { id : string; response : P.dynamic_tool_call_result }
   | Op_refresh_mcp_servers
   | Op_reload_user_config
   | Op_compact
-  | Op_set_thread_memory_mode of { mode : string }
-  | Op_review of J.t
-  | Op_approve_guardian_denied_action of J.t
+  | Op_set_thread_memory_mode of { mode : thread_memory_mode }
+  | Op_review of { review_request : P.review_request }
+  | Op_approve_guardian_denied_action of { event : guardian_assessment_event }
   | Op_shutdown
   | Op_run_user_shell_command of { command : string; timeout_ms : int64 option }
 

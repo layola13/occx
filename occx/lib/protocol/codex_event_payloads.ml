@@ -131,12 +131,17 @@ let base64_decode s =
 
 (* ---------- path-uri types (utils/path-uri) -------------------------- *)
 
-(* PathUri / LegacyAppPathString serialize as plain strings. *)
-type path_uri = string
+(* PathUri: canonical typed form in Codex_path_uri (round 4:
+   utils/path-uri full parse/validation/join/convention semantics).
+   LegacyAppPathString still serializes as a plain string
+   (api_path_string.rs rendering subset in Codex_path_uri). *)
+module Path_uri = Codex_path_uri
+
+type path_uri = Path_uri.path_uri
 type legacy_app_path_string = string
 
-(* RegisteredPath { environment_id, path }: canonical in
-   Codex_approvals (module order), aliased here *)
+(* RegisteredPath { environment_id, path: PathUri }: canonical in
+   Codex_path_uri, aliased via Codex_approvals *)
 type registered_path = Approvals.registered_path = {
   rp_environment_id : string;
   rp_path : path_uri;
@@ -145,28 +150,29 @@ type registered_path = Approvals.registered_path = {
 let registered_path_to_json = Approvals.registered_path_to_json
 let registered_path_of_json = Approvals.registered_path_of_json
 
-(* EnvironmentPathUri: env://<registered-id>/<path>; supports_owner
-   verbatim (lowercase/digit/hyphen, no alias namespace, not "r"/"local"
-   for remote). Stored as its wire string. *)
-type environment_path_uri = string
+(* EnvironmentPathUri: env://<registered-id>/<path>, typed record
+   (round 4; was wire string). Parse/validation/resolve in
+   Codex_path_uri. *)
+type environment_path_uri = Path_uri.environment_path_uri
 
-let environment_path_uri_supports_owner id =
-  let alias =
-    (* ModelEnvironmentId::PREFIX = "env" (utils/model-facing-id) *)
-    String.length id > 3
-    && String.sub id 0 3 = "env"
-    && (let rest = String.sub id 3 (String.length id - 3) in
-        rest <> "" && String.for_all (fun c -> c >= '0' && c <= '9') rest)
-  in
-  id <> "" && id <> "r" && not alias
-  && (let n = String.length id in
-      id.[0] <> '-' && id.[n - 1] <> '-')
-  && String.for_all
-       (fun c -> (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c = '-')
-       id
+let environment_path_uri_supports_owner =
+  Path_uri.environment_path_uri_supports_owner
 
-let environment_path_uri_supports_remote_owner id =
-  id <> "local" && environment_path_uri_supports_owner id
+let environment_path_uri_supports_remote_owner =
+  Path_uri.environment_path_uri_supports_remote_owner
+
+let path_uri_to_string = Path_uri.path_uri_to_string
+let path_uri_parse = Path_uri.path_uri_parse
+
+(* total codec in this library's fallback style; strict parse is
+   Path_uri.path_uri_parse *)
+let path_uri_of_json_string s =
+  match Path_uri.path_uri_parse s with
+  | Ok u -> u
+  | Error _ -> Path_uri.from_abs_path "/"
+
+let environment_path_uri_to_string = Path_uri.environment_path_uri_to_string
+let environment_path_uri_of_string = Path_uri.environment_path_uri_of_string
 
 (* ---------- RequestId (mcp.rs, untagged string|integer) -------------- *)
 
@@ -1662,7 +1668,9 @@ let image_generation_input_image_to_json i =
       ("path", J.some (J.String i.igii_path));
       ( "pathUri",
         J.some
-          (match i.igii_path_uri with None -> J.Null | Some u -> J.String u) );
+          (match i.igii_path_uri with
+           | None -> J.Null
+           | Some u -> J.String (environment_path_uri_to_string u)) );
       ("sha256", J.some (J.String i.igii_sha256));
     ]
 
@@ -1670,7 +1678,13 @@ let image_generation_input_image_of_json j =
   Ok
     {
       igii_path = str_or j "path";
-      igii_path_uri = J.opt_string j "pathUri";
+      igii_path_uri =
+        (match J.opt_string j "pathUri" with
+         | Some s -> (
+             match environment_path_uri_of_string s with
+             | Ok u -> Some u
+             | Error _ -> None)
+         | None -> None);
       igii_sha256 = str_or j "sha256";
     }
 
@@ -1714,7 +1728,9 @@ let ext_image_generation_item_fields i =
       opt_str_field "savedPath" i.eig_saved_path;
       ( "savedPathUri",
         J.some
-          (match i.eig_saved_path_uri with None -> J.Null | Some u -> J.String u) );
+          (match i.eig_saved_path_uri with
+           | None -> J.Null
+           | Some u -> J.String (environment_path_uri_to_string u)) );
       opt_str_field "savedPathDisplay" i.eig_saved_path_display;
       ( "inputImages",
         if i.eig_input_images = [] then None
@@ -1748,7 +1764,13 @@ let ext_image_generation_item_of_json j =
                eig_failure =
                  opt_map image_generation_failure_of_json j "failure";
                eig_saved_path = saved_path;
-               eig_saved_path_uri = J.opt_string j "savedPathUri";
+               eig_saved_path_uri =
+                (match J.opt_string j "savedPathUri" with
+                 | Some s -> (
+                     match environment_path_uri_of_string s with
+                     | Ok u -> Some u
+                     | Error _ -> None)
+                 | None -> None);
                eig_saved_path_display = J.opt_string j "savedPathDisplay";
                eig_input_images =
                  list_map image_generation_input_image_of_json j "inputImages";
@@ -2473,7 +2495,7 @@ let guardian_assessment_action_to_json = function
           ("approval_id", J.some (J.String approval_id));
           ("process_id", J.some (J.String process_id));
           ("stdin", J.some (J.String stdin));
-          ("cwd", J.some (J.String cwd));
+          ("cwd", J.some (J.String (Path_uri.path_uri_to_string cwd)));
         ]
   | Guardian_apply_patch { cwd; files } ->
       J.obj
@@ -2542,7 +2564,10 @@ let guardian_assessment_action_of_json j =
              approval_id = str_or j "approval_id";
              process_id = str_or j "process_id";
              stdin = str_or j "stdin";
-             cwd = str_or j "cwd";
+             cwd =
+               (match Path_uri.path_uri_parse (str_or j "cwd") with
+                | Ok u -> u
+                | Error _ -> Path_uri.from_abs_path "/");
            })
   | Some "apply_patch" ->
       Ok
@@ -3438,6 +3463,141 @@ let context_window_id_to_string = function
   | Window_generated id -> model_facing_id_to_string id
 
 let context_window_id_new_uuid_v7 () = Window_text (Codex_ids.new_uuid_v7 ())
+
+(* ResponseItemId canonical home moved here round 4 (was codex_history)
+   so retained ord_revision/source_revision can be typed before the
+   ordered record; codex_history aliases everything below. *)
+
+(* ResponseItemId (untagged): Text string | Generated {id, id_allocation}.
+   On the rollout wire the allocation rides as a sibling "id_allocation"
+   field of the flattened item (rollout_payload ItemPayload), NOT inside
+   the id value; the untagged object form is the in-process/serde shape. *)
+type response_item_id_allocation = {
+  alloc_prefix : string option;
+  alloc_model_id : model_facing_id;
+  alloc_suffix : string option;
+}
+
+type response_item_id =
+  | Item_id_text of string
+  | Item_id_generated of { gen_id : string; gen_allocation : response_item_id_allocation }
+
+let allocation_to_json a =
+  J.obj
+    [ ("prefix", J.opt (fun s -> J.String s) a.alloc_prefix);
+      ("salt", J.some (J.String a.alloc_model_id.mfi_salt));
+      ("ordinal", J.some (J.int64 a.alloc_model_id.mfi_ordinal));
+      ("value", J.some (J.int64 a.alloc_model_id.mfi_value));
+      ("suffix", J.opt (fun s -> J.String s) a.alloc_suffix) ]
+
+let allocation_of_json j =
+  match model_facing_id_of_json j with
+  | None -> None
+  | Some model_id ->
+      Some
+        { alloc_prefix = J.opt_string j "prefix";
+          alloc_model_id = model_id;
+          alloc_suffix = J.opt_string j "suffix" }
+
+let response_item_id_to_json = function
+  | Item_id_text s -> J.String s
+  | Item_id_generated { gen_id; gen_allocation } ->
+      J.obj
+        [ ("id", J.some (J.String gen_id));
+          ("id_allocation", J.some (allocation_to_json gen_allocation)) ]
+
+let response_item_id_of_json = function
+  | J.String s -> Some (Item_id_text s)
+  | J.Object _ as j -> (
+      match (J.opt_string j "id", J.find "id_allocation" j) with
+      | Some id, Some alloc -> (
+          match allocation_of_json alloc with
+          | Some a -> Some (Item_id_generated { gen_id = id; gen_allocation = a })
+          | None -> None)
+      | _ -> None)
+  | _ -> None
+
+let response_item_id_as_str = function
+  | Item_id_text s -> s
+  | Item_id_generated { gen_id; _ } -> gen_id
+
+let response_item_id_allocation = function
+  | Item_id_text _ -> None
+  | Item_id_generated { gen_allocation; _ } -> Some gen_allocation
+
+(* item_ordinal (model_id_ordinals.rs): allocation provenance only;
+   legacy/plain strings have none (trailing digits mean nothing). *)
+let item_ordinal id =
+  Option.map
+    (fun a -> a.alloc_model_id.mfi_ordinal)
+    (response_item_id_allocation id)
+
+let response_item_id_with_suffix prefix suffix =
+  Item_id_text (prefix ^ "_" ^ suffix)
+
+let response_item_id_generated kind model_id =
+  let prefix, id =
+    if kind = model_id.mfi_salt then (None, model_facing_id_to_string model_id)
+    else (Some kind, kind ^ "_" ^ model_facing_id_to_string model_id)
+  in
+  Item_id_generated
+    { gen_id = id;
+      gen_allocation =
+        { alloc_prefix = prefix; alloc_model_id = model_id; alloc_suffix = None } }
+
+let response_item_id_with_allocation id allocation =
+  Item_id_generated { gen_id = response_item_id_as_str id; gen_allocation = allocation }
+
+(* with_generation_prefix: provider may prepend a kind ("msg_item042_0"). *)
+let response_item_id_with_generation_prefix id reservation =
+  match response_item_id_allocation reservation with
+  | None -> id
+  | Some allocation ->
+      let self_str = response_item_id_as_str id in
+      let kind, handle =
+        match String.index_opt self_str '_' with
+        | Some i ->
+            let k = String.sub self_str 0 i in
+            if k <> "" && k <> response_item_id_as_str reservation then
+              (Some k, String.sub self_str (i + 1) (String.length self_str - i - 1))
+            else (None, self_str)
+        | None -> (None, self_str)
+      in
+      let reservation_str = response_item_id_as_str reservation in
+      let allocation =
+        if
+          String.length handle > String.length reservation_str
+          && String.sub handle 0 (String.length reservation_str) = reservation_str
+          && handle.[String.length reservation_str] = '_'
+        then
+          { allocation with
+            alloc_prefix = kind;
+            alloc_suffix =
+              Some
+                (String.sub handle (String.length reservation_str)
+                   (String.length handle - String.length reservation_str)) }
+        else allocation
+      in
+      response_item_id_with_allocation id allocation
+
+let response_item_id_for_admitted_user_input uuid =
+  response_item_id_with_suffix "msg_input" uuid
+
+let response_item_id_user_message_item_id id =
+  let s = response_item_id_as_str id in
+  if String.length s > 10 && String.sub s 0 10 = "msg_input_" then
+    String.sub s 10 (String.length s - 10)
+  else s
+
+let response_item_id_is_admitted_user_input id =
+  let s = response_item_id_as_str id in
+  String.length s >= 10 && String.sub s 0 10 = "msg_input_"
+
+let response_item_id_is_prefixed id =
+  let s = response_item_id_as_str id in
+  match String.index_opt s '_' with
+  | Some i -> i > 0 && i < String.length s - 1
+  | None -> false
 
 (* SessionContextWindow { window_id } (protocol.rs) *)
 type session_context_window = { scw_window_id : context_window_id }

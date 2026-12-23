@@ -953,7 +953,7 @@ let command_execution_item_fields i =
     opt_str_field "process_id" i.cei_process_id;
     ( "command",
       J.some (J.Array (List.map (fun s -> J.String s) i.cei_command)) );
-    ("cwd", J.some (J.String i.cei_cwd));
+    ("cwd", J.some (J.String (P.path_uri_to_string i.cei_cwd)));
     ( "parsed_cmd",
       J.some (J.Array (List.map Approvals.parsed_command_to_json i.cei_parsed_cmd)) );
     ("source", J.some (J.String (P.exec_command_source_to_string i.cei_source)));
@@ -976,7 +976,7 @@ let command_execution_item_of_json j =
       cei_script_path = J.opt_string j "script_path";
       cei_process_id = J.opt_string j "process_id";
       cei_command = J.string_list j "command";
-      cei_cwd = str_or j "cwd";
+      cei_cwd = P.path_uri_of_json_string (str_or j "cwd");
       cei_parsed_cmd = P.list_map Approvals.parsed_command_of_json j "parsed_cmd";
       cei_source =
         Option.value
@@ -1135,7 +1135,7 @@ let web_search_item_of_json j =
 let image_view_item_fields i =
   [
     ("id", J.some (J.String i.ivi_id));
-    ("path", J.some (J.String i.ivi_path));
+    ("path", J.some (J.String (P.path_uri_to_string i.ivi_path)));
     opt_str_field "environment_id" i.ivi_environment_id;
   ]
 
@@ -1332,7 +1332,7 @@ let turn_item_of_json j =
         (Item_image_view
            {
              ivi_id = str_or j "id";
-             ivi_path = str_or j "path";
+             ivi_path = P.path_uri_of_json_string (str_or j "path");
              ivi_environment_id = J.opt_string j "environment_id";
            })
   | Some "ImageGeneration" ->
@@ -1737,7 +1737,7 @@ let turn_item_display_text = function
   | Item_sub_agent_activity i -> i.saai_agent_path
   | Item_web_search i -> i.wsi_query
   | Item_extension i -> extension_item_display_text i
-  | Item_image_view i -> i.ivi_path
+  | Item_image_view i -> P.path_uri_to_string i.ivi_path
   | Item_image_generation i -> Option.value i.igi_revised_prompt ~default:""
   | Item_entered_review_mode i -> i.ermi_user_facing_hint
   | Item_exited_review_mode i -> (

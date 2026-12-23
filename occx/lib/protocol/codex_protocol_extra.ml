@@ -25,6 +25,7 @@
 module J = Codex_json
 module P = Codex_event_payloads
 module Items = Codex_items
+module Proto = Codex_protocol_types
 
 (* auth.rs AuthMode (lowercase + renames verbatim) *)
 type auth_mode =
@@ -131,22 +132,76 @@ let agent_path_parent p =
   | Some i -> Some (String.sub p 0 i)
   | None -> None
 
-(* budget_units.rs *)
-type budget_units_sum = { total : int64 }
-let budget_units_add a b = { total = Int64.add a.total b.total }
+(* budget_units.rs BudgetUnitsSum: compensated f64 accumulation of
+   nonnegative charges (round 4; was int64 placeholder). checked_add
+   verbatim: invalid/overflow inputs leave the sum intact (None). *)
+type budget_units_sum = { total : float; remainder : float }
+
+let budget_units_sum_default = { total = 0.0; remainder = 0.0 }
+
+let budget_units_checked_add sum units =
+  if Float.is_nan units || Float.is_infinite units || units < 0.0 then None
+  else if units = 0.0 then Some sum
+  else begin
+    let scale = if Float.is_finite (sum.total +. units) then 1.0 else 0.5 in
+    let previous = sum.total *. scale in
+    let units = units *. scale in
+    let total_sum = previous +. units in
+    let lost =
+      if previous >= units then previous -. total_sum +. units
+      else units -. total_sum +. previous
+    in
+    let remainder = (sum.remainder *. scale) +. lost in
+    let next = Float.max (total_sum +. remainder) previous in
+    let total = next /. scale in
+    let remainder = (total_sum -. next +. remainder) /. scale in
+    if Float.is_finite total && Float.is_finite remainder then
+      Some { total; remainder }
+    else None
+  end
+
+let budget_units_total sum = sum.total
+
+(* legacy name kept: total-only view of checked_add *)
+let budget_units_add a b =
+  match budget_units_checked_add a b.total with Some s -> s | None -> a
 
 (* context_window_id.rs / response_item_id.rs / response_usage.rs *)
 type context_window_id = string
 type response_item_id = string
 type response_usage_metadata = { raw : J.t }
 
-(* request_country.rs *)
+(* request_country.rs RequestCountry (round 4 typed; was option) *)
 let cloudflare_tor_code = "T1"
 
-let request_country_of_code = function
-  | "XX" -> Ok None (* unknown *)
-  | code when String.length code = 2 -> Ok (Some code)
-  | code -> Error ("invalid request country: " ^ code)
+type request_country = Proto.request_country =
+  | Country_omitted
+  | Country_unknown
+  | Country_known of string
+
+let request_country_default = Country_omitted
+let request_country_unknown = Country_unknown
+
+let invalid_request_country_message =
+  "request country must be two ASCII letters or T1"
+
+let request_country_from_iso_code = Proto.request_country_from_iso_code
+let request_country_known_country = function
+  | Country_known code -> Some code
+  | Country_omitted | Country_unknown -> None
+
+let request_country_is_omitted = function Country_omitted -> true | _ -> false
+
+(* Serialize: known_country() as Option<String> *)
+let request_country_to_json country =
+  match request_country_known_country country with
+  | Some code -> J.String code
+  | None -> J.Null
+
+let request_country_of_code code =
+  match request_country_from_iso_code code with
+  | Ok country -> Ok (request_country_known_country country)
+  | Error e -> Error e
 
 (* shell_environment.rs constants verbatim *)
 let codex_session_id_env_var = "CODEX_SESSION_ID"
@@ -169,6 +224,180 @@ let is_non_inheritable_env_var name =
 
 let scrub_non_inheritable_env_vars env =
   List.filter (fun (k, _) -> not (is_non_inheritable_env_var k)) env
+
+let openai_federation_rule_id_env_var = "OPENAI_FEDERATION_RULE_ID"
+let openai_identity_token_file_env_var = "OPENAI_IDENTITY_TOKEN_FILE"
+let openai_identity_token_source_env_var = "OPENAI_IDENTITY_TOKEN_SOURCE"
+let openai_spiffe_audience_env_var = "OPENAI_SPIFFE_AUDIENCE"
+let openai_spiffe_id_env_var = "OPENAI_SPIFFE_ID"
+let spiffe_endpoint_socket_env_var = "SPIFFE_ENDPOINT_SOCKET"
+let openai_workload_identity_context_env_var =
+  "OPENAI_WORKLOAD_IDENTITY_CONTEXT"
+
+(* set_tool_call_id_env_var (POSIX branch) *)
+let set_tool_call_id_env_var env tool_call_id =
+  let env = List.filter (fun (k, _) -> k <> codex_tool_call_id_env_var) env in
+  match tool_call_id with
+  | Some id when not (String.contains id '\x00') ->
+      env @ [ (codex_tool_call_id_env_var, id) ]
+  | _ -> env
+
+(* EnvironmentVariablePattern = WildMatchPattern<'*','?'>
+   (config_types.rs): '*' any run, '?' single char; case-insensitive
+   variant folds ASCII case on both sides. *)
+type environment_variable_pattern = Proto.environment_variable_pattern = {
+  evp_pattern : string;
+  evp_case_insensitive : bool;
+}
+
+let environment_variable_pattern_new pattern =
+  { evp_pattern = pattern; evp_case_insensitive = false }
+
+let environment_variable_pattern_new_case_insensitive pattern =
+  { evp_pattern = pattern; evp_case_insensitive = true }
+
+let environment_variable_pattern_matches pattern name =
+  let pat, name =
+    if pattern.evp_case_insensitive then
+      (String.lowercase_ascii pattern.evp_pattern, String.lowercase_ascii name)
+    else (pattern.evp_pattern, name)
+  in
+  let lp = String.length pat and ln = String.length name in
+  let memo = Hashtbl.create 64 in
+  let rec go i j =
+    match Hashtbl.find_opt memo (i, j) with
+    | Some v -> v
+    | None ->
+        let v =
+          if i >= lp then j >= ln
+          else
+            match pat.[i] with
+            | '*' -> go (i + 1) j || (j < ln && go i (j + 1))
+            | '?' -> j < ln && go (i + 1) (j + 1)
+            | c -> j < ln && name.[j] = c && go (i + 1) (j + 1)
+        in
+        Hashtbl.replace memo (i, j) v;
+        v
+  in
+  go 0 0
+
+(* redact pattern table (shell_environment.rs step 2): default excludes
+   applied unless ignore_default_excludes *)
+let default_env_exclude_patterns =
+  List.map environment_variable_pattern_new_case_insensitive
+    [ "*KEY*"; "*SECRET*"; "*TOKEN*" ]
+
+let env_name_is_redacted_by_default name =
+  List.exists
+    (fun p -> environment_variable_pattern_matches p name)
+    default_env_exclude_patterns
+
+(* utils/redacted-string: RedactedString debug = "<redacted>",
+   SerdeRedactedString serializes as "[redacted]" *)
+type redacted_string = { redacted_value : string }
+
+let redacted_string_of_string s = { redacted_value = s }
+let redacted_string_into_inner s = s.redacted_value
+let redacted_string_debug _ = "<redacted>"
+let redacted_string_to_json s = J.String s.redacted_value
+
+let serde_redacted_placeholder = "[redacted]"
+let serde_redacted_string_to_json _ = J.String serde_redacted_placeholder
+
+(* ShellEnvironmentPolicy (config_types.rs) + populate_env steps 1-6
+   (shell_environment.rs, POSIX branch) *)
+type shell_environment_policy_inherit = Proto.shell_environment_policy_inherit =
+  | Inherit_core
+  | Inherit_all
+  | Inherit_none
+
+let shell_environment_policy_inherit_to_string = function
+  | Inherit_core -> "core"
+  | Inherit_all -> "all"
+  | Inherit_none -> "none"
+
+type shell_environment_policy = Proto.shell_environment_policy = {
+  sep_inherit : shell_environment_policy_inherit;
+  sep_ignore_default_excludes : bool;
+  sep_exclude : environment_variable_pattern list;
+  sep_set : (string * string) list;
+  sep_include_only : environment_variable_pattern list;
+  sep_use_profile : bool;
+}
+
+let shell_environment_policy_default =
+  {
+    sep_inherit = Inherit_all;
+    sep_ignore_default_excludes = true;
+    sep_exclude = [];
+    sep_set = [];
+    sep_include_only = [];
+    sep_use_profile = false;
+  }
+
+let unix_core_env_vars =
+  [
+    "PATH"; "SHELL"; "TMPDIR"; "TEMP"; "TMP"; "HOME"; "LANG"; "LC_ALL";
+    "LC_CTYPE"; "LOGNAME"; "USER";
+  ]
+
+let windows_core_env_vars =
+  [
+    "PATH"; "PATHEXT"; "SHELL"; "COMSPEC"; "SYSTEMROOT"; "WINDIR";
+    "SYSTEMDRIVE"; "USERNAME"; "USERDOMAIN"; "USERPROFILE"; "HOMEDRIVE";
+    "HOMEPATH"; "PROGRAMFILES"; "PROGRAMFILES(X86)"; "PROGRAMW6432";
+    "PROGRAMDATA"; "LOCALAPPDATA"; "APPDATA"; "TEMP"; "TMP"; "TMPDIR";
+    "POWERSHELL"; "PWSH";
+  ]
+
+let populate_env vars policy thread_id =
+  let env_map =
+    match policy.sep_inherit with
+    | Inherit_all -> vars
+    | Inherit_none -> []
+    | Inherit_core ->
+        List.filter
+          (fun (k, _) ->
+            List.exists
+              (fun allowed ->
+                String.lowercase_ascii allowed = String.lowercase_ascii k)
+              unix_core_env_vars)
+          vars
+  in
+  let matches_any name patterns =
+    List.exists (fun p -> environment_variable_pattern_matches p name) patterns
+  in
+  let env_map =
+    if policy.sep_ignore_default_excludes then env_map
+    else
+      List.filter
+        (fun (k, _) -> not (matches_any k default_env_exclude_patterns))
+        env_map
+  in
+  let env_map =
+    if policy.sep_exclude = [] then env_map
+    else
+      List.filter (fun (k, _) -> not (matches_any k policy.sep_exclude)) env_map
+  in
+  let env_map =
+    List.fold_left
+      (fun acc (key, value) ->
+        List.filter (fun (k, _) -> k <> key) acc @ [ (key, value) ])
+      env_map policy.sep_set
+  in
+  let env_map =
+    if policy.sep_include_only = [] then env_map
+    else
+      List.filter (fun (k, _) -> matches_any k policy.sep_include_only) env_map
+  in
+  let env_map =
+    match thread_id with
+    | Some id ->
+        List.filter (fun (k, _) -> k <> codex_thread_id_env_var) env_map
+        @ [ (codex_thread_id_env_var, id) ]
+    | None -> env_map
+  in
+  List.filter (fun (name, _) -> not (is_non_inheritable_env_var name)) env_map
 
 (* mcp.rs / mcp_approval_meta.rs constants verbatim *)
 let openai_elicitation_extension_id = "openai/elicitation"
@@ -339,12 +568,26 @@ type permission_grant_scope = P.permission_grant_scope =
 
 let permission_grant_scope_to_string = P.permission_grant_scope_to_string
 
-type request_user_input_question = {
-  id : string;
-  header : string;
-  question : string;
-  options : (string * string) list; (* label, description *)
+(* canonical typed form in Codex_event_payloads (round 4 alias; was
+   simplified label/description record). Fields: ruiq_id/header/
+   question/is_other/is_secret/options. *)
+type request_user_input_question_option =
+  P.request_user_input_question_option = {
+  ruiqo_label : string;
+  ruiqo_description : string;
 }
+
+type request_user_input_question = P.request_user_input_question = {
+  ruiq_id : string;
+  ruiq_header : string;
+  ruiq_question : string;
+  ruiq_is_other : bool;
+  ruiq_is_secret : bool;
+  ruiq_options : request_user_input_question_option list option;
+}
+
+let request_user_input_question_to_json = P.request_user_input_question_to_json
+let request_user_input_question_of_json = P.request_user_input_question_of_json
 
 (* review_format.rs: canonical in Codex_event_payloads (round 3).
    render_review_output_text takes the typed review output there;
@@ -371,9 +614,65 @@ let sanitize_git_url url =
           else url
       | _ -> url)
 
-(* turn_input.rs *)
-type item_retention = Retention_keep | Retention_drop | Retention_summarize
-type cyber_fallback_mode = Cyber_none | Cyber_fallback
+(* turn_input.rs ItemRetention (camelCase serde; Unspecified is
+   serde(skip) raw-item form) + CyberFallbackMode/Outcome/Progress *)
+type item_retention =
+  | Retention_unspecified
+  | Retention_default
+  | Retention_always
+  | Retention_always_in_thread
+  | Retention_always_in_children
+
+let item_retention_to_string = function
+  | Retention_unspecified -> "unspecified" (* never serialized upstream *)
+  | Retention_default -> "default"
+  | Retention_always -> "always"
+  | Retention_always_in_thread -> "alwaysInThread"
+  | Retention_always_in_children -> "alwaysInChildren"
+
+let item_retention_of_string = function
+  | "default" -> Some Retention_default
+  | "always" -> Some Retention_always
+  | "alwaysInThread" -> Some Retention_always_in_thread
+  | "alwaysInChildren" -> Some Retention_always_in_children
+  | _ -> None
+
+type cyber_fallback_mode = Proto.cyber_fallback_mode =
+  | Cyber_fallback_auto
+  | Cyber_fallback_offer
+
+type cyber_fallback_outcome = Proto.cyber_fallback_outcome =
+  | Cyber_answered
+  | Cyber_refused
+  | Cyber_failed
+  | Cyber_cancelled
+
+type cyber_fallback_phase = Proto.cyber_fallback_phase =
+  | Cyber_phase_offer
+  | Cyber_phase_started
+  | Cyber_phase_finished of cyber_fallback_outcome
+
+type cyber_fallback_progress = {
+  cfp_turn_id : string;
+  cfp_recovery_id : string;
+  cfp_from_model : string;
+  cfp_to_model : string;
+  cfp_to_program : string; (* CyberAccessProgram snake_case *)
+  cfp_phase : cyber_fallback_phase;
+}
+
+type prompt_cache_ttl = Proto.prompt_cache_ttl =
+  | Prompt_cache_30m
+  | Prompt_cache_12h
+
+let prompt_cache_ttl_to_string = function
+  | Prompt_cache_30m -> "30m"
+  | Prompt_cache_12h -> "12h"
+
+let prompt_cache_ttl_of_string = function
+  | "30m" -> Some Prompt_cache_30m
+  | "12h" -> Some Prompt_cache_12h
+  | _ -> None
 
 (* models/executed_tool_calls.rs bound *)
 let max_tool_result_source_field_bytes = 4096

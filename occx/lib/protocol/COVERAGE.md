@@ -520,3 +520,153 @@ the new fields or { Proto.user_message_event_default with ... } /
 1 wording can drop "nested payload structs ride as named JSON
 fields" (now typed; Raw_event only unknown tags, Value fields
 opaque by upstream design).
+
+## Round 4 (T2 protocol long tail, 2026-12-23; transcription only, hard rule)
+
+Protocol library 26,560 -> 30,352 lines .ml (incl. new
+codex_path_uri.ml). `dune build -j 2 occx/lib/protocol` OK incl.
+selfcheck executable (compile sanity only; not run, no network, no
+debugging). STUB markers: 0.
+
+Cleared registered long-tail items:
+- Op payloads fully typed (was raw J.t): ConversationStartParams +
+  transport (websocket/webrtc/existing-call), RealtimeAttachment
+  Options/ExistingCallAuth, RealtimeSidebandTransport, Conversation
+  Audio/Text/SpeechParams + text role/output modality, RecoverTurn
+  (ThreadSettingsOverrides + TurnStartOptions), SuspendTurnAnd
+  Shutdown, ThreadSettings, ReplaceDynamicTools (DynamicToolSpec
+  list), TurnSettingsUpdate/Outcome, InterAgentCommunication,
+  ResolveElicitation (RequestId + ElicitationAction; content/meta
+  stay Value per upstream), DynamicToolResponse/Result, Review
+  (ReviewRequest), ApproveGuardianDeniedAction
+  (GuardianAssessmentEvent), SetThreadMemoryMode (typed enum).
+  Reply channels as callback shapes (oneshot T->bool, watch
+  unit->bool, mpsc unit->string option / string->bool);
+  CodexResult = (T,string) result. Supporting types transcribed:
+  RequestCountry, WindowsSandboxLevel, ShellEnvironmentPolicy +
+  WildMatch pattern, HookEventsToml/MatcherGroup/HookHandlerConfig,
+  ProfileWorkspaceRoot/PermissionProfileSnapshot,
+  EnvironmentConfig(State)/PluginsConfig, TurnEnvironment
+  Request(s)/Selection(s) + select/select_all/has_same_workspace/
+  into_request(s)/has_full_access, AdditionalContextEntry validate
+  (wording verbatim), W3cTraceContext, TurnStartOptions +
+  CyberFallback request/progress, TurnInputSubmission/
+  NotSubmittedReason, SuspendTurnOutcome, PromptCacheTtl,
+  RecoverTurnRequest. Owner-managed exec/mcp/network policy fields
+  are named wire records (config/network crates own their typing).
+- EnvironmentPathUri full parse/validation + RegisteredPath
+  resolve_uri/path-convention: new codex_path_uri (utils/path-uri
+  lib/environment_path_uri/registered_path/windows/
+  absolute_path_normalization/platform + api_path_string
+  LegacyAppPathString + model-facing-id environment alias).
+  PathUri typed record (host + encoded path): parse (file scheme,
+  credentials/port/query/fragment errors verbatim, dot-segment
+  resolution, drive-letter uppercase, localhost removal, drive-pipe
+  escape), infer_path_convention, opaque fallback (bad-path base64),
+  basename/parent/ancestors/starts_with/overlaps/lexical_depth/
+  relative_path_from/relative_path_to, join/join_descendant,
+  from_abs_path/from_absolute_native_path (POSIX + Windows drive/
+  UNC/device-namespace normalization), to_abs_path, into_file_link,
+  parse_link_path rewrite detection, check_file_link_target
+  (Windows device/UNC/IPC table), for_file_link, eq/hash windows
+  identity. EnvironmentPathUri new/parse/display, parse_environment
+  _path (registered vs envNNN alias, UTF-8 model path rule),
+  supports_owner/remote_owner, RegisteredPath::resolve_uri.
+  LegacyAppPathString from_path_uri(_exact)/to_path_uri/
+  resolve_against (home-relative, mismatched-convention wording)/
+  with_file_reference/render_for_ui + error taxonomy verbatim.
+  Wired: approvals RegisteredPath.rp_path : PathUri (codec strict),
+  payloads path_uri/environment_path_uri typed (image pathUri/
+  savedPathUri codecs validate), guardian write_stdin cwd, items
+  command-execution cwd + image-view path. Deviation noted in
+  module header: url-crate IDNA/IPv4 host rewriting not reproduced
+  (host lowercased verbatim).
+- Retained ord_revision/source_revision typed ResponseItemId:
+  response_item_id canonical moved to Codex_event_payloads (history
+  aliases), Ordered.ord_revision : response_item_id option,
+  RetainedSource.source_revision typed, checkpoint revision wire =
+  untagged ResponseItemId JSON, next_revision minters typed.
+- PersistentCostBudget number fidelity: Codex_json.json_number
+  typed wrapper (grammar-validated, source spelling preserved,
+  as_i64/as_f64/is_i64/is_u64/is_f64, from_f64 None on NaN/inf);
+  the four cost fields are json_number (was bare string).
+  BudgetUnitsSum corrected to compensated f64 checked_add verbatim
+  (was int64 placeholder) in codex_protocol_extra.
+- request_user_input_question canonical typed form in
+  codex_protocol_extra is now an alias of Codex_event_payloads
+  (is_other/is_secret/options typed; was label/description pairs).
+  Also ItemRetention/CyberFallback/PromptCacheTtl corrected there
+  and aliased to protocol_types canonical forms; RequestCountry and
+  ShellEnvironmentPolicy likewise aliased.
+- zstd codec semantics: compress now matches encode_zstd_to_writer
+  frame shape (level 3, pledged src size via --stream-size so
+  Frame_Content_Size is present, --no-check since upstream checksum
+  flag defaults off and CLI defaults on); frame header parser
+  (magic/skippable/FCS flag/single-segment/window descriptor/
+  dictID/checksum, get_frame_content_size), seekable_reader byte
+  semantics (read_rollout_prefix None for nonregular, cancellable
+  snapshot reader 64KiB chunks, "rollout read cancelled",
+  rollout_contains_prefix_bytes first-frame lower bound),
+  read_metrics failure classification table verbatim +
+  error_metrics error_kind labels, read_diagnostics failure details
+  + one-report-per-minute gate.
+- SQLite projection/schema/migration/fold: connection.rs
+  JournalModePolicy (InitializeWal/InitializeDelete/RequireDelete
+  with "NFS database requires DELETE journaling, found {journal}"
+  wording), empty-DB-only journal/auto_vacuum adoption (INCREMENTAL
+  runtime / FULL private images), synchronous EXTRA for DELETE /
+  NORMAL for WAL matched per connection, rollback busy 60s /
+  acquire 120s / pool sizes, busy_retry (SQLITE_BUSY family,
+  100/200ms, two extra attempts) wired into exec_sql, per-path
+  journal cache replacing unconditional WAL forcing, RuntimeDbSpec
+  table (7 DBs, phases, background_reclamation, recovery mode),
+  validation quick_check_once (once per file identity, attempts
+  recorded before validation). Projection fold: builder agent_path
+  falls back to source.get_agent_path() (thread_spawn), and
+  SessionSource wire tag fixed to "subagent" (serde lowercase;
+  decode still accepts legacy "sub_agent") so the source column and
+  guardian detection agree with upstream bytes.
+- Redact pattern table (protocol/history-adjacent): shell
+  _environment default excludes *KEY*/*SECRET*/*TOKEN*
+  case-insensitive WildMatch, NON_INHERITABLE_ENV_VARS scrub,
+  set_tool_call_id_env_var, populate_env steps 1-6 (inherit
+  all/none/core UNIX table, default+custom excludes, set,
+  include_only, thread id, non-inheritable final scrub),
+  RedactedString ("<redacted>" debug) + SerdeRedactedString
+  ("[redacted]" serialize) from utils/redacted-string.
+
+Reuse (iron rule): engine patterns only from ococ (sqlite3/zstd CLI
+child, hex-literal SQL, JSON source-text numbers, SHA-384); percent/
+base64 patterns from round-3 payloads; every codex-semantics surface
+re-transcribed; no dune dependency on ococ library. New-module
+headers note why ococ code could not be reused directly.
+
+Remaining long tail (not STUB-marked, honest list):
+- permissions Windows convention/glob + enforcement projection
+  (bwrap/seatbelt plans) + symlink canonicalization depth
+  (protocol/src/permissions/*).
+- error.rs full CodexErr payload taxonomy (protocol/src/error.rs;
+  CodexErrorInfo wire taxonomy typed, extra wording table simplified;
+  Op CodexResult carries wording as string until then).
+- compression true async concurrency (rollout/src/compression.rs;
+  sequential batches of the same outcomes); zstd block-level decode
+  stays with the system CLI child (frame header parsed in-process).
+- guardian node-repl connector table approximated by name
+  (openai_models/guardian.rs).
+- EnvironmentConfig exec/mcp/network policy payloads are named
+  wire records; full typing belongs to config/network-policy crates
+  (RequirementsExecPolicy, EnvironmentMcpPolicy,
+  EnvironmentNetworkPolicy).
+- PathUri url-crate IDNA/IPv4 host rewriting not reproduced;
+  config_path.rs (utils/path-uri) not transcribed.
+None verified beyond compile sanity (hard rule until
+2026-12-24 07:36 CST). Integrator follow-ups: Op constructors
+outside this directory must supply typed payloads + reply callbacks
+(no in-repo callers at transcription time); RegisteredPath.rp_path
+and EnvironmentPathUri are records now (construct via
+Codex_path_uri.path_uri_parse/from_abs_path /
+environment_path_uri_new/of_string, render via *_to_string);
+PersistentCostBudget cost fields are Codex_json.json_number;
+retained next_revision minters must return response_item_id;
+read_rollout_prefix returns string option option (None =
+nonregular/missing representation upstream Option).

@@ -418,25 +418,37 @@ let default_available_decisions e =
         in
         base @ [ Abort ]
 
-(* RegisteredPath { environment_id, path } (utils/path-uri;
-   canonical here so approvals can type environment_cwd --
-   Codex_event_payloads aliases it, round 3) *)
-type registered_path = { rp_environment_id : string; rp_path : string }
+(* RegisteredPath { environment_id, path: PathUri } (utils/path-uri;
+   canonical typed form in Codex_path_uri round 4, aliased here so
+   approvals can type environment_cwd; Codex_event_payloads aliases
+   this in turn) *)
+module Path_uri = Codex_path_uri
+
+type registered_path = Path_uri.registered_path = {
+  rp_environment_id : string;
+  rp_path : Path_uri.path_uri;
+}
 
 let registered_path_to_json r =
   J.obj
     [
       ("environment_id", J.some (J.String r.rp_environment_id));
-      ("path", J.some (J.String r.rp_path));
+      ("path", J.some (J.String (Path_uri.path_uri_to_string r.rp_path)));
     ]
 
 let registered_path_of_json j =
-  Ok
-    {
-      rp_environment_id =
-        Option.value (J.opt_string j "environment_id") ~default:"";
-      rp_path = Option.value (J.opt_string j "path") ~default:"";
-    }
+  match J.opt_string j "path" with
+  | None -> Error "registered_path: missing field `path`"
+  | Some path -> (
+      match Path_uri.path_uri_parse path with
+      | Ok rp_path ->
+          Ok
+            {
+              rp_environment_id =
+                Option.value (J.opt_string j "environment_id") ~default:"";
+              rp_path;
+            }
+      | Error e -> Error (Path_uri.parse_error_to_string e))
 
 (* ApplyPatchApprovalRequestEvent (approvals.rs) *)
 type apply_patch_approval_request_event = {

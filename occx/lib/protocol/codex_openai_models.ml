@@ -207,32 +207,60 @@ let persistent_turn_budget_of_json j : persistent_turn_budget =
     extra = Proto.extra_fields j [ "instructions"; "deadline_template"; "budget_seconds"; "refresh_interval_seconds" ];
   }
 
-(* PersistentCostBudget (openai_models.rs) *)
+(* PersistentCostBudget (openai_models.rs): the four cost fields are
+   serde_json::Number upstream -- typed Codex_json.json_number here so
+   the source spelling ("1.50e2") round-trips byte-identical (round 4;
+   was bare string). refresh_interval_seconds is Option<u32>. *)
 type persistent_cost_budget = {
-  initial_budget : string;
-  cost_per_second : string;
-  cost_per_prefill_token : string;
-  cost_per_decode_token : string;
+  initial_budget : J.json_number;
+  cost_per_second : J.json_number;
+  cost_per_prefill_token : J.json_number;
+  cost_per_decode_token : J.json_number;
   refresh_interval_seconds : int64 option;
   extra : (string * J.t) list;
 }
+
 let persistent_cost_budget_to_json (e : persistent_cost_budget) =
   J.obj
     ([
-       ("initial_budget", J.some (J.Number e.initial_budget));
-       ("cost_per_second", J.some (J.Number e.cost_per_second));
-       ("cost_per_prefill_token", J.some (J.Number e.cost_per_prefill_token));
-       ("cost_per_decode_token", J.some (J.Number e.cost_per_decode_token));
-       ("refresh_interval_seconds", J.opt (fun v -> J.int64 v) e.refresh_interval_seconds);
-     ] @ List.map (fun (k, v) -> (k, J.some v)) e.extra)
+       ("initial_budget", J.some (J.json_number_to_json e.initial_budget));
+       ("cost_per_second", J.some (J.json_number_to_json e.cost_per_second));
+       ( "cost_per_prefill_token",
+         J.some (J.json_number_to_json e.cost_per_prefill_token) );
+       ( "cost_per_decode_token",
+         J.some (J.json_number_to_json e.cost_per_decode_token) );
+       ( "refresh_interval_seconds",
+         J.opt (fun v -> J.int64 v) e.refresh_interval_seconds );
+     ]
+    @ List.map (fun (k, v) -> (k, J.some v)) e.extra)
+
 let persistent_cost_budget_of_json j : persistent_cost_budget =
+  let number_field key =
+    match J.find key j with
+    | Some v -> (
+        match J.json_number_of_json v with
+        | Ok n -> n
+        | Error _ -> J.json_number_zero)
+    | None -> J.json_number_zero
+  in
   {
-    initial_budget = (match (Option.value (J.find "initial_budget" j) ~default:J.Null) with J.Number n -> n | _ -> "0");
-    cost_per_second = (match (Option.value (J.find "cost_per_second" j) ~default:J.Null) with J.Number n -> n | _ -> "0");
-    cost_per_prefill_token = (match (Option.value (J.find "cost_per_prefill_token" j) ~default:J.Null) with J.Number n -> n | _ -> "0");
-    cost_per_decode_token = (match (Option.value (J.find "cost_per_decode_token" j) ~default:J.Null) with J.Number n -> n | _ -> "0");
-    refresh_interval_seconds = (match J.find "refresh_interval_seconds" j with None | Some J.Null -> None | Some v -> Some ((match J.as_int64 v with Some i -> i | None -> 0L)));
-    extra = Proto.extra_fields j [ "initial_budget"; "cost_per_second"; "cost_per_prefill_token"; "cost_per_decode_token"; "refresh_interval_seconds" ];
+    initial_budget = number_field "initial_budget";
+    cost_per_second = number_field "cost_per_second";
+    cost_per_prefill_token = number_field "cost_per_prefill_token";
+    cost_per_decode_token = number_field "cost_per_decode_token";
+    refresh_interval_seconds =
+      (match J.find "refresh_interval_seconds" j with
+       | None | Some J.Null -> None
+       | Some v -> Some (Option.value (J.as_int64 v) ~default:0L));
+    extra =
+      Proto.extra_fields j
+        [
+          "initial_budget";
+          "cost_per_second";
+          "cost_per_prefill_token";
+          "cost_per_decode_token";
+          "refresh_interval_seconds";
+        ];
   }
 
 (* AppsMessages (openai_models.rs) *)
