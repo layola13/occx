@@ -3271,3 +3271,128 @@ archived; 238-242 config rebuild/permission/adopt/
 feature/memory; 243 background catalog; 244 STANDING
 filename-norm scan. (Full upstream/occx/method/
 PTY-size+keys/deviation per entry in module.)
+
+## Census / peer orchestration / selftest (round 26)
+
+Transcription + census + registration only (no
+network/login/debug/pty/differential; no dune build
+this round per task). Only `occx/lib/tui/`; no
+commit/push. Result: 8 new modules, 1,682 lines;
+lib/tui 177 .ml, 103,618 lines incl selftest. Cap
+review: peer dispatch 333 (max), all <= 2000; stock
+over-cap untouched (7 files). Filename-norm standing
+scan rechecked: no digit/round/index/longtail/misc/
+depth/corners/live/areas/body/wiring/steps/tail/
+extra/part filename.
+
+Census (codex_census_tui_crate, 149): upstream
+codex-rs/tui at 52baeae, 53 areas, 1,529 .rs files,
+678,520 lines, 20,582 fn definitions (grep-shaped),
+7,407 #[test]/#[tokio::test] attrs. Largest: app
+332 files/200,047 lines/3,914 fns, root src 262/
+125,355/4,297, chatwidget 195/104,751/3,343,
+bottom_pane 181/92,945/3,725. Inventory cross-check:
+1,529 entries = surface 936 + test 593 + stub 0.
+Residual classification (9 items): semantic
+transcribed 2, PTY/differential not-run 2,
+integrator root wiring 2, live runtime effect 3.
+Semantic cleared; parity NOT claimed.
+
+New modules:
+- codex_app_peer_orchestration_dispatch (333):
+  event_dispatch + thread_routing + input +
+  view_routing. Dot separate path, exit arm 2s,
+  archive/delete guards + Archiving hint, keymap
+  capture/clear config key, owner first-claim/foreign
+  read-only, channel activation order, drain budget
+  8, same-thread resume ignore, interactive queue cap
+  8, op routing, turn-permissions profile/legacy,
+  voice stop 1s, paused-goal gate, key route order
+  (overlay/chord/voice/side/app/composer), side
+  backtrack Esc reject, view-event deferral.
+- codex_app_peer_orchestration_lifecycle (275):
+  startup + session_lifecycle + resume_preparation +
+  new_session + thread_views. Fresh-config order,
+  cyber Approve-for-me vs explicit override, protected
+  modal discard, shutdown 3s+3s order, thread-read
+  error routes (terminal/transient/include-turns),
+  picker attach live/discovered, selection commit
+  order, adjacent wrap, cloud resume interrupt,
+  default-source order, park/retain/stream-gap.
+- codex_app_peer_orchestration_events (288):
+  thread_events + app_server_events/requests +
+  reconnect + side + working_directory. Replay skip
+  routes, parked turn, MCP progress last-only, recap
+  merge monotonic, server-event routing, resolution
+  own-thread/auth-refresh/unlocalizable, reconnect
+  overview routes, side start/retention/discard
+  keep-visible, working-directory idle/worktree gates.
+- codex_selftest_semantics_registry (129): occx
+  selftest harness (412 lines, 120 checks, 16
+  sections, fail-fast FAIL/exit 1, success format),
+  upstream test census (593 files, 7,407 attrs, 1,670
+  .snap, suite 25 files/23 areas), test-route mapping
+  (selftest/goldens/snapshot/PTY/live), verdict
+  not-run with blocker named.
+- codex_goldens_census_peer_orchestration (152): 30
+  deciding cases, 8 recomputed pins, upstream fn/test
+  counts by grep. Verdict not-run.
+- codex_diff_scan_census_peer_orchestration (231):
+  25 NEW scan entries (245-269 cumulative, incl.
+  standing filename-norm entry 269), PTY size/keys
+  named per TUI entry, verdict not-run per entry,
+  validators disjoint from prior 244.
+- codex_integrator_census_stage (125): cumulative
+  aliases (+8) validated as data, stage 26
+  Tui_census_peer_orchestration_scan, effect notes,
+  scan/golden aggregation, checklist (8 done tui-side
+  / 2 awaiting integrator / 3 post-hard-rule).
+
+照抄登记 (copied 1:1, masking later per user rule):
+shutdown 2s / voice-stop 1s / daybreak 5s / side+
+app-server shutdown 3s, pending cap 8, Thread ID /
+open-task / nothing-to-copy / read-only / already-
+viewing / archive-delete / Archiving wording, request
+prefixes voice-stop-/mcp-login-/tui-plugins-, keymap
+config key shape, cyber Approve-for-me, analytics/
+plugin/MCP/voice/cloud-speed wording, worktree/
+directory wording, feedback reconnect hint, selftest
+FAIL/success formats, census counts. No credential
+values in this round's sources.
+
+ococ reuse (header-named, no dune dep per CONTRACT
+section 6): mini/mini_live loop+footer+scrollback,
+tui_notty paint/events/mouse, tui_input editor/
+draft/selection, tui_dialog picker, permission.ml
+hybrid Once/Always/Reject shape (unchanged), tui_util
+width/grapheme. ococ has no AppEvent dispatch table,
+thread channel routing, startup bootstrap, parked
+views/turns, server-request correlation, reconnect
+overview, side retention, or census registry;
+new-written codex surface. Estimate: 0 lines moved.
+Registered approximations: ThreadId/BackendId/
+RequestId strings, AppEvent/notifications as tags,
+channels/handles/config injected, async app-server/
+fs/transport as decision plans, error formatting
+injected.
+
+清零状态: semantic transcription cleared for the tui
+crate census (inventory stub 0; peer orchestration +
+selftest semantics bodies done). NOT cleared: PTY/
+differential execution (scan 1-269 not-run, goldens
+not-run), integrator root edits (aliases/stage/
+grapheme retarget), live runtime (login/dialogue/
+voice/cloud, transport/fs/clipboard/tty, selftest
+run). Registration is not parity.
+
+## Differential scan registry additions (round 26, registered not executed)
+
+Method/deviations as registry; verdict not-run for
+all 25. 25 new (245-269), in
+codex_diff_scan_census_peer_orchestration: 245-246
+census totals/inventory; 247-256 dispatch/routing/
+input; 257-264 startup/lifecycle/resume/defaults/
+views; 265-268 events/requests/reconnect/side;
+269 STANDING filename-norm scan. (Full upstream/
+occx/method/PTY-size+keys/deviation per entry in
+module.)

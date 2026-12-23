@@ -169,7 +169,15 @@
   codex_app_background_requests_catalog
   codex_goldens_overview_cloud_config
   codex_diff_scan_overview_cloud_config
-  codex_integrator_overview_cloud_config_stage))
+  codex_integrator_overview_cloud_config_stage
+  codex_census_tui_crate
+  codex_app_peer_orchestration_dispatch
+  codex_app_peer_orchestration_lifecycle
+  codex_app_peer_orchestration_events
+  codex_selftest_semantics_registry
+  codex_goldens_census_peer_orchestration
+  codex_diff_scan_census_peer_orchestration
+  codex_integrator_census_stage))
 
 (executable
  (name codex_tui_selftest)
