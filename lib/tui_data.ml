@@ -310,34 +310,68 @@ let experiments_config_of config =
         fields
   | _ -> []
 
-(* flagEnabled / flagState source: OPENCODE_FLAGS env wins, then
-   config.experimental, then channel default (local/dev on). *)
-let flag_source_env ?(getenv = Sys.getenv_opt) flag =
+(* flagEnabled / flagState (config/flag.ts over core
+   flag/resolve.ts): OPENCODE_FLAGS env wins (a Map, so the last
+   entry for a key wins; "all" only counts when it resolves
+   true), then config.experimental.<flag>, then
+   experimental.all_flags: true, then the channel default
+   (local/dev on). Opt-in-only flags skip both wildcards and
+   the channel default; local-only flags stay off outside
+   local/dev whatever env/config say. *)
+let flag_opt_in_only =
+  [ "todo"; "codemode_wait"; "env_secrets"; "model_speeds";
+    "idle_compaction" ]
+
+let flag_local_only = [ "opencode_api" ]
+
+let flag_env_map ?(getenv = Sys.getenv_opt) () =
   match getenv "OPENCODE_FLAGS" with
-  | None -> false
+  | None -> []
   | Some raw ->
       raw |> String.split_on_char ','
-      |> List.exists (fun item ->
-             let item = String.trim item in
-             item = flag || item = "-" ^ flag || item = "all")
+      |> List.map Fuzzy.trim_js
+      |> List.filter (fun item -> item <> "")
+      |> List.fold_left
+           (fun map item ->
+             let entry =
+               if item.[0] = '-' then
+                 (String.sub item 1 (String.length item - 1), false)
+               else (item, true)
+             in
+             entry :: List.remove_assoc (fst entry) map)
+           []
+
+let flag_env_override ?getenv flag =
+  let env = flag_env_map ?getenv () in
+  match List.assoc_opt flag env with
+  | Some _ as value -> value
+  | None ->
+      if
+        List.assoc_opt "all" env = Some true
+        && not (List.mem flag flag_opt_in_only)
+      then Some true
+      else None
+
+let flag_source_env ?getenv flag =
+  flag_env_override ?getenv flag <> None
 
 let flag_enabled_of ?getenv ~config ~channel flag =
-  match getenv with
-  | _ when flag_source_env ?getenv flag -> (
-      match (match getenv with Some f -> f | None -> Sys.getenv_opt)
-              "OPENCODE_FLAGS"
-      with
-      | Some raw ->
-          let items =
-            raw |> String.split_on_char ',' |> List.map String.trim
-          in
-          if List.mem ("-" ^ flag) items then false
-          else List.mem flag items || List.mem "all" items
-      | None -> false)
-  | _ -> (
-      match List.assoc_opt flag (experiments_config_of config) with
-      | Some value -> value
-      | None -> channel = "local" || channel = "dev")
+  let on_by_default = channel = "local" || channel = "dev" in
+  if List.mem flag flag_local_only && not on_by_default then false
+  else
+    match flag_env_override ?getenv flag with
+    | Some enabled -> enabled
+    | None -> (
+        let experimental = experiments_config_of config in
+        match List.assoc_opt flag experimental with
+        | Some value -> value
+        | None ->
+            if
+              List.assoc_opt "all_flags" experimental = Some true
+              && not (List.mem flag flag_opt_in_only)
+            then true
+            else
+              (not (List.mem flag flag_opt_in_only)) && on_by_default)
 
 (* config.update draft: experimental.<id> = next, persisted
    through the same update() path as settings (schema-invalid

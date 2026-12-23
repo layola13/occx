@@ -2010,6 +2010,14 @@ let new_designs state =
 let rich_media state =
   state.screens.experiments_flag_enabled "rich_media"
 
+(* config/index.tsx useSessionFindExperiment: the experiment is
+   config.experimental["session-find"] === true only -- it is
+   not a registry flag, so OPENCODE_FLAGS/all and the channel
+   default never turn it on *)
+let session_find state =
+  List.assoc_opt "session-find" state.screens.experiments_config
+  = Some true
+
 (* --- layout (ui/layout.ts via Tui_sidebar constants) --- *)
 
 type layout = {
@@ -3592,7 +3600,7 @@ let candidates_for state =
   let home = is_home state in
   let gated name =
     match name with
-    | "find" -> state.screens.experiments_flag_enabled "session-find"
+    | "find" -> session_find state
     | "redo" -> (tui state).Tui.session.Session.revert <> None
     | "highlights" -> state.screens.highlights_items <> []
     | "diff" -> not (diff_plugin_disabled state)
@@ -6746,7 +6754,7 @@ let palette_dialog_of state ?(filter = "") ?remote_session
        and a mounted prompt (not home, no permission/form
        replacing it, location present) *)
     ~has_session_find:
-      (state.screens.experiments_flag_enabled "session-find"
+      (session_find state
        && not (is_home state)
        && not (awaiting_visible_permission state)
        && visible_form state = None
@@ -11082,7 +11090,7 @@ and dispatch_command state command =
          experiment and a mounted prompt (not home, no
          permission/form replacing it); disabled is swallowed *)
       if
-        state.screens.experiments_flag_enabled "session-find"
+        session_find state
         && not (is_home state)
         && not (awaiting_visible_permission state)
         && visible_form state = None
@@ -12973,11 +12981,26 @@ let select_dialog state kind value =
                 (id, next)
                 :: List.remove_assoc id state.screens.experiments_config
               in
+              (* dialog-experiments.tsx options() reads the live
+                 config: a flag entry (rich_media) must flip its
+                 footer and its next toggle at once. The stored
+                 flag resolver closed over the load-time config,
+                 so layer the just-written value over it -- the
+                 toggle only runs when env does not lock the
+                 flag, and an explicit configured value beats
+                 all_flags and the channel default. *)
+              let flag_enabled = state.screens.experiments_flag_enabled in
               let state =
                 {
                   state with
                   screens =
-                    { state.screens with experiments_config = config };
+                    {
+                      state.screens with
+                      experiments_config = config;
+                      experiments_flag_enabled =
+                        (fun flag ->
+                          if flag = id then next else flag_enabled flag);
+                    };
                 }
               in
               let state =
