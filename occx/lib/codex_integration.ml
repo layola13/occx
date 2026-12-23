@@ -87,3 +87,4 @@ module Sandbox_execpolicy_check =
   Codex_sandbox.Codex_execpolicy_check_command
 
 module Sandbox_debug_command = Codex_sandbox.Codex_debug_sandbox_command
+module Tui_interactive_session = Codex_tui.Codex_interactive_session

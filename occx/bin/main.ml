@@ -413,8 +413,100 @@ let run_app_server (m : Clap.matches) =
   | Ok () -> ()
   | Error msg -> fatal msg
 
+(* Interactive TUI root wiring (differential fix round 1):
+   tui closed loop with provider turn + shell callbacks. *)
+let run_interactive (m : Clap.matches) =
+  let result = load_config m in
+  let home =
+    match Codex_home.find_codex_home () with
+    | Ok home -> home
+    | Error err -> fatal err
+  in
+  let cwd =
+    match Clap.get_one m "cwd" with
+    | Some dir -> dir
+    | None -> Sys.getcwd ()
+  in
+  let module Session = Codex_integration.Tui_interactive_session in
+  let thread_id =
+    Codex_integration.Protocol_ids.Thread_id.to_string
+      (Codex_integration.Protocol_ids.Thread_id.new_id ())
+  in
+  let input = ref [] in
+  let callbacks : Session.callbacks =
+    {
+      run_turn =
+        (fun prompt ctx ->
+          match
+            Codex_turn.resolve_provider ~codex_home:home
+              result.Loader.config
+          with
+          | Error msg -> Error msg
+          | Ok target ->
+              let registry =
+                Codex_tools_runtime.create_registry
+                  {
+                    Codex_tools_runtime.cwd;
+                    config = result.Loader.config;
+                    manager =
+                      Codex_tools_runtime.Exec.create_manager ();
+                    permission = Codex_permission.create_session ();
+                    on_command = (fun _ _ _ -> ());
+                  }
+              in
+              input :=
+                !input @ [ Codex_turn.Resp.user_message prompt ];
+              (match
+                 Codex_turn.run_turn ~target ~thread_id
+                   ~input:!input
+                   ~tools:(Codex_tools_runtime.tools_json registry)
+                   ~run_tool:
+                     (Some (Codex_tools_runtime.dispatch registry))
+                   ~on_text_delta:ctx.emit_delta
+                   ~on_tool_call:(fun _ -> ())
+               with
+              | Error msg -> Error msg
+              | Ok r ->
+                  input := !input @ r.Codex_turn.output_items;
+                  Ok ()));
+      run_shell =
+        (fun command ->
+          let ic =
+            Unix.open_process_in (command ^ " 2>&1")
+          in
+          let buf = Buffer.create 1024 in
+          (try
+             while true do
+               Buffer.add_channel buf ic 1024
+             done
+           with End_of_file -> ());
+          let code =
+            match Unix.close_process_in ic with
+            | Unix.WEXITED n -> n
+            | Unix.WSIGNALED n -> 128 + n
+            | Unix.WSTOPPED n -> 128 + n
+          in
+          (Buffer.contents buf, code));
+      run_slash = (fun _ _ -> Session.Slash_unhandled);
+    }
+  in
+  Session.run
+    {
+      Session.default_options with
+      version = "0.164.0-alpha.9";
+      cwd;
+      cwd_display = cwd;
+      model_label =
+        Option.value result.Loader.config.model
+          ~default:"gpt-6.3-astra";
+      session_id = Some thread_id;
+      initial_prompt = Clap.get_positional m "prompt";
+    }
+    callbacks
+
 let dispatch (m : Clap.matches) =
   match m.Clap.command_path with
+  | [ "codex" ] -> exit (run_interactive m)
   | [ "codex"; "completion" ] -> run_completion m
   | [ "codex"; "app-server" ] -> run_app_server m
   | [ "codex"; "exec" ] -> run_exec m
