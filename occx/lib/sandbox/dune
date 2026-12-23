@@ -11,7 +11,8 @@
   codex_proxy_attribution codex_session_spawn
   codex_permission_profile codex_platform_spawn codex_network_proxy
   codex_guardian_session codex_shell_lowering codex_local_process
-  codex_mount_planner codex_sandbox_edges)
+  codex_mount_planner codex_sandbox_edges codex_guardian_transcript
+  codex_spawn_exec)
  (libraries unix)
  (foreign_stubs
   (language c)

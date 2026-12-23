@@ -499,6 +499,54 @@ let () =
      | Error (_, msg) ->
          Codex_bwrap.contains msg "reuses descriptor 3"
      | Ok () -> false);
+  (* --- round 6: guardian transcript + spawn exec, pure --- *)
+  let module Gt = Codex_guardian_transcript in
+  let module Sx = Codex_spawn_exec in
+  check "guardian truncate marker"
+    (Gt.truncate_text (String.make 100 'a') ~max_tokens:5
+     = "<truncated omitted_approx_tokens=\"20\" />");
+  check "guardian record line render"
+    (Gt.render_record
+       (Gt.make_record ~kind:Gt.Kind_user ~index:3 ~text:"hi"
+          ~retained_source_order:None ~format:Gt.Format_line ~suffix:"\n")
+     = "[3] user: hi\n");
+  check "guardian record json render"
+    (Gt.render_record
+       (Gt.make_record
+          ~kind:(Gt.Kind_tool_output "tool exec result") ~index:1
+          ~text:"a\"b" ~retained_source_order:None ~format:Gt.Format_json
+          ~suffix:"")
+     = "{\"author\":\"tool\",\"index\":1,\"label\":\"tool exec \
+        result\",\"text\":\"a\\\"b\"}");
+  check "guardian cursor delta fallback"
+    (match
+       Gt.transcript_mode_select
+         (Gt.Mode_delta
+            { Gt.parent_history_version = 1; transcript_entry_count = 9 })
+         [] ~parent_history_version:2
+     with
+    | Gt.Selection_full [], cursor -> cursor.transcript_entry_count = 0
+    | _ -> false);
+  check "guardian elastic sync minimums validate"
+    (Gt.elastic_config_validate Gt.synchronous_elastic_config = Ok ());
+  check "spawn dispatch tty wins"
+    (Sx.spawn_dispatch ~platform:Sx.Host_linux
+       ~is_windows_restricted_token:false ~tty:true ~stdin_open:true
+     = Sx.Dispatch_pty);
+  check "spawn exit code signal"
+    (Sx.exit_code_from_status (Sx.Signaled 9) = 137);
+  check "windows quote arg"
+    (Sx.windows_quote_arg "a b" = "\"a b\""
+    && Sx.windows_quote_arg "plain" = "plain");
+  check "windows input normalize crlf split"
+    (let state, out =
+       Sx.windows_input_normalize Sx.windows_input_normalizer_new "a\r"
+     in
+     let _, out2 = Sx.windows_input_normalize state "\nb" in
+     out ^ out2 = "a\rb");
+  check "spawn helper report parse"
+    (Sx.spawn_helper_parse_report "\000\002\000\000\000"
+     = Sx.Report_setup_failed 2);
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

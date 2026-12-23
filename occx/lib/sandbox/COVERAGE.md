@@ -590,3 +590,95 @@ registry binding for planner pinned binds (synthetic registry),
 listener task/PTY/RPC host execution, tree-sitter grammar
 binding, seatbelt/windows/MXC session spawn on platform (P2
 OCCX-057/058), reviewer inference (core/provider).
+
+## Round 6 (2026-12-23, transcription only, 12h hard rule)
+No network/login/dialogue testing, no debugging, no platform
+real-run (macOS/Windows P2 semantics only); minimum compile
+sanity only (`dune build -j 2 occx/lib/sandbox/codex_sandbox.cma`
++ selftest exe compile, pass; selftest not run). Net +3,823
+lines .ml in this directory (2 new modules + selftest checks);
+STUB mentions in sandbox .ml remain 0.
+
+- codex_guardian_transcript.ml (new): guardian transcript
+  semantics — TranscriptFormat (line/json) + TruncationPolicy
+  approx accounting (4 bytes/token, ceil, saturating),
+  truncate_text prefix/suffix + omission marker (marker returned
+  whole under tiny budgets, UTF-8 boundaries), entry kinds /
+  role / author attribution, TranscriptRecord rendering (JSON
+  stable field order author/index/label/retained_source_order/
+  text, line "[n] label: text", quoted audio/hook lines with
+  escape_debug spelling incl. U+2028/2029, retained-source-order
+  re-prefixed lines, sync framing/sync_bytes, replace-text
+  refresh), TRANSCRIPT_JSON_INSTRUCTIONS verbatim, cursor
+  full/delta selection with fallback, section registry order +
+  history scopes + SectionError wording, collection attribution
+  (developer approval vs hook parts, compaction-summary as
+  assistant, protected assistant phase rule, proposed-call
+  placeholder, native multi-agent namespace gate, tool-output
+  selected-exec/node-repl/generic labels, enclosing-call
+  promotion), sync/async profiles (5k/1k/20k/10k/40 and
+  2k/1k/10k/10k/40), fixed entry caps + native omission rule +
+  removed-byte accounting, prepare_transcript assembly (sync
+  recent-retention, async TranscriptWindow chunked eviction
+  pools, elastic deferral, omission note sync-only, newest-5
+  tool promotion, per-item/holistic truncated-byte maps),
+  heartbeat replay references, budget metrics/buckets/elastic
+  section limits + synchronous elastic policy + validation
+  wording, composition framing (sync/async full/delta intros +
+  transcript markers), section position/id order, delivery
+  coalescing rules, enforcement candidate removal order +
+  request_budget errors, enclosing-call admission text,
+  prior-review record format (fragment markers, intro,
+  correlation/action/rationale/body caps 100/350/250/800,
+  closing-tag escape, decision scope sentence), developer
+  envelope wire bytes, failed-review retention (64/8/8MiB,
+  per-thread + global eviction, JSONL attachment, merge/dedup),
+  checkpoint envelope shape, guardian-v2 async config/profile
+  derivation + classification truncation accounting, shadow
+  transcript selection/skip-update/admission outcomes.
+- codex_spawn_exec.ml (new): platform spawn execution
+  semantics — sandboxing spawn dispatch (tty > stdin_open,
+  windows restricted-token arm + off-platform wording, session
+  request construction), core spawn_child (env construction
+  order, CODEX_SANDBOX_NETWORK_DISABLED, stdio policy,
+  kill_on_drop, pre_exec detach/parent-death/macOS fd sweep),
+  child_command contract (process/descriptor/fallback/drop
+  policies, NUL validation wording, preserve_fds filter,
+  native-vs-Tokio selection per platform), posix_spawn
+  parameters (SETSID linux 0x80/macOS 0x0400, SETPGROUP,
+  SETSIGDEF SIGPIPE, CLOEXEC_DEFAULT, file-action order,
+  fallback refusal taxonomy, child-PATH search + continue
+  errnos, child_fd floor 3), exit semantics (128+signal, -1,
+  portable status, pid ownership/ECHILD, reaper batch 64/10ms),
+  process-group signaling (detach EPERM fallback, parent-death
+  race, macOS member retry order, pidfd group termination),
+  pipe spawn spec + Windows job race/warnings, PTY spawn
+  (program resolution, portable-status rule, SHELL injection,
+  openpty wording, configure_child_terminal signal set,
+  close_inherited_fds_except linux close_range gaps/macOS
+  proc_pidinfo/other-unix variants, PtyIo EOF bytes), Linux
+  spawn helper (argv, 8MiB env transfer, report prefix/errno
+  protocol, dispatch validation, exit 127 no diagnostics),
+  ProcessHandle semantics (resize wording, graceful 50ms,
+  driver exit -1), Windows input normalizer (CRLF collapse,
+  BS->DEL), Job Object (limit flags, suspended spawn flags,
+  assign/resume NTSTATUS wording, background fallback,
+  terminate_and_wait rescan), ConPTY (build >= 17763, resize
+  quirk, attribute list 0x2000D/0x20016, creation flags,
+  cwd/ComSpec/PATHEXT resolution, env block, append_quoted
+  command-line quoting, WinChild exit/preserve semantics),
+  windows-sandbox spawn_prep order + capability-SID refusal,
+  env.rs (null-device NUL, pager defaults, PATH inheritance,
+  no-network defaults + denybin stubs + PATHEXT reorder),
+  process.rs CreateProcessAsUser flags + pipe order/wording,
+  proc_thread_attr handle/job/pseudoconsole/desktop-app,
+  launch payload env threshold 24000 UTF-16, stdio bridge
+  chunk 8KiB, macOS seatbelt + Linux helper execution arms.
+  P2 arms are parameter semantics only, never executed here.
+
+Remaining registered wiring (not sandbox transcription):
+bin/main dispatch + helper_program + spawn-helper registration
+wiring (integrator), host execution of the decision surfaces
+above (history snapshots, reviewer inference, PTY/pipe tasks,
+seatbelt/windows/MXC session spawn on platform OCCX-057/058),
+tree-sitter grammar binding.
