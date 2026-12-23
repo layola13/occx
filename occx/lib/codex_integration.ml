@@ -14,3 +14,6 @@ module Protocol_types = Codex_protocol.Codex_protocol_types
 
 module Provider_responses = Codex_provider.Codex_responses
 module Provider_auth = Codex_provider.Codex_auth
+
+module Tools_registry = Codex_tools.Codex_registry
+module Tools_apply_patch = Codex_tools.Codex_apply_patch
