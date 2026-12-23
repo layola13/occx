@@ -7,10 +7,9 @@
    ococ reuse: lib/tool_task.ml is opencode's task tool (different
    name/semantics — lion criterion: rewrite the surface); no
    engine reuse. Handler execution (handlers/multi_agents{,_v2}/)
-   needs the agent/session line — STUB, specs + arg types only.
-   STUB: spawn_agent model-catalog description block
-   (spawn_agent_models_description) is not transcribed; the
-   inherited-model guidance and return-value text are verbatim. *)
+   needs the agent/session line; specs, arg types,
+   spawn_agent_models_description and multi_agents_common
+   error/input logic are transcribed here. *)
 
 module Json = Codex_json
 module Spec = Codex_tool_spec
@@ -359,3 +358,171 @@ let v2_tool_names =
     "spawn_agent"; "send_message"; "followup_task"; "wait_agent";
     "list_agents"; "interrupt_agent";
   ]
+
+(* ---- spawn_agent_models_description (multi_agents_spec.rs) ---- *)
+
+let max_spawn_agent_model_overrides = 16
+
+type multi_agent_version = Disabled | V1 | V2 | V3
+
+let multi_agent_version_uses_v2_runtime = function
+  | V2 | V3 -> true
+  | Disabled | V1 -> false
+
+let multi_agent_version_as_str = function
+  | Disabled -> "disabled"
+  | V1 -> "v1"
+  | V2 -> "v2"
+  | V3 -> "v3"
+
+(* ModelPreset view (protocol openai_models): fields the
+   description builder reads. *)
+type model_preset = {
+  model : string;
+  description : string;
+  show_in_picker : bool;
+  default_reasoning_effort : string;
+  supported_reasoning_efforts : string list;
+  service_tiers : string list;
+  multi_agent_version : multi_agent_version option;
+}
+
+(* model_supports_multi_agent_backend (agent/child_config.rs) *)
+let model_supports_multi_agent_backend model version =
+  (not (multi_agent_version_uses_v2_runtime version))
+  || model.multi_agent_version <> Some Disabled
+
+let truncate_chars s max_chars =
+  (* char_indices().nth(max) byte index, UTF-8 aware *)
+  let len = String.length s in
+  let rec go i count =
+    if i >= len then s
+    else if count = max_chars then String.sub s 0 i
+    else
+      let b = Char.code s.[i] in
+      let width =
+        if b < 0x80 then 1
+        else if b >= 0xF0 then 4
+        else if b >= 0xE0 then 3
+        else if b >= 0xC0 then 2
+        else 1
+      in
+      go (min len (i + width)) (count + 1)
+  in
+  go 0 0
+
+let spawn_agent_models_description models version =
+  let visible =
+    models
+    |> List.filter (fun model -> model.show_in_picker)
+    |> List.filter (fun model ->
+           model_supports_multi_agent_backend model version)
+    |> List.filteri (fun i _ -> i < max_spawn_agent_model_overrides)
+  in
+  if visible = [] then
+    "No picker-visible model overrides are currently loaded."
+  else
+    let descriptions =
+      List.map
+        (fun model ->
+          let efforts =
+            model.supported_reasoning_efforts
+            |> List.map (fun effort ->
+                   let effort =
+                     truncate_chars effort
+                       max_reasoning_effort_chars_in_spawn_agent_description
+                   in
+                   if effort = model.default_reasoning_effort then
+                     effort ^ " (default)"
+                   else effort)
+            |> String.concat ", "
+          in
+          let efforts_suffix =
+            if efforts = "" then ""
+            else Printf.sprintf " Reasoning efforts: %s." efforts
+          in
+          let tiers = String.concat ", " model.service_tiers in
+          let tiers_suffix =
+            if tiers = "" then ""
+            else Printf.sprintf " Service tiers: %s." tiers
+          in
+          Printf.sprintf "- `%s`: %s%s%s" model.model model.description
+            efforts_suffix tiers_suffix)
+        visible
+    in
+    "Available model overrides (optional; inherited parent model is \
+     preferred):\n"
+    ^ String.concat "\n" descriptions
+
+(* ---- multi_agents_common.rs ---- *)
+
+let collab_unsupported_payload = "collab handler received unsupported payload"
+
+type agent_tool_output = {
+  tool_name : string;
+  result : Json.t;
+  success : bool option;
+}
+
+let agent_tool_output tool_name result =
+  { tool_name; result; success = Some true }
+
+(* Both wait_agent versions omit the success flag. *)
+let wait_agent_output result =
+  { tool_name = "wait_agent"; result; success = None }
+
+let agent_tool_output_text output = Json.to_string output.result
+
+let agent_tool_serialization_error tool_name error =
+  Printf.sprintf "failed to serialize %s result: %s" tool_name error
+
+type collab_error_kind =
+  | Agent_limit_reached
+  | Invalid_request of string
+  | Thread_not_found of string
+  | Unsupported_operation of string
+  | Internal_agent_died
+  | Other_error of string
+
+let collab_spawn_error = function
+  | Unsupported_operation "thread manager dropped" ->
+      "collab manager unavailable"
+  | Unsupported_operation message -> message
+  | Other_error err -> Printf.sprintf "collab spawn failed: %s" err
+  | Agent_limit_reached | Invalid_request _ | Thread_not_found _
+  | Internal_agent_died ->
+      "collab spawn failed"
+
+let collab_spawn_failure_reason = function
+  | Agent_limit_reached -> "limit_reached"
+  | Invalid_request _ -> "invalid_request"
+  | Thread_not_found _ -> "thread_not_found"
+  | Unsupported_operation _ -> "unsupported_operation"
+  | Internal_agent_died | Other_error _ -> "internal"
+
+let collab_agent_error agent_id = function
+  | Thread_not_found id -> Printf.sprintf "agent with id %s not found" id
+  | Internal_agent_died ->
+      Printf.sprintf "agent with id %s is closed" agent_id
+  | Unsupported_operation _ -> "collab manager unavailable"
+  | Other_error err -> Printf.sprintf "collab tool failed: %s" err
+  | Agent_limit_reached | Invalid_request _ -> "collab tool failed"
+
+(* V2 keeps request validation distinct from a dropped manager. *)
+let collab_v2_agent_error agent_id = function
+  | Unsupported_operation message when message <> "thread manager dropped" ->
+      message
+  | error -> collab_agent_error agent_id error
+
+type collab_input_item = Text_item of string | Structured_item of Json.t
+
+let parse_collab_input message items =
+  match (message, items) with
+  | Some _, Some _ -> Error "Provide either message or items, but not both"
+  | None, None -> Error "Provide one of: message or items"
+  | Some message, None ->
+      if String.trim message = "" then
+        Error "Empty message can't be sent to an agent"
+      else Ok [ Text_item message ]
+  | None, Some [] -> Error "Items can't be empty"
+  | None, Some items -> Ok items

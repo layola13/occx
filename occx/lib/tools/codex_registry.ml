@@ -7,9 +7,11 @@
    Exposure tiers (tools/src/tool_executor.rs ToolExposure) and
    model-visible/deferred views (router.rs) are transcribed
    below, plus the tool_search handler wiring over deferred
-   handlers (handlers/tool_search.rs). STUB: native review,
-   hooks, parallel-call scheduling and telemetry are not
-   transcribed yet; dispatch is a direct synchronous call. *)
+   handlers (handlers/tool_search.rs). Native-review decision
+   mapping, hook names and telemetry shapes are in
+   codex_tool_surface_ext.ml; parallel-call scheduling is the
+   session line's, dispatch here is a direct synchronous
+   call. *)
 
 module Spec = Codex_tool_spec
 

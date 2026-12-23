@@ -4,8 +4,9 @@
    WAIT_TOOL_NAME = "wait"), handlers/test_sync_spec.rs,
    tools/src/code_mode.rs (code_mode_name_for_tool_name).
    ococ reuse: none for the surface (ococ code mode is a JS host,
-   legacy per AGENTS.md); execution of JS cells is STUB — the
-   code-mode runtime line owns it. Specs only here. *)
+   legacy per AGENTS.md); execution of JS cells belongs to the
+   code-mode runtime line. Specs here; output header, response
+   adapter and telemetry shapes in codex_tool_surface_ext.ml. *)
 
 module Spec = Codex_tool_spec
 

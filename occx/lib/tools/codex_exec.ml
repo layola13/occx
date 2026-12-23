@@ -714,9 +714,10 @@ let response_text output =
    byte. Output collection is capped by a 1 MiB head-tail buffer
    (utils/head-tail-buffer, unified_exec/output.rs); children run
    in their own process group (utils/pty process_group.rs).
-   STUB: no sandbox/approval (T6 line), no shell snapshot
-   (core/src/unified_exec/shell_snapshot.rs), no async watcher /
-   stdin-approval review (session line). *)
+   Sandbox/approval is the T6 line; shell-snapshot eligibility,
+   stdin-approval review and async-watcher chunking are
+   transcribed in codex_unified_exec_ext.ml, wired by the
+   session line. *)
 
 external pty_spawn :
   string array -> string array -> string -> int -> int -> int * Unix.file_descr

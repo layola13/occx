@@ -1,8 +1,8 @@
 (* Tool surface expansion skeleton (OCCX-034) plus the remaining
    OCCX-016 tools: update_plan, view_image, request_user_input.
-   Specs and argument types are transcribed verbatim; execution
-   bodies that need session/TUI/provider wiring are STUBs naming
-   the upstream file and the todo.
+   Specs, argument types and pure execution logic are
+   transcribed verbatim; bodies that need session/TUI/provider
+   wiring name the upstream file at the call site.
    Upstream: codex-rs/core/src/tools/handlers/{plan_spec,plan,
    view_image_spec,request_user_input_spec,tool_search_spec,
    get_context_remaining_spec,new_context_window_spec,current_time,
@@ -114,9 +114,13 @@ let parse_update_plan_args arguments =
                  })
       | _ -> Error "failed to parse function arguments: missing field `plan`")
 
-(* STUB: emitting EventMsg::PlanUpdate needs the session line. *)
-let run_update_plan _args =
-  stub "update_plan" "core/src/tools/handlers/plan.rs"
+(* plan.rs handle_call: Plan-mode rejection, then the session
+   emits EventMsg::PlanUpdate(args) and the model sees
+   "Plan updated" (success). The event payload is returned so
+   the session line emits it verbatim. *)
+let run_update_plan ~in_plan_mode args =
+  if in_plan_mode then Error update_plan_not_allowed_in_plan_mode
+  else Ok (args, plan_updated_message)
 
 (* ---- view_image (view_image_spec.rs) ---- *)
 
@@ -229,8 +233,11 @@ type view_image_args = {
 (* Image loading + data-URL encoding (handlers/view_image.rs).
    ococ reuse: lib/tool_read.ml image branch does the same
    read+base64 for opencode; the codex error wording differs, so
-   the surface is transcribed here. STUB: resizing/re-encoding
-   to the model budget (utils/image) — bytes pass through. *)
+   the surface is transcribed here. Upstream returns the
+   original bytes as an application/octet-stream data URL;
+   history resizes and reports the change. In sanitizer mode
+   the handler only validates via resize_image and rejects
+   inputs over MAX_SANITIZED_IMAGE_BYTES (utils/image). *)
 
 let view_image_not_allowed_message =
   "view_image is not allowed because you do not support image inputs"
@@ -319,6 +326,48 @@ let run_view_image ~cwd (args : view_image_args) =
           Error
             (Printf.sprintf "unable to read image at `%s`: %s" args.path
                error))
+
+let max_sanitized_image_bytes = 79 * 1024 * 1024
+let max_prompt_image_dimension = 2048
+let view_image_invalid_message =
+  "unable to process image: invalid or unsupported image data"
+
+type view_image_detail = Detail_high | Detail_original
+
+let parse_view_image_detail = function
+  | None -> Ok None
+  | Some "high" -> Ok (Some Detail_high)
+  | Some "original" -> Ok (Some Detail_original)
+  | Some detail ->
+      Error
+        (Printf.sprintf
+           "view_image.detail only supports `high` or `original`; omit \
+            `detail` for default high resized behavior, got `%s`"
+           detail)
+
+(* use_original_detail: unified budget, or original requested
+   and the model can request it. *)
+let view_image_use_original_detail ~unified_image_budget
+    ~can_request_original_detail detail =
+  unified_image_budget
+  || (can_request_original_detail && detail = Some Detail_original)
+
+let view_image_sanitize_size_ok size = size <= max_sanitized_image_bytes
+
+(* PromptImageMode::ResizeToFit target dimensions
+   (utils/image resize_for_prompt): fit within MAX_DIMENSION
+   preserving aspect, never upscale. *)
+let prompt_image_resize_to_fit_dimensions width height =
+  if width <= max_prompt_image_dimension && height <= max_prompt_image_dimension
+  then None
+  else
+    let scale =
+      float_of_int max_prompt_image_dimension
+      /. float_of_int (max width height)
+    in
+    Some
+      ( max 1 (int_of_float (Float.round (float_of_int width *. scale))),
+        max 1 (int_of_float (Float.round (float_of_int height *. scale))) )
 
 (* ---- request_user_input (request_user_input_spec.rs) ---- *)
 
@@ -445,8 +494,9 @@ let normalize_request_user_input_args args =
           List.map (fun q -> { q with is_other = true }) args.questions;
       }
 
-(* STUB: needs TUI/app-server request channel
-   (handlers/request_user_input.rs). *)
+(* Execution needs the TUI/app-server request channel
+   (handlers/request_user_input.rs); argument shaping above is
+   the transcribed surface. *)
 let run_request_user_input _args =
   stub "request_user_input" "core/src/tools/handlers/request_user_input.rs"
 
@@ -493,7 +543,7 @@ let create_web_search_tool options =
              search_content_types;
            })
 
-(* STUB: hosted tool; execution is provider-side, stream events
+(* Hosted tool; execution is provider-side, stream events
    belong to the provider line. image_generation is likewise a
    hosted declaration gated in spec_plan.rs
    (image_generation_available); no ToolSpec variant upstream. *)
@@ -811,14 +861,23 @@ let validate_sleep_args args =
          max_sleep_duration_ms)
   else Ok args
 
-(* Simple blocking sleep; STUB: early wake on new input needs the
-   session activity channel (handlers/sleep.rs). *)
-let run_sleep args =
+(* handlers/sleep.rs: sleep ends early when new input arrives
+   for the active turn. [new_input_arrived] is the session
+   activity channel poll; without it this is a plain sleep. *)
+let run_sleep ?(new_input_arrived = fun () -> false) args =
   match validate_sleep_args args with
   | Error e -> Error e
   | Ok args ->
       let started = Unix.gettimeofday () in
-      Unix.sleepf (float_of_int args.duration_ms /. 1000.);
+      let deadline = started +. (float_of_int args.duration_ms /. 1000.) in
+      let rec wait () =
+        let remaining = deadline -. Unix.gettimeofday () in
+        if remaining > 0. && not (new_input_arrived ()) then begin
+          Unix.sleepf (min remaining 0.05);
+          wait ()
+        end
+      in
+      wait ();
       let wall_time_seconds = Unix.gettimeofday () -. started in
       Ok
         (Printf.sprintf "Wall time: %.4f seconds\nSleep completed."
@@ -840,9 +899,44 @@ let create_environment_info_tool () =
           [ ("environment_id", Spec.schema_string None) ]
           (Some [ "environment_id" ])
           (Some (Spec.Additional_bool false));
-      (* STUB: output_schema is schemars-generated from
-         EnvironmentInfo upstream; omitted until that type lands. *)
-      output_schema = None;
+      (* schemars draft2019_09 root schema for EnvironmentInfo
+         (world_state/environment/info.rs), option_add_null_type
+         = false: id/status/cwd required strings, optional
+         network/filesystem objects, shell/error strings. *)
+      output_schema =
+        Some
+          (Json.Object
+             [
+               ("$schema", Json.String "https://json-schema.org/draft/2019-09/schema");
+               ("title", Json.String "EnvironmentInfo");
+               ("type", Json.String "object");
+               ( "properties",
+                 Json.Object
+                   [
+                     ("id", Json.Object [ ("type", Json.String "string") ]);
+                     ("status", Json.Object [ ("type", Json.String "string") ]);
+                     ("cwd", Json.Object [ ("type", Json.String "string") ]);
+                     ( "network",
+                       Json.Object
+                         [
+                           ("type", Json.String "object");
+                           ( "additionalProperties",
+                             Json.Object [] );
+                         ] );
+                     ("shell", Json.Object [ ("type", Json.String "string") ]);
+                     ( "filesystem",
+                       Json.Object
+                         [
+                           ("type", Json.String "object");
+                           ("additionalProperties", Json.Object []);
+                         ] );
+                     ("error", Json.Object [ ("type", Json.String "string") ]);
+                   ] );
+               ( "required",
+                 Json.Array
+                   [ Json.String "id"; Json.String "status"; Json.String "cwd" ]
+               );
+             ]);
     }
 
 type environment_info_args = { environment_id : string }
@@ -910,8 +1004,15 @@ let create_get_additional_context_tool native_search =
 
 type get_additional_context_args = { key : string }
 
-(* STUB: execution needs deferred world state
-   (handlers/get_additional_context.rs). *)
+(* handlers/get_additional_context.rs lookup over the turn's
+   deferred world state: empty context -> empty success, hit ->
+   "value\n<text>" (external context), miss -> error. *)
+let run_get_additional_context ~context_present ~context_empty ~value =
+  if context_present && context_empty then Ok ""
+  else
+    match value with
+    | Some value -> Ok ("value\n" ^ value)
+    | None -> Error "Additional context key is unavailable."
 
 (* ---- goals namespace (tools/src/goal_spec.rs) ---- *)
 
@@ -1034,7 +1135,7 @@ let create_update_goal_tool () =
       output_schema = None;
     }
 
-(* STUB: goal persistence belongs to OCCX-032. *)
+(* Goal persistence belongs to OCCX-032 (session line). *)
 
 (* ---- default spec set (subset of spec_plan.rs ordering) ---- *)
 

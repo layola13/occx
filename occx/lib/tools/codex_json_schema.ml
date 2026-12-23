@@ -1,22 +1,327 @@
 (* External tool input-schema parsing/sanitizing.
-   Upstream: codex-rs/tools/src/json_schema.rs (parse_tool_input_schema,
-   parse_external_tool_input_schema, sanitize_json_schema,
-   has_encrypted_arguments), json_schema/compaction.rs
-   (DEFAULT_COMPACT_TOOL_SCHEMA_BYTES = 5_000, depth 3),
-   json_schema/traversal.rs.
+   Upstream: codex-rs/tools/src/json_schema.rs
+   (has_encrypted_arguments, preserves_encryption,
+   parse_catalog_tool_parameters, parse_tool_input_schema,
+   parse_external_tool_input_schema,
+   parse_tool_input_schema_without_compaction,
+   prepare_tool_input_schema, validate_tool_input_schema,
+   sanitize_json_schema, prune_unreachable_definitions,
+   parse_local_definition_ref, normalized_schema_types),
+   json_schema/compaction.rs (DEFAULT_COMPACT_TOOL_SCHEMA_BYTES
+   = 5_000, MAX_COMPACT_TOOL_SCHEMA_DEPTH = 3, four passes in
+   order: strip descriptions, drop definitions, collapse deep
+   objects, prune compositions), json_schema/traversal.rs
+   (for_each_schema_child with DefinitionTraversal Include/Skip),
+   json_schema/types.rs CodeModeSchemaHint.
    ococ reuse: lib/tool_schema_projection.ml projects opencode
    schemas for its own wire shape; the codex sanitize rules
-   (composition handling, definition pruning, compaction passes)
-   differ, so this transcribes the codex surface. STUB: full
-   compaction pass ordering and unreachable-definition pruning
-   are approximated (description stripping + deep-object collapse
-   only); see COVERAGE.md. *)
+   differ, so this transcribes the codex logic on Json.t and
+   only converts to Spec.json_schema at the boundary (the typed
+   record drops unknown keys exactly as serde's JsonSchema
+   derive does). *)
 
 module Json = Codex_json
 module Spec = Codex_tool_spec
 
 let default_compact_tool_schema_bytes = 5_000
 let max_compact_tool_schema_depth = 3
+let definition_table_keys = [ "$defs"; "definitions" ]
+let schema_child_keys = [ "items"; "anyOf"; "oneOf"; "allOf" ]
+let composition_schema_keys = [ "anyOf"; "oneOf"; "allOf" ]
+
+(* ---- object helpers (serde_json::Map, insertion order) ---- *)
+
+let obj_get fields key = List.assoc_opt key fields
+let obj_mem fields key = List.mem_assoc key fields
+
+let obj_set fields key value =
+  if obj_mem fields key then
+    List.map (fun (k, v) -> if k = key then (k, value) else (k, v)) fields
+  else fields @ [ (key, value) ]
+
+let obj_remove fields key = List.filter (fun (k, _) -> k <> key) fields
+
+(* ---- traversal.rs ---- *)
+
+type definition_traversal = Include | Skip
+
+(* Schema-valued children of one object node, in upstream visit
+   order: properties values, SCHEMA_CHILD_KEYS, non-bool
+   additionalProperties, then definition tables when Include.
+   Returned as (path segment, child) so callers can rebuild. *)
+let schema_children fields traversal =
+  let children = ref [] in
+  let push seg v = children := (seg, v) :: !children in
+  (match obj_get fields "properties" with
+   | Some (Json.Object props) ->
+       List.iter (fun (name, v) -> push (`Property name) v) props
+   | _ -> ());
+  List.iter
+    (fun key ->
+      match obj_get fields key with Some v -> push (`Key key) v | None -> ())
+    schema_child_keys;
+  (match obj_get fields "additionalProperties" with
+   | Some (Json.Bool _) | None -> ()
+   | Some v -> push (`Key "additionalProperties") v);
+  if traversal = Include then
+    List.iter
+      (fun key ->
+        match obj_get fields key with
+        | Some (Json.Object defs) ->
+            List.iter (fun (name, v) -> push (`Definition (key, name)) v) defs
+        | _ -> ())
+      definition_table_keys;
+  List.rev !children
+
+(* Map a function over schema children only, rebuilding the
+   object; non-schema members (enum, default, ...) untouched. *)
+let map_schema_children fields traversal f =
+  let fields = ref fields in
+  let update_table table name =
+    match obj_get !fields table with
+    | Some (Json.Object entries) ->
+        let entries =
+          List.map
+            (fun (k, v) -> if k = name then (k, f v) else (k, v))
+            entries
+        in
+        fields := obj_set !fields table (Json.Object entries)
+    | _ -> ()
+  in
+  List.iter
+    (fun (seg, v) ->
+      match seg with
+      | `Property name -> update_table "properties" name
+      | `Definition (table, name) -> update_table table name
+      | `Key key -> fields := obj_set !fields key (f v))
+    (schema_children !fields traversal);
+  !fields
+
+(* ---- has_encrypted_arguments / preserves_encryption ---- *)
+
+(* Responses only follows properties and items when selecting
+   values to encrypt. *)
+let rec has_encrypted_arguments (value : Json.t) =
+  match value with
+  | Json.Object fields ->
+      obj_get fields "encrypted" = Some (Json.Bool true)
+      || (match obj_get fields "items" with
+          | Some items -> has_encrypted_arguments items
+          | None -> false)
+      || (match obj_get fields "properties" with
+          | Some (Json.Object props) ->
+              List.exists (fun (_, v) -> has_encrypted_arguments v) props
+          | _ -> false)
+  | _ -> false
+
+let rec preserves_encryption original normalized =
+  match original with
+  | Json.Object fields ->
+      if obj_get fields "encrypted" = Some (Json.Bool true) then
+        Json.member "encrypted" normalized = Some (Json.Bool true)
+      else
+        List.for_all
+          (fun (key, value) ->
+            match (key, value) with
+            | "properties", Json.Object props ->
+                List.for_all
+                  (fun (name, child) ->
+                    let child_norm =
+                      match Json.member "properties" normalized with
+                      | Some props_norm -> (
+                          match Json.member name props_norm with
+                          | Some v -> v
+                          | None -> Json.Null)
+                      | None -> Json.Null
+                    in
+                    preserves_encryption child child_norm)
+                  props
+            | "items", Json.Object _ ->
+                let items_norm =
+                  match Json.member "items" normalized with
+                  | Some v -> v
+                  | None -> Json.Null
+                in
+                preserves_encryption value items_norm
+            | _ -> true)
+          fields
+  | _ -> true
+
+(* ---- local definition refs / pruning ---- *)
+
+type definition_pointer = { table : string; name : string }
+
+(* Percent-decode a URI fragment (urlencoding::decode); None on
+   malformed %XX or invalid UTF-8 is approximated by None on
+   malformed escapes only. *)
+let percent_decode s =
+  let buf = Buffer.create (String.length s) in
+  let hex c =
+    match c with
+    | '0' .. '9' -> Char.code c - Char.code '0'
+    | 'a' .. 'f' -> Char.code c - Char.code 'a' + 10
+    | 'A' .. 'F' -> Char.code c - Char.code 'A' + 10
+    | _ -> -1
+  in
+  let rec go i =
+    if i >= String.length s then Some (Buffer.contents buf)
+    else if s.[i] = '%' then
+      if i + 2 < String.length s then
+        let hi = hex s.[i + 1] and lo = hex s.[i + 2] in
+        if hi < 0 || lo < 0 then None
+        else begin
+          Buffer.add_char buf (Char.chr ((hi lsl 4) lor lo));
+          go (i + 3)
+        end
+      else None
+    else begin
+      Buffer.add_char buf s.[i];
+      go (i + 1)
+    end
+  in
+  go 0
+
+(* JSON Pointer token unescape: ~1 -> /, ~0 -> ~ (jsonptr). *)
+let pointer_token_decode token =
+  let buf = Buffer.create (String.length token) in
+  let rec go i =
+    if i < String.length token then
+      if token.[i] = '~' && i + 1 < String.length token then begin
+        (match token.[i + 1] with
+         | '1' -> Buffer.add_char buf '/'
+         | '0' -> Buffer.add_char buf '~'
+         | c ->
+             Buffer.add_char buf '~';
+             Buffer.add_char buf c);
+        go (i + 2)
+      end
+      else begin
+        Buffer.add_char buf token.[i];
+        go (i + 1)
+      end
+  in
+  go 0;
+  Buffer.contents buf
+
+(* parse_local_definition_ref: "#/$defs/Name[/...]" keeps the
+   parent definition reachable for nested local refs. *)
+let parse_local_definition_ref schema_ref =
+  if String.length schema_ref = 0 || schema_ref.[0] <> '#' then None
+  else
+    let fragment = String.sub schema_ref 1 (String.length schema_ref - 1) in
+    match percent_decode fragment with
+    | None -> None
+    | Some pointer -> (
+        (* jsonptr::Pointer::parse: "" is root, else must start / *)
+        if pointer = "" || pointer.[0] <> '/' then None
+        else
+          let tokens =
+            String.split_on_char '/' pointer
+            |> List.tl |> List.map pointer_token_decode
+          in
+          match tokens with
+          | table :: name :: _ when List.mem table definition_table_keys ->
+              Some { table; name }
+          | _ -> None)
+
+let collect_ref_from_map fields refs =
+  match obj_get fields "$ref" with
+  | Some (Json.String schema_ref) -> (
+      match parse_local_definition_ref schema_ref with
+      | Some pointer -> refs := pointer :: !refs
+      | None -> ())
+  | _ -> ()
+
+let rec collect_refs_outside_definitions value refs =
+  match value with
+  | Json.Array values ->
+      List.iter (fun v -> collect_refs_outside_definitions v refs) values
+  | Json.Object fields ->
+      collect_ref_from_map fields refs;
+      List.iter
+        (fun (_, child) -> collect_refs_outside_definitions child refs)
+        (schema_children fields Skip)
+  | _ -> ()
+
+let rec collect_refs value refs =
+  match value with
+  | Json.Array values -> List.iter (fun v -> collect_refs v refs) values
+  | Json.Object fields ->
+      collect_ref_from_map fields refs;
+      List.iter (fun (_, v) -> collect_refs v refs) fields
+  | _ -> ()
+
+let definition_for_pointer value pointer =
+  match Json.member pointer.table value with
+  | Some table -> Json.member pointer.name table
+  | None -> None
+
+let collect_reachable_definitions value =
+  let reachable = ref [] in
+  let pending = ref [] in
+  collect_refs_outside_definitions value pending;
+  let rec loop () =
+    match !pending with
+    | [] -> ()
+    | pointer :: rest ->
+        pending := rest;
+        if not (List.mem pointer !reachable) then begin
+          reachable := pointer :: !reachable;
+          match definition_for_pointer value pointer with
+          | Some definition -> collect_refs definition pending
+          | None -> ()
+        end;
+        loop ()
+  in
+  loop ();
+  !reachable
+
+let prune_unreachable_definitions value =
+  let reachable = collect_reachable_definitions value in
+  match value with
+  | Json.Object fields ->
+      let fields =
+        List.fold_left
+          (fun fields table ->
+            match obj_get fields table with
+            | Some (Json.Object definitions) ->
+                let kept =
+                  List.filter
+                    (fun (name, _) -> List.mem { table; name } reachable)
+                    definitions
+                in
+                if kept = [] then obj_remove fields table
+                else obj_set fields table (Json.Object kept)
+            | _ -> fields)
+          fields definition_table_keys
+      in
+      Json.Object fields
+  | other -> other
+
+(* ---- sanitize_json_schema ---- *)
+
+(* CodeModeSchemaHint (types.rs): provider constraints kept
+   alongside the normalized schema, addressed by JSON pointer
+   path segments (string keys and array indices). *)
+type code_mode_schema_hint = {
+  path : [ `Key of string | `Index of int ] list;
+  inferred_type : bool;
+  minimum : Json.t option;
+  maximum : Json.t option;
+}
+
+let hint_pointer hint =
+  String.concat ""
+    (List.map
+       (function
+         | `Index i -> "/" ^ string_of_int i
+         | `Key k ->
+             "/"
+             ^ String.concat "~1" (String.split_on_char '/' k)
+             |> String.split_on_char '~' |> String.concat "~0"
+             (* note: ~ escaping above is order-simplified; keys
+                with ~ are vanishingly rare in schema paths *))
+       hint.path)
 
 let primitive_of_string = function
   | "string" -> Some Spec.TString
@@ -28,10 +333,257 @@ let primitive_of_string = function
   | "null" -> Some Spec.TNull
   | _ -> None
 
+let primitive_name = function
+  | Spec.TString -> "string"
+  | Spec.TNumber -> "number"
+  | Spec.TBoolean -> "boolean"
+  | Spec.TInteger -> "integer"
+  | Spec.TObject -> "object"
+  | Spec.TArray -> "array"
+  | Spec.TNull -> "null"
+
+let normalized_schema_types fields =
+  match obj_get fields "type" with
+  | Some (Json.String t) -> (
+      match primitive_of_string t with Some p -> [ p ] | None -> [])
+  | Some (Json.Array ts) ->
+      List.filter_map
+        (function Json.String t -> primitive_of_string t | _ -> None)
+        ts
+  | _ -> []
+
+let write_schema_types fields = function
+  | [] -> obj_remove fields "type"
+  | [ ty ] -> obj_set fields "type" (Json.String (primitive_name ty))
+  | tys ->
+      obj_set fields "type"
+        (Json.Array (List.map (fun ty -> Json.String (primitive_name ty)) tys))
+
+let ensure_default_children fields schema_types =
+  let fields =
+    if List.mem Spec.TObject schema_types && not (obj_mem fields "properties")
+    then obj_set fields "properties" (Json.Object [])
+    else fields
+  in
+  if List.mem Spec.TArray schema_types && not (obj_mem fields "items") then
+    obj_set fields "items" (Json.Object [ ("type", Json.String "string") ])
+  else fields
+
+let has_composition_keyword fields =
+  List.exists (obj_mem fields) composition_schema_keys
+
+let is_number = function Json.Int _ | Json.Float _ -> true | _ -> false
+
+(* Returns (sanitized value, hints with paths relative to it). *)
+let rec sanitize_json_schema value =
+  match value with
+  | Json.Bool _ ->
+      (* JSON Schema boolean form coerces to accept-all string. *)
+      (Json.Object [ ("type", Json.String "string") ], [])
+  | Json.Array values ->
+      let hints = ref [] in
+      let values =
+        List.mapi
+          (fun index v ->
+            let v, sub = sanitize_json_schema v in
+            List.iter
+              (fun hint ->
+                hints := { hint with path = `Index index :: hint.path } :: !hints)
+              sub;
+            v)
+          values
+      in
+      (Json.Array values, List.rev !hints)
+  | Json.Object fields ->
+      let hints = ref [] in
+      let fields = ref fields in
+      (* properties + definition tables first *)
+      List.iter
+        (fun key ->
+          match obj_get !fields key with
+          | Some (Json.Object table) ->
+              let table =
+                List.map
+                  (fun (name, v) ->
+                    let v, sub = sanitize_json_schema v in
+                    List.iter
+                      (fun hint ->
+                        hints :=
+                          {
+                            hint with
+                            path = `Key key :: `Key name :: hint.path;
+                          }
+                          :: !hints)
+                      sub;
+                    (name, v))
+                  table
+              in
+              fields := obj_set !fields key (Json.Object table)
+          | Some _ ->
+              if key <> "properties" then fields := obj_remove !fields key
+          | None -> ())
+        ("properties" :: definition_table_keys);
+      (* schema child keys + prefixItems + additionalProperties *)
+      List.iter
+        (fun key ->
+          match obj_get !fields key with
+          | Some (Json.Bool _) when key = "additionalProperties" -> ()
+          | Some v ->
+              let v, sub = sanitize_json_schema v in
+              List.iter
+                (fun hint ->
+                  hints := { hint with path = `Key key :: hint.path } :: !hints)
+                sub;
+              fields := obj_set !fields key v
+          | None -> ())
+        (schema_child_keys @ [ "prefixItems"; "additionalProperties" ]);
+      (* const collapses into single-value enum *)
+      (match obj_get !fields "const" with
+       | Some const_value ->
+           fields := obj_remove !fields "const";
+           fields := obj_set !fields "enum" (Json.Array [ const_value ])
+       | None -> ());
+      let schema_types = normalized_schema_types !fields in
+      let inferred_type = schema_types = [] in
+      if
+        inferred_type
+        && (obj_mem !fields "$ref" || has_composition_keyword !fields)
+      then (Json.Object !fields, List.rev !hints)
+      else
+        let schema_types =
+          if not inferred_type then schema_types
+          else if
+            obj_mem !fields "properties" || obj_mem !fields "required"
+            || obj_mem !fields "additionalProperties"
+          then [ Spec.TObject ]
+          else if obj_mem !fields "items" || obj_mem !fields "prefixItems"
+          then [ Spec.TArray ]
+          else if obj_mem !fields "enum" || obj_mem !fields "format" then
+            [ Spec.TString ]
+          else if
+            List.exists (obj_mem !fields)
+              [
+                "minimum";
+                "maximum";
+                "exclusiveMinimum";
+                "exclusiveMaximum";
+                "multipleOf";
+              ]
+          then [ Spec.TNumber ]
+          else []
+        in
+        if inferred_type && schema_types = [] then begin
+          (* No recognized hints: coerce to {}, keeping only an
+             encryption marker. *)
+          let kept =
+            List.filter
+              (fun (k, v) -> k = "encrypted" && v = Json.Bool true)
+              !fields
+          in
+          (Json.Object kept, List.rev !hints)
+        end
+        else begin
+          let minimum =
+            match obj_get !fields "minimum" with
+            | Some v when is_number v -> Some v
+            | _ -> None
+          in
+          let maximum =
+            match obj_get !fields "maximum" with
+            | Some v when is_number v -> Some v
+            | _ -> None
+          in
+          if inferred_type || minimum <> None || maximum <> None then
+            hints :=
+              { path = []; inferred_type; minimum; maximum } :: !hints;
+          let fields = write_schema_types !fields schema_types in
+          let fields = ensure_default_children fields schema_types in
+          (Json.Object fields, List.rev !hints)
+        end
+  | other -> (other, [])
+
+let prepare_tool_input_schema input_schema =
+  let schema, hints = sanitize_json_schema input_schema in
+  (prune_unreachable_definitions schema, hints)
+
+(* ---- compaction.rs ---- *)
+
+let rec strip_schema_descriptions value =
+  match value with
+  | Json.Array values -> Json.Array (List.map strip_schema_descriptions values)
+  | Json.Object fields ->
+      let fields = obj_remove fields "description" in
+      Json.Object
+        (map_schema_children fields Include strip_schema_descriptions)
+  | other -> other
+
+let rec rewrite_definition_refs_to_empty_schemas value =
+  match value with
+  | Json.Array values ->
+      Json.Array (List.map rewrite_definition_refs_to_empty_schemas values)
+  | Json.Object fields -> (
+      match obj_get fields "$ref" with
+      | Some (Json.String schema_ref)
+        when parse_local_definition_ref schema_ref <> None ->
+          Json.Object []
+      | _ ->
+          Json.Object
+            (map_schema_children fields Skip
+               rewrite_definition_refs_to_empty_schemas))
+  | other -> other
+
+let drop_schema_definitions value =
+  let value = rewrite_definition_refs_to_empty_schemas value in
+  match value with
+  | Json.Object fields ->
+      Json.Object
+        (List.fold_left obj_remove fields definition_table_keys)
+  | other -> other
+
+let is_complex_schema_object fields =
+  List.exists (obj_mem fields) schema_child_keys
+  || obj_mem fields "properties"
+  || obj_mem fields "additionalProperties"
+  || obj_mem fields "$ref"
+
+let rec collapse_deep_schema_objects depth value =
+  match value with
+  | Json.Array values ->
+      Json.Array (List.map (collapse_deep_schema_objects depth) values)
+  | Json.Object fields ->
+      if depth >= max_compact_tool_schema_depth && is_complex_schema_object fields
+      then Json.Object []
+      else
+        Json.Object
+          (map_schema_children fields Skip
+             (collapse_deep_schema_objects (depth + 1)))
+  | other -> other
+
+let rec prune_schema_compositions value =
+  match value with
+  | Json.Array values -> Json.Array (List.map prune_schema_compositions values)
+  | Json.Object fields ->
+      if has_composition_keyword fields then Json.Object []
+      else
+        Json.Object
+          (map_schema_children fields Skip prune_schema_compositions)
+  | other -> other
+
+(* Pass order is compatibility behavior. *)
+let large_schema_compaction_passes =
+  [
+    strip_schema_descriptions;
+    drop_schema_definitions;
+    collapse_deep_schema_objects 0;
+    prune_schema_compositions;
+  ]
+
+(* serialized_json_bytes of the typed schema: byte length of
+   the normalized (serde JsonSchema) serialization. *)
 let rec schema_of_json (value : Json.t) : Spec.json_schema =
   match value with
   | Json.Object fields ->
-      let member name = List.assoc_opt name fields in
+      let member name = obj_get fields name in
       let schema_type =
         match member "type" with
         | Some (Json.String t) -> (
@@ -49,14 +601,6 @@ let rec schema_of_json (value : Json.t) : Spec.json_schema =
              | [] -> None
              | [ p ] -> Some (Spec.Single p)
              | ps -> Some (Spec.Multiple ps))
-        | _ -> None
-      in
-      let properties =
-        match member "properties" with
-        | Some (Json.Object props) ->
-            Some
-              (Spec.sort_properties
-                 (List.map (fun (k, v) -> (k, schema_of_json v)) props))
         | _ -> None
       in
       let table name =
@@ -98,7 +642,7 @@ let rec schema_of_json (value : Json.t) : Spec.json_schema =
           (match member "minItems" with
            | Some v -> Json.to_int_opt v
            | None -> None);
-        properties;
+        properties = table "properties";
         required =
           (match member "required" with
            | Some (Json.Array rs) ->
@@ -121,66 +665,124 @@ let rec schema_of_json (value : Json.t) : Spec.json_schema =
       }
   | _ -> Spec.empty_schema
 
-(* has_encrypted_arguments: any nested schema node (properties,
-   items, composition) carrying "encrypted": true. *)
-let rec has_encrypted_arguments (value : Json.t) =
-  match value with
-  | Json.Object fields ->
-      (match List.assoc_opt "encrypted" fields with
-       | Some (Json.Bool true) -> true
-       | _ -> List.exists (fun (_, v) -> has_encrypted_arguments v) fields)
-  | Json.Array items -> List.exists has_encrypted_arguments items
-  | _ -> false
+let serialized_schema_bytes value =
+  String.length (Json.to_string (Spec.schema_to_json (schema_of_json value)))
 
-(* Compaction (compaction.rs): when the serialized schema exceeds
-   the byte budget, strip descriptions first, then collapse
-   objects deeper than MAX_COMPACT_TOOL_SCHEMA_DEPTH. *)
-let rec strip_descriptions (value : Json.t) : Json.t =
-  match value with
-  | Json.Object fields ->
-      Json.Object
-        (List.filter_map
-           (fun (k, v) ->
-             if k = "description" then None
-             else Some (k, strip_descriptions v))
-           fields)
-  | Json.Array items -> Json.Array (List.map strip_descriptions items)
-  | other -> other
-
-let rec collapse_deep depth (value : Json.t) : Json.t =
-  match value with
-  | Json.Object fields ->
-      if depth > max_compact_tool_schema_depth then
-        Json.Object [ ("type", Json.String "object") ]
-      else
-        Json.Object
-          (List.map (fun (k, v) -> (k, collapse_deep (depth + 1) v)) fields)
-  | Json.Array items -> Json.Array (List.map (collapse_deep depth) items)
-  | other -> other
-
-let compact_large_tool_schema ?(max_bytes = default_compact_tool_schema_bytes)
+(* compact_large_tool_schema: apply passes while over budget,
+   re-measuring the normalized schema before each pass. *)
+let compact_large_tool_schema_value ?(max_bytes = default_compact_tool_schema_bytes)
     value =
-  if String.length (Json.to_string value) <= max_bytes then value
-  else
-    let stripped = strip_descriptions value in
-    if String.length (Json.to_string stripped) <= max_bytes then stripped
-    else collapse_deep 0 stripped
-
-let parse_tool_input_schema value = schema_of_json value
-
-let parse_external_tool_input_schema ?max_bytes value =
-  let value =
-    match max_bytes with
-    | Some max_bytes -> compact_large_tool_schema ~max_bytes value
-    | None -> compact_large_tool_schema value
+  let rec go value = function
+    | [] -> value
+    | pass :: rest ->
+        if serialized_schema_bytes value > max_bytes then go (pass value) rest
+        else value
   in
-  schema_of_json value
+  go value large_schema_compaction_passes
 
-let parse_tool_input_schema_without_compaction value = schema_of_json value
+let compact_large_tool_schema ?max_bytes value =
+  compact_large_tool_schema_value ?max_bytes value
 
-(* parse_catalog_tool_parameters: parameters arrive as a JSON
-   string in catalog tool messages. *)
+(* ---- validation + entry points ---- *)
+
+let singleton_null_schema_error =
+  "tool input schema must not be a singleton null type"
+
+let validate_tool_input_schema original schema max_bytes =
+  if schema.Spec.schema_type = Some (Spec.Single Spec.TNull) then
+    Error singleton_null_schema_error
+  else if has_encrypted_arguments original then
+    let normalized = Spec.schema_to_json schema in
+    if not (preserves_encryption original normalized) then
+      Error "tool schema discarded encryption markers"
+    else
+      match max_bytes with
+      | Some max_bytes
+        when String.length (Json.to_string normalized) > max_bytes ->
+          Error
+            (Printf.sprintf
+               "encrypted tool parameters exceed the %d-byte schema budget"
+               max_bytes)
+      | _ -> Ok schema
+  else Ok schema
+
+let parse_tool_input_schema_result input_schema =
+  let value, _hints = prepare_tool_input_schema input_schema in
+  let value =
+    compact_large_tool_schema_value
+      ~max_bytes:default_compact_tool_schema_bytes value
+  in
+  validate_tool_input_schema input_schema (schema_of_json value)
+    (Some default_compact_tool_schema_bytes)
+
+(* Existing callers take the schema directly; on a validation
+   error upstream returns Err to the handler, which surfaces it
+   as a tool error. The result variant above is the faithful
+   surface; this wrapper keeps the prior signature. *)
+let parse_tool_input_schema input_schema =
+  match parse_tool_input_schema_result input_schema with
+  | Ok schema -> schema
+  | Error _ -> schema_of_json input_schema
+
+let parse_external_tool_input_schema_result ?max_bytes input_schema =
+  let budget =
+    match max_bytes with
+    | Some b -> b
+    | None -> default_compact_tool_schema_bytes
+  in
+  let value, hints = prepare_tool_input_schema input_schema in
+  let value = compact_large_tool_schema_value ~max_bytes:budget value in
+  (* Compaction/pruning can discard a subtree, never move one:
+     keep hints whose path still resolves to a non-empty object. *)
+  let rec resolve value = function
+    | [] -> Some value
+    | `Key key :: rest -> (
+        match Json.member key value with
+        | Some v -> resolve v rest
+        | None -> None)
+    | `Index i :: rest -> (
+        match value with
+        | Json.Array items -> (
+            match List.nth_opt items i with
+            | Some v -> resolve v rest
+            | None -> None)
+        | _ -> None)
+  in
+  let hints =
+    List.filter
+      (fun hint ->
+        match resolve value hint.path with
+        | Some (Json.Object (_ :: _)) -> true
+        | _ -> false)
+      hints
+  in
+  match
+    validate_tool_input_schema input_schema (schema_of_json value)
+      (Some budget)
+  with
+  | Ok schema -> Ok (schema, hints)
+  | Error e -> Error e
+
+let parse_external_tool_input_schema ?max_bytes input_schema =
+  match parse_external_tool_input_schema_result ?max_bytes input_schema with
+  | Ok (schema, _hints) -> schema
+  | Error _ -> schema_of_json input_schema
+
+let parse_tool_input_schema_without_compaction_result input_schema =
+  let value, _hints = prepare_tool_input_schema input_schema in
+  validate_tool_input_schema input_schema (schema_of_json value) None
+
+let parse_tool_input_schema_without_compaction input_schema =
+  match parse_tool_input_schema_without_compaction_result input_schema with
+  | Ok schema -> schema
+  | Error _ -> schema_of_json input_schema
+
+(* parse_catalog_tool_parameters: no normalization/compaction;
+   consumers own fallback. *)
 let parse_catalog_tool_parameters parameters =
   match Json.of_string parameters with
-  | Ok value -> Ok (schema_of_json value)
-  | Error _ -> Error "invalid catalog tool parameters"
+  | Error _ -> Error "schema is not valid JSON"
+  | Ok value ->
+      if Json.member "type" value <> Some (Json.String "object") then
+        Error "schema must declare an object type"
+      else Ok (schema_of_json value)

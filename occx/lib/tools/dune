@@ -13,7 +13,11 @@
   codex_apply_patch
   codex_exec
   codex_extra_tools
-  codex_registry)
+  codex_registry
+  codex_namespace_prefixes
+  codex_tool_surface_ext
+  codex_unified_exec_ext
+  codex_handler_ext)
  (libraries unix)
  (foreign_stubs
   (language c)

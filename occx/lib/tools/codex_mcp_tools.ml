@@ -13,7 +13,7 @@
    (also lib/mcp_wiring.ml); ococ MCP wiring itself is
    opencode-shaped and not reused. Execution of MCP calls
    (handlers/mcp.rs handle, mcp_tool_call.rs) is session/MCP
-   transport wiring — STUB here, surface only. *)
+   transport wiring — surface only here. *)
 
 module Json = Codex_json
 module Spec = Codex_tool_spec
