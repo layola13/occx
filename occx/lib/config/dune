@@ -30,6 +30,12 @@
   codex_config_body
   codex_config_effects
   codex_config_interp
+  codex_config_exec_http
+  codex_config_exec_pool
+  codex_config_exec_zstd
+  codex_config_exec_platform
+  codex_config_exec_schema
+  codex_config_exec_pac
   codex_config_exec)
  (libraries unix str))
 
