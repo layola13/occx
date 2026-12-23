@@ -33,6 +33,11 @@
   codex_sdk_surface
   codex_protocol_longtail
   codex_protocol_r12
+  codex_protocol_r13_experimental
+  codex_protocol_r13_export
+  codex_protocol_r13_python_sdk
+  codex_protocol_r13_codecs_precomputed
+  codex_protocol_r13_goldens_precision
   codex_protocol_r13))
 
 (executable
