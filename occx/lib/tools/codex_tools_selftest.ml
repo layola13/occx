@@ -5718,7 +5718,14 @@ let () =
       let ic = open_in port_file in
       let text = really_input_string ic (in_channel_length ic) in
       close_in ic;
-      int_of_string (String.trim text)
+      match int_of_string_opt (String.trim text) with
+      | Some port -> port
+      | None ->
+          if tries = 0 then 0
+          else begin
+            Unix.sleepf 0.1;
+            await_port (tries - 1)
+          end
     else if tries = 0 then 0
     else begin
       Unix.sleepf 0.1;
@@ -6186,7 +6193,13 @@ let () =
           (String.split_on_char ' ' (String.trim text))
       with
       | [ Some a; Some b; Some c ] -> (a, b, c)
-      | _ -> (0, 0, 0)
+      | _ ->
+          (* port file created but not yet fully written *)
+          if tries = 0 then (0, 0, 0)
+          else begin
+            Unix.sleepf 0.1;
+            await_ports (tries - 1)
+          end
     else if tries = 0 then (0, 0, 0)
     else begin
       Unix.sleepf 0.1;
@@ -6981,6 +6994,194 @@ let () =
      && contains captured "\"threadId\":\"th-live\""
      && contains captured "\"sessionId\":\"se-live\""
      && contains captured "\"itemId\":\"fc-meta\"")
+
+(* ---- fix round 14: starlark bigint/float/diagnostics
+   + unified root supply.  Every expected string below
+   was byte-compared with the oracle
+   (codex execpolicy check, 0.164.0-alpha.9) in the
+   round differential; the frozen case list is in
+   DIFFERENTIAL_SCAN_VERDICTS.md. ---- *)
+let () =
+  let module Star = Codex_tools.Codex_starlark_policy_evaluator in
+  let module Policy = Codex_tools.Codex_execpolicy_body in
+  let error_text contents =
+    match
+      Star.parse_policy ~windows:false ~identifier:"t.rules"
+        ~contents
+    with
+    | Ok _ -> "OK"
+    | Error error -> Policy.execpolicy_error_display error
+  in
+  let fail_value expr =
+    error_text ("fail(str(" ^ expr ^ "))\n")
+  in
+  (* arbitrary precision (was i64 wrap) *)
+  check "bigint add past i64"
+    (contains (fail_value "9223372036854775807 + 1")
+       "fail: 9223372036854775808");
+  check "bigint shift 100"
+    (contains (fail_value "1 << 100")
+       "fail: 1267650600228229401496703205376");
+  check "bigint hex literal"
+    (contains (fail_value "0xffffffffffffffffffffffff")
+       "fail: 79228162514264337593543950335");
+  check "bigint bitops negative"
+    (contains
+       (error_text
+          "fail(str(-5 & 3) + \" \" + str(-5 | 3) + \" \" + str(~5))\n")
+       "fail: 3 -5 -6");
+  check "bigint floor divmod"
+    (contains
+       (error_text
+          "fail(str(-(1 << 70) // 3) + \" \" + str(-(1 << 70) % 3))\n")
+       "fail: -393530540239137101142 2");
+  check "int of float exact"
+    (contains (fail_value "int(1e30)")
+       "fail: 1000000000000000019884624838656");
+  check "bigint float equality exact"
+    (contains (fail_value "1000000000000000000000 == 1e21")
+       "fail: True");
+  check "shift overflow bound"
+    (contains (error_text "x = 1 << 100001\n")
+       "Integer overflow computing left shift");
+  check "shift negative wording"
+    (contains (error_text "x = 1 << -1\n") "Negative left shift"
+     && contains (error_text "x = 1 >> -1\n")
+          "Negative right shift");
+  check "index i32 unpack"
+    (contains
+       (error_text "x = [\"a\"][1000000000000000000000]\n")
+       "Integer value is too big to fit in i32: 1000000000000000000000");
+  check "range i32 unpack truncated"
+    (contains
+       (error_text "x = range(0, 2147483648)\n")
+       "Error unpacking value for parameter `a2` of type `int\n");
+  check "range param names"
+    (contains (error_text "x = range(\"a\")\n")
+       "Type of parameter `a1` doesn't match");
+  check "chr negative wording"
+    (contains (error_text "x = chr(-1)\n")
+       "chr() parameter value negative integer -1");
+  (* scientific float shape *)
+  check "float scientific carry quirk"
+    (contains
+       (error_text "fail(repr(99999999.0))\n")
+       "fail: 9e+07");
+  check "float subnormal quirk"
+    (contains (error_text "fail(repr(5e-324))\n") "fail: infe-324");
+  check "float scientific normal"
+    (contains
+       (error_text "fail(repr(12345678.0))\n")
+       "fail: 1.234568e+07");
+  (* %-format wording / conversions *)
+  check "percent format type wording"
+    (contains (error_text "x = \"%d\" % \"a\"\n")
+       "Operation `format(%d)` not supported on type `string`");
+  check "percent format float mismatch"
+    (contains (error_text "x = \"%f\" % \"a\"\n")
+       "Type of parameters mismatch, expected `float | int`");
+  check "percent format counts"
+    (contains (error_text "x = \"%s\" % (1, 2)\n")
+       "Too many arguments for format string"
+     && contains (error_text "x = \"%s %s\" % (\"a\",)\n")
+          "Not enough arguments for format string"
+     && contains (error_text "x = \"%\" % 1\n")
+          "Incomplete format"
+     && contains (error_text "x = \"%c\" % 65\n")
+          "Unsupported format character: 'c'");
+  check "percent format negative hex"
+    (contains (error_text "fail(\"%x\" % -255)\n") "fail: -ff");
+  (* lexer/parser diagnostics *)
+  check "tab indent rejected"
+    (contains (error_text "def f():\n\treturn 1\n")
+       "Parse error: tabs are not allowed");
+  check "tab blank line allowed"
+    (error_text "x = 1\n\t\ny = 2\n" = "OK");
+  check "unterminated string wording"
+    (contains (error_text "x = \"abc\n")
+       "Parse error: unfinished string literal");
+  check "unexpected indent wording"
+    (contains (error_text "    x = 1\n")
+       "unexpected new indentation block, expected expression");
+  check_eq "incorrect indentation multiline span"
+    "starlark error: error: Parse error: incorrect indentation\n --> t.rules:2:12\n  |\n2 |           x=1\n  |  ____________^\n3 | |     y=2\n  | |____^\n  |\n"
+    (error_text "if True:\n        x=1\n    y=2\n");
+  check_eq "unterminated bracket eof span"
+    "starlark error: error: Parse error: unexpected new line, expected expression\n--> t.rules:1:1\n |\n |\n"
+    (error_text "prefix_rule(pattern=[\"git\",\n");
+  check "starstar token"
+    (contains (error_text "x = 1 ** 2\n")
+       "unexpected symbol '**', expected new line");
+  check "ellipsis value"
+    (contains (error_text "fail(str(...))\n") "fail: Ellipsis");
+  check "repeated named argument"
+    (contains
+       (error_text
+          "prefix_rule(pattern=[\"git\"], pattern=[\"ls\"])\n")
+       "error: repeated named argument");
+  check "compare chain span"
+    (contains (error_text "x = 1 < 2 < 3\n") "--> t.rules:1:11");
+  (* runtime wording *)
+  check "getattr wording"
+    (contains (error_text "x = getattr(\"s\", \"nope\")\n")
+       "Operation `.nope` not supported on type `string`");
+  check "attribute suggestion"
+    (contains (error_text "x = [].nope\n")
+       "has no attribute `nope`, did you mean `pop`?");
+  check "int whitespace rejected"
+    (contains (error_text "x = int(\" 42\")\n")
+       "Cannot parse ` 42` as an integer in base 10");
+  check "int base invalid"
+    (contains (error_text "x = int(\"10\", 37)\n")
+       "37 is not a valid base");
+  check "recursion depth overflow"
+    (contains
+       (error_text "def f(n):\n    return f(n + 1)\nx = f(0)\n")
+       "Starlark call stack overflow");
+  check "recursion depth 48 ok"
+    (contains
+       (error_text
+          "def f(n):\n    if n >= 48:\n        return n\n    return f(n + 1)\nfail(str(f(0)))\n")
+       "fail: 48")
+
+(* unified root supply: one apply sets goal/meta/gates *)
+let () =
+  let module Supply = Codex_tools.Codex_host_supply in
+  let module Assembly = Codex_tools.Codex_tool_registry_assembly in
+  let dir = temp_dir "occx-root14" in
+  let host = Assembly.default_host ~cwd:dir in
+  let host =
+    {
+      host with
+      Assembly.request_user_input_enabled = false;
+    }
+  in
+  let supply =
+    Supply.default_root_supply ~cwd:dir ~codex_home:dir
+      ~thread_id:"th-root" ~session_id:"se-root"
+  in
+  let host = Supply.apply_root_supply host supply in
+  check "root supply goal thread+sqlite home"
+    (host.Assembly.goal_thread_id = "th-root"
+     && host.Assembly.goal_sqlite_home = Some dir);
+  check "root supply request_user_input gate"
+    (host.Assembly.request_user_input_enabled
+     && not host.Assembly.in_plan_mode);
+  let meta =
+    host.Assembly.mcp_call_meta ~server:"mock" ~tool:"echo"
+      ~call_id:"c1" ~item_id:"fc1"
+  in
+  check "root supply mcp meta callback"
+    (match meta with
+     | Some json ->
+         let text = Json.to_string json in
+         contains text "\"threadId\":\"th-root\""
+         && contains text "\"sessionId\":\"se-root\""
+         && contains text "\"itemId\":\"fc1\""
+     | None -> false);
+  check "root supply multi-agent/web-search defaults"
+    (host.Assembly.multi_agent_enabled
+     && host.Assembly.web_search_mode = Some `Cached)
 
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"

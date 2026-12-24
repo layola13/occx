@@ -8,6 +8,9 @@ module Builtins = Codex_starlark_builtins
 
 let loop_depth = ref 0
 
+(* crate call-stack bound: 49 nested user calls *)
+let call_depth = ref 0
+
 (* ============================================================ *)
 (* Expression / statement evaluation                            *)
 (* ============================================================ *)
@@ -15,6 +18,7 @@ let loop_depth = ref 0
 let rec eval_expr env expr =
   match expr.edesc with
   | E_none -> V_none
+  | E_ellipsis -> V_ellipsis
   | E_bool value -> V_bool value
   | E_int value -> V_int value
   | E_float value -> V_float value
@@ -50,7 +54,7 @@ let rec eval_expr env expr =
       V_bool (not (truthy (eval_expr env operand)))
   | E_unary ("-", operand) -> (
       match eval_expr env operand with
-      | V_int i -> V_int (Int64.neg i)
+      | V_int i -> V_int (Bigint.neg i)
       | V_float f -> V_float (-.f)
       | other ->
           raise_error
@@ -69,7 +73,7 @@ let rec eval_expr env expr =
             expr.espan)
   | E_unary ("~", operand) -> (
       match eval_expr env operand with
-      | V_int i -> V_int (Int64.lognot i)
+      | V_int i -> V_int (Bigint.lognot i)
       | other ->
           raise_error
             (Printf.sprintf
@@ -290,6 +294,8 @@ and call_value span env callee positional kwargs =
   match callee with
   | V_builtin (_, fn) -> fn span frame positional kwargs
   | V_function fn ->
+      if !call_depth >= 49 then
+        raise_error "Starlark call stack overflow" span;
       let call_env =
         Runtime.make_env ~parent:fn.fn_env ~func_name:fn.fn_name
           ~is_module:false ()
@@ -297,15 +303,19 @@ and call_value span env callee positional kwargs =
       bind_user_params span frame fn call_env positional kwargs;
       let saved_loop_depth = !loop_depth in
       loop_depth := 0;
+      incr call_depth;
       (try
          exec_statements call_env fn.fn_body;
+         decr call_depth;
          loop_depth := saved_loop_depth;
          V_none
        with
        | Return_value value ->
+           decr call_depth;
            loop_depth := saved_loop_depth;
            value
        | Star_error error ->
+           decr call_depth;
            loop_depth := saved_loop_depth;
            raise
              (Star_error

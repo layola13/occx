@@ -1,5 +1,124 @@
 # T5 tools differential scan verdicts (pass 1, 2026-12-23)
 
+## Fix round 14 / pass 15 (2026-12-24, T5 tools partition only)
+
+Counts after this round: 一致 317 / 版本漂移 12 /
+真不同 38 / blocked-live 36 / total 403.  No flips
+among the 38: the densest remaining clusters are
+root-owned (14), tree-sitter table data (7) and
+miniz byte identity (4), none closable inside
+occx/lib/tools alone.  New entries 399-403, all
+一致, from the frozen oracle differential list
+below.  Selftest 1119 -> 1159/1159 (baseline rerun
+at round start: 1110/1118 with proxy-mock/watch
+timeouts under parallel-partition load; final full
+run clean, so those 8 were load flakes, not
+regressions -- regression check stopped and
+re-ran before fixing, per lion scan rules; root
+cause was a port-file partial-write race in the
+selftest harness, fixed to retry).  Frozen
+62-case oracle differential: 62/62 byte-identical
+(stdout+stderr+rc) after fixes.  No
+commit/push/relay.
+
+Method (lion scan rules, from this round): failing
+cases pinned before fixing (62-case execpolicy
+oracle differential, 13 DIFF at freeze), clustered
+by root, one root at a time, shared-layer consumers
+listed before touching the shared layer, later work
+restricted to the frozen list.  Root clusters:
+R1 arbitrary-precision ints + i32 unpack contracts
+(399); R2 scientific float shape (400); R3 lexer/
+parser/render diagnostic spans+wording (401);
+R4 %-format conversions+wording (402); R5 call
+stack bound (403); R6 builtin param contracts
+(getattr/attribute suggestion/int/chr/range, in
+399/401 evidence); R7 unified root supply (held
+真不同 surfaces below).  Three numbers: new
+findings 13 cases / 7 roots, severity 2 high
+(recursion crashed the process with OCaml Stack
+overflow; i64 wrap silently changed policy values),
+6 medium (tab indent accepted, int whitespace
+accepted, %-format %c accepted, shift/index/range
+bounds, float magnitude wrong at 99999999.0),
+5 low (span/wording bytes); source: 5 recurrence
+of registered residuals (bigint, float shape,
+%-format span, bad-indent/unterminated spans,
+recursion bound) vs 8 new-coverage (tab, ** token,
+ellipsis, dup kwarg, getattr, int parse, chr/range
+params, attribute suggestion); same-root recurrence
+count: diagnostic-span root 3rd round (12-13-14),
+float/int precision root 2nd, others 1st.
+Drift split: canonical_matching remains oracle-
+predates-source (原版变, kept, not a defect);
+bigint/float/%-format were 抄旧版 approximations of
+starlark 0.14.2 behavior the oracle already had.
+
+Fixed: codex_starlark_bigint.ml (new, semantic name,
+under cap): sign+base-1e9 limbs, exact add/sub/mul,
+truncating+floor divmod, two's-complement bit ops,
+shifts (left count bound 100000, zero exempt;
+negative shift wordings), radix parse/render, exact
+float conversion/comparison, i32 fit/truncation.
+V_int/E_int/T_int now carry it; range/chr params
+unpack i32 with the crate's truncated unpack
+message and a1/a2/a3/i param names; index/repeat/
+slice counts raise the i32 wording.  Float
+scientific shape transcribed from oracle probes:
+floor(log10) exponent, mantissa integer/fraction
+formatted separately (99999999.0 -> 9e+07,
+1e-320 -> 10.019802e-321, 5e-324 -> infe-324).
+Diagnostics: tabs rejected (blank/comment lines
+exempt, anchored at previous token end), unfinished
+string literal, "new indentation block" wording,
+incorrect-indentation codemap multi-line span,
+EOF-in-bracket degenerate 1:1 span, ** and ->
+tokens, ellipsis value, repeated named argument at
+parse time, comparison-chain operator span, tuple
+span ends at close-paren begin.  %-format: only
+s r d x X o e E f F g G %%, crate wordings (format
+(%d) operation, float|int mismatch, Too/Not enough,
+Incomplete format), negative radix sign+magnitude.
+Recursion: depth 49 user calls, then "Starlark
+call stack overflow" with the full frame chain.
+getattr Operation `.name` wording + frame, attribute
+did-you-mean, int() no-trim/base validation/prefix
+rules, chr() wordings.
+
+Supply (held 真不同, root-owned): unified single
+entry in codex_host_supply.ml --
+default_root_supply + apply_root_supply set goal
+thread/sqlite home (391), full MCP _meta callback
+(394), request_user_input gate (390: enabled stays
+true, modes+in_plan_mode supplied), multi-agent
+enable/host (18/50), web_search config (51) in one
+record update.  Root consumption contract written
+in the module header with the complete consumer
+list (grep-verified): codex_tools_runtime.create
+(apply_root_supply), codex_tools_runtime.dispatch
+(dispatch_function_call_output for 15/388), CLI
+execpolicy check dispatch
+(exec_policy_check_files for 174).  No other
+partition consumes the assembly host/dispatch.
+Selftest proves apply_root_supply end to end
+(goal/meta/gates) in-process; root still must call
+it, so 15/18/50/51/174/388/390/391/394 stay 真不同.
+
+Held: tree-sitter consumer inventory rechecked
+against upstream 52baeae (bash/powershell/snapshot/
+apply-patch kind literals); inventory matches but
+grammar table data still not vendored, so
+12/97/246/373/375/377/378 stay 真不同.  Remaining
+main clusters (真不同 38): root wiring
+(15/18/21/22/23/25/50/51/99/174/388/390/391/394),
+tree-sitter (12/97/246/373/375/377/378), miniz
+(34/98/248/385), code-mode/V8 (19/20/281), image
+(31/241), EMA (341/369/372), goldens skew (37/39),
+unicode (379/381), 398 cross-partition.
+
+ococ overlap candidates: bigint (none in ococ),
+root supply (none) -- registered, not replaced.
+
 ## Fix round 13 / pass 14 (2026-12-24, T5 tools partition only)
 
 Counts after this round: 一致 312 / 版本漂移 12 /
@@ -1512,10 +1631,10 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 12 | tree-sitter bash CST + queries | 真不同 | grammar table data not vendored; node-types unverified | source: no parser.c/node-types.json in codex or ococ tree (find=0); pins bash 0.25.1/powershell 0.26.4 |
 | 13 | tree-sitter powershell CST + scanner order | blocked-live | external-scanner token order unverified | source: no parser.c/node-types.json in codex or ococ tree (find=0); pins bash 0.25.1/powershell 0.26.4 |
 | 14 | dangerous-command classification | 一致 | none-known | pass10: windows predicates copy-style reused into codex_windows_dangerous_commands.ml + default_dangerous_rule_host; sandbox original registered overlap; selftest ps/cmd vectors |
-| 15 | MCP tool dispatch + result conversion | 真不同 | root-content-items | pass5: tools dispatch produces content_items array (388); root still emits dispatch_model_call text, must use dispatch_model_call_output_json |
+| 15 | MCP tool dispatch + result conversion | 真不同 | root-content-items | pass5: tools dispatch produces content_items array (388); root still emits dispatch_model_call text, must use dispatch_model_call_output_json; pass15: dispatch_function_call_output in unified root contract; codex_tools_runtime.dispatch must consume it |
 | 16 | MCP naming budget + approval routing | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 17 | rmcp stdio framing + lifecycle | 一致 | none-known | pass4: stdio client wired through assembly+root; initialize wire matches oracle (id 0, elicitation form/url caps, no-params initialized); mock round-trip + lifecycle selftest 165/165 |
-| 18 | multi-agent spawn/wait/close items | 真不同 | root-agent-control | pass5: multi_agent_v1 spec/handlers exposed (389); real AgentControl host root-supplied, unavailable-host errors until then |
+| 18 | multi-agent spawn/wait/close items | 真不同 | root-agent-control | pass5: multi_agent_v1 spec/handlers exposed (389); real AgentControl host root-supplied, unavailable-host errors until then; pass15: multi_agent enable/host in apply_root_supply; root must supply AgentControl host |
 | 19 | code-mode cell lifecycle + output helpers | 真不同 | V8 isolate is host injection | source+binary: known deviation "V8 isolate is host injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 20 | V8 value serialization + error text | 真不同 | JS engine semantics beyond value model unverified | source+binary: known deviation "JS engine semantics beyond value model unverified"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 21 | request_permissions grant round-trip | 真不同 | hybrid approval popup is a stage-1 deviation | source+binary: known deviation "hybrid approval popup is a stage-1 deviation"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
@@ -1548,7 +1667,7 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 48 | sleep inhibitor backend selection | blocked-live | platform backends host injection | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
 | 49 | parallel tool-call scheduling + abort | 一致 | none-known | pass7: parallel admission/cancellation/failure-item shapes verified; pre-dispatch vs RespondToModel cancel split fixed; selftest 777/777 |
 | 50 | root pipeline tool exposure + mailbox | 真不同 | oracle-skew | source+binary: known deviation "oracle-skew"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
-| 51 | spec plan exposure + namespace merge | 真不同 | root-config-gates | pass5: order shell->resources->utility->multi_agent->MCP->goals->tool_search->web_search matches oracle zero-config; namespace plain-vs-source names drift, config/feature/depth gates root-supplied |
+| 51 | spec plan exposure + namespace merge | 真不同 | root-config-gates | pass5: order shell->resources->utility->multi_agent->MCP->goals->tool_search->web_search matches oracle zero-config; namespace plain-vs-source names drift, config/feature/depth gates root-supplied; pass15: web_search + multi-agent gates in apply_root_supply; root config still not supplied |
 | 52 | absolute-path home expansion + guard base | 版本漂移 | oracle-skew | oracle 0.164.0-alpha.9 vs source 52baeae; occx follows source (help/completion byte diffs proven source-side, e.g. agents/-c wording) |
 | 53 | windows device path normalization | blocked-live | none-known | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
 | 54 | canonicalize preserving symlinks | 一致 | none-known | pass7: canonicalize-preserving decision verified (nested symlink preserve, top-level alias canonicalize, existing variant propagates error); selftest 777/777 |
@@ -1671,7 +1790,7 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 171 | execpolicy example validation deferred | 一致 | none-known | pass14: pending validations run after whole-file eval from parse-start count, not_match before match, later host_executable visible; oracle differential |
 | 172 | execpolicy amend line rendering + dedupe | 一致 | none-known | pass7: amend line rendering/dedupe verified (host normalize, deny rendering, prompt-user reject, \r dedupe fixed); selftest 777/777 |
 | 173 | execpolicy sandbox migration strip | 一致 | none-known | pass7: sandbox migration strip verified (exact shape, ascii-lowercase banned match, marker v1); selftest 777/777 |
-| 174 | execpolicy check CLI JSON output | 真不同 | root-cli-dispatch | pass14: exec_policy_check_files supply (load + match + JSON, anyhow wordings) byte-verified vs oracle; CLI subcommand dispatch root-owned |
+| 174 | execpolicy check CLI JSON output | 真不同 | root-cli-dispatch | pass14: exec_policy_check_files supply (load + match + JSON, anyhow wordings) byte-verified vs oracle; CLI subcommand dispatch root-owned; pass15: exec_policy_check_files byte-verified incl. bigint/float/diagnostics; CLI dispatch root-owned |
 | 175 | blake3 empty and abc vectors | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 176 | blake3 xof long output | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 177 | blake3 keyed hash | 一致 | none-known | pass5: blake3 keyed/derive-key/XOF/incremental + multi-length vectors selftest |
@@ -1885,14 +2004,19 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 385 | miniz deflate byte identity | 真不同 | byte-identity | pass5: see 34/98 |
 | 386 | legacy fields regeneration diff | 一致 | none-known | byte-verify: regen 295=295 missing/extra/drift empty (2026-12-23 run) |
 | 387 | owning crate census recount | 一致 | none-known | source recount vs COVERAGE census (14 crate rows); pins verified in Cargo.lock |
-| 388 | MCP result content-items conversion | 真不同 | root-not-consuming | pass13: content_items + dispatch_function_call_output supply (function_call_output item in one call); root must consume it instead of dispatch text |
+| 388 | MCP result content-items conversion | 真不同 | root-not-consuming | pass13: content_items + dispatch_function_call_output supply (function_call_output item in one call); root must consume it instead of dispatch text; pass15: see 15 |
 | 389 | multi_agent_v1 + web_search exposure | 一致 | none-known | pass5: assembly registers multi_agent_v1 namespace + hosted web_search last (Cached external_web_access=false byte-shape vs oracle zero-config); root supplies real multi_agent_host + web_search config (see header) |
-| 390 | request_user_input root gate in exec | 真不同 | root-owned | pass4: assembly registers message_user/request_user_input with oracle unavailable-in-Default wording, root sets enabled=interactive so exec hides it (unsupported call) |
-| 391 | goals root thread/store + sqlite persistence | 真不同 | root-owned | pass13: sqlite store live (round 11) + host supply constructors (with_goal_host_of_config: configured > CODEX_SQLITE_HOME env > codex_home); root must call it with thread id + codex_home |
+| 390 | request_user_input root gate in exec | 真不同 | root-owned | pass4: assembly registers message_user/request_user_input with oracle unavailable-in-Default wording, root sets enabled=interactive so exec hides it (unsupported call); pass15: apply_root_supply forces enabled=true + modes/in_plan_mode; root sets enabled=interactive today |
+| 391 | goals root thread/store + sqlite persistence | 真不同 | root-owned | pass13: sqlite store live (round 11) + host supply constructors (with_goal_host_of_config: configured > CODEX_SQLITE_HOME env > codex_home); root must call it with thread id + codex_home; pass15: apply_root_supply sets thread+sqlite home in one call; root must call it |
 | 392 | HTTP standalone GET stream notifications | 一致 | none-known | pass5: GET stream held open on reader thread, SSE notification/request dispatch + reply POST; mock HTTP selftest notification received; chunked split-prefix boundary 397 |
 | 393 | https MCP TLS transport | 一致 | host-injection | pass11: openssl s_client TLS transport, strict verify, custom CA policy/wordings; selftest TLS mock MCP |
-| 394 | MCP _meta progressToken/call metadata | 真不同 | root-call-meta | pass14: server/tool-aware callback built at transport call + with_mcp_call_meta_full (_codex_apps/plugin_id/confirmation policies/node-repl sku); root supplies session ids + metadata_for |
+| 394 | MCP _meta progressToken/call metadata | 真不同 | root-call-meta | pass14: server/tool-aware callback built at transport call + with_mcp_call_meta_full (_codex_apps/plugin_id/confirmation policies/node-repl sku); root supplies session ids + metadata_for; pass15: apply_root_supply installs full _meta callback; root must call it with session ids |
 | 395 | MCP structuredContent number literal preservation | 一致 | none-known | pass6: structuredContent literal harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
 | 396 | regex-lite error Display parity | 一致 | none-known | pass10: regex-lite 0.1.8 hir/parse.rs transcribed -- bare static ERR_* messages, ASCII perl/boundary/fold, no \p/set-ops/nested classes, u flag no-op, U/R allowed; 36 selftest vectors |
 | 397 | HTTP GET stream chunked split-prefix boundary | 一致 | none-known | pass6: http chunk boundary harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
 | 398 | cli-line blake3 abc test vector tail | 真不同 | cross-partition | pass5: cli selftest blake3 "abc" expected tail differs from correct 6437b3ac...d9d85; cli partition, not fixed here |
+| 399 | starlark arbitrary-precision ints + i32 unpack | 一致 | none-known | pass15: codex_starlark_bigint exact ops/shifts/bitops/radix/float-compare; range/chr/index i32 unpack wordings; oracle differential fail-reveal probes (2^100, hex literal, int(1e30)) byte-identical |
+| 400 | starlark scientific float rendering | 一致 | none-known | pass15: floor-log10 exponent + split mantissa formatting; 99999999.0->9e+07, 5e-324->infe-324, 1e-320->10.019802e-321 oracle byte-identical |
+| 401 | starlark diagnostic spans/wording | 一致 | none-known | pass15: tab rejection, unfinished string, indent wording + codemap multi-line span, EOF degenerate span, **/-> tokens, ellipsis, repeated named argument, compare-chain + tuple spans; oracle byte-identical |
+| 402 | starlark %-format conversions/wording | 一致 | none-known | pass15: conversion set s r d x X o e E f F g G %%, crate error wordings, negative radix; oracle byte-identical |
+| 403 | starlark call stack overflow bound | 一致 | none-known | pass15: depth 49 user calls then Starlark call stack overflow with frame chain (was OCaml Stack overflow crash); oracle frame count identical |

@@ -27,7 +27,7 @@ let describe_token = function
   | T_bytes _ | T_fstring _ -> "string"
   | T_op op -> Printf.sprintf "symbol '%s'" op
   | T_newline -> "new line"
-  | T_indent -> "indent"
+  | T_indent -> "new indentation block"
   | T_dedent -> "dedent"
   | T_eof -> "end of file"
 
@@ -127,8 +127,9 @@ and parse_not p =
 and parse_comparison p =
   let left = parse_bitwise_or p in
   let rec collect acc =
+    let op_token = parser_peek p in
     let op =
-      match (parser_peek p).tdesc with
+      match op_token.tdesc with
       | T_op ("==" | "!=" | "<" | "<=" | ">" | ">=" as op) ->
           ignore (parser_next p);
           Some op
@@ -152,13 +153,7 @@ and parse_comparison p =
     | None -> List.rev acc
     | Some op ->
         if acc <> [] then
-          parse_error_at
-            (span_of (parser_peek p).tspan.file
-               (parser_peek p).tspan.begin_line
-               ((parser_peek p).tspan.begin_col
-                - String.length op)
-               (parser_peek p).tspan.begin_line
-               (parser_peek p).tspan.begin_col)
+          parse_error_at op_token.tspan
             (Printf.sprintf
                "unexpected symbol '%s', expected end of expression (comparisons are not associative in Starlark)"
                op);
@@ -287,21 +282,24 @@ and parse_postfix p =
 and parse_call_args p =
   if at_op p ")" then []
   else
+    let seen_kwargs = ref [] in
     let rec go acc =
       let arg =
-        if eat_op p "*" then Arg_star (parse_expr p)
-        else if at_op p "*" then begin
-          (* **kwargs lexes as two stars *)
-          ignore (parser_next p);
-          ignore (parser_next p);
-          Arg_starstar (parse_expr p)
-        end
+        if eat_op p "**" then Arg_starstar (parse_expr p)
+        else if eat_op p "*" then Arg_star (parse_expr p)
         else
           match (parser_peek p).tdesc with
           | T_ident name ->
+              let name_token = parser_peek p in
               let save = p.index in
               ignore (parser_next p);
-              if eat_op p "=" then Arg_kw (name, parse_expr p)
+              if eat_op p "=" then begin
+                if List.mem name !seen_kwargs then
+                  raise_error "repeated named argument"
+                    name_token.tspan;
+                seen_kwargs := name :: !seen_kwargs;
+                Arg_kw (name, parse_expr p)
+              end
               else begin
                 p.index <- save;
                 Arg_pos (parse_expr p)
@@ -313,38 +311,7 @@ and parse_call_args p =
         else go (arg :: acc)
       else List.rev (arg :: acc)
     in
-    (* ** needs lookahead before single * *)
-    let rec go2 acc =
-      let arg =
-        if at_op p "*" then begin
-          let save = p.index in
-          ignore (parser_next p);
-          if eat_op p "*" then Arg_starstar (parse_expr p)
-          else begin
-            p.index <- save;
-            ignore (parser_next p);
-            Arg_star (parse_expr p)
-          end
-        end
-        else
-          match (parser_peek p).tdesc with
-          | T_ident name ->
-              let save = p.index in
-              ignore (parser_next p);
-              if eat_op p "=" then Arg_kw (name, parse_expr p)
-              else begin
-                p.index <- save;
-                Arg_pos (parse_expr p)
-              end
-          | _ -> Arg_pos (parse_expr p)
-      in
-      if eat_op p "," then
-        if at_op p ")" then List.rev (arg :: acc)
-        else go2 (arg :: acc)
-      else List.rev (arg :: acc)
-    in
-    ignore go;
-    go2 []
+    go []
 
 and parse_comprehension_clauses p =
   let rec go acc =
@@ -402,6 +369,7 @@ and parse_atom p =
           parts
       in
       { edesc = E_fstring parts; espan = token.tspan }
+  | T_op "..." -> { edesc = E_ellipsis; espan = token.tspan }
   | T_ident "None" -> { edesc = E_none; espan = token.tspan }
   | T_ident "True" -> { edesc = E_bool true; espan = token.tspan }
   | T_ident "False" ->
@@ -436,7 +404,10 @@ and parse_atom p =
           expect_op p ")";
           {
             edesc = E_tuple items;
-            espan = span_join token.tspan close.tspan;
+            espan =
+              span_of close.tspan.file first.espan.begin_line
+                first.espan.begin_col close.tspan.begin_line
+                close.tspan.begin_col;
           }
         end
         else begin
@@ -585,19 +556,19 @@ and parse_params p ~lambda =
     if at_end then List.rev acc
     else begin
       let param =
-        if at_op p "*" then begin
+        if at_op p "**" then begin
           ignore (parser_next p);
-          if eat_op p "*" then begin
-            match (parser_next p).tdesc with
-            | T_ident name ->
-                {
-                  param_name = name;
-                  param_default = None;
-                  param_kind = `Kwargs;
-                }
-            | _ -> parse_error p "identifier"
-          end
-          else
+          match (parser_next p).tdesc with
+          | T_ident name ->
+              {
+                param_name = name;
+                param_default = None;
+                param_kind = `Kwargs;
+              }
+          | _ -> parse_error p "identifier"
+        end
+        else if at_op p "*" then begin
+          ignore (parser_next p);
             match (parser_peek p).tdesc with
             | T_ident name ->
                 ignore (parser_next p);

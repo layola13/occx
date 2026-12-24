@@ -135,6 +135,7 @@
   codex_shell_snapshot_effect
   codex_plugin_bundle_effect
   codex_tool_registry_assembly
+  codex_starlark_bigint
   codex_starlark_value
   codex_starlark_lexer
   codex_starlark_parser

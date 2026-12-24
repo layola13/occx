@@ -82,9 +82,24 @@ let range_items start stop step =
     if (step > 0L && current >= stop)
        || (step < 0L && current <= stop)
     then List.rev acc
-    else go (Int64.add current step) (V_int current :: acc)
+    else
+      go (Int64.add current step)
+        (V_int (Bigint.of_int64 current) :: acc)
   in
   go start []
+
+(* the crate unpacks indices/counts as i32 *)
+let i32_of_bigint span value =
+  if Bigint.fits_i32 value then
+    match Bigint.to_int_opt value with
+    | Some n -> n
+    | None -> 0
+  else
+    raise_error
+      (Printf.sprintf
+         "Integer value is too big to fit in i32: %s"
+         (Bigint.to_string value))
+      span
 
 let iterable_items span = function
   | V_list items -> !items
@@ -120,39 +135,33 @@ let op_not_supported op a b span =
 let numeric_pair a b =
   match (a, b) with
   | V_int x, V_int y -> Some (`Int (x, y))
-  | V_int x, V_float y -> Some (`Float (Int64.to_float x, y))
-  | V_float x, V_int y -> Some (`Float (x, Int64.to_float y))
+  | V_int x, V_float y -> Some (`Float (Bigint.to_float x, y))
+  | V_float x, V_int y -> Some (`Float (x, Bigint.to_float y))
   | V_float x, V_float y -> Some (`Float (x, y))
   | _ -> None
 
-let floor_div_int x y =
-  let q = Int64.div x y in
-  let r = Int64.rem x y in
-  if r <> 0L && (r < 0L) <> (y < 0L) then Int64.sub q 1L else q
-
-let floor_mod_int x y =
-  let r = Int64.rem x y in
-  if r <> 0L && (r < 0L) <> (y < 0L) then Int64.add r y else r
-
-let repeat_string s count =
-  if count <= 0L then ""
+let repeat_string span s count =
+  if Bigint.sign count <= 0 then ""
   else
-    let buf = Buffer.create (String.length s * Int64.to_int count) in
-    for _ = 1 to Int64.to_int count do
+    let count = i32_of_bigint span count in
+    let buf = Buffer.create (String.length s * count) in
+    for _ = 1 to count do
       Buffer.add_string buf s
     done;
     Buffer.contents buf
 
-let repeat_list items count =
-  if count <= 0L then []
+let repeat_list span items count =
+  if Bigint.sign count <= 0 then []
   else
     let rec go n acc =
       if n = 0 then acc else go (n - 1) (items @ acc)
     in
-    go (Int64.to_int count) []
+    go (i32_of_bigint span count) []
 
-(* %-formatting (starlark string % operator): %s %r %d
-   %i %x %X %o %e %f %g %% with flags/width/precision. *)
+(* %-formatting (starlark string % operator): only
+   %s %r %d %x %X %o %e %E %f %F %g %G %% -- flags,
+   width and precision are unsupported format
+   characters in the crate, as are %i and %c. *)
 let percent_format span format args =
   let args =
     match args with V_tuple items -> items | single -> [ single ]
@@ -162,7 +171,7 @@ let percent_format span format args =
   let next_arg () =
     match !remaining with
     | [] ->
-        raise_error "not enough arguments for format string" span
+        raise_error "Not enough arguments for format string" span
     | arg :: rest ->
         remaining := rest;
         arg
@@ -176,108 +185,82 @@ let percent_format span format args =
     end
     else begin
       incr i;
-      if !i < n && format.[!i] = '%' then begin
-        Buffer.add_char buf '%';
-        incr i
-      end
+      if !i >= n then raise_error "Incomplete format" span;
+      let conversion = format.[!i] in
+      incr i;
+      if conversion = '%' then Buffer.add_char buf '%'
+      else if not (String.contains "srdxXoeEfFgG" conversion) then
+        raise_error
+          (Printf.sprintf "Unsupported format character: '%c'"
+             conversion)
+          span
       else begin
-        let spec_start = !i - 1 in
-        if
-          !i < n
-          && not (String.contains "srdxXoefgEc%" format.[!i])
-        then
-          raise_error
-            (Printf.sprintf "Unsupported format character: '%c'"
-               format.[!i])
-            span;
-        if !i >= n then
-          raise_error "incomplete format specifier" span;
-        let conversion = format.[!i] in
-        incr i;
-        let spec =
-          String.sub format spec_start (!i - spec_start)
-        in
         let arg = next_arg () in
         let rendered =
           match conversion with
-          | 's' -> (
-              (* width/flags via a %s-shaped spec *)
-              try Printf.sprintf (Scanf.format_from_string spec "%s")
-                    (str_value arg)
-              with _ -> str_value arg)
+          | 's' -> str_value arg
           | 'r' -> repr_value arg
-          | 'd' | 'i' -> (
-              match arg with
-              | V_int value ->
-                  (try
-                     Printf.sprintf
-                       (Scanf.format_from_string
-                          (String.sub spec 0 (String.length spec - 1)
-                           ^ "Ld")
-                          "%Ld")
-                       value
-                   with _ -> Int64.to_string value)
-              | V_float value ->
-                  Int64.to_string (Int64.of_float value)
-              | _ ->
-                  raise_error
-                    (Printf.sprintf
-                       "%%%c format: a number is required, not %s"
-                       conversion (type_name arg))
-                    span)
-          | 'x' | 'X' | 'o' -> (
-              match arg with
-              | V_int value ->
-                  let ocaml_spec =
-                    String.sub spec 0 (String.length spec - 1)
-                    ^ "L" ^ String.make 1 conversion
+          | 'd' | 'x' | 'X' | 'o' -> (
+              let int_value =
+                match arg with
+                | V_int value -> Some value
+                | V_float value when conversion = 'd' -> (
+                    match Bigint.of_float_trunc value with
+                    | Some value -> Some value
+                    | None -> None)
+                | _ -> None
+              in
+              match int_value with
+              | Some value ->
+                  let sign =
+                    if Bigint.sign value < 0 then "-" else ""
                   in
-                  (try
-                     Printf.sprintf
-                       (Scanf.format_from_string ocaml_spec "%Ld")
-                       value
-                   with _ -> Int64.to_string value)
-              | _ ->
+                  let magnitude =
+                    match conversion with
+                    | 'd' -> Bigint.to_string (Bigint.abs value)
+                    | 'x' ->
+                        Bigint.to_string_radix_abs ~radix:16 value
+                    | 'X' ->
+                        String.uppercase_ascii
+                          (Bigint.to_string_radix_abs ~radix:16
+                             value)
+                    | _ ->
+                        Bigint.to_string_radix_abs ~radix:8 value
+                  in
+                  sign ^ magnitude
+              | None ->
                   raise_error
                     (Printf.sprintf
-                       "%%%c format: an integer is required, not %s"
+                       "Operation `format(%%%c)` not supported on type `%s`"
                        conversion (type_name arg))
                     span)
-          | 'e' | 'E' | 'f' | 'F' | 'g' | 'G' -> (
-              match arg with
-              | V_int value ->
+          | _ -> (
+              (* e E f F g G *)
+              let float_value =
+                match arg with
+                | V_int value -> Some (Bigint.to_float value)
+                | V_float value -> Some value
+                | _ -> None
+              in
+              match float_value with
+              | Some value ->
                   Printf.sprintf
-                    (Scanf.format_from_string spec "%f")
-                    (Int64.to_float value)
-              | V_float value ->
-                  Printf.sprintf
-                    (Scanf.format_from_string spec "%f") value
-              | _ ->
+                    (Scanf.format_from_string
+                       ("%" ^ String.make 1 conversion) "%f")
+                    value
+              | None ->
                   raise_error
                     (Printf.sprintf
-                       "%%%c format: a float is required, not %s"
-                       conversion (type_name arg))
+                       "Type of parameters mismatch, expected `float | int`, actual `%s (repr: %s)`"
+                       (type_name arg) (repr_value arg))
                     span)
-          | 'c' -> (
-              match arg with
-              | V_int value ->
-                  string_of_codepoints [ Int64.to_int value ]
-              | V_string s when char_count s = 1 -> s
-              | _ ->
-                  raise_error "%c requires int or char" span)
-          | _ ->
-              raise_error
-                (Printf.sprintf
-                   "Unsupported format character: '%c'" conversion)
-                span
         in
         Buffer.add_string buf rendered
       end
     end
   done;
   if !remaining <> [] then
-    raise_error "not all arguments converted during string formatting"
-      span;
+    raise_error "Too many arguments for format string" span;
   Buffer.contents buf
 
 let apply_binary op left right span =
@@ -290,41 +273,42 @@ let apply_binary op left right span =
       | V_tuple a, V_tuple b -> V_tuple (a @ b)
       | _ -> (
           match numeric_pair left right with
-          | Some (`Int (x, y)) -> V_int (Int64.add x y)
+          | Some (`Int (x, y)) -> V_int (Bigint.add x y)
           | Some (`Float (x, y)) -> V_float (x +. y)
           | None -> op_not_supported op left right span))
   | "-" -> (
       match numeric_pair left right with
-      | Some (`Int (x, y)) -> V_int (Int64.sub x y)
+      | Some (`Int (x, y)) -> V_int (Bigint.sub x y)
       | Some (`Float (x, y)) -> V_float (x -. y)
       | None -> op_not_supported op left right span)
   | "*" -> (
       match (left, right) with
-      | V_string s, V_int count -> V_string (repeat_string s count)
-      | V_int count, V_string s -> V_string (repeat_string s count)
-      | V_bytes s, V_int count -> V_bytes (repeat_string s count)
-      | V_int count, V_bytes s -> V_bytes (repeat_string s count)
+      | V_string s, V_int count -> V_string (repeat_string span s count)
+      | V_int count, V_string s -> V_string (repeat_string span s count)
+      | V_bytes s, V_int count -> V_bytes (repeat_string span s count)
+      | V_int count, V_bytes s -> V_bytes (repeat_string span s count)
       | V_list items, V_int count ->
-          V_list (ref (repeat_list !items count))
+          V_list (ref (repeat_list span !items count))
       | V_int count, V_list items ->
-          V_list (ref (repeat_list !items count))
+          V_list (ref (repeat_list span !items count))
       | V_tuple items, V_int count ->
-          V_tuple (repeat_list items count)
+          V_tuple (repeat_list span items count)
       | V_int count, V_tuple items ->
-          V_tuple (repeat_list items count)
+          V_tuple (repeat_list span items count)
       | _ -> (
           match numeric_pair left right with
-          | Some (`Int (x, y)) -> V_int (Int64.mul x y)
+          | Some (`Int (x, y)) -> V_int (Bigint.mul x y)
           | Some (`Float (x, y)) -> V_float (x *. y)
           | None -> op_not_supported op left right span))
   | "/" -> (
       match numeric_pair left right with
       | Some (`Int (x, y)) ->
-          if y = 0L then
+          if Bigint.is_zero y then
             raise_error
-              (Printf.sprintf "Division by zero: %Ld / %Ld" x y)
+              (Printf.sprintf "Division by zero: %s / %s"
+                 (Bigint.to_string x) (Bigint.to_string y))
               span
-          else V_float (Int64.to_float x /. Int64.to_float y)
+          else V_float (Bigint.to_float x /. Bigint.to_float y)
       | Some (`Float (x, y)) ->
           if y = 0.0 then
             raise_error
@@ -336,11 +320,12 @@ let apply_binary op left right span =
   | "//" -> (
       match numeric_pair left right with
       | Some (`Int (x, y)) ->
-          if y = 0L then
+          if Bigint.is_zero y then
             raise_error
-              (Printf.sprintf "Floor division by zero: %Ld // %Ld" x y)
+              (Printf.sprintf "Floor division by zero: %s // %s"
+                 (Bigint.to_string x) (Bigint.to_string y))
               span
-          else V_int (floor_div_int x y)
+          else V_int (fst (Bigint.floor_divmod x y))
       | Some (`Float (x, y)) ->
           if y = 0.0 then
             raise_error
@@ -355,11 +340,12 @@ let apply_binary op left right span =
       | _ -> (
           match numeric_pair left right with
           | Some (`Int (x, y)) ->
-              if y = 0L then
+              if Bigint.is_zero y then
                 raise_error
-                  (Printf.sprintf "Modulo by zero: %Ld %% %Ld" x y)
+                  (Printf.sprintf "Modulo by zero: %s %% %s"
+                     (Bigint.to_string x) (Bigint.to_string y))
                   span
-              else V_int (floor_mod_int x y)
+              else V_int (snd (Bigint.floor_divmod x y))
           | Some (`Float (x, y)) ->
               if y = 0.0 then
                 raise_error "Modulo by zero" span
@@ -369,20 +355,41 @@ let apply_binary op left right span =
   | "<<" | ">>" -> (
       match (left, right) with
       | V_int x, V_int y ->
-          if y < 0L then
-            raise_error "negative shift count" span
-          else if op = "<<" then
-            V_int (Int64.shift_left x (Int64.to_int y))
-          else V_int (Int64.shift_right x (Int64.to_int y))
+          if Bigint.sign y < 0 then
+            raise_error
+              (if op = "<<" then "Negative left shift"
+               else "Negative right shift")
+              span
+          else
+            (* crate bound: left shift count over 100000
+               overflows (zero exempt); right shift is
+               unbounded *)
+            if
+              op = "<<" && not (Bigint.is_zero x)
+              && Bigint.compare y (Bigint.of_int 100_000) > 0
+            then
+              raise_error
+                "Integer overflow computing left shift" span
+            else
+              let count =
+                match Bigint.to_int_opt y with
+                | Some count -> count
+                | None -> max_int
+              in
+              if op = "<<" then
+                V_int
+                  (if Bigint.is_zero x then Bigint.zero
+                   else Bigint.shift_left x count)
+              else V_int (Bigint.shift_right x count)
       | _ -> op_not_supported op left right span)
   | "&" | "|" | "^" -> (
       match (left, right) with
       | V_int x, V_int y ->
           V_int
             (match op with
-             | "&" -> Int64.logand x y
-             | "|" -> Int64.logor x y
-             | _ -> Int64.logxor x y)
+             | "&" -> Bigint.logand x y
+             | "|" -> Bigint.logor x y
+             | _ -> Bigint.logxor x y)
       | V_bool x, V_bool y ->
           V_bool
             (match op with
@@ -420,14 +427,20 @@ let apply_compare op left right span =
         | V_range (start, stop, step) -> (
             match left with
             | V_int value ->
-                if step > 0L then
-                  value >= start && value < stop
-                  && Int64.rem (Int64.sub value start) step = 0L
+                let start = Bigint.of_int64 start in
+                let stop = Bigint.of_int64 stop in
+                let step = Bigint.of_int64 step in
+                if Bigint.sign step > 0 then
+                  Bigint.compare value start >= 0
+                  && Bigint.compare value stop < 0
+                  && Bigint.is_zero
+                       (Bigint.rem (Bigint.sub value start) step)
                 else
-                  value <= start && value > stop
-                  && Int64.rem (Int64.sub start value)
-                       (Int64.neg step)
-                     = 0L
+                  Bigint.compare value start <= 0
+                  && Bigint.compare value stop > 0
+                  && Bigint.is_zero
+                       (Bigint.rem (Bigint.sub start value)
+                          (Bigint.neg step))
             | _ -> false)
         | _ ->
             List.exists
@@ -453,15 +466,16 @@ let apply_compare op left right span =
             span)
 
 let normalize_index span length index =
+  let index_int = i32_of_bigint span index in
   let normalized =
-    if index < 0L then Int64.add index (Int64.of_int length)
-    else index
+    if index_int < 0 then index_int + length else index_int
   in
-  if normalized < 0L || normalized >= Int64.of_int length then
+  if normalized < 0 || normalized >= length then
     raise_error
-      (Printf.sprintf "Index `%Ld` is out of bound" index)
+      (Printf.sprintf "Index `%s` is out of bound"
+         (Bigint.to_string index))
       span
-  else Int64.to_int normalized
+  else normalized
 
 let apply_index span container index =
   match container with
@@ -502,7 +516,7 @@ let apply_index span container index =
       match index with
       | V_int i ->
           V_int
-            (Int64.of_int
+            (Bigint.of_int
                (Char.code
                   s.[normalize_index span (String.length s) i]))
       | _ ->
@@ -531,11 +545,12 @@ let apply_index span container index =
 let apply_slice span container start stop step =
   let step_value =
     match step with
-    | None -> 1L
+    | None -> 1
     | Some (V_int i) ->
-        if i = 0L then
+        let step = i32_of_bigint span i in
+        if step = 0 then
           raise_error "slice step cannot be zero" span
-        else i
+        else step
     | Some other ->
         raise_error
           (Printf.sprintf "slice indices must be integers, not %s"
@@ -546,12 +561,10 @@ let apply_slice span container start stop step =
     match value with
     | None -> default
     | Some (V_int i) ->
-        let normalized =
-          if i < 0L then Int64.add i (Int64.of_int length) else i
-        in
-        if step_value > 0L then
-          max 0L (min (Int64.of_int length) normalized)
-        else max (-1L) (min (Int64.of_int (length - 1)) normalized)
+        let i = i32_of_bigint span i in
+        let normalized = if i < 0 then i + length else i in
+        if step_value > 0 then max 0 (min length normalized)
+        else max (-1) (min (length - 1) normalized)
     | Some other ->
         raise_error
           (Printf.sprintf "slice indices must be integers, not %s"
@@ -561,21 +574,18 @@ let apply_slice span container start stop step =
   let slice_items items =
     let length = List.length items in
     let start_at =
-      bound start length
-        (if step_value > 0L then 0L
-         else Int64.of_int (length - 1))
+      bound start length (if step_value > 0 then 0 else length - 1)
     in
     let stop_at =
-      bound stop length
-        (if step_value > 0L then Int64.of_int length else -1L)
+      bound stop length (if step_value > 0 then length else -1)
     in
     let rec go current acc =
-      if (step_value > 0L && current >= stop_at)
-         || (step_value < 0L && current <= stop_at)
+      if (step_value > 0 && current >= stop_at)
+         || (step_value < 0 && current <= stop_at)
       then List.rev acc
       else
-        go (Int64.add current step_value)
-          (List.nth items (Int64.to_int current) :: acc)
+        go (current + step_value)
+          (List.nth items current :: acc)
     in
     go start_at []
   in
@@ -586,23 +596,31 @@ let apply_slice span container start stop step =
       V_string
         (string_of_codepoints
            (List.map
-              (function V_int cp -> Int64.to_int cp | _ -> 0)
+              (function
+                | V_int cp -> (
+                    match Bigint.to_int_opt cp with
+                    | Some cp -> cp
+                    | None -> 0)
+                | _ -> 0)
               (slice_items
                  (List.map
-                    (fun cp -> V_int (Int64.of_int cp))
+                    (fun cp -> V_int (Bigint.of_int cp))
                     (codepoints s)))))
   | V_bytes s ->
       let items =
         slice_items
           (List.init (String.length s) (fun i ->
-               V_int (Int64.of_int (Char.code s.[i]))))
+               V_int (Bigint.of_int (Char.code s.[i]))))
       in
       V_bytes
         (String.of_seq
            (List.to_seq
               (List.map
                  (function
-                   | V_int code -> Char.chr (Int64.to_int code)
+                   | V_int code -> (
+                       match Bigint.to_int_opt code with
+                       | Some code -> Char.chr code
+                       | None -> '\000')
                    | _ -> '\000')
                  items)))
   | other ->
@@ -611,4 +629,3 @@ let apply_slice span container start stop step =
            "Operation `[]` not supported on type `%s`"
            (type_name other))
         span
-

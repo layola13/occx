@@ -375,21 +375,23 @@ let apply_format_spec span value spec =
     in
     let body =
       match (value, conversion) with
-      | V_int v, (None | Some 'd') -> Int64.to_string v
-      | V_int v, Some 'x' -> Printf.sprintf "%Lx" v
-      | V_int v, Some 'X' -> Printf.sprintf "%LX" v
-      | V_int v, Some 'o' -> Printf.sprintf "%Lo" v
-      | V_int v, Some 'b' ->
-          let rec bits acc value =
-            if value = 0L then if acc = "" then "0" else acc
-            else
-              bits
-                ((if Int64.logand value 1L = 1L then "1" else "0")
-                 ^ acc)
-                (Int64.shift_right_logical value 1)
+      | V_int v, (None | Some 'd') -> Bigint.to_string v
+      | V_int v, Some ('x' | 'X' | 'o' | 'b' as c) ->
+          let radix =
+            match c with 'x' | 'X' -> 16 | 'o' -> 8 | _ -> 2
           in
-          bits "" v
-      | V_int v, Some 'c' -> string_of_codepoints [ Int64.to_int v ]
+          let magnitude =
+            Bigint.to_string_radix_abs ~radix v
+          in
+          let magnitude =
+            if c = 'X' then String.uppercase_ascii magnitude
+            else magnitude
+          in
+          (if Bigint.sign v < 0 then "-" else "") ^ magnitude
+      | V_int v, Some 'c' -> (
+          match Bigint.to_int_opt v with
+          | Some cp -> string_of_codepoints [ cp ]
+          | None -> str_value value)
       | V_float v, Some ('f' | 'F') ->
           Printf.sprintf "%.*f"
             (Option.value !precision ~default:6) v
@@ -416,20 +418,27 @@ let apply_format_spec span value spec =
     in
     let body =
       match (!sign, value) with
-      | Some '+', (V_int v) when v >= 0L -> "+" ^ body
+      | Some '+', (V_int v) when Bigint.sign v >= 0 -> "+" ^ body
       | Some '+', (V_float v) when v >= 0.0 -> "+" ^ body
-      | Some ' ', (V_int v) when v >= 0L -> " " ^ body
+      | Some ' ', (V_int v) when Bigint.sign v >= 0 -> " " ^ body
       | Some ' ', (V_float v) when v >= 0.0 -> " " ^ body
       | _ -> body
     in
     let body =
       if !alt then
-        match conversion with
-        | Some 'x' -> "0x" ^ body
-        | Some 'X' -> "0X" ^ body
-        | Some 'o' -> "0o" ^ body
-        | Some 'b' -> "0b" ^ body
-        | _ -> body
+        let prefix =
+          match conversion with
+          | Some 'x' -> "0x"
+          | Some 'X' -> "0X"
+          | Some 'o' -> "0o"
+          | Some 'b' -> "0b"
+          | _ -> ""
+        in
+        if prefix = "" then body
+        else if body <> "" && body.[0] = '-' then
+          "-" ^ prefix
+          ^ String.sub body 1 (String.length body - 1)
+        else prefix ^ body
       else body
     in
     let length = char_count body in
@@ -584,7 +593,7 @@ let string_method receiver name =
              no_args positional kwargs span frame;
              V_iterator
                (List.map
-                  (fun cp -> V_int (Int64.of_int cp))
+                  (fun cp -> V_int (Bigint.of_int cp))
                   (codepoints receiver))))
   | "elems" ->
       Some
@@ -604,7 +613,7 @@ let string_method receiver name =
                  positional kwargs span frame
              in
              V_int
-               (Int64.of_int
+               (Bigint.of_int
                   (count_substring receiver
                      (Option.get (bound_string bound "sub"))))))
   | "endswith" | "startswith" ->
@@ -662,12 +671,12 @@ let string_method receiver name =
              in
              match found with
              | Some pos ->
-                 V_int (Int64.of_int (char_count (String.sub receiver 0 pos)))
+                 V_int (Bigint.of_int (char_count (String.sub receiver 0 pos)))
              | None ->
                  if name = "index" || name = "rindex" then
                    raise_call_error
                      "substring not found" span frame
-                 else V_int (-1L)))
+                 else V_int (Bigint.of_int (-1))))
   | "format" ->
       Some
         (method_builtin name (fun span _frame positional kwargs ->
@@ -869,7 +878,7 @@ let string_method receiver name =
              let new_ = Option.get (bound_string bound "new") in
              let count =
                match bound_get bound "count" with
-               | Some (V_int i) -> Int64.to_int i
+               | Some (V_int i) -> i32_of_bigint span i
                | _ -> -1
              in
              if old = "" then V_string receiver
@@ -905,7 +914,7 @@ let string_method receiver name =
              let sep = bound_string bound "sep" in
              let maxsplit =
                match bound_get bound "maxsplit" with
-               | Some (V_int i) -> Int64.to_int i
+               | Some (V_int i) -> i32_of_bigint span i
                | _ -> -1
              in
              let parts =
@@ -1006,7 +1015,7 @@ let list_method items name =
                      (Printf.sprintf "%s not in list"
                         (repr_value item))
                      span frame
-               | x :: _ when values_equal x item -> V_int (Int64.of_int i)
+               | x :: _ when values_equal x item -> V_int (Bigint.of_int i)
                | _ :: rest -> go (i + 1) rest
              in
              go 0 !items))
@@ -1020,7 +1029,7 @@ let list_method items name =
              in
              let index =
                match bound_get bound "index" with
-               | Some (V_int i) -> Int64.to_int i
+               | Some (V_int i) -> i32_of_bigint span i
                | _ -> 0
              in
              let length = List.length !items in
@@ -1250,9 +1259,27 @@ let attribute_value span receiver name =
   match method_opt with
   | Some value -> value
   | None ->
+      let suggestion =
+        List.fold_left
+          (fun best candidate ->
+            let distance = edit_distance name candidate in
+            match best with
+            | Some (_, best_distance) when best_distance <= distance
+              ->
+                best
+            | _ -> Some (candidate, distance))
+          None (method_names_of receiver)
+      in
       raise_error
-        (Printf.sprintf "Object of type `%s` has no attribute `%s`"
-           (type_name receiver) name)
+        (match suggestion with
+         | Some (candidate, distance) when distance <= 2 ->
+             Printf.sprintf
+               "Object of type `%s` has no attribute `%s`, did you mean `%s`?"
+               (type_name receiver) name candidate
+         | _ ->
+             Printf.sprintf
+               "Object of type `%s` has no attribute `%s`"
+               (type_name receiver) name)
         span
 
 (* ============================================================ *)
@@ -1281,7 +1308,7 @@ let rec standard_globals () =
   [
     simple "abs" [ spec "x" ] (fun span _frame bound ->
         match bound_get bound "x" with
-        | Some (V_int i) -> V_int (Int64.abs i)
+        | Some (V_int i) -> V_int (Bigint.abs i)
         | Some (V_float f) -> V_float (Float.abs f)
         | Some other ->
             raise_error
@@ -1306,14 +1333,34 @@ let rec standard_globals () =
            | Some value -> truthy value
            | None -> false));
     simple "chr"
-      [ spec_typed "codepoint" "int" is_int ]
-      (fun span _frame bound ->
-        match bound_get bound "codepoint" with
+      [ spec_typed "i" "int" is_int ]
+      (fun span frame bound ->
+        match bound_get bound "i" with
         | Some (V_int cp) ->
-            if cp < 0L || cp > 0x10FFFFL then
-              raise_error "chr() arg not in range" span
+            if not (Bigint.fits_i32 cp) then
+              raise_call_error
+                "Error unpacking value for parameter `i` of type `int"
+                span frame
             else
-              V_string (string_of_codepoints [ Int64.to_int cp ])
+              let cp_int =
+                match Bigint.to_int_opt cp with
+                | Some n -> n
+                | None -> 0
+              in
+              if cp_int < 0 then
+                raise_call_error
+                  (Printf.sprintf
+                     "chr() parameter value negative integer %d"
+                     cp_int)
+                  span frame
+              else if cp_int > 0x10FFFF then
+                raise_call_error
+                  (Printf.sprintf
+                     "chr() parameter value is 0x%x which is not a valid UTF-8 codepoint"
+                     cp_int)
+                  span frame
+              else
+                V_string (string_of_codepoints [ cp_int ])
         | _ -> V_none);
     global_builtin "dict" (fun span frame positional kwargs ->
         let entries = ref [] in
@@ -1355,7 +1402,7 @@ let rec standard_globals () =
         let start =
           match bound_get bound "start" with
           | Some (V_int i) -> i
-          | _ -> 0L
+          | _ -> Bigint.zero
         in
         let items =
           iterable_call span frame
@@ -1366,7 +1413,7 @@ let rec standard_globals () =
              (List.mapi
                 (fun i item ->
                   V_tuple
-                    [ V_int (Int64.add start (Int64.of_int i)); item ])
+                    [ V_int (Bigint.add start (Bigint.of_int i)); item ])
                 items)));
     global_builtin "fail" (fun span frame positional kwargs ->
         let bound =
@@ -1385,7 +1432,7 @@ let rec standard_globals () =
     simple "float" [ spec_opt "x" ] (fun span _frame bound ->
         match bound_get bound "x" with
         | None -> V_float 0.0
-        | Some (V_int i) -> V_float (Int64.to_float i)
+        | Some (V_int i) -> V_float (Bigint.to_float i)
         | Some (V_float f) -> V_float f
         | Some (V_bool b) -> V_float (if b then 1.0 else 0.0)
         | Some (V_string s) -> (
@@ -1415,7 +1462,7 @@ let rec standard_globals () =
     simple "getattr"
       [ spec "x"; spec_typed "name" "str" is_string;
         spec_opt "default" ]
-      (fun span _frame bound ->
+      (fun span frame bound ->
         let receiver = Option.get (bound_get bound "x") in
         let name = Option.get (bound_string bound "name") in
         if List.mem name (method_names_of receiver) then
@@ -1424,11 +1471,11 @@ let rec standard_globals () =
           match bound_get bound "default" with
           | Some value -> value
           | None ->
-              raise_error
+              raise_call_error
                 (Printf.sprintf
-                   "Object of type `%s` has no attribute `%s`"
-                   (type_name receiver) name)
-                span);
+                   "Operation `.%s` not supported on type `%s`"
+                   name (type_name receiver))
+                span frame);
     simple "hasattr"
       [ spec "x"; spec_typed "name" "str" is_string ]
       (fun _span _frame bound ->
@@ -1439,68 +1486,79 @@ let rec standard_globals () =
       [ spec_typed "a" "str" is_string ]
       (fun span _frame bound ->
         V_int
-          (Int64.of_int32
-             (hash_value span
-                (Option.get (bound_get bound "a")))));
+          (Bigint.of_int64
+             (Int64.of_int32
+                (hash_value span
+                   (Option.get (bound_get bound "a"))))));
     simple "int"
       [ spec_opt "x"; spec_opt_typed "base" "int" is_int ]
       (fun span frame bound ->
         match bound_get bound "x" with
-        | None -> V_int 0L
+        | None -> V_int Bigint.zero
         | Some (V_int i) -> V_int i
-        | Some (V_float f) -> V_int (Int64.of_float f)
-        | Some (V_bool b) -> V_int (if b then 1L else 0L)
+        | Some (V_float f) -> (
+            match Bigint.of_float_trunc f with
+            | Some value -> V_int value
+            | None ->
+                raise_call_error
+                  (Printf.sprintf
+                     "Cannot convert float %s to int"
+                     (float_to_string f))
+                  span frame)
+        | Some (V_bool b) ->
+            V_int (if b then Bigint.one else Bigint.zero)
         | Some (V_string s) ->
             let base =
               match bound_get bound "base" with
-              | Some (V_int i) -> Int64.to_int i
+              | Some (V_int i) -> (
+                  match Bigint.to_int_opt i with
+                  | Some base -> base
+                  | None ->
+                      raise_call_error
+                        (Printf.sprintf
+                           "%s is not a valid base, int() base must be >= 2 and <= 36"
+                           (Bigint.to_string i))
+                        span frame)
               | _ -> 10
             in
-            let trimmed =
-              String.trim s
-              |> String.split_on_char '_'
+            if base <> 0 && (base < 2 || base > 36) then
+              raise_call_error
+                (Printf.sprintf
+                   "%d is not a valid base, int() base must be >= 2 and <= 36"
+                   base)
+                span frame;
+            let sign, rest =
+              if String.starts_with ~prefix:"-" s then
+                (-1, String.sub s 1 (String.length s - 1))
+              else if String.starts_with ~prefix:"+" s then
+                (1, String.sub s 1 (String.length s - 1))
+              else (1, s)
+            in
+            let prefix_radix =
+              if String.length rest >= 2 && rest.[0] = '0' then
+                match rest.[1] with
+                | 'x' | 'X' -> Some 16
+                | 'o' | 'O' -> Some 8
+                | 'b' | 'B' -> Some 2
+                | _ -> None
+              else None
+            in
+            let radix, digits =
+              match (base, prefix_radix) with
+              | 0, Some radix ->
+                  (radix, String.sub rest 2 (String.length rest - 2))
+              | 0, None -> (10, rest)
+              | _, Some prefix when prefix = base ->
+                  (base, String.sub rest 2 (String.length rest - 2))
+              | _ -> (base, rest)
+            in
+            let digits =
+              digits |> String.split_on_char '_'
               |> String.concat ""
             in
-            let parsed =
-              if base = 10 then Int64.of_string_opt trimmed
-              else if base = 0 then Int64.of_string_opt trimmed
-              else
-                let sign, digits =
-                  if String.starts_with ~prefix:"-" trimmed then
-                    (-1L, String.sub trimmed 1 (String.length trimmed - 1))
-                  else if String.starts_with ~prefix:"+" trimmed then
-                    (1L, String.sub trimmed 1 (String.length trimmed - 1))
-                  else (1L, trimmed)
-                in
-                let digits =
-                  if String.length digits > 2 && digits.[0] = '0'
-                  then
-                    String.sub digits 2 (String.length digits - 2)
-                  else digits
-                in
-                let acc = ref 0L in
-                let ok = ref (digits <> "") in
-                String.iter
-                  (fun c ->
-                    let digit =
-                      if is_digit c then Char.code c - 48
-                      else if c >= 'a' && c <= 'z' then
-                        Char.code c - 87
-                      else if c >= 'A' && c <= 'Z' then
-                        Char.code c - 55
-                      else 99
-                    in
-                    if digit >= base then ok := false
-                    else
-                      acc :=
-                        Int64.add
-                          (Int64.mul !acc (Int64.of_int base))
-                          (Int64.of_int digit))
-                  digits;
-                if !ok then Some (Int64.mul sign !acc) else None
-            in
-            (match parsed with
-             | Some value -> V_int value
+            (match Bigint.of_digits_radix ~radix digits with
+             | Some value ->
+                 V_int (if sign < 0 then Bigint.neg value else value)
              | None ->
                  raise_call_error
                    (Printf.sprintf
@@ -1542,7 +1600,7 @@ let rec standard_globals () =
                        (type_name other))
                     span
             in
-            V_int (Int64.of_int length)
+            V_int (Bigint.of_int length)
         | _ ->
             raise_call_error
               (Printf.sprintf
@@ -1564,7 +1622,7 @@ let rec standard_globals () =
         match bound_string bound "char" with
         | Some s -> (
             match codepoints s with
-            | [ cp ] -> V_int (Int64.of_int cp)
+            | [ cp ] -> V_int (Bigint.of_int cp)
             | _ ->
                 raise_call_error
                   (Printf.sprintf
@@ -1572,25 +1630,46 @@ let rec standard_globals () =
                      (quote_string s))
                   span frame)
         | None -> V_none);
-    simple "range"
-      [ spec_typed "start_or_stop" "int" is_int;
-        spec_opt_typed "stop" "int" is_int;
-        spec_opt_typed "step" "int" is_int ]
-      (fun span frame bound ->
-        let first =
-          match bound_get bound "start_or_stop" with
-          | Some (V_int i) -> i
+    global_builtin "range" (fun span frame positional kwargs ->
+        let count = List.length positional in
+        if count < 1 || count > 3 then
+          raise_call_error
+            (Printf.sprintf
+               "Wrong number of positional arguments, expected between 1 and 3, got %d"
+               count)
+            span frame;
+        let bound =
+          bind_arguments ~name:"range" ~span ~frame
+            [ spec_typed "a1" "int" is_int;
+              spec_opt_typed "a2" "int" is_int;
+              spec_opt_typed "a3" "int" is_int ]
+            positional kwargs
+        in
+        let unpack name =
+          match bound_get bound name with
+          | Some (V_int i) ->
+              if Bigint.fits_i32 i then
+                match Bigint.to_int_opt i with
+                | Some n -> Int64.of_int n
+                | None -> 0L
+              else
+                raise_call_error
+                  (Printf.sprintf
+                     "Error unpacking value for parameter `%s` of type `int"
+                     name)
+                  span frame
           | _ -> 0L
         in
+        let first = unpack "a1" in
         let start, stop =
-          match bound_get bound "stop" with
-          | Some (V_int stop) -> (first, stop)
-          | _ -> (0L, first)
+          match bound_get bound "a2" with
+          | Some _ -> (first, unpack "a2")
+          | None -> (0L, first)
         in
         let step =
-          match bound_get bound "step" with
-          | Some (V_int i) -> i
-          | _ -> 1L
+          match bound_get bound "a3" with
+          | Some _ -> unpack "a3"
+          | None -> 1L
         in
         if step = 0L then
           raise_call_error

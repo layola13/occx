@@ -344,3 +344,148 @@ let dispatch_function_call_output assembly ~item_id
       ~item_id call
   in
   function_call_output_json ~call_id:call.call_id output
+
+(* ---- 5. unified root supply (fix round 14) ----
+
+   Root consumption contract, single entry point.
+   Consumers (complete list, grep-verified 2026-12-24):
+   - occx/lib/codex_tools_runtime.ml [create]: builds
+     the host record and Assembly.build; today it sets
+     request_user_input_enabled = interactive (390:
+     exec then hides the tool instead of returning the
+     unavailable-in-Default wording) and supplies no
+     goal thread/sqlite home (391), no mcp_call_meta
+     (394), no multi-agent host (18), no web_search
+     config (51).  Replace its host record update with
+     [apply_root_supply host supply].
+   - occx/lib/codex_tools_runtime.ml [dispatch]: today
+     Assembly.dispatch_model_call text (15/388);
+     replace with [dispatch_function_call_output]
+     above, item_id from the turn item.
+   - CLI partition `execpolicy check` dispatch (174):
+     one call to
+     Codex_starlark_policy_evaluator.exec_policy_check_files
+     with the parsed command record; Error text is
+     already the anyhow rendering, print to stderr
+     with a trailing newline, exit 1.
+   No other partition consumes Assembly host/dispatch
+   or the execpolicy supply (appserver/tui reach tools
+   only through codex_tools_runtime).
+
+   [apply_root_supply] sets, in one record update:
+   goal thread id + resolved sqlite home (391), the
+   full MCP _meta callback (394), request_user_input
+   registration gate (390: enabled stays true;
+   availability is modes + in_plan_mode, the callback
+   itself stays root-owned and None in exec),
+   multi-agent enable/host (18/50/51) and hosted
+   web_search config (51).  Fields the root does not
+   have yet keep the zero-config defaults from
+   [default_root_supply]. *)
+
+module Extra = Codex_plan_view_image_context_tools
+module Multi_agent_handlers = Codex_multi_agent_handlers
+module Spec = Codex_tool_spec
+
+type root_supply = {
+  (* goals (391) *)
+  supply_thread_id : string;
+  supply_cwd : string;
+  supply_codex_home : string;
+  supply_configured_sqlite_home : string option;
+  (* MCP _meta (394) *)
+  supply_session_id : string;
+  supply_window_id : string option;
+  supply_turn_metadata : Json.t option;
+  supply_service_tier : string option;
+  supply_apps_mcp_product_sku : string option;
+  supply_metadata_for :
+    server:string -> tool:string -> mcp_tool_metadata;
+  supply_is_host_owned_apps : bool;
+  supply_root_turn_id : string option;
+  supply_is_guardian_session : bool;
+  supply_confirmation_policies :
+    (string option * string option) option;
+  (* request_user_input gate (390) *)
+  supply_in_plan_mode : bool;
+  supply_default_mode_request_user_input : bool;
+  (* multi-agent (18/50/51) *)
+  supply_multi_agent_enabled : bool;
+  supply_multi_agent_host : Multi_agent_handlers.host option;
+  (* hosted web_search (51) *)
+  supply_web_search_mode :
+    [ `Cached | `Indexed | `Live | `Disabled ] option;
+  supply_web_search_text_and_image : bool;
+  supply_web_search_filters : Spec.web_search_filters option;
+  supply_web_search_user_location :
+    Spec.web_search_user_location option;
+  supply_web_search_context_size : string option;
+}
+
+let default_root_supply ~cwd ~codex_home ~thread_id ~session_id =
+  {
+    supply_thread_id = thread_id;
+    supply_cwd = cwd;
+    supply_codex_home = codex_home;
+    supply_configured_sqlite_home = None;
+    supply_session_id = session_id;
+    supply_window_id = None;
+    supply_turn_metadata = None;
+    supply_service_tier = None;
+    supply_apps_mcp_product_sku = None;
+    supply_metadata_for =
+      (fun ~server:_ ~tool:_ -> no_mcp_tool_metadata);
+    supply_is_host_owned_apps = false;
+    supply_root_turn_id = None;
+    supply_is_guardian_session = false;
+    supply_confirmation_policies = None;
+    supply_in_plan_mode = false;
+    supply_default_mode_request_user_input = false;
+    supply_multi_agent_enabled = true;
+    supply_multi_agent_host = None;
+    supply_web_search_mode = Some `Cached;
+    supply_web_search_text_and_image = false;
+    supply_web_search_filters = None;
+    supply_web_search_user_location = None;
+    supply_web_search_context_size = None;
+  }
+
+let apply_root_supply (host : Assembly.host) supply =
+  let host =
+    with_goal_host_of_config host ~cwd:supply.supply_cwd
+      ~codex_home:supply.supply_codex_home
+      ~configured:supply.supply_configured_sqlite_home
+      ~thread_id:supply.supply_thread_id
+  in
+  let host =
+    with_mcp_call_meta_full host
+      ~thread_id:supply.supply_thread_id
+      ~session_id:supply.supply_session_id
+      ~window_id:supply.supply_window_id
+      ~turn_metadata:supply.supply_turn_metadata
+      ~service_tier:supply.supply_service_tier
+      ~apps_mcp_product_sku:supply.supply_apps_mcp_product_sku
+      ~metadata_for:supply.supply_metadata_for
+      ~is_host_owned_apps:supply.supply_is_host_owned_apps
+      ~root_turn_id:supply.supply_root_turn_id
+      ~is_guardian_session:supply.supply_is_guardian_session
+      ~confirmation_policies:supply.supply_confirmation_policies
+  in
+  {
+    host with
+    Assembly.request_user_input_enabled = true;
+    request_user_input_available_modes =
+      (if supply.supply_default_mode_request_user_input then
+         [ Extra.Plan_mode; Extra.Default_mode ]
+       else [ Extra.Plan_mode ]);
+    in_plan_mode = supply.supply_in_plan_mode;
+    multi_agent_enabled = supply.supply_multi_agent_enabled;
+    multi_agent_host = supply.supply_multi_agent_host;
+    web_search_mode = supply.supply_web_search_mode;
+    web_search_text_and_image =
+      supply.supply_web_search_text_and_image;
+    web_search_filters = supply.supply_web_search_filters;
+    web_search_user_location =
+      supply.supply_web_search_user_location;
+    web_search_context_size = supply.supply_web_search_context_size;
+  }

@@ -25,12 +25,16 @@
    oracle predates canonical_matching, which the source
    baseline 52baeae has and this evaluator accepts
    (registered skew, not a defect).
-   Registered residuals: integers are i64 (starlark
-   0.14 has arbitrary precision), float rendering
-   follows the crate's ryu shape, iterator values
-   materialize as lists (type name "iterator" kept for
-   string elems/codepoints), recursion is bounded by
-   the OCaml stack.
+   Fix round 14: arbitrary-precision integers
+   (Codex_starlark_bigint), the crate's scientific
+   float shape (floor-log10 exponent, mantissa
+   integer/fraction parts formatted separately, so
+   99999999.0 renders 9e+07 and 5e-324 renders
+   infe-324), call-stack overflow at depth 49, and
+   the diagnostic span/wording residuals from the
+   pass-14 oracle differential.  Registered residual:
+   iterator values materialize as lists (type name
+   "iterator" kept for string elems/codepoints).
    ococ overlap: none (ococ has no Starlark evaluator);
    copy-style reuse of Codex_execpolicy_body builtins,
    Codex_json string escaping and the ryu digit body. *)
@@ -38,6 +42,7 @@
 module Policy = Codex_execpolicy_body
 module Json = Codex_json
 module Ryu = Codex_ryu_float_rendering_body
+module Bigint = Codex_starlark_bigint
 
 (* ============================================================ *)
 (* Spans, errors, diagnostic rendering                          *)
@@ -74,7 +79,7 @@ type star_error = {
 type value =
   | V_none
   | V_bool of bool
-  | V_int of int64
+  | V_int of Bigint.t
   | V_float of float
   | V_string of string
   | V_bytes of string
@@ -82,6 +87,7 @@ type value =
   | V_tuple of value list
   | V_dict of (value * value) list ref
   | V_range of int64 * int64 * int64
+  | V_ellipsis
   | V_iterator of value list
   | V_function of user_function
   | V_builtin of string * builtin_fn
@@ -116,8 +122,9 @@ and expr = { edesc : expr_desc; espan : span }
 
 and expr_desc =
   | E_none
+  | E_ellipsis
   | E_bool of bool
-  | E_int of int64
+  | E_int of Bigint.t
   | E_float of float
   | E_string of string
   | E_bytes of string
@@ -213,7 +220,15 @@ let frame_of_span span func_name =
 
 (* codemap-style rendering, as starlark::Error Display:
    optional traceback, then "error: msg", then the span
-   underline block. *)
+   underline block.  A span starting past the last
+   source line (synthetic newline at EOF inside an
+   unterminated bracket) renders degenerate at 1:1
+   with no source line, exactly as the crate's codemap
+   lookup failure does.  Multi-line spans use the
+   codemap margin form: first line underlined with
+   underscores up to the begin column, following lines
+   carry the "|" margin and the last line underscores
+   up to the end column. *)
 let render_error error =
   let buf = Buffer.create 256 in
   (match error.frames with
@@ -228,31 +243,44 @@ let render_error error =
          frames);
   Printf.bprintf buf "error: %s\n" error.message;
   let span = error.error_span in
-  let width = String.length (string_of_int span.end_line) in
-  let gutter = String.make width ' ' in
-  if span.begin_line = span.end_line then begin
-    Printf.bprintf buf "%s--> %s:%d:%d\n" gutter span.file
-      span.begin_line (span.begin_col + 1);
-    Printf.bprintf buf "%s |\n" gutter;
-    Printf.bprintf buf "%d | %s\n" span.begin_line
-      (line_text error.source_lines span.begin_line);
-    let carets = max 0 (span.end_col - span.begin_col) in
-    Printf.bprintf buf "%s | %s%s\n" gutter
-      (String.make span.begin_col ' ')
-      (String.make carets '^');
-    Printf.bprintf buf "%s |\n" gutter
+  let line_count =
+    (* a trailing newline does not create a codemap line *)
+    let n = Array.length error.source_lines in
+    if n > 0 && error.source_lines.(n - 1) = "" then n - 1 else n
+  in
+  if span.begin_line > line_count then begin
+    Printf.bprintf buf "--> %s:1:1\n" span.file;
+    Buffer.add_string buf " |\n |\n"
   end
   else begin
+    let width = String.length (string_of_int span.end_line) in
+    let gutter = String.make width ' ' in
     Printf.bprintf buf "%s--> %s:%d:%d\n" gutter span.file
       span.begin_line (span.begin_col + 1);
     Printf.bprintf buf "%s |\n" gutter;
-    for line = span.begin_line to span.end_line do
-      let marker =
-        if line = span.begin_line then "/ " else "| "
-      in
-      Printf.bprintf buf "%d | %s%s\n" line marker
-        (line_text error.source_lines line)
-    done;
+    if span.begin_line = span.end_line then begin
+      Printf.bprintf buf "%d | %s\n" span.begin_line
+        (line_text error.source_lines span.begin_line);
+      let carets = max 0 (span.end_col - span.begin_col) in
+      Printf.bprintf buf "%s | %s%s\n" gutter
+        (String.make span.begin_col ' ')
+        (String.make carets '^')
+    end
+    else begin
+      for line = span.begin_line to span.end_line do
+        let marker =
+          if line = span.begin_line then "  " else "| "
+        in
+        Printf.bprintf buf "%d | %s%s\n" line marker
+          (line_text error.source_lines line);
+        if line = span.begin_line then
+          Printf.bprintf buf "%s |  %s^\n" gutter
+            (String.make (span.begin_col + 1) '_')
+        else if line = span.end_line then
+          Printf.bprintf buf "%s | |%s^\n" gutter
+            (String.make span.end_col '_')
+      done
+    end;
     Printf.bprintf buf "%s |\n" gutter
   end;
   Buffer.contents buf
@@ -353,13 +381,22 @@ let type_name = function
   | V_tuple _ -> "tuple"
   | V_dict _ -> "dict"
   | V_range _ -> "range"
+  | V_ellipsis -> "ellipsis"
   | V_iterator _ -> "iterator"
   | V_function _ -> "function"
   | V_builtin _ -> "function"
 
-(* starlark float Display: ryu shortest digits, decimal
-   for -5 <= exp10-1 < 15, scientific with signed
-   exponent outside, +inf / -inf / nan. *)
+(* starlark float Display: ryu shortest digits in
+   decimal range; outside it (floor(log10(abs)) >= 6
+   or <= -6) the crate's scientific shape: exponent
+   from floor(log10), mantissa = abs / 10^exp with the
+   integer and fraction parts formatted separately
+   (fraction to 6 places, overflow discarded), signed
+   at-least-two-digit exponent.  That is why
+   99999999.0 renders "9e+07", 1e-320 renders
+   "10.019802e-321" and 5e-324 renders "infe-324"
+   (10^-324 underflows to zero).  +inf / -inf / nan
+   for the non-finite values. *)
 let float_to_string value =
   if Float.is_nan value then "nan"
   else if Float.is_infinite value then
@@ -367,40 +404,58 @@ let float_to_string value =
   else if value = 0.0 then
     if Float.sign_bit value then "-0.0" else "0.0"
   else
-    match Ryu.shortest_digits_f64 value with
-    | None -> Ryu.ryu_format_f64 value
-    | Some d ->
-        let sign = if d.Ryu.negative then "-" else "" in
-        let ndigits = String.length d.Ryu.digits in
-        let exp = d.Ryu.exp10 - 1 in
-        if exp >= 6 || exp <= -6 then
-          (* crate shape: %.6e mantissa, trailing zeros
-             trimmed, signed two-digit exponent *)
-          let text = Printf.sprintf "%.6e" (Float.abs value) in
-          let epos = String.index text 'e' in
-          let mantissa = String.sub text 0 epos in
-          let mantissa =
-            let rec trim text =
-              if String.ends_with ~suffix:"0" text then
-                trim (String.sub text 0 (String.length text - 1))
-              else if String.ends_with ~suffix:"." text then
-                String.sub text 0 (String.length text - 1)
-              else text
-            in
-            trim mantissa
-          in
-          Printf.sprintf "%s%se%+03d" sign mantissa exp
-        else if d.Ryu.exp10 <= 0 then
-          sign ^ "0." ^ String.make (-d.Ryu.exp10) '0' ^ d.Ryu.digits
-        else if d.Ryu.exp10 >= ndigits then
-          sign ^ d.Ryu.digits
-          ^ String.make (d.Ryu.exp10 - ndigits) '0' ^ ".0"
+    let exponent =
+      int_of_float (Float.floor (Float.log10 (Float.abs value)))
+    in
+    if exponent >= 6 || exponent <= -6 then
+      let sign = if value < 0.0 then "-" else "" in
+      let mantissa =
+        Float.abs value /. Float.pow 10.0 (float_of_int exponent)
+      in
+      let mantissa_text =
+        if Float.is_infinite mantissa then "inf"
         else
-          sign
-          ^ String.sub d.Ryu.digits 0 d.Ryu.exp10
-          ^ "."
-          ^ String.sub d.Ryu.digits d.Ryu.exp10
-              (ndigits - d.Ryu.exp10)
+          let integer_part = Float.floor mantissa in
+          let fraction = mantissa -. integer_part in
+          let fraction_text = Printf.sprintf "%.6f" fraction in
+          let digits =
+            match String.index_opt fraction_text '.' with
+            | Some dot ->
+                String.sub fraction_text (dot + 1)
+                  (String.length fraction_text - dot - 1)
+            | None -> ""
+          in
+          let rec trim text =
+            if String.ends_with ~suffix:"0" text then
+              trim (String.sub text 0 (String.length text - 1))
+            else text
+          in
+          let digits = trim digits in
+          let integer_text =
+            Printf.sprintf "%.0f" integer_part
+          in
+          if digits = "" then integer_text
+          else integer_text ^ "." ^ digits
+      in
+      Printf.sprintf "%s%se%+03d" sign mantissa_text exponent
+    else
+      match Ryu.shortest_digits_f64 value with
+      | None -> Ryu.ryu_format_f64 value
+      | Some d ->
+          let sign = if d.Ryu.negative then "-" else "" in
+          let ndigits = String.length d.Ryu.digits in
+          if d.Ryu.exp10 <= 0 then
+            sign ^ "0." ^ String.make (-d.Ryu.exp10) '0'
+            ^ d.Ryu.digits
+          else if d.Ryu.exp10 >= ndigits then
+            sign ^ d.Ryu.digits
+            ^ String.make (d.Ryu.exp10 - ndigits) '0' ^ ".0"
+          else
+            sign
+            ^ String.sub d.Ryu.digits 0 d.Ryu.exp10
+            ^ "."
+            ^ String.sub d.Ryu.digits d.Ryu.exp10
+                (ndigits - d.Ryu.exp10)
 
 let quote_string s =
   (* starlark repr: double-quoted, control characters
@@ -444,7 +499,7 @@ let quote_bytes s =
 let rec repr_value = function
   | V_none -> "None"
   | V_bool b -> if b then "True" else "False"
-  | V_int i -> Int64.to_string i
+  | V_int i -> Bigint.to_string i
   | V_float f -> float_to_string f
   | V_string s -> quote_string s
   | V_bytes s -> quote_bytes s
@@ -461,6 +516,7 @@ let rec repr_value = function
              (fun (k, v) -> repr_value k ^ ": " ^ repr_value v)
              !entries)
       ^ "}"
+  | V_ellipsis -> "Ellipsis"
   | V_range (start, stop, step) ->
       if start = 0L && step = 1L then
         Printf.sprintf "range(%Ld)" stop
@@ -478,7 +534,7 @@ let str_value = function
 let truthy = function
   | V_none -> false
   | V_bool b -> b
-  | V_int i -> i <> 0L
+  | V_int i -> not (Bigint.is_zero i)
   | V_float f -> f <> 0.0
   | V_string s | V_bytes s -> s <> ""
   | V_list items -> !items <> []
@@ -487,16 +543,17 @@ let truthy = function
   | V_range (start, stop, step) ->
       if step > 0L then start < stop else start > stop
   | V_iterator items -> items <> []
+  | V_ellipsis -> true
   | V_function _ | V_builtin _ -> true
 
 let rec values_equal a b =
   match (a, b) with
   | V_none, V_none -> true
   | V_bool x, V_bool y -> x = y
-  | V_int x, V_int y -> x = y
+  | V_int x, V_int y -> Bigint.equal x y
   | V_float x, V_float y -> x = y
-  | V_int x, V_float y -> Int64.to_float x = y
-  | V_float x, V_int y -> x = Int64.to_float y
+  | V_int x, V_float y -> Bigint.equal_float x y
+  | V_float x, V_int y -> Bigint.equal_float y x
   | V_string x, V_string y -> x = y
   | V_bytes x, V_bytes y -> x = y
   | V_list x, V_list y -> lists_equal !x !y
@@ -513,6 +570,7 @@ let rec values_equal a b =
            !x
   | V_range (a1, b1, c1), V_range (a2, b2, c2) ->
       a1 = a2 && b1 = b2 && c1 = c2
+  | V_ellipsis, V_ellipsis -> true
   | V_function x, V_function y -> x == y
   | V_builtin (x, _), V_builtin (y, _) -> x = y
   | _ -> false
@@ -525,10 +583,16 @@ and lists_equal xs ys =
    compare error). *)
 let rec compare_values a b =
   match (a, b) with
-  | V_int x, V_int y -> Some (Int64.compare x y)
+  | V_int x, V_int y -> Some (Bigint.compare x y)
   | V_float x, V_float y -> Some (Float.compare x y)
-  | V_int x, V_float y -> Some (Float.compare (Int64.to_float x) y)
-  | V_float x, V_int y -> Some (Float.compare x (Int64.to_float y))
+  | V_int x, V_float y -> (
+      match Bigint.compare_float x y with
+      | Some cmp -> Some cmp
+      | None -> Some (Float.compare (Bigint.to_float x) y))
+  | V_float x, V_int y -> (
+      match Bigint.compare_float y x with
+      | Some cmp -> Some (-cmp)
+      | None -> Some (Float.compare x (Bigint.to_float y)))
   | V_string x, V_string y -> Some (String.compare x y)
   | V_bytes x, V_bytes y -> Some (String.compare x y)
   | V_bool x, V_bool y -> Some (Bool.compare x y)
@@ -552,7 +616,7 @@ and compare_lists xs ys =
 let rec hash_value span = function
   | V_none -> 0l
   | V_bool b -> if b then 1l else 0l
-  | V_int i -> Int64.to_int32 i
+  | V_int i -> Bigint.to_int32_trunc i
   | V_float f ->
       if Float.is_integer f && Float.abs f < 2147483648.0 then
         Int32.of_float f

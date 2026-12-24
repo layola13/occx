@@ -9,7 +9,7 @@ include Codex_starlark_value
 
 type token_desc =
   | T_ident of string
-  | T_int of int64
+  | T_int of Bigint.t
   | T_float of float
   | T_string of string
   | T_bytes of string
@@ -90,9 +90,11 @@ let lex_string_body lx ~quote ~triple ~raw ~bytes ~begin_line
   let rec go () =
     match peek_char lx with
     | None ->
-        lexer_error lx "unexpected end of file" begin_line begin_col
+        lexer_error lx "unfinished string literal" begin_line
+          begin_col
     | Some '\n' when not triple ->
-        lexer_error lx "unexpected new line" lx.line lx.col
+        lexer_error lx "unfinished string literal" begin_line
+          begin_col
     | Some c when c = quote ->
         if triple then
           if peek_char_at lx 1 = Some quote
@@ -226,9 +228,11 @@ let lex_fstring_body lx ~quote ~triple ~begin_line ~begin_col =
   let rec go () =
     match peek_char lx with
     | None ->
-        lexer_error lx "unexpected end of file" begin_line begin_col
+        lexer_error lx "unfinished string literal" begin_line
+          begin_col
     | Some '\n' when not triple ->
-        lexer_error lx "unexpected new line" lx.line lx.col
+        lexer_error lx "unfinished string literal" begin_line
+          begin_col
     | Some c when c = quote ->
         if triple then
           if peek_char_at lx 1 = Some quote
@@ -354,22 +358,44 @@ let lex_fstring_body lx ~quote ~triple ~begin_line ~begin_col =
   List.rev !parts
 
 let operators =
-  [ "//="; "<<="; ">>="; "=="; "!="; "<="; ">="; "//"; "<<";
-    ">>"; "+="; "-="; "*="; "/="; "%="; "&="; "|="; "^=";
+  [ "//="; "<<="; ">>="; "..."; "**"; "->"; "=="; "!="; "<=";
+    ">="; "//"; "<<"; ">>"; "+="; "-="; "*="; "/="; "%=";
+    "&="; "|="; "^=";
     "+"; "-"; "*"; "/"; "%"; "&"; "|"; "^"; "~"; "<"; ">";
     "="; "("; ")"; "["; "]"; "{"; "}"; ","; ":"; ";"; "." ]
 
 let lex_number lx begin_line begin_col =
   let start = lx.pos in
   let is_float = ref false in
-  (match (peek_char lx, peek_char_at lx 1) with
-   | Some '0', Some ('x' | 'X' | 'o' | 'O' | 'b' | 'B') ->
+  (match (peek_char lx, peek_char_at lx 1, peek_char_at lx 2) with
+   | Some '0', Some ('x' | 'X'), Some c
+     when is_digit c || (c >= 'a' && c <= 'f')
+          || (c >= 'A' && c <= 'F') ->
        advance_n lx 2;
        while
          match peek_char lx with
          | Some c ->
              is_digit c || (c >= 'a' && c <= 'f')
-             || (c >= 'A' && c <= 'F')          | None -> false
+             || (c >= 'A' && c <= 'F')
+         | None -> false
+       do
+         advance_char lx
+       done
+   | Some '0', Some ('o' | 'O'), Some c when c >= '0' && c <= '7' ->
+       advance_n lx 2;
+       while
+         match peek_char lx with
+         | Some c -> c >= '0' && c <= '7'
+         | None -> false
+       do
+         advance_char lx
+       done
+   | Some '0', Some ('b' | 'B'), Some ('0' | '1') ->
+       advance_n lx 2;
+       while
+         match peek_char lx with
+         | Some ('0' | '1') -> true
+         | _ -> false
        do
          advance_char lx
        done
@@ -418,45 +444,24 @@ let lex_number lx begin_line begin_col =
               done
             end
         | _ -> ()));
-  let text =
-    String.sub lx.input start (lx.pos - start)
-    |> String.split_on_char '_'
-    |> String.concat ""
-  in
+  let text = String.sub lx.input start (lx.pos - start) in
   let span = lexer_span lx begin_line begin_col in
   if !is_float then
     { tdesc = T_float (float_of_string text); tspan = span }
   else
+    let radix, digits =
+      if String.length text > 2 && text.[0] = '0' then
+        match text.[1] with
+        | 'x' | 'X' -> (16, String.sub text 2 (String.length text - 2))
+        | 'o' | 'O' -> (8, String.sub text 2 (String.length text - 2))
+        | 'b' | 'B' -> (2, String.sub text 2 (String.length text - 2))
+        | _ -> (10, text)
+      else (10, text)
+    in
     let value =
-      try Int64.of_string text
-      with _ ->
-        (* beyond i64: fold modulo 2^64 (registered
-           residual vs arbitrary precision) *)
-        let digits =
-          if String.length text > 2 && text.[0] = '0' then
-            String.sub text 2 (String.length text - 2)
-          else text
-        in
-        let base =
-          if String.length text > 2 && text.[0] = '0' then
-            match text.[1] with
-            | 'x' | 'X' -> 16L
-            | 'o' | 'O' -> 8L
-            | _ -> 2L
-          else 10L
-        in
-        let acc = ref 0L in
-        String.iter
-          (fun c ->
-            let digit =
-              if is_digit c then Char.code c - 48
-              else if c <= 'F' then Char.code c - 55
-              else Char.code c - 87
-            in
-            acc :=
-              Int64.add (Int64.mul !acc base) (Int64.of_int digit))
-          digits;
-        !acc
+      match Bigint.of_digits_radix ~radix digits with
+      | Some value -> value
+      | None -> Bigint.zero
     in
     { tdesc = T_int value; tspan = span }
 
@@ -464,10 +469,18 @@ let lex_number lx begin_line begin_col =
 let lex_all ~file input =
   let lx = { input; file; pos = 0; line = 1; col = 0 } in
   let tokens = ref [] in
+  (* end of the last emitted token: the crate anchors
+     indentation/tab diagnostics there *)
+  let last_token_end = ref (span_of file 1 0 1 0) in
   let push tdesc begin_line begin_col =
-    tokens :=
-      { tdesc; tspan = lexer_span lx begin_line begin_col }
-      :: !tokens
+    let tspan = lexer_span lx begin_line begin_col in
+    (match tdesc with
+     | T_newline | T_indent | T_dedent | T_eof -> ()
+     | _ ->
+         last_token_end :=
+           span_of file tspan.end_line tspan.end_col
+             tspan.end_line tspan.end_col);
+    tokens := { tdesc; tspan } :: !tokens
   in
   let indent_stack = ref [ 0 ] in
   let bracket_depth = ref 0 in
@@ -479,6 +492,25 @@ let lex_all ~file input =
       let begin_line = lx.line in
       let indent = ref 0 in
       let blank = ref false in
+      (* tabs in leading whitespace are rejected unless
+         the line is blank or a comment; the diagnostic
+         anchors at the previous token's end *)
+      let leading_tab =
+        let rec scan offset =
+          match peek_char_at lx offset with
+          | Some ' ' | Some '\r' -> scan (offset + 1)
+          | Some '\t' -> (
+              match scan (offset + 1) with
+              | `Blank -> `Blank
+              | _ -> `Tab)
+          | Some ('\n' | '#') | None -> `Blank
+          | Some _ -> `Content
+        in
+        scan 0 = `Tab
+      in
+      if leading_tab then
+        raise_error "Parse error: tabs are not allowed"
+          !last_token_end;
       let rec measure () =
         match peek_char lx with
         | Some ' ' ->
@@ -536,9 +568,14 @@ let lex_all ~file input =
           in
           dedent ();
           if List.hd !indent_stack <> !indent then
-            lexer_error lx
-              "incorrect indentation"
-              begin_line 0
+            raise_error "Parse error: incorrect indentation"
+              {
+                file;
+                begin_line = !last_token_end.begin_line;
+                begin_col = !last_token_end.begin_col;
+                end_line = begin_line;
+                end_col = !indent;
+              }
         end;
         loop ()
       end
@@ -547,7 +584,10 @@ let lex_all ~file input =
       (* skip inline whitespace and comments *)
       let rec skip () =
         match peek_char lx with
-        | Some (' ' | '\t' | '\r') ->
+        | Some '\t' ->
+            raise_error "Parse error: tabs are not allowed"
+              (span_of file lx.line lx.col lx.line lx.col)
+        | Some (' ' | '\r') ->
             advance_char lx;
             skip ()
         | Some '#' ->
@@ -597,6 +637,9 @@ let lex_all ~file input =
                                     | Some d -> is_digit d
                                     | None -> false)) ->
           let token = lex_number lx begin_line begin_col in
+          last_token_end :=
+            span_of file token.tspan.end_line token.tspan.end_col
+              token.tspan.end_line token.tspan.end_col;
           tokens := token :: !tokens;
           loop ()
       | Some c when is_ident_start c ->
