@@ -6546,3 +6546,60 @@ recorder/state-db surface); nothing reused.
 
 Remaining shallow pins: 192 (rollout 0, state 192,
 app-server-protocol 0).
+
+## Round 23 (2026-12-25) — state memories + memory versions
+
+Converted 40 shallow pins to executable semantic pins,
+completing runtime/memories.rs (39) and
+runtime/memory_versions_tests.rs (1). Pins:
+`codex_state_memories_surface_semantics.ml` (1,149 lines, 40),
+named by upstream test fns, over the real state/memories
+SQLite databases: stage1 claim up-to-date/stale-steal/
+concurrent conflict/running cap, startup claim age/idle/
+current-thread filters, scan-limit bound before memory
+probes, disabled-memory skip, global running cap (54 of 64
+with 10 pre-running), two full 64 batches across startup
+passes, clear preserving thread memory modes, delete_thread
+removing a selected output and enqueueing phase2, no-output
+success skipping/enqueueing phase2, retry exhaustion not
+blocking a newer watermark, phase2 cooldown/retry-exhausted
+claim, latest/empty/paginated-polluted listing, phase2 input
+selection current ranking/polluted exclusion/regenerated
+rows/refresh ranking/usage priority/stale-used window/
+recent-update preference, polluted enqueue (transition and
+already-polluted), selected-snapshot timestamp/exactness,
+usage recording, retention prune (stale unselected only,
+batch limit), succeed-enqueues, phase2 single runner/
+missing-row creation/stale-lease takeover, enqueue watermark
+monotonicity, unowned failure fallback, and v1/v2 version
+isolation across delete/clear without losing threads.
+Modelled deltas: async is its synchronous body (concurrent
+claims sequential, each statement atomic in SQLite), fixed
+stable thread ids, direct SQL mirrors the upstream tests'
+own setup/assertion queries. Selfcheck 1477 -> 1518, all
+passing (built and run with TMPDIR=~/workspace/.tmp-cache,
+dune -j 2, own build dir _build-protocol-r23).
+
+Production deviations found by the pins and fixed in the
+production bodies (not the pins):
+
+- Versioned memory stores had no claim/succeed/list surface:
+  try_claim_stage1_job / mark_stage1_job_succeeded /
+  list_stage1_outputs_for_global only ever opened the v1
+  memories DB, and mark_stage1_job_succeeded enqueued the
+  phase2 consolidation into v1 regardless of store. Now the
+  three are kind-parameterized (_in) with v1 wrappers keeping
+  the old signatures, *_for_version entry points over
+  memories_db_kind_for_version, memories_for_version lazily
+  creating the v2 store (absent before first use), and the
+  phase2 enqueue lands in the same store that succeeded.
+- clear_memory_data_in_sqlite_home (runtime.rs) was absent:
+  now clears every existing version store under the sqlite
+  home without creating one and reports whether anything was
+  cleared.
+
+ococ overlap registered only (ococ has no codex state
+memories surface); nothing reused.
+
+Remaining shallow pins: 152 (rollout 0, state 152,
+app-server-protocol 0).

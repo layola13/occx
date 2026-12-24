@@ -3243,6 +3243,12 @@ let () =
   check "rollout state db surface pin count"
     (Codex_protocol.Codex_rollout_state_db_surface_semantics.check_count
      = 18);
+  List.iter
+    (fun (name, ok) -> check ("state memories surface: " ^ name) ok)
+    Codex_protocol.Codex_state_memories_surface_semantics.checks;
+  check "state memories surface pin count"
+    (Codex_protocol.Codex_state_memories_surface_semantics.check_count
+     = 40);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

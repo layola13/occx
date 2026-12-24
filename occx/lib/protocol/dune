@@ -174,7 +174,8 @@
   codex_rollout_compression_metrics_surface_semantics
   codex_rollout_recorder
   codex_rollout_recorder_surface_semantics
-  codex_rollout_state_db_surface_semantics))
+  codex_rollout_state_db_surface_semantics
+  codex_state_memories_surface_semantics))
 
 (executable
  (name codex_protocol_selfcheck)

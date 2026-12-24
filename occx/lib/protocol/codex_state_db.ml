@@ -3600,10 +3600,10 @@ let delete_thread_memory_in ~codex_home kind thread_id =
 
 (* most recent non-empty outputs; limit applies AFTER enabled-thread
    filtering, blank raw+summary rows excluded in SQL *)
-let list_stage1_outputs_for_global ~codex_home ~limit =
+let list_stage1_outputs_for_global_in ~codex_home kind ~limit =
   if limit = 0 then Ok []
   else
-    match memories_db ~codex_home with
+    match init_db ~codex_home kind with
     | Error e -> Error e
     | Ok db -> (
         match
@@ -3624,6 +3624,9 @@ let list_stage1_outputs_for_global ~codex_home ~limit =
                   | Ok (Some output) -> go (output :: acc) rest)
             in
             go [] rows)
+
+let list_stage1_outputs_for_global ~codex_home ~limit =
+  list_stage1_outputs_for_global_in ~codex_home Db_memories ~limit
 
 (* retention prune: unselected only, recency COALESCE(last_usage,
    source_updated_at), stalest first, at most [limit] *)
@@ -3783,9 +3786,9 @@ type job_claim_outcome =
   | Claim_retry_later of { retry_at : int64 }
   | Claim_exhausted
 
-let try_claim_stage1_job ~codex_home ~thread_id ~worker_id ~source_updated_at
-    ~lease_seconds ~max_running_jobs =
-  match memories_db ~codex_home with
+let try_claim_stage1_job_in ~codex_home kind ~thread_id ~worker_id
+    ~source_updated_at ~lease_seconds ~max_running_jobs =
+  match init_db ~codex_home kind with
   | Error e -> Error e
   | Ok db -> (
       match stage1_source_needs_update db thread_id source_updated_at with
@@ -3861,6 +3864,11 @@ let try_claim_stage1_job ~codex_home ~thread_id ~worker_id ~source_updated_at
                    else Ok Stage1_skipped_running
                | Ok _ -> Ok Stage1_skipped_running)))
 
+let try_claim_stage1_job ~codex_home ~thread_id ~worker_id ~source_updated_at
+    ~lease_seconds ~max_running_jobs =
+  try_claim_stage1_job_in ~codex_home Db_memories ~thread_id ~worker_id
+    ~source_updated_at ~lease_seconds ~max_running_jobs
+
 let mark_stage1_job_done_sql thread_id ownership_token =
   Printf.sprintf
     "UPDATE jobs SET status = 'done', finished_at = %Ld, lease_until = \
@@ -3870,8 +3878,9 @@ let mark_stage1_job_done_sql thread_id ownership_token =
     (now_secs ()) (sql_text job_kind_memory_stage1) (sql_text thread_id)
     (sql_text ownership_token)
 
-let mark_stage1_job_succeeded ~codex_home ~thread_id ~ownership_token output =
-  match memories_db ~codex_home with
+let mark_stage1_job_succeeded_in ~codex_home kind ~thread_id ~ownership_token
+    output =
+  match init_db ~codex_home kind with
   | Error e -> Error e
   | Ok db -> (
       match exec_changes db (mark_stage1_job_done_sql thread_id ownership_token) with
@@ -3899,11 +3908,15 @@ let mark_stage1_job_succeeded ~codex_home ~thread_id ~ownership_token output =
           | Error e -> Error e
           | Ok () -> (
               match
-                enqueue_global_consolidation ~codex_home
+                enqueue_global_consolidation_in ~codex_home kind
                   ~input_watermark:output.s1_source_updated_at
               with
               | Error e -> Error e
               | Ok () -> Ok true)))
+
+let mark_stage1_job_succeeded ~codex_home ~thread_id ~ownership_token output =
+  mark_stage1_job_succeeded_in ~codex_home Db_memories ~thread_id
+    ~ownership_token output
 
 let mark_stage1_job_succeeded_no_output ~codex_home ~thread_id ~ownership_token =
   match memories_db ~codex_home with
@@ -4909,6 +4922,49 @@ let delete_versioned_thread_memory ~codex_home thread_id =
       if Sys.file_exists (memories_v2_db_path ~codex_home) then
         delete_thread_memory_in ~codex_home Db_memories_v2 thread_id
       else Ok ()
+
+(* memories_for_version (memory_versions.rs): v1 is the always-open
+   store; v2 is created lazily on first use, sharing the thread
+   catalog. Returns the store kind the *_for_version entry points
+   below operate on (the CLI-child engine has no pool object). *)
+let memories_for_version ~codex_home version =
+  let kind = memories_db_kind_for_version version in
+  match init_db ~codex_home kind with
+  | Error e -> Error e
+  | Ok _ -> Ok kind
+
+let try_claim_stage1_job_for_version ~codex_home version ~thread_id
+    ~worker_id ~source_updated_at ~lease_seconds ~max_running_jobs =
+  try_claim_stage1_job_in ~codex_home (memories_db_kind_for_version version)
+    ~thread_id ~worker_id ~source_updated_at ~lease_seconds ~max_running_jobs
+
+let mark_stage1_job_succeeded_for_version ~codex_home version ~thread_id
+    ~ownership_token output =
+  mark_stage1_job_succeeded_in ~codex_home
+    (memories_db_kind_for_version version) ~thread_id ~ownership_token output
+
+let list_stage1_outputs_for_global_for_version ~codex_home version ~limit =
+  list_stage1_outputs_for_global_in ~codex_home
+    (memories_db_kind_for_version version) ~limit
+
+(* clear_memory_data_in_sqlite_home (runtime.rs): clear every
+   EXISTING version store under the sqlite home (never create one);
+   returns whether anything was cleared. *)
+let clear_memory_data_in_sqlite_home ~codex_home =
+  let home = sqlite_home ~codex_home in
+  List.fold_left
+    (fun acc (kind, filename) ->
+      match acc with
+      | Error e -> Error e
+      | Ok cleared ->
+          if Sys.file_exists (Filename.concat home filename) then
+            match clear_memory_data_in ~codex_home kind with
+            | Error e -> Error e
+            | Ok () -> Ok true
+          else Ok cleared)
+    (Ok false)
+    [ (Db_memories, memories_db_filename);
+      (Db_memories_v2, memories_v2_db_filename) ]
 
 (* memory_readiness.rs: largest distinct source-thread count in a
    successful consolidation; kept across pruning, cleared by reset *)
