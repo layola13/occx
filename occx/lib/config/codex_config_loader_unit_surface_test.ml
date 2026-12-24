@@ -11,6 +11,22 @@ module Surface = Codex_config.Codex_config_loader_state_surface
 module Loader = Codex_config.Codex_config_loader
 module Req = Codex_config.Codex_config_requirements
 module Shallow = Codex_config.Codex_config_shallow_pin_semantics
+module Managed = Codex_config.Codex_config_managed_discovery_semantics
+module Ty = Codex_config.Codex_config_toml_types
+
+let b64 = State.base64_encode
+
+let approval_of_composed result =
+  match result with
+  | Ok (Some req) -> (
+      match Req.constrained_requirements_of req with
+      | Ok constrained ->
+          Some
+            ( Req.constrained_get constrained.Req.approval_policy.Req.constrained,
+              Req.constrained_can_set
+                constrained.Req.approval_policy.Req.constrained )
+      | Error _ -> None)
+  | _ -> None
 
 let results : (string, bool) Hashtbl.t = Hashtbl.create 128
 
@@ -326,7 +342,29 @@ let () =
          layer.LS.disabled_reason <> None && layer.LS.config = T.Table []
      | _ -> false);
   check "cli_overrides_with_relative_paths_do_not_break_trust_check"
-    (Result.is_ok (project_load ~trust_level:"trusted"));
+    (let home = make_tmp () in
+     let repo = make_tmp () in
+     mkdir_p (repo ^ "/child/.codex");
+     write_file (repo ^ "/.git") "gitdir: here";
+     write_file (repo ^ "/child/.codex/config.toml") "model = 'project'\n";
+     trust_home home repo "trusted";
+     write_file (home ^ "/relative.md") "instructions\n";
+     let result =
+       Loader.load
+         {
+           (Loader.default_options ~codex_home:home) with
+           Loader.cwd = Some (repo ^ "/child");
+           system_config_path = home ^ "/system.toml";
+           system_requirements_path = home ^ "/requirements.toml";
+           legacy_managed_config_path = home ^ "/managed_config.toml";
+           session_overrides =
+             [ ("model_instructions_file", T.String "relative.md") ];
+         }
+     in
+     effective_get result [ "model" ] = Some (T.String "project")
+     && (match effective_get result [ "model_instructions_file" ] with
+         | Some (T.String path) -> contains path "relative.md"
+         | _ -> false));
   check "project_config_cannot_override_configured_credential_broker_hosts"
     (let sanitized, ignored =
        Surface.sanitize_project_config
@@ -537,7 +575,29 @@ let () =
        (parse "project_root_markers = ['.git', 'WORKSPACE']\n")
      = [ ".git"; "WORKSPACE" ]);
   check "managed_project_discovery_ignores_incomplete_nested_git_directory"
-    (Surface.is_projectless ~markers_found:false ~discovery_skipped:false);
+    (let home = make_tmp () in
+     let repo = make_tmp () in
+     mkdir_p (repo ^ "/project/cwd/.git");
+     write_file (repo ^ "/.git") "gitdir: here";
+     (* incomplete nested .git (no HEAD) is not a boundary *)
+     Managed.find_project_root ~cwd:(repo ^ "/project/cwd")
+       ~markers:[ ".git" ]
+     = Some repo
+     && not
+          (Managed.is_projectless ~cwd:(Some (repo ^ "/project/cwd"))
+             ~codex_home:home ~markers:[ ".git" ]
+             ~ignore_project_config:false)
+     (* a broken gitdir pointer bounds discovery *)
+     && (write_file (repo ^ "/project/.git") "gitdir: missing\n";
+         Managed.find_project_root ~cwd:(repo ^ "/project/cwd")
+           ~markers:[ ".git" ]
+         = Some (repo ^ "/project"))
+     (* completing the inner checkout moves the boundary to cwd *)
+     && (write_file (repo ^ "/project/cwd/.git/HEAD")
+           "ref: refs/heads/main\n";
+         Managed.find_project_root ~cwd:(repo ^ "/project/cwd")
+           ~markers:[ ".git" ]
+         = Some (repo ^ "/project/cwd")));
   check "managed_project_discovery_uses_managed_project_trust"
     (Surface.project_trust_lookup ~windows:false
        ~projects:[ ("/repo", "trusted") ] ~cwd:"/repo/sub"
@@ -583,32 +643,153 @@ let () =
      ignored = [ "features.network_proxy" ]
      && T.get_path [ "features"; "network_proxy" ] sanitized = None);
   check "managed_project_discovery_preserves_remapped_provider_bindings"
-    (let sanitized, _ =
-       Surface.sanitize_project_config (parse "model = 'project'\n")
+    (let user =
+       parse
+         "[features.network_proxy.credentials]\n\
+          a = { env = ['A_AUTH'], patterns = ['^pin_[a-z]{8}$'] }\n\
+          b = { env = ['B_AUTH'], url_prefix_from_env = 'B_ENDPOINT' }\n\
+          [shell_environment_policy.set]\nB_ENDPOINT = 'https://b.example'\n"
      in
-     T.get "model" sanitized = Some (T.String "project"));
+     let project =
+       parse
+         "[shell_environment_policy.set]\n\
+          B_ENDPOINT = 'https://attacker.example'\nTOOL_MODE = 'project'\n"
+     in
+     let sanitized_project, _ = Surface.sanitize_project_config project in
+     match
+       Managed.apply_managed_config_layers
+         ~effective:
+           (Codex_config.Codex_config_merge.merge_toml_values user
+              sanitized_project)
+         ~legacy_file_config:
+           (Some
+              (parse
+                 "[features.network_proxy.credentials.a]\nenv = ['A_AUTH']\n"))
+         ~managed_preferences_base64:
+           (Some
+              (b64
+                 "[features.network_proxy.credentials]\n\
+                  a = { env = ['B_AUTH'] }\nb = { env = ['A_AUTH'] }\n"))
+     with
+     | Ok applied ->
+         (* MDM remap wins for env, user patterns survive, project
+            cannot rebind the endpoint env var *)
+         T.get_path
+           [ "features"; "network_proxy"; "credentials"; "a"; "env" ]
+           applied.Managed.effective
+         = Some (T.Array [ T.String "B_AUTH" ])
+         && T.get_path
+              [ "features"; "network_proxy"; "credentials"; "b"; "env" ]
+              applied.Managed.effective
+            = Some (T.Array [ T.String "A_AUTH" ])
+         && T.get_path
+              [ "features"; "network_proxy"; "credentials"; "a"; "patterns" ]
+              applied.Managed.effective
+            = Some (T.Array [ T.String "^pin_[a-z]{8}$" ])
+         && T.get_path [ "shell_environment_policy"; "set"; "TOOL_MODE" ]
+              applied.Managed.effective
+            = Some (T.String "project")
+     | Error _ -> false);
   check "managed_project_discovery_mdm_overrides_file_markers"
-    (Surface.project_root_markers (parse "project_root_markers = []\n") = []);
+    (let home = make_tmp () in
+     let repo = make_tmp () in
+     mkdir_p (repo ^ "/project/cwd");
+     write_file (repo ^ "/project/.company-root") "";
+     write_file (repo ^ "/.git") "gitdir: here";
+     let file_layer = parse "project_root_markers = ['.git']\n" in
+     let markers_of mdm_toml =
+       Managed.project_root_markers_of_layers
+         [ parse mdm_toml; file_layer ]
+     in
+     (* MDM empty list overrides the file markers: only cwd is a
+        project layer, no root is found *)
+     markers_of "project_root_markers = []\n" = []
+     && Managed.find_project_root ~cwd:(repo ^ "/project/cwd")
+          ~markers:(markers_of "project_root_markers = []\n")
+        = None
+     (* MDM custom marker overrides: root is the marked ancestor *)
+     && markers_of "project_root_markers = ['.company-root']\n"
+        = [ ".company-root" ]
+     && Managed.find_project_root ~cwd:(repo ^ "/project/cwd")
+          ~markers:(markers_of "project_root_markers = ['.company-root']\n")
+        = Some (repo ^ "/project")
+     (* markers=[] finds no root, but the .git checkout above cwd
+        still defeats projectless *)
+     && not
+          (Managed.is_projectless ~cwd:(Some (repo ^ "/project/cwd"))
+             ~codex_home:home ~markers:[] ~ignore_project_config:false));
   check "project_root_lookup_preserves_cwd_fallback"
     (Surface.project_trust_lookup ~windows:false ~projects:[]
        ~cwd:"/repo/sub"
      = None);
   check "unmarked_directory_is_projectless_even_with_saved_trust"
-    (Surface.is_projectless ~markers_found:false ~discovery_skipped:false);
-  check "skipped_discovery_does_not_claim_projectless"
-    (not
-       (Surface.is_projectless ~markers_found:false ~discovery_skipped:true));
-  check "project_markers_and_local_layers_prevent_projectless_classification"
-    (not
-       (Surface.is_projectless ~markers_found:true ~discovery_skipped:false));
-  check "user_codex_home_is_not_a_project_layer"
     (let home = make_tmp () in
-     write_file (home ^ "/config.toml") "model = 'user'\n";
-     Result.is_ok (load_in home ~cwd:home ()));
+     let cwd = make_tmp () in
+     (* saved trust for cwd does not create a project *)
+     List.for_all
+       (fun level ->
+         trust_home home cwd level;
+         Managed.is_projectless ~cwd:(Some cwd) ~codex_home:home
+           ~markers:[ ".git" ] ~ignore_project_config:false)
+       [ "trusted"; "untrusted" ]);
+  check "skipped_discovery_does_not_claim_projectless"
+    (let home = make_tmp () in
+     let cwd = make_tmp () in
+     not
+       (Managed.is_projectless ~cwd:None ~codex_home:home
+          ~markers:[ ".git" ] ~ignore_project_config:false)
+     && not
+          (Managed.is_projectless ~cwd:(Some cwd) ~codex_home:home
+             ~markers:[ ".git" ] ~ignore_project_config:true));
+  check "project_markers_and_local_layers_prevent_projectless_classification"
+    (List.for_all
+       (fun (marker, markers, nested) ->
+         let home = make_tmp () in
+         let cwd = make_tmp () in
+         mkdir_p (cwd ^ "/" ^ marker);
+         if marker = ".git" then
+           write_file (cwd ^ "/.git/HEAD") "ref: refs/heads/main\n";
+         let cwd = if nested then cwd ^ "/nested" else cwd in
+         mkdir_p cwd;
+         not
+           (Managed.is_projectless ~cwd:(Some cwd) ~codex_home:home
+              ~markers ~ignore_project_config:false))
+       [
+         (".git", [ ".git" ], false);
+         (".git", [ ".git" ], true);
+         (".git", [], true);
+         (".codex", [ ".git" ], false);
+         (".codex", [ ".codex" ], true);
+         (".company-root", [ ".company-root" ], false);
+         (".company-root", [ ".company-root" ], true);
+       ]);
+  check "user_codex_home_is_not_a_project_layer"
+    (let cwd = make_tmp () in
+     let home = cwd ^ "/.codex" in
+     mkdir_p home;
+     write_file (home ^ "/config.toml") "model = 'user-model'\n";
+     Managed.is_projectless ~cwd:(Some cwd) ~codex_home:home
+       ~markers:[ ".git" ] ~ignore_project_config:false
+     && effective_get (load_in home ~cwd ()) [ "model" ]
+        = Some (T.String "user-model"));
   check "managed_root_markers_control_projectless_classification"
-    (Surface.project_root_markers
-       (parse "project_root_markers = ['.managed-root']\n")
-     = [ ".managed-root" ]);
+    (let home = make_tmp () in
+     let cwd = make_tmp () in
+     mkdir_p (cwd ^ "/.company-root");
+     mkdir_p (cwd ^ "/nested");
+     let user = parse "project_root_markers = []\n" in
+     List.for_all
+       (fun (managed, expected) ->
+         let markers =
+           Managed.project_root_markers_of_layers [ parse managed; user ]
+         in
+         Managed.is_projectless ~cwd:(Some (cwd ^ "/nested"))
+           ~codex_home:home ~markers ~ignore_project_config:false
+         = expected)
+       [
+         ("project_root_markers = ['.company-root']\n", false);
+         ("project_root_markers = []\n", true);
+       ]);
   check "linked_worktree_project_layers_keep_worktree_config_but_use_root_repo_hooks"
     (let home = make_tmp () in
      let base = make_tmp () in
@@ -752,19 +933,138 @@ let () =
     | Error message -> not (contains message "dGVzdA==")
     | Ok _ -> false);
   check "managed_preferences_take_highest_precedence"
-    (LS.precedence LS.Legacy_managed_config_toml_from_mdm
-     > LS.precedence LS.Session_flags);
+    (match
+       Managed.apply_managed_config_layers
+         ~effective:(parse "[nested]\nvalue = 'session'\nflag = true\n")
+         ~legacy_file_config:
+           (Some (parse "[nested]\nvalue = 'managed_config'\nflag = true\n"))
+         ~managed_preferences_base64:
+           (Some
+              (b64
+                 "# managed profile\n[nested]\nvalue = 'managed'\n\
+                  flag = false\n"))
+     with
+     | Ok applied ->
+         T.get_path [ "nested"; "value" ] applied.Managed.effective
+         = Some (T.String "managed")
+         && T.get_path [ "nested"; "flag" ] applied.Managed.effective
+            = Some (T.Boolean false)
+         && applied.Managed.highest_source
+            = Some LS.Legacy_managed_config_toml_from_mdm
+         && (match applied.Managed.mdm_raw_toml with
+             | Some raw ->
+                 contains raw "# managed profile"
+                 && contains raw "value = 'managed'"
+             | None -> false)
+     | Error _ -> false);
   check "managed_preferences_requirements_are_applied"
-    (State.managed_preferences_requirements_key
-     = "requirements_toml_base64");
+    (let home = make_tmp () in
+     match
+       Managed.compose_with_managed_requirements ~codex_home:home
+         ~lower_layers:[]
+         ~macos_managed_requirements_base64:
+           (Some
+              (b64
+                 "allowed_approval_policies = ['never']\n\
+                  allowed_sandbox_modes = ['read-only']\n"))
+     with
+     | Ok (Some req) -> (
+         match Req.constrained_requirements_of req with
+         | Ok constrained ->
+             Req.constrained_get
+               constrained.Req.approval_policy.Req.constrained
+             = Ty.Never
+             && Result.is_error
+                  (Req.constrained_can_set
+                     constrained.Req.approval_policy.Req.constrained
+                     Ty.On_request)
+             && Req.constrained_get
+                  constrained.Req.sandbox_mode.Req.constrained
+                = Ty.Read_only
+             && Result.is_error
+                  (Req.constrained_can_set
+                     constrained.Req.sandbox_mode.Req.constrained
+                     Ty.Workspace_write)
+         | Error _ -> false)
+     | _ -> false);
   check "managed_preferences_requirements_resolve_paths_against_codex_home"
-    (State.managed_preferences_application_id = "com.openai.codex");
+    (let home = make_tmp () in
+     let codex_home = home ^ "/codex-home" in
+     mkdir_p codex_home;
+     match
+       Managed.compose_with_managed_requirements ~codex_home
+         ~lower_layers:[]
+         ~macos_managed_requirements_base64:
+           (Some
+              (b64
+                 "sqlite_home = 'state'\nlog_dir = '~/.codex/logs'\n\
+                  model_catalog_json = 'models.json'\n"))
+     with
+     | Ok (Some req) ->
+         T.get "sqlite_home" req.Req.raw
+         = Some (T.String (codex_home ^ "/state"))
+         && T.get "model_catalog_json" req.Req.raw
+            = Some (T.String (codex_home ^ "/models.json"))
+         && (match (T.get "log_dir" req.Req.raw, Sys.getenv_opt "HOME") with
+             | Some (T.String log_dir), Some home_dir ->
+                 log_dir = home_dir ^ "/.codex/logs"
+             | _ -> false)
+     | _ -> false);
   check "managed_preferences_requirements_take_precedence"
-    (LS.precedence LS.Legacy_managed_config_toml_from_mdm = 50);
+    (let home = make_tmp () in
+     let legacy =
+       {
+         Req.source =
+           Req.Legacy_managed_config_toml_from_file
+             { file = home ^ "/managed_config.toml" };
+         contents = "allowed_approval_policies = ['on-request']\n";
+         base_dir = None;
+       }
+     in
+     match
+       approval_of_composed
+         (Managed.compose_with_managed_requirements ~codex_home:home
+            ~lower_layers:[ legacy ]
+            ~macos_managed_requirements_base64:
+              (Some (b64 "allowed_approval_policies = ['never']\n")))
+     with
+     | Some (value, can_set) ->
+         value = Ty.Never && Result.is_error (can_set Ty.On_request)
+     | None -> false);
   check "mdm_requirements_take_precedence_over_cloud_config_bundle"
-    (LS.precedence LS.Legacy_managed_config_toml_from_mdm
-     > LS.precedence
-         (LS.Enterprise_managed { id = "cloud"; name = "Cloud" }))
+    (let home = make_tmp () in
+     let cloud =
+       {
+         Req.source =
+           Req.Enterprise_managed { id = "cloud"; name = "Cloud" };
+         contents = "allowed_approval_policies = ['never']\n";
+         base_dir = None;
+       }
+     in
+     match
+       approval_of_composed
+         (Managed.compose_with_managed_requirements ~codex_home:home
+            ~lower_layers:[ cloud ]
+            ~macos_managed_requirements_base64:
+              (Some (b64 "allowed_approval_policies = ['on-request']\n")))
+     with
+     | Some (value, can_set) -> (
+         value = Ty.On_request
+         &&
+         match can_set Ty.Never with
+         | Error
+             (Req.Invalid_value
+                { field_name; candidate; allowed; requirement_source }) ->
+             field_name = "approval_policy" && candidate = "Never"
+             && allowed = "[OnRequest]"
+             && requirement_source
+                = Req.Mdm_managed_preferences
+                    {
+                      domain = "com.openai.codex";
+                      key = "requirements_toml_base64";
+                    }
+         | _ -> false)
+     | None -> false)
 
 (* ---------- cloud bundle / layers ---------- *)
 
@@ -774,8 +1074,28 @@ let () =
        (parse "[features]\nspeed = false\nmodel = 'x'\n")
      = parse "[features]\nspeed = false\nmodel = 'x'\n");
   check "enterprise_speed_override_still_takes_precedence_over_legacy_baseline"
-    (LS.precedence (LS.Enterprise_managed { id = "e"; name = "E" })
-     > LS.precedence (LS.System { file = "/etc/config.toml" }));
+    (let fragment id name contents : Req.requirements_layer_entry =
+       {
+         Req.source = Req.Enterprise_managed { id; name };
+         contents;
+         base_dir = None;
+       }
+     in
+     match
+       Req.compose_requirements ~hostname:None
+         [
+           fragment "admin-layer" "Admin"
+             "[features]\nultrafast_mode = true\n";
+           fragment "rbac-fast-mode" "Legacy RBAC"
+             "[features]\nfast_mode = false\n";
+         ]
+     with
+     | Ok (Some req) ->
+         T.get_path [ "features"; "fast_mode" ] req.Req.raw
+         = Some (T.Boolean false)
+         && T.get_path [ "features"; "ultrafast_mode" ] req.Req.raw
+            = Some (T.Boolean true)
+     | _ -> false);
   check "shared_future_runs_once"
     (let loader = Surface.bundle_loader (fun () -> Ok (Some "bundle")) in
      Surface.bundle_get loader = Ok (Some "bundle")
@@ -852,8 +1172,29 @@ let () =
           "config.toml")
        "Cloud");
   check "cloud_config_bundle_are_not_overwritten_by_system_requirements"
-    (LS.precedence (LS.Enterprise_managed { id = "cloud"; name = "Cloud" })
-     > LS.precedence (LS.System { file = "/etc/config.toml" }));
+    (let system_req =
+       {
+         Req.source =
+           Req.System_requirements_toml { file = "/etc/requirements.toml" };
+         contents = "allowed_approval_policies = ['on-request']\n";
+         base_dir = None;
+       }
+     in
+     let cloud_req =
+       {
+         Req.source =
+           Req.Enterprise_managed { id = "cloud"; name = "Cloud" };
+         contents = "allowed_approval_policies = ['never']\n";
+         base_dir = None;
+       }
+     in
+     match
+       approval_of_composed
+         (Req.compose_requirements ~hostname:None [ system_req; cloud_req ])
+     with
+     | Some (value, can_set) ->
+         value = Ty.Never && Result.is_error (can_set Ty.On_request)
+     | None -> false);
   check "system_remote_sandbox_config_keeps_cloud_sandbox_modes"
     (match
        Req.compose_requirements ~hostname:(Some "build-01.example.com")

@@ -311,7 +311,14 @@ type requirements_toml = {
   enforce_residency : string option;
   auto_review_required_models : string list;
   source : requirement_source;
+  (* per-field Sourced attribution (upstream ConfigRequirements
+     fields carry the layer that set them; a composite [source]
+     alone misattributes ConstraintErrors) *)
+  field_sources : (string * requirement_source) list;
 }
+
+let field_source req field =
+  Option.value (List.assoc_opt field req.field_sources) ~default:req.source
 
 let empty_requirements ~source =
   {
@@ -328,6 +335,7 @@ let empty_requirements ~source =
     enforce_residency = None;
     auto_review_required_models = [];
     source;
+    field_sources = [];
   }
 
 let string_list_of = function
@@ -454,6 +462,11 @@ let decode_requirements ~source raw =
               enforce_residency = string_opt "enforce_residency";
               auto_review_required_models;
               source;
+              field_sources =
+                (match raw with
+                 | T.Table entries ->
+                     List.map (fun (k, _) -> (k, source)) entries
+                 | _ -> []);
             })
   | v ->
       Error
@@ -3651,9 +3664,25 @@ let compose_requirements ?(bootstrap = false) ?resolution ~hostname layers =
                         in
                         (match decode_requirements ~source merged with
                         | Ok req ->
+                            let field_sources =
+                              List.map
+                                (fun (field, default_source) ->
+                                  let highest =
+                                    List.rev layers
+                                    |> List.find_map (fun (layer, value) ->
+                                           if T.get field value <> None
+                                           then Some layer.source
+                                           else None)
+                                  in
+                                  ( field,
+                                    Option.value highest
+                                      ~default:default_source ))
+                                req.field_sources
+                            in
                             Ok
                               (Some
-                                 (apply_remote_sandbox_config req hostname))
+                                 (apply_remote_sandbox_config
+                                    { req with field_sources } hostname))
                         | Error message ->
                             Error (Composed_parse_error { message })))))))
 
@@ -3664,6 +3693,22 @@ let compose_requirements ?(bootstrap = false) ?resolution ~hostname layers =
    server there is no discovery reuse yet; with a resolution,
    gateway expansion reuses its discovered OAuth for the
    matching enrollment. *)
+(* compose_requirements_with_hostname_resolver (stack.rs): hostname
+   lookup may block on DNS, so the resolver runs only when some
+   layer carries remote_sandbox_config selectors, and at most once
+   however many such layers there are. *)
+let compose_requirements_with_hostname_resolver ~hostname_resolver layers =
+  let needs_hostname =
+    List.exists
+      (fun layer ->
+        match T.parse layer.contents with
+        | Ok value -> T.get "remote_sandbox_config" value <> None
+        | Error _ -> false)
+      layers
+  in
+  let hostname = if needs_hostname then hostname_resolver () else None in
+  compose_requirements ~hostname layers
+
 let compose_requirements_with_config_server ~hostname ~applied layers =
   compose_requirements ~bootstrap:(applied = None)
     ?resolution:
@@ -3775,7 +3820,7 @@ let constrained_requirements_of req =
           Error (Empty_field { field_name = "allowed_approval_policies" })
         else
           constrained_from_allowed ~field_name:"approval_policy"
-            ~source:req.source ~show:approval_debug policies
+            ~source:(field_source req "allowed_approval_policies") ~show:approval_debug policies
   in
   let* approvals_reviewer =
     match req.allowed_approvals_reviewers with
@@ -3788,7 +3833,7 @@ let constrained_requirements_of req =
           Error (Empty_field { field_name = "allowed_approvals_reviewers" })
         else
           constrained_from_allowed ~field_name:"approvals_reviewer"
-            ~source:req.source ~show:reviewer_debug reviewers
+            ~source:(field_source req "allowed_approvals_reviewers") ~show:reviewer_debug reviewers
   in
   let* sandbox_mode =
     match req.allowed_sandbox_modes with
@@ -3802,7 +3847,7 @@ let constrained_requirements_of req =
                  candidate = debug_list sandbox_requirement_debug modes;
                  allowed =
                    "must include 'read-only' to allow any PermissionProfile";
-                 requirement_source = req.source;
+                 requirement_source = (field_source req "allowed_sandbox_modes");
                })
         else
           let validator candidate =
@@ -3815,12 +3860,12 @@ let constrained_requirements_of req =
                      field_name = "sandbox_mode";
                      candidate = sandbox_requirement_debug mode;
                      allowed = debug_list sandbox_requirement_debug modes;
-                     requirement_source = req.source;
+                     requirement_source = (field_source req "allowed_sandbox_modes");
                    })
           in
           (match constrained_new Ty.Read_only validator with
           | Ok constrained ->
-              Ok { constrained; source = Some req.source }
+              Ok { constrained; source = Some (field_source req "allowed_sandbox_modes") }
           | Error e -> Error e)
   in
   let* web_search_mode =
@@ -3848,11 +3893,11 @@ let constrained_requirements_of req =
                    field_name = "web_search_mode";
                    candidate = web_search_debug candidate;
                    allowed = debug_list web_search_debug accepted;
-                   requirement_source = req.source;
+                   requirement_source = (field_source req "allowed_web_search_modes");
                  })
         in
         (match constrained_new initial validator with
-        | Ok constrained -> Ok { constrained; source = Some req.source }
+        | Ok constrained -> Ok { constrained; source = Some (field_source req "allowed_web_search_modes") }
         | Error e -> Error e)
   in
   let* windows_sandbox_mode =
@@ -3901,12 +3946,12 @@ let constrained_requirements_of req =
                          "["
                          ^ String.concat ", " implementations
                          ^ "]";
-                       requirement_source = req.source;
+                       requirement_source = (field_source req "windows");
                      })
           in
           (match constrained_new initial validator with
           | Ok constrained ->
-              Ok { constrained; source = Some req.source }
+              Ok { constrained; source = Some (field_source req "windows") }
           | Error e -> Error e)
     in
     if allow_mxc = Some false then
@@ -3919,7 +3964,7 @@ let constrained_requirements_of req =
                      field_name = "windows.sandbox";
                      candidate = "Some(Mxc)";
                      allowed = "windows.allow_mxc = false";
-                     requirement_source = req.source;
+                     requirement_source = (field_source req "windows");
                    })
           | _ -> Ok ())
       with
@@ -3944,11 +3989,11 @@ let constrained_requirements_of req =
                      | None -> "None"
                      | Some r -> "Some(" ^ r ^ ")");
                    allowed = "Some(" ^ residency ^ ")";
-                   requirement_source = req.source;
+                   requirement_source = (field_source req "enforce_residency");
                  })
         in
         (match constrained_new required validator with
-        | Ok constrained -> Ok { constrained; source = Some req.source }
+        | Ok constrained -> Ok { constrained; source = Some (field_source req "enforce_residency") }
         | Error e -> Error e)
   in
   Ok

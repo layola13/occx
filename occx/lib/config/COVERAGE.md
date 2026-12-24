@@ -4902,3 +4902,53 @@ requirements 160/160, loader 92/92, misc 135/135, cloud 59/59,
 model-provider 47/47.  Remaining: 0 unregistered, 0 blocked;
 root consumption of thread/memory/ignore-rules/windows
 options and LocalConfigLayers RPC wiring stay with cli/root.
+
+## Completeness deepening round 3 (2026-12-24): shallow pins -> semantics
+
+Registry recheck name-by-name against upstream 52baeae, counting
+test_case fns explicitly: config 534 fns (530 plain #[test]/
+#[tokio::test] + 4 test_case-only fns carrying 36 cases across 6
+fns), cloud-config 59, model-provider-info 47, config-schema 0
+(no tests, no tests/ dir, no doctests in scope).  Total 640/640
+registered exactly once (upstream 147 + requirements 160 +
+loader 92 + misc 135 + cloud 59 + model-provider 47), remaining
+unregistered 0, blocked 0.  Leak check beyond the cloud/provider
+miss of the previous round: config-schema, examples/generate-proto,
+defaults.toml, thread_config proto and the inline-test-free
+cloud/provider modules carry no unregistered test fns.
+
+43 shallow pins deepened to upstream assertion semantics:
+loader 15 (managed-preferences config/requirements precedence,
+path resolution against codex_home, MDM-over-cloud ConstraintError
+source, projectless classification matrix, incomplete/broken/
+completed .git boundaries, MDM marker override incl. empty list,
+remapped credential bindings, relative-path CLI override trust,
+enterprise speed requirements, cloud-over-system requirements);
+misc 14 (keymap context/action binding decode incl. disable via
+[], super-alias/chord normalization, deny-read glob-fact rejection
+and UNC/stream roots, EMA source matrix, plugin clear, FQDN
+trim); requirements 10 (apps/browser/computer/guardian/new-thread
+leaf values + invalid-variant rejection, hostname resolver
+laziness); upstream 4 (tools.web_search bool -> None, MITM
+signing/substitution resolution).
+
+Production fixes from the deepened pins: new
+codex_config_managed_discovery_semantics (203 lines; MDM config
+layer application with raw-TOML preservation, MDM requirements
+composition, marker/checkout-root discovery, is_projectless,
+marker selection); MDM requirements layer base_dir = codex_home;
+per-field requirement_sources so constrained ConstraintErrors
+attribute to the highest layer that set the field (was composite);
+compose_requirements_with_hostname_resolver (resolver only when
+remote_sandbox_config present, at most once); deny_read rejects
+glob syntax in base/home facts and UNC roots, normalizes ./;
+normalize_fqdn_candidate trims all trailing dots;
+tools_web_search_config bool -> None; apps tool approval_mode
+variant validation.
+
+Build + tests green (dune -j 2, separate build dir): config_test
+241, upstream 147 (146 consistent / 1 drift / 0 blocked),
+requirements 160/160, loader 92/92, misc 135/135, cloud 59/59,
+model-provider 47/47.  Remaining: 0 unregistered, 0 blocked;
+root consumption of managed-preferences/projectless surfaces
+stays with cli/root.

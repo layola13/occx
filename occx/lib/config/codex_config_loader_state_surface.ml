@@ -537,18 +537,45 @@ let deny_read_pattern_valid pattern =
   let rec has_colon_from i =
     i < String.length pattern && (pattern.[i] = ':' || has_colon_from (i + 1))
   in
+  (* UNC / verbatim roots carrying glob syntax in the root itself
+     (\\\\*\\share, \\\\?\\C:\\private) are ambiguous *)
+  let unc_root =
+    String.length pattern >= 2
+    && pattern.[0] = '\\' && pattern.[1] = '\\'
+  in
   if pattern = "" then false
+  else if unc_root then false
   else if drive_root then not (has_colon_from 2)
   else not (has_colon_from 0)
 
+(* Glob metacharacters in the supplied base/home facts (not in the
+   pattern itself, where globs are the point) make every denial
+   under them ambiguous: literal denials reject metacharacters
+   introduced by path facts (path_context_tests). *)
+let deny_read_fact_has_glob fact =
+  String.exists (fun c -> c = '*' || c = '?' || c = '[') fact
+
 let resolve_deny_read ~base_dir ~home pattern =
   if pattern = "" then Error "empty deny_read pattern"
+  else if not (deny_read_pattern_valid pattern) then
+    Error "ambiguous deny_read pattern root or stream"
   else if pattern.[0] = '/' then Ok pattern
   else if String.length pattern >= 2 && String.sub pattern 0 2 = "~/" then
     match home with
-    | Some home -> Ok (home ^ String.sub pattern 1 (String.length pattern - 1))
+    | Some home ->
+        if deny_read_fact_has_glob home then
+          Error "deny_read home directory contains glob syntax"
+        else Ok (home ^ String.sub pattern 1 (String.length pattern - 1))
     | None -> Error "missing home directory for deny_read pattern"
-  else Ok (base_dir ^ "/" ^ pattern)
+  else if deny_read_fact_has_glob base_dir then
+    Error "deny_read base directory contains glob syntax"
+  else
+    let relative =
+      if String.length pattern >= 2 && String.sub pattern 0 2 = "./" then
+        String.sub pattern 2 (String.length pattern - 2)
+      else pattern
+    in
+    Ok (base_dir ^ "/" ^ relative)
 
 (* ---------- permission_config.rs ---------- *)
 
@@ -616,10 +643,14 @@ let clear_user_plugin config plugin_id =
 
 let normalize_fqdn_candidate hostname =
   let hostname = String.lowercase_ascii (String.trim hostname) in
+  (* trim_end_matches('.'): every trailing dot goes *)
   let hostname =
-    if hostname <> "" && hostname.[String.length hostname - 1] = '.' then
-      String.sub hostname 0 (String.length hostname - 1)
-    else hostname
+    let rec strip s =
+      if s <> "" && s.[String.length s - 1] = '.' then
+        strip (String.sub s 0 (String.length s - 1))
+      else s
+    in
+    strip hostname
   in
   if String.contains hostname '.' && hostname <> "" then Some hostname
   else None

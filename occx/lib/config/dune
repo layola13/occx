@@ -92,7 +92,8 @@
   codex_config_doctor_assembly
   codex_config_requirements_typed_surface
   codex_config_loader_state_surface
-  codex_config_loader_blocked_surfaces)
+  codex_config_loader_blocked_surfaces
+  codex_config_managed_discovery_semantics)
  (libraries unix str))
 
 (test

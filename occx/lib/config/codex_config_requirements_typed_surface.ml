@@ -479,6 +479,23 @@ let validate_apps value =
                   ~context:("apps." ^ app_id ^ ".tools." ^ tool_name)
                   [ "approval_mode"; "analytics_result_source" ] tool
               in
+              let* () =
+                (* AppToolApproval (mcp_types.rs) *)
+                match get "approval_mode" tool with
+                | None -> Ok ()
+                | Some (T.String mode)
+                  when List.mem mode
+                         [ "auto"; "prompt"; "writes"; "approve" ] ->
+                    Ok ()
+                | Some (T.String mode) ->
+                    err
+                      "unknown variant `%s`, expected one of `auto`, \
+                       `prompt`, `writes`, `approve`"
+                      mode
+                | Some _ ->
+                    err "invalid type for `apps.%s.tools.%s.approval_mode`"
+                      app_id tool_name
+              in
               match get "analytics_result_source" tool with
               | None -> Ok ()
               | Some source ->

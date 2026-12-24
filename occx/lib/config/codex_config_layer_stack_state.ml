@@ -650,7 +650,10 @@ let load_managed_admin_config_layer_override ?named_source_error override =
         | Ok layer -> Ok (Some layer)
         | Error e -> Error e
 
-let load_managed_admin_requirements_layer_override override =
+(* [codex_home] is the layer base_dir: relative path requirements
+   in the MDM layer resolve against it (managed_preferences_
+   requirements_resolve_paths_against_codex_home). *)
+let load_managed_admin_requirements_layer_override ?codex_home override =
   match override with
   | None -> Ok None
   | Some encoded ->
@@ -665,7 +668,7 @@ let load_managed_admin_requirements_layer_override override =
                    Codex_config_requirements.source =
                      managed_preferences_requirements_source ();
                    contents;
-                   base_dir = None;
+                   base_dir = codex_home;
                  })
         | Error e -> Error e
 

@@ -104,14 +104,26 @@ let () =
      && skills.Ext.config = []
      && not (decode_ok "[skills]\nmax_context_tokens = 0\n"));
   check "tools_web_search_true_deserializes_to_none"
-    (decode_ok "[tools]\nweb_search = true\n");
+    (decode_ok "[tools]\nweb_search = true\n"
+    && Ty.tools_web_search_config (parse "[tools]\nweb_search = true\n")
+       = Ok None
+    && Ty.tools_web_search_config
+         (parse "[tools.web_search]\nallowed_domains = ['example.com']\n")
+       <> Ok None);
   check "tools_web_search_false_deserializes_to_none"
-    (decode_ok "[tools]\nweb_search = false\n");
+    (decode_ok "[tools]\nweb_search = false\n"
+    && Ty.tools_web_search_config (parse "[tools]\nweb_search = false\n")
+       = Ok None
+    && Result.is_error
+         (Ty.tools_web_search_config (parse "[tools]\nweb_search = 'x'\n")));
   check "tools_experimental_request_user_input_defaults_to_enabled"
     (decode_ok "[tools.experimental_request_user_input]\n"
     && raw_get [ "tools"; "experimental_request_user_input" ]
          "[tools.experimental_request_user_input]\n"
-       = Some (T.Table []));
+       = Some (T.Table [])
+    && raw_get [ "tools"; "experimental_request_user_input"; "enabled" ]
+         "[tools.experimental_request_user_input]\n"
+       = None);
   check "tools_experimental_request_user_input_can_be_disabled"
     (raw_get
        [ "tools"; "experimental_request_user_input"; "enabled" ]
@@ -885,7 +897,41 @@ let mitm_config mitm =
 
 let () =
   check "resolves_native_signing_and_substitution_actions_from_toml"
-    (decode_ok (mitm_config signing));
+    (let raw =
+       match decode_result (mitm_config signing) with
+       | Ok cfg -> cfg.Ty.raw
+       | Error _ -> T.Table []
+     in
+     let mitm =
+       [ "permissions"; "test"; "network"; "mitm" ]
+     in
+     T.get_path (mitm @ [ "hooks"; "bucket"; "schemes" ]) raw
+     = Some (T.Array [ T.String "https" ])
+     && T.get_path (mitm @ [ "hooks"; "bucket"; "ports" ]) raw
+        = Some (T.Array [ T.Integer 443L ])
+     && T.get_path
+          (mitm
+          @ [ "actions"; "aws"; "aws_sigv4"; "access_key_id"; "env_var" ])
+          raw
+        = Some (T.String "PROXY_ACCESS_KEY")
+     && T.get_path
+          (mitm
+          @ [ "actions"; "body"; "body_secret_substitution"; "port" ])
+          raw
+        = Some (T.Integer 443L)
+     && (match
+           T.get_path
+             (mitm
+             @ [
+                 "actions";
+                 "substitute";
+                 "inject_request_headers";
+               ])
+             raw
+         with
+         | Some (T.Array (first :: _)) ->
+             T.get "placeholder" first = Some (T.String "dummy-key")
+         | _ -> false));
   check "scoped_rules_reject_rollback_to_the_legacy_format"
     (let unversioned =
        let prefix = "version = 2\n" in

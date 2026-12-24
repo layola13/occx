@@ -100,6 +100,21 @@ let web_search_mode_to_string = function
   | Indexed -> "indexed"
   | Live -> "live"
 
+(* ToolsToml.web_search (config_toml.rs
+   deserialize_optional_web_search_tool_config): a bare boolean is
+   the legacy toggle and deserializes to None either way; only a
+   table is a WebSearchToolConfig. *)
+let tools_web_search_config raw =
+  match T.get_path [ "tools"; "web_search" ] raw with
+  | None | Some (T.Boolean _) -> Ok None
+  | Some (T.Table _ as table) -> Ok (Some table)
+  | Some v ->
+      Error
+        (Printf.sprintf
+           "invalid type: %s, expected a boolean or struct \
+            WebSearchToolConfig"
+           (T.type_name v))
+
 (* upstream WebSearchMode::restrict_to *)
 let web_search_restrict_to a b =
   match (a, b) with

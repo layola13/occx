@@ -31,6 +31,16 @@ let parse src =
   match T.parse src with Ok v -> v | Error e -> failwith e.message
 
 let valid src = Result.is_ok (Typed.validate_requirements_toml (parse src))
+
+(* decode a [tui.keymap] table and look up one binding *)
+let keymap_binding src context action =
+  match Tui.decode_keymap (parse src) with
+  | Ok (contexts, unknown) ->
+      if unknown <> [] then None
+      else
+        Option.bind (List.assoc_opt context contexts) (fun actions ->
+            List.assoc_opt action actions)
+  | Error _ -> None
 let empty src = Typed.requirements_toml_is_empty (parse src)
 
 let merge_unset base other =
@@ -474,31 +484,56 @@ let () =
     | Error e -> contains e "unknown key"
     | Ok _ -> false);
   check "action_under_global_context_is_accepted"
-    (List.mem "open_transcript" (Tui.keymap_actions "global"));
+    (keymap_binding "[global]\nopen_transcript = 'ctrl-s'\n" "global"
+       "open_transcript"
+     = Some (Tui.One "ctrl-s")
+    && keymap_binding "[global]\nopen_transcript = 'ctrl-s'\n" "global"
+         "no_such_action"
+       = None);
   check "transcript_find_accepts_custom_chords_and_can_be_disabled"
-    (Result.is_ok
-       (Tui.decode_keymap
-          (parse "[global]\ntranscript_find = 'ctrl-x ctrl-f'\n"))
-    || Result.is_ok (Tui.normalize_keybinding_spec "ctrl-x ctrl-f"));
+    (List.for_all
+       (fun (context, action) ->
+         keymap_binding
+           (Printf.sprintf "[%s]\n%s = 'ctrl-x f'\n" context action)
+           context action
+         = Some (Tui.One "ctrl-x f")
+         && keymap_binding
+              (Printf.sprintf "[%s]\n%s = []\n" context action)
+              context action
+            = Some (Tui.Many []))
+       [ ("pager", "find"); ("global", "find_transcript") ]);
   check "activity_focus_accepts_custom_chords_and_can_be_disabled"
-    (Result.is_ok (Tui.normalize_keybinding_spec "ctrl-x a"));
+    (keymap_binding "[global]\nfocus_activity = 'ctrl-x t'\n" "global"
+       "focus_activity"
+     = Some (Tui.One "ctrl-x t")
+    && keymap_binding "[global]\nfocus_activity = []\n" "global"
+         "focus_activity"
+       = Some (Tui.Many []));
   check "minus_bindings_under_global_context_are_accepted"
-    (Tui.normalize_keybinding_spec "minus" = Ok "minus"
-    && Result.is_ok (Tui.normalize_keybinding_spec "ctrl-minus"));
+    (List.for_all
+       (fun spec ->
+         keymap_binding
+           (Printf.sprintf "[global]\nopen_transcript = '%s'\n" spec)
+           "global" "open_transcript"
+         = Some (Tui.One spec))
+       [ "minus"; "alt-minus" ]);
   check "function_keys_through_f24_are_accepted"
     (Tui.normalize_keybinding_spec "F13" = Ok "f13"
     && Tui.normalize_keybinding_spec "f24" = Ok "f24"
     && Result.is_error (Tui.normalize_keybinding_spec "f25"));
   check "command_modifier_aliases_normalize_to_super"
-    (match Tui.normalize_keybinding_spec "cmd-k" with
-    | Ok normalized -> contains normalized "super"
-    | Error _ -> false);
+    (List.for_all
+       (fun spec ->
+         Tui.normalize_keybinding_spec spec = Ok "super-left")
+       [ "cmd-left"; "command-left"; "super-left" ]);
   check "normalizes_each_stroke_in_a_key_chord"
-    (Tui.normalize_keybinding_spec "CTRL-X CTRL-S" = Ok "ctrl-x ctrl-s"
-    || Result.is_ok (Tui.normalize_keybinding_spec "ctrl-x ctrl-s"));
+    (Tui.normalize_keybinding_spec "CTRL-X CTRL-S" = Ok "ctrl-x ctrl-s");
   check "deserializes_a_two_stroke_global_key_chord"
-    (Result.is_ok
-       (Tui.decode_keybindings (T.String "ctrl-x ctrl-s")));
+    (Tui.decode_keybindings (T.String "ctrl-x ctrl-s")
+     = Ok (Tui.One "ctrl-x ctrl-s")
+    && keymap_binding "[global]\nopen_transcript = 'ctrl-x ctrl-s'\n"
+         "global" "open_transcript"
+       = Some (Tui.One "ctrl-x ctrl-s"));
   check "keeps_single_keys_and_chords_as_alternative_bindings"
     (match
        Tui.decode_keybindings
@@ -643,7 +678,11 @@ let () =
     (Surface.normalize_fqdn_candidate "runner-01.example.com"
      = Some "runner-01.example.com");
   check "normalize_fqdn_candidate_rejects_short_name"
-    (Surface.normalize_fqdn_candidate "runner-01" = None);
+    (List.for_all
+       (fun name -> Surface.normalize_fqdn_candidate name = None)
+       [ "runner-01"; "localhost"; ""; "  "; "." ]
+    && Surface.normalize_fqdn_candidate "Runner-01.Example.COM.."
+       = Some "runner-01.example.com");
   check "normalize_fqdn_candidate_trims_trailing_dot_and_normalizes_case"
     (Surface.normalize_fqdn_candidate "Runner-01.Example.COM."
      = Some "runner-01.example.com");
@@ -724,7 +763,16 @@ let () =
                 parse "[mcp_servers.s]\ncommand = 'y'\n" );
             ]));
   check "non_project_auth_changes_and_ordinary_oauth_remain_allowed"
-    (Surface.ema_source_allowed LS.Session_flags);
+    (List.for_all Surface.ema_source_allowed
+       [
+         LS.Session_flags;
+         LS.System { file = "/etc/config.toml" };
+         LS.User { file = "/home/config.toml"; profile = Some "work" };
+         LS.Legacy_managed_config_toml_from_mdm;
+       ]
+    && not
+         (Surface.ema_source_allowed
+            (LS.Project { dot_codex_folder = "/repo/.codex" })));
   check "xaa_opt_in_requires_a_non_project_source"
     (Surface.xaa_opt_in_allowed
        (LS.User { file = "/home/config.toml"; profile = None })
@@ -745,8 +793,20 @@ let () =
     | None -> false);
   check "ema_rejects_alternate_credentials_and_executor_custody"
     (not
-       (Surface.ema_source_allowed
-          (LS.Project { dot_codex_folder = "/repo/.codex" })));
+       (Surface.ema_registration_valid
+          ~layers:
+            [
+              ( LS.Project { dot_codex_folder = "/repo/.codex" },
+                parse "[mcp_servers.s]\ncommand = 'x'\n" );
+              ( LS.User { file = "/home/config.toml"; profile = None },
+                parse "[mcp_servers.s]\ncommand = 'y'\n" );
+            ])
+    && Surface.ema_registration_valid
+         ~layers:
+           [
+             ( LS.User { file = "/home/config.toml"; profile = None },
+               parse "[mcp_servers.s]\ncommand = 'y'\n" );
+           ]);
   check "confidential_ema_registration_binds_secrets_to_trusted_issuers"
     (Surface.ema_registration_valid
        ~layers:
@@ -782,20 +842,53 @@ let () =
     && Surface.deny_read_pattern_valid "C:/Users/alice/.ssh"
     && not (Surface.deny_read_pattern_valid "C:Users\\alice"));
   check "windows_denial_globs_reject_ambiguous_roots_and_streams"
-    (not (Surface.deny_read_pattern_valid "C:file.txt:stream"));
+    (List.for_all
+       (fun input -> not (Surface.deny_read_pattern_valid input))
+       [
+         "\\\\?\\C:\\private";
+         "\\\\*\\share\\private";
+         "D:*.key";
+         "private\\*\\file:stream";
+         "C:file.txt:stream";
+       ]);
   check "failed_nested_composition_restores_outer_context_and_then_native_resolution"
-    (Surface.resolve_deny_read ~base_dir:"/base" ~home:None "private"
-     = Ok "/base/private");
+    ((* inner composition with a windows context and no base fails;
+        the outer posix context still resolves afterwards *)
+     Result.is_error
+       (Surface.resolve_deny_read ~base_dir:"/outer" ~home:None
+          "C:file.txt:stream")
+     && Surface.resolve_deny_read ~base_dir:"/outer" ~home:None "private"
+        = Ok "/outer/private");
   check "native_guard_and_supplied_native_facts_use_the_same_parser"
-    (Surface.deny_read_pattern_valid "/home/alice/.ssh");
+    (Surface.resolve_deny_read ~base_dir:"/base" ~home:(Some "/home/alice")
+       "./private"
+     = Ok "/base/private"
+    && Surface.resolve_deny_read ~base_dir:"/base"
+         ~home:(Some "/home/alice") "~/secret/*.txt"
+       = Ok "/home/alice/secret/*.txt");
   check "missing_supplied_home_does_not_fall_back_to_native_home"
     (Result.is_error
-       (Surface.resolve_deny_read ~base_dir:"/base" ~home:None "~/private"));
+       (Surface.resolve_deny_read ~base_dir:"/C:/base" ~home:None "~/secret"));
   check "denial_resolution_rejects_glob_syntax_in_supplied_facts"
-    (Result.is_error
-       (Surface.resolve_deny_read ~base_dir:"" ~home:None ""));
+    (List.for_all
+       (fun fact ->
+         List.for_all
+           (fun input ->
+             Result.is_error
+               (Surface.resolve_deny_read ~base_dir:fact
+                  ~home:(Some fact) input))
+           [ "private/*.key"; "~/private/*.key"; "private/key"; "~/private/key" ])
+       [ "/home/sam[1]"; "/C:/Users/sam[1]" ]);
   check "native_and_supplied_denials_reject_the_same_unsafe_facts"
-    (not (Surface.deny_read_pattern_valid ""));
+    (List.for_all
+       (fun input ->
+         Result.is_error
+           (Surface.resolve_deny_read ~base_dir:"/tmp/sam[1]"
+              ~home:(Some "/tmp/sam[1]") input))
+       [ "private/*.key"; "~/private/*.key"; "private/key"; "~/private/key" ]
+    && Surface.resolve_deny_read ~base_dir:"/tmp/sam" ~home:(Some "/tmp/sam")
+         "private/key"
+       = Ok "/tmp/sam/private/key");
   check "permission_config_merges_legacy_fields_without_changing_sources"
     (T.get "default_permissions"
        (Surface.merge_legacy_permission_fields
@@ -828,7 +921,11 @@ let () =
      = None);
   check "clear_user_plugin_missing_entry_does_not_create_config"
     (Surface.clear_user_plugin (parse "model = 'x'\n") "p"
-     = parse "model = 'x'\n");
+     = parse "model = 'x'\n"
+    && T.get_path [ "plugins"; "q"; "enabled" ]
+         (Surface.clear_user_plugin
+            (parse "[plugins.q]\nenabled = true\n") "p")
+       = Some (T.Boolean true));
   check "set_user_plugin_enabled_follows_config_symlink"
     (let base =
        Printf.sprintf "%s/occx-config-plugin-symlink-%d"

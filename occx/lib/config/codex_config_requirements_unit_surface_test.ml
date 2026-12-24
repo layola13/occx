@@ -208,7 +208,10 @@ let () =
          "default_permissions = 'managed-standard'\n"
        = Some (T.String "managed-standard"));
   check "deserialize_allow_appshots"
-    (valid "allow_appshots = true\n" && not (empty "allow_appshots = true\n"));
+    (get [ "allow_appshots" ] "allow_appshots = true\n"
+     = Some (T.Boolean true)
+    && not (empty "allow_appshots = true\n")
+    && not (valid "allow_appshots = 'yes'\n"));
   check "filesystem_requirements_table_cannot_define_a_permission_profile"
     (List.for_all
        (fun field ->
@@ -232,23 +235,56 @@ let () =
          "credentials = {}";
        ]);
   check "allow_appshots_false_is_still_configured"
-    (not (empty "allow_appshots = false\n"));
+    (get [ "allow_appshots" ] "allow_appshots = false\n"
+     = Some (T.Boolean false)
+    && not (empty "allow_appshots = false\n")
+    && empty "");
   check "allow_remote_control_false_is_still_configured"
-    (not (empty "allow_remote_control = false\n"));
+    (get [ "allow_remote_control" ] "allow_remote_control = false\n"
+     = Some (T.Boolean false)
+    && not (empty "allow_remote_control = false\n"));
   check "deserialize_browser_and_computer_use_requirements"
-    (valid
+    (let src =
        "allow_browser_and_computer_use = false\n[browser_use]\n\
         allow_history_access = false\ndisable_auto_review = true\n\
+        allow_global_persistent_approval = false\n\
         [browser_use.default_origin_policy]\naccess = 'deny'\n\
-        downloads = 'allow'\npersistent_approval = false\n\
+        downloads = 'allow'\nuploads = 'deny'\n\
+        full_cdp_access = 'allow'\nauto_review = 'deny'\n\
+        persistent_approval = false\n\
         access_approval_lifetime = 'turn'\n\
         [browser_use.origins.'https://example.com']\naccess = 'allow'\n\
+        downloads = 'deny'\npersistent_approval = true\n\
+        access_approval_lifetime = 'thread'\n\
         [computer_use]\nallow_locked_computer_use = false\n\
-        default_app_access = 'deny'\n[computer_use.macos.bundle_ids]\n\
+        allow_persistent_approval = false\ndefault_app_access = 'deny'\n\
+        [computer_use.macos.bundle_ids]\n\
         'com.apple.Safari' = 'allow'\n\
-        [[computer_use.windows.exes]]\npublisher_name = 'CN=Google LLC'\n\
+        [computer_use.windows.aumids]\n\
+        'Microsoft.Paint_8wekyb3d8bbwe!App' = 'allow'\n\
+        [[computer_use.windows.exes]]\n\
+        publisher_name = 'CN=Google LLC'\n\
         product_name = 'Google Chrome'\nbinary_name = 'chrome.exe'\n\
-        access = 'deny'\n");
+        access = 'deny'\n"
+     in
+     valid src
+     && get [ "allow_browser_and_computer_use" ] src
+        = Some (T.Boolean false)
+     && get [ "browser_use"; "default_origin_policy"; "access" ] src
+        = Some (T.String "deny")
+     && get
+          [ "browser_use"; "origins"; "https://example.com"; "access" ]
+          src
+        = Some (T.String "allow")
+     && get [ "computer_use"; "default_app_access" ] src
+        = Some (T.String "deny")
+     && get [ "computer_use"; "macos"; "bundle_ids"; "com.apple.Safari" ]
+          src
+        = Some (T.String "allow")
+     && not
+          (valid
+             "[browser_use.default_origin_policy]\naccess = 'maybe'\n")
+     && not (valid "[computer_use]\ndefault_app_access = 'maybe'\n"));
   check "browser_and_computer_use_leaf_requirements_are_not_empty"
     (List.for_all
        (fun src -> not (empty src))
@@ -264,12 +300,21 @@ let () =
           product_name = 'Example App'\naccess = 'deny'\n";
        ]);
   check "deserialize_new_thread_model_defaults"
-    (valid
+    (let src =
        "[models.new_thread]\nmodel = 'managed-model'\n\
         model_reasoning_effort = 'medium'\nservice_tier = 'fast'\n"
-    && not
-         (empty
-            "[models.new_thread]\nmodel = 'managed-model'\n"));
+     in
+     valid src
+     && get [ "models"; "new_thread"; "model" ] src
+        = Some (T.String "managed-model")
+     && get [ "models"; "new_thread"; "model_reasoning_effort" ] src
+        = Some (T.String "medium")
+     && get [ "models"; "new_thread"; "service_tier" ] src
+        = Some (T.String "fast")
+     && not (empty src)
+     && not
+          (valid
+             "[models.new_thread]\nmodel_reasoning_effort = 'huge'\n"));
   check "auto_review_required_for_model_matches_exact_provider_aliases"
     (let req =
        match
@@ -291,15 +336,27 @@ let () =
          ("provider/nested/protected-model", false);
        ]);
   check "deserialize_guardian_policy_config"
-    (valid
-       "guardian_policy_config = 'Use the cloud-managed guardian policy.'\n\
-        guardian_extra_policy = 'Use the cloud-managed extra policy.'\n");
+    (let src =
+       "guardian_policy_config = \"\"\"\n\
+        Use the cloud-managed guardian policy.\n\"\"\"\n\
+        guardian_extra_policy = \"\"\"\n\
+        Use the cloud-managed extra policy.\n\"\"\"\n"
+     in
+     valid src
+     && get [ "guardian_policy_config" ] src
+        = Some (T.String "Use the cloud-managed guardian policy.\n")
+     && get [ "guardian_extra_policy" ] src
+        = Some (T.String "Use the cloud-managed extra policy.\n")
+     && not (empty src));
   check "blank_guardian_policy_config_is_empty"
     (empty "guardian_policy_config = ''\n"
     && empty "guardian_extra_policy = '  '\n"
     && not (empty "guardian_policy_config = 'Use the managed policy.'\n"));
   check "allowed_approvals_reviewers_is_not_empty"
-    (not (empty "allowed_approvals_reviewers = ['user']\n"));
+    (not (empty "allowed_approvals_reviewers = ['user']\n")
+    && (match view "allowed_approvals_reviewers = ['user']\n" with
+        | Some v -> v.Typed.reviewer_default = "user"
+        | None -> false));
   check "deserialize_filesystem_deny_read_requirements"
     (composed_get
        [ "permissions"; "filesystem"; "deny_read" ]
@@ -599,10 +656,26 @@ let () =
             (parse "guardian_policy_config = ''\n"))
        = None);
   check "deserialize_apps_requirements"
-    (valid "[apps.gmail]\nenabled = false\n[apps.calendar]\nenabled = true\n");
+    (let src = "[apps.connector_123123]\nenabled = false\n" in
+     valid src
+     && get [ "apps"; "connector_123123"; "enabled" ] src
+        = Some (T.Boolean false)
+     && get [ "apps"; "connector_123123"; "tools" ] src = None
+     && not (valid "[apps.gmail]\nenabled = 'no'\n"));
   check "deserialize_apps_tool_requirements"
-    (valid
-       "[apps.gmail.tools.search]\napproval_mode = 'approve'\n");
+    (let src =
+       "[apps.connector_123123.tools.'calendar/list_events']\n\
+        approval_mode = 'approve'\n"
+     in
+     valid src
+     && get
+          [ "apps"; "connector_123123"; "tools"; "calendar/list_events";
+            "approval_mode" ]
+          src
+        = Some (T.String "approve")
+     && get [ "apps"; "connector_123123"; "enabled" ] src = None
+     && not
+          (valid "[apps.gmail.tools.search]\napproval_mode = 'maybe'\n"));
   check "app_tool_result_source_requirements_parse_and_merge"
     (valid
        "[apps.gmail.tools.search.analytics_result_source]\n\
@@ -986,17 +1059,42 @@ let () =
         req.Req.allowed_sandbox_modes = Some [ Req.Req_read_only ]
     | _ -> false);
   check "hostname_resolver_is_not_called_without_remote_sandbox_config"
-    (composed_ok [ layer "a" "allow_local = false\n" ]);
+    (let calls = ref 0 in
+     match
+       Req.compose_requirements_with_hostname_resolver
+         ~hostname_resolver:(fun () ->
+           incr calls;
+           Some "build-01.example.com")
+         [ layer "req" "allowed_sandbox_modes = ['read-only']\n" ]
+     with
+     | Ok (Some req) ->
+         !calls = 0
+         && req.Req.allowed_sandbox_modes
+            = Some [ Req.Req_read_only ]
+     | _ -> false);
   check "hostname_resolver_is_called_once_for_multiple_remote_sandbox_layers"
-    (composed_ok
-       [
-         layer "low"
-           "[[remote_sandbox_config]]\nhostname_patterns = ['a']\n\
-            allowed_sandbox_modes = ['read-only']\n";
-         layer "high"
-           "[[remote_sandbox_config]]\nhostname_patterns = ['b']\n\
-            allowed_sandbox_modes = ['read-only']\n";
-       ]);
+    (let calls = ref 0 in
+     match
+       Req.compose_requirements_with_hostname_resolver
+         ~hostname_resolver:(fun () ->
+           incr calls;
+           Some "build-01.example.com")
+         [
+           layer "low"
+             "[[remote_sandbox_config]]\n\
+              hostname_patterns = ['build-*.example.com']\n\
+              allowed_sandbox_modes = ['read-only']\n";
+           layer "high"
+             "[[remote_sandbox_config]]\n\
+              hostname_patterns = ['build-*.example.com']\n\
+              allowed_sandbox_modes = ['workspace-write']\n";
+         ]
+     with
+     | Ok (Some req) ->
+         !calls = 1
+         && req.Req.allowed_sandbox_modes
+            = Some [ Req.Req_workspace_write ]
+     | _ -> false);
   check "rules_are_appended_in_priority_order"
     (match
        composed_get
