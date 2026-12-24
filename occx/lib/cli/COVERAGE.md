@@ -4676,3 +4676,64 @@ surface); configuration-surface data is upstream
 semantics copied 1:1, no link to ocaml_opencode_lib.
 Values deliberately not copied, only keys, sections
 and value forms.
+
+## Completeness deepening round 17: unit-test environment + configuration surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the shallow environment/configuration surface
+of the 447 unit tests (cli/src 357 + exec/src 76 +
+arg0/src 14), previously pinned by assertion arms,
+outcome ontology, failure channels, filesystem
+fixture, process lifecycle and JSON surface, while
+the 424 live tests got environment (round 15) and
+configuration (round 16) -- the unit analogue was
+missing.  Independently re-extracted from upstream
+52baeae bodies (string/comment/raw-string aware;
+extracted (file, name) set equals the assertion
+registry exactly, 447 cases, no duplicates): 242
+entries in 77 cases (cli 204/58, exec 33/15, arg0
+5/4; max 20), 370 cases taking environment and
+configuration wholly through helpers.  Environment
+reads are the re-exec child gate, not ambient
+probing: Env_read 5/5 all var_os (dynamic:CHILD 3,
+SystemRoot 2), Env_probe 13/10 always std::env::-
+qualified (current_exe 5, split_paths 3, current_
+dir/join_paths 2, consts::OS 1); zero census
+set_var/remove_var/vars/vars_os/env!/option_env!/
+.envs(/temp_env/with_var -- no unit case mutates
+its own process environment.  Command_env_set 8/3
+(dynamic:CHILD:literal 3, CODEX_HOME:path 2),
+Command_env_remove 1 and sole Env_clear 1 in the
+daemon-update case.  Override_arg 9/5 (2 long-form;
+3 non-key=value -c excluded) vs Expected_override
+35/15 demanded side (features.unified_exec:bool 8,
+approve-for-me string trio 5 each; forms string 15,
+bool 13, bare 6, dynamic 1).  Feature_toggle_arg
+5/5 (enable 2), Profile_arg 8/5 (work 6).
+Toml_section 29/17 ([application.network(.domains)]
+5 each, no array-of-tables) and Toml_key 73/21
+(required:bool 8, 15 quoted; string 51, bool 12,
+dynamic/array 5; 5 placeholder/help literals
+excluded).  Config_path 20/17 (config.toml 12,
+requirements.toml 7, work.config.toml 1; 7 write-
+context; no managed_config.toml).  Toml_parse
+13/12 all cli (McpServerConfig 8, turbofish
+ConfigRequirementsToml 2).  Builder_config 22/22
+(codex_home 20, loader_overrides 2).  Deepened in
+codex_cli_unit_test_environment_configuration_
+surface (1,049 lines, typed kind variants, wired
+into codex_cli_selftest: 921 checks, 0 failures;
+dune build -j 2, isolated build dir +
+TMPDIR=~/workspace/.tmp-cache).  Goldens pin exact
+set equality against the assertion registry, every
+aggregate and per-area split, re-exec/override/seed
+overlaps and detail shapes.  Remaining
+untranscribed cli surface: none known; correctness
+replay of the 447 stays with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+unit-test surface); environment/configuration data
+is upstream semantics copied 1:1, no link to
+ocaml_opencode_lib.  Values deliberately not
+copied, only keys, sections, env names and forms.
