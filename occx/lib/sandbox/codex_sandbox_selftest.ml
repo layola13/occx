@@ -11994,6 +11994,382 @@ let () =
             && List.assoc_opt "outcome" tags = Some "superseded")
           !counters);
 
+  check "round32 guardian v2 conversation selection reserve retire"
+    (let module C =
+       Codex_guardian_v2_conversation_observation_sampler_semantics
+     in
+     let module V = Codex_guardian_v2_async_scorer_semantics in
+     let sampler =
+       C.luna_sampler_new
+         { C.cfg_quote_guardian_replies = false;
+           C.cfg_provider_auth_present = true;
+           C.cfg_request_auth_owner = (fun () -> Some "owner");
+           C.cfg_inherit_parent_cyber_access_program = false;
+           C.cfg_session_id = "session";
+           C.cfg_thread_id = "thread";
+           C.cfg_originator = None;
+           C.cfg_service_tier = None;
+           C.cfg_guardian_catalog_present = false;
+           C.cfg_catalog_needs_initialization = (fun () -> false);
+           C.cfg_ensure_catalog_initialized = (fun () -> ());
+           C.cfg_spawn_catalog_retry = (fun _ -> "task");
+           C.cfg_luna_compaction_hash = Some "hash";
+           C.cfg_max_input_tokens = 10_000;
+           C.cfg_metrics = None;
+           C.cfg_prewarm_connections = (fun () -> ());
+           C.cfg_guardian_cyber_access_program = (fun p -> p);
+           C.cfg_subagent_reply_output = (fun _ -> None);
+           C.cfg_estimate_input_tokens = (fun item -> item.C.item_tokens) }
+     in
+     let model_a =
+       { C.model_identity = "a1"; C.model_slug = "a"; C.model_guardian = None }
+     in
+     let model_a_reselected = { model_a with C.model_identity = "a2" } in
+     let store =
+       { C.store_latest = ref None;
+         C.store_turn_backend = None;
+         C.store_turn_revision = Some 1;
+         C.store_is_current_model = (fun _ -> true) }
+     in
+     let backend = C.conversation_backend_new sampler 1 None in
+     C.conversation_backend_install store backend;
+     let selected = C.conversation_backend_for_action store model_a in
+     let reselected =
+       C.conversation_backend_for_action store model_a_reselected
+     in
+     let shared =
+       match (selected, reselected) with
+       | Some first, Some second ->
+           first != backend && second != first
+           && first.C.backend_capacity == second.C.backend_capacity
+           && first.C.backend_progress.V.progress_actions
+              == second.C.backend_progress.V.progress_actions
+           && first.C.backend_history != second.C.backend_history
+       | _ -> false
+     in
+     let observed = ref 0 in
+     let rec fill n =
+       if n = 0 then true
+       else
+         match
+           C.conversation_backend_reserve backend (fun () ->
+               incr observed;
+               !observed)
+         with
+         | _, Ok _ -> fill (n - 1)
+         | _, Error _ -> false
+     in
+     let filled = fill 16 in
+     let queue_full =
+       match
+         C.conversation_backend_reserve backend (fun () ->
+             incr observed;
+             !observed)
+       with
+       | 17, Error C.Err_queue_full -> true
+       | _ -> false
+     in
+     let review =
+       C.conversation_backend_for_review store ~sampling_model_current:true
+         (Some 1) model_a_reselected
+     in
+     let waited = ref false in
+     C.conversation_backend_stop
+       ~wait_closed:(fun _ -> waited := true)
+       store;
+     shared && filled && queue_full && Option.is_some review && !waited
+     && not (C.conversation_backend_is_active backend)
+     && C.deepened_count = 50 && not C.platform_verified);
+
+  check "round32 guardian v2 sampler telemetry response"
+    (let module C =
+       Codex_guardian_v2_conversation_observation_sampler_semantics
+     in
+     let module L = Codex_guardian_v2_lifecycle_decisions_semantics in
+     let counters = ref [] in
+     let metrics =
+       { L.counter =
+           (fun name _ tags -> counters := (name, tags) :: !counters);
+         L.histogram = (fun _ _ _ -> ());
+         L.histogram_with_boundaries =
+           (fun name _ _ tags -> counters := (name, tags) :: !counters) }
+     in
+     let id_counter = ref 0 in
+     let request =
+       { C.sampling_context_ids =
+           (fun prefix ->
+             incr id_counter;
+             prefix ^ "-" ^ string_of_int !id_counter);
+         C.sampling_cyber_access_program = Some "blue";
+         C.sampling_parent_response_id = Some "parent";
+         C.sampling_instructions = "instructions";
+         C.sampling_parent_compaction = None;
+         C.sampling_reasoning_effort = "low";
+         C.sampling_parent_turn_id = "turn";
+         C.sampling_root_turn_id = None;
+         C.sampling_usage = None;
+         C.sampling_pending_score = None;
+         C.sampling_turn_id = "classifier-turn" }
+     in
+     let setup = C.luna_sampler_prepare_setup request in
+     let evidence_item =
+       { C.item_id = None;
+         C.item_id_prefix = Some "msg";
+         C.item_kind = "message";
+         C.item_role = Some "user";
+         C.item_text = "evidence";
+         C.item_tokens = 7 }
+     in
+     let config =
+       { C.cfg_quote_guardian_replies = true;
+         C.cfg_provider_auth_present = false;
+         C.cfg_request_auth_owner = (fun () -> Some "owner");
+         C.cfg_inherit_parent_cyber_access_program = false;
+         C.cfg_session_id = "session";
+         C.cfg_thread_id = "thread";
+         C.cfg_originator = None;
+         C.cfg_service_tier = Some "priority";
+         C.cfg_guardian_catalog_present = false;
+         C.cfg_catalog_needs_initialization = (fun () -> false);
+         C.cfg_ensure_catalog_initialized = (fun () -> ());
+         C.cfg_spawn_catalog_retry = (fun _ -> "task");
+         C.cfg_luna_compaction_hash = None;
+         C.cfg_max_input_tokens = 10_000;
+         C.cfg_metrics = Some metrics;
+         C.cfg_prewarm_connections = (fun () -> ());
+         C.cfg_guardian_cyber_access_program = (fun p -> p);
+         C.cfg_subagent_reply_output =
+           (fun item ->
+             if item.C.item_text = "native" then
+               Some { item with C.item_text = "quoted" }
+             else None);
+         C.cfg_estimate_input_tokens = (fun item -> item.C.item_tokens) }
+     in
+     let sampler = C.luna_sampler_new config in
+     let input, tokens =
+       C.luna_sampler_finish_input config request setup
+         [ C.envelope_new evidence_item ]
+     in
+     let native =
+       { evidence_item with C.item_text = "native"; C.item_id = Some "n1" }
+     in
+     let prepared =
+       { C.prepared_input =
+           [ { C.env_item = native; C.env_metadata = Some "proof" } ];
+         C.prepared_cursor = "cursor";
+         C.prepared_truncations = [];
+         C.prepared_section_costs = [];
+         C.prepared_existing_context_tokens = 0;
+         C.prepared_input_tokens = 7;
+         C.prepared_max_input_tokens = 10_000 }
+     in
+     let host =
+       { C.sh_run_execution =
+           (fun execution completion telemetry ->
+             telemetry.C.telemetry_attempts <- 1;
+             completion.C.completion_reported_tokens <- Some 42;
+             if
+               List.exists
+                 (fun item -> item.C.item_text = "quoted")
+                 execution.C.exec_request.C.api_input
+               && execution.C.exec_request.C.api_include
+                  = [ "reasoning.encrypted_content" ]
+               && execution.C.exec_cyber_access_program = None
+             then Ok "low"
+             else Error C.Err_missing_output);
+         C.sh_finish_completion =
+           (fun completion result telemetry ->
+             C.sampling_telemetry_deliver telemetry
+               (Option.value completion.C.completion_ready
+                  ~default:(fun _ -> true))
+               result;
+             Some
+               [ { evidence_item with
+                   C.item_text = "low";
+                   C.item_role = Some "assistant" } ]) }
+     in
+     let delivered = ref None in
+     let history =
+       C.luna_sampler_sample_retained host sampler
+         { C.sample_input = prepared; C.sample_sampling = request }
+         (fun result ->
+           delivered := Some result;
+           true)
+     in
+     let accepted =
+       match !delivered with
+       | Some (Ok score) ->
+           let output = C.sampled_score_accept score in
+           C.sampling_telemetry_drop score.C.sampled_telemetry;
+           output = "low"
+       | _ -> false
+     in
+     let reused = ref false in
+     let interrupted = ref 0 in
+     let stream =
+       { C.stream_events =
+           [ Ok
+               (C.Event_completed
+                  { completed_response_id = "resp"; completed_token_usage = None }) ];
+         C.stream_interrupt = Some (fun deadline -> interrupted := deadline);
+         C.stream_closed = false }
+     in
+     let pending =
+       C.pending_response_new stream
+         { C.lease_reuse = (fun () -> reused := true) }
+         (Some metrics) None
+     in
+     C.pending_response_drop
+       { C.rh_record_token_usage = (fun _ _ -> ());
+         C.rh_spawn_usage_write = (fun _ _ _ _ -> ());
+         C.rh_spawn_drain = (fun drain -> drain ());
+         C.rh_now_secs = (fun () -> 100) }
+       ~runtime_present:true pending;
+     List.length setup = 2 && List.length input = 3 && tokens = 7
+     && accepted && !reused && !interrupted = 101
+     && (match history with
+         | Some history ->
+             history.C.retained_reported_tokens = Some 42
+             && List.map (fun e -> e.C.env_item.C.item_text)
+                  history.C.retained_items
+                = [ "native"; "low" ]
+             && (List.hd history.C.retained_items).C.env_metadata
+                = Some "proof"
+         | None -> false)
+     && List.exists
+          (fun (name, tags) ->
+            name = "codex.guardian_v2.sampling.retry_outcome"
+            && List.assoc_opt "outcome" tags = Some "success")
+          !counters
+     && C.luna_sampler_error_to_string C.Err_queue_full
+        = "Guardian conversation queue is full");
+
+  check "round32 guardian v2 observation score tool spawn"
+    (let module C =
+       Codex_guardian_v2_conversation_observation_sampler_semantics
+     in
+     let module V = Codex_guardian_v2_async_scorer_semantics in
+     let module S = Codex_guardian_session in
+     let config =
+       match
+         V.guardian_v2_config_from_overrides
+           ~bundled_classifier_instructions:"bundled"
+           V.guardian_v2_config_toml_default
+       with
+       | Ok config -> config
+       | Error _ -> failwith "config"
+     in
+     let policy =
+       { S.guardian_model_policy_default with
+         S.shell = Some S.Review_adaptive }
+     in
+     let sampler =
+       C.luna_sampler_new
+         { C.cfg_quote_guardian_replies = false;
+           C.cfg_provider_auth_present = true;
+           C.cfg_request_auth_owner = (fun () -> None);
+           C.cfg_inherit_parent_cyber_access_program = false;
+           C.cfg_session_id = "session";
+           C.cfg_thread_id = "thread-1";
+           C.cfg_originator = None;
+           C.cfg_service_tier = None;
+           C.cfg_guardian_catalog_present = false;
+           C.cfg_catalog_needs_initialization = (fun () -> false);
+           C.cfg_ensure_catalog_initialized = (fun () -> ());
+           C.cfg_spawn_catalog_retry = (fun _ -> "task");
+           C.cfg_luna_compaction_hash = None;
+           C.cfg_max_input_tokens = 10_000;
+           C.cfg_metrics = None;
+           C.cfg_prewarm_connections = (fun () -> ());
+           C.cfg_guardian_cyber_access_program = (fun p -> p);
+           C.cfg_subagent_reply_output = (fun _ -> None);
+           C.cfg_estimate_input_tokens = (fun item -> item.C.item_tokens) }
+     in
+     let model =
+       { C.model_identity = "m1"; C.model_slug = "model"; C.model_guardian = None }
+     in
+     let store =
+       { C.store_latest = ref (Some (C.conversation_backend_new sampler 1 None));
+         C.store_turn_backend = None;
+         C.store_turn_revision = Some 1;
+         C.store_is_current_model = (fun _ -> true) }
+     in
+     let spawned = ref None in
+     let host =
+       { C.oh_now_ms = (fun () -> 1_000);
+         C.oh_get_sampler = (fun () -> Some sampler);
+         C.oh_get_guardian_config = (fun () -> Some config);
+         C.oh_store = store;
+         C.oh_get_turn_config = (fun () -> Some false);
+         C.oh_parse_thread_id = (fun id -> Ok id);
+         C.oh_upgrade_thread_manager = (fun () -> Some "manager");
+         C.oh_get_thread =
+           (fun manager thread ->
+             Ok { C.ctx_manager_id = manager; C.ctx_thread_id = thread });
+         C.oh_needs_catalog_initialization = (fun () -> false);
+         C.oh_thread_full_access = (fun _ -> false);
+         C.oh_approvals_reviewer = (fun _ _ -> V.Reviewer_auto_review);
+         C.oh_disables_all_guardian_scoring = (fun _ -> false);
+         C.oh_explicit_classifier_model = (fun () -> Ok None);
+         C.oh_policy_for_model = (fun _ _ -> policy);
+         C.oh_constrain_guardian_policy = (fun policy _ -> policy);
+         C.oh_set_enabled_if_current = (fun _ _ -> ());
+         C.oh_emit_warning = (fun _ _ _ -> ());
+         C.oh_record_span_index = (fun _ -> ());
+         C.oh_analytics_present = (fun () -> true);
+         C.oh_sampled_at = (fun () -> 100.0);
+         C.oh_cyber_access_program = (fun () -> None);
+         C.oh_parent_response_id = (fun () -> None);
+         C.oh_live_requirements_constrain = (fun _ policy _ -> policy);
+         C.oh_with_classifier_defaults = (fun config _ -> Ok config);
+         C.oh_enable_image_capture = (fun () -> ());
+         C.oh_effective_input_token_limit = (fun _ -> 10_000);
+         C.oh_select_parent_compaction = (fun _ _ _ -> Ok None);
+         C.oh_snapshot_sync_reviews = (fun () -> []);
+         C.oh_authorization_version = (fun () -> "v1");
+         C.oh_history_id = (fun () -> "history");
+         C.oh_trusted_skill_paths = (fun _ -> []);
+         C.oh_node_repl_images = (fun () -> []);
+         C.oh_guardian_root_snapshot = (fun _ -> Ok None);
+         C.oh_permissions =
+           (fun () ->
+             Some
+               { C.auth_identity = "auth";
+                 C.auth_is_current = (fun _ -> Ok true) });
+         C.oh_decisions_sampler_present = (fun () -> false);
+         C.oh_spawn_classification = (fun capture -> spawned := Some capture);
+         C.oh_log_event = (fun _ -> ());
+         C.oh_classification_warn = (fun _ -> ()) }
+     in
+     let input =
+       { C.obs_tool_name = { V.namespace = None; V.name = "exec_command" };
+         C.obs_call_id = "call-1";
+         C.obs_turn_id = "turn-1";
+         C.obs_thread_id = "thread-1";
+         C.obs_root_turn_id = None;
+         C.obs_payload = V.Payload_function "{\"cmd\":\"ls\"}";
+         C.obs_source = V.Source_direct;
+         C.obs_mcp_tool = None;
+         C.obs_serving_assessment_present = false;
+         C.obs_sampling_model = model;
+         C.obs_context_mode = V.Mode_legacy;
+         C.obs_guardian_probe = None;
+         C.obs_originating_item_id = None }
+     in
+     C.observation_score_tool host
+       { input with
+         C.obs_tool_name = { V.namespace = None; V.name = "wait" } };
+     let wait_ignored = Option.is_none !spawned in
+     C.observation_score_tool host input;
+     wait_ignored
+     && (match !spawned with
+         | Some capture ->
+             capture.C.cap_tool_call_index = 1
+             && capture.C.cap_call_id = "call-1"
+             && capture.C.cap_max_input_tokens = 10_000
+         | None -> false));
+
+
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

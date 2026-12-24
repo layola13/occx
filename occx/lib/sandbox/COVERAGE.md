@@ -5978,3 +5978,86 @@ TMPDIR=~/workspace/.tmp-cache/sandbox-r31-134307 dune build -j1
 --build-dir ~/workspace/.build-sandbox-r31-134307 selftest exe
 green; selftest 390 checks, all pass (387 + 3 new).  No
 commit/push (integrator).
+
+## Completeness deepening round 32: guardian-v2 conversation/observation/sampler (2026-12-25)
+
+Census at 15033a94 vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified; platform arms stay labelled unverified,
+never fake-green).  Round 31 left conversation, observation and
+the sampler family; deepened 50 bodies semantic 1:1 in
+codex_guardian_v2_conversation_observation_sampler_semantics.ml
+(1,917 lines, semantic name, <= 2,000): conversation.rs 14
+(backend new/install/retire/stop/is_current/matches, for_review
+read-only matching cache with older-revision retained backend,
+for_action yielded-cell sharing action accounting without
+installing the thread cache + delayed-tool turn preservation,
+for_selection fresh score/history with shared admission capacity
+and action state, is_active, reserve atomic observe+admit with
+QueueFull at 16, validate_authorization active/generation/
+expiry/root-evidence arms, prepare pending-score attach,
+reuse-key + strictly-older history fork, fresh-token anchor,
+reset-limit fallback to fresh state only with history,
+InputTooLarge, section-cost/request-token metrics; prepared run
+subscribe, authorization + history-superseded score-contribution
+gate, truncations take, usage attach, biased sample select,
+commit only on current authorization + active + generation,
+strictly-newer history replace, permit released after commit),
+observation.rs 12 (score_tool wait-poll gate, sampler/config/
+backend store gates, is_js_execution node-repl/codex_apps
+resource-uri js rule counted before policy gates, config-missing
+clear, serving-assessment observe+invalidate, probe capture,
+explicit-provider catalog-recovery early lookup with
+background_scoring_allowed + retry-catalog spawn, classifier
+model error clear+warn, scoring-config model fallback, policy
+constrain under explicit provider, scoring-disabled enabled-flag
+clear, scope MCP > multi-agent > tool, wrapper-mode catalog
+other_tools, transparent exec wrapper gate, unscored
+ignore-current/age/invalidate with with_additional_permissions
+invalidation, reserve queue-full fail-closed + sampler failure
+reason, thread-context failure invalidate + warning wording,
+live-reviewer skip, permitted recheck invalidate+clear, enabled
+set, classifier-defaults failure, image capture, compaction
+error outcome/reason mapping incl. RequiresSync skipped +
+invalidate, action render oversized mark vs serialization warn,
+evidence/root/permissions capture order, classification spawn),
+sampler.rs 11 (compaction-hash compatibility, new, catalog
+ensure, background retry singleflight, max-input/prewarm,
+auth-owner only without provider auth, prepare_setup empty
+developer tools + instructions + compaction with stable ids,
+finish_input id assign + saturating token count, assign_item_ids
+once, execution request defaults verbatim incl. tool_choice none,
+reasoning all_turns, prompt-cache guardian-v2:<thread>, cyber
+program inherit gate, sample_retained remaining-token budget,
+metadata unzip, quote-replies replace/restore, encrypted-content
+include, telemetry, metadata zip with None tail), telemetry.rs 7
+(accept success outcome, drop attempt histogram boundaries +
+retry_outcome tags, new, undelivered superseded-vs-cancelled,
+record_result first-wins, deliver telemetry carry + failed-send
+undelivered, record_retry), response.rs 5 (new, next with
+terminal-usage recording, reuse, drop interrupt cancel deadline
++1s vs HTTP close + drain until Completed/error + lease reuse,
+record_terminal_usage completed/incomplete attribution spawn),
+LunaSamplerError Display 1 (all nine arms verbatim).
+Production deviations fixed in the new module's projections:
+round-29 prepared_request flattened section_costs to ints, which
+cannot feed record_section_costs; this module carries typed
+SectionCost and delegates only fits_reset_limit.  Forked
+conversation state restores checkpoint cursor +
+completed_review_count (not just history), so the fresh-token
+anchor is not overwritten on later completions.  Host effects
+(stores, catalog, provider/auth, transport, execution
+run/finish, token-usage metric, spawn, clocks, tracing) enter
+as injected callbacks invoked in upstream order; no platform
+arms, platform_verified = false.  Approximations in module
+header (synchronous async boundary, explicit watch/semaphore
+counters with explicit drop/release, integer-ms durations,
+float sampled_at, opaque payloads, Arc identity strings,
+generation liveness flag).  ococ overlap registered only: no
+ococ guardian-v2 conversation/observation/sampler code.
+Remaining guardian-v2: sampler/execution.rs and
+sampler/connection_pool.rs only; then core guardian.  Build:
+TMPDIR=~/workspace/.tmp-cache/sandbox-r32 dune build -j2
+--build-dir ~/workspace/.build-sandbox-r32 selftest exe green;
+selftest run with TMPDIR under ~/workspace/.tmp-cache (system
+/tmp tmpfs was full from other lines): 393 checks, all pass
+(390 + 3 new).  No commit/push (integrator).
