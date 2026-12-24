@@ -4087,3 +4087,45 @@ output data is upstream semantics copied 1:1, no
 link to ocaml_opencode_lib.  Secret-shaped literals
 are only the dummy must-not-print markers the
 cases assert absent.
+
+## Completeness deepening round 7: live-test exit status (2026-12-24)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the shallow exit-status surface of the 424
+live tests (doctor 18 + integration 270 + exec 136),
+previously pinned by stimulus (round 5) and expected
+output (round 6) but not by the process exit status
+each case demands.  Independently re-extracted from
+upstream 52baeae bodies anchored by the round-2
+registry spans (string/comment/raw-string aware;
+extracted (file, name) set equals the round-2 registry
+exactly, 424 cases, no duplicates): 439
+.success()/.failure()/.code(..) entries in 302 cases
+(doctor 13/11, integration 274/195, exec 152/96; max
+6), 122 cases pinning exit only via helpers/snapshots/
+returned Err.  Predicate_success 174/129 cases,
+Predicate_failure 69/63 (assert_cmd, chain receiver
+172+67, output/assertion once each per kind);
+Predicate_code 16/16 ("1" x9, "0" x6, dynamic
+exit_code x1; 15 exec); Status_success 143/106 (83
+asserted, 60 negated in 53 cases, negation only on
+this kind); Status_code 12/10 (Some(1) x8 -- 8 doctor
+entries, doctor failure is exit 1 -- Some(7),
+Some(if cfg!(windows) { 5 } else { expected }), 2
+diagnostic re-reads counted not guessed);
+Helper_success 25/8 (fixture.success(&[..]) in
+plugin_cli, no fixture.failure).  30 cases demand
+both success-side and failure-side exits.  Deepened
+in codex_cli_live_test_exit_status (691 lines, typed
+kind variants, wired into codex_cli_selftest: 757
+checks, 0 failures; dune build -j 2, isolated build
+dir + TMPDIR on /dev/shm).  Goldens pin exact set
+equality against the round-2 registry, every
+aggregate and per-domain split, and detail shapes.
+Remaining untranscribed cli surface: none known; live
+replay of the 424 stays with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex live-test
+surface); exit-status data is upstream semantics
+copied 1:1, no link to ocaml_opencode_lib.
