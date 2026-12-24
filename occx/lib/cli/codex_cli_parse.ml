@@ -89,6 +89,8 @@ module Unit_test_process_lifecycle =
   Codex_cli_unit_test_process_lifecycle
 module Unit_test_json_surface = Codex_cli_unit_test_json_surface
 module Live_test_network_surface = Codex_cli_live_test_network_surface
+module Live_test_environment_surface =
+  Codex_cli_live_test_environment_surface
 
 type outcome = Codex_clap.outcome =
   | Parsed of Codex_clap.matches

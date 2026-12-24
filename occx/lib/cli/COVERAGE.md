@@ -4567,3 +4567,57 @@ overlap found to register (ococ has no codex live-test
 surface); network-surface data is upstream semantics
 copied 1:1, no link to ocaml_opencode_lib.  Header
 values, bodies and URL paths deliberately not copied.
+
+## Completeness deepening round 15: live-test environment surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the shallow environment surface of the 424
+live tests (doctor 18 + integration 270 + exec 136),
+previously pinned by stimulus (round 5), expected
+output (round 6), exit status (round 7), filesystem
+fixture (round 8), JSON surface (round 9), process
+lifecycle (round 10) and network surface (round 14)
+but not by the environment each case hands the child
+process or reads from its own.  Independently
+re-extracted from upstream 52baeae bodies anchored by
+the round-2 registry spans (string/comment/raw-string
+aware; extracted (file, name) set equals the round-2
+registry exactly, 424 cases, no duplicates): 373
+entries in 128 cases (doctor 42/7, integration
+268/92, exec 63/29; max 17 in feedback_with_logs_
+does_not_execute_path_helpers), 296 cases with no
+in-body environment surface.  Command_env_set 201/97
+(184 literal keys, 55 distinct; value forms literal
+89, path 63, ident 30, uri 10, format 7, home_path/
+cwd_path 1; CODEX_HOME:path 44 + ident 6,
+NO_PROXY/no_proxy literal pair 16 each together in
+14 cases, TERM:literal 13).  Command_env_remove
+134/47 (118 literal; credential trio CODEX_ACCESS_
+TOKEN 25, OPENAI_API_KEY 23, CODEX_API_KEY 21
+together in 12 cases; proxy sextet 4 each; dynamic:
+key loop removals 3); 29 cases both set and remove.
+Env_overrides 22 tuple keys/5 all literal
+(CODEX_ROLLOUT_TRACE_ROOT 3).  Command_envs 4/4 all
+envs:get_envs; zero census in bodies env_clear,
+envs(&env) (helper-only), set_var, remove_var,
+vars_os.  Process_env_read 9/7 all std::env::
+qualified (var_os 5, var:PATH 1, vars 2,
+split_paths 1).  Env_macro 3/3 (env!:CARGO_PKG_
+VERSION 2, option_env!:CODEX_BUNDLED_STATSIG_CLIENT_
+KEY 1).  Deepened in
+codex_cli_live_test_environment_surface (847 lines,
+typed kind variants, wired into codex_cli_selftest:
+884 checks, 0 failures; dune build -j 2,
+TMPDIR=~/workspace/.tmp-cache).  Goldens pin exact
+set equality against the round-2 registry, every
+aggregate and per-domain split, set/remove and
+proxy-pair overlaps and detail shapes.  Remaining
+untranscribed cli surface: none known; live replay
+of the 424 stays with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+live-test surface); environment-surface data is
+upstream semantics copied 1:1, no link to
+ocaml_opencode_lib.  Values deliberately not copied,
+only keys and value forms.
