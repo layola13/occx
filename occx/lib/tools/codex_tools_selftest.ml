@@ -9302,6 +9302,210 @@ let () =
        .S.Unified_exec_oneshot.result
      = Error "timeout_ms is too large")
 
+(* ---- completeness round 2: dispatch/goal/multi-agent/host ---- *)
+let () =
+  let module D =
+    Codex_tools.Codex_dispatch_goal_agent_host_semantics
+  in
+  let module R = Codex_tools.Codex_goal_runtime_service_semantics in
+  let module H = Codex_tools.Codex_code_mode_host_grpc_semantics in
+  let module Spec = Codex_tools.Codex_tool_spec in
+  check "r2 deepened counts"
+    (D.deepened_occurrences + R.deepened_occurrences
+     + H.deepened_occurrences
+     = 113);
+  check "r2 hook name spawn/goal/flat"
+    ((D.Dispatch_registry.function_hook_tool_name
+        (Spec.namespaced "multi_agent_v1" "spawn_agent"))
+       .D.Dispatch_registry.matcher_aliases
+     = [ "Agent" ]
+     && (D.Dispatch_registry.function_hook_tool_name
+           (Spec.namespaced "goals" "create_goal"))
+          .D.Dispatch_registry.name
+        = "create_goal"
+     && (D.Dispatch_registry.function_hook_tool_name
+           (Spec.namespaced "mcp_utils" "read_mcp_resource"))
+          .D.Dispatch_registry.name
+        = "read_mcp_resource");
+  check "r2 dispatch code-mode-only refusal"
+    (match
+       D.Dispatch_router.dispatch_tool_call_with_state
+         ~tool_mode:D.Dispatch_router.Mode_code_mode_only
+         ~source:D.Dispatch_router.Direct
+         ~tool_name:(Spec.plain "send_message_to_user_async")
+         ~registered:true ~is_builtin_async_send:true
+         ~hidden_by_code_mode_only:true
+         ~worker_stop_observed:false
+         ~dispatch:(fun () -> Ok ())
+         ~result_success_for_logging:(fun () -> true)
+         ~fire_worker_stop:(fun () -> ())
+     with
+     | Error message ->
+         String.length message > 18
+         && String.sub message
+              (String.length message - 18) 18
+            = "requires code mode"
+     | Ok () -> false);
+  check "r2 multi-agent empty message + spawn failure tags"
+    (D.Multi_agent_handlers.handle_message_string_tool
+       ~message:"  " ~mode:D.Multi_agent_handlers.Deliver_now
+       ~resolve_target:(fun () -> Ok "t")
+       ~set_receiver:(fun _ -> ())
+       ~build_resume_config:(fun () -> Ok ())
+       ~send:(fun ~receiver_thread_id:_ ~resume_config:_
+                  ~parent_turn_id_present:_ ~message:_ ->
+         Ok (Some "/root/a"))
+       ~emit_activity:(fun ~receiver_thread_id:_ ~agent_path:_ -> ())
+     = Error "Empty message can't be sent to an agent"
+     &&
+     let tags = ref ("", "", "") in
+     D.Multi_agent_handlers.record_collab_spawn_failure
+       ~error_kind:D.Multi_agent_handlers.Agent_limit_reached
+       ~fork_mode:(Some D.Multi_agent_handlers.Full_history)
+       ~version:Codex_tools.Codex_multi_agents.V2
+       ~record:(fun ~reason ~fork_mode ~multi_agent_version ->
+         tags := (reason, fork_mode, multi_agent_version));
+     !tags = ("limit_reached", "all", "v2"));
+  check "r2 goal accounting failure/empty thresholds"
+    (let clock = ref 100 in
+     let st =
+       D.Goal_accounting.create ~now_seconds:(fun () -> !clock)
+     in
+     let usage =
+       { D.Goal_accounting.zero_usage with
+         input_tokens = 100; cached_input_tokens = 30;
+         output_tokens = 5 }
+     in
+     let rec turn n =
+       if n > 3 then ()
+       else
+         let id = Printf.sprintf "t%d" n in
+         D.Goal_accounting.start_turn st id ~plan_mode:false
+           D.Goal_accounting.zero_usage;
+         ignore
+           (D.Goal_accounting.mark_current_turn_goal_active st "g1");
+         D.Goal_accounting.record_tool_outcome st id
+           ~tool_name:"exec" ~is_default_namespace:true
+           (D.Goal_accounting.Failed true);
+         let reported = D.Goal_accounting.execution_failure_goal st id in
+         if n < 3 then assert (reported = None)
+         else assert (reported = Some "g1");
+         turn (n + 1)
+     in
+     turn 1;
+     D.Goal_accounting.record_descendant_token_usage st usage;
+     D.Goal_accounting.start_turn st "t4" ~plan_mode:false
+       D.Goal_accounting.zero_usage;
+     ignore
+       (D.Goal_accounting.mark_current_turn_goal_active st "g1");
+     clock := 160;
+     (match D.Goal_accounting.idle_progress_snapshot st with
+      | Some snap ->
+          snap.D.Goal_accounting.idle_time_delta_seconds = 60
+      | None -> false)
+     && D.Goal_accounting.goal_token_delta_for_usage usage = 75
+     && D.Goal_accounting.mark_budget_limit_reported_if_new st "g1"
+     && not
+          (D.Goal_accounting.mark_budget_limit_reported_if_new st "g1"));
+  check "r2 goal steering templates render + plan strip"
+    (let goal =
+       { Codex_tools.Codex_goals.thread_id = "th";
+         goal_id = "g1"; objective = "a<b>&c";
+         status = Codex_tools.Codex_goals.Budget_limited;
+         token_budget = Some 100; tokens_used = 120;
+         time_used_seconds = 42; created_at_ms = 1000;
+         updated_at_ms = 2000 }
+     in
+     let item = D.Goal_steering.budget_limit_steering_item goal in
+     let contains needle =
+       let n = String.length item.D.Goal_steering.prompt in
+       let m = String.length needle in
+       let rec go i =
+         i + m <= n
+         && (String.sub item.D.Goal_steering.prompt i m = needle
+             || go (i + 1))
+       in
+       go 0
+     in
+     contains "a&lt;b&gt;&amp;c" && contains "Tokens used: 120"
+     &&
+     let with_plan, context =
+       D.Goal_steering.continuation_request goal
+         ~update_plan_enabled:true
+     in
+     let without_plan, _ =
+       D.Goal_steering.continuation_request goal
+         ~update_plan_enabled:false
+     in
+     String.length without_plan.D.Goal_steering.prompt
+     < String.length with_plan.D.Goal_steering.prompt
+     && context = [ ("goal_objective", ("a<b>&c", `Untrusted)) ]);
+  check "r2 goal service set validation + runtime registry"
+    (let service = R.Goal_service.create () in
+     (match
+        R.Goal_service.set_thread_goal service
+          { R.Goal_service.thread_id = "th";
+            objective = R.Goal_service.Keep_objective; status = None;
+            token_budget = R.Goal_service.Keep_budget;
+            max_goal_token_budget = None }
+          ~get_existing:(fun () -> Ok None)
+          ~update_existing:(fun ~objective:_ ~status:_
+                                ~token_budget:_ ~expected_goal_id:_ ->
+            Ok None)
+          ~replace_new:(fun ~objective:_ ~status:_ ~token_budget:_ ->
+            Error "unused")
+          ~record_user_instruction:(fun () -> Ok ())
+          ~fill_preview:(fun _ -> ()) ~warn:(fun _ -> ())
+      with
+      | Error (R.Goal_service.Invalid_request message) ->
+          message
+          = "cannot update goal for thread th: no goal exists"
+      | _ -> false)
+     && R.Goal_service.runtime_for_thread service "th" = None
+     && R.Goal_service.flush_thread_goal_progress_for_fork service
+          "th"
+        = Ok ());
+  check "r2 host session reserve/admit/complete/waits"
+    (let queued = ref [] in
+     let events =
+       H.Event_sender.create
+         ~enqueue:(fun e -> queued := e :: !queued)
+         ~encoded_len:String.length
+     in
+     let session =
+       H.Session.create ~id:"s1" ~events
+         ~client_delegate_capacity:1
+     in
+     let reserved = H.Session.reserve_execution session "e1" in
+     let reused = H.Session.reserve_execution session "e1" in
+     (match (reserved, reused) with
+      | Ok _, Error err ->
+          err.H.message = "code-mode execution ID `e1` was reused"
+      | _ -> false)
+     && H.Session.admit_execution session ~execution_id:"e1"
+          ~cell_id:"c1" ~traceparent:None
+        = Ok ()
+     && H.Session.yield_execution session "e2" = Ok ()
+     && (match H.Session.reserve_execution session "e2" with
+         | Ok signal -> !signal
+         | Error _ -> false)
+     && H.Session.delegate_permit session = Ok ()
+     && H.Session.delegate_permit session
+        = Error "code-mode session has too many pending delegate calls"
+     && (match
+           H.Session.complete_invocation session "unknown"
+             ~respond:(fun _ -> ())
+         with
+         | Error err -> err.H.code = "not_found"
+         | Ok () -> false)
+     && H.Validation.identifier_with_limit "" "wait ID" 256
+        = H.invalid_argument "code-mode wait ID must not be empty"
+     && H.Transport.request_allowed ~is_http2:false ~is_get:true
+          ~path:"/healthz"
+     && not
+          (H.Transport.request_allowed ~is_http2:false ~is_get:true
+             ~path:"/grpc"))
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

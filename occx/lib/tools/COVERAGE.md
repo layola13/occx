@@ -1,5 +1,32 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 2 (2026-12-24, tools line):
+dispatch/goal/multi-agent/host registry-only shallow pins
+deepened to semantic 1:1 bodies, 113 occurrences (111
+distinct names), remaining in scope 0:
+- codex_dispatch_goal_agent_host_semantics.ml (1,562):
+  dispatch registry 14 + router 7 + code-mode delegate/
+  service start_turn_worker + host-duration telemetry,
+  multi-agent handlers 4, ext/goal accounting 24 (full
+  state machine: tool outcome, execution-failure and
+  empty-response thresholds, token/descendant/wall-clock
+  snapshots), analytics 2, events 1, metrics 5, steering 3
+  (templates embedded byte-verbatim + update_plan strip),
+  tool tail 3.
+- codex_goal_runtime_service_semantics.ml (860): goal
+  runtime 16 (external set/clear, stop-for-turn, continue-
+  if-idle, progress accounting, restore), api 7
+  (set_thread_goal full validation/permit/record/write
+  sequence, weak runtime registry), extension 2.
+- codex_code_mode_host_grpc_semantics.ml (563): code-mode
+  host gRPC 22 (conversions 4, identifier_with_limit,
+  send_now queue, complete/cancel invocation, session
+  reserve/admit/abandon/delegate/control permits + event
+  sends, waits 4, TCP transport 2, execute_events helper).
+Root-owned async/host effects are parameters; decision
+sequence and error wording are upstream-verbatim.
+Selftest +8 checks.
+
 Completeness deepening round (2026-12-24, tools line):
 registry rechecked under an any-indent census over the 18
 owning crates (pub/pub(crate)/pub(super) fn occurrences,
