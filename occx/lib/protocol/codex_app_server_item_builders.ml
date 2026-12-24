@@ -23,15 +23,13 @@
    Representation: core EventMsg payload JSON (snake_
    case, as in Codex_protocol_types) in, ThreadItem-
    Payload / ServerNotification JSON (camelCase,
-   type-tagged, as in v2/item.rs) out. PathUri /
-   RegisteredPath qualification is modelled: cwd is
-   carried as its string form; qualify resolves a
-   relative path against it lexically (POSIX join +
-   dot-segment normalization) and returns None for
-   opaque/non-UTF8 shapes, mirroring join() failure
-   dropping Read actions. EnvironmentPathUri values
-   are {environmentId,path} objects when present in
-   input, plain strings otherwise (modelled delta).
+   type-tagged, as in v2/item.rs) out. Fix round 9:
+   PathUri / RegisteredPath qualification runs the
+   transcribed Codex_path_uri join/resolve_uri (cwd a
+   file:// PathUri string, environment_cwd the core
+   {environment_id,path} object, qualified forms env://
+   strings); guardian execve parse_command remains the
+   modelled delta (caller-supplied parsed_cmd).
 
    Reuse (iron rule): Codex_json (ococ lib/json.ml
    shape), Codex_protocol_error_state_decisions.redact_secrets,
@@ -73,10 +71,16 @@ let starts_with prefix s =
   && String.sub s 0 (String.length prefix) = prefix
 
 (* ---------- shlex_join (shell-command parse_command.rs) ----------
-   shlex::try_join: NUL anywhere fails the whole join and the
-   caller substitutes the placeholder verbatim. Quoting follows
-   the shlex crate: bare when every byte is in the safe set,
-   otherwise single-quoted with '\'' escapes; empty -> ''. *)
+   shlex::try_join (crate 1.3): NUL anywhere fails the whole
+   join and the caller substitutes the placeholder verbatim.
+   Bare when every byte is in the safe set; otherwise
+   single-quoted, except a token containing a single quote
+   is double-quoted with backslash escapes for the
+   double-quote, backslash, dollar and backtick bytes
+   (upstream resume_command test: quote'case renders
+   double-quoted); empty renders two single quotes.
+   Fix round 9: the previous
+   '\'' escape spelling was not the crate's. *)
 
 let shlex_safe_byte c =
   (c >= 'a' && c <= 'z')
@@ -86,15 +90,18 @@ let shlex_safe_byte c =
 
 let shlex_quote token =
   if token <> "" && String.for_all shlex_safe_byte token then token
+  else if not (String.contains token '\'') then
+    "'" ^ token ^ "'"
   else
     let buf = Buffer.create (String.length token + 2) in
-    Buffer.add_char buf '\'';
+    Buffer.add_char buf '"';
     String.iter
       (fun c ->
-        if c = '\'' then Buffer.add_string buf "'\\''"
-        else Buffer.add_char buf c)
+        if c = '"' || c = '\\' || c = '$' || c = '`' then
+          Buffer.add_char buf '\\';
+        Buffer.add_char buf c)
       token;
-    Buffer.add_char buf '\'';
+    Buffer.add_char buf '"';
     Buffer.contents buf
 
 let shlex_join tokens =
@@ -102,49 +109,79 @@ let shlex_join tokens =
     "<command included NUL byte>"
   else String.concat " " (List.map shlex_quote tokens)
 
-(* ---------- path qualification (modelled PathUri::join) ---------- *)
+(* ---------- path qualification (PathUri::join) ----------
+   Fix round 9: qualification now runs the transcribed
+   Codex_path_uri join / RegisteredPath::resolve_uri
+   instead of a lexical POSIX approximation, so opaque
+   cwd, percent-encoding, Windows conventions, directory
+   spellings and unsafe link targets behave as upstream
+   (item_builders.rs command_actions_for_path_uri /
+   convert_patch_changes). *)
+
+module Path_uri = Codex_path_uri
 
 let is_absolute_path p = starts_with "/" p
 
-let normalize_posix p =
-  let absolute = is_absolute_path p in
-  let parts = String.split_on_char '/' p in
-  let rec go acc = function
-    | [] -> List.rev acc
-    | "" :: rest | "." :: rest -> go acc rest
-    | ".." :: rest -> (
-        match acc with
-        | [] -> if absolute then go [] rest else go [ ".." ] rest
-        | ".." :: _ -> go (".." :: acc) rest
-        | _ :: tl -> go tl rest)
-    | part :: rest -> go (part :: acc) rest
-  in
-  let joined = String.concat "/" (go [] parts) in
-  if absolute then "/" ^ joined
-  else if joined = "" then "."
-  else joined
+(* ExecCommandBeginEvent.cwd is a PathUri (file:///...);
+   root-supplied plain absolute paths are accepted as the
+   native spelling of the same URI. *)
+let path_uri_of_cwd cwd =
+  if starts_with "file:" cwd then
+    match Path_uri.path_uri_parse cwd with
+    | Ok uri -> Some uri
+    | Error _ -> None
+  else if is_absolute_path cwd then Some (Path_uri.from_abs_path cwd)
+  else None
 
-(* cwd.join(path): absolute path replaces; opaque cwd (env://
-   or non-path scheme) fails, dropping the Read action upstream. *)
+(* cwd.join(path) rendered as LegacyAppPathString, the
+   CommandAction::Read path wire form; join failure drops
+   the Read action upstream. *)
 let path_uri_join cwd path =
-  if String.contains cwd '\000' || String.contains path '\000' then
-    None
-  else if is_absolute_path path then Some (normalize_posix path)
-  else if cwd = "" || String.contains cwd ':' && not (starts_with "/" cwd)
-  then None
-  else Some (normalize_posix (cwd ^ "/" ^ path))
+  match path_uri_of_cwd cwd with
+  | None -> None
+  | Some uri -> (
+      match Path_uri.join uri path with
+      | Ok joined ->
+          Some
+            (Path_uri.legacy_app_path_string_into_string
+               (Path_uri.legacy_app_path_string_of_path_uri joined))
+      | Error _ -> None)
 
-(* RegisteredPath::resolve_uri, modelled: environment_cwd is
-   {environmentId,path} or a plain path string in input JSON;
-   result is the qualified path string (see header delta). *)
+(* AbsolutePathBuf::join (guardian from_core_with_cwd):
+   an absolute path replaces, a relative path is appended
+   without normalization. *)
+let absolute_path_buf_join cwd path =
+  if is_absolute_path path then path
+  else if cwd = "" then path
+  else if cwd.[String.length cwd - 1] = '/' then cwd ^ path
+  else cwd ^ "/" ^ path
+
+(* RegisteredPath::resolve_uri: environment_cwd is the
+   core {environment_id, path} object (path a PathUri
+   string); the qualified form is the env:// string.
+   Directory spellings, unsupported owners and unsafe
+   link targets resolve to None upstream. *)
 let qualify_path environment_cwd path =
   match environment_cwd with
-  | None -> None
-  | Some (J.String root) -> path_uri_join root path
-  | Some obj -> (
-      match J.opt_string obj "path" with
-      | Some root -> path_uri_join root path
-      | None -> None)
+  | Some (J.Object _ as obj) -> (
+      let environment_id =
+        match J.opt_string obj "environment_id" with
+        | Some id -> Some id
+        | None -> J.opt_string obj "environmentId"
+      in
+      match (environment_id, J.opt_string obj "path") with
+      | Some environment_id, Some root -> (
+          match Path_uri.path_uri_parse root with
+          | Error _ -> None
+          | Ok uri ->
+              let registered =
+                Path_uri.registered_path_new environment_id uri
+              in
+              Option.map Path_uri.environment_path_uri_to_string
+                (Path_uri.registered_path_resolve_uri registered
+                   path))
+      | _ -> None)
+  | _ -> None
 
 (* ---------- CommandAction projection ---------- *)
 
@@ -208,11 +245,7 @@ let command_actions_for_path_uri parsed_cmd cwd =
 let command_action_from_core_with_cwd parsed cwd =
   match J.opt_string parsed "type" with
   | Some "read" ->
-      let path =
-        Option.value
-          (path_uri_join cwd (str_field parsed "path"))
-          ~default:(str_field parsed "path")
-      in
+      let path = absolute_path_buf_join cwd (str_field parsed "path") in
       J.obj
         [ ("type", J.some (J.String "read"));
           ("command", J.some (J.String (str_field parsed "cmd")));
@@ -299,8 +332,16 @@ let convert_patch_changes changes environment_cwd =
               J.some (J.String (format_file_change_diff change)) ) ])
       pairs
   in
+  (* upstream sort_by Path::cmp: component-wise, not
+     string order (a/b sorts before a-b) *)
+  let path_components p =
+    String.split_on_char '/' p |> List.filter (fun s -> s <> "")
+  in
   List.sort
-    (fun a b -> String.compare (str_field a "path") (str_field b "path"))
+    (fun a b ->
+      List.compare String.compare
+        (path_components (str_field a "path"))
+        (path_components (str_field b "path")))
     converted
 
 let file_update_change_move_path change =
@@ -315,18 +356,24 @@ let file_update_change_move_path_uri change =
       J.find "movePathUri" kind
   | _ -> None
 
+(* Path::strip_prefix: component-wise; stripping the
+   whole path yields the empty path (displayed empty),
+   stripping "/" yields the relative remainder. *)
 let strip_prefix_of cwd path =
-  let cwd =
-    if cwd <> "" && cwd.[String.length cwd - 1] = '/' then
-      String.sub cwd 0 (String.length cwd - 1)
-    else cwd
+  let components p =
+    String.split_on_char '/' p |> List.filter (fun s -> s <> "")
   in
-  if path = cwd then Some "."
-  else if starts_with (cwd ^ "/") path then
-    Some
-      (String.sub path (String.length cwd + 1)
-         (String.length path - String.length cwd - 1))
-  else None
+  let cwd_parts = components cwd and path_parts = components path in
+  let rec prefix = function
+    | [], rest -> Some rest
+    | x :: xs, y :: ys when x = y -> prefix (xs, ys)
+    | _ -> None
+  in
+  if not (is_absolute_path cwd && is_absolute_path path) then None
+  else
+    match prefix (cwd_parts, path_parts) with
+    | Some rest -> Some (String.concat "/" rest)
+    | None -> None
 
 let contains_control s =
   let rec go i =
@@ -335,44 +382,92 @@ let contains_control s =
   in
   go 0
 
-(* Rust {:?} for a path string: quoted, escapes for quote,
-   backslash and control chars (modelled). *)
+(* Rust {:?} for a string (char::escape_debug): quoted,
+   escapes for quote, backslash, \n \r \t \0, other Cc /
+   DEL and format characters as \u{...}. Fix round 9:
+   \0 and DEL were emitted raw / as \u{0} before. *)
 let debug_quote s =
   let buf = Buffer.create (String.length s + 2) in
   Buffer.add_char buf '"';
-  String.iter
-    (fun c ->
-      match c with
-      | '"' -> Buffer.add_string buf "\\\""
-      | '\\' -> Buffer.add_string buf "\\\\"
-      | '\n' -> Buffer.add_string buf "\\n"
-      | '\r' -> Buffer.add_string buf "\\r"
-      | '\t' -> Buffer.add_string buf "\\t"
-      | c when Char.code c < 0x20 ->
-          Buffer.add_string buf (Printf.sprintf "\\u{%x}" (Char.code c))
-      | c -> Buffer.add_char buf c)
-    s;
+  let n = String.length s in
+  let rec go i =
+    if i < n then
+      match s.[i] with
+      | '"' ->
+          Buffer.add_string buf "\\\"";
+          go (i + 1)
+      | '\\' ->
+          Buffer.add_string buf "\\\\";
+          go (i + 1)
+      | '\n' ->
+          Buffer.add_string buf "\\n";
+          go (i + 1)
+      | '\r' ->
+          Buffer.add_string buf "\\r";
+          go (i + 1)
+      | '\t' ->
+          Buffer.add_string buf "\\t";
+          go (i + 1)
+      | '\000' ->
+          Buffer.add_string buf "\\0";
+          go (i + 1)
+      | c when Char.code c < 0x20 || Char.code c = 0x7f ->
+          Buffer.add_string buf
+            (Printf.sprintf "\\u{%x}" (Char.code c));
+          go (i + 1)
+      | _ ->
+          (* copy one UTF-8 codepoint; escape format chars *)
+          let b0 = Char.code s.[i] in
+          let len =
+            if b0 < 0x80 then 1
+            else if b0 < 0xE0 then 2
+            else if b0 < 0xF0 then 3
+            else 4
+          in
+          let len = min len (n - i) in
+          let cp =
+            let acc = ref (b0 land (0x7F lsr len)) in
+            for k = 1 to len - 1 do
+              acc :=
+                (!acc lsl 6) lor (Char.code s.[i + k] land 0x3F)
+            done;
+            !acc
+          in
+          if
+            (cp >= 0x200B && cp <= 0x200F)
+            || (cp >= 0x202A && cp <= 0x202E)
+            || cp = 0x2060 || cp = 0xFEFF || cp = 0x00AD
+          then
+            Buffer.add_string buf (Printf.sprintf "\\u{%x}" cp)
+          else Buffer.add_substring buf s i len;
+          go (i + len)
+  in
+  go 0;
   Buffer.add_char buf '"';
   Buffer.contents buf
 
-(* display_paths: rename inherits the other end's owner when
-   only one URI is available; local URIs shorten against a
-   native-convention cwd; arrow/quote/control paths are
-   debug-quoted. URI values modelled as strings or
-   {environmentId,path} objects (see header). *)
+(* display_paths (item_builders.rs): a rename inherits
+   the other end's owner when only one URI is available;
+   local URIs shorten against a native-convention cwd;
+   arrow/quote/control paths are debug-quoted. pathUri /
+   movePathUri are env:// strings on the wire. Fix
+   round 9: the previous form expected {environmentId,
+   path} objects and invented an env:// rendering. *)
 let file_update_change_display_paths change cwd =
-  let uri_env = function
-    | Some (J.Object _ as o) -> J.opt_string o "environmentId"
+  let parse_uri = function
+    | Some (J.String s) -> (
+        match Path_uri.environment_path_uri_of_string s with
+        | Ok uri -> Some uri
+        | Error _ -> None)
     | _ -> None
   in
-  let uri_path = function
-    | Some (J.String s) -> Some s
-    | Some (J.Object _ as o) -> J.opt_string o "path"
-    | _ -> None
+  let path_uri = parse_uri (J.find "pathUri" change) in
+  let move_uri =
+    parse_uri (file_update_change_move_path_uri change)
   in
-  let path_uri = J.find "pathUri" change in
-  let move_uri = file_update_change_move_path_uri change in
-  let owner = match path_uri with Some (J.Null) | None -> move_uri | some -> some in
+  let owner =
+    match path_uri with Some _ as some -> some | None -> move_uri
+  in
   let display path =
     match cwd with
     | Some dir -> (
@@ -383,20 +478,31 @@ let file_update_change_display_paths change cwd =
   in
   let label path uri =
     match uri with
-    | None | Some J.Null -> (
-        match uri_env owner with
-        | Some env -> Printf.sprintf "[%s] %s" env path
+    | None -> (
+        match owner with
+        | Some owner ->
+            Printf.sprintf "[%s] %s"
+              (Path_uri.environment_path_uri_environment_id owner)
+              path
         | None -> display path)
-    | some -> (
-        match (uri_env some, uri_path some) with
-        | Some "local", Some p -> display p
-        | Some _, Some p ->
-            (* foreign environment: full env:// rendering *)
-            Printf.sprintf "env://%s%s"
-              (Option.value (uri_env some) ~default:"")
-              (if starts_with "/" p then p else "/" ^ p)
-        | _, Some p -> display p
-        | _, None -> display path)
+    | Some file ->
+        let uri = Path_uri.environment_path_uri_path file in
+        if
+          Path_uri.environment_path_uri_environment_id file
+          = "local"
+        then
+          match
+            Path_uri.legacy_app_path_string_from_inferred_path_uri_exact
+              uri
+          with
+          | Some name ->
+              let name =
+                Path_uri.legacy_app_path_string_into_string name
+              in
+              if Path_uri.host_str uri = None then display name
+              else name
+          | None -> Path_uri.environment_path_uri_to_string file
+        else Path_uri.environment_path_uri_to_string file
   in
   let paths =
     label (str_field change "path") path_uri

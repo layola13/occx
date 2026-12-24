@@ -882,7 +882,35 @@ let synthesize_turn_inputs recorder inputs =
                 context
           | None -> None)
     in
+    (* Fix round 9 turn_attribution: a regular turn always
+       persists attribution (session/mod.rs); root supplies
+       none, so task_started lacked the field oracle/source
+       carry. Fill only the lineage protocol knows
+       (turn/client/root ids); turn_trigger and parentage
+       stay absent values (null) until root supplies them. *)
+    let turn_started =
+      Option.map
+        (fun (event : Proto.turn_started_event) ->
+          match event.Proto.turn_attribution with
+          | Some _ -> event
+          | None ->
+              { event with
+                Proto.turn_attribution =
+                  Some
+                    { Proto.attribution_turn_id = event.Proto.turn_id;
+                      attribution_client_turn_id =
+                        event.Proto.client_turn_id;
+                      turn_trigger = None;
+                      parent_turn_id = None;
+                      initiating_agent_path = None;
+                      attribution_root_turn_id =
+                        (match event.Proto.root_turn_id with
+                         | Some _ as root -> root
+                         | None -> Some event.Proto.turn_id) } })
+        inputs.turn_started
+    in
     { inputs with
+      turn_started;
       initial_response_items = initial;
       turn_context;
       thread_settings_applied;
@@ -1877,3 +1905,65 @@ let environment_context_text_entry ~cwd ~shell ~current_date ~timezone
     @ [ "</environment_context>" ]
   in
   String.concat "\n" lines
+
+(* ================= request metadata + world state ================= *)
+
+(* client_metadata assembly supply (fix round 9, #4):
+   responses_metadata.rs client_metadata() map, in
+   upstream insertion order. Provider/root supplies the
+   identity values and the turn-metadata JSON string;
+   protocol owns the key set and optionality so the
+   request shape cannot drift (originator is the
+   source-newer key, drift #343 vs oracle). *)
+let client_metadata_entry ~installation_id ~originator ~session_id
+    ~thread_id ~window_id ~turn_id ~subagent_header
+    ~parent_thread_id ~parent_turn_id ~root_turn_id
+    ~turn_metadata_json =
+  let base =
+    [ ("x-codex-installation-id", installation_id);
+      ("originator", originator);
+      ("session_id", session_id);
+      ("thread_id", thread_id);
+      ("x-codex-window-id", window_id) ]
+  in
+  let optional key = function
+    | Some value -> [ (key, value) ]
+    | None -> []
+  in
+  base
+  @ optional "turn_id" turn_id
+  @ optional "x-openai-subagent" subagent_header
+  @ optional "x-codex-parent-thread-id" parent_thread_id
+  @ optional "parent_turn_id" parent_turn_id
+  @ optional "root_turn_id" root_turn_id
+  @ optional "x-codex-turn-metadata" turn_metadata_json
+
+(* world_state item supply (fix round 9, #7): the
+   persisted state is a BTreeMap of section snapshots;
+   sections whose feature is off still serialize their
+   empty/false snapshot (pass 9 oracle world_state).
+   Root/core supplies the live sections (model,
+   collaboration_mode, environments, host_skills,
+   permissions, skills, model_catalog, ...); protocol
+   fills only the absent empty-section defaults and
+   sorts keys, never inventing live values. *)
+let world_state_item_entry ~full sections =
+  let defaults =
+    [ ("agents_md", J.Object []);
+      ("apps_instructions", J.Bool false);
+      ("context_window_guidance", J.String "");
+      ("environments_instructions", J.Bool false);
+      ("git_attribution", J.Bool false);
+      ("managed_developer_instructions", J.Object []);
+      ("multi_agent_mode", J.Object []);
+      ("persistent_mode", J.Object []);
+      ("plugins_instructions", J.Bool false);
+      ("realtime", J.obj [ ("active", J.some (J.Bool false)) ]) ]
+  in
+  let merged =
+    defaults
+    |> List.filter (fun (key, _) -> not (List.mem_assoc key sections))
+    |> List.append sections
+    |> List.sort (fun (a, _) (b, _) -> String.compare a b)
+  in
+  { Proto.full; state = merged }

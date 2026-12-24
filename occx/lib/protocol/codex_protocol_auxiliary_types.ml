@@ -804,10 +804,255 @@ let protected_metadata_path_names_full = [ ".git"; ".agents"; ".codex"; ".aws" ]
 let is_protected_metadata_name_exact name =
   List.mem name protected_metadata_path_names_full
 
-(* glob matching: `*` within segment, `**` across segments, `?` single
-   non-separator char; literal otherwise (globset semantics subset used
-   by deny-read globs). *)
-let glob_match pattern path =
+(* globset matcher (permissions.rs build_read_deny_glob:
+   literal_separator(true), allow_unclosed_class(true),
+   backslash_escape(POSIX), case_insensitive(Windows --
+   handled by the windows wrapper normalizing case and
+   separators before calling here, as upstream replaces
+   backslashes with slashes first). Fix round 9: the
+   previous subset missed {a,b} alternates, backslash
+   escapes, POSIX classes, codepoint-wise ?/classes,
+   unclosed-class literal fallback beyond '[', and the
+   component rule for ** (a**b is two component stars,
+   not recursive). Invalid patterns (dangling escape,
+   unclosed/empty alternate, reversed range) never
+   match and fail glob_is_valid, mirroring GlobBuilder
+   build errors; an unclosed class is literal text. *)
+
+let glob_utf8_decode s i =
+  let n = String.length s in
+  if i >= n then None
+  else
+    let b0 = Char.code s.[i] in
+    let cont k =
+      i + k < n && Char.code s.[i + k] land 0xC0 = 0x80
+    in
+    let byte k = Char.code s.[i + k] land 0x3F in
+    if b0 < 0x80 then Some (b0, 1)
+    else if b0 >= 0xC2 && b0 <= 0xDF && cont 1 then
+      Some (((b0 land 0x1F) lsl 6) lor byte 1, 2)
+    else if b0 >= 0xE0 && b0 <= 0xEF && cont 1 && cont 2 then
+      let cp = ((b0 land 0x0F) lsl 12) lor (byte 1 lsl 6) lor byte 2 in
+      if cp >= 0x800 && not (cp >= 0xD800 && cp <= 0xDFFF) then
+        Some (cp, 3)
+      else Some (b0, 1)
+    else if b0 >= 0xF0 && b0 <= 0xF4 && cont 1 && cont 2 && cont 3
+    then
+      let cp =
+        ((b0 land 0x07) lsl 18) lor (byte 1 lsl 12)
+        lor (byte 2 lsl 6) lor byte 3
+      in
+      if cp >= 0x10000 && cp <= 0x10FFFF then Some (cp, 4)
+      else Some (b0, 1)
+    else Some (b0, 1)
+
+(* Expand {a,b} alternates (nested, escape- and
+   class-aware). None = GlobBuilder error (unclosed or
+   empty alternate, dangling escape). *)
+let glob_expand_alternates pattern =
+  let n = String.length pattern in
+  let rec expand s =
+    let m = String.length s in
+    let rec scan i in_class =
+      if i >= m then Ok [ s ]
+      else
+        match s.[i] with
+        | '\\' -> if i + 1 >= m then Error () else scan (i + 2) in_class
+        | '[' when not in_class -> scan (i + 1) true
+        | ']' when in_class -> scan (i + 1) false
+        | '{' when not in_class -> (
+            (* split top-level commas until matching } *)
+            let rec collect j depth in_class parts start =
+              if j >= m then Error ()
+              else
+                match s.[j] with
+                | '\\' ->
+                    if j + 1 >= m then Error ()
+                    else collect (j + 2) depth in_class parts start
+                | '[' when not in_class ->
+                    collect (j + 1) depth true parts start
+                | ']' when in_class ->
+                    collect (j + 1) depth false parts start
+                | '{' when not in_class ->
+                    collect (j + 1) (depth + 1) in_class parts start
+                | '}' when not in_class && depth = 0 ->
+                    Ok
+                      ( List.rev
+                          (String.sub s start (j - start) :: parts),
+                        j + 1 )
+                | '}' when not in_class ->
+                    collect (j + 1) (depth - 1) in_class parts start
+                | ',' when not in_class && depth = 0 ->
+                    collect (j + 1) depth in_class
+                      (String.sub s start (j - start) :: parts)
+                      (j + 1)
+                | _ -> collect (j + 1) depth in_class parts start
+            in
+            match collect (i + 1) 0 false [] (i + 1) with
+            | Error () -> Error ()
+            | Ok (parts, after) ->
+                if List.exists (fun p -> p = "") parts then Error ()
+                else
+                  let prefix = String.sub s 0 i in
+                  let suffix = String.sub s after (m - after) in
+                  let rec join acc = function
+                    | [] -> Ok (List.rev acc)
+                    | part :: rest -> (
+                        match expand (prefix ^ part ^ suffix) with
+                        | Error () -> Error ()
+                        | Ok expanded ->
+                            if List.length acc + List.length expanded
+                               > 4096
+                            then Error ()
+                            else join (List.rev_append expanded acc) rest)
+                  in
+                  join [] parts)
+        | _ -> scan (i + 1) in_class
+    in
+    scan 0 false
+  in
+  ignore n;
+  expand pattern
+
+let glob_posix_class name cp =
+  let alpha =
+    (cp >= 0x41 && cp <= 0x5A) || (cp >= 0x61 && cp <= 0x7A)
+  in
+  let digit = cp >= 0x30 && cp <= 0x39 in
+  match name with
+  | "alpha" -> Some alpha
+  | "digit" -> Some digit
+  | "alnum" -> Some (alpha || digit)
+  | "upper" -> Some (cp >= 0x41 && cp <= 0x5A)
+  | "lower" -> Some (cp >= 0x61 && cp <= 0x7A)
+  | "space" ->
+      Some
+        (cp = 0x20 || (cp >= 0x09 && cp <= 0x0D))
+  | "blank" -> Some (cp = 0x20 || cp = 0x09)
+  | "cntrl" -> Some (cp < 0x20 || cp = 0x7F)
+  | "graph" -> Some (cp > 0x20 && cp < 0x7F)
+  | "print" -> Some (cp >= 0x20 && cp < 0x7F)
+  | "punct" ->
+      Some
+        (cp > 0x20 && cp < 0x7F && not alpha && not digit)
+  | "xdigit" ->
+      Some
+        (digit
+        || (cp >= 0x41 && cp <= 0x46)
+        || (cp >= 0x61 && cp <= 0x66))
+  | _ -> None
+
+(* Parse a character class at pattern.[i]='['. Returns
+   (negated, items, next_index) where items are
+   (lo, hi) codepoint ranges plus POSIX class names as
+   negative sentinels encoded in [posix]; None when the
+   class is unclosed (literal '[' upstream). A reversed
+   range is a build error, reported as Error. *)
+let glob_parse_class pattern i =
+  let lp = String.length pattern in
+  let neg = i + 1 < lp && pattern.[i + 1] = '!' in
+  let start = if neg then i + 2 else i + 1 in
+  (* find closing ] (a ] right after [ or [! is literal) *)
+  let rec find_close k first =
+    if k >= lp then None
+    else if pattern.[k] = '\\' && k + 1 < lp then
+      find_close (k + 2) false
+    else if
+      pattern.[k] = '[' && k + 1 < lp && pattern.[k + 1] = ':'
+    then
+      (* skip a [:name:] POSIX class inside the class *)
+      let rec find_end j =
+        if j + 1 >= lp then None
+        else if pattern.[j] = ':' && pattern.[j + 1] = ']' then
+          Some (j + 2)
+        else find_end (j + 1)
+      in
+      (match find_end (k + 2) with
+       | Some after -> find_close after false
+       | None -> find_close (k + 1) false)
+    else if pattern.[k] = ']' && not first then Some k
+    else find_close (k + 1) false
+  in
+  match find_close start true with
+  | None -> Ok None
+  | Some close ->
+      let rec items k acc posix =
+        if k >= close then Ok (List.rev acc, List.rev posix)
+        else if
+          pattern.[k] = '[' && k + 1 < close && pattern.[k + 1] = ':'
+        then
+          (* [:name:] inside the class *)
+          let rec find_end j =
+            if j + 1 >= close then None
+            else if pattern.[j] = ':' && pattern.[j + 1] = ']' then
+              Some j
+            else find_end (j + 1)
+          in
+          (match find_end (k + 2) with
+           | Some e ->
+               let name = String.sub pattern (k + 2) (e - k - 2) in
+               (match glob_posix_class name 0 with
+                | Some _ -> items (e + 2) acc (name :: posix)
+                | None -> Error ())
+           | None ->
+               (* literal '[' then continue *)
+               items (k + 1) ((0x5B, 0x5B) :: acc) posix)
+        else
+          let lo, k' =
+            if pattern.[k] = '\\' && k + 1 < close then
+              match glob_utf8_decode pattern (k + 1) with
+              | Some (cp, len) -> (cp, k + 1 + len)
+              | None -> (Char.code pattern.[k], k + 1)
+            else
+              match glob_utf8_decode pattern k with
+              | Some (cp, len) -> (cp, k + len)
+              | None -> (Char.code pattern.[k], k + 1)
+          in
+          if
+            k' < close && pattern.[k'] = '-'
+            && k' + 1 < close
+          then
+            let hi, k'' =
+              if pattern.[k' + 1] = '\\' && k' + 2 < close then
+                match glob_utf8_decode pattern (k' + 2) with
+                | Some (cp, len) -> (cp, k' + 2 + len)
+                | None -> (Char.code '-', k' + 1)
+              else
+                match glob_utf8_decode pattern (k' + 1) with
+                | Some (cp, len) -> (cp, k' + 1 + len)
+                | None -> (Char.code '-', k' + 1)
+            in
+            if lo > hi then Error ()
+            else items k'' ((lo, hi) :: acc) posix
+          else items k' ((lo, lo) :: acc) posix
+      in
+      (match items start [] [] with
+       | Error () -> Error ()
+       | Ok (ranges, posix) -> Ok (Some (neg, ranges, posix, close + 1)))
+
+let glob_pattern_valid pattern =
+  match glob_expand_alternates pattern with
+  | Error () -> false
+  | Ok expanded ->
+      List.for_all
+        (fun pat ->
+          let lp = String.length pat in
+          let rec go i =
+            if i >= lp then true
+            else
+              match pat.[i] with
+              | '\\' -> i + 1 < lp && go (i + 2)
+              | '[' -> (
+                  match glob_parse_class pat i with
+                  | Error () -> false
+                  | Ok None -> go (i + 1)
+                  | Ok (Some (_, _, _, next)) -> go next)
+              | _ -> go (i + 1)
+          in
+          go 0)
+        expanded
+
+let glob_match_one pattern path =
   let lp = String.length pattern and ls = String.length path in
   let memo = Hashtbl.create 64 in
   let rec go i j =
@@ -817,59 +1062,107 @@ let glob_match pattern path =
         let v =
           if i >= lp then j >= ls
           else if pattern.[i] = '*' then
-            if i + 1 < lp && pattern.[i + 1] = '*' then
-              (* ** crosses separators; **/ also matches zero segments *)
-              let rest = if i + 2 < lp && pattern.[i + 2] = '/' then i + 3 else i + 2 in
-              go rest j
-              || (j < ls && go i (j + 1))
-            else
-              go (i + 1) j
-              || (j < ls && path.[j] <> '/' && go i (j + 1))
-          else if j >= ls then false
-          else if pattern.[i] = '?' then path.[j] <> '/' && go (i + 1) (j + 1)
-          else if pattern.[i] = '[' then
-            (* character class [!...] / [a-z] *)
-            let neg = i + 1 < lp && (pattern.[i + 1] = '!' || pattern.[i + 1] = '^') in
-            let start = if neg then i + 2 else i + 1 in
-            let rec find_close k =
-              if k >= lp then None
-              else if pattern.[k] = ']' && k > start then Some k
-              else find_close (k + 1)
+            let recursive =
+              i + 1 < lp && pattern.[i + 1] = '*'
+              && (i = 0 || pattern.[i - 1] = '/')
+              && (i + 2 >= lp || pattern.[i + 2] = '/')
             in
-            (match find_close start with
-             | None -> pattern.[i] = path.[j] && go (i + 1) (j + 1)
-             | Some close ->
-                 let rec in_class k =
-                   if k >= close then false
-                   else if k + 2 < close && pattern.[k + 1] = '-' then
-                     (path.[j] >= pattern.[k] && path.[j] <= pattern.[k + 2])
-                     || in_class (k + 3)
-                   else pattern.[k] = path.[j] || in_class (k + 1)
+            if recursive then
+              if i + 2 >= lp then true (* trailing **: rest *)
+              else
+                (* **/ : zero components, or consume one
+                   component (through its slash) and retry *)
+                go (i + 3) j
+                ||
+                (let rec next_slash k =
+                   if k >= ls then None
+                   else if path.[k] = '/' then Some k
+                   else next_slash (k + 1)
                  in
-                 let matched = in_class start in
-                 (if neg then not matched else matched)
-                 && path.[j] <> '/' && go (close + 1) (j + 1))
-          else pattern.[i] = path.[j] && go (i + 1) (j + 1)
+                 match next_slash j with
+                 | Some k -> go i (k + 1)
+                 | None -> false)
+            else
+              (* component star (a**b collapses to this) *)
+              let next =
+                if i + 1 < lp && pattern.[i + 1] = '*' then
+                  (* skip the whole star run *)
+                  let rec skip k =
+                    if k < lp && pattern.[k] = '*' then skip (k + 1)
+                    else k
+                  in
+                  skip i
+                else i + 1
+              in
+              go next j
+              || (j < ls && path.[j] <> '/'
+                  && go i (j + 1))
+          else if pattern.[i] = '/' && i + 3 = lp
+                  && pattern.[i + 1] = '*' && pattern.[i + 2] = '*'
+          then
+            (* a/** : everything under a/, and a itself is
+               not matched (the slash is required) *)
+            j < ls && path.[j] = '/'
+          else if j >= ls then false
+          else if pattern.[i] = '?' then
+            path.[j] <> '/'
+            &&
+            (match glob_utf8_decode path j with
+             | Some (_, len) -> go (i + 1) (j + len)
+             | None -> false)
+          else if pattern.[i] = '\\' then
+            i + 1 < lp
+            &&
+            (match
+               ( glob_utf8_decode pattern (i + 1),
+                 glob_utf8_decode path j )
+             with
+             | Some (pcp, plen), Some (scp, slen) ->
+                 pcp = scp && go (i + 1 + plen) (j + slen)
+             | _ -> false)
+          else if pattern.[i] = '[' then
+            (match glob_parse_class pattern i with
+             | Error () -> false
+             | Ok None ->
+                 path.[j] = '[' && go (i + 1) (j + 1)
+             | Ok (Some (neg, ranges, posix, next)) ->
+                 path.[j] <> '/'
+                 &&
+                 (match glob_utf8_decode path j with
+                  | Some (cp, len) ->
+                      let matched =
+                        List.exists
+                          (fun (lo, hi) -> cp >= lo && cp <= hi)
+                          ranges
+                        || List.exists
+                             (fun name ->
+                               glob_posix_class name cp
+                               = Some true)
+                             posix
+                      in
+                      (if neg then not matched else matched)
+                      && go next (j + len)
+                  | None -> false))
+          else
+            match
+              (glob_utf8_decode pattern i, glob_utf8_decode path j)
+            with
+            | Some (pcp, plen), Some (scp, slen) ->
+                pcp = scp && go (i + plen) (j + slen)
+            | _ -> false
         in
         Hashtbl.replace memo (i, j) v;
         v
   in
   go 0 0
 
-let glob_is_valid pattern =
-  (* globset rejects unclosed classes / dangling escape *)
-  let rec go i =
-    if i >= String.length pattern then true
-    else
-      match pattern.[i] with
-      | '\\' -> i + 1 < String.length pattern && go (i + 2)
-      | '[' ->
-          (match String.index_from_opt pattern i ']' with
-           | Some close when close > i + 1 -> go (close + 1)
-           | _ -> false)
-      | _ -> go (i + 1)
-  in
-  go 0
+let glob_match pattern path =
+  match glob_expand_alternates pattern with
+  | Error () -> false
+  | Ok expanded ->
+      List.exists (fun pat -> glob_match_one pat path) expanded
+
+let glob_is_valid pattern = glob_pattern_valid pattern
 
 type policy_context = {
   ctx_cwd : string;

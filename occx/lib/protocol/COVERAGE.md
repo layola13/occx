@@ -4556,6 +4556,114 @@ filesystem entries, generate default entries, host fact
 entries, image loader entries (view_image/local image
 attach), model/list (already wired).
 
+## Differential fix round 9 (T2 protocol, pass 10 acceptance)
+
+Pass 10 probes (binary rebuilt in ~/.cache/occx-build-
+protocol-r9 at baseline 30d23212 + this round's protocol
+fixes + parallel tracks' in-progress fix9 edits; isolated
+CODEX_HOME under ~/.cache/pass10-protocol, mock SSE oracle
+18701 / occx 18702, dummy env key): exec request input 4 = oracle 4 (was 2: initial-input
+consumption landed provider-side in fix9; message ids
+still absent), tools 6 vs 9 (request_user_input absent;
+goals namespace = source shape, drift #344),
+client_metadata = oracle key set + originator (drift
+#343); rollout 10 vs oracle 14 (task_started
+turn_attribution now synthesized, trigger null vs
+oracle exec, model_context_window null vs 258400, new
+#351; token_usage_record model key source-newer, new
+drift #352; missing initial developer/user-context
+items, world_state, thread_settings_applied;
+session_meta base_instructions still null, #350);
+threads row title/preview/thread_source user, model
+null, approval on-request vs oracle never/gpt-mock,
+history.jsonl still written (#345); thread_history
+1 turn / 2 items = oracle; thread/list data [] +
+readStates {} (appserver consumption); model/list 12
+picker / 15 includeHidden vs oracle 8/11 (catalog
+drift), single default; config/read 109 keys, origins
+6 = oracle origins (oracle 106 keys, source-newer);
+generate-ts 805/1054, generate-json-schema 333/498,
+generate-internal-json-schema exits 1 (#348); login
+status Not logged in exit 1 = oracle. Main relink
+after the last protocol edits was blocked by parallel
+cli/tui in-progress syntax/type errors (not protocol);
+the probed binary carries this round's entry/glob/url/
+item-builder fixes, and protocol selfcheck was rebuilt
+and rerun after every edit.
+
+Fixes (protocol lib only):
+- globset matcher exact (auxiliary_types): {a,b}
+  alternates (nested, empty/unclosed = build error),
+  backslash escapes, POSIX classes, codepoint-wise
+  ?/classes, unclosed class literal, ** component rule
+  (a**b is component stars), reversed-range invalid.
+  Deny-read glob semantics now match build_read_deny_
+  glob options (literal_separator, allow_unclosed_
+  class, POSIX backslash escape).
+- item_builders: shlex crate quoting (double-quote
+  fallback for single-quote tokens; previous backslash-
+  single-quote spelling was wrong), CommandAction Read
+  via transcribed PathUri::join (dropped on failure),
+  convert_patch_changes qualify via RegisteredPath::
+  resolve_uri (env:// form, directory-spelling/owner/
+  link-target rejection) with Path component sort,
+  display_paths env:// owner inheritance + local exact
+  shortening + strip_prefix/debug-quote semantics,
+  guardian from_core_with_cwd AbsolutePathBuf join.
+- turn-metadata MCP extractors: WHATWG web_url gate
+  and normalization (C0 trim, tab/LF/CR removal,
+  backslash slash, missing-slash authority, last-@
+  userinfo with empty-username pass, port validation,
+  IPv4 number forms, IPv6 compression, IDNA host via
+  transcribed domain_to_ascii_checked, dot-segment
+  path + percent-encode sets); display() credentials/
+  data scan on the same rules.
+- rollout persistence: legacy Extension keep kind
+  corrected to clock.sleep (ext/items envelope).
+- rollout thread list: paths_match_after_normalization
+  canonicalize + Path-equality fallback (was lexical
+  .. resolution, missed symlink equality).
+- Supply: client_metadata_entry (responses_metadata
+  key set/order), world_state_item_entry (empty-section
+  defaults + BTreeMap key order), recorder
+  turn_attribution synthesis, new
+  codex_request_user_input_tool_spec (message_user
+  namespace spec + description/unavailable builders).
+- Audit flips: utils/string (#53) and json-equality
+  (#54) bodies exact, upstream vectors in selfcheck.
+  Selfcheck 121 checks pass.
+
+Pass 10 verdicts: 354 total (351 + 3 new findings
+#351-#353); consistent 245 (was 235, 10 flips:
+#53/#54/#80/#81/#85/#117/#126/#127/#128/#132),
+version-drift 20 (was 18, new #352 token_usage model
+key + #353 request_user_input namespace, both source-
+newer vs oracle), true-diff 79 (was 88: 10 flips out,
+1 new #351 task_started attribution/context window),
+blocked-live 10. Density drops: #39 40->30, #4/#42/#58
+35->30, #5 25->22, #2 21->14, #142/#225 20->8, #7
+12->8, #206 11->5, #86 10->6, #334 8->6. Remaining
+true cluster: host-probe consumption (#298/#307-311,
+35 each) + retained ptr identity (#156), request
+assembly/tools consumption (#4/#39/#42/#58), rollout
+initial/world/settings live inputs (#7/#350/#351),
+live notifications root wiring (#135/#149-151),
+generate consumption (#12-14/#335/#341/#346/#348),
+thread/list consumption (#8/#138), modelled-byte long
+tail (image pixel codec #241, zstd/IDNA/pydantic/
+chardet detector).
+
+Root supply pending flip (protocol entry ready, root/
+appserver/provider rebuild + wiring decides):
+initial_input_items_entry + section/environment supply,
+client_metadata_entry, world_state_item_entry,
+request_user_input tool spec, recorder_create
+?base_instructions_text (#350), thread_settings_
+applied synthesis, live notification/projection
+entries, thread_list/find filesystem entries, generate
+default entries, host fact entries, image loader
+entries, model/list (already wired).
+
 ## ococ overlap candidates (registered only, no replacement)
 
 Per the staged instruction (differential convergence

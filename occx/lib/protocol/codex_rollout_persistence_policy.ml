@@ -243,12 +243,9 @@ let persisted_item_completed_event ev history_mode metadata =
         match item_type with
         | Some ("FunctionCallOutput" | "Plan") -> true
         | Some "Extension" ->
-            (* ExtensionItem::Sleep only *)
-            J.opt_string item "kind" = Some "sleep"
-            || (match J.find "item" item with
-                | Some inner ->
-                    J.opt_string inner "type" = Some "Sleep"
-                | None -> false)
+            (* ExtensionItem::Sleep only; the flattened
+               envelope kind is clock.sleep (ext/items) *)
+            J.opt_string item "kind" = Some "clock.sleep"
         | Some "ImageView" ->
             Option.is_some (J.opt_string item "environment_id")
         | Some "SubAgentActivity" ->

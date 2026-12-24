@@ -27,30 +27,444 @@ type card_extraction = Card of tool_card | No_card
 
 (* ---------- url crate web_url gate (mcp.rs) ----------
    Url::parse + scheme http/https + host present +
-   username empty + password none. Normalization below
-   covers scheme/host case, default-port removal and
-   the empty-path slash; percent-encoding/IDNA host
-   rewriting of the url crate is modelled (scan list). *)
+   username empty + password none. Fix round 9: the
+   previous gate rejected tab/newline and any userinfo,
+   kept the raw path, and did no host normalization.
+   This is the WHATWG special-scheme parser the url
+   crate runs: leading/trailing C0-or-space trim,
+   tab/LF/CR removal, backslash as slash, missing-slash
+   authority, last-@ userinfo (empty username with no
+   password passes the gate), port validation and
+   default-port removal, IPv4 number forms, IPv6
+   literals, IDNA host conversion (transcribed
+   Codex_idna_bidi_contextj, url-crate options),
+   dot-segment path normalization and the special-
+   scheme percent-encode sets for path/query/fragment.
+   Remaining delta: IDNA table version (registered
+   #20/#70), not URL structure. *)
 
 type parsed_url = {
   pu_scheme : string;
   pu_host : string;
-  pu_rest : string; (* :port/path?query#frag as written *)
+  pu_rest : string; (* :port/path?query#frag, normalized *)
 }
 
-let parse_url raw =
-  match split_once raw "://" with
-  | None -> None
-  | Some (scheme, rest) ->
-      let scheme = String.lowercase_ascii scheme in
-      if scheme <> "http" && scheme <> "https" then None
-      else if contains_char raw ' ' || contains_char raw '\t'
-              || contains_char raw '\n' then None
+let url_is_c0_or_space c = Char.code c <= 0x20
+
+let url_percent_encode buf encode_set s =
+  String.iter
+    (fun c ->
+      let code = Char.code c in
+      if code < 0x20 || code > 0x7E || String.contains encode_set c
+      then Buffer.add_string buf (Printf.sprintf "%%%02X" code)
+      else Buffer.add_char buf c)
+    s
+
+let url_percent_decode s =
+  let n = String.length s in
+  let buf = Buffer.create n in
+  let hex c =
+    if c >= '0' && c <= '9' then Char.code c - 48
+    else if c >= 'a' && c <= 'f' then Char.code c - 87
+    else if c >= 'A' && c <= 'F' then Char.code c - 55
+    else -1
+  in
+  let rec go i =
+    if i < n then
+      if
+        s.[i] = '%' && i + 2 < n && hex s.[i + 1] >= 0
+        && hex s.[i + 2] >= 0
+      then (
+        Buffer.add_char buf
+          (Char.chr ((hex s.[i + 1] * 16) + hex s.[i + 2]));
+        go (i + 3))
+      else (
+        Buffer.add_char buf s.[i];
+        go (i + 1))
+  in
+  go 0;
+  Buffer.contents buf
+
+(* WHATWG IPv4 parser: 1-4 dot parts, decimal / 0x hex /
+   leading-0 octal, last part spans the remaining bytes. *)
+let url_parse_ipv4 host =
+  let parts = String.split_on_char '.' host in
+  let parts =
+    match List.rev parts with
+    | "" :: rest when List.length parts > 1 -> List.rev rest
+    | _ -> parts
+  in
+  if parts = [] || List.length parts > 4 then None
+  else
+    let parse_part part =
+      if part = "" then None
       else
+        let radix, digits =
+          if
+            String.length part >= 2
+            && part.[0] = '0'
+            && (part.[1] = 'x' || part.[1] = 'X')
+          then (16, String.sub part 2 (String.length part - 2))
+          else if String.length part >= 2 && part.[0] = '0' then
+            (8, String.sub part 1 (String.length part - 1))
+          else (10, part)
+        in
+        if digits = "" then Some 0L
+        else
+          let value = ref 0L and ok = ref true in
+          String.iter
+            (fun c ->
+              let d =
+                if c >= '0' && c <= '9' then Char.code c - 48
+                else if c >= 'a' && c <= 'f' then Char.code c - 87
+                else if c >= 'A' && c <= 'F' then Char.code c - 55
+                else -1
+              in
+              if d < 0 || d >= radix then ok := false
+              else
+                value :=
+                  Int64.add
+                    (Int64.mul !value (Int64.of_int radix))
+                    (Int64.of_int d);
+              if !value > 0xFFFFFFFFL then ok := false)
+            digits;
+          if !ok then Some !value else None
+    in
+    let rec collect acc = function
+      | [] -> Some (List.rev acc)
+      | part :: rest -> (
+          match parse_part part with
+          | Some v -> collect (v :: acc) rest
+          | None -> None)
+    in
+    match collect [] parts with
+    | None -> None
+    | Some numbers ->
+        let count = List.length numbers in
+        let last = List.nth numbers (count - 1) in
+        let limit =
+          Int64.shift_left 1L (8 * (5 - count))
+        in
+        if last >= limit then None
+        else if
+          List.exists
+            (fun v -> v > 255L)
+            (List.filteri (fun i _ -> i < count - 1) numbers)
+        then None
+        else
+          let addr =
+            List.fold_left
+              (fun acc (i, v) ->
+                if i < count - 1 then
+                  Int64.add acc
+                    (Int64.shift_left v (8 * (3 - i)))
+                else Int64.add acc v)
+              0L
+              (List.mapi (fun i v -> (i, v)) numbers)
+          in
+          Some
+            (Printf.sprintf "%Ld.%Ld.%Ld.%Ld"
+               (Int64.shift_right_logical addr 24)
+               (Int64.logand (Int64.shift_right_logical addr 16) 255L)
+               (Int64.logand (Int64.shift_right_logical addr 8) 255L)
+               (Int64.logand addr 255L))
+
+let url_ends_in_number host =
+  let parts = String.split_on_char '.' host in
+  let last =
+    match List.rev parts with
+    | "" :: prev :: _ -> prev
+    | last :: _ -> last
+    | [] -> ""
+  in
+  last <> ""
+  && (String.for_all
+        (fun c -> c >= '0' && c <= '9')
+        last
+      || url_parse_ipv4 last <> None
+         && String.length last >= 2
+         && last.[0] = '0')
+
+(* IPv6 literal: validate and render in the url crate's
+   compressed form (longest zero run of >= 2, lowercase). *)
+let url_parse_ipv6 inner =
+  let parse_groups s =
+    if s = "" then Some []
+    else
+      let parts = String.split_on_char ':' s in
+      let rec go acc = function
+        | [] -> Some (List.rev acc)
+        | [ last ] when String.contains last '.' -> (
+            match url_parse_ipv4 last with
+            | Some dotted -> (
+                match
+                  List.map int_of_string_opt
+                    (String.split_on_char '.' dotted)
+                with
+                | [ Some a; Some b; Some c; Some d ] ->
+                    Some
+                      (List.rev acc
+                      @ [ (a lsl 8) lor b; (c lsl 8) lor d ])
+                | _ -> None)
+            | None -> None)
+        | part :: rest ->
+            if
+              part = "" || String.length part > 4
+              || not
+                   (String.for_all
+                      (fun c ->
+                        (c >= '0' && c <= '9')
+                        || (c >= 'a' && c <= 'f')
+                        || (c >= 'A' && c <= 'F'))
+                      part)
+            then None
+            else
+              go (int_of_string ("0x" ^ part) :: acc) rest
+      in
+      go [] parts
+  in
+  let double =
+    let rec find i =
+      if i + 1 >= String.length inner then None
+      else if inner.[i] = ':' && inner.[i + 1] = ':' then Some i
+      else find (i + 1)
+    in
+    find 0
+  in
+  let groups =
+    match double with
+    | None -> (
+        match parse_groups inner with
+        | Some gs when List.length gs = 8 -> Some gs
+        | _ -> None)
+    | Some i -> (
+        let left = String.sub inner 0 i in
+        let right =
+          String.sub inner (i + 2) (String.length inner - i - 2)
+        in
+        if String.contains right ':' && starts_with right ":"
+        then None
+        else
+          match (parse_groups left, parse_groups right) with
+          | Some l, Some r
+            when List.length l + List.length r < 8 ->
+              Some
+                (l
+                @ List.init
+                    (8 - List.length l - List.length r)
+                    (fun _ -> 0)
+                @ r)
+          | _ -> None)
+  in
+  match groups with
+  | None -> None
+  | Some gs ->
+      if List.exists (fun g -> g > 0xFFFF) gs then None
+      else
+        let arr = Array.of_list gs in
+        (* longest run of zeros, length >= 2, first wins *)
+        let best_start = ref (-1) and best_len = ref 0 in
+        let i = ref 0 in
+        while !i < 8 do
+          if arr.(!i) = 0 then (
+            let start = !i in
+            while !i < 8 && arr.(!i) = 0 do
+              incr i
+            done;
+            if !i - start > !best_len then (
+              best_len := !i - start;
+              best_start := start))
+          else incr i
+        done;
+        if !best_len < 2 then best_start := -1;
+        let buf = Buffer.create 32 in
+        Buffer.add_char buf '[';
+        let i = ref 0 in
+        while !i < 8 do
+          if !i = !best_start then (
+            if !i = 0 then Buffer.add_string buf "::"
+            else Buffer.add_char buf ':';
+            i := !i + !best_len;
+            if !i >= 8 && !best_start > 0 then
+              Buffer.add_char buf ':')
+          else (
+            if !i > 0 && Buffer.contents buf <> "["
+               && not
+                    (String.length (Buffer.contents buf) >= 2
+                    && String.sub
+                         (Buffer.contents buf)
+                         (String.length (Buffer.contents buf) - 1)
+                         1
+                       = ":")
+            then Buffer.add_char buf ':';
+            Buffer.add_string buf (Printf.sprintf "%x" arr.(!i));
+            incr i)
+        done;
+        if gs = [ 0; 0; 0; 0; 0; 0; 0; 0 ] then Some "[::]"
+        else Buffer.contents buf ^ "]" |> Option.some
+
+let url_normalize_host raw_host =
+  if raw_host = "" then None
+  else if raw_host.[0] = '[' then
+    if
+      String.length raw_host >= 2
+      && raw_host.[String.length raw_host - 1] = ']'
+    then
+      url_parse_ipv6
+        (String.sub raw_host 1 (String.length raw_host - 2))
+    else None
+  else
+    let decoded = url_percent_decode raw_host in
+    (* forbidden domain codepoints (WHATWG) *)
+    let forbidden =
+      String.exists
+        (fun c ->
+          Char.code c <= 0x20 || Char.code c = 0x7F
+          || String.contains "#%/:?@[\\]^|" c)
+        decoded
+    in
+    if forbidden then None
+    else if url_ends_in_number decoded then
+      url_parse_ipv4 decoded
+    else
+      match
+        Codex_idna_bidi_contextj.domain_to_ascii_checked
+          Codex_idna_mapping_table.uts46_options_url decoded
+      with
+      | Ok ascii -> Some ascii
+      | Error _ -> None
+
+let url_normalize_path raw_path =
+  (* split query/fragment first *)
+  let path, query, fragment =
+    let split_at chars s =
+      let rec go i =
+        if i >= String.length s then (s, None)
+        else if String.contains chars s.[i] then
+          ( String.sub s 0 i,
+            Some
+              ( s.[i],
+                String.sub s (i + 1) (String.length s - i - 1) ) )
+        else go (i + 1)
+      in
+      go 0
+    in
+    let before_frag, frag = split_at "#" raw_path in
+    let path, query = split_at "?" before_frag in
+    ( path,
+      (match query with
+       | Some (_, q) -> Some q
+       | None -> None),
+      match frag with Some (_, f) -> Some f | None -> None )
+  in
+  let segments =
+    String.split_on_char '/' path
+    |> List.map (fun seg ->
+           String.map (fun c -> if c = '\\' then '/' else c) seg)
+    |> List.concat_map (String.split_on_char '/')
+  in
+  let is_dot seg =
+    let lower = String.lowercase_ascii seg in
+    seg = "." || lower = "%2e"
+  in
+  let is_double_dot seg =
+    let lower = String.lowercase_ascii seg in
+    seg = ".." || lower = "%2e." || lower = ".%2e"
+    || lower = "%2e%2e"
+  in
+  let rec process acc trailing = function
+    | [] -> (List.rev acc, trailing)
+    | seg :: rest ->
+        if is_double_dot seg then
+          process
+            (match acc with _ :: tl -> tl | [] -> [])
+            true rest
+        else if is_dot seg then process acc true rest
+        else process (seg :: acc) false rest
+  in
+  (* first segment is empty (path starts with /) or the
+     whole path when the authority ran to the end *)
+  let segments =
+    match segments with "" :: rest -> rest | segs -> segs
+  in
+  let kept, trailing = process [] false segments in
+  let buf = Buffer.create 64 in
+  List.iter
+    (fun seg ->
+      Buffer.add_char buf '/';
+      url_percent_encode buf "\"<>`^{}" seg)
+    kept;
+  if kept = [] || trailing then Buffer.add_char buf '/';
+  (match query with
+   | Some q ->
+       Buffer.add_char buf '?';
+       url_percent_encode buf "\"<>`#" q
+   | None -> ());
+  (match fragment with
+   | Some f ->
+       Buffer.add_char buf '#';
+       url_percent_encode buf "\"<>`" f
+   | None -> ());
+  Buffer.contents buf
+
+let parse_url raw =
+  (* C0-or-space trim, then tab/LF/CR removal *)
+  let trimmed =
+    let n = String.length raw in
+    let start = ref 0 and stop = ref n in
+    while !start < n && url_is_c0_or_space raw.[!start] do
+      incr start
+    done;
+    while !stop > !start && url_is_c0_or_space raw.[!stop - 1] do
+      decr stop
+    done;
+    String.sub raw !start (!stop - !start)
+  in
+  let cleaned =
+    let buf = Buffer.create (String.length trimmed) in
+    String.iter
+      (fun c ->
+        if c <> '\t' && c <> '\n' && c <> '\r' then
+          Buffer.add_char buf c)
+      trimmed;
+    Buffer.contents buf
+  in
+  match split_once cleaned ":" with
+  | None -> None
+  | Some (scheme_raw, rest) ->
+      let scheme = String.lowercase_ascii scheme_raw in
+      let scheme_valid =
+        scheme <> ""
+        && scheme.[0] >= 'a' && scheme.[0] <= 'z'
+        && String.for_all
+             (fun c ->
+               (c >= 'a' && c <= 'z')
+               || (c >= '0' && c <= '9')
+               || c = '+' || c = '-' || c = '.')
+             scheme
+      in
+      if
+        not scheme_valid || (scheme <> "http" && scheme <> "https")
+      then None
+      else
+        (* special scheme: skip any run of / and \ *)
+        let rest =
+          let i = ref 0 in
+          while
+            !i < String.length rest
+            && (rest.[!i] = '/' || rest.[!i] = '\\')
+          do
+            incr i
+          done;
+          String.sub rest !i (String.length rest - !i)
+        in
         let authority_end =
           let rec go i =
             if i >= String.length rest then i
-            else match rest.[i] with '/' | '?' | '#' -> i | _ -> go (i + 1)
+            else
+              match rest.[i] with
+              | '/' | '\\' | '?' | '#' -> i
+              | _ -> go (i + 1)
           in
           go 0
         in
@@ -59,34 +473,70 @@ let parse_url raw =
           String.sub rest authority_end
             (String.length rest - authority_end)
         in
-        if contains_char authority '@' then None (* userinfo *)
+        (* userinfo ends at the last @ *)
+        let userinfo, host_port =
+          match String.rindex_opt authority '@' with
+          | None -> (None, authority)
+          | Some i ->
+              ( Some (String.sub authority 0 i),
+                String.sub authority (i + 1)
+                  (String.length authority - i - 1) )
+        in
+        let credentials_ok =
+          match userinfo with
+          | None -> true
+          | Some info -> (
+              (* username empty and password absent *)
+              match split_once info ":" with
+              | None -> info = ""
+              | Some _ -> false)
+        in
+        if not credentials_ok then None
         else
-          let host, port =
-            if starts_with authority "[" then
-              match find_sub authority "]" with
+          let host_raw, port_raw =
+            if starts_with host_port "[" then
+              match find_sub host_port "]" with
               | Some i ->
-                  ( String.sub authority 0 (i + 1),
-                    String.sub authority (i + 1)
-                      (String.length authority - i - 1) )
-              | None -> (authority, "")
+                  ( String.sub host_port 0 (i + 1),
+                    String.sub host_port (i + 1)
+                      (String.length host_port - i - 1) )
+              | None -> (host_port, "")
             else
-              match split_once authority ":" with
+              match split_once host_port ":" with
               | Some (h, p) -> (h, ":" ^ p)
-              | None -> (authority, "")
+              | None -> (host_port, "")
           in
-          if host = "" then None
-          else
-            let port =
-              if (scheme = "http" && port = ":80")
-                 || (scheme = "https" && port = ":443")
-              then ""
-              else port
-            in
-            let tail = if tail = "" then "/" else tail in
-            Some
-              { pu_scheme = scheme;
-                pu_host = String.lowercase_ascii host;
-                pu_rest = port ^ tail }
+          let port =
+            if port_raw = "" then Some ""
+            else if port_raw = ":" then Some ""
+            else
+              let digits =
+                String.sub port_raw 1 (String.length port_raw - 1)
+              in
+              if
+                digits = ""
+                || not
+                     (String.for_all
+                        (fun c -> c >= '0' && c <= '9')
+                        digits)
+              then None
+              else
+                match int_of_string_opt digits with
+                | Some value when value <= 65535 ->
+                    if
+                      (scheme = "http" && value = 80)
+                      || (scheme = "https" && value = 443)
+                    then Some ""
+                    else Some (":" ^ string_of_int value)
+                | _ -> None
+          in
+          (match (url_normalize_host host_raw, port) with
+           | Some host, Some port ->
+               Some
+                 { pu_scheme = scheme;
+                   pu_host = host;
+                   pu_rest = port ^ url_normalize_path tail }
+           | _ -> None)
 
 let web_url raw =
   match parse_url raw with
@@ -99,22 +549,95 @@ let web_url_value j =
   | None -> None
 
 (* Any parseable URL with data scheme or userinfo makes
-   display() decline. Non-http schemes parse upstream;
-   approximated by scheme scan. *)
+   display() decline (mcp.rs display): Url::parse succeeds
+   and (scheme == data || username non-empty || password
+   present). Fix round 9: scheme/authority scanning now
+   follows the same trim/tab-removal and last-@ rules;
+   opaque-path schemes (mailto:, data:) carry no
+   userinfo. *)
 let url_has_credentials_or_data raw =
-  match split_once raw ":" with
+  let trimmed =
+    let buf = Buffer.create (String.length raw) in
+    String.iter
+      (fun c ->
+        if c <> '\t' && c <> '\n' && c <> '\r' then
+          Buffer.add_char buf c)
+      raw;
+    Buffer.contents buf
+  in
+  let trimmed =
+    let n = String.length trimmed in
+    let start = ref 0 and stop = ref n in
+    while !start < n && url_is_c0_or_space trimmed.[!start] do
+      incr start
+    done;
+    while !stop > !start && url_is_c0_or_space trimmed.[!stop - 1] do
+      decr stop
+    done;
+    String.sub trimmed !start (!stop - !start)
+  in
+  match split_once trimmed ":" with
   | None -> false
-  | Some (scheme, rest) ->
-      let scheme = String.lowercase_ascii scheme in
-      if scheme = "data" then true
+  | Some (scheme_raw, rest) ->
+      let scheme = String.lowercase_ascii scheme_raw in
+      let scheme_valid =
+        scheme <> ""
+        && scheme.[0] >= 'a' && scheme.[0] <= 'z'
+        && String.for_all
+             (fun c ->
+               (c >= 'a' && c <= 'z')
+               || (c >= '0' && c <= '9')
+               || c = '+' || c = '-' || c = '.')
+             scheme
+      in
+      if not scheme_valid then false
+      else if scheme = "data" then true
+      else if
+        List.mem scheme [ "http"; "https"; "ws"; "wss"; "ftp"; "file" ]
+      then
+        (* special schemes always have an authority *)
+        let rest =
+          let i = ref 0 in
+          while
+            !i < String.length rest
+            && (rest.[!i] = '/' || rest.[!i] = '\\')
+          do
+            incr i
+          done;
+          String.sub rest !i (String.length rest - !i)
+        in
+        let authority =
+          let rec go i =
+            if i >= String.length rest then rest
+            else
+              match rest.[i] with
+              | '/' | '\\' | '?' | '#' -> String.sub rest 0 i
+              | _ -> go (i + 1)
+          in
+          go 0
+        in
+        (match String.rindex_opt authority '@' with
+         | None -> false
+         | Some i ->
+             let info = String.sub authority 0 i in
+             info <> "" || String.contains info ':')
       else if starts_with rest "//" then
         let rest = String.sub rest 2 (String.length rest - 2) in
         let authority =
-          match find_sub rest "/" with
-          | Some i -> String.sub rest 0 i
-          | None -> rest
+          let rec go i =
+            if i >= String.length rest then rest
+            else
+              match rest.[i] with
+              | '/' | '?' | '#' -> String.sub rest 0 i
+              | _ -> go (i + 1)
+          in
+          go 0
         in
-        contains_char authority '@'
+        (match String.rindex_opt authority '@' with
+         | None -> false
+         | Some i ->
+             let info = String.sub authority 0 i in
+             info <> "" || String.contains info ':')
       else false
 
 (* ---------- strict-ish serde decoders ----------

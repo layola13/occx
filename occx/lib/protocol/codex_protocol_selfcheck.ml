@@ -1185,6 +1185,171 @@ let () =
      in
      kind = "host_skills.instructions"
      && provenance = Models.Provenance_skills);
+  (* fix round 9: globset matcher (alternates, escapes,
+     POSIX classes, unclosed class, ** component rule) *)
+  check "globset alternates escapes classes"
+    (Extra.glob_match "/repo/{src,lib}/**/*.ml" "/repo/lib/a/b.ml"
+     && Extra.glob_match "/repo/{src,lib}/**/*.ml" "/repo/src/x.ml"
+     && not (Extra.glob_match "/repo/{src,lib}/**/*.ml" "/repo/doc/x.ml")
+     && Extra.glob_match "/repo/\\*.env" "/repo/*.env"
+     && not (Extra.glob_match "/repo/\\*.env" "/repo/a.env")
+     && Extra.glob_match "/repo/[[:alpha:]][!0-9].txt" "/repo/ax.txt"
+     && not (Extra.glob_match "/repo/[[:alpha:]][!0-9].txt" "/repo/a1.txt")
+     && Extra.glob_match "/repo/[" "/repo/["
+     && Extra.glob_match "/repo/**/secret?.txt" "/repo/secret1.txt"
+     && Extra.glob_match "/repo/**/secret?.txt" "/repo/a/b/secret1.txt"
+     && not (Extra.glob_match "/repo/*/secret?.txt" "/repo/a/b/secret1.txt")
+     && not (Extra.glob_match "/repo/a**b" "/repo/a/x/b")
+     && Extra.glob_match "/repo/a**b" "/repo/axb"
+     && Extra.glob_is_valid "/repo/{a,b}/["
+     && not (Extra.glob_is_valid "/repo/{a,}/x")
+     && not (Extra.glob_is_valid "/repo/{a/b")
+     && not (Extra.glob_is_valid "/repo/[z-a]")
+     && not (Extra.glob_is_valid "/repo/\\"));
+  (* fix round 9: shlex double-quote fallback, PathUri
+     qualification, env:// display paths *)
+  check "shlex quote + path qualification + display"
+    (let module B = Codex_protocol.Codex_app_server_item_builders in
+     B.shlex_join [ "echo"; "quote'case"; "two words"; ""; "a@b" ]
+     = "echo \"quote'case\" 'two words' '' a@b"
+     && B.shlex_join [ "echo"; "a'\"$`\\b" ]
+        = "echo \"a'\\\"\\$\\`\\\\b\""
+     && B.path_uri_join "file:///repo/work" "src/../lib/x.ml"
+        = Some "/repo/work/lib/x.ml"
+     && B.path_uri_join "/repo/work" "/abs/x.ml" = Some "/abs/x.ml"
+     && B.path_uri_join "env://local/repo" "x.ml" = None
+     &&
+     let environment_cwd =
+       J.obj
+         [ ("environment_id", J.some (J.String "local"));
+           ("path", J.some (J.String "file:///repo/work")) ]
+     in
+     B.qualify_path (Some environment_cwd) "src/x.ml"
+     = Some "env://local/repo/work/src/x.ml"
+     && B.qualify_path (Some environment_cwd) "src/"
+        = None (* directory spelling *)
+     &&
+     let change =
+       J.obj
+         [ ("path", J.some (J.String "src/x.ml"));
+           ( "pathUri",
+             J.some (J.String "env://local/repo/work/src/x.ml") );
+           ( "kind",
+             J.some
+               (J.obj
+                  [ ("type", J.some (J.String "update"));
+                    ("movePath", J.some (J.String "src/y.ml"));
+                    ( "movePathUri",
+                      J.some
+                        (J.String "env://remote-1/repo/work/src/y.ml") )
+                  ]) );
+           ("diff", J.some (J.String "diff")) ]
+     in
+     B.file_update_change_display_label change (Some "/repo/work")
+     = "src/x.ml \xe2\x86\x92 env://remote-1/repo/work/src/y.ml");
+  (* fix round 9: WHATWG web_url gate + normalization *)
+  check "web url normalization + credentials gate"
+    (let module M = Codex_protocol.Codex_turn_metadata_extractors_mcp in
+     M.web_url "HTTPS://Example.COM:443/a/../b?x=1#frag"
+     = Some "https://example.com/b?x=1#frag"
+     && M.web_url "http://@example.com" = Some "http://example.com/"
+     && M.web_url "http://user@example.com" = None
+     && M.web_url "http://:pass@example.com" = None
+     && M.web_url "http://example.com:99999/" = None
+     && M.web_url "http://0x7f.1/a" = Some "http://127.0.0.1/a"
+     && M.web_url "http://[0:0:0:0:0:0:0:1]/"
+        = Some "http://[::1]/"
+     && M.web_url "https:\\\\example.com\\a\\b"
+        = Some "https://example.com/a/b"
+     && M.web_url " https://example.com/a\tb "
+        = Some "https://example.com/ab"
+     && M.web_url "https://m\xc3\xbcnchen.example/"
+        = Some "https://xn--mnchen-3ya.example/"
+     && M.url_has_credentials_or_data "data:text/plain,hi"
+     && M.url_has_credentials_or_data "https://user@example.com/"
+     && not (M.url_has_credentials_or_data "https://@example.com/")
+     && not (M.url_has_credentials_or_data "mailto:a@example.com"));
+  (* fix round 9: client_metadata + world_state supply *)
+  check "client metadata + world state entry"
+    (Entry.client_metadata_entry ~installation_id:"inst"
+       ~originator:"codex_cli_rs" ~session_id:"sess"
+       ~thread_id:"thread" ~window_id:"win"
+       ~turn_id:(Some "turn") ~subagent_header:None
+       ~parent_thread_id:None ~parent_turn_id:None
+       ~root_turn_id:(Some "turn") ~turn_metadata_json:None
+     = [ ("x-codex-installation-id", "inst");
+         ("originator", "codex_cli_rs");
+         ("session_id", "sess");
+         ("thread_id", "thread");
+         ("x-codex-window-id", "win");
+         ("turn_id", "turn");
+         ("root_turn_id", "turn") ]
+     &&
+     let world =
+       Entry.world_state_item_entry ~full:true
+         [ ("model", J.String "gpt-mock") ]
+     in
+     world.Proto.full
+     && List.mem_assoc "apps_instructions" world.Proto.state
+     && List.mem_assoc "model" world.Proto.state
+     && List.map fst world.Proto.state
+        = List.sort String.compare (List.map fst world.Proto.state));
+  (* fix round 9 audit flips: utils/string + json-equality
+     bodies are exact transcriptions; upstream test
+     vectors pin them *)
+  check "string utils + json equality vectors"
+    (let module U = Codex_protocol.Codex_output_truncation_utils in
+     U.find_uuids
+       "x 00112233-4455-6677-8899-aabbccddeeff-k y \
+        12345678-90ab-cdef-0123-456789abcdef"
+     = [ "00112233-4455-6677-8899-aabbccddeeff";
+         "12345678-90ab-cdef-0123-456789abcdef" ]
+     && U.sanitize_metric_tag_value "///" = "unspecified"
+     && U.sanitize_metric_tag_value "bad value!" = "bad_value"
+     && U.normalize_markdown_hash_location_suffix "#L10C5-L12"
+        = Some ":10:5-12"
+     && U.json_equivalent "{\"a\":1,\"b\":[1.0,2e0]}"
+          "{ \"b\" : [ 1 , 2.00 ] , \"a\" : 1.000 }"
+     && not (U.json_equivalent "-0" "0")
+     && not
+          (U.json_equivalent "{\"a\":1,\"a\":2}" "{\"a\":2,\"a\":1}")
+     && U.json_equivalent "{\"a\":1,\"a\":2}" "{\"a\":1,\"a\":2}");
+  check "extension sleep legacy keep kind"
+    (let module Policy =
+       Codex_protocol.Codex_rollout_persistence_policy
+     in
+     let ev kind =
+       J.obj
+         [ ("type", J.some (J.String "item_completed"));
+           ( "item",
+             J.some
+               (J.obj
+                  [ ("type", J.some (J.String "Extension"));
+                    ("kind", J.some (J.String kind));
+                    ("id", J.some (J.String "sleep-1"));
+                    ("durationMs", J.some (J.int64 1000L)) ]) ) ]
+     in
+     Policy.persisted_event_msg (ev "clock.sleep") Policy.Legacy None
+     <> None
+     && Policy.persisted_event_msg (ev "web.search") Policy.Legacy None
+        = None);
+  check "request user input tool spec entry"
+    (let module Spec =
+       Codex_protocol.Codex_request_user_input_tool_spec
+     in
+     let spec =
+       Spec.request_user_input_tool_spec_entry
+         ~description:
+           (Spec.request_user_input_tool_description_entry [ "Plan" ])
+     in
+     let text = J.to_string spec in
+     contains text "\"name\":\"message_user\""
+     && contains text "\"name\":\"request_user_input\""
+     && contains text "only available in Plan mode"
+     && contains text "\"additionalProperties\":false"
+     && Spec.request_user_input_unavailable_message_entry
+          ~mode_name:"Default" ~available_mode_names:[ "Plan" ]
+        = Some "request_user_input is unavailable in Default mode");
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

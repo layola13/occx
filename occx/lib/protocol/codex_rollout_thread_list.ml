@@ -439,28 +439,35 @@ let provider_matcher_matches matcher session_provider =
   | Some provider -> List.mem provider matcher.pm_filters
   | None -> matcher.pm_matches_default_provider
 
-(* paths_match_after_normalization (utils/path): lexical
-   normalization equality, modelled POSIX. *)
-let normalize_path p =
+(* paths_match_after_normalization (utils/path-utils):
+   identical spellings match; otherwise both paths are
+   canonicalized (symlinks resolved) and compared, and
+   if either cannot be canonicalized the fallback is
+   Path equality (component-wise: repeated separators
+   and interior . dropped, .. kept). Fix round 9: the
+   previous lexical normalization resolved .. without
+   the filesystem and missed symlink equality. *)
+let path_components_for_equality p =
   let absolute = String.length p > 0 && p.[0] = '/' in
   let parts = String.split_on_char '/' p in
-  let rec go acc = function
+  let rec go first acc = function
     | [] -> List.rev acc
-    | "" :: rest | "." :: rest -> go acc rest
-    | ".." :: rest -> (
-        match acc with
-        | [] -> if absolute then go [] rest else go [ ".." ] rest
-        | ".." :: _ -> go (".." :: acc) rest
-        | _ :: tl -> go tl rest)
-    | part :: rest -> go (part :: acc) rest
+    | "" :: rest -> go first acc rest
+    | "." :: rest ->
+        if first && not absolute then go false ("." :: acc) rest
+        else go false acc rest
+    | part :: rest -> go false (part :: acc) rest
   in
-  let joined = String.concat "/" (go [] parts) in
-  if absolute then "/" ^ joined
-  else if joined = "" then "."
-  else joined
+  (absolute, go true [] parts)
 
 let paths_match_after_normalization a b =
-  normalize_path a = normalize_path b
+  if a = b then true
+  else
+    match (Unix.realpath a, Unix.realpath b) with
+    | exception Unix.Unix_error _ ->
+        path_components_for_equality a
+        = path_components_for_equality b
+    | left, right -> left = right
 
 (* matches_cwd_filters: exact-match shortcut only when
    more than one filter (saves resolving earlier roots). *)

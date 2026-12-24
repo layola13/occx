@@ -102,6 +102,7 @@
   codex_thread_history_projection
   codex_precomputed_stable_archive
   codex_precomputed_experimental_archive
+  codex_request_user_input_tool_spec
   codex_binary_protocol_entry
   codex_differential_verdict_registry))
 
