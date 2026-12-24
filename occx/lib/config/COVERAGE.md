@@ -3806,3 +3806,62 @@ syntax error in appserver schema driver; library flips expected
 on rebuild (root already routes config through loader
 decode/validate). Verdict counts: 214 consistent / 13 drift /
 13 true / 31 blocked = 271 (was 212/12/13/31 = 268).
+
+## Fix round 7 / eighth-pass acceptance (2026-12-24, HEAD 02c9c30f)
+
+Binary re-probes of the 13 true-diff: unchanged, all root/cli/
+appserver consumption of ready library supply (cfg-13 mcp add
+drops --env, rejects --url; cfg-263 stdio login hint, lowercase
+unpadded Auth, env unmasked, get missing helper/remove lines;
+cfg-26 forced_login_method not applied in login status; cfg-63
+marketplace add/remove stub; cfg-146/147 CODEX_HOME bare message
+on features list, ignored rc0 on mcp/plugin list; cfg-181 doctor
+short; cfg-259 config/read defaults materialized vs oracle null,
+109 vs 106 keys; cfg-266 includeLayers layers=[] vs oracle
+user+system; cfg-10/14 provider/crate-golden surfaces, cfg-15/165
+registered hybrid deviation).
+
+Fresh semantic scan (89 cases: unknown nested keys, numeric
+bounds, mcp/provider/approval combinations, features list
+stderr+rc vs oracle) found 30 diffs, fixed in
+codex_config_toml_types.ml decode (cfg-272):
+
+- MCP TryFrom<RawMcpServerConfig>: command+url / neither
+  ("url is not supported for stdio" / "invalid transport"),
+  cross-transport field rejection both arms in source order,
+  startup/tool timeout Duration conversion (negative / too big
+  or NaN; tool path keeps field, startup reports server path),
+  env_vars source local/remote (stdio arm), http_headers_helper
+  empty and non-local environment_id, oauth client_secret
+  empty / requires client_id, tool_input_schema_max_bytes
+  NonZeroUsize.
+- validate_model_providers: reserved built-in IDs
+  (openai/ollama/lmstudio; bedrock/gcp overridable, openai only
+  model_catalog_url per source), provider name non-empty
+  (bedrock/gcp/openai exempt per source), aws only on bedrock,
+  bedrock override field restriction, gcp credential_file
+  absolute, auth.command non-empty and auth conflicts
+  (env_key/experimental_bearer_token/requires_openai_auth).
+  Errors report the model_providers path.
+- AgentsToml flatten roles: unknown [agents] keys are role
+  names (scalar value or bad description/config_file/
+  nickname_candidates = AgentRoleToml error truncated to the
+  agents path; [agents.roles.x] is a role named "roles" and is
+  not deep-validated -- occx previously over-validated it);
+  max_threads alias checked as usize.
+- GranularApprovalConfig: sandbox_approval/rules/
+  mcp_elicitations required (missing-field in struct order at
+  approval_policy), skill_approval/request_permissions default
+  false, field type errors at approval_policy.<field>.
+
+Source-newer exemptions the oracle rejects registered cfg-273
+version-drift (openai empty/catalog-only override, gcp name
+exemption). After fix: 89/89 scan cases byte-same stderr+rc;
+self-check 231 checks, 0 failures (+1 fix-round check).
+Verdict counts: 215 consistent / 14 drift / 13 true / 31
+blocked = 273 (was 214/13/13/31 = 271). Remaining true-diff is
+entirely root/cli/appserver wiring or registered deviation;
+library supply ready: add_mcp_server_full/url + login-hint
+decision, mcp text renderer, stored_auth_visible +
+forced_login_method_violation, marketplace_edit upsert/remove,
+render_codex_home_error, config_read_layers/origins.

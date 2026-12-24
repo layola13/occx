@@ -125,7 +125,25 @@
    Binary rebuild blocked this round by another track's
    mid-edit syntax error (appserver schema driver); flips
    expected on rebuild since root routes through loader
-   decode/validate.  Counts now: 214 / 13 / 13 / 31 = 271. *)
+   decode/validate.  Counts now: 214 / 13 / 13 / 31 = 271.
+   Fix round 7 / eighth-pass acceptance (2026-12-24, HEAD
+   02c9c30f): binary re-probes of all 13 true-diff unchanged
+   (cfg-10/14/15/165 not binary-probeable or registered hybrid;
+   cfg-13 mcp add still drops --env and rejects --url, cfg-263
+   stdio login hint + lowercase unpadded Auth + unmasked env,
+   cfg-26 forced_login_method still not applied, cfg-63
+   marketplace add/remove still stub, cfg-146/147 CODEX_HOME
+   bare on features and ignored on mcp/plugin list, cfg-181
+   doctor short, cfg-259 defaults materialized vs null,
+   cfg-266 includeLayers layers=[]; all root/cli/appserver
+   consumption of ready library supply).  Fresh 89-case
+   semantic scan (unknown nested keys, numeric bounds, mcp/
+   provider/approval combinations) found transport/provider/
+   agents-flatten/granular validation gaps, fixed in decode
+   (cfg-272 consistent, 89/89 byte-same stderr+rc after fix;
+   source-newer openai-catalog/gcp-name exemptions cfg-273
+   version-drift).  Self-check 231/231.  Counts now:
+   215 / 14 / 13 / 31 = 273. *)
 
 type verdict = Consistent | Version_drift | True_diff | Blocked_live
 
@@ -408,7 +426,9 @@ let first_pass_verdicts : (string * string * verdict * string) list =
     ("cfg-268", "source-newer field validations vs oracle", Version_drift, "round 5 validation follows source 52baeae where oracle 0.164.0-alpha.9 accepts: otel exporter gateway variant, tui notification_method osc777, rollout_trace/code_mode/responses.process_mode/skills.catalog_layout/realtime.session_type fields, tui.max_conversation_width >= 20 (G5)");
     ("cfg-269", "nested ConfigToml table validation", Consistent, "new+fixed round 6: 32-case nested wrong-type scan vs oracle (features list) found empty-field tables accepting nested errors; decode now validates tui effects/rendering/presets(required input)/model_availability_nux(flatten u32), browser/computer-use allow-deny policies + windows exes, permissions profile bodies (filesystem untagged access modes, network domains/unix_sockets/mitm, credentials files, workspace_roots), mcp idp required issuer/client_id, tools web_search untagged input + location, tool_suggest type/id required, skills bundled/config required enabled, otel tool_result max_bytes + exporter required endpoint/protocol + tls paths, apps/plugins nested (omit_tools_from, approval modes, tools/links, mcp_servers overlays); flatten error paths truncated to parent (apps/permissions) matching oracle; self-check 230/230, binary flip on rebuild");
     ("cfg-270", "client config semantic validation", Consistent, "new+fixed round 6: loader validate_client_config extended beyond thread-store endpoint/legacy profile to approval_policy=untrusted rejection, tui.presets slot digit + input empty/shell/8000-byte rules, and permission-profile selection (profiles without default_permissions unless sandbox_mode legacy, default_permissions requires table/undefined profile/unknown built-in, extends undefined/unsupported-built-in/cycle), all oracle-probed wording on features/mcp/plugin list; self-check added");
-    ("cfg-271", "source-newer nested validations vs oracle", Version_drift, "round 6 nested validation follows source 52baeae where oracle 0.164.0-alpha.9 accepts: tools.notes recent, tools.image_generation storage, agents.roles description/config_file, hooks.events matcher/handler shape, mcp idp token_endpoint_auth_method/client_secret fields (oracle deny_unknown_fields lists only issuer/client_id)");
+    ("cfg-271", "source-newer nested validations vs oracle", Version_drift, "round 6 nested validation follows source 52baeae where oracle 0.164.0-alpha.9 accepts: tools.notes recent, tools.image_generation storage, hooks.events matcher/handler shape, mcp idp token_endpoint_auth_method/client_secret fields (oracle deny_unknown_fields lists only issuer/client_id); agents.roles clause superseded by cfg-272 flatten semantics");
+    ("cfg-272", "mcp transport + provider + agents flatten + granular validation", Consistent, "new+fixed round 7: 89-case semantic scan vs oracle (features list stderr+rc) found 30 diffs -- mcp command+url/neither accepted, cross-transport fields (bearer/oauth/headers on stdio, args/env/cwd/bearer_token on http), negative/inf timeouts, env_vars bogus source, empty/remote http_headers_helper, oauth client_secret empty/without client_id, tool_input_schema_max_bytes=0; provider reserved ids (openai/ollama/lmstudio), empty name, aws on non-bedrock, bedrock unsupported override fields, auth.command empty/conflicts; agents unknown keys are flatten role names (scalar or bad description = AgentRoleToml error at agents path, [agents.roles.x] is a role named roles, occx previously over-validated); granular approval missing sandbox_approval/rules/mcp_elicitations and field-error path approval_policy.<field>. Decode now transcribes TryFrom<RawMcpServerConfig>, validate_model_providers, AgentsToml flatten and GranularApprovalConfig required fields; 89/89 same after fix, self-check 231/231");
+    ("cfg-273", "source-newer provider exemptions vs oracle", Version_drift, "round 7 follows source 52baeae where oracle 0.164.0-alpha.9 rejects: [model_providers.openai] empty or model_catalog_url-only override allowed (oracle: reserved), gcp provider exempt from non-empty name (oracle: name required, which also masks its credential_file absolute-path error)");
   ]
 
 let count v =

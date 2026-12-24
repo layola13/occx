@@ -2980,5 +2980,106 @@ code_mode = { enabled = true }
         = Ok ()
      && validate "default_permissions = \":read-only\"\n" = Ok ());
 
+  check "transport/provider/agents/granular validation (fix round 7)"
+    (let decode src =
+       match T.parse src with
+       | Ok v -> Ty.decode v
+       | Error e -> Error { Ty.path = []; message = e.message }
+     in
+     let err_path src =
+       match decode src with
+       | Error e -> Some (e.Ty.path, e.Ty.message)
+       | Ok _ -> None
+     in
+     let ok src = match decode src with Ok _ -> true | Error _ -> false in
+     err_path
+       "approval_policy = { granular = { sandbox_approval = true } }\n"
+     = Some ([ "approval_policy" ], "missing field `rules`")
+     && err_path
+          "approval_policy = { granular = { sandbox_approval = \"y\", \
+           rules = true, mcp_elicitations = true } }\n"
+        = Some
+            ( [ "approval_policy"; "sandbox_approval" ],
+              "invalid type: string \"y\", expected a boolean" )
+     && ok
+          "approval_policy = { granular = { sandbox_approval = true, \
+           rules = true, mcp_elicitations = false } }\n"
+     && err_path "[mcp_servers.x]\ncommand = \"/bin/true\"\nurl = \
+                  \"https://e.com\"\n"
+        = Some
+            ( [ "mcp_servers"; "x" ], "url is not supported for stdio" )
+     && err_path "[mcp_servers.x]\n"
+        = Some ([ "mcp_servers"; "x" ], "invalid transport")
+     && err_path
+          "[mcp_servers.x]\nurl = \"https://e.com\"\nargs = [\"a\"]\n"
+        = Some
+            ( [ "mcp_servers"; "x" ],
+              "args is not supported for streamable_http" )
+     && err_path
+          "[mcp_servers.x]\ncommand = \"/bin/true\"\n\
+           startup_timeout_sec = -1\n"
+        = Some
+            ( [ "mcp_servers"; "x" ],
+              "cannot convert float seconds to Duration: value is \
+               negative" )
+     && err_path
+          "[mcp_servers.x]\ncommand = \"/bin/true\"\n\
+           tool_timeout_sec = -2.5\n"
+        = Some
+            ( [ "mcp_servers"; "x"; "tool_timeout_sec" ],
+              "cannot convert float seconds to Duration: value is \
+               negative" )
+     && err_path
+          "[mcp_servers.x]\ncommand = \"/bin/true\"\nenv_vars = \
+           [{ name = \"A\", source = \"bogus\" }]\n"
+        = Some
+            ( [ "mcp_servers"; "x" ],
+              "unsupported env_vars source `bogus`; expected `local` \
+               or `remote`" )
+     && err_path
+          "[mcp_servers.x]\nurl = \"https://e.com\"\n\
+           [mcp_servers.x.oauth]\nclient_secret = \"s\"\n"
+        = Some
+            ( [ "mcp_servers"; "x" ],
+              "oauth.client_secret requires oauth.client_id" )
+     && err_path
+          "[mcp_servers.x]\ncommand = \"/bin/true\"\n\
+           tool_input_schema_max_bytes = 0\n"
+        = Some
+            ( [ "mcp_servers"; "x"; "tool_input_schema_max_bytes" ],
+              "invalid value: integer `0`, expected a nonzero usize" )
+     && err_path "[model_providers.x]\nbase_url = \"https://e.com\"\n"
+        = Some
+            ( [ "model_providers" ],
+              "model_providers.x: provider name must not be empty" )
+     && err_path
+          "[model_providers.ollama]\nname = \"x\"\nbase_url = \
+           \"https://e.com\"\n"
+        = Some
+            ( [ "model_providers" ],
+              "model_providers contains reserved built-in provider \
+               IDs: `ollama`. Built-in providers cannot be overridden. \
+               Rename your custom provider (for example, \
+               `openai-custom`)." )
+     && err_path
+          "[model_providers.x]\nname = \"x\"\n[model_providers.x.aws]\n\
+           region = \"us\"\n"
+        = Some
+            ( [ "model_providers" ],
+              "model_providers.x: provider aws is only supported for \
+               `amazon-bedrock` or `amazon-bedrock-runtime`" )
+     && ok "[model_providers.amazon-bedrock]\nbase_url = \"https://e.com\"\n"
+     && err_path "[agents]\nbogus_key = 1\n"
+        = Some
+            ( [ "agents" ],
+              "invalid type: integer `1`, expected struct AgentRoleToml" )
+     && err_path "[agents.researcher]\ndescription = 1\n"
+        = Some
+            ( [ "agents" ],
+              "invalid type: integer `1`, expected a string" )
+     && ok "[agents.researcher]\ndescription = \"d\"\n"
+     && ok "[agents.roles.researcher]\ndescription = 1\n"
+     && ok "[agents]\nmax_threads = 2\n");
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

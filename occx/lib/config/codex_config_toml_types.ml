@@ -603,18 +603,31 @@ let decode_approval_policy root =
          is how serde represents the externally-tagged variant in TOML *)
       (match List.assoc_opt "granular" entries with
        | Some (T.Table g) ->
+           (* GranularApprovalConfig (protocol.rs): sandbox_approval,
+              rules and mcp_elicitations are required (serde missing
+              field, reported in struct order at approval_policy);
+              skill_approval/request_permissions default false.
+              Field type errors report approval_policy.<field> -- the
+              externally-tagged variant key is not a path segment. *)
            let get_bool k default =
              match List.assoc_opt k g with
              | Some (T.Boolean b) -> Ok b
-             | None -> Ok default
+             | None -> (
+                 match default with
+                 | Some d -> Ok d
+                 | None ->
+                     err [ "approval_policy" ]
+                       (Printf.sprintf "missing field `%s`" k))
              | Some v ->
-                 invalid_type [ "approval_policy"; "granular"; k ] v "a boolean"
+                 invalid_type [ "approval_policy"; k ] v "a boolean"
            in
-           let* sandbox_approval = get_bool "sandbox_approval" false in
-           let* rules = get_bool "rules" false in
-           let* skill_approval = get_bool "skill_approval" false in
-           let* request_permissions = get_bool "request_permissions" false in
-           let* mcp_elicitations = get_bool "mcp_elicitations" false in
+           let* sandbox_approval = get_bool "sandbox_approval" None in
+           let* rules = get_bool "rules" None in
+           let* skill_approval = get_bool "skill_approval" (Some false) in
+           let* request_permissions =
+             get_bool "request_permissions" (Some false)
+           in
+           let* mcp_elicitations = get_bool "mcp_elicitations" None in
            Ok
              (Some
                 (Granular
@@ -709,6 +722,142 @@ let decode_mcp_server name raw =
             invalid_unit_variant (path @ [ "default_tools_approval_mode" ])
       in
       let* environment_id = opt_string_at path raw "environment_id" in
+      (* TryFrom<RawMcpServerConfig> (config/src/mcp_types.rs):
+         transport exclusivity, duration conversion, env_vars
+         source, headers-helper and oauth secret validation.
+         tool_timeout_sec converts during deserialize
+         (option_duration_secs, path keeps the field); the
+         startup timeout and TryFrom errors report the server
+         path. *)
+      let duration_error f =
+        if f < 0.0 then
+          Some "cannot convert float seconds to Duration: value is negative"
+        else if
+          Float.is_nan f || f = Float.infinity || f > 1.8446744073709552e19
+        then
+          Some
+            "cannot convert float seconds to Duration: value is either \
+             too big or NaN"
+        else None
+      in
+      let* () =
+        match tool_timeout_sec with
+        | Some f -> (
+            match duration_error f with
+            | Some msg -> err (path @ [ "tool_timeout_sec" ]) msg
+            | None -> Ok ())
+        | None -> Ok ()
+      in
+      let* () =
+        match startup_timeout_sec with
+        | Some f -> (
+            match duration_error f with
+            | Some msg -> err path msg
+            | None -> Ok ())
+        | None -> Ok ()
+      in
+      let* () =
+        match T.get "tool_input_schema_max_bytes" raw with
+        | None -> Ok ()
+        | Some (T.Integer i) ->
+            if i <= 0L then
+              err
+                (path @ [ "tool_input_schema_max_bytes" ])
+                (Printf.sprintf
+                   "invalid value: integer `%Ld`, expected a nonzero \
+                    usize"
+                   i)
+            else Ok ()
+        | Some v ->
+            invalid_type
+              (path @ [ "tool_input_schema_max_bytes" ])
+              v "a nonzero usize"
+      in
+      let* _bearer_token = opt_string_at path raw "bearer_token" in
+      let* http_headers_helper =
+        opt_string_at path raw "http_headers_helper"
+      in
+      let present key = Option.is_some (T.get key raw) in
+      let throw_if_set transport field =
+        if present field then
+          err path
+            (Printf.sprintf "%s is not supported for %s" field transport)
+        else Ok ()
+      in
+      let* () =
+        match (command, url) with
+        | Some _, _ ->
+            let* () = throw_if_set "stdio" "url" in
+            let* () = throw_if_set "stdio" "bearer_token_env_var" in
+            let* () = throw_if_set "stdio" "bearer_token" in
+            let* () = throw_if_set "stdio" "http_headers_helper" in
+            let* () = throw_if_set "stdio" "http_headers" in
+            let* () = throw_if_set "stdio" "env_http_headers" in
+            let* () = throw_if_set "stdio" "oauth" in
+            let* () = throw_if_set "stdio" "oauth_resource" in
+            let* () = throw_if_set "stdio" "auth" in
+            (* env_vars source validation (stdio arm only) *)
+            (match T.get "env_vars" raw with
+             | Some (T.Array xs) ->
+                 let rec go = function
+                   | [] -> Ok ()
+                   | T.Table e :: rest -> (
+                       match List.assoc_opt "source" e with
+                       | None
+                       | Some (T.String ("local" | "remote")) ->
+                           go rest
+                       | Some (T.String s) ->
+                           err path
+                             (Printf.sprintf
+                                "unsupported env_vars source `%s`; \
+                                 expected `local` or `remote`"
+                                s)
+                       | Some _ -> go rest)
+                   | _ :: rest -> go rest
+                 in
+                 go xs
+             | _ -> Ok ())
+        | None, Some _ ->
+            let* () = throw_if_set "streamable_http" "args" in
+            let* () = throw_if_set "streamable_http" "env" in
+            let* () = throw_if_set "streamable_http" "env_vars" in
+            let* () = throw_if_set "streamable_http" "cwd" in
+            let* () = throw_if_set "streamable_http" "bearer_token" in
+            (match http_headers_helper with
+             | Some helper when String.trim helper = "" ->
+                 err path "http_headers_helper must not be empty"
+             | Some _
+               when Option.value environment_id
+                      ~default:default_mcp_server_environment_id
+                    <> default_mcp_server_environment_id ->
+                 err path
+                   "http_headers_helper is only supported for local \
+                    MCP servers"
+             | _ -> Ok ())
+        | None, None -> err path "invalid transport"
+      in
+      let* () =
+        (* oauth client_secret checks run after transport selection;
+           token_endpoint_auth_method / authorization_server_issuer
+           arms are source-newer (cfg-271 drift), not transcribed *)
+        match T.get "oauth" raw with
+        | Some (T.Table oauth) -> (
+            let field k =
+              match List.assoc_opt k oauth with
+              | Some (T.String s) -> Some s
+              | _ -> None
+            in
+            match field "client_secret" with
+            | Some secret when String.trim secret = "" ->
+                err path "oauth.client_secret must not be empty"
+            | Some _ -> (
+                match field "client_id" with
+                | Some id when String.trim id <> "" -> Ok ()
+                | _ ->
+                    err path "oauth.client_secret requires oauth.client_id")
+            | None -> Ok ())
+        | _ -> Ok ()
+      in
       Ok
         {
           name;
@@ -798,6 +947,164 @@ let decode_map root key decode_one =
       in
       go [] entries
   | Some v -> invalid_type [ key ] v "a map"
+
+(* deserialize_model_providers + validate_model_providers
+   (config_toml.rs): after the map decodes, reserved built-in IDs
+   are rejected (amazon-bedrock/-runtime and gcp may be
+   overridden; openai only via model_catalog_url), then each
+   provider's aws placement and non-empty name are checked.
+   Errors report the model_providers path. *)
+let decode_model_providers root =
+  let* providers = decode_map root "model_providers" decode_model_provider in
+  let entries =
+    match T.get "model_providers" root with
+    | Some (T.Table entries) -> entries
+    | _ -> []
+  in
+  let raw_of id = List.assoc_opt id entries in
+  let has_field id field =
+    match raw_of id with
+    | Some (T.Table fields) -> List.mem_assoc field fields
+    | _ -> false
+  in
+  let conflicts =
+    providers
+    |> List.filter_map (fun (p : model_provider_info) ->
+           match p.id with
+           | "amazon-bedrock" | "amazon-bedrock-runtime" | "gcp" -> None
+           | "openai" ->
+               let overridden =
+                 match raw_of "openai" with
+                 | Some (T.Table fields) ->
+                     List.exists
+                       (fun (k, _) -> k <> "model_catalog_url")
+                       fields
+                 | _ -> false
+               in
+               if overridden then Some "`openai`" else None
+           | "ollama" | "lmstudio" -> Some (Printf.sprintf "`%s`" p.id)
+           | _ -> None)
+    |> List.sort String.compare
+  in
+  if conflicts <> [] then
+    err [ "model_providers" ]
+      (Printf.sprintf
+         "model_providers contains reserved built-in provider IDs: %s. \
+          Built-in providers cannot be overridden. Rename your custom \
+          provider (for example, `openai-custom`)."
+         (String.concat ", " conflicts))
+  else
+    let string_field id field =
+      match raw_of id with
+      | Some (T.Table fields) -> (
+          match List.assoc_opt field fields with
+          | Some (T.String s) -> Some s
+          | _ -> None)
+      | _ -> None
+    in
+    let rec check = function
+      | [] -> Ok providers
+      | (p : model_provider_info) :: rest ->
+          let bedrock =
+            p.id = "amazon-bedrock" || p.id = "amazon-bedrock-runtime"
+          in
+          (* validate_bedrock_override: only base_url/auth/
+             http_headers/aws.* may be customized *)
+          let bedrock_unsupported =
+            bedrock
+            &&
+            match raw_of p.id with
+            | Some (T.Table fields) ->
+                List.exists
+                  (fun (k, _) ->
+                    not
+                      (List.mem k
+                         [ "base_url"; "auth"; "http_headers"; "aws" ]))
+                  fields
+            | _ -> false
+          in
+          if bedrock_unsupported then
+            err [ "model_providers" ]
+              (Printf.sprintf
+                 "model_providers.%s only supports changing \
+                  `base_url`, `auth`, `http_headers`, `aws.profile`, \
+                  `aws.region`, `aws.credential_export`, and \
+                  `aws.auth_refresh`; other non-default provider \
+                  fields are not supported"
+                 p.id)
+          else if (not bedrock) && has_field p.id "aws" then
+            err [ "model_providers" ]
+              (Printf.sprintf
+                 "model_providers.%s: provider aws is only supported \
+                  for `amazon-bedrock` or `amazon-bedrock-runtime`"
+                 p.id)
+          else if
+            (not bedrock) && p.id <> "gcp" && p.id <> "openai"
+            && String.trim p.name = ""
+          then
+            err [ "model_providers" ]
+              (Printf.sprintf
+                 "model_providers.%s: provider name must not be empty"
+                 p.id)
+          else if
+            p.id = "gcp"
+            &&
+            match string_field p.id "credential_file" with
+            | Some path -> Filename.is_relative path
+            | None -> false
+          then
+            err [ "model_providers" ]
+              (Printf.sprintf
+                 "model_providers.%s: provider credential_file must \
+                  be an absolute path"
+                 p.id)
+          else
+            (* ModelProviderInfo::validate auth arm *)
+            let auth_command =
+              match raw_of p.id with
+              | Some (T.Table fields) -> (
+                  match List.assoc_opt "auth" fields with
+                  | Some (T.Table auth) -> (
+                      match List.assoc_opt "command" auth with
+                      | Some (T.String s) -> Some s
+                      | _ -> Some "")
+                  | _ -> None)
+              | _ -> None
+            in
+            (match auth_command with
+             | Some command when String.trim command = "" ->
+                 err [ "model_providers" ]
+                   (Printf.sprintf
+                      "model_providers.%s: provider auth.command must \
+                       not be empty"
+                      p.id)
+             | Some _ ->
+                 let conflicts =
+                   List.filter_map
+                     (fun (field, present) ->
+                       if present then Some field else None)
+                     [
+                       ("env_key", has_field p.id "env_key");
+                       ( "experimental_bearer_token",
+                         has_field p.id "experimental_bearer_token" );
+                       ( "requires_openai_auth",
+                         match raw_of p.id with
+                         | Some (T.Table fields) ->
+                             List.assoc_opt "requires_openai_auth" fields
+                             = Some (T.Boolean true)
+                         | _ -> false );
+                     ]
+                 in
+                 if conflicts = [] then check rest
+                 else
+                   err [ "model_providers" ]
+                     (Printf.sprintf
+                        "model_providers.%s: provider auth cannot be \
+                         combined with %s"
+                        p.id (String.concat ", " conflicts))
+             | None -> check rest)
+    in
+    check providers
 
 let decode_sandbox_workspace_write root =
   match T.get "sandbox_workspace_write" root with
@@ -1085,6 +1392,8 @@ type field_check =
   | FHookEvents
   | FPermissionProfiles
   | FMapOfReq of string * string list * (string * field_check) list
+  | FAgentsRoles of
+      (string * field_check) list * (string * field_check) list
 
 let parent_path path =
   match List.rev path with _ :: rest -> List.rev rest | [] -> []
@@ -1180,6 +1489,20 @@ let rec check_value path check value =
           | T.Table inner -> check_table_fields_flat path fields inner
           | _ -> invalid_type path v ("struct " ^ name))
   | FFlattenMapOf _, v -> invalid_type path v "a map"
+  | FAgentsRoles (known, role_fields), T.Table entries ->
+      (* AgentsToml.roles is #[serde(flatten)]: every key that is
+         not a known scalar field is a role name mapping to
+         AgentRoleToml, and flatten-buffered errors report the
+         agents path itself *)
+      check_map_values path entries (fun k v ->
+          match List.assoc_opt k known with
+          | Some check -> check_value (path @ [ k ]) check v
+          | None -> (
+              match v with
+              | T.Table inner ->
+                  check_table_fields_flat path role_fields inner
+              | _ -> invalid_type path v "struct AgentRoleToml"))
+  | FAgentsRoles _, v -> invalid_type path v "struct AgentsToml"
   | FArrayOfTable name, T.Array xs ->
       let rec go = function
         | [] -> Ok ()
@@ -1964,24 +2287,21 @@ let remaining_field_checks : (string * field_check) list =
     ( "code_mode",
       FTable ("CodeModeToml", [ ("heartbeat_interval_s", FInt "u32") ]) );
     ( "agents",
-      FTable
-        ( "AgentsToml",
-          [
+      FAgentsRoles
+        ( [
             ("enabled", FBool);
             ("max_concurrent_threads_per_session", FInt "usize");
+            ("max_threads", FInt "usize");
             ("max_depth", FInt "i32");
             ("default_subagent_model", FString);
             ("default_subagent_reasoning_effort", FString);
             ("job_max_runtime_seconds", FInt "u64");
             ("interrupt_message", FBool);
-                        ( "roles",
-              FMapOf
-                ( "AgentRoleToml",
-                  [
-                    ("description", FString);
-                    ("config_file", FPath);
-                    ("nickname_candidates", FStringList);
-                  ] ) );
+          ],
+          [
+            ("description", FString);
+            ("config_file", FPath);
+            ("nickname_candidates", FStringList);
           ] ) );
     ( "goals",
       FTable
@@ -2223,9 +2543,7 @@ let validate_field root (key, value) =
   | "mcp_oauth_credentials_store" ->
       check_value [ key ] (FEnum [ "auto"; "file"; "keyring"; "disabled" ])
         value
-  | "model_providers" ->
-      ignore_result
-        (decode_map root "model_providers" decode_model_provider)
+  | "model_providers" -> ignore_result (decode_model_providers root)
   | "history" -> ignore_result (decode_history root)
   | "file_opener" ->
       check_value [ key ]
@@ -2321,8 +2639,7 @@ let decode root =
       let* mcp_oauth_callback_url =
         opt_string root "mcp_oauth_callback_url"
       in
-      let* model_providers =
-        decode_map root "model_providers" decode_model_provider
+      let* model_providers = decode_model_providers root
       in
       let* project_doc_max_bytes = opt_int root "project_doc_max_bytes" in
       let* project_doc_fallback_filenames =
