@@ -5307,3 +5307,102 @@ overlap found to register (ococ has no codex live-test
 surface); helper async/time data is upstream semantics
 copied 1:1, no link to ocaml_opencode_lib.  New-write
 share: 100%.
+
+## Completeness deepening round 27: live-test helper-body filesystem-fixture surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Round 8 transcribed
+the filesystem-fixture surface of the 424 live case
+bodies and rounds 20/22/24/26 the helper definitions,
+imports, attributes and helper-body async/time
+surface, but no round extracted the on-disk state the
+141 helper fns themselves seed, read back or demand
+absent -- the packaged-daemon, worktree and
+daemon-startup scenario builders where most fixture
+trees are actually planted.  Independently
+re-extracted from upstream 52baeae over all 67
+live-test .rs files (string/comment/raw-string
+aware, nested fn bodies excluded from their parent;
+the fn census reconciles exactly 565 = 424 cases +
+141 helpers with no unclassified fn, the row set
+equals the round-20 Helper_fn set and the round-26
+rows on file/name/line with async agreement, and the
+same extractor over case bodies reproduces round 8
+kind-for-kind -- Join_segment 503, Write_file 212,
+Exists_probe 69 with the same negation split, every
+other round-8 kind exact): 409 entries in 52
+helpers, 89 planting nothing in-body.  Sync-led,
+unlike the async surface: 33 of 86 sync helpers
+carry entries against 19 of 55 async.  Domains
+integration 338/36, exec 25/10, support 22/3, doctor
+24/3; 39 files define helpers, 24 carry entries; max
+74 in worktree_start_and_fork, then
+packaged_daemon_launch 67 and daemon_startup 57 --
+the three scenario builders hold 198 of the 409.
+Tempdir_new 35/24 (TempDir::new 27, tempfile::tempdir
+4, tempfile::Builder::new 3 -- every Builder chain
+ends in .tempdir_in("/tmp") -- tempfile::tempdir_in
+1).  Join_segment 165/35 (70 distinct, longest 40,
+config.toml 19 in 17 helpers, plugins 10, current
+and .codex/config.toml 8 each; 5 string joins
+excluded and counted), Join_dynamic 22/12
+(CONFIG_TOML_FILE 4, 2 if-cfg!(windows)
+codex.exe/codex pairs, 5 format! templates).
+Write_file 61/28 (std::fs 39, fs 22),
+Create_dir_all 18/12, Create_dir 9/5, Remove_file
+7/3, Symlink_create 5/4 (every one std::os::unix::
+fs::symlink), Hard_link_create 5/5 -- a kind round 8
+never needed, no case body hard-links --
+Write_executable 3/2 and Copy_executable 2/2 (both
+codex_utils_cargo_bin); 4 helpers pair a symlink
+with a hard link (the cfg(unix)/cfg(not(unix))
+managed-binary install), 15 both take a tempdir and
+write, 23 write under a joined segment.  Read_bytes
+18/6, Read_to_string 9/9, Read_link 2/1 (the
+daemon_startup /proc exe+cwd pair),
+Canonicalize_path 19/6 (18 method .canonicalize()
+against 1 std::fs::canonicalize), File_open 1
+(std::fs::File::open; the sole OpenOptions in helper
+bodies is a tokio pipe, not fs).  Exists_probe 25/8,
+18 negated (exists 16, both try_exists socket polls)
+against 7 asserted -- the must-not-exist surface; 4
+helpers both write and demand some path absent.
+Is_file_probe 2, both on DirEntry file_type() while
+scanning session dirs (1 negated), never on a path;
+Is_dir_probe 1 asserted.  Zero census: Rename_path,
+Copy_file, Remove_dir, Remove_dir_all,
+Set_permissions, Read_dir, Metadata_probe,
+File_create, Is_symlink_probe, tokio::fs of any
+kind, NamedTempFile -- helpers plant and probe, they
+never rename, copy or chmod.  Outside the taxonomy,
+counted: Path::new 8 in 1 helper, PathBuf::from 2,
+.path() 128 in 40, .push( 14 (all vec/args),
+.parent()/.file_name() 3 each, zero .extension()/
+.with_extension()/.metadata().  Deepened in
+codex_cli_live_test_helper_filesystem_surface (954
+lines, typed kind/domain variants, wired into
+codex_cli_selftest; selftest total 1,255 + 25 =
+1,280 checks).  Goldens pin every aggregate, the
+exact round-20/round-26 row-set equality and async
+agreement, per-domain splits, the negation split,
+overlaps and detail shapes.
+
+Recheck of round 8 against this extractor
+(registered, round 8 not rewritten): its 1,240
+entries reproduce exactly except 25 forms outside or
+missed by its taxonomy -- tempfile::tempdir_in 2 in
+case bodies (remote_exec, statsig_startup) spelled
+but never registered, method .canonicalize() 21,
+Write_executable 1 and Copy_executable 1; and its
+File::open / File::create details normalise away the
+std::fs:: prefix spelled upstream (4 each), where
+this module keeps the spelling verbatim.  No
+production deviation found this round.  Remaining
+untranscribed cli surface: none known; live replay
+of the 424 stays with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+live-test surface); helper filesystem-fixture data
+is upstream semantics copied 1:1, no link to
+ocaml_opencode_lib.  New-write share: 100%.
