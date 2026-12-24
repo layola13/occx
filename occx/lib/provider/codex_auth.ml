@@ -1009,18 +1009,21 @@ let auth_dot_json_of_json j =
         }
 
 (* Effective mode when auth_mode is absent in an old auth.json:
-   upstream derives it from the material present (manager.rs
-   CodexAuth construction). API key wins only when no tokens. *)
+   upstream resolved_mode (manager.rs) infers personal access
+   token, then Bedrock API key, then Bedrock access keys, then
+   API key, and defaults to ChatGPT; agent-identity material
+   alone does not infer AgentIdentity.  The empty record stays
+   None here so login-status callers keep their no-credentials
+   arm. *)
 let effective_auth_mode a =
   match a.auth_mode with
   | Some _ as m -> m
   | None ->
-      if a.tokens <> None then Some Chatgpt
-      else if a.openai_api_key <> None then Some Api_key
-      else if a.personal_access_token <> None then Some Personal_access_token
+      if a.personal_access_token <> None then Some Personal_access_token
       else if a.bedrock_api_key <> None then Some Bedrock_api_key
       else if a.bedrock_access_keys <> None then Some Bedrock_access_keys
-      else if a.agent_identity <> None then Some Agent_identity
+      else if a.openai_api_key <> None then Some Api_key
+      else if a.tokens <> None || a.agent_identity <> None then Some Chatgpt
       else None
 
 (* ---------- auth.json file storage ----------
@@ -1034,31 +1037,87 @@ let auth_json_path codex_home = Filename.concat codex_home "auth.json"
 let ensure_dir path =
   if not (Sys.file_exists path) then Unix.mkdir path 0o700
 
+(* storage_file.rs: symlinks retain their target (40-hop cap),
+   hard links and read-only files fail rather than split
+   identity, replacement is a 0600 temp in the same directory,
+   fsynced before rename; serde_json::to_string_pretty has no
+   trailing newline. *)
+let resolve_auth_file_path path =
+  let rec go remaining path =
+    if remaining = 0 then Error "too many credential symlinks"
+    else
+      match Unix.lstat path with
+      | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok path
+      | exception Unix.Unix_error (e, _, _) -> Error (Unix.error_message e)
+      | stats ->
+          if stats.Unix.st_kind = Unix.S_LNK then
+            match Unix.readlink path with
+            | exception Unix.Unix_error (e, _, _) ->
+                Error (Unix.error_message e)
+            | target ->
+                go (remaining - 1)
+                  (if Filename.is_relative target then
+                     Filename.concat (Filename.dirname path) target
+                   else target)
+          else Ok path
+  in
+  go 40 path
+
+let check_auth_file_replaceable path =
+  match Unix.stat path with
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ()
+  | exception Unix.Unix_error (e, _, _) -> Error (Unix.error_message e)
+  | stats ->
+      if stats.Unix.st_perm land 0o222 = 0 then
+        Error "credential file is read-only"
+      else if stats.Unix.st_nlink > 1 && stats.Unix.st_kind = Unix.S_REG
+      then
+        Error
+          "atomic credential replacement does not support hard-linked files"
+      else
+        match Unix.openfile path [ Unix.O_WRONLY ] 0 with
+        | exception Unix.Unix_error (e, _, _) -> Error (Unix.error_message e)
+        | fd ->
+            Unix.close fd;
+            Ok ()
+
 let save_auth_file codex_home auth =
-  try
-    ensure_dir codex_home;
-    let path = auth_json_path codex_home in
-    let tmp =
-      Filename.concat codex_home
-        (Printf.sprintf ".auth-%d-%s" (Unix.getpid ())
-           (U.base64url_encode (U.random_bytes 6)))
-    in
-    let fd =
-      Unix.openfile tmp [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_EXCL ] 0o600
-    in
-    let body = J.to_string_pretty (auth_dot_json_to_json auth) ^ "\n" in
-    let written = Unix.write_substring fd body 0 (String.length body) in
-    Unix.close fd;
-    if written <> String.length body then begin
-      (try Unix.unlink tmp with _ -> ());
-      Error "short write to auth.json"
-    end
-    else begin
-      Unix.rename tmp path;
-      Unix.chmod path 0o600;
-      Ok ()
-    end
-  with Unix.Unix_error (e, _, _) -> Error (Unix.error_message e)
+  match resolve_auth_file_path (auth_json_path codex_home) with
+  | Error e -> Error e
+  | Ok path -> (
+      try
+        ensure_dir (Filename.dirname path);
+        match check_auth_file_replaceable path with
+        | Error e -> Error e
+        | Ok () ->
+            let tmp =
+              Filename.concat (Filename.dirname path)
+                (".auth-" ^ U.base64url_encode (U.random_bytes 6))
+            in
+            let fd =
+              Unix.openfile tmp
+                [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_EXCL ]
+                0o600
+            in
+            let body = J.to_string_pretty (auth_dot_json_to_json auth) in
+            let rec write_all off =
+              if off < String.length body then
+                write_all
+                  (off
+                  + Unix.write_substring fd body off
+                      (String.length body - off))
+            in
+            (try
+               write_all 0;
+               Unix.fsync fd
+             with Unix.Unix_error (e, _, _) ->
+               Unix.close fd;
+               (try Unix.unlink tmp with _ -> ());
+               raise (Unix.Unix_error (e, "write", tmp)));
+            Unix.close fd;
+            Unix.rename tmp path;
+            Ok ()
+      with Unix.Unix_error (e, _, _) -> Error (Unix.error_message e))
 
 let load_auth_file codex_home =
   let path = auth_json_path codex_home in
@@ -1069,11 +1128,13 @@ let load_auth_file codex_home =
       let body = really_input_string ic (in_channel_length ic) in
       close_in ic;
       match J.of_string body with
-      | Error e -> Error e
+      | Error e ->
+          Error ("failed to deserialize CLI auth from file: " ^ e)
       | Ok j -> (
           match auth_dot_json_of_json j with
           | Ok a -> Ok (Some a)
-          | Error e -> Error e)
+          | Error e ->
+              Error ("failed to deserialize CLI auth from file: " ^ e))
     with Sys_error e -> Error e
 
 (* login_with_api_key (manager.rs): stores only the API key. *)

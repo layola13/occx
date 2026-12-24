@@ -670,14 +670,60 @@ let revoke_request_json ~token ~kind =
   in
   J.obj fields
 
+(* revoke.rs: the override is used verbatim (no trim); without
+   it, a refresh-token override derives /oauth/revoke on the
+   same origin with the query cleared. *)
+let derive_revoke_token_endpoint refresh_endpoint =
+  match String.index_opt refresh_endpoint ':' with
+  | None -> None
+  | Some colon ->
+      let rest =
+        String.sub refresh_endpoint (colon + 1)
+          (String.length refresh_endpoint - colon - 1)
+      in
+      if String.length rest < 2 || String.sub rest 0 2 <> "//" then None
+      else
+        let authority_and_path = String.sub rest 2 (String.length rest - 2) in
+        let rec find i =
+          if i >= String.length authority_and_path then
+            (authority_and_path, "")
+          else
+            match authority_and_path.[i] with
+            | '/' | '?' | '#' ->
+                ( String.sub authority_and_path 0 i,
+                  String.sub authority_and_path i
+                    (String.length authority_and_path - i) )
+            | _ -> find (i + 1)
+        in
+        let authority, suffix = find 0 in
+        if authority = "" then None
+        else
+          let fragment =
+            match String.index_opt suffix '#' with
+            | Some i -> String.sub suffix i (String.length suffix - i)
+            | None -> ""
+          in
+          Some
+            (String.sub refresh_endpoint 0 (colon + 1)
+            ^ "//" ^ authority ^ "/oauth/revoke" ^ fragment)
+
 let revoke_token_endpoint () =
   match Sys.getenv_opt A.revoke_token_url_override_env_var with
-  | Some v when String.trim v <> "" -> String.trim v
-  | _ -> A.revoke_token_url
+  | Some endpoint -> endpoint
+  | None -> (
+      match Sys.getenv_opt A.refresh_token_url_override_env_var with
+      | Some refresh_endpoint -> (
+          match derive_revoke_token_endpoint refresh_endpoint with
+          | Some endpoint -> endpoint
+          | None -> A.revoke_token_url)
+      | None -> A.revoke_token_url)
 
 (* ---------- storage policy dispatch ---------- *)
 
-let ephemeral_auth : A.auth_dot_json option ref = ref None
+(* EphemeralAuthStorage: global map keyed by compute_store_key,
+   so independent homes never share external tokens. *)
+let ephemeral_auth_store : (string, A.auth_dot_json) Hashtbl.t =
+  Hashtbl.create 16
 
 (* save_auth: mode dispatch. Keyring/Auto use the Direct backend
    (service "Codex Auth", account compute_store_key); Auto falls
@@ -686,7 +732,9 @@ let ephemeral_auth : A.auth_dot_json option ref = ref None
 let save_auth ~codex_home ~mode auth =
   match mode with
   | Ephemeral ->
-      ephemeral_auth := Some auth;
+      Hashtbl.replace ephemeral_auth_store
+        (Codex_keyring.compute_store_key codex_home)
+        auth;
       Ok ()
   | File -> A.save_auth_file codex_home auth
   | Keyring | Auto -> (
@@ -708,7 +756,10 @@ let save_auth ~codex_home ~mode auth =
 
 let load_auth ~codex_home ~mode =
   match mode with
-  | Ephemeral -> Ok !ephemeral_auth
+  | Ephemeral ->
+      Ok
+        (Hashtbl.find_opt ephemeral_auth_store
+           (Codex_keyring.compute_store_key codex_home))
   | File -> A.load_auth_file codex_home
   | Keyring | Auto -> (
       let account = Codex_keyring.compute_store_key codex_home in
@@ -717,15 +768,22 @@ let load_auth ~codex_home ~mode =
           ~service:Codex_keyring.keyring_service ~account
       with
       | Ok (Some serialized) -> (
-          match J.of_string serialized with
-          | Ok j -> (
-              match A.auth_dot_json_of_json j with
-              | Ok a -> Ok (Some a)
-              | Error e ->
-                  Error
-                    ("failed to deserialize CLI auth from keyring: " ^ e))
-          | Error e ->
-              Error ("failed to deserialize CLI auth from keyring: " ^ e))
+          (* Auto load_active falls back to file on any keyring
+             error, deserialize included *)
+          let parsed =
+            match J.of_string serialized with
+            | Ok j -> (
+                match A.auth_dot_json_of_json j with
+                | Ok a -> Ok (Some a)
+                | Error e ->
+                    Error
+                      ("failed to deserialize CLI auth from keyring: " ^ e))
+            | Error e ->
+                Error ("failed to deserialize CLI auth from keyring: " ^ e)
+          in
+          match parsed with
+          | Error _ when mode = Auto -> A.load_auth_file codex_home
+          | result -> result)
       | Ok None ->
           if mode = Auto then A.load_auth_file codex_home else Ok None
       | Error e ->
@@ -738,23 +796,27 @@ let load_auth ~codex_home ~mode =
 let delete_auth_for_logout ~codex_home ~mode =
   match mode with
   | Ephemeral ->
-      let existed = !ephemeral_auth <> None in
-      ephemeral_auth := None;
+      let key = Codex_keyring.compute_store_key codex_home in
+      let existed = Hashtbl.mem ephemeral_auth_store key in
+      Hashtbl.remove ephemeral_auth_store key;
       Ok existed
   | File -> A.logout_file codex_home
   | Keyring | Auto ->
       let account = Codex_keyring.compute_store_key codex_home in
-      let keyring_removed =
-        match
-          Codex_keyring.Secret_service_store.delete
-            ~service:Codex_keyring.keyring_service ~account
-        with
-        | Ok b -> b
-        | Error _ -> false
-      in
-      (match A.logout_file codex_home with
-      | Ok file_removed -> Ok (keyring_removed || file_removed)
-      | Error e -> Error e)
+      (* keyring delete errors propagate with context; the
+         fallback file is only removed after it succeeds *)
+      match
+        Codex_keyring.Secret_service_store.delete
+          ~service:Codex_keyring.keyring_service ~account
+      with
+      | Error e ->
+          Error
+            (Printf.sprintf "failed to delete auth from keyring: %s"
+               (Codex_keyring.credential_store_error_to_string e))
+      | Ok keyring_removed -> (
+          match A.logout_file codex_home with
+          | Ok file_removed -> Ok (keyring_removed || file_removed)
+          | Error e -> Error e)
 
 (* login_with_bedrock_* (bedrock_api_key.rs/bedrock_access_keys.rs):
    writes auth containing only that credential. *)

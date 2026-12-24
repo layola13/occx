@@ -6089,3 +6089,100 @@ module, SigV4 mechanics from Codex_bedrock, ws-auth shaping
 from Codex_local_providers_websocket, exchange shaping from
 Codex_workload_identity; nothing replaced.  ococ overlap
 unchanged.
+
+## Completeness deepening round 26: auth storage/manager/state execution本体 (2026-12-25)
+
+Missing-0 re-audit first: 245 [x] registry entries, 0 [~]/[-];
+every provider .ml is in the dune module list (selftest is the
+executable module).  Semantic deepening: three new modules
+(semantic names, each <=2000 lines:
+codex_provider_auth_storage_execution_semantics 1,970,
+codex_provider_auth_manager_execution_semantics 1,735,
+codex_provider_auth_manager_state_execution_semantics 995)
+transcribe the executing layer round 9 left as decision plans
+over supplied state — storage本体 (strict AuthDotJson /
+AgentIdentityStorage serde with duplicate-field, required
+OPENAI_API_KEY, unknown-variant and untagged-record ladders;
+AuthDocument flatten decode where non-ChatGPT roots never
+interpret session fields, SavedLogin install/add/can_add/
+login/check_source/metadata/mark_used, replace_grant,
+credential_id; storage_file symlink resolution with the
+40-hop cap, read-only/hard-link replaceable check and 0600
+same-directory fsynced replacement; storage_error context
+wrapping with credential-JSON redaction, invalid-json
+classification and save-failure stage/reason; File /
+DirectKeyring / SecretsKeyring / Auto / Ephemeral backends
+with trait defaults, remove_record grant collection only
+after each store's deletion succeeds, Auto owner write-back
+and keyring-read-error fallback preservation, home-keyed
+ephemeral map; CommittedStorage sidecar auth.json.lock with
+the 5s try-lock ladder, SavedAccountPolicy, save with
+sign-in document install, edit_sessions, rotate_grant across
+active/inactive positions, compare_and_save with pending
+browser-source hand-off, delete/inactive-grants/
+safe-to-auto-logout; observed telemetry into an injectable
+sink); manager本体 (CodexAuth from_auth_dot_json ladder and
+getters, partial-eq, dummy/external/api-key constructors,
+AuthConfig + ManagedAuthPolicy, the load_auth source ladder
+CODEX_API_KEY env > ephemeral external tokens >
+CODEX_ACCESS_TOKEN PAT/agent-identity > persistent store
+with allowed-mode/login-method/workspace gates,
+enforce_login_restrictions forced logout,
+login_with_api_key/access_token/chatgpt_auth_tokens,
+save/load-raw/logout(+revoke) over committed storage,
+revoke endpoint derivation from the refresh override,
+refresh endpoint/provenance derivation, request
+classification, persist_rotation through rotate_grant,
+proactive expiry/scheduled reasons, same_owner/same_login/
+same_source); manager state本体 (cached-auth generation/
+owner/source/login revisions, publish/set-cached ladders
+with saved-account policy clearing, reload /
+reload_with_cached_auth / reload_if_account_id_matches,
+restrict_auth_modes intersection, external-auth install/
+clear/validate/commit incl. FixedApiKeyAuth and the
+command-backed bearer refresher, refresh_token
+guarded-reload ladder, refresh-from-authority with
+permanent-failure scoping and unsettled-refresh tracking,
+proactive refresh in auth(), logout ladders, account grant/
+login currency, UnauthorizedRecovery state machine).
+50+40+28 registry entries.  Production deviations fixed:
+effective_auth_mode now follows resolved_mode inference
+(PAT > Bedrock key > Bedrock access keys > API key >
+ChatGPT; agent-identity material alone no longer infers
+AgentIdentity) in codex_auth; save_auth_file resolves
+symlinks, rejects read-only/hard-linked destinations,
+fsyncs the 0600 replacement and drops the trailing newline
+serde_json::to_string_pretty never emits, and load_auth_file
+errors carry the "failed to deserialize CLI auth from file"
+context; ephemeral auth is a home-keyed map instead of one
+global slot, keyring delete errors propagate with context
+instead of being swallowed, Auto load falls back to file on
+keyring deserialize errors too, and the revoke endpoint
+override is verbatim with refresh-override derivation in
+codex_auth_modes.  Missing remains 0: no registry entry was
+removed or renamed.
+
+Verification: dune not run in this round per instruction;
+ocamlc -stop-after parsing passes on the three new modules,
+the two production files touched, and the selftest.  Three
+new selftest checks (storage file/keyring/document/
+ephemeral, manager load ladder/restrictions/refresh
+persist, manager state reload/external/recovery/logout)
+bring the expected count to 612 ok lines pending the parent
+dune run.  Remaining shallow surface: 0 registered
+functions run through the generic engine; struct/enum field
+types remain Codex_json.t at the JSON boundary; HTTP sends
+ride the registered sqrequest seam with the send injectable
+where upstream injects the HttpClient (refresh, revoke, PAT
+hydration), agent-identity JWKS verification/registration
+and workload-identity external auth are injectable seams
+over Codex_agent_identity/Codex_workload_identity, keyring
+entries ride the secret-tool backend with the store
+injectable, and storage telemetry goes to an injectable
+sink standing in for the global OTel counter.  Overlap
+registered only: decision ladders from the round-9 modules,
+refresh exchange shaping from Codex_login_flow, PAT
+hydration/bearer command from Codex_auth_modes, keyring and
+encrypted-file mechanics from Codex_keyring/
+Codex_secrets_local; nothing replaced.  ococ overlap
+unchanged.

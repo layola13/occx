@@ -12802,6 +12802,254 @@ let () =
      auth_ok && assertion_ok && exchange_ok && duplicate_ok
      && AW.registry_count = 48);
 
+
+  (* --- round 26: auth storage/manager/state execution本体 --- *)
+  let module AS = P.Codex_provider_auth_storage_execution_semantics in
+  let module AM = P.Codex_provider_auth_manager_execution_semantics in
+  let module AMS = P.Codex_provider_auth_manager_state_execution_semantics in
+  let r26_home =
+    let dir =
+      Filename.temp_file "occx-r26" "" |> fun f ->
+      Sys.remove f;
+      f
+    in
+    Unix.mkdir dir 0o700;
+    dir
+  in
+  let r26_jwt user account =
+    let b64 = P.Codex_encoding_utilities.base64url_encode in
+    b64 "{\"alg\":\"none\"}"
+    ^ "."
+    ^ b64
+        (Printf.sprintf
+           "{\"email\":\"u@example.com\",\"exp\":4102444800,\"https://api.openai.com/auth\":{\"chatgpt_plan_type\":\"plus\",\"chatgpt_user_id\":\"%s\",\"chatgpt_account_id\":\"%s\",\"chatgpt_account_is_fedramp\":false}}"
+           user account)
+    ^ ".sig"
+  in
+  let r26_auth user account refresh =
+    {
+      P.Codex_auth.empty_auth with
+      auth_mode = Some P.Codex_auth.Chatgpt;
+      tokens =
+        Some
+          {
+            P.Codex_auth.id_token =
+              (match
+                 P.Codex_auth.parse_chatgpt_jwt_claims (r26_jwt user account)
+               with
+              | Ok info -> info
+              | Error _ -> assert false);
+            access_token = r26_jwt user account;
+            refresh_token = refresh;
+            oauth_provenance = None;
+            login_owner_id = Some ("owner-" ^ user);
+            account_id = Some account;
+          };
+      last_refresh = Some (Unix.gettimeofday ());
+    }
+  in
+  check "r26 storage file/keyring/auto/ephemeral + document本体"
+    (let store = AS.memory_keyring_store () in
+     let file_storage =
+       AS.create_auth_storage ~codex_home:r26_home ~mode:P.Codex_auth_modes.File
+         ~kind:P.Codex_auth_modes.Direct
+     in
+     let auth = r26_auth "user-1" "acct-1" "refresh-1" in
+     let file_ok =
+       AS.committed_save file_storage auth = Ok ()
+       && (match AS.committed_load file_storage with
+          | Ok (Some loaded) -> AS.auth_equal loaded auth
+          | _ -> false)
+       && (let ic = open_in_bin (Filename.concat r26_home "auth.json") in
+           let body = really_input_string ic (in_channel_length ic) in
+           close_in ic;
+           body <> "" && body.[String.length body - 1] <> '\n')
+     in
+     let strict_ok =
+       match
+         AS.deserialize_auth "failed to deserialize CLI auth from file"
+           "{\"auth_mode\":\"bogus\",\"OPENAI_API_KEY\":null}"
+       with
+       | Error e -> AS.is_invalid_json e
+       | Ok _ -> false
+     in
+     let keyring_storage =
+       AS.create_auth_storage_with_store ~codex_home:r26_home
+         ~mode:P.Codex_auth_modes.Keyring ~store
+         ~kind:P.Codex_auth_modes.Direct
+     in
+     let keyring_ok =
+       AS.committed_save keyring_storage auth = Ok ()
+       && not (Sys.file_exists (Filename.concat r26_home "auth.json"))
+       && (match AS.committed_load keyring_storage with
+          | Ok (Some loaded) -> AS.auth_equal loaded auth
+          | _ -> false)
+     in
+     let document_ok =
+       let doc = AS.document_single auth in
+       let other = r26_auth "user-2" "acct-2" "refresh-2" in
+       match AS.document_add doc other [] with
+       | Ok doc ->
+           List.length doc.AS.other_sessions = 1
+           && (match AS.document_install doc other with
+              | Ok installed ->
+                  AS.credential_id installed.AS.active.AS.login_auth
+                  = Some "owner-user-2"
+                  && List.length installed.AS.other_sessions = 1
+              | Error _ -> false)
+           && (match
+                 AS.document_add doc (r26_auth "user-3" "acct-3" "r3") []
+               with
+              | Error _ -> true
+              | Ok _ -> false)
+       | Error _ -> false
+     in
+     let ephemeral_ok =
+       let home2 = Filename.concat r26_home "other" in
+       AM.save_auth ~codex_home:r26_home ~auth
+         ~store_mode:P.Codex_auth_modes.Ephemeral
+         ~keyring_kind:P.Codex_auth_modes.Direct
+       = Ok ()
+       && AM.load_auth_dot_json ~codex_home:home2
+            ~store_mode:P.Codex_auth_modes.Ephemeral
+            ~keyring_kind:P.Codex_auth_modes.Direct
+          = Ok None
+     in
+     file_ok && strict_ok && keyring_ok && document_ok && ephemeral_ok
+     && AS.registry_count = 50);
+  check "r26 manager load ladder/restrictions/refresh persist本体"
+    (let hydration = AM.default_hydration () in
+     let auth = r26_auth "user-1" "acct-1" "refresh-1" in
+     let save_ok =
+       AM.save_auth ~codex_home:r26_home ~auth
+         ~store_mode:P.Codex_auth_modes.File
+         ~keyring_kind:P.Codex_auth_modes.Direct
+       = Ok ()
+     in
+     let config = AM.auth_config_default r26_home in
+     let load_ok =
+       match
+         AM.config_load_auth ~hydration
+           ~getenv:(fun _ -> None)
+           config ~enable_codex_api_key_env:true
+       with
+       | Ok (Some loaded) ->
+           AM.get_account_id loaded = Some "acct-1"
+           && AM.get_chatgpt_user_id loaded = Some "user-1"
+       | _ -> false
+     in
+     let env_key_ok =
+       match
+         AM.config_load_auth ~hydration
+           ~getenv:(function
+             | "CODEX_API_KEY" -> Some "  sk-test  " | _ -> None)
+           config ~enable_codex_api_key_env:true
+       with
+       | Ok (Some loaded) -> AM.api_key_of loaded = Some "sk-test"
+       | _ -> false
+     in
+     let restriction_ok =
+       let restricted =
+         {
+           config with
+           AM.cfg_forced_login_method = Some AM.Forced_api;
+         }
+       in
+       match
+         AM.enforce_login_restrictions ~hydration
+           ~getenv:(fun _ -> None)
+           restricted
+       with
+       | Error e ->
+           e.AS.message
+           = "API key login is required, but ChatGPT is currently being \
+              used. Logging out."
+           && not (Sys.file_exists (Filename.concat r26_home "auth.json"))
+       | Ok () -> false
+     in
+     let refresh_ok =
+       let storage =
+         AS.create_auth_storage ~codex_home:r26_home
+           ~mode:P.Codex_auth_modes.File ~kind:P.Codex_auth_modes.Direct
+       in
+       ignore (AS.committed_save storage auth);
+       let tokens =
+         match auth.P.Codex_auth.tokens with
+         | Some tokens -> tokens
+         | None -> assert false
+       in
+       match
+         AM.persist_tokens storage tokens None
+           {
+             AM.rr_id_token = None;
+             rr_access_token = Some (r26_jwt "user-1" "acct-1");
+             rr_refresh_token = Some "refresh-2";
+           }
+       with
+       | Ok updated -> (
+           match updated.P.Codex_auth.tokens with
+           | Some tokens -> tokens.refresh_token = "refresh-2"
+           | None -> false)
+       | Error _ -> false
+     in
+     let revoke_endpoint_ok =
+       AM.derive_revoke_token_endpoint
+         "http://127.0.0.1:1234/oauth/token?unified=true"
+       = Some "http://127.0.0.1:1234/oauth/revoke"
+     in
+     save_ok && load_ok && env_key_ok && restriction_ok && refresh_ok
+     && revoke_endpoint_ok && AM.registry_count = 40);
+  check "r26 manager state reload/external/recovery本体"
+    (let hydration = AM.default_hydration () in
+     let send _ = Error "no network in selftest" in
+     let config = AM.auth_config_default r26_home in
+     let manager =
+       AMS.manager_new ~hydration ~send ~getenv:(fun _ -> None) config
+         ~enable_codex_api_key_env:false
+     in
+     let cached_ok =
+       match AMS.auth_cached manager with
+       | Some auth -> AM.get_account_id auth = Some "acct-1"
+       | None -> false
+     in
+     let generation_before =
+       !(manager.AMS.mgr_change_state).AS.generation
+     in
+     let reload_ok =
+       AMS.reload manager = false
+       && !(manager.AMS.mgr_change_state).AS.generation = generation_before
+     in
+     let recovery = AMS.unauthorized_recovery_new manager in
+     let recovery_ok =
+       AMS.recovery_has_next recovery
+       && AMS.recovery_mode_name recovery = "managed"
+       && AMS.recovery_step_name recovery = "reload"
+       && (match AMS.recovery_next recovery with
+          | Ok (Some false) ->
+              AMS.recovery_step_name recovery = "refresh_token"
+          | _ -> false)
+     in
+     let external_ok =
+       let provider =
+         AMS.fixed_api_key_external_auth (AM.from_api_key "sk-external")
+       in
+       AMS.set_external_auth manager provider = Ok ()
+       && (match AMS.auth_cached manager with
+          | Some auth -> AM.api_key_of auth = Some "sk-external"
+          | None -> false)
+       && (AMS.clear_external_auth manager;
+           AMS.auth_cached manager = None)
+     in
+     let logout_ok =
+       match AMS.manager_logout manager with
+       | Ok removed ->
+           removed
+           && not (Sys.file_exists (Filename.concat r26_home "auth.json"))
+       | Error _ -> false
+     in
+     cached_ok && reload_ok && recovery_ok && external_ok && logout_ok
+     && AMS.registry_count = 28);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1
