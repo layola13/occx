@@ -10621,6 +10621,776 @@ let () =
      && M.v2_histogram_name "codex.tool.call.duration_ms"
         = "codex.tool.call.v2.duration_ms");
 
+  check "provider backend execution本体"
+    (let module E =
+       P.Codex_provider_backend_local_execution_semantics
+     in
+     let module B = P.Codex_provider_backend_local_root_semantics in
+     let module T = P.Codex_transport in
+     let sent = ref [] in
+     let contains needle s =
+       let ln = String.length needle and n = String.length s in
+       let rec go i =
+         i + ln <= n && (String.sub s i ln = needle || go (i + 1))
+       in
+       go 0
+     in
+     let respond status body =
+       Ok { T.status; headers = [ ("content-type", "application/json") ]; body }
+     in
+     let send (request : T.http_request) =
+       sent := request :: !sent;
+       let url = request.T.url in
+       if contains "accounts/check" url then
+         respond 200 {|{"accounts":[]}|}
+       else if contains "usage/plan_limit_history" url then
+         respond 404 "{}"
+       else if contains "/wham/usage" url && not (contains "thread" url) then
+         respond 200
+           {|{"rate_limits":{"plan_type":"pro","rate_limit":{"allowed":true,"primary_window":{"used_percent":42,"limit_window_seconds":300,"reset_at":123}},"credits":{"has_credits":true,"unlimited":false,"balance":"9.99"}},"additional_rate_limits":[{"details":{"metered_feature":"other","limit_name":"other","rate_limit":null},"normal_model_slug":"gpt-x"}],"rate_limit_reset_credits":null,"account_id":"a","user_id":"u","rate_limit_upsell":null}|}
+       else if contains "thread_usage/query_v2" url then
+         respond 200
+           {|{"data_as_of":null,"threads":[{"thread_id":"t1","data_status":"available","usage_source":"x","five_hour_limit_percent":1.5,"weekly_limit_percent":null,"balance_usage_credits":"1.0","groups":[]}]}|}
+       else if contains "thread_usage/query" url then
+         respond 200
+           {|{"threads":[{"thread_id":"t1","estimated_usage_credits_micros":5,"estimated_usage_usd_micros":null,"native_usage_usd_micros":null},{"thread_id":"t2","estimated_usage_credits_micros":null,"estimated_usage_usd_micros":null,"native_usage_usd_micros":null}]}|}
+       else if contains "thread-estimates/query" url then
+         respond 200
+           {|{"threads":[{"thread_id":"t1","turns":[{"turn_id":"u1","model":null,"estimated_usage_usd_micros":10,"settled_response_ids":["r1"]}]}]}|}
+       else if contains "turn-costs" url then
+         respond 200 {|{"turns":[{"turn_id":"u1","status":"priced"}]}|}
+       else if contains "statsig/bootstrap" url then
+         respond 200 {|{"statsigPayload":"payload"}|}
+       else if contains "settings/voices" url then
+         respond 200 {|{"voices":[]}|}
+       else if contains "/transcribe" url then
+         respond 200 {|{"text":"hello"}|}
+       else if contains "analytics-events/events" url then
+         respond 204 ""
+       else if contains "feedback/share" url then respond 200 "{}"
+       else if contains "daily-plugin-usage-metrics" url then
+         respond 200 {|{"plugins":[]}|}
+       else respond 200 "{}"
+     in
+     let client =
+       E.client_new ~send ~allows_system_proxy_fallback:true
+         ~system_proxy_send:send ~new_boundary:(fun () -> "BOUNDARY")
+         "https://chatgpt.com"
+     in
+     let normalized =
+       client.E.base_url = "https://chatgpt.com/backend-api"
+       && client.E.path_style = B.Chatgpt_api
+     in
+     ignore (E.with_user_agent client "ua/1");
+     ignore (E.with_chatgpt_account_id client "acct-1");
+     ignore (E.with_fedramp_routing_header client);
+     client.E.auth <- E.bearer_auth "tok";
+     let header_order =
+       match E.headers client with
+       | Ok headers ->
+           List.map fst headers
+           = [
+               "user-agent"; "authorization"; "chatgpt-account-id";
+               "X-OpenAI-Fedramp";
+             ]
+       | Error _ -> false
+     in
+     let accounts =
+       match E.get_accounts_check client with
+       | Ok value -> J.get_list "accounts" value = Some []
+       | Error _ -> false
+     in
+     let plan_absent =
+       E.get_plan_limit_history client = Ok None
+     in
+     let rate_limits =
+       match E.get_rate_limits_with_luna_reserve client with
+       | Ok result ->
+           result.E.ordinary_usage_allowed = Some true
+           && List.length result.E.rate_limits = 2
+           && (match result.E.rate_limits with
+               | first :: second :: _ ->
+                   first.B.snapshot_limit_id = Some "codex"
+                   && first.B.snapshot_plan_type = Some "pro"
+                   && second.B.snapshot_normal_model_slug = Some "gpt-x"
+               | _ -> false)
+           && List.exists
+                (fun (request : T.http_request) ->
+                  E.header_get request.T.headers
+                    "x-openai-codex-luna-reserve"
+                  = Some "1")
+                !sent
+       | Error _ -> false
+     in
+     let thread_usage =
+       match E.get_threads_usage client [ "t1"; "t2" ] with
+       | Ok [ row ] -> row.E.estimated_usage_credits_micros = 5L
+       | _ -> false
+     in
+     let thread_batch_rejected =
+       match E.get_threads_usage client [ "t1"; "t1" ] with
+       | Error error ->
+           B.request_error_display error
+           = "expected 1\226\128\147100 distinct thread IDs"
+       | Ok _ -> false
+     in
+     let task_usage =
+       match
+         E.get_task_usage client
+           [
+             {
+               E.task_thread_id = "t1";
+               created_at = None;
+               descendant_thread_ids = [ "t2" ];
+             };
+           ]
+       with
+       | Ok _ -> true
+       | Error _ -> false
+     in
+     let turn_costs =
+       match E.query_chatgpt_turn_costs client [ ("t1", [ "u1" ]) ] with
+       | Ok [ ("t1", [ cost ]) ] ->
+           E.visible_total_usd_micros cost = Some 10L
+           && cost.E.settled_response_ids = Some [ "r1" ]
+       | _ -> false
+     in
+     let api_key_costs =
+       match
+         E.query_api_key_turn_costs client ~turn_ids:[ "u1" ]
+           ~provider_headers:
+             [
+               ("openai-organization", "org");
+               ("x-other", "drop");
+             ]
+       with
+       | Ok [ _ ] ->
+           List.exists
+             (fun (request : T.http_request) ->
+               contains "api.chatgpt.com/v1/analytics/codex/turn-costs"
+                 request.T.url
+               && E.header_get request.T.headers "openai-organization"
+                  = Some "org"
+               && E.header_get request.T.headers "x-other" = None)
+             !sent
+       | _ -> false
+     in
+     let statsig =
+       E.statsig_bootstrap client
+         {
+           E.target_app = "codex";
+           stable_id = "s";
+           app_version = "1";
+           locale = None;
+           system_name = "linux";
+           system_version = "6";
+           window_type = "cli";
+           brand_name = "codex";
+         }
+       = Ok "payload"
+     in
+     let analytics =
+       match
+         E.get_account_analytics client (B.Report_plugins 5)
+           ~start_date:"2026-12-01" ~end_date:"2026-12-02"
+       with
+       | Ok ("Plugins", _) ->
+           List.exists
+             (fun (request : T.http_request) ->
+               contains
+                 "start_date=2026-12-01&end_date=2026-12-02&group_by=day&workspace_user=true&top_plugin_limit=5"
+                 request.T.url)
+             !sent
+       | _ -> false
+     in
+     let voice =
+       match E.get_voice_settings client (Some "en") with
+       | Ok _ -> E.set_voice client "alloy" = Ok ()
+       | Error _ -> false
+     in
+     let transcribe =
+       E.transcribe_audio client ~mime:"audio/wav" ~bytes:"RIFF"
+       = Ok "hello"
+       && List.exists
+            (fun (request : T.http_request) ->
+              match request.T.body with
+              | Some body ->
+                  contains "filename=\"audio.wav\"" body
+                  && contains "--BOUNDARY--" body
+              | None -> false)
+            !sent
+       && E.transcribe_audio client ~mime:"audio/flac" ~bytes:"x"
+          = Error "unsupported audio format"
+     in
+     let delete_receipt =
+       E.record_local_thread_delete_requests client
+         ~thread_ids:[ "t1" ] ~user_id:"u" ~account_id:"a"
+       = Ok ()
+     in
+     let share =
+       E.share_feedback ~send ~redirect_reject:true
+         ~provider_base_url:"https://chatgpt.com/backend-api/codex"
+         ~provider_headers:
+           [
+             ("x-openai-account-routing-override", "route");
+             ("authorization", "drop-me");
+           ]
+         ~auth:(E.bearer_auth "tok") ~report_id:"r" ~session_id:"s"
+         ~thread_id:"t" ~turn_ids:[ "u1" ]
+       = Ok ()
+       && List.exists
+            (fun (request : T.http_request) ->
+              contains "/backend-api/wham/feedback/share" request.T.url
+              && E.header_get request.T.headers
+                   "x-openai-account-routing-override"
+                 = Some "route")
+            !sent
+     in
+     (* bootstrap fallback: connect error retries under system proxy *)
+     let attempts = ref 0 in
+     let flaky (request : T.http_request) =
+       incr attempts;
+       if !attempts = 1 then
+         Error (E.send_error E.Send_connect "connection refused")
+       else send request
+     in
+     let fallback_client =
+       E.client_new ~send:flaky ~allows_system_proxy_fallback:true
+         ~system_proxy_send:send "https://example.test"
+     in
+     let fallback =
+       match E.get_accounts_check fallback_client with
+       | Ok _ -> !attempts = 1
+       | Error _ -> false
+     in
+     E.registry_count = 50 && normalized && header_order && accounts
+     && plan_absent && rate_limits && thread_usage
+     && thread_batch_rejected && task_usage && turn_costs
+     && api_key_costs && statsig && analytics && voice && transcribe
+     && delete_receipt && share && fallback);
+
+  check "provider chatgpt/local execution本体"
+    (let module L =
+       P.Codex_provider_chatgpt_local_execution_semantics
+     in
+     let module E =
+       P.Codex_provider_backend_local_execution_semantics
+     in
+     let module B = P.Codex_provider_backend_local_root_semantics in
+     let module T = P.Codex_transport in
+     let contains needle s =
+       let ln = String.length needle and n = String.length s in
+       let rec go i =
+         i + ln <= n && (String.sub s i ln = needle || go (i + 1))
+       in
+       go 0
+     in
+     let sent = ref [] in
+     let send (request : T.http_request) =
+       sent := request :: !sent;
+       let url = request.T.url in
+       let respond body =
+         Ok
+           {
+             T.status = 200;
+             headers = [ ("content-type", "application/json") ];
+             body;
+           }
+       in
+       if contains "/ps/apps/batch" url then
+         respond {|{"apps":[{"id":"app-2"},{"id":"app-x"}]}|}
+       else if contains "/api/tags" url then
+         respond {|{"models":[{"name":"llama3.2:3b"}]}|}
+       else if contains "/api/version" url then
+         respond {|{"version":"v0.13.3"}|}
+       else if contains "/models" url then
+         respond {|{"data":[{"id":"openai/gpt-oss-20b"}]}|}
+       else if contains "/responses" url then respond "{}"
+       else respond {|{"ok":true}|}
+     in
+     let auth : L.chatgpt_auth_snapshot =
+       {
+         uses_codex_backend = true;
+         account_id = Some "acct";
+         user_id = Some "user";
+         is_workspace_account = false;
+         apply_auth_headers =
+           (fun headers ->
+             Ok
+               (E.header_insert headers
+                  ("authorization", "Bearer tok")));
+       }
+     in
+     let config : L.chatgpt_config =
+       {
+         chatgpt_base_url = "https://chatgpt.com/backend-api/";
+         default_headers = [ ("x-openai-internal-codex-residency", "us") ];
+         factory_id = "factory-1";
+         residency = Some "us";
+         apps_enabled = true;
+         apps_mcp_product_sku = None;
+         send;
+         validate_runtime_destination = (fun _ -> Ok ());
+         resolve_request_auth =
+           (fun snapshot ~has_runtime:_ -> Ok (snapshot, "factory-1"));
+       }
+     in
+     L.reset_chatgpt_client_cache ();
+     let get_ok =
+       match
+         L.chatgpt_get_request_with_timeout config auth
+           ~has_runtime:false ~path:"/wham/test" ~timeout:None
+       with
+       | Ok _ ->
+           List.exists
+             (fun (request : T.http_request) ->
+               request.T.url
+               = "https://chatgpt.com/backend-api/wham/test"
+               && E.header_get request.T.headers "OAI-Product-Sku"
+                  = Some "codex")
+             !sent
+       | Error _ -> false
+     in
+     let gate_wording =
+       let no_account = { auth with L.account_id = None } in
+       L.chatgpt_get_request_with_timeout config no_account
+         ~has_runtime:false ~path:"x" ~timeout:None
+       = Error
+           "ChatGPT account ID not available, please re-run `codex \
+            login`"
+       && L.chatgpt_post_request_with_timeout config no_account
+            ~has_runtime:false ~path:"x" ~body:(J.obj [])
+            ~timeout:1.0 ~product_sku:"codex"
+          = Error
+              "ChatGPT account ID not available, please re-run codex \
+               login"
+     in
+     let cache = L.new_connector_directory_cache () in
+     let metadata =
+       match
+         L.read_connector_metadata config cache auth
+           ~has_runtime:false ~app_ids:[ "app-1"; "app-2" ]
+           ~include_tools:false
+       with
+       | Ok result ->
+           List.length result.L.apps = 1
+           && result.L.missing_app_ids = [ "app-1" ]
+       | Error _ -> false
+     in
+     (* ollama *)
+     let pull_chunks =
+       ref
+         [
+           "{\"status\":\"pulling manifest\"}\n{\"digest\":\"sha256:a\",\"total\":100,\"completed\":50}\n";
+           "{\"status\":\"success\"}\n";
+         ]
+     in
+     let streaming _request on_chunk =
+       List.iter on_chunk !pull_chunks;
+       Ok 200
+     in
+     let ollama =
+       match
+         L.ollama_connect ~send ~send_streaming:streaming
+           "http://localhost:11434/v1"
+       with
+       | Ok client -> Some client
+       | Error _ -> None
+     in
+     let ollama_ok =
+       match ollama with
+       | None -> false
+       | Some client ->
+           client.L.host_root = "http://localhost:11434"
+           && client.L.uses_openai_compat
+           && L.ollama_fetch_models client = Ok [ "llama3.2:3b" ]
+           && L.ollama_fetch_version client = Ok (Some (0, 13, 3))
+           && (match L.ollama_ensure_responses_supported client with
+               | Error error ->
+                   contains "too old" error.L.message
+               | Ok () -> false)
+     in
+     let rendered = ref [] in
+     let reporter =
+       L.cli_reporter_new
+         ~sink:(fun text ->
+           rendered := text :: !rendered;
+           Ok ())
+         ()
+     in
+     let pull_ok =
+       match ollama with
+       | None -> false
+       | Some client ->
+           L.ollama_pull_with_reporter client "llama3.2:3b" reporter
+           = Ok ()
+           && List.exists
+                (fun text -> contains "Pulling model" text)
+                !rendered
+           && not
+                (List.exists
+                   (fun text -> contains "pulling manifest" text)
+                   !rendered)
+     in
+     let ollama_ensure =
+       match ollama with
+       | None -> false
+       | Some client ->
+           L.ollama_ensure_oss_ready client (Some "llama3.2:3b")
+           = Ok ()
+     in
+     (* lmstudio *)
+     let downloads = ref [] in
+     let lmstudio =
+       L.lmstudio_ensure_oss_ready ~send
+         ~run_download:(fun lms model ->
+           downloads := (lms, model) :: !downloads;
+           Ok (Some 0))
+         ~find_lms_override:(fun () -> Ok "lms")
+         ~model:(Some "missing-model")
+         ~base_url:"http://localhost:1234/v1" ()
+     in
+     let lmstudio_ok =
+       match lmstudio with
+       | Ok client ->
+           L.lmstudio_fetch_models client
+           = Ok [ "openai/gpt-oss-20b" ]
+           && !downloads = [ ("lms", "missing-model") ]
+       | Error _ -> false
+     in
+     let find_lms_missing =
+       match
+         L.lmstudio_find_lms_with_home_dir
+           (Some "/nonexistent-home-r22")
+       with
+       | Ok _ -> true (* lms may genuinely be on PATH *)
+       | Error error -> error.L.kind = "not_found"
+     in
+     L.registry_count = 25 && get_ok && gate_wording && metadata
+     && ollama_ok && pull_ok && ollama_ensure && lmstudio_ok
+     && find_lms_missing && B.ollama_default_oss_model = "gpt-oss:20b");
+
+  check "provider cloud thread execution本体"
+    (let module C =
+       P.Codex_provider_cloud_thread_execution_semantics
+     in
+     let credentials =
+       match
+         C.credentials_new ~bearer_token:"tok" ~account_id:"acct"
+       with
+       | Ok credentials -> credentials
+       | Error _ -> { C.headers = [] }
+     in
+     let thread_payload id =
+       C.pb_string_field 14 id
+       ^ C.pb_string_field 27 "session-1"
+       ^ C.pb_string_field 16 "openai"
+       ^ C.pb_string_field 17 "name"
+     in
+     let calls = ref [] in
+     let respond ?(headers = []) ?(trailers = [ ("grpc-status", "0") ])
+         payload =
+       Ok
+         {
+           C.response_headers = headers;
+           response_body = C.grpc_frame payload;
+           response_trailers = trailers;
+           source = 0;
+         }
+     in
+     let channel ~path ~headers:_ ~body =
+       calls := (path, body) :: !calls;
+       let contains needle =
+         let ln = String.length needle and n = String.length path in
+         let rec go i =
+           i + ln <= n && (String.sub path i ln = needle || go (i + 1))
+         in
+         go 0
+       in
+       if contains "ReadThread" then
+         respond
+           (C.pb_len_field 1 (thread_payload "t1")
+           ^ C.pb_opt_bool_field 3 (Some false)
+           ^ C.pb_opt_bool_field 4 (Some true))
+       else if contains "UpdateConfig" then
+         respond
+           (C.pb_len_field 2 (C.pb_varint_field 1 1L)
+           ^ C.pb_opt_varint_field 3 (Some 1L)
+           ^ C.pb_string_field 5 "/work"
+           ^ C.pb_string_field 10 "gpt-x"
+           ^ C.pb_string_field 11 "openai"
+           ^ C.pb_len_field 15 (C.pb_len_field 1 "")
+           ^ C.pb_len_field 17 (thread_payload "t1"))
+       else if contains "Fork" then
+         respond
+           (C.pb_len_field 2
+              (thread_payload "t2"
+              ^ C.pb_string_field 11 "t1"
+              ^ C.pb_opt_bool_field 9 (Some false)))
+       else if contains "Prewarm" then
+         respond
+           (C.pb_len_field 2 (C.pb_varint_field 1 1L)
+           ^ C.pb_opt_varint_field 3 (Some 1L)
+           ^ C.pb_string_field 5 "/work"
+           ^ C.pb_string_field 10 "gpt-x"
+           ^ C.pb_string_field 11 "openai"
+           ^ C.pb_len_field 15 (C.pb_len_field 1 "")
+           ^ C.pb_len_field 17 (thread_payload "t9"))
+       else if contains "AddUserMessage" then
+         respond
+           (C.pb_opt_varint_field 1 (Some 1L)
+           ^ C.pb_string_field 2 "msg-1"
+           ^ C.pb_len_field 3 (C.pb_string_field 1 "turn-1"))
+       else if contains "Attach" then
+         let notification =
+           C.pb_len_field 2 (C.pb_string_field 1 "t1")
+         in
+         Ok
+           {
+             C.response_headers = [];
+             response_body =
+               C.grpc_frame (C.pb_len_field 1 notification)
+               ^ C.grpc_frame (C.pb_len_field 2 "server-req");
+             response_trailers = [ ("grpc-status", "0") ];
+             source = 0;
+           }
+       else if contains "ListThreads" then
+         respond
+           (C.pb_len_field 1
+              (C.pb_len_field 1 (thread_payload "t1"))
+           ^ C.pb_string_field 2 "next")
+       else respond ""
+     in
+     let rest_send (request : P.Codex_transport.http_request) =
+       let contains needle =
+         let url = request.P.Codex_transport.url in
+         let ln = String.length needle and n = String.length url in
+         let rec go i =
+           i + ln <= n && (String.sub url i ln = needle || go (i + 1))
+         in
+         go 0
+       in
+       let body =
+         if contains "environment-configs" then
+           if contains "scope=user" then
+             {|{"data":[{"id":"env-1","name":"Env","status":"ready","latestReadyVersionId":"v1","versionRevision":2},{"id":"asenvcfg_base","name":"Base","status":"ready","latestReadyVersionId":"v1","versionRevision":2}],"nextCursor":null}|}
+           else {|{"data":[],"nextCursor":null}|}
+         else if contains "/file" then "file-bytes"
+         else {|{"data":[]}|}
+       in
+       Ok
+         {
+           P.Codex_transport.status = 200;
+           headers = [];
+           body;
+         }
+     in
+     let ws_frames =
+       ref
+         [
+           C.Ws_text
+             {|{"id":"cloud-voice-initialize","result":{}}|};
+           C.Ws_ping;
+           C.Ws_text {|{"method":"note"}|};
+           C.Ws_text {|{"id":"req-1","result":{"ok":true}}|};
+         ]
+     in
+     let ws_sent = ref [] in
+     let client =
+       C.client_new ~channel ~rest_send
+         ~endpoint:"https://cloud.example.test" ~credentials
+         ~ws_connect:(fun ~url:_ ~headers:_ ->
+           Ok
+             {
+               C.ws_send =
+                 (fun text ->
+                   ws_sent := text :: !ws_sent;
+                   Ok ());
+               ws_recv =
+                 (fun () ->
+                   match !ws_frames with
+                   | frame :: rest ->
+                       ws_frames := rest;
+                       Ok frame
+                   | [] -> Error C.Realtime_disconnected);
+               ws_date = Some "Sun, 06 Nov 1994 08:49:37 GMT";
+             })
+         ()
+     in
+     let endpoint_gates =
+       C.client_new ~channel ~endpoint:"http://cloud.example.test"
+         ~credentials ()
+       = Error C.Invalid_endpoint
+       && C.credentials_new ~bearer_token:"" ~account_id:"a"
+          = Error C.Invalid_credentials
+     in
+     match client with
+     | Error _ -> false
+     | Ok client ->
+         let account = C.matches_account client "acct" in
+         let read =
+           match C.read_thread client "t1" with
+           | Ok snapshot -> snapshot.C.snapshot_name = Some "name"
+           | Error _ -> false
+         in
+         let discover =
+           match C.discover_thread client "t1" with
+           | Ok (Some (_, unread)) -> not unread
+           | _ -> false
+         in
+         let activate =
+           match C.activate client "t1" with
+           | Ok activation ->
+               activation.C.activation_model = "gpt-x"
+               && activation.C.activation_cwd = "/work"
+           | Error _ -> false
+         in
+         let list =
+           match
+             C.list_threads client
+               {
+                 C.list_cursor = None;
+                 list_limit = Some 10;
+                 sort_key = C.Sort_recency_at;
+                 sort_ascending = false;
+                 list_archived = false;
+                 originators = [];
+               }
+           with
+           | Ok page ->
+               List.length page.C.page_data = 1
+               && page.C.next_cursor = Some "next"
+           | Error _ -> false
+         in
+         let fork = C.fork_thread client ~thread_id:"t1"
+             ~last_turn_id:None = Ok "t2" in
+         let prewarm =
+           match
+             C.prewarm_default_thread client ~model:None
+               ~model_provider:None
+           with
+           | Ok activation ->
+               activation.C.activation_thread.C.snapshot_id = "t9"
+           | Error _ -> false
+         in
+         let add =
+           match
+             C.add_user_message client
+               {
+                 C.add_thread_id = "t1";
+                 client_user_message_id = "msg-1";
+                 input =
+                   [
+                     C.Input_text
+                       { text = "hi"; text_elements = [] };
+                   ];
+                 add_model = None;
+                 add_effort = None;
+                 add_service_tier = None;
+                 turn_trigger = None;
+                 add_shared_access = false;
+                 mode = C.Start_if_idle;
+                 skill_files = [];
+               }
+           with
+           | Ok admission ->
+               admission.C.admission_outcome
+               = C.Admission_started "turn-1"
+           | Error _ -> false
+         in
+         let add_invalid =
+           C.add_user_message client
+             {
+               C.add_thread_id = "t1";
+               client_user_message_id = "msg-1";
+               input =
+                 [
+                   C.Input_mention
+                     { mention_name = "x"; mention_path = "y" };
+                 ];
+               add_model = None;
+               add_effort = None;
+               add_service_tier = None;
+               turn_trigger = None;
+               add_shared_access = false;
+               mode = C.Queue;
+               skill_files = [];
+             }
+           = Error C.Invalid_request
+         in
+         let events = ref [] in
+         let attach =
+           C.attach client ~thread_id:"t1" (fun event ->
+               events := C.event_debug event :: !events)
+           = Ok ()
+           && List.rev !events
+              = [ "Transcript([redacted])"; "ServerRequest([redacted])" ]
+         in
+         let environments =
+           match C.list_saved_environments client with
+           | Ok [ environment ] ->
+               environment.C.environment_id = "env-1"
+               && not environment.C.workspace_shared
+           | _ -> false
+         in
+         let file_preview =
+           C.read_environment_file client ~environment_id:"env-1"
+             ~root:"file:///work" ~path:"file:///work/a.txt"
+             ~max_bytes:100
+           = Ok "file-bytes"
+           && C.read_environment_file client ~environment_id:".."
+                ~root:"r" ~path:"p" ~max_bytes:100
+              = Error C.File_preview_unavailable
+         in
+         let catalog =
+           match
+             C.list_models client ~cursor:None ~limit:(Some 5)
+               ~include_hidden:None
+           with
+           | Ok _ -> C.model_catalog_is_current client
+           | Error _ -> false
+         in
+         let realtime =
+           match
+             C.attach_realtime client ~refreshed:None
+               ~client_version:"0.0.0"
+           with
+           | Ok connection ->
+               C.estimated_server_time connection > 700000000.0
+               && (match
+                     C.realtime_exchange connection
+                       (J.obj [ ("id", J.str "req-1") ])
+                   with
+                   | Ok _ -> true
+                   | Error _ -> false)
+           | Error _ -> false
+         in
+         let correlation =
+           C.correlation_ids
+             [
+               ("x-request-id", "req_0123456789abcdef0123456789abcdef");
+               ("cf-ray", "0123456789abcdef-SJC");
+               ("x-oai-request-id", "bare-uuid-not-valid");
+             ]
+           |> List.length = 2
+         in
+         let malformed =
+           let pool = C.http_pool_new ~loopback:false in
+           let headers, reason =
+             C.check_status pool ~source:0 ~initial:None
+               [ ("grpc-status", "bogus") ]
+           in
+           reason = Some "invalid_status"
+           && P.Codex_provider_backend_local_execution_semantics
+                .header_get headers "grpc-status"
+              = Some "2"
+           && pool.C.generation = 1
+         in
+         C.registry_count = 35 && endpoint_gates && account && read
+         && discover && activate && list && fork && prewarm && add
+         && add_invalid && attach && environments && file_preview
+         && catalog && realtime && correlation && malformed);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

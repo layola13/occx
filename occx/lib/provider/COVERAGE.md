@@ -5759,3 +5759,76 @@ Codex_otlp_wire_codec, protobuf record types from
 Codex_analytics_events_traces, Statsig header pair from
 Codex_analytics_statsig_otel, transport seam from
 Codex_transport; nothing replaced.  ococ overlap unchanged.
+
+## Completeness deepening round 22: backend/chatgpt/local + cloud thread execution本体 (2026-12-25)
+
+Missing-0 re-audit first: 245 [x] registry entries, 0 [~]/[-];
+every provider .ml is in the dune module list (selftest is the
+executable module).  Semantic deepening: four new modules
+(semantic names, each <=2000 lines:
+codex_provider_backend_local_execution_semantics 1,851,
+codex_provider_chatgpt_local_execution_semantics 1,000,
+codex_provider_cloud_transport_execution_semantics 832,
+codex_provider_cloud_thread_execution_semantics 1,592)
+transcribe the executing layer rounds 7/11 left as decision
+plans over supplied state — backend Client本体 (construction
+normalization, header insert order with auth/account/fedramp/
+validate, exec_request/detailed with x-error-json identity
+code, exec_bootstrap_get 5s bound + connect/timeout/request
+system-proxy retry, decode wording, accounts/profile/nudge/
+config-bundle/user-settings/workspace-messages/gateway/
+analytics/plan-history-404/Statsig-bootstrap endpoints, rate
+limits with luna-reserve opt-in + snapshot mapping + reset
+credits, thread/task usage validation ladders, ChatGPT and
+API-key turn costs with host rewrite + provider-scope filter,
+voice settings, transcribe multipart + 64KiB bound, local
+thread delete 204 receipt ladder, share_feedback workspace
+gate); chatgpt本体 (cached-client factory+residency reuse,
+get/post gate wording split, header order, timeout
+application, prepare_client_auth, connector directory cache +
+metadata missing-id batch/commit); ollama本体 (connect probe
+split, fetch models/version, pull stream over the scanned-
+prefix line buffer with error/success termination, reporter
+sink with real timing, ensure_oss/responses); lmstudio本体
+(connect/load/fetch, find_lms PATH+fallback on the real
+filesystem, download child process, ensure_oss background
+load); cloud transport本体 (credentials, endpoint validation,
+pool retire-on-corrupt, correlation-id shapes, check_status
+malformed ladder with UNKNOWN rewrite, read_with_retry once,
+mutation trailer acknowledgement, gRPC framing + protobuf
+codec); cloud Client本体 (model catalog bounded REST, saved
+environments pagination/filter/dedupe, file preview, resume,
+read/name/set-name/feedback/archive/unarchive, activate with
+archived classification, discover, list_threads section/read-
+state ladders, move/fork/prewarm, history pages, add_user_
+message validation + admission decode, interrupt, attach
+event classification, realtime voice initialize/exchange).
+50+25+9+35 registry entries.  Missing remains 0: no registry
+entry was removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache dune build -j 2
+--build-dir ~/workspace/.tmp-cache/build-provider-r22
+(provider selftest target) passes; codex_provider_selftest
+600 ok lines, all self-checks passed (3 new: backend
+normalization/header order/accounts/plan-404/rate-limits+
+luna/thread+task usage/turn costs/api-key host rewrite/
+Statsig/analytics query/voice/transcribe/delete/share/
+bootstrap fallback; chatgpt get+gate wording/metadata batch,
+ollama probe/models/version/pull reporter/ensure, lmstudio
+fetch/download/ensure/find_lms; cloud endpoint+credential
+gates/read/discover/activate/list/fork/prewarm/add+invalid/
+attach/environments/file/catalog/realtime/correlation/
+malformed-status retire).  Remaining shallow surface: 0
+registered functions run through the generic engine;
+struct/enum field types remain Codex_json.t at the JSON
+boundary; HTTP sends ride the registered sqrequest seam with
+the send injectable where upstream injects the
+RouteAwareClientPool, the gRPC channel and WebSocket channel
+are injectable where upstream injects the Transport/connector,
+auth application/destination validation injectable where
+upstream injects ClientAuth, and thread snapshot/activation
+decode the fields the client branches on while raw protobuf
+payloads are preserved whole.  Overlap registered only:
+decision ladders/URLs/wording from
+Codex_provider_backend_local_root_semantics, send seam from
+Codex_transport; nothing replaced.  ococ overlap unchanged.

@@ -161,7 +161,11 @@
   codex_provider_analytics_reducer_notification_root_semantics
   codex_provider_root_tls_login_execution_semantics
   codex_provider_otel_export_execution_semantics
-  codex_provider_otel_metrics_provider_execution_semantics))
+  codex_provider_otel_metrics_provider_execution_semantics
+  codex_provider_backend_local_execution_semantics
+  codex_provider_chatgpt_local_execution_semantics
+  codex_provider_cloud_transport_execution_semantics
+  codex_provider_cloud_thread_execution_semantics))
 
 (executable
  (name codex_provider_selftest)
