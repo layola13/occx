@@ -75,6 +75,7 @@ module Unit_assertion_failure_channels =
   Codex_cli_unit_assertion_failure_channels
 module Live_test_failure_channels =
   Codex_cli_live_test_failure_channels
+module Live_test_stimulus = Codex_cli_live_test_stimulus
 
 type outcome = Codex_clap.outcome =
   | Parsed of Codex_clap.matches

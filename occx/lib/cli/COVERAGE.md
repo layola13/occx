@@ -3989,3 +3989,51 @@ Reuse: no ococ code carried verbatim; failure
 messages are upstream semantics copied 1:1, no link
 to ocaml_opencode_lib.  Secret-shaped wording in
 messages is flag names only, no fixture values.
+
+## Completeness deepening round 5: live-test stimulus (2026-12-24)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the shallow stimulus surface of the 424 live
+tests (doctor 18 + integration 270 + exec 136),
+previously pinned only by outcome ontology (round 2)
+and failure channels (round 4), not by what each case
+feeds the binary or expects of its exit status.
+Independently re-extracted from upstream 52baeae
+bodies (string/comment/raw-string aware; extracted
+(file, name) set equals the round-2 registry exactly,
+424 cases, no duplicates): 2,345 stimulus entries in
+body order in 324 cases (doctor 89, integration
+1,525, exec 731; max 42; 100 cases drive stimulus
+wholly through helpers/fixtures).  Env_set 184 keys
+in 94 cases (47 distinct, CODEX_HOME 50) +
+Env_remove 118 in 39 (25 distinct), 58 distinct
+across both, keys only never values, dynamic keys
+17 + 16 reconciling 201 .env( / 134 .env_remove(
+calls (.envs( x4, env_clear/set_var/remove_var 0 in
+prose); Arg 1,352 literal argv elements in 266 cases
+(367 distinct, 572 flag-like; --skip-git-repo-check
+101, -c 84, --json 55) + Arg_format 24 templates in
+18 cases, dynamic argv counted (73 .arg(, 55
+literal-free .args(, 2 nested .expect messages that
+are round-4 failure wording); Mock_method 52
+(POST 30, GET 22), Mock_path 65 (31 distinct, all
+rooted), Mock_status 85 (12 distinct, 200 x64),
+3 dynamic matchers; Duration 79 (17 distinct
+unit:value, secs:30 x30); Exit_success 317 in 224
+cases + Exit_failure 69 in 63 (12 both; chained
+162/67, status.success 143, named 12/2), with 25
+fixture.success(args) helper calls counted
+separately.  Deepened in codex_cli_live_test_stimulus
+(1,619 lines, typed stimulus variants, wired into
+codex_cli_selftest: 720 checks, 0 failures; dune
+build -j 2).  Goldens pin exact set equality against
+the round-2 registry, every aggregate and per-domain
+split, and value shapes (env-key charset, rooted
+mock paths, 3-digit statuses).  Remaining
+untranscribed cli surface: none known; live replay
+of the 424 stays with the differential loop.
+
+Reuse: no ococ code carried verbatim; stimulus data
+is upstream semantics copied 1:1, no link to
+ocaml_opencode_lib.  Env values deliberately not
+copied, so no fixture credential wording is carried.

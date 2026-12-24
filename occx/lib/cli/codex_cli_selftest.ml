@@ -3177,5 +3177,8 @@ let () =
     (fun (name, ok) ->
       check ("live test failure channels: " ^ name) ok)
     (Live_test_failure_channels.live_failure_goldens_check ());
+  List.iter
+    (fun (name, ok) -> check ("live test stimulus: " ^ name) ok)
+    (Live_test_stimulus.live_stimulus_goldens_check ());
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1
