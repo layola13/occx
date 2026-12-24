@@ -157,7 +157,10 @@
   codex_tools_shallow_surface_semantics
   codex_dispatch_goal_agent_host_semantics
   codex_goal_runtime_service_semantics
-  codex_code_mode_host_grpc_semantics)
+  codex_code_mode_host_grpc_semantics
+  codex_mcp_binding_catalog_auth_semantics
+  codex_mcp_agent_plugin_trusted_semantics
+  codex_rmcp_client_surface_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

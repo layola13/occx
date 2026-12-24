@@ -82,3 +82,9 @@ All 2,295 test fns are registered by crate/file count in
 the round report; test assertion semantics for the
 previously uncopied pure surfaces are now transcribed as
 production bodies above.
+
+Deepening round 3 (2026-12-24): 95 further registry-only
+occurrences now have semantic bodies (codex-mcp
+binding/catalog/auth/agent-plugin/trusted-access 64,
+rmcp-client small modules 31); registry-only remaining:
+433 of the original 641 (113 round 2 + 95 round 3 deepened).

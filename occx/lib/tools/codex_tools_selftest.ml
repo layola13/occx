@@ -9506,6 +9506,428 @@ let () =
           (H.Transport.request_allowed ~is_http2:false ~is_get:true
              ~path:"/grpc"))
 
+(* ---- completeness round 3: mcp binding/catalog/auth + rmcp ---- *)
+let () =
+  let module B =
+    Codex_tools.Codex_mcp_binding_catalog_auth_semantics
+  in
+  let module A =
+    Codex_tools.Codex_mcp_agent_plugin_trusted_semantics
+  in
+  let module R = Codex_tools.Codex_rmcp_client_surface_semantics in
+  check "r3 deepened counts"
+    (B.deepened_occurrences + A.deepened_occurrences
+     + R.deepened_occurrences
+     = 95);
+  check "r3 codex apps normalization"
+    (B.Codex_apps.normalize_codex_apps_tool_title
+       (Some " Google Calendar ") "Google Calendar_list_events"
+     = "list_events"
+     && B.Codex_apps.normalize_codex_apps_callable_name
+          "google_calendar_list" None (Some "Google Calendar")
+        = "_list"
+     && B.Codex_apps.normalize_codex_apps_callable_namespace
+          "codex_apps" (Some "Google Calendar")
+        = "codex_apps__google_calendar"
+     && B.Codex_apps.sanitize_name "!!!" = "app");
+  check "r3 auth elicitation plan"
+    (let result =
+       { B.Auth_elicitation.content = [];
+         structured_content = None; is_error = Some true;
+         meta =
+           Some
+             (Json.Object
+                [ ( "_codex_apps",
+                    Json.Object
+                      [ ( "connector_auth_failure",
+                          Json.Object
+                            [ ("is_auth_failure", Json.Bool true);
+                              ("connector_id", Json.String "cal");
+                              ( "auth_reason",
+                                Json.String "missing_link" );
+                              ( "error_http_status_code",
+                                Json.Int 401 ) ] ) ] ) ]) }
+     in
+     match
+       B.Auth_elicitation.build_auth_elicitation_plan "call1" result
+         (Some "cal") (Some "Calendar") (Some "https://example.com")
+     with
+     | Some plan ->
+         plan.B.Auth_elicitation.elicitation.message
+         = "Sign in to Calendar on ChatGPT to use it in Codex."
+         && plan.B.Auth_elicitation.elicitation.elicitation_id
+            = "codex_apps_auth_call1"
+         && B.Auth_elicitation.is_connector_auth_failure_from_tool_result
+              result (Some "cal")
+         && not
+              (B.Auth_elicitation
+               .is_connector_auth_failure_from_tool_result result
+                 (Some "other"))
+     | None -> false);
+  check "r3 tool link gates + file params"
+    (let meta =
+       [ ( "_codex_apps",
+           Json.Object [ ("requires_explicit_link_id", Json.Bool true) ] );
+         ( "link_accounts",
+           Json.Array
+             [ Json.Object [ ("link_id", Json.String "l1") ] ] );
+         ( "openai/fileParams",
+           Json.Array [ Json.String "doc"; Json.String "" ] ) ]
+     in
+     B.Tool_info_link.allows_resource_link (Some meta) (Some "l1")
+     && not (B.Tool_info_link.allows_resource_link (Some meta) None)
+     && B.File_params.declared_openai_file_input_param_names (Some meta)
+        = [ "doc" ]
+     &&
+     let optional, schema =
+       B.File_params.prepare_openai_file_params_for_model
+         ~meta:(Some meta)
+         ~input_schema:
+           [ ( "properties",
+               Json.Object
+                 [ ( "doc",
+                     Json.Object
+                       [ ("type", Json.String "object");
+                         ( "properties",
+                           Json.Object
+                             [ ("mime_type", Json.Object []) ] );
+                         ( "additionalProperties",
+                           Json.Bool false ) ] ) ] ) ]
+     in
+     optional = [ ("doc", [ "mime_type" ]) ]
+     && (match List.assoc_opt "properties" schema with
+         | Some (Json.Object properties) -> (
+             match List.assoc_opt "doc" properties with
+             | Some (Json.Object fields) ->
+                 List.assoc_opt "type" fields
+                 = Some (Json.String "string")
+             | _ -> false)
+         | _ -> false));
+  check "r3 sandbox metadata + probe cache"
+    (let cache = B.Sandbox.create_probe_cache () in
+     let probes = ref 0 in
+     let supports path =
+       B.Sandbox.supports_sandbox_state cache
+         ~probe:(fun _ _ _ ->
+           incr probes;
+           Ok true)
+         path
+     in
+     B.Sandbox.sandbox_codex_executable ~server_present:true
+       ~environment_id:"local" ~is_local_environment:true
+       ~transport:B.Sandbox.Stdio
+       ~codex_self_exe:(Some "/usr/bin/codex") ~supports
+     = Some "/usr/bin/codex"
+     && supports "/usr/bin/codex" && !probes = 1
+     &&
+     match
+       B.Sandbox.augment_metadata
+         (Some
+            (Json.Object
+               [ ("codex/sandbox-launcher", Json.String "stale") ]))
+         ~state:(Json.Object [ ("v", Json.Int 1) ]) ~executable:None
+     with
+     | Ok (Some (Json.Object fields)) ->
+         List.assoc_opt "codex/sandbox-state" fields
+         = List.assoc_opt "codex/sandbox-state-meta" fields
+         && not (List.mem_assoc "codex/sandbox-launcher" fields)
+     | _ -> false);
+  check "r3 ema account + storage change + token fallback"
+    (let state = B.Ema_account.create_state () in
+     B.Ema_account.reject state "reg" "rev1";
+     B.Ema_account.requires_sign_in state "reg" "rev1"
+     && not (B.Ema_account.requires_sign_in state "reg" "rev2")
+     &&
+     let auth =
+       { B.Ema_auth.owner_id = "o"; authority_generation = 0;
+         store_mode = B.Ema_auth.Disabled;
+         local_grant = ref None }
+     in
+     B.Ema_auth.for_storage_change auth B.Ema_auth.Keyring ~ready:true
+     = None
+     && B.Ema_auth.for_storage_change auth B.Ema_auth.Keyring
+          ~ready:false
+        <> None
+     &&
+     let source =
+       { B.Ema_token_source.credentials =
+           B.Ema_token_source.Account "client";
+         access_token =
+           (function
+            | B.Ema_token_source.Account _ -> Error "auth-required"
+            | B.Ema_token_source.Keyring _ -> Ok "token");
+         is_authentication_required = (fun e -> e = "auth-required") }
+     in
+     B.Ema_token_source.initial_access_token source
+       ~lease_rejected:(fun () -> Ok (Some true))
+       ~local_credentials:(fun () -> Ok (Some "snap"))
+       ~check_account:(fun () -> Ok ())
+       ~pin_local_grant:(fun _ -> Ok "grant")
+     = Ok "token");
+  check "r3 catalog authority + resolution"
+    (let module C = B.Catalog in
+     let config enabled =
+       { C.enabled; disabled_reason = None; environment_id = "local";
+         auth_is_ema = false; oauth_present = false;
+         ema_registration_cleared = false; payload = () }
+     in
+     let registration name source precedence =
+       { C.key_name = name; key_environment = None; source;
+         config = config true; credential_policy = "host";
+         protocol_mode = None; request_auth_provider = None;
+         request_hook = None; precedence; tier = 1 }
+     in
+     let builder = C.create_builder () in
+     builder.C.actions <-
+       [ C.Register (registration "srv" C.Config 1);
+         C.Register
+           (registration "srv"
+              (C.Extension { id = "ext"; host_owned_apps = false })
+              2) ];
+     let host =
+       { C.is_host_owned_apps = (fun _ _ _ -> false);
+         disabled_veto = (fun _ -> true);
+         disable_by_requirements = (fun _ _ -> ());
+         resolve_ema_ok = (fun _ -> false) }
+     in
+     let resolved =
+       C.build_with_environment_authority host builder
+         ~authority_for_environment:(fun _ -> C.Unrestricted)
+     in
+     List.length resolved.C.servers = 1
+     && (match resolved.C.servers with
+         | [ (_, winner) ] -> (
+             match winner.C.source with
+             | C.Extension _ -> true
+             | _ -> false)
+         | _ -> false)
+     && List.length resolved.C.conflicts = 1
+     && (C.to_builder resolved).C.exposure = C.Legacy);
+  check "r3 binding permits + admission timeout shape"
+    (let call =
+       { B.Binding.server_key = "apps"; server_name = "apps";
+         tool_name = "search"; plugin_id = None;
+         selected_plugin_server = false; pollutes_memory = true;
+         supports_sandbox_state_meta = true;
+         tool_timeout_ms = Some 1_000; permission_source = Some "thread";
+         shares_connection = (fun id -> id = "conn1");
+         sandbox_executable = (fun () -> None);
+         augment_metadata = (fun meta _ _ -> Ok meta);
+         sandbox_state = Json.Null;
+         server_facts =
+           Some
+             ( B.Binding.Streamable_http
+                 { url = "https://example.com"; http_header_names =
+                     [ "Originator" ];
+                   env_http_header_names = [];
+                   bearer_token_env_var = false;
+                   http_headers_helper = false;
+                   http_headers_helper_env_vars = false },
+               "chat_gpt", true );
+         matches_result_body_source = (fun _ -> true);
+         now_ms = (fun () -> 0);
+         run_with_snapshot = (fun run -> Some (run ()));
+         with_active_shared_lease = (fun result -> Ok result);
+         add_trusted_access_context = (fun _ meta -> meta);
+         network_policy_meta = (fun meta -> meta);
+         call_tool =
+           (fun _ _ _ timeout _ ->
+             match timeout with
+             | B.Binding.Per_request { initial_ms; follow_up_ms }
+               when initial_ms <= 1_000 && follow_up_ms = 1_000 ->
+                 Ok "done"
+             | _ -> Error "bad timeout");
+         timeout_error = (fun label ms -> label ^ string_of_int ms) }
+     in
+     B.Binding.permits_result_body call "chatgpt"
+     && not (B.Binding.permits_result_body call "api_key")
+     && B.Binding.uses_connection_from call "conn1"
+     && B.Binding.call_with_preparation call
+          ~requested_timeout_ms:None
+          ~prepare:(fun () -> Ok (None, None))
+        = Ok "done"
+     && B.Binding.from_binding_catalog [ "a"; "b" ] 1
+        = { B.Binding.catalog = [ "a"; "b" ]; index = 1 });
+  check "r3 oauth scopes + callback id"
+    (let resolved =
+       B.Mcp_auth.resolve_oauth_scopes None None (Some [ "read" ])
+     in
+     resolved.B.Mcp_auth.source = B.Mcp_auth.Discovered
+     && B.Mcp_auth.should_retry_without_scopes resolved
+          ~is_provider_error:true
+     &&
+     match
+       B.Mcp_auth.resolve_oauth_callback ~saved_callback_url:None
+         ~oauth_client_id:(Some "legacy-client")
+         ~normalize_url:(fun url -> Ok (url, true))
+         "https://mcp.example.com/mcp" None
+     with
+     | Ok (Some url) ->
+         String.length url
+         = String.length "http://127.0.0.1/callback/" + 12
+     | _ -> false);
+  check "r3 agent plugin parse + trusted access"
+    (let host =
+       object
+         method current_dir () = Ok "/"
+         method canonicalize path =
+           if path = "/plugins/demo" || path = "/data" then Ok path
+           else Error `Not_found
+         method is_symlink _ = false
+         method validate_config config = Ok config
+       end
+     in
+     (match
+        A.Agent_plugin_config.parse_agent_plugin_mcp_config host
+          ~plugin_root:"/plugins/demo" ~plugin_data_root:"/data"
+          {|{"$schema":"https://agent-plugins.org/schemas/1.0.0/mcp.schema.json","mcpServers":{"demo":{"type":"stdio","command":"./bin/server","args":["${PLUGIN_DATA}/x"]},"bad":{"type":"sse","url":"https://example.com"}}}|}
+      with
+      | Ok outcome ->
+          List.length outcome.A.Agent_plugin_config.servers = 1
+          && outcome.A.Agent_plugin_config.errors
+             = [ ( "bad",
+                   "Agent Plugins legacy SSE transport is not supported by Codex" )
+               ]
+      | Error _ -> false)
+     &&
+     let tool =
+       { A.Trusted_access.meta =
+           Some
+             [ ( "openai/requestedEntitlements",
+                 Json.Array [ Json.String "cyber_trusted_access" ] ) ];
+         plugin_id = Some "plugin"; arguments = None;
+         environment_id = "local"; origin_is_stdio = true;
+         read_only_hint = Some true }
+     in
+     A.Trusted_access.add_trusted_access_context tool
+       ~add_context:(Some (fun _ -> Some (Json.String "ctx")))
+       None
+     = Some (Json.String "ctx")
+     && A.Trusted_access.from_runtime ~auth_mode:"api_key"
+          ~has_auth_manager:true ~account_id:"a"
+          ~chatgpt_base_url:"https://example.com"
+          ~has_runtime_auth:false ~destination_is_openai:true
+        = None);
+  check "r3 rmcp protocol/service/startup errors"
+    (R.Protocol_mode.matches_response_id
+       (R.Protocol_mode.Number 7) (R.Protocol_mode.String_id "7")
+     && not
+          (R.Protocol_mode.matches_response_id
+             (R.Protocol_mode.String_id "7") (R.Protocol_mode.Number 7))
+     && R.Service_error.mcp_error
+          (R.Service_error.Task
+             { R.Service_error.code = -1; message = "x"; data = None })
+        <> None
+     && R.Service_error.display
+          (R.Service_error.request_timeout_error "tools/call" 1_500)
+        = "timed out awaiting tools/call after 1500ms"
+     && R.Startup_error.startup_http_status
+          [ R.Startup_error.Operation_transport_send
+              R.Startup_error.Client_session_expired_404 ]
+        = Some 404
+     && R.Startup_error.is_authentication_required_error
+          [ R.Startup_error.Ema
+              R.Startup_error.Invalid_grant_resource ]
+        = false);
+  check "r3 rmcp retry + auth status + env overlay"
+    (R.Streamable_http_retry.is_retryable_streamable_http_error
+       (R.Streamable_http_retry.Server_error
+          (-32603, "http/request failed: boom"))
+     && R.Streamable_http_retry.task_poll_retry_delay
+          ~is_transport_send:true
+          (R.Streamable_http_retry.Http_status
+             { retryable = true; retry_after_ms = Some 2_000 })
+          0
+        = Some 2_000
+     && R.Auth_status.determine_streamable_http_auth_status_from_credentials
+          ~bearer_token_env_var:false
+          ~build_default_headers:(fun () -> Ok [])
+          ~store_disabled:true
+          ~oauth_token_status:(fun () -> Ok R.Auth_status.Missing)
+        = Ok (Some R.Auth_status.Unsupported)
+     && R.Utils.remote_mcp_env_var_names
+          [ { R.Utils.name = "PATH"; remote_source = true };
+            { R.Utils.name = "NODE_REPL_AUTH_TOKEN";
+              remote_source = true } ]
+        = [ "PATH" ]);
+  check "r3 rmcp trace + cancellation + input"
+    (let trace =
+       R.Trace_context.from_w3c
+         ~validate:(fun trace -> Some trace) ~parent_span:"root"
+         (Some
+            { R.Trace_context.traceparent = Some "00-abc-def-01";
+              tracestate = Some "vendor=1" })
+     in
+     R.Trace_context.scope trace (fun () ->
+         R.Trace_context.with_current_trace
+           ~span_trace:(fun () -> None) ~parent_span:"root"
+           (Some [ ("tracestate", Json.String "stale") ]))
+     = Some
+         [ ("traceparent", Json.String "00-abc-def-01");
+           ("tracestate", Json.String "vendor=1") ]
+     &&
+     let scope = R.Request_cancellation.create_scope () in
+     R.Request_cancellation.scope_run scope (fun () ->
+         R.Request_cancellation.send_with R.Request_cancellation.On_drop
+           ~send:(fun () -> Ok "id1")
+           ~await_response:(fun _ -> Ok "resp")
+           ~notify_cancelled:(fun _ _ -> ())
+           ~on_response:(fun response -> response ^ "!"))
+     = Ok "resp!"
+     && R.Request_input.complete_tool_result R.Request_input.Empty_result
+        = Ok (Json.Object [ ("content", Json.Array []) ]));
+  check "r3 rmcp headers helper retry + callback input"
+    (let calls = ref 0 in
+     let helper_values = ref [ { R.Http_headers.name = "x-key";
+                                 value = "old" } ] in
+     match
+       R.Http_headers.with_http_headers_helper ~windows:false
+         ~server_url:"https://example.com/mcp"
+         ~helper_command:"helper" ~helper_env_vars_present:false
+         ~run_helper:(fun () -> Ok !helper_values)
+     with
+     | Error _ -> false
+     | Ok provider ->
+         helper_values :=
+           [ { R.Http_headers.name = "x-key"; value = "new" } ];
+         let response =
+           R.Http_headers.request provider
+             ~send:(fun request ->
+               incr calls;
+               let value =
+                 match
+                   List.find_opt
+                     (fun h -> h.R.Http_headers.name = "x-key")
+                     request.R.Http_headers.headers
+                 with
+                 | Some header -> header.R.Http_headers.value
+                 | None -> ""
+               in
+               Ok
+                 { R.Http_headers.status =
+                     (if value = "new" then 200 else 401);
+                   headers = [] })
+             ~insufficient_scope_challenge:(fun _ -> false)
+             { R.Http_headers.method_ = "POST";
+               url = "https://example.com/mcp"; headers = [];
+               timeout_ms = None; redirect_stop = true;
+               request_id = "req1" }
+         in
+         response = Ok { R.Http_headers.status = 200; headers = [] }
+         && !calls = 2
+         && (match
+           R.Oauth_callback_input.parse_callback_url
+             "http://127.0.0.1/callback?code=abc&state=xyz"
+             "http://127.0.0.1/callback"
+             "https://example.com/authorize?state=xyz"
+         with
+         | Ok
+             (R.Oauth_callback_input.Success
+                { code = "abc"; state = "xyz"; issuer = None }) ->
+             true
+         | _ -> false))
+
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

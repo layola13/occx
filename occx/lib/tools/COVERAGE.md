@@ -1,5 +1,33 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 3 (2026-12-24, tools line):
+codex-mcp binding/catalog/auth + rmcp-client registry-only
+shallow pins deepened to semantic 1:1 bodies, 95 occurrences,
+remaining registry-only in scope 433 (528 - 95):
+- codex_mcp_binding_catalog_auth_semantics.ml (1,750):
+  codex-mcp 60 (agent-plugin excluded below): auth session,
+  auth elicitation 6, binding 17 + binding_clients 2,
+  catalog 8 (environment-authority gating + full build
+  resolution/conflicts/disabled vetoes/EMA gate), codex_apps
+  normalization 3 + file_params 2, ema_account 3, ema_auth 5,
+  ema_token_source initial token fallback, mcp/auth 6
+  (callback-id SHA-256, scopes, login support, auth-status
+  fan-out), sandbox probe/metadata 3, ToolInfo link gates 3.
+- codex_mcp_agent_plugin_trusted_semantics.ml (784):
+  parse_agent_plugin_mcp_config (schema/stdio/http/SSE
+  validation, placeholder expansion, contained paths) +
+  trusted_access 3 (entitlement gate, from_runtime,
+  add_context/fetch_status identity + grants mapping).
+- codex_rmcp_client_surface_semantics.ml (1,280): rmcp 31
+  (auth_status 2, http_headers helper client, oauth callback
+  input parse/flow, protocol_mode 2, request_cancellation 3,
+  request_input 4, service/startup errors 4,
+  streamable_http_retry 5, tool_task cancel_on_drop,
+  trace_context 6, env utils 2).
+Root-owned async/host effects are parameters; decision
+sequence and error wording are upstream-verbatim.
+Selftest +14 checks (1,387/1,387).
+
 Completeness deepening round 2 (2026-12-24, tools line):
 dispatch/goal/multi-agent/host registry-only shallow pins
 deepened to semantic 1:1 bodies, 113 occurrences (111
