@@ -9266,6 +9266,353 @@ let () =
      && J.get_string "runtime_os_version" metadata <> Some ""
      && J.get_string "runtime_os_version" metadata <> None);
 
+
+  (* --- round 18: analytics reducer root supply --- *)
+  check "provider round18 reducer context voice direct arms"
+    (let module R = P.Codex_provider_analytics_reducer_root_semantics in
+     let r = R.create ~originator:"codex_cli_rs" () in
+     let fact fields = J.obj fields in
+     let custom name input =
+       R.ingest r
+         (fact [ ("fact", J.str "Custom"); ("custom", J.str name);
+                 ("input", input) ])
+     in
+     ignore
+       (R.ingest r
+          (fact
+             [ ("fact", J.str "Initialize"); ("connection_id", J.int 7);
+               ( "params",
+                 J.obj
+                   [ ( "clientInfo",
+                       J.obj [ ("name", J.str "cli"); ("version", J.str "1") ] );
+                     ( "capabilities",
+                       J.obj [ ("experimentalApi", J.bool true) ] ) ] );
+               ("product_client_id", J.str "codex_cli_rs");
+               ( "runtime",
+                 J.obj [ ("codex_rs_version", J.str "0") ] );
+               ("rpc_transport", J.str "stdio") ]));
+     (* MCP refresh before thread context: queued, then flushed
+        by the subagent registration that supplies metadata. *)
+     let queued =
+       custom "McpRuntimeRefresh"
+         (J.obj
+            [ ("thread_id", J.str "child"); ("reasons", J.arr []);
+              ("occurred_at_ms", J.int 5) ])
+     in
+     (* Parent lineage first (no client info: event withheld),
+        then child inherits the parent connection lazily. *)
+     let parent_events =
+       custom "SubAgentThreadStarted"
+         (J.obj
+            [ ("thread_id", J.str "parent"); ("session_id", J.str "s0");
+              ("product_client_id", J.str "parent_originator");
+              ("thread_source", J.str "user");
+              ("initialization_mode", J.str "new");
+              ("subagent_source", J.str "review");
+              ("parent_thread_id", J.null); ("model", J.str "m");
+              ("ephemeral", J.bool false);
+              ("forked_from_thread_id", J.null); ("created_at", J.int 1) ])
+     in
+     (* Give parent a connection via a second registration is not
+        upstream; instead child carries parent link and the
+        refresh stays queued until context exists.  Register the
+        child with client info: initialized event emitted. *)
+     let child_events =
+       custom "SubAgentThreadStarted"
+         (J.obj
+            [ ("thread_id", J.str "child"); ("session_id", J.str "s1");
+              ("product_client_id", J.str "child_originator");
+              ("client_name", J.str "cli"); ("client_version", J.str "1");
+              ("thread_source", J.str "subagent");
+              ("initialization_mode", J.str "new");
+              ("subagent_source", J.str "review");
+              ("parent_thread_id", J.str "parent"); ("model", J.str "m");
+              ("ephemeral", J.bool false);
+              ("forked_from_thread_id", J.null); ("created_at", J.int 2) ])
+     in
+     (* Voice window: start, handoff queue, close, compaction
+        attribution by started_at inside the closed window.
+        Child has no connection yet, so compaction drops with
+        the verbatim missing-context warning. *)
+     ignore
+       (R.ingest r
+          (fact
+             [ ("fact", J.str "RealtimeSessionStarted");
+               ("thread_id", J.str "child");
+               ("realtime_session_id", J.str "voice-1");
+               ("started_at", J.int 100) ]));
+     ignore
+       (R.ingest r
+          (fact
+             [ ("fact", J.str "RealtimeHandoffRequested");
+               ("thread_id", J.str "child") ]));
+     ignore
+       (R.ingest r
+          (fact
+             [ ("fact", J.str "RealtimeSessionClosed");
+               ("thread_id", J.str "child"); ("closed_at", J.int 200) ]));
+     let dropped =
+       custom "Compaction"
+         (J.obj
+            [ ("thread_id", J.str "child"); ("turn_id", J.str "t1");
+              ("started_at", J.int 150) ])
+     in
+     let logs = String.concat "\n" (R.log_lines r) in
+     (* Direct arms: measurements validation, skill dedupe,
+        dictation ladder, first plugin inventory. *)
+     let measurements =
+       custom "PluginMeasurements"
+         (J.obj
+            [ ("operation", J.str "install");
+              ( "rows",
+                J.arr
+                  [ J.obj
+                      [ ("measurement_name", J.str "bytes");
+                        ("number_value", J.int 3); ("dimensions", J.arr []) ];
+                    J.obj
+                      [ ("measurement_name", J.str "Bad");
+                        ("number_value", J.int 3); ("dimensions", J.arr []) ];
+                    J.obj
+                      [ ("measurement_name", J.str "ratio");
+                        ("number_value", J.str "nan");
+                        ("dimensions", J.arr []) ] ] ) ])
+     in
+     let tracking =
+       J.obj
+         [ ("model_slug", J.str "m"); ("thread_id", J.str "child");
+           ("turn_id", J.str "t1"); ("product_client_id", J.str "pc") ]
+     in
+     let skill_input =
+       J.obj
+         [ ("tracking", tracking);
+           ( "invocations",
+             J.arr
+               [ J.obj
+                   [ ("skill_name", J.str "s");
+                     ("invocation_type", J.str "implicit");
+                     ( "location",
+                       J.obj
+                         [ ("kind", J.str "resource"); ("id", J.str "res-1");
+                           ("scope", J.str "User") ] ) ] ] ) ]
+     in
+     let skill_first = custom "SkillInvoked" skill_input in
+     let skill_second = custom "SkillInvoked" skill_input in
+     ignore
+       (R.ingest r
+          (fact
+             [ ("fact", J.str "Custom"); ("custom", J.str "AcceptedUserInput");
+               ("turn_id", J.str "t1"); ("used_dictation", J.bool false) ]));
+     ignore
+       (R.ingest r
+          (fact
+             [ ("fact", J.str "Custom"); ("custom", J.str "AcceptedUserInput");
+               ("turn_id", J.str "t1") ]));
+     ignore
+       (custom "TurnResolvedConfig"
+          (J.obj
+             [ ("turn_id", J.str "t1"); ("thread_id", J.str "child");
+               ("num_input_images", J.int 2);
+               ("active_plugin_ids_at_turn_start", J.arr [ J.str "a" ]) ]));
+     ignore
+       (custom "TurnResolvedConfig"
+          (J.obj
+             [ ("turn_id", J.str "t1"); ("thread_id", J.str "child");
+               ("num_input_images", J.int 2);
+               ("active_plugin_ids_at_turn_start", J.arr [ J.str "b" ]) ]));
+     let snapshot = R.turn_snapshot r "t1" in
+     let resolved = match J.get "resolved_config" snapshot with
+       | Some c -> c | None -> J.null in
+     queued = [] && parent_events = []
+     && List.length child_events = 1
+     && J.get_string "event_type" (List.hd child_events)
+        = Some "codex_thread_initialized"
+     && dropped = []
+     && contains logs "dropping compaction analytics event"
+     && contains logs "\"missing_context\":\"thread_connection\""
+     && List.length measurements = 1
+     && List.length skill_first = 1 && skill_second = []
+     && J.get_string "dictation" snapshot = Some "unknown"
+     && J.get "active_plugin_ids_at_turn_start" resolved
+        = Some (J.arr [ J.str "a" ])
+     && J.get_string "active_voice_session_id"
+          (R.thread_snapshot r "child") = None
+     && J.get_int "recent_voice_sessions" (R.thread_snapshot r "child")
+        = Some 1);
+  check "provider round18 reducer review steer flush eviction"
+    (let module R = P.Codex_provider_analytics_reducer_root_semantics in
+     let r = R.create ~originator:"codex_cli_rs" () in
+     let fact fields = J.obj fields in
+     ignore
+       (R.ingest r
+          (fact
+             [ ("fact", J.str "Initialize"); ("connection_id", J.int 3);
+               ( "params",
+                 J.obj
+                   [ ( "clientInfo",
+                       J.obj [ ("name", J.str "cli"); ("version", J.str "1") ] ) ] );
+               ("product_client_id", J.str "pc");
+               ("runtime", J.obj []); ("rpc_transport", J.str "stdio") ]));
+     (* Thread with metadata + connection via subagent arm and a
+        parent that owns the connection is not directly
+        constructible; use queue adapter + review drop path and
+        the steer ladder over a metadata-only thread instead. *)
+     ignore
+       (R.ingest r
+          (fact
+             [ ("fact", J.str "Custom");
+               ("custom", J.str "SubAgentThreadStarted");
+               ( "input",
+                 J.obj
+                   [ ("thread_id", J.str "th"); ("session_id", J.str "s");
+                     ("product_client_id", J.str "pc");
+                     ("thread_source", J.str "user");
+                     ("initialization_mode", J.str "new");
+                     ("subagent_source", J.str "review");
+                     ("parent_thread_id", J.null); ("model", J.str "m");
+                     ("ephemeral", J.bool false);
+                     ("forked_from_thread_id", J.null);
+                     ("created_at", J.int 1) ] ) ]));
+     (* Approval request: sandbox-retry prefix -> SandboxDenial;
+        negative startedAtMs is rejected outright. *)
+     let request started approval =
+       fact
+         [ ("fact", J.str "ServerRequest"); ("connection_id", J.int 3);
+           ( "request",
+             J.obj
+               [ ("method", J.str "item/commandExecution/requestApproval");
+                 ("requestId", J.str "req-1");
+                 ( "params",
+                   J.obj
+                     [ ("threadId", J.str "th"); ("turnId", J.str "tu");
+                       ("itemId", J.str "it"); ("kind", J.str "command");
+                       ("approvalId", J.str approval);
+                       ("startedAtMs", J.int started) ] ) ] ) ]
+     in
+     ignore (R.ingest r (request (-1) "sandbox-retry:x"));
+     let counts_after_bad = R.pending_counts r in
+     ignore (R.ingest r (request 1000 "sandbox-retry:x"));
+     let counts_after_good = R.pending_counts r in
+     (* Response resolves the review; summary records even though
+        the event drops for missing thread connection. *)
+     let review_events =
+       R.ingest r
+         (fact
+            [ ("fact", J.str "ServerResponse"); ("completed_at_ms", J.int 1600);
+              ( "response",
+                J.obj
+                  [ ("method", J.str "item/commandExecution/requestApproval");
+                    ("requestId", J.str "req-1");
+                    ( "response",
+                      J.obj [ ("decision", J.str "acceptForSession") ] ) ] ) ])
+     in
+     let summary =
+       R.item_review_summary r ~thread_id:"th" ~turn_id:"tu" ~item_id:"it"
+     in
+     (* Steer request then error response: rejection event drops
+        (metadata present, connection present -> actually emits
+        because emit_turn_steer_event only needs both). *)
+     ignore
+       (R.ingest r
+          (fact
+             [ ("fact", J.str "ClientRequest"); ("connection_id", J.int 3);
+               ("request_id", J.str "steer-1");
+               ( "request",
+                 J.obj
+                   [ ("method", J.str "turn/steer");
+                     ( "params",
+                       J.obj
+                         [ ("threadId", J.str "th");
+                           ("expectedTurnId", J.str "tu");
+                           ( "input",
+                             J.arr
+                               [ J.obj [ ("type", J.str "image") ];
+                                 J.obj [ ("type", J.str "text") ];
+                                 J.obj [ ("type", J.str "localImage") ] ] ) ] )
+                   ] );
+               ("created_at", J.int 42) ]));
+     let steer_events =
+       R.ingest r
+         (fact
+            [ ("fact", J.str "ErrorResponse"); ("connection_id", J.int 3);
+              ("request_id", J.str "steer-1");
+              ( "error_type",
+                J.obj
+                  [ ("kind", J.str "TurnSteer");
+                    ("error", J.str "NoActiveTurn") ] ) ])
+     in
+     let steer_params =
+       match steer_events with
+       | [ e ] -> (match J.get "event_params" e with Some p -> p | None -> J.null)
+       | _ -> J.null
+     in
+     (* Tool-event pending queue: correlated waits, flush_thread
+        drains only its thread, flush drains the rest. *)
+     let tool_event cell =
+       J.obj
+         [ ("event_type", J.str "codex_tool_item_event");
+           ( "event_params",
+             J.obj
+               [ ("tool_event_type", J.str "model_tool_call");
+                 ("cell_id", J.str cell) ] ) ]
+     in
+     let immediate =
+       R.record_tool_event r ~thread_id:"th" ~turn_id:"tu" ~turn_metadata:None
+         (J.obj
+            [ ("event_type", J.str "codex_tool_item_event");
+              ( "event_params",
+                J.obj [ ("tool_event_type", J.str "model_tool_call") ] ) ])
+         R.Immediate_unless_correlated
+     in
+     let held =
+       R.record_tool_event r ~thread_id:"th" ~turn_id:"tu" ~turn_metadata:None
+         (tool_event "c1") R.Immediate_unless_correlated
+     in
+     ignore
+       (R.record_tool_event r ~thread_id:"other" ~turn_id:"tu"
+          ~turn_metadata:None (tool_event "c2") R.Await_response);
+     let flushed_thread = R.flush_thread r "th" in
+     let flushed_rest = R.flush r in
+     (* Elicitation dedupe + turn eviction bound. *)
+     let elicitation item =
+       R.ingest r
+         (fact
+            [ ("fact", J.str "Custom");
+              ("custom", J.str "McpToolCallElicitation");
+              ( "input",
+                J.obj
+                  [ ("thread_id", J.str "th"); ("turn_id", J.str "tu");
+                    ("item_id", J.str item);
+                    ("elicitation_type", J.str "auth_or_link") ] ) ])
+     in
+     ignore (elicitation "i1");
+     ignore (elicitation "i1");
+     let elicitations_before_eviction =
+       List.length (R.pending_elicitations r)
+     in
+     for i = 0 to 257 do
+       ignore
+         (R.ingest r
+            (fact
+               [ ("fact", J.str "Custom");
+                 ("custom", J.str "AcceptedUserInput");
+                 ("turn_id", J.str (Printf.sprintf "evict-%d" i));
+                 ("used_dictation", J.bool true) ]))
+     done;
+     J.get_int "pending_reviews" counts_after_bad = Some 0
+     && J.get_int "pending_reviews" counts_after_good = Some 1
+     && review_events = []
+     && J.get_int "review_count" summary = Some 1
+     && J.get_string "final_approval_outcome" summary
+        = Some "user_approved_for_session"
+     && J.get_string "result" steer_params = Some "rejected"
+     && J.get_int "num_input_images" steer_params = Some 2
+     && J.get_int "created_at" steer_params = Some 42
+     && List.length immediate = 1 && held = []
+     && List.length flushed_thread = 1 && List.length flushed_rest = 1
+     && elicitations_before_eviction = 1
+     && R.turn_snapshot r "evict-0" = J.null
+     && R.turn_snapshot r "evict-257" <> J.null);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

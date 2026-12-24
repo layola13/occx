@@ -5456,3 +5456,71 @@ destination validation and OpenAI classification from
 Codex_runtime_auth, HTTP exchange / redirects / proxy routing
 from Codex_native_http; nothing replaced.  ococ overlap
 unchanged.
+
+## Completeness deepening round 18: analytics reducer root supply (2026-12-25)
+
+Semantic deepening: one new module (semantic name, 1,995 lines
+<=2000: codex_provider_analytics_reducer_root_semantics)
+transcribes the reducer本体 round 17 left as a host record —
+analytics/src/reducer.rs state tables (connections, threads +
+voice-session windows, turns + dictation + tool counts,
+requests, tool-response states, pending reviews, item review
+summaries, pending MCP elicitations / runtime refreshes),
+ingest dispatch (Initialize, ClientRequest turn/start +
+turn/steer, ExplicitClientInterruptRequest, ErrorResponse
+steer rejection, the three ServerRequest approval kinds,
+ServerResponse, EffectivePermissionsApprovalResponse,
+ServerRequestAborted, realtime session/handoff facts, and the
+Custom arms subagent-thread-started, compaction, goal, model
+fallback, thread hint, MCP runtime refresh, guardian v2,
+guardian review, turn resolved-config/token-usage/profile/
+codex-error, accepted user input, image preparation, skill
+invoked, app mentioned/used, MCP elicitation, hook run,
+plugin used/install-requested/state-changed/install-failed/
+measurements, external-agent import completed/failure), plus
+record_tool_event / flush_pending_tool_events / flush /
+flush_thread, emit_review_event with item summaries,
+emit_turn_steer_event, the thread_context ladder (ancestor
+connection walk, verbatim missing-context warning), voice
+windows (16 recent, handoff queue), plugin-measurement
+validation (100 rows / 8 dimensions / 64-byte identifiers),
+skill-id SHA-1 (host + resource dedupe), and the events.rs
+metadata constructors those arms ride on; 42 registry entries.
+Bounds are upstream's: 256 pending turns (oldest discarded
+with its tool/review/elicitation state), 256 pending tool
+events per (thread,turn), 256 elicitation classifications
+(dedupe + verbatim expiry warning), 256 pending runtime
+refreshes.  queue_reducer adapts the state machine onto the
+round-17 queue host record; injected reducers and
+default_reducer are unchanged.  Missing remains 0: no registry
+entry was removed or renamed; new-module registry count 42.
+
+Verification: TMPDIR=~/workspace/.tmp-cache dune build -j 2
+--build-dir ~/workspace/.tmp-cache/build-provider-r18
+(provider selftest target) passes; codex_provider_selftest
+294 checks pass (2 new: initialize + MCP-refresh queueing,
+subagent lineage with withheld/emitted thread-initialized,
+voice start/handoff/close with compaction context drop and
+verbatim warning, plugin-measurement validation ladder, skill
+resource dedupe, dictation ladder, first plugin inventory
+retention; and approval-request trigger/negative-timestamp
+ladder, review resolution + item summary under context drop,
+steer rejection with image count, correlated tool-event hold
+with flush_thread/flush split, elicitation dedupe, 256-turn
+eviction).  Remaining shallow surface: 0 registered functions
+run through the generic engine; struct/enum field types remain
+Codex_json.t at the JSON boundary; live effects that stay
+host-side are ClientResponse / ingest_response, Notification /
+ingest_notification (turn and tool-item lifecycle,
+maybe_emit_turn_event, accepted lines), the
+ArtifactOperation / CodeModeToolCall / ControlToolCall custom
+arms, the skill git probe inputs (repo root/URL supplied on
+the fact), and the plugin-install telemetry provider/dispatch
+pair, while reducer state, context resolution, voice windows,
+review/steer emission, pending queues and flush semantics are
+real.  Overlap registered only: wire spellings from
+Codex_analytics_events_traces, SHA-1 from
+Codex_encoding_utilities, originator resolution from
+Codex_provider_login_root_supply_semantics, runtime metadata
+and queue record from the round-17 module; nothing replaced.
+ococ overlap unchanged.
