@@ -4444,3 +4444,52 @@ wire semantics):
 - Selftest: 302 checks, 0 failures (14 new deepening4 pins);
   build `dune build -j 2 occx/lib/appserver/codex_selftest.exe`
   (independent build dir; shared build lock held by another line).
+
+### Completeness deepening round 5 (processor root/command/mcp, config, lib/in-process/lifecycle)
+
+- 8 formerly generic-note Partial modules (10,572 upstream lines)
+  now have behavioral transcription:
+  `codex_appserver_processor_root_command_mcp_semantics.ml`
+  (request_processors root, command_exec, mcp_processor),
+  `codex_appserver_config_service_processor_semantics.ml`
+  (config_manager_service, config_processor), and
+  `codex_appserver_lib_in_process_lifecycle_semantics.ml`
+  (lib, in_process, thread_lifecycle).  Processor submodule/
+  reexport registry, mobile-client and live view-settings rules,
+  cwd and turn-environment validation/dedupe, command/exec start
+  gate order (streaming processId, windows-sandbox streaming/cap,
+  duplicate ids), write/terminate/resize control errors, output
+  cap/coalescing/base64/lossy-text, MCP OAuth login gate order
+  (enterprise chain vs streamable-HTTP legacy chain), status
+  pagination/connector filter/http origin, resource-read reserved
+  meta/target/routing validation, tool-call threadId meta; config
+  key-path parsing, merge/clear/sparse-overlay, override metadata,
+  read transforms (allow_login_shell default, origins/layers
+  filtering, otel redaction), provider-write preparation, legacy
+  profile gates, experimental-feature enablement filtering,
+  reload/guardian state machines, requirements-to-API mapping;
+  lib startup/shutdown state, config/project/sqlite-recovery
+  warnings, in-process guaranteed-delivery/routing/shutdown
+  order, listener attach/unload/eviction decisions and resume
+  history merge/stale-turn interruption.  Live core, process/pty,
+  MCP transport/OAuth, config-layer/TOML persistence, transport
+  and sqlite backends remain pending.
+- Generic-note Partial modules: 18 (41,778 lines) -> 10 (31,206
+  lines: thread_processor 7,333, protocol common 4,864,
+  bespoke_event_handling 4,139, v2/thread 2,598,
+  message_processor 2,238, v2/item 2,135, rmcp_client 2,109,
+  outgoing_message 2,087, turn_processor 1,910,
+  connection_manager 1,793).  All 300 inventory modules remain
+  Partial.
+- Census verdicts: 427 -> 589 of 3,419 registered (165 consistent
+  via selftest pins, 424 blocked with concrete live-backend/
+  platform reasons, 0 real differences); 162 new this round
+  (27 consistent, 135 blocked) across command-exec,
+  config-manager-service, config-processor/reload, in-process,
+  thread-listener/replay, mcp-server-status/resource and
+  config-rpc entries.  The remaining 2,830 census entries stay
+  verdict-less.
+- Selftest: 316 checks, 0 failures (14 new deepening5 pins);
+  build `dune build -j 2 occx/lib/appserver/codex_selftest.exe`
+  (independent build dir; shared build lock held by another line,
+  /tmp tmpfs full).

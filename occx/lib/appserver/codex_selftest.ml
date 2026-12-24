@@ -3792,10 +3792,10 @@ for line in sys.stdin:
         = Some "Granular"
      && S.sandbox_mode_of_wire "workspace-write"
         = Some "WorkspaceWrite");
-   check_eq "census verdicts registered" "427"
+   check_eq "census verdicts registered" "589"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 138 && V.blocked_count = 289
+     (V.consistent_count = 165 && V.blocked_count = 424
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -4880,6 +4880,693 @@ for line in sys.stdin:
       && P.config_additional_keys
            (J.Object [ ("model", J.String "m"); ("custom", J.int 1) ])
          = [ "custom" ]));
+
+
+  (* deepening round 5 (overall round 4): processor root/command/mcp,
+     config service/processor, lib/in-process/thread-lifecycle *)
+  (let module P =
+     Codex_appserver.Codex_appserver_processor_root_command_mcp_semantics
+   in
+   let module C =
+     Codex_appserver.Codex_appserver_config_service_processor_semantics
+   in
+   let module L =
+     Codex_appserver.Codex_appserver_lib_in_process_lifecycle_semantics
+   in
+   let err_msg = function
+     | Error e -> J.string_field "message" e
+     | Ok _ -> None
+   in
+   check_eq "deepening5 modules transcribed" "8"
+     (string_of_int
+        (List.length P.transcribed_modules
+        + List.length C.transcribed_modules
+        + List.length L.transcribed_modules));
+   check_eq "deepening5 upstream lines transcribed" "10572"
+     (string_of_int
+        (List.fold_left (fun a (_, n) -> a + n) 0 P.transcribed_modules
+        + List.fold_left (fun a (_, n) -> a + n) 0 C.transcribed_modules
+        + List.fold_left (fun a (_, n) -> a + n) 0 L.transcribed_modules));
+   check "processor root registry, mobile client, view settings, cwd"
+     (List.length P.processor_submodules = 47
+      && List.mem "thread_lifecycle" P.processor_submodules
+      && List.mem "McpRequestProcessor" P.processor_reexports
+      && P.is_chatgpt_mobile_client "codex_chatgpt_ios_remote"
+      && not (P.is_chatgpt_mobile_client "codex-tui")
+      && (let thread =
+            P.apply_thread_view_settings
+              (J.Object
+                 [ ("id", J.String "t1"); ("model", J.String "old") ])
+              ~daybreak_enrolled:true ~model:"m2" ~reasoning_effort:None
+              ~environments:[ "local" ]
+          in
+          J.string_field "model" thread = Some "m2"
+          && J.bool_field "daybreakProgramPropagationEnrolled" thread
+             = Some true
+          && J.find "reasoningEffort" thread = Some J.Null
+          && J.string_field "id" thread = Some "t1")
+      && P.resolve_request_cwd ~windows:false
+           ~current_dir:(Some "/work") (Some "sub")
+         = Ok (Some "/work/sub")
+      && P.resolve_request_cwd ~windows:false ~current_dir:None None
+         = Ok None
+      && err_msg
+           (P.resolve_request_cwd ~windows:false ~current_dir:None
+              (Some "rel"))
+         <> None
+      && P.resolve_runtime_workspace_roots [ "/a"; "/b"; "/a" ]
+         = [ "/a"; "/b" ]);
+   check "turn environment requests validation and dedupe"
+     (P.resolve_turn_environment_requests
+        ~validate:(fun _ -> Ok ()) None
+      = Ok None
+      && (match
+            P.resolve_turn_environment_requests
+              ~validate:(fun _ -> Ok ())
+              (Some
+                 [
+                   {
+                     P.environment_id = "local";
+                     cwd = "/work";
+                     runtime_workspace_roots =
+                       Some [ "/work"; "/work"; "/other" ];
+                   };
+                   {
+                     P.environment_id = "remote";
+                     cwd = "C:\\work";
+                     runtime_workspace_roots = None;
+                   };
+                 ])
+          with
+          | Ok (Some [ first; second ]) ->
+              first.P.req_workspace_roots = [ "/work"; "/other" ]
+              && second.P.req_workspace_roots = [ "C:\\work" ]
+              && first.P.req_config = "fromThread"
+          | _ -> false)
+      && err_msg
+           (P.resolve_turn_environment_requests
+              ~validate:(fun _ -> Ok ())
+              (Some
+                 [
+                   {
+                     P.environment_id = "local";
+                     cwd = "relative";
+                     runtime_workspace_roots = None;
+                   };
+                 ]))
+         = Some
+             "invalid cwd for environment `local`: path `relative` does \
+              not use absolute POSIX or Windows path syntax"
+      && err_msg
+           (P.resolve_turn_environment_requests
+              ~validate:(fun _ -> Error (true, "unknown environment"))
+              (Some
+                 [
+                   {
+                     P.environment_id = "x";
+                     cwd = "/w";
+                     runtime_workspace_roots = None;
+                   };
+                 ]))
+         = Some "unknown environment");
+   check "command exec start gates, duplicate, windows sandbox"
+     (let manager = P.command_exec_manager_new () in
+      let base =
+        {
+          P.connection_id = 1;
+          process_id = Some "p1";
+          windows_sandbox = false;
+          tty = false;
+          stream_stdin = false;
+          stream_stdout_stderr = false;
+          output_bytes_cap = None;
+          command_empty = false;
+          cwd_error = None;
+        }
+      in
+      err_msg
+        (P.command_exec_start manager
+           { base with process_id = None; tty = true })
+      = Some
+          "command/exec tty or streaming requires a client-supplied \
+           processId"
+      && (match P.command_exec_start manager base with
+          | Ok
+              (P.Start_spawn
+                 {
+                   spawn_kind;
+                   notification_process_id;
+                   _;
+                 }) ->
+              spawn_kind = "pipeNoStdin"
+              && notification_process_id = Some "p1"
+          | _ -> false)
+      && err_msg (P.command_exec_start manager base)
+         = Some "duplicate active command/exec process id: \"p1\""
+      && err_msg
+           (P.command_exec_start manager
+              {
+                base with
+                process_id = Some "w1";
+                windows_sandbox = true;
+                stream_stdout_stderr = true;
+                output_bytes_cap = Some P.default_output_bytes_cap;
+              })
+         = Some
+             "streaming command/exec is not supported with windows \
+              sandbox"
+      && err_msg
+           (P.command_exec_start manager
+              {
+                base with
+                process_id = Some "w1";
+                windows_sandbox = true;
+                output_bytes_cap = Some 10;
+              })
+         = Some
+             "custom outputBytesCap is not supported with windows \
+              sandbox"
+      && (match
+            P.command_exec_start manager
+              {
+                base with
+                process_id = Some "w1";
+                windows_sandbox = true;
+                output_bytes_cap = Some P.default_output_bytes_cap;
+              }
+          with
+          | Ok (P.Start_windows_sandbox _) -> true
+          | _ -> false)
+      && err_msg
+           (P.command_exec_write manager ~connection_id:1
+              ~process_id:"w1" ~delta_base64:(Some "aGk=")
+              ~close_stdin:false ~control_dropped:false
+              ~response:(Some (Ok ())))
+         = Some
+             "command/exec/write, command/exec/terminate, and \
+              command/exec/resize are not supported for windows \
+              sandbox processes"
+      && err_msg
+           (P.command_exec_terminate manager ~connection_id:1
+              ~process_id:"missing" ~control_dropped:false
+              ~response:(Some (Ok ())))
+         = Some "no active command/exec for process id \"missing\""
+      && err_msg
+           (P.command_exec_resize manager ~connection_id:1
+              ~process_id:"missing" ~rows:0 ~cols:80
+              ~control_dropped:false ~response:(Some (Ok ())))
+         = Some "command/exec size rows and cols must be greater than 0"
+      && P.command_exec_connection_closed manager 1
+         = [ P.Client "p1" ]
+      && err_msg
+           (P.command_exec_terminate manager ~connection_id:1
+              ~process_id:"p1" ~control_dropped:false
+              ~response:(Some (Ok ())))
+         = Some "no active command/exec for process id \"p1\"");
+   check "command exec write validation, exit codes, output cap"
+     (let manager = P.command_exec_manager_new () in
+      err_msg
+        (P.command_exec_write manager ~connection_id:1 ~process_id:"x"
+           ~delta_base64:None ~close_stdin:false ~control_dropped:false
+           ~response:(Some (Ok ())))
+      = Some "command/exec/write requires deltaBase64 or closeStdin"
+      && (match P.base64_decode "aGVsbG8=" with
+          | Ok "hello" -> true
+          | _ -> false)
+      && P.base64_encode "hello" = "aGVsbG8="
+      && (match P.base64_decode "!!!" with Error _ -> true | Ok _ -> false)
+      && P.command_exec_exit_code ~expiration_outcome:(Some `Timed_out)
+           ~exit_status:(Some 0)
+         = 124
+      && P.command_exec_exit_code ~expiration_outcome:(Some `Cancelled)
+           ~exit_status:(Some 3)
+         = 3
+      && P.command_exec_exit_code ~expiration_outcome:None
+           ~exit_status:None
+         = -1
+      && err_msg
+           (P.handle_process_write ~stream_stdin:false ~delta:"x"
+              ~close_stdin:false ~writer_closed:false)
+         = Some "stdin streaming is not enabled for this command/exec"
+      && (let acc = P.output_accumulator_new () in
+          let notification, cap_reached =
+            P.output_feed acc ~stream_output:true
+              ~process_id:(Some "p") ~stream:"stdout"
+              ~output_bytes_cap:(Some 3) "hello"
+          in
+          cap_reached
+          && (match notification with
+              | Some json ->
+                  J.string_field "deltaBase64" json
+                  = Some (P.base64_encode "hel")
+                  && J.bool_field "capReached" json = Some true
+              | None -> false)
+          && P.output_finish acc = "")
+      && (let acc = P.output_accumulator_new () in
+          let _, _ =
+            P.output_feed acc ~stream_output:false ~process_id:None
+              ~stream:"stderr" ~output_bytes_cap:None "a\255b"
+          in
+          P.output_finish acc = "a\239\191\189b"));
+   check "mcp oauth login gate order"
+     (let base =
+        {
+          P.oauth_name = "srv";
+          oauth_key = "srv";
+          oauth_thread_id = Some "t";
+          oauth_storage_error = None;
+          oauth_server_found = true;
+          oauth_agent_plugin = false;
+          oauth_enterprise = false;
+          oauth_xaa_enabled = false;
+          oauth_server_enabled = true;
+          oauth_ema_transport_error = None;
+          oauth_client_registration_present = false;
+          oauth_ema_scope_present = true;
+          oauth_idp_present = true;
+          oauth_ema_registration_present = true;
+          oauth_http_resolve_error = None;
+          oauth_streamable_http = true;
+          oauth_scopes_present = false;
+          oauth_server_scopes_present = false;
+          oauth_callback_resolve_error = None;
+          oauth_login_error = None;
+        }
+      in
+      P.mcp_oauth_login_decide base = Ok ("legacy", `Legacy, true)
+      && P.mcp_oauth_login_decide
+           { base with oauth_scopes_present = true }
+         = Ok ("legacy", `Legacy, false)
+      && err_msg
+           (P.mcp_oauth_login_decide
+              { base with oauth_server_found = false })
+         = Some "No MCP server named 'srv' found."
+      && err_msg
+           (P.mcp_oauth_login_decide
+              { base with oauth_streamable_http = false })
+         = Some "OAuth login is only supported for streamable HTTP servers."
+      && err_msg
+           (P.mcp_oauth_login_decide
+              {
+                base with
+                oauth_enterprise = true;
+                oauth_thread_id = None;
+              })
+         = Some "enterprise MCP login requires a connected thread"
+      && err_msg
+           (P.mcp_oauth_login_decide
+              { base with oauth_enterprise = true })
+         = Some
+             "enterprise MCP authentication requires `[features].use_xaa \
+              = true`"
+      && P.mcp_oauth_login_decide
+           {
+             base with
+             oauth_enterprise = true;
+             oauth_xaa_enabled = true;
+             oauth_agent_plugin = true;
+           }
+         = Ok ("agentPluginV1", `Enterprise, false)
+      && P.mcp_oauth_completion ~enterprise:false (Ok ())
+         = (true, None, true)
+      && P.mcp_oauth_completion ~enterprise:true (Ok ())
+         = (true, None, false));
+   check "mcp status page, origin, resource read gates, tool meta"
+     (P.mcp_status_page ~keys:[ "b"; "a"; "b"; "c" ] ~selected:None
+        ~cursor:(Some "1") ~limit:(Some 1)
+      = Ok ([ "b" ], Some "2")
+      && err_msg
+           (P.mcp_status_page ~keys:[ "a" ] ~selected:None
+              ~cursor:(Some "x") ~limit:None)
+         = Some "invalid cursor: x"
+      && err_msg
+           (P.mcp_status_page ~keys:[ "a" ] ~selected:None
+              ~cursor:(Some "2") ~limit:None)
+         = Some "cursor 2 exceeds total MCP servers 1"
+      && P.mcp_http_origin "https://example.com:443/mcp"
+         = Some "https://example.com"
+      && P.mcp_http_origin "ftp://example.com/mcp" = None
+      && P.mcp_status_detail None = "full"
+      && err_msg
+           (P.mcp_status_environment_gate ~thread_present:false
+              ~server_name_present:false ~environment_present:true)
+         = Some "environmentId requires serverName and threadId"
+      && (let facts =
+            {
+              P.res_server = "codex_apps";
+              res_origin_call_id = Some "call";
+              res_environment_id = Some "env";
+              res_meta = [];
+              res_connector_id = None;
+              res_target = None;
+              res_thread_id = Some "t";
+            }
+          in
+          err_msg (P.mcp_resource_read_decide facts)
+          = Some
+              "originCallId requires the unscoped codex_apps registration"
+          && err_msg
+               (P.mcp_resource_read_decide
+                  {
+                    facts with
+                    res_environment_id = None;
+                    res_meta = [ ("threadId", J.String "x") ];
+                  })
+             = Some "reserved resource read metadata key: threadId"
+          && P.mcp_resource_read_decide
+               { facts with res_environment_id = None }
+             = Ok (`Thread, false, false, Some "call"))
+      && P.with_mcp_tool_call_thread_id_meta
+           (Some (J.Object [ ("a", J.int 1) ])) "t9"
+         = Some
+             (J.Object [ ("a", J.int 1); ("threadId", J.String "t9") ])
+      && P.with_mcp_tool_call_thread_id_meta (Some (J.String "raw")) "t9"
+         = Some (J.String "raw")
+      && J.string_field "message"
+           (P.mcp_operation_error (`Rmcp (-32000, "boom", None)))
+         = Some "boom");
+   check "config key paths, merge, clear, override metadata"
+     (C.parse_key_path "a.\"b.c\".d" = Ok [ "a"; "b.c"; "d" ]
+      && C.parse_key_path "sample@catalog" = Ok [ "sample@catalog" ]
+      && C.parse_key_path "a..b"
+         = Error "keyPath segments must not be empty"
+      && C.parse_key_path "\"unterminated"
+         = Error "unterminated quoted keyPath segment"
+      && C.parse_key_path "  " = Error "keyPath must not be empty"
+      && (match
+            C.writable_key_path
+              ~exact_requirement:(fun _ -> Some "model")
+              "model"
+          with
+          | Error err ->
+              C.config_manager_error_message err
+              = "`model` is managed by requirements and cannot be changed"
+              && C.config_manager_write_error_code err
+                 = Some C.Config_requirement_readonly
+          | Ok _ -> false)
+      && (let root =
+            J.Object
+              [
+                ( "features",
+                  J.Object [ ("memories", J.Bool true) ] );
+                ("model", J.String "m1");
+              ]
+          in
+          (match
+              C.apply_merge ~is_structured:(fun _ -> false)
+                ~shell_env_switch:(fun _ _ _ -> false) root
+                [ "features"; "memories" ]
+                (Some (J.Object [ ("enabled", J.Bool false) ]))
+                "upsert"
+            with
+           | Ok (merged, true) ->
+               C.value_at_path merged [ "features"; "memories"; "enabled" ]
+               = Some (J.Bool false)
+           | _ -> false)
+          && (match C.clear_path root [ "model" ] with
+              | Ok (cleared, true) ->
+                  C.value_at_path cleared [ "model" ] = None
+              | _ -> false)
+          && (match C.clear_path root [ "missing"; "deep" ] with
+              | Ok (_, false) -> true
+              | _ -> false))
+      && C.override_message (`Project "/work/.codex")
+         = "Overridden by project config: /work/.codex/config.toml"
+      && C.override_metadata_decide ~user_value:(Some (J.int 1))
+           ~effective_value:(Some (J.int 1))
+           ~overriding_precedence:(Some 30) ~user_precedence:20
+         = None
+      && C.override_metadata_decide ~user_value:(Some (J.int 1))
+           ~effective_value:(Some (J.int 2))
+           ~overriding_precedence:(Some 30) ~user_precedence:20
+         = Some ()
+      && C.validate_config
+           (J.Object [ ("approval_policy", J.String "untrusted") ])
+         <> Ok ());
+   check "config service gates and read transforms"
+     (C.legacy_profile_gate ~segments:[ "profile" ] ~value_is_null:false
+      <> Ok ()
+      && C.legacy_profile_gate ~segments:[ "profile" ] ~value_is_null:true
+         = Ok ()
+      && C.network_proxy_null_preserves
+           ~segments:[ "features"; "network_proxy" ] ~value_is_null:true
+           ~broker_in_user:false ~broker_in_user_layer:false
+           ~broker_in_effective:true
+      && C.written_features_of_edit ~segments:[ "features" ]
+           ~value:
+             (Some
+                (J.Object [ ("a", J.Bool true); ("b", J.Bool false) ]))
+         = [ "a"; "b" ]
+      && C.split_hook_trusted_hash "decl/content"
+         = Some ("decl", "content")
+      && C.split_hook_trusted_hash "plain" = None
+      && (let config =
+            C.config_read_effective_config
+              (J.Object
+                 [
+                   ( "otel",
+                     J.Object
+                       [
+                         ( "exporter",
+                           J.Object
+                             [
+                               ( "otlp",
+                                 J.Object
+                                   [
+                                     ( "headers",
+                                       J.Object
+                                         [
+                                           ( "authorization",
+                                             J.String "secret" );
+                                         ] );
+                                   ] );
+                             ] );
+                       ] );
+                 ])
+          in
+          J.bool_field "allow_login_shell" config = Some true
+          && C.value_at_path config
+               [ "otel"; "exporter"; "otlp"; "headers"; "authorization" ]
+             = Some (J.String "[redacted]"))
+      && C.config_read_origins ~exclude_origins:(Some true) ~origins:[]
+           ~apps_origins:[]
+         = []
+      && (match
+            C.prepare_provider_edits ~required_provider:None
+              ~provider_id:"p1" ~settings:[ ("base_url", Some "u") ]
+          with
+          | Ok edits ->
+              List.map (fun (key, _, _) -> key) edits
+              = [ "model_provider"; "model_providers.p1.base_url" ]
+          | Error _ -> false)
+      && (match
+            C.prepare_provider_edits
+              ~required_provider:(Some "other") ~provider_id:"p1"
+              ~settings:[]
+          with
+          | Error err ->
+              C.config_manager_write_error_code err
+              = Some C.Config_requirement_readonly
+          | Ok _ -> false));
+   check "config processor reload, enablement, requirements mapping"
+     (C.batch_write_reload_decide ~edit_key_paths:[ "model" ]
+        ~reload_user_config:true
+      = (false, false)
+      && C.batch_write_reload_decide ~edit_key_paths:[]
+           ~reload_user_config:true
+         = (true, true)
+      && C.batch_write_reload_decide ~edit_key_paths:[ "model"; "x" ]
+           ~reload_user_config:false
+         = (true, false)
+      && List.length C.supported_experimental_feature_enablement = 19
+      && (let kept, invalid =
+            C.experimental_enablement_filter
+              ~canonical_known:(fun key -> key <> "bogus")
+              [ ("memories", true); ("bogus", true); ("unknown", true) ]
+          in
+          kept = [ ("memories", true) ]
+          && invalid = [ "bogus"; "unknown" ])
+      && C.experimental_enablement_decide ~enablement:[]
+           ~changed:false ~migration_requested_on:false
+           ~migration_was_enabled:false ~migration_now_enabled:false
+         = `Short_circuit
+      && (let state =
+            {
+              C.reload_generation = 1;
+              reload_completed = false;
+              guardian_refresh_pending = false;
+            }
+          in
+          C.reload_begin state "unapplied" = (2, "all")
+          && C.guardian_refresh_decide state "unapplied" = `Skip
+          && C.guardian_refresh_decide state "all" = `Attempt
+          && (C.guardian_refresh_outcome state (Error "x");
+              state.C.guardian_refresh_pending)
+          && (C.guardian_refresh_outcome state (Ok ());
+              not state.C.guardian_refresh_pending))
+      && C.reload_thread_attempt_decide ~attempt:3 ~promote_mcp:false
+           `Stale
+         = `Disable_ema
+      && C.reload_thread_attempt_decide ~attempt:0 ~promote_mcp:false
+           `Published
+         = `Done
+      && not
+           (C.requirements_present ~has_requirements:false
+              ~allowed_login_methods:[ "api"; "chatgpt" ])
+      && C.requirements_present ~has_requirements:false
+           ~allowed_login_methods:[ "api" ]
+      && C.normalize_allowed_web_search_modes [ "live" ]
+         = [ "live"; "disabled" ]
+      && C.map_sandbox_mode_requirement "externalSandbox" = None
+      && List.length C.hook_event_names = 14
+      && J.string_field "message"
+           (C.map_config_error
+              (C.Write_error (C.Config_version_conflict, "stale")))
+         = Some "stale");
+   check "lib startup, shutdown state, warnings, sqlite recovery"
+     (L.log_format_of_env_value (Some " JSON ") = "json"
+      && L.log_format_of_env_value (Some "text") = "default"
+      && L.runtime_options_default.L.plugin_startup_tasks = "start"
+      && L.managed_daemon_active ~transport_is_unix_socket:true
+           { L.runtime_options_default with managed_daemon = true }
+      && not
+           (L.managed_daemon_active ~transport_is_unix_socket:false
+              { L.runtime_options_default with managed_daemon = true })
+      && L.startup_config_decide ~is_untrusted_policy_error:true
+           ~strict_config:false
+         = `Fatal
+      && L.graceful_signal_restart_enabled ~install_handler:true
+           ~transport:"unixSocket"
+      && not
+           (L.graceful_signal_restart_enabled ~install_handler:true
+              ~transport:"stdio")
+      && (let state = L.shutdown_state_new () in
+          L.shutdown_on_signal state "gracefulOnly" = `Begin_drain
+          && L.shutdown_update state ~running_turns:2
+               ~active_admissions:0
+             = `Waiting_logged
+          && L.shutdown_update state ~running_turns:2
+               ~active_admissions:0
+             = `Noop
+          && L.shutdown_on_signal state "gracefulOnly"
+             = `Already_requested
+          && not state.L.shutdown_forced
+          && L.shutdown_on_signal state "forceable"
+             = `Already_requested
+          && state.L.shutdown_forced
+          && L.shutdown_update state ~running_turns:2
+               ~active_admissions:1
+             = `Finish)
+      && (match
+            L.project_config_warning [ ("/a/.codex", "untrusted") ]
+          with
+          | Some warning ->
+              (match J.string_field "summary" warning with
+               | Some summary ->
+                   String.length summary > 50
+                   && J.find "details" warning = Some J.Null
+               | None -> false)
+          | None -> false)
+      && L.project_config_warning [] = None
+      && L.sqlite_recovery_decide ~is_corruption:true
+           ~already_attempted:false
+         = `Backup_and_rebuild
+      && L.sqlite_recovery_notice [] = None
+      && L.analytics_rpc_transport "off" = "websocket");
+   check "in-process delivery, routing, shutdown order"
+     (L.default_in_process_channel_capacity = 128
+      && L.channel_capacity_clamped 0 = 1
+      && L.server_notification_requires_delivery
+           ~client_name:"codex-tui" ~notification:"item/completed"
+           ~item_payload:(Some "mcpToolCall") ~will_retry:None
+           ~agent_delivery:None
+      && not
+           (L.server_notification_requires_delivery
+              ~client_name:"other" ~notification:"item/completed"
+              ~item_payload:(Some "mcpToolCall") ~will_retry:None
+              ~agent_delivery:None)
+      && L.server_notification_requires_delivery
+           ~client_name:"codex_exec" ~notification:"error"
+           ~item_payload:None ~will_retry:(Some false)
+           ~agent_delivery:None
+      && not
+           (L.server_notification_requires_delivery
+              ~client_name:"codex_exec" ~notification:"error"
+              ~item_payload:None ~will_retry:(Some true)
+              ~agent_delivery:None)
+      && L.server_notification_requires_delivery ~client_name:"other"
+           ~notification:"turn/completed" ~item_payload:None
+           ~will_retry:None ~agent_delivery:None
+      && L.mcp_progress_dropped
+           ~notification:"item/mcpToolCall/progress" ~event_capacity:2
+      && L.thread_permissions_roots ~workspace_roots:[ "/a"; "/b" ]
+           ~profile_roots:[ "/b"; "/c" ]
+         = [ "/a"; "/b"; "/c" ]
+      && L.in_process_request_route ~duplicate_id:true
+           ~processor_send:`Ok
+         = `Reject_duplicate
+      && L.in_process_request_route ~duplicate_id:false
+           ~processor_send:`Full
+         = `Answer_overloaded
+      && L.in_process_notification_route `Full = `Drop_queue_full
+      && L.in_process_outgoing_route ~kind:"notification"
+           ~pending_match:false ~queue_state:`Full
+           ~requires_delivery:true
+         = `Park_pending_event
+      && List.hd L.in_process_shutdown_steps = "dropPendingEvent"
+      && L.statsig_surface "exec" = "exec"
+      && L.in_process_thread_created_connections ~initialized:false
+         = []);
+   check "thread lifecycle unload, listener, resume merge"
+     (L.unloading_policy ~is_active:false ~subscription:"observed"
+        ~relay_only:false
+      = Some "preserveSessionState"
+      && L.unloading_policy ~is_active:false ~subscription:"observed"
+           ~relay_only:true
+         = None
+      && L.unloading_policy ~is_active:true ~subscription:"unsubscribed"
+           ~relay_only:false
+         = None
+      && L.unloading_deadline ~since:10 ~inactive_since:20 ~delay:5
+         = 25
+      && L.attach_created_decide ~pending_unload:false
+           ~connection_count:0 ~uses_v2_runtime:false ~ephemeral:false
+         = `Skip
+      && L.attach_created_decide ~pending_unload:true
+           ~connection_count:1 ~uses_v2_runtime:true ~ephemeral:false
+         = `Wait_and_retry
+      && L.listener_retention ~created:true ~is_v2_child:true
+           ~ephemeral:false ~has_parent:true
+         = "inheritFromAncestors"
+      && L.eviction_outcome_decide `Busy = `Keep_listening
+      && L.preserve_eviction_gate ~policy:"preserveSessionState"
+           ~pending_responses:true ~mcp_guard_available:true
+         = `Backoff
+      && L.resume_items_view ~include_turns:false
+           ~page_items_view:None
+         = "notLoaded"
+      && L.merge_turn_history [ ("a", 1); ("b", 2) ] ("a", 3)
+         = [ ("b", 2); ("a", 3) ]
+      && L.merge_active_turn_into_page ~sort_direction:"desc"
+           [ ("a", 1) ] ("b", 2)
+         = [ ("b", 2); ("a", 1) ]
+      && L.merge_active_turn_into_page ~sort_direction:"asc"
+           [ ("a", 1) ] ("b", 2)
+         = [ ("a", 1); ("b", 2) ]
+      && L.interrupt_stale_turns ~status:"idle"
+           [ ("a", "inProgress"); ("b", "completed") ]
+         = [ ("a", "interrupted"); ("b", "completed") ]
+      && L.interrupt_stale_turns ~status:"active"
+           [ ("a", "inProgress") ]
+         = [ ("a", "inProgress") ]
+      && L.chunks_of 2 [ 1; 2; 3; 4; 5 ] = [ [ 1; 2 ]; [ 3; 4 ]; [ 5 ] ]
+      && err_msg
+           (L.resume_final_gate ~pending_unload:true
+              ~agent_shutdown:false ~connection_added:true
+              ~thread_id:"t1")
+         = Some
+             "thread t1 is closing; retry thread/resume after the \
+              thread is closed"));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)

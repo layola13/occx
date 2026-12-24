@@ -49,6 +49,9 @@
   codex_appserver_thread_runtime_queue_catalog_semantics
   codex_appserver_mcp_binding_catalog_elicitation_semantics
   codex_appserver_protocol_event_mcp_config_semantics
+  codex_appserver_processor_root_command_mcp_semantics
+  codex_appserver_config_service_processor_semantics
+  codex_appserver_lib_in_process_lifecycle_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 
