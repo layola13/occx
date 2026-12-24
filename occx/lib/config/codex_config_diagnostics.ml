@@ -878,3 +878,23 @@ let value_range_for_key_path contents path =
   match search 1 [] lines with
   | Some range -> range
   | None -> range_for_key_path contents path
+
+(* CODEX_HOME failure rendering by command arm (cfg-146/147,
+   oracle-probed fix round 12): most commands (features,
+   mcp list/add/remove, plugin list) print the alias WARNING
+   then the anyhow chain; login status / logout go through
+   load_config_or_exit and print the alias WARNING then
+   "Error loading configuration: <message>" with no chain.
+   Root must resolve CODEX_HOME on every arm -- mcp/plugin
+   list and features list currently ignore a missing home
+   and exit 0. *)
+type codex_home_error_arm =
+  | Codex_home_resolve_chain
+  | Codex_home_login_config
+
+let render_codex_home_error_for arm message =
+  match arm with
+  | Codex_home_resolve_chain -> render_codex_home_error message
+  | Codex_home_login_config ->
+      codex_home_alias_warning message
+      ^ "\nError loading configuration: " ^ message

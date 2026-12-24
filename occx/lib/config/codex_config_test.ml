@@ -3384,5 +3384,145 @@ code_mode = { enabled = true }
               "invalid type: integer `42`, expected struct \
                AwsSigV4Config" ));
 
+  (* Fix round 12: mcp/login consumption supply completion
+     (cfg-283): server-name/env-pair validation, oauth add
+     write-back + login decision, login/logout gates, login
+     status rendering, CODEX_HOME arms, config/read shaping. *)
+  check "mcp/login supply completion"
+    ((let home =
+        Filename.concat (Filename.get_temp_dir_name ())
+          ("occx-config-fix12-" ^ string_of_int (Unix.getpid ()))
+      in
+      (try Unix.mkdir home 0o755 with Unix.Unix_error _ -> ());
+      match
+        Edit.add_mcp_server_url_oauth ~codex_home:home ~name:"r1"
+          ~url:"https://example.com/mcp" ~bearer_token_env_var:None
+          ~oauth_client_id:(Some "cid") ~oauth_client_secret:None
+          ~oauth_resource:(Some "res1")
+          ~callback_url:(Some "http://127.0.0.1/callback/abc")
+          ~store_disabled:false ~support:Edit.Login_unsupported
+      with
+      | Ok outcome ->
+          outcome.Edit.oauth_callback_line
+          = Some "OAuth callback URL: http://127.0.0.1/callback/abc"
+          && outcome.Edit.oauth_login_hint = None
+          &&
+          let ic = open_in_bin (Filename.concat home "config.toml") in
+          let text = really_input_string ic (in_channel_length ic) in
+          close_in ic;
+          text
+          = "[mcp_servers.r1]\nurl = \"https://example.com/mcp\"\n\
+             oauth_resource = \"res1\"\n\n[mcp_servers.r1.oauth]\n\
+             client_id = \"cid\"\n\
+             callback_url = \"http://127.0.0.1/callback/abc\"\n"
+      | Error _ -> false)
+     && Edit.validate_mcp_server_name "a:b@c/d.e-f_g" = Ok ()
+     && Edit.validate_mcp_server_name "bad name!"
+        = Error
+            "Error: invalid server name 'bad name!' (use letters, \
+             numbers, '-', '_', ':', '@', '/', '.')"
+     && Edit.parse_env_pair " K = v " = Ok ("K", " v ")
+     && Edit.parse_env_pair "NOEQ"
+        = Error "environment entries must be in KEY=VALUE form"
+     && Edit.parse_env_pair "=v"
+        = Error "environment entries must be in KEY=VALUE form"
+     && Edit.mcp_add_login_action ~store_disabled:false
+          ~support:Edit.Login_unknown
+        = Edit.Print_login_hint
+     && Edit.mcp_add_login_action ~store_disabled:false
+          ~support:Edit.Login_unsupported
+        = Edit.No_login_action
+     && Edit.mcp_add_login_action ~store_disabled:true
+          ~support:Edit.Login_supported
+        = Edit.No_login_action
+     && not
+          (Edit.mcp_add_discovery_needed ~is_http:true
+             ~bearer_token_env_var:(Some "TOK") ~store_disabled:false
+             ~oauth_client_id:None)
+     && Edit.mcp_add_discovery_needed ~is_http:true
+          ~bearer_token_env_var:None ~store_disabled:true
+          ~oauth_client_id:(Some "cid")
+     && Edit.validate_mcp_oauth_client_secret
+          ~oauth_client_id:None ~oauth_client_secret:(Some "  ")
+        = Error "Error: --oauth-client-secret must not be empty"
+     && McpText.mcp_login_gate ~store_disabled:false ~name:"s"
+          ~server:(Some (McpText.Auth_oauth, false))
+        = Error
+            "Error: OAuth login is only supported for streamable \
+             HTTP servers."
+     && McpText.mcp_logout_gate ~store_disabled:false ~name:"s"
+          ~server:None
+        = Error
+            "Error: No MCP server named 's' found in configuration."
+     && McpText.mcp_logout_gate ~store_disabled:true ~name:"s"
+          ~server:(Some (McpText.Auth_oauth, false))
+        = Ok McpText.Logout_skip_disabled
+     && McpText.default_auth_status ~enabled:true ~is_http:true
+          ~bearer_token_env_var:None
+        = "unknown"
+     && McpText.default_auth_status ~enabled:true ~is_http:false
+          ~bearer_token_env_var:None
+        = "unsupported"
+     && (Ext.login_status_outcome ~mode:None ~api_key:None)
+          .Ext.status_exit
+        = 1
+     && (Ext.login_status_outcome ~mode:(Some "chatgpt")
+           ~api_key:None)
+          .Ext.status_lines
+        = [ "Logged in using ChatGPT" ]
+     && Ext.safe_format_key "short" = "***"
+     && Ext.render_login_config_error "boom"
+        = "Error loading configuration: boom"
+     && not
+          (Ext.stored_workspace_allowed
+             ~forced_workspaces:(Some [ "ws1" ])
+             ~account_id:(Some "ws2"))
+     && Diagnostics.render_codex_home_error_for
+          Diagnostics.Codex_home_login_config "msg"
+        = "WARNING: proceeding, even though we could not create \
+           PATH aliases: msg\nError loading configuration: msg"
+     && Origins.config_read_allow_login_shell_default
+          (Codex_config.Codex_toml.Table [])
+        = Codex_config.Codex_toml.Table
+            [ ("allow_login_shell", Codex_config.Codex_toml.Boolean true) ]
+     &&
+     let module T = Codex_config.Codex_toml in
+     Origins.redact_config_otel
+       (T.Table
+          [
+            ( "otel",
+              T.Table
+                [
+                  ( "exporter",
+                    T.Table
+                      [
+                        ( "otlp-http",
+                          T.Table
+                            [
+                              ( "headers",
+                                T.Table [ ("x-key", T.String "v") ] );
+                            ] );
+                      ] );
+                ] );
+          ])
+     = T.Table
+         [
+           ( "otel",
+             T.Table
+               [
+                 ( "exporter",
+                   T.Table
+                     [
+                       ( "otlp-http",
+                         T.Table
+                           [
+                             ( "headers",
+                               T.Table
+                                 [ ("x-key", T.String "[redacted]") ] );
+                           ] );
+                     ] );
+               ] );
+         ]);
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

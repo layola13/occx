@@ -236,7 +236,27 @@
    body_secret_substitution shape unchecked.  Source-newer
    arms registered cfg-282 version-drift.  Self-check
    235/235; binary flip on rebuild since root routes through
-   loader decode.  Counts now: 220 / 18 / 13 / 31 = 282. *)
+   loader decode.  Counts now: 220 / 18 / 13 / 31 = 282.
+   Fix round 12 / thirteenth-pass acceptance (2026-12-24, HEAD
+   ae71e179): binary re-probes of the 13 true-diff -- none flip
+   at the pre-round binary (cfg-13/263/26/63/146/147/181/259/
+   266 root/cli/appserver consumption, cfg-10/14 provider/
+   crate-golden, cfg-15/165 registered hybrid).  Fresh
+   mcp/login scan (38 binary + 17 decode cases vs oracle)
+   found the consumption supply incomplete, completed in
+   library (cfg-283 consistent): validate_server_name +
+   parse_env_pair gated into add/remove, oauth add write-back
+   with callback line and discovery/login-action decision
+   (hint only on Unknown, disabled-store suppressed),
+   set_table_section scalar-before-subtable rendering, mcp
+   login/logout gates, default auth status, login-status
+   outcome/safe_format_key/workspace gate, CODEX_HOME per-arm
+   rendering, config/read allow_login_shell default + otel
+   redaction.  Source-newer mcp_oauth_credentials_store=
+   disabled registered cfg-284 version-drift.  Self-check
+   236/236; main rebuild blocked by another track's mid-edit
+   appserver type error, name-validation flip expected on
+   rebuild.  Counts now: 221 / 19 / 13 / 31 = 284. *)
 
 type verdict = Consistent | Version_drift | True_diff | Blocked_live
 
@@ -531,6 +551,8 @@ let first_pass_verdicts : (string * string * verdict * string) list =
     ("cfg-280", "source-newer realtime voice + mitm scoped + idp fields vs oracle", Version_drift, "round 10 follows source 52baeae where oracle 0.164.0-alpha.9 differs: realtime.voice is legacy_voice Option<String> skip_serializing in source (any string ok; oracle RealtimeVoice enum rejects bogus), network.mitm.version/scoped-hook/action rules and ports Vec<u16> (oracle: unknown field version, ports 70000 accepted), enterprise idp deny_unknown expected list includes client_secret/token_endpoint_auth_method (oracle lists only issuer/client_id)");
     ("cfg-281", "keymap known-only + mcp/provider/profile sub-table decode", Consistent, "new+fixed round 11: 56+34-case scan vs oracle (features list stderr+rc) found tui.keymap rejecting unknown contexts/actions (keymap.global.quit=1, bogus context rc1 vs oracle rc0; known context non-table reported a map vs struct TuiGlobalKeymap), mcp oauth client_id/callback_port/callback_url/issuer, tools approval_mode/output_token_limit, auth and startup_readiness enums unvalidated, provider auth command/args/timeout/refresh/cwd, aws profile/region/credential_export+auth_refresh (missing command), gateway_oauth unknown field, capabilities and scalar tail (supports_websockets, websocket timeout, model_catalog_url) unvalidated with semantic errors masking type errors, profiles approval_policy (incl. granular missing-field), tui.session_picker_view and features FeatureToml unvalidated, sandbox writable_roots element expected a string vs path string, mitm aws_sigv4/body_secret_substitution unchecked (FAny). Decode now transcribes RawMcpServerConfig tail, ModelProviderInfo sub-tables, ConfigProfile approval/tui/features, keymap known-context/action tables from Codex_config_tui, and mitm action sub-table shapes; self-check 235/235, binary flip on rebuild");
     ("cfg-282", "source-newer gateway/oauth/credential_file arms vs oracle", Version_drift, "round 11 follows source 52baeae where oracle 0.164.0-alpha.9 differs: gateway_oauth untagged credential_export arm + device_authorization_url/credentials_store/openai_delivery fields (oracle deny-unknown list has only authorization_url/token_url/client_id/resource/scopes/redirect_port/delivery), mcp oauth token_endpoint_auth_method enum (oracle ignores the field, bogus accepted), provider credential_file path-string type (oracle accepts integer), profile approval_policy variant list excludes on-failure (cfg-02)");
+    ("cfg-283", "mcp/login consumption supply completion", Consistent, "new+fixed round 12: 38-case mcp/login binary scan + 17-case login/mcp config-key decode scan vs oracle found supply gaps behind cfg-13/26/63/146/259/263/266 -- no validate_server_name (bad name! added rc0 vs oracle rc1; a:b@c/d.e-f_g valid), no parse_env_pair (key trim/value verbatim), add_mcp_server_url lacked oauth client_id/secret/resource/callback_url write-back and callback line, login hint unconditional (oracle: Unsupported discovery no hint, Unknown hint, disabled store suppressed), no mcp login/logout gates (stdio login/logout wording, logout missing-server found-in-configuration, disabled-store skip), no login-status outcome/safe_format_key/workspace gate, CODEX_HOME login arm rendering (Error loading configuration, no anyhow chain) missing, config/read allow_login_shell=true default and otel exporter header redaction missing, set_table_section rendered oauth_resource inside the [oauth] sub-table (toml_edit scalars precede sub-tables). All supplied in codex_toml_edit/codex_config_mcp_text_rendering/codex_config_extensions/codex_config_diagnostics/codex_config_origins_read_write; self-check 236/236; binary flip on rebuild for name validation (root calls add/remove), rest root/cli/appserver wiring per COVERAGE supply list");
+    ("cfg-284", "source-newer mcp oauth credential store disabled vs oracle", Version_drift, "round 12 follows source 52baeae where oracle 0.164.0-alpha.9 predates the variant: mcp_oauth_credentials_store=disabled accepted (oracle unknown variant, expected auto/file/keyring) and the disabled-store login/logout/add suppression arms have no oracle surface");
   ]
 
 let count v =

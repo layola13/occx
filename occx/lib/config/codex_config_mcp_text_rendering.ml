@@ -300,3 +300,95 @@ let render_mcp_get server =
     | None ->
         add ("  remove: codex mcp remove " ^ server.get_name));
     String.concat "\n" (List.rev !lines)
+
+(* ---------- mcp login/logout gates (cli/src/mcp_cmd.rs) ----------
+   Decision order transcribed 1:1; credential storage and the
+   OAuth flow itself stay with the provider/root caller.
+   Oracle-probed fix round 12: login on a stdio server and
+   logout on a stdio server are rc1 errors (occx binary still
+   answers the not-wired / removed lines). *)
+
+type mcp_server_auth_kind = Auth_oauth | Auth_chatgpt | Auth_ema
+
+(* ensure_oauth_storage_enabled (rmcp-client oauth.rs): the
+   first gate in run_login, before the server lookup. *)
+let mcp_oauth_storage_disabled_error =
+  "Error: local MCP OAuth credential storage is disabled by \
+   `mcp_oauth_credentials_store`"
+
+(* run_login gate: storage, then existence, then EMA, then
+   transport.  Ok () means proceed to discovery/flow. *)
+let mcp_login_gate ~store_disabled ~name ~server =
+  if store_disabled then Error mcp_oauth_storage_disabled_error
+  else
+    match server with
+    | None ->
+        Error (Printf.sprintf "Error: No MCP server named '%s' found." name)
+    | Some (Auth_ema, _) ->
+        Error
+          "Error: Enterprise MCP authorization is managed by Codex \
+           account sign-in. Open Codex to sign in."
+    | Some (_, false) ->
+        Error
+          "Error: OAuth login is only supported for streamable HTTP \
+           servers."
+    | Some (_, true) -> Ok ()
+
+let mcp_login_success_line name =
+  Printf.sprintf "Successfully logged in to MCP server '%s'." name
+
+type mcp_logout_action =
+  | Logout_skip_disabled
+  | Logout_enterprise
+  | Logout_delete_tokens
+
+(* run_logout gate: existence first (wording differs from
+   login: "found in configuration"), then the disabled-store
+   skip line, then EMA, then transport. *)
+let mcp_logout_gate ~store_disabled ~name ~server =
+  match server with
+  | None ->
+      Error
+        (Printf.sprintf
+           "Error: No MCP server named '%s' found in configuration."
+           name)
+  | Some _ when store_disabled -> Ok Logout_skip_disabled
+  | Some (Auth_ema, _) -> Ok Logout_enterprise
+  | Some (_, false) ->
+      Error
+        "Error: OAuth logout is only supported for streamable_http \
+         transports."
+  | Some (_, true) -> Ok Logout_delete_tokens
+
+let mcp_logout_skip_line name =
+  Printf.sprintf
+    "Skipped deleting OAuth credentials for '%s' because local MCP \
+     OAuth storage is disabled."
+    name
+
+let mcp_logout_removed_line name =
+  Printf.sprintf "Removed OAuth credentials for '%s'." name
+
+let mcp_logout_none_stored_line name =
+  Printf.sprintf "No OAuth credentials stored for '%s'." name
+
+let mcp_logout_enterprise_removed_line name =
+  Printf.sprintf
+    "Removed the shared enterprise authorization used by EMA MCP \
+     servers (selected via '%s')."
+    name
+
+let mcp_logout_enterprise_none_line =
+  "No shared enterprise authorization is stored."
+
+(* Auth column when no stored-credential discovery has run:
+   disabled and stdio servers are Unsupported, a bearer env
+   var is Bearer <redacted>, a plain HTTP server is Unknown
+   (compute_auth_statuses error/empty arms read Unknown;
+   oracle list probe fix round 12).  Input/output are the
+   serde spellings auth_status_display consumes. *)
+let default_auth_status ~enabled ~is_http ~bearer_token_env_var =
+  if not enabled then "unsupported"
+  else if not is_http then "unsupported"
+  else if bearer_token_env_var <> None then "bearer_token"
+  else "unknown"

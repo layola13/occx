@@ -1070,3 +1070,73 @@ let apply_edits_decision ~allows ~strict_config ~exact_requirement
                                config_edits;
                                parsed_segments;
                              }))
+
+(* ---------- config/read response shaping ----------
+   config_read_response (app-server config_manager_service):
+   allow_login_shell defaults to true in the effective
+   config, and otel exporter header values are masked in
+   both the effective config and every included layer
+   (otel_config::redact_otel_exporter_headers, placeholder
+   "[redacted]").  includeLayers=false answers layers=null,
+   true answers config_read_layers above (cfg-266). *)
+
+let config_read_allow_login_shell_default config =
+  match config with
+  | T.Table entries ->
+      if List.mem_assoc "allow_login_shell" entries then config
+      else T.Table (entries @ [ ("allow_login_shell", T.Boolean true) ])
+  | other -> other
+
+let redact_otel_exporter_headers otel =
+  let redact_exporter = function
+    | T.Table variants ->
+        T.Table
+          (List.map
+             (fun (variant, config) ->
+               match config with
+               | T.Table fields ->
+                   ( variant,
+                     T.Table
+                       (List.map
+                          (fun (field, value) ->
+                            if field = "headers" then
+                              match value with
+                              | T.Table headers ->
+                                  ( field,
+                                    T.Table
+                                      (List.map
+                                         (fun (name, _) ->
+                                           (name, T.String "[redacted]"))
+                                         headers) )
+                              | _ -> (field, value)
+                            else (field, value))
+                          fields) )
+               | _ -> (variant, config))
+             variants)
+    | other -> other
+  in
+  match otel with
+  | T.Table entries ->
+      T.Table
+        (List.map
+           (fun (field, value) ->
+             if
+               field = "exporter" || field = "trace_exporter"
+               || field = "metrics_exporter"
+             then (field, redact_exporter value)
+             else (field, value))
+           entries)
+  | other -> other
+
+(* Apply the otel mask to a whole config/layer table. *)
+let redact_config_otel config =
+  match config with
+  | T.Table entries ->
+      T.Table
+        (List.map
+           (fun (field, value) ->
+             if field = "otel" then
+               (field, redact_otel_exporter_headers value)
+             else (field, value))
+           entries)
+  | other -> other

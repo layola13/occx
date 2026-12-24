@@ -482,3 +482,105 @@ let application_storage_desktop_entries s =
   match s.projectless_workspace_root with
   | Some path -> [ ("projectlessWorkspaceRoot", path) ]
   | None -> []
+
+(* ---------- login status / logout rendering (cli/src/login.rs) ----------
+   run_login_status and run_logout print to stderr and exit
+   with the codes below; load_config_or_exit wraps config
+   failures (including CODEX_HOME resolution) in the
+   "Error loading configuration:" prefix, unlike the anyhow
+   chain other commands print.  Stored-auth visibility under
+   forced_login_method / forced workspaces is
+   stored_auth_visible above: invisible reads as Ok(None),
+   i.e. "Not logged in" rc1 (cfg-26). *)
+
+let api_key_authentication_notice =
+  "Authentication is checked when you send a request."
+
+(* safe_format_key: short or non-ASCII keys mask fully. *)
+let safe_format_key key =
+  let ascii =
+    String.for_all (fun c -> Char.code c < 0x80) key
+  in
+  if String.length key <= 13 || not ascii then "***"
+  else
+    String.sub key 0 8
+    ^ "***"
+    ^ String.sub key (String.length key - 5) 5
+
+type login_status_outcome = { status_lines : string list; status_exit : int }
+
+(* auth_mode is the auth.json serde spelling; api_key is the
+   retrieved key for the apikey arm (None = retrieval error
+   arm, whose message the caller supplies). *)
+let login_status_outcome ~mode ~api_key =
+  match mode with
+  | None -> { status_lines = [ "Not logged in" ]; status_exit = 1 }
+  | Some "apikey" -> (
+      match api_key with
+      | Some key ->
+          {
+            status_lines =
+              [
+                "API key configured - " ^ safe_format_key key;
+                api_key_authentication_notice;
+              ];
+            status_exit = 0;
+          }
+      | None -> { status_lines = []; status_exit = 1 })
+  | Some ("chatgpt" | "chatgptAuthTokens") ->
+      { status_lines = [ "Logged in using ChatGPT" ]; status_exit = 0 }
+  | Some "agentIdentity" ->
+      {
+        status_lines = [ "Logged in using access token" ];
+        status_exit = 0;
+      }
+  | Some "personalAccessToken" ->
+      {
+        status_lines = [ "Logged in using personal access token" ];
+        status_exit = 0;
+      }
+  | Some "bedrockApiKey" ->
+      {
+        status_lines = [ "Logged in using Amazon Bedrock API key" ];
+        status_exit = 0;
+      }
+  | Some "bedrockAccessKeys" ->
+      {
+        status_lines =
+          [ "Logged in using Amazon Bedrock AWS access keys" ];
+        status_exit = 0;
+      }
+  | Some _ -> { status_lines = [ "Not logged in" ]; status_exit = 1 }
+
+let render_login_status_error message =
+  "Error checking login status: " ^ message
+
+let render_login_config_error message =
+  "Error loading configuration: " ^ message
+
+let render_login_override_error message =
+  "Error parsing -c overrides: " ^ message
+
+let render_logout_error message = "Error logging out: " ^ message
+
+(* run_logout final line: any of account logout, config-server
+   logout, or Bedrock config clearing counts; exit is always
+   0 on this arm. *)
+let logout_outcome_line ~logged_out ~config_server_logged_out
+    ~cleared_bedrock_config =
+  if logged_out || config_server_logged_out || cleared_bedrock_config
+  then "Successfully logged out"
+  else "Not logged in"
+
+(* Workspace gate for stored ChatGPT auth
+   (ensure_auth_workspace_allowed): with a forced workspace
+   list, a stored account outside it is not visible; no
+   account id also fails a non-empty forced list. *)
+let stored_workspace_allowed ~forced_workspaces ~account_id =
+  match forced_workspaces with
+  | None -> true
+  | Some [] -> true
+  | Some workspaces -> (
+      match account_id with
+      | Some account -> List.mem account workspaces
+      | None -> false)

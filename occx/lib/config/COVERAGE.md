@@ -4158,3 +4158,98 @@ cli/appserver calls it:
 - cfg-10/14: provider request shape and regex_lite crate
   golden, not root config wiring.  cfg-15/165: registered
   hybrid approval deviation (CONTRACT s9), not wiring.
+
+## Fix round 12 / thirteenth-pass acceptance (2026-12-24, HEAD ae71e179)
+
+Binary re-probes of the 13 true-diff at the pre-round binary:
+none flip (cfg-13 mcp add drops --env, rejects --url, stdio
+login hint; cfg-263 Auth lowercase unpadded, env_vars
+unmasked FOO, get missing helper/remove lines; cfg-26
+forced_login_method=chatgpt still shows dummy API key rc0 vs
+oracle Not logged in rc1; cfg-63 marketplace add stub vs
+oracle resolve error; cfg-146/147 CODEX_HOME missing ignored
+rc0 on features/mcp/plugin list, login status bare
+Not logged in; cfg-181 doctor short; cfg-259/266
+config/read; cfg-10/14 provider/crate-golden; cfg-15/165
+registered hybrid deviation).
+
+Fresh scan (38 mcp/login binary cases + 17 login/mcp
+config-key decode cases vs oracle; SAME on env-pair clap
+errors, add no-command/both-transports, mcp login/logout/get
+missing, login status none, logout none, forced_* decode)
+found the mcp/login consumption supply incomplete; completed
+in library (cfg-283 consistent):
+
+- codex_toml_edit: validate_mcp_server_name (gated into
+  add_mcp_server_entry/remove_mcp_server, which root already
+  calls; 'bad name!' rc1 oracle wording, 'a:b@c/d.e-f_g'
+  valid), parse_env_pair (key trimmed, value verbatim),
+  add_mcp_server_url_oauth (oauth client_id/secret/resource/
+  callback_url write-back byte-shaped vs oracle, callback
+  line, secret empty/requires-id gates),
+  mcp_add_discovery_needed + mcp_add_login_action (hint only
+  on Unknown discovery; Unsupported plain --url prints no
+  hint, unparseable URL Unknown prints it; disabled store
+  suppresses), env+url command-required wording, mcp
+  write/load error contexts. set_table_section now renders
+  scalar leaves before sub-tables (oauth_resource was
+  landing inside [mcp_servers.r1.oauth]).
+- codex_config_mcp_text_rendering: mcp_login_gate /
+  mcp_logout_gate decision order + lines (storage-disabled
+  first on login, existence first on logout with
+  found-in-configuration wording, EMA, stdio transport
+  errors, disabled-store skip), default_auth_status
+  (disabled/stdio unsupported, bearer bearer_token, plain
+  http unknown).
+- codex_config_extensions: login_status_outcome per mode
+  (lines + exit), safe_format_key, api-key notice,
+  render_login_status/config/override/logout error
+  prefixes, logout_outcome_line, stored_workspace_allowed.
+- codex_config_diagnostics: render_codex_home_error_for
+  per arm (resolve-chain vs login Error loading
+  configuration, both after the alias WARNING).
+- codex_config_origins_read_write:
+  config_read_allow_login_shell_default (true),
+  redact_otel_exporter_headers / redact_config_otel
+  ([redacted] header values, effective + layers).
+
+Source-newer mcp_oauth_credentials_store="disabled"
+registered cfg-284 version-drift (oracle expects
+auto/file/keyring only). Self-check 236 checks, 0 failures
+(+1 composite). Main rebuild blocked by another track's
+mid-edit appserver type error (codex_transport.ml); the
+name-validation flip is expected on rebuild since root
+calls add_mcp_server/remove_mcp_server. Verdict counts:
+221 consistent / 19 drift / 13 true / 31 blocked = 284
+(was 220/18/13/31 = 282).
+
+### Root consumption supply list, round 12 additions
+
+- cfg-13 mcp add: parse --env via
+  Codex_toml_edit.parse_env_pair, --url/--bearer-token-env-var/
+  --oauth-client-id/--oauth-client-secret/--oauth-resource
+  via add_mcp_server_url_oauth (callback_url from rmcp
+  resolve arm, support from discovery, store_disabled from
+  config); print oauth_message, oauth_callback_line, then
+  act on oauth_login_action (Start_oauth_login /
+  Print_login_hint with oauth_login_hint / nothing). Stdio
+  via add_mcp_server_full (login_hint always None). --env
+  with --url answers mcp_add_env_with_url_error.
+- cfg-263 mcp list/get/login/logout: render_mcp_list/get
+  with default_auth_status when discovery has not run;
+  mcp_login_gate/mcp_logout_gate before provider flow.
+- cfg-26 login status/logout: filter stored auth through
+  stored_auth_visible + stored_workspace_allowed, render
+  via login_status_outcome / logout_outcome_line and the
+  render_login_* prefixes; CODEX_HOME failures via
+  render_codex_home_error_for Codex_home_login_config.
+- cfg-146/147 CODEX_HOME: resolve on every arm (features/
+  mcp/plugin list currently ignore rc0) and render
+  Codex_home_resolve_chain.
+- cfg-259/266 config/read: config_read_layers when
+  includeLayers, config_read_origins, plus
+  config_read_allow_login_shell_default on the effective
+  config and redact_config_otel on effective + each layer.
+- cfg-63 marketplace add: resolve local source path first
+  (oracle error wording in round-11 list), then
+  record_user_marketplace. cfg-181 doctor: cli-owned.

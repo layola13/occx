@@ -2032,6 +2032,16 @@ let set_table_section text path table =
       let text, _ = remove_table text path in
       let text, _ = remove_key text path in
       let lines = split_lines text in
+      (* toml_edit renders a fresh table's scalar leaves before
+         its sub-tables regardless of insertion order (e.g.
+         oauth_resource, inserted after the oauth table,
+         prints in the parent section; oracle-probed fix
+         round 12) *)
+      let leaves, nested =
+        List.partition
+          (fun (_, v) -> match v with T.Table _ -> false | _ -> true)
+          fields
+      in
       let body =
         List.concat_map
           (fun (k, v) ->
@@ -2042,7 +2052,7 @@ let set_table_section text path table =
                      (fun (k2, v2) -> assignment_line k2 v2 "")
                      sub
             | _ -> [ assignment_line k v "" ])
-          fields
+          (leaves @ nested)
       in
       let prefix =
         if lines = [] || trim (List.nth lines (List.length lines - 1)) = ""
@@ -2771,6 +2781,41 @@ let set_feature_enabled ~codex_home ~key ~enabled =
    caller's/provider's arms). *)
 type mcp_add_outcome = { message : string; login_hint : string option }
 
+(* validate_server_name (cli/src/mcp_cmd.rs): run_add and
+   run_remove both gate on it before touching config; the error
+   carries the anyhow "Error: " prefix.  Oracle-probed fix
+   round 12: 'bad name!' rejected rc1, 'a:b@c/d.e-f_g' accepted. *)
+let validate_mcp_server_name name =
+  let valid_char c =
+    (c >= 'a' && c <= 'z')
+    || (c >= 'A' && c <= 'Z')
+    || (c >= '0' && c <= '9')
+    || c = '-' || c = '_' || c = ':' || c = '@' || c = '/' || c = '.'
+  in
+  if name <> "" && String.for_all valid_char name then Ok ()
+  else
+    Error
+      (Printf.sprintf
+         "Error: invalid server name '%s' (use letters, numbers, \
+          '-', '_', ':', '@', '/', '.')"
+         name)
+
+(* parse_env_pair (cli/src/mcp_cmd.rs, clap value_parser for
+   --env): split on the first '=', key trimmed and non-empty,
+   value verbatim (oracle-probed: ' K = v ' writes K = " v "). *)
+let parse_env_pair raw =
+  match String.index_opt raw '=' with
+  | None -> Error "environment entries must be in KEY=VALUE form"
+  | Some index ->
+      let key = String.trim (String.sub raw 0 index) in
+      if key = "" then
+        Error "environment entries must be in KEY=VALUE form"
+      else
+        Ok
+          ( key,
+            String.sub raw (index + 1)
+              (String.length raw - index - 1) )
+
 let mcp_login_hint name =
   Printf.sprintf
     "MCP server may or may not require login. Run `codex mcp login %s` \
@@ -2778,17 +2823,21 @@ let mcp_login_hint name =
     name
 
 let add_mcp_server_entry ~codex_home ~name ~entry ~login_hint =
-  let builder =
-    builder_set_mcp_server (builder_new ~codex_home) ~name ~entry
-  in
-  match builder_apply_blocking builder with
-  | Ok () ->
-      Ok
-        {
-          message = Printf.sprintf "Added global MCP server '%s'." name;
-          login_hint;
-        }
+  match validate_mcp_server_name name with
   | Error e -> Error e
+  | Ok () ->
+      let builder =
+        builder_set_mcp_server (builder_new ~codex_home) ~name ~entry
+      in
+      (match builder_apply_blocking builder with
+       | Ok () ->
+           Ok
+             {
+               message =
+                 Printf.sprintf "Added global MCP server '%s'." name;
+               login_hint;
+             }
+       | Error e -> Error e)
 
 (* Stdio add, including `--env KEY=VALUE` pairs (written as the
    [mcp_servers.<name>.env] sub-table; upstream
@@ -2851,7 +2900,10 @@ let add_mcp_server_url ~codex_home ~name ~url ~bearer_token_env_var =
 (* Removing a missing server is not an error upstream: it prints
    the not-found line and exits 0. *)
 let remove_mcp_server ~codex_home ~name =
-  match load_global_mcp_servers_raw ~codex_home with
+  match validate_mcp_server_name name with
+  | Error e -> Error e
+  | Ok () -> (
+      match load_global_mcp_servers_raw ~codex_home with
   | Error e -> Error e
   | Ok servers ->
       if not (List.mem_assoc name servers) then
@@ -2864,3 +2916,162 @@ let remove_mcp_server ~codex_home ~name =
          | Ok () ->
              Ok (Printf.sprintf "Removed global MCP server '%s'." name)
          | Error e -> Error e)
+      )
+
+(* ---------- mcp add login decision + oauth write-back ----------
+   run_add (cli/src/mcp_cmd.rs) after the write: the callback
+   line prints whenever an oauth client id produced a callback
+   URL; with mcp_oauth_credentials_store = "disabled" nothing
+   else prints; otherwise Supported starts the OAuth flow,
+   Unknown prints the may-or-may-not hint, Unsupported prints
+   nothing.  Discovery itself (oauth_login_support in
+   codex-mcp/src/mcp/auth.rs) is the caller's network arm; the
+   candidate gate and the post-write decision are supplied
+   here.  Oracle-probed fix round 12: plain --url to a host
+   whose discovery answers Unsupported prints no hint, an
+   unparseable URL (discovery error = Unknown) prints it, so
+   root must not print the hint unconditionally. *)
+
+type mcp_login_support = Login_supported | Login_unsupported | Login_unknown
+
+type mcp_add_login_action =
+  | Start_oauth_login
+  | Print_login_hint
+  | No_login_action
+
+(* oauth_login_candidate + run_add discovery gate: discovery
+   runs only for streamable-HTTP without a bearer env var, and
+   only when local login is enabled or an oauth client id is
+   present (the id needs the issuer-bound callback mode). *)
+let mcp_add_discovery_needed ~is_http ~bearer_token_env_var
+    ~store_disabled ~oauth_client_id =
+  is_http && bearer_token_env_var = None
+  && ((not store_disabled) || oauth_client_id <> None)
+
+let mcp_add_login_action ~store_disabled ~support =
+  if store_disabled then No_login_action
+  else
+    match support with
+    | Login_supported -> Start_oauth_login
+    | Login_unknown -> Print_login_hint
+    | Login_unsupported -> No_login_action
+
+(* run_add oauth client-secret gates, in source order, before
+   discovery or any write. *)
+let validate_mcp_oauth_client_secret ~oauth_client_id
+    ~oauth_client_secret =
+  match oauth_client_secret with
+  | None -> Ok ()
+  | Some secret ->
+      if String.trim secret = "" then
+        Error "Error: --oauth-client-secret must not be empty"
+      else if
+        match oauth_client_id with
+        | None -> true
+        | Some client_id -> String.trim client_id = ""
+      then
+        Error
+          "Error: --oauth-client-secret requires a nonempty \
+           --oauth-client-id"
+      else Ok ()
+
+(* --env together with --url: clap's flattened stdio group is
+   present, so run_add takes the stdio arm and fails on the
+   missing command (oracle-probed).  Root's argument shaping
+   consults this before choosing a transport. *)
+let mcp_add_env_with_url_error = "Error: command is required"
+
+let mcp_add_command_required_error = "Error: command is required"
+
+(* Write/load failure contexts (anyhow chains): run_add and
+   run_remove wrap the builder apply in the write context;
+   the oracle's remove loads first under the load context. *)
+let mcp_write_error_context ~codex_home cause =
+  Printf.sprintf
+    "Error: failed to write MCP servers to %s\n\nCaused by:\n    %s"
+    codex_home cause
+
+let mcp_load_error_context ~codex_home cause =
+  Printf.sprintf
+    "Error: failed to load MCP servers from %s\n\nCaused by:\n    %s"
+    codex_home cause
+
+type mcp_add_oauth_outcome = {
+  oauth_message : string;
+  oauth_callback_line : string option;
+  oauth_login_action : mcp_add_login_action;
+  oauth_login_hint : string option;
+}
+
+(* Streamable-HTTP add with the full oauth surface
+   (--oauth-client-id/--oauth-client-secret/--oauth-resource;
+   callback_url resolved by the caller's rmcp arm when a
+   client id is present).  Entry serialization follows
+   document_helpers::serialize_mcp_server_config: url,
+   bearer_token_env_var, oauth_resource (empty omitted), then
+   the [oauth] sub-table (client_id empty omitted,
+   client_secret, callback_url; empty table omitted).
+   Oracle-probed byte shape fix round 12. *)
+let add_mcp_server_url_oauth ~codex_home ~name ~url
+    ~bearer_token_env_var ~oauth_client_id ~oauth_client_secret
+    ~oauth_resource ~callback_url ~store_disabled ~support =
+  match validate_mcp_server_name name with
+  | Error e -> Error e
+  | Ok () -> (
+      match
+        validate_mcp_oauth_client_secret ~oauth_client_id
+          ~oauth_client_secret
+      with
+      | Error e -> Error e
+      | Ok () ->
+          let oauth_fields =
+            (match oauth_client_id with
+             | Some client_id when client_id <> "" ->
+                 [ ("client_id", T.String client_id) ]
+             | _ -> [])
+            @ (match oauth_client_secret with
+               | Some secret -> [ ("client_secret", T.String secret) ]
+               | None -> [])
+            @
+            match callback_url with
+            | Some callback -> [ ("callback_url", T.String callback) ]
+            | None -> []
+          in
+          let entry =
+            T.Table
+              ((("url", T.String url)
+               :: (match bearer_token_env_var with
+                   | Some env_var ->
+                       [ ("bearer_token_env_var", T.String env_var) ]
+                   | None -> [])
+               @ (match oauth_resource with
+                  | Some resource when resource <> "" ->
+                      [ ("oauth_resource", T.String resource) ]
+                  | _ -> []))
+              @
+              if oauth_fields = [] then []
+              else [ ("oauth", T.Table oauth_fields) ])
+          in
+          let action =
+            mcp_add_login_action ~store_disabled ~support
+          in
+          (match
+             add_mcp_server_entry ~codex_home ~name ~entry
+               ~login_hint:None
+           with
+           | Error e -> Error e
+           | Ok outcome ->
+               Ok
+                 {
+                   oauth_message = outcome.message;
+                   oauth_callback_line =
+                     (match (oauth_client_id, callback_url) with
+                      | Some _, Some callback ->
+                          Some ("OAuth callback URL: " ^ callback)
+                      | _ -> None);
+                   oauth_login_action = action;
+                   oauth_login_hint =
+                     (match action with
+                      | Print_login_hint -> Some (mcp_login_hint name)
+                      | Start_oauth_login | No_login_action -> None);
+                 }))
