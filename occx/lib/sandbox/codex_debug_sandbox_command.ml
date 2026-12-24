@@ -204,6 +204,125 @@ let child_env cmd =
     (network_disabled_env_var, "1")
     :: List.filter (fun (k, _) -> k <> network_disabled_env_var) base
 
+(* ---- pass 14: shell environment policy supply ----
+   start_command_under_sandbox builds the child env with
+   create_env(config.permissions.shell_environment_policy,
+   thread_id=None) (protocol/src/shell_environment.rs
+   populate_env + config/src/shell_environment_policy.rs
+   From conversion). Root extracts the effective
+   [shell_environment_policy] table into this record and
+   passes create_shell_env's result as cmd.env; passing []
+   inherits the parent environment wholesale, which leaks
+   excluded and non-inheritable variables (verdict 449).
+   Patterns are case-insensitive wildmatch (star and question).
+   [filters] is the canonical keyed form ((pattern,
+   include|exclude)); it cannot mix with the legacy
+   exclude/include_only arrays (config load rejects). *)
+type shell_environment_policy = {
+  shell_env_inherit : string; (* all | none | core *)
+  shell_env_ignore_default_excludes : bool;
+  shell_env_exclude : string list;
+  shell_env_set : (string * string) list;
+  shell_env_include_only : string list;
+  shell_env_filters : (string * string) list;
+}
+
+let default_shell_environment_policy =
+  { shell_env_inherit = "all";
+    shell_env_ignore_default_excludes = true;
+    shell_env_exclude = []; shell_env_set = [];
+    shell_env_include_only = []; shell_env_filters = [] }
+
+let non_inheritable_env_vars =
+  [ "CODEX_EXEC_SERVER_NOISE_AUTH_TOKEN"; "NODE_REPL_AUTH_TOKEN";
+    "CODEX_GUARDIAN_DECISIONS_API_KEY";
+    "OPENAI_FEDERATION_RULE_ID"; "OPENAI_IDENTITY_TOKEN_FILE";
+    "OPENAI_IDENTITY_TOKEN_SOURCE"; "OPENAI_SPIFFE_AUDIENCE";
+    "OPENAI_SPIFFE_ID"; "OPENAI_WORKLOAD_IDENTITY_CONTEXT" ]
+
+let is_non_inheritable_env_var name =
+  List.exists
+    (fun restricted ->
+      String.lowercase_ascii restricted = String.lowercase_ascii name)
+    non_inheritable_env_vars
+
+(* Wildmatch star/question patterns, case-insensitive. *)
+let env_pattern_matches pattern name =
+  let pattern = String.lowercase_ascii pattern in
+  let name = String.lowercase_ascii name in
+  let plen = String.length pattern and nlen = String.length name in
+  let rec go pi ni =
+    if pi = plen then ni = nlen
+    else
+      match pattern.[pi] with
+      | '*' ->
+          go (pi + 1) ni || (ni < nlen && go pi (ni + 1))
+      | '?' -> ni < nlen && go (pi + 1) (ni + 1)
+      | c -> ni < nlen && name.[ni] = c && go (pi + 1) (ni + 1)
+  in
+  go 0 0
+
+let unix_core_env_vars =
+  [ "PATH"; "SHELL"; "TMPDIR"; "TEMP"; "TMP"; "HOME"; "LANG";
+    "LC_ALL"; "LC_CTYPE"; "LOGNAME"; "USER" ]
+
+(* populate_env steps 1-6 (thread_id None for the debug
+   arm) plus the non-inheritable scrub. Duplicate names in
+   [vars]: the later value wins (HashMap collect). *)
+let create_shell_env ~vars policy =
+  let dedupe entries =
+    List.fold_left
+      (fun acc (key, value) ->
+        (key, value) :: List.remove_assoc key acc)
+      [] entries
+    |> List.rev
+  in
+  let exclude, include_only =
+    if policy.shell_env_filters <> [] then
+      List.fold_left
+        (fun (exclude, include_only) (pattern, filter) ->
+          if filter = "include" then (exclude, pattern :: include_only)
+          else (pattern :: exclude, include_only))
+        ([], []) policy.shell_env_filters
+    else (policy.shell_env_exclude, policy.shell_env_include_only)
+  in
+  let matches_any name patterns =
+    List.exists (fun pattern -> env_pattern_matches pattern name) patterns
+  in
+  let env =
+    match policy.shell_env_inherit with
+    | "none" -> []
+    | "core" ->
+        List.filter
+          (fun (key, _) ->
+            List.exists
+              (fun allowed ->
+                String.lowercase_ascii allowed
+                = String.lowercase_ascii key)
+              unix_core_env_vars)
+          vars
+    | _ -> vars
+  in
+  let env = dedupe env in
+  let env =
+    if policy.shell_env_ignore_default_excludes then env
+    else
+      List.filter
+        (fun (key, _) ->
+          not (matches_any key [ "*KEY*"; "*SECRET*"; "*TOKEN*" ]))
+        env
+  in
+  let env =
+    if exclude = [] then env
+    else List.filter (fun (key, _) -> not (matches_any key exclude)) env
+  in
+  let env = dedupe (env @ policy.shell_env_set) in
+  let env =
+    if include_only = [] then env
+    else List.filter (fun (key, _) -> matches_any key include_only) env
+  in
+  List.filter (fun (key, _) -> not (is_non_inheritable_env_var key)) env
+
 (* prepare_linux argv + arg0 (Codex_sandbox_manager), as a plain
    (program, argv) pair ready for exec: argv[0] is the alias. *)
 let linux_helper_argv cmd =

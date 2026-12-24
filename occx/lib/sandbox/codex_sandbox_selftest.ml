@@ -2329,6 +2329,197 @@ let () =
          in
          contains json "\"path\":\"/ws/secret.txt\"},\"access\":\"deny\""
          && not (contains json "..")));
+  check "pass14 layer selection + merge fields + shell env supply"
+    (let open Codex_debug_sandbox_command in
+     let layer ?(session = false) sandbox_mode default_permissions =
+       { layer_is_session_flags = session;
+         layer_sandbox_mode = sandbox_mode;
+         layer_default_permissions = default_permissions }
+     in
+     let select layers =
+       resolve_permission_config_selection ~harness_sandbox_mode:None
+         ~effective_sandbox_mode:(Some "workspace-write")
+         ~effective_default_permissions:(Some ":read-only") layers
+     in
+     (* project sandbox_mode beats user default_permissions *)
+     select
+       [ layer None (Some ":read-only");
+         layer (Some "workspace-write") None ]
+     = Permission_config_legacy "workspace-write"
+     (* project default_permissions beats user sandbox_mode *)
+     && select
+          [ layer (Some "workspace-write") None;
+            layer None (Some ":read-only") ]
+        = Permission_config_named ":read-only"
+     (* same layer: default_permissions wins *)
+     && select [ layer (Some "workspace-write") (Some ":read-only") ]
+        = Permission_config_named ":read-only"
+     (* session-flags default wins over session sandbox_mode *)
+     && select
+          [ layer (Some "workspace-write") None;
+            layer ~session:true (Some "workspace-write")
+              (Some ":read-only") ]
+        = Permission_config_named ":read-only"
+     (* session sandbox_mode beats config default *)
+     && select
+          [ layer None (Some ":read-only");
+            layer ~session:true (Some "workspace-write") None ]
+        = Permission_config_legacy "workspace-write"
+     (* harness override wins over all *)
+     && resolve_permission_config_selection
+          ~harness_sandbox_mode:(Some "read-only")
+          ~effective_sandbox_mode:(Some "workspace-write")
+          ~effective_default_permissions:(Some ":read-only")
+          [ layer None (Some ":read-only") ]
+        = Permission_config_legacy "read-only"
+     (* gate: legacy layer selection suppresses, named/none fire *)
+     && permissions_profiles_gate_error_for_selection
+          ~defined_profile_count:1 ~selected_profile_id:None
+          ~selection:(Permission_config_legacy "workspace-write")
+          ~requirements_force_profile_selection:false
+        = None
+     && permissions_profiles_gate_error_for_selection
+          ~defined_profile_count:1 ~selected_profile_id:None
+          ~selection:Permission_config_none
+          ~requirements_force_profile_selection:false
+        = Some
+            "config defines `[permissions]` profiles but does not \
+             set `default_permissions`"
+     && permissions_profiles_gate_error_for_selection
+          ~defined_profile_count:1 ~selected_profile_id:None
+          ~selection:Permission_config_none
+          ~requirements_force_profile_selection:true
+        = None
+     (* profiles active: legacy alone inactive, requirements force *)
+     && not
+          (permission_profiles_active
+             ~requirements_force_profile_selection:false
+             ~default_permissions_override:None
+             ~selection:(Permission_config_legacy "workspace-write"))
+     && permission_profiles_active
+          ~requirements_force_profile_selection:true
+          ~default_permissions_override:None
+          ~selection:(Permission_config_legacy "workspace-write")
+     (* launch decision: forced second pass, requirements
+        fallback over legacy, layer legacy *)
+     && decide_debug_sandbox_launch ~state_present:false
+          ~config_uses_permission_profiles:false
+          ~cli_sandbox_mode_override:false
+          ~requirements_force_profile_selection:false
+          ~selected_profile_id:None
+          ~selection:(Permission_config_legacy "workspace-write")
+        = Debug_launch_forced_read_only
+     && decide_debug_sandbox_launch ~state_present:false
+          ~config_uses_permission_profiles:true
+          ~cli_sandbox_mode_override:false
+          ~requirements_force_profile_selection:true
+          ~selected_profile_id:(Some ":workspace")
+          ~selection:(Permission_config_legacy "workspace-write")
+        = Debug_launch_profile ":workspace"
+     && decide_debug_sandbox_launch ~state_present:false
+          ~config_uses_permission_profiles:true
+          ~cli_sandbox_mode_override:false
+          ~requirements_force_profile_selection:false
+          ~selected_profile_id:(Some ":read-only")
+          ~selection:(Permission_config_legacy "workspace-write")
+        = Debug_launch_legacy_sandbox_mode "workspace-write"
+     (* merge: domains normalized only when both sides define *)
+     && (let parent =
+           { empty_defined_permission_profile with
+             profile_network_domains =
+               Some [ ("EXAMPLE.com.", "deny"); ("keep.com", "deny") ];
+             profile_network_unix_sockets =
+               Some [ ("/tmp/a.sock", "allow") ];
+             profile_network_proxy_fields =
+               [ ("proxy_url", "http://p:1"); ("mode", "limited") ];
+             profile_credentials_mask_files = Some true;
+             profile_credential_files =
+               Some [ ("/home/u/.aws/credentials", None, []) ] }
+         in
+         let child =
+           { empty_defined_permission_profile with
+             profile_extends = Some "parent";
+             profile_network_domains =
+               Some [ ("example.com", "allow") ];
+             profile_network_unix_sockets =
+               Some [ ("/tmp/b.sock", "deny") ];
+             profile_network_proxy_fields = [ ("mode", "full") ];
+             profile_credential_files =
+               Some [ ("/home/u/.netrc", Some "token=(.*)", []) ] }
+         in
+         match
+           resolve_defined_profile
+             ~defined_profiles:(Some [ ("parent", parent); ("child", child) ])
+             "child"
+         with
+         | Ok merged ->
+             merged.profile_network_domains
+             = Some [ ("example.com", "allow"); ("keep.com", "deny") ]
+             && merged.profile_network_unix_sockets
+                = Some
+                    [ ("/tmp/a.sock", "allow"); ("/tmp/b.sock", "deny") ]
+             && merged.profile_network_proxy_fields
+                = [ ("mode", "full"); ("proxy_url", "http://p:1") ]
+             && merged.profile_credentials_mask_files = Some true
+             && merged.profile_credential_files
+                = Some [ ("/home/u/.netrc", Some "token=(.*)", []) ]
+         | Error _ -> false)
+     (* one-sided domains keep their spelling *)
+     && (match
+           resolve_defined_profile
+             ~defined_profiles:
+               (Some
+                  [ ( "parent",
+                      { empty_defined_permission_profile with
+                        profile_network_domains =
+                          Some [ ("EXAMPLE.com", "deny") ] } );
+                    ( "child",
+                      { empty_defined_permission_profile with
+                        profile_extends = Some "parent" } ) ])
+             "child"
+         with
+         | Ok merged ->
+             merged.profile_network_domains
+             = Some [ ("EXAMPLE.com", "deny") ]
+         | Error _ -> false)
+     (* credentials-only detection *)
+     && profile_is_credentials_only
+          { empty_defined_permission_profile with
+            profile_credentials_mask_files = Some true }
+     && not
+          (profile_is_credentials_only
+             { empty_defined_permission_profile with
+               profile_credentials_mask_files = Some true;
+               profile_filesystem = [ (":root", "read") ] })
+     (* shell env: exclude/set/include_only/filters/core/none,
+        default excludes, non-inheritable scrub *)
+     && create_shell_env
+          ~vars:
+            [ ("FOO_SECRET", "x"); ("BAR", "1");
+              ("CODEX_EXEC_SERVER_NOISE_AUTH_TOKEN", "t") ]
+          { default_shell_environment_policy with
+            shell_env_exclude = [ "foo_*" ];
+            shell_env_set = [ ("SETV", "hello") ] }
+        = [ ("BAR", "1"); ("SETV", "hello") ]
+     && create_shell_env ~vars:[ ("A", "1"); ("B", "2") ]
+          { default_shell_environment_policy with
+            shell_env_inherit = "none";
+            shell_env_set = [ ("C", "3") ] }
+        = [ ("C", "3") ]
+     && create_shell_env
+          ~vars:[ ("PATH", "/bin"); ("HOME", "/h"); ("X", "1") ]
+          { default_shell_environment_policy with
+            shell_env_inherit = "core" }
+        = [ ("PATH", "/bin"); ("HOME", "/h") ]
+     && create_shell_env
+          ~vars:[ ("MY_KEY", "k"); ("PLAIN", "p") ]
+          { default_shell_environment_policy with
+            shell_env_ignore_default_excludes = false }
+        = [ ("PLAIN", "p") ]
+     && create_shell_env ~vars:[ ("A", "1"); ("B", "2"); ("C", "3") ]
+          { default_shell_environment_policy with
+            shell_env_filters = [ ("a", "include"); ("b", "exclude") ] }
+        = [ ("A", "1") ]);
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

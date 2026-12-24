@@ -3849,3 +3849,66 @@ Root supply awaiting flip (integrator, not done here):
    (path, enabled) entries into the defined record.
 2. Managed-network context production (verdicts 27/105)
    stays network-proxy/core.
+
+Pass 14 re-scan: 450 registered surfaces (ids 1-450
+continuous, machine counted): consistent 289, version
+drift 4 (15/34/79/442), true differences 7
+(443/444/446/447/448/449/450), blocked-live 28,
+blocked-platform 122. No flips; two new registrations
+from the dispatch-residual deep scan. Root has not yet
+consumed the round 10-12 launch supply. Selftest 239
+checks pass (238 + 1 new pass14 supply check, bwrap/
+seccomp real runs included), workspace scratch build
+dir and TMPDIR. Isolated CODEX_HOME real runs vs oracle
+0.164.0-alpha.9: 17 paired/oracle cases.
+
+- Launch selection supply now follows
+  resolve_permission_config layer precedence exactly
+  (resolve_permission_config_selection: low-to-high layer
+  walk, same-layer default wins, higher-layer sandbox_mode
+  beats lower-layer default, session-flags default wins
+  outright, harness override wins over all), with the
+  gate/profiles-active/launch decisions over that
+  selection (decide_debug_sandbox_launch). Oracle:
+  project sandbox_mode beats user default (writes),
+  project default beats user danger sandbox_mode (denied,
+  marker=1; occx honors merged danger), same-layer
+  default wins, defined + ambient sandbox_mode suppresses
+  the gate and forces read-only.
+- Profile merge supply carries network domains (both-
+  sides normalize_host merge), unix sockets, proxy scalar
+  fields, and credential settings; resolve_defined_
+  profile exposes the merged record;
+  profile_is_credentials_only supports gate counting.
+  network.mitm deep tables remain a registered supply
+  gap under verdict 443.
+- New 449: shell_environment_policy not applied by the
+  debug arm (exclude/set/inherit=none and the
+  non-inheritable scrub all leak through occx's inherited
+  env); create_shell_env supply awaits root filling
+  cmd.env.
+- New 450: config [features] use_legacy_landlock=true
+  ignored by occx (oracle helper panics 101); supply
+  use_legacy_landlock_selected awaits root passing the
+  config feature value when no state is present.
+- Blocked recheck: platform 122 composition identical to
+  pass 13, machine counted; live 28 id set identical
+  (network_proxy feature + domains probe hung at proxy
+  startup, existing blocked-live surface).
+
+Root supply awaiting flip (integrator, not done here):
+1. Consume decide_debug_sandbox_launch with per-layer
+   selector extraction (low to high, session-flags marked)
+   instead of merged sandbox_mode/default_permissions;
+   gate via permissions_profiles_gate_error_for_selection
+   with credentials-only profiles excluded from the count.
+2. Extract defined profiles with the new network/
+   credential fields (BTree key order, domains/unix
+   sockets None vs empty table distinguished); consume
+   resolve_defined_profile's merged record for proxy and
+   credential-file rules. network.mitm extraction still
+   missing.
+3. Fill cmd.env from create_shell_env over the effective
+   shell_environment_policy (449); pass config
+   features.use_legacy_landlock when no state (450).
+4. Render sandbox-arm config errors bare (447).

@@ -8,12 +8,78 @@
 
 ## 四类计数 (+blocked-platform)
 
-- 一致: 286
+- 一致: 289
 - 版本漂移: 4
-- 真不同: 5
+- 真不同: 7
 - blocked-live: 28
 - blocked-platform: 122
-- 合计: 445
+- 合计: 450
+
+## 修复轮十三 + 第十四遍验收 (2026-12-24, T6 sandbox 线)
+
+基线 78b76b1c (fix12 record, root 仍未消费轮十至十二供给:
+main 只消费 builtin -P + config sandbox_mode), 只动
+occx/lib/sandbox/。本线 450 条 (id 1-450 连续, 机器计数):
+一致 289 / 版本漂移 4 (15/34/79/442) / 真不同 7
+(443/444/446/447/448/449/450) / blocked-live 28 /
+blocked-platform 122。无翻转, 新增登记 449/450 (dispatch
+残差深扫新发现), 全局真不同 225 -> 227 待 root 翻转。
+selftest 239 检查全过 (238+1 新增 pass14 供给检查, 含
+bwrap/seccomp 真跑; workspace scratch build dir + TMPDIR,
+/tmp tmpfs 被并发线占满)。隔离 CODEX_HOME 真跑 oracle
+0.164.0-alpha.9 对照预构建 occx 共 17 例。
+
+- launch source selection 深扫 (permission_config.rs
+  resolve_permission_config): 选择器按原层优先级解析,
+  同层 default_permissions 胜 sandbox_mode, 高层
+  sandbox_mode 胜低层 default_permissions, session-flags
+  default_permissions 全胜, harness sandbox_mode 全胜。
+  oracle 真跑: user default :read-only + project
+  sandbox_mode=workspace-write 写通; user sandbox_mode=
+  danger-full-access + project default :read-only 写拒绝
+  marker=1 (occx 照用 merged danger 写通 marker 空, 归
+  443/446); 同层两者 default 胜写拒绝; defined 无
+  default 无选择器 gate 裸 Error exit 1; defined +
+  ambient sandbox_mode gate 抑制且强制 read-only 写拒绝
+  (供给 gate 须吃层选择 legacy, 非仅 -c)。本线供给
+  resolve_permission_config_selection +
+  permissions_profiles_gate_error_for_selection +
+  permission_profiles_active + decide_debug_sandbox_launch
+  (state/强制第二遍/requirements fallback 压 legacy/
+  层选择/隐式 builtin) 待 root 消费。
+- profile merge semantics 深扫 (merge_permission_
+  profiles): 供给记录补 network domains/unix_sockets/
+  proxy 标量字段/credentials mask_files+files; domains
+  仅双边定义时 normalize_host 规范化后逐 pattern 合并
+  (单边保留原拼写), unix_sockets 逐 path 合并, proxy
+  字段逐 key 合并, credential files 数组整体替换,
+  mask_files child 胜; resolve_defined_profile 暴露合并
+  记录供 proxy/credential 消费; profile_is_credentials_
+  only 供 gate 计数/托管目录合并。network.mitm 深表未
+  携带, 登记供给缺口归 443。ococ 无重叠, 只登记。
+- dispatch 残差新发现 449: shell_environment_policy
+  未生效 (exclude/set/inherit=none oracle 均生效, occx
+  全继承; 默认 policy 下 non-inheritable 变量 oracle
+  剥离 occx 泄漏)。供给 create_shell_env (populate_env
+  全步 + filters 形 + core 集 + non-inheritable 剥离)
+  待 root 以结果填 cmd.env。
+- dispatch 残差新发现 450: config [features]
+  use_legacy_landlock=true oracle helper panic 101
+  (filesystem-restricted requires bubblewrap), occx
+  忽略直跑 read-only; state useLegacyLandlock 两边同
+  panic (行号树漂移既有)。供给 use_legacy_landlock_
+  selected 已有, 待 root 无 state 时传 config feature 值。
+- 443/444/446/447/448 复核不变: default :workspace
+  oracle 写通 occx read-only; ambient workspace-write
+  oracle 强制 read-only occx 写通; defined -P myws
+  oracle 写通 occx gate exit 1 包裹形; undefined
+  default oracle 裸 Error occx failed-to-load 包裹;
+  相对 filesystem 键 oracle 裸 Error exit 1 occx 直跑。
+  默认 read-only 两边 marker=1 写拒绝一致。
+- 第十四遍 blocked 复核: platform 122 构成与第十三遍
+  逐项相同, 机器计数复核, seatbelt/windows 保留不
+  冒充; live 28 id 集不变 (network_proxy feature +
+  domains 探针 proxy 启动挂起, 归既有 blocked-live)。
 
 ## 修复轮十二 + 第十三遍验收 (2026-12-24, T6 sandbox 线)
 
@@ -1202,3 +1268,5 @@ blocked-platform 122 / 版本漂移 3 不变。selftest 4 FAIL -> 0
 | 446 | debug-sandbox ambient sandbox_mode ignored | cli/src/debug_sandbox.rs | codex_debug_sandbox_command | 真不同 | 第十一遍深扫新发现: config-file sandbox_mode=workspace-write/danger-full-access occx 照用 (写通/marker 空), oracle 强制 read-only (写拒绝/marker=1), 仅 -c sandbox_mode override 或 permission profiles 生效时才用 legacy; ambient+default_permissions=:read-only oracle 仍 read-only, occx 写通; 供给 select_sandbox_launch_source (forced read-only 臂) 待 root 消费 |
 | 447 | debug-sandbox config load error wrapping | cli/src/debug_sandbox.rs | codex_debug_sandbox_command | 真不同 | 第十一遍深扫新发现: sandbox 臂 config 语义错误 (default_permissions requires-table/unknown-builtin/defined 无 default/extends cycle/undefined parent) oracle 裸 "Error: <msg>" exit 1, occx "Error: failed to load configuration\n\nCaused by:\n    <msg>"; root/config 渲染消费待翻转 |
 | 448 | debug-sandbox defined-profile filesystem entry compilation | core/src/config/permissions.rs compile_filesystem_permission + permission_path.rs | codex_permission_profile_launch | 真不同 | 第十二遍深扫新发现: oracle 相对路径键/相对 deny glob must-be-absolute、read/write glob deny-only、scoped :root nested-entries、scoped ../ descendant、reserved ':' profile 名、glob_scan_max_depth=0 均裸 Error exit 1, 未知 :bogus 条目忽略, ~/ 与 scoped workspace deny/glob-deny 按条目生效; occx 全忽略 read-only 直跑; 本线供给编译器已按上游修 (Result 形 + scoped 三元组 + reserved/depth; 第十三遍 scoped 错误顺序 glob->descendant->nested、scoped "."=bare、BTree 键序、路径规范化), 待 root 消费翻转 |
+| 449 | debug-sandbox shell_environment_policy env construction | cli/src/debug_sandbox.rs create_env + protocol/src/shell_environment.rs populate_env | codex_debug_sandbox_command | 真不同 | 第十四遍深扫新发现: [shell_environment_policy] exclude/set/inherit=none oracle 生效 occx 全继承 (root 传 env=[]), 默认 policy 下 non-inheritable 变量 oracle 剥离 occx 泄漏; 本线供给 create_shell_env (populate_env 全步/filters/core/non-inheritable) 待 root 以结果填 cmd.env 翻转 |
+| 450 | debug-sandbox config use_legacy_landlock feature | cli/src/debug_sandbox.rs use_legacy_landlock + features | codex_debug_sandbox_command | 真不同 | 第十四遍深扫新发现: config [features] use_legacy_landlock=true oracle helper panic 101 filesystem-restricted requires bubblewrap, occx 忽略直跑 (root 无 state 传 false); state useLegacyLandlock 两边同 panic; 供给 use_legacy_landlock_selected 已有待 root 传 config feature 值翻转 |

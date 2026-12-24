@@ -138,7 +138,33 @@ let builtin_permission_profile_launch ~cwd = function
    first, then descendant validation, then nested-entry /
    unknown-special handling (a scoped "." is the bare base).
    Absolute paths normalize lexically (resolve_path). Oracle
-   real-run pass 13 confirmed each shape. *)
+   real-run pass 13 confirmed each shape.
+
+   Pass 14 (fix round 13): launch selection now also follows
+   config/src/permission_config.rs resolve_permission_config
+   exactly -- selectors resolve at their original layer
+   precedence (low to high; within one layer default_
+   permissions wins over sandbox_mode, a higher layer's
+   sandbox_mode wins over a lower layer's default_
+   permissions, a session-flags default_permissions wins
+   outright, a harness sandbox_mode override wins over all),
+   which the pass 11 select_sandbox_launch_source precedence
+   table approximated. The profiles gate and profiles-active
+   decisions take that layer selection (a legacy selection
+   from any layer suppresses the gate; requirements forcing
+   profile selection activates profiles over a legacy
+   selection). Profile merge now carries the network
+   domains/unix-sockets/proxy scalar fields and credential
+   settings merge_permission_profiles merges (domains
+   normalize_host-normalized only when both sides define
+   them, unix sockets merge per path, credential files
+   array replaces), and resolve_defined_profile exposes the
+   merged record for proxy/credential consumption. Oracle
+   real-run pass 14 confirmed the layer shapes (project
+   sandbox_mode beats user default_permissions, project
+   default_permissions beats user sandbox_mode, same-layer
+   default wins, defined + ambient sandbox_mode suppresses
+   the gate and forces read-only). *)
 
 type defined_permission_profile = {
   profile_extends : string option;
@@ -153,6 +179,28 @@ type defined_permission_profile = {
      from a bare path. *)
   profile_scoped_filesystem : (string * string * string) list;
   profile_network_enabled : bool option;
+  (* network.domains entries as (pattern, allow|deny); None
+     when the profile defines no domains table (the
+     both-sides-defined test drives normalize_host merging),
+     Some [] for an empty table. *)
+  profile_network_domains : (string * string) list option;
+  (* network.unix_sockets entries as (path, allow|deny),
+     same None/Some distinction. *)
+  profile_network_unix_sockets : (string * string) list option;
+  (* Remaining network scalar fields (proxy_url, socks_url,
+     mode, enable_socks5, transparent_tcp, enable_socks5_udp,
+     allow_upstream_proxy, dangerously_allow_non_loopback_
+     proxy, dangerously_allow_all_unix_sockets,
+     allow_local_binding) as (key, toml-spelling) pairs,
+     merged per key. network.mitm deep tables are not
+     carried (registered supply gap, verdict 443). *)
+  profile_network_proxy_fields : (string * string) list;
+  (* credentials.mask_files, when set. *)
+  profile_credentials_mask_files : bool option;
+  (* credentials.files rules as (path, extract, url_prefixes);
+     None when unset (merge replaces the array wholesale). *)
+  profile_credential_files :
+    (string * string option * string list) list option;
   (* workspace_roots entries as (path, enabled) pairs
      (WorkspaceRootsToml.entries); disabled entries matter
      for inheritance merge. *)
@@ -164,8 +212,30 @@ type defined_permission_profile = {
 let empty_defined_permission_profile =
   { profile_extends = None; profile_filesystem = [];
     profile_scoped_filesystem = [];
-    profile_network_enabled = None; profile_workspace_roots = [];
+    profile_network_enabled = None; profile_network_domains = None;
+    profile_network_unix_sockets = None;
+    profile_network_proxy_fields = [];
+    profile_credentials_mask_files = None;
+    profile_credential_files = None; profile_workspace_roots = [];
     profile_glob_scan_max_depth = None }
+
+(* PermissionProfileToml::is_credentials_only: a profile
+   carrying only non-default credential settings constrains
+   another source's profile; it does not count as a defined
+   profile for the gate and is retained out of the managed
+   catalog merge. *)
+let profile_is_credentials_only profile =
+  (profile.profile_credentials_mask_files <> None
+  || profile.profile_credential_files <> None)
+  && profile.profile_extends = None
+  && profile.profile_filesystem = []
+  && profile.profile_scoped_filesystem = []
+  && profile.profile_network_enabled = None
+  && profile.profile_network_domains = None
+  && profile.profile_network_unix_sockets = None
+  && profile.profile_network_proxy_fields = []
+  && profile.profile_workspace_roots = []
+  && profile.profile_glob_scan_max_depth = None
 
 (* Launch-source precedence (debug_sandbox.rs): a sandbox
    state wins outright; -P is injected as the
@@ -231,6 +301,150 @@ let permissions_profiles_gate_error ~defined_profile_count
       "config defines `[permissions]` profiles but does not set \
        `default_permissions`"
   else None
+
+(* ---- pass 14: layer-precedence selector resolution ----
+   config/src/permission_config.rs resolve_permission_config:
+   competing sandbox_mode / default_permissions selectors
+   resolve at their original layer precedence, not by field.
+   Root extracts one record per config layer, low to high
+   (packaged defaults, system, enterprise managed, user,
+   project, session flags, legacy managed), carrying only
+   the two selector fields as written in that layer; a layer
+   whose selectors fail to parse is skipped upstream and
+   must be omitted here. [effective_sandbox_mode] /
+   [effective_default_permissions] are the merged config
+   values the selection names. *)
+type permission_selector_layer = {
+  layer_is_session_flags : bool;
+  layer_sandbox_mode : string option;
+  layer_default_permissions : string option;
+}
+
+type permission_config_selection =
+  | Permission_config_legacy of string
+  | Permission_config_named of string
+  | Permission_config_none
+
+let resolve_permission_config_selection ~harness_sandbox_mode
+    ~effective_sandbox_mode ~effective_default_permissions layers =
+  match harness_sandbox_mode with
+  | Some mode -> Permission_config_legacy mode
+  | None ->
+      let named =
+        match effective_default_permissions with
+        | Some id -> Permission_config_named id
+        | None -> Permission_config_none
+      in
+      let session_default =
+        List.exists
+          (fun layer ->
+            layer.layer_is_session_flags
+            && layer.layer_default_permissions <> None)
+          layers
+      in
+      if session_default then named
+      else
+        let selection =
+          List.fold_left
+            (fun selection layer ->
+              let selection =
+                if layer.layer_sandbox_mode <> None then
+                  match effective_sandbox_mode with
+                  | Some mode -> Permission_config_legacy mode
+                  | None -> Permission_config_none
+                else selection
+              in
+              if layer.layer_default_permissions <> None then named
+              else selection)
+            Permission_config_none layers
+        in
+        (match selection with
+        | Permission_config_none -> (
+            match named with
+            | Permission_config_named _ -> named
+            | _ -> (
+                match effective_sandbox_mode with
+                | Some mode -> Permission_config_legacy mode
+                | None -> Permission_config_none))
+        | selection -> selection)
+
+(* The profiles-without-default gate over the layer
+   selection (core config mod.rs): fires only when profiles
+   exist, the selection is not legacy (any layer), no
+   profile is selected, and requirements do not force
+   profile selection. Credentials-only profiles do not
+   count toward [defined_profile_count] (see
+   profile_is_credentials_only). *)
+let permissions_profiles_gate_error_for_selection
+    ~defined_profile_count ~selected_profile_id ~selection
+    ~requirements_force_profile_selection =
+  if
+    defined_profile_count > 0
+    && (match selection with
+       | Permission_config_legacy _ -> false
+       | Permission_config_named _ | Permission_config_none -> true)
+    && selected_profile_id = None
+    && not requirements_force_profile_selection
+  then
+    Some
+      "config defines `[permissions]` profiles but does not set \
+       `default_permissions`"
+  else None
+
+(* EffectivePermissionSelection::profiles_are_active (debug
+   sandbox has no persisted profile): requirements forcing
+   selection, an explicit default_permissions override, a
+   named selection, or no selector at all (implicit builtin
+   by project trust) activate profiles; a legacy selection
+   alone does not. *)
+let permission_profiles_active ~requirements_force_profile_selection
+    ~default_permissions_override ~selection =
+  requirements_force_profile_selection
+  || default_permissions_override <> None
+  ||
+  match selection with
+  | Permission_config_named _ | Permission_config_none -> true
+  | Permission_config_legacy _ -> false
+
+(* Debug-sandbox launch decision (debug_sandbox.rs
+   load_debug_sandbox_config + core selection): a state
+   wins; without permission profiles in the effective
+   config and without a legacy sandbox_mode CLI override
+   the second pass forces read-only; requirements forcing
+   selection launch the selected (fallback) profile even
+   over a legacy layer selection; otherwise the layer
+   selection decides, and no selector is the implicit
+   builtin (trust-dependent, resolved by root). The
+   selected profile id already reflects requirements
+   fallback for a disallowed configured selection. *)
+type debug_sandbox_launch_decision =
+  | Debug_launch_from_state
+  | Debug_launch_forced_read_only
+  | Debug_launch_profile of string
+  | Debug_launch_legacy_sandbox_mode of string
+  | Debug_launch_implicit_builtin
+
+let decide_debug_sandbox_launch ~state_present
+    ~config_uses_permission_profiles ~cli_sandbox_mode_override
+    ~requirements_force_profile_selection ~selected_profile_id
+    ~selection =
+  if state_present then Debug_launch_from_state
+  else if
+    (not config_uses_permission_profiles)
+    && not cli_sandbox_mode_override
+  then Debug_launch_forced_read_only
+  else if requirements_force_profile_selection then
+    match selected_profile_id with
+    | Some id -> Debug_launch_profile id
+    | None -> Debug_launch_implicit_builtin
+  else
+    match selection with
+    | Permission_config_named id ->
+        Debug_launch_profile
+          (Option.value selected_profile_id ~default:id)
+    | Permission_config_legacy mode ->
+        Debug_launch_legacy_sandbox_mode mode
+    | Permission_config_none -> Debug_launch_implicit_builtin
 
 (* Builtin parent profile (extensible_builtin_parent_profile:
    :read-only and :workspace only; :danger-full-access is not
@@ -601,8 +815,41 @@ let permissions_reserved_name_error names =
    subpaths and drop a parent bare entry for the same key.
    workspace_roots entries merge per path (child false
    disables). Network enabled and glob_scan_max_depth take
-   the child's value when present. *)
+   the child's value when present. Network domains merge
+   per pattern, normalize_host-normalized on both sides
+   only when both profiles define domains
+   (merge_permission_profiles); unix sockets merge per
+   path; network proxy scalar fields merge per key;
+   credentials mask_files takes the child's value and the
+   credential files array replaces wholesale. Merged
+   tables emit in BTreeMap key order; root extracts table
+   entries in BTreeMap key order. *)
 let merge_defined_profiles parent child =
+  let merge_entries parent_entries child_entries =
+    (* BTreeMap collect semantics: a later entry with the
+       same (possibly normalized) key replaces the earlier. *)
+    List.fold_left
+      (fun acc (key, value) ->
+        (key, value) :: List.remove_assoc key acc)
+      [] (parent_entries @ child_entries)
+    |> List.sort (fun (a, _) (b, _) -> String.compare a b)
+  in
+  let merge_optional_entries normalize parent_entries child_entries =
+    match (parent_entries, child_entries) with
+    | None, entries | entries, None -> entries
+    | Some parent_entries, Some child_entries ->
+        let normalize_entries entries =
+          if normalize then
+            List.map
+              (fun (key, value) ->
+                (Codex_domain_matcher.normalize_host key, value))
+              entries
+          else entries
+        in
+        Some
+          (merge_entries (normalize_entries parent_entries)
+             (normalize_entries child_entries))
+  in
   let child_bare_keys = List.map fst child.profile_filesystem in
   let child_scoped_bases =
     List.map (fun (base, _, _) -> base) child.profile_scoped_filesystem
@@ -629,6 +876,23 @@ let merge_defined_profiles parent child =
       (match child.profile_network_enabled with
       | Some _ as v -> v
       | None -> parent.profile_network_enabled);
+    profile_network_domains =
+      merge_optional_entries true parent.profile_network_domains
+        child.profile_network_domains;
+    profile_network_unix_sockets =
+      merge_optional_entries false parent.profile_network_unix_sockets
+        child.profile_network_unix_sockets;
+    profile_network_proxy_fields =
+      merge_entries parent.profile_network_proxy_fields
+        child.profile_network_proxy_fields;
+    profile_credentials_mask_files =
+      (match child.profile_credentials_mask_files with
+      | Some _ as v -> v
+      | None -> parent.profile_credentials_mask_files);
+    profile_credential_files =
+      (match child.profile_credential_files with
+      | Some _ as v -> v
+      | None -> parent.profile_credential_files);
     profile_workspace_roots =
       List.filter
         (fun (path, _) ->
@@ -650,6 +914,66 @@ let merge_defined_profiles parent child =
    present. A defined profile with no filesystem entries
    compiles to a restricted profile with no entries (upstream
    warns; the launch itself is that empty restricted set). *)
+(* Resolve a defined profile and its extends ancestry into
+   one merged record (PermissionsToml::resolve_profile):
+   parents merge before children. A builtin name resolves
+   to its extensible parent record (:read-only/:workspace);
+   :danger-full-access and unknown ':' names are the
+   undefined-profile error here (the launch compiler
+   handles builtins before resolving). Root consumes the
+   merged network/credential fields for proxy startup and
+   credential-file rules. *)
+let resolve_defined_profile ~defined_profiles name =
+  match defined_profiles with
+  | None ->
+      Error "default_permissions requires a `[permissions]` table"
+  | Some profiles ->
+      let rec resolve visited name =
+        if List.mem name visited then
+          let rec from_cycle = function
+            | x :: xs when x = name -> x :: xs
+            | _ :: xs -> from_cycle xs
+            | [] -> []
+          in
+          Error
+            (Printf.sprintf
+               "permissions profile inheritance cycle detected: %s"
+               (String.concat " -> " (from_cycle visited @ [ name ])))
+        else
+          match List.assoc_opt name profiles with
+          | Some profile -> (
+              match profile.profile_extends with
+              | None -> Ok profile
+              | Some parent -> (
+                  match resolve (visited @ [ name ]) parent with
+                  | Error _ as e -> e
+                  | Ok parent_profile ->
+                      Ok (merge_defined_profiles parent_profile profile)))
+          | None -> (
+              match builtin_parent_profile name with
+              | Some parent_profile -> Ok parent_profile
+              | None ->
+                  if visited = [] then
+                    Error
+                      (Printf.sprintf
+                         "default_permissions refers to undefined \
+                          profile `%s`"
+                         name)
+                  else if String.length name > 0 && name.[0] = ':' then
+                    Error
+                      (Printf.sprintf
+                         "permissions profile `%s` cannot extend \
+                          unsupported built-in profile `%s`"
+                         (List.hd (List.rev visited)) name)
+                  else
+                    Error
+                      (Printf.sprintf
+                         "permissions profile `%s` extends undefined \
+                          profile `%s`"
+                         (List.hd (List.rev visited)) name))
+      in
+      resolve [] name
+
 let permission_profile_launch ?home_dir ~cwd ~defined_profiles name =
   let home_dir =
     match home_dir with
@@ -674,67 +998,9 @@ let permission_profile_launch ?home_dir ~cwd ~defined_profiles name =
               profile `%s`"
              name)
       else
-        match defined_profiles with
-        | None ->
-            Error "default_permissions requires a `[permissions]` table"
-        | Some profiles -> (
-            let rec resolve visited name =
-              if List.mem name visited then
-                let rec from_cycle = function
-                  | x :: xs when x = name -> x :: xs
-                  | _ :: xs -> from_cycle xs
-                  | [] -> []
-                in
-                Error
-                  (Printf.sprintf
-                     "permissions profile inheritance cycle \
-                      detected: %s"
-                     (String.concat " -> "
-                        (from_cycle visited @ [ name ])))
-              else
-                match List.assoc_opt name profiles with
-                | None ->
-                    if visited = [] then
-                      Error
-                        (Printf.sprintf
-                           "default_permissions refers to undefined \
-                            profile `%s`"
-                           name)
-                    else
-                      Error
-                        (Printf.sprintf
-                           "permissions profile `%s` extends \
-                            undefined profile `%s`"
-                           (List.hd (List.rev visited)) name)
-                | Some profile -> (
-                    match profile.profile_extends with
-                    | None -> Ok profile
-                    | Some parent -> (
-                        match builtin_parent_profile parent with
-                        | Some parent_profile ->
-                            Ok (merge_defined_profiles parent_profile profile)
-                        | None ->
-                            if
-                              String.length parent > 0
-                              && parent.[0] = ':'
-                            then
-                              Error
-                                (Printf.sprintf
-                                   "permissions profile `%s` cannot \
-                                    extend unsupported built-in \
-                                    profile `%s`"
-                                   name parent)
-                            else
-                              match resolve (visited @ [ name ]) parent with
-                              | Error _ as e -> e
-                              | Ok parent_profile ->
-                                  Ok
-                                    (merge_defined_profiles
-                                       parent_profile profile)))
-            in
-            match resolve [] name with
-            | Error _ as e -> e
-            | Ok profile -> (
+        match resolve_defined_profile ~defined_profiles name with
+        | Error _ as e -> e
+        | Ok profile -> (
                 let workspace_roots =
                   profile.profile_workspace_roots
                   |> List.filter snd
@@ -831,4 +1097,4 @@ let permission_profile_launch ?home_dir ~cwd ~defined_profiles name =
                                     (if network_enabled then "enabled"
                                      else "restricted");
                                 launch_network_enabled =
-                                  network_enabled }))) )
+                                  network_enabled })))
