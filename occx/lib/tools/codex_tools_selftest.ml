@@ -14191,6 +14191,124 @@ let () =
             Res28_tools.applies ~predicate:(fun _ -> false) a)
           limit)
 
+(* ---- round 29 private use import semantics ---- *)
+module Use29 = Codex_tools.Codex_private_use_import_semantics
+module Use29_handler =
+  Codex_tools.Codex_core_tools_handler_private_use_import_semantics
+module Use29_core =
+  Codex_tools.Codex_core_tools_private_use_import_semantics
+module Use29_unified =
+  Codex_tools.Codex_core_unified_exec_private_use_import_semantics
+module Use29_mcp =
+  Codex_tools.Codex_mcp_private_use_import_semantics
+module Use29_rmcp =
+  Codex_tools.Codex_rmcp_client_private_use_import_semantics
+module Use29_rmcp_nested =
+  Codex_tools
+  .Codex_rmcp_client_oauth_stdio_test_private_use_import_semantics
+module Use29_cm =
+  Codex_tools.Codex_code_mode_private_use_import_semantics
+module Use29_tools =
+  Codex_tools.Codex_tools_private_use_import_semantics
+
+let use29_all =
+  Use29_handler.all_imports @ Use29_core.all_imports
+  @ Use29_unified.all_imports @ Use29_mcp.all_imports
+  @ Use29_rmcp.all_imports @ Use29_rmcp_nested.all_imports
+  @ Use29_cm.all_imports @ Use29_tools.all_imports
+
+let () =
+  check "private-use29 bodied occurrences total 10960"
+    (Use29_handler.bodied_occurrences
+     + Use29_core.bodied_occurrences
+     + Use29_unified.bodied_occurrences
+     + Use29_mcp.bodied_occurrences
+     + Use29_rmcp.bodied_occurrences
+     + Use29_rmcp_nested.bodied_occurrences
+     + Use29_cm.bodied_occurrences
+     + Use29_tools.bodied_occurrences = 10960
+     && List.length use29_all = 10960
+     && List.length Use29_handler.all_imports = 1542
+     && List.length Use29_core.all_imports = 1485
+     && List.length Use29_unified.all_imports = 402
+     && List.length Use29_mcp.all_imports = 1489
+     && List.length Use29_rmcp.all_imports = 1886
+     && List.length Use29_rmcp_nested.all_imports = 1191
+     && List.length Use29_cm.all_imports = 1507
+     && List.length Use29_tools.all_imports = 1458);
+  check "private-use29 origin totals"
+    (Use29.count_origin "crate" use29_all = 2322
+     && Use29.count_origin "std" use29_all = 1514
+     && Use29.count_origin "super" use29_all = 808
+     && Use29.count_origin "self" use29_all = 29
+     && Use29.count_origin "type-path" use29_all = 13
+     && Use29.count_origin "external" use29_all = 6274);
+  check "private-use29 kind totals glob167 alias155"
+    (Use29.count_kind "glob" use29_all = 167
+     && Use29.count_kind "alias" use29_all = 155
+     && Use29.count_kind "plain" use29_all = 10638
+     && Use29.count_root "codex_protocol" use29_all = 786
+     && Use29.count_root "rmcp" use29_all = 701);
+  check "private-use29 plain crate import semantics"
+    (match
+       Use29.find ~source:"core/src/tools/approvals.rs" ~line:4
+         Use29_core.all_imports
+     with
+     | Some imp ->
+         imp.stmt
+         = "use crate::command_canonicalization::canonicalize_command_for_approval;"
+         && Use29.root imp = "crate"
+         && Use29.origin imp = "crate"
+         && Use29.leaf imp
+            = "canonicalize_command_for_approval"
+         && Use29.bound_name imp
+            = Some "canonicalize_command_for_approval"
+         && Use29.kind imp = "plain" && Use29.alias imp = None
+         && Use29.segments imp
+            = [ "crate"; "command_canonicalization";
+                "canonicalize_command_for_approval" ]
+     | None -> false);
+  check "private-use29 glob and alias-underscore bind no name"
+    (match
+       ( Use29.find ~source:"core/src/tools/approvals_tests.rs"
+           ~line:1 Use29_core.all_imports,
+         Use29.find
+           ~source:
+             "codex-mcp/src/connection_manager/startup_wait_tests.rs"
+           ~line:6 Use29_mcp.all_imports )
+     with
+     | Some glob, Some underscore ->
+         glob.stmt = "use super::*;" && Use29.is_glob glob
+         && Use29.origin glob = "super"
+         && Use29.bound_name glob = None
+         && underscore.stmt
+            = "use opentelemetry::trace::TracerProvider as _;"
+         && Use29.alias underscore = Some "_"
+         && Use29.kind underscore = "alias"
+         && Use29.bound_name underscore = None
+         && Use29.leaf underscore = "TracerProvider"
+     | _ -> false);
+  check "private-use29 raw-ident and type-path semantics"
+    (match
+       ( Use29.find
+           ~source:"core/src/tools/handlers/environment_info.rs"
+           ~line:22 Use29_handler.all_imports,
+         Use29.find ~source:"codex-mcp/src/rmcp_client.rs"
+           ~line:1867 Use29_mcp.all_imports )
+     with
+     | Some raw, Some variant ->
+         raw.stmt = "use schemars::r#gen::SchemaSettings;"
+         && Use29.segments raw
+            = [ "schemars"; "r#gen"; "SchemaSettings" ]
+         && Use29.bound_name raw = Some "SchemaSettings"
+         && variant.stmt = "use McpProtocolMode::Legacy;"
+         && Use29.origin variant = "type-path"
+         && Use29.bound_name variant = Some "Legacy"
+         && Use29.run
+              ~check:(fun i -> Use29.origin i = "type-path")
+              variant
+     | _ -> false)
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

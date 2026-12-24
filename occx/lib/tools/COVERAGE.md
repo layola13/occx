@@ -1,5 +1,67 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 29 (2026-12-25, tools
+line): the attribute surface closed in round 28, so
+this round bodies the largest remaining declaration
+layer -- private [use] imports.  Masked census over
+the 18 owning crates (string/comment/char-literal
+masked; 636 files) finds 11,648 [use] statements:
+pub 590, pub(crate) 94, pub(super) 4 (re-export
+layer, closed earlier) and private 10,960,
+reproducing the rough-grep denominator registered
+since round 25.  Every private import is one
+unbraced path (0 braced groups): plain 10,638, glob
+167, alias 155 (24 [as _]); origins external 6,274
+(169 distinct roots), crate 2,322, std 1,514,
+super 808, self 29, type-path 13; 612 files carry
+imports, 176 (source, statement) pairs repeat in
+distinct scopes.  This round bodies all 10,960
+semantic 1:1 (source, line, statement verbatim with
+whitespace collapsed; shared core
+codex_private_use_import_semantics.ml (141) derives
+segments/root/leaf/alias/kind, [bound_name] -- None
+for glob and [as _] -- and [origin]; host effects
+via run's check callback):
+- codex_core_tools_handler_private_use_import_semantics.ml
+  (1,564): core/tools handlers subtree 1,542.
+- codex_core_tools_private_use_import_semantics.ml
+  (1,507): core/tools rest 1,485.
+- codex_core_unified_exec_private_use_import_semantics.ml
+  (424): core/unified_exec 402.
+- codex_mcp_private_use_import_semantics.ml (1,511):
+  codex-mcp 1,489.
+- codex_rmcp_client_private_use_import_semantics.ml
+  (1,908): rmcp-client src/ top-level 1,886.
+- codex_rmcp_client_oauth_stdio_test_private_use_import_semantics.ml
+  (1,213): rmcp-client nested src/ (oauth/, bin/,
+  local_stdio_io/) plus tests/ 1,191.
+- codex_code_mode_private_use_import_semantics.ml
+  (1,529): code-mode x4 1,507.
+- codex_tools_private_use_import_semantics.ml
+  (1,480): remaining crates 1,458.
+Recount after this round: private [use] imports
+absent 0 of 10,960 across all 18 owning crates; the
+registered declaration surface (named/fn/non-fn/
+impl/module-declaration/re-export/attribute/use
+layers) is closed.  Remaining, not yet censused or
+claimed: body-level surface (let bindings, macro
+invocations, expression statements).  ococ overlap:
+ococ is OCaml with no Rust [use] surface (one [open]
+in lib/); registered only, no replacement.  No
+production deviation found in this layer (imports
+are declarations; sampled leaves such as
+canonicalize_command_for_approval and
+GuardianNetworkAccessTrigger live under renamed
+production bodies).  Selftest +6 checks added
+(1,540 total, 1540/1540; first run 1539/1540 with
+the pre-existing watch_missing timing check flaky
+under parallel load, green on rerun; separate build
+dir /tmp/occx-build-tools29 because the shared
+_build was locked by another line, and the OCaml
+toolchain disappeared mid-round in a runtime
+restart and was restored via the cached-debs
+restore script).
+
 Completeness deepening round 28 (2026-12-25, tools
 line): named/fn/non-fn/impl/module-declaration/
 re-export/derive/serde/cfg/allow/expect/thiserror/

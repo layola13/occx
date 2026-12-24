@@ -270,7 +270,16 @@
   codex_mcp_residual_attribute_semantics
   codex_rmcp_client_residual_attribute_semantics
   codex_code_mode_residual_attribute_semantics
-  codex_tools_residual_attribute_semantics)
+  codex_tools_residual_attribute_semantics
+  codex_private_use_import_semantics
+  codex_core_tools_handler_private_use_import_semantics
+  codex_core_tools_private_use_import_semantics
+  codex_core_unified_exec_private_use_import_semantics
+  codex_mcp_private_use_import_semantics
+  codex_rmcp_client_private_use_import_semantics
+  codex_rmcp_client_oauth_stdio_test_private_use_import_semantics
+  codex_code_mode_private_use_import_semantics
+  codex_tools_private_use_import_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)
