@@ -5159,3 +5159,77 @@ overlap found to register (ococ has no codex
 live-test surface); attribute data is upstream
 semantics copied 1:1, no link to
 ocaml_opencode_lib.  New-write share: 100%.
+
+## Completeness deepening round 25: unit-test attribute surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the unit/annotation surface.  Round 24
+transcribed the live-test attribute layer, and rounds
+17-19, 21 and 23 pinned the 447 unit cases (cli/src
+357 + exec/src 76 + arg0/src 14, 49 files) by
+environment/configuration, network, async/time,
+fixture/helper definitions and imports, but the unit
+attribute layer and the mounting attributes wiring
+the test modules in were never transcribed.
+Independently re-extracted from upstream 52baeae
+over the test scope of the 49 registry files (whole
+file for the 28 *_tests.rs, #[cfg(test)] mod tests
+body for the 21 inline files) plus the mounting
+attributes in the 69-file universe (49 registry + 20
+wiring-only parents), string/comment/raw-string
+aware -- the r"..." raw strings in desktop_app/
+windows.rs and doctor/output.rs initially hid their
+26 cases from a hash-only raw-string mask, caught by
+exact reconciliation against the registry, and a
+whole-tree line census over cli/src + exec/src +
+arg0/src reconciles exactly (#[test] 359,
+#[tokio::test 88, #[ignore 1, #[path 28,
+#![cfg(test)] 6, #[cfg(test)] 48 -- nothing outside
+scope, no漏登记): 562 attributes in all 69 files,
+485 test-scope + 77 mounting (28 wiring cfg + path
+pairs + 21 inline cfg(test) gates).  Heads test 359,
+tokio::test 88 (87 bare + 1 start_paused, zero
+multi_thread), cfg 83, path 28, derive 3, ignore 1;
+zero census allow, cfg_attr, should_panic, doc,
+inline, must_use, deprecated -- six heads, 44
+distinct bodies.  Test attributes are the registry:
+359 + 88 = 447, target set and per-case kind equal
+to round 19 exactly; 23 cfg-gated cases (cfg + test
+13, cfg + tokio::test 8, test + cfg 2).  The sole
+bare ignore in either suite (live ignores ride
+inside cfg_attr) gates blocked_probe_fixture, reason
+verbatim, stacked under its test attribute -- that
+gate was registered nowhere before this round.
+Mounting cfg(test) 48 (27 wiring + 21 inline,
+matching round 19's 48 sites) + cfg(all(test, unix))
+1 for daemon_update_tests; inner attributes 6, all
+cfg(test) at line 1 of a *_tests.rs, no inner allow.
+Test-scope cfg 34: fn 24 (23 cases + macos-only
+helper write_macos_bundle, sole unstacked), crate 6,
+use 2 (cfg(windows) arg0 traits, matching round 23),
+let 2 (complementary cwd pair, only fn-parented
+attributes).  Stacking 52 adjacent pairs, never a
+triple (cfg + path 28, cfg + test 13, cfg + tokio 8,
+test + cfg 2, test + ignore 1); no multiline
+attribute.  Areas cli 448, exec 90, arg0 24;
+heaviest cli/src/main.rs 138.  Deepened in
+codex_cli_unit_test_attribute_surface (1,142 lines,
+typed kind/area variants, wired into
+codex_cli_selftest; dune not run this round per
+instruction -- standalone ocamlc typecheck of the
+module against the round-19 registry plus its 42
+goldens run clean, 0 failures; selftest total
+expected 1,188 + 42 = 1,230 checks).  Goldens pin
+every aggregate, the 69 = 49 registry + 20
+wiring-only file relation, exact test-target set
+and kind agreement against round 19, stacking,
+parenting and shape/flag agreement.  No production
+deviation found this round.  Remaining
+untranscribed cli surface: none known; correctness
+replay of the 447 stays with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+unit-test surface); attribute data is upstream
+semantics copied 1:1, no link to
+ocaml_opencode_lib.  New-write share: 100%.

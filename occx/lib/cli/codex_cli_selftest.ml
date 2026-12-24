@@ -3261,5 +3261,10 @@ let () =
       check ("live test attribute surface: " ^ name) ok)
     (Live_test_attribute_surface
      .live_attribute_goldens_check ());
+  List.iter
+    (fun (name, ok) ->
+      check ("unit test attribute surface: " ^ name) ok)
+    (Unit_test_attribute_surface
+     .unit_attribute_goldens_check ());
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1

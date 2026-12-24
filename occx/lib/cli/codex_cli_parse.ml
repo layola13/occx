@@ -109,6 +109,8 @@ module Unit_test_import_surface =
   Codex_cli_unit_test_import_surface
 module Live_test_attribute_surface =
   Codex_cli_live_test_attribute_surface
+module Unit_test_attribute_surface =
+  Codex_cli_unit_test_attribute_surface
 
 type outcome = Codex_clap.outcome =
   | Parsed of Codex_clap.matches
