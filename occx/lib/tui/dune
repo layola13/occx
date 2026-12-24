@@ -227,6 +227,13 @@
   codex_resume_picker_pagination
   codex_resume_picker_archive_preview
   codex_resume_picker_surface
+  codex_textarea_editing_surface
+  codex_composer_draft_submission
+  codex_composer_popup_render
+  codex_resume_picker_run_state
+  codex_resume_picker_row_render
+  codex_bottom_pane_view_stack
+  codex_bottom_pane_render_dispatch
   codex_transcription_residual_analytics_status
   codex_transcription_residual_app_account_status_to_rate_limit_refresh
   codex_transcription_residual_app_new_session_tests_to_warnings_tests

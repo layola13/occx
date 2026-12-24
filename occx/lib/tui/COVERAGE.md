@@ -4282,3 +4282,61 @@ markdown_render.rs 139, keymap.rs 124,
 bottom_pane/list_selection_view.rs 117. ococ overlap
 registered only (tui_input/tui_dialog/tui_message/mini
 shapes named in module headers); no replacement.
+
+### Body-implementation round four (tui line, 2026-12-24)
+
+Completeness deepening round three, main-path clusters:
+419 more registered declarations moved to semantic 1:1
+bodies -- the non-test bodies of the four largest
+residual clusters (no test-form copying; inline-test
+module declarations stay registered); registry entries
+removed, residual 12,884 -> 12,465 of 25,710 (12,060
+name-present before + 1,185 body + 12,465 residual).
+New modules (semantic names, each <= 2000 lines, 7,768
+lines total):
+
+- codex_textarea_editing_surface (textarea.rs 538-2629,
+  79 fn: element-aware boundaries, replace-range family,
+  cursor geometry, word boundaries, kill/yank register,
+  atomic elements, vim operator/motion/text-object, key
+  routing, scroll and masked/styled render plans).
+- codex_composer_draft_submission (chat_composer.rs
+  draft lifecycle, completion tokens, mention targets,
+  submission guards and slash dispatch, 63) and
+  codex_composer_popup_render (file/skill/mentions-v2
+  popup routing, footer precedence, render paint plan,
+  27); chat_composer.rs non-test body complete (90).
+- codex_resume_picker_run_state (resume_picker.rs entry
+  points, page loading, picker state machine, search,
+  pagination, transcript overlay, 72) and
+  codex_resume_picker_row_render (toolbar, dense/
+  comfortable rows, footer packing, expanded details,
+  transcript preview lines, 42); resume_picker.rs
+  non-test body complete (114).
+- codex_bottom_pane_view_stack (bottom_pane/mod.rs
+  params, composer catalog delegates, status
+  indicator/timer, view stack, delayed prompts, 83) and
+  codex_bottom_pane_render_dispatch (selection-view
+  replacement, dismissal, pending previews, interrupt
+  routing, clipboard/history delegates, renderable
+  layout plan, 53); bottom_pane/mod.rs non-test body
+  complete (136).
+
+Host/widget effects are explicit state records plus
+ordered effect lists; guard order, wording, constants
+and state transitions follow upstream (paste-burst
+flush delay 9ms = 8ms char interval + 1ms; prompt idle
+delay and quit-shortcut timeout 1s). selftest +8 body
+checks, 273 checks ok. Remaining residual by kind:
+fn 10,958, const 604, struct 554, enum 203, mod 54,
+type 43, static 43, trait 6. Largest remaining
+clusters: bottom_pane/chat_composer.rs 237 and
+resume_picker.rs 108 and bottom_pane/textarea.rs 106
+and bottom_pane/mod.rs 59 (all inline tests now),
+app/tests.rs 208, chatwidget/tests/status_and_layout.rs
+203, chatwidget/tests/slash_commands.rs 176,
+markdown_render.rs 139, keymap.rs 124,
+bottom_pane/list_selection_view.rs 117. ococ overlap
+registered only (tui_input/tui_dialog/mini shapes named
+in module headers); no replacement. Only occx/lib/tui/
+files changed; not committed, not pushed.

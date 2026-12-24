@@ -2525,6 +2525,141 @@ let () =
      && list_viewport_width 80 = 76
      && parse_timestamp_str "1970-01-01T00:01:00Z" = Some 60
      && format_timestamp 60 Twenty_four_hour = "1970-01-01 00:01:00");
+  check "body textarea editing surface"
+    (let module Core = Codex_textarea_core_state in
+     let module Edit = Codex_textarea_editing_surface in
+     let ta = Core.new_textarea () in
+     Core.set_text_clearing_elements ta "hello world";
+     Edit.set_cursor ta 5;
+     Edit.beginning_of_current_line ta = 0
+     && Edit.end_of_current_line ta = 11
+     && (Edit.replace_range_raw ta (5, 5) ",";
+         ta.Core.text = "hello, world"
+         && ta.Core.cursor_pos = 6));
+  check "body composer draft submission"
+    (let module Sub = Codex_composer_draft_submission in
+     let c = Sub.composer_default () in
+     Sub.set_text_content c "draft [paste]" [] [];
+     Sub.current_text c = "draft [paste]"
+     && Sub.recommended_paste_flush_delay () = 9
+     && Sub.max_user_input_text_chars = 1048576
+     && (Sub.set_pending_pastes c
+           [ ("[paste]", "body"); ("[gone]", "x") ];
+         (Sub.snapshot_draft c).Sub.pending_pastes
+         = [ ("[paste]", "body") ]));
+  check "body composer popup render"
+    (let module Pop = Codex_composer_popup_render in
+     let module Sub = Codex_composer_draft_submission in
+     let c = Sub.composer_default () in
+     let mode = ref "normal" in
+     let key =
+       { Pop.code = "char:?"; modifiers = []; kind = `Press }
+     in
+     Pop.handle_empty_prompt_shortcut c key
+       ~shortcut_overlay_visible:false
+       ~reset_footer_mode:(fun () -> mode := "normal")
+       ~set_footer_mode:(fun next -> mode := next)
+       ~handle_agents_navigation:(fun _ -> false)
+       ~toggle:(fun _ -> Some "shortcuts")
+     && !mode = "shortcuts");
+  check "body resume picker run state"
+    (let module Run = Codex_resume_picker_run_state in
+     let module Surface = Codex_resume_picker_surface in
+     let state =
+       Run.picker_state_new "local" Surface.Any false None
+         Surface.Resume_action
+     in
+     Run.allocate_search_token state = 1
+     && Run.allocate_search_token state = 2
+     && Run.active_cwd_filter state = None);
+  check "body resume picker row render"
+    (let module Row = Codex_resume_picker_row_render in
+     (Row.selection_marker true false).Row.text = "› "
+     && (Row.selection_marker false true).Row.text = "  "
+     && Row.label_width = 10
+     && Row.line_width (Row.more_line "more") = 4);
+  check "body bottom pane view stack"
+    (let module Stack = Codex_bottom_pane_view_stack in
+     let module Catalog = Codex_composer_config_catalog in
+     let pane =
+       Stack.new_with_composer_config
+         { Stack.app_event_tx = 1; frame_requester = 2;
+           has_input_focus = true;
+           enhanced_keys_supported = true;
+           placeholder_text = ""; disable_paste_burst = false;
+           animations_enabled = true;
+           effects = { Stack.effort = true; shimmer = true };
+           skills = None }
+         (Catalog.config_default ())
+     in
+     let confirmation =
+       Stack.view_new
+         ~view_id:Stack.session_confirmation_view_id ()
+     in
+     Stack.push_view pane confirmation;
+     Stack.push_view pane (Stack.view_new ~view_id:"next" ());
+     Stack.active_view_id pane = Some "next"
+     && List.length pane.Stack.view_stack = 1
+     && pane.Stack.prompt_needs_redraw
+     && Stack.prompt_delay_remaining pane 500 = None
+     && (Stack.record_composer_activity_at pane 1000;
+         Stack.prompt_delay_remaining pane 1500 = Some 500));
+  check "body bottom pane delayed prompts"
+    (let module Stack = Codex_bottom_pane_view_stack in
+     let module Catalog = Codex_composer_config_catalog in
+     let pane =
+       Stack.new_with_composer_config
+         { Stack.app_event_tx = 1; frame_requester = 2;
+           has_input_focus = true;
+           enhanced_keys_supported = true;
+           placeholder_text = ""; disable_paste_burst = false;
+           animations_enabled = true;
+           effects = { Stack.effort = true; shimmer = true };
+           skills = None }
+         (Catalog.config_default ())
+     in
+     pane.Stack.delayed_approval_requests <-
+       [ { Stack.request = "a"; features = [] };
+         { Stack.request = "b"; features = [] };
+         { Stack.request = "c"; features = [] } ];
+     Stack.record_composer_activity_at pane 0;
+     Stack.maybe_show_delayed_prompts_at pane 500;
+     pane.Stack.view_stack = []
+     && (Stack.maybe_show_delayed_prompts_at pane 1500;
+         match Stack.active_view pane with
+         | Some modal ->
+             modal.Stack.queued_approvals = [ "b"; "c" ]
+         | None -> false));
+  check "body bottom pane render dispatch"
+    (let module Stack = Codex_bottom_pane_view_stack in
+     let module Disp = Codex_bottom_pane_render_dispatch in
+     let module Catalog = Codex_composer_config_catalog in
+     let pane =
+       Stack.new_with_composer_config
+         { Stack.app_event_tx = 1; frame_requester = 2;
+           has_input_focus = true;
+           enhanced_keys_supported = true;
+           placeholder_text = ""; disable_paste_burst = false;
+           animations_enabled = true;
+           effects = { Stack.effort = true; shimmer = true };
+           skills = None }
+         (Catalog.config_default ())
+     in
+     Stack.set_task_running pane true;
+     let running = Stack.status_indicator_visible pane in
+     Stack.set_task_running pane false;
+     running
+     && not (Stack.status_indicator_visible pane)
+     && Disp.dismiss_view_by_id pane "missing" = false
+     && (match
+           Disp.renderable_for_views pane
+             (Disp.render_options_default ()) []
+         with
+         | Disp.Plan_column rows ->
+             List.exists
+               (fun (_, row) -> row = Disp.Row_composer)
+               rows
+         | _ -> false));
   check "body residual registry pins"
     Codex_transcription_residual_registry.registry_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

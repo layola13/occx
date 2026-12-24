@@ -72,33 +72,50 @@
    codex_resume_picker_pagination,
    codex_resume_picker_archive_preview,
    codex_resume_picker_surface.  Residual is 12,884.
-   ococ overlap: registry only, no replacement. *)
+   ococ overlap: registry only, no replacement.
+   Body round four (completeness deepening round three,
+   2026-12-24): 419 more registered declarations moved to
+   body implementations -- the non-test bodies of the four
+   largest residual clusters: chat_composer.rs (90 fn),
+   resume_picker.rs (114: fn 101, enum 7, struct 4,
+   const 1, mod 1), textarea.rs (79 fn) and
+   bottom_pane/mod.rs (136: fn 126, const 6, struct 3,
+   enum 1); inline-test module declarations stay
+   registered.  Modules codex_textarea_editing_surface,
+   codex_composer_draft_submission,
+   codex_composer_popup_render,
+   codex_resume_picker_run_state,
+   codex_resume_picker_row_render,
+   codex_bottom_pane_view_stack,
+   codex_bottom_pane_render_dispatch.  Residual is
+   12,465.  ococ overlap: registry only, no
+   replacement. *)
 
 let upstream_rs_files = 1529
 let upstream_non_rs_files = 1789
 let upstream_declarations = 25710
 let declarations_name_present_before = 12060
-let declarations_body_implemented_after_registry = 766
-let declarations_registered_residual = 12884
+let declarations_body_implemented_after_registry = 1185
+let declarations_registered_residual = 12465
 let declarations_unregistered = 0
 
-(* Residual by kind after body rounds (766 implemented:
-   fn 604, const 62, struct 57, enum 40, type 2, trait 1):
-   fn 11354, const 611, struct 561, enum 211, mod 55,
-   type 43, static 43, trait 6. *)
+(* Residual by kind after body rounds (1185 implemented:
+   fn 1000, const 69, struct 64, enum 48, type 2, mod 1,
+   trait 1): fn 10958, const 604, struct 554, enum 203,
+   mod 54, type 43, static 43, trait 6. *)
 let residual_kinds =
-  [ ("fn", 11354); ("const", 611); ("struct", 561);
-    ("enum", 211); ("mod", 55); ("type", 43);
+  [ ("fn", 10958); ("const", 604); ("struct", 554);
+    ("enum", 203); ("mod", 54); ("type", 43);
     ("static", 43); ("trait", 6) ]
 
 let residual_modules =
   [ ("codex_transcription_residual_root_activation_key_guard_to_keymap", 914);
-    ("codex_transcription_residual_root_keymap_setup_to_resume_picker", 865);
+    ("codex_transcription_residual_root_keymap_setup_to_resume_picker", 751);
     ("codex_transcription_residual_root_resume_picker_color_tests_to_update_prompt", 791);
     ("codex_transcription_residual_root_update_versions_to_wrapping_reuse_tests", 167);
-    ("codex_transcription_residual_bottom_pane_action_required_to_chat_composer", 698);
-    ("codex_transcription_residual_bottom_pane_chat_composer_to_mod", 762);
-    ("codex_transcription_residual_bottom_pane_multi_select_picker_to_title_setup", 751);
+    ("codex_transcription_residual_bottom_pane_action_required_to_chat_composer", 608);
+    ("codex_transcription_residual_bottom_pane_chat_composer_to_mod", 626);
+    ("codex_transcription_residual_bottom_pane_multi_select_picker_to_title_setup", 672);
     ("codex_transcription_residual_bottom_pane_unified_exec_footer_to_warnings_view_tests", 49);
     ("codex_transcription_residual_app_account_status_to_rate_limit_refresh", 824);
     ("codex_transcription_residual_app_realtime_delivery_to_navigation_reconnect_tests", 850);
