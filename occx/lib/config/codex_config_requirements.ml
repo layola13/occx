@@ -4316,6 +4316,608 @@ let validate_network_requirements ~context value =
   | Some _ ->
       err "invalid type for `%s.header_injections`, expected a list" context
 
+
+(* ---------- permissions profiles + model providers (round 21) ----------
+   PermissionsRequirementsToml (config_requirements.rs) flattens
+   named PermissionProfileToml entries beside the shared
+   filesystem/network/credentials tables; ModelProviderInfo
+   (model-provider-info) is the model_providers map value.  Both
+   deserialize as part of ConfigRequirementsToml upstream, so
+   ill-typed nested shapes fail the merged table exactly instead
+   of being dropped by the profile/provider composers.  Serde
+   deny_unknown_fields applies only where upstream has it
+   (CredentialFileRule, NetworkMitmTomlUnchecked, hook/action/
+   injected-header, GatewayOAuthConfig/settings/delivery);
+   PermissionProfileToml / NetworkToml / CredentialPermissionsToml
+   / ModelProviderInfo and its auth/aws/capabilities tables carry
+   schemars-only deny, so unknown keys stay ignored. *)
+
+let validate_required_string context value key =
+  match get key value with
+  | Some (T.String _) -> Ok ()
+  | Some _ -> err "invalid type for `%s.%s`, expected a string" context key
+  | None -> err "missing field `%s` in %s" key context
+
+let validate_required_string_list context value key =
+  match get key value with
+  | None -> err "missing field `%s` in %s" key context
+  | Some _ -> validate_string_list_field context value key
+
+let validate_opt_u16 context value key =
+  match get key value with
+  | None -> Ok ()
+  | Some (T.Integer n) when n >= 0L && n <= 65535L -> Ok ()
+  | Some (T.Integer n) ->
+      err "invalid value: integer `%Ld`, expected u16 for `%s.%s`" n context
+        key
+  | Some _ -> err "invalid type for `%s.%s`, expected u16" context key
+
+let validate_opt_nonzero_int context value key =
+  match get key value with
+  | None -> Ok ()
+  | Some (T.Integer n) when n > 0L -> Ok ()
+  | Some _ ->
+      err "invalid type for `%s.%s`, expected a nonzero integer" context key
+
+let validate_string_map context value key =
+  match get key value with
+  | None -> Ok ()
+  | Some table ->
+      let mcontext = context ^ "." ^ key in
+      let* () = require_table mcontext table in
+      fold_ok
+        (fun (name, v) ->
+          match v with
+          | T.String _ -> Ok ()
+          | _ -> err "invalid type for `%s.%s`, expected a string" mcontext name)
+        (entries_of table)
+
+(* CredentialPermissionsToml + CredentialFileRule (deny_unknown). *)
+let validate_credential_permissions context value =
+  let* () = require_table context value in
+  let* () = validate_bool_field context value "mask_files" in
+  match get "files" value with
+  | None -> Ok ()
+  | Some (T.Array rules) ->
+      fold_ok
+        (fun rule ->
+          let rcontext = context ^ ".files" in
+          let* () = require_table rcontext rule in
+          let* () =
+            validate_unknown_fields ~context:rcontext
+              [ "path"; "extract"; "url_prefixes" ] rule
+          in
+          let* () = validate_required_string rcontext rule "path" in
+          let* () = validate_string_field rcontext rule "extract" in
+          validate_required_string_list rcontext rule "url_prefixes")
+        rules
+  | Some _ -> err "invalid type for `%s.files`, expected a list" context
+
+(* NetworkMitmToml: version is u8 at deserialize (the =2 rule is
+   validate_action_definitions, pinned through the loader path);
+   hooks require host/methods/path_prefixes/action, actions and
+   injected headers are deny_unknown with serde defaults.  The
+   aws_sigv4 / body_secret_substitution payloads are network-proxy
+   secret-source shapes; only their table shape is checked here. *)
+let validate_mitm context value =
+  let* () = require_table context value in
+  let* () =
+    validate_unknown_fields ~context [ "version"; "hooks"; "actions" ] value
+  in
+  let* () =
+    match get "version" value with
+    | None -> Ok ()
+    | Some (T.Integer n) when n >= 0L && n <= 255L -> Ok ()
+    | Some (T.Integer n) ->
+        err "invalid value: integer `%Ld`, expected u8 for `%s.version`" n
+          context
+    | Some _ -> err "invalid type for `%s.version`, expected u8" context
+  in
+  let* () =
+    match get "hooks" value with
+    | None -> Ok ()
+    | Some hooks ->
+        let hcontext = context ^ ".hooks" in
+        let* () = require_table hcontext hooks in
+        fold_ok
+          (fun (name, hook) ->
+            let context = hcontext ^ "." ^ name in
+            let* () = require_table context hook in
+            let* () =
+              validate_unknown_fields ~context
+                [
+                  "schemes";
+                  "ports";
+                  "host";
+                  "methods";
+                  "path_prefixes";
+                  "query";
+                  "headers";
+                  "body";
+                  "action";
+                ]
+                hook
+            in
+            let* () = validate_string_list_field context hook "schemes" in
+            let* () =
+              match get "ports" hook with
+              | None -> Ok ()
+              | Some (T.Array ports) ->
+                  fold_ok
+                    (fun port ->
+                      match port with
+                      | T.Integer n when n >= 0L && n <= 65535L -> Ok ()
+                      | T.Integer n ->
+                          err
+                            "invalid value: integer `%Ld`, expected u16 \
+                             for `%s.ports`"
+                            n context
+                      | _ ->
+                          err "invalid type for `%s.ports`, expected u16"
+                            context)
+                    ports
+              | Some _ ->
+                  err "invalid type for `%s.ports`, expected a list" context
+            in
+            let* () = validate_required_string context hook "host" in
+            let* () =
+              fold_ok
+                (fun key -> validate_required_string_list context hook key)
+                [ "methods"; "path_prefixes"; "action" ]
+            in
+            fold_ok
+              (fun key ->
+                match get key hook with
+                | None -> Ok ()
+                | Some table ->
+                    let mcontext = context ^ "." ^ key in
+                    let* () = require_table mcontext table in
+                    fold_ok
+                      (fun (entry, values) ->
+                        match string_list_of_value values with
+                        | Some _ -> Ok ()
+                        | None ->
+                            err
+                              "invalid type for `%s.%s`, expected a list \
+                               of strings"
+                              mcontext entry)
+                      (entries_of table))
+              [ "query"; "headers" ])
+          (entries_of hooks)
+  in
+  match get "actions" value with
+  | None -> Ok ()
+  | Some actions ->
+      let acontext = context ^ ".actions" in
+      let* () = require_table acontext actions in
+      fold_ok
+        (fun (name, action) ->
+          let context = acontext ^ "." ^ name in
+          let* () = require_table context action in
+          let* () =
+            validate_unknown_fields ~context
+              [
+                "body_secret_substitution";
+                "aws_sigv4";
+                "strip_request_headers";
+                "inject_request_headers";
+              ]
+              action
+          in
+          let* () =
+            fold_ok
+              (fun key ->
+                match get key action with
+                | None -> Ok ()
+                | Some payload -> require_table (context ^ "." ^ key) payload)
+              [ "body_secret_substitution"; "aws_sigv4" ]
+          in
+          let* () =
+            validate_string_list_field context action "strip_request_headers"
+          in
+          match get "inject_request_headers" action with
+          | None -> Ok ()
+          | Some (T.Array headers) ->
+              fold_ok
+                (fun header ->
+                  let context = context ^ ".inject_request_headers" in
+                  let* () = require_table context header in
+                  let* () =
+                    validate_unknown_fields ~context
+                      [
+                        "placeholder";
+                        "name";
+                        "secret_env_var";
+                        "secret_file";
+                        "prefix";
+                      ]
+                      header
+                  in
+                  fold_ok
+                    (fun key -> validate_string_field context header key)
+                    [
+                      "placeholder";
+                      "name";
+                      "secret_env_var";
+                      "secret_file";
+                      "prefix";
+                    ])
+                headers
+          | Some _ ->
+              err "invalid type for `%s.inject_request_headers`, expected a \
+                   list"
+                context)
+        (entries_of actions)
+
+(* NetworkToml (profile network; distinct from the shared
+   NetworkRequirementsToml): typed scalars, mode enum, allow/deny
+   maps, mitm.  Unknown keys ignored (schemars-only deny). *)
+let validate_profile_network context value =
+  let* () = require_table context value in
+  let* () =
+    fold_ok
+      (fun key -> validate_bool_field context value key)
+      [
+        "enabled";
+        "enable_socks5";
+        "transparent_tcp";
+        "enable_socks5_udp";
+        "allow_upstream_proxy";
+        "dangerously_allow_non_loopback_proxy";
+        "dangerously_allow_all_unix_sockets";
+        "allow_local_binding";
+      ]
+  in
+  let* () =
+    fold_ok
+      (fun key -> validate_string_field context value key)
+      [ "proxy_url"; "socks_url" ]
+  in
+  let* () =
+    match get "mode" value with
+    | None -> Ok ()
+    | Some v ->
+        validate_enum_field (context ^ ".mode") [ "limited"; "full" ] v
+  in
+  let* () =
+    fold_ok
+      (fun key ->
+        match get key value with
+        | None -> Ok ()
+        | Some table ->
+            let mcontext = context ^ "." ^ key in
+            let* () = require_table mcontext table in
+            fold_ok
+              (fun (pattern, permission) ->
+                match permission with
+                | T.String ("allow" | "deny") -> Ok ()
+                | v ->
+                    unknown_variant (mcontext ^ "." ^ pattern)
+                      "one of `allow`, `deny`" v)
+              (entries_of table))
+      [ "domains"; "unix_sockets" ]
+  in
+  match get "mitm" value with
+  | None -> Ok ()
+  | Some mitm -> validate_mitm (context ^ ".mitm") mitm
+
+(* PermissionProfileToml: description/extends strings,
+   workspace_roots bool map, filesystem access map (untagged
+   Access | Scoped, legacy `none` alias for deny, plus the
+   glob_scan_max_depth usize), network, credentials. *)
+let validate_permission_profile context value =
+  let* () = require_table context value in
+  let* () =
+    fold_ok
+      (fun key -> validate_string_field context value key)
+      [ "description"; "extends" ]
+  in
+  let* () =
+    match get "workspace_roots" value with
+    | None -> Ok ()
+    | Some roots ->
+        let rcontext = context ^ ".workspace_roots" in
+        let* () = require_table rcontext roots in
+        fold_ok
+          (fun (path, enabled) ->
+            match enabled with
+            | T.Boolean _ -> Ok ()
+            | _ ->
+                err "invalid type for `%s.%s`, expected a boolean" rcontext
+                  path)
+          (entries_of roots)
+  in
+  let* () =
+    match get "filesystem" value with
+    | None -> Ok ()
+    | Some filesystem ->
+        let fcontext = context ^ ".filesystem" in
+        let* () = require_table fcontext filesystem in
+        fold_ok
+          (fun (path, permission) ->
+            if path = "glob_scan_max_depth" then
+              match permission with
+              | T.Integer n when n >= 0L -> Ok ()
+              | _ ->
+                  err
+                    "invalid type for `%s.glob_scan_max_depth`, expected \
+                     a nonnegative integer"
+                    fcontext
+            else
+              match permission with
+              | T.String ("read" | "write" | "deny" | "none") -> Ok ()
+              | T.Table scoped ->
+                  fold_ok
+                    (fun (subpath, access) ->
+                      match access with
+                      | T.String ("read" | "write" | "deny" | "none") ->
+                          Ok ()
+                      | v ->
+                          unknown_variant
+                            (fcontext ^ "." ^ path ^ "." ^ subpath)
+                            "one of `read`, `write`, `deny`" v)
+                    scoped
+              | v ->
+                  unknown_variant (fcontext ^ "." ^ path)
+                    "one of `read`, `write`, `deny`" v)
+          (entries_of filesystem)
+  in
+  let* () =
+    match get "network" value with
+    | None -> Ok ()
+    | Some network -> validate_profile_network (context ^ ".network") network
+  in
+  match get "credentials" value with
+  | None -> Ok ()
+  | Some credentials ->
+      validate_credential_permissions (context ^ ".credentials") credentials
+
+(* PermissionsRequirementsToml: shared filesystem (deny_read list;
+   pattern validity resolves against layer facts in the domain
+   composer), shared network/credentials, flattened profiles. *)
+let validate_permissions_toml value =
+  let* () = require_table "permissions" value in
+  fold_ok
+    (fun (name, entry) ->
+      match name with
+      | "filesystem" ->
+          let* () = require_table "permissions.filesystem" entry in
+          validate_string_list_field "permissions.filesystem" entry
+            "deny_read"
+      | "network" ->
+          validate_network_requirements ~context:"permissions.network" entry
+      | "credentials" ->
+          validate_credential_permissions "permissions.credentials" entry
+      | profile ->
+          validate_permission_profile ("permissions." ^ profile) entry)
+    (entries_of value)
+
+(* CredentialExportConfig / AwsAuthRefreshConfig: command required,
+   args default, timeout_ms NonZeroU64 with default. *)
+let validate_command_config context value =
+  let* () = require_table context value in
+  let* () =
+    match get "command" value with
+    | Some (T.String _) -> Ok ()
+    | Some _ ->
+        err "invalid type for `%s.command`, expected a string" context
+    | None -> err "missing field `command`"
+  in
+  let* () = validate_string_list_field context value "args" in
+  validate_opt_nonzero_int context value "timeout_ms"
+
+(* GatewayOAuthConfig is untagged + deny_unknown: exactly one of
+   OAuth settings (authorization_url/token_url/client_id required)
+   or credential_export, each with typed delivery tables. *)
+let validate_gateway_delivery context value key =
+  match get key value with
+  | None -> Ok ()
+  | Some delivery -> (
+      let context = context ^ "." ^ key in
+      let* () = require_table context delivery in
+      match (get "kind" delivery, get "name" delivery) with
+      | Some (T.String "header"), Some (T.String _) ->
+          let* () =
+            validate_unknown_fields ~context [ "kind"; "name"; "scheme" ]
+              delivery
+          in
+          validate_string_field context delivery "scheme"
+      | Some (T.String "cookie"), Some (T.String _) ->
+          validate_unknown_fields ~context [ "kind"; "name" ] delivery
+      | Some (T.String other), _ when other <> "header" && other <> "cookie" ->
+          unknown_variant (context ^ ".kind") "one of `header`, `cookie`"
+            (T.String other)
+      | _ -> err "missing field `kind` or `name` in %s" context)
+
+let validate_openai_delivery context value =
+  match get "openai_delivery" value with
+  | None -> Ok ()
+  | Some delivery ->
+      let context = context ^ ".openai_delivery" in
+      let* () = require_table context delivery in
+      let* () =
+        validate_unknown_fields ~context [ "kind"; "name" ] delivery
+      in
+      let* () =
+        match get "kind" delivery with
+        | None | Some (T.String "header") -> Ok ()
+        | Some v ->
+            unknown_variant (context ^ ".kind") "`header`" v
+      in
+      validate_required_string context delivery "name"
+
+let validate_gateway_oauth context value =
+  let* () = require_table context value in
+  let oauth_keys =
+    [
+      "authorization_url";
+      "device_authorization_url";
+      "token_url";
+      "client_id";
+      "resource";
+      "scopes";
+      "redirect_port";
+      "credentials_store";
+    ]
+  in
+  match get "credential_export" value with
+  | Some export
+    when not (List.exists (fun key -> get key value <> None) oauth_keys) ->
+      let* () =
+        validate_unknown_fields ~context
+          [ "credential_export"; "delivery"; "openai_delivery" ] value
+      in
+      let* () =
+        validate_command_config (context ^ ".credential_export") export
+      in
+      let* () = validate_gateway_delivery context value "delivery" in
+      validate_openai_delivery context value
+  | _ ->
+      let* () =
+        validate_unknown_fields ~context
+          (oauth_keys @ [ "delivery"; "openai_delivery" ]) value
+      in
+      let* () =
+        fold_ok
+          (fun key -> validate_required_string context value key)
+          [ "authorization_url"; "token_url"; "client_id" ]
+      in
+      let* () =
+        fold_ok
+          (fun key -> validate_string_field context value key)
+          [ "device_authorization_url"; "resource" ]
+      in
+      let* () = validate_string_list_field context value "scopes" in
+      let* () = validate_opt_u16 context value "redirect_port" in
+      let* () =
+        match get "credentials_store" value with
+        | None -> Ok ()
+        | Some v ->
+            validate_enum_field (context ^ ".credentials_store")
+              [ "keyring"; "file" ] v
+      in
+      let* () = validate_gateway_delivery context value "delivery" in
+      validate_openai_delivery context value
+
+(* ModelProviderInfo full typing.  Per-layer fragments are exempt
+   (model_providers is removed before per-layer validation, as
+   upstream); the merged table validates here.  Unknown keys are
+   ignored, including the serde-skipped include_internal_metadata. *)
+let validate_model_provider context value =
+  let* () = require_table context value in
+  let* () =
+    fold_ok
+      (fun key -> validate_string_field context value key)
+      [
+        "name";
+        "base_url";
+        "model_catalog_url";
+        "usage_url";
+        "env_key";
+        "env_key_instructions";
+        "experimental_bearer_token";
+        "project_id";
+        "location";
+        "credential_file";
+      ]
+  in
+  let* () =
+    fold_ok
+      (fun key -> validate_bool_field context value key)
+      [
+        "requires_openai_auth";
+        "supports_websockets";
+        "supports_standalone_web_search";
+      ]
+  in
+  let* () =
+    fold_ok
+      (fun key -> validate_opt_nonnegative_int context value key)
+      [
+        "request_max_retries";
+        "stream_max_retries";
+        "stream_idle_timeout_ms";
+        "websocket_connect_timeout_ms";
+      ]
+  in
+  let* () =
+    match get "wire_api" value with
+    | None | Some (T.String "responses") -> Ok ()
+    | Some (T.String "chat") -> err "%s" Prov.chat_wire_api_removed_error
+    | Some v -> unknown_variant (context ^ ".wire_api") "`responses`" v
+  in
+  let* () =
+    fold_ok
+      (fun key -> validate_string_map context value key)
+      [ "query_params"; "http_headers"; "env_http_headers" ]
+  in
+  let* () =
+    match get "auth" value with
+    | None -> Ok ()
+    | Some auth ->
+        let acontext = context ^ ".auth" in
+        let* () = require_table acontext auth in
+        let* () =
+          match get "command" auth with
+          | Some (T.String _) -> Ok ()
+          | Some _ ->
+              err "invalid type for `%s.command`, expected a string" acontext
+          | None -> err "missing field `command`"
+        in
+        let* () = validate_string_list_field acontext auth "args" in
+        let* () = validate_opt_nonzero_int acontext auth "timeout_ms" in
+        let* () =
+          validate_opt_nonnegative_int acontext auth "refresh_interval_ms"
+        in
+        validate_string_field acontext auth "cwd"
+  in
+  let* () =
+    match get "aws" value with
+    | None -> Ok ()
+    | Some aws ->
+        let acontext = context ^ ".aws" in
+        let* () = require_table acontext aws in
+        let* () =
+          fold_ok
+            (fun key -> validate_string_field acontext aws key)
+            [ "profile"; "region" ]
+        in
+        fold_ok
+          (fun key ->
+            match get key aws with
+            | None -> Ok ()
+            | Some command ->
+                validate_command_config (acontext ^ "." ^ key) command)
+          [ "credential_export"; "auth_refresh" ]
+  in
+  let* () =
+    match get "capabilities" value with
+    | None -> Ok ()
+    | Some capabilities ->
+        let ccontext = context ^ ".capabilities" in
+        let* () = require_table ccontext capabilities in
+        let* () =
+          fold_ok
+            (fun key -> validate_bool_field ccontext capabilities key)
+            [ "cyber_access_programs"; "external_web_access" ]
+        in
+        (match get "remote_compaction" capabilities with
+        | None -> Ok ()
+        | Some v ->
+            validate_enum_field (ccontext ^ ".remote_compaction")
+              [ "unsupported"; "v2" ] v)
+  in
+  match get "gateway_oauth" value with
+  | None -> Ok ()
+  | Some gateway -> validate_gateway_oauth (context ^ ".gateway_oauth") gateway
+
+let validate_model_providers value =
+  let* () = require_table "model_providers" value in
+  fold_ok
+    (fun (id, provider) ->
+      validate_model_provider ("model_providers." ^ id) provider)
+    (entries_of value)
+
 (* Full typed decode validation of one requirements table. *)
 let validate_requirements_toml raw =
   match raw with
@@ -4491,19 +5093,8 @@ let validate_requirements_toml raw =
           | "plugins" -> validate_plugins_requirements value
           | "rules" -> validate_rules_requirements value
           | "network" -> validate_network_requirements ~context:key value
-          | "permissions" ->
-              let* () = require_table "permissions" value in
-              (match get "network" value with
-              | None -> Ok ()
-              | Some network ->
-                  validate_network_requirements
-                    ~context:"permissions.network" network)
-          | "model_providers" ->
-              let* () = require_table "model_providers" value in
-              fold_ok
-                (fun (id, provider) ->
-                  require_table ("model_providers." ^ id) provider)
-                (entries_of value)
+          | "permissions" -> validate_permissions_toml value
+          | "model_providers" -> validate_model_providers value
           | _ -> Ok ())
         (Ok ()) entries
   | v ->

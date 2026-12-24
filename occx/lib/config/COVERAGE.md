@@ -6323,3 +6323,86 @@ snake_case hook event spellings remain an occx read extension
 boolean helpers remain where the exact value is already pinned by
 sibling assertions; async transport / OAuth session manager /
 production-loader timing stay with their owning tracks.
+
+## Completeness deepening round 21 (2026-12-25)
+
+Registry re-verified mechanically: 640/640 (upstream 147,
+requirements 160, loader 92, misc 135, cloud 59, model-provider
+47), every check name registered exactly once, no duplicates;
+all 105 config .ml files are in the dune module list.
+Remaining unregistered 0, blocked 0.  No new file.
+
+Closed round 20's long-tail items: model_providers entries and
+permissions profile tables now validate through the typed
+validator (`validate_requirements_toml`) instead of shape-only /
+domain-composer fall-through, which silently dropped ill-typed
+fields.  65 exact pins deepened inside existing checks (59
+exact-error + 6 exact-accept across the managed-permission-
+profiles and provider-auth checks).
+
+Production fixes from the deepened pins:
+- permissions: scalar permissions/profile/workspace_roots/
+  filesystem/network/credentials tables, non-string
+  description/extends, non-boolean workspace_roots values,
+  filesystem access values outside read/write/deny (legacy none
+  alias and scoped tables included), negative
+  glob_scan_max_depth, profile-network boolean/string/mode
+  (limited/full) and domains/unix_sockets allow/deny typing,
+  and shared filesystem deny_read non-list/non-string shapes
+  were ignored; all now error exactly.  Unknown profile/
+  network/credential/filesystem-constraint keys stay ignored
+  (schemars-only deny upstream).
+- mitm (profile network): version outside u8, hooks missing
+  host/methods/path_prefixes/action, non-string-list
+  schemes/methods/path_prefixes/action, ports outside u16,
+  query/headers values that are not string lists, action
+  unknown fields / non-string-list strip_request_headers, and
+  injected-header unknown fields / non-string fields were
+  ignored (only mitm/hook unknown keys were checked); all now
+  error exactly.  aws_sigv4 / body_secret_substitution payloads
+  are table-checked only (network-proxy secret-source shapes).
+- credentials: mask_files typing, files non-list, and
+  CredentialFileRule deny_unknown_fields with required
+  path/url_prefixes and typed extract now error exactly, for
+  both shared and per-profile tables.
+- model_providers (merged table; per-layer fragments stay
+  exempt as upstream): scalar provider entries, non-string
+  name/base_url/catalog/usage/env/project/location/
+  credential_file fields, non-boolean requires_openai_auth/
+  supports_websockets/supports_standalone_web_search, negative
+  or fractional u64 retry/timeout fields, wire_api outside
+  responses (chat keeps the verbatim migration error), non-table
+  or non-string-valued query_params/http_headers/
+  env_http_headers, auth missing/non-string command, non-list
+  args, zero timeout_ms (NonZeroU64), negative
+  refresh_interval_ms, non-string cwd, aws profile/region
+  typing and credential_export/auth_refresh command/args/
+  nonzero-timeout shapes, capabilities booleans and
+  remote_compaction outside unsupported/v2, and gateway_oauth
+  untagged shapes (missing authorization_url/token_url/
+  client_id, redirect_port outside u16, credentials_store
+  outside keyring/file, unknown fields, credential_export
+  nonzero timeout, delivery kind/unknown-field and
+  openai_delivery kind errors) were dropped to defaults; all
+  now error exactly.  Unknown provider/auth/aws/capabilities
+  keys stay ignored (schemars-only deny; include_internal_
+  metadata is serde-skipped), and missing command keeps the
+  serde wording "missing field `command`".
+
+ococ overlap registration (registration only, no linking):
+typed requirements permissions-profile / model-provider
+validation has no verified ococ counterpart beyond topic-only
+overlaps registered in earlier rounds; no reuse was available.
+
+Build + tests green (TMPDIR in workspace, dune runtest -j 2
+--force, separate build dir): config_test 241, upstream 147
+(146 consistent / 1 drift / 0 blocked), requirements 160/160,
+loader 92/92, misc 135/135, cloud 59/59, model-provider
+47/47.  Remaining: 0 unregistered, 0 blocked.  Long tail,
+honestly: mitm aws_sigv4/body_secret_substitution payload
+shapes and deny_read pattern validity validate through their
+domain composers (layer facts); snake_case hook event
+spellings remain an occx read extension; valid/decode_ok
+boolean helpers remain where the exact value is already pinned
+by sibling assertions; async transport / OAuth session manager
+/ production-loader timing stay with their owning tracks.

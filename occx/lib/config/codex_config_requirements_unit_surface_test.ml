@@ -397,7 +397,147 @@ let () =
      && get [ "permissions"; "managed-standard"; "extends" ] src
         = Some (T.String ":workspace")
      && get [ "permissions"; "managed-build"; "extends" ] src
-        = Some (T.String "managed-standard"));
+        = Some (T.String "managed-standard")
+     (* round 21: PermissionProfileToml / shared tables deserialize
+        exactly instead of being dropped by the profile composer;
+        schemars-only deny means unknown profile/network/credential
+        keys stay ignored *)
+     && List.for_all
+          (fun (src, message) -> invalid_exact src message)
+          [
+            ("permissions = 7\n", "invalid type for `permissions`, expected a table");
+            ( "[permissions]\nbuild = 7\n",
+              "invalid type for `permissions.build`, expected a table" );
+            ( "[permissions.build]\ndescription = 1\n",
+              "invalid type for `permissions.build.description`, expected a \
+               string" );
+            ( "[permissions.build]\nextends = true\n",
+              "invalid type for `permissions.build.extends`, expected a string" );
+            ( "[permissions.build.workspace_roots]\n'/work' = 'yes'\n",
+              "invalid type for `permissions.build.workspace_roots./work`, \
+               expected a boolean" );
+            ( "[permissions.build]\nworkspace_roots = 7\n",
+              "invalid type for `permissions.build.workspace_roots`, expected \
+               a table" );
+            ( "[permissions.build.filesystem]\n'/work' = 'execute'\n",
+              "unknown variant `execute` for \
+               `permissions.build.filesystem./work`, expected one of `read`, \
+               `write`, `deny`" );
+            ( "[permissions.build.filesystem.'**']\n'.env' = 'hide'\n",
+              "unknown variant `hide` for \
+               `permissions.build.filesystem.**..env`, expected one of \
+               `read`, `write`, `deny`" );
+            ( "[permissions.build.filesystem]\nglob_scan_max_depth = -1\n",
+              "invalid type for \
+               `permissions.build.filesystem.glob_scan_max_depth`, expected a \
+               nonnegative integer" );
+            ( "[permissions.build.network]\nenabled = 'yes'\n",
+              "invalid type for `permissions.build.network.enabled`, expected \
+               a boolean" );
+            ( "[permissions.build.network]\nproxy_url = 7\n",
+              "invalid type for `permissions.build.network.proxy_url`, \
+               expected a string" );
+            ( "[permissions.build.network]\nmode = 'open'\n",
+              "unknown variant `open` for `permissions.build.network.mode`, \
+               expected `limited`, `full`" );
+            ( "[permissions.build.network.domains]\n'a.test' = 'maybe'\n",
+              "unknown variant `maybe` for \
+               `permissions.build.network.domains.a.test`, expected one of \
+               `allow`, `deny`" );
+            ( "[permissions.build.network.unix_sockets]\n'/tmp/x' = 1\n",
+              "invalid type for \
+               `permissions.build.network.unix_sockets./tmp/x`, expected a \
+               string" );
+            ( "[permissions.build.network.mitm]\nversion = 256\n",
+              "invalid value: integer `256`, expected u8 for \
+               `permissions.build.network.mitm.version`" );
+            ( "[permissions.build.network.mitm.hooks.h]\nmethods = ['GET']\n\
+               path_prefixes = ['/']\naction = ['a']\n",
+              "missing field `host` in \
+               permissions.build.network.mitm.hooks.h" );
+            ( "[permissions.build.network.mitm.hooks.h]\nhost = 'a.test'\n\
+               methods = 'GET'\npath_prefixes = ['/']\naction = ['a']\n",
+              "invalid type for \
+               `permissions.build.network.mitm.hooks.h.methods`, expected a \
+               list of strings" );
+            ( "[permissions.build.network.mitm.hooks.h]\nhost = 'a.test'\n\
+               methods = ['GET']\npath_prefixes = ['/']\nports = [70000]\n\
+               action = ['a']\n",
+              "invalid value: integer `70000`, expected u16 for \
+               `permissions.build.network.mitm.hooks.h.ports`" );
+            ( "[permissions.build.network.mitm.hooks.h]\nhost = 'a.test'\n\
+               methods = ['GET']\npath_prefixes = ['/']\n\
+               query = {q = 'x'}\naction = ['a']\n",
+              "invalid type for \
+               `permissions.build.network.mitm.hooks.h.query.q`, expected a \
+               list of strings" );
+            ( "[permissions.build.network.mitm.actions.a]\nbogus = 1\n",
+              "unknown field `bogus` in \
+               permissions.build.network.mitm.actions.a" );
+            ( "[permissions.build.network.mitm.actions.a]\n\
+               strip_request_headers = 'x-a'\n",
+              "invalid type for \
+               `permissions.build.network.mitm.actions.a.\
+               strip_request_headers`, expected a list of strings" );
+            ( "[[permissions.build.network.mitm.actions.a.\
+               inject_request_headers]]\nname = 7\n",
+              "invalid type for \
+               `permissions.build.network.mitm.actions.a.\
+               inject_request_headers.name`, expected a string" );
+            ( "[[permissions.build.network.mitm.actions.a.\
+               inject_request_headers]]\nbogus = 1\n",
+              "unknown field `bogus` in \
+               permissions.build.network.mitm.actions.a.\
+               inject_request_headers" );
+            ( "[permissions.credentials]\nmask_files = 'yes'\n",
+              "invalid type for `permissions.credentials.mask_files`, \
+               expected a boolean" );
+            ( "[permissions.credentials]\nfiles = {path = '/t'}\n",
+              "invalid type for `permissions.credentials.files`, expected a \
+               list" );
+            ( "[permissions.credentials]\nfiles = [{url_prefixes = []}]\n",
+              "missing field `path` in permissions.credentials.files" );
+            ( "[permissions.credentials]\nfiles = [{path = '/t'}]\n",
+              "missing field `url_prefixes` in permissions.credentials.files" );
+            ( "[permissions.credentials]\n\
+               files = [{path = '/t', url_prefixes = [], bogus = 1}]\n",
+              "unknown field `bogus` in permissions.credentials.files" );
+            ( "[permissions.build.credentials]\n\
+               files = [{path = '/t', extract = 7, url_prefixes = []}]\n",
+              "invalid type for `permissions.build.credentials.files.extract`, \
+               expected a string" );
+            ( "[permissions.filesystem]\ndeny_read = '/secret'\n",
+              "invalid type for `permissions.filesystem.deny_read`, expected \
+               a list of strings" );
+            ( "[permissions.filesystem]\ndeny_read = [7]\n",
+              "invalid type for `permissions.filesystem.deny_read`, expected \
+               a list of strings" );
+          ]
+     && List.for_all valid
+          [
+            "[permissions.build]\ndescription = 'b'\nextends = ':workspace'\n\
+             future_field = 1\n[permissions.build.workspace_roots]\n\
+             '/work' = true\n'/old' = false\n\
+             [permissions.build.filesystem]\nglob_scan_max_depth = 0\n\
+             '/work' = 'write'\n'/secret' = 'none'\n\
+             [permissions.build.filesystem.'**']\n'.env' = 'deny'\n\
+             [permissions.build.network]\nenabled = true\nmode = 'limited'\n\
+             future_network = true\n[permissions.build.network.domains]\n\
+             'a.test' = 'allow'\n[permissions.build.credentials]\n\
+             mask_files = true\nfuture_setting = true\n\
+             files = [{path = '/t', extract = '(.*)', \
+             url_prefixes = ['https://a.example/']}]\n";
+            "[permissions.build.network.mitm]\nversion = 2\n\
+             [permissions.build.network.mitm.hooks.h]\nhost = 'a.test'\n\
+             methods = ['GET']\npath_prefixes = ['/']\nports = [443]\n\
+             schemes = ['https']\nquery = {q = ['x']}\naction = ['a']\n\
+             [permissions.build.network.mitm.actions.a]\n\
+             strip_request_headers = ['x-a']\n\
+             [[permissions.build.network.mitm.actions.a.\
+             inject_request_headers]]\nname = 'x-b'\nsecret_env_var = 'S'\n";
+            "[permissions.filesystem]\ndeny_read = ['/secret']\n\
+             future_constraint = true\n";
+          ]);
   check "deserialize_allow_appshots"
     (get [ "allow_appshots" ] "allow_appshots = true\n"
      = Some (T.Boolean true)
@@ -3829,16 +3969,164 @@ let () =
          "headers_helper_refresh_interval_ms = 1";
        ]);
   check "provider_auth_missing_command_is_rejected_after_composition"
-    (match
-       compose
-         [
-           layer "low" "[model_providers.gateway]\nname = 'Gateway'\n";
-           layer "high" "[model_providers.gateway.auth]\ntimeout_ms = 10000\n";
-         ]
-     with
-     | Error (Req.Composed_parse_error { message }) ->
-         message = "missing field `command`"
-     | _ -> false);
+    ((match
+        compose
+          [
+            layer "low" "[model_providers.gateway]\nname = 'Gateway'\n";
+            layer "high" "[model_providers.gateway.auth]\ntimeout_ms = 10000\n";
+          ]
+      with
+      | Error (Req.Composed_parse_error { message }) ->
+          message = "missing field `command`"
+      | _ -> false)
+     (* round 21: ModelProviderInfo full typing on the merged table
+        (per-layer fragments stay exempt); schemars-only deny means
+        unknown provider/auth/aws/capabilities keys stay ignored *)
+     && List.for_all
+          (fun (src, message) -> invalid_exact src message)
+          [
+            ( "[model_providers]\ncompany = 7\n",
+              "invalid type for `model_providers.company`, expected a table" );
+            ( "[model_providers.company]\nname = 7\n",
+              "invalid type for `model_providers.company.name`, expected a \
+               string" );
+            ( "[model_providers.company]\nbase_url = true\n",
+              "invalid type for `model_providers.company.base_url`, expected \
+               a string" );
+            ( "[model_providers.company]\nrequires_openai_auth = 'yes'\n",
+              "invalid type for \
+               `model_providers.company.requires_openai_auth`, expected a \
+               boolean" );
+            ( "[model_providers.company]\nrequest_max_retries = -1\n",
+              "invalid type for \
+               `model_providers.company.request_max_retries`, expected a \
+               nonnegative integer" );
+            ( "[model_providers.company]\nstream_idle_timeout_ms = 1.5\n",
+              "invalid type for \
+               `model_providers.company.stream_idle_timeout_ms`, expected a \
+               nonnegative integer" );
+            ( "[model_providers.company]\nwire_api = 'grpc'\n",
+              "unknown variant `grpc` for \
+               `model_providers.company.wire_api`, expected `responses`" );
+            ( "[model_providers.company]\nwire_api = 'chat'\n",
+              "`wire_api = \"chat\"` is no longer supported.\nHow to fix: set \
+               `wire_api = \"responses\"` in your provider config.\nMore info: \
+               https://github.com/openai/codex/discussions/7782" );
+            ( "[model_providers.company.http_headers]\n'x-a' = 7\n",
+              "invalid type for \
+               `model_providers.company.http_headers.x-a`, expected a string" );
+            ( "[model_providers.company]\nquery_params = 'a=b'\n",
+              "invalid type for `model_providers.company.query_params`, \
+               expected a table" );
+            ( "[model_providers.company.auth]\ncommand = 7\n",
+              "invalid type for `model_providers.company.auth.command`, \
+               expected a string" );
+            ( "[model_providers.company.auth]\ncommand = 'get'\nargs = 'x'\n",
+              "invalid type for `model_providers.company.auth.args`, expected \
+               a list of strings" );
+            ( "[model_providers.company.auth]\ncommand = 'get'\n\
+               timeout_ms = 0\n",
+              "invalid type for `model_providers.company.auth.timeout_ms`, \
+               expected a nonzero integer" );
+            ( "[model_providers.company.auth]\ncommand = 'get'\n\
+               refresh_interval_ms = -1\n",
+              "invalid type for \
+               `model_providers.company.auth.refresh_interval_ms`, expected a \
+               nonnegative integer" );
+            ( "[model_providers.company.auth]\ncommand = 'get'\ncwd = 7\n",
+              "invalid type for `model_providers.company.auth.cwd`, expected \
+               a string" );
+            ( "[model_providers.company.aws]\nprofile = 7\n",
+              "invalid type for `model_providers.company.aws.profile`, \
+               expected a string" );
+            ( "[model_providers.company.aws.credential_export]\nargs = []\n",
+              "missing field `command`" );
+            ( "[model_providers.company.aws.auth_refresh]\ncommand = 'aws'\n\
+               timeout_ms = 0\n",
+              "invalid type for \
+               `model_providers.company.aws.auth_refresh.timeout_ms`, \
+               expected a nonzero integer" );
+            ( "[model_providers.company.capabilities]\n\
+               cyber_access_programs = 'yes'\n",
+              "invalid type for \
+               `model_providers.company.capabilities.cyber_access_programs`, \
+               expected a boolean" );
+            ( "[model_providers.company.capabilities]\n\
+               remote_compaction = 'v3'\n",
+              "unknown variant `v3` for \
+               `model_providers.company.capabilities.remote_compaction`, \
+               expected `unsupported`, `v2`" );
+            ( "[model_providers.company.gateway_oauth]\n\
+               authorization_url = 'https://a.example/'\n\
+               token_url = 'https://a.example/token'\n",
+              "missing field `client_id` in \
+               model_providers.company.gateway_oauth" );
+            ( "[model_providers.company.gateway_oauth]\n\
+               authorization_url = 'https://a.example/'\n\
+               token_url = 'https://a.example/token'\nclient_id = 'c'\n\
+               redirect_port = 70000\n",
+              "invalid value: integer `70000`, expected u16 for \
+               `model_providers.company.gateway_oauth.redirect_port`" );
+            ( "[model_providers.company.gateway_oauth]\n\
+               authorization_url = 'https://a.example/'\n\
+               token_url = 'https://a.example/token'\nclient_id = 'c'\n\
+               credentials_store = 'vault'\n",
+              "unknown variant `vault` for \
+               `model_providers.company.gateway_oauth.credentials_store`, \
+               expected `keyring`, `file`" );
+            ( "[model_providers.company.gateway_oauth]\n\
+               authorization_url = 'https://a.example/'\n\
+               token_url = 'https://a.example/token'\nclient_id = 'c'\n\
+               bogus = 1\n",
+              "unknown field `bogus` in \
+               model_providers.company.gateway_oauth" );
+            ( "[model_providers.company.gateway_oauth.credential_export]\n\
+               command = 'get'\ntimeout_ms = 0\n",
+              "invalid type for \
+               `model_providers.company.gateway_oauth.credential_export.\
+               timeout_ms`, expected a nonzero integer" );
+            ( "[model_providers.company.gateway_oauth]\n\
+               credential_export = {command = 'get'}\n\
+               delivery = {kind = 'cookie', name = 's', scheme = 'Bearer'}\n",
+              "unknown field `scheme` in \
+               model_providers.company.gateway_oauth.delivery" );
+            ( "[model_providers.company.gateway_oauth]\n\
+               credential_export = {command = 'get'}\n\
+               delivery = {kind = 'query', name = 's'}\n",
+              "unknown variant `query` for \
+               `model_providers.company.gateway_oauth.delivery.kind`, \
+               expected one of `header`, `cookie`" );
+            ( "[model_providers.company.gateway_oauth]\n\
+               credential_export = {command = 'get'}\n\
+               openai_delivery = {kind = 'cookie', name = 's'}\n",
+              "unknown variant `cookie` for \
+               `model_providers.company.gateway_oauth.openai_delivery.kind`, \
+               expected `header`" );
+          ]
+     && List.for_all valid
+          [
+            "[model_providers.company]\nname = 'Company'\n\
+             base_url = 'https://a.example/v1'\nwire_api = 'responses'\n\
+             request_max_retries = 0\nrequires_openai_auth = false\n\
+             future_field = 1\ninclude_internal_metadata = true\n\
+             [model_providers.company.http_headers]\n'x-a' = 'b'\n\
+             [model_providers.company.auth]\ncommand = 'get'\n\
+             args = ['--json']\ntimeout_ms = 5000\n\
+             refresh_interval_ms = 0\nfuture_auth = 1\n\
+             [model_providers.company.capabilities]\n\
+             external_web_access = true\nremote_compaction = 'v2'\n\
+             tool_search_fallback = true\n";
+            "[model_providers.company.gateway_oauth]\n\
+             authorization_url = 'https://a.example/'\n\
+             token_url = 'https://a.example/token'\nclient_id = 'c'\n\
+             scopes = ['openid']\nredirect_port = 0\n\
+             credentials_store = 'file'\n\
+             delivery = {kind = 'header', name = 'x-gateway'}\n\
+             openai_delivery = {kind = 'header', name = 'x-openai'}\n";
+            "[model_providers.company.gateway_oauth]\n\
+             credential_export = {command = 'get', timeout_ms = 1000}\n\
+             delivery = {kind = 'cookie', name = 'session'}\n";
+          ]);
 
   check "composition_strategy_applies_to_non_cloud_layers"
     (let system =
