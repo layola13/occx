@@ -3339,3 +3339,68 @@ Root supply awaiting flip (integrator, not done here):
 2. Managed-network context production (loopback_ports,
    allow_unix_sockets, attribution token env) stays
    network-proxy/core (verdicts 27/105).
+
+## Differential fix round 6 + pass 7 acceptance (2026-12-24, T6 sandbox line)
+Head a0fd191e; only occx/lib/sandbox/ touched. Pass 7 re-scan
+of all 439 registered surfaces (ids 1-439 contiguous, machine
+counted): consistent 285, version skew 3 (15/34/79), true-diff
+1 (51), blocked-live 28, blocked-platform 122 -- unchanged
+from pass 6 (no flips, no new registry rows; new findings
+N12-N13 in VERDICT.md). Selftest 230 -> 233 checks, all pass
+(isolated build dir under workspace scratch, cleaned after;
+the 512M /tmp tmpfs was full).
+
+- codex_debug_sandbox_command.ml: start_command_under_sandbox
+  remaining decision layer supplied. select_backend matrix
+  (Disabled/External -> Backend_none with the transparent-TCP
+  bail first; Managed dispatches seatbelt/linux/windows, the
+  Windows arm splitting MXC vs restricted-token and bailing
+  off-Windows; seatbelt/windows requests force transparent
+  false), sandbox_exe_source (config helper / current exe /
+  none), statsig_started / network_proxy_started /
+  denial_logger_started lifetime gates, denial_report_lines
+  rendering (macOS seatbelt surface, platform-kept),
+  credential stderr-match and prepare-None silent exit 1,
+  state-exe precedence, legacy-landlock and MXC state-vs-
+  config selection, windows session profile source and
+  workspace-roots wording, loader decisions
+  (default_permissions override append, Ignore forcing
+  ignore_managed_requirements, effective-config
+  default_permissions check, exact sandbox_mode key), and
+  start_first_failure pinning the exact upstream bail order
+  across the whole start sequence (state JSON, state cwd,
+  credential stderr silent exit, duplicate credential paths,
+  disable-network, backend/transparent, windows roots, proxy
+  startup, credential admission, empty command, transparent
+  without proxy) so integrator assembly cannot reorder bails
+  (N12). ococ has no debug-sandbox equivalent; overlap
+  registered only, nothing copied.
+- Verdict 51 stays the line's only true-diff: binary real-run
+  `codex sandbox -- echo hello` still exits 1 with the main
+  not-implemented stub; oracle hello exit 0 and default
+  read-only run NoNewPrivs=1/Seccomp=2/workspace write
+  denied//etc denied/exit 7 passthrough. Blocked recheck:
+  platform 122 upstream-surface composition identical to
+  pass 6 (windows-sandbox-rs 48, network-proxy 23,
+  windows-sandbox-service 22, sandboxing 15, mxc-sandbox
+  10, uds 2, shell-command 1, utils 1), kept honest; live
+  28 id set identical to pass 6.
+
+Root supply awaiting flip (integrator, not done here):
+1. `codex sandbox ...` dispatch (verdict 51, flips the line's
+   last true-diff once wired): cli driver arm
+   ["codex";"sandbox"] (uninstall arm already sequenced;
+   root -c/--enable/--disable prepend, --remote and
+   strict-config rejection per cli/src/main.rs Sandbox arm),
+   resolve config in cli/core applying the decision layer
+   above in start_first_failure order (state parse/rewrite,
+   credential rules + silent-exit, managed-requirements
+   inclusion, legacy read-only second pass, backend
+   selection, managed network proxy + credential admission,
+   create_env), then call
+   Codex_sandbox.Codex_debug_sandbox_command.run_sandbox_arm
+   ~os ~sandbox_state_disable_network cmd with
+   sandbox_exe = codex exe; it never returns.
+2. Managed-network context production (loopback_ports,
+   allow_unix_sockets, attribution token env) stays
+   network-proxy/core (verdicts 27/105).

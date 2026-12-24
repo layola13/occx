@@ -15,6 +15,58 @@
 - blocked-platform: 122
 - 合计: 439
 
+## 修复轮六 + 第七遍验收 (2026-12-24, T6 sandbox 线)
+
+头 a0fd191e 起改, 只动 occx/lib/sandbox/。本线 439 条逐条
+复核 (id 1-439 连续, 机器计数): 一致 285 / 版本漂移 3
+(15/34/79) / 真不同 1 (51) / blocked-live 28 /
+blocked-platform 122, 与第六遍相同 (无翻转, 无新增登记行)。
+selftest 230 -> 233 检查全过 (home 侧隔离 build dir; /tmp
+tmpfs 512M 已满, 隔离 build 改放 workspace scratch 并已清理)。
+
+- 51 debug-sandbox: 二进制真跑复核仍 main stub (`codex
+  sandbox -- echo hello` exit 1 "execution not yet
+  implemented"; oracle hello exit 0, 默认 read-only:
+  NoNewPrivs=1/Seccomp=2/workspace 写拒绝//etc 拒绝/exit 7
+  透传), cli driver 仍无 [codex;sandbox] 臂, 本线禁改
+  root/cli, 51 仍真不同 -- 阻塞点纯 integrator 接线。
+  本轮 sandbox 侧供给补全 start_command_under_sandbox
+  剩余决策层 (codex_debug_sandbox_command +244 行):
+  select_backend 后端矩阵 (Disabled/External->None 且
+  transparent 先 bail, Managed 按 arm, Windows MXC/受限
+  token 分流 + off-Windows bail, seatbelt/windows arm
+  transparent 强制 false), sandbox_exe 来源
+  (LinuxSeccomp=config helper / MXC=current_exe / 其余
+  none), statsig/network-proxy/denial-logger 启动门,
+  denial report 行渲染 (macOS seatbelt 面, 平台保留),
+  credential stderr/prepare 静默 exit 1, state exe 优先,
+  legacy-landlock/MXC state-vs-config 选择, windows
+  session profile 来源 + workspace roots 措辞, loader
+  决策 (default_permissions override 追加 / Ignore 强制
+  ignore_managed / effective-config 判定 / sandbox_mode
+  精确键), 以及 start_first_failure 全序首失败决策
+  (state json -> state cwd -> credential stderr 静默 ->
+  重复路径 -> disable-network -> backend/transparent ->
+  windows roots -> proxy 启动 -> credential 准入 -> 空
+  命令 -> transparent 无 proxy), 防 integrator 拼装时
+  乱序 bail。
+- 第七遍 blocked 复核: platform 122 上游面构成与第六遍
+  逐项相同 (windows-sandbox-rs 48 / network-proxy 23 /
+  windows-sandbox-service 22 / sandboxing 15 /
+  mxc-sandbox 10 / uds 2 / shell-command 1 / utils 1),
+  均为 seatbelt/windows/MXC/conpty/WFP/SDDL 平台面,
+  本机 Linux 不可执行, 如实保留不冒充。live 28 id 集
+  与第六遍逐一相同 (27/29/40/49/52/53/77/105/116/117/
+  124/182/185/186/189/190/222/227/254/255/264-266/375/
+  376/382-384), 构成不变 (network-proxy 12 /
+  linux-sandbox 6 / utils 5 / exec-server 3 /
+  sandboxing 1 / core 1)。
+- 新发现登记: N12 旧供给 validate_start/credential
+  ensures 分开调用时空命令会先于 credential 准入 bail,
+  与上游顺序相反 (本轮 start_first_failure 已钉死全序);
+  N13 denial report/statsig/proxy 启动门此前未供给
+  (本轮已补, 见上)。
+
 ## 修复轮五 + 第六遍验收 (2026-12-24, T6 sandbox 线)
 
 头 3bec1ed1 起改, 只动 occx/lib/sandbox/。本线 439 条逐条
@@ -372,7 +424,7 @@ blocked-platform 122 / 版本漂移 3 不变。selftest 4 FAIL -> 0
 | 48 | guardian transcript truncation + composition bytes | guardian-context/src/transcript.rs | codex_guardian_transcript | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
 | 49 | approval requirement decision + /approve retry | core/src/exec_policy.rs | codex_approval | blocked-live | 轮三复核: approval live 需模型/会话, 仍 blocked-live |
 | 50 | sandbox summary labels + writable-roots order | utils/sandbox-summary/src/lib.rs | codex_sandbox_summary_debug_service | 一致 | 源码对照 52baeae 上游文件 vs occx 模块(常量/措辞/顺序)，上游与模块均存在 |
-| 51 | debug-sandbox CLI arms + denial report format | cli/src/debug_sandbox.rs | codex_sandbox_summary_debug_service | 真不同 | 修复轮四: 供给补全 enforcement/env/网络标记/validate bail/spawn anyhow 形状, driver 真跑与 oracle 默认 read-only 一致(写拒绝/标记/NoNewPrivs=1/Seccomp=2/exit7); 二进制 codex sandbox 仍 main stub exit1, cli driver 无臂, integrator 接线前仍真不同(本线唯一)
+| 51 | debug-sandbox CLI arms + denial report format | cli/src/debug_sandbox.rs | codex_sandbox_summary_debug_service | 真不同 | 修复轮四: 供给补全 enforcement/env/网络标记/validate bail/spawn anyhow 形状, driver 真跑与 oracle 默认 read-only 一致(写拒绝/标记/NoNewPrivs=1/Seccomp=2/exit7); 二进制 codex sandbox 仍 main stub exit1, cli driver 无臂, integrator 接线前仍真不同(本线唯一); 轮六补 backend 矩阵/start 全序首失败/loader 与 lifetime 门决策层, selftest 233 全过, 二进制仍 stub
 | 52 | exec-server local_process start/read/write/exit | exec-server/src/local_process.rs | codex_local_process | blocked-live | 轮三复核: exec-server daemon 活进程未接线, 仍 blocked-live |
 | 53 | exec-server remote prepare gate order | exec-server/src/process_sandbox.rs | codex_daemon_remote_spawn | blocked-live | 轮三复核: remote prepare 需 exec-server daemon, 仍 blocked-live |
 | 54 | seatbelt SBPL profile bytes (base/network/defaults) | sandboxing/src/seatbelt.rs | codex_seatbelt_windows | blocked-platform | 平台金标 OCCX-057/058，本机 Linux 无 seatbelt/Windows 执行面；仅源码对照 |

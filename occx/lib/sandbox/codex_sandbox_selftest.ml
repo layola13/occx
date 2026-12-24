@@ -1783,6 +1783,127 @@ let () =
             "managed proxy requires kernel namespace privileges \
              unavailable here: No permissions to create a new \
              namespace");
+  check "debug sandbox backend selection matrix"
+    (let open Codex_debug_sandbox_command in
+     select_backend ~os:"linux" ~enforcement:Disabled
+       ~request:(Linux_request false)
+       ~config_spec_transparent_tcp:false ~windows_use_mxc:false
+     = Ok (Backend_none, false)
+     && select_backend ~os:"linux" ~enforcement:External
+          ~request:(Linux_request true)
+          ~config_spec_transparent_tcp:false ~windows_use_mxc:false
+        = Error "--transparent-tcp requires a managed Linux sandbox"
+     && select_backend ~os:"linux" ~enforcement:Managed
+          ~request:(Linux_request false)
+          ~config_spec_transparent_tcp:true ~windows_use_mxc:false
+        = Ok (Backend_linux_seccomp, true)
+     && select_backend ~os:"macos" ~enforcement:Managed
+          ~request:Seatbelt_request ~config_spec_transparent_tcp:true
+          ~windows_use_mxc:false
+        = Ok (Backend_macos_seatbelt, false)
+     && select_backend ~os:"linux" ~enforcement:Managed
+          ~request:Windows_request ~config_spec_transparent_tcp:false
+          ~windows_use_mxc:false
+        = Error windows_only_on_windows
+     && select_backend ~os:"windows" ~enforcement:Managed
+          ~request:Windows_request ~config_spec_transparent_tcp:false
+          ~windows_use_mxc:true
+        = Ok (Backend_windows_mxc, false)
+     && select_backend ~os:"windows" ~enforcement:Managed
+          ~request:Windows_request ~config_spec_transparent_tcp:false
+          ~windows_use_mxc:false
+        = Ok (Backend_windows_restricted_token, false)
+     && sandbox_exe_source Backend_linux_seccomp
+        = Config_linux_sandbox_exe
+     && sandbox_exe_source Backend_windows_mxc = Current_exe
+     && sandbox_exe_source Backend_none = No_sandbox_exe);
+  check "debug sandbox start first-failure order"
+    (let open Codex_debug_sandbox_command in
+     let run ?(json_error = None) ?(cwd_not_native = false)
+         ?(rule_paths = []) ?(stderr_matches = false)
+         ?(enforcement = Managed) ?(disable_network = false)
+         ?(request = Linux_request false) ?(spec_tcp = false)
+         ?(proxy_failure = None) ?(includes_managed = true)
+         ?(network_enabled = true) ?(legacy = false)
+         ?(has_proxy = true) ?(command = [ "echo" ]) () =
+       start_first_failure ~sandbox_state_json_error:json_error
+         ~sandbox_state_cwd_not_native_flag:cwd_not_native
+         ~credential_rule_paths:rule_paths
+         ~credential_stderr_matches:stderr_matches ~enforcement
+         ~sandbox_state_disable_network:disable_network ~request
+         ~config_spec_transparent_tcp:spec_tcp ~os:"linux"
+         ~windows_use_mxc:false ~windows_workspace_roots_valid:true
+         ~has_network_spec:true
+         ~network_proxy_start_failure:proxy_failure
+         ~includes_managed_requirements:includes_managed
+         ~network_enabled ~use_legacy_landlock:legacy
+         ~has_network_proxy:has_proxy ~command
+     in
+     run ~json_error:(Some "boom") ~cwd_not_native:true ()
+     = Start_error "invalid --sandbox-state-json value: boom"
+     && run ~rule_paths:[ "/a"; "/a" ] ~stderr_matches:true
+          ~enforcement:Disabled ~disable_network:true ()
+        = Start_silent_exit_1
+     && run ~rule_paths:[ "/a"; "/a" ] ()
+        = Start_error "conflicting credential rules for the same file"
+     && run ~proxy_failure:(Some "down") ~rule_paths:[ "/a" ]
+          ~includes_managed:false ~command:[] ()
+        = Start_error "failed to start managed network proxy: down"
+     && run ~rule_paths:[ "/a" ] ~includes_managed:false
+          ~command:[] ()
+        = Start_error
+            "use --include-managed-config with \
+             --permission-profile to check credential file policy"
+     && run ~request:(Linux_request true) ~has_proxy:false
+          ~command:[] ()
+        = Start_error "sandbox command must not be empty"
+     && run ~request:(Linux_request true) ~has_proxy:false ()
+        = Start_error
+            "--transparent-tcp requires a managed network proxy"
+     && run () = Start_ok);
+  check "debug sandbox loader and lifetime gates"
+    (let open Codex_debug_sandbox_command in
+     permissions_profile_override (Some "work")
+     = [ ("default_permissions", "work") ]
+     && permissions_profile_override None = []
+     && loader_ignore_managed_requirements ~mode_include:false
+          ~loader_value:false
+     && not
+          (loader_ignore_managed_requirements ~mode_include:true
+             ~loader_value:false)
+     && config_uses_permission_profiles [ "default_permissions" ]
+     && cli_overrides_use_legacy_sandbox_mode [ "sandbox_mode" ]
+     && not (cli_overrides_use_legacy_sandbox_mode [ "sandbox" ])
+     && statsig_started ~includes_managed_requirements:true
+          ~statsig_enabled:true ~config_server_applied:true
+     && not
+          (statsig_started ~includes_managed_requirements:true
+             ~statsig_enabled:true ~config_server_applied:false)
+     && network_proxy_started ~backend:Backend_linux_seccomp
+          ~has_network_spec:true
+     && not
+          (network_proxy_started ~backend:Backend_none
+             ~has_network_spec:true)
+     && denial_logger_started ~os:"macos" ~log_denials:true
+          ~backend:Backend_macos_seatbelt
+     && not
+          (denial_logger_started ~os:"linux" ~log_denials:true
+             ~backend:Backend_macos_seatbelt)
+     && denial_report_lines []
+        = [ ""; "=== Sandbox denials ==="; "None found." ]
+     && denial_report_lines [ ("file-read", "/etc/passwd") ]
+        = [ ""; "=== Sandbox denials ===";
+            "(file-read) /etc/passwd" ]
+     && effective_linux_sandbox_exe ~state_exe:(Some "/state")
+          ~arg_exe:(Some "/arg")
+        = Some "/state"
+     && use_legacy_landlock_selected ~state_value:(Some false)
+          ~config_value:true
+        = false
+     && windows_mxc_selected ~state_use_mxc:(Some true)
+          ~config_use_mxc:false
+     && credential_prepare_silent_exit ~rule_count:1
+          ~prepare_returned:false);
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1

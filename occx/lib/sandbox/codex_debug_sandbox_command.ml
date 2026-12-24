@@ -457,3 +457,247 @@ let run_sandbox_arm ~os
   | _ ->
       Printf.eprintf "Error: %s\n%!" sandbox_unsupported_os;
       exit 1
+
+(* start_command_under_sandbox remaining decision layer (round 6
+   supply): backend selection, lifetime gates and the exact
+   first-failure order across the whole start sequence, so the
+   integrator cannot reorder bails by calling the pieces above
+   in the wrong sequence. Config/profile/proxy/credential host
+   execution stays cli/core; every branch and wording here is
+   transcribed from debug_sandbox.rs 52baeae. ococ has no
+   debug-sandbox equivalent to reuse (registered only). *)
+
+type sandbox_backend =
+  | Backend_none
+  | Backend_linux_seccomp
+  | Backend_macos_seatbelt
+  | Backend_windows_restricted_token
+  | Backend_windows_mxc
+
+(* SandboxType request: only the Linux arm carries
+   --transparent-tcp; Seatbelt/Windows arms force it false. *)
+type sandbox_type_request =
+  | Seatbelt_request
+  | Linux_request of bool (* transparent_tcp flag *)
+  | Windows_request
+
+let transparent_tcp_requested ~config_spec_transparent_tcp = function
+  | Linux_request flag ->
+      transparent_tcp_effective ~flag ~config_spec_transparent_tcp
+  | Seatbelt_request | Windows_request -> false
+
+(* Backend selection: Disabled/External select None (bailing
+   first on transparent TCP); Managed dispatches on the request
+   arm, with the Windows arm splitting on MXC selection and
+   bailing off-Windows. The on-Windows restricted-token arm
+   runs the session inline upstream and exits with its code;
+   Backend_windows_restricted_token marks that arm for the
+   integrator (platform, OCCX-058). *)
+let select_backend ~os ~enforcement ~request
+    ~config_spec_transparent_tcp ~windows_use_mxc =
+  let transparent_tcp =
+    transparent_tcp_requested ~config_spec_transparent_tcp request
+  in
+  match enforcement with
+  | Disabled | External ->
+      if transparent_tcp then
+        Error "--transparent-tcp requires a managed Linux sandbox"
+      else Ok (Backend_none, transparent_tcp)
+  | Managed -> (
+      match request with
+      | Seatbelt_request -> Ok (Backend_macos_seatbelt, false)
+      | Linux_request _ -> Ok (Backend_linux_seccomp, transparent_tcp)
+      | Windows_request ->
+          if os <> "windows" then Error windows_only_on_windows
+          else if windows_use_mxc then Ok (Backend_windows_mxc, false)
+          else Ok (Backend_windows_restricted_token, false))
+
+(* use_legacy_landlock / windows MXC selection come from the
+   sandbox state when present, else from config. *)
+let use_legacy_landlock_selected ~state_value ~config_value =
+  match state_value with Some value -> value | None -> config_value
+
+let windows_mxc_selected ~state_use_mxc ~config_use_mxc =
+  match state_use_mxc with
+  | Some true -> true
+  | Some false | None -> config_use_mxc
+
+(* The state-carried helper exe wins over the CLI-supplied one. *)
+let effective_linux_sandbox_exe ~state_exe ~arg_exe =
+  match state_exe with Some _ -> state_exe | None -> arg_exe
+
+(* Statsig starts only when managed requirements are included,
+   statsig is enabled and the config-server layer applied. *)
+let statsig_started ~includes_managed_requirements ~statsig_enabled
+    ~config_server_applied =
+  includes_managed_requirements && statsig_enabled
+  && config_server_applied
+
+(* The managed network proxy starts only for a real backend
+   with a network spec, and outlives the child. *)
+let network_proxy_started ~backend ~has_network_spec =
+  backend <> Backend_none && has_network_spec
+
+(* Denial logging is macOS-seatbelt only (log_denials). *)
+let denial_logger_started ~os ~log_denials ~backend =
+  os = "macos" && log_denials && backend = Backend_macos_seatbelt
+
+(* wait_and_exit denial report rendering (macOS only upstream;
+   kept as pure lines so the platform arm cannot drift). *)
+let denial_report_lines denials =
+  "" :: "=== Sandbox denials ==="
+  ::
+  (match denials with
+   | [] -> [ "None found." ]
+   | denials ->
+       List.map
+         (fun (name, capability) ->
+           Printf.sprintf "(%s) %s" name capability)
+         denials)
+
+(* sandbox_exe handed to the transform: config helper for
+   LinuxSeccomp, current exe for MXC, none otherwise. *)
+type sandbox_exe_source =
+  | Config_linux_sandbox_exe
+  | Current_exe
+  | No_sandbox_exe
+
+let sandbox_exe_source = function
+  | Backend_linux_seccomp -> Config_linux_sandbox_exe
+  | Backend_windows_mxc -> Current_exe
+  | Backend_none | Backend_macos_seatbelt
+  | Backend_windows_restricted_token ->
+      No_sandbox_exe
+
+(* Credential rules whose path matches stderr exit silently with
+   code 1 (an error diagnostic would append to the credential);
+   a credential prepare returning None does the same. *)
+let credential_stderr_silent_exit ~rule_count ~stderr_matches =
+  rule_count > 0 && stderr_matches
+
+let credential_prepare_silent_exit ~rule_count ~prepare_returned =
+  rule_count > 0 && not prepare_returned
+
+(* Windows session arm inputs: without a state the effective
+   config profile is used, with a state the resolved profile;
+   non-native workspace roots bail with this context wording. *)
+let windows_session_uses_effective_profile ~sandbox_state_present =
+  not sandbox_state_present
+
+let windows_workspace_roots_invalid =
+  "invalid Windows sandbox workspace roots"
+
+(* load_debug_sandbox_config decision pieces: an explicit
+   permissions profile appends a default_permissions CLI
+   override; ManagedRequirementsMode::Ignore forces
+   ignore_managed_requirements in the loader overrides;
+   config_uses_permission_profiles reads default_permissions
+   from the effective config; the legacy override check is an
+   exact sandbox_mode key match. *)
+let permissions_profile_override = function
+  | None -> []
+  | Some profile -> [ ("default_permissions", profile) ]
+
+let loader_ignore_managed_requirements ~mode_include ~loader_value =
+  (not mode_include) || loader_value
+
+let config_uses_permission_profiles effective_keys =
+  List.mem "default_permissions" effective_keys
+
+let cli_overrides_use_legacy_sandbox_mode override_keys =
+  List.mem "sandbox_mode" override_keys
+
+type start_outcome =
+  | Start_ok
+  | Start_error of string
+  | Start_silent_exit_1
+
+(* Exact first-failure order of start_command_under_sandbox:
+   state JSON parse, state cwd nativeness, credential stderr
+   silent exit, duplicate credential paths, disable-network on
+   a disabled profile, transparent TCP without managed
+   enforcement, Windows arm off-Windows / invalid workspace
+   roots, managed proxy startup, credential proxy admission,
+   empty command, transparent TCP without a proxy. *)
+let start_first_failure ~sandbox_state_json_error
+    ~sandbox_state_cwd_not_native_flag ~credential_rule_paths
+    ~credential_stderr_matches ~enforcement
+    ~sandbox_state_disable_network ~request
+    ~config_spec_transparent_tcp ~os ~windows_use_mxc
+    ~windows_workspace_roots_valid ~has_network_spec
+    ~network_proxy_start_failure ~includes_managed_requirements
+    ~network_enabled ~use_legacy_landlock ~has_network_proxy
+    ~command =
+  let transparent_tcp =
+    transparent_tcp_requested ~config_spec_transparent_tcp request
+  in
+  match sandbox_state_json_error with
+  | Some err -> Start_error (invalid_sandbox_state_json err)
+  | None ->
+      if sandbox_state_cwd_not_native_flag then
+        Start_error sandbox_state_cwd_not_native
+      else if
+        credential_stderr_silent_exit
+          ~rule_count:(List.length credential_rule_paths)
+          ~stderr_matches:credential_stderr_matches
+      then Start_silent_exit_1
+      else
+        match validate_credential_rule_paths credential_rule_paths with
+        | Error e -> Start_error e
+        | Ok () ->
+            if enforcement = Disabled && sandbox_state_disable_network
+            then
+              Start_error
+                "--sandbox-state-disable-network cannot be \
+                 applied to a disabled permission profile"
+            else
+              match
+                select_backend ~os ~enforcement ~request
+                  ~config_spec_transparent_tcp ~windows_use_mxc
+              with
+              | Error e -> Start_error e
+              | Ok (backend, _) ->
+                  if
+                    backend = Backend_windows_restricted_token
+                    && not windows_workspace_roots_valid
+                  then Start_error windows_workspace_roots_invalid
+                  else if
+                    network_proxy_started ~backend ~has_network_spec
+                    && network_proxy_start_failure <> None
+                  then
+                    Start_error
+                      (network_proxy_start_error
+                         (Option.get network_proxy_start_failure))
+                  else if
+                    credential_rule_paths <> []
+                    &&
+                    match
+                      validate_credential_proxy
+                        ~includes_managed_requirements
+                        ~sandbox_is_linux_seccomp:
+                          (backend = Backend_linux_seccomp)
+                        ~network_enabled ~use_legacy_landlock
+                        ~transparent_tcp ~has_network_proxy
+                    with
+                    | Error _ -> true
+                    | Ok () -> false
+                  then
+                    Start_error
+                      (match
+                         validate_credential_proxy
+                           ~includes_managed_requirements
+                           ~sandbox_is_linux_seccomp:
+                             (backend = Backend_linux_seccomp)
+                           ~network_enabled ~use_legacy_landlock
+                           ~transparent_tcp ~has_network_proxy
+                       with
+                       | Error e -> e
+                       | Ok () -> assert false)
+                  else if command = [] then
+                    Start_error "sandbox command must not be empty"
+                  else if transparent_tcp && not has_network_proxy
+                  then
+                    Start_error
+                      "--transparent-tcp requires a managed \
+                       network proxy"
+                  else Start_ok
