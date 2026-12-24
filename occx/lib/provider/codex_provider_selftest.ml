@@ -4622,6 +4622,192 @@ let () =
      && T.codex_provider_login_root_supply_semantics_registry_count = 42);
 
 
+  check "backend local root path style and urls"
+    (let module T = P.Codex_provider_backend_local_root_semantics in
+     T.path_style_from_base_url "https://chatgpt.com/backend-api"
+     = T.Chatgpt_api
+     && T.path_style_from_base_url "https://example.test" = T.Codex_api
+     && (T.backend_client_new "https://chatgpt.com///").T.client_base_url
+        = "https://chatgpt.com/backend-api"
+     && (T.backend_client_new "https://example.test/").T.client_base_url
+        = "https://example.test"
+     && T.token_usage_profile_url (T.backend_client_new "https://example.test")
+        = "https://example.test/api/codex/profiles/me"
+     && T.token_usage_profile_url
+          (T.backend_client_new "https://chatgpt.com/backend-api")
+        = "https://chatgpt.com/backend-api/wham/profiles/me"
+     && T.config_bundle_url
+          (T.backend_client_for_config_endpoint "https://cfg.test//")
+        = "https://cfg.test//codex/config/bundle"
+     && T.gateway_organization_messages_url (Some "https://gw.test///")
+        = Ok "https://gw.test/v1/organization-messages"
+     && T.gateway_organization_messages_url None
+        = Error "A management gateway must be configured"
+     && T.analytics_url (T.backend_client_new "https://example.test")
+          T.Report_credits ~start_date:"2026-01-01" ~end_date:"2026-01-02"
+        = "https://example.test/api/codex/usage/credit-usage-events"
+     && T.analytics_query_pairs T.Report_messages ~start_date:"a"
+          ~end_date:"b"
+        = [ ("start_date", "a"); ("end_date", "b"); ("group_by", "day");
+            ("workspace_user", "true") ]);
+  check "backend local root errors and exec ladders"
+    (let module T = P.Codex_provider_backend_local_root_semantics in
+     T.request_error_display
+       (T.Request_unexpected_status
+          { error_method = "GET"; error_url = "https://x.test";
+            error_status = 404; error_content_type = "text/plain";
+            error_body = "nope"; error_identity_error_code = None })
+     = "GET https://x.test failed: 404 Not Found; content-type=text/plain; \
+        body=nope"
+     && T.bootstrap_decision ~allows_system_proxy_fallback:true
+          ~first:T.Bootstrap_elapsed
+        = T.Bootstrap_retry_respect_system_proxy
+     && T.bootstrap_decision ~allows_system_proxy_fallback:true
+          ~first:T.Bootstrap_unexpected_status
+        = T.Bootstrap_return_first
+     && T.bootstrap_decision ~allows_system_proxy_fallback:false
+          ~first:T.Bootstrap_elapsed
+        = T.Bootstrap_return_first
+     && T.delete_request_decision ~destination_ok:true ~headers_ok:true
+          ~send_outcome:`Sent ~status:204
+        = Ok ()
+     && T.delete_request_decision ~destination_ok:true ~headers_ok:true
+          ~send_outcome:`Timeout ~status:204
+        = Error T.Delete_timeout
+     && T.transcribe_extension "audio/mpeg" = Ok "mp3"
+     && T.transcribe_extension "audio/flac"
+        = Error "unsupported audio format"
+     && T.voice_settings_query None = [ ("voice_mode", "wingman") ]
+     && T.share_feedback_gate ~redirect_reject:true
+          ~is_openai_api_url:true ~path:"/backend-api/codex"
+          ~has_query:false ~has_fragment:false
+     && not
+          (T.share_feedback_gate ~redirect_reject:true
+             ~is_openai_api_url:true ~path:"/backend-api/codex"
+             ~has_query:true ~has_fragment:false));
+  check "backend local root rate limit mapping"
+    (let module T = P.Codex_provider_backend_local_root_semantics in
+     T.map_plan_type "education" = "edu"
+     && T.map_plan_type "k12" = "unknown"
+     && T.map_plan_type "ent26" = "ent26"
+     && T.map_rate_limit_reached_type "unknown" = None
+     && T.window_minutes_from_seconds 0 = None
+     && T.window_minutes_from_seconds 61 = Some 2L
+     && T.window_minutes_from_seconds 300 = Some 5L
+     && (match
+           T.map_individual_limit ~unit:(Some "eur") ~limit:"1" ~used:"0"
+             ~remaining_percent:100 ~reset_at:1
+         with
+         | None -> true
+         | Some _ -> false)
+     && (match
+           T.map_individual_limit ~unit:None ~limit:"1" ~used:"0"
+             ~remaining_percent:100 ~reset_at:1
+         with
+         | Some limit -> limit.T.limit_unit = T.Spend_credit
+         | None -> false)
+     && T.visible_total_usd_micros ~estimated:(Some 10L) ~native:(Some 5L)
+        = Some 15L
+     && T.visible_total_usd_micros ~estimated:None ~native:(Some 5L) = None
+     && T.visible_total_usd_micros ~estimated:(Some (-1L)) ~native:(Some 5L)
+        = None
+     && T.plan_history_decision (`Status 404) = `Absent
+     && T.plan_limit_dimension "future_dim" = "unknown");
+  check "backend local root usage validation and credits"
+    (let module T = P.Codex_provider_backend_local_root_semantics in
+     T.task_usage_batch_valid [ ("a", [ "b" ]); ("c", []) ]
+     && not (T.task_usage_batch_valid [ ("a", [ "a" ]) ])
+     && not (T.task_usage_batch_valid [ ("  ", []) ])
+     && not (T.task_usage_batch_valid [])
+     && T.thread_usage_batch_valid [ "a"; "b" ]
+     && not (T.thread_usage_batch_valid [ "a"; "a" ])
+     && T.task_credits_valid "12.3400"
+     && T.task_credits_valid "-1e3"
+     && not (T.task_credits_valid "1.2.3")
+     && not (T.task_credits_valid "")
+     && T.task_credits_compare "1.0" "1" = 0
+     && T.task_credits_compare "2" "10" < 0
+     && T.task_credits_compare "-2" "-10" > 0
+     && T.task_credits_compare "0.001" "0" > 0
+     && T.task_credits_compare "1e3" "999" > 0
+     && T.accounts_inventory_complete ~form:T.Accounts_list
+          ~account_ordering:[]
+     && T.accounts_inventory_complete
+          ~form:
+            (T.Accounts_map
+               [ ("default", Some "a"); ("a", Some "a"); ("b", Some "b") ])
+          ~account_ordering:[ "a"; "b" ]
+     && not
+          (T.accounts_inventory_complete
+             ~form:(T.Accounts_map [ ("a", Some "a") ])
+             ~account_ordering:[ "a"; "a" ])
+     && T.is_government_workspace ~is_fedramp_compliant:false
+          ~workspace_backend_origin:(Some "https://gov.chatgpt.com"));
+  check "backend local root chatgpt and local providers"
+    (let module T = P.Codex_provider_backend_local_root_semantics in
+     T.chatgpt_request_gate ~is_post:false ~uses_codex_backend:true
+       ~has_account_id:false
+     = Error "ChatGPT account ID not available, please re-run `codex login`"
+     && T.chatgpt_request_gate ~is_post:true ~uses_codex_backend:true
+          ~has_account_id:false
+        = Error "ChatGPT account ID not available, please re-run codex login"
+     && T.chatgpt_request_url ~chatgpt_base_url:"https://chatgpt.com///"
+          ~path:"///wham/x"
+        = "https://chatgpt.com/wham/x"
+     && T.ollama_base_url_to_host_root "http://localhost:11434/v1/"
+        = "http://localhost:11434"
+     && T.ollama_is_openai_compatible_base_url "http://localhost:11434/v1/"
+     && T.ollama_probe_url ~uses_openai_compat:true
+          ~host_root:"http://localhost:11434/"
+        = "http://localhost:11434/v1/models"
+     && T.ollama_parse_version " v0.14.1 " = Some (0, 14, 1)
+     && T.ollama_supports_responses (0, 0, 0)
+     && not (T.ollama_supports_responses (0, 13, 3))
+     && T.ollama_ensure_oss_decision ~model:None
+          ~fetch_outcome:(`Models [ "gpt-oss:20b" ])
+        = T.Oss_present
+     && T.lmstudio_check_server_decision ~send_outcome:`Sent ~status:404
+        = Error
+            ("Server returned error: 404 Not Found "
+            ^ T.lmstudio_connection_error)
+     && T.lmstudio_find_lms_decision ~in_path:false ~home:"/home/x"
+          ~is_windows:false ~fallback_exists:true
+        = Ok "/home/x/.lmstudio/bin/lms"
+     && T.lmstudio_ensure_oss_decision ~model:None ~connect_ok:false
+          ~fetch_outcome:(`Models [])
+        = T.Lmstudio_oss_connect_error);
+  check "backend local root pull stream and delegation"
+    (let module T = P.Codex_provider_backend_local_root_semantics in
+     let buffer = T.line_buffer_new () in
+     T.line_buffer_extend buffer "{\"status\":\"ver";
+     T.line_buffer_take_line buffer = None
+     && buffer.T.scanned_len = 14
+     && (T.line_buffer_extend buffer "ifying\"}\n{\"status\":\"success\"}\n";
+         T.line_buffer_take_line buffer
+         = Some "{\"status\":\"verifying\"}\n")
+     && T.pull_events_from_value ~status:(Some "success") ~digest:None
+          ~total:None ~completed:None
+        = [ T.Pull_status "success"; T.Pull_success ]
+     && T.pull_events_from_value ~status:None ~digest:(Some "sha256:abc")
+          ~total:(Some 100L) ~completed:None
+        = [ T.Pull_chunk_progress
+              { progress_digest = "sha256:abc";
+                progress_total = Some 100L; progress_completed = None } ]
+     && (let state, rendered =
+           T.cli_status_render T.cli_reporter_new "pulling manifest"
+         in
+         rendered = None && state = T.cli_reporter_new)
+     && T.ollama_pull_outcome (`Error "boom") = Error "Pull failed: boom"
+     && P.Codex_provider_surface_backend.from_base_url
+          ~base_url:(J.str "https://chatgpt.com/backend-api") ()
+        = J.obj
+            [ ("path_style", J.str "ChatGptApi"); ("prefix", J.str "wham") ]
+     && P.Codex_provider_surface_backend.get_gateway_organization_messages ()
+        = J.obj
+            [ ("error", J.str "A management gateway must be configured") ]
+     && T.codex_provider_backend_local_root_semantics_registry_count = 34);
+
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

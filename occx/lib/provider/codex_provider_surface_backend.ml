@@ -10,43 +10,43 @@
 
 (* backend-client/src/client.rs: fn from_base_url *)
 let from_base_url ~base_url:base_url () =
-  Codex_provider_surface_semantics.apply ~crate:"backend-client" ~file:"backend-client/src/client.rs" ~name:"from_base_url" ~params:[("base_url", base_url)] ~literals:["/backend-api"] ~numbers:[] ~calls:["contains"]
+  Codex_provider_backend_local_root_semantics.from_base_url_json base_url
 
 (* backend-client/src/client.rs: fn from_auth_with_runtime_without_redirects *)
-let from_auth_with_runtime_without_redirects ~base_url:base_url ~auth:auth ~http_client_factory:http_client_factory ~runtime:runtime ~headers:headers () =
-  Codex_provider_surface_semantics.apply ~crate:"backend-client" ~file:"backend-client/src/client.rs" ~name:"from_auth_with_runtime_without_redirects" ~params:[("base_url", base_url); ("auth", auth); ("http_client_factory", http_client_factory); ("runtime", runtime); ("headers", headers)] ~literals:[] ~numbers:[] ~calls:["into"; "runtime_auth_for_url"; "from_auth_with_selected_runtime"]
+let from_auth_with_runtime_without_redirects ~base_url:_ ~auth:_ ~http_client_factory:_ ~runtime:_ ~headers:_ () =
+  Codex_provider_backend_local_root_semantics.from_auth_with_runtime_without_redirects_json ()
 
 (* backend-client/src/client.rs: fn get_rate_limits_many *)
 let get_rate_limits_many  () =
-  Codex_provider_surface_semantics.apply ~crate:"backend-client" ~file:"backend-client/src/client.rs" ~name:"get_rate_limits_many" ~params:[] ~literals:[] ~numbers:[] ~calls:["get_rate_limits_with_reset_credits"]
+  Codex_provider_backend_local_root_semantics.get_rate_limits_many_json ()
 
 (* backend-client/src/client.rs: fn get_voice_settings *)
 let get_voice_settings ~spoken_language:spoken_language () =
-  Codex_provider_surface_semantics.apply ~crate:"backend-client" ~file:"backend-client/src/client.rs" ~name:"get_voice_settings" ~params:[("spoken_language", spoken_language)] ~literals:["voice_mode"; "wingman"; "spoken_language"; "settings/voices"] ~numbers:[] ~calls:["push"; "voice_settings_request"; "json"; "map_err"]
+  Codex_provider_backend_local_root_semantics.get_voice_settings_json spoken_language
 
 (* backend-client/src/client.rs: fn get_accounts_check *)
 let get_accounts_check  () =
-  Codex_provider_surface_semantics.apply ~crate:"backend-client" ~file:"backend-client/src/client.rs" ~name:"get_accounts_check" ~params:[] ~literals:["Invalid accounts response."] ~numbers:[] ~calls:["let"; "exec_bootstrap_get"; "from_str"; "map_err"]
+  Codex_provider_backend_local_root_semantics.get_accounts_check_json ()
 
 (* backend-client/src/client.rs: fn get_token_usage_profile *)
 let get_token_usage_profile  () =
-  Codex_provider_surface_semantics.apply ~crate:"backend-client" ~file:"backend-client/src/client.rs" ~name:"get_token_usage_profile" ~params:[] ~literals:["GET"] ~numbers:[] ~calls:["token_usage_profile_url"; "request"; "headers"; "let"; "exec_request"; "decode_json"]
+  Codex_provider_backend_local_root_semantics.get_token_usage_profile_json ()
 
 (* backend-client/src/client.rs: fn get_config_bundle *)
 let get_config_bundle  () =
-  Codex_provider_surface_semantics.apply ~crate:"backend-client" ~file:"backend-client/src/client.rs" ~name:"get_config_bundle" ~params:[] ~literals:[] ~numbers:[] ~calls:["config_bundle_url"; "let"; "exec_bootstrap_get"; "map_err"]
+  Codex_provider_backend_local_root_semantics.get_config_bundle_json ()
 
 (* backend-client/src/client.rs: fn get_user_settings *)
 let get_user_settings  () =
-  Codex_provider_surface_semantics.apply ~crate:"backend-client" ~file:"backend-client/src/client.rs" ~name:"get_user_settings" ~params:[] ~literals:["no-cache, no-store"; "GET"] ~numbers:[] ~calls:["user_settings_url"; "request"; "headers"; "header"; "from_static"; "let"; "exec_request_detailed"; "map_err"]
+  Codex_provider_backend_local_root_semantics.get_user_settings_json ()
 
 (* backend-client/src/client.rs: fn list_workspace_messages *)
 let list_workspace_messages  () =
-  Codex_provider_surface_semantics.apply ~crate:"backend-client" ~file:"backend-client/src/client.rs" ~name:"list_workspace_messages" ~params:[] ~literals:["no-store"; "GET"] ~numbers:[] ~calls:["workspace_messages_url"; "request"; "headers"; "header"; "from_static"; "let"; "exec_request_detailed"; "map_err"]
+  Codex_provider_backend_local_root_semantics.list_workspace_messages_json ()
 
 (* backend-client/src/client/analytics.rs: fn get_account_analytics *)
 let get_account_analytics ~report:report ~start_date:start_date ~end_date:end_date () =
-  Codex_provider_surface_semantics.apply ~crate:"backend-client" ~file:"backend-client/src/client/analytics.rs" ~name:"get_account_analytics" ~params:[("report", report); ("start_date", start_date); ("end_date", end_date)] ~literals:["usage/daily-token-usage-breakdown"; "usage/credit-usage-events"; "usage/daily-workspace-user-token-usage-breakdown"; "usage/daily-workspace-user-credit-usage"; "analytics/daily-workspace-usage-counts"; "analytics/daily-plugin-usage-metrics"; "analytics/daily-skill-usage-metrics"; "api/codex"; "wham"; "start_date"; "end_date"; "breakdown"] ~numbers:[] ~calls:["parse"; "map_err"; "query_pairs_mut"; "append_pair"; "to_string"; "request"; "as_str"; "headers"; "let"; "exec_request_detailed"; "from_str"; "map"]
+  Codex_provider_backend_local_root_semantics.get_account_analytics_json ~report ~start_date ~end_date
 
 (* backend-client/src/client/chatgpt_turn_cost.rs: struct ChatgptThreadTurnCosts *)
 type chatgpt_thread_turn_costs = {
@@ -56,15 +56,15 @@ type chatgpt_thread_turn_costs = {
 
 (* backend-client/src/client/chatgpt_turn_cost.rs: fn query_chatgpt_turn_costs *)
 let query_chatgpt_turn_costs ~threads:threads () =
-  Codex_provider_surface_semantics.apply ~crate:"backend-client" ~file:"backend-client/src/client/chatgpt_turn_cost.rs" ~name:"query_chatgpt_turn_costs" ~params:[("threads", threads)] ~literals:["POST"] ~numbers:[] ~calls:["request"; "headers"; "json"; "iter"; "map"; "collect"; "let"; "exec_request_detailed"; "decode_json"; "map_err"]
+  Codex_provider_backend_local_root_semantics.query_chatgpt_turn_costs_json threads
 
 (* backend-client/src/client/gateway_organization_messages.rs: fn get_gateway_organization_messages *)
 let get_gateway_organization_messages  () =
-  Codex_provider_surface_semantics.apply ~crate:"backend-client" ~file:"backend-client/src/client/gateway_organization_messages.rs" ~name:"get_gateway_organization_messages" ~params:[] ~literals:["A management gateway must be configured"; "no-store"; "GET"] ~numbers:[] ~calls:["as_ref"; "ok_or_else"; "trim_end_matches"; "request"; "headers"; "header"; "from_static"; "let"; "exec_request_detailed"; "decode_json"; "map_err"]
+  Codex_provider_backend_local_root_semantics.get_gateway_organization_messages_json ()
 
 (* backend-client/src/client/plan_history.rs: fn get_plan_limit_history *)
 let get_plan_limit_history  () =
-  Codex_provider_surface_semantics.apply ~crate:"backend-client" ~file:"backend-client/src/client/plan_history.rs" ~name:"get_plan_limit_history" ~params:[] ~literals:["api/codex"; "wham"; "GET"; "Invalid plan history response."] ~numbers:["7"; "404"] ~calls:["request"; "headers"; "let"; "exec_request_detailed"; "status"; "is_some_and"; "as_u16"; "from_str"; "map"; "map_err"]
+  Codex_provider_backend_local_root_semantics.get_plan_limit_history_json ()
 
 (* backend-client/src/client/profile.rs: struct ProfileIdentity *)
 type profile_identity = {
@@ -92,27 +92,27 @@ type profile_stats = {
 
 (* backend-client/src/client/profile.rs: fn get_account_profile *)
 let get_account_profile  () =
-  Codex_provider_surface_semantics.apply ~crate:"backend-client" ~file:"backend-client/src/client/profile.rs" ~name:"get_account_profile" ~params:[] ~literals:["GET"; "Invalid account profile response."] ~numbers:[] ~calls:["token_usage_profile_url"; "request"; "headers"; "let"; "exec_request_detailed"; "from_str"; "map_err"]
+  Codex_provider_backend_local_root_semantics.get_account_profile_json ()
 
 (* backend-client/src/client/rate_limit_resets.rs: fn get_rate_limits_with_reset_credits *)
 let get_rate_limits_with_reset_credits  () =
-  Codex_provider_surface_semantics.apply ~crate:"backend-client" ~file:"backend-client/src/client/rate_limit_resets.rs" ~name:"get_rate_limits_with_reset_credits" ~params:[] ~literals:[] ~numbers:[] ~calls:["get_rate_limits_for_usage"]
+  Codex_provider_backend_local_root_semantics.get_rate_limits_with_reset_credits_json ~supports_luna_reserve:false
 
 (* backend-client/src/client/rate_limit_resets.rs: fn get_rate_limits_with_luna_reserve *)
 let get_rate_limits_with_luna_reserve  () =
-  Codex_provider_surface_semantics.apply ~crate:"backend-client" ~file:"backend-client/src/client/rate_limit_resets.rs" ~name:"get_rate_limits_with_luna_reserve" ~params:[] ~literals:[] ~numbers:[] ~calls:["get_rate_limits_for_usage"]
+  Codex_provider_backend_local_root_semantics.get_rate_limits_with_reset_credits_json ~supports_luna_reserve:true
 
 (* backend-client/src/client/rate_limit_resets.rs: fn list_rate_limit_reset_credits *)
 let list_rate_limit_reset_credits  () =
-  Codex_provider_surface_semantics.apply ~crate:"backend-client" ~file:"backend-client/src/client/rate_limit_resets.rs" ~name:"list_rate_limit_reset_credits" ~params:[] ~literals:["GET"] ~numbers:[] ~calls:["rate_limit_reset_credits_url"; "request"; "headers"; "let"; "exec_request"; "decode_json"]
+  Codex_provider_backend_local_root_semantics.list_rate_limit_reset_credits_json ()
 
 (* backend-client/src/client/rate_limit_resets.rs: fn consume_rate_limit_reset_credit *)
 let consume_rate_limit_reset_credit ~redeem_request_id:redeem_request_id () =
-  Codex_provider_surface_semantics.apply ~crate:"backend-client" ~file:"backend-client/src/client/rate_limit_resets.rs" ~name:"consume_rate_limit_reset_credit" ~params:[("redeem_request_id", redeem_request_id)] ~literals:[] ~numbers:[] ~calls:["consume_rate_limit_reset_credit_request"]
+  Codex_provider_backend_local_root_semantics.consume_rate_limit_reset_credit_json ~redeem_request_id ~credit_id:Codex_json.null
 
 (* backend-client/src/client/rate_limit_resets.rs: fn consume_rate_limit_reset_credit_by_id *)
 let consume_rate_limit_reset_credit_by_id ~redeem_request_id:redeem_request_id ~credit_id:credit_id () =
-  Codex_provider_surface_semantics.apply ~crate:"backend-client" ~file:"backend-client/src/client/rate_limit_resets.rs" ~name:"consume_rate_limit_reset_credit_by_id" ~params:[("redeem_request_id", redeem_request_id); ("credit_id", credit_id)] ~literals:[] ~numbers:[] ~calls:["consume_rate_limit_reset_credit_request"]
+  Codex_provider_backend_local_root_semantics.consume_rate_limit_reset_credit_json ~redeem_request_id ~credit_id
 
 (* backend-client/src/client/task_usage.rs: struct TaskUsageResponse *)
 type task_usage_response = {
@@ -122,7 +122,7 @@ type task_usage_response = {
 
 (* backend-client/src/client/task_usage.rs: fn get_task_usage *)
 let get_task_usage ~threads:threads () =
-  Codex_provider_surface_semantics.apply ~crate:"backend-client" ~file:"backend-client/src/client/task_usage.rs" ~name:"get_task_usage" ~params:[("threads", threads)] ~literals:["Expected at most 100 disjoint tasks and 1,000 thread IDs."; "api/codex"; "wham"; "POST"; "Invalid task usage response."] ~numbers:["100"; "512"; "1000"; "1"; "000"] ~calls:["new"; "is_empty"; "len"; "iter"; "any"; "once"; "chain"; "trim"; "insert"; "as_str"; "derive"; "request"]
+  Codex_provider_backend_local_root_semantics.get_task_usage_json threads
 
 (* backend-client/src/client/thread_usage.rs: struct ThreadUsageBreakdownGroup *)
 type thread_usage_breakdown_group = {
@@ -140,15 +140,15 @@ type thread_usage_breakdown_group = {
 
 (* backend-client/src/client/thread_usage.rs: fn get_threads_usage *)
 let get_threads_usage ~thread_ids:thread_ids () =
-  Codex_provider_surface_semantics.apply ~crate:"backend-client" ~file:"backend-client/src/client/thread_usage.rs" ~name:"get_threads_usage" ~params:[("thread_ids", thread_ids)] ~literals:["expected 1 100 distinct thread IDs"; "application/json"; "POST"; "Invalid thread usage response."; "thread usage returned unexpected threads"] ~numbers:["100"; "1"] ~calls:["iter"; "copied"; "collect"; "is_empty"; "len"; "from"; "thread_usage_url"; "request"; "headers"; "header"; "from_static"; "json"]
+  Codex_provider_backend_local_root_semantics.get_threads_usage_json thread_ids
 
 (* backend-client/src/client/turn_usage.rs: fn query_api_key_turn_costs *)
 let query_api_key_turn_costs ~turn_ids:turn_ids ~provider_headers:provider_headers () =
-  Codex_provider_surface_semantics.apply ~crate:"backend-client" ~file:"backend-client/src/client/turn_usage.rs" ~name:"query_api_key_turn_costs" ~params:[("turn_ids", turn_ids); ("provider_headers", provider_headers)] ~literals:["chatgpt.com"; "chat.openai.com"; "api.chatgpt.com"; "chatgpt-staging.com"; "api.chatgpt-staging.com"; "/v1/analytics/codex/turn-costs"] ~numbers:[] ~calls:["parse"; "map_err"; "into"; "host_str"; "set_host"; "set_path"; "set_query"; "set_fragment"; "iter"; "filter"; "any"; "as_str"]
+  Codex_provider_backend_local_root_semantics.query_api_key_turn_costs_json ~turn_ids ~provider_headers
 
 (* backend-client/src/client/turn_usage.rs: fn query_api_key_turn_costs_at *)
 let query_api_key_turn_costs_at ~url:url ~turn_ids:turn_ids ~provider_headers:provider_headers () =
-  Codex_provider_surface_semantics.apply ~crate:"backend-client" ~file:"backend-client/src/client/turn_usage.rs" ~name:"query_api_key_turn_costs_at" ~params:[("url", url); ("turn_ids", turn_ids); ("provider_headers", provider_headers)] ~literals:["application/json"; "POST"] ~numbers:[] ~calls:["headers_with"; "clone"; "request"; "headers"; "header"; "from_static"; "json"; "let"; "exec_request_detailed"; "decode_json"; "map_err"]
+  Codex_provider_backend_local_root_semantics.query_api_key_turn_costs_at_json ~url ~turn_ids ~provider_headers
 
 (* backend-client/src/types.rs: struct RateLimitResetCreditsSummary *)
 type rate_limit_reset_credits_summary = {
@@ -246,12 +246,12 @@ type token_usage_profile_daily_bucket = {
 }
 
 (* chatgpt/src/chatgpt_client.rs: fn chatgpt_get_request_with_timeout *)
-let chatgpt_get_request_with_timeout ~config:config ~auth:auth ~runtime:runtime ~path:path ~timeout:timeout () =
-  Codex_provider_surface_semantics.apply ~crate:"chatgpt" ~file:"chatgpt/src/chatgpt_client.rs" ~name:"chatgpt_get_request_with_timeout" ~params:[("config", config); ("auth", auth); ("runtime", runtime); ("path", path); ("timeout", timeout)] ~literals:["ChatGPT backend requests require Codex backend auth"; "ChatGPT account ID not available, please re-run `codex login`"; "Content-Type"; "application/json"; "Failed to send request"; "Failed to parse JSON response"; "Request failed with status {status}: {body}"] ~numbers:[] ~calls:["uses_codex_backend"; "get_account_id"; "is_some"; "trim_end_matches"; "trim_start_matches"; "let"; "prepare_client_auth"; "get"; "headers"; "default_headers"; "apply_auth_headers"; "default"]
+let chatgpt_get_request_with_timeout ~config:_ ~auth:_ ~runtime:_ ~path:path ~timeout:_ () =
+  Codex_provider_backend_local_root_semantics.chatgpt_request_json ~is_post:false ~path ~product_sku:Codex_json.null
 
 (* chatgpt/src/chatgpt_client.rs: fn chatgpt_post_request_with_timeout *)
-let chatgpt_post_request_with_timeout ~config:config ~auth:auth ~path:path ~body:body ~timeout:timeout ~product_sku:product_sku ~runtime:runtime () =
-  Codex_provider_surface_semantics.apply ~crate:"chatgpt" ~file:"chatgpt/src/chatgpt_client.rs" ~name:"chatgpt_post_request_with_timeout" ~params:[("config", config); ("auth", auth); ("path", path); ("body", body); ("timeout", timeout); ("product_sku", product_sku); ("runtime", runtime)] ~literals:["ChatGPT backend requests require Codex backend auth"; "ChatGPT account ID not available, please re-run codex login"; "Content-Type"; "application/json"; "Failed to send request"; "Failed to parse JSON response"; "Request failed with status {status}: {body}"] ~numbers:[] ~calls:["uses_codex_backend"; "get_account_id"; "is_some"; "trim_end_matches"; "trim_start_matches"; "let"; "prepare_client_auth"; "post"; "headers"; "default_headers"; "apply_auth_headers"; "default"]
+let chatgpt_post_request_with_timeout ~config:_ ~auth:_ ~path:path ~body:_ ~timeout:_ ~product_sku:product_sku ~runtime:_ () =
+  Codex_provider_backend_local_root_semantics.chatgpt_request_json ~is_post:true ~path ~product_sku
 
 (* chatgpt/src/connectors.rs: struct ConnectorMetadataReadResult *)
 type connector_metadata_read_result = {
@@ -261,7 +261,7 @@ type connector_metadata_read_result = {
 
 (* ollama/src/line_buffer.rs: fn extend_from_slice *)
 let extend_from_slice ~bytes:bytes () =
-  Codex_provider_surface_semantics.apply ~crate:"ollama" ~file:"ollama/src/line_buffer.rs" ~name:"extend_from_slice" ~params:[("bytes", bytes)] ~literals:[] ~numbers:[] ~calls:["extend_from_slice"]
+  Codex_provider_backend_local_root_semantics.extend_from_slice_json bytes
 
 (* ollama/src/pull.rs: trait PullProgressReporter *)
 let pull_progress_reporter_methods = [ "on_event" ]

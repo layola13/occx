@@ -4420,3 +4420,98 @@ and query encoding reused from Codex_encoding_utilities,
 PlanType rendering from Codex_auth, same_owner/same_login also
 exist in codex_provider_shallow_semantics (census entries still
 delegate there); nothing replaced.  ococ overlap unchanged.
+
+## Completeness deepening round 7: backend + local-provider root supply (2026-12-24)
+
+Semantic deepening: new codex_provider_backend_local_root_semantics
+(1,974 lines, semantic name, <=2000) transcribes the backend-client /
+chatgpt / ollama / lmstudio root-supply shallow surface the generic
+engine only pinned, 34 registry entries.  client.rs (PathStyle from
+/backend-api, base-url trailing-slash strip with chatgpt.com /
+chat.openai.com /backend-api normalization, new / without-redirects /
+for-config-endpoint pool constructors with the config base kept
+un-normalized, from_auth and from_auth_with_runtime(_without_redirects)
+ladders, runtime-bound with_auth_provider gate, bearer FedRAMP claim
+OR-ing with the invalid-claims bail vs opaque-token arm, mutators with
+invalid user-agent retention, header assembly order with codex-cli
+default / account-id validity / X-OpenAI-Fedramp, Debug field set
+with non-exhaustive finish, RequestError status / unauthorized
+(runtime-denial exclusion) / Display / source / From arms,
+DeleteRequestError auth/timeout/transport/status classification with
+204-only success, exec_request and exec_request_detailed wording,
+exec_bootstrap_get 5s bound with connect/timeout/request-or-elapsed
+RespectSystemProxy retry, decode_json wording, transcribe mime table /
+multipart shape / 64KiB cap, voice query and HTTP-status wording,
+share_feedback four-part gate with account-routing and residency
+header forwarding); endpoint URLs for both path styles (accounts
+check, profiles/me, nudge email, workspace messages, settings/user,
+usage, reset credits and consume, thread/task usage, thread
+estimates, statsig bootstrap) with config_bundle_url custom-server
+precedence and single-slash strip vs gateway-messages trim-all, cache
+controls, and the invalid-response wordings; rate-limit mapping
+(plan-type collapse arms edu/education and guest/free_workspace/
+quorum/k12/unknown, reached-kind Unknown to None, ceiling window
+minutes, credits, spend-control unit ladder dropping unknown units,
+primary-plus-additional snapshot assembly, codex-preferred selection,
+ordinary-usage-allowed passthrough, normal-model-slug attach,
+luna-reserve opt-in header, consume body skipping absent credit_id);
+analytics report routes and query-pair order (credits undated,
+breakdown vs group_by=day, workspace_user, enterprise-token modes,
+top limits) with response-variant mapping; plan-history days=7 with
+404-as-absent, approximate default true, dimension unknown absorption;
+profile invocation kind unknown absorption; statsig bootstrap 10s
+timeout, status-as-error and payload-context wording, camelCase
+field; chatgpt turn-cost legacy native default Some(0) and
+visible-total missing/negative/overflow rules with sorted
+settled-response request body; task-usage batch gate (100 tasks,
+512-byte ids, disjoint, 1,000 ids) and response gate (requested
+roots, no repeats, finite percentages), percentage wording,
+TaskCredits 128-byte decimal validation and sign/power/digit ordering
+with equality by ordering; thread-usage 1-100 distinct gate,
+unexpected/omitted wordings, estimate-less row dropping; api-key
+turn-cost analytics host rewrite, fixed path, organization/project
+header filtering; types.rs consume-code and workspace-message serde
+names, windows-reset and commit-attribution defaults, account-entry
+defaults, government-workspace predicate, malformed-SKU fallback,
+accounts/check list-vs-map inventory-completeness ladder and ordering
+projection; chatgpt_client cached-client factory+residency reuse key,
+GET/POST auth gates with their distinct backtick wording, URL join,
+SKU/content-type header order, response classification,
+prepare_client_auth step order; ollama host-root /v1 conversion,
+scanned-prefix line buffer, pull-event decoding, CLI reporter
+manifest suppression / padding / per-digest sums / GB header / speed
+line with TUI delegation, probe URL and route-vs-connection error
+split, fetch-models empty-on-non-success, fetch-version
+trim/v-strip/None arms, pull stream line skip/error-end/success-end
+ladder, pull-with-reporter wordings, ensure_oss_ready pull/present/
+warn arms and the 0.13.4 responses gate with dev 0.0.0 qualifying;
+lmstudio check-server / load-model / fetch-models wordings, lms PATH
+then home fallback discovery, download command plan with -1 signal
+code, ensure_oss_ready connect-propagates vs warn-then-load ladder.
+Twenty-six registered surface_backend functions now delegate here
+instead of the generic engine (from_base_url,
+from_auth_with_runtime_without_redirects, get_rate_limits_many,
+get_voice_settings, get_accounts_check, get_token_usage_profile,
+get_config_bundle, get_user_settings, list_workspace_messages,
+get_account_analytics, query_chatgpt_turn_costs,
+get_gateway_organization_messages, get_plan_limit_history,
+get_account_profile, both rate-limit reset-credit reads,
+list_rate_limit_reset_credits, both consume variants, get_task_usage,
+get_threads_usage, both api-key turn-cost queries, both chatgpt
+request helpers, extend_from_slice); the no-parameter registry
+entries delegate over the default ChatGPT backend state, as
+registered.  Missing remains 0: no registry entry was removed or
+renamed, counts unchanged.
+
+Verification: dune build -j 2 (provider selftest target, separate
+build dir under ~/.cache, TMPDIR under ~/.cache) passes;
+codex_provider_selftest 242 checks pass (6 new backend/local root
+checks).  Remaining shallow surface: the other registered functions
+still run through the generic engine as computed plans; struct/enum
+field types remain Codex_json.t at the JSON boundary; live effects
+(HTTP sends, process spawn, stderr rendering, JWT claim parsing)
+remain decisions over supplied state, and status Display covers the
+codes this surface renders.  Overlap registered only: endpoint URL
+and header decisions also exist in codex_backend / codex_http_client,
+semver comparison in the plugin root module; nothing replaced.
+ococ overlap unchanged.
