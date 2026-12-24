@@ -3751,3 +3751,58 @@ coordinator-maintained.
 | codex_config_git_root_discovery | lib/worktree.ml, lib/fs_util.ml | git root/worktree discovery |
 | codex_config_home_directory / path_utilities | lib/platform.ml, lib/fs_util.ml | home/platform path handling |
 | codex_config_blocking_lru_cache / capped_output_buffer / string_truncation_template | lib/shared_cache.ml, lib/tool_output.ml | LRU cache, output capping/truncation |
+
+## Fix round 6 / seventh-pass acceptance (2026-12-24, HEAD a0fd191e)
+
+Binary probes at the fix5 binary: the 13 true-diff unchanged
+(cfg-10/13/14/15/26/63/146/147/165/181/259/263/266 — root/cli/
+appserver wiring or registered hybrid deviation; mcp add --url
+still unwired, --env written but stdio login hint printed,
+forced_login_method still not applied, marketplace add/remove
+still stub, CODEX_HOME bare/ignored, doctor short).
+
+Fresh nested-table scan (32 wrong-type cases, `features list`
+stderr+rc vs oracle) closed the round-5 long tail (cfg-269):
+empty-field tables now validate nested scalar/enum/required
+fields — tui effects/rendering, presets (required input),
+model_availability_nux (flatten u32, parent path), browser/
+computer-use allow-deny origin/app policies + windows exes,
+permissions profile bodies (description/extends, workspace_roots
+bool map, filesystem untagged access modes incl. scoped tables
+and glob_scan_max_depth, network scalars/mode/domains/
+unix_sockets/mitm hooks+actions, credentials mask_files/files),
+mcp idp (required issuer/client_id), tools web_search untagged
+bool-or-config input + location, experimental_request_user_input/
+update_plan/image_generation/notes, tool_suggest discoverables/
+disabled_tools (required type/id), agents roles, skills bundled
++ config (required enabled), hooks events matcher groups +
+tagged handlers (command/mcp_tool/prompt/agent), otel tool_result
+max_bytes, exporter table form (required endpoint, protocol for
+otlp-http) + tls certificate paths, apps/plugins nested
+(omit_tools_from, approval modes/reviewers, tools/links,
+plugin mcp_servers overlays). Flatten-buffered error paths now
+truncate at the flatten parent (apps, plugins, permissions,
+model_availability_nux), matching oracle `in \`apps\``.
+
+Semantic validation (cfg-270): loader validate_client_config
+extended to approval_policy="untrusted" rejection, tui.presets
+slot-digit + input empty/shell-command/8000-byte rules, and
+permission-profile selection (profiles without
+default_permissions unless legacy sandbox_mode, default requires
+[permissions] table, undefined profile, unknown built-in
+`:bogus`, extends undefined/unsupported built-in/cycle) —
+wording oracle-probed on features/mcp/plugin list.
+
+Source-newer nested validations the oracle accepts (tools.notes
+recent, image_generation storage, agents.roles fields, hooks
+events shape, mcp idp auth-method/secret fields) registered
+cfg-271 version-drift. Keymap unknown context/action/binding and
+tui.status_line_provider scalar are accepted by oracle and left
+unvalidated (source keymap is a map; binding parse is TUI-side).
+
+Self-check: 230 checks, 0 failures (+2 fix-round checks).
+Binary rebuild blocked this round by another track's mid-edit
+syntax error in appserver schema driver; library flips expected
+on rebuild (root already routes config through loader
+decode/validate). Verdict counts: 214 consistent / 13 drift /
+13 true / 31 blocked = 271 (was 212/12/13/31 = 268).

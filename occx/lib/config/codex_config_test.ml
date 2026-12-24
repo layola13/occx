@@ -2854,5 +2854,131 @@ code_mode = { enabled = true }
          | Ok _ -> true
          | Error _ -> false));
 
+
+  check "nested table validation (fix round 6)"
+    (let decode src =
+       match T.parse src with
+       | Ok v -> Ty.decode v
+       | Error e -> Error { Ty.path = []; message = e.message }
+     in
+     let err_path src =
+       match decode src with
+       | Error e -> Some (e.Ty.path, e.Ty.message)
+       | Ok _ -> None
+     in
+     let ok src = match decode src with Ok _ -> true | Error _ -> false in
+     err_path "[tui.effects]\nstarfield = \"yes\"\n"
+     = Some
+         ( [ "tui"; "effects"; "starfield" ],
+           "invalid type: string \"yes\", expected a boolean" )
+     && err_path "[tui.presets.p1]\nlabel = \"x\"\n"
+        = Some ([ "tui"; "presets"; "p1" ], "missing field `input`")
+     && err_path "[tui.model_availability_nux]\nfoo = \"yes\"\n"
+        = Some
+            ( [ "tui"; "model_availability_nux" ],
+              "invalid type: string \"yes\", expected u32" )
+     && err_path "[browser_use.default_origin_policy]\naccess = \"bogus\"\n"
+        = Some
+            ( [ "browser_use"; "default_origin_policy"; "access" ],
+              "unknown variant `bogus`, expected `allow` or `deny`" )
+     && err_path "[permissions.p1]\ndescription = 1.5\n"
+        = Some
+            ( [ "permissions" ],
+              "invalid type: floating point `1.5`, expected a string" )
+     && err_path "[permissions.p1.filesystem]\n\"/tmp\" = \"bogus\"\n"
+        = Some
+            ( [ "permissions" ],
+              "data did not match any variant of untagged enum \
+               FilesystemPermissionToml" )
+     && err_path "[apps.myapp]\nenabled = \"yes\"\n"
+        = Some
+            ( [ "apps" ],
+              "invalid type: string \"yes\", expected a boolean" )
+     && err_path
+          "[mcp_enterprise_managed_auth.idp]\nissuer = \"https://e.com\"\n"
+        = Some
+            ( [ "mcp_enterprise_managed_auth"; "idp" ],
+              "missing field `client_id`" )
+     && err_path "[tools.web_search]\ncontext_size = \"bogus\"\n"
+        = Some
+            ( [ "tools"; "web_search" ],
+              "data did not match any variant of untagged enum \
+               WebSearchToolConfigInput" )
+     && err_path
+          "[[tool_suggest.discoverables]]\ntype = \"bogus\"\nid = \"x\"\n"
+        = Some
+            ( [ "tool_suggest"; "discoverables"; "type" ],
+              "unknown variant `bogus`, expected `connector` or `plugin`" )
+     && err_path "[[skills.config]]\nname = \"x\"\n"
+        = Some ([ "skills"; "config" ], "missing field `enabled`")
+     && err_path "[otel.tool_result]\nmax_bytes = \"yes\"\n"
+        = Some
+            ( [ "otel"; "tool_result"; "max_bytes" ],
+              "invalid type: string \"yes\", expected usize" )
+     && err_path "[otel.exporter.otlp-http.tls]\nca_certificate = 1.5\n"
+        = Some ([ "otel"; "exporter" ], "missing field `endpoint`")
+     && err_path "[[hooks.events.PreToolUse]]\nmatcher = 1.5\n"
+        = Some
+            ( [ "hooks"; "events"; "PreToolUse"; "matcher" ],
+              "invalid type: floating point `1.5`, expected a string" )
+     && ok "[tools]\nweb_search = true\n"
+     && ok
+          "[permissions.p1.filesystem]\n\"/tmp\" = \"read\"\n\
+           [permissions.p1.network.domains]\n\"example.com\" = \"allow\"\n"
+     && ok
+          "[[hooks.events.PreToolUse]]\nmatcher = \"Bash\"\n\
+           [[hooks.events.PreToolUse.hooks]]\ntype = \"command\"\n\
+           command = \"echo hi\"\n"
+     && ok "[tui.presets.\"1\"]\ninput = \"hi\"\nlabel = \"x\"\n"
+     && ok
+          "[browser_use.default_origin_policy]\naccess = \"allow\"\n\
+           [computer_use.macos.bundle_ids]\n\"com.x\" = \"deny\"\n\
+           [tools.web_search]\ncontext_size = \"low\"\n\
+           [tools.web_search.location]\ncountry = \"US\"\n\
+           [skills.bundled]\nenabled = false\n\
+           [otel.exporter.otlp-http]\nendpoint = \
+           \"https://example.com\"\nprotocol = \"json\"\n\
+           [otel.exporter.otlp-http.tls]\nca_certificate = \
+           \"/tmp/ca.pem\"\n[apps.myapp]\nenabled = true\n\
+           omit_tools_from = [\"direct\"]\n");
+
+
+  check "client config semantic validation (fix round 6)"
+    (let validate src =
+       match T.parse src with
+       | Error e -> Error e.message
+       | Ok v -> (
+           match Ty.decode v with
+           | Error e -> Error e.Ty.message
+           | Ok cfg -> L.validate_client_config cfg)
+     in
+     validate "approval_policy = \"untrusted\"\n"
+     = Error
+         "approval_policy = \"untrusted\" is no longer supported; remove \
+          this setting"
+     && validate "[tui.presets.p1]\ninput = \"hi\"\n"
+        = Error "tui.presets.p1: slot must be a single digit from 0 to 9"
+     && validate "[tui.presets.\"1\"]\ninput = \"!ls\"\n"
+        = Error
+            "tui.presets.1: Presets support prompts and slash commands, \
+             not shell commands."
+     && validate "[permissions.p1]\ndescription = \"d\"\n"
+        = Error
+            "config defines `[permissions]` profiles but does not set \
+             `default_permissions`"
+     && validate "default_permissions = \"nope\"\n"
+        = Error "default_permissions requires a `[permissions]` table"
+     && validate
+          "default_permissions = \"p1\"\n[permissions.p1]\nextends = \
+           \"p2\"\n[permissions.p2]\nextends = \"p1\"\n"
+        = Error
+            "permissions profile inheritance cycle detected: p1 -> p2 \
+             -> p1"
+     && validate
+          "sandbox_mode = \"read-only\"\n[permissions.p1]\ndescription \
+           = \"d\"\n"
+        = Ok ()
+     && validate "default_permissions = \":read-only\"\n" = Ok ());
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

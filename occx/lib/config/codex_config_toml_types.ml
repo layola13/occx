@@ -1076,6 +1076,15 @@ type field_check =
   | FThreadStore
   | FKeymap
   | FConversationWidth
+  | FTableReq of string * string list * (string * field_check) list
+  | FArrayTableReq of string * string list * (string * field_check) list
+  | FEnumMap of string list
+  | FEnumList of string list
+  | FFlattenIntMap of string
+  | FWebSearchTool
+  | FHookEvents
+  | FPermissionProfiles
+  | FMapOfReq of string * string list * (string * field_check) list
 
 let parent_path path =
   match List.rev path with _ :: rest -> List.rev rest | [] -> []
@@ -1168,7 +1177,7 @@ let rec check_value path check value =
       (* flatten: serde_path_to_error stops at the parent *)
       check_map_values path entries (fun _k v ->
           match v with
-          | T.Table inner -> check_table_fields path fields inner
+          | T.Table inner -> check_table_fields_flat path fields inner
           | _ -> invalid_type path v ("struct " ^ name))
   | FFlattenMapOf _, v -> invalid_type path v "a map"
   | FArrayOfTable name, T.Array xs ->
@@ -1200,15 +1209,32 @@ let rec check_value path check value =
       else unknown_variant path s variants
   | FOtelExporter, T.Table entries -> (
       match entries with
-      | [ (("otlp-http" | "otlp-grpc") as _kind, T.Table inner) ] ->
-          check_table_fields path
-            [
-              ("endpoint", FString);
-              ("headers", FStringMap);
-              ("protocol", FEnum [ "binary"; "json" ]);
-              ("tls", FTable ("OtelTlsConfig", []));
-            ]
-            inner
+      | [ (("otlp-http" | "otlp-grpc") as kind, T.Table inner) ] ->
+          let required =
+            if kind = "otlp-http" then [ "endpoint"; "protocol" ]
+            else [ "endpoint" ]
+          in
+          check_value path
+            (FTableReq
+               ( "OtelExporterKind",
+                 required,
+                 [
+                   ("endpoint", FString);
+                   ("headers", FStringMap);
+                   ("protocol", FEnum [ "binary"; "json" ]);
+                   ( "tls",
+                     FTable
+                       ( "OtelTlsConfig",
+                         [
+                           ("ca-certificate", FPath);
+                           ("ca_certificate", FPath);
+                           ("client-certificate", FPath);
+                           ("client_certificate", FPath);
+                           ("client-private-key", FPath);
+                           ("client_private_key", FPath);
+                         ] ) );
+                 ] ))
+            (T.Table inner)
       | [ (other, _) ] ->
           unknown_variant path other
             [ "none"; "gateway"; "statsig"; "otlp-http"; "otlp-grpc" ]
@@ -1267,6 +1293,103 @@ let rec check_value path check value =
           | other ->
               invalid_type (path @ [ context ]) other "a map")
   | FKeymap, v -> invalid_type path v "struct TuiKeymap"
+  | FTableReq (_name, required, fields), T.Table entries -> (
+      match
+        List.find_opt (fun r -> not (List.mem_assoc r entries)) required
+      with
+      | Some r -> err path (Printf.sprintf "missing field `%s`" r)
+      | None -> check_table_fields path fields entries)
+  | FTableReq (name, _, _), v -> invalid_type path v ("struct " ^ name)
+  | FArrayTableReq (_name, required, fields), T.Array xs ->
+      let rec go = function
+        | [] -> Ok ()
+        | T.Table entries :: rest -> (
+            match
+              List.find_opt
+                (fun r -> not (List.mem_assoc r entries))
+                required
+            with
+            | Some r -> err path (Printf.sprintf "missing field `%s`" r)
+            | None -> (
+                match check_table_fields path fields entries with
+                | Ok () -> go rest
+                | Error _ as e -> e))
+        | v :: _ -> invalid_type path v "a map"
+      in
+      go xs
+  | FArrayTableReq (name, _, _), v ->
+      invalid_type path v ("a sequence of struct " ^ name)
+  | FMapOfReq (name, required, fields), T.Table entries ->
+      check_map_values path entries (fun k v ->
+          check_value (path @ [ k ])
+            (FTableReq (name, required, fields))
+            v)
+  | FMapOfReq _, v -> invalid_type path v "a map"
+  | FEnumMap variants, T.Table entries ->
+      check_map_values path entries (fun k v ->
+          check_value (path @ [ k ]) (FEnum variants) v)
+  | FEnumMap _, v -> invalid_type path v "a map"
+  | FEnumList variants, T.Array xs ->
+      let rec go = function
+        | [] -> Ok ()
+        | x :: rest -> (
+            match check_value path (FEnum variants) x with
+            | Ok () -> go rest
+            | Error _ as e -> e)
+      in
+      go xs
+  | FEnumList _, v -> invalid_type path v "a sequence"
+  | FFlattenIntMap expected, T.Table entries ->
+      (* flatten map: serde_path_to_error stops at the parent *)
+      check_map_values path entries (fun _k v ->
+          check_value path (FInt expected) v)
+  | FFlattenIntMap _, v -> invalid_type path v "a map"
+  | FWebSearchTool, T.Boolean _ -> Ok ()
+  | FWebSearchTool, T.Table entries ->
+      let fields =
+        [
+          ("context_size", FEnum [ "low"; "medium"; "high" ]);
+          ("allowed_domains", FStringList);
+          ( "location",
+            FTable
+              ( "WebSearchLocation",
+                [
+                  ("country", FString);
+                  ("region", FString);
+                  ("city", FString);
+                  ("timezone", FString);
+                ] ) );
+        ]
+      in
+      if
+        List.exists
+          (fun (k, _) -> not (List.mem_assoc k fields))
+          entries
+      then
+        err path
+          "data did not match any variant of untagged enum \
+           WebSearchToolConfigInput"
+      else (
+        match check_table_fields path fields entries with
+        | Ok () -> Ok ()
+        | Error _ ->
+            err path
+              "data did not match any variant of untagged enum \
+               WebSearchToolConfigInput")
+  | FWebSearchTool, _ ->
+      err path
+        "data did not match any variant of untagged enum \
+         WebSearchToolConfigInput"
+  | FHookEvents, T.Table events ->
+      check_map_values path events (fun event v ->
+          check_hook_event_groups (path @ [ event ]) v)
+  | FHookEvents, v -> invalid_type path v "struct HookEventsToml"
+  | FPermissionProfiles, T.Table entries ->
+      check_map_values path entries (fun _k v ->
+          match v with
+          | T.Table inner -> check_permission_profile path inner
+          | _ -> invalid_type path v "struct PermissionProfileToml")
+  | FPermissionProfiles, v -> invalid_type path v "a map"
   | FConversationWidth, T.Integer i ->
       if i < 0L || i > 65535L then
         err path
@@ -1295,6 +1418,253 @@ and check_table_fields path fields entries =
       | None -> Ok ()
       | Some check -> check_value (path @ [ k ]) check v)
 
+(* Flatten-buffered structs: serde_path_to_error cannot see past
+   the flatten boundary, so every nested error reports [path]. *)
+and check_table_fields_flat path fields entries =
+  check_map_values path entries (fun k v ->
+      match List.assoc_opt k fields with
+      | None -> Ok ()
+      | Some check -> check_value_flat path check v)
+
+and check_value_flat path check value =
+  match (check, value) with
+  | FTable (_name, fields), T.Table entries ->
+      check_table_fields_flat path fields entries
+  | FMapOf (_name, fields), T.Table entries ->
+      check_map_values path entries (fun _k v ->
+          match v with
+          | T.Table inner -> check_table_fields_flat path fields inner
+          | _ -> invalid_type path v "a map")
+  | FArrayTableReq (_name, required, fields), T.Array xs ->
+      let rec go = function
+        | [] -> Ok ()
+        | T.Table entries :: rest -> (
+            match
+              List.find_opt
+                (fun r -> not (List.mem_assoc r entries))
+                required
+            with
+            | Some r -> err path (Printf.sprintf "missing field `%s`" r)
+            | None -> (
+                match check_table_fields_flat path fields entries with
+                | Ok () -> go rest
+                | Error _ as e -> e))
+        | v :: _ -> invalid_type path v "a map"
+      in
+      go xs
+  | FEnumMap variants, T.Table entries ->
+      check_map_values path entries (fun _k v ->
+          check_value path (FEnum variants) v)
+  | FTableReq (_name, required, fields), T.Table entries -> (
+      match
+        List.find_opt (fun r -> not (List.mem_assoc r entries)) required
+      with
+      | Some r -> err path (Printf.sprintf "missing field `%s`" r)
+      | None -> check_table_fields_flat path fields entries)
+  | FMapOfReq (_name, required, fields), T.Table entries ->
+      check_map_values path entries (fun _k v ->
+          match v with
+          | T.Table inner -> (
+              match
+                List.find_opt
+                  (fun r -> not (List.mem_assoc r inner))
+                  required
+              with
+              | Some r -> err path (Printf.sprintf "missing field `%s`" r)
+              | None -> check_table_fields_flat path fields inner)
+          | _ -> invalid_type path v "a map")
+  | _ -> check_value path check value
+
+and check_hook_handler path entries =
+  match List.assoc_opt "type" entries with
+  | None -> err path "missing field `type`"
+  | Some (T.String kind) -> (
+      let required, fields =
+        match kind with
+        | "command" ->
+            ( [ "command" ],
+              [
+                ("command", FString);
+                ("commandWindows", FString);
+                ("command_windows", FString);
+                ("timeout", FInt "u64");
+                ("async", FBool);
+                ("statusMessage", FString);
+                ("onFailure", FEnum [ "continue"; "block" ]);
+                ("includeWorkspaceRoots", FBool);
+                ("additionalContextLimit", FInt "usize");
+              ] )
+        | "mcp_tool" ->
+            ( [ "server"; "tool" ],
+              [
+                ("server", FString);
+                ("tool", FString);
+                ("timeout", FInt "u64");
+                ("statusMessage", FString);
+                ("onFailure", FEnum [ "continue"; "block" ]);
+                ("includeWorkspaceRoots", FBool);
+                ("additionalContextLimit", FInt "usize");
+              ] )
+        | "prompt" | "agent" -> ([], [])
+        | _ -> ([], [])
+      in
+      if not (List.mem kind [ "command"; "mcp_tool"; "prompt"; "agent" ])
+      then
+        unknown_variant (path @ [ "type" ]) kind
+          [ "command"; "mcp_tool"; "prompt"; "agent" ]
+      else
+        match
+          List.find_opt
+            (fun r -> not (List.mem_assoc r entries))
+            required
+        with
+        | Some r -> err path (Printf.sprintf "missing field `%s`" r)
+        | None -> check_table_fields path fields entries)
+  | Some v -> invalid_type (path @ [ "type" ]) v "a string"
+
+and check_hook_event_groups path value =
+  match value with
+  | T.Array groups ->
+      let rec go = function
+        | [] -> Ok ()
+        | T.Table entries :: rest -> (
+            let matcher_check =
+              match List.assoc_opt "matcher" entries with
+              | None -> Ok ()
+              | Some v -> check_value (path @ [ "matcher" ]) FString v
+            in
+            match matcher_check with
+            | Error _ as e -> e
+            | Ok () -> (
+                match List.assoc_opt "hooks" entries with
+                | None -> go rest
+                | Some (T.Array handlers) ->
+                    let rec goh = function
+                      | [] -> go rest
+                      | T.Table h :: r -> (
+                          match check_hook_handler path h with
+                          | Ok () -> goh r
+                          | Error _ as e -> e)
+                      | v :: _ -> invalid_type path v "a map"
+                    in
+                    goh handlers
+                | Some v -> invalid_type (path @ [ "hooks" ]) v "a sequence"))
+        | v :: _ -> invalid_type path v "struct MatcherGroup"
+      in
+      go groups
+  | v -> invalid_type path v "a sequence"
+
+and check_permission_profile path entries =
+  let access_modes = [ "read"; "write"; "deny"; "none" ] in
+  let fs_permission _k v =
+    match v with
+    | T.String s when List.mem s access_modes -> Ok ()
+    | T.Table scoped ->
+        if
+          List.for_all
+            (fun (_, x) ->
+              match x with
+              | T.String s -> List.mem s access_modes
+              | _ -> false)
+            scoped
+        then Ok ()
+        else
+          err path
+            "data did not match any variant of untagged enum \
+             FilesystemPermissionToml"
+    | _ ->
+        err path
+          "data did not match any variant of untagged enum \
+           FilesystemPermissionToml"
+  in
+  let fields =
+    [
+      ("description", FString);
+      ("extends", FString);
+      ("workspace_roots", FBoolMap);
+      ( "network",
+        FTable
+          ( "NetworkToml",
+            [
+              ("enabled", FBool);
+              ("proxy_url", FString);
+              ("enable_socks5", FBool);
+              ("transparent_tcp", FBool);
+              ("socks_url", FString);
+              ("enable_socks5_udp", FBool);
+              ("allow_upstream_proxy", FBool);
+              ("dangerously_allow_non_loopback_proxy", FBool);
+              ("dangerously_allow_all_unix_sockets", FBool);
+              ("mode", FEnum [ "limited"; "full" ]);
+              ("domains", FEnumMap [ "allow"; "deny" ]);
+              ("unix_sockets", FEnumMap [ "allow"; "deny" ]);
+              ("allow_local_binding", FBool);
+              ( "mitm",
+                FTable
+                  ( "NetworkMitmToml",
+                    [
+                      ("version", FInt "u8");
+                      ( "hooks",
+                        FMapOf
+                          ( "NetworkMitmHookToml",
+                            [
+                              ("schemes", FStringList);
+                              ("ports", FAny);
+                              ("host", FString);
+                              ("methods", FStringList);
+                              ("path_prefixes", FStringList);
+                              ("action", FStringList);
+                            ] ) );
+                      ( "actions",
+                        FMapOf
+                          ( "NetworkMitmActionToml",
+                            [
+                              ("strip_request_headers", FStringList);
+                              ( "inject_request_headers",
+                                FArrayTableReq
+                                  ( "NetworkMitmInjectedHeaderToml",
+                                    [ "name" ],
+                                    [
+                                      ("placeholder", FString);
+                                      ("name", FString);
+                                      ("secret_env_var", FString);
+                                      ("secret_file", FString);
+                                      ("prefix", FString);
+                                    ] ) );
+                            ] ) );
+                    ] ) );
+            ] ) );
+      ( "credentials",
+        FTable
+          ( "CredentialPermissionsToml",
+            [
+              ("mask_files", FBool);
+              ( "files",
+                FArrayTableReq
+                  ( "CredentialFileRule",
+                    [ "path"; "url_prefixes" ],
+                    [
+                      ("path", FString);
+                      ("extract", FString);
+                      ("url_prefixes", FStringList);
+                    ] ) );
+            ] ) );
+    ]
+  in
+  check_map_values path entries (fun k v ->
+      if k = "filesystem" then
+        match v with
+        | T.Table inner ->
+            check_map_values path inner (fun fk fv ->
+                if fk = "glob_scan_max_depth" then
+                  check_value path (FInt "usize") fv
+                else fs_permission fk fv)
+        | _ -> invalid_type path v "struct FilesystemPermissionsToml"
+      else
+        match List.assoc_opt k fields with
+        | None -> Ok ()
+        | Some check -> check_value_flat path check v)
+
 let feature_toggle_fields = [ ("enabled", FBool) ]
 
 let tui_fields =
@@ -1307,8 +1677,26 @@ let tui_fields =
     ("notification_condition", FEnumAtParent [ "unfocused"; "always" ]);
     ("animations", FBool);
     ("screen_reader_detection_done", FBool);
-    ("effects", FTable ("TuiEffects", []));
-    ("rendering", FTable ("TuiRendering", []));
+    ( "effects",
+      FTable
+        ( "TuiEffects",
+          [
+            ("starfield", FBool);
+            ("shimmer", FBool);
+            ("welcome", FBool);
+            ("effort", FBool);
+            ("progress", FBool);
+            ("title", FBool);
+          ] ) );
+    ( "rendering",
+      FTable
+        ( "TuiRendering",
+          [
+            ("mermaid", FBool);
+            ("math", FBool);
+            ("tables", FBool);
+            ("lists", FBool);
+          ] ) );
     ("show_tooltips", FBool);
     ("show_server_version_notice", FBool);
     ("auto_recap", FBool);
@@ -1338,8 +1726,12 @@ let tui_fields =
     ("close_command_center_on_chat_switch", FBool);
     ("resume_cwd", FEnum [ "current"; "session" ]);
     ("keymap", FKeymap);
-    ("presets", FMapOf ("QuickDial", []));
-    ("model_availability_nux", FTable ("ModelAvailabilityNuxConfig", []));
+    ( "presets",
+      FMapOfReq
+        ( "QuickDial",
+          [ "input" ],
+          [ ("input", FString); ("label", FString) ] ) );
+    ("model_availability_nux", FFlattenIntMap "u32");
     ("terminal_resize_reflow_max_rows", FInt "usize");
   ]
 
@@ -1396,27 +1788,73 @@ let remaining_field_checks : (string * field_check) list =
           [
             ("allow_history_access", FBool);
             ( "default_origin_policy",
-              FTable ("BrowserUseOriginPolicyConfigToml", []) );
+              FTable
+                ( "BrowserUseOriginPolicyConfigToml",
+                  [
+                    ("access", FEnum [ "allow"; "deny" ]);
+                    ("downloads", FEnum [ "allow"; "deny" ]);
+                    ("uploads", FEnum [ "allow"; "deny" ]);
+                    ("full_cdp_access", FEnum [ "allow"; "deny" ]);
+                  ] ) );
             ( "origins",
-              FMapOf ("BrowserUseOriginPolicyConfigToml", []) );
+              FMapOf
+                ( "BrowserUseOriginPolicyConfigToml",
+                  [
+                    ("access", FEnum [ "allow"; "deny" ]);
+                    ("downloads", FEnum [ "allow"; "deny" ]);
+                    ("uploads", FEnum [ "allow"; "deny" ]);
+                    ("full_cdp_access", FEnum [ "allow"; "deny" ]);
+                  ] ) );
           ] ) );
     ( "computer_use",
       FTable
         ( "ComputerUseConfigToml",
           [
             ("default_app_access", FEnum [ "allow"; "deny" ]);
-            ("macos", FTable ("ComputerUseMacosConfigToml", []));
-            ("windows", FTable ("ComputerUseWindowsConfigToml", []));
+            ( "macos",
+              FTable
+                ( "ComputerUseMacosConfigToml",
+                  [ ("bundle_ids", FEnumMap [ "allow"; "deny" ]) ] ) );
+            ( "windows",
+              FTable
+                ( "ComputerUseWindowsConfigToml",
+                  [
+                    ("aumids", FEnumMap [ "allow"; "deny" ]);
+                    ( "exes",
+                      FArrayTableReq
+                        ( "ComputerUseWindowsExeConfigToml",
+                          [ "publisher_name"; "product_name"; "access" ],
+                          [
+                            ("publisher_name", FString);
+                            ("product_name", FString);
+                            ("binary_name", FString);
+                            ("access", FEnum [ "allow"; "deny" ]);
+                          ] ) );
+                  ] ) );
           ] ) );
     ("allow_symlinked_codex_home", FBool);
     ("default_permissions", FString);
-    ("permissions", FFlattenMapOf ("PermissionProfileToml", []));
+    ("permissions", FPermissionProfiles);
     ("model_instructions_file", FPath);
     ("compact_prompt", FString);
     ("forced_chatgpt_workspace_id", FWorkspaceIds);
     ( "mcp_enterprise_managed_auth",
       FRequiredTable
-        ("McpEnterpriseManagedAuthConfig", "idp", [ ("idp", FTable ("McpServerIdpOAuthConfig", [])) ]) );
+        ( "McpEnterpriseManagedAuthConfig",
+          "idp",
+          [
+            ( "idp",
+              FTableReq
+                ( "McpServerIdpOAuthConfig",
+                  [ "issuer"; "client_id" ],
+                  [
+                    ("issuer", FString);
+                    ("client_id", FString);
+                    ("client_secret", FString);
+                    ( "token_endpoint_auth_method",
+                      FEnum [ "client_secret_basic"; "client_secret_post" ] );
+                  ] ) );
+          ] ) );
     ("mcp_optional_startup_grace_ms", FInt "u64");
     ("thread_unload_delay_secs", FInt "u64");
     ("js_repl_node_path", FPath);
@@ -1479,20 +1917,49 @@ let remaining_field_checks : (string * field_check) list =
       FTable
         ( "ToolsToml",
           [
-            ("web_search", FTable ("WebSearchToolConfig", []));
+            ("web_search", FWebSearchTool);
             ( "experimental_request_user_input",
-              FTable ("ExperimentalRequestUserInput", []) );
-            ("update_plan", FTable ("UpdatePlanToolConfig", []));
-            ("image_generation", FTable ("ImageGenerationToolConfig", []));
+              FTable
+                ( "ExperimentalRequestUserInput",
+                  [ ("enabled", FBool) ] ) );
+            ( "update_plan",
+              FTable ("UpdatePlanToolConfig", [ ("enabled", FBool) ]) );
+            ( "image_generation",
+              FTable
+                ( "ImageGenerationToolConfig",
+                  [
+                    ( "storage",
+                      FEnum [ "codex_home"; "workspace" ] );
+                  ] ) );
             ("history", FBool);
-            ("notes", FTable ("NotesToolConfig", []));
+            ( "notes",
+              FTable
+                ( "NotesToolConfig",
+                  [
+                    ("enabled", FBool);
+                    ("recent", FEnum [ "none"; "names"; "content" ]);
+                  ] ) );
           ] ) );
     ( "tool_suggest",
       FTable
         ( "ToolSuggestConfig",
           [
-            ("discoverables", FArrayOfTable "ToolSuggestDiscoverable");
-            ("disabled_tools", FArrayOfTable "ToolSuggestDisabledTool");
+            ( "discoverables",
+              FArrayTableReq
+                ( "ToolSuggestDiscoverable",
+                  [ "type"; "id" ],
+                  [
+                    ("type", FEnum [ "connector"; "plugin" ]);
+                    ("id", FString);
+                  ] ) );
+            ( "disabled_tools",
+              FArrayTableReq
+                ( "ToolSuggestDisabledTool",
+                  [ "type"; "id" ],
+                  [
+                    ("type", FEnum [ "connector"; "plugin" ]);
+                    ("id", FString);
+                  ] ) );
           ] ) );
     ( "code_mode",
       FTable ("CodeModeToml", [ ("heartbeat_interval_s", FInt "u32") ]) );
@@ -1507,7 +1974,14 @@ let remaining_field_checks : (string * field_check) list =
             ("default_subagent_reasoning_effort", FString);
             ("job_max_runtime_seconds", FInt "u64");
             ("interrupt_message", FBool);
-            ("roles", FMapOf ("AgentRoleToml", []));
+                        ( "roles",
+              FMapOf
+                ( "AgentRoleToml",
+                  [
+                    ("description", FString);
+                    ("config_file", FPath);
+                    ("nickname_candidates", FStringList);
+                  ] ) );
           ] ) );
     ( "goals",
       FTable
@@ -1539,19 +2013,50 @@ let remaining_field_checks : (string * field_check) list =
             ( "catalog_layout",
               FEnum [ "legacy"; "descriptions"; "descriptions_and_names" ]
             );
-            ("bundled", FTable ("BundledSkillsConfig", []));
+            ( "bundled",
+              FTable ("BundledSkillsConfig", [ ("enabled", FBool) ]) );
             ("include_instructions", FBool);
             ("max_context_tokens", FNonZero "usize");
-            ("config", FArrayOfTable "SkillConfig");
+            ( "config",
+              FArrayTableReq
+                ( "SkillConfig",
+                  [ "enabled" ],
+                  [
+                    ("path", FPath);
+                    ("name", FString);
+                    ("enabled", FBool);
+                  ] ) );
           ] ) );
     ( "hooks",
       FTable
         ( "HooksToml",
           [
-            ("events", FTable ("HookEventsToml", []));
-            ("state", FMapOf ("HookStateToml", [ ("enabled", FBool) ]));
+            ("events", FHookEvents);
+            ( "state",
+              FMapOf
+                ( "HookStateToml",
+                  [ ("enabled", FBool); ("trusted_hash", FString);
+                  ("trusted_content_hash", FString) ] ) );
           ] ) );
-    ("plugins", FFlattenMapOf ("PluginConfig", [ ("enabled", FBool) ]));
+    ( "plugins",
+      FFlattenMapOf
+        ( "PluginConfig",
+          [
+            ("enabled", FBool);
+            ("remote_plugin_id", FString);
+            ("release_id", FString);
+            ("auto_provision", FBool);
+            ( "mcp_servers",
+              FMapOf
+                ( "PluginMcpServerConfig",
+                  [
+                    ("enabled", FBool);
+                    ( "default_tools_approval_mode",
+                      FEnum [ "auto"; "prompt"; "writes"; "approve" ] );
+                    ("enabled_tools", FStringList);
+                    ("disabled_tools", FStringList);
+                  ] ) );
+          ] ) );
     ( "marketplaces",
       FMapOf
         ( "MarketplaceConfig",
@@ -1578,7 +2083,40 @@ let remaining_field_checks : (string * field_check) list =
       FTable ("AnalyticsConfigToml", [ ("enabled", FBool) ]) );
     ( "feedback",
       FTable ("FeedbackConfigToml", [ ("enabled", FBool) ]) );
-    ("apps", FFlattenMapOf ("AppConfig", [ ("enabled", FBool) ]));
+    ( "apps",
+      FFlattenMapOf
+        ( "AppConfig",
+          [
+            ("enabled", FBool);
+            ( "omit_tools_from",
+              FEnumList [ "code_mode"; "deferred"; "direct" ] );
+            ( "approvals_reviewer",
+              FEnum [ "user"; "auto_review"; "guardian_subagent" ] );
+            ("destructive_enabled", FBool);
+            ("open_world_enabled", FBool);
+            ( "default_tools_approval_mode",
+              FEnum [ "auto"; "prompt"; "writes"; "approve" ] );
+            ("default_tools_enabled", FBool);
+            ( "tools",
+              FMapOf
+                ( "AppToolConfig",
+                  [
+                    ("enabled", FBool);
+                    ( "approval_mode",
+                      FEnum [ "auto"; "prompt"; "writes"; "approve" ] );
+                    ( "approvals_reviewer",
+                      FEnum [ "user"; "auto_review"; "guardian_subagent" ] );
+                  ] ) );
+            ( "links",
+              FMapOf
+                ( "AppLinkConfig",
+                  [
+                    ( "approvals_reviewer",
+                      FEnum [ "user"; "auto_review"; "guardian_subagent" ] );
+                    ( "default_tools_approval_mode",
+                      FEnum [ "auto"; "prompt"; "writes"; "approve" ] );
+                  ] ) );
+          ] ) );
     ("desktop", FMapAny);
     ( "otel",
       FTable
@@ -1586,7 +2124,10 @@ let remaining_field_checks : (string * field_check) list =
           [
             ("headers_helper", FString);
             ("headers_helper_refresh_interval_ms", FNonZero "u64");
-            ("tool_result", FTable ("ToolResultLogConfig", []));
+            ( "tool_result",
+              FTable
+                ( "ToolResultLogConfig",
+                  [ ("max_bytes", FInt "usize") ] ) );
             ("log_sse_deltas", FBool);
             ("log_user_prompt", FBool);
             ("log_agent_responses", FBool);

@@ -99,7 +99,33 @@
    layers=[] (pass-5 hang not reproduced this probe shape);
    still appserver-owned.  Other 12 true-diff unchanged at
    the pre-fix binary (root wiring pending).  Counts now:
-   212 / 12 / 13 / 31 = 268. *)
+   212 / 12 / 13 / 31 = 268.
+   Fix round 6 / seventh-pass acceptance (2026-12-24, HEAD
+   a0fd191e): binary probes at the fix5 binary confirm the 13
+   true-diff unchanged (cfg-10/13/14/15/26/63/146/147/165/
+   181/259/263/266; root/cli/appserver wiring or registered
+   hybrid deviation).  Fresh nested-table scan (32 cases,
+   features list vs oracle) found the round-5 long tail:
+   empty-field tables accepted wrong-typed nested values
+   (tui effects/rendering/presets/nux, browser/computer-use
+   origin/app policies, permissions profile bodies, mcp idp
+   body, tools web_search/notes/image_generation, tool_suggest
+   entries, agents roles, skills bundled/config, hooks
+   events/handlers, otel tool_result/tls + exporter required
+   endpoint/protocol, apps/plugins nested) and flatten error
+   paths were one level too deep (apps.enabled vs apps).
+   Library fix cfg-269 consistent; source-newer nested
+   validations the oracle accepts are cfg-271 version-drift.
+   Semantic validation cfg-270 consistent: loader
+   validate_client_config now also rejects approval_policy
+   untrusted, tui.presets slot/input rules, and permission
+   profile selection (profiles without default_permissions,
+   undefined/unknown-built-in default, extends undefined/
+   cycle), oracle-probed wording.  Self-check 230/230.
+   Binary rebuild blocked this round by another track's
+   mid-edit syntax error (appserver schema driver); flips
+   expected on rebuild since root routes through loader
+   decode/validate.  Counts now: 214 / 13 / 13 / 31 = 271. *)
 
 type verdict = Consistent | Version_drift | True_diff | Blocked_live
 
@@ -380,6 +406,9 @@ let first_pass_verdicts : (string * string * verdict * string) list =
     ("cfg-266", "appserver config/read includeLayers", True_diff, "narrowed round 5: communicate-style probe answers includeLayers but layers=[] empty (pass-5 25s hang not reproduced under this probe shape; oracle probe flaky, no id=2 response captured); appserver dispatch must populate layers from config library config_read_layers (cfg-259/264)");
     ("cfg-267", "ConfigToml field validation coverage + error order", Consistent, "new+fixed round 5: 109-field wrong-type scan (float probe, features list stderr) found ~55 fields unvalidated (daybreak/auto_review/browser_use/permissions/tui/analytics/otel/notice/... rc0 vs oracle bootstrap rc1) + expected-name drift (sqlite_home/log_dir path string, project_doc_max_bytes/tool_output_token_limit usize, background_terminal_max_timeout u64, ShellEnvironmentPolicyTomlRaw) + struct-order first error vs serde document order; decode now validates all fields in document order incl. nested scalar/enum/untagged Notifications/Repr/MicrophoneChannels, flatten path truncation (permissions/plugins/apps), otel exporter table form, missing-field idp/type; self-check 228/228, binary flip on rebuild (root already calls loader decode, incl. -c overrides)");
     ("cfg-268", "source-newer field validations vs oracle", Version_drift, "round 5 validation follows source 52baeae where oracle 0.164.0-alpha.9 accepts: otel exporter gateway variant, tui notification_method osc777, rollout_trace/code_mode/responses.process_mode/skills.catalog_layout/realtime.session_type fields, tui.max_conversation_width >= 20 (G5)");
+    ("cfg-269", "nested ConfigToml table validation", Consistent, "new+fixed round 6: 32-case nested wrong-type scan vs oracle (features list) found empty-field tables accepting nested errors; decode now validates tui effects/rendering/presets(required input)/model_availability_nux(flatten u32), browser/computer-use allow-deny policies + windows exes, permissions profile bodies (filesystem untagged access modes, network domains/unix_sockets/mitm, credentials files, workspace_roots), mcp idp required issuer/client_id, tools web_search untagged input + location, tool_suggest type/id required, skills bundled/config required enabled, otel tool_result max_bytes + exporter required endpoint/protocol + tls paths, apps/plugins nested (omit_tools_from, approval modes, tools/links, mcp_servers overlays); flatten error paths truncated to parent (apps/permissions) matching oracle; self-check 230/230, binary flip on rebuild");
+    ("cfg-270", "client config semantic validation", Consistent, "new+fixed round 6: loader validate_client_config extended beyond thread-store endpoint/legacy profile to approval_policy=untrusted rejection, tui.presets slot digit + input empty/shell/8000-byte rules, and permission-profile selection (profiles without default_permissions unless sandbox_mode legacy, default_permissions requires table/undefined profile/unknown built-in, extends undefined/unsupported-built-in/cycle), all oracle-probed wording on features/mcp/plugin list; self-check added");
+    ("cfg-271", "source-newer nested validations vs oracle", Version_drift, "round 6 nested validation follows source 52baeae where oracle 0.164.0-alpha.9 accepts: tools.notes recent, tools.image_generation storage, agents.roles description/config_file, hooks.events matcher/handler shape, mcp idp token_endpoint_auth_method/client_secret fields (oracle deny_unknown_fields lists only issuer/client_id)");
   ]
 
 let count v =

@@ -351,22 +351,174 @@ let load_file_layer source path =
 let resolve_profile_v2_config_path codex_home profile_name =
   Filename.concat codex_home (profile_name ^ config_profile_v2_suffix)
 
-(* validate_client_config (core/src/config/mod.rs), config-file subset *)
+(* validate_client_config (core/src/config/mod.rs) plus the
+   permission-profile selection checks from
+   core/src/config/permissions.rs that every config-loading
+   command surfaces; wording verbatim.  The full raw-TOML form
+   also lives in Codex_config_path_and_shell_env (later in dune
+   order, so the presets arm is copy-carried here). *)
 let validate_client_config (cfg : Codex_config_toml_types.config_toml) =
-  match T.get "experimental_thread_store_endpoint" cfg.raw with
-  | Some _ ->
-      Error
-        "`experimental_thread_store_endpoint` is no longer supported; \
-         remove it from config.toml"
-  | None -> (
-      match cfg.profile with
-      | Some profile ->
+  let raw = cfg.raw in
+  if T.get "experimental_thread_store_endpoint" raw <> None then
+    Error
+      "`experimental_thread_store_endpoint` is no longer supported; \
+       remove it from config.toml"
+  else
+    match cfg.profile with
+    | Some profile ->
+        Error
+          (Printf.sprintf
+             "legacy `profile = \"%s\"` config is no longer supported; \
+              use `--profile %s` with `%s.config.toml` instead"
+             profile profile profile)
+    | None ->
+        if T.get "approval_policy" raw = Some (T.String "untrusted") then
           Error
-            (Printf.sprintf
-               "legacy `profile = \"%s\"` config is no longer supported; \
-                use `--profile %s` with `%s.config.toml` instead"
-               profile profile profile)
-      | None -> Ok ())
+            "approval_policy = \"untrusted\" is no longer supported; \
+             remove this setting"
+        else
+          let presets =
+            match T.get_path [ "tui"; "presets" ] raw with
+            | Some (T.Table entries) ->
+                List.sort (fun (a, _) (b, _) -> String.compare a b) entries
+            | _ -> []
+          in
+          let trim_ws s =
+            let n = String.length s in
+            let i = ref 0 in
+            while
+              !i < n
+              && (s.[!i] = ' ' || s.[!i] = '\t' || s.[!i] = '\n'
+                 || s.[!i] = '\r')
+            do
+              incr i
+            done;
+            String.sub s !i (n - !i)
+          in
+          let rec check_presets = function
+            | [] -> Ok ()
+            | (slot, dial) :: rest ->
+                if
+                  not
+                    (String.length slot = 1 && slot.[0] >= '0'
+                   && slot.[0] <= '9')
+                then
+                  Error
+                    (Printf.sprintf
+                       "tui.presets.%s: slot must be a single digit from \
+                        0 to 9"
+                       slot)
+                else
+                  let input =
+                    match T.get "input" dial with
+                    | Some (T.String s) -> s
+                    | _ -> ""
+                  in
+                  let trimmed = trim_ws input in
+                  let reason =
+                    if trimmed = "" then
+                      Some "Preset input cannot be empty."
+                    else if trimmed.[0] = '!' then
+                      Some
+                        "Presets support prompts and slash commands, not \
+                         shell commands."
+                    else if String.length input > 8000 then
+                      Some "Preset input cannot exceed 8,000 UTF-8 bytes."
+                    else None
+                  in
+                  (match reason with
+                  | Some reason ->
+                      Error (Printf.sprintf "tui.presets.%s: %s" slot reason)
+                  | None -> check_presets rest)
+          in
+          (match check_presets presets with
+          | Error _ as e -> e
+          | Ok () ->
+              let profiles =
+                match T.get "permissions" raw with
+                | Some (T.Table entries) -> entries
+                | _ -> []
+              in
+              let default_permissions =
+                match T.get "default_permissions" raw with
+                | Some (T.String s) -> Some s
+                | _ -> None
+              in
+              let builtins =
+                [ ":read-only"; ":workspace"; ":danger-full-access" ]
+              in
+              (match default_permissions with
+              | Some name when List.mem name builtins -> Ok ()
+              | Some name
+                when String.length name > 0 && name.[0] = ':' ->
+                  Error
+                    (Printf.sprintf
+                       "default_permissions refers to unknown built-in \
+                        profile `%s`"
+                       name)
+              | Some name ->
+                  if profiles = [] then
+                    Error
+                      "default_permissions requires a `[permissions]` \
+                       table"
+                  else if not (List.mem_assoc name profiles) then
+                    Error
+                      (Printf.sprintf
+                         "default_permissions refers to undefined profile \
+                          `%s`"
+                         name)
+                  else
+                    (* extends ancestry: undefined parent / cycle *)
+                    let rec ancestry visited name =
+                      if List.mem name visited then
+                        let rec from_cycle = function
+                          | x :: xs when x = name -> x :: xs
+                          | _ :: xs -> from_cycle xs
+                          | [] -> []
+                        in
+                        Error
+                          (Printf.sprintf
+                             "permissions profile inheritance cycle \
+                              detected: %s"
+                             (String.concat " -> "
+                                (from_cycle visited @ [ name ])))
+                      else
+                        match List.assoc_opt name profiles with
+                        | None -> Ok ()
+                        | Some profile -> (
+                            match T.get "extends" profile with
+                            | Some (T.String parent) ->
+                                if List.mem parent builtins then Ok ()
+                                else if
+                                  String.length parent > 0
+                                  && parent.[0] = ':'
+                                then
+                                  Error
+                                    (Printf.sprintf
+                                       "permissions profile `%s` cannot \
+                                        extend unsupported built-in \
+                                        profile `%s`"
+                                       name parent)
+                                else if not (List.mem_assoc parent profiles)
+                                then
+                                  Error
+                                    (Printf.sprintf
+                                       "permissions profile `%s` extends \
+                                        undefined profile `%s`"
+                                       name parent)
+                                else ancestry (visited @ [ name ]) parent
+                            | _ -> Ok ())
+                    in
+                    ancestry [] name
+              | None ->
+                  if
+                    profiles <> []
+                    && T.get "sandbox_mode" raw = None
+                  then
+                    Error
+                      "config defines `[permissions]` profiles but does \
+                       not set `default_permissions`"
+                  else Ok ()))
 
 let ( let* ) = Result.bind
 
