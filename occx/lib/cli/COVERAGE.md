@@ -3703,3 +3703,29 @@ oracle and source 52baeae per CONTRACT section 7 (cloud/apply
 removal and tcp-tunnel args registered as drift, spec not
 rolled back).  ococ overlap remains registered only, nothing
 replaced.
+
+## Differential fix round 14 (2026-12-24, T3 cli)
+
+Pass-15 acceptance prep + root-supply interface.  Full
+evidence and verdict deltas in DIFFERENTIAL_SCAN_VERDICTS.md
+(fix round 14 section): cli true differences 44 -> 44 net
+(5 new 一致 findings fixed same round, registered 433);
+plugin-remove-unknown and doctor assembly are supply-ready
+and flip on root adoption.  Oracle-vs-harness matrix 180
+argv, 120 byte-identical modulo version.  Selftest 508
+checks, 0 failures.
+
+Modules touched: codex_cli_subcommand_driver (7 new supply
+effect fields with empty-state default_* bodies, plugin
+list marketplace empty normalisation, debug prompt-input /
+remote-control arms, doctor_supply record +
+doctor_outcome_of_supply), codex_clap (excess positional
+unrecognized-subcommand shape, sandbox help subcommand),
+codex_cli_selftest (round-14 checks).
+
+Reuse: no ococ code carried verbatim this round; fixes are
+transcriptions of upstream plugin_cmd.rs / marketplace_cmd.rs
+/ remote_control_cmd.rs arms and clap error shapes, verified
+byte-wise against the oracle and source 52baeae per CONTRACT
+section 7.  ococ overlap remains registered only, nothing
+replaced.

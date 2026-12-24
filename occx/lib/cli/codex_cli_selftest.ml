@@ -1536,6 +1536,79 @@ let () =
        (expect_parsed "remote archive parse"
           [ "--remote"; "ws://x"; "archive"; "nope" ])
      = None);
+  (* fix round 14: plugin add/remove valid-selection supply
+     (empty-state defaults byte-exact vs oracle), plugin list
+     marketplace empty shape, remote-control --no-daemon bail,
+     debug prompt-input supply, doctor supply record. *)
+  check "driver round14 plugin/remote/debug arms"
+    (let run argv =
+       Subcommand_driver.run Subcommand_driver.default_effects ~os:"linux"
+         (expect_parsed "round14 parse" argv) in
+     let stdout_is argv expected =
+       match run argv with
+       | Subcommand_driver.Ran o ->
+           o.exit_code = 0 && o.stdout = expected && o.stderr = ""
+       | Not_cli_owned -> false in
+     let stderr_is argv expected =
+       match run argv with
+       | Subcommand_driver.Ran o ->
+           o.exit_code = 1 && o.stdout = "" && o.stderr = expected
+       | Not_cli_owned -> false in
+     stdout_is [ "plugin"; "remove"; "foo@bar" ]
+       "Removed plugin `foo` from marketplace `bar`.\n"
+     && stdout_is [ "plugin"; "remove"; "foo@bar"; "--json" ]
+          "{\n  \"pluginId\": \"foo@bar\",\n  \"name\": \"foo\",\n  \
+           \"marketplaceName\": \"bar\"\n}\n"
+     && stdout_is
+          [ "plugin"; "remove"; "foo"; "--marketplace"; "bar"; "--json" ]
+          "{\n  \"pluginId\": \"foo@bar\",\n  \"name\": \"foo\",\n  \
+           \"marketplaceName\": \"bar\"\n}\n"
+     && stderr_is [ "plugin"; "add"; "foo@bar" ]
+          "Error: plugin `foo` was not found in marketplace `bar`\n"
+     && stdout_is [ "plugin"; "list"; "--marketplace"; "bar" ]
+          "No plugins found in marketplace `bar`.\n"
+     && stdout_is [ "plugin"; "list" ] "No marketplace plugins found.\n"
+     && stderr_is [ "remote-control"; "--no-daemon"; "start" ]
+          "Error: `--no-daemon` cannot be used with a remote-control \
+           subcommand\n"
+     && stderr_is [ "remote-control"; "--no-daemon"; "stop" ]
+          "Error: `--no-daemon` cannot be used with a remote-control \
+           subcommand\n"
+     && stderr_is [ "debug"; "prompt-input"; "hello" ]
+          "Error: prompt construction not wired yet (owner: \
+           root/provider)\n");
+  (* fix round 14 clap: excess positional resembling a
+     subcommand is unrecognized-subcommand (oracle-pinned:
+     foo extra tips 'e', hello world stays unexpected);
+     sandbox help subcommand wins over trailing COMMAND. *)
+  expect_error "excess positional similar subcommand"
+    [ "foo"; "extra" ]
+    "error: unrecognized subcommand 'extra'\n\n  tip: a similar \
+     subcommand exists: 'e'";
+  expect_error "excess positional dissimilar unexpected"
+    [ "hello"; "world" ] "error: unexpected argument 'world' found";
+  check "sandbox help subcommand"
+    (match parse [ "sandbox"; "help" ] with
+     | Help text -> contains text "Usage: codex sandbox"
+     | _ -> false);
+  check "sandbox help uninstall"
+    (match parse [ "sandbox"; "help"; "uninstall" ] with
+     | Help text -> contains text "Usage: codex sandbox uninstall"
+     | _ -> false);
+  expect_error "sandbox help bogus no tip" [ "sandbox"; "help"; "bogus" ]
+    "error: unrecognized subcommand 'bogus'\n\nUsage: codex sandbox";
+  check "doctor supply record outcome"
+    (let m =
+       expect_parsed "doctor supply parse" [ "doctor"; "--json" ] in
+     let o =
+       Subcommand_driver.doctor_outcome_of_supply
+         { Subcommand_driver.empty_doctor_supply with
+           version = "0.0.0-test";
+           codex_home = "/nonexistent-home";
+           cwd = "/nonexistent-cwd" }
+         m in
+     o.stderr = "" && contains o.stdout "\"auth.credentials\""
+     && contains o.stdout "\"network.env\"");
   (* exec startup driver: stdin notice, then trust, auth last. *)
   let exec_log = ref [] in
   let exec_fx : Subcommand_driver.exec_effects =
@@ -1984,9 +2057,8 @@ let () =
      && is_error
           [ "plugin"; "marketplace"; "add"; "--sparse"; "x"; "/tmp" ]
           "--sparse is only supported for git marketplace sources"
-     && (match run [ "plugin"; "marketplace"; "add"; "owner/repo" ] with
-         | Not_cli_owned -> true
-         | Ran _ -> false));
+     && is_error [ "plugin"; "marketplace"; "add"; "owner/repo" ]
+          "marketplace install not wired yet (owner: config)");
   check "mcp add stdio output has no login hint"
     (let effects =
        { Subcommand_driver.default_effects with

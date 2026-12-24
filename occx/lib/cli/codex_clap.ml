@@ -2051,16 +2051,24 @@ let parse root argv =
           positionals := (p.pid, [ v ]) :: !positionals;
           note_present p.pid
       | None ->
-          let tip =
-            match did_you_mean
-                    (List.map (fun c -> c.name) cmd.subcommands)
-                    v
-            with
-            | s :: _ when cmd.subcommands <> [] ->
-                Some (Printf.sprintf "a similar subcommand exists: '%s'" s)
-            | _ -> None
+          (* Clap: an excess positional that resembles a
+             subcommand (name/alias/help, Jaro-Winkler > 0.7)
+             is an unrecognized-subcommand error, not an
+             unexpected argument (codex foo extra tips 'e';
+             codex hello world stays unexpected). *)
+          let candidates =
+            List.concat_map
+              (fun c -> c.name :: Option.to_list c.alias)
+              cmd.subcommands
+            @ if cmd.subcommands <> [] then [ "help" ] else []
           in
-          raise_err (err_unexpected_argument ~inherited:inherited_globals cmd ~arg_str:v ?tip ())
+          if did_you_mean candidates v <> [] then
+            raise_err
+              (err_unrecognized_subcommand ~inherited:inherited_globals cmd v)
+          else
+            raise_err
+              (err_unexpected_argument ~inherited:inherited_globals cmd
+                 ~arg_str:v ())
     in
     let find_sub name =
       List.find_opt
@@ -2123,8 +2131,13 @@ let parse root argv =
             | Some p -> p.ptrailing_var_arg
             | None -> false)
             (* a subcommand name still wins at position 0
-               (codex sandbox uninstall vs codex sandbox <COMMAND>) *)
-            && not (!seen_positional = 0 && find_sub tok <> None)
+               (codex sandbox uninstall vs codex sandbox <COMMAND>),
+               and so does the help subcommand (codex sandbox
+               help [uninstall]) *)
+            && not
+                 (!seen_positional = 0
+                 && (find_sub tok <> None
+                    || (tok = "help" && cmd.subcommands <> [])))
           then
             let p = List.nth cmd.positionals !seen_positional in
             positionals := (p.pid, tok :: rest) :: !positionals

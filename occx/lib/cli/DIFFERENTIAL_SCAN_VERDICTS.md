@@ -1858,3 +1858,112 @@ effect (unchanged); login --device-auth flow (provider);
 sandbox execvp "(os error N)" suffix (sandbox); apply_patch
 argv0 usage (unchanged); execpolicy parse-error starlark
 wording (unchanged).
+
+## Fix round 14 (2026-12-24, T3 cli) + pass-15 acceptance prep
+
+Baseline: pass-14 cli 428 registered (一致 219, 版本漂移 111,
+真不同 44, blocked-live 54), head 4011ee14, global true 221.
+Method (lion scan discipline): failing argv pinned against the
+oracle before fixing; one root at a time (plugin/marketplace
+write supply, then clap excess-positional/help shapes); shared
+layers list consumers (effects record: bin make_effects is the
+only constructor outside cli, main_driver/selftest use
+default_effects; clap parse: all command paths, pinned cases +
+full selftest).  Probes: isolated CODEX_HOME under
+~/workspace/occx-scan-home/cli14, stdin closed, dead proxy
+127.0.0.1:18301; oracle vs a cli-library harness (parse +
+root guards + Subcommand_driver.default_effects) over 180 argv
+across integration/exec/clap surfaces: 120 byte-identical
+(modulo version string), remaining diffs are harness-not-bin
+arms (exec/sandbox/completion/login), help/catalog drift,
+doctor assembly detail, and the supply arms below.  Baseline
+bin (built at head) re-measured: plugin remove still stub,
+doctor --json 3377B subset vs oracle ~13.1kB -- no flips this
+round; flips land when root consumes the supply below.
+Full cli selftest 508 checks, 0 failures (498 baseline +
+round-14 checks; anti-regression: no consistent entry
+regressed in the 180-argv matrix).
+
+Cli-side fixes this round (root-clustered, frozen list):
+
+- Plugin/marketplace write supply (integration cluster):
+  valid plugin add/remove selections and valid marketplace
+  add/remove/upgrade arms no longer return Not_cli_owned;
+  they delegate to new effects fields plugin_add/plugin_remove/
+  marketplace_add/marketplace_remove/marketplace_upgrade.
+  Selection validation and empty states stay cli-owned;
+  default_* bodies are the exact empty-state behaviours
+  (plugin add not-found bail, plugin remove no-op success
+  human/JSON -- byte-identical vs oracle via harness), so
+  root can fill the fields with defaults today and swap in
+  config state effects later.  Plugin list marketplace-
+  filtered empty shape normalised cli-side ("No plugins
+  found in marketplace `X`.").
+- debug prompt-input and remote-control bare/start arms
+  delegate to new debug_prompt_input / remote_control_start
+  effects (prompt construction root/provider; daemon start
+  appserver); remote-control --no-daemon with a subcommand
+  bails cli-side byte-exact.
+- Doctor supply record: Driver.doctor_supply +
+  empty_doctor_supply + doctor_outcome_of_supply map plain
+  integrator values onto Doctor_assembly full report in one
+  call (wiring example in the driver comment); flags read
+  from matches cli-side.
+- Clap excess positional: a surplus positional resembling a
+  subcommand (name/alias/help, Jaro-Winkler > 0.7) is now
+  unrecognized-subcommand with tip (foo extra / app extra
+  byte-identical vs oracle; hello world stays unexpected).
+- Clap sandbox help: `sandbox help [uninstall]` reaches the
+  help subcommand instead of the trailing COMMAND positional
+  (help bogus byte-identical; help pages keep known global-
+  args drift).
+
+New findings registered this round (5, all fixed same round;
+severity low, all from new coverage surface, 0 recurrences):
+
+| entry | verdict | category | evidence |
+|---|---|---|---|
+| plugin-add-not-found | 一致 | integration-tests | foo@bar not-found bail byte-identical harness vs oracle |
+| plugin-list-marketplace-empty | 一致 | integration-tests | --marketplace bar empty line byte-identical |
+| remote-control-no-daemon-bail | 一致 | dispatch | --no-daemon start/stop bail byte-identical |
+| excess-positional-unrecognized | 一致 | clap-error | foo/app extra unrecognized+tip 'e' byte-identical |
+| sandbox-help-subcommand | 一致 | clap-error | sandbox help/uninstall render; help bogus byte-identical |
+
+Counts: cli true 44 -> 44 net (no flips; plugin-remove-unknown
+and doctor 3 are supply-ready, flip on root adoption),
+registered 428 -> 433 (一致 224, 版本漂移 111, 真不同 44,
+blocked-live 54).  Remaining true clusters unchanged:
+integration suites (12) + exec tests (7) turn surfaces,
+doctor binary assembly adoption (3 + dns), standalone/root
+wiring (6), sandbox launch (2), startup identity/oauth (2),
+miniz/serde goldens (2), plugin-remove-unknown (1),
+broken-pipe / arg0 / legacy-keys / execpolicy parse wording
+(tools/root/sandbox).  Registry .ml tables not synced this
+round (verdict md is the record, as in rounds 1-13).
+Drift re-checked, all upstream-changed (source newer than
+oracle), none copied-old: review --verbosity tip
+(ConversationOptions global), --profile migrate-nfs-db
+wording, git-credential command presence.  Same-root
+recurrence: doctor assembly supply unadopted since round 4
+(re-offered rounds 9-14, 6th recurrence); plugin write stub
+2nd recurrence (registered round 13, supply round 14).
+
+Root supply needed (coordinator, single entry points):
+bin make_effects must fill the 7 new effects fields
+(compiler-guided; defaults: plugin_add=Driver.default_plugin_add,
+plugin_remove=Driver.default_plugin_remove,
+marketplace_add/remove/upgrade=Driver.default_marketplace_*,
+debug_prompt_input=Driver.default_debug_prompt_input,
+remote_control_start=Driver.default_remote_control_start)
+-- filling defaults alone flips plugin-remove-unknown;
+real config uninstall/install effects replace defaults when
+landed.  Doctor: replace bin doctor_outcome subset body with
+Driver.doctor_outcome_of_supply { empty_doctor_supply with
+version/codex_home/cwd/model/model_provider/mcp_server_count/
+auth_mode/enabled_feature_flags/approval_policy/
+linux_sandbox_helper } m -- flips doctor-human-report/
+doctor-json-report/env-proxy-both-cases.  debug prompt-input
+prompt-construction effect, remote-control daemon start
+effect, exec auth_ready turn pre-emption, login
+--device-auth, sandbox execvp "(os error N)" suffix,
+apply_patch argv0 usage, execpolicy parse wording unchanged.

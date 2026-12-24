@@ -148,6 +148,63 @@ type effects = {
   (* Configured marketplace names; empty state cli-owned. *)
   marketplace_names : unit -> string list;
   marketplace_list_output : json:bool -> (string, string) result;
+  (* ---- round 14 root supply: plugin/marketplace writes,
+     debug prompt-input, remote-control start.  Selection
+     validation, empty states and output shapes are cli-owned
+     below; these effects perform the state change owned by
+     config/provider/appserver and return the full stdout
+     (Ok) or the anyhow message without the "Error: " prefix
+     (Error).  Root wiring: fill each field in bin make_effects
+     (compiler-guided); until the owning track lands, root may
+     supply the [default_*] bodies below, which are the exact
+     empty-state behaviours. ---- *)
+  (* plugin_cmd.rs run_plugin_add: find marketplace, install,
+     render Added/Installed-root lines or JsonPluginAddOutput.
+     Default (no marketplaces): the not-found bail. *)
+  plugin_add :
+    plugin_name:string ->
+    marketplace_name:string ->
+    json:bool ->
+    (string, string) result;
+  (* plugin_cmd.rs run_plugin_remove: config load, uninstall
+     (store cache + clear_user_plugin), render Removed line or
+     JsonPluginRemoveOutput.  Unknown plugin is a no-op
+     success upstream, which is the default body. *)
+  plugin_remove :
+    plugin_name:string ->
+    marketplace_name:string ->
+    json:bool ->
+    (string, string) result;
+  (* marketplace_cmd.rs add: install a validated git/local
+     source (guards already ran cli-side), persist config,
+     render the add output.  Matches carry source/ref/sparse/
+     json. *)
+  marketplace_add : Clap.matches -> (string, string) result;
+  (* marketplace_remove.rs: remove a configured marketplace
+     (unknown name already bailed cli-side), render output. *)
+  marketplace_remove :
+    name:string -> json:bool -> (string, string) result;
+  (* manager.rs upgrade: refresh configured Git marketplaces
+     (unknown/empty arms already ran cli-side). *)
+  marketplace_upgrade :
+    name:string option -> json:bool -> (string, string) result;
+  (* debug prompt-input: prompt construction (root/provider:
+     session context + tools + optional user prompt/images),
+     Ok is the pretty JSON stdout. *)
+  debug_prompt_input :
+    prompt:string option ->
+    images:string list ->
+    (string, string) result;
+  (* remote_control_cmd.rs run: bare/start arms (daemon start
+     + enable, or foreground when no_daemon/json/ineligible).
+     Ok carries the full outcome because progress lines go to
+     stdout before a possible daemon error on stderr; the
+     --no-daemon-with-subcommand bail is cli-owned below. *)
+  remote_control_start :
+    json:bool ->
+    no_daemon:bool ->
+    subcommand:string option ->
+    (outcome, string) result;
   (* Session store: Ok is success stdout; Error `Not_found gets
      the arm's cli-owned not-found wording, `Error msg is the
      anyhow message verbatim. *)
@@ -1059,6 +1116,13 @@ let plugin_list_empty_json =
 
 let marketplace_list_empty_json = "{\n  \"marketplaces\": []\n}\n"
 
+(* Valid-selection write arms delegate to the round-14 supply
+   effects; Ok is full stdout, Error the anyhow message. *)
+let supply_stdout result =
+  match result with
+  | Ok out -> ran ~stdout:out 0
+  | Error msg -> anyhow_error msg
+
 let run_plugin (effects : effects) (m : Clap.matches) =
   match m.Clap.command_path with
   | [ "codex"; "plugin"; "list" ] -> (
@@ -1069,12 +1133,24 @@ let run_plugin (effects : effects) (m : Clap.matches) =
           ~json
       with
       | Ok out ->
-          ran
-            ~stdout:
-              (if json && String.trim out = "[]" then
-                 plugin_list_empty_json
-               else out)
-            0
+          (* Empty-state shapes are cli-owned (plugin_cmd.rs
+             render: marketplace-filtered empty list names the
+             marketplace); normalise a generic empty effect
+             output, as with the bare [] JSON precedent. *)
+          let stdout =
+            if json && String.trim out = "[]" then plugin_list_empty_json
+            else if
+              (not json)
+              && String.trim out = "No marketplace plugins found."
+            then
+              match Clap.get_one m "marketplace_name" with
+              | Some name ->
+                  Printf.sprintf "No plugins found in marketplace `%s`.\n"
+                    name
+              | None -> out
+            else out
+          in
+          ran ~stdout 0
       | Error msg -> anyhow_error msg)
   | [ "codex"; "plugin"; "marketplace"; "add" ] -> (
       (* parse_marketplace_source + sparse/local validation
@@ -1185,7 +1261,7 @@ let run_plugin (effects : effects) (m : Clap.matches) =
                           ".claude-plugin/marketplace.json";
                           ".cursor-plugin/marketplace.json";
                         ]
-                    then Not_cli_owned
+                    then supply_stdout (effects.marketplace_add m)
                     else
                       anyhow_error
                         (Printf.sprintf
@@ -1194,7 +1270,7 @@ let run_plugin (effects : effects) (m : Clap.matches) =
                            path))
         else if
           is_ssh base || starts "http://" base || starts "https://" base
-        then Not_cli_owned
+        then supply_stdout (effects.marketplace_add m)
         else
           let segment_ok seg =
             seg <> ""
@@ -1208,7 +1284,7 @@ let run_plugin (effects : effects) (m : Clap.matches) =
           in
           match String.split_on_char '/' base with
           | [ owner; repo ] when segment_ok owner && segment_ok repo ->
-              Not_cli_owned
+              supply_stdout (effects.marketplace_add m)
           | _ ->
               anyhow_error
                 "invalid marketplace source format; expected owner/repo, \
@@ -1227,7 +1303,9 @@ let run_plugin (effects : effects) (m : Clap.matches) =
       let name =
         Option.value (Clap.get_positional m "marketplace_name") ~default:""
       in
-      if List.mem name (effects.marketplace_names ()) then Not_cli_owned
+      if List.mem name (effects.marketplace_names ()) then
+        supply_stdout
+          (effects.marketplace_remove ~name ~json:(Clap.get_flag m "json"))
       else
         anyhow_error
           (Printf.sprintf
@@ -1237,14 +1315,19 @@ let run_plugin (effects : effects) (m : Clap.matches) =
       match Clap.get_positional m "marketplace_name" with
       | Some name ->
           if List.mem name (effects.marketplace_names ()) then
-            Not_cli_owned
+            supply_stdout
+              (effects.marketplace_upgrade ~name:(Some name)
+                 ~json:(Clap.get_flag m "json"))
           else
             anyhow_error
               (Printf.sprintf
                  "marketplace `%s` is not configured as a Git marketplace"
                  name)
       | None ->
-          if effects.marketplace_names () <> [] then Not_cli_owned
+          if effects.marketplace_names () <> [] then
+            supply_stdout
+              (effects.marketplace_upgrade ~name:None
+                 ~json:(Clap.get_flag m "json"))
           else if Clap.get_flag m "json" then
             ran
               ~stdout:
@@ -1255,14 +1338,21 @@ let run_plugin (effects : effects) (m : Clap.matches) =
             ran ~stdout:"No configured Git marketplaces to upgrade.\n" 0)
   | [ "codex"; "plugin"; ("add" | "remove") ] -> (
       (* parse_plugin_selection (plugin_cmd.rs): the selector
-         validation is cli-owned; a valid selection needs the
-         marketplace/plugin state effects (config track), so it
-         stays Not_cli_owned.  PluginId::parse splits on the
+         validation is cli-owned; a valid selection delegates
+         to the plugin_add/plugin_remove supply effects
+         (config track state).  PluginId::parse splits on the
          last '@' with both sides non-empty. *)
       let plugin =
         Option.value (Clap.get_positional m "plugin") ~default:""
       in
       let marketplace = Clap.get_one m "marketplace_name" in
+      let supply plugin_name marketplace_name =
+        let json = Clap.get_flag m "json" in
+        supply_stdout
+          (if List.nth m.Clap.command_path 2 = "add" then
+             effects.plugin_add ~plugin_name ~marketplace_name ~json
+           else effects.plugin_remove ~plugin_name ~marketplace_name ~json)
+      in
       (* validate_plugin_segment (core-plugin-common/plugin_id.rs) *)
       let validate_segment segment kind =
         let allow_dots = kind = "plugin name" in
@@ -1326,7 +1416,7 @@ let run_plugin (effects : effects) (m : Clap.matches) =
           | Ok () -> (
               match validate_segment specified "marketplace name" with
               | Error msg -> anyhow_error msg
-              | Ok () -> Not_cli_owned))
+              | Ok () -> supply plugin specified))
       | Some (_, id_marketplace), Some specified
         when id_marketplace <> specified ->
           anyhow_error
@@ -1338,7 +1428,7 @@ let run_plugin (effects : effects) (m : Clap.matches) =
           anyhow_error
             "plugin requires --marketplace unless passed as \
              <plugin>@<marketplace>"
-      | _ -> Not_cli_owned)
+      | Some (name, mkt), _ -> supply name mkt)
   | _ -> Not_cli_owned
 
 (* Session target wording (session_archive_commands.rs /
@@ -1637,8 +1727,27 @@ let remote_control_stop_json (effects : effects) out =
       | None -> "")
 
 let run_remote_control (effects : effects) (m : Clap.matches) =
-  match m.Clap.command_path with
-  | [ "codex"; "remote-control"; "stop" ] -> (
+  (* remote_control_cmd.rs run: --no-daemon with any
+     subcommand bails before config/daemon work. *)
+  let subcommand =
+    match m.Clap.command_path with
+    | [ "codex"; "remote-control"; name ] -> Some name
+    | _ -> None
+  in
+  if Clap.get_flag m "no_daemon" && subcommand <> None then
+    anyhow_error
+      "`--no-daemon` cannot be used with a remote-control subcommand"
+  else
+    match m.Clap.command_path with
+    | [ "codex"; "remote-control" ] | [ "codex"; "remote-control"; "start" ]
+      -> (
+        match
+          effects.remote_control_start ~json:(Clap.get_flag m "json")
+            ~no_daemon:(Clap.get_flag m "no_daemon") ~subcommand
+        with
+        | Ok outcome -> Ran outcome
+        | Error msg -> anyhow_error msg)
+    | [ "codex"; "remote-control"; "stop" ] -> (
       let json = Clap.get_flag m "json" in
       match effects.remote_control_stop ~json with
       | Ok out ->
@@ -2064,6 +2173,7 @@ let run (effects : effects) ~os (m : Clap.matches) =
   | [ "codex"; "unarchive" ] -> run_session_action effects Unarchive m
   | [ "codex"; "delete" ] -> run_session_action effects Delete m
   | [ "codex"; "queue" ] -> run_session_action effects Queue m
+  | [ "codex"; "remote-control" ] -> run_remote_control effects m
   | "codex" :: "remote-control" :: _ -> run_remote_control effects m
   | "codex" :: "app-server" :: _ -> run_app_server effects m
   | [ "codex"; "exec-server" ] -> exec_server_listen_guard m
@@ -2075,6 +2185,11 @@ let run (effects : effects) ~os (m : Clap.matches) =
       match effects.debug_models ~bundled:(Clap.get_flag m "bundled") with
       | Ok out -> ran ~stdout:(compact_json out ^ "\n") 0
       | Error msg -> anyhow_error msg)
+  | [ "codex"; "debug"; "prompt-input" ] ->
+      supply_stdout
+        (effects.debug_prompt_input
+           ~prompt:(Clap.get_positional m "prompt")
+           ~images:(Clap.get_all m "images"))
   | [ "codex"; "doctor" ] -> (
       (* run_doctor: --probe-filesystem-path exits silently
          before config load/report (filesystem_paths::
@@ -2138,6 +2253,129 @@ let read_stdin_all () =
   | End_of_file -> Ok (Buffer.contents buf)
   | Sys_error msg -> Error msg
 
+(* Round-14 supply defaults: exact empty-state behaviours, so
+   root can fill the new effect fields with these bodies until
+   the owning track's state effect lands (plugin_remove of an
+   unknown plugin and plugin_add against no marketplaces are
+   upstream no-op/not-found; the write arms name their owner). *)
+let default_plugin_add ~plugin_name ~marketplace_name ~json:_ =
+  Error
+    (Printf.sprintf "plugin `%s` was not found in marketplace `%s`"
+       plugin_name marketplace_name)
+
+let default_plugin_remove ~plugin_name ~marketplace_name ~json =
+  (* Names passed validate_plugin_segment, so no JSON escaping
+     is needed (charset [A-Za-z0-9._-]). *)
+  Ok
+    (if json then
+       Printf.sprintf
+         "{\n\
+         \  \"pluginId\": \"%s@%s\",\n\
+         \  \"name\": \"%s\",\n\
+         \  \"marketplaceName\": \"%s\"\n\
+          }\n"
+         plugin_name marketplace_name plugin_name marketplace_name
+     else
+       Printf.sprintf "Removed plugin `%s` from marketplace `%s`.\n"
+         plugin_name marketplace_name)
+
+let default_marketplace_add _ =
+  Error "marketplace install not wired yet (owner: config)"
+
+let default_marketplace_remove ~name:_ ~json:_ =
+  Error "marketplace config write not wired yet (owner: config)"
+
+let default_marketplace_upgrade ~name:_ ~json:_ =
+  Error "marketplace upgrade not wired yet (owner: config)"
+
+let default_debug_prompt_input ~prompt:_ ~images:_ =
+  Error "prompt construction not wired yet (owner: root/provider)"
+
+let default_remote_control_start ~json:_ ~no_daemon:_ ~subcommand:_ =
+  Error "remote-control daemon not wired yet (owner: appserver)"
+
+(* Doctor root supply (round 14): one record of plain values
+   the integrator already holds after config load, mapped
+   cli-side onto the full assembly.  Root wiring replaces the
+   bin doctor_outcome subset body with:
+     doctor = (fun m ->
+       match load_config_result m with
+       | Error err -> (* config-load failure report, as today *)
+       | Ok loaded ->
+           Ok (Driver.doctor_outcome_of_supply
+                 { Driver.empty_doctor_supply with
+                   version = Codex_version.occx_version;
+                   codex_home = loaded.home;
+                   cwd = cwd_of m;
+                   model = config.model;
+                   model_provider = config.model_provider;
+                   mcp_server_count = List.length config.mcp_servers;
+                   auth_mode = <label from auth_status>;
+                   enabled_feature_flags = <config feature rows>;
+                   approval_policy = <config label>;
+                   linux_sandbox_helper =
+                     Some (arg0_alias_dir ^ "/codex-linux-sandbox") }
+                 m))
+   Every field left at [empty_doctor_supply] takes the
+   empty-config default; flags (--json/--summary/--all/
+   --ascii/--network-only) are read from the matches here.
+   This flips doctor-human-report / doctor-json-report /
+   env-proxy-both-cases once adopted (21-check report). *)
+type doctor_supply = {
+  version : string;
+  codex_home : string;
+  cwd : string;
+  model : string option;
+  model_provider : string option;
+  model_provider_name : string option;
+  mcp_server_count : int;
+  auth_mode : string option;
+  auth_storage_mode : string option;
+  enabled_feature_flags : string list;
+  feature_flag_overrides : string list;
+  startup_warnings : string list;
+  config_load_ms : int;
+  approval_policy : string option;
+  linux_sandbox_helper : string option;
+}
+
+let empty_doctor_supply =
+  {
+    version = "0.0.0";
+    codex_home = "";
+    cwd = ".";
+    model = None;
+    model_provider = None;
+    model_provider_name = None;
+    mcp_server_count = 0;
+    auth_mode = None;
+    auth_storage_mode = None;
+    enabled_feature_flags = [];
+    feature_flag_overrides = [];
+    startup_warnings = [];
+    config_load_ms = 0;
+    approval_policy = None;
+    linux_sandbox_helper = None;
+  }
+
+let doctor_outcome_of_supply (supply : doctor_supply) (m : Clap.matches) =
+  let exit_code, stdout, stderr =
+    Codex_cli_doctor_assembly.outcome_of_matches_supplied
+      ~version:supply.version ~codex_home:supply.codex_home ~cwd:supply.cwd
+      ?model:supply.model ?model_provider:supply.model_provider
+      ?model_provider_name:supply.model_provider_name
+      ~mcp_server_count:supply.mcp_server_count
+      ~enabled_feature_flags:supply.enabled_feature_flags
+      ~feature_flag_overrides:supply.feature_flag_overrides
+      ~startup_warnings:supply.startup_warnings
+      ~config_load_ms:supply.config_load_ms
+      ?approval_policy:supply.approval_policy
+      ?linux_sandbox_helper:supply.linux_sandbox_helper
+      ?auth_mode:supply.auth_mode
+      ?auth_storage_mode:supply.auth_storage_mode m
+  in
+  { exit_code; stdout; stderr }
+
 let default_effects =
   {
     auth_status =
@@ -2174,6 +2412,13 @@ let default_effects =
     marketplace_list_output =
       (fun ~json:_ ->
         Error "marketplace config not wired yet (owner: config)");
+    plugin_add = default_plugin_add;
+    plugin_remove = default_plugin_remove;
+    marketplace_add = default_marketplace_add;
+    marketplace_remove = default_marketplace_remove;
+    marketplace_upgrade = default_marketplace_upgrade;
+    debug_prompt_input = default_debug_prompt_input;
+    remote_control_start = default_remote_control_start;
     session_action = (fun _ ~target:_ ~message:_ -> Error `Not_found);
     clear_memories =
       (fun () ->
