@@ -6181,3 +6181,70 @@ validator surface); valid/decode_ok boolean helpers remain
 where the exact value is already pinned by sibling assertions;
 async transport / OAuth session manager / production-loader
 timing stay with their owning tracks.
+
+## Completeness deepening round 19 (2026-12-25)
+
+Registry unchanged: 640/640 (upstream 147, requirements 160,
+loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  No new file needed.
+
+Closed round 18's long-tail item: compose_requirements no
+longer silently defaults ill-typed layers.  Upstream
+parse_layer_requirements (requirements_layers/layer.rs)
+deserializes every layer as ConfigRequirementsToml (minus
+model_providers fragments) before composition, and stack.rs
+deserializes the merged regular TOML again; occx only checked
+bool fields, allowed_approval_policies and marketplace source
+rules per layer, and decode_requirements defaulted everything
+else.  The full typed validator (validate_requirements_toml,
+~970 lines) moved from
+Codex_config_requirements_typed_surface into
+Codex_config_requirements (typed surface keeps an alias, so
+existing pins are unchanged) and now runs per layer in
+prepare_requirements_layer and on the merged table in
+compose_requirements.  The synthesized network /
+permissions.network mirrors are stripped before the composed
+validation, matching upstream's merged regular TOML (network
+is domain-composed separately; an empty mirror would
+otherwise trip the shared-table rename error).
+
+Production fixes from the deepened pins:
+- Ill-typed requirements fields (string/enum/list/table
+  shapes, granular approval missing fields, otel unknown
+  fields, duplicate features/feature_requirements alias,
+  workspace_announcements, models/windows/feedback/auto_review
+  typing, ...) now fail composition naming the layer, even
+  when a higher layer overrides the field; unknown top-level
+  keys stay ignored.
+- Enterprise local-only auth fields are stripped before the
+  per-layer deserialize (strip_cloud_auth_requirements order),
+  so an ill-typed allowed_login_methods /
+  cli_auth_credentials_store / chatgpt_base_url in a cloud
+  layer is ignored instead of failing composition.
+- Compose error messages now match the typed validator
+  exactly (allow_local, allowed_approval_policies entry type,
+  marketplace unknown field context).
+
+Pins deepened inside existing checks: parse_error_names_layer
+gained a 15-case exact compose-error matrix plus
+higher-layer-does-not-rescue and unknown-key-ignored pins;
+allow_local_rejects_non_boolean_requirements gained the
+enterprise strip-before-validate pins.
+
+ococ overlap registration (registration only, no linking):
+typed requirements validation / composition error semantics
+have no verified ococ counterpart beyond topic-only overlaps
+registered in earlier rounds; no reuse was available.
+
+Build + tests green (TMPDIR in workspace, dune runtest -j 2
+--force, separate build dir): config_test 241, upstream 147
+(146 consistent / 1 drift / 0 blocked), requirements 160/160,
+loader 92/92, misc 135/135, cloud 59/59, model-provider
+47/47.  Remaining: 0 unregistered, 0 blocked.  Long tail,
+honestly: hooks/mcp_servers/plugins/rules/gateway/
+config_server/network nested shapes still validate through
+their domain composers rather than the typed validator;
+valid/decode_ok boolean helpers remain where the exact value
+is already pinned by sibling assertions; async transport /
+OAuth session manager / production-loader timing stay with
+their owning tracks.

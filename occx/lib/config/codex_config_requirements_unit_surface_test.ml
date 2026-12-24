@@ -3269,8 +3269,25 @@ let () =
     && composed_err_exact
          [ named_layer "invalid" "Invalid" "allow_local = \"false\"\n" ]
          "failed to parse requirements layer enterprise-managed \
-          requirements Invalid (invalid): allow_local: invalid type: \
-          string, expected a boolean");
+          requirements Invalid (invalid): invalid type for \
+          `allow_local`, expected a boolean"
+    (* strip_cloud_auth_requirements runs before the per-layer
+       deserialize: ill-typed local-only auth fields in an
+       enterprise layer are ignored, not parse errors *)
+    && composed_get [ "allow_login_shell" ]
+         [
+           named_layer "cloud" "Cloud"
+             "allowed_login_methods = [1]\n\
+              cli_auth_credentials_store = 'bogus'\n\
+              chatgpt_base_url = 7\nallow_login_shell = false\n";
+         ]
+       = Some (T.Boolean false)
+    && composed_get [ "allowed_login_methods" ]
+         [
+           named_layer "cloud" "Cloud"
+             "allowed_login_methods = [1]\nallow_login_shell = false\n";
+         ]
+       = None);
 
   check "cloud_auth_requirements_do_not_override_local_or_discard_other_policy"
     (let local =
@@ -3881,11 +3898,71 @@ let () =
        ]
        "[windows]\nallowed_sandbox_implementations = ['elevated']\n");
   check "parse_error_names_layer"
-    (composed_err_exact
-       [ named_layer "req_bad" "Bad layer" "allowed_approval_policies = [1]\n" ]
+    (let prefix =
        "failed to parse requirements layer enterprise-managed \
-        requirements Bad layer (req_bad): invalid type in \
-        allowed_approval_policies");
+        requirements Bad layer (req_bad): "
+     in
+     (* per-layer deserialize is the full ConfigRequirementsToml
+        validation: fields decode_requirements used to default
+        silently now fail naming the layer, exactly *)
+     List.for_all
+       (fun (src, message) ->
+         composed_err_exact
+           [ named_layer "req_bad" "Bad layer" src ]
+           (prefix ^ message))
+       [
+         ( "allowed_approval_policies = [1]\n",
+           "invalid type for `allowed_approval_policies`, expected a \
+            string" );
+         ( "default_permissions = 7\n",
+           "invalid type for `default_permissions`, expected a string" );
+         ( "enforce_residency = 'eu'\n",
+           "unknown variant `eu` for `enforce_residency`, expected `us`" );
+         ( "allowed_sandbox_modes = ['bogus']\n",
+           "unknown variant `bogus` for `allowed_sandbox_modes`" );
+         ( "allowed_web_search_modes = 'live'\n",
+           "invalid type for `allowed_web_search_modes`, expected a list \
+            of strings" );
+         ( "allowed_approval_policies = [{granular = \
+            {sandbox_approval = true}}]\n",
+           "missing field `rules` in granular approval config" );
+         ( "allowed_permission_profiles = {a = 1}\n",
+           "invalid type for `allowed_permission_profiles.a`, expected a \
+            boolean" );
+         ( "computer_use = 7\n",
+           "invalid type for `computer_use`, expected a table" );
+         ( "[features]\na = true\n[feature_requirements]\nb = false\n",
+           "duplicate field `features` in requirements.toml" );
+         ( "[otel]\nbogus = 1\n", "unknown field `bogus` in otel" );
+         ( "[windows]\nallow_mxc = 'yes'\n",
+           "invalid type for `windows.allow_mxc`, expected a boolean" );
+         ( "[models.new_thread]\nmodel = 7\n",
+           "invalid type for `models.new_thread.model`, expected a string" );
+         ( "workspace_announcements = [{id = 'x'}]\n",
+           "workspace_announcements[0].message must be a string" );
+         ( "[auto_review]\nrequired_on_models = [1]\n",
+           "invalid type for `auto_review.required_on_models`, expected \
+            a list of strings" );
+         ( "[feedback]\nenabled = 'yes'\n",
+           "invalid type for `feedback.enabled`, expected a boolean" );
+       ]
+     (* a higher layer overriding the field does not rescue an
+        ill-typed lower layer *)
+     && composed_err_exact
+          [
+            named_layer "req_bad" "Bad layer" "default_permissions = 7\n";
+            named_layer "req_good" "Good layer"
+              "default_permissions = 'safe'\n";
+          ]
+          (prefix
+         ^ "invalid type for `default_permissions`, expected a string")
+     (* unknown top-level keys stay ignored per layer *)
+     && composed_get [ "allow_login_shell" ]
+          [
+            named_layer "req_ok" "Ok layer"
+              "future_field = {nested = 1}\nallow_login_shell = false\n";
+          ]
+        = Some (T.Boolean false));
 
   check "marketplace_allowed_sources_use_default_toml_merge"
     (let low =
@@ -3939,7 +4016,7 @@ let () =
           [ named_layer "req_bad" "Bad marketplace layer" bad ]
           "failed to parse requirements layer enterprise-managed \
            requirements Bad marketplace layer (req_bad): unknown field \
-           `reff`"
+           `reff` in marketplaces.allowed_sources"
      && valid
           "[marketplaces]\nrestrict_to_allowed_sources = true\n\
            [marketplaces.allowed_sources.ok]\nsource = 'git'\n\
