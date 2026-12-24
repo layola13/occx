@@ -144,3 +144,15 @@ code-mode-protocol 19, code-mode-runtime 14, apply-patch
 shell-command 1); remaining in this layer: 264
 (core/tools 67, core/unified_exec 9, tools 13,
 codex-mcp 91, rmcp-client 62, ext/goal 22).
+
+Deepening round 9 (2026-12-24): the pub type/const layer
+remaining after round 8 is bodied.  Word-boundary recount
+found 263 absent of 1,044 occurrences (core/tools 67,
+core/unified_exec 9, tools 13, codex-mcp 91, rmcp-client
+61, ext/goal 22), matching the round-8 ledger's 264 by
+crate except rmcp-client (62).  Round 9 bodies all 263
+located (codex_core_tools_type_surface_semantics 89,
+codex_mcp_type_surface_semantics 91,
+codex_rmcp_goal_type_surface_semantics 83); remaining in
+this layer: 0 by word-boundary census, 1 by the round-8
+ledger (rmcp-client occurrence not located).

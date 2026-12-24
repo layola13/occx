@@ -173,7 +173,10 @@
   codex_mcp_client_catalog_semantics
   codex_code_mode_grpc_session_semantics
   codex_exec_server_protocol_types_semantics
-  codex_code_mode_type_surface_semantics)
+  codex_code_mode_type_surface_semantics
+  codex_core_tools_type_surface_semantics
+  codex_mcp_type_surface_semantics
+  codex_rmcp_goal_type_surface_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

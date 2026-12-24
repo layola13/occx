@@ -12176,6 +12176,173 @@ let () =
          delegate.Cm_types.cell_closed "c1";
          !(recording.Cm_types.closed_cells) = [ "c1" ]))
 
+(* ---- completeness deepening round 9: pub type/const layer ---- *)
+module Core_types = Codex_tools.Codex_core_tools_type_surface_semantics
+module Mcp_types = Codex_tools.Codex_mcp_type_surface_semantics
+module Rmcp_types = Codex_tools.Codex_rmcp_goal_type_surface_semantics
+
+let () =
+  check "types9 counts"
+    (Core_types.bodied_occurrences = 89
+     && Mcp_types.bodied_occurrences = 91
+     && Rmcp_types.bodied_occurrences = 83);
+  check "types9 core guards + windows floor + buffers"
+    (let fired = ref 0 in
+     let worker =
+       Core_types.code_mode_dispatch_worker_new (fun () -> incr fired)
+     in
+     Core_types.code_mode_dispatch_worker_shutdown worker;
+     Core_types.code_mode_dispatch_worker_shutdown worker;
+     !fired = 1
+     && Core_types.windows_initial_exec_yield_time_ms ~is_windows:true 5
+        = 10_000
+     && Core_types.windows_initial_exec_yield_time_ms ~is_windows:false 5 = 5
+     && Core_types.trailing_output_grace_ms = 100
+     && (let buffers = Core_types.output_buffers_default 4 in
+         Core_types.output_buffers_append buffers "abcdef";
+         Core_types.output_buffers_take_pending buffers = "abef"
+         && buffers.Core_types.output_transcript = "abef")
+     && (let reservation =
+           {
+             Core_types.reservation_id = 7;
+             reservation_launch_ids = ref [ 7; 8 ];
+           }
+         in
+         Core_types.process_id_reservation_drop reservation;
+         !(reservation.Core_types.reservation_launch_ids) = [ 8 ]));
+  check "types9 core serde payloads"
+    (Json.to_string
+       (Core_types.spawn_agent_result_v1_to_json
+          { Core_types.spawn_v1_agent_id = "a"; spawn_v1_nickname = None })
+     = {|{"agent_id":"a","nickname":null}|}
+     && Json.to_string
+          (Core_types.spawn_agent_result_v2_to_json
+             (Core_types.Hidden_metadata { task_name = "t" }))
+        = {|{"task_name":"t"}|}
+     && Core_types.send_message_args_of_json
+          (Json.Object
+             [ ("target", Json.String "x"); ("message", Json.String "m");
+               ("extra", Json.Null) ])
+        = Error "send_message: unknown field extra"
+     && Json.to_string
+          (Core_types.responses_api_web_search_user_location_to_json
+             {
+               Core_types.user_location_type = "approximate";
+               user_location_country = Some "US";
+               user_location_region = None;
+               user_location_city = None;
+               user_location_timezone = None;
+             })
+        = {|{"type":"approximate","country":"US"}|}
+     && Core_types.json_schema_type_of_json
+          (Json.Array [ Json.String "string"; Json.String "null" ])
+        = Some
+            (Core_types.Schema_multiple
+               [ Core_types.Json_string; Core_types.Json_null ])
+     && Core_types.plan_tool_output_log_output Core_types.PlanToolOutput
+        = "Plan updated");
+  check "types9 mcp catalog + scopes + meta keys"
+    (Mcp_types.mcp_server_exposure_default = Mcp_types.Legacy
+     && Mcp_types.mcp_snapshot_detail_default = Mcp_types.Full
+     && Mcp_types.max_codex_apps_tool_catalog_items = 8_192
+     && Mcp_types.default_startup_timeout_secs = 30
+     && Mcp_types.default_tool_timeout_secs = 300
+     && Mcp_types.codex_apps_reconnect_backoff_secs 10 = 30
+     && (Mcp_types.resolved_mcp_oauth_scopes_resolve ~explicit:(Some [])
+           ~configured:None ~discovered:(Some [ "s" ]))
+          .Mcp_types.resolved_scopes_source
+        = Mcp_types.Explicit
+     && contains
+          (Json.to_string
+             (Mcp_types.codex_apps_connector_auth_failure_meta
+                {
+                  Mcp_types.failure_connector_id = "c";
+                  failure_connector_name = "n";
+                  failure_install_url = "u";
+                  failure_auth_reason = None;
+                  failure_link_id = None;
+                  failure_error_code = Some "e";
+                  failure_error_http_status_code = Some 401;
+                  failure_error_action = None;
+                }))
+          {|"is_auth_failure":true|}
+     && Json.to_string
+          (Mcp_types.mcp_event_definition_to_json
+             {
+               Mcp_types.event_name = "ev";
+               event_description = "d";
+               event_delivery = [ "push" ];
+               event_input_schema = Json.Object [];
+               event_payload_schema = Json.Object [];
+             })
+        = {|{"name":"ev","description":"d","delivery":["push"],"inputSchema":{},"payloadSchema":{}}|}
+     && Mcp_types.mcp_credential_policy_allows_host_lookup
+          Mcp_types.Executor_only
+        = false);
+  check "types9 mcp cache + gate + hook"
+    (let cache = Mcp_types.mcp_tool_catalog_cache_new 2 in
+     Mcp_types.mcp_tool_catalog_cache_put cache "a" 1;
+     Mcp_types.mcp_tool_catalog_cache_put cache "b" 2;
+     Mcp_types.mcp_tool_catalog_cache_put cache "c" 3;
+     Mcp_types.mcp_tool_catalog_cache_get cache "a" = None
+     && Mcp_types.mcp_tool_catalog_cache_get cache "c" = Some 3
+     && (let gate = Mcp_types.mcp_publication_gate_new () in
+         not (Mcp_types.mcp_publication_gate_is_published gate)
+         && (Mcp_types.mcp_publication_gate_publish gate;
+             Mcp_types.mcp_publication_gate_is_published gate))
+     && (let calls = ref 0 in
+         let future =
+           Mcp_types.managed_client_future_new (fun () ->
+               incr calls;
+               Ok 1)
+         in
+         Mcp_types.managed_client_future_get future = Ok 1
+         && Mcp_types.managed_client_future_get future = Ok 1
+         && !calls = 1));
+  check "types9 rmcp defaults + errors + guards"
+    (Rmcp_types.mcp_oauth_client_registration_default = Rmcp_types.Auto
+     && Rmcp_types.mcp_oauth_refresh_mode_default = Rmcp_types.Refresh_legacy
+     && Rmcp_types.refresh_request_timeout_secs = 45
+     && Rmcp_types.reread_test_timeout_secs = 5
+     && Rmcp_types.oauth_store_lock_filename Rmcp_types.Store_secrets
+        = "secrets-store.lock"
+     && Rmcp_types.oauth_http_client_adapter_error_to_string
+          (Rmcp_types.Response_body_too_large { maximum_bytes = 10 })
+        = "OAuth HTTP response body exceeds 10 bytes"
+     && Rmcp_types.oauth_discovery_timeout_apply (Rmcp_types.Capped 5) 9 = 5
+     && Rmcp_types.mcp_user_agent "1.2" = "codex-mcp-client/1.2"
+     && (let fired = ref 0 in
+         let cancellation =
+           Rmcp_types.task_cancellation_new (fun () -> incr fired)
+         in
+         Rmcp_types.task_cancellation_drop cancellation;
+         Rmcp_types.task_cancellation_drop cancellation;
+         !fired = 1)
+     && Rmcp_types.enterprise_oauth_generation_of_bytes "short"
+        = Error "enterprise oauth generation must be 32 bytes");
+  check "types9 goal request + budget cap"
+    (Rmcp_types.create_goal_request_of_json
+       (Json.Object
+          [ ("objective", Json.String "ship");
+            ("token_budget", Json.Int 42) ])
+     = Ok
+         {
+           Rmcp_types.create_objective = "ship";
+           create_token_budget = Some 42;
+         }
+     && Rmcp_types.goal_set_request_effective_budget
+          {
+            Rmcp_types.set_thread_id = "t";
+            set_objective = Rmcp_types.Objective_keep;
+            set_status = None;
+            set_token_budget = Rmcp_types.Budget_set (Some 100);
+            set_max_goal_token_budget = Some 40;
+          }
+        = Some 40
+     && Rmcp_types.goal_service_error_to_string
+          (Rmcp_types.Invalid_request "bad")
+        = "bad")
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

@@ -1,5 +1,40 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 9 (2026-12-24, tools line):
+pub type/const layer remaining after round 8 bodied.
+Word-boundary recount (CamelCase or snake_case token,
+registry/selftest text excluded): 263 absent of 1,044
+occurrences before this round, matching the round-8
+ledger's 264 by crate except rmcp-client (61 vs 62; one
+occurrence not located by this census pattern).  This
+round bodies all 263 located, remaining 0 by this census
+(1 by the round-8 ledger):
+- codex_core_tools_type_surface_semantics.ml (929):
+  core/tools 67, core/unified_exec 9, tools 13 (handlers,
+  multi-agent serde payloads incl. deny_unknown_fields and
+  untagged spawn result, runtimes/approval keys, guards
+  with one-shot drop semantics, Windows yield floor,
+  head/tail OutputBuffers, JsonSchemaType untagged,
+  web-search skip-None wire shapes).
+- codex_mcp_type_surface_semantics.ml (878): codex-mcp 91
+  (auth provider/elicitation meta keys, binding/catalog
+  sources + authority admission, connection pool weak
+  entries, elicitation authority, resource/event shapes
+  with camelCase wire, startup policies, credential
+  policy, LRU tool-catalog cache, timeout/backoff consts,
+  trusted-access admission).
+- codex_rmcp_goal_type_surface_semantics.ml (667):
+  rmcp-client 61 (EMA exchange/policy errors verbatim,
+  enterprise login handle drop, OAuth store/generation/
+  lock shapes, callback/registration/refresh defaults,
+  request hook identity, user-agent) + ext/goal 22
+  (accounting snapshots, service error/objective/budget
+  updates with budget cap, extension/runtime/tool shapes,
+  CreateGoalRequest snake_case).
+Root-owned async/host effects are parameters; decision
+sequence and error wording are upstream-verbatim.
+Selftest +7 checks (1,442/1,442).
+
 Completeness deepening round 8 (2026-12-24, tools line):
 registry-only (pub fn) independently recounted at 0 of
 1,908 occurrences, so this round opens the next shallow
