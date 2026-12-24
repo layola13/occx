@@ -2315,6 +2315,16 @@ let rec check_value path check value =
             [ "none"; "gateway"; "statsig"; "otlp-http"; "otlp-grpc" ]
       | _ -> invalid_unit_variant path)
   | FOtelExporter, _ -> invalid_unit_variant path
+  | FWorkspaceIds, T.String value when String.contains value ',' ->
+      (* ForcedChatgptWorkspaceIds custom Deserialize: a single
+         comma-bearing string is rejected with guidance, a list
+         element containing a comma is not (fix round 13). *)
+      err path
+        "forced_chatgpt_workspace_id must be a single workspace ID \
+         string or a TOML list of strings; comma-separated strings \
+         are not supported. Use `forced_chatgpt_workspace_id = \
+         [\"123e4567-e89b-42d3-a456-426614174000\", \
+         \"123e4567-e89b-42d3-a456-426614174001\"]` instead."
   | FWorkspaceIds, (T.String _ | T.Datetime _) -> Ok ()
   | FWorkspaceIds, T.Array xs ->
       if

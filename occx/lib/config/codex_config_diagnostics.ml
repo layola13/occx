@@ -891,6 +891,8 @@ let value_range_for_key_path contents path =
 type codex_home_error_arm =
   | Codex_home_resolve_chain
   | Codex_home_login_config
+  | Codex_home_bare_error
+  | Codex_home_exec_error
 
 let render_codex_home_error_for arm message =
   match arm with
@@ -898,3 +900,25 @@ let render_codex_home_error_for arm message =
   | Codex_home_login_config ->
       codex_home_alias_warning message
       ^ "\nError loading configuration: " ^ message
+  | Codex_home_bare_error ->
+      codex_home_alias_warning message ^ "\nError: " ^ message
+  | Codex_home_exec_error ->
+      codex_home_alias_warning message
+      ^ "\nError finding codex home: " ^ message
+
+(* Arm classification by command words (oracle-probed fix
+   round 13, missing/file CODEX_HOME): features enable/disable
+   print the bare anyhow Error line, exec prints "Error
+   finding codex home:", login status/logout (and login)
+   print "Error loading configuration:", everything else that
+   resolves the home (features list, mcp list/get/add/remove/
+   login/logout, plugin list/marketplace) prints the
+   failed-to-resolve chain.  Doctor is its own surface (notes
+   section, rc1) and login --with-api-key reads stdin first;
+   neither is classified here. *)
+let codex_home_error_arm_of_command = function
+  | "features" :: ("enable" | "disable") :: _ -> Codex_home_bare_error
+  | "exec" :: _ -> Codex_home_exec_error
+  | "login" :: "status" :: _ | [ "logout" ] | "logout" :: _ ->
+      Codex_home_login_config
+  | _ -> Codex_home_resolve_chain

@@ -4253,3 +4253,88 @@ calls add_mcp_server/remove_mcp_server. Verdict counts:
 - cfg-63 marketplace add: resolve local source path first
   (oracle error wording in round-11 list), then
   record_user_marketplace. cfg-181 doctor: cli-owned.
+
+## Fix round 13 / fourteenth-pass acceptance (2026-12-24, HEAD 78b76b1c)
+
+Root fix12 wired mcp add --env/--url/oauth, narrowing cfg-13
+(support hardcoded Login_unknown, store_disabled hardcoded
+false, callback_url None).  The other 12 true-diff remain
+root/cli/appserver consumption or registered deviation:
+mcp list/get/login/logout (cfg-263), login status (cfg-26),
+CODEX_HOME arms (cfg-146/147), config/read (cfg-259/266),
+marketplace add (cfg-63), doctor (cfg-181), provider/
+crate-golden (cfg-10/14), hybrid approval (cfg-15/165).
+
+Fresh scans vs oracle (mcp list/get text+JSON with helper/
+bearer/disabled/timeouts, mcp login/logout gates, login
+status forced-method/workspace arms with dummy auth, CODEX_HOME
+missing/file/relative per command arm, 25-case mcp/login
+config-key decode via features list) found, fixed in library
+(cfg-285 consistent):
+
+- mcp list/get --json diverged beyond simple cases:
+  transport http_headers_helper missing (oracle null /
+  "<redacted>"), auth_status hardcoded "unsupported" (oracle
+  bearer_token/unknown), integral timeouts printed 5 (oracle
+  serde_json 5.0).  Decoded-server adapters supplied:
+  Codex_config_mcp_text_rendering.mcp_list_text_of_servers /
+  mcp_get_text_of_servers / mcp_list_json_of_servers /
+  mcp_get_json_of_servers (sorted, default_auth_status,
+  helper/auth/default-approval read from raw, ryu f64
+  spelling), mcp_login_gate_of_servers /
+  mcp_logout_gate_of_servers, mcp_store_disabled_of_config.
+  disabled_reason in config is ignored upstream (null /
+  "(disabled)"), adapters match.
+- CODEX_HOME arms: features enable/disable print bare
+  "Error: <message>", exec prints "Error finding codex
+  home: <message>", both after the alias WARNING; doctor is
+  its own notes surface and login --with-api-key reads stdin
+  first.  Codex_config_diagnostics gains
+  Codex_home_bare_error / Codex_home_exec_error and
+  codex_home_error_arm_of_command classifier.
+- forced_chatgpt_workspace_id="a,b" was accepted in decode;
+  now rejected with the upstream guidance wording (list
+  element containing a comma still accepted, datetime still
+  accepted).  Login-status one-call decision:
+  Codex_config_extensions.login_status_decision_of_config
+  (forced method + forced workspace over decoded config;
+  oracle workspace-mismatch and forced-api ChatGPT arms are
+  Not logged in rc1).
+- config/read one-call assembly:
+  Codex_config_origins_read_write.config_read_parts
+  (effective + allow_login_shell default + otel redaction,
+  shaped origins, layers option redacted per layer).
+
+Self-check 237 checks, 0 failures (+1 composite).  Verdict
+counts: 222 consistent / 19 drift / 13 true / 31 blocked =
+285 (was 221/19/13/31 = 284).  /tmp tmpfs full again; builds
+used TMPDIR + build dir under ~/workspace/occx-scan-home/.
+
+### Root consumption supply list, round 13 (pending flips)
+
+- cfg-263: root mcp_list_output/mcp_get_output replace own
+  renderer with mcp_list_text_of_servers /
+  mcp_list_json_of_servers / mcp_get_text_of_servers /
+  mcp_get_json_of_servers over config.mcp_servers; mcp_login
+  call mcp_login_gate_of_servers ~store_disabled:
+  (mcp_store_disabled_of_config config) before provider flow;
+  mcp_logout call mcp_logout_gate_of_servers and render
+  skip/removed/none-stored lines instead of the unconditional
+  removed line.
+- cfg-13: pass real discovery support, store_disabled from
+  config, and callback_url into add_mcp_server_url_oauth
+  instead of Login_unknown/false/None.
+- cfg-26: login status render via
+  login_status_decision_of_config config ~mode ~api_key
+  ~account_id.
+- cfg-146/147: resolve CODEX_HOME on every arm and render
+  render_codex_home_error_for (codex_home_error_arm_of_command
+  argv) message.
+- cfg-259/266: appserver config/read answer from
+  config_read_parts ~include_layers (layers null vs list).
+- cfg-63 marketplace add, cfg-181 doctor: unchanged from
+  round-11 list.
+- ococ overlap (round 13, registered only): mcp JSON adapter
+  reuses the in-library serde_json pretty printer + ryu f64
+  spelling (copy-style from ococ lib/json.ml shape, as already
+  registered); no replacement this round.

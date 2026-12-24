@@ -1140,3 +1140,35 @@ let redact_config_otel config =
              else (field, value))
            entries)
   | other -> other
+
+(* One-call config/read assembly for the appserver dispatch
+   (cfg-259/266): effective config with the allow_login_shell
+   default and otel redaction applied, shaped origins, and
+   layers (None when includeLayers=false, redacted per layer
+   when true).  Appserver currently answers layers=[] and
+   must not re-derive the redaction/default steps. *)
+type config_read_parts = {
+  read_effective : T.value;
+  read_origins : (string * config_layer_metadata) list;
+  read_layers : L.config_layer list option;
+}
+
+let config_read_parts ~allows ~include_layers ~exclude_origins
+    ~exact_requirement ~apps_origins layers =
+  {
+    read_effective =
+      effective_config ~allows layers
+      |> config_read_allow_login_shell_default |> redact_config_otel;
+    read_origins =
+      config_read_origins ~allows ~exclude_origins ~exact_requirement
+        ~apps_origins layers;
+    read_layers =
+      (if include_layers then
+         Some
+           (List.map
+              (fun (layer : L.config_layer) ->
+                { layer with
+                  config = redact_config_otel layer.config })
+              (config_read_layers layers))
+       else None);
+  }

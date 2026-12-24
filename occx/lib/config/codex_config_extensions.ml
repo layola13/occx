@@ -584,3 +584,47 @@ let stored_workspace_allowed ~forced_workspaces ~account_id =
       match account_id with
       | Some account -> List.mem account workspaces
       | None -> false)
+
+(* ---------- login status decision over decoded config ----------
+   One-call supply for cfg-26: root currently renders the stored
+   mode without applying forced_login_method /
+   forced_chatgpt_workspace_id, so a stored API key shows rc0
+   under forced_login_method="chatgpt" where the oracle prints
+   "Not logged in" rc1.  [mode] is the stored auth.json serde
+   spelling (apikey/chatgpt/...), [api_key] the retrieved key
+   for the apikey arm, [account_id] the stored ChatGPT account
+   for the workspace gate. *)
+module Cfg_types = Codex_config_toml_types
+
+let forced_workspaces_of_config (config : Cfg_types.config_toml) =
+  match Codex_toml.get "forced_chatgpt_workspace_id" config.raw with
+  | Some (Codex_toml.String workspace) -> Some [ workspace ]
+  | Some (Codex_toml.Array items) ->
+      Some
+        (List.filter_map
+           (function Codex_toml.String w -> Some w | _ -> None)
+           items)
+  | _ -> None
+
+let forced_login_method_string (config : Cfg_types.config_toml) =
+  match config.forced_login_method with
+  | Some Cfg_types.Chatgpt -> Some "chatgpt"
+  | Some Cfg_types.Api -> Some "api"
+  | None -> None
+
+let login_status_decision_of_config (config : Cfg_types.config_toml)
+    ~mode ~api_key ~account_id =
+  let forced_login_method = forced_login_method_string config in
+  let forced_workspaces = forced_workspaces_of_config config in
+  let visible =
+    match mode with
+    | None -> false
+    | Some mode ->
+        stored_auth_visible
+          { allowed_login_methods = None;
+            allowed_chatgpt_workspaces = None }
+          ~forced_login_method ~forced_workspaces ~mode
+        && stored_workspace_allowed ~forced_workspaces ~account_id
+  in
+  if visible then login_status_outcome ~mode ~api_key
+  else login_status_outcome ~mode:None ~api_key:None

@@ -392,3 +392,264 @@ let default_auth_status ~enabled ~is_http ~bearer_token_env_var =
   else if not is_http then "unsupported"
   else if bearer_token_env_var <> None then "bearer_token"
   else "unknown"
+
+(* ---------- decoded-server adapters (fix round 13) ----------
+   One-call supply for the root/cli dispatch: the decoded
+   Codex_config_toml_types.mcp_server_config list in, the exact
+   `mcp list` / `mcp get` text or --json bytes out.  Root's own
+   renderer still hardcodes Auth "unsupported" lowercase, drops
+   http_headers_helper from the JSON transport, prints integral
+   timeouts as 5 instead of serde_json's 5.0, and omits the
+   helper/remove lines in get text (cfg-263, oracle-probed
+   round 13); calling these flips all of that at once.
+   disabled_reason is always null here: it is computed from
+   requirements/feature policy upstream, never read from the
+   config table (oracle: disabled_reason="because" in config
+   still answers null / "(disabled)"). *)
+
+module Cfg = Codex_config_toml_types
+module Toml = Codex_toml
+module Json = Codex_config_cloud_bundle_delivery
+
+let raw_string (server : Cfg.mcp_server_config) key =
+  match Toml.get key server.Cfg.raw with
+  | Some (Toml.String value) -> Some value
+  | _ -> None
+
+let raw_string_list (server : Cfg.mcp_server_config) key =
+  match Toml.get key server.Cfg.raw with
+  | Some (Toml.Array items) ->
+      List.filter_map
+        (function Toml.String value -> Some value | _ -> None)
+        items
+  | _ -> []
+
+let mcp_server_auth_kind_of server =
+  match raw_string server "auth" with
+  | Some "chatgpt" -> Auth_chatgpt
+  | Some "ema_auth" -> Auth_ema
+  | _ -> Auth_oauth
+
+let sorted_servers servers =
+  List.sort
+    (fun (a : Cfg.mcp_server_config) b -> String.compare a.name b.name)
+    servers
+
+let auth_status_of_server server =
+  default_auth_status ~enabled:server.Cfg.enabled
+    ~is_http:(server.Cfg.url <> None)
+    ~bearer_token_env_var:server.Cfg.bearer_token_env_var
+
+let mcp_list_text_of_servers servers =
+  let servers = sorted_servers servers in
+  let stdio, http =
+    List.partition
+      (fun (s : Cfg.mcp_server_config) -> s.url = None)
+      servers
+  in
+  render_mcp_list
+    ~stdio:
+      (List.map
+         (fun (s : Cfg.mcp_server_config) ->
+           {
+             stdio_name = s.name;
+             stdio_command = Option.value s.command ~default:"-";
+             stdio_args = s.args;
+             stdio_env = (if s.env = [] then None else Some s.env);
+             stdio_env_vars = s.env_vars;
+             stdio_cwd = s.cwd;
+             stdio_enabled = s.enabled;
+             stdio_disabled_reason = None;
+             stdio_auth_status = auth_status_of_server s;
+           })
+         stdio)
+    ~http:
+      (List.map
+         (fun (s : Cfg.mcp_server_config) ->
+           {
+             http_name = s.name;
+             http_url = Option.value s.url ~default:"-";
+             http_bearer_token_env_var = s.bearer_token_env_var;
+             http_enabled = s.enabled;
+             http_disabled_reason = None;
+             http_auth_status = auth_status_of_server s;
+           })
+         http)
+
+let get_server_of_decoded (s : Cfg.mcp_server_config) =
+  {
+    get_name = s.name;
+    get_enabled = s.enabled;
+    get_disabled_reason = None;
+    get_enabled_tools = s.enabled_tools;
+    get_disabled_tools = s.disabled_tools;
+    get_transport =
+      (match s.url with
+      | Some url ->
+          Get_http
+            {
+              url;
+              bearer_token_env_var = s.bearer_token_env_var;
+              http_headers =
+                (if s.http_headers = [] then None
+                 else Some s.http_headers);
+              env_http_headers =
+                (if s.env_http_headers = [] then None
+                 else Some s.env_http_headers);
+              http_headers_helper =
+                raw_string s "http_headers_helper" <> None;
+              http_headers_helper_env_vars =
+                raw_string_list s "http_headers_helper_env_vars";
+            }
+      | None ->
+          Get_stdio
+            {
+              command = Option.value s.command ~default:"";
+              args = s.args;
+              env = (if s.env = [] then None else Some s.env);
+              env_vars = s.env_vars;
+              cwd = s.cwd;
+            });
+    get_startup_timeout_sec = s.startup_timeout_sec;
+    get_tool_timeout_sec = s.tool_timeout_sec;
+    get_default_tools_approval_mode =
+      raw_string s "default_tools_approval_mode";
+    get_profile_settings_file = None;
+  }
+
+let mcp_get_text_of_servers ~name servers =
+  match
+    List.find_opt
+      (fun (s : Cfg.mcp_server_config) -> s.name = name)
+      servers
+  with
+  | None ->
+      Error (Printf.sprintf "No MCP server named '%s' found." name)
+  | Some server -> Ok (render_mcp_get (get_server_of_decoded server))
+
+(* --json forms (mcp_cmd.rs McpServerListEntry / get entry serde
+   shapes): transport is externally tagged by "type", empty
+   header/env maps serialize as null, http_headers_helper is
+   "<redacted>" or null, timeouts are serde_json f64 (5.0). *)
+let json_string_opt = function
+  | Some value -> Json.Json_string value
+  | None -> Json.Json_null
+
+let json_pairs_opt = function
+  | [] -> Json.Json_null
+  | pairs ->
+      Json.Json_object
+        (List.map (fun (k, v) -> (k, Json.Json_string v)) pairs)
+
+let json_string_list_opt = function
+  | Some values ->
+      Json.Json_array (List.map (fun v -> Json.Json_string v) values)
+  | None -> Json.Json_null
+
+let json_timeout_opt = function
+  | Some value -> (
+      match
+        Codex_config_ecma_regexp_json_rendering.ryu_format_finite value
+      with
+      | Some text -> Json.Json_number text
+      | None -> Json.Json_null)
+  | None -> Json.Json_null
+
+let mcp_transport_json_of_server (s : Cfg.mcp_server_config) =
+  match s.url with
+  | Some url ->
+      Json.Json_object
+        [
+          ("type", Json.Json_string "streamable_http");
+          ("url", Json.Json_string url);
+          ("bearer_token_env_var", json_string_opt s.bearer_token_env_var);
+          ("http_headers", json_pairs_opt s.http_headers);
+          ("env_http_headers", json_pairs_opt s.env_http_headers);
+          ( "http_headers_helper",
+            match raw_string s "http_headers_helper" with
+            | Some _ -> Json.Json_string "<redacted>"
+            | None -> Json.Json_null );
+        ]
+  | None ->
+      Json.Json_object
+        [
+          ("type", Json.Json_string "stdio");
+          ( "command",
+            Json.Json_string (Option.value s.command ~default:"") );
+          ( "args",
+            Json.Json_array
+              (List.map (fun a -> Json.Json_string a) s.args) );
+          ("env", json_pairs_opt s.env);
+          ( "env_vars",
+            Json.Json_array
+              (List.map (fun v -> Json.Json_string v) s.env_vars) );
+          ("cwd", json_string_opt s.cwd);
+        ]
+
+let mcp_list_json_of_servers servers =
+  Json.json_to_string_pretty
+    (Json.Json_array
+       (List.map
+          (fun (s : Cfg.mcp_server_config) ->
+            Json.Json_object
+              [
+                ("name", Json.Json_string s.name);
+                ("enabled", Json.Json_bool s.enabled);
+                ("disabled_reason", Json.Json_null);
+                ("transport", mcp_transport_json_of_server s);
+                ( "startup_timeout_sec",
+                  json_timeout_opt s.startup_timeout_sec );
+                ("tool_timeout_sec", json_timeout_opt s.tool_timeout_sec);
+                ( "auth_status",
+                  Json.Json_string (auth_status_of_server s) );
+              ])
+          (sorted_servers servers)))
+
+let mcp_get_json_of_servers ~name servers =
+  match
+    List.find_opt
+      (fun (s : Cfg.mcp_server_config) -> s.name = name)
+      servers
+  with
+  | None ->
+      Error (Printf.sprintf "No MCP server named '%s' found." name)
+  | Some s ->
+      Ok
+        (Json.json_to_string_pretty
+           (Json.Json_object
+              [
+                ("name", Json.Json_string s.name);
+                ("enabled", Json.Json_bool s.enabled);
+                ("disabled_reason", Json.Json_null);
+                ("transport", mcp_transport_json_of_server s);
+                ("enabled_tools", json_string_list_opt s.enabled_tools);
+                ("disabled_tools", json_string_list_opt s.disabled_tools);
+                ( "startup_timeout_sec",
+                  json_timeout_opt s.startup_timeout_sec );
+                ("tool_timeout_sec", json_timeout_opt s.tool_timeout_sec);
+              ]))
+
+(* login/logout gates over the decoded list: store_disabled is
+   config.mcp_oauth_credentials_store = Disabled (source-newer
+   variant, cfg-284; oracle rejects it at bootstrap). *)
+let gate_server_of_servers ~name servers =
+  match
+    List.find_opt
+      (fun (s : Cfg.mcp_server_config) -> s.name = name)
+      servers
+  with
+  | None -> None
+  | Some s -> Some (mcp_server_auth_kind_of s, s.url <> None)
+
+let mcp_login_gate_of_servers ~store_disabled ~name servers =
+  mcp_login_gate ~store_disabled ~name
+    ~server:(gate_server_of_servers ~name servers)
+
+let mcp_logout_gate_of_servers ~store_disabled ~name servers =
+  mcp_logout_gate ~store_disabled ~name
+    ~server:(gate_server_of_servers ~name servers)
+
+let mcp_store_disabled_of_config (config : Cfg.config_toml) =
+  match config.mcp_oauth_credentials_store with
+  | Some Cfg.Oauth_disabled -> true
+  | _ -> false

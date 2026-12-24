@@ -3524,5 +3524,119 @@ code_mode = { enabled = true }
                ] );
          ]);
 
+
+  (* Fix round 13: root-consumption adapters (cfg-285):
+     decoded-server mcp list/get text+JSON (helper redacted,
+     auth_status, serde 5.0), login/logout gate adapters,
+     login-status decision over decoded config, CODEX_HOME
+     bare/exec arms + classifier, config/read parts. *)
+  check "root consumption adapters (fix round 13)"
+    (let decode src =
+       match T.parse src with
+       | Ok v -> Ty.decode v
+       | Error e -> Error { Ty.path = []; message = e.message }
+     in
+     match
+       decode
+         "forced_login_method = \"chatgpt\"\n\
+          [mcp_servers.h1]\n\
+          url = \"https://example.com/mcp\"\n\
+          http_headers_helper = \"helper\"\n\
+          startup_timeout_sec = 5\n\
+          [mcp_servers.s1]\n\
+          command = \"echo\"\n\
+          enabled = false\n"
+     with
+     | Error _ -> false
+     | Ok config ->
+         let servers = config.Ty.mcp_servers in
+         let contains text needle =
+           let n = String.length needle in
+           let rec go i =
+             i + n <= String.length text
+             && (String.sub text i n = needle || go (i + 1))
+           in
+           go 0
+         in
+         McpText.mcp_list_json_of_servers servers
+         = "[\n  {\n    \"name\": \"h1\",\n    \"enabled\": true,\n\
+            \    \"disabled_reason\": null,\n    \"transport\": {\n\
+            \      \"type\": \"streamable_http\",\n\
+            \      \"url\": \"https://example.com/mcp\",\n\
+            \      \"bearer_token_env_var\": null,\n\
+            \      \"http_headers\": null,\n\
+            \      \"env_http_headers\": null,\n\
+            \      \"http_headers_helper\": \"<redacted>\"\n    },\n\
+            \    \"startup_timeout_sec\": 5.0,\n\
+            \    \"tool_timeout_sec\": null,\n\
+            \    \"auth_status\": \"unknown\"\n  },\n  {\n\
+            \    \"name\": \"s1\",\n    \"enabled\": false,\n\
+            \    \"disabled_reason\": null,\n    \"transport\": {\n\
+            \      \"type\": \"stdio\",\n\
+            \      \"command\": \"echo\",\n      \"args\": [],\n\
+            \      \"env\": null,\n      \"env_vars\": [],\n\
+            \      \"cwd\": null\n    },\n\
+            \    \"startup_timeout_sec\": null,\n\
+            \    \"tool_timeout_sec\": null,\n\
+            \    \"auth_status\": \"unsupported\"\n  }\n]"
+         && contains
+           (McpText.mcp_list_json_of_servers servers)
+           "\"http_headers_helper\": \"<redacted>\""
+         && contains
+              (McpText.mcp_list_json_of_servers servers)
+              "\"startup_timeout_sec\": 5.0"
+         && contains
+              (McpText.mcp_list_json_of_servers servers)
+              "\"auth_status\": \"unknown\""
+         && contains (McpText.mcp_list_text_of_servers servers)
+              "Unsupported"
+         && (match McpText.mcp_get_text_of_servers ~name:"h1" servers with
+            | Ok text ->
+                contains text "http_headers_helper: <redacted>"
+                && contains text "remove: codex mcp remove h1"
+            | Error _ -> false)
+         && McpText.mcp_get_text_of_servers ~name:"s1" servers
+            = Ok "s1 (disabled)"
+         && McpText.mcp_login_gate_of_servers ~store_disabled:false
+              ~name:"s1" servers
+            = Error
+                "Error: OAuth login is only supported for \
+                 streamable HTTP servers."
+         && McpText.mcp_logout_gate_of_servers ~store_disabled:false
+              ~name:"h1" servers
+            = Ok McpText.Logout_delete_tokens
+         && not (McpText.mcp_store_disabled_of_config config)
+         && (Ext.login_status_decision_of_config config
+               ~mode:(Some "apikey") ~api_key:(Some "sk-dummy123456")
+               ~account_id:None)
+              .Ext.status_lines
+            = [ "Not logged in" ]
+         && Diagnostics.codex_home_error_arm_of_command
+              [ "features"; "enable"; "x" ]
+            = Diagnostics.Codex_home_bare_error
+         && Diagnostics.codex_home_error_arm_of_command [ "exec" ]
+            = Diagnostics.Codex_home_exec_error
+         && Diagnostics.render_codex_home_error_for
+              Diagnostics.Codex_home_bare_error "msg"
+            = "WARNING: proceeding, even though we could not \
+               create PATH aliases: msg\nError: msg"
+         && (match decode "forced_chatgpt_workspace_id = \"a,b\"\n" with
+            | Error e -> e.Ty.path = [ "forced_chatgpt_workspace_id" ]
+            | Ok _ -> false)
+         && (match
+               decode "forced_chatgpt_workspace_id = [\"a,b\"]\n"
+             with
+            | Ok _ -> true
+            | Error _ -> false)
+         &&
+         let parts =
+           Origins.config_read_parts ~allows:(fun _ -> true)
+             ~include_layers:false ~exclude_origins:false
+             ~exact_requirement:(fun _ -> None) ~apps_origins:[] []
+         in
+         parts.Origins.read_layers = None
+         && T.get "allow_login_shell" parts.Origins.read_effective
+            = Some (T.Boolean true));
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1
