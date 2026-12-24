@@ -41,6 +41,9 @@ type turn_context = Codex_session_state.turn_context = {
   request_user_input :
     Codex_elicitation_surface.request ->
     Codex_elicitation_surface.answer list option;
+  request_elicitation :
+    Codex_elicitation_surface.elicitation_request ->
+    Codex_elicitation_surface.elicitation_outcome;
   poll_input : unit -> unit;
   interrupted : unit -> bool;
 }
@@ -104,6 +107,7 @@ let request_approval session req =
   set_program_status session
     (Codex_terminal_title_status.Blocked
        Codex_terminal_title_status.Permission);
+  notify_user session "Approval requested";
   let rec loop () =
     paint session;
     match
@@ -187,6 +191,22 @@ let request_user_input session request =
   set_program_status session Codex_terminal_title_status.Working;
   paint session;
   answers
+
+(* MCP elicitation supply (entry 7): same form, esc is a
+   cancel outcome rather than a turn interrupt. *)
+let request_elicitation session req =
+  notify_user session
+    ("Input requested by " ^ req.Codex_elicitation_surface.elicitation_server);
+  let was_interrupted = session.interrupt_requested in
+  let answers =
+    request_user_input session
+      (Codex_elicitation_surface.request_of_elicitation req)
+  in
+  session.interrupt_requested <- was_interrupted;
+  match answers with
+  | Some answers ->
+      Codex_elicitation_surface.Elicitation_accept answers
+  | None -> Codex_elicitation_surface.Elicitation_cancel
 let set_composer_text session text =
   let chat = session.app.chat in
   session.app <-
@@ -198,9 +218,19 @@ let set_composer_text session text =
               { chat.composer with
                 editor = Codex_textarea.of_text text } } }
 
+(* Forward reference: full input handler defined below,
+   used during turns for slash dispatch + picker keys
+   (entry 253: /permissions during a turn). *)
+let turn_input_handler :
+    (session -> Codex_terminal.input_event -> [ `Continue | `Quit ])
+    ref =
+  ref (fun _ _ -> `Continue)
+
 (* Drain input during a blocking turn: Esc/Ctrl-C
    interrupt, typing edits the queued-message draft,
-   Tab/Enter queues it for drain after the turn. *)
+   Tab/Enter queues it for drain after the turn. Slash
+   commands dispatch immediately and picker/surface keys
+   route to the full handler. *)
 let poll_input session =
   let rec drain () =
     match
@@ -213,14 +243,22 @@ let poll_input session =
         drain ()
     | Some (Codex_terminal.Key ev) ->
         let open Codex_key in
-        if ev = plain Esc || ev = with_ctrl (Char 'c') then
+        if session.picker <> None || session.surface <> None then
+          ignore (!turn_input_handler session (Codex_terminal.Key ev))
+        else if ev = plain Esc || ev = with_ctrl (Char 'c') then
           session.interrupt_requested <- true
         else if ev.code = Tab || ev.code = Enter then (
           let draft =
             String.trim
               (Codex_composer.text session.app.chat.composer)
           in
-          if draft <> "" then (
+          if
+            ev.code = Enter && String.length draft > 1
+            && draft.[0] = '/'
+          then
+            ignore
+              (!turn_input_handler session (Codex_terminal.Key ev))
+          else if draft <> "" then (
             session.queued_messages <-
               session.queued_messages @ [ draft ];
             set_composer_text session "";
@@ -256,6 +294,7 @@ let turn_context session =
   {
     emit_delta =
       (fun delta ->
+        session.last_turn_text <- session.last_turn_text ^ delta;
         let chat = session.app.chat in
         session.app <-
           { session.app with
@@ -267,6 +306,7 @@ let turn_context session =
         paint session);
     request_approval = request_approval session;
     request_user_input = request_user_input session;
+    request_elicitation = request_elicitation session;
     poll_input = (fun () -> poll_input session);
     interrupted = (fun () -> session.interrupt_requested);
   }
@@ -404,6 +444,24 @@ let apply_panel_action session action =
       ignore
         (session.callbacks.run_slash (synthetic_command cmd) args);
       ignore (Codex_session_supply.persist_report cmd args);
+      (if cmd = "config" then
+         match String.split_on_char '=' args with
+         | key :: value :: _ -> (
+             match
+               Codex_session_supply.project_config_override
+                 ~cwd:session.options.cwd key
+             with
+             | Some effective
+               when string_of_bool effective <> value ->
+                 session.dispatch <-
+                   { (Codex_dispatch_surfaces.set_toggle
+                        session.dispatch key effective)
+                     with
+                     config_notice =
+                       Some
+                         "Saved \xc2\xb7 overridden by config or system setting" }
+             | _ -> ())
+         | _ -> ());
       if cmd = "review" then
         session.pending_review <-
           Some
@@ -515,6 +573,7 @@ let rec run_turn session prompt =
               { text = entry.warning_text })
      | _ -> ()));
   session.interrupt_requested <- false;
+  session.last_turn_text <- "";
   session.turn_started <- Some (Unix.gettimeofday ());
   set_program_status session Codex_terminal_title_status.Working;
   set_title session true;
@@ -574,12 +633,12 @@ let rec run_turn session prompt =
            (Codex_history_cell.Warning { text = msg }));
   set_program_status session Codex_terminal_title_status.Idle;
   set_title session false;
-  (* OSC 9 completion notification, unfocused only
-     (notifications condition default, entry 22) *)
-  if not session.terminal_focused then
-    write session
-      (Codex_terminal.notify_sequence Codex_terminal.Osc9
-         ~title:"Codex" "Turn complete");
+  (* Desktop completion notification (entry 22): the
+     agent message text, method/condition/enabled from
+     config (oracle raw PTY) *)
+  notify_user session
+    (let text = String.trim session.last_turn_text in
+     if text = "" then "Turn complete" else text);
   session.turn_started <- None;
   paint session;
   let result =
@@ -892,10 +951,19 @@ and handle_effects session effects =
                             paint session;
                             Slash_notice []
                         | "resume" ->
+                            (* refresh rows so the current
+                               session is listed (entry 252) *)
+                            let derived =
+                              Codex_session_supply.resume_entries
+                                ~cwd:session.options.cwd
+                            in
+                            if derived <> [] then
+                              session.resume_rows <- derived;
                             session.surface <-
                               Some
                                 (Resume_surface
-                                   { filter = ""; selected = 0 });
+                                   Codex_picker_surfaces
+                                   .default_resume_filter);
                             paint session;
                             Slash_notice []
                         | _ -> dispatch_local session cmd args)
@@ -938,11 +1006,14 @@ let handle_picker_key session (spec, selected) ev =
     paint session;
     `Continue)
   else if ev.code = Down || ev = plain (Char 'j') then (
-    session.picker <- Some (spec, min (selected + 1) (count - 1));
+    session.picker <-
+      Some (spec, if count = 0 then 0 else (selected + 1) mod count);
     paint session;
     `Continue)
   else if ev.code = Up || ev = plain (Char 'k') then (
-    session.picker <- Some (spec, max 0 (selected - 1));
+    session.picker <-
+      Some
+        (spec, if count = 0 then 0 else (selected - 1 + count) mod count);
     paint session;
     `Continue)
   else if ev = plain (Char ' ') then (
@@ -1118,16 +1189,26 @@ let handle_surface_key session ev =
         else session.surface <- None;
         repaint ())
       else if ev.code = Down then (
-        let selected = min (selected + 1) (max 0 (count - 1)) in
+        let selected =
+          if count = 0 then 0 else (selected + 1) mod count
+        in
         let start =
-          if selected >= start + 8 then selected - 7 else start
+          if selected = 0 then 0
+          else if selected >= start + 8 then selected - 7
+          else start
         in
         session.surface <-
           Some (Theme_surface { filter; selected; start });
         repaint ())
       else if ev.code = Up then (
-        let selected = max 0 (selected - 1) in
-        let start = if selected < start then selected else start in
+        let selected =
+          if count = 0 then 0 else (selected - 1 + count) mod count
+        in
+        let start =
+          if selected = count - 1 then max 0 (count - 8)
+          else if selected < start then selected
+          else start
+        in
         session.surface <-
           Some (Theme_surface { filter; selected; start });
         repaint ())
@@ -1319,36 +1400,72 @@ let handle_surface_key session ev =
                   "Shortcut for %s set to `%s`."
                   row.label spec));
         repaint ()
-  | Some (Resume_surface { filter; selected }) ->
+  | Some (Resume_surface state) ->
+      let open Codex_picker_surfaces in
       let rows =
-        List.filter
-          (fun e ->
-            (not e.Codex_picker_surfaces.resume_archived)
-            && Codex_picker_surfaces.contains_ci
-                 e.resume_title filter)
-          session.options.resume_sessions
+        resume_visible_rows ~cwd:session.options.cwd state
+          session.resume_rows
       in
       let count = List.length rows in
-      if ev.code = Esc || ev = with_ctrl (Char 'c') then (
+      let selected = state.resume_selected in
+      let set_state st =
+        session.surface <- Some (Resume_surface st);
+        repaint ()
+      in
+      if ev = with_ctrl (Char 'c') then (
         session.surface <- None;
         repaint ())
-      else if ev.code = Down then (
-        session.surface <-
-          Some
-            (Resume_surface
-               { filter;
-                 selected = min (selected + 1) (max 0 (count - 1)) });
-        repaint ())
-      else if ev.code = Up then (
-        session.surface <-
-          Some
-            (Resume_surface
-               { filter; selected = max 0 (selected - 1) });
-        repaint ())
+      else if ev.code = Esc then
+        if state.resume_search <> "" then
+          set_state
+            { state with resume_search = ""; resume_selected = 0 }
+        else (
+          session.surface <- None;
+          repaint ())
+      else if ev.code = Tab then
+        set_state
+          { state with
+            resume_focus = (state.resume_focus + 1) mod 3 }
+      else if ev.code = Right || ev.code = Left then
+        let delta = if ev.code = Right then 1 else -1 in
+        set_state
+          { state with
+            resume_selected = 0;
+            resume_all_cwd =
+              (if state.resume_focus = 0 then delta > 0
+               else state.resume_all_cwd);
+            resume_show_archived =
+              (if state.resume_focus = 1 then delta > 0
+               else state.resume_show_archived);
+            resume_sort_created =
+              (if state.resume_focus = 2 then delta > 0
+               else state.resume_sort_created) }
+      else if ev.code = Down then
+        set_state
+          { state with
+            resume_selected =
+              (if count = 0 then 0 else (selected + 1) mod count) }
+      else if ev.code = Up then
+        set_state
+          { state with
+            resume_selected =
+              (if count = 0 then 0
+               else (selected - 1 + count) mod count) }
       else if ev.code = Enter then (
         session.surface <- None;
         (match List.nth_opt rows selected with
+         | Some entry
+           when session.options.session_id = Some entry.resume_id ->
+             (* same-thread resume is ignored with a notice
+                (entry 252, oracle frame) *)
+             commit_notice session
+               (Printf.sprintf "Already viewing %s."
+                  entry.resume_path)
          | Some entry -> (
+             (* archived Enter restores the rollout into
+                sessions/ then resumes it (entry 148) *)
+             if entry.resume_archived then
+               Codex_session_supply.restore_archived entry;
              match
                session.callbacks.run_slash
                  (synthetic_command "resume") entry.resume_id
@@ -1383,21 +1500,19 @@ let handle_surface_key session ev =
                       (synthetic_command "resume") outcome))
          | None -> ());
         repaint ())
-      else if ev.code = Backspace then (
-        session.surface <-
-          Some
-            (Resume_surface
-               { filter = filter_backspace filter; selected = 0 });
-        repaint ())
+      else if ev.code = Backspace then
+        set_state
+          { state with
+            resume_search = filter_backspace state.resume_search;
+            resume_selected = 0 }
       else
         (match ev.code with
          | Char c when ev.modifiers = no_mods || ev.modifiers = shift ->
-             session.surface <-
-               Some
-                 (Resume_surface
-                    { filter = filter ^ String.make 1 c;
-                      selected = 0 });
-             repaint ()
+             set_state
+               { state with
+                 resume_search =
+                   state.resume_search ^ String.make 1 c;
+                 resume_selected = 0 }
          | _ -> `Continue)
   | Some (Panel_surface panel) ->
       let state, panel', action =
@@ -1870,6 +1985,8 @@ let handle_input session event =
       session.terminal_focused <- false;
       `Continue
   | Codex_terminal.Unknown _ -> `Continue
+
+let () = turn_input_handler := handle_input
 
 let run ?fd_in ?fd_out options callbacks =
   Codex_session_entry.run ~handle_input ~run_turn ?fd_in ?fd_out

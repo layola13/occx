@@ -285,17 +285,40 @@ let resume_entries ~cwd =
          in
          (* empty startup sessions are not listed *)
          match (id, recorded_cwd, title) with
-         | Some id, Some recorded_cwd, Some title
-           when recorded_cwd = cwd ->
+         | Some id, Some recorded_cwd, Some title ->
+             let _ = cwd in
              let mtime =
                try (Unix.stat path).Unix.st_mtime with _ -> 0.0
+             in
+             (* created age from the rollout filename
+                timestamp rollout-YYYY-MM-DDTHH-MM-SS-... *)
+             let created_age =
+               let base = Filename.basename path in
+               try
+                 let y = int_of_string (String.sub base 8 4) in
+                 let mo = int_of_string (String.sub base 13 2) in
+                 let d = int_of_string (String.sub base 16 2) in
+                 let h = int_of_string (String.sub base 19 2) in
+                 let mi = int_of_string (String.sub base 22 2) in
+                 let s = int_of_string (String.sub base 25 2) in
+                 let tm =
+                   { Unix.tm_sec = s; tm_min = mi; tm_hour = h;
+                     tm_mday = d; tm_mon = mo - 1;
+                     tm_year = y - 1900; tm_wday = 0; tm_yday = 0;
+                     tm_isdst = false }
+                 in
+                 age_label (fst (Unix.mktime tm))
+               with _ -> age_label mtime
              in
              Some
                ( mtime,
                  { Codex_picker_surfaces.resume_id = id;
                    resume_age = age_label mtime;
                    resume_title = title;
-                   resume_archived = is_archived } )
+                   resume_archived = is_archived;
+                   resume_path = path;
+                   resume_cwd = recorded_cwd;
+                   resume_created_age = created_age } )
          | _ -> None)
   |> List.sort (fun (a, _) (b, _) -> compare b a)
   |> List.map snd
@@ -364,14 +387,68 @@ let feature_enabled name =
 let tooltips_enabled () =
   config_bool "tui" "show_tooltips" <> Some false
 
-(* config-panel toggle initial state from config.toml
-   (oracle /config frame: Tips Off when show_tooltips
-   is false) *)
-let dispatch_toggles () =
-  let bool_or section key default =
-    Option.value (config_bool section key) ~default
+(* Desktop notification settings (config types.rs
+   Notifications/NotificationMethod/NotificationCondition):
+   tui.notifications bool or custom filter list,
+   tui.notification_method auto|osc9|osc777|bel,
+   tui.notification_condition unfocused|always.
+   Re-read per notify so config-panel writes apply. *)
+type notification_settings = {
+  notify_enabled : bool;
+  notify_method : Codex_terminal.notification_method;
+  notify_always : bool;
+}
+
+let notification_settings () =
+  let raw =
+    config_value (config_entries (config_text ())) "tui"
+      "notifications"
   in
-  [ ("tips", tooltips_enabled ());
+  let enabled =
+    match raw with
+    | Some "false" -> false
+    | Some value when starts_with (trim value) "[" ->
+        (* custom filter list: turn-complete opt-in *)
+        let v = String.lowercase_ascii value in
+        let rec contains sub i =
+          i + String.length sub <= String.length v
+          && (String.sub v i (String.length sub) = sub
+              || contains sub (i + 1))
+        in
+        contains "turn" 0 || contains "complete" 0
+    | _ -> true
+  in
+  let method_ =
+    match config_string "tui" "notification_method" with
+    | Some "osc9" -> Codex_terminal.Osc9
+    | Some "osc777" -> Codex_terminal.Osc777
+    | Some "bel" -> Codex_terminal.Bel
+    | _ -> Codex_terminal.Auto
+  in
+  { notify_enabled = enabled;
+    notify_method = method_;
+    notify_always =
+      config_string "tui" "notification_condition" = Some "always" }
+
+(* config-panel toggle initial state from the effective
+   config: project .codex/config.toml overrides the user
+   config (oracle cfgovr2 frame: Tips On from project) *)
+let dispatch_toggles ?(cwd = ".") () =
+  let project_entries =
+    match read_file (Filename.concat cwd ".codex/config.toml") with
+    | Some text -> config_entries text
+    | None -> []
+  in
+  let effective_bool section key =
+    match config_value project_entries section key with
+    | Some "true" -> Some true
+    | Some "false" -> Some false
+    | _ -> config_bool section key
+  in
+  let bool_or section key default =
+    Option.value (effective_bool section key) ~default
+  in
+  [ ("tips", bool_or "tui" "show_tooltips" true);
     ("status-line-colors",
      bool_or "tui" "status_line_use_colors" true);
     ("notifications",
@@ -509,6 +586,37 @@ let set_config_value section key value_repr =
     true
   with _ -> false
 
+(* Project-layer override (entry 152): a .codex/config.toml
+   in cwd setting the same key wins over the user config
+   write, so the config panel shows the overridden notice
+   and the effective (project) value. Returns the
+   effective bool when overridden. *)
+let project_config_override ~cwd key =
+  let path = Filename.concat cwd ".codex/config.toml" in
+  match read_file path with
+  | None -> None
+  | Some text ->
+      let entries = config_entries text in
+      let toml_key =
+        match key with
+        | "tips" -> Some "show_tooltips"
+        | "status-line-colors" -> Some "status_line_use_colors"
+        | "notifications" -> Some "notifications"
+        | "start-in-vim" -> Some "vim_mode_default"
+        | "automatic-recaps" -> Some "auto_recap"
+        | "animations" -> Some "animations"
+        | "deselect-after-copy" ->
+            Some "copy_on_select_clear_selection"
+        | _ -> None
+      in
+      (match toml_key with
+       | None -> None
+       | Some toml_key -> (
+           match config_value entries "tui" toml_key with
+           | Some "true" -> Some true
+           | Some "false" -> Some false
+           | _ -> None))
+
 let persist_report command args =
   let bool_value = function "true" -> "true" | _ -> "false" in
   match command with
@@ -605,6 +713,27 @@ let archive_session session_id =
            (Filename.concat dir (Filename.basename path));
          true
        with _ -> false)
+
+(* Archived restore (entry 148): move the rollout from
+   archived_sessions/ back under sessions/YYYY/MM/DD/
+   from its filename date, then resume replays it. *)
+let restore_archived entry =
+  let path = entry.Codex_picker_surfaces.resume_path in
+  let base = Filename.basename path in
+  try
+    let dir =
+      Printf.sprintf "%s/sessions/%s/%s/%s" (codex_home ())
+        (String.sub base 8 4) (String.sub base 13 2)
+        (String.sub base 16 2)
+    in
+    let rec mkdir_p dir =
+      if dir <> "" && dir <> "." && not (Sys.file_exists dir) then (
+        mkdir_p (Filename.dirname dir);
+        try Unix.mkdir dir 0o755 with _ -> ())
+    in
+    mkdir_p dir;
+    Unix.rename path (Filename.concat dir base)
+  with _ -> ()
 
 let delete_session session_id =
   match find_rollout session_id with

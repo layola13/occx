@@ -119,7 +119,195 @@ let is_table_separator line =
          && String.contains c '-')
        cells
 
+(* Inline visualization directive rewrite
+   (inline_visualization.rs): a standalone
+   ::codex-inline-vis{file="name.html"} line (or the
+   private-use content reference) outside a code fence
+   becomes an "Open <name> visualization in the browser"
+   link pair when the fragment exists in this thread's
+   visualizations dir, else the italic unavailable line.
+   Malformed directives ending in } / the reference
+   suffix also become unavailable; other lines pass
+   through. Context is set by the session entry. *)
+let vis_directive_prefix = "::codex-inline-vis{"
+let vis_ref_prefix = "\xee\x88\x80visualize\xee\x88\x82"
+let vis_ref_suffix = "\xee\x88\x81"
+let vis_unavailable = "_Visualization unavailable on this device._"
+let visualization_context : (string * string) option ref = ref None
+let set_visualization_context ~codex_home ~session_id =
+  visualization_context := Some (codex_home, session_id)
+
+let vis_parse_file trimmed =
+  if starts_with trimmed vis_directive_prefix then
+    let rest =
+      String.sub trimmed
+        (String.length vis_directive_prefix)
+        (String.length trimmed - String.length vis_directive_prefix)
+    in
+    if String.length rest > 0 && rest.[String.length rest - 1] = '}'
+    then
+      let attrs = trim (String.sub rest 0 (String.length rest - 1)) in
+      if
+        starts_with attrs "file=\""
+        && String.length attrs >= 7
+        && attrs.[String.length attrs - 1] = '"'
+      then
+        let value = String.sub attrs 6 (String.length attrs - 7) in
+        if value <> "" && not (String.contains value '"') then
+          Some value
+        else None
+      else None
+    else None
+  else if starts_with trimmed vis_ref_prefix then
+    (* payload is JSON with an absolute "path" *)
+    let payload =
+      String.sub trimmed (String.length vis_ref_prefix)
+        (String.length trimmed - String.length vis_ref_prefix)
+    in
+    let payload =
+      if
+        String.length payload >= String.length vis_ref_suffix
+        && String.sub payload
+             (String.length payload - String.length vis_ref_suffix)
+             (String.length vis_ref_suffix)
+           = vis_ref_suffix
+      then
+        String.sub payload 0
+          (String.length payload - String.length vis_ref_suffix)
+      else payload
+    in
+    let key = "\"path\"" in
+    let rec find i =
+      if i + String.length key > String.length payload then None
+      else if String.sub payload i (String.length key) = key then
+        Some (i + String.length key)
+      else find (i + 1)
+    in
+    match find 0 with
+    | None -> None
+    | Some i ->
+        let rec skip j =
+          if
+            j < String.length payload
+            && (payload.[j] = ' ' || payload.[j] = ':' || payload.[j] = '\t')
+          then skip (j + 1)
+          else j
+        in
+        let j = skip i in
+        if j < String.length payload && payload.[j] = '"' then
+          match String.index_from_opt payload (j + 1) '"' with
+          | Some k ->
+              let path = String.sub payload (j + 1) (k - j - 1) in
+              if starts_with path "/" then Some path else None
+          | None -> None
+        else None
+  else None
+
+(* Thread visualizations dir from a UUIDv7 session id:
+   CODEX_HOME/visualizations/YYYY/MM/DD/<id> (UTC date
+   from the 48-bit millisecond timestamp). *)
+let vis_thread_dir codex_home session_id =
+  let hex = String.concat "" (String.split_on_char '-' session_id) in
+  if String.length hex < 12 then None
+  else
+    match Int64.of_string_opt ("0x" ^ String.sub hex 0 12) with
+    | None -> None
+    | Some ms ->
+        let secs = Int64.to_float ms /. 1000.0 in
+        let tm = Unix.gmtime secs in
+        Some
+          (Printf.sprintf "%s/visualizations/%04d/%02d/%02d/%s"
+             codex_home (tm.Unix.tm_year + 1900) (tm.Unix.tm_mon + 1)
+             tm.Unix.tm_mday session_id)
+
+let vis_link_lines file =
+  match !visualization_context with
+  | None -> None
+  | Some (codex_home, session_id) -> (
+      match vis_thread_dir codex_home session_id with
+      | None -> None
+      | Some thread_dir ->
+          let relative =
+            if starts_with file "/" then
+              if starts_with file (thread_dir ^ "/") then
+                String.sub file (String.length thread_dir + 1)
+                  (String.length file - String.length thread_dir - 1)
+              else ""
+            else file
+          in
+          if
+            relative = "" || String.contains relative '/'
+            || not (Filename.check_suffix relative ".html")
+          then None
+          else
+            let fragment = Filename.concat thread_dir relative in
+            if not (Sys.file_exists fragment) then None
+            else
+              (* viewer materialization is the integrator's
+                 file copy; the link targets the fragment's
+                 viewer path shape *)
+              let viewer =
+                Printf.sprintf "%s/visualization-viewers/%s/%s/%s"
+                  codex_home session_id session_id relative
+              in
+              let stem = Filename.chop_suffix relative ".html" in
+              let name = if stem = "" then "generated" else stem in
+              Some
+                [ Printf.sprintf
+                    "Open %s visualization in the browser  " name;
+                  Printf.sprintf "[file://%s](file://%s)" viewer
+                    viewer ])
+
+let rewrite_inline_visualizations text =
+  if
+    not
+      (let rec contains sub i =
+         i + String.length sub <= String.length text
+         && (String.sub text i (String.length sub) = sub
+             || contains sub (i + 1))
+       in
+       contains vis_directive_prefix 0 || contains vis_ref_prefix 0)
+  then text
+  else
+    let lines = String.split_on_char '\n' text in
+    let _, out =
+      List.fold_left
+        (fun (in_fence, acc) line ->
+          let trimmed = trim line in
+          if fence_info line <> None then
+            (not in_fence, line :: acc)
+          else if in_fence then (in_fence, line :: acc)
+          else if
+            starts_with trimmed vis_directive_prefix
+            || starts_with trimmed vis_ref_prefix
+          then
+            match vis_parse_file trimmed with
+            | Some file -> (
+                match vis_link_lines file with
+                | Some link_lines ->
+                    (in_fence, List.rev_append link_lines acc)
+                | None -> (in_fence, vis_unavailable :: acc))
+            | None ->
+                if
+                  (starts_with trimmed vis_directive_prefix
+                   && String.length trimmed > 0
+                   && trimmed.[String.length trimmed - 1] = '}')
+                  || (String.length trimmed
+                      >= String.length vis_ref_suffix
+                      && String.sub trimmed
+                           (String.length trimmed
+                            - String.length vis_ref_suffix)
+                           (String.length vis_ref_suffix)
+                         = vis_ref_suffix)
+                then (in_fence, vis_unavailable :: acc)
+                else (in_fence, "" :: acc)
+          else (in_fence, line :: acc))
+        (false, []) lines
+    in
+    String.concat "\n" (List.rev out)
+
 let parse_blocks text =
+  let text = rewrite_inline_visualizations text in
   let lines = String.split_on_char '\n' text in
   let rec go acc = function
     | [] -> List.rev acc
@@ -461,7 +649,7 @@ let wrap_spans ~width indent spans =
              then span indent :: slice from upto
              else [ span line ])
 
-let render_block ~width = function
+let rec render_block ~width = function
     | Blank -> [ [] ]
     | Heading (lvl, t) ->
         let prefix = String.make lvl '#' ^ " " in
@@ -496,7 +684,7 @@ let render_block ~width = function
               else ("\xe2\x80\xa2 ", t)
             in
             let marker = [ span marker_text ] in
-            let indent = String.make (depth * 2) ' ' in
+            let indent = String.make (depth * 4) ' ' in
             (match
                wrap_spans ~width (indent ^ "  ") (parse_inline t)
              with
@@ -515,26 +703,24 @@ let render_block ~width = function
           items
     | Blockquote qs ->
         (* oracle quote frame: green (indexed 2) quote
-           body, inline bold kept, no italic *)
-        List.concat_map
-          (fun q ->
-            wrap_spans ~width "> "
-              (List.map
+           body, inner markdown rendered recursively
+           (list bullets, nested quote markers), each
+           row prefixed "> " *)
+        let inner =
+          parse_blocks (String.concat "\n" qs)
+          |> List.concat_map (render_block ~width:(max 10 (width - 2)))
+        in
+        List.map
+          (fun line ->
+            span ~style:(fg (Indexed 2) default_style) "> "
+            :: List.map
                  (fun (sp : span) ->
                    { sp with
                      style =
                        fg (Indexed 2)
                          { sp.style with fg = None } })
-                 (parse_inline q))
-            |> List.map (fun line ->
-                   List.map
-                     (fun (sp : span) ->
-                       if sp.text = "> " then
-                         { sp with
-                           style = fg (Indexed 2) default_style }
-                       else sp)
-                     line))
-          qs
+                 line)
+          inner
     | Horizontal_rule ->
         [ [ span ~style:(dim default_style)
               (String.concat ""

@@ -30,6 +30,48 @@ type request = {
 
 type answer = { answer_id : string; answer_values : string list }
 
+(* MCP server elicitation (mcp_server_elicitation.rs):
+   form fields become questions; the integrator wires
+   the MCP elicitation handler to
+   turn_context.request_elicitation. *)
+type elicitation_field = {
+  field_name : string;
+  field_title : string;
+  field_description : string;
+  field_required : bool;
+  field_is_secret : bool;
+  field_options : option_ list;
+}
+
+type elicitation_request = {
+  elicitation_server : string;
+  elicitation_message : string;
+  elicitation_fields : elicitation_field list;
+}
+
+type elicitation_outcome =
+  | Elicitation_accept of answer list
+  | Elicitation_decline
+  | Elicitation_cancel
+
+let request_of_elicitation req =
+  { request_questions =
+      List.map
+        (fun field ->
+          { question_id = field.field_name;
+            question_header =
+              (if field.field_title = "" then field.field_name
+               else field.field_title);
+            question_text =
+              (if field.field_description = "" then
+                 req.elicitation_message
+               else field.field_description);
+            question_is_other = field.field_options = [];
+            question_is_secret = field.field_is_secret;
+            question_options = field.field_options })
+        req.elicitation_fields;
+    request_is_blocking = true }
+
 type state = {
   questions : question list;
   index : int;

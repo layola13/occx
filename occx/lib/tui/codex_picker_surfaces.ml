@@ -297,20 +297,52 @@ type resume_entry = {
   resume_age : string; (* e.g. "1h ago" *)
   resume_title : string;
   resume_archived : bool;
+  resume_path : string; (* rollout path, Already-viewing notice *)
+  resume_cwd : string;
+  resume_created_age : string;
 }
+
+(* Resume picker filter row state (resume_picker.rs):
+   Tab cycles focus Filter/Status/Sort, Left/Right
+   changes the focused option. Defaults Cwd/Active/
+   Updated. *)
+type resume_filter_state = {
+  resume_search : string;
+  resume_selected : int;
+  resume_focus : int; (* 0 filter, 1 status, 2 sort *)
+  resume_all_cwd : bool;
+  resume_show_archived : bool;
+  resume_sort_created : bool;
+}
+
+let default_resume_filter =
+  { resume_search = "";
+    resume_selected = 0;
+    resume_focus = 0;
+    resume_all_cwd = false;
+    resume_show_archived = false;
+    resume_sort_created = false }
+
+let resume_visible_rows ~cwd state entries =
+  entries
+  |> List.filter (fun e ->
+         e.resume_archived = state.resume_show_archived
+         && (state.resume_all_cwd || e.resume_cwd = "" || e.resume_cwd = cwd)
+         && contains_ci e.resume_title state.resume_search)
+  |> if state.resume_sort_created then
+       List.sort (fun a b -> compare b.resume_path a.resume_path)
+     else fun rows -> rows
 
 (* Full-screen resume surface (oracle frame): title,
    blank, filter/status/sort row, blank, search, blank,
    session rows, filler, percent rule, two hint rows,
    blank. *)
-let resume_lines ~width ~height ~filter ~selected entries =
-  let rows =
-    List.filter
-      (fun e ->
-        (not e.resume_archived)
-        && contains_ci e.resume_title filter)
-      entries
+let resume_lines ~width ~height ~filter ~selected
+    ?(state = default_resume_filter) ?(cwd = "") entries =
+  let state =
+    { state with resume_search = filter; resume_selected = selected }
   in
+  let rows = resume_visible_rows ~cwd state entries in
   let count = List.length rows in
   let selected = max 0 (min selected (max 0 (count - 1))) in
   let body_height = max 1 (height - 10) in
@@ -328,12 +360,19 @@ let resume_lines ~width ~height ~filter ~selected entries =
            in
            Codex_text.truncate_to_width
              (marker
-              ^ Codex_text.pad_to_width e.resume_age 12
+              ^ Codex_text.pad_to_width
+                  (if state.resume_sort_created then
+                     e.resume_created_age
+                   else e.resume_age)
+                  12
               ^ e.resume_title)
              width)
   in
   let visible =
-    if visible = [] then [ "    No sessions found" ] else visible
+    if visible = [] then
+      [ if filter <> "" then "  No results for your search"
+        else "  No sessions yet" ]
+    else visible
   in
   let body =
     visible
@@ -356,11 +395,17 @@ let resume_lines ~width ~height ~filter ~selected entries =
   [ " Resume a previous session"; "";
     " Filter:  Cwd  All    Status:  Active  Archived    Sort:  Updated  Created";
     "";
-    (if filter = "" then " Type to search" else " " ^ filter);
+    (if filter = "" then " Type to search"
+     else " Search: " ^ filter);
     "" ]
   @ body
   @ [ rule;
-      " enter resume   ^a archive   esc exit   ^c exit   tab focus   \xe2\x86\x90/\xe2\x86\x92 option";
+      (if state.resume_show_archived then
+         " enter restore   esc "
+         ^ (if filter = "" then "exit" else "clear")
+         ^ "   ^c exit   tab focus   \xe2\x86\x90/\xe2\x86\x92 option"
+       else
+         " enter resume   ^a archive   esc exit   ^c exit   tab focus   \xe2\x86\x90/\xe2\x86\x92 option");
       " ^o comfy   ^t preview   ^e exp   \xe2\x86\x91/\xe2\x86\x93 browse";
       "" ]
 

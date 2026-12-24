@@ -760,7 +760,10 @@ let () =
          [ { Codex_picker_surfaces.resume_id = "a";
              resume_age = "1h ago";
              resume_title = "say hi";
-             resume_archived = false } ]
+             resume_archived = false;
+             resume_path = "";
+             resume_cwd = "";
+             resume_created_age = "1h ago" } ]
      in
      List.length lines = 24
      && List.nth lines 0 = " Resume a previous session");
@@ -1013,4 +1016,69 @@ let () =
     (Codex_text.wrap_line (Codex_text.wrap_options 38)
        "(docs/guide.md) and https://auto.example/x end"
      |> List.hd = "(docs/guide.md) and https://");
+  (* --- fix round nine: vis / update / notify / resume --- *)
+  check "inline vis unavailable rewrite"
+    (Codex_markdown.render_plain ~width:60
+       "Before.\n\n::codex-inline-vis{file=\"chart.html\"}\n\nAfter.\n"
+     = [ "Before."; ""; "Visualization unavailable on this device.";
+         ""; "After."; "" ]
+     && Codex_markdown.render_plain ~width:60
+          "```\n::codex-inline-vis{file=\"chart.html\"}\n```\n"
+        |> List.mem "::codex-inline-vis{file=\"chart.html\"}");
+  check "update version parse and prompt lines"
+    (Codex_update_prompt_surface.is_newer ~latest:"9.9.9"
+       ~current:"0.164.0-alpha.9"
+     = None
+     && Codex_update_prompt_surface.is_newer ~latest:"9.9.9"
+          ~current:"0.164.0"
+        = Some true
+     && Codex_update_prompt_surface.is_source_build_version "0.0.0"
+     && List.nth
+          (Codex_update_prompt_surface.lines
+             ~current_version:"0.0.0" ~latest_version:"9.9.9"
+             ~action:Codex_update_prompt_surface.Npm_global_latest
+             ~highlighted:Codex_update_prompt_surface.Update_now)
+          4
+        = "\xe2\x80\xba 1. Update now (runs `npm install -g @openai/codex`)");
+  check "notification sequences"
+    (Codex_terminal.notify_sequence Codex_terminal.Osc9
+       ~title:"Codex" "Turn complete"
+     = "\x1b]9;Turn complete\x07"
+     && Codex_terminal.notify_sequence Codex_terminal.Osc777
+          ~title:"Codex" "Turn complete"
+        = "\x1b]777;notify;Codex;Turn complete\x07"
+     && Codex_terminal.notify_sequence Codex_terminal.Bel
+          ~title:"Codex" "Turn complete"
+        = "\x07");
+  check "resume archived filter rows"
+    (let open Codex_picker_surfaces in
+     let entry archived =
+       { resume_id = "x"; resume_age = "1m ago";
+         resume_title = "say hi"; resume_archived = archived;
+         resume_path = ""; resume_cwd = "/w";
+         resume_created_age = "2m ago" }
+     in
+     resume_visible_rows ~cwd:"/w" default_resume_filter
+       [ entry false; entry true ]
+     |> List.length = 1
+     && resume_visible_rows ~cwd:"/w"
+          { default_resume_filter with resume_show_archived = true }
+          [ entry false; entry true ]
+        |> List.length = 1
+     && resume_lines ~width:80 ~height:24 ~filter:""
+          ~selected:0
+          ~state:
+            { default_resume_filter with
+              resume_show_archived = true }
+          ~cwd:"/w" []
+        |> List.mem "  No sessions yet");
+  check "copy nested blockquote ancestry"
+    (let cells =
+       [ Codex_history_cell.Agent_message
+           { text =
+               "> outer\n>\n> > inner deep\n>\n> - item\n\n| A |\n|---|\n| 1 |\n" } ]
+     in
+     Codex_copy_mode_surface.targets_of_cells cells
+     |> List.map (fun t -> t.Codex_copy_mode_surface.label)
+     = [ "blockquote"; "whole response" ]);
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks

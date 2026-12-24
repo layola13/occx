@@ -46,6 +46,11 @@ type turn_context = {
     (* elicitation form; None = esc interrupt. The
        integrator wires the tools runtime handler to
        this instead of a raw terminal prompt. *)
+  request_elicitation :
+    Codex_elicitation_surface.elicitation_request ->
+    Codex_elicitation_surface.elicitation_outcome;
+    (* MCP server elicitation form; the integrator wires
+       the MCP elicitation handler to this. *)
   poll_input : unit -> unit;
   interrupted : unit -> bool;
 }
@@ -169,7 +174,7 @@ type surface =
       filter : string;
       list_selected : int;
     }
-  | Resume_surface of { filter : string; selected : int }
+  | Resume_surface of Codex_picker_surfaces.resume_filter_state
   | Warnings_surface of { index : int }
   | Panel_surface of Codex_dispatch_surfaces.panel
 
@@ -222,6 +227,8 @@ type session = {
   mutable scroll_back : int;
   mutable approval_active : bool;
   mutable tty_state : Codex_terminal.tty option;
+  mutable resume_rows : Codex_picker_surfaces.resume_entry list;
+  mutable last_turn_text : string;
 }
 let write session s = Codex_terminal.write_all session.fd_out s
 let title_base session =
@@ -243,6 +250,19 @@ let set_title session working =
   if title <> session.last_title then (
     session.last_title <- title;
     write session (Codex_terminal.title_sequence title))
+(* Desktop notification (entry 22): enabled/method/
+   condition from config; unfocused-only by default,
+   always when configured. Test notification forces. *)
+let notify_user ?(force = false) session message =
+  let settings = Codex_session_supply.notification_settings () in
+  if
+    settings.notify_enabled
+    && (force || settings.notify_always
+        || not session.terminal_focused)
+  then
+    write session
+      (Codex_terminal.notify_sequence settings.notify_method
+         ~title:"Codex" message)
 let set_program_status session status =
   write session
     (Codex_terminal_title_status.set_program_status_ansi ~id:None
@@ -399,11 +419,12 @@ let paint session =
         (Codex_render.screen_of_styled
            ~height:session.height ~cursor_row:0 ~cursor_col:0
            (Codex_render.style_override_lines lines))
-  | Some (Resume_surface { filter; selected }) ->
+  | Some (Resume_surface state) ->
       let lines =
         Codex_picker_surfaces.resume_lines ~width:session.width
-          ~height:session.height ~filter ~selected
-          session.options.resume_sessions
+          ~height:session.height ~filter:state.resume_search
+          ~selected:state.resume_selected ~state
+          ~cwd:session.options.cwd session.resume_rows
       in
       paint_screen session
         (Codex_render.screen_of_styled
@@ -461,18 +482,33 @@ let paint session =
                      false )
                  else ([], false)
              | Some started ->
-                 let elapsed =
-                   int_of_float (Unix.gettimeofday () -. started)
+                 (* motion.rs: reduced motion drops the
+                    activity glyph and the shimmer, and no
+                    animation tick repaints the elapsed
+                    (oracle animations=false frame) *)
+                 let animations =
+                   Codex_dispatch_surfaces.toggle_of
+                     session.dispatch "animations"
                  in
-                 let glyph =
-                   if session.spinner_frame mod 2 = 0 then
-                     "\xe2\x97\xa6"
-                   else "\xe2\x80\xa2"
+                 let elapsed =
+                   if animations then
+                     int_of_float (Unix.gettimeofday () -. started)
+                   else 0
                  in
                  let working =
-                   Printf.sprintf
-                     "%s Working (%ds \xe2\x80\xa2 esc to interrupt)"
-                     glyph elapsed
+                   if animations then
+                     let glyph =
+                       if session.spinner_frame mod 2 = 0 then
+                         "\xe2\x97\xa6"
+                       else "\xe2\x80\xa2"
+                     in
+                     Printf.sprintf
+                       "%s Working (%ds \xe2\x80\xa2 esc to interrupt)"
+                       glyph elapsed
+                   else
+                     Printf.sprintf
+                       "Working (%ds \xe2\x80\xa2 esc to interrupt)"
+                       elapsed
                  in
                  let queued =
                    match session.queued_messages with

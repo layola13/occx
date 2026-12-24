@@ -3836,3 +3836,59 @@ Unchanged from round seven, plus: copy-mode navigation
 <-> lib/tui_input selection shape; wheel scroll/follow
 <-> lib/mini_live scrollback. No replacement performed;
 differential convergence first per standing instruction.
+
+## Differential fix round nine (2026-12-24, T7)
+
+Only `occx/lib/tui/` touched; no commit/push/relay.
+PTY pass ten vs oracle (evidence
+~/workspace/occx-scan-home/tui9/): consistent
+91 -> 104, version-drift 2, true-diff 39 -> 26,
+blocked-live 137 (flips 22,23,31,71,77,90,94,148,
+152,242,252,253,260; full record in
+DIFFERENTIAL_SCAN_VERDICTS.md fix round nine).
+Selftest 201 checks ok; dune build
+occx/lib/tui/codex_tui_selftest.exe and occx/bin/main.exe
+pass with --build-dir ~/workspace/occx-scan-home/tui9/build.
+
+New module (semantic name, <= 2000 lines):
+- codex_update_prompt_surface (200): version parse/
+  is_newer, version.json cache + dismiss, install-method
+  env actions, prompt lines/selection.
+Changed: codex_markdown (inline-vis directive rewrite
++ thread-dir link labels, recursive blockquote render,
+nested list indent 4), codex_session_supply
+(notification settings, resume entries all-cwd +
+created age, archived restore, project-config override
++ effective toggle state), codex_picker_surfaces
+(resume filter state/rows, archived/search empty
+shapes), codex_interactive_session (resume refresh +
+Already-viewing + archived restore, slash dispatch and
+picker keys during turns, picker wrap, config
+overridden notice, agent-text notification, MCP
+elicitation callback), codex_session_state
+(notify_user, request_elicitation in turn_context,
+reduced-motion Working line), codex_render (Working
+shimmer/reduced styling), codex_terminal (notification
+auto method + tmux passthrough), codex_session_entry
+(update prompt sub-loop before onboarding, vis context,
+test notification via configured method),
+codex_elicitation_surface (MCP elicitation request/
+outcome types), dune (1 module), selftest (+5 checks).
+
+Root supply checklist (integrator): wire
+request_user_input/MCP elicitation to
+turn_context.request_user_input/request_elicitation
+(flips 7); emit exec/apply_patch tool cells +
+function_call_output feedback (157, 146/147); explicit
+options supply still wins over tui derivation; session
+registry/thread switch + exit token usage + goal
+tokens. Until then those frames differ by supply, not
+by tui surface.
+
+### ococ overlap candidates (registered only)
+
+Unchanged from round eight, plus: update prompt picker
+<-> lib/tui_dialog.ml option list; notification method
+selection <-> lib/tui_notty.ml OSC emission. No
+replacement performed; differential convergence first
+per standing instruction.

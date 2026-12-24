@@ -115,7 +115,40 @@ let wrap_tmux seq =
   Buffer.add_string buf "\x1b\\";
   Buffer.contents buf
 
-let notify_sequence ?(in_tmux = false) method_ ~title message =
+(* Auto: OSC9 for terminals known to support it
+   (Ghostty/iTerm2/Kitty/Warp/WezTerm, notifications
+   mod.rs), BEL otherwise. *)
+let auto_method () =
+  let program =
+    String.lowercase_ascii
+      (Option.value (Sys.getenv_opt "TERM_PROGRAM") ~default:"")
+  in
+  let term =
+    String.lowercase_ascii
+      (Option.value (Sys.getenv_opt "TERM") ~default:"")
+  in
+  let contains hay needle =
+    let n = String.length hay and m = String.length needle in
+    let rec go i =
+      i + m <= n && (String.sub hay i m = needle || go (i + 1))
+    in
+    go 0
+  in
+  if
+    List.exists (contains program)
+      [ "ghostty"; "iterm"; "kitty"; "warp"; "wezterm" ]
+    || contains term "kitty" || contains term "wezterm"
+    || contains term "ghostty"
+  then Osc9
+  else Bel
+
+let notify_sequence ?in_tmux method_ ~title message =
+  let in_tmux =
+    match in_tmux with
+    | Some v -> v
+    | None -> Sys.getenv_opt "TMUX" <> None
+  in
+  let method_ = match method_ with Auto -> auto_method () | m -> m in
   let seq =
     match method_ with
     | Bel -> bel_sequence

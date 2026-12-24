@@ -63,6 +63,87 @@ let run_onboarding session spec =
   in
   loop ()
 
+(* Update prompt sub-loop (entry 31): shown before
+   onboarding unless an initial prompt was given.
+   Returns `Continue, or `Run_update action when the
+   user picks Update now (terminal restored by caller,
+   command run after exit like upstream AppExitInfo). *)
+let run_update_prompt session =
+  let open Codex_update_prompt_surface in
+  let codex_home = Codex_session_supply.codex_home () in
+  let check =
+    Codex_session_supply.config_bool "" "check_for_update_on_startup"
+    <> Some false
+  in
+  match
+    ( upgrade_version_for_popup ~codex_home
+        ~current_version:session.options.version
+        ~check_on_startup:check,
+      update_action_of_env () )
+  with
+  | Some latest, Some action ->
+      let highlighted = ref Update_now in
+      let rec loop () =
+        let lines =
+          lines ~current_version:session.options.version
+            ~latest_version:latest ~action ~highlighted:!highlighted
+        in
+        let styled =
+          List.mapi
+            (fun i line ->
+              let style =
+                if i = 1 then Codex_style.bold Codex_style.default_style
+                else if i = 2 || i = 8 then
+                  Codex_style.dim Codex_style.default_style
+                else Codex_style.default_style
+              in
+              Codex_render.pair_of_spans
+                [ Codex_style.span ~style line ])
+            lines
+        in
+        let screen =
+          Codex_render.screen_of_styled ~height:session.height
+            ~cursor_row:0 ~cursor_col:0 styled
+        in
+        write session (Codex_render.paint_screen screen);
+        match
+          Codex_terminal.read_event_timeout session.reader
+            ~timeout_ms:250
+        with
+        | None -> loop ()
+        | Some Codex_terminal.Resize ->
+            refresh_size session;
+            loop ()
+        | Some (Codex_terminal.Key ev) ->
+            let open Codex_key in
+            let select sel =
+              match sel with
+              | Update_now -> `Run_update action
+              | Not_now -> `Continue
+              | Dont_remind ->
+                  dismiss_version codex_home latest;
+                  `Continue
+            in
+            if
+              ev = with_ctrl (Char 'c') || ev = with_ctrl (Char 'd')
+              || ev.code = Esc
+            then select Not_now
+            else if ev.code = Down || ev = plain (Char 'j') then (
+              highlighted := next_selection !highlighted;
+              loop ())
+            else if ev.code = Up || ev = plain (Char 'k') then (
+              highlighted := prev_selection !highlighted;
+              loop ())
+            else if ev = plain (Char '1') then select Update_now
+            else if ev = plain (Char '2') then select Not_now
+            else if ev = plain (Char '3') then select Dont_remind
+            else if ev.code = Enter then select !highlighted
+            else loop ()
+        | Some _ -> loop ()
+      in
+      loop ()
+  | _ -> `Continue
+
 (* Entry point for bin/main; returns exit code and prints
    the Session ID line after restoring the terminal. *)
 
@@ -133,6 +214,11 @@ let run ~handle_input ~run_turn ?(fd_in = Unix.stdin)
         || (options.onboarding = None
             && Codex_session_supply.first_run ()) }
   in
+  (match (Sys.getenv_opt "CODEX_HOME", options.session_id) with
+   | Some home, Some id ->
+       Codex_markdown.set_visualization_context ~codex_home:home
+         ~session_id:id
+   | _ -> ());
   let width, height = Codex_terminal.terminal_size fd_in in
   let app = Codex_app.create ~width ~height in
   let chat = app.chat in
@@ -190,7 +276,9 @@ let run ~handle_input ~run_turn ?(fd_in = Unix.stdin)
       blossom_replay_start = None;
       dispatch =
         { Codex_dispatch_surfaces.default_state with
-          toggles = Codex_session_supply.dispatch_toggles ();
+          toggles =
+            Codex_session_supply.dispatch_toggles
+              ~cwd:options.cwd ();
           current_theme =
             Option.value options.current_theme
               ~default:"Automatic" };
@@ -204,7 +292,9 @@ let run ~handle_input ~run_turn ?(fd_in = Unix.stdin)
       copy_mode = None;
       scroll_back = 0;
       approval_active = false;
-      tty_state = None }
+      tty_state = None;
+      resume_rows = options.resume_sessions;
+      last_turn_text = "" }
   in
   List.iter
     (fun entry ->
@@ -227,6 +317,7 @@ let run ~handle_input ~run_turn ?(fd_in = Unix.stdin)
   let tty = Codex_terminal.enter fd_in fd_out in
   session.tty_state <- Some tty;
   let exit_code = ref 0 in
+  let pending_update = ref None in
   let restored = ref false in
   let restore_once () =
     if not !restored then (
@@ -238,10 +329,20 @@ let run ~handle_input ~run_turn ?(fd_in = Unix.stdin)
   (try
      set_title session false;
      set_program_status session Codex_terminal_title_status.Idle;
+     let update_outcome =
+       match options.initial_prompt with
+       | Some prompt when prompt <> "" -> `Continue
+       | _ -> run_update_prompt session
+     in
      let proceed =
-       match options.onboarding with
-       | None -> true
-       | Some spec -> run_onboarding session spec
+       match update_outcome with
+       | `Run_update action ->
+           pending_update := Some action;
+           false
+       | `Continue -> (
+           match options.onboarding with
+           | None -> true
+           | Some spec -> run_onboarding session spec)
      in
      if proceed then (
        paint session;
@@ -278,10 +379,8 @@ let run ~handle_input ~run_turn ?(fd_in = Unix.stdin)
                           config_notice =
                             Some
                               "Test sent \xc2\xb7 check terminal/system settings" };
-                      write session
-                        (Codex_terminal.notify_sequence
-                           Codex_terminal.Osc9 ~title:"Codex"
-                           "Test notification");
+                      notify_user ~force:true session
+                        "Test notification";
                       paint session
                   | _ -> ());
                  (if
@@ -311,10 +410,20 @@ let run ~handle_input ~run_turn ?(fd_in = Unix.stdin)
      Printf.eprintf "codex tui: %s\n%s" (Printexc.to_string exn)
        (Printexc.get_backtrace ()));
   restore_once ();
-  (match options.session_id with
-   | Some id ->
-       Codex_terminal.write_all fd_out
-         (session.exit_label ^ ": " ^ id ^ "\n")
-   | None -> ());
+  (match !pending_update with
+   | Some action ->
+       exit_code :=
+         (match
+            Unix.system
+              (Codex_update_prompt_surface.command_str action)
+          with
+          | Unix.WEXITED code -> code
+          | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> 1)
+   | None -> (
+       match options.session_id with
+       | Some id ->
+           Codex_terminal.write_all fd_out
+             (session.exit_label ^ ": " ^ id ^ "\n")
+       | None -> ()));
   !exit_code
 

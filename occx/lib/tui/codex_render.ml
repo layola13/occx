@@ -843,6 +843,57 @@ let style_override_lines lines : styled_line list =
         in
         (* warning tail reattaches its own separator *)
         pair_of_spans (span "  " :: join (split [] body))
+      else if
+        (* Working indicator (motion.rs/shimmer.rs):
+           animated glyph + dim shimmer word, reduced
+           plain word with no glyph; elapsed dim, esc
+           bold-dim *)
+        let starts s =
+          String.length line >= String.length s
+          && String.sub line 0 (String.length s) = s
+        in
+        starts "Working ("
+        || starts "\xe2\x80\xa2 Working ("
+        || starts "\xe2\x97\xa6 Working ("
+      then (
+        prev_selected := false;
+        let glyph, rest =
+          if String.sub line 0 7 = "Working" then ("", line)
+          else
+            ( String.sub line 0 4,
+              String.sub line 4 (String.length line - 4) )
+        in
+        (* rest = "Working (Ns · esc to interrupt)" *)
+        let paren = String.index rest '(' in
+        let word = String.sub rest 0 (paren - 1) in
+        let tail =
+          String.sub rest (paren - 1)
+            (String.length rest - paren + 1)
+        in
+        let esc_at =
+          let needle = "esc to interrupt" in
+          let rec find j =
+            if j + String.length needle > String.length tail then
+              String.length tail
+            else if
+              String.sub tail j (String.length needle) = needle
+            then j
+            else find (j + 1)
+          in
+          find 0
+        in
+        let word_style =
+          if glyph = "" then default_style else dim_style
+        in
+        pair_of_spans
+          ([ span glyph; span ~style:word_style word; span " ";
+             span ~style:dim_style
+               (String.sub tail 1 (esc_at - 1));
+             span
+               ~style:(bold dim_style)
+               "esc";
+             span ~style:dim_style " to interrupt)" ]
+           |> List.filter (fun s -> s.text <> "")))
       else if not !seen_blank then
         (* title first line bold, subtitle lines dim
            (oracle experimental picker) *)

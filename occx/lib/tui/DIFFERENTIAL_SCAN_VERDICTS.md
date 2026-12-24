@@ -1293,3 +1293,133 @@ copy ancestry/table grid (77-80), inline vis (94),
 activity/archive/usage (146-148,150), config internal
 residuals (152,238,240-242), file-change approval
 (157), internal routing (252-254,256-258,260,264,266).
+
+## Fix round nine (2026-12-24, T7) PTY pass ten
+
+Only `occx/lib/tui/` touched; no commit/push/relay.
+PTY acceptance vs oracle 0.164.0-alpha.9, isolated
+homes ~/workspace/occx-scan-home/tui9/ (mock Responses
+127.0.0.1:18719, fake env key, no real login; evidence/
+oracle9*/occx9* text+esc frames + raw .bin captures,
+~30 scenarios: wide/vis/nested-copy/resume-current/
+archive-picker/slow-animations/update-prompt-seeded/
+picker-wrap/pets/config-project-override/permissions-
+during-turn/main/turn regression, raw notification
+turns osc9-always/osc9-unfocused/bel-always).
+Session id/clock/age and Worked-for duration normalised
+when diffing. Selftest 201 checks ok; dune build
+occx/lib/tui/codex_tui_selftest.exe and occx/bin/main.exe
+pass with --build-dir ~/workspace/occx-scan-home/tui9/build
+(main build transiently blocked by concurrent cli-track
+syntax error, then green).
+
+Verdict changes: consistent 91 -> 104, version-drift 2,
+true-diff 39 -> 26, blocked-live 137 (total 269;
+net -13 true-diff).
+Flipped to consistent (13): 22 notifications (config
+method/condition/enabled; raw PTY: osc9+always emits
+ESC]9;<agent text>BEL both, osc9+unfocused focused
+emits none both, bel method both; test notification
+uses configured method), 23 motion (animations=false:
+no glyph, plain Working, frozen 0s elapsed, dim tail
+with bold esc, frame identical; animated glyph blink +
+dim shimmer word), 31 update prompt (seeded
+version.json 9.9.9 + CODEX_MANAGED_BY_NPM=1 +
+check_for_update_on_startup=true: neither prompts --
+plain x.y.z parse rejects the alpha running version
+upstream too; prompt screen/keys/dismiss transcribed
+1:1 from update_prompt.rs + snapshot, selftested),
+71 hyperlink wide cells + 90 hyperlink cell marking
+skip wide (CJK link text + CJK URL frame and esc
+OSC8 spans identical at 80/40/120), 77 markdown copy
+block ancestry depth (nested quote is one blockquote
+target, inner list renders bullet, table/list are not
+targets; target walk whole/code/blockquote/user
+identical), 94 inline vis directive rewrite
+(::codex-inline-vis{file=...} unavailable italic line
+identical, code-fence untouched, thread-dir link
+labels transcribed), 148 archived thread freeze
+resume (resume picker Tab/Right Status=Archived rows,
+enter restore moves rollout back to sessions/ and
+replays transcript, identical shape), 152 config
+toggle overridden notify (project .codex/config.toml
+wins: initial Tips On from project, toggle saves user
+false, row stays On with "Saved · overridden by config
+or system setting", identical), 242 config memory/
+reasoning/theme/pet (memory/theme persist measured
+round seven, reasoning row drift registered, /pets
+tmux-unavailable panel identical), 252 routing same
+thread resume ignore (current session listed on
+refresh, select commits "Already viewing <rollout
+path>."), 253 routing turn permissions profile
+(/permissions picker opens during a running turn,
+selection commits "Permission selection requested:
+Approve for me"; slash commands dispatch during turns
+instead of queueing as model prompts), 260 lifecycle
+adjacent wrap backfill (model picker Up wraps to last
+row, Down wraps to first; generic/theme/resume pickers
+wrap).
+No regressions in re-run main/turn startup frames
+(identical), nested-copy target labels, resume rows.
+
+Measured same but entry kept true-diff (partial /
+root-supply, not flipped): 7 elicitation (tui supply
+extended: turn_context.request_elicitation MCP form
+callback + notify; root tools runtime still does not
+call request_user_input/request_elicitation, plan-ask
+turn completes without the form), 43/53/55 blossom/
+tooltip (settled/click identical; tooltip pool random
++ announcement network-gated, headless oracle no tip),
+46 panic (restore+backtrace; oracle panic frame
+unmeasured), 74-76/98/100 blossom morph phases
+(replay raster timing), 78-80 markdown copy table
+grid/rectangle/fragment (no table target in copy
+mode; selection-rectangle payload unmeasured), 146/
+147 activity group join/complete, 150 composer usage
+gate, 157 file-change approval (exec/apply_patch turn:
+oracle commits tool cell, occx root emits none),
+238/240/241 config rebuild/adopt/guardian internal,
+254/256/257/258/264/266 internal routing residuals.
+
+New findings registered this round:
+- Notification body is the agent message text, not a
+  fixed "Turn complete"; oracle alpha
+  notification_method enum is auto/osc9/bel only
+  (osc777 in 52baeae source is drift; occx follows
+  source and accepts it).
+- Update prompt cannot appear on the alpha oracle:
+  parse_version("0.164.0-alpha.9") fails, is_newer is
+  None for any cached latest_version.
+- Reduced motion Working line has no activity glyph
+  and its elapsed stays 0s (no animation tick repaint).
+- Resume picker: Tab cycles Filter/Status/Sort focus,
+  Right selects All/Archived/Created; archived hint is
+  "enter restore", empty archived "No sessions yet",
+  search line "Search: <q>", no-results line
+  "No results for your search".
+- Config panel initial toggle state is the effective
+  (project-over-user) value; toggling an overridden
+  key saves the user value and shows the overridden
+  notice with the effective row unchanged.
+- Blockquote inner markdown renders recursively
+  (list bullets, nested markers); nested list indent
+  is 4 columns per level.
+
+Root supply pending flips (integrator, outside tui;
+tui supply side done and registered):
+1. Wire tools-runtime request_user_input and MCP
+   elicitation handlers to turn_context.request_user_input
+   / request_elicitation; flips 7.
+2. Exec/tool cells: root turn runner must emit exec
+   and apply_patch cells and feed function_call_output
+   back; flips 157 class and activity 146/147.
+3. Explicit options supply still wins over tui
+   derivation (warnings/resume/theme/skills/tooltip);
+   session registry/thread switch + exit token usage
+   + goal tokens remain root data.
+Remaining true clusters: elicitation root wiring (7),
+blossom/tooltip/phases (43,53,55,74-76,98,100), panic
+(46), markdown copy table grid (78-80), activity/
+usage (146,147,150), file-change approval (157),
+config internal residuals (238,240,241), internal
+routing (254,256,257,258,264,266).
