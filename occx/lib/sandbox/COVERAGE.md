@@ -4771,3 +4771,67 @@ existing occx modules.  Build: TMPDIR=~/workspace/.tmp-cache
 dune build -j2 (separate build dir) selftest exe green;
 selftest 330 checks, all pass (325 + 5 new).  No push
 (integrator).
+
+## Completeness deepening round 14: standalone entry / remote config (2026-12-24)
+
+Census at e700caca vs upstream 52baeae: remaining plan-only 0
+(round 4), exact-name network-proxy census 845/845 (round 6),
+mitm.rs deepened round 13, but main.rs (461 lines; 458
+non-test, the standalone codex-network-proxy binary) was only
+reached through round-4 plan records, config/standalone.rs
+(245; 113 non-test) through three one-line fragments, and
+remote_config.rs (289; 287 non-test) through renamed
+projections.  Deepened 35 bodies semantic 1:1 in two
+semantic-named modules each <= 2,000 lines:
+codex_standalone_proxy_config_semantics.ml (1,923;
+standalone.rs 6: Deserialize with metadata extensibility,
+deserialize_document first-unknown-path collection, from_slice,
+from_slice_strict required-constraints + trailing-data refusal,
+normalize limited/hooks force MITM, build_state enabled ensure
++ constraint validation + ConfigState construction;
+remote_config.rs 12: broker_if_enabled retained-projection
+cache table, RemoteOutputPolicy new/accepts,
+deserialize_normalized masking provider discard + Debug,
+launch new/with_audit_metadata/for_execution,
+from_effective_config MITM/CA/injection/hooks refusal arms,
+enable_credential_masking, credential_masking_enabled,
+into_network_proxy_config broker re-enable; plus the serde
+shapes consulted: NetworkProxyConfig struct defaults +
+deny_unknown_fields, constraints options, domain/unix-socket
+permission maps with effective-entry precedence, credential
+providers, MITM hook match/actions key sets, audit metadata,
+camelCase remote/launch documents, real JSON parser/serializer),
+codex_standalone_proxy_entry_semantics.ml (992; main.rs 17:
+Args clap shape with linux/unix cfg arms as parameters,
+parse_loopback_addr, readiness_io detached thread + oneshot,
+stage_readiness/publish_readiness real staging file + fsync +
+no-clobber hard link + TempPath guard, parse_config strict
+switch + policy-socket ensures, connect_policy canonical/
+mode/owner/peer-uid checks, SocketPolicy decide/reviews/
+decide_transaction/ask with UDP + review-shape refusal,
+32-slot semaphore, Destination JSON, 16-byte reply cap,
+bool vs "allow_once", timeout classification, build_proxy
+CA/ignore-env/readiness/review ensures + builder order,
+StaticConfigReloader, main, run 1 MiB cap + contexts + linux
+policy-session handshake + stage/run/publish/wait + lease
+select).  Host effects (tracing init, ConfigState/MITM-hook
+validation, build_standalone, proxy run/wait, local-runtime
+addresses, peer credentials, policy/session stream IO, broker
+create/configure, executor-output acceptance) enter as
+injected inputs at the upstream call boundary; file reading,
+readiness staging/publish, connect_policy filesystem checks,
+argument parsing, JSON and the cache/semaphore tables execute
+for real on this Linux host, live listener/TLS/stream
+execution, the policy-session lease against a real controller
+and macOS/Windows cfg arms remain unverified
+(platform_verified = false); clap/serde error wording,
+serde skip-field treatment, tempfile naming and SO_PEERCRED
+approximations registered in module headers.  ococ overlap
+registered only: no ococ network proxy; constraint validation
+and domain-pattern inclusion reused copy-style from existing
+occx modules.  Build: TMPDIR=~/workspace/.tmp-cache-sandbox
+dune build -j2 --build-dir ~/workspace/.build-sandbox
+selftest exe green; selftest 335 checks, all pass (330 + 5
+new, incl. real readiness publish/no-clobber, real unix-socket
+connect_policy checks and a full run entry over a temp config
+file).  No commit/push (integrator).

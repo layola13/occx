@@ -7135,6 +7135,416 @@ let () =
      && not M.platform_verified);
 
 
+  check "round14 standalone parse modes unknown fields defaults"
+    (let module S = Codex_standalone_proxy_config_semantics in
+     let contains text sub =
+       let n = String.length text and m = String.length sub in
+       let rec go i = i + m <= n && (String.sub text i m = sub || go (i + 1)) in
+       go 0
+     in
+     let is_error_with sub = function
+       | Error message -> contains message sub
+       | Ok _ -> false
+     in
+     (match
+        S.from_slice
+          {|{"network":{"enabled":true,"mode":"limited","domains":{"*.example.com":"allow","blocked.example.com":"deny"}},"constraints":{"enabled":true,"allow_upstream_proxy":false,"allowed_domains":["*.example.com"],"allowlist_expansion_enabled":false,"denied_domains":["blocked.example.com"],"denylist_expansion_enabled":true},"metadata":{"producer_version":2}}|}
+      with
+      | Ok config ->
+          config.S.static_network.S.cfg_mitm
+          && config.S.static_network.S.cfg_enable_socks5
+          && config.S.static_network.S.cfg_allow_upstream_proxy
+          && (match
+                S.from_slice
+                  (S.json_to_string (S.json_of_static_config config))
+              with
+              | Ok round_trip -> round_trip = config
+              | Error _ -> false)
+      | Error _ -> false)
+     && is_error_with "missing field `constraints`"
+          (S.from_slice_strict {|{"network":{"enabled":true}}|})
+     && is_error_with "metadata"
+          (S.from_slice_strict
+             {|{"network":{"enabled":true},"constraints":{},"metadata":{}}|})
+     && List.for_all
+          (fun bytes ->
+            is_error_with "future_setting" (S.from_slice bytes)
+            && is_error_with "future_setting" (S.from_slice_strict bytes))
+          [ {|{"network":{"enabled":true},"constraints":{},"future_setting":true}|};
+            {|{"network":{"enabled":true,"future_setting":true},"constraints":{}}|};
+            {|{"network":{"enabled":true},"constraints":{"future_setting":true}}|};
+            {|{"network":{"enabled":true,"mitm_hooks":[{"host":"example.com","match":{"methods":["POST"],"future_setting":true},"actions":{"strip_request_headers":["x-debug"]}}]},"constraints":{}}|};
+            {|{"network":{"enabled":true,"mitm_hooks":[{"host":"example.com","match":{"methods":["POST"]},"actions":{"future_setting":true}}]},"constraints":{}}|} ]
+     && List.for_all
+          (fun bytes ->
+            Result.is_error (S.from_slice bytes)
+            && Result.is_error (S.from_slice_strict bytes))
+          [ {|{"constraints":{}}|};
+            {|{"network":{"enabled":"true"},"constraints":{}}|};
+            {|{"network":{},"constraints":null}|};
+            {|{"network":{},"constraints":{}} {}|} ]
+     && (match
+           S.from_slice
+             {|{"network":{"enabled":true,"domains":{"example.com":"allow","example.com":"deny"}}}|}
+         with
+         | Ok config ->
+             S.allowed_domains config.S.static_network = None
+             && S.denied_domains config.S.static_network
+                = Some [ "example.com" ]
+         | Error _ -> false));
+  check "round14 standalone build_state constraint validation"
+    (let module S = Codex_standalone_proxy_config_semantics in
+     let build config =
+       S.build_state
+         ~validate_mitm_hooks:(fun _ -> Ok ())
+         ~make_config_state:(fun network constraints platform ->
+           Ok (network, constraints, platform))
+         config "linux"
+     in
+     (match
+        S.from_slice
+          {|{"network":{"enabled":true,"allow_upstream_proxy":true},"constraints":{"allow_upstream_proxy":false}}|}
+      with
+      | Ok config -> Result.is_error (build config)
+      | Error _ -> false)
+     && (match S.from_slice {|{"network":{"enabled":false}}|} with
+         | Ok config ->
+             build config
+             = Error
+                 "standalone network proxy requires network.enabled = \
+                  true"
+         | Error _ -> false)
+     && (match
+           S.from_slice
+             {|{"network":{"enabled":true,"unix_sockets":{"/run/Secret.sock":"allow"}},"constraints":{"allow_unix_sockets":["/run/Secret.sock"]}}|}
+         with
+         | Ok config ->
+             Result.is_ok (build config)
+             && Result.is_error
+                  (build
+                     { config with
+                       S.static_network =
+                         { config.S.static_network with
+                           S.cfg_unix_sockets =
+                             Some [ ("/run/secret.sock", S.Sock_allow) ] } })
+         | Error _ -> false)
+     && (match S.from_slice {|{"network":{"enabled":true}}|} with
+         | Ok config ->
+             S.build_state
+               ~validate_mitm_hooks:(fun _ -> Error "bad hook")
+               ~make_config_state:(fun _ _ _ -> Ok ())
+               config "linux"
+             = Error
+                 "invalid value for network.mitm_hooks: bad hook \
+                  (allowed valid MITM hook configuration)"
+         | Error _ -> false));
+  check "round14 remote config masking cache output policy"
+    (let module S = Codex_standalone_proxy_config_semantics in
+     let enabled =
+       { S.default_network_proxy_config with S.cfg_enabled = true }
+     in
+     Result.is_error
+       (S.from_effective_config { enabled with S.cfg_mitm = true })
+     && Result.is_error
+          (S.from_effective_config
+             { S.default_network_proxy_config with
+               S.cfg_mitm_ca =
+                 Some
+                   { S.ca_certificate_file = "/ca.pem";
+                     S.ca_private_key_file = "/key.pem" } })
+     && (match S.from_effective_config enabled with
+         | Ok remote ->
+             let masked =
+               S.enable_credential_masking remote
+                 [ ("custom", S.default_credential_provider) ]
+             in
+             S.credential_masking_enabled masked
+             && (let local = S.into_network_proxy_config masked in
+                 local.S.cfg_credential_broker && local.S.cfg_mitm
+                 && List.length local.S.cfg_credential_providers = 1)
+             && (match
+                   S.json_parse
+                     (S.json_to_string (S.json_of_remote_config masked))
+                 with
+                 | Ok json -> (
+                     match S.decode_remote_config json with
+                     | Ok decoded -> decoded = masked
+                     | Error _ -> false)
+                 | Error _ -> false)
+         | Error _ -> false)
+     && (match
+           S.json_parse
+             {|{"enabled":true,"credentialMasking":false,"credentialProviders":{"custom":{}},"enableSocks5":true,"enableSocks5Udp":true,"allowUpstreamProxy":true,"dangerouslyAllowAllUnixSockets":false,"mode":"full","domains":null,"unixSockets":null,"allowLocalBinding":false}|}
+         with
+         | Ok json -> (
+             match S.decode_remote_config json with
+             | Ok remote ->
+                 remote.S.remote_masking.S.masking_providers = []
+                 && S.credential_masking_debug remote.S.remote_masking
+                    = "CredentialMaskingConfig { enabled: false, \
+                       credential_provider_count: 0 }"
+             | Error _ -> false)
+         | Error _ -> false)
+     && (let created = ref 0 in
+         let cache = S.remote_broker_cache_new () in
+         let broker config =
+           S.broker_if_enabled
+             ~create_broker:(fun _ -> incr created; !created)
+             ~configure_broker:(fun _ _ -> ())
+             cache (Some "env") (Some "conv") config
+         in
+         let brokered =
+           { enabled with
+             S.cfg_credential_broker = true; S.cfg_mitm = true }
+         in
+         broker brokered = Some 1
+         && broker { brokered with S.cfg_enabled = false } = Some 1
+         && broker
+              { brokered with
+                S.cfg_credential_providers =
+                  [ ("custom", S.default_credential_provider) ] }
+            = Some 2
+         && broker enabled = None && !created = 2)
+     && (let policy =
+           S.remote_output_policy_new
+             ~config_revision:(fun _ -> 7L) "controller"
+         in
+         S.remote_output_accepts
+           ~accepts_executor_output:(fun controller text revision ->
+             controller = "controller" && text = "clean" && revision = 7L)
+           policy "clean"));
+  check "round14 args parse_config socket policy ask"
+    (let module S = Codex_standalone_proxy_config_semantics in
+     let module E = Codex_standalone_proxy_entry_semantics in
+     let cfg = E.native_platform_cfg in
+     Result.is_error
+       (E.parse_args cfg [ "--config"; "a.json"; "--policy-session";
+                           "--policy-socket"; "/run/policy.sock";
+                           "--strict" ])
+     && Result.is_error
+          (E.parse_args cfg [ "--policy-socket"; "/run/policy.sock" ])
+     && Result.is_error
+          (E.parse_args cfg
+             [ "--config"; "a.json"; "--http-addr"; "0.0.0.0:3128" ])
+     && (match
+           E.parse_args cfg
+             [ "--config=a.json"; "--strict"; "--http-addr";
+               "127.0.0.1:0"; "--mitm-ca-certificate"; "/ca.pem";
+               "--mitm-ca-key"; "/key.pem" ]
+         with
+         | Ok (E.Parsed args) ->
+             args.E.arg_config = Some "a.json" && args.E.arg_strict
+             && args.E.arg_http_addr
+                = Some { E.addr_ip = "127.0.0.1"; E.addr_port = 0 }
+         | _ -> false)
+     && (match E.parse_args cfg [ "--help" ] with
+         | Ok (E.Help text) ->
+             String.length text > 0
+             && (let rec contains i =
+                   i + 21 <= String.length text
+                   && (String.sub text i 21 = "codex-network-proxy ["
+                       || contains (i + 1))
+                 in
+                 contains 0)
+         | _ -> false)
+     && (match
+           E.parse_args cfg
+             [ "--config"; "a.json"; "--strict"; "--policy-socket";
+               "relative.sock" ]
+         with
+         | Ok (E.Parsed args) ->
+             E.parse_config cfg args
+               {|{"network":{"enabled":true},"constraints":{"allowlist_expansion_enabled":true}}|}
+             = Error "--policy-socket requires an absolute path"
+         | _ -> false)
+     && (let replies = ref [ "true"; {|"allow_once"|}; "true";
+                              "12345678901234567" ] in
+         let questions = ref [] in
+         let ops =
+           { E.op_connect =
+               (fun _ ->
+                 Ok
+                   { E.peer_uid = 0; E.peer_pid = Some 42;
+                     E.peer_stream = () });
+             E.op_write_all =
+               (fun () question ->
+                 questions := question :: !questions;
+                 Ok ());
+             E.op_read_reply =
+               (fun () _cap ->
+                 match !replies with
+                 | reply :: rest ->
+                     replies := rest;
+                     Ok reply
+                 | [] -> Ok "false");
+             E.op_with_timeout = E.default_with_timeout }
+         in
+         let request =
+           { E.request_host = "example.com"; E.request_port = 443;
+             E.request_protocol = E.Proto_https_connect }
+         in
+         let policy =
+           E.socket_policy_new ~review_requests:false
+             ~controller_pid:None ~path:"/run/policy.sock"
+         in
+         E.socket_policy_decide ops policy
+           { request with E.request_protocol = E.Proto_socks5_udp }
+         = E.Decision_deny "not_allowed"
+         && E.socket_policy_decide ops policy request
+            = E.Decision_allow
+         && List.hd !questions
+            = {|{"host":"example.com","port":443}|} ^ "\n"
+         && (let review =
+               E.socket_policy_new ~review_requests:true
+                 ~controller_pid:(Some 42) ~path:"/run/policy.sock"
+             in
+             E.socket_policy_decide_transaction ops review request
+               (S.Jobject [ ("method", S.Jstring "GET") ])
+             = E.Decision_allow
+             && E.socket_policy_decide_transaction ops review request
+                  (S.Jobject [])
+                = E.Decision_deny "policy_denied")
+         && E.socket_policy_decide ops policy request
+            = E.Decision_deny "policy_unavailable"
+         && (policy.E.policy_slots_available := 0;
+             E.socket_policy_decide ops policy request
+             = E.Decision_deny "policy_busy")
+         && (let timeout_ops =
+               { ops with E.op_with_timeout = (fun _ -> `Timeout) }
+             in
+             let fresh =
+               E.socket_policy_new ~review_requests:false
+                 ~controller_pid:None ~path:"/run/policy.sock"
+             in
+             E.socket_policy_decide timeout_ops fresh request
+             = E.Decision_deny "policy_timeout")));
+  check "round14 readiness connect_policy run entry"
+    (let module S = Codex_standalone_proxy_config_semantics in
+     let module E = Codex_standalone_proxy_entry_semantics in
+     let dir =
+       Filename.concat (Filename.get_temp_dir_name ())
+         (Printf.sprintf "occx-round14-%d" (Unix.getpid ()))
+     in
+     (try Unix.mkdir dir 0o700 with Unix.Unix_error _ -> ());
+     Unix.chmod dir 0o700;
+     let ready = Filename.concat dir "ready.json" in
+     let staged =
+       E.stage_readiness
+         ~local_runtime:(fun () ->
+           Some
+             { E.local_http_addr = "127.0.0.1:3128";
+               E.local_socks_addr = Some "127.0.0.1:8081" })
+         ready true
+     in
+     let readiness_ok =
+       match staged with
+       | Ok staging -> (
+           match E.publish_readiness ready staging with
+           | Ok guard ->
+               let contents =
+                 let channel = open_in ready in
+                 let text = input_line channel in
+                 close_in channel;
+                 text
+               in
+               contents
+               = {|{"http_addr":"127.0.0.1:3128","socks_addr":"127.0.0.1:8081"}|}
+               && (match
+                     E.stage_readiness
+                       ~local_runtime:(fun () ->
+                         Some
+                           { E.local_http_addr = "127.0.0.1:3128";
+                             E.local_socks_addr = None })
+                       ready false
+                   with
+                   | Ok staging2 ->
+                       Result.is_error
+                         (E.publish_readiness ready staging2)
+                   | Error _ -> false)
+               && (E.drop_temp_path guard; not (Sys.file_exists ready))
+           | Error _ -> false)
+       | Error _ -> false
+     in
+     let socket_path = Filename.concat dir "policy.sock" in
+     let listener = Unix.socket Unix.PF_UNIX Unix.SOCK_STREAM 0 in
+     Unix.bind listener (Unix.ADDR_UNIX socket_path);
+     Unix.chmod socket_path 0o600;
+     let connect_ok =
+       match
+         E.connect_policy
+           ~connect:(fun _ -> Ok ())
+           ~peer_cred:(fun () ->
+             Ok
+               { E.peer_uid = Unix.getuid (); E.peer_pid = Some 42;
+                 E.peer_stream = () })
+           socket_path
+       with
+       | Ok cred -> cred.E.peer_pid = Some 42
+       | Error _ -> false
+     in
+     Unix.close listener;
+     Unix.unlink socket_path;
+     let config_path = Filename.concat dir "config.json" in
+     let channel = open_out config_path in
+     output_string channel
+       {|{"network":{"enabled":true,"enable_socks5":true},"constraints":{}}|};
+     close_out channel;
+     let builder_seen = ref None in
+     let ready_during_wait = ref false in
+     let ops =
+       { E.op_tracing_init = (fun () -> ());
+         E.op_native_platform = "linux";
+         E.op_validate_mitm_hooks = (fun _ -> Ok ());
+         E.op_make_config_state = (fun network _ _ -> Ok network);
+         E.op_build_standalone =
+           (fun builder ->
+             builder_seen := Some builder;
+             Ok "proxy");
+         E.op_local_runtime =
+           (fun _ ->
+             Some
+               { E.local_http_addr = "127.0.0.1:3128";
+                 E.local_socks_addr = Some "127.0.0.1:8081" });
+         E.op_run_proxy = (fun _ -> Ok "handle");
+         E.op_wait_handle =
+           (fun _ ->
+             ready_during_wait := Sys.file_exists ready;
+             Ok ());
+         E.op_connect_session = (fun _ -> Error "no session");
+         E.op_read_u32 = (fun _ -> Error "no session");
+         E.op_read_exact = (fun _ _ -> Error "no session");
+         E.op_handshake_timeout = E.default_with_timeout;
+         E.op_select_lease = (fun _ serve -> serve ()) }
+     in
+     let run_ok =
+       match
+         E.main E.native_platform_cfg ops
+           [ "--config"; config_path; "--strict"; "--ready-file";
+             ready ]
+       with
+       | Ok `Ran ->
+           !ready_during_wait && not (Sys.file_exists ready)
+           && (match !builder_seen with
+               | Some builder ->
+                   builder.E.builder_reserve_listeners
+                   && builder.E.builder_policy_decider = None
+                   && builder.E.builder_reloader.E.reloader_source_label
+                        ()
+                      = "standalone network proxy config"
+               | None -> false)
+       | _ -> false
+     in
+     Unix.unlink config_path;
+     Unix.rmdir dir;
+     readiness_ok && connect_ok && run_ok
+     && S.deepened_count = 18 && E.deepened_count = 17
+     && List.length
+          (List.sort_uniq String.compare
+             (S.deepened_bodies @ E.deepened_bodies))
+        = 35
+     && not S.platform_verified && not E.platform_verified);
+
+
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1
