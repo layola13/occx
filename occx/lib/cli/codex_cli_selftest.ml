@@ -3280,5 +3280,12 @@ let () =
         ok)
     (Live_test_helper_filesystem_surface
      .live_helper_fs_goldens_check ());
+  List.iter
+    (fun (name, ok) ->
+      check
+        ("live test helper json surface: " ^ name)
+        ok)
+    (Live_test_helper_json_surface
+     .live_helper_json_goldens_check ());
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1

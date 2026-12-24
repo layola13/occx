@@ -5406,3 +5406,87 @@ overlap found to register (ococ has no codex
 live-test surface); helper filesystem-fixture data
 is upstream semantics copied 1:1, no link to
 ocaml_opencode_lib.  New-write share: 100%.
+
+## Completeness deepening round 28: live-test helper-body JSON surface (2026-12-25)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Round 9 transcribed
+the JSON structured-data surface of the 424 live case
+bodies and rounds 20/22/24/26/27 the helper
+definitions, imports, attributes and helper-body
+async/time and filesystem-fixture surfaces, but no
+round extracted how the 141 helper fns themselves
+build, parse and navigate JSON -- the queue/worktree
+RPC relays, the metric-point walker and the daemon
+lifecycle readers.  Independently re-extracted from
+upstream 52baeae over all 67 live-test .rs files
+(string/comment/raw-string aware, nested fn bodies
+excluded from their parent; the fn census reconciles
+exactly 565 = 424 cases + 141 helpers, the row set
+equals the round-20 Helper_fn set and the round-27
+rows on file/name/line with async agreement, and the
+same extractor over case bodies reproduces round 9
+entry for entry -- all 424 cases, 1,047 entries, zero
+sequence diffs): 275 entries in 38 helpers, 103
+building and reading no JSON in-body.  Async-led,
+unlike the filesystem surface: 23 of 55 async helpers
+carry entries against 15 of 86 sync.  Domains
+integration 223/27, exec 47/8, support 4/2, doctor
+1/1; 39 files define helpers, 19 carry entries; max
+89 in worktree_start_and_fork, then
+respond_to_queue_request 31 and assert_metric_point
+21 -- the three payload walkers hold 141 of the 275.
+Parse_slice 14/9, Parse_str 12/9, Parse_value 1 and
+Parse_reader 1 -- a kind round 9 never needed, no
+case body reads JSON from a reader; always
+serde_json::-qualified, turbofish Value 3 +
+serde_json::Value 1, inferred 24 of 28.  Json_macro
+39/16 (14 serde_json::json!, 25 bare; object:<first
+key> 36 with 22 distinct first keys, config_toml 7,
+id 5, plus object:empty-or-dynamic 1,
+object:dynamic:flag 1 -- the {(flag): false}
+dynamic-key form no case body uses -- and string 1;
+no array/bool/number/null/bare-dynamic shape).
+Serialize 11/6 (to_string 6, to_vec 5; no pretty or
+to_writer).  Index_key 109/15 (integration 104, exec
+4, support 1; 42 distinct keys, longest 23, id 7,
+name/method 6; 5 single-string array literals
+excluded by receiver context, reconciling the raw
+114 census), Index_position 11/4 ("0" 7, "1" 4; 9 in
+exec), Get_key 15/6 (exec 12 of 15, every key
+literal, type 5, payload 3).  Accessor 55/13, all
+method form (as_str 27, as_array 24, as_i64 2,
+as_u64 1, is_null 1; no Value:: path form, no
+as_object/as_bool/pointer).  Value_variant 7/3
+(Bool 5, 2 qualified; String 2).  Zero census:
+To_value, Get_mut, Contains_key.  Outside the
+taxonomy, counted: serde_json::Value type mentions
+7/4, serde_json::Result 1, zero serde_json::Map or
+use serde_json in bodies, set_body_json 17 mounts
+(argument json! counted), .insert( 28/4 env/tag
+maps, dynamic index [ident] 1 real.  Deepened in
+codex_cli_live_test_helper_json_surface (914 lines,
+typed kind/domain variants, wired into
+codex_cli_selftest; selftest total 1,280 + 25 =
+1,305 checks).  Goldens pin every aggregate, the
+exact round-20/round-27 row-set equality and async
+agreement, per-domain splits, the qualification
+split, overlaps and detail shapes.
+
+Recheck of round 9 against this extractor
+(registered, round 9 not rewritten): its 1,047
+entries reproduce exactly except 3 .get_mut( forms
+outside its taxonomy -- feedback_with_logs_does_not_
+execute_path_helpers (<dynamic>) and the two
+mcp_list render cases ("docs") -- spelled but never
+registered; Get_mut is a kind here so the helper
+zero is pinned.  No production deviation found this
+round.  Remaining untranscribed cli surface: none
+known; live replay of the 424 stays with the
+differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex live-test
+surface); helper JSON-surface data is upstream
+semantics copied 1:1, no link to ocaml_opencode_lib.
+New-write share: 100%.

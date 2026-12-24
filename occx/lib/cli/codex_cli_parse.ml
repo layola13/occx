@@ -115,6 +115,8 @@ module Live_test_helper_async_time_surface =
   Codex_cli_live_test_helper_async_time_surface
 module Live_test_helper_filesystem_surface =
   Codex_cli_live_test_helper_filesystem_surface
+module Live_test_helper_json_surface =
+  Codex_cli_live_test_helper_json_surface
 
 type outcome = Codex_clap.outcome =
   | Parsed of Codex_clap.matches
