@@ -4813,3 +4813,43 @@ validation errors preserved with context.action, windows
 drive deny-read patterns.  Build + config selftests green
 (dune -j 2): requirements 160/160, loader 92/92, misc
 135/135, upstream 133 checks, codex_config_test 241 checks.
+
+## Registry recheck + cloud/provider deepening (2026-12-24)
+
+Independent name-by-name recount against upstream 52baeae found
+the registry scope incomplete: config crate unit-test fns are 534
+(not 533; upstream_unit registry is 147, not 146) and all 534 are
+registered exactly once, but cloud-config (59) and
+model-provider-info (47) test fns -- inside the COVERAGE crate
+scope -- were entirely unregistered.  Now registered with
+executable assertion-semantics pins: codex_config_cloud_unit_
+surface_test (59: cache 7, validation 4, discovery 6,
+config_server 6, service 36) and codex_config_model_provider_
+unit_surface_test (47: gateway_oauth 8, model_provider_info 39).
+Total 640/640, remaining unregistered 0.  Async transport / OAuth
+session manager / loader-task ownership stay with their tracks;
+their decision semantics are pinned through the injected-callback
+service surface (counts, cache files, binding status, intervals).
+
+Production deepening from the new pins (all were shallow/wrong):
+plan aliases hc/education in plan_requires_managed_config;
+provider auth defaults 5000/300000 (was 30000/3000000);
+is_allowed_chatgpt_host verbatim (staging hosts in, api.openai.com
+out); serde-skip include_internal_metadata accepted+ignored;
+gateway credential_export rejects OAuth settings; staged cache
+discard removes the temp file; binding status verbatim
+(Active+match Current, Active+mismatch Stale, else Suspended);
+recovered auth propagates to cache identity; validate_bundle
+resolves relative auth.cwd against the service codex_home
+(fragments combine before provider validation);
+validate_model_providers upstream-complete (reserved ids, bedrock
+override fields, aws placement, non-empty name, gcp credential
+file); decode_requirements rejects unknown allowed_approval_
+policies variants; to_api_provider/build_header_map/
+provider_to_toml_value/auth_refresh_interval transcribed
+(residency header replacement, auth-mode default base_url,
+header insert/replace/skip-invalid, serde-skip fields unemitted).
+
+Build + tests green (dune -j 2, separate build dir): config_test
+241, upstream 133 checks (147 cases), requirements 160/160,
+loader 92/92, misc 135/135, cloud 59/59, model-provider 47/47.

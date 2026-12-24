@@ -477,9 +477,9 @@ let decode_auth raw =
                {
                  command;
                  args;
-                 timeout_ms = Option.value timeout_ms ~default:30_000L;
+                 timeout_ms = Option.value timeout_ms ~default:5_000L;
                  refresh_interval_ms =
-                   Option.value refresh_interval_ms ~default:3_000_000L;
+                   Option.value refresh_interval_ms ~default:300_000L;
                  cwd;
                }))
   | Some v ->
@@ -579,6 +579,20 @@ let decode_gateway_oauth raw =
   | None -> Ok None
   | Some (T.Table _ as t) -> (
       match T.get "credential_export" t with
+      | Some (T.Table _)
+        when List.exists
+               (fun k -> T.get k t <> None)
+               [
+                 "authorization_url";
+                 "device_authorization_url";
+                 "token_url";
+                 "client_id";
+                 "resource";
+                 "scopes";
+                 "redirect_port";
+                 "credentials_store";
+               ] ->
+          Error gateway_oauth_expecting
       | Some (T.Table _ as ce) ->
           let* credential_export =
             decode_credential_export ce default_credential_export_timeout_ms
@@ -632,7 +646,9 @@ let decode_provider raw =
       (* deny_unknown_fields *)
       let unknown =
         List.find_opt
-          (fun (k, _) -> not (List.mem k model_provider_field_names))
+          (fun (k, _) ->
+            k <> "include_internal_metadata"
+            && not (List.mem k model_provider_field_names))
           entries
       in
       (match unknown with
@@ -2431,23 +2447,11 @@ let validate p =
             (Printf.sprintf "provider auth cannot be combined with %s"
                (String.concat ", " conflicts))
 
-(* validate_model_providers (config_toml.rs): decode + validate each,
-   prefixing errors with the provider id path. *)
-let validate_model_providers providers =
-  let rec go = function
-    | [] -> Ok ()
-    | (id, raw) :: rest -> (
-        match decode_provider raw with
-        | Error e -> Error (Printf.sprintf "model_providers.%s: %s" id e)
-        | Ok p -> (
-            match validate p with
-            | Ok () -> go rest
-            | Error e -> Error (Printf.sprintf "model_providers.%s %s" id e)))
-  in
-  go providers
-
 let is_default_provider p =
   { p with raw = T.Table [] } = default_provider
+
+let same_provider_fields a b =
+  { a with raw = T.Table [] } = { b with raw = T.Table [] }
 
 let validate_bedrock_override p =
   let unsupported =
@@ -2460,6 +2464,112 @@ let validate_bedrock_override p =
        `aws.auth_refresh`; other non-default provider fields are not \
        supported"
   else Ok ()
+
+(* validate_model_providers (config_toml.rs): reserved built-in IDs
+   first (bedrock/-runtime and gcp may be overridden; openai only
+   via model_catalog_url), then per provider: bedrock override
+   field restriction, aws only on bedrock ids, non-empty name
+   (except bedrock/-runtime/gcp/openai), gcp credential file, and
+   provider validate. *)
+let validate_model_providers providers =
+  let decoded =
+    List.fold_left
+      (fun acc (id, raw) ->
+        match acc with
+        | Error _ as e -> e
+        | Ok acc -> (
+            match decode_provider raw with
+            | Error e ->
+                Error (Printf.sprintf "model_providers.%s: %s" id e)
+            | Ok provider -> Ok (acc @ [ (id, raw, provider) ])))
+      (Ok []) providers
+  in
+  match decoded with
+  | Error _ as e -> e
+  | Ok decoded ->
+      let conflicts =
+        decoded
+        |> List.filter_map (fun (id, raw, provider) ->
+               match id with
+               | "amazon-bedrock" | "amazon-bedrock-runtime" | "gcp" ->
+                   None
+               | "openai" ->
+                   if
+                     same_provider_fields provider
+                       {
+                         default_provider with
+                         model_catalog_url = provider.model_catalog_url;
+                       }
+                   then None
+                   else Some "`openai`"
+               | "ollama" | "lmstudio" -> Some (Printf.sprintf "`%s`" id)
+               | _ ->
+                   ignore raw;
+                   None)
+        |> List.sort String.compare
+      in
+      if conflicts <> [] then
+        Error
+          (Printf.sprintf
+             "model_providers contains reserved built-in provider IDs: \
+              %s. Built-in providers cannot be overridden. Rename your \
+              custom provider (for example, `openai-custom`)."
+             (String.concat ", " conflicts))
+      else
+        let rec go = function
+          | [] -> Ok ()
+          | (id, _raw, provider) :: rest ->
+              let bedrock =
+                id = amazon_bedrock_provider_id
+                || id = amazon_bedrock_runtime_provider_id
+              in
+              let result =
+                if bedrock then
+                  match validate_bedrock_override provider with
+                  | Error e ->
+                      Error (Printf.sprintf "model_providers.%s %s" id e)
+                  | Ok () -> Ok ()
+                else if provider.aws <> None then
+                  Error
+                    (Printf.sprintf
+                       "model_providers.%s: provider aws is only \
+                        supported for `amazon-bedrock` or \
+                        `amazon-bedrock-runtime`"
+                       id)
+                else Ok ()
+              in
+              let result =
+                match result with
+                | Error _ as e -> e
+                | Ok () ->
+                    if
+                      (not bedrock) && id <> gcp_provider_id
+                      && id <> openai_provider_id
+                      && String.trim provider.name = ""
+                    then
+                      Error
+                        (Printf.sprintf
+                           "model_providers.%s: provider name must not \
+                            be empty"
+                           id)
+                    else if id = gcp_provider_id then
+                      match validate_gcp_credential_file provider with
+                      | Error e ->
+                          Error
+                            (Printf.sprintf "model_providers.%s: %s" id e)
+                      | Ok () -> Ok ()
+                    else Ok ()
+              in
+              (match result with
+              | Error _ as e -> e
+              | Ok () -> (
+                  match validate provider with
+                  | Ok () -> go rest
+                  | Error e ->
+                      Error
+                        (Printf.sprintf "model_providers.%s: %s" id e)))
+        in
+        go decoded
 
 (* ---------- effective retry/timeout values ---------- *)
 
@@ -2605,12 +2715,13 @@ let apply_default_gcp_auth p ~cwd ~windows =
 (* ---------- merge configured into built-in ---------- *)
 
 let is_allowed_chatgpt_host host =
-  (* codex_http_client::is_allowed_chatgpt_host core set *)
-  List.mem host
-    [ "chatgpt.com"; "chat.openai.com"; "api.openai.com" ]
-  || (let suffix = ".chatgpt.com" in
-      let n = String.length host and m = String.length suffix in
-      n > m && String.sub host (n - m) m = suffix)
+  (* http-client chatgpt_hosts.rs verbatim *)
+  List.mem host [ "chatgpt.com"; "chat.openai.com"; "chatgpt-staging.com" ]
+  || List.exists
+       (fun suffix ->
+         let n = String.length host and m = String.length suffix in
+         n > m && String.sub host (n - m) m = suffix)
+       [ ".chatgpt.com"; ".chatgpt-staging.com" ]
 
 let merge_gcp_provider_overrides built_in overrides =
   let* () =
@@ -2822,3 +2933,263 @@ let check_model_provider req id =
       else Ok ()
 
 let allows_model_provider req id = check_model_provider req id = Ok ()
+
+(* ---------- api provider assembly (lib.rs build_header_map /
+   to_api_provider) ---------- *)
+
+type auth_mode =
+  | Auth_api_key
+  | Auth_chatgpt
+  | Auth_chatgpt_auth_tokens
+  | Auth_headers
+  | Auth_agent_identity
+  | Auth_personal_access_token
+
+type api_retry_config = {
+  max_attempts : int64;
+  base_delay_ms : int;
+  retry_429 : bool;
+  retry_5xx : bool;
+  retry_transport : bool;
+}
+
+type api_provider = {
+  api_name : string;
+  api_base_url : string;
+  api_query_params : (string * string) list option;
+  api_headers : (string * string) list;
+  api_retry : api_retry_config;
+  api_stream_idle_timeout_ms : int64;
+}
+
+let header_value_valid value =
+  String.for_all
+    (fun c ->
+      let code = Char.code c in
+      c = '\t' || (code >= 32 && code <= 126) || code >= 128)
+    value
+
+(* HeaderMap insert: names lowercased, later insert replaces,
+   invalid name/value pairs skipped (build_header_map). *)
+let build_header_map p =
+  let insert acc (name, value) =
+    if is_token name && header_value_valid value then
+      let name = String.lowercase_ascii name in
+      (name, value) :: List.filter (fun (n, _) -> n <> name) acc
+    else acc
+  in
+  let headers =
+    List.fold_left insert []
+      (Option.value p.http_headers ~default:[])
+  in
+  let headers =
+    List.fold_left
+      (fun acc (name, var) ->
+        match Sys.getenv_opt var with
+        | Some value when String.trim value <> "" ->
+            insert acc (name, value)
+        | _ -> acc)
+      headers
+      (Option.value p.env_http_headers ~default:[])
+  in
+  List.rev headers
+
+let to_api_provider p auth_mode =
+  let default_base_url =
+    match auth_mode with
+    | Some
+        ( Auth_chatgpt | Auth_chatgpt_auth_tokens | Auth_headers
+        | Auth_agent_identity | Auth_personal_access_token ) ->
+        chatgpt_codex_base_url
+    | Some Auth_api_key | None -> "https://api.openai.com/v1"
+  in
+  let headers = build_header_map p in
+  let headers =
+    match read_managed_residency_requirement () with
+    | None -> headers
+    | Some requirement ->
+        (* managed residency replaces any configured header *)
+        (residency_header_name, residency_requirement_to_string requirement)
+        :: List.filter
+             (fun (name, _) -> name <> residency_header_name)
+             headers
+  in
+  {
+    api_name = p.name;
+    api_base_url = Option.value p.base_url ~default:default_base_url;
+    api_query_params = p.query_params;
+    api_headers = List.sort compare headers;
+    api_retry =
+      {
+        max_attempts = request_max_retries p;
+        base_delay_ms = 200;
+        retry_429 = false;
+        retry_5xx = true;
+        retry_transport = true;
+      };
+    api_stream_idle_timeout_ms = stream_idle_timeout_ms p;
+  }
+
+(* ModelProviderAuthInfo::refresh_interval: 0 disables proactive
+   refresh. *)
+let auth_refresh_interval (auth : model_provider_auth_info) =
+  if auth.refresh_interval_ms = 0L then None
+  else Some auth.refresh_interval_ms
+
+(* Serialize back to a TOML value (serde shape): Option fields are
+   omitted when None in TOML output, booleans/wire_api always
+   present, include_internal_metadata and capabilities
+   tool_search_fallback are serde-skip and never emitted. *)
+let provider_to_toml_value p =
+  let opt_string key = function
+    | None -> []
+    | Some value -> [ (key, T.String value) ]
+  in
+  let opt_int key = function
+    | None -> []
+    | Some value -> [ (key, T.Integer value) ]
+  in
+  let string_map key = function
+    | None -> []
+    | Some entries ->
+        [
+          ( key,
+            T.Table (List.map (fun (k, v) -> (k, T.String v)) entries) );
+        ]
+  in
+  let delivery_value = function
+    | Header { name; scheme } ->
+        T.Table
+          [
+            ("kind", T.String "header");
+            ("name", T.String name);
+            ("scheme", T.String scheme);
+          ]
+    | Cookie { name } ->
+        T.Table [ ("kind", T.String "cookie"); ("name", T.String name) ]
+  in
+  let credential_export_value (c : credential_export_config) =
+    T.Table
+      [
+        ("command", T.String c.command);
+        ("args", T.Array (List.map (fun a -> T.String a) c.args));
+        ("timeout_ms", T.Integer c.timeout_ms);
+      ]
+  in
+  let gateway_value = function
+    | Oauth settings ->
+        T.Table
+          ([
+             ("authorization_url", T.String settings.authorization_url);
+             ("token_url", T.String settings.token_url);
+             ("client_id", T.String settings.client_id);
+             ( "scopes",
+               T.Array (List.map (fun s -> T.String s) settings.scopes) );
+             ("delivery", delivery_value settings.delivery);
+           ]
+          @ opt_string "device_authorization_url"
+              settings.device_authorization_url
+          @ opt_string "resource" settings.resource
+          @ (match settings.redirect_port with
+            | None -> []
+            | Some port -> [ ("redirect_port", T.Integer (Int64.of_int port)) ])
+          @
+          if settings.credentials_store = File then
+            [ ("credentials_store", T.String "file") ]
+          else [])
+    | Export { credential_export; delivery; _ } ->
+        T.Table
+          [
+            ("credential_export", credential_export_value credential_export);
+            ("delivery", delivery_value delivery);
+          ]
+  in
+  T.Table
+    ([ ("name", T.String p.name) ]
+    @ opt_string "base_url" p.base_url
+    @ opt_string "model_catalog_url" p.model_catalog_url
+    @ opt_string "usage_url" p.usage_url
+    @ opt_string "env_key" p.env_key
+    @ opt_string "env_key_instructions" p.env_key_instructions
+    @ opt_string "experimental_bearer_token" p.experimental_bearer_token
+    @ (match p.auth with
+      | None -> []
+      | Some auth ->
+          [
+            ( "auth",
+              T.Table
+                ([
+                   ("command", T.String auth.command);
+                   ( "args",
+                     T.Array (List.map (fun a -> T.String a) auth.args) );
+                   ("timeout_ms", T.Integer auth.timeout_ms);
+                   ( "refresh_interval_ms",
+                     T.Integer auth.refresh_interval_ms );
+                 ]
+                @ opt_string "cwd" auth.cwd) );
+          ])
+    @ (match p.gateway_oauth with
+      | None -> []
+      | Some config -> [ ("gateway_oauth", gateway_value config) ])
+    @ (match p.aws with
+      | None -> []
+      | Some aws ->
+          [
+            ( "aws",
+              T.Table
+                (opt_string "profile" aws.profile
+                @ opt_string "region" aws.region
+                @ (match aws.credential_export with
+                  | None -> []
+                  | Some c ->
+                      [ ("credential_export", credential_export_value c) ])
+                @
+                match aws.auth_refresh with
+                | None -> []
+                | Some c ->
+                    [
+                      ( "auth_refresh",
+                        credential_export_value
+                          {
+                            command = c.command;
+                            args = c.args;
+                            timeout_ms = c.timeout_ms;
+                          } );
+                    ]) );
+          ])
+    @ opt_string "project_id" p.project_id
+    @ opt_string "location" p.location
+    @ opt_string "credential_file" p.credential_file
+    @ [ ("wire_api", T.String (wire_api_to_string p.wire_api)) ]
+    @ (match p.capabilities with
+      | None -> []
+      | Some caps ->
+          [
+            ( "capabilities",
+              T.Table
+                ((match caps.cyber_access_programs with
+                 | None -> []
+                 | Some v -> [ ("cyber_access_programs", T.Boolean v) ])
+                @ (match caps.external_web_access with
+                  | None -> []
+                  | Some v -> [ ("external_web_access", T.Boolean v) ])
+                @
+                match caps.remote_compaction with
+                | None -> []
+                | Some Unsupported ->
+                    [ ("remote_compaction", T.String "unsupported") ]
+                | Some V2 -> [ ("remote_compaction", T.String "v2") ]) );
+          ])
+    @ string_map "query_params" p.query_params
+    @ string_map "http_headers" p.http_headers
+    @ string_map "env_http_headers" p.env_http_headers
+    @ opt_int "request_max_retries" p.request_max_retries
+    @ opt_int "stream_max_retries" p.stream_max_retries
+    @ opt_int "stream_idle_timeout_ms" p.stream_idle_timeout_ms
+    @ opt_int "websocket_connect_timeout_ms" p.websocket_connect_timeout_ms
+    @ [
+        ("requires_openai_auth", T.Boolean p.requires_openai_auth);
+        ("supports_websockets", T.Boolean p.supports_websockets);
+        ( "supports_standalone_web_search",
+          T.Boolean p.supports_standalone_web_search );
+      ])

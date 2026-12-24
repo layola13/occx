@@ -358,12 +358,40 @@ let decode_requirements ~source raw =
               providers
         | _ -> None
       in
-      (match (unknown, provider_auth_error) with
-      | Some (k, _), _ ->
+      let approval_policy_error =
+        match T.get "allowed_approval_policies" raw with
+        | Some (T.Array entries) ->
+            List.find_map
+              (function
+                | T.String
+                    ("untrusted" | "on-failure" | "on-request" | "never") ->
+                    None
+                | T.String other ->
+                    Some
+                      (Printf.sprintf
+                         "unknown variant `%s`, expected one of \
+                          `untrusted`, `on-failure`, `on-request`, \
+                          `granular`, `never`"
+                         other)
+                | T.Table [ ("granular", _) ] -> None
+                | T.Table [ (other, _) ] ->
+                    Some
+                      (Printf.sprintf
+                         "unknown variant `%s`, expected one of \
+                          `untrusted`, `on-failure`, `on-request`, \
+                          `granular`, `never`"
+                         other)
+                | _ -> Some "invalid type in allowed_approval_policies")
+              entries
+        | _ -> None
+      in
+      (match (unknown, provider_auth_error, approval_policy_error) with
+      | Some (k, _), _, _ ->
           Error
             (Printf.sprintf "unknown field `%s` in requirements.toml" k)
-      | None, Some message -> Error message
-      | None, None ->
+      | None, Some message, _ -> Error message
+      | None, None, Some message -> Error message
+      | None, None, None ->
           let get k = T.get k raw in
           let bool_opt k =
             match get k with Some (T.Boolean b) -> Some b | _ -> None

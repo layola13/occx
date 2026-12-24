@@ -182,7 +182,7 @@ let requires_login e =
   e.login_required || (e.code = Auth && e.status_code = Some 401)
 
 (* validation.rs *)
-let validate_bundle bundle =
+let validate_bundle ?base_dir bundle =
   match bundle_layers_from_bundle bundle with
   | Error _ ->
       Error
@@ -191,7 +191,16 @@ let validate_bundle bundle =
   | Ok layers -> (
       match
         R.compose_requirements ~hostname:None
-          layers.enterprise_managed_requirements
+          (List.map
+             (fun layer ->
+               {
+                 layer with
+                 R.base_dir =
+                   (match base_dir with
+                   | Some _ as dir -> dir
+                   | None -> Some (Sys.getcwd ()));
+               })
+             layers.enterprise_managed_requirements)
       with
       | Error e ->
           (* composition errors surface as InvalidBundle upstream *)
@@ -431,8 +440,9 @@ let plan_requires_managed_config plan =
     [
       (* is_business_like *) "business"; "ent26"; "hc_consumption"; "law";
       "finserv"; "enterprise_cbp_automation"; "enterprise_cbp_usage_based";
-      (* is_education_like *) "edu"; "edu_plus"; "edu_pro";
-      "enterprise"; "sci"; "sci_plus";
+      (* is_education_like, incl. serde aliases education/hc *)
+      "edu"; "education"; "edu_plus"; "edu_pro";
+      "enterprise"; "hc"; "sci"; "sci_plus";
     ]
 
 type config_server_login_method = Browser | Device_code
@@ -1401,24 +1411,32 @@ let policy_revision_commit_if_current revision commit =
 type bundle_binding_status = Binding_current | Binding_stale | Binding_suspended
 
 let bundle_binding_status binding =
-  match binding.binding_revision with
-  | None -> Binding_stale
-  | Some revision ->
-      let policy = binding.binding_policy in
-      if policy.policy_revision <> revision then Binding_stale
-      else
-        match policy.policy_phase with
-        | Policy_active -> Binding_current
-        | Policy_suspended -> Binding_suspended
-        | Policy_uninitialized | Policy_retired -> Binding_stale
+  (* cloud_config_bundle.rs Binding::read verbatim *)
+  let policy = binding.binding_policy in
+  match (policy.policy_phase, binding.binding_revision) with
+  | Policy_active, Some revision when policy.policy_revision = revision ->
+      Binding_current
+  | Policy_active, Some _ -> Binding_stale
+  | _ -> Binding_suspended
 
 (* StagedCloudConfigBundleCache::publish_if_current *)
 let staged_cache_publish_if_current staged revision =
-  policy_revision_commit_if_current revision (fun () ->
-      try
-        Unix.rename staged.temporary_path staged.destination_path;
-        Ok ()
-      with _ -> Error cloud_config_bundle_cache_error)
+  let policy = revision.policy in
+  let current =
+    policy.policy_revision = revision.revision
+    && (policy.policy_phase = Policy_suspended
+       || policy.policy_phase = Policy_active)
+  in
+  if current then
+    try
+      Unix.rename staged.temporary_path staged.destination_path;
+      Ok ()
+    with _ -> Error cloud_config_bundle_cache_error
+  else begin
+    (* superseded/retired staged writes are discarded, temp removed *)
+    (try Sys.remove staged.temporary_path with _ -> ());
+    Ok ()
+  end
 
 
 (* ---------- backend / chatgpt / metrics ---------- *)
@@ -1976,7 +1994,7 @@ let service_validate_and_cache service auth ~trigger ~attempt bundle =
     (fetch_attempt_metric ~trigger ~attempt ~outcome:"success"
        ~status_code:None);
   let revision = policy_observe_remote_bundle service.service_policy bundle in
-  match validate_bundle bundle with
+  match validate_bundle ~base_dir:service.service_codex_home bundle with
   | Error error ->
       service.service_emit_metric
         (fetch_final_metric ~trigger ~outcome:"error"
@@ -2007,7 +2025,8 @@ let service_fetch_with_auth_recovery service auth context ~trigger ~attempt =
         | Error e -> Error e
         | Ok (false, _) -> result
         | Ok (true, auth) -> loop auth (recovery_attempt + 1))
-    | result -> result
+    | Ok bundle -> Ok (bundle, auth)
+    | Error _ as result -> result
   in
   loop auth 0
 
@@ -2036,7 +2055,8 @@ let service_fetch_remote_with_retries service auth ~trigger =
         service_fetch_with_auth_recovery service auth context ~trigger
           ~attempt
       with
-      | Ok bundle ->
+      | Ok (bundle, auth) ->
+          (* cache identity follows the recovered auth *)
           service_validate_and_cache service auth ~trigger ~attempt bundle
       | Error (Bundle_policy_denied denied) ->
           Error (load_error Request_failed None denied)
@@ -2082,7 +2102,7 @@ let service_load_valid_cached service ~chatgpt_user_id ~account_id =
       ~now:(rfc3339_of_unix_time (service.service_now_unix ()))
   with
   | Ok payload -> (
-      match validate_bundle payload.bundle with
+      match validate_bundle ~base_dir:service.service_codex_home payload.bundle with
       | Error _ -> Cached_miss
       | Ok () -> Cached_hit (optional_bundle payload.bundle))
   | Error _status -> Cached_miss
