@@ -3792,10 +3792,10 @@ for line in sys.stdin:
         = Some "Granular"
      && S.sandbox_mode_of_wire "workspace-write"
         = Some "WorkspaceWrite");
-   check_eq "census verdicts registered" "2281"
+   check_eq "census verdicts registered" "2460"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 760 && V.blocked_count = 1521
+     (V.consistent_count = 834 && V.blocked_count = 1626
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -7552,6 +7552,408 @@ for line in sys.stdin:
      && not (T.worker_continues ~next_byte:10 ~range_start:11)
      && T.worker_records_kept ~fact_count:2 ~item_id_len:257 = false
      && T.contains_sub "CREATE TABLE facts" T.cache_schema));
+
+  (* deepening round 13: config/provider/startup/otel and
+     feedback/external-agent-migration Partial modules; census
+     verdicts clear config, provider, startup, otel, feedback
+     and external-agent entries in scope *)
+  (let module C =
+     Codex_appserver.Codex_appserver_config_provider_startup_semantics
+   in
+   let module F =
+     Codex_appserver.Codex_appserver_feedback_migration_semantics
+   in
+   check_eq "deepening13 modules transcribed" "21"
+     (string_of_int
+        (List.length C.transcribed_modules
+        + List.length F.transcribed_modules));
+   check_eq "deepening13 upstream lines transcribed" "5278"
+     (string_of_int
+        (List.fold_left (fun a (_, n) -> a + n) 0
+           C.transcribed_modules
+        + List.fold_left (fun a (_, n) -> a + n) 0
+            F.transcribed_modules));
+   check "config layer identity and otel header redaction"
+     (C.config_layer_source_to_api (C.User ("f", Some "p"))
+      = C.User ("f", Some "p")
+     && C.redact_otel_exporter_headers
+          (J.Object
+             [
+               ( "exporter",
+                 J.Object
+                   [
+                     ( "otlpHttp",
+                       J.Object
+                         [
+                           ( "headers",
+                             J.Object
+                               [ ("Authorization", J.String "s") ]
+                           );
+                           ("endpoint", J.String "https://x");
+                         ] );
+                   ] );
+               ("other", J.String "keep");
+             ])
+        = J.Object
+            [
+              ( "exporter",
+                J.Object
+                  [
+                    ( "otlpHttp",
+                      J.Object
+                        [
+                          ( "headers",
+                            J.Object
+                              [
+                                ( "Authorization",
+                                  J.String "[redacted]" );
+                              ] );
+                          ("endpoint", J.String "https://x");
+                        ] );
+                  ] );
+              ("other", J.String "keep");
+            ]);
+   check "config load error provider precedence and cloud data"
+     (C.config_load_error ~message:"boom"
+        [
+          C.Cloud_bundle_error
+            { code = "Auth"; detail = "d"; status_code = Some 401 };
+          C.Provider_error ("provider bad", "{}");
+        ]
+      = (-32600, "provider bad", Some "{}")
+     && (match
+           C.config_load_error ~message:"boom"
+             [
+               C.Cloud_bundle_error
+                 {
+                   code = "Auth";
+                   detail = "d";
+                   status_code = Some 401;
+                 };
+             ]
+         with
+        | -32600, "failed to load configuration: boom", Some data ->
+            C.contains_sub "\"action\":\"relogin\"" data
+            && C.contains_sub "\"statusCode\":401" data
+        | _ -> false));
+   check "provider endpoint external auth and list decisions"
+     (C.valid_endpoint "https://example.com/v1"
+     && not (C.valid_endpoint "https://user@example.com/v1")
+     && not (C.valid_endpoint "https://example.com/v1?x=1")
+     && C.has_external_auth
+          {
+            C.base_url = Some "https://example.com?token=1";
+            has_auth = false;
+            has_gateway_oauth = false;
+            has_aws = false;
+            has_experimental_bearer_token = false;
+            requires_openai_auth = None;
+            nonempty_header_tables = [];
+          }
+     && C.provider_list_ids
+          ~configured_ids:[ "ollama"; "zeta"; "lmstudio"; "alpha" ]
+          ~allowed:(fun _ -> true)
+        = [ "alpha"; "openai"; "zeta" ]
+     && C.provider_default_id ~required:None ~effective:None
+        = "openai"
+     && C.can_change_default ~required_present:false ~writable:true
+          ~selection_precedence:(Some 3) ~user_precedence:5
+     && not
+          (C.can_change_default ~required_present:false
+             ~writable:true ~selection_precedence:(Some 7)
+             ~user_precedence:5));
+   check "provider summary supported fields and editability"
+     (C.supported_fields ~id:"amazon-bedrock" ~is_builtin:true
+        ~has_auth:true ~has_aws_credential_export:false
+      = []
+     && C.supported_fields ~id:"amazon-bedrock" ~is_builtin:true
+          ~has_auth:false ~has_aws_credential_export:true
+        = [ "aws.region" ]
+     && C.supported_fields ~id:"custom" ~is_builtin:false
+          ~has_auth:false ~has_aws_credential_export:false
+        = [ "name"; "base_url"; "env_key" ]
+     && not
+          (C.field_is_writable ~writable:true
+             ~allowlist_present:true ~id:"custom"
+             ~requirements_defines:false
+             ~higher_layer_defines:false)
+     &&
+     let name, rename, ext_auth, base, settings, can_edit =
+       C.summarize_provider ~id:"amazon-bedrock" ~is_builtin:true
+         ~builtin_name:(Some "Amazon Bedrock") ~config_name:None
+         ~external_auth_config:false ~openai_base_url:None
+         ~config_base_url:(Some "https://example.com")
+         ~aws_profile:(Some "p") ~aws_region:None ~project_id:None
+         ~location:None ~credential_file:None ~env_key:None
+         ~field_writable:(fun _ -> true)
+     in
+     name = "Amazon Bedrock Mantle" && not rename && not ext_auth
+     && base = Some "https://example.com"
+     && settings = C.Settings_bedrock (Some "p", None) && can_edit);
+   check "provider write validation allocation and key paths"
+     (C.validate_custom_patch
+        ~base_url:(Some (Some "https://example.com"))
+        ~env_key:(Some (Some "1BAD")) ~existing_external_auth:false
+        ~existing_name:None ~target_id:None
+        ~patch_name:(Some "Mine")
+      = Error C.Patch_bad_env_key
+     && C.validate_custom_patch ~base_url:None ~env_key:None
+          ~existing_external_auth:false ~existing_name:None
+          ~target_id:None ~patch_name:(Some " OpenAI ")
+        = Error C.Patch_reserved_name
+     && C.allocate_custom_id ~name:"My Gateway!"
+          ~is_taken:(fun id -> id = "my-gateway")
+        = "my-gateway-2"
+     && C.allocate_custom_id ~name:"!!!" ~is_taken:(fun _ -> false)
+        = "custom"
+     && C.patch_fields
+          [ ("base_url", Some (Some " https://x ")); ("env_key", Some None); ("name", None) ]
+        = [ ("base_url", Some "https://x"); ("env_key", None) ]
+     && C.check_patch_fields
+          ~fields:[ ("env_key", Some "") ]
+          ~supported:[ "env_key" ] ~writable:(fun _ -> true)
+        = C.Fields_empty_value
+     && C.provider_edit_key_path ~provider_id:"a\"b" ~field:"name"
+        = "model_providers.\"a\\\"b\".name"
+     && C.provider_write_extra_fields ~is_builtin:false
+          ~fields:[ ("base_url", Some "https://x") ]
+          ~user_provider_present:false ~user_provider_has_name:false
+          ~existing_name:None ~existing_present:false
+        = [ ("wire_api", Some "responses") ]);
+   check "credential remapping retention and validation scope"
+     (C.path_has_providers_prefix
+        [ "features"; "network_proxy"; "credentials"; "p1" ]
+     && C.credential_persist_segments ~strategy_upsert:true
+          ~representation_switch:true ~segments:[ "x" ]
+        = [ "shell_environment_policy" ]
+     && C.definitions_update ~deeper_than_providers:false
+          ~update_present:false ~strategy_upsert:false
+          ~value_present:true ~value_is_bool:true
+        = C.Definitions_keep
+     && C.definitions_update ~deeper_than_providers:false
+          ~update_present:false ~strategy_upsert:false
+          ~value_present:true ~value_is_bool:false
+        = C.Definitions_clear
+     && C.credential_restored_id ~strategy_upsert:true
+          ~update_has_env:true ~definition_retained:true
+          ~definition_differs_from_current:true
+     && C.same_credential_source ~windows:true "Token" "token"
+     && not (C.same_credential_source ~windows:false "Token" "token")
+     && C.remapping_validation_needed ~user_reached:true
+          ~still_in_user_config:true ~current_present:true
+          ~changed:true ~old_parses:true ~old_valid:true
+          ~receives_source:false
+     && not
+          (C.remapping_validation_needed ~user_reached:false
+             ~still_in_user_config:true ~current_present:true
+             ~changed:true ~old_parses:true ~old_valid:true
+             ~receives_source:true));
+   check "startup args sign-out and load failure decisions"
+     (C.startup_args_valid ~sign_out:true ~oauth:false ~print:true
+        ~client_info:true ~other_mode:false
+     && not
+          (C.startup_args_valid ~sign_out:true ~oauth:true
+             ~print:true ~client_info:false ~other_mode:false)
+     && C.startup_mode_decision ~oauth:true ~manager_ok:false
+          ~read_ok:false
+        = C.Startup_serve_oauth `Manager_error
+     && C.startup_sign_out_guard ~sign_out:true
+          ~workload_identity:true ~env_token_present:false
+        <> Ok ()
+     && C.startup_load_failure ~sign_out:true
+          ~server_has_oauth:true ~action_relogin:true
+          ~safe_to_auto_logout:(Some false)
+        = C.Load_use_bootstrap
+     && C.startup_load_failure ~sign_out:false
+          ~server_has_oauth:false ~action_relogin:true
+          ~safe_to_auto_logout:(Some false)
+        = C.Load_confirm_saved_account_recovery
+     && C.startup_load_failure ~sign_out:false
+          ~server_has_oauth:true ~action_relogin:true
+          ~safe_to_auto_logout:None
+        = C.Load_credentials_unreadable
+     && C.logout_cli_route ~active_is_chatgpt:false
+        = `Single_account);
+   check "startup oauth routing guards and cancel steps"
+     (C.startup_oauth_route ~method_:"bogus" ~manager_ok:false
+        ~active:false ~params_parse_ok:false
+      = C.Oauth_unknown_method
+     && C.startup_oauth_route
+          ~method_:"configRequirements/read" ~manager_ok:true
+          ~active:true ~params_parse_ok:true
+        = C.Oauth_read_blocked_active
+     && C.startup_login_guard ~target_is_config_server:true
+          ~model_provider_present:false ~device_auth:true
+          ~active:false ~session_present:true ~url_handoff:true
+        = C.Login_device_auth
+     && C.startup_login_guard ~target_is_config_server:true
+          ~model_provider_present:false ~device_auth:false
+          ~active:false ~session_present:false ~url_handoff:false
+        = C.Login_not_configured
+     && C.startup_cancel_steps ~active:true
+        = [
+            "cancel-attempt";
+            "await-login";
+            "reply-login";
+            "reply-cancel";
+          ]
+     && C.startup_login_reply ~succeeded:false ~cancelled:true
+        = Error
+            ( -32600,
+              "Configuration server sign-in was cancelled" ));
+   check "otel reload loop decisions"
+     (C.otel_layers ~provider_present:false
+        ~logger_layer_present:false
+      = [ "reloadable-logger"; "reloadable-tracing-bridge" ]
+     && C.otel_reload_action C.Otel_auth_changed
+        = `Reload_after_ms 50
+     && C.otel_reload_effects C.Otel_reload_install_failed
+        = [ "warn"; "keep-provider"; "keep-pending-gateway" ]
+     && C.otel_metrics_effect ~next_has_metrics:false
+          ~previous_has_metrics:true
+        = Some "disable-global-recording");
+   check "feedback admission tag trust and metadata scan"
+     (F.feedback_admission ~save:false ~feedback_enabled:false
+        ~save_path_absolute:true ~permit_available:true
+        ~thread_id_valid:true
+      = F.Feedback_disabled
+     && F.feedback_admission ~save:true ~feedback_enabled:false
+          ~save_path_absolute:true ~permit_available:true
+          ~thread_id_valid:true
+        = F.Feedback_admitted
+     && F.feedback_admission ~save:false ~feedback_enabled:true
+          ~save_path_absolute:true ~permit_available:false
+          ~thread_id_valid:true
+        = F.Feedback_overloaded
+     && F.cot_removed_tag ~client_value:(Some "true")
+          ~thread_value:None
+        = None
+     && F.apply_feedback_turn_metadata
+          ~tags:
+            [
+              ("custom", "kept");
+              ("prompt_hash", "client");
+              ("prompt_version", "v1");
+            ]
+          ~metadata:
+            (Some (Some ("m", Some "High"), Some "rollout-hash"))
+        = [
+            ("custom", "kept");
+            ("model", "m");
+            ("effort", "Some(High)");
+            ("prompt_hash", "rollout-hash");
+          ]
+     && F.normalized_prompt "actual  developer\r\nprompt\t"
+        = "actual developer prompt"
+     &&
+     let state =
+       F.metadata_scan_step ~reported_turn:(Some "t1")
+         { F.prompt_hash = None; turn = None }
+         (`Turn_context (Some "t1", "m1", None))
+     in
+     let state =
+       F.metadata_scan_step ~reported_turn:(Some "t1") state
+         `File_too_large
+     in
+     state.turn = Some ("m1", None));
+   check "feedback doctor tags and log collection decisions"
+     (F.doctor_command_args ~workspace:"/gone"
+      = [ "--cd"; "/gone"; "doctor"; "--json"; "--feedback" ]
+     && F.doctor_outcome ~spawn_ok:true ~timed_out:true
+          ~has_json_start:true ~json_valid:true
+        = F.Doctor_skipped
+     && List.assoc "doctor_fail_count"
+          (F.doctor_report_tags ~overall_status:(Some "fail")
+             ~checks:
+               [
+                 (Some "a", "ok");
+                 (Some "b", "warning");
+                 (Some "c", "fail");
+                 (None, "fail");
+               ])
+        = "2"
+     && F.legacy_logs_read ~log_dir_configured:false
+          ~sqlite_logs_present:true
+     && not
+          (F.sqlite_logs_kept ~write_failure:true
+             ~logs_present:true)
+     && F.tool_cache_attachments ~tools_cache_is_file:true
+          ~auth_present:true ~auth_uses_backend:false
+          ~directory_cache_is_file:true
+        = [ "codex-apps-tools-cache.json" ]);
+   check "feedback history attachment and thread index bounds"
+     (F.history_file_qualifies ~include_ancestors:false
+        ~is_explicit:true ~filename:"rollout.jsonl.zst"
+     && F.history_base_decision ~include_ancestors:true
+          ~has_base:true ~source_home_is_home:false
+          ~end_offset:10 ~already_known:false ~prefix_count:0
+          ~parent_found:true ~parent_home_is_home:true
+        = F.History_external_parent
+     && F.snapshot_decision ~snapshot_present:false
+          ~upload_paths_present:true
+          ~remaining:(F.max_decoded_upload_bytes - 1)
+        = F.Snapshot_deferred
+     && F.snapshot_decision ~snapshot_present:false
+          ~upload_paths_present:false ~remaining:0
+        = F.Snapshot_failed
+     && F.history_prefix_redundant ~prefix_id:(Some "id")
+          ~snapshot_id:(Some "id") ~snapshot_len:100 ~prefix_end:50
+          ~snapshot_is_rollout:true
+     &&
+     let selected, omitted, unlisted =
+       F.feedback_thread_selection ~reported:"r"
+         ~subtree:
+           [ "a"; "b"; "c"; "d"; "e"; "f"; "g"; "h"; "i"; "r" ]
+         ~failure_ids:[ "a" ]
+     in
+     List.length selected = 8 && List.hd selected = "r"
+     && List.nth selected 1 = "a" && omitted <> [] && unlisted = 0);
+   check "model request share gates and turn selection"
+     (F.allows_direct_share ~feedback_enabled:true
+        ~runtime_agent_instances:false ~first_party_auth_path:true
+        ~supports_backend_routes:true ~gateway_oauth_present:false
+        ~openai_api_url:true
+        ~base_url_has_query_or_fragment:false
+     && F.share_turn_ids
+          ~history_newest_first:[ "u3"; "u2"; "sel"; "u1" ]
+          ~selected:"sel" ~is_uuid:(fun _ -> true)
+          ~selected_is_current:false
+        = Some [ "u1"; "sel" ]
+     && F.share_turn_ids ~history_newest_first:[ "u1" ]
+          ~selected:"sel" ~is_uuid:(fun _ -> true)
+          ~selected_is_current:false
+        = None
+     && F.share_root_turn ~turn_id:"t" ~root_turn_id:None
+     && not
+          (F.share_root_turn ~turn_id:"t"
+             ~root_turn_id:(Some "other")));
+   check "external migration protocol and processor decisions"
+     (F.migration_item_type_wire F.Mig_agents_md = "AGENTS_MD"
+     && F.migration_item_type_of_wire "SESSIONS"
+        = Some F.Mig_sessions
+     && F.completed_type_order
+          [ F.Mig_memory; F.Mig_sessions; F.Mig_config; F.Mig_memory ]
+        = [ F.Mig_config; F.Mig_sessions; F.Mig_memory ]
+     && F.detect_session_limits ~max_age_days:None
+          ~max_sessions:None
+        = (30 * 24 * 60 * 60, 50)
+     && F.memory_import_settings ~config_load_ok:false
+          ~feature_enabled:true ~version:"V2"
+        = (false, "V1")
+     && F.import_guard ~has_memory_item:true ~include_memory:false
+          ~memory_selection_empty:true
+        = F.Import_memory_disabled
+     && F.migration_needs_runtime_refresh [ F.Mig_sessions ]
+        = false
+     && F.migration_needs_runtime_refresh [ F.Mig_plugins ]
+     && F.import_flow ~has_items:true ~pending_sessions:false
+          ~pending_plugins:false
+        = F.Import_sync_completion
+     && F.session_validation ~resolved:`Missing
+          ~already_selected:false
+        = F.Session_undetected
+     && not (F.sync_import_includes F.Mig_sessions)
+     && F.connector_merge_key "GitHub" = "github"));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)

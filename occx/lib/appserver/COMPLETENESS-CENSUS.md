@@ -116,14 +116,14 @@ Deepening round 8 (thread_processor, protocol common): the last
 modules 2 (12,197 lines) -> 0.
 
 - The 3,419 tests registered here have assertion class only;
-  deepening rounds 2-12 registered 2,281 verdicts in
-  `codex_appserver_census_verdict_registry.ml` (760 consistent via
-  selftest pins, 1,521 blocked with concrete live-backend/platform
-  reasons, 0 real differences; round 12 added 218: 110 consistent,
-  108 blocked, clearing MCP tool/resource/status, executor and
-  selected-capability MCP, connection sharing, event stream,
-  mcp refresh, turn-metadata extractor/cache and codex-mcp unit
-  entries).  The remaining 1,138 entries have no verdict yet.
+  deepening rounds 2-13 registered 2,460 verdicts in
+  `codex_appserver_census_verdict_registry.ml` (834 consistent via
+  selftest pins, 1,626 blocked with concrete live-backend/platform
+  reasons, 0 real differences; round 13 added 179: 74 consistent,
+  105 blocked, clearing config/requirements/login/rpc/server,
+  model-provider, startup-OAuth, otel, feedback and
+  external-agent entries).  The remaining 959 entries have no
+  verdict yet.
 Deepening round 9 (remote-control transport, protocol v2 wire):
 12 backend/long-tail-note Partial modules (5,616 lines)
 transcribed in
@@ -167,3 +167,11 @@ inventory modules stay Partial, 107 backend/long-tail-note
 modules (16,617 lines) remain.
 - Non-`.rs` upstream assets (fixtures/goldens/schemas) are out of
   this census; schema goldens remain tracked in DIFFERENTIAL-SCAN.
+Deepening round 13 (config/provider/startup/otel,
+feedback/external-agent migration): 21 backend/long-tail-note
+Partial modules (5,278 lines) transcribed in
+`codex_appserver_config_provider_startup_semantics.ml` +
+`codex_appserver_feedback_migration_semantics.ml`;
+generic-note modules stay 0, all 300 inventory modules stay
+Partial, 86 backend/long-tail-note modules (11,339 lines)
+remain.

@@ -4815,3 +4815,58 @@ wire semantics):
   --build-dir ~/workspace/.tmp-cache/appserver-build-r12
   occx/lib/appserver/codex_selftest.exe` (independent build dir;
   the shared _build was locked by a concurrent line).
+
+### Completeness deepening round 13 (config/provider/startup/otel, feedback/migration)
+
+- 21 formerly backend/long-tail-note Partial modules (5,278
+  upstream lines) now have behavioral transcription in
+  `codex_appserver_config_provider_startup_semantics.ml`
+  (1,195 lines) and
+  `codex_appserver_feedback_migration_semantics.ml` (950
+  lines): config_layer, credential-provider edits,
+  model-provider list/summary/write/setup-preview,
+  startup_config + startup OAuth pipe, otel_config,
+  otel_reloader, config_errors, diagnostics;
+  feedback_processor + model_request_share, doctor report,
+  rollout attachment/history, thread index, external-agent
+  migration mod/processor/protocol and protocol v2/feedback.
+  Layer-source identity mapping, OTEL header redaction to
+  `[redacted]`, provider-error-over-cloud-bundle precedence
+  with relogin action, external-auth/endpoint rules, provider
+  list/default/editability (incl. the Bedrock Mantle
+  display-name builtin-auth quirk), custom patch guard order,
+  slug allocation, name carry-over and wire_api default,
+  credential remapping retention/validation scope, startup
+  arg relations, sign-out/load-failure routing, config-server
+  OAuth one-attempt pipe with cancel reply order, OTEL reload
+  triggers/failure retention; feedback admission (save has no
+  feedback_enabled gate), 3-permit overload, tag trust
+  (cot_removed/prompt_hash/prompt_version), rollout metadata
+  scan truncation rules, whitespace-normalized prompt hash,
+  doctor command/tags, history prefix bounds (64/5s/64MiB),
+  snapshot deferral and image omission caps, thread-index
+  8-thread selection, model-request share gates and
+  predecessor turn selection, migration item-type
+  wire/completion ordering, detect limits (30d/50), import
+  guards/flow and session validation.  Live config layers,
+  credential stores, OAuth/HTTP, telemetry exporters, Sentry
+  upload, rollout/SQLite stores, doctor subprocess and
+  migration backends remain pending.  ococ overlap registered
+  only (lib/config*.ml, lib/json.ml shapes; no linking).
+- Generic-note Partial modules: 0 (unchanged).  All 300 inventory
+  modules remain Partial (live backends pending); 21 of them
+  moved to deepening-round-13 behavioral notes; 86
+  backend/long-tail-note modules (11,339 upstream lines) remain.
+- Census verdicts: 2,281 -> 2,460 of 3,419 registered (834
+  consistent via selftest pins, 1,626 blocked with concrete
+  live-backend/platform reasons, 0 real differences); 179 new
+  this round (74 consistent, 105 blocked), clearing every
+  config/requirements/login/rpc/server, model-provider,
+  startup-OAuth, otel, feedback and external-agent census
+  entry in scope.  The remaining 959 census entries stay
+  verdict-less.
+- Selftest: 422 checks, 0 failures (16 new deepening13 pins);
+  build `TMPDIR=~/workspace/.tmp-cache dune build -j 2
+  --build-dir ~/workspace/.tmp-cache/appserver-build-r13
+  occx/lib/appserver/codex_selftest.exe` (independent build dir;
+  the shared _build was locked by a concurrent line).
