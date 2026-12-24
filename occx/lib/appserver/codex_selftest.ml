@@ -3792,10 +3792,10 @@ for line in sys.stdin:
         = Some "Granular"
      && S.sandbox_mode_of_wire "workspace-write"
         = Some "WorkspaceWrite");
-   check_eq "census verdicts registered" "2761"
+   check_eq "census verdicts registered" "2917"
      (string_of_int V.verdict_count);
    check "census verdict split"
-     (V.consistent_count = 1006 && V.blocked_count = 1755
+     (V.consistent_count = 1057 && V.blocked_count = 1860
      && V.real_difference_count = 0);
    check "census verdict entries are census members"
      (let census =
@@ -8645,6 +8645,390 @@ for line in sys.stdin:
      && not (C.watch_notify [])
      && C.watch_missing_target_allowed
      && C.unwatch_waits_for_task));
+
+
+  (* deepening round 16: turn-cost/sandbox/project and
+     remote-control/bootstrap Partial modules; census verdicts
+     clear turn-cost, windows-sandbox, project, remote-control,
+     analytics, logging, code-mode-host, thread-resume-account,
+     application-network and in-process entries in scope *)
+  (let module T =
+     Codex_appserver.Codex_appserver_turn_cost_sandbox_project_semantics
+   in
+   let module B =
+     Codex_appserver.Codex_appserver_remote_control_bootstrap_semantics
+   in
+   check_eq "deepening16 modules transcribed" "15"
+     (string_of_int
+        (List.length T.transcribed_modules
+        + List.length B.transcribed_modules));
+   check_eq "deepening16 upstream lines transcribed" "2916"
+     (string_of_int
+        (List.fold_left (fun a (_, n) -> a + n) 0
+           T.transcribed_modules
+        + List.fold_left (fun a (_, n) -> a + n) 0
+            B.transcribed_modules));
+   check "turn cost spawn observe and probe gates"
+     (T.turn_cost_spawn ~log_exporter_otlp:false
+        ~metrics_exporter_otlp:true ~is_amazon_bedrock:false
+     && not
+          (T.turn_cost_spawn ~log_exporter_otlp:true
+             ~metrics_exporter_otlp:false ~is_amazon_bedrock:true)
+     && T.turn_cost_backend ~is_openai:false = `Model_provider
+     && T.turn_cost_observe_admitted ~provider_matches:true
+          ~backend_is_open_ai:true ~auth_kind:`Chatgpt
+     && not
+          (T.turn_cost_observe_admitted ~provider_matches:true
+             ~backend_is_open_ai:true ~auth_kind:`Other)
+     && T.turn_cost_observation_kind "turnAborted"
+        = Some (`Finished true)
+     && T.turn_cost_observation_kind "agentMessage" = None
+     && T.turn_cost_probe_availability ~backend_is_open_ai:true
+          (`Error_status (Some 403))
+        = T.Awaiting_auth_change
+     && T.turn_cost_probe_availability ~backend_is_open_ai:false
+          (`Error_status (Some 403))
+        = T.Retry_probe
+     && T.turn_cost_probe_availability ~backend_is_open_ai:false
+          (`Error_status (Some 404))
+        = T.Disabled
+     && T.turn_cost_probe_availability ~backend_is_open_ai:true
+          `Ok_none
+        = T.Awaiting_auth_change
+     && T.turn_cost_ticker_action T.Retry_probe = `Reprobe
+     && not (T.turn_cost_records_observation T.Disabled));
+   check "turn cost record poll process and retry"
+     (T.turn_cost_record_started ~tracked_count:4096
+        ~already_tracked:false
+      = `Ignore
+     && T.turn_cost_record_response ~status:(Some T.Running)
+          ~expected_count:4096
+        = `Remove_turn
+     && T.turn_cost_record_finished ~status:(Some T.Completed)
+          ~interrupted:true
+        = None
+     && T.turn_cost_due_turns
+          [ ("a", T.Completed, 10); ("b", T.Running, 0);
+            ("c", T.Interrupted, 20) ]
+          ~now:10
+        = [ "a" ]
+     && T.turn_cost_poll_outcome `Ok_none = `Leave_untouched
+     && T.turn_cost_response_count ~responses_len:None
+          ~event_count:(Some 3)
+        = Some 3
+     && T.turn_cost_process_decision ~priced:true ~has_total:true
+          ~response_count:(Some 1) ~expected_count:2
+        = `Retry
+     && T.turn_cost_process_decision ~priced:true ~has_total:true
+          ~response_count:(Some 2) ~expected_count:2
+        = `Emit
+     && T.turn_cost_retry ~attempt_count:4 = `Drop_turn
+     && T.turn_cost_retry ~attempt_count:0 = `Retry_after 150
+     && T.turn_cost_query_route ~backend_is_open_ai:false
+          ~auth_kind:`Api_key ~gateway_openai_delivery:true
+          ~requires_openai_auth:false
+        = `No_query
+     && T.turn_cost_query_route ~backend_is_open_ai:true
+          ~auth_kind:`Chatgpt ~gateway_openai_delivery:false
+          ~requires_openai_auth:false
+        = `Chatgpt_costs);
+   check "chatgpt turn cost visibility settlement and format"
+     (T.chatgpt_cost_thread_key None = ""
+     && T.chatgpt_visible_total_usd_micros ~converted:(Some 120L)
+          ~native:T.chatgpt_legacy_native_usd_micros
+        = Some 120L
+     && T.chatgpt_visible_total_usd_micros ~converted:None
+          ~native:(Some 0L)
+        = None
+     && T.chatgpt_visible_total_usd_micros ~converted:(Some (-1L))
+          ~native:(Some 0L)
+        = None
+     && T.chatgpt_visible_total_usd_micros ~converted:(Some 0L)
+          ~native:(Some 0L)
+        = Some 0L
+     && T.chatgpt_cost_admitted ~requested:true ~tracked:true
+          ~visible_micros:(Some 5L)
+          ~settled_ids:(Some [ "r1"; "r2" ]) ~expected_ids:[ "r1" ]
+     && not
+          (T.chatgpt_cost_admitted ~requested:true ~tracked:true
+             ~visible_micros:(Some 5L)
+             ~settled_ids:(Some [ "r1" ])
+             ~expected_ids:[ "r1"; "r2" ])
+     && not
+          (T.chatgpt_cost_admitted ~requested:true ~tracked:true
+             ~visible_micros:(Some 5L) ~settled_ids:(Some [])
+             ~expected_ids:[])
+     && T.chatgpt_cost_total_usd 1_234_567L = "1.234567"
+     && T.chatgpt_cost_total_usd 0L = "0.000000");
+   check "windows sandbox readiness mode and setup config"
+     (T.windows_sandbox_readiness ~is_windows:false ~is_mxc:true
+        ~level:`Elevated ~setup_complete:true
+      = `Not_configured
+     && T.windows_sandbox_readiness ~is_windows:true ~is_mxc:true
+          ~level:`Disabled ~setup_complete:false
+        = `Ready
+     && T.windows_sandbox_readiness ~is_windows:true ~is_mxc:false
+          ~level:`Restricted_token ~setup_complete:false
+        = `Ready
+     && T.windows_sandbox_readiness ~is_windows:true ~is_mxc:false
+          ~level:`Elevated ~setup_complete:false
+        = `Update_required
+     && not
+          (T.windows_sandbox_setup_mode_allowed
+             ~allowed_modes:[ `Elevated ] ~requested:`Unelevated)
+     && fst (T.windows_sandbox_setup_mode_error "x") = -32600
+     && T.windows_sandbox_setup_config ~requested_cwd:None
+          ~fallback_cwd:"/srv"
+        = ("/srv", Some [])
+     && T.windows_sandbox_setup_config
+          ~requested_cwd:(Some "/work") ~fallback_cwd:"/srv"
+        = ("/work", None)
+     && T.windows_sandbox_readiness_async_refresh ~is_windows:true
+          ~registered_core_requested:true ~is_mxc:false
+          ~level_elevated:true ~workload_identity:false
+     && T.windows_sandbox_completion ~mode:`Elevated
+          ~result:(Error "boom")
+        = (`Elevated, false, Some "boom"));
+   check "windows sandbox service provisioning fallbacks"
+     (T.windows_sandbox_service_provisioning ~mode_elevated:true
+        ~registered_core_requested:false ~service_feature:true
+        ~workload_identity:false
+     && not
+          (T.windows_sandbox_service_provisioning
+             ~mode_elevated:true ~registered_core_requested:true
+             ~service_feature:false ~workload_identity:true)
+     && T.windows_sandbox_proxy_error_action
+          ~registered_core_requested:false
+        = `Warn_and_fall_back
+     && (match
+           T.windows_sandbox_proxy_error_action
+             ~registered_core_requested:true
+         with
+        | `Fail _ -> true
+        | `Warn_and_fall_back -> false)
+     && T.windows_sandbox_disabled_profile_action
+          ~registered_core_requested:false
+        = `Skip_service
+     && T.windows_sandbox_disabled_profile_action
+          ~registered_core_requested:true
+        = `Provision_via_service
+     && (match
+           T.windows_sandbox_unresolved_permissions_action
+             ~registered_core_requested:true
+         with
+        | `Fail _ -> true
+        | `Skip_service -> false));
+   check "project list sort limit and validation"
+     (T.project_list_sort ~sort_key:None
+        ~sort_direction:(Some `Asc)
+      = Error (-32602, "sortDirection requires sortKey")
+     && T.project_list_sort ~sort_key:None ~sort_direction:None
+        = Ok (`Position, `Asc)
+     && T.project_list_sort ~sort_key:(Some `Recency_at)
+          ~sort_direction:None
+        = Ok (`Recency_at, `Desc)
+     && T.project_list_limit None = 25
+     && T.project_list_limit (Some 0) = 1
+     && T.project_list_limit (Some 500) = 100
+     && T.project_validate_name "  alpha " = Ok "alpha"
+     && (match T.project_validate_name "  " with
+        | Error (-32602, _) -> true
+        | _ -> false)
+     && (match
+           T.project_validate_idempotency_key
+             (String.make 513 'k')
+         with
+        | Error (-32602, _) -> true
+        | _ -> false)
+     && T.project_validate_thread_ids [ "a"; "a" ]
+        = Error (-32602, "duplicate thread id: a"));
+   check "project roots timestamps notifications and store errors"
+     ((match
+         T.project_validate_roots ~logical_paths:[ "/a"; "/b" ]
+           ~resolved_paths:[ Some "/x"; Some "/x" ]
+       with
+      | Error (-32602, "duplicate resolved project root: /b") ->
+          true
+      | _ -> false)
+     && T.project_timestamp_secs 1_999 = 1
+     && T.project_recency_secs (-1) = -1
+     && T.project_recency_secs 1_999 = 1
+     && not (T.project_create_notifies ~created:false)
+     && T.project_move_notifies `Moved
+     && not (T.project_move_notifies `Unchanged)
+     && T.project_store_error ~operation:"project/list"
+          `Unsupported
+        = (-32601, "project/list is unavailable without sqlite state")
+     && T.project_store_error ~operation:"project/import"
+          (`Internal "thread not found: t")
+        = (-32602, "thread not found: t")
+     && fst
+          (T.project_store_error ~operation:"project/read"
+             (`Internal "boom"))
+        = -32603);
+   check "remote control wire shapes and pairing validation"
+     (B.remote_control_connection_status_wire `Connecting
+      = "connecting"
+     && B.remote_control_clients_list_order_wire `Desc = "desc"
+     && B.remote_control_clients_revoke_response_fields = []
+     && B.remote_control_ephemeral_skipped_when_false
+     && B.remote_control_pairing_status_params
+          ~pairing_code:(Some "p") ~manual_pairing_code:None
+        = Ok ()
+     && (match
+           B.remote_control_pairing_status_params
+             ~pairing_code:(Some "p")
+             ~manual_pairing_code:(Some "m")
+         with
+        | Error (-32600, _) -> true
+        | _ -> false)
+     && (match
+           B.remote_control_pairing_status_params
+             ~pairing_code:None ~manual_pairing_code:None
+         with
+        | Error (-32600, _) -> true
+        | _ -> false)
+     && B.remote_control_unavailable_error
+        = ( -32603,
+            "remote control is unavailable for this app-server" ));
+   check "remote control error mapping and persistence"
+     (B.remote_control_enable_error (`Unavailable "no") = (-32600, "no")
+     && B.remote_control_enable_error
+          (`Authentication_changed "changed")
+        = (-32603, "changed")
+     && B.remote_control_update_error ~kind:`Permission_denied
+          ~message:"denied"
+        = (-32600, "denied")
+     && B.remote_control_update_error ~kind:`Invalid_input
+          ~message:"bad"
+        = (-32603, "bad")
+     && B.remote_control_pairing_error ~kind:`Invalid_input
+          ~message:"bad"
+        = (-32600, "bad")
+     && B.remote_control_client_management_error ~kind:`Would_block
+          ~message:"busy"
+        = (-32600, "busy")
+     && not (B.remote_control_persists_preference ~ephemeral:true)
+     && B.remote_control_persists_preference ~ephemeral:false
+     && B.remote_control_persist_lock_action `Would_block
+        = `Skip_silently
+     && B.remote_control_persist_read_action `Not_found
+        = `Empty_object);
+   check "analytics log warning and code mode host admission"
+     (B.analytics_client_decision ~first_party_auth_path:true
+        ~header_resolution:(Error "x")
+      = `Disabled
+     && B.analytics_client_decision ~first_party_auth_path:false
+          ~header_resolution:(Error "x")
+        = `Enabled_default_headers
+     && B.log_write_warning_message ~feedback_enabled:false
+        = B.log_write_warning_without_feedback
+     && B.log_write_warning_attempt ~already_failed:false
+          ~sender_alive:false
+        = `Latch_without_send
+     && B.log_write_warning_attempt ~already_failed:true
+          ~sender_alive:true
+        = `No_attempt
+     && B.code_mode_host_transport None = `Local
+     && B.code_mode_host_parse_url "https://host.example"
+        = Ok "https://host.example"
+     && B.code_mode_host_parse_url "http://127.0.0.1:9000/"
+        = Ok "http://127.0.0.1:9000/"
+     && B.code_mode_host_parse_url "ws://host.example"
+        = Error B.code_mode_host_scheme_error
+     && B.code_mode_host_parse_url "https://user:secret@host.example"
+        = Error B.code_mode_host_credentials_error
+     && B.code_mode_host_parse_url "https://host.example/path"
+        = Error B.code_mode_host_path_query_error
+     && B.code_mode_host_parse_url "https://host.example/#frag"
+        = Error B.code_mode_host_fragment_error);
+   check "thread resume account check gates"
+     (B.thread_resume_account_check ~feature_enabled:false
+        ~client_name:(Some "codex-tui") ~has_rollout_path:true
+        ~creator_user_id:(Some "u1") ~creator_account_id:None
+        ~auth_is_chatgpt:true ~auth_user_id:(Some "u2")
+        ~auth_account_id:None
+      = Ok ()
+     && B.thread_resume_account_check ~feature_enabled:true
+          ~client_name:(Some "third-party") ~has_rollout_path:true
+          ~creator_user_id:(Some "u1") ~creator_account_id:None
+          ~auth_is_chatgpt:true ~auth_user_id:(Some "u2")
+          ~auth_account_id:None
+        = Ok ()
+     && B.thread_resume_account_check ~feature_enabled:true
+          ~client_name:(Some "codex_exec") ~has_rollout_path:true
+          ~creator_user_id:None ~creator_account_id:None
+          ~auth_is_chatgpt:true ~auth_user_id:(Some "u2")
+          ~auth_account_id:None
+        = Ok ()
+     && B.thread_resume_account_check ~feature_enabled:true
+          ~client_name:(Some "codex-tui") ~has_rollout_path:true
+          ~creator_user_id:(Some "u1") ~creator_account_id:None
+          ~auth_is_chatgpt:false ~auth_user_id:None
+          ~auth_account_id:None
+        = Ok ()
+     && B.thread_resume_account_check ~feature_enabled:true
+          ~client_name:(Some "codex-tui") ~has_rollout_path:true
+          ~creator_user_id:(Some "u1") ~creator_account_id:None
+          ~auth_is_chatgpt:true ~auth_user_id:(Some "u1")
+          ~auth_account_id:None
+        = Ok ()
+     && (match
+           B.thread_resume_account_check ~feature_enabled:true
+             ~client_name:(Some "codex_exec")
+             ~has_rollout_path:true ~creator_user_id:None
+             ~creator_account_id:(Some "a1")
+             ~auth_is_chatgpt:true ~auth_user_id:None
+             ~auth_account_id:(Some "a2")
+         with
+        | Error (-32600, _) -> true
+        | _ -> false));
+   check "application network policy decisions"
+     (B.application_destination_policy
+        (Some
+           ( true,
+             [ ("a.example", `Allow); ("b.example", `Deny);
+               ("c.example", `Allow) ] ))
+      = `Restricted [ "a.example"; "c.example" ]
+     && B.application_destination_policy
+          (Some (false, [ ("a.example", `Allow) ]))
+        = `Unrestricted
+     && B.application_destination_policy None = `Unrestricted
+     && B.application_policy_load_check ~revision_current:true
+          ~snapshot_identical:true
+        = Ok ()
+     && B.application_policy_load_check ~revision_current:true
+          ~snapshot_identical:false
+        = Error `Revoked
+     && B.application_snapshot_reused ~existing_equals_next:true);
+   check "embedded storage and bootstrap decisions"
+     (B.embedded_storage_start_admission ~has_state_db:true
+        ~has_log_db:false
+      = Error B.embedded_storage_already_has_storage_error
+     && B.embedded_storage_start_error ~kind:"Other"
+          ~message:"boom" ~recovery_details:(Some "backup at x")
+        = ("Other", "boom\nbackup at x")
+     && B.embedded_storage_open_decision
+          ~current_sqlite_matches:true
+        = `Reuse_current
+     && B.embedded_storage_destination_change ~had_destination:true
+          ~destination_changed:true ~has_writer_slot:true
+        = [ `Detach_writer; `Drop_writer_slot; `Warn_suspended ]
+     && B.embedded_log_filter ~target:"codex_core"
+          ~module_path:(Some "codex_core::x")
+          ~writer_installed:true
+     && not
+          (B.embedded_log_filter ~target:"codex_tui::x"
+             ~module_path:None ~writer_installed:true)
+     && not
+          (B.embedded_log_filter ~target:"codex_core"
+             ~module_path:None ~writer_installed:false)
+     && B.embedded_policy_refresh_publish ~published:false
+        = Error `Revoked
+     && B.embedded_configure_serving_manager
+          ~enable_codex_api_key_env:false
+        = `Reuse_policy_manager
+     && not B.embedded_configure_bootstrap_api_key_env));
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)

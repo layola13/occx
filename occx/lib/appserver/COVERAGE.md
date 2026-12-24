@@ -4983,3 +4983,61 @@ wire semantics):
   build `TMPDIR=~/workspace/.tmp-cache-appserver dune build -j 2
   --build-dir ~/workspace/.build-appserver
   occx/lib/appserver/codex_selftest.exe` (independent build dir).
+
+### Completeness deepening round 16 (turn-cost/sandbox/project, remote-control/bootstrap)
+
+- 15 formerly backend/long-tail-note Partial modules (2,916
+  upstream lines) now have behavioral transcription in
+  `codex_appserver_turn_cost_sandbox_project_semantics.ml`
+  (turn_cost_worker + chatgpt adapter,
+  windows_sandbox_processor, projects, protocol v2
+  windows_sandbox / project) and
+  `codex_appserver_remote_control_bootstrap_semantics.ml`
+  (remote_control_processor, protocol v2 remote_control,
+  analytics_utils, log_write_warning, code_mode_host,
+  thread_resume_account, application_network,
+  in_process_storage, in_process_bootstrap): OTLP/bedrock spawn
+  gate, provider/auth observation admission, probe availability
+  classification (401/403/429/4xx/5xx/timeout), biased select
+  order with auth-change clearing, record caps (4,096 turns /
+  responses), due polling (100/query, 150s, 15s timeout),
+  priced/settlement emission and five-strike retry, ChatGPT
+  visible-micros visibility (hidden/negative/legacy-native)
+  with full-settlement admission and six-digit formatting;
+  Windows readiness table (non-Windows/MXC/disabled/restricted/
+  elevated), registered-Core async refresh, setup mode/root
+  validation before started ack, service provisioning and
+  proxy/disabled/unresolved fallbacks, omitted-cwd empty roots;
+  project list sort defaults and 25/1..100 limit clamp,
+  name/idempotency/root/thread-id validation, notification
+  conditions and exclusive-permit scope, ms-to-secs timestamp
+  rules and store-error mapping; remote-control wire shapes,
+  handle/gate errors, ephemeral-vs-durable persistence with
+  daemon.lock try-lock skip, per-family io error mapping,
+  pairing-code xor validation; analytics first-party header
+  admission, log-write warning latch/messages, code-mode-host
+  URL admission order, thread-resume account gate, application
+  destination policy and snapshot/revision checks, embedded
+  storage reuse/destination-change suspension and log filter,
+  embedded policy/bootstrap auth and configure ordering.  Live
+  backend cost query, OTLP emission, native Windows
+  provisioning, sqlite project/log/state stores, remote-control
+  relay/enrollment, analytics backend, code-mode host execution
+  and cloud policy fetch remain pending.  ococ overlap
+  registered only (no linking).
+- Generic-note Partial modules: 0 (unchanged).  All 300 inventory
+  modules remain Partial (live backends pending); 15 of them
+  moved to deepening-round-16 behavioral notes; 48
+  backend/long-tail-note modules (4,921 upstream lines) remain.
+- Census verdicts: 2,761 -> 2,917 of 3,419 registered (1,057
+  consistent via selftest pins, 1,860 blocked with concrete
+  live-backend/platform reasons, 0 real differences); 156 new
+  this round (51 consistent, 105 blocked), clearing every
+  turn-cost, windows-sandbox, project, remote-control,
+  analytics, logging, code-mode-host, thread-resume-account,
+  application-network and in-process census entry in scope.
+  The remaining 502 census entries stay verdict-less.
+- Selftest: 470 checks, 0 failures (15 new deepening16 pins);
+  build `TMPDIR=~/workspace/.tmp-cache dune build -j 2
+  --build-dir ~/workspace/.build-appserver
+  occx/lib/appserver/codex_selftest.exe` (independent build dir).
