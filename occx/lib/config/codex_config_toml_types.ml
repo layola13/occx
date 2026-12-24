@@ -1800,6 +1800,10 @@ type field_check =
   | FFlattenIntMap of string
   | FWebSearchTool
   | FHookEvents
+  | FHooks
+  | FReasoningEffort
+  | FMitm
+  | FTableDeny of string * string list * (string * field_check) list
   | FPermissionProfiles
   | FMapOfReq of string * string list * (string * field_check) list
   | FAgentsRoles of
@@ -2005,27 +2009,114 @@ let rec check_value path check value =
   | FThreadStore, v ->
       invalid_type path v "internally tagged enum ThreadStoreToml"
   | FKeymap, T.Table contexts ->
+      (* KeybindingSpec deserialization normalizes (and rejects)
+         every binding string at decode time, in document order;
+         unknown contexts/actions are ignored upstream *)
       check_map_values path contexts (fun context v ->
           match v with
           | T.Table actions ->
               check_map_values (path @ [ context ]) actions
                 (fun action binding ->
+                  let binding_path = path @ [ context; action ] in
+                  let check_binding s =
+                    match
+                      Codex_config_tui.normalize_keybinding_spec s
+                    with
+                    | Ok _ -> Ok ()
+                    | Error message -> err binding_path message
+                  in
                   match binding with
-                  | T.String _ -> Ok ()
-                  | T.Array xs
-                    when List.for_all
-                           (function T.String _ -> true | _ -> false)
-                           xs ->
-                      Ok ()
+                  | T.String s -> check_binding s
+                  | T.Array xs ->
+                      let rec go = function
+                        | [] -> Ok ()
+                        | T.String s :: rest -> (
+                            match check_binding s with
+                            | Ok () -> go rest
+                            | Error _ as e -> e)
+                        | other :: _ ->
+                            invalid_type binding_path other
+                              "a keybinding string or a list of \
+                               keybinding strings"
+                      in
+                      go xs
                   | other ->
-                      invalid_type
-                        (path @ [ context; action ])
-                        other
+                      invalid_type binding_path other
                         "a keybinding string or a list of keybinding \
                          strings")
           | other ->
               invalid_type (path @ [ context ]) other "a map")
   | FKeymap, v -> invalid_type path v "struct TuiKeymap"
+  | FReasoningEffort, T.String "" ->
+      err path "reasoning_effort must not be empty"
+  | FReasoningEffort, (T.String _ | T.Datetime _) -> Ok ()
+  | FReasoningEffort, v -> invalid_type path v "a string"
+  | FHooks, T.Table entries ->
+      (* HooksToml.events is #[serde(flatten)] HookEventsToml:
+         event groups sit directly under [hooks], unknown keys are
+         ignored, and flatten-buffered errors report [hooks] *)
+      let events =
+        [
+          "PreModelRequest";
+          "PostModelRequest";
+          "PreToolUse";
+          "PermissionRequest";
+          "PostToolUse";
+          "PreCompact";
+          "PostCompact";
+          "SessionStart";
+          "SessionEnd";
+          "UserPromptSubmit";
+          "SubagentStart";
+          "SubagentStop";
+          "Stop";
+          "Interrupt";
+        ]
+      in
+      check_map_values path entries (fun k v ->
+          if k = "state" then
+            check_value (path @ [ k ])
+              (FMapOf
+                 ( "HookStateToml",
+                   [
+                     ("enabled", FBool);
+                     ("trusted_hash", FString);
+                     ("trusted_content_hash", FString);
+                   ] ))
+              v
+          else if List.mem k events then
+            check_hook_event_groups path v
+          else Ok ())
+  | FHooks, v -> invalid_type path v "struct HooksToml"
+  | FTableDeny (_name, required, fields), T.Table entries -> (
+      (* deny_unknown_fields: unknown keys error in document
+         order, before the missing-required check *)
+      let expected =
+        match List.map fst fields with
+        | [ one ] -> Printf.sprintf "`%s`" one
+        | [ first; second ] ->
+            Printf.sprintf "`%s` or `%s`" first second
+        | many ->
+            "one of "
+            ^ String.concat ", " (List.map (Printf.sprintf "`%s`") many)
+      in
+      match
+        List.find_opt (fun (k, _) -> not (List.mem_assoc k fields)) entries
+      with
+      | Some (k, _) ->
+          err path
+            (Printf.sprintf "unknown field `%s`, expected %s" k expected)
+      | None -> (
+          match
+            List.find_opt
+              (fun r -> not (List.mem_assoc r entries))
+              required
+          with
+          | Some r -> err path (Printf.sprintf "missing field `%s`" r)
+          | None -> check_table_fields path fields entries))
+  | FTableDeny (name, _, _), v -> invalid_type path v ("struct " ^ name)
+  | FMitm, T.Table entries -> check_mitm path entries
+  | FMitm, v -> invalid_type path v "struct NetworkMitmToml"
   | FTableReq (_name, required, fields), T.Table entries -> (
       match
         List.find_opt (fun r -> not (List.mem_assoc r entries)) required
@@ -2114,8 +2205,8 @@ let rec check_value path check value =
         "data did not match any variant of untagged enum \
          WebSearchToolConfigInput"
   | FHookEvents, T.Table events ->
-      check_map_values path events (fun event v ->
-          check_hook_event_groups (path @ [ event ]) v)
+      check_map_values path events (fun _event v ->
+          check_hook_event_groups path v)
   | FHookEvents, v -> invalid_type path v "struct HookEventsToml"
   | FPermissionProfiles, T.Table entries ->
       check_map_values path entries (fun _k v ->
@@ -2243,7 +2334,7 @@ and check_hook_handler path entries =
       in
       if not (List.mem kind [ "command"; "mcp_tool"; "prompt"; "agent" ])
       then
-        unknown_variant (path @ [ "type" ]) kind
+        unknown_variant path kind
           [ "command"; "mcp_tool"; "prompt"; "agent" ]
       else
         match
@@ -2252,8 +2343,8 @@ and check_hook_handler path entries =
             required
         with
         | Some r -> err path (Printf.sprintf "missing field `%s`" r)
-        | None -> check_table_fields path fields entries)
-  | Some v -> invalid_type (path @ [ "type" ]) v "a string"
+        | None -> check_table_fields_flat path fields entries)
+  | Some v -> invalid_type path v "a string"
 
 and check_hook_event_groups path value =
   match value with
@@ -2264,7 +2355,7 @@ and check_hook_event_groups path value =
             let matcher_check =
               match List.assoc_opt "matcher" entries with
               | None -> Ok ()
-              | Some v -> check_value (path @ [ "matcher" ]) FString v
+              | Some v -> check_value path FString v
             in
             match matcher_check with
             | Error _ as e -> e
@@ -2286,6 +2377,214 @@ and check_hook_event_groups path value =
       in
       go groups
   | v -> invalid_type path v "a sequence"
+
+(* NetworkMitmToml custom Deserialize (permissions_toml.rs):
+   unchecked shape, then validate_action_definitions.  Errors
+   report the flatten parent path ([permissions]). *)
+and check_mitm path entries =
+  let version =
+    match List.assoc_opt "version" entries with
+    | Some (T.Integer i) -> Some i
+    | _ -> None
+  in
+  let table_of name =
+    match List.assoc_opt name entries with
+    | Some (T.Table inner) -> inner
+    | _ -> []
+  in
+  let hooks = table_of "hooks" in
+  let actions = table_of "actions" in
+  let string_list entries name =
+    match List.assoc_opt name entries with
+    | Some (T.Array xs) ->
+        List.filter_map
+          (function T.String s -> Some s | _ -> None)
+          xs
+    | _ -> []
+  in
+  let action_entries name =
+    match List.assoc_opt name actions with
+    | Some (T.Table inner) -> Some inner
+    | _ -> None
+  in
+  let shape_check =
+    check_table_fields_flat path
+      [
+        ("version", FInt "u8");
+        ( "hooks",
+          FMapOfReq
+            ( "NetworkMitmHookToml",
+              [ "host"; "methods"; "path_prefixes"; "action" ],
+              [
+                ("schemes", FStringList);
+                ("ports", FAny (* Vec<u16>, checked below *));
+                ("host", FString);
+                ("methods", FStringList);
+                ("path_prefixes", FStringList);
+                ("query", FNestedStringMap);
+                ("headers", FNestedStringMap);
+                ("body", FAny);
+                ("action", FStringList);
+              ] ) );
+        ( "actions",
+          FMapOf
+            ( "NetworkMitmActionToml",
+              [
+                ("body_secret_substitution", FAny);
+                ("aws_sigv4", FAny);
+                ("strip_request_headers", FStringList);
+                ( "inject_request_headers",
+                  FArrayTableReq
+                    ( "NetworkMitmInjectedHeaderToml",
+                      [ "name" ],
+                      [
+                        ("placeholder", FString);
+                        ("name", FString);
+                        ("secret_env_var", FString);
+                        ("secret_file", FString);
+                        ("prefix", FString);
+                      ] ) );
+              ] ) );
+      ]
+      entries
+  in
+  (* ports is Vec<u16>: FArrayOfTable above only checks sequence
+     shape, so range-check elements explicitly *)
+  let ports_check =
+    check_map_values path hooks (fun _name hook ->
+        match hook with
+        | T.Table inner -> (
+            match List.assoc_opt "ports" inner with
+            | Some (T.Array xs) ->
+                let rec go = function
+                  | [] -> Ok ()
+                  | T.Integer i :: rest ->
+                      if i < 0L || i > 65535L then
+                        err path
+                          (Printf.sprintf
+                             "invalid value: integer `%Ld`, expected u16"
+                             i)
+                      else go rest
+                  | v :: _ -> invalid_type path v "u16"
+                in
+                go xs
+            | Some v -> invalid_type path v "a sequence"
+            | None -> Ok ())
+        | _ -> Ok ())
+  in
+  match shape_check with
+  | Error _ as e -> e
+  | Ok () -> (
+      match ports_check with
+      | Error _ as e -> e
+      | Ok () ->
+          if version <> None && version <> Some 2L then
+            err path
+              (Printf.sprintf "unsupported network.mitm.version %Ld"
+                 (Option.get version))
+          else
+            (* validate_action_definitions, upstream order *)
+            let action_error =
+              List.find_map
+                (fun (name, action) ->
+                  match action with
+                  | T.Table inner ->
+                      let inject =
+                        match
+                          List.assoc_opt "inject_request_headers" inner
+                        with
+                        | Some (T.Array xs) -> xs
+                        | _ -> []
+                      in
+                      let uses_placeholder =
+                        List.exists
+                          (function
+                            | T.Table h ->
+                                List.mem_assoc "placeholder" h
+                            | _ -> false)
+                          inject
+                      in
+                      if
+                        version = None
+                        && (uses_placeholder
+                           || List.mem_assoc "aws_sigv4" inner
+                           || List.mem_assoc "body_secret_substitution"
+                                inner)
+                      then
+                        Some
+                          "scoped MITM actions require \
+                           network.mitm.version = 2"
+                      else if
+                        (not (List.mem_assoc "body_secret_substitution" inner))
+                        && (not (List.mem_assoc "aws_sigv4" inner))
+                        && string_list inner "strip_request_headers" = []
+                        && inject = []
+                      then
+                        Some
+                          (Printf.sprintf
+                             "network.mitm.actions.%s must define at \
+                              least one operation"
+                             name)
+                      else None
+                  | _ -> None)
+                actions
+            in
+            match action_error with
+            | Some message -> err path message
+            | None ->
+                let hook_error =
+                  List.find_map
+                    (fun (name, hook) ->
+                      match hook with
+                      | T.Table inner ->
+                          let selected = string_list inner "action" in
+                          let count_with field =
+                            List.length
+                              (List.filter
+                                 (fun action_name ->
+                                   match action_entries action_name with
+                                   | Some a -> List.mem_assoc field a
+                                   | None -> false)
+                                 selected)
+                          in
+                          if count_with "aws_sigv4" > 1 then
+                            Some
+                              (Printf.sprintf
+                                 "network.mitm.hooks.%s must select at \
+                                  most one AWS signing action"
+                                 name)
+                          else if
+                            count_with "body_secret_substitution" > 1
+                          then
+                            Some
+                              (Printf.sprintf
+                                 "network.mitm.hooks.%s must select at \
+                                  most one body substitution action"
+                                 name)
+                          else if
+                            version = None
+                            && (string_list inner "schemes" <> []
+                               ||
+                               match List.assoc_opt "ports" inner with
+                               | Some (T.Array (_ :: _)) -> true
+                               | _ -> false)
+                          then
+                            Some
+                              "scoped MITM hooks require \
+                               network.mitm.version = 2"
+                          else if selected = [] then
+                            Some
+                              (Printf.sprintf
+                                 "network.mitm.hooks.%s.action must not \
+                                  be empty"
+                                 name)
+                          else None
+                      | _ -> None)
+                    hooks
+                in
+                match hook_error with
+                | Some message -> err path message
+                | None -> Ok ())
 
 and check_permission_profile path entries =
   let access_modes = [ "read"; "write"; "deny"; "none" ] in
@@ -2332,40 +2631,7 @@ and check_permission_profile path entries =
               ("domains", FEnumMap [ "allow"; "deny" ]);
               ("unix_sockets", FEnumMap [ "allow"; "deny" ]);
               ("allow_local_binding", FBool);
-              ( "mitm",
-                FTable
-                  ( "NetworkMitmToml",
-                    [
-                      ("version", FInt "u8");
-                      ( "hooks",
-                        FMapOf
-                          ( "NetworkMitmHookToml",
-                            [
-                              ("schemes", FStringList);
-                              ("ports", FAny);
-                              ("host", FString);
-                              ("methods", FStringList);
-                              ("path_prefixes", FStringList);
-                              ("action", FStringList);
-                            ] ) );
-                      ( "actions",
-                        FMapOf
-                          ( "NetworkMitmActionToml",
-                            [
-                              ("strip_request_headers", FStringList);
-                              ( "inject_request_headers",
-                                FArrayTableReq
-                                  ( "NetworkMitmInjectedHeaderToml",
-                                    [ "name" ],
-                                    [
-                                      ("placeholder", FString);
-                                      ("name", FString);
-                                      ("secret_env_var", FString);
-                                      ("secret_file", FString);
-                                      ("prefix", FString);
-                                    ] ) );
-                            ] ) );
-                    ] ) );
+              ("mitm", FMitm);
             ] ) );
       ( "credentials",
         FTable
@@ -2476,8 +2742,8 @@ let profile_fields =
     ("model_provider", FString);
     ("approvals_reviewer", FEnum [ "user"; "auto_review"; "guardian_subagent" ]);
     ("sandbox_mode", FEnum [ "read-only"; "workspace-write"; "danger-full-access" ]);
-    ("model_reasoning_effort", FString);
-    ("plan_mode_reasoning_effort", FString);
+    ("model_reasoning_effort", FReasoningEffort);
+    ("plan_mode_reasoning_effort", FReasoningEffort);
     ("model_reasoning_summary", FEnum [ "auto"; "concise"; "detailed"; "none" ]);
     ("model_verbosity", FEnum [ "low"; "medium"; "high" ]);
     ("model_catalog_json", FPath);
@@ -2572,12 +2838,12 @@ let remaining_field_checks : (string * field_check) list =
     ("compact_prompt", FString);
     ("forced_chatgpt_workspace_id", FWorkspaceIds);
     ( "mcp_enterprise_managed_auth",
-      FRequiredTable
+      FTableDeny
         ( "McpEnterpriseManagedAuthConfig",
-          "idp",
+          [ "idp" ],
           [
             ( "idp",
-              FTableReq
+              FTableDeny
                 ( "McpServerIdpOAuthConfig",
                   [ "issuer"; "client_id" ],
                   [
@@ -2637,9 +2903,9 @@ let remaining_field_checks : (string * field_check) list =
         ( "RealtimeToml",
           [
             ("version", FEnum [ "v1"; "v2"; "v3" ]);
-            ("session_type", FEnum [ "conversational"; "transcription" ]);
+            ("type", FEnum [ "conversational"; "transcription" ]);
             ("transport", FEnum [ "webrtc"; "websocket" ]);
-            ("legacy_voice", FString);
+            ("voice", FString);
           ] ) );
     ("experimental_realtime_ws_backend_prompt", FString);
     ("experimental_realtime_ws_startup_context", FString);
@@ -2704,7 +2970,7 @@ let remaining_field_checks : (string * field_check) list =
             ("max_threads", FInt "usize");
             ("max_depth", FInt "i32");
             ("default_subagent_model", FString);
-            ("default_subagent_reasoning_effort", FString);
+            ("default_subagent_reasoning_effort", FReasoningEffort);
             ("job_max_runtime_seconds", FInt "u64");
             ("interrupt_message", FBool);
           ],
@@ -2757,17 +3023,7 @@ let remaining_field_checks : (string * field_check) list =
                     ("enabled", FBool);
                   ] ) );
           ] ) );
-    ( "hooks",
-      FTable
-        ( "HooksToml",
-          [
-            ("events", FHookEvents);
-            ( "state",
-              FMapOf
-                ( "HookStateToml",
-                  [ ("enabled", FBool); ("trusted_hash", FString);
-                  ("trusted_content_hash", FString) ] ) );
-          ] ) );
+    ("hooks", FHooks);
     ( "plugins",
       FFlattenMapOf
         ( "PluginConfig",
@@ -2961,7 +3217,7 @@ let validate_field root (key, value) =
         value
   | "model_reasoning_effort" | "plan_mode_reasoning_effort" -> (
       match value with
-      | T.String "" -> err [ key ] "reasoning effort must not be empty"
+      | T.String "" -> err [ key ] "reasoning_effort must not be empty"
       | T.String _ -> Ok ()
       | v -> invalid_type [ key ] v "a string")
   | "model_reasoning_summary" ->
@@ -3077,7 +3333,7 @@ let decode root =
         match T.get key root with
         | None -> Ok None
         | Some (T.String "") ->
-            err [ key ] "reasoning effort must not be empty"
+            err [ key ] "reasoning_effort must not be empty"
         | Some (T.String s) -> Ok (Some (reasoning_effort_of_string s))
         | Some v -> invalid_type [ key ] v "a string"
       in

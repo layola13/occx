@@ -86,8 +86,12 @@ let normalize_key_name key original =
   else
     Error
       (Printf.sprintf
-         "unknown key `%s` in keybinding `%s`. See the Codex keymap \
-          documentation for supported actions and examples."
+         "unknown key `%s` in keybinding `%s`. Use a printable \
+          character (for example `a`), function keys (`f1`-`f24`), or \
+          one of: enter, tab, backspace, esc, delete, arrows, \
+          home/end, page-up/page-down, space, minus.\n\
+          See the Codex keymap documentation for supported actions \
+          and examples."
          key original)
 
 let is_modifier_segment = function
@@ -115,8 +119,12 @@ let normalize_keybinding_stroke raw =
     let lower = String.lowercase_ascii trimmed in
     (* a lone literal '-' is the minus key via alias handling upstream;
        segments split on '-' *)
-    let segments = String.split_on_char '-' lower in
-    if List.exists (fun s -> s = "") segments then
+    (* upstream filters empty segments: "ctrl-" is missing-key,
+       "-" alone has no segments and is invalid *)
+    let segments =
+      String.split_on_char '-' lower |> List.filter (fun s -> s <> "")
+    in
+    if segments = [] then
       Error
         (Printf.sprintf
            "invalid keybinding `%s`. Use values like `ctrl-a`, \

@@ -986,6 +986,15 @@ let validate_config_load_semantics ~codex_home
             "agents.max_concurrent_threads_per_session must be at \
              least 1"
         else None);
+      (* Instant::now().checked_add(thread_unload_delay) overflow
+         (core/src/config/mod.rs): the monotonic clock's i64-second
+         timespec overflows only within uptime of i64::MAX *)
+      (fun () ->
+        match T.get "thread_unload_delay_secs" raw with
+        | Some (T.Integer i)
+          when i > Int64.sub Int64.max_int 10_000_000L ->
+            Some "thread_unload_delay_secs is too large"
+        | _ -> None);
       (* windows.allow_mxc gate (core/src/config/mod.rs) *)
       (fun () ->
         let windows = table_at [ "windows" ] in

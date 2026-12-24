@@ -183,7 +183,35 @@
    Self-check 233/233; all 47 scan cases byte-same stderr+rc
    after fix except the 13 registered true-diff arms and the
    cfg-278 drift cases.  Counts now: 218 / 16 / 13 / 31
-   = 278. *)
+   = 278.
+   Fix round 10 / eleventh-pass acceptance (2026-12-24, HEAD
+   fc540bd5): binary re-probes of the 13 true-diff unchanged
+   (cfg-13 mcp add drops --env + stdio login hint, --url not
+   wired; cfg-146/147 CODEX_HOME ignored on features/mcp list
+   rc0 vs oracle alias WARNING + failed to resolve CODEX_HOME;
+   cfg-181 doctor 45 vs oracle 156 lines; cfg-26/63/259/263/
+   266 root/cli/appserver consumption; cfg-10/14 provider/
+   crate-golden; cfg-15/165 registered hybrid).  Fresh
+   96-case scan (features list stderr+rc vs oracle) found
+   decode validation gaps, fixed in library (cfg-279
+   consistent): tui.keymap binding strings now normalized/
+   rejected at decode (unknown key wording completed, empty-
+   segment filtering so ctrl- is missing-key), hooks events
+   are flatten under [hooks] not [hooks.events] with errors
+   at the hooks path, realtime type/voice serde renames
+   (session_type/legacy_voice were wrong spellings),
+   reasoning_effort empty wording + agents
+   default_subagent_reasoning_effort, network.mitm hook/
+   action required fields + empty action/operation +
+   version!=2, enterprise idp deny_unknown_fields (unknown
+   before missing), thread_unload_delay_secs Instant
+   overflow.  Source-newer realtime voice legacy-string,
+   mitm version/scoped/ports-u16 and idp expected-field list
+   registered cfg-280 version-drift.  Self-check 234/234;
+   binary rebuild blocked by other tracks' mid-edit tree
+   (tools C stubs), flips expected on rebuild since root
+   routes through loader decode/validate.  Counts now:
+   219 / 17 / 13 / 31 = 280. *)
 
 type verdict = Consistent | Version_drift | True_diff | Blocked_live
 
@@ -341,7 +369,7 @@ let first_pass_verdicts : (string * string * verdict * string) list =
     ("cfg-143", "unknown feature key warning surface", Version_drift, "unknown feature key warning follows source, absent in oracle (G1+G5)");
     ("cfg-144", "credential provider config shape", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
     ("cfg-145", "filename norm scan (resident, every round)", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
-    ("cfg-146", "find_codex_home CODEX_HOME missing/file errors", True_diff, "narrowed: features list now errors on nonexistent CODEX_HOME but bare message only (no alias WARNING + failed to resolve CODEX_HOME chain); mcp list still ignores it rc0; library render_codex_home_error ready, root codex_home must call it on every arm");
+    ("cfg-146", "find_codex_home CODEX_HOME missing/file errors", True_diff, "round 10 re-probe at fc540bd5 binary: features list and mcp list both ignore nonexistent CODEX_HOME rc0 vs oracle alias WARNING + Error: failed to resolve CODEX_HOME chain; library render_codex_home_error ready, root codex_home must call it on every arm");
     ("cfg-147", "find_codex_home canonicalize + default .codex", True_diff, "narrowed: same renderer as cfg-146; symlink canonicalize already consistent, root wiring pending");
     ("cfg-148", "dirs::home_dir platform arms", Blocked_live, "blocked-live: real credential/platform/live service required, no login performed");
     ("cfg-149", "CODEX_HOME Debug quoting", Consistent, "source对照 52baeae + registry module census; self-check/golden group G4/G5/G6, no diff found");
@@ -474,6 +502,8 @@ let first_pass_verdicts : (string * string * verdict * string) list =
     ("cfg-276", "source-newer structured features + rollout wording", Version_drift, "round 8 follows source 52baeae where oracle 0.164.0-alpha.9 differs: guardianv3 and send_message_to_user_async are structured FeatureToml tables in source (oracle flatten-bool: invalid type map expected boolean in features), guardianv3 shadow_variant_split sum check, rollout_budget limit_budget/both-set/allowance wording (oracle limit_tokens-only: untagged bootstrap error / limit_tokens required / below limit_tokens)");
     ("cfg-277", "load semantics tail + per-layer shell filters + TOML overflow", Consistent, "new+fixed round 9: 47-case scan vs oracle found responses_api_metadata unvalidated (>16 entries, bad/long key, reserved session_id, >128-byte value all rc0 vs oracle failed-to-load-configuration), windows.allow_mxc=false+sandbox=mxc accepted, model_instructions_file/experimental_compact_prompt_file missing-or-empty accepted, model_catalog_json missing/invalid/missing-models accepted, shell_environment_policy filter errors rendered path-form instead of per-layer located file:line:col (validate_enabled_config_layers + first_layer_shell_environment_filter_error; session-flags form invalid shell environment policy in session-flags), and TOML integer overflow wording (positive past i64 = u64 value was too large, negative = i128 Unexpected single-spaced). Loader validate_config_load_semantics gains metadata/windows/file/catalog checks, validate_enabled_layers transcribes per-layer filter validation with toml table-span location, codex_toml overflow wording fixed; byte-same stderr+rc on all scan cases after fix, self-check 233/233");
     ("cfg-278", "source-newer guardian elastic + helper grants vs oracle", Version_drift, "round 9 follows source 52baeae where oracle 0.164.0-alpha.9 predates the fields: features.guardianv2 sync_elastic_budgeting/sync_elastic_sections resolve (nonempty sections required, section-name/nested_tool_names/limit/duplicate checks; oracle untagged FeatureToml bootstrap error) and mcp_servers.*.http_headers_helper_env_vars grant validation per layer (user/admin layer, URL + absolute helper in same entry, valid env names; oracle ignores the unknown field rc0)");
+    ("cfg-279", "keymap/hooks/realtime/mitm/idp decode validation", Consistent, "new+fixed round 10: 96-case scan vs oracle (features list stderr+rc) found tui.keymap bindings unvalidated at decode (bogus/empty/duplicate-modifier/chord/leader/f25/list/missing-key/modifier-after all rc0 vs oracle bootstrap error at tui.keymap.<ctx>.<action>; unknown-key wording missing the printable-character sentence, ctrl- misreported invalid instead of missing-key), hooks events validated under wrong [hooks.events] nesting (flatten HookEventsToml sits directly under [hooks], errors at hooks path; matcher/group/handler type, missing command, timeout u64), realtime serde renames missed (type not session_type, voice not legacy_voice), reasoning_effort empty wording (reasoning effort) + agents.default_subagent_reasoning_effort unvalidated, network.mitm hook required host/methods/path_prefixes/action + empty action + empty action definition + version!=2 unsupported, mcp_enterprise_managed_auth deny_unknown_fields (unknown before missing idp), thread_unload_delay_secs Instant checked_add overflow. Decode/loader now transcribe all; self-check 234/234, binary flip on rebuild");
+    ("cfg-280", "source-newer realtime voice + mitm scoped + idp fields vs oracle", Version_drift, "round 10 follows source 52baeae where oracle 0.164.0-alpha.9 differs: realtime.voice is legacy_voice Option<String> skip_serializing in source (any string ok; oracle RealtimeVoice enum rejects bogus), network.mitm.version/scoped-hook/action rules and ports Vec<u16> (oracle: unknown field version, ports 70000 accepted), enterprise idp deny_unknown expected list includes client_secret/token_endpoint_auth_method (oracle lists only issuer/client_id)");
   ]
 
 let count v =

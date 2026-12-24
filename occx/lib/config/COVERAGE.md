@@ -3985,3 +3985,54 @@ login-hint decision, mcp text renderer, stored_auth_visible
 + forced_login_method_violation, marketplace_edit
 upsert/remove, render_codex_home_error,
 config_read_layers/origins.
+
+## Fix round 10 / eleventh-pass acceptance (2026-12-24, HEAD fc540bd5)
+
+Binary re-probes of the 13 true-diff: unchanged, all root/cli/
+appserver consumption of ready library supply (cfg-13 mcp add
+drops --env, stdio login hint, --url not wired; cfg-146/147
+CODEX_HOME ignored rc0 on features/mcp list vs oracle alias
+WARNING + failed to resolve CODEX_HOME; cfg-181 doctor 45 vs
+oracle 156 lines; cfg-26/63/259/263/266 root wiring; cfg-10/14
+provider/crate-golden; cfg-15/165 registered hybrid).
+
+Fresh scan (96 cases, `features list` stderr+rc vs oracle)
+found decode validation gaps, fixed in library (cfg-279
+consistent):
+
+- tui.keymap: binding strings normalized/rejected at decode
+  (KeybindingSpec deserialize) at tui.keymap.<ctx>.<action>;
+  unknown-key wording completed (printable character /
+  f1-f24 / named keys sentence), empty segments filtered so
+  `ctrl-` is missing-key and `-` alone is invalid.
+- hooks: HookEventsToml is #[serde(flatten)] under [hooks],
+  not [hooks.events]; known events validated (matcher/group/
+  handler type, missing command, timeout u64) with errors at
+  the `hooks` path, unknown keys ignored, state map kept.
+- realtime: serde renames type (not session_type) and voice
+  (legacy_voice, not legacy_voice spelling).
+- reasoning_effort empty wording (`reasoning_effort`, was
+  `reasoning effort`) + agents.default_subagent_reasoning_effort
+  and profile effort fields validated.
+- network.mitm: hook required host/methods/path_prefixes/
+  action, empty hook action, empty action definition,
+  version != 2 unsupported, scoped version=2 rules, ports
+  Vec<u16>, query/headers/body fields (validate_action_
+  definitions order, errors at `permissions`).
+- mcp_enterprise_managed_auth + idp deny_unknown_fields:
+  unknown field in document order before missing-required.
+- thread_unload_delay_secs Instant checked_add overflow
+  ("thread_unload_delay_secs is too large").
+
+Source-newer vs oracle registered cfg-280 version-drift:
+realtime.voice legacy string (oracle voice enum), mitm
+version/scoped/ports-u16 (oracle unknown-field version,
+ports 70000 accepted), idp expected-field list includes
+client_secret/token_endpoint_auth_method.
+
+Self-check: 234 checks, 0 failures (+1 fix-round check).
+Binary rebuild blocked by other tracks' mid-edit tree
+(tools C stubs in separate build dir); flips expected on
+rebuild since root routes through loader decode/validate.
+Verdict counts: 219 consistent / 17 drift / 13 true / 31
+blocked = 280 (was 218/16/13/31 = 278).

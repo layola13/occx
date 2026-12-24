@@ -2917,17 +2917,17 @@ code_mode = { enabled = true }
               "invalid type: string \"yes\", expected usize" )
      && err_path "[otel.exporter.otlp-http.tls]\nca_certificate = 1.5\n"
         = Some ([ "otel"; "exporter" ], "missing field `endpoint`")
-     && err_path "[[hooks.events.PreToolUse]]\nmatcher = 1.5\n"
+     && err_path "[[hooks.PreToolUse]]\nmatcher = 1.5\n"
         = Some
-            ( [ "hooks"; "events"; "PreToolUse"; "matcher" ],
+            ( [ "hooks" ],
               "invalid type: floating point `1.5`, expected a string" )
      && ok "[tools]\nweb_search = true\n"
      && ok
           "[permissions.p1.filesystem]\n\"/tmp\" = \"read\"\n\
            [permissions.p1.network.domains]\n\"example.com\" = \"allow\"\n"
      && ok
-          "[[hooks.events.PreToolUse]]\nmatcher = \"Bash\"\n\
-           [[hooks.events.PreToolUse.hooks]]\ntype = \"command\"\n\
+          "[[hooks.PreToolUse]]\nmatcher = \"Bash\"\n\
+           [[hooks.PreToolUse.hooks]]\ntype = \"command\"\n\
            command = \"echo hi\"\n"
      && ok "[tui.presets.\"1\"]\ninput = \"hi\"\nlabel = \"x\"\n"
      && ok
@@ -3211,6 +3211,91 @@ code_mode = { enabled = true }
              = "invalid type: integer `-9223372036854775809` as i128, \
                 expected any valid TOML value"
          | Ok _ -> false));
+
+  check "keymap/hooks/realtime/mitm/idp validation (fix round 10)"
+    (let decode src =
+       match T.parse src with
+       | Ok v -> Ty.decode v
+       | Error e -> Error { Ty.path = []; message = e.message }
+     in
+     let err_path src =
+       match decode src with
+       | Error e -> Some (e.Ty.path, e.Ty.message)
+       | Ok _ -> None
+     in
+     let ok src = match decode src with Ok _ -> true | Error _ -> false in
+     let semantic src =
+       match decode src with
+       | Ok cfg ->
+           L.validate_config_load_semantics
+             ~codex_home:"/nonexistent-cfg10" cfg
+       | Error e -> Error e.Ty.message
+     in
+     err_path "[tui.keymap.global]\nopen_transcript = \"bogus-key\"\n"
+     = Some
+         ( [ "tui"; "keymap"; "global"; "open_transcript" ],
+           "unknown key `bogus-key` in keybinding `bogus-key`. Use a \
+            printable character (for example `a`), function keys \
+            (`f1`-`f24`), or one of: enter, tab, backspace, esc, \
+            delete, arrows, home/end, page-up/page-down, space, \
+            minus.\n\
+            See the Codex keymap documentation for supported actions \
+            and examples." )
+     && err_path "[tui.keymap.global]\nopen_transcript = \"ctrl-\"\n"
+        = Some
+            ( [ "tui"; "keymap"; "global"; "open_transcript" ],
+              "missing key in keybinding `ctrl-`. Add a key name like \
+               `a`, `enter`, or `page-down`." )
+     && ok "[tui.keymap.global]\nopen_transcript = \"leader c\"\n"
+     && err_path
+          "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype = \
+           \"bogus\"\n"
+        = Some
+            ( [ "hooks" ],
+              "unknown variant `bogus`, expected one of `command`, \
+               `mcp_tool`, `prompt`, `agent`" )
+     && ok "[hooks.events]\nPreToolUse = 1\n"
+     && err_path "[realtime]\ntype = \"bogus\"\n"
+        = Some
+            ( [ "realtime"; "type" ],
+              "unknown variant `bogus`, expected `conversational` or \
+               `transcription`" )
+     && ok "[realtime]\nsession_type = \"bogus\"\nvoice = \"any\"\n"
+     && err_path "model_reasoning_effort = \"\"\n"
+        = Some
+            ( [ "model_reasoning_effort" ],
+              "reasoning_effort must not be empty" )
+     && err_path "[agents]\ndefault_subagent_reasoning_effort = \"\"\n"
+        = Some
+            ( [ "agents"; "default_subagent_reasoning_effort" ],
+              "reasoning_effort must not be empty" )
+     && err_path
+          "[permissions.p.network.mitm.hooks.h]\nports = [70000]\n"
+        = Some ([ "permissions" ], "missing field `host`")
+     && err_path
+          "[permissions.p.network.mitm.hooks.h]\nhost = \"e.com\"\n\
+           methods = [\"GET\"]\npath_prefixes = [\"/\"]\naction = []\n"
+        = Some
+            ( [ "permissions" ],
+              "network.mitm.hooks.h.action must not be empty" )
+     && err_path
+          "[permissions.p.network.mitm.actions.a]\n\
+           strip_request_headers = []\n"
+        = Some
+            ( [ "permissions" ],
+              "network.mitm.actions.a must define at least one \
+               operation" )
+     && err_path "[permissions.p.network.mitm]\nversion = 1\n"
+        = Some
+            ([ "permissions" ], "unsupported network.mitm.version 1")
+     && err_path "[mcp_enterprise_managed_auth]\nenabled = true\n"
+        = Some
+            ( [ "mcp_enterprise_managed_auth" ],
+              "unknown field `enabled`, expected `idp`" )
+     && semantic "thread_unload_delay_secs = 9223372036854775807\n"
+        = Error "thread_unload_delay_secs is too large"
+     && semantic "thread_unload_delay_secs = 100000000000000000\n"
+        = Ok ());
 
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1
