@@ -412,6 +412,13 @@
   codex_test_support_text_theme_checks
   codex_tooltip_tool_tui_startup_checks
   codex_turn_end_unarchive_update_checks
+  codex_composer_slash_argument_sparkle_checks
+  codex_composer_status_surface_effort_checks
+  codex_command_popup_effort_ignition_checks
+  codex_experimental_feedback_footer_checks
+  codex_hooks_browser_mentions_checks
+  codex_list_selection_view_checks
+  codex_bottom_pane_view_stack_checks
   codex_transcription_residual_analytics_status
   codex_transcription_residual_app_account_status_to_rate_limit_refresh
   codex_transcription_residual_app_new_session_tests_to_warnings_tests

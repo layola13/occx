@@ -165,17 +165,40 @@ let parse_input text =
       | None -> Unknown name
       | Some c -> if args = "" then Bare c else With_args (c, args)
 
-(* Popup filtering: prefix match on canonical name, enum order
-   preserved (bottom_pane/command_popup.rs behaviour, first
-   Fuzzy/ranked matching: Codex_mentions.slash_entries.
-   Skill/preset entries: popup_entries below. *)
+(* Popup filtering (bottom_pane/command_popup.rs filtered() +
+   slash_commands.rs commands_for_popup()): debug* commands and
+   Apps never appear in the popup; with an empty filter the
+   alias commands Quit (of Exit) and Btw (of Side) are hidden
+   so each action appears once, otherwise exact matches come
+   first, then prefix matches, presentation order preserved
+   within each tier.  Fuzzy/ranked matching:
+   Codex_mentions.slash_entries.  Skill/preset entries:
+   popup_entries below. *)
 let filter_prefix ?debug prefix =
-  List.filter
-    (fun c ->
-      let n = String.length prefix in
-      String.length c.command >= n
-      && String.sub c.command 0 n = prefix)
-    (built_in ?debug ())
+  let popup_commands =
+    List.filter
+      (fun c ->
+        c.variant <> "Apps"
+        && not
+             (String.length c.command >= 5
+             && String.sub c.command 0 5 = "debug"))
+      (built_in ?debug ())
+  in
+  if prefix = "" then
+    List.filter
+      (fun c -> c.variant <> "Quit" && c.variant <> "Btw")
+      popup_commands
+  else
+    let exact, rest =
+      List.partition (fun c -> c.command = prefix) popup_commands
+    in
+    exact
+    @ List.filter
+        (fun c ->
+          let n = String.length prefix in
+          String.length c.command > n
+          && String.sub c.command 0 n = prefix)
+        rest
 
 (* Skill/preset popup entries (slash_commands.rs
    CommandItem::Skill / preset rows): merged after

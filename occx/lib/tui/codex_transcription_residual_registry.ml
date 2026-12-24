@@ -582,23 +582,56 @@
    codex_tooltip_tool_tui_startup_checks,
    codex_turn_end_unarchive_update_checks.  Residual is
    5,326.
+   Body round twenty-six (completeness deepening round
+   twenty-five, 2026-12-25): 370 more registered declarations
+   moved to semantic 1:1 bodies -- the whole bottom_pane
+   chat_composer slash_argument..mod registry cluster
+   (fn 356, struct 10, const 3, mod 1: composer slash
+   argument/input/snapshot/sparkle, status surface/vim
+   search/warning/effort/enter, command popup/custom
+   prompt/effort ignition/status line, experimental
+   features/feedback/file search/footer, hooks browser/
+   elicitation consent/memories/mentions, list selection
+   view, bottom-pane view stack/modals/approval delay), as
+   ordered setup/act/check/snapshot step scenarios plus
+   executable semantic pins for the pure-logic assertions
+   (command-popup alias/debug/apps filtering and exact-
+   before-prefix order, effort tier/envelope/animation
+   gating, feedback issue-url availability, popup row cap);
+   that registry is emptied, registry entries removed,
+   residual 5,326 -> 4,956, still entirely inline-test
+   declarations.  Production deviation fixed in codex_slash:
+   filter_prefix included quit/btw in the empty-filter popup
+   list and debug*/apps at every prefix; it now hides the
+   Quit/Btw aliases when the filter is empty, excludes
+   debug* and Apps from the popup entirely, and orders exact
+   matches before prefix matches per command_popup.rs /
+   slash_commands.rs commands_for_popup.
+   Modules codex_composer_slash_argument_sparkle_checks,
+   codex_composer_status_surface_effort_checks,
+   codex_command_popup_effort_ignition_checks,
+   codex_experimental_feedback_footer_checks,
+   codex_hooks_browser_mentions_checks,
+   codex_list_selection_view_checks,
+   codex_bottom_pane_view_stack_checks.  Residual is
+   4,956.
    ococ overlap: registry only, no replacement. *)
 
 let upstream_rs_files = 1529
 let upstream_non_rs_files = 1789
 let upstream_declarations = 25710
 let declarations_name_present_before = 12060
-let declarations_body_implemented_after_registry = 8324
-let declarations_registered_residual = 5326
+let declarations_body_implemented_after_registry = 8694
+let declarations_registered_residual = 4956
 let declarations_unregistered = 0
 
-(* Residual by kind after body rounds (8324 implemented:
-   fn 6813, const 599, struct 584, enum 227, type 40, mod 19,
-   static 35, trait 7): fn 5145, const 74, struct 34,
-   enum 24, mod 36, type 5, static 8, trait 0. *)
+(* Residual by kind after body rounds (8694 implemented:
+   fn 7169, const 602, struct 594, enum 227, type 40, mod 20,
+   static 35, trait 7): fn 4789, const 71, struct 24,
+   enum 24, mod 35, type 5, static 8, trait 0. *)
 let residual_kinds =
-  [ ("fn", 5145); ("const", 74); ("struct", 34);
-    ("enum", 24); ("mod", 36); ("type", 5);
+  [ ("fn", 4789); ("const", 71); ("struct", 24);
+    ("enum", 24); ("mod", 35); ("type", 5);
     ("static", 8); ("trait", 0) ]
 
 let residual_modules =
@@ -607,7 +640,7 @@ let residual_modules =
     ("codex_transcription_residual_root_resume_picker_color_tests_to_update_prompt", 0);
     ("codex_transcription_residual_root_update_versions_to_wrapping_reuse_tests", 0);
     ("codex_transcription_residual_bottom_pane_action_required_to_chat_composer", 509);
-    ("codex_transcription_residual_bottom_pane_chat_composer_to_mod", 370);
+    ("codex_transcription_residual_bottom_pane_chat_composer_to_mod", 0);
     ("codex_transcription_residual_bottom_pane_multi_select_picker_to_title_setup", 462);
     ("codex_transcription_residual_bottom_pane_unified_exec_footer_to_warnings_view_tests", 0);
     ("codex_transcription_residual_app_account_status_to_rate_limit_refresh", 495);

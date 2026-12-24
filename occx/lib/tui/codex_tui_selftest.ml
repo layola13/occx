@@ -4148,6 +4148,27 @@ let () =
   check "body turn end unarchive update checks"
     (let module T = Codex_turn_end_unarchive_update_checks in
      List.length T.all_scenarios = 29 && T.update_prompt_pin);
+  check "body composer slash argument sparkle checks"
+    (let module C = Codex_composer_slash_argument_sparkle_checks in
+     List.length C.all_scenarios = 62 && C.slash_sparkle_pin);
+  check "body composer status surface effort checks"
+    (let module C = Codex_composer_status_surface_effort_checks in
+     List.length C.all_scenarios = 50 && C.status_surface_pin);
+  check "body command popup effort ignition checks"
+    (let module C = Codex_command_popup_effort_ignition_checks in
+     List.length C.all_scenarios = 55 && C.command_popup_effort_pin);
+  check "body experimental feedback footer checks"
+    (let module E = Codex_experimental_feedback_footer_checks in
+     List.length E.all_scenarios = 45 && E.feedback_footer_pin);
+  check "body hooks browser mentions checks"
+    (let module H = Codex_hooks_browser_mentions_checks in
+     List.length H.all_scenarios = 44 && H.hooks_mentions_pin);
+  check "body list selection view checks"
+    (let module L = Codex_list_selection_view_checks in
+     List.length L.all_scenarios = 50 && L.list_selection_pin);
+  check "body bottom pane view stack checks"
+    (let module B = Codex_bottom_pane_view_stack_checks in
+     List.length B.all_scenarios = 50 && B.bottom_pane_stack_pin);
   check "body residual registry pins"
     Codex_transcription_residual_registry.registry_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

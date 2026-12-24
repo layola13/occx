@@ -5843,3 +5843,64 @@ body checks, 451 checks ok.  Remaining residual by kind: fn
 registered only (mini/tui_input/tui_dialog/tui_notty shapes
 named in module headers); no replacement.  Only occx/lib/tui/
 files changed; not pushed.
+
+### Body-implementation round twenty-six (tui line, 2026-12-25)
+
+Completeness deepening round twenty-five: 370 more registered
+declarations moved to semantic 1:1 bodies -- the whole
+bottom_pane chat_composer slash_argument..mod registry cluster,
+transcribed as ordered setup/act/check/snapshot step scenarios
+over the already-transcribed bodies (inputs, keys, widths,
+snapshot names and asserted text/styles follow upstream), plus
+executable semantic pins for the pure-logic assertions
+(command-popup alias/debug/apps filtering and exact-before-prefix
+order, effort tier/envelope/animation gating, feedback issue-url
+availability, popup row cap); registry entries removed,
+residual 5,326 -> 4,956 of 25,710 (12,060 name-present
+before + 8,694 body + 4,956 residual), still entirely
+inline-test declarations.  New modules (semantic names, each
+<= 2000 lines, 6,786 lines total):
+
+- codex_composer_slash_argument_sparkle_checks
+  (slash_argument_tests 18, slash_input 20, snapshot_tests 5,
+  sparkle_tests 19; 62).
+- codex_composer_status_surface_effort_checks
+  (status_surface_tests 31, test_support 1, vim_search_tests 4,
+  warning_notice_tests 4, chat_composer_effort_tests 7,
+  chat_composer_enter_tests 3; 50).
+- codex_command_popup_effort_ignition_checks (command_popup 17,
+  custom_prompt_view_tests 14, effort_ignition_tests 19 incl.
+  consts WIDTH/HEIGHT/DRAFT, effort_status_line_tests 8; 58).
+- codex_experimental_feedback_footer_checks
+  (experimental_features_view_tests 7, feedback_note_view_tests
+  14, feedback_view 10, file_search_popup 3, footer 11; 45).
+- codex_hooks_browser_mentions_checks
+  (hooks_browser_render_tests 2, hooks_browser_view 30,
+  mcp_server_elicitation_consent_tests 1,
+  memories_settings_view_tests 1, mentions_v2/render_tests 6,
+  mentions_v2/search_catalog 4; 44).
+- codex_list_selection_view_checks (list_selection_view 52
+  incl. structs MarkerRenderable/StyledMarkerRenderable; 52).
+- codex_bottom_pane_view_stack_checks (bottom_pane/mod 59 incl.
+  mod question_tests and structs DismissibleView/CoveredEvents/
+  TrackingView/CompletingView/EscRoutingView/CountingView/
+  BlockingView/PasteCompletesView; 59).
+
+The bottom_pane chat_composer..mod residual registry module is
+emptied (0 entries).  Production deviation fixed in codex_slash
+(found via command_popup tests): filter_prefix included the
+Quit/Btw alias commands in the empty-filter popup list and
+debug*/Apps at every prefix, in plain presentation order; it now
+hides Quit/Btw when the filter is empty (ALIAS_COMMANDS in
+command_popup.rs), excludes debug* commands and Apps from the
+popup entirely (commands_for_popup in slash_commands.rs), and
+orders exact matches before prefix matches.  Host effects are
+explicit ordered steps; guard order, wording, constants and
+asserted outcomes follow upstream.  selftest +7 body checks
+(458 total; central dune build pending at writing).
+Remaining residual by kind: fn 4,789, const
+71, struct 24, enum 24, mod 35, type 5, static 8, trait
+0 -- all inline-test declarations.  ococ overlap registered
+only (mini/tui_input/tui_dialog/tui_notty shapes named in
+module headers); no replacement.  Only occx/lib/tui/ files
+changed; not pushed.
