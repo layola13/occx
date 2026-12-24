@@ -178,7 +178,16 @@
   codex_mcp_type_surface_semantics
   codex_rmcp_goal_type_surface_semantics
   codex_private_const_type_surface_semantics
-  codex_private_struct_enum_surface_semantics)
+  codex_private_struct_enum_surface_semantics
+  codex_core_tool_private_fn_semantics
+  codex_core_tool_handler_private_fn_semantics
+  codex_unified_exec_tool_private_fn_semantics
+  codex_mcp_private_fn_semantics
+  codex_rmcp_transport_private_fn_semantics
+  codex_rmcp_client_private_fn_semantics
+  codex_patch_file_private_fn_semantics
+  codex_code_mode_private_fn_semantics
+  codex_shell_git_goal_private_fn_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

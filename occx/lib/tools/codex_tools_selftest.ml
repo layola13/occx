@@ -12676,6 +12676,139 @@ let () =
          !released = 1))
 
 
+(* ---- round 12 private fn semantics ---- *)
+module Privfn_core = Codex_tools.Codex_core_tool_private_fn_semantics
+module Privfn_handler =
+  Codex_tools.Codex_core_tool_handler_private_fn_semantics
+module Privfn_unified =
+  Codex_tools.Codex_unified_exec_tool_private_fn_semantics
+module Privfn_mcp = Codex_tools.Codex_mcp_private_fn_semantics
+module Privfn_rmcp_transport =
+  Codex_tools.Codex_rmcp_transport_private_fn_semantics
+module Privfn_rmcp_client =
+  Codex_tools.Codex_rmcp_client_private_fn_semantics
+module Privfn_patch = Codex_tools.Codex_patch_file_private_fn_semantics
+module Privfn_code_mode = Codex_tools.Codex_code_mode_private_fn_semantics
+module Privfn_shell_git_goal =
+  Codex_tools.Codex_shell_git_goal_private_fn_semantics
+
+let () =
+  check "privfn12 bodied occurrences total 627"
+    (Privfn_core.bodied_occurrences
+     + Privfn_handler.bodied_occurrences
+     + Privfn_unified.bodied_occurrences
+     + Privfn_mcp.bodied_occurrences
+     + Privfn_rmcp_transport.bodied_occurrences
+     + Privfn_rmcp_client.bodied_occurrences
+     + Privfn_patch.bodied_occurrences
+     + Privfn_code_mode.bodied_occurrences
+     + Privfn_shell_git_goal.bodied_occurrences
+     = 627);
+  check "privfn12 core hook environment + handler hunk paths"
+    (Privfn_core.hook_environment_id
+       (Privfn_core.Exec_command "env-1")
+     = "env-1"
+     && Privfn_handler.hunk_source_path
+          (Privfn_handler.Update_file ("a.ml", "diff", Some "b.ml"))
+        = "a.ml"
+     && Privfn_handler.file_paths_for_action
+          [ ("a.ml", Some "b.ml"); ("c.ml", None) ]
+        = [ "a.ml"; "b.ml"; "c.ml" ]);
+  check "privfn12 unified schema + mcp idp/resources"
+    (Privfn_unified.schema_type_from_str "integer" = Some `Integer
+     && Privfn_unified.schema_type_name `Boolean = "boolean"
+     && Privfn_mcp.idp_rejected `Invalid_grant_enterprise
+     && not (Privfn_mcp.idp_rejected `Reauthentication_required)
+     && Privfn_mcp.include_resources `Full
+     && not (Privfn_mcp.include_resources `None));
+  check "privfn12 rmcp transport trim/limit + client auth/lock"
+    (Privfn_rmcp_transport.trim_trailing_carriage_return "line\r"
+     = "line"
+     && Privfn_rmcp_transport.check_limit ~retained_bytes:10
+          ~line_bytes:5 ~set_failed:(fun () -> ()) 20
+        = Ok ()
+     && (match
+           Privfn_rmcp_transport.check_limit ~retained_bytes:10
+             ~line_bytes:11 ~set_failed:(fun () -> ()) 20
+         with
+         | Error _ -> true
+         | Ok () -> false)
+     && Privfn_rmcp_client.auth_error_requires_authentication
+          `Token_expired
+     && Privfn_rmcp_client.lock_filename `Secrets
+        = "secrets-store.lock");
+  check "privfn12 patch strict boundaries + can_skip_flag"
+    (Privfn_patch.check_start_and_end_lines_strict
+       (Some "*** Begin Patch") (Some "*** End Patch")
+     = Ok ()
+     && (match
+           Privfn_patch.check_start_and_end_lines_strict (Some "nope")
+             (Some "*** End Patch")
+         with
+         | Error _ -> true
+         | Ok () -> false)
+     && Privfn_patch.can_skip_flag
+          ~classify_shell_name:(fun _ -> Some "pwsh") "pwsh"
+          "-NoProfile");
+  check "privfn12 code-mode type expr + timeout + host capacity"
+    (Privfn_code_mode.Type_expression.fmt
+       (Privfn_code_mode.Intersection
+          [ Privfn_code_mode.Union
+              [ Privfn_code_mode.Atom "string";
+                Privfn_code_mode.Atom "number" ];
+            Privfn_code_mode.Atom "boolean" ])
+     = "(string | number) & boolean"
+     && Privfn_code_mode.timeout_id_from_args [ `Number 42.9 ]
+        = Ok (Some 42)
+     && Privfn_code_mode.timeout_id_from_args [] = Ok None
+     && (match
+           Privfn_code_mode.Host_grpc.open_session_request
+             ~request_permit:(fun () -> Ok ())
+             ~legacy_max:4 ~max_pending:8
+             ~limits:(fun () -> Ok ())
+             ~open_session:(fun () _ -> Ok "events")
+             ~heartbeat:(fun events -> events)
+             (Some 0)
+         with
+         | Error "callback capacity must be positive" -> true
+         | _ -> false));
+  check "privfn12 shell flags + git remote canonicalize"
+    (Privfn_shell_git_goal.has_force_flag_cmd [ "/F" ]
+     && Privfn_shell_git_goal.has_recursive_flag_cmd [ "/s" ]
+     && not (Privfn_shell_git_goal.has_quiet_flag_cmd [ "/s" ])
+     && Privfn_shell_git_goal.canonicalize_git_url_like_remote "https"
+          "github.com/Owner/Repo.git?x=1"
+        = Some "github.com/owner/repo"
+     && Privfn_shell_git_goal.canonicalize_git_url_like_remote "ftp"
+          "example.com/a/b"
+        = None
+     && Privfn_shell_git_goal.is_inaccessible_windows_apps_powershell_path
+          "C:\\Users\\x\\AppData\\Local\\Microsoft\\WindowsApps\\pwsh.exe");
+  check "privfn12 goal token delta + tool progress + steering"
+    (let usage input cached output =
+       { Privfn_shell_git_goal.input_tokens = input;
+         cached_input_tokens = cached;
+         cache_write_input_tokens = 0;
+         output_tokens = output;
+         reasoning_output_tokens = 0;
+         total_tokens = input + output }
+     in
+     Privfn_shell_git_goal.Goal_accounting
+     .token_delta_since_last_accounting (usage 100 10 5)
+       (usage 160 30 25)
+     = 60
+     && Privfn_shell_git_goal.tool_attempt_counts_for_goal_progress
+          (`Failed true)
+     && not
+          (Privfn_shell_git_goal.tool_attempt_counts_for_goal_progress
+             `Blocked)
+     && Privfn_shell_git_goal.continuation_prompt
+          ~render:(fun _template vars ->
+            Ok (String.concat "," (List.map snd vars)))
+          ~continuation_template:"with-plan"
+          ~continuation_without_update_plan:"without-plan" 10 None true
+        = "10,none,unbounded")
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

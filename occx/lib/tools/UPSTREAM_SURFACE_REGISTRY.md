@@ -180,3 +180,17 @@ Remaining private non-test layer: fn 627 by this census
 (round-10 ledger said struct/enum 187 / fn 1,166
 entering the round; denominator difference registered
 in COVERAGE.md).
+
+Deepening round 12 (2026-12-24): private fn census
+(private fn incl. trait-impl/default and inherent-impl
+methods; test files/*_tests/tests dirs/bin/test-support/
+benches/test_sync and cfg(test) mods excluded; registry,
+selftest and named-surface text excluded) finds 627 absent
+of 2,287 over the 18 owning crates, matching the round-11
+ledger.  Round 12 bodies all 627 semantic 1:1 in nine new
+modules (core tool 64, core tool handler 97, unified-exec/
+tool 59, mcp 60, rmcp transport 72, rmcp client 57,
+patch/file 39, code-mode 87, shell/git/goal 92); private
+fn absent is now 0.  No private layer remains by this
+census.  ococ overlap registered only, no replacement.
+Selftest 1,466/1,466 (+8).

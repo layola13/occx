@@ -1,5 +1,55 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 12 (2026-12-24, tools line):
+private fn layer, final private layer.  Census (private
+fn = fn without pub/pub(...), incl. trait-impl, trait
+default and inherent-impl methods and free fns; test
+files, *_tests.rs, /tests/, bin, test-support, benches,
+test_sync.rs and #[cfg(test)] mods excluded; name counted
+bodied when the full token appears in occx/lib/tools/*.ml
+excluding registry, selftest and *named_surface*) over the
+18 owning crates: 2,287 private fn total, 627 absent
+(core/tools 173, rmcp-client 129, codex-mcp 60,
+code-mode-runtime 38, ext/goal 32, shell-command 30,
+tools 25, code-mode 24, core/unified_exec 22, git-utils
+22, exec-server-protocol 18, code-mode-host 18,
+apply-patch 11, execpolicy 8, code-mode-protocol 7,
+file-search 5, file-watcher 4, file-system 1), matching
+the round-11 ledger exactly.  This round bodies all 627
+occurrences, semantic 1:1 (host effects as callbacks;
+decision order, literals, error text and state transitions
+upstream-verbatim, codex 52baeae; same-name fns kept in
+owner submodules so the upstream name is a real binding;
+the few non-cfg(test) #[test] fns transcribed as
+assertion-semantics tables):
+- codex_core_tool_private_fn_semantics.ml (64):
+  core/tools non-handler (approvals, context, events,
+  executed_tool_calls, request_metadata, network_approval,
+  orchestrator, registry, router, sandboxing, spec_plan,
+  tool_dispatch_trace, code_mode).
+- codex_core_tool_handler_private_fn_semantics.ml (97):
+  core/tools/handlers incl. multi_agents_spec schemas and
+  the spawn description templates verbatim.
+- codex_unified_exec_tool_private_fn_semantics.ml (59):
+  core/tools/runtimes 12 + core/unified_exec 22 + tools 25.
+- codex_mcp_private_fn_semantics.ml (60): codex-mcp.
+- codex_rmcp_transport_private_fn_semantics.ml (72) +
+  codex_rmcp_client_private_fn_semantics.ml (57):
+  rmcp-client auth/transport/oauth-store and
+  client/launcher/oauth-aux.
+- codex_patch_file_private_fn_semantics.ml (39):
+  apply-patch 11 + file-system 1 + file-search 5 +
+  file-watcher 4 + exec-server-protocol 18.
+- codex_code_mode_private_fn_semantics.ml (87):
+  code-mode 24 + code-mode-host 18 + code-mode-protocol 7
+  + code-mode-runtime 38.
+- codex_shell_git_goal_private_fn_semantics.ml (92):
+  shell-command 30 + execpolicy 8 + git-utils 22 +
+  ext/goal 32.
+Remaining after this round by this census: private fn 0
+of 2,287.  ococ overlap: registered only, no replacement.
+Selftest +8 checks (1,466/1,466).
+
 Completeness deepening round 11 (2026-12-24, tools line):
 registry-only shallow surface, next layer.  Word-boundary
 census (CamelCase or acronym-aware snake_case token;
