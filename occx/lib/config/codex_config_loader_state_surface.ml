@@ -179,7 +179,7 @@ type tui_config_view = {
   pet : string option;
   pet_anchor : string option;
   status_line_use_colors : bool;
-  terminal_resize_reflow : bool option;
+  terminal_resize_reflow_max_rows : int64 option;
   model_availability_nux : (string * int64) list;
 }
 
@@ -262,9 +262,9 @@ let decode_tui_config raw =
         (match get "status_line_use_colors" tui with
         | Some (T.Boolean b) -> b
         | _ -> true);
-      terminal_resize_reflow =
-        (match get "terminal_resize_reflow" tui with
-        | Some (T.Boolean b) -> Some b
+      terminal_resize_reflow_max_rows =
+        (match get "terminal_resize_reflow_max_rows" tui with
+        | Some (T.Integer rows) -> Some rows
         | _ -> None);
       model_availability_nux =
         List.filter_map

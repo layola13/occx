@@ -5200,3 +5200,114 @@ tracks (decision semantics pinned through injected surfaces);
 root consumption of some surfaces stays cli/root; not every
 registered pin is maximally deep — the weakest-ratio tail
 remains for later rounds.
+
+## Completeness deepening round 7 (2026-12-24)
+
+Registry recheck name-by-name against upstream 52baeae (scripted):
+640/640 upstream test fns registered exactly once (upstream 147,
+requirements 160, loader 92, misc 135, cloud 59, model-provider
+47); remaining unregistered 0, blocked 0, duplicates 0.  (The
+scripted cross-check's apparent missing `layer` is a nested helper
+fn, `removed_settings_have_migration_hints` is test_case-only, and
+the five other extras are generic check strings in
+codex_config_test.ml.)
+
+66 shallow pins deepened to upstream assertion semantics
+(weakest upstream-assertion/pin ratio first): requirements 16
+(empty layers, allow_managed_hooks_only=false, parse error naming
+the layer with the typed error, app-tool result-source merge
+matrix incl. unknown formats and incomplete-rule rejection,
+login-requirements filtering, windows sandbox allow_mxc matrix,
+deny-read-only exact table shape, regex full-match, marketplace
+unknown-field through compose, single-layer enterprise source,
+approval/reviewer defaults, plugin MCP regex error text, managed
+permission profiles, head any_of exec evaluation, managed browser
+import denial surviving user + session config); misc 19
+(request-header Debug redaction in parent requirements, tui
+status-line / terminal-resize-reflow max rows / model-availability
+NUX / pet / theme / resume_cwd exact values and defaults, F1-F24
+keybindings, constrained allow-any set/get, hook handler JSON
+serialization omissions, malformed bundled skills, Windows
+drive/root-relative deny-read parsing, failed nested composition
+restoring outer/native contexts, guardian legacy scope vs catalog
+with reviewer restriction, workload-grant atomic composition
+matrix, in-app-browser import precedence matrix, legacy
+whole-table merge for in-app-browser and application with
+sources, remote thread-config load through the injected gRPC
+call with request/response round-trip); upstream 20 (selected
+user config layer names/order, managed layer on top, MCP stdio /
+args / required / streamable-http full defaults, default tool
+approval serialization round-trip, strict-config span, legacy
+memories/agents merge + decode, desktop opaque round-trip,
+Windows system config suffix, ignore-user empty layer identity,
+hooks allow_managed_hooks_only not enabling requirements,
+packaged-defaults layer order, scoped-rules rollback, memories
+version defaults, ignore-rules flag, auto-review policy);
+cloud 6 (missing/malformed cache shapes, empty bundle cached,
+retry sleep, invalid cached bundle refetch, invalid remote bundle
+redaction, agent-identity business eligibility); loader 4
+(active user layer, shared future clone, unforced preferences
+both keys, displaced credential-provider origins both scopes);
+model-provider 1 (bedrock runtime vs bedrock).
+
+Production fixes from the deepened pins:
+- compose_requirements now deserializes each layer as
+  ConfigRequirementsToml before composition (model_providers
+  removed, fragments may be incomplete): unknown top-level fields
+  and ill-typed allowed_approval_policies fail naming the layer
+  even when overridden; marketplace allowed-source rules are
+  deny-unknown-fields name-keyed tables (typed validator accepts
+  the map form, not only arrays).
+- Whole-table domain fields (application, in_app_browser) are
+  sourced from the highest non-empty table layer, not a composite
+  of every contributing table layer; an empty table is
+  unconfigured and does not displace a lower denial.
+- MCP server serialization carries the full McpServerConfig
+  surface: auth (non-default), environment_id, startup_readiness,
+  tool_input_schema_max_bytes, omit_tools_from,
+  default_tools_approval_mode, scopes, oauth_resource, and
+  per-tool approval_mode/output_token_limit (was dropping
+  default approval mode and tools entirely).
+- Hook handler JSON serialization (protocol/hooks.rs):
+  commandWindows/timeout/statusMessage as null, async always,
+  includeWorkspaceRoots skipped when false, onFailure /
+  additionalContextLimit skipped when unset.
+- Windows deny-read supplied-fact parsing: drive-relative
+  C:private resolves against the same-drive base cwd,
+  root-relative \private keeps the base drive, glob segments join
+  with '/' while literal segments keep '\' (D:\/*.key).
+- Origins: credential-provider leaves (incl. profiles.<name>
+  scopes) and tui.status_line_provider are retained only when
+  still present in the effective config, so a provider displaced
+  by a same-env higher provider leaves no origins.
+- Tui view: terminal_resize_reflow_max_rows (u64 option) replaces
+  the invented terminal_resize_reflow bool.
+- RequestHeaderToml Debug is exact
+  (`RequestHeaderToml { name: "...", value: "[REDACTED]" }`) and
+  the parent requirements Debug inherits the redaction; exec
+  policy evaluation over decoded prefix rules (longest match,
+  forbidden beats prompt).
+
+ococ overlap registration (registration only, no linking; unix/str
+only): ococ lib/config*.ml is opencode JSON config loading
+(config_load/config_discovery/config_model), not codex TOML
+requirements/layering; lib/mcp*.ml is the opencode MCP client
+schema, lib/permission.ml the opencode permission rule engine,
+lib/provider_bedrock.ml / provider_gateway.ml opencode provider
+wire shapes, lib/skill_discovery.ml, lib/tui_keybind.ml /
+tui_theme*.ml, lib/tool_hooks.ml, lib/plugin*.ml and
+lib/jsonc_edit.ml overlap in topic only -- none carries codex
+requirements composition, workload grants, guardian policy,
+managed preferences, cloud bundle cache, or thread-config proto
+semantics, so no verified-code reuse was available this round
+beyond the unicode_norm table style already registered.
+
+Build + tests green (dune -j 2, separate build dir + TMPDIR in
+workspace): config_test 241, upstream 147 (146 consistent / 1
+drift / 0 blocked), requirements 160/160, loader 92/92, misc
+135/135, cloud 59/59, model-provider 47/47.  Remaining: 0
+unregistered, 0 blocked.  Long tail, honestly: the weakest-ratio
+tail is now dominated by async transport tests (policy fetch
+credential replacement, production loader refresh timing) whose
+decision semantics are pinned through injected surfaces; root
+consumption of some surfaces stays cli/root.

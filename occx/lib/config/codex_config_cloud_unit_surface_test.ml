@@ -212,7 +212,6 @@ let () =
      && C.cache_load cache ~chatgpt_user_id:(Some "user-12345")
           ~account_id:None ~now:(C.rfc3339_of_unix_time now0)
         = Error C.Cache_auth_identity_incomplete);
-  
   check "load_reports_missing_and_malformed_cache_files"
     (let home = temp_home () in
      let cache = C.cache_new home in
@@ -226,6 +225,10 @@ let () =
          | Error (C.Cache_parse_failed _) -> true
          | _ -> false)
      && (write_file cache.C.cache_path "[]";
+         match load cache with
+         | Error (C.Cache_parse_failed _) -> true
+         | _ -> false)
+     && (write_file cache.C.cache_path "{\"signed_payload\": {}}";
          match load cache with
          | Error (C.Cache_parse_failed _) -> true
          | _ -> false));
@@ -857,12 +860,22 @@ let () =
     (let home = temp_home () in
      C.managed_config_eligible ~uses_codex_backend:true
        ~plan:(Some "business")
+     && not
+          (C.managed_config_eligible ~uses_codex_backend:false
+             ~plan:(Some "business"))
+     && not
+          (C.managed_config_eligible ~uses_codex_backend:true
+             ~plan:(Some "free"))
      &&
      let service, requests, _, _, _ =
        eligible_service home [ Ok test_bundle ]
      in
      C.service_load_startup service = Ok (Some test_bundle)
-     && !requests = 1 && cache_file_exists home);
+     && !requests = 1 && cache_file_exists home
+     &&
+     match load (C.cache_new home) with
+     | Ok payload -> payload.bundle = test_bundle
+     | Error _ -> false);
   check "policy_url_follows_the_account_unless_configured"
     (C.policy_base_url None ~fedramp:false
      = "https://chatgpt.com/backend-api/"
@@ -905,11 +918,12 @@ let () =
      in
      let service, requests, _, _, _ = eligible_service home [ Ok invalid ] in
      (match C.service_load_startup service with
-     | Error e ->
-         e.C.code = C.Invalid_bundle
-         && contains e.C.message "invalid cloud config bundle"
-         && not (contains e.C.message "secret")
-     | Ok _ -> false)
+      | Error e ->
+          e.C.code = C.Invalid_bundle
+          && contains e.C.message "invalid cloud config bundle"
+          && not (contains e.C.message "secret")
+          && not (contains e.C.message "secret-token")
+      | Ok _ -> false)
      && !requests = 1 && not (cache_file_exists home));
   check "invalid_requirements_do_not_replace_cached_bundle"
     (let home = temp_home () in
@@ -951,7 +965,14 @@ let () =
        ]);
   check "get_bundle_ignores_invalid_cache_and_refetches"
     (let home = temp_home () in
-     write_file (home ^ "/" ^ C.cloud_config_bundle_cache_filename) "{";
+     let invalid =
+       {
+         test_bundle with
+         config_enterprise_managed =
+           [ cfg_fragment "cfg_1" "Base" "model = [" ];
+       }
+     in
+     seed_cache home invalid;
      let service, requests, _, _, _ =
        eligible_service home [ Ok test_bundle ]
      in
@@ -967,7 +988,11 @@ let () =
        eligible_service home [ Ok C.empty_bundle ]
      in
      C.service_load_startup service = Ok None && !requests = 1
-     && cache_file_exists home);
+     && cache_file_exists home
+     &&
+     match load (C.cache_new home) with
+     | Ok payload -> payload.bundle = C.empty_bundle
+     | Error _ -> false);
   check "get_bundle_uses_cache_when_valid"
     (let home = temp_home () in
      seed_cache home test_bundle;
@@ -1056,8 +1081,9 @@ let () =
        eligible_service home [ retryable (Some 500); Ok test_bundle ]
      in
      C.service_load_startup service = Ok (Some test_bundle)
-     && !requests = 2 && List.length !sleeps = 1);
-
+     && !requests = 2 && List.length !sleeps = 1
+     && List.for_all (fun ms -> ms > 0) !sleeps
+     && cache_file_exists home);
   check "get_bundle_recovers_after_unauthorized_reload"
     (let home = temp_home () in
      let service, requests, recovers, _, _ =

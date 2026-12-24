@@ -2889,6 +2889,72 @@ let validate_and_normalize_application_layer value =
              `in_app_browser.allow_external_browser_settings_import`, \
              expected a boolean")
 
+
+(* parse_layer_requirements (layer.rs): each layer is deserialized
+   as ConfigRequirementsToml before composition, with
+   model_providers removed (fragments may be incomplete until
+   merged).  Unknown top-level fields and ill-typed allowed_*
+   lists therefore fail naming the layer, even when a higher layer
+   would override them.  Marketplace source rules are
+   deny-unknown-fields tables keyed by name. *)
+let requirements_layer_typed_error value =
+  let without_providers = table_remove_key "model_providers" value in
+  match decode_requirements ~source:Unknown without_providers with
+  | Error message -> Some message
+  | Ok _ -> (
+      match T.get "marketplaces" value with
+      | None -> None
+      | Some (T.Table fields) -> (
+          match
+            List.find_opt
+              (fun (k, _) ->
+                not
+                  (List.mem k
+                     [ "restrict_to_allowed_sources"; "allowed_sources" ]))
+              fields
+          with
+          | Some (k, _) -> Some (Printf.sprintf "unknown field `%s`" k)
+          | None -> (
+              let entries =
+                match T.get "allowed_sources" (T.Table fields) with
+                | Some (T.Table sources) -> List.map snd sources
+                | Some (T.Array sources) -> sources
+                | _ -> []
+              in
+              List.find_map
+                (function
+                  | T.Table rule -> (
+                      match
+                        List.find_opt
+                          (fun (k, _) ->
+                            not
+                              (List.mem k
+                                 [ "source"; "url"; "ref"; "host_pattern";
+                                   "path" ]))
+                          rule
+                      with
+                      | Some (k, _) ->
+                          Some (Printf.sprintf "unknown field `%s`" k)
+                      | None -> (
+                          match T.get "source" (T.Table rule) with
+                          | Some (T.String kind)
+                            when not
+                                   (List.mem kind
+                                      [ "git"; "host_pattern"; "local" ]) ->
+                              Some
+                                (Printf.sprintf
+                                   "unknown variant `%s`, expected one of \
+                                    `git`, `host_pattern`, `local`"
+                                   kind)
+                          | Some (T.String _) | None -> None
+                          | Some _ ->
+                              Some
+                                "invalid type for \
+                                 `marketplaces.allowed_sources.source`"))
+                  | _ -> Some "invalid type for `marketplaces.allowed_sources`")
+                entries))
+      | Some _ -> Some "invalid type for `marketplaces`")
+
 let prepare_requirements_layer ?hostname layer value =
   let source = layer.source in
   let parse_error message = Error (Parse_error { layer_source = source; message }) in
@@ -2953,6 +3019,9 @@ let prepare_requirements_layer ?hostname layer value =
         | Ok _ -> assert false)
     | None -> assert false
   else
+    match requirements_layer_typed_error value with
+    | Some message -> parse_error message
+    | None ->
     let value =
       if is_enterprise_source source then
         List.fold_left
@@ -4117,6 +4186,25 @@ let compose_requirements ?(bootstrap = false) ?resolution ~hostname layers =
                                     | [] -> default_source
                                     | (winning_source, winning_value) :: _ ->
                                         if
+                                          List.mem field
+                                            [ "application"; "in_app_browser" ]
+                                        then
+                                          (* domain-merged whole tables:
+                                             the highest non-empty table
+                                             layer owns the field; an
+                                             empty table is unconfigured *)
+                                          match
+                                            List.find_opt
+                                              (fun (_, value) ->
+                                                match value with
+                                                | T.Table entries ->
+                                                    entries <> []
+                                                | _ -> true)
+                                              (List.rev matching)
+                                          with
+                                          | Some (source, _) -> source
+                                          | None -> winning_source
+                                        else if
                                           field = "config_server"
                                           || (match winning_value with
                                              | T.Table _ -> false

@@ -103,8 +103,75 @@ let strip_dot_prefix pattern =
    Absolute spellings (POSIX /, Windows drive, UNC) pass through
    normalized only in separator spelling for globs; relative and
    ~/ spellings resolve against the layer's own base/home. *)
+(* Windows supplied-fact grammar (path_context_tests): drive-relative
+   C:private resolves against the base cwd on the same drive,
+   root-relative \private keeps the base drive, and glob segments
+   are joined with '/' while literal segments keep '\\'.  A drive
+   root before a glob keeps both separators (D:\\/*.key). *)
+let windows_segments text =
+  List.filter
+    (fun part -> part <> "" && part <> ".")
+    (String.split_on_char '/'
+       (String.map (fun c -> if c = '\\' then '/' else c) text))
+
+let windows_join_segments drive segments =
+  let rec go acc = function
+    | [] -> acc
+    | segment :: rest ->
+        let separator =
+          if contains_glob segment then
+            if acc = drive ^ ":" then "\\/" else "/"
+          else "\\"
+        in
+        go (acc ^ separator ^ segment) rest
+  in
+  match segments with
+  | [] -> drive ^ ":\\"
+  | _ -> go (drive ^ ":") segments
+
+let resolve_windows_pattern context pattern =
+  let base_drive =
+    match context.base_dir with
+    | Some base when is_windows_drive_root base -> Some (String.sub base 0 1)
+    | _ -> None
+  in
+  if is_windows_drive_root pattern then
+    let drive = String.sub pattern 0 1 in
+    let rest = String.sub pattern 2 (String.length pattern - 2) in
+    if rest = "" then Ok (pattern_of_text (drive ^ ":\\"))
+    else if rest.[0] = '\\' || rest.[0] = '/' then
+      Ok (pattern_of_text (windows_join_segments drive (windows_segments rest)))
+    else
+      match (base_drive, context.base_dir) with
+      | Some base_drive, Some base
+        when String.lowercase_ascii base_drive = String.lowercase_ascii drive ->
+          Ok
+            (pattern_of_text
+               (windows_join_segments drive
+                  (windows_segments (String.sub base 2 (String.length base - 2))
+                  @ windows_segments rest)))
+      | _ ->
+          Error
+            "missing base directory for drive-relative deny_read pattern"
+  else if
+    String.length pattern > 1 && pattern.[0] = '\\' && pattern.[1] <> '\\'
+  then
+    match base_drive with
+    | Some drive ->
+        Ok
+          (pattern_of_text
+             (windows_join_segments drive (windows_segments pattern)))
+    | None -> Error "missing base directory for deny_read pattern"
+  else Error "not a windows-rooted deny_read pattern"
+
 let resolve_pattern context pattern =
   if pattern = "" then Error "empty deny_read pattern"
+  else if
+    context.convention = Windows
+    && (is_windows_drive_root pattern
+       || (String.length pattern > 1 && pattern.[0] = '\\'
+          && pattern.[1] <> '\\'))
+  then resolve_windows_pattern context pattern
   else if starts_with "~/" pattern || starts_with "~\\" pattern then
     match context.home_dir with
     | None -> Error "missing home directory for deny_read pattern"

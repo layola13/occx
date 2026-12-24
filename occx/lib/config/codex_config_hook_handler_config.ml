@@ -333,3 +333,91 @@ let managed_hooks_is_empty (m : managed_hooks_requirements) =
 
 let managed_dir_for_platform ~windows (m : managed_hooks_requirements) =
   if windows then m.windows_managed_dir else m.managed_dir
+
+
+(* HookHandlerConfig Serialize (protocol/hooks.rs): commandWindows,
+   timeout and statusMessage serialize as null when unset, async is
+   always present, includeWorkspaceRoots is skipped when false, and
+   onFailure / additionalContextLimit are skipped when unset. *)
+let handler_to_json = function
+  | Command
+      {
+        command;
+        command_windows;
+        timeout_sec;
+        async_;
+        status_message;
+        on_failure;
+        include_workspace_roots;
+        additional_context_limit;
+      } ->
+      Json_object
+        ([
+           ("type", Json_string "command");
+           ("command", Json_string command);
+           ( "commandWindows",
+             match command_windows with
+             | Some value -> Json_string value
+             | None -> Json_null );
+           ( "timeout",
+             match timeout_sec with
+             | Some value -> Json_uint value
+             | None -> Json_null );
+           ("async", Json_bool async_);
+           ( "statusMessage",
+             match status_message with
+             | Some value -> Json_string value
+             | None -> Json_null );
+         ]
+        @ (match on_failure with
+           | Some policy ->
+               [ ("onFailure", Json_string (failure_policy_to_string policy)) ]
+           | None -> [])
+        @ (if include_workspace_roots then
+             [ ("includeWorkspaceRoots", Json_bool true) ]
+           else [])
+        @
+        match additional_context_limit with
+        | Some limit ->
+            [ ("additionalContextLimit", Json_int (Int64.of_int limit)) ]
+        | None -> [])
+  | Mcp_tool
+      {
+        server;
+        tool;
+        input;
+        timeout_sec;
+        status_message;
+        on_failure;
+        include_workspace_roots;
+        additional_context_limit;
+      } ->
+      Json_object
+        ([
+           ("type", Json_string "mcp_tool");
+           ("server", Json_string server);
+           ("tool", Json_string tool);
+           ("input", Json_object input);
+           ( "timeout",
+             match timeout_sec with
+             | Some value -> Json_uint value
+             | None -> Json_null );
+           ( "statusMessage",
+             match status_message with
+             | Some value -> Json_string value
+             | None -> Json_null );
+         ]
+        @ (match on_failure with
+           | Some policy ->
+               [ ("onFailure", Json_string (failure_policy_to_string policy)) ]
+           | None -> [])
+        @ (if include_workspace_roots then
+             [ ("includeWorkspaceRoots", Json_bool true) ]
+           else [])
+        @
+        match additional_context_limit with
+        | Some limit ->
+            [ ("additionalContextLimit", Json_int (Int64.of_int limit)) ]
+        | None -> [])
+  | Prompt -> Json_object [ ("type", Json_string "prompt") ]
+  | Agent -> Json_object [ ("type", Json_string "agent") ]

@@ -537,7 +537,10 @@ let () =
      | Some runtime, Some bedrock ->
          P.is_amazon_bedrock runtime
          && P.is_amazon_bedrock_runtime runtime
+         && P.is_amazon_bedrock bedrock
          && not (P.is_amazon_bedrock_runtime bedrock)
+         && P.amazon_bedrock_runtime_provider_id
+            <> P.amazon_bedrock_provider_id
      | _ -> false);
   check "test_merge_configured_model_providers_adds_custom_provider"
     (let custom =

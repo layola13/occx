@@ -3314,6 +3314,40 @@ let mcp_server_to_toml_value server =
     (Option.map
        (fun xs -> T.Array (List.map (fun s -> T.String s) xs))
        server.disabled_tools);
+  (* McpServerConfig Serialize field order after transport:
+     auth/environment_id/enabled/required/startup_readiness/
+     supports_parallel_tool_calls/tool_input_schema_max_bytes/
+     omit_tools_from, timeouts, default_tools_approval_mode,
+     enabled/disabled tools, scopes, oauth, oauth_resource, tools.
+     Defaults skip except environment_id and enabled. *)
+  (match server.auth with
+  | Auth_oauth -> ()
+  | Auth_chatgpt -> add "auth" (T.String "chatgpt")
+  | Auth_ema -> add "auth" (T.String "ema_auth"));
+  add "environment_id" (T.String server.environment_id);
+  (match server.startup_readiness with
+  | Connection -> ()
+  | Catalog -> add "startup_readiness" (T.String "catalog"));
+  add_opt "tool_input_schema_max_bytes"
+    (Option.map (fun n -> T.Integer (Int64.of_int n))
+       server.tool_input_schema_max_bytes);
+  add_opt "omit_tools_from"
+    (Option.map
+       (fun xs -> T.Array (List.map (fun x -> T.String x) xs))
+       server.omit_tools_from);
+  let approval_string = function
+    | Ty.Approval_auto -> "auto"
+    | Ty.Approval_prompt -> "prompt"
+    | Ty.Approval_writes -> "writes"
+    | Ty.Approval_approve -> "approve"
+  in
+  add_opt "default_tools_approval_mode"
+    (Option.map (fun mode -> T.String (approval_string mode))
+       server.default_tools_approval_mode);
+  add_opt "scopes"
+    (Option.map
+       (fun xs -> T.Array (List.map (fun x -> T.String x) xs))
+       server.scopes);
   add_opt "oauth"
     (Option.map
        (fun (oauth : mcp_server_oauth_config) ->
@@ -3332,7 +3366,26 @@ let mcp_server_to_toml_value server =
          | None -> ());
          T.Table (List.rev !entries))
        server.oauth);
-  (* upstream_url deliberately never serializes. *)
+  add_opt "oauth_resource"
+    (Option.map (fun s -> T.String s) server.oauth_resource);
+  if server.tools <> [] then
+    add "tools"
+      (T.Table
+         (List.map
+            (fun (name, tool) ->
+              ( name,
+                T.Table
+                  ((match tool.approval_mode with
+                    | Some mode ->
+                        [ ("approval_mode", T.String (approval_string mode)) ]
+                    | None -> [])
+                  @
+                  match tool.output_token_limit with
+                  | Some limit ->
+                      [ ("output_token_limit", T.Integer (Int64.of_int limit)) ]
+                  | None -> []) ))
+            server.tools));
+  (* disabled_reason and upstream_url deliberately never serialize. *)
   T.Table (List.rev !fields)
 
 let mcp_server_debug server =

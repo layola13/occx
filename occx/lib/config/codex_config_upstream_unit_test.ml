@@ -184,7 +184,10 @@ let () =
   check "config_toml_deserializes_auto_review_policy"
     (raw_get [ "auto_review"; "policy" ]
        "[auto_review]\npolicy = \"Use the user-configured guardian policy.\"\n"
-     = Some (T.String "Use the user-configured guardian policy."));
+     = Some (T.String "Use the user-configured guardian policy.")
+    && decode_ok
+         "[auto_review]\npolicy = \"Use the user-configured guardian policy.\"\n"
+    && raw_get [ "auto_review"; "policy" ] "" = None);
   check "desktop_toml_round_trips_opaque_nested_values"
     (let src =
        "[desktop]\nappearanceTheme = \"dark\"\nselected-avatar-id = \"codex\"\n\
@@ -195,7 +198,20 @@ let () =
      decode_ok src
      && raw_get [ "desktop"; "appearanceTheme" ] src
         = Some (T.String "dark")
-     && toml_eq (parse (T.to_string (parse src))) (parse src));
+     && raw_get [ "desktop"; "selected-avatar-id" ] src
+        = Some (T.String "codex")
+     && raw_get [ "desktop"; "recentViews" ] src
+        = Some (T.Array [ T.String "threads"; T.String "settings" ])
+     && raw_get [ "desktop"; "workspace"; "collapsed" ] src
+        = Some (T.Boolean true)
+     && raw_get [ "desktop"; "workspace"; "width" ] src
+        = Some (T.Integer 320L)
+     && raw_get [ "desktop"; "workspace"; "pane"; "selected" ] src
+        = Some (T.String "console")
+     && raw_get [ "desktop"; "workspace"; "pane"; "expanded" ] src
+        = Some (T.Boolean false)
+     && toml_eq (parse (T.to_string (parse src))) (parse src)
+     && decode_ok (T.to_string (parse src)));
   check "otel_headers_helper_interval_must_be_positive"
     (not
        (decode_ok
@@ -212,11 +228,15 @@ let () =
   check "merge_toml_values_normalizes_legacy_key_from_base_layer"
     (merge_eq "[memories]\nno_memories_if_mcp_or_web_search = false\n"
        "[memories]\ndisable_on_external_context = true\n"
-       "[memories]\ndisable_on_external_context = true\n");
+       "[memories]\ndisable_on_external_context = true\n"
+    && decode_ok "[memories]\ndisable_on_external_context = true\n"
+    && raw_get ["memories"; "disable_on_external_context"] "[memories]\ndisable_on_external_context = true\n" = Some (T.Boolean true));
   check "merge_toml_values_normalizes_legacy_key_from_overlay_layer"
     (merge_eq "[memories]\ndisable_on_external_context = false\n"
        "[memories]\nno_memories_if_mcp_or_web_search = true\n"
-       "[memories]\ndisable_on_external_context = true\n");
+       "[memories]\ndisable_on_external_context = true\n"
+    && decode_ok "[memories]\ndisable_on_external_context = true\n"
+    && raw_get ["memories"; "disable_on_external_context"] "[memories]\ndisable_on_external_context = true\n" = Some (T.Boolean true));
   check "merge_toml_values_prefers_canonical_key_when_one_layer_has_both_names"
     (merge_eq ""
        "[memories]\ndisable_on_external_context = true\n\
@@ -225,7 +245,9 @@ let () =
   check "merge_toml_values_normalizes_legacy_agents_key_across_layers"
     (merge_eq "[agents]\nmax_threads = 4\n"
        "[agents]\nmax_concurrent_threads_per_session = 7\n"
-       "[agents]\nmax_concurrent_threads_per_session = 7\n");
+       "[agents]\nmax_concurrent_threads_per_session = 7\n"
+    && decode_ok "[agents]\nmax_concurrent_threads_per_session = 7\n"
+    && raw_get ["agents"; "max_concurrent_threads_per_session"] "[agents]\nmax_concurrent_threads_per_session = 7\n" = Some (T.Integer 7L));
   check "merge_toml_values_normalizes_legacy_agents_key_from_overlay"
     (merge_eq "[agents]\nmax_concurrent_threads_per_session = 4\n"
        "[agents]\nmax_threads = 7\n"
@@ -796,10 +818,14 @@ let () =
          .Ext.min_rate_limit_remaining_percent
        = 0L);
   check "memories_version_selects_pipeline_without_changing_other_defaults"
-    ((Ext.memories_config_of_toml (parse "")).Ext.version = "v1"
-    && (Ext.memories_config_of_toml (parse "version = \"v2\"\n")).Ext.version
-       = "v2"
-    && not (decode_ok "[memories]\nversion = \"v3\"\n"));
+    (let defaults = Ext.memories_config_of_toml (parse "") in
+     defaults.Ext.version = "v1"
+     && { (Ext.memories_config_of_toml (parse "version = \"v2\"\n")) with
+          Ext.version = "v1" }
+        = defaults
+     && (Ext.memories_config_of_toml (parse "version = \"v2\"\n")).Ext.version
+        = "v2"
+     && not (decode_ok "[memories]\nversion = \"v3\"\n"));
   check "rendering_preferences_default_individually_and_ignore_animation_switch"
     (List.for_all
        (fun key ->
@@ -972,7 +998,10 @@ let () =
        String.sub signing (String.length prefix)
          (String.length signing - String.length prefix)
      in
-     not (decode_ok (mitm_config unversioned)));
+     not (decode_ok (mitm_config unversioned))
+     && decode_ok (mitm_config signing)
+     && contains unversioned "[hooks."
+     && contains signing "version = 2");
   check "profile_and_managed_requirements_reject_misspelled_mitm_matchers"
     (decode_ok (mitm_config signing)
     && List.for_all
@@ -1190,12 +1219,19 @@ let () =
          && cfg.Mcp.enabled && not cfg.Mcp.required
          && cfg.Mcp.omit_tools_from = None
          && cfg.Mcp.enabled_tools = None && cfg.Mcp.disabled_tools = None
+         && cfg.Mcp.default_tools_approval_mode = None
+         && cfg.Mcp.tools = []
+         && cfg.Mcp.startup_timeout_sec = None
+         && cfg.Mcp.tool_timeout_sec = None
+         && cfg.Mcp.scopes = None && cfg.Mcp.oauth = None
+         && not cfg.Mcp.supports_parallel_tool_calls
      | Error _ -> false);
   check "deserialize_stdio_command_server_config_with_args"
     (match mcp_result "command = \"echo\"\nargs = [\"hello\", \"world\"]\n" with
      | Ok cfg ->
          stdio_of cfg = Some ("echo", [ "hello"; "world" ], None, [], None)
-         && cfg.Mcp.enabled
+         && cfg.Mcp.enabled && not cfg.Mcp.required
+         && cfg.Mcp.enabled_tools = None && cfg.Mcp.disabled_tools = None
      | Error _ -> false);
   check "deserialize_remote_stdio_server_accepts_foreign_absolute_cwd"
     (match
@@ -1266,14 +1302,18 @@ let () =
      | Error _ -> false);
   check "deserialize_required_server_config"
     (match mcp_result "command = \"echo\"\nrequired = true\n" with
-     | Ok cfg -> cfg.Mcp.required
+     | Ok cfg ->
+         cfg.Mcp.required && cfg.Mcp.enabled
+         && stdio_of cfg = Some ("echo", [], None, [], None)
      | Error _ -> false);
   check "deserialize_streamable_http_server_config"
     (match mcp_result "url = \"https://example.com/mcp\"\n" with
      | Ok cfg ->
          http_of cfg
          = Some ("https://example.com/mcp", None, None, None, None, None)
-         && cfg.Mcp.enabled
+         && cfg.Mcp.enabled && not cfg.Mcp.required
+         && cfg.Mcp.enabled_tools = None && cfg.Mcp.disabled_tools = None
+         && cfg.Mcp.tools = []
      | Error _ -> false);
   check "deserialize_streamable_http_server_config_with_env_var"
     (match
@@ -1476,6 +1516,20 @@ let () =
                   Mcp.approval_mode = Some Ty.Approval_prompt;
                   output_token_limit = Some 30000;
                 }
+         &&
+         let serialized = T.to_string (Mcp.mcp_server_to_toml_value cfg) in
+         contains serialized "default_tools_approval_mode"
+         && contains serialized "approve"
+         && contains serialized "output_token_limit"
+         && contains serialized "30000"
+         &&
+         (match Mcp.decode_mcp_server "s" (Mcp.mcp_server_to_toml_value cfg) with
+          | Ok round_tripped ->
+              round_tripped.Mcp.default_tools_approval_mode
+              = cfg.Mcp.default_tools_approval_mode
+              && round_tripped.Mcp.tools = cfg.Mcp.tools
+              && stdio_of round_tripped = stdio_of cfg
+          | Error _ -> false)
      | Error _ -> false);
   check "deserialize_rejects_nonpositive_mcp_tool_output_limits"
     (List.for_all
@@ -1772,7 +1826,32 @@ let () =
      effective_get result [ "foo" ] = Some (T.Integer 2L)
      && effective_get result [ "nested"; "value" ]
         = Some (T.String "managed_config")
-     && effective_get result [ "nested"; "extra" ] = Some (T.Boolean true));
+     && effective_get result [ "nested"; "extra" ] = Some (T.Boolean true)
+     &&
+     match result with
+     | Ok loaded ->
+         let names = List.map (fun layer -> layer.LS.name) loaded.L.layers in
+         let index_of predicate =
+           let rec go index = function
+             | [] -> None
+             | name :: rest ->
+                 if predicate name then Some index else go (index + 1) rest
+           in
+           go 0 names
+         in
+         let user_index =
+           index_of (function LS.User _ -> true | _ -> false)
+         in
+         let managed_index =
+           index_of
+             (function
+               | LS.Legacy_managed_config_toml_from_file _ -> true
+               | _ -> false)
+         in
+         (match (user_index, managed_index) with
+          | Some user, Some managed -> managed > user
+          | _ -> false)
+     | Error _ -> false);
   check "managed_goal_token_budget_overrides_user_config"
     (let home = make_tmp () in
      write_file (home ^ "/config.toml")
@@ -1826,14 +1905,20 @@ let () =
      &&
      match result with
      | Ok loaded ->
-         List.length
-           (List.filter
-              (fun layer ->
-                match layer.LS.name with LS.User _ -> true | _ -> false)
-              loaded.L.layers)
-         = 2
+         let user_layers =
+           List.filter
+             (fun layer ->
+               match layer.LS.name with LS.User _ -> true | _ -> false)
+             loaded.L.layers
+         in
+         List.length user_layers = 2
+         && List.map (fun layer -> layer.LS.name) user_layers
+            = [
+                LS.User { file = home ^ "/config.toml"; profile = None };
+                LS.User
+                  { file = home ^ "/work.config.toml"; profile = Some "work" };
+              ]
      | Error _ -> false);
-  
   check "top_level_allow_managed_hooks_only_in_user_config_does_not_enable_requirements_policy"
     (let home = make_tmp () in
      write_file (home ^ "/config.toml") "allow_managed_hooks_only = true\n";
@@ -1855,6 +1940,17 @@ let () =
      | Ok loaded ->
          loaded.L.requirements = None
          && T.get "hooks" loaded.L.effective <> None
+         && T.get_path [ "hooks"; "allow_managed_hooks_only" ] loaded.L.effective
+            = Some (T.Boolean true)
+         &&
+         (match
+            List.find_opt
+              (fun layer ->
+                match layer.LS.name with LS.User _ -> true | _ -> false)
+              loaded.L.layers
+          with
+          | Some layer -> T.get "hooks" layer.LS.config <> None
+          | None -> false)
      | Error _ -> false);
   check "packaged_status_line_provider_is_ignored_but_strictly_validated"
     (let home = make_tmp () in
@@ -1885,7 +1981,18 @@ let () =
      && effective_get result [ "review_model" ]
         = Some (T.String "system-review")
      && effective_get result [ "model_context_window" ]
-        = Some (T.Integer 120000L));
+        = Some (T.Integer 120000L)
+     &&
+     match result with
+     | Ok loaded ->
+         List.map (fun layer -> layer.LS.name) loaded.L.layers
+         = [
+             LS.Packaged_defaults { file = packaged };
+             LS.System { file = home ^ "/system.toml" };
+             LS.User { file = home ^ "/config.toml"; profile = None };
+             LS.Session_flags;
+           ]
+     | Error _ -> false);
   check "missing_packaged_defaults_file_returns_an_error"
     (let home = make_tmp () in
      let packaged = home ^ "/packaged-defaults.toml" in
@@ -1911,12 +2018,18 @@ let () =
      match load_in home ~ignore_user:true () with
      | Ok loaded ->
          T.get "model" loaded.L.effective = None
-         && List.exists
+         &&
+         (match
+            List.find_opt
               (fun layer ->
-                match layer.LS.name with
-                | LS.User _ -> layer.LS.config = T.Table []
-                | _ -> false)
+                match layer.LS.name with LS.User _ -> true | _ -> false)
               loaded.L.layers
+          with
+          | Some layer ->
+              layer.LS.config = T.Table []
+              && layer.LS.name
+                 = LS.User { file = home ^ "/config.toml"; profile = None }
+          | None -> false)
      | Error _ -> false);
   check "ignore_project_config_skips_project_discovery"
     (let home = make_tmp () in
@@ -1992,8 +2105,8 @@ let () =
          e.D.message
          = "unknown configuration field `mcp_servers.local.unknown_key`"
          && e.D.range.D.start = { D.line = 3; column = 1 }
+         && e.D.path = "/tmp/config.toml"
      | None -> false);
-  
   check "schema_error_points_to_feature_value"
     (let contents = "[features]\ncollaboration_modes = \"true\"" in
      let module Blocked =
@@ -2375,7 +2488,10 @@ let () =
        B.stack_with_exec_policy_rules_ignored (B.make_stack []) true
      in
      stack.B.ignore_user_and_project_exec_policy_rules
-     && not (B.make_stack []).B.ignore_user_and_project_exec_policy_rules);
+     && not (B.make_stack []).B.ignore_user_and_project_exec_policy_rules
+     && not
+          (B.stack_with_exec_policy_rules_ignored (B.make_stack []) false)
+            .B.ignore_user_and_project_exec_policy_rules);
   check "windows_codex_system_dir_uses_expected_suffix"
     (B.windows_codex_system_dir ~program_data_dir:"D:\\ProgramData" ()
      = "D:\\ProgramData\\OpenAI\\Codex"
@@ -2385,6 +2501,9 @@ let () =
   check "windows_system_config_toml_file_uses_expected_suffix"
     (B.windows_system_config_toml_file ~program_data_dir:"D:\\ProgramData" ()
      = "D:\\ProgramData\\OpenAI\\Codex\\config.toml"
+     && B.windows_path_ends_with
+          (B.windows_system_config_toml_file ~program_data_dir:"D:\\ProgramData" ())
+          "OpenAI\\Codex\\config.toml"
      && B.windows_path_ends_with (B.windows_system_config_toml_file ())
           "OpenAI\\Codex\\config.toml");
   check "default_windows_managed_config_is_ignored_with_warning"

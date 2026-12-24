@@ -200,17 +200,32 @@ let () =
      = Some (T.Boolean true)
     && not (empty "allow_managed_hooks_only = true\n"));
   check "allow_managed_hooks_only_false_is_still_configured"
-    (not (empty "allow_managed_hooks_only = false\n"));
+    (get [ "allow_managed_hooks_only" ] "allow_managed_hooks_only = false\n"
+     = Some (T.Boolean false)
+    && not (empty "allow_managed_hooks_only = false\n")
+    && empty ""
+    && composed_get [ "allow_managed_hooks_only" ]
+         [ layer "req" "allow_managed_hooks_only = false\n" ]
+       = Some (T.Boolean false));
   check "deserialize_managed_permission_profiles"
-    (valid
+    (let src =
        "default_permissions = 'managed-standard'\n\
         [allowed_permission_profiles]\nmanaged-standard = true\n\
         managed-build = true\n[permissions.managed-standard]\n\
         extends = ':workspace'\n[permissions.managed-build]\n\
         extends = 'managed-standard'\n"
-    && get [ "default_permissions" ]
-         "default_permissions = 'managed-standard'\n"
-       = Some (T.String "managed-standard"));
+     in
+     valid src && not (empty src)
+     && get [ "default_permissions" ] src
+        = Some (T.String "managed-standard")
+     && get [ "allowed_permission_profiles"; "managed-build" ] src
+        = Some (T.Boolean true)
+     && get [ "allowed_permission_profiles"; "managed-standard" ] src
+        = Some (T.Boolean true)
+     && get [ "permissions"; "managed-standard"; "extends" ] src
+        = Some (T.String ":workspace")
+     && get [ "permissions"; "managed-build"; "extends" ] src
+        = Some (T.String "managed-standard"));
   check "deserialize_allow_appshots"
     (get [ "allow_appshots" ] "allow_appshots = true\n"
      = Some (T.Boolean true)
@@ -392,34 +407,52 @@ let () =
         && Req.field_source req "permissions"
            = Req.Unknown
     | _ -> false);
-
   check "deserialize_allowed_approval_policies"
     (match view "allowed_approval_policies = ['on-request', 'never']\n" with
-    | Some v ->
-        v.Typed.approval_default = "on-request"
-        && v.Typed.approval_allowed = Some [ "on-request"; "never" ]
-        && Typed.approval_debug "untrusted" = "UnlessTrusted"
-    | None -> false);
-  
+     | Some v ->
+         v.Typed.approval_default = "on-request"
+         && v.Typed.approval_allowed = Some [ "on-request"; "never" ]
+         && Typed.approval_debug "untrusted" = "UnlessTrusted"
+         && Typed.approval_debug "on-request" = "OnRequest"
+         && Typed.approval_debug "never" = "Never"
+         && List.mem v.Typed.approval_default
+              (Option.value v.Typed.approval_allowed ~default:[])
+         && not
+              (List.mem "untrusted"
+                 (Option.value v.Typed.approval_allowed ~default:[]))
+     | None -> false);
   check "deserialize_allowed_approvals_reviewers"
     (match view "allowed_approvals_reviewers = ['auto_review', 'user']\n" with
-    | Some v ->
-        v.Typed.reviewer_default = "auto_review"
-        && v.Typed.reviewer_allowed = Some [ "auto_review"; "user" ]
-    | None -> false);
+     | Some v ->
+         v.Typed.reviewer_default = "auto_review"
+         && v.Typed.reviewer_allowed = Some [ "auto_review"; "user" ]
+         && List.for_all
+              (fun reviewer ->
+                List.mem reviewer
+                  (Option.value v.Typed.reviewer_allowed ~default:[]))
+              [ "auto_review"; "user" ]
+     | None -> false);
   check "deserialize_allowed_windows_sandbox_implementations"
-    (match
-       view "[windows]\nallowed_sandbox_implementations = ['elevated']\n"
-     with
-    | Some v ->
-        v.Typed.windows_default = Some "elevated"
-        && Typed.can_set_windows v (Some "elevated")
-        && not (Typed.can_set_windows v (Some "unelevated"))
-        && Typed.can_set_windows v (Some "mxc")
-        && not (Typed.can_set_windows v None)
-        && not (empty "[windows]\nrequire_mxc = true\n")
-    | None -> false);
-
+    (let matrix allow_mxc =
+       match
+         view
+           ("[windows]\nallowed_sandbox_implementations = ['elevated']\n"
+           ^ allow_mxc)
+       with
+       | Some v ->
+           List.map (Typed.can_set_windows v)
+             [ Some "elevated"; Some "unelevated"; Some "mxc"; None ]
+       | None -> []
+     in
+     not (empty "[windows]\nrequire_mxc = true\n")
+     && (match
+           view "[windows]\nallowed_sandbox_implementations = ['elevated']\n"
+         with
+         | Some v -> v.Typed.windows_default = Some "elevated"
+         | None -> false)
+     && matrix "" = [ true; false; true; false ]
+     && matrix "allow_mxc = true\n" = [ true; false; true; false ]
+     && matrix "allow_mxc = false\n" = [ true; false; false; false ]);
   check "empty_allowed_windows_sandbox_implementations_is_rejected"
     (view "[windows]\nallowed_sandbox_implementations = []\n" = None
     && (match
@@ -883,8 +916,10 @@ let () =
             "[plugins.'sample@test'.mcp_servers.broken_rule.identity]\n\
              url = { match = 'regex', expression = '[' }\n")
      with
-    | Error e -> contains e "sample@test/broken_rule"
-    | Ok () -> false);
+     | Error e ->
+         contains e "sample@test/broken_rule"
+         && contains e "invalid regex `[`"
+     | Ok () -> false);
   check "deserialize_exec_policy_requirements"
     (match
        Typed.decode_exec_policy ~source:Req.Unknown
@@ -1067,13 +1102,57 @@ let () =
      && not
           (valid "[apps.gmail.tools.search]\napproval_mode = 'maybe'\n"));
   check "app_tool_result_source_requirements_parse_and_merge"
-    (valid
-       "[apps.gmail.tools.search.analytics_result_source]\n\
-        format = 'detailed_message_search_v1'\ntype = 'message'\n"
-    && not
-         (valid
-            "[apps.gmail.tools.search.analytics_result_source]\n\
-             format = 'detailed_message_search_v1'\n"));
+    (let rule format source_type =
+       Printf.sprintf
+         "[apps.connector_123123.tools.'messages/search'.\
+          analytics_result_source]\nformat = '%s'\ntype = '%s'\n"
+         format source_type
+     in
+     let apps_of src =
+       Option.value (T.get "apps" (parse src)) ~default:(T.Table [])
+     in
+     let source = apps_of (rule "detailed_message_search_v1" "message_room") in
+     valid (rule "detailed_message_search_v1" "message_room")
+     && not (empty (rule "detailed_message_search_v1" "message_room"))
+     && List.for_all
+          (fun higher ->
+            let merged =
+              match higher with
+              | None -> Typed.merge_apps_descending source source
+              | Some (format, source_type) ->
+                  Typed.merge_apps_descending
+                    (apps_of (rule format source_type))
+                    source
+            in
+            let expected_format, expected_type =
+              match higher with
+              | None -> ("detailed_message_search_v1", "message_room")
+              | Some pair -> pair
+            in
+            T.get_path
+              [ "connector_123123"; "tools"; "messages/search";
+                "analytics_result_source"; "format" ]
+              merged
+            = Some (T.String expected_format)
+            && T.get_path
+                 [ "connector_123123"; "tools"; "messages/search";
+                   "analytics_result_source"; "type" ]
+                 merged
+               = Some (T.String expected_type))
+          [
+            None;
+            Some ("unsupported", "other_resource");
+            Some ("detailed_message_search_v1", "other_resource");
+          ]
+     && not
+          (valid
+             "[apps.connector_123123.tools.'messages/search'.\
+              analytics_result_source]\n\
+              format = 'detailed_message_search_v1'\n")
+     && not
+          (valid
+             "[apps.connector_123123.tools.'messages/search'.\
+              analytics_result_source]\ntype = 'message_room'\n"));
   let apps_merge base incoming =
     Typed.merge_apps_descending (parse base) (parse incoming)
   in
@@ -1320,7 +1399,10 @@ let () =
   check "regex_matcher_requires_a_full_value_match"
     (Typed.matcher_matches (Typed.Regex "mcp") "mcp"
     && not (Typed.matcher_matches (Typed.Regex "mcp") "mcp-proxy")
-    && not (Typed.matcher_matches (Typed.Regex "mcp") "prefix-mcp"));
+    && not (Typed.matcher_matches (Typed.Regex "mcp") "prefix-mcp")
+    && not (Typed.matcher_matches (Typed.Regex "mcp") "")
+    && Typed.matcher_matches (Typed.Regex "mcp.*") "mcp-proxy"
+    && Typed.matcher_matches (Typed.Regex ".*mcp") "prefix-mcp");
   check "regex_matcher_allows_a_later_alternative_to_match_the_full_value"
     (Typed.matcher_matches
        (Typed.Regex "https://api\\.example\\.com/.*\\|https://api\\.example\\.com/mcp")
@@ -1424,10 +1506,21 @@ let () =
          "[rules]\nprefix_rules = [{ pattern = [{ any_of = ['git', 'hg'] }, \
           { token = 'status' }], decision = 'prompt' }]\n"
      with
-    | Ok rules ->
-        List.map (fun r -> r.Typed.pattern) rules
-        = [ [ "git"; "status" ]; [ "hg"; "status" ] ]
-    | Error _ -> false);
+     | Ok rules ->
+         List.map (fun r -> r.Typed.pattern) rules
+         = [ [ "git"; "status" ]; [ "hg"; "status" ] ]
+         && List.for_all
+              (fun tokens ->
+                match Typed.exec_policy_check rules tokens with
+                | Some evaluation ->
+                    evaluation.Typed.matched_decision = "prompt"
+                    && evaluation.Typed.matched_prefix = tokens
+                    && evaluation.Typed.matched_justification = None
+                | None -> false)
+              [ [ "git"; "status" ]; [ "hg"; "status" ] ]
+         && Typed.exec_policy_check rules [ "git"; "push" ] = None
+         && Typed.exec_policy_check rules [ "svn"; "status" ] = None
+     | Error _ -> false);
   check "missing_decision_is_rejected"
     (Result.is_error
        (exec_rules
@@ -1912,13 +2005,35 @@ let () =
             = Some (T.Boolean false)
      | _ -> false);
   check "deny_read_only_layers_do_not_leave_empty_permissions_tables"
-    (composed_ok
-       [ layer "a" "[permissions.filesystem]\ndeny_read = ['/a']\n" ])
+    (match
+       compose
+         [ layer "req_high"
+             "[permissions.filesystem]\ndeny_read = ['/secret']\n" ]
+     with
+     | Ok (Some req) ->
+         T.get_path [ "permissions"; "filesystem"; "deny_read" ] req.Req.raw
+         = Some (T.Array [ T.String "/secret" ])
+         && T.get_path [ "permissions"; "filesystem" ] req.Req.raw
+            = Some
+                (T.Table
+                   [ ("deny_read", T.Array [ T.String "/secret" ]) ])
+         && T.get_path [ "permissions" ] req.Req.raw
+            = Some
+                (T.Table
+                   [
+                     ( "filesystem",
+                       T.Table
+                         [ ("deny_read", T.Array [ T.String "/secret" ]) ] );
+                   ])
+     | _ -> false)
 
 (* ---------- requirements_layers/stack_tests ---------- *)
 
 let () =
-  check "empty_layers_compose_to_none" (compose [] = Ok None);
+  check "empty_layers_compose_to_none"
+    (compose [] = Ok None
+    && compose [ layer "empty" "" ] = Ok None
+    && compose [ layer "a" ""; mdm_layer ""; system_layer "" ] = Ok None);
   check "higher_priority_workspace_announcements_replace_the_list_in_file_order"
     (composed_get
        [ "workspace_announcements" ]
@@ -2323,14 +2438,18 @@ let () =
                   key = "requirements_toml_base64";
                 }
      | _ -> false);
-
   check "single_regular_layer_keeps_enterprise_managed_source"
-    (match compose [ layer "only" "allow_local = false\n" ] with
-    | Ok (Some req) -> (
-        match req.Req.source with
-        | Req.Enterprise_managed { id; _ } -> id = "only"
-        | _ -> false)
-    | _ -> false);
+    (match compose [ layer "req_1" "allow_managed_hooks_only = true\n" ] with
+     | Ok (Some req) ->
+         req.Req.source
+         = Req.Enterprise_managed
+             { id = "req_1"; name = "Layer req_1" }
+         && Req.field_source req "allow_managed_hooks_only"
+            = Req.Enterprise_managed
+                { id = "req_1"; name = "Layer req_1" }
+         && T.get "allow_managed_hooks_only" req.Req.raw
+            = Some (T.Boolean true)
+     | _ -> false);
   check "regular_toml_merge_recurses_into_tables"
     (composed_get
        [ "browser_use"; "allow_history_access" ]
@@ -2471,8 +2590,15 @@ let () =
      = Some (T.Boolean false));
   check "parse_error_names_layer"
     (composed_err_contains
-       [ layer "bad" "allowed_approval_policies = [\n" ]
-       "Layer bad");
+       [ layer "req_bad" "allowed_approval_policies = [1]\n" ]
+       "Layer req_bad (req_bad)"
+    && composed_err_contains
+         [ layer "req_bad" "allowed_approval_policies = [1]\n" ]
+         "allowed_approval_policies"
+    && composed_err_contains
+         [ layer "good" "allow_local = false\n";
+           layer "req_bad" "allowed_approval_policies = [1]\n" ]
+         "Layer req_bad (req_bad)");
   check "marketplace_allowed_sources_use_default_toml_merge"
     (composed_ok
        [
@@ -2490,11 +2616,19 @@ let () =
        ]
      = Some (T.Boolean true));
   check "marketplace_allowed_source_rejects_unknown_fields"
-    (invalid_contains
-       "[marketplaces]\nallowed_sources = [{ reff = 'main' }]\n"
-       "unknown field `reff`");
-  
-
+    (let bad =
+       "[marketplaces]\nrestrict_to_allowed_sources = true\n\
+        [marketplaces.allowed_sources.invalid]\nsource = 'git'\n\
+        url = 'https://github.com/example/plugins.git'\nreff = 'main'\n"
+     in
+     invalid_contains bad "unknown field `reff`"
+     && composed_err_contains [ layer "req_bad" bad ] "Layer req_bad (req_bad)"
+     && composed_err_contains [ layer "req_bad" bad ]
+          "unknown field `reff`"
+     && valid
+          "[marketplaces]\nrestrict_to_allowed_sources = true\n\
+           [marketplaces.allowed_sources.ok]\nsource = 'git'\n\
+           url = 'https://github.com/example/plugins.git'\nref = 'main'\n");
   check "provider_auth_fragments_merge_without_losing_source_paths_or_explicit_values"
     (List.for_all
        (fun (cwd_override, expected_cwd) ->
@@ -2898,30 +3032,73 @@ let () =
         | None -> false)
     | Error _ -> false);
   check "managed_browser_import_denial_survives_user_and_session_config"
-    (match
-       load_with_requirements
-         "[in_app_browser]\nallow_external_browser_settings_import = false\n"
+    (let allow =
+       "[in_app_browser]\nallow_external_browser_settings_import = true\n"
+     in
+     let deny =
+       "[in_app_browser]\nallow_external_browser_settings_import = false\n"
+     in
+     let home = make_tmp () in
+     write_file (home ^ "/requirements.toml") allow;
+     write_file (home ^ "/config.toml") allow;
+     match
+       Loader.load
+         {
+           (Loader.default_options ~codex_home:home) with
+           Loader.system_config_path = home ^ "/system.toml";
+           system_requirements_path = home ^ "/requirements.toml";
+           legacy_managed_config_path = home ^ "/managed_config.toml";
+           session_overrides =
+             [
+               ( "in_app_browser.allow_external_browser_settings_import",
+                 T.Boolean true );
+             ];
+           extra_requirements_layers =
+             [
+               {
+                 Req.source =
+                   Req.Enterprise_managed
+                     { id = "workspace"; name = "Workspace policy" };
+                 contents = deny;
+                 base_dir = None;
+               };
+               {
+                 Req.source =
+                   Req.Enterprise_managed
+                     { id = "workspace"; name = "Workspace policy" };
+                 contents = "[in_app_browser]\n";
+                 base_dir = None;
+               };
+             ];
+         }
      with
-    | Ok loaded -> (
-        match loaded.Loader.requirements with
-        | Some req ->
-            T.get_path
-              [ "in_app_browser"; "allow_external_browser_settings_import" ]
-              req.Req.raw
-            = Some (T.Boolean false)
-        | None -> false)
-    | Error _ -> false);
+     | Ok loaded -> (
+         match loaded.Loader.requirements with
+         | Some req ->
+             T.get_path
+               [ "in_app_browser"; "allow_external_browser_settings_import" ]
+               req.Req.raw
+             = Some (T.Boolean false)
+             && Req.field_source req "in_app_browser"
+                = Req.Enterprise_managed
+                    { id = "workspace"; name = "Workspace policy" }
+         | None -> false)
+     | Error _ -> false);
   check "ignoring_login_requirements_preserves_local_auth_backend_requirements"
     (let filtered =
        Surface.ignore_login_requirements
          (parse
             "allowed_login_methods = ['chatgpt']\n\
-             allowed_chatgpt_workspaces = ['ws']\n\
-             cli_auth_credentials_store = 'file'\n")
+             allowed_chatgpt_workspaces = ['managed-workspace']\n\
+             cli_auth_credentials_store = 'keyring'\n\
+             chatgpt_base_url = 'https://managed.example/backend-api/'\n")
      in
      T.get "allowed_login_methods" filtered = None
+     && T.get "allowed_chatgpt_workspaces" filtered = None
      && T.get "cli_auth_credentials_store" filtered
-        = Some (T.String "file"));
+        = Some (T.String "keyring")
+     && T.get "chatgpt_base_url" filtered
+        = Some (T.String "https://managed.example/backend-api/"));
   check "guardian_refresh_validates_fallback_after_merging_retained_layers"
     (let pin = "/home/models.json" in
      let stack =

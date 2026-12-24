@@ -418,18 +418,24 @@ let effective_config stack =
       else Codex_config_merge.merge_toml_values acc entry.config)
     (T.Table []) stack.layers
 
-(* origins: dotted leaf path -> layer source that last set it *)
+(* origins: dotted leaf path -> layer source that last set it.
+   Credential-provider leaves under features.network_proxy.credentials
+   and profiles.<name>.features.network_proxy.credentials, and
+   tui.status_line_provider are retained only when still present in
+   the effective config: a higher provider claiming the same env
+   source displaces the lower provider during merge, so its origins
+   must not survive (state.rs origins_with_include). *)
 let origins stack =
   let table = Hashtbl.create 64 in
-  let rec record path value source =
+  let rec record_into table path value source =
     match value with
     | T.Table entries ->
         List.iter
-          (fun (k, v) -> record (path @ [ k ]) v source)
+          (fun (k, v) -> record_into table (path @ [ k ]) v source)
           entries
     | T.Array xs ->
         List.iteri
-          (fun i v -> record (path @ [ string_of_int i ]) v source)
+          (fun i v -> record_into table (path @ [ string_of_int i ]) v source)
           xs
     | T.Boolean _ ->
         if path <> [] then (
@@ -448,8 +454,50 @@ let origins stack =
   in
   List.iter
     (fun entry ->
-      if not (layer_is_disabled entry) then record [] entry.config entry.name)
+      if not (layer_is_disabled entry) then
+        record_into table [] entry.config entry.name)
     stack.layers;
+  let provider_paths =
+    "features.network_proxy.credentials."
+    :: List.concat_map
+         (fun entry ->
+           match T.get "profiles" entry.config with
+           | Some (T.Table profiles) ->
+               List.map
+                 (fun (name, _) ->
+                   "profiles." ^ name
+                   ^ ".features.network_proxy.credentials.")
+                 profiles
+           | _ -> [])
+         stack.layers
+  in
+  let starts_with prefix path =
+    String.length path >= String.length prefix
+    && String.sub path 0 (String.length prefix) = prefix
+  in
+  let needs_effective_origin path =
+    path = "tui.status_line_provider"
+    || starts_with "tui.status_line_provider." path
+    || List.exists (fun prefix -> starts_with prefix path) provider_paths
+  in
+  let any_needs =
+    Hashtbl.fold (fun path _ acc -> acc || needs_effective_origin path) table false
+  in
+  if any_needs then (
+    let effective_origins = Hashtbl.create 64 in
+    (match List.rev stack.layers with
+    | [] -> ()
+    | highest :: _ ->
+        record_into effective_origins [] (effective_config stack) highest.name);
+    let displaced =
+      Hashtbl.fold
+        (fun path _ acc ->
+          if needs_effective_origin path && not (Hashtbl.mem effective_origins path)
+          then path :: acc
+          else acc)
+        table []
+    in
+    List.iter (Hashtbl.remove table) displaced);
   table
 
 (* ---------- loader constants / trust ---------- *)

@@ -570,6 +570,13 @@ let validate_marketplaces value =
           validate_unknown_fields ~context:"marketplaces.allowed_sources"
             [ "source"; "url"; "ref"; "host_pattern"; "path" ] item)
         (Ok ()) items
+  | Some (T.Table sources) ->
+      List.fold_left
+        (fun acc (_, item) ->
+          let* () = acc in
+          validate_unknown_fields ~context:"marketplaces.allowed_sources"
+            [ "source"; "url"; "ref"; "host_pattern"; "path" ] item)
+        (Ok ()) sources
   | Some _ -> err "invalid type for `marketplaces.allowed_sources`"
 
 (* Full typed decode validation of one requirements table. *)
@@ -1611,3 +1618,82 @@ let header_injection_debug injection =
     (Option.value (Option.bind (get "host" injection) string_of_value)
        ~default:"")
     (String.concat ", " names)
+
+
+(* RequestHeaderToml Debug (browser_computer_use_requirements):
+   the header name is shown, the value is always [REDACTED], and
+   the parent requirements Debug inherits the redaction. *)
+let request_header_debug header =
+  Printf.sprintf "RequestHeaderToml { name: %S, value: \"[REDACTED]\" }"
+    (Option.value (Option.bind (get "name" header) string_of_value)
+       ~default:"")
+
+let rec redact_request_headers = function
+  | T.Table entries ->
+      T.Table
+        (List.map
+           (fun (key, value) ->
+             if key = "request_headers" then
+               match value with
+               | T.Array headers ->
+                   ( key,
+                     T.Array
+                       (List.map
+                          (function
+                            | T.Table fields ->
+                                T.Table
+                                  (List.map
+                                     (fun (k, v) ->
+                                       if k = "value" then
+                                         (k, T.String "[REDACTED]")
+                                       else (k, v))
+                                     fields)
+                            | other -> other)
+                          headers) )
+               | other -> (key, other)
+             else (key, redact_request_headers value))
+           entries)
+  | T.Array items -> T.Array (List.map redact_request_headers items)
+  | other -> other
+
+let requirements_toml_debug raw = T.to_string (redact_request_headers raw)
+
+(* Exec-policy evaluation over decoded prefix rules: a rule matches
+   when its pattern is a prefix of the command tokens; the longest
+   match wins, forbidden beats prompt on ties. *)
+type exec_policy_evaluation = {
+  matched_decision : string;
+  matched_prefix : string list;
+  matched_justification : string option;
+}
+
+let exec_policy_check rules tokens =
+  let is_prefix pattern =
+    let rec go = function
+      | [], _ -> true
+      | _ :: _, [] -> false
+      | p :: ps, t :: ts -> p = t && go (ps, ts)
+    in
+    go (pattern, tokens)
+  in
+  let severity = function "forbidden" -> 2 | "prompt" -> 1 | _ -> 0 in
+  match List.filter (fun rule -> is_prefix rule.pattern) rules with
+  | [] -> None
+  | first :: rest ->
+      let best =
+        List.fold_left
+          (fun best rule ->
+            if
+              List.length rule.pattern > List.length best.pattern
+              || (List.length rule.pattern = List.length best.pattern
+                 && severity rule.decision > severity best.decision)
+            then rule
+            else best)
+          first rest
+      in
+      Some
+        {
+          matched_decision = best.decision;
+          matched_prefix = best.pattern;
+          matched_justification = best.justification;
+        }

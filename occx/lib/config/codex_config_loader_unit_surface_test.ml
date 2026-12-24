@@ -150,17 +150,29 @@ let () =
           "features.multi_agent_v2.subagent_usage_hint_text"
         = Some (user "/home/config.toml" None));
   check "origins_omit_displaced_credential_providers"
-    (let stack =
-       stack_of
-         [
-           entry (user "/home/config.toml" None)
-             "[features.network_proxy.credentials.old]\nprovider = 'old'\n";
-           entry LS.Session_flags
-             "[features.network_proxy.credentials.new]\nprovider = 'new'\n";
-         ]
-     in
-     Hashtbl.mem (State.origins stack)
-       "features.network_proxy.credentials.new.provider");
+    (List.for_all
+       (fun scope ->
+         let stack =
+           stack_of
+             [
+               entry (user "/home/config.toml" None)
+                 (Printf.sprintf
+                    "[%sfeatures.network_proxy.credentials.user_provider]\n\
+                     env = ['VENDOR_TOKEN']\n"
+                    scope);
+               entry LS.Session_flags
+                 (Printf.sprintf
+                    "[%sfeatures.network_proxy.credentials.session_provider]\n\
+                     env = ['VENDOR_TOKEN']\n"
+                    scope);
+             ]
+         in
+         let origins = State.origins stack in
+         Hashtbl.length origins = 1
+         && Hashtbl.mem origins
+              (scope
+              ^ "features.network_proxy.credentials.session_provider.env.0"))
+       [ ""; "profiles.work." ]);
   check "enabled_layers_validate_shell_environment_policy"
     (Result.is_error
        (Surface.validate_layers_shell_policy
@@ -196,7 +208,6 @@ let () =
           (parse
              "[shell_environment_policy]\nexclude = ['A']\n\
               [shell_environment_policy.filters]\nB = 'exclude'\n")));
-  
   check "active_user_layer_is_highest_precedence_user_layer"
     (let stack =
        stack_of
@@ -211,7 +222,14 @@ let () =
      && T.get "model" (Surface.effective_user_config stack)
         = Some (T.String "profile")
      && T.get "approval_policy" (Surface.effective_user_config stack)
-        = Some (T.String "on-request"));
+        = Some (T.String "on-request")
+     &&
+     let base_only =
+       stack_of
+         [ entry (user "/home/config.toml" None) "model = 'base'\n" ]
+     in
+     Surface.user_config_file base_only = Some "/home/config.toml"
+     && Surface.user_config_file (stack_of []) = None);
   check "a_project_setting_only_the_provider_preserves_the_user_tui_value"
     (let layers =
        [
@@ -1527,11 +1545,16 @@ let () =
 
 let () =
   check "unforced_preferences_are_ignored_without_reading"
-    (State.load_managed_preference_with
-       ~key_name:State.managed_preferences_config_key
-       ~is_forced:(fun _ -> false)
-       ~copy_value:(fun _ -> failwith "must not read")
-     = Ok None);
+    (List.for_all
+       (fun key_name ->
+         State.load_managed_preference_with ~key_name
+           ~is_forced:(fun _ -> false)
+           ~copy_value:(fun _ -> failwith "must not read")
+         = Ok None)
+       [
+         State.managed_preferences_config_key;
+         State.managed_preferences_requirements_key;
+       ]);
   check "forced_preferences_without_a_value_are_absent"
     (State.load_managed_preference_with
        ~key_name:State.managed_preferences_config_key
@@ -1760,10 +1783,11 @@ let () =
      | _ -> false);
   check "shared_future_runs_once"
     (let loader = Surface.bundle_loader (fun () -> Ok (Some "bundle")) in
+     let clone = loader in
      Surface.bundle_get loader = Ok (Some "bundle")
+     && Surface.bundle_get clone = Ok (Some "bundle")
      && Surface.bundle_get loader = Ok (Some "bundle")
      && loader.Surface.load_count = 1);
-  
   check "getter_returns_latest_result_across_clones"
     (let current = ref (Error "initial load failed") in
      let loader = Surface.bundle_loader_from_getter (fun () -> !current) in

@@ -188,13 +188,54 @@ let () =
            "[application.network.domains]\n'example.com' = 'allow'\n",
            "[application.network.domains]\n'example.com' = 'allow'\n" );
        ]);
-
   check "legacy_application_merge_uses_whole_table_precedence"
-    (T.get_path [ "application"; "network"; "enabled" ]
-       (merge_unset "[application.network]\nenabled = false\n"
-          "[application.storage]\ndefault_project_parent = '/srv'\n")
-     = Some (T.Boolean false));
-
+    (let installation =
+       "[application.network.domains]\n'shared.example.com' = 'allow'\n\
+        'installed.example.com' = 'allow'\n'blocked.example.com' = 'deny'\n"
+     in
+     let workspace =
+       "[application.network.domains]\n'shared.example.com' = 'allow'\n\
+        'workspace.example.com' = 'allow'\n'blocked.example.com' = 'allow'\n"
+     in
+     let managed =
+       Req.Mdm_managed_preferences
+         { domain = "com.openai.codex"; key = "requirements" }
+     in
+     let cloud =
+       Req.Enterprise_managed { id = "workspace"; name = "Workspace policy" }
+     in
+     List.for_all
+       (fun (high, low) ->
+         let sourced =
+           Typed.merge_unset_fields
+             (Typed.merge_unset_fields [] ~source:managed (parse high))
+             ~source:cloud (parse low)
+         in
+         match Typed.field_of sourced "application" with
+         | Some (value, source) ->
+             source = managed
+             && T.get_path [ "network"; "domains" ] value
+                = T.get_path [ "application"; "network"; "domains" ]
+                    (Typed.into_toml
+                       (Typed.merge_unset_fields [] ~source:managed
+                          (parse high)))
+         | None -> false)
+       [
+         (installation, workspace);
+         (workspace, installation);
+         ("[application.network]\nenabled = false\n", installation);
+         ("[application]\n", installation);
+       ]
+     &&
+     let sourced =
+       Typed.merge_unset_fields
+         (Typed.merge_unset_fields [] ~source:managed (parse ""))
+         ~source:cloud (parse installation)
+     in
+     T.get_path
+       [ "application"; "network"; "domains"; "blocked.example.com" ]
+       (Typed.into_toml sourced)
+     = Some (T.String "deny"));
   check "invalid_application_policy_is_rejected_before_layer_overrides"
     (let installation =
        "[application.network.domains]\n'blocked.example.com' = 'deny'\n"
@@ -273,12 +314,65 @@ let () =
          && domain "workspace.example.com" = Some (T.String "allow")
      | _ -> false);
   check "workload_grant_routes_are_atomic_managed_requirements"
-    (not (empty "workload_grants = [{ route = 'a' }]\n")
-    && T.get "workload_grants"
-         (merge_unset "workload_grants = [{ route = 'a' }]\n"
-            "workload_grants = [{ route = 'b' }]\n")
-       <> None);
-  
+    (let routes =
+       "[[workload_grants]]\nconnection_id = 'ci-read'\n\
+        federation_rule_id = 'rule-1'\nworkspace_id = 'workspace-1'\n\
+        wif_token_endpoint = 'https://auth.example/token'\n\
+        platform_issuer = 'https://platform.example'\n\
+        broker_issuer = 'https://broker.example'\n\
+        broker_token_endpoint = 'https://broker.example/token'\n\
+        partner_issuer = 'https://partner.example'\n"
+     in
+     let system =
+       Req.System_requirements_toml { file = "/tmp/requirements.toml" }
+     in
+     let cloud =
+       Req.Enterprise_managed { id = "workspace"; name = "Workspace policy" }
+     in
+     let layer source contents : Req.requirements_layer_entry =
+       { Req.source; contents; base_dir = None }
+     in
+     let replace_broker contents =
+       let needle = "broker.example" in
+       let rec go acc i =
+         if i + String.length needle > String.length contents then
+           acc ^ String.sub contents i (String.length contents - i)
+         else if String.sub contents i (String.length needle) = needle then
+           go (acc ^ "new.example") (i + String.length needle)
+         else go (acc ^ String.make 1 contents.[i]) (i + 1)
+       in
+       go "" 0
+     in
+     let higher = replace_broker routes in
+     let malformed =
+       String.sub routes 0
+         (let needle = "partner_issuer" in
+          let rec find i =
+            if String.sub routes i (String.length needle) = needle then i
+            else find (i + 1)
+          in
+          find 0)
+     in
+     not (empty routes)
+     && List.for_all
+          (fun (policy, expected, source) ->
+            match
+              Req.compose_requirements ~hostname:None
+                [ layer system routes; layer cloud policy ]
+            with
+            | Ok (Some req) ->
+                T.get "workload_grants" req.Req.raw
+                = T.get "workload_grants" (parse expected)
+                && T.get "application" req.Req.raw = None
+                && Req.field_source req "workload_grants" = source
+            | _ -> false)
+          [
+            ("", routes, system);
+            (higher, higher, cloud);
+            (malformed, malformed, cloud);
+            ("workload_grants = 42\n", "workload_grants = 42\n", cloud);
+            ("workload_grants = []\n", "workload_grants = []\n", cloud);
+          ]);
   check "workload_grants_keep_their_source_and_share_storage_across_snapshots"
     (let system =
        Req.System_requirements_toml { file = "/tmp/requirements.toml" }
@@ -496,22 +590,88 @@ let () =
             allow_external_browser_settings_import = false\n",
            true, Some false );
        ]);
-
   check "import_requirement_uses_normal_managed_toml_precedence"
-    (T.get_path
-       [ "in_app_browser"; "allow_external_browser_settings_import" ]
-       (merge_unset
-          "[in_app_browser]\nallow_external_browser_settings_import = false\n"
-          "[in_app_browser]\nallow_external_browser_settings_import = true\n")
-     = Some (T.Boolean false));
+    (let empty_table = "[in_app_browser]\n" in
+     let deny =
+       "[in_app_browser]\nallow_external_browser_settings_import = false\n"
+     in
+     let allow =
+       "[in_app_browser]\nallow_external_browser_settings_import = true\n"
+     in
+     let source id =
+       Req.Enterprise_managed { id; name = "Layer " ^ id }
+     in
+     let layer id contents : Req.requirements_layer_entry =
+       { Req.source = source id; contents; base_dir = None }
+     in
+     let composed low high =
+       match
+         Req.compose_requirements ~hostname:None
+           [ layer "low" low; layer "high" high ]
+       with
+       | Ok (Some req) ->
+           T.get_path
+             [ "in_app_browser"; "allow_external_browser_settings_import" ]
+             req.Req.raw
+       | Ok None -> None
+       | Error _ -> Some (T.String "error")
+     in
+     composed "" empty_table = None
+     && composed deny "" = Some (T.Boolean false)
+     && composed deny empty_table = Some (T.Boolean false)
+     && composed deny allow = Some (T.Boolean true)
+     && composed allow deny = Some (T.Boolean false)
+     &&
+     match Req.compose_requirements ~hostname:None [ layer "managed" deny ] with
+     | Ok (Some req) ->
+         Req.field_source req "in_app_browser" = source "managed"
+         && T.get_path
+              [ "in_app_browser"; "allow_external_browser_settings_import" ]
+              req.Req.raw
+            = Some (T.Boolean false)
+     | _ -> false);
   check "legacy_merge_uses_whole_table_precedence"
-    (T.get_path
-       [ "in_app_browser"; "allow_external_browser_settings_import" ]
-       (merge_unset
-          "[in_app_browser]\nallow_external_browser_settings_import = false\n"
-          "")
-     = Some (T.Boolean false));
-
+    (let empty_table = "[in_app_browser]\n" in
+     let deny =
+       "[in_app_browser]\nallow_external_browser_settings_import = false\n"
+     in
+     let allow =
+       "[in_app_browser]\nallow_external_browser_settings_import = true\n"
+     in
+     let high_source = Req.Unknown in
+     let low_source =
+       Req.System_requirements_toml { file = "/req.toml" }
+     in
+     List.for_all
+       (fun (high, low, expected, expected_source) ->
+         let sourced =
+           Typed.merge_unset_fields
+             (Typed.merge_unset_fields [] ~source:high_source (parse high))
+             ~source:low_source (parse low)
+         in
+         match Typed.field_of sourced "in_app_browser" with
+         | Some (value, source) ->
+             source = expected_source
+             && T.get "allow_external_browser_settings_import" value
+                = T.get_path
+                    [ "in_app_browser";
+                      "allow_external_browser_settings_import" ]
+                    (parse expected)
+             && T.get_path
+                  [ "in_app_browser";
+                    "allow_external_browser_settings_import" ]
+                  (Typed.into_toml sourced)
+                = T.get_path
+                    [ "in_app_browser";
+                      "allow_external_browser_settings_import" ]
+                    (parse expected)
+         | None -> expected = "")
+       [
+         (empty_table, deny, empty_table, high_source);
+         ("", allow, allow, low_source);
+         (deny, allow, deny, high_source);
+         (allow, deny, allow, high_source);
+       ]);
   check "invalid_import_requirement_is_rejected_even_when_overridden"
     (let allow =
        "[in_app_browser]\nallow_external_browser_settings_import = true\n"
@@ -597,14 +757,30 @@ let () =
             "[[browser_use.extension.request_headers]]\nname = 'x-a'\n\
              value = '1'\n"));
   check "request_header_debug_redacts_values_in_parent_requirements"
-    (let debug =
-       Typed.header_injection_debug
-         (parse
-            "host = 'api.example.com'\n[headers]\n\
-             x-company-token = 'private-header-token'\n")
+    (let requirements =
+       parse
+         "[browser_use.extension]\n\
+          request_headers = [{ name = 'x-company-token', \
+          value = 'private-header-token' }]\n"
      in
-     contains debug "x-company-token"
-     && not (contains debug "private-header-token"));
+     let header =
+       match
+         T.get_path [ "browser_use"; "extension"; "request_headers" ]
+           requirements
+       with
+       | Some (T.Array [ header ]) -> header
+       | _ -> T.Table []
+     in
+     T.get "value" header = Some (T.String "private-header-token")
+     && Typed.request_header_debug header
+        = "RequestHeaderToml { name: \"x-company-token\", \
+           value: \"[REDACTED]\" }"
+     && List.for_all
+          (fun debug ->
+            not (contains debug "private-header-token")
+            && contains debug "x-company-token"
+            && contains debug "[REDACTED]")
+          [ Typed.requirements_toml_debug requirements ]);
   check "browser_use_origin_policies_round_trip"
     (let config =
        parse
@@ -736,16 +912,52 @@ let () =
           ~node_repl_auto_review_required:false
           ~reviewer_can_set:(fun _ -> true) ~auto_review_required:false
         = catalog);
-
   check "legacy_scope_applies_only_to_models_without_catalog_policy"
-    (let resolved =
-       Surface.guardian_resolve ~catalog_policy:None ~legacy_enabled:true
-         ~model_required:false ~cua_opt_in:false ~feature_enabled:true
+    (let loader =
+       Guardian.loader_new
+         (Some
+            (Guardian.Legacy_config
+               {
+                 Guardian.enabled = Some true;
+                 computer_use_only = Some false;
+                 sandboxed_exec_commands = Some true;
+               }))
      in
-     not resolved.Surface.scoring_enabled
-     && not (Surface.guardian_disables_all_scoring ~required_models:[])
-     && Surface.guardian_disables_all_scoring
-          ~required_models:[ "protected" ]);
+     let expected =
+       {
+         Guardian.computer_use = Some Guardian.Adaptive;
+         shell = Some Guardian.Adaptive;
+         file_changes = Some Guardian.Adaptive;
+         mcp = Some Guardian.Adaptive;
+         network = Some Guardian.Adaptive;
+         permissions = Some Guardian.Adaptive;
+         other_tools = Guardian.Adaptive;
+         unscored_action = Guardian.Age_score;
+         initial_cua_call = Some false;
+         sandboxed_exec_commands = Some true;
+       }
+     in
+     let resolve catalog reviewer_can_set =
+       Guardian.resolve loader ~catalog ~model_present:(catalog <> None)
+         ~node_repl_auto_review_required:false ~reviewer_can_set
+         ~auto_review_required:false
+     in
+     resolve None (fun _ -> true) = expected
+     &&
+     let catalog =
+       Guardian.policy_of_fields [ ("computer_use", "adaptive") ]
+     in
+     resolve (Some catalog) (fun _ -> true) = catalog
+     && List.for_all
+          (fun allowed ->
+            let restricted reviewer = reviewer = allowed in
+            List.for_all
+              (fun catalog ->
+                let base = resolve catalog (fun _ -> true) in
+                resolve catalog restricted = Guardian.disable_scoring base
+                && resolve catalog (fun _ -> true) = base)
+              [ None; Some catalog ])
+          [ "auto_review"; "user" ]);
   check "required_models_preserve_cua_allowance_and_disable_all_tools_scoring"
     (let resolved =
        Surface.guardian_resolve ~catalog_policy:None ~legacy_enabled:true
@@ -1052,12 +1264,33 @@ let () =
          | _ -> false)
      | _ -> false);
   check "hook_handler_omits_unset_optional_policies"
-    (let fields =
-       Surface.hook_handler_serialized_fields
-         (parse "type = 'command'\ncommand = 'echo'\n")
+    (let handler =
+       Hooks.Command
+         {
+           command = "python3 /tmp/pre.py";
+           command_windows = None;
+           timeout_sec = None;
+           async_ = false;
+           status_message = None;
+           on_failure = None;
+           include_workspace_roots = false;
+           additional_context_limit = None;
+         }
      in
-     not (List.mem "additionalContextLimit" fields)
-     && not (List.mem "onFailure" fields));
+     match Hooks.handler_to_json handler with
+     | Hooks.Json_object fields ->
+         List.assoc_opt "additionalContextLimit" fields = None
+         && List.assoc_opt "onFailure" fields = None
+         && List.assoc_opt "includeWorkspaceRoots" fields = None
+         && List.assoc_opt "type" fields
+            = Some (Hooks.Json_string "command")
+         && List.assoc_opt "command" fields
+            = Some (Hooks.Json_string "python3 /tmp/pre.py")
+         && List.assoc_opt "commandWindows" fields = Some Hooks.Json_null
+         && List.assoc_opt "timeout" fields = Some Hooks.Json_null
+         && List.assoc_opt "async" fields = Some (Hooks.Json_bool false)
+         && List.assoc_opt "statusMessage" fields = Some Hooks.Json_null
+     | _ -> false);
   check "hook_failure_policy_rejects_unknown_values"
     (Result.is_error
        (Surface.validate_hook_events
@@ -1081,7 +1314,12 @@ let () =
             "[skills.bundled]\nenabled = true\n"));
   check "malformed_bundled_skills_config_defaults_to_enabled"
     (Surface.bundled_skills_enabled
-       (skill_layers "[skills.bundled]\nenabled = 'no'\n" ""));
+       (skill_layers "[skills]\nbundled = 'invalid'\n" "")
+    && Surface.bundled_skills_enabled
+         (skill_layers "[skills.bundled]\nenabled = 'no'\n" "")
+    && not
+         (Surface.bundled_skills_enabled
+            (skill_layers "[skills.bundled]\nenabled = false\n" "")));
   check "session_flags_can_reenable_user_disabled_path"
     (let rules =
        Surface.skill_rules_from_layers
@@ -1155,18 +1393,31 @@ let tui_view src =
 
 let () =
   check "config_toml_deserializes_model_availability_nux"
-    (match tui_view "[tui.model_availability_nux]\n'gpt-x' = 3\n" with
-    | Some view -> view.Surface.model_availability_nux = [ ("gpt-x", 3L) ]
-    | None -> false);
+    (match
+       tui_view
+         "[tui.model_availability_nux]\n'gpt-foo' = 2\n'gpt-bar' = 4\n"
+     with
+     | Some view ->
+         List.sort compare view.Surface.model_availability_nux
+         = [ ("gpt-bar", 4L); ("gpt-foo", 2L) ]
+     | None -> false);
   check "config_toml_deserializes_status_line_use_colors_disabled"
-    (match tui_view "[tui]\nstatus_line_use_colors = false\n" with
-    | Some view -> not view.Surface.status_line_use_colors
-    | None -> false);
+    ((match tui_view "[tui]\nstatus_line_use_colors = false\n" with
+     | Some view -> not view.Surface.status_line_use_colors
+     | None -> false)
+    && (match tui_view "" with
+        | Some view -> view.Surface.status_line_use_colors
+        | None -> false)
+    && (match tui_view "[tui]\nstatus_line_use_colors = true\n" with
+        | Some view -> view.Surface.status_line_use_colors
+        | None -> false));
   check "config_toml_deserializes_terminal_resize_reflow_config"
-    (match tui_view "[tui]\nterminal_resize_reflow = true\n" with
-    | Some view -> view.Surface.terminal_resize_reflow = Some true
-    | None -> false);
-  
+    ((match tui_view "[tui]\nterminal_resize_reflow_max_rows = 9000\n" with
+     | Some view -> view.Surface.terminal_resize_reflow_max_rows = Some 9000L
+     | None -> false)
+    && (match tui_view "" with
+        | Some view -> view.Surface.terminal_resize_reflow_max_rows = None
+        | None -> false));
   check "test_tui_vim_mode_default_true"
     ((match tui_view "[tui]\nvim_mode_default = true\n" with
      | Some view -> view.Surface.vim_mode
@@ -1178,22 +1429,30 @@ let () =
        | Some view -> not view.Surface.vim_mode
        | None -> false));
   check "tui_theme_deserializes_from_toml"
-    (match tui_view "[tui]\ntheme = 'dark'\n" with
-    | Some view -> view.Surface.theme = Some "dark"
-    | None -> false);
+    ((match tui_view "[tui]\ntheme = 'dracula'\n" with
+     | Some view -> view.Surface.theme = Some "dracula"
+     | None -> false)
+    && (match tui_view "" with
+        | Some view -> view.Surface.theme = None
+        | None -> false));
   check "tui_session_picker_view_deserializes_from_toml"
     (match tui_view "[tui]\nsession_picker_view = 'list'\n" with
     | Some view -> view.Surface.session_picker_view = Some "list"
     | None -> false);
   check "tui_resume_cwd_deserializes_from_toml"
-    (match tui_view "[tui]\nresume_cwd = 'current'\n" with
-    | Some view -> view.Surface.resume_cwd = Some "current"
-    | None -> false);
+    ((match tui_view "[tui]\nresume_cwd = 'current'\n" with
+     | Some view -> view.Surface.resume_cwd = Some "current"
+     | None -> false)
+    && (match tui_view "" with
+        | Some view -> view.Surface.resume_cwd = None
+        | None -> false));
   check "tui_pet_deserializes_from_toml"
-    (match tui_view "[tui]\npet = 'cat'\n" with
-    | Some view -> view.Surface.pet = Some "cat"
-    | None -> false);
-  
+    ((match tui_view "[tui]\npet = 'chefito'\n" with
+     | Some view -> view.Surface.pet = Some "chefito"
+     | None -> false)
+    && (match tui_view "" with
+        | Some view -> view.Surface.pet = None
+        | None -> false));
   check "tui_pet_anchor_deserializes_from_toml"
     ((match tui_view "[tui]\npet_anchor = 'screen-bottom'\n" with
      | Some view -> view.Surface.pet_anchor = Some "screen-bottom"
@@ -1297,7 +1556,10 @@ let () =
   check "function_keys_through_f24_are_accepted"
     (Tui.normalize_keybinding_spec "F13" = Ok "f13"
     && Tui.normalize_keybinding_spec "f24" = Ok "f24"
-    && Result.is_error (Tui.normalize_keybinding_spec "f25"));
+    && Tui.normalize_keybinding_spec "F1" = Ok "f1"
+    && Tui.normalize_keybinding_spec "f12" = Ok "f12"
+    && Result.is_error (Tui.normalize_keybinding_spec "f25")
+    && Result.is_error (Tui.normalize_keybinding_spec "f0"));
   check "command_modifier_aliases_normalize_to_super"
     (List.for_all
        (fun spec ->
@@ -1350,9 +1612,13 @@ let () =
 
 let () =
   check "constrained_allow_any_accepts_any_value"
-    (let c = Req.constrained_allow_any (-10) in
-     Req.constrained_get c = -10
-     && Result.is_ok (Req.constrained_set c 42));
+    (let c = Req.constrained_allow_any 5 in
+     Req.constrained_get c = 5
+     && Result.is_ok (Req.constrained_set c (-10))
+     && Req.constrained_get c = -10
+     && Result.is_ok (Req.constrained_can_set c 42)
+     && Result.is_ok (Req.constrained_set c 42)
+     && Req.constrained_get c = 42);
   check "constrained_allow_any_default_uses_default_value"
     (Req.constrained_get (Req.constrained_allow_any 0) = 0);
   
@@ -2020,9 +2286,26 @@ let () =
              && Result.is_error
                   (Fs.apply_to_policy ~convention:Fs.Posix deny_read applied)));
   check "common_parser_uses_supplied_windows_drive_and_glob_separators"
-    (Surface.deny_read_pattern_valid "C:\\Users\\alice\\.ssh"
-    && Surface.deny_read_pattern_valid "C:/Users/alice/.ssh"
-    && not (Surface.deny_read_pattern_valid "C:Users\\alice"));
+    (let module Fs = Codex_config.Codex_config_filesystem_constraints in
+     let context =
+       {
+         Fs.convention = Fs.Windows;
+         base_dir = Some "C:\\base\\cwd";
+         home_dir = None;
+       }
+     in
+     List.map
+       (fun (input, expected) ->
+         Fs.resolve_pattern context input
+         = Ok { Fs.text = expected; glob = true })
+       [
+         ("C:private\\*.key", "C:\\base\\cwd\\private/*.key");
+         ("D:\\*.key", "D:\\/*.key");
+         ("\\private\\*.key", "C:\\private/*.key");
+       ]
+     |> List.for_all Fun.id
+     && Surface.deny_read_pattern_valid "C:\\Users\\alice\\.ssh"
+     && Surface.deny_read_pattern_valid "C:/Users/alice/.ssh");
   check "windows_denial_globs_reject_ambiguous_roots_and_streams"
     (List.for_all
        (fun input -> not (Surface.deny_read_pattern_valid input))
@@ -2034,14 +2317,35 @@ let () =
          "C:file.txt:stream";
        ]);
   check "failed_nested_composition_restores_outer_context_and_then_native_resolution"
-    ((* inner composition with a windows context and no base fails;
-        the outer posix context still resolves afterwards *)
+    (let module Fs = Codex_config.Codex_config_filesystem_constraints in
+     let outer =
+       {
+         Fs.convention = Fs.Posix;
+         base_dir = Some "/outer";
+         home_dir = None;
+       }
+     in
+     let native_before =
+       Fs.resolve_pattern
+         { Fs.convention = Fs.Posix; base_dir = Some "/native"; home_dir = None }
+         "private"
+     in
      Result.is_error
-       (Surface.resolve_deny_read ~base_dir:"/outer" ~home:None
-          "C:file.txt:stream")
-     && Surface.resolve_deny_read ~base_dir:"/outer" ~home:None "private"
-        = Ok "/outer/private");
-  
+       (Fs.compose_deny_read
+          [
+            ( {
+                Fs.convention = Fs.Windows;
+                base_dir = None;
+                home_dir = None;
+              },
+              [ "relative" ] );
+          ])
+     && Fs.resolve_pattern outer "private"
+        = Ok { Fs.text = "/outer/private"; glob = false }
+     && Fs.resolve_pattern
+          { Fs.convention = Fs.Posix; base_dir = Some "/native"; home_dir = None }
+          "private"
+        = native_before);
   check "native_guard_and_supplied_native_facts_use_the_same_parser"
     (let module Fs = Codex_config.Codex_config_filesystem_constraints in
      let context =
@@ -2318,14 +2622,87 @@ let () =
         T.get "model_provider" layer = Some (T.String "managed")
     | _ -> false);
   check "load_thread_config_calls_remote_service"
-    (let loader =
+    (let provider =
+       {
+         Prov.default_provider with
+         Prov.name = "Local";
+         base_url = Some "http://127.0.0.1:8061/api/codex";
+         model_catalog_url =
+           Some "http://127.0.0.1:8061/api/codex/models";
+         usage_url = Some "http://127.0.0.1:8061/api/codex/usage/me";
+         query_params = Some [ ("api-version", "2026-04-16") ];
+         http_headers = Some [ ("X-Test", "enabled") ];
+         env_http_headers = Some [ ("X-Env", "LOCAL_HEADER") ];
+         request_max_retries = Some 7L;
+         stream_max_retries = Some 8L;
+         stream_idle_timeout_ms = Some 9000L;
+         websocket_connect_timeout_ms = Some 10000L;
+         supports_websockets = true;
+         supports_standalone_web_search = true;
+       }
+     in
+     let expected =
+       [
+         Thread.Session
+           {
+             Thread.model_provider = Some "local";
+             model_providers = [ ("local", provider) ];
+             features = [ ("plugins", false); ("tools", true) ];
+           };
+         Thread.User ();
+       ]
+     in
+     let seen = ref None in
+     let call ~endpoint ~path ~timeout ~framed_request =
+       seen := Some (endpoint, path, timeout, framed_request);
+       Ok
+         (Thread.grpc_frame
+            (Thread.encode_load_thread_config_response expected))
+     in
+     let loader =
        Thread.remote_thread_config_loader_new "http://127.0.0.1:8061"
      in
-     loader.Thread.endpoint = "http://127.0.0.1:8061"
-     && Thread.thread_config_loader_service_name
-        = "codex.thread_config.v1.ThreadConfigLoader"
-     && Thread.thread_config_loader_load_path
-        = "/codex.thread_config.v1.ThreadConfigLoader/Load");
+     match
+       Thread.remote_thread_config_load ~call loader
+         {
+           Thread.thread_id = Some "thread-1";
+           cwd = Some "/workspace/project";
+         }
+     with
+     | Ok sources -> (
+         List.length sources = 2
+         &&
+         match (sources, !seen) with
+         | [ Thread.Session session; Thread.User () ],
+           Some (endpoint, path, timeout, framed) ->
+             endpoint = "http://127.0.0.1:8061"
+             && path = "/codex.thread_config.v1.ThreadConfigLoader/Load"
+             && timeout = "5000000u"
+             && session.Thread.model_provider = Some "local"
+             && List.sort compare session.Thread.features
+                = [ ("plugins", false); ("tools", true) ]
+             &&
+             (match
+                Thread.decode_load_thread_config_request
+                  (match Thread.grpc_unframe framed with
+                   | Ok payload -> payload
+                   | Error _ -> "")
+              with
+              | Ok context ->
+                  context.Thread.thread_id = Some "thread-1"
+                  && context.Thread.cwd = Some "/workspace/project"
+              | Error _ -> false)
+             &&
+             (match session.Thread.model_providers with
+              | [ ("local", decoded) ] ->
+                  decoded.Prov.name = "Local"
+                  && decoded.Prov.base_url
+                     = Some "http://127.0.0.1:8061/api/codex"
+                  && decoded.Prov.request_max_retries = Some 7L
+                  && decoded.Prov.supports_websockets
+              | _ -> false)
+         | _ -> false)
+     | Error _ -> false);
   check "load_thread_config_request_sets_timeout"
     (Thread.remote_thread_config_load_timeout_secs = 5
     && Thread.remote_thread_config_grpc_timeout = "5000000u");
