@@ -799,9 +799,930 @@ let decode_map root key decode_one =
       go [] entries
   | Some v -> invalid_type [ key ] v "a map"
 
+let decode_sandbox_workspace_write root =
+  match T.get "sandbox_workspace_write" root with
+  | None -> Ok None
+  | Some (T.Table _ as t) ->
+      let* writable_roots = opt_string_list_at [ "sandbox_workspace_write" ] t "writable_roots" in
+      let* network_access = opt_bool_at [ "sandbox_workspace_write" ] t "network_access" in
+      let* exclude_tmpdir_env_var =
+        opt_bool_at [ "sandbox_workspace_write" ] t "exclude_tmpdir_env_var"
+      in
+      let* exclude_slash_tmp = opt_bool_at [ "sandbox_workspace_write" ] t "exclude_slash_tmp" in
+      Ok
+        (Some
+           {
+             writable_roots = Option.value writable_roots ~default:[];
+             network_access =
+               Option.value network_access ~default:false;
+             exclude_tmpdir_env_var =
+               Option.value exclude_tmpdir_env_var ~default:false;
+             exclude_slash_tmp =
+               Option.value exclude_slash_tmp ~default:false;
+           })
+  | Some v ->
+      invalid_type [ "sandbox_workspace_write" ] v
+        "struct SandboxWorkspaceWrite"
+
+let decode_history root =
+  match T.get "history" root with
+  | None -> Ok None
+  | Some (T.Table _ as t) ->
+      let* persistence =
+        match T.get "persistence" t with
+        | None -> Ok Save_all
+        | Some (T.String "save-all") -> Ok Save_all
+        | Some (T.String "none") -> Ok History_none
+        | Some (T.String s) ->
+            unknown_variant [ "history"; "persistence" ] s
+              [ "save-all"; "none" ]
+        | Some _ -> invalid_unit_variant [ "history"; "persistence" ]
+      in
+      let* max_bytes = opt_int_at ~expected:"usize" [ "history" ] t "max_bytes" in
+      Ok (Some { persistence; max_bytes })
+  | Some v -> invalid_type [ "history" ] v "struct History"
+
+let decode_projects root =
+  match T.get "projects" root with
+  | None -> Ok []
+  | Some (T.Table ps) ->
+      let rec go acc = function
+        | [] -> Ok (List.rev acc)
+        | (path, T.Table pc) :: rest -> (
+            match List.assoc_opt "trust_level" pc with
+            | None -> go ((path, { trust_level = None }) :: acc) rest
+            | Some (T.String s) -> (
+                match trust_level_of_string s with
+                | Some t ->
+                    go ((path, { trust_level = Some t }) :: acc) rest
+                | None ->
+                    unknown_variant
+                      [ "projects"; path; "trust_level" ]
+                      s [ "trusted"; "untrusted" ])
+            | Some _ ->
+                err [ "projects"; path; "trust_level" ]
+                  "wanted string or table")
+        | (path, v) :: _ ->
+            invalid_type [ "projects"; path ] v "struct ProjectConfig"
+      in
+      go [] ps
+  | Some v -> invalid_type [ "projects" ] v "a map"
+
+let decode_features root =
+  (* FeaturesToml (features/src/lib.rs): structured keys take
+     a bool or a config table (untagged FeatureToml); every
+     other key, known or unknown, flattens into
+     BTreeMap<String, bool>, so a non-bool value fails with
+     the path stopping at `features`.  tool_registry is a
+     plain struct table. *)
+  let structured =
+    [
+      "code_mode";
+      "code_mode_host";
+      "non_prefixed_mcp_tool_names";
+      "guardianv2";
+      "guardianv3";
+      "multi_agent_v2";
+      "token_budget";
+      "async_compaction";
+      "context_management";
+      "rollout_budget";
+      "current_time_reminder";
+      "send_message_to_user_async";
+      "sleep_tool";
+      "runtime_agent_instances";
+      "apps_mcp_path_override";
+      "network_proxy";
+    ]
+  in
+  match T.get "features" root with
+  | None -> Ok []
+  | Some (T.Table fs) ->
+      let rec go = function
+        | [] -> Ok fs
+        | (k, v) :: rest ->
+            let* () =
+              if k = "tool_registry" then
+                match v with
+                | T.Table _ -> Ok ()
+                | _ ->
+                    invalid_type
+                      [ "features"; "tool_registry" ]
+                      v "struct ToolRegistryConfigToml"
+              else if List.mem k structured then
+                match v with
+                | T.Boolean _ -> Ok ()
+                | T.Table entries ->
+                    let toggle =
+                      if k = "send_message_to_user_async" then
+                        "root_agent"
+                      else "enabled"
+                    in
+                    (match List.assoc_opt toggle entries with
+                     | None | Some (T.Boolean _) -> Ok ()
+                     | Some _ ->
+                         err [ "features"; k ]
+                           "data did not match any variant of \
+                            untagged enum FeatureToml")
+                | _ ->
+                    err [ "features"; k ]
+                      "data did not match any variant of untagged \
+                       enum FeatureToml"
+              else
+                match v with
+                | T.Boolean _ -> Ok ()
+                | _ -> invalid_type [ "features" ] v "a boolean"
+            in
+            go rest
+      in
+      go fs
+  | Some v -> invalid_type [ "features" ] v "struct FeaturesToml"
+
+let decode_shell_environment_policy root =
+  match T.get "shell_environment_policy" root with
+  | None -> Ok empty_shell_environment_policy
+  | Some (T.Table _ as t) ->
+      let* inherit_ =
+        match T.get "inherit" t with
+        | None -> Ok None
+        | Some (T.String "core") -> Ok (Some Inherit_core)
+        | Some (T.String "all") -> Ok (Some Inherit_all)
+        | Some (T.String "none") -> Ok (Some Inherit_none)
+        | Some (T.String s) ->
+            unknown_variant [ "shell_environment_policy"; "inherit" ] s
+              [ "core"; "all"; "none" ]
+        | Some _ ->
+            invalid_unit_variant [ "shell_environment_policy"; "inherit" ]
+      in
+      let* ignore_default_excludes =
+        opt_bool_at [ "shell_environment_policy" ] t "ignore_default_excludes"
+      in
+      let* exclude = opt_string_list_at [ "shell_environment_policy" ] t "exclude" in
+      let* include_only = opt_string_list_at [ "shell_environment_policy" ] t "include_only" in
+      let* set =
+        match T.get "set" t with
+        | None -> Ok None
+        | Some v ->
+            let* m =
+              string_map_of_value [ "shell_environment_policy"; "set" ] v
+            in
+            Ok (Some m)
+      in
+      let* filters =
+        match T.get "filters" t with
+        | None -> Ok None
+        | Some v ->
+            let* m =
+              string_map_of_value
+                [ "shell_environment_policy"; "filters" ]
+                v
+            in
+            Ok (Some m)
+      in
+      let* experimental_use_profile =
+        opt_bool_at [ "shell_environment_policy" ] t "experimental_use_profile"
+      in
+      (* ShellEnvironmentPolicyToml Deserialize validation
+         (shell_environment_policy.rs), wording verbatim:
+         filters may not mix with the legacy arrays, filter
+         values are include/exclude, and filter patterns may
+         not repeat ignoring case (BTreeMap key order). *)
+      let* () =
+        match filters with
+        | None -> Ok ()
+        | Some filters ->
+            if exclude <> None || include_only <> None then
+              err [ "shell_environment_policy" ]
+                "cannot mix `filters` with legacy `exclude` or \
+                 `include_only`"
+            else
+              let sorted =
+                List.sort
+                  (fun (a, _) (b, _) -> String.compare a b)
+                  filters
+              in
+              let rec go seen = function
+                | [] -> Ok ()
+                | (pattern, value) :: rest ->
+                    if value <> "include" && value <> "exclude" then
+                      unknown_variant
+                        [
+                          "shell_environment_policy"; "filters"; pattern;
+                        ]
+                        value [ "include"; "exclude" ]
+                    else
+                      let folded = String.lowercase_ascii pattern in
+                      if List.mem folded seen then
+                        err [ "shell_environment_policy"; "filters" ]
+                          (Printf.sprintf
+                             "duplicate shell environment filter `%s` \
+                              ignoring case"
+                             pattern)
+                      else go (folded :: seen) rest
+              in
+              go [] sorted
+      in
+      Ok
+        {
+          inherit_;
+          ignore_default_excludes;
+          exclude;
+          set;
+          include_only;
+          filters;
+          experimental_use_profile;
+        }
+  | Some v ->
+      invalid_type [ "shell_environment_policy" ] v
+        "struct ShellEnvironmentPolicyToml"
+
+(* ---------- document-order field validation ----------
+   Serde's TOML deserializer reports the first type error in
+   document order, so decode pre-validates every ConfigToml field
+   in entry order before the typed extraction below (which then
+   cannot fail on a field this pass accepted).  Field types are
+   transcribed from config_toml.rs / types.rs and the nested
+   struct definitions named in each FTable/FMapOf; complex
+   sub-tables (keymap contexts aside) are checked for table
+   shape plus their scalar fields.  Unknown keys are ignored,
+   matching serde without deny_unknown_fields. *)
+
+type field_check =
+  | FBool
+  | FString
+  | FPath
+  | FInt of string
+  | FNonZero of string
+  | FFloat
+  | FEnum of string list
+  | FEnumAtParent of string list
+  | FStringList
+  | FPathList
+  | FStringMap
+  | FBoolMap
+  | FIntMap of string
+  | FNestedStringMap
+  | FTable of string * (string * field_check) list
+  | FRequiredTable of string * string * (string * field_check) list
+  | FMapOf of string * (string * field_check) list
+  | FFlattenMapOf of string * (string * field_check) list
+  | FArrayOfTable of string
+  | FAny
+  | FMapAny
+  | FNotifications
+  | FOtelExporter
+  | FWorkspaceIds
+  | FMicrophoneChannels
+  | FThreadStore
+  | FKeymap
+  | FConversationWidth
+
+let parent_path path =
+  match List.rev path with _ :: rest -> List.rev rest | [] -> []
+
+let rec check_value path check value =
+  match (check, value) with
+  | FAny, _ -> Ok ()
+  | FMapAny, T.Table _ -> Ok ()
+  | FMapAny, v -> invalid_type path v "a map"
+  | FBool, T.Boolean _ -> Ok ()
+  | FBool, v -> invalid_type path v "a boolean"
+  | FString, (T.String _ | T.Datetime _) -> Ok ()
+  | FString, v -> invalid_type path v "a string"
+  | FPath, T.String _ -> Ok ()
+  | FPath, v -> invalid_type path v "path string"
+  | FInt expected, T.Integer i ->
+      let unsigned =
+        List.mem expected [ "u8"; "u16"; "u32"; "u64"; "usize" ]
+      in
+      let out_of_range =
+        (unsigned && i < 0L)
+        || (expected = "u8" && i > 255L)
+        || (expected = "u16" && i > 65535L)
+        || (expected = "u32" && i > 4294967295L)
+        || (expected = "i32" && (i > 2147483647L || i < -2147483648L))
+      in
+      if out_of_range then
+        err path
+          (Printf.sprintf "invalid value: integer `%Ld`, expected %s" i
+             expected)
+      else Ok ()
+  | FInt expected, v -> invalid_type path v expected
+  | FNonZero expected, T.Integer i ->
+      if i <= 0L then
+        err path
+          (Printf.sprintf
+             "invalid value: integer `%Ld`, expected a nonzero %s" i
+             expected)
+      else Ok ()
+  | FNonZero expected, v ->
+      invalid_type path v ("a nonzero " ^ expected)
+  | FFloat, (T.Float _ | T.Integer _) -> Ok ()
+  | FFloat, v -> invalid_type path v "f64"
+  | FEnum variants, T.String s ->
+      if List.mem s variants then Ok ()
+      else unknown_variant path s variants
+  | FEnum _, _ -> invalid_unit_variant path
+  | FEnumAtParent variants, v ->
+      check_value (parent_path path) (FEnum variants) v
+  | FStringList, T.Array xs -> check_string_elements path xs
+  | FStringList, v -> invalid_type path v "a sequence"
+  | FPathList, T.Array xs ->
+      let rec go = function
+        | [] -> Ok ()
+        | T.String _ :: rest -> go rest
+        | v :: _ -> invalid_type path v "path string"
+      in
+      go xs
+  | FPathList, v -> invalid_type path v "a sequence"
+  | FStringMap, T.Table entries ->
+      check_map_values path entries (fun k v ->
+          check_value (path @ [ k ]) FString v)
+  | FStringMap, v -> invalid_type path v "a map"
+  | FBoolMap, T.Table entries ->
+      check_map_values path entries (fun k v ->
+          check_value (path @ [ k ]) FBool v)
+  | FBoolMap, v -> invalid_type path v "a map"
+  | FIntMap expected, T.Table entries ->
+      check_map_values path entries (fun k v ->
+          check_value (path @ [ k ]) (FInt expected) v)
+  | FIntMap _, v -> invalid_type path v "a map"
+  | FNestedStringMap, T.Table entries ->
+      check_map_values path entries (fun k v ->
+          check_value (path @ [ k ]) FStringMap v)
+  | FNestedStringMap, v -> invalid_type path v "a map"
+  | FTable (_name, fields), T.Table entries ->
+      check_table_fields path fields entries
+  | FTable (name, _), v -> invalid_type path v ("struct " ^ name)
+  | FRequiredTable (_name, required, fields), T.Table entries ->
+      if not (List.mem_assoc required entries) then
+        err path (Printf.sprintf "missing field `%s`" required)
+      else check_table_fields path fields entries
+  | FRequiredTable (name, _, _), v ->
+      invalid_type path v ("struct " ^ name)
+  | FMapOf (name, fields), T.Table entries ->
+      check_map_values path entries (fun k v ->
+          check_value (path @ [ k ]) (FTable (name, fields)) v)
+  | FMapOf _, v -> invalid_type path v "a map"
+  | FFlattenMapOf (name, fields), T.Table entries ->
+      (* flatten: serde_path_to_error stops at the parent *)
+      check_map_values path entries (fun _k v ->
+          match v with
+          | T.Table inner -> check_table_fields path fields inner
+          | _ -> invalid_type path v ("struct " ^ name))
+  | FFlattenMapOf _, v -> invalid_type path v "a map"
+  | FArrayOfTable name, T.Array xs ->
+      let rec go = function
+        | [] -> Ok ()
+        | T.Table _ :: rest -> go rest
+        | v :: _ -> invalid_type path v ("struct " ^ name)
+      in
+      go xs
+  | FArrayOfTable _, v -> invalid_type path v "a sequence"
+  | FNotifications, T.Boolean _ -> Ok ()
+  | FNotifications, T.Array xs ->
+      if
+        List.for_all
+          (function T.String _ | T.Datetime _ -> true | _ -> false)
+          xs
+      then Ok ()
+      else
+        err (parent_path path)
+          "data did not match any variant of untagged enum Notifications"
+  | FNotifications, _ ->
+      err (parent_path path)
+        "data did not match any variant of untagged enum Notifications"
+  | FOtelExporter, T.String s ->
+      let variants =
+        [ "none"; "gateway"; "statsig"; "otlp-http"; "otlp-grpc" ]
+      in
+      if List.mem s variants then Ok ()
+      else unknown_variant path s variants
+  | FOtelExporter, T.Table entries -> (
+      match entries with
+      | [ (("otlp-http" | "otlp-grpc") as _kind, T.Table inner) ] ->
+          check_table_fields path
+            [
+              ("endpoint", FString);
+              ("headers", FStringMap);
+              ("protocol", FEnum [ "binary"; "json" ]);
+              ("tls", FTable ("OtelTlsConfig", []));
+            ]
+            inner
+      | [ (other, _) ] ->
+          unknown_variant path other
+            [ "none"; "gateway"; "statsig"; "otlp-http"; "otlp-grpc" ]
+      | _ -> invalid_unit_variant path)
+  | FOtelExporter, _ -> invalid_unit_variant path
+  | FWorkspaceIds, (T.String _ | T.Datetime _) -> Ok ()
+  | FWorkspaceIds, T.Array xs ->
+      if
+        List.for_all
+          (function T.String _ | T.Datetime _ -> true | _ -> false)
+          xs
+      then Ok ()
+      else
+        err path "data did not match any variant of untagged enum Repr"
+  | FWorkspaceIds, _ ->
+      err path "data did not match any variant of untagged enum Repr"
+  | FMicrophoneChannels, T.Integer i when i > 0L && i <= 65535L ->
+      Ok ()
+  | FMicrophoneChannels, T.Array xs
+    when List.for_all
+           (function
+             | T.Integer i -> i > 0L && i <= 65535L | _ -> false)
+           xs ->
+      Ok ()
+  | FMicrophoneChannels, _ ->
+      err path
+        "data did not match any variant of untagged enum \
+         MicrophoneChannels"
+  | FThreadStore, T.Table entries -> (
+      match List.assoc_opt "type" entries with
+      | None -> err path "missing field `type`"
+      | Some v ->
+          check_value (path @ [ "type" ])
+            (FEnum [ "local"; "in_memory" ]) v)
+  | FThreadStore, v ->
+      invalid_type path v "internally tagged enum ThreadStoreToml"
+  | FKeymap, T.Table contexts ->
+      check_map_values path contexts (fun context v ->
+          match v with
+          | T.Table actions ->
+              check_map_values (path @ [ context ]) actions
+                (fun action binding ->
+                  match binding with
+                  | T.String _ -> Ok ()
+                  | T.Array xs
+                    when List.for_all
+                           (function T.String _ -> true | _ -> false)
+                           xs ->
+                      Ok ()
+                  | other ->
+                      invalid_type
+                        (path @ [ context; action ])
+                        other
+                        "a keybinding string or a list of keybinding \
+                         strings")
+          | other ->
+              invalid_type (path @ [ context ]) other "a map")
+  | FKeymap, v -> invalid_type path v "struct TuiKeymap"
+  | FConversationWidth, T.Integer i ->
+      if i < 0L || i > 65535L then
+        err path
+          (Printf.sprintf "invalid value: integer `%Ld`, expected u16" i)
+      else if i < 20L then
+        err path "tui.max_conversation_width must be at least 20 columns"
+      else Ok ()
+  | FConversationWidth, v -> invalid_type path v "u16"
+
+and check_string_elements path = function
+  | [] -> Ok ()
+  | (T.String _ | T.Datetime _) :: rest -> check_string_elements path rest
+  | v :: _ -> invalid_type path v "a string"
+
+and check_map_values _path entries check_one =
+  let rec go = function
+    | [] -> Ok ()
+    | (k, v) :: rest -> (
+        match check_one k v with Ok () -> go rest | Error _ as e -> e)
+  in
+  go entries
+
+and check_table_fields path fields entries =
+  check_map_values path entries (fun k v ->
+      match List.assoc_opt k fields with
+      | None -> Ok ()
+      | Some check -> check_value (path @ [ k ]) check v)
+
+let feature_toggle_fields = [ ("enabled", FBool) ]
+
+let tui_fields =
+  [
+    ("default_hosts", FNestedStringMap);
+    ("default_cloud_environments", FNestedStringMap);
+    ("notifications", FNotifications);
+    ( "notification_method",
+      FEnumAtParent [ "auto"; "osc9"; "osc777"; "bel" ] );
+    ("notification_condition", FEnumAtParent [ "unfocused"; "always" ]);
+    ("animations", FBool);
+    ("screen_reader_detection_done", FBool);
+    ("effects", FTable ("TuiEffects", []));
+    ("rendering", FTable ("TuiRendering", []));
+    ("show_tooltips", FBool);
+    ("show_server_version_notice", FBool);
+    ("auto_recap", FBool);
+    ("recap_2026_seen", FBool);
+    ("disable_paste_burst", FBool);
+    ("vim_mode_default", FBool);
+    ("question_esc_back", FBool);
+    ("raw_output_mode", FBool);
+    ("fullscreen_transcript", FBool);
+    ("collapse_turn_details", FBool);
+    ("max_conversation_width", FConversationWidth);
+    ("sidebar_width_percent", FInt "u8");
+    ("mouse_scroll_speed", FFloat);
+    ("copy_on_select", FEnum [ "auto"; "always"; "never" ]);
+    ("copy_on_select_clear_selection", FBool);
+    ("right_click_paste", FEnum [ "auto"; "on"; "off" ]);
+    ("alternate_screen", FEnum [ "auto"; "always"; "never" ]);
+    ("status_line", FStringList);
+    ("status_line_provider", FAny);
+    ("status_line_use_colors", FBool);
+    ("terminal_title", FStringList);
+    ("theme", FString);
+    ("pet", FString);
+    ("pet_anchor", FEnum [ "composer"; "screen-bottom" ]);
+    ("session_picker_view", FEnum [ "comfortable"; "dense" ]);
+    ("agents_overview_grouping", FEnum [ "project"; "status"; "model" ]);
+    ("close_command_center_on_chat_switch", FBool);
+    ("resume_cwd", FEnum [ "current"; "session" ]);
+    ("keymap", FKeymap);
+    ("presets", FMapOf ("QuickDial", []));
+    ("model_availability_nux", FTable ("ModelAvailabilityNuxConfig", []));
+    ("terminal_resize_reflow_max_rows", FInt "usize");
+  ]
+
+(* ConfigProfile (profile_toml.rs) scalar fields *)
+let profile_fields =
+  [
+    ("model", FString);
+    ("service_tier", FString);
+    ("model_provider", FString);
+    ("approvals_reviewer", FEnum [ "user"; "auto_review"; "guardian_subagent" ]);
+    ("sandbox_mode", FEnum [ "read-only"; "workspace-write"; "danger-full-access" ]);
+    ("model_reasoning_effort", FString);
+    ("plan_mode_reasoning_effort", FString);
+    ("model_reasoning_summary", FEnum [ "auto"; "concise"; "detailed"; "none" ]);
+    ("model_verbosity", FEnum [ "low"; "medium"; "high" ]);
+    ("model_catalog_json", FPath);
+    ("personality", FEnum [ "none"; "friendly"; "pragmatic" ]);
+    ("chatgpt_base_url", FString);
+    ("model_instructions_file", FPath);
+    ("js_repl_node_path", FPath);
+    ("js_repl_node_module_dirs", FPathList);
+    ("experimental_compact_prompt_file", FPath);
+    ("include_permissions_instructions", FBool);
+    ("include_apps_instructions", FBool);
+    ("include_collaboration_mode_instructions", FBool);
+    ("include_environment_context", FBool);
+    ("include_environment_context_time", FBool);
+    ("experimental_use_unified_exec_tool", FBool);
+    ("web_search", FEnum [ "disabled"; "cached"; "indexed"; "live" ]);
+    ("analytics", FTable ("AnalyticsConfigToml", [ ("enabled", FBool) ]));
+    ("windows", FTable ("WindowsToml", [ ("sandbox", FEnum [ "elevated"; "unelevated"; "mxc" ]); ("allow_mxc", FBool) ]));
+    ("oss_provider", FString);
+  ]
+
+let remaining_field_checks : (string * field_check) list =
+  [
+    ("daybreak", FBool);
+    ( "model_auto_compact_token_limit_scope",
+      FEnum [ "total"; "body_after_prefix" ] );
+    ("model_post_turn_compact_threshold_percent", FInt "u8");
+    ( "auto_review",
+      FTable
+        ( "AutoReviewToml",
+          [
+            ("timeout_ms", FInt "u32");
+            ("circuit_break_action", FEnum [ "default"; "strict" ]);
+            ("policy", FString);
+            ("experimental_conversation_history_prompt", FString);
+            ("conversation_history_max_output_tokens", FNonZero "usize");
+          ] ) );
+    ( "browser_use",
+      FTable
+        ( "BrowserUseConfigToml",
+          [
+            ("allow_history_access", FBool);
+            ( "default_origin_policy",
+              FTable ("BrowserUseOriginPolicyConfigToml", []) );
+            ( "origins",
+              FMapOf ("BrowserUseOriginPolicyConfigToml", []) );
+          ] ) );
+    ( "computer_use",
+      FTable
+        ( "ComputerUseConfigToml",
+          [
+            ("default_app_access", FEnum [ "allow"; "deny" ]);
+            ("macos", FTable ("ComputerUseMacosConfigToml", []));
+            ("windows", FTable ("ComputerUseWindowsConfigToml", []));
+          ] ) );
+    ("allow_symlinked_codex_home", FBool);
+    ("default_permissions", FString);
+    ("permissions", FFlattenMapOf ("PermissionProfileToml", []));
+    ("model_instructions_file", FPath);
+    ("compact_prompt", FString);
+    ("forced_chatgpt_workspace_id", FWorkspaceIds);
+    ( "mcp_enterprise_managed_auth",
+      FRequiredTable
+        ("McpEnterpriseManagedAuthConfig", "idp", [ ("idp", FTable ("McpServerIdpOAuthConfig", [])) ]) );
+    ("mcp_optional_startup_grace_ms", FInt "u64");
+    ("thread_unload_delay_secs", FInt "u64");
+    ("js_repl_node_path", FPath);
+    ("js_repl_node_module_dirs", FPathList);
+    ("profiles", FMapOf ("ConfigProfile", profile_fields));
+    ( "rollout_trace",
+      FTable
+        ( "RolloutTraceToml",
+          [ ("max_payload_bytes", FInt "usize"); ("max_bytes", FInt "u64") ]
+        ) );
+    ("tui", FTable ("Tui", tui_fields));
+    ("model_catalog_json", FPath);
+    ("apps_mcp_product_sku", FString);
+    ( "responses",
+      FTable
+        ( "ResponsesToml",
+          [
+            ( "process_mode",
+              FEnum [ "streaming"; "after_complete_response" ] );
+          ] ) );
+    ("responses_api_metadata", FStringMap);
+    ( "orchestrator",
+      FTable
+        ( "OrchestratorToml",
+          [
+            ("skills", FTable ("FeatureToggleToml", feature_toggle_fields));
+            ("mcp", FTable ("FeatureToggleToml", feature_toggle_fields));
+          ] ) );
+    ( "cloud",
+      FTable
+        ( "CloudToml",
+          [ ("skills", FTable ("FeatureToggleToml", feature_toggle_fields)) ]
+        ) );
+    ( "audio",
+      FTable
+        ( "RealtimeAudioToml",
+          [
+            ("microphone_channel", FMicrophoneChannels);
+            ("microphone", FString);
+            ("speaker", FString);
+          ] ) );
+    ("experimental_realtime_ws_base_url", FString);
+    ("experimental_realtime_webrtc_call_base_url", FString);
+    ("experimental_realtime_ws_model", FString);
+    ( "realtime",
+      FTable
+        ( "RealtimeToml",
+          [
+            ("version", FEnum [ "v1"; "v2"; "v3" ]);
+            ("session_type", FEnum [ "conversational"; "transcription" ]);
+            ("transport", FEnum [ "webrtc"; "websocket" ]);
+            ("legacy_voice", FString);
+          ] ) );
+    ("experimental_realtime_ws_backend_prompt", FString);
+    ("experimental_realtime_ws_startup_context", FString);
+    ("experimental_realtime_start_instructions", FString);
+    ("experimental_thread_store_endpoint", FString);
+    ("experimental_thread_store", FThreadStore);
+    ( "tools",
+      FTable
+        ( "ToolsToml",
+          [
+            ("web_search", FTable ("WebSearchToolConfig", []));
+            ( "experimental_request_user_input",
+              FTable ("ExperimentalRequestUserInput", []) );
+            ("update_plan", FTable ("UpdatePlanToolConfig", []));
+            ("image_generation", FTable ("ImageGenerationToolConfig", []));
+            ("history", FBool);
+            ("notes", FTable ("NotesToolConfig", []));
+          ] ) );
+    ( "tool_suggest",
+      FTable
+        ( "ToolSuggestConfig",
+          [
+            ("discoverables", FArrayOfTable "ToolSuggestDiscoverable");
+            ("disabled_tools", FArrayOfTable "ToolSuggestDisabledTool");
+          ] ) );
+    ( "code_mode",
+      FTable ("CodeModeToml", [ ("heartbeat_interval_s", FInt "u32") ]) );
+    ( "agents",
+      FTable
+        ( "AgentsToml",
+          [
+            ("enabled", FBool);
+            ("max_concurrent_threads_per_session", FInt "usize");
+            ("max_depth", FInt "i32");
+            ("default_subagent_model", FString);
+            ("default_subagent_reasoning_effort", FString);
+            ("job_max_runtime_seconds", FInt "u64");
+            ("interrupt_message", FBool);
+            ("roles", FMapOf ("AgentRoleToml", []));
+          ] ) );
+    ( "goals",
+      FTable
+        ("GoalsToml", [ ("max_goal_token_budget", FNonZero "u64") ]) );
+    ( "memories",
+      FTable
+        ( "MemoriesToml",
+          [
+            ("version", FEnum [ "v1"; "v2" ]);
+            ("dual_write", FBool);
+            ("disable_on_external_context", FBool);
+            ("generate_memories", FBool);
+            ("use_memories", FBool);
+            ("dedicated_tools", FBool);
+            ("max_raw_memories_for_consolidation", FInt "usize");
+            ("max_unused_days", FInt "i64");
+            ("max_rollout_age_days", FInt "i64");
+            ("max_rollouts_per_startup", FInt "usize");
+            ("min_rollout_idle_hours", FInt "i64");
+            ("min_rate_limit_remaining_percent", FInt "i64");
+            ("extract_model", FString);
+            ("consolidation_model", FString);
+            ("consolidation_service_tier", FString);
+          ] ) );
+    ( "skills",
+      FTable
+        ( "SkillsConfig",
+          [
+            ( "catalog_layout",
+              FEnum [ "legacy"; "descriptions"; "descriptions_and_names" ]
+            );
+            ("bundled", FTable ("BundledSkillsConfig", []));
+            ("include_instructions", FBool);
+            ("max_context_tokens", FNonZero "usize");
+            ("config", FArrayOfTable "SkillConfig");
+          ] ) );
+    ( "hooks",
+      FTable
+        ( "HooksToml",
+          [
+            ("events", FTable ("HookEventsToml", []));
+            ("state", FMapOf ("HookStateToml", [ ("enabled", FBool) ]));
+          ] ) );
+    ("plugins", FFlattenMapOf ("PluginConfig", [ ("enabled", FBool) ]));
+    ( "marketplaces",
+      FMapOf
+        ( "MarketplaceConfig",
+          [
+            ("auto_update", FBool);
+            ("last_updated", FString);
+            ("last_revision", FString);
+            ("source_type", FEnum [ "git"; "local" ]);
+            ("source", FString);
+            ("ref_name", FString);
+            ("sparse_paths", FStringList);
+          ] ) );
+    ("suppress_unstable_features_warning", FBool);
+    ( "ghost_snapshot",
+      FTable
+        ( "GhostSnapshotToml",
+          [
+            ("ignore_large_untracked_files", FInt "i64");
+            ("ignore_large_untracked_dirs", FInt "i64");
+            ("disable_warnings", FBool);
+          ] ) );
+    ("disable_paste_burst", FBool);
+    ( "analytics",
+      FTable ("AnalyticsConfigToml", [ ("enabled", FBool) ]) );
+    ( "feedback",
+      FTable ("FeedbackConfigToml", [ ("enabled", FBool) ]) );
+    ("apps", FFlattenMapOf ("AppConfig", [ ("enabled", FBool) ]));
+    ("desktop", FMapAny);
+    ( "otel",
+      FTable
+        ( "OtelConfigToml",
+          [
+            ("headers_helper", FString);
+            ("headers_helper_refresh_interval_ms", FNonZero "u64");
+            ("tool_result", FTable ("ToolResultLogConfig", []));
+            ("log_sse_deltas", FBool);
+            ("log_user_prompt", FBool);
+            ("log_agent_responses", FBool);
+            ("log_guardian_assessments", FBool);
+            ("environment", FString);
+            ("exporter", FOtelExporter);
+            ("trace_exporter", FOtelExporter);
+            ("metrics_exporter", FOtelExporter);
+            ("span_attributes", FStringMap);
+            ("resource_attributes", FStringMap);
+            ("tracestate", FNestedStringMap);
+          ] ) );
+    ( "windows",
+      FTable
+        ( "WindowsToml",
+          [
+            ("sandbox", FEnum [ "elevated"; "unelevated"; "mxc" ]);
+            ("allow_mxc", FBool);
+          ] ) );
+    ( "notice",
+      FTable
+        ( "Notice",
+          [
+            ("hide_gov_cloud_guidance", FBool);
+            ("hide_full_access_warning", FBool);
+            ("hide_world_writable_warning", FBool);
+            ("fast_default_opt_out", FBool);
+            ("hide_rate_limit_model_nudge", FBool);
+            ("hide_gpt5_1_migration_prompt", FBool);
+            ("hide_gpt-5.1-codex-max_migration_prompt", FBool);
+            ("model_migrations", FStringMap);
+            ( "external_config_migration_prompts",
+              FTable
+                ( "ExternalConfigMigrationPrompts",
+                  [
+                    ("home", FBool);
+                    ("home_last_prompted_at", FInt "i64");
+                    ("projects", FBoolMap);
+                    ("project_last_prompted_at", FIntMap "i64");
+                  ] ) );
+          ] ) );
+    ("experimental_compact_prompt_file", FPath);
+    ("experimental_use_unified_exec_tool", FBool);
+  ]
+
+(* Validate one top-level entry; fields with typed extraction
+   reuse their decoders, the rest use the table above. *)
+let validate_field root (key, value) =
+  let ignore_result r =
+    match r with Ok _ -> Ok () | Error _ as e -> e
+  in
+  match key with
+  | "model" | "review_model" | "model_provider" | "instructions"
+  | "developer_instructions" | "profile" | "service_tier"
+  | "chatgpt_base_url" | "openai_base_url" | "oss_provider"
+  | "mcp_oauth_callback_url" ->
+      check_value [ key ] FString value
+  | "sqlite_home" | "log_dir" -> check_value [ key ] FPath value
+  | "model_context_window" | "model_auto_compact_token_limit" ->
+      check_value [ key ] (FInt "i64") value
+  | "project_doc_max_bytes" | "tool_output_token_limit" ->
+      check_value [ key ] (FInt "usize") value
+  | "background_terminal_max_timeout" ->
+      check_value [ key ] (FInt "u64") value
+  | "mcp_oauth_callback_port" -> check_value [ key ] (FInt "u16") value
+  | "allow_login_shell" | "include_permissions_instructions"
+  | "include_apps_instructions"
+  | "include_collaboration_mode_instructions"
+  | "include_environment_context" | "include_environment_context_time"
+  | "hide_agent_reasoning" | "show_raw_agent_reasoning"
+  | "check_for_update_on_startup" ->
+      check_value [ key ] FBool value
+  | "notify" | "project_doc_fallback_filenames" | "project_root_markers"
+    ->
+      check_value [ key ] FStringList value
+  | "approval_policy" -> ignore_result (decode_approval_policy root)
+  | "approvals_reviewer" ->
+      check_value [ key ]
+        (FEnum [ "user"; "auto_review"; "guardian_subagent" ]) value
+  | "sandbox_mode" ->
+      check_value [ key ]
+        (FEnum [ "read-only"; "workspace-write"; "danger-full-access" ])
+        value
+  | "sandbox_workspace_write" ->
+      ignore_result (decode_sandbox_workspace_write root)
+  | "forced_login_method" ->
+      check_value [ key ] (FEnum [ "chatgpt"; "api" ]) value
+  | "cli_auth_credentials_store" ->
+      check_value [ key ] (FEnum [ "file"; "keyring"; "auto"; "ephemeral" ])
+        value
+  | "mcp_servers" ->
+      ignore_result (decode_map root "mcp_servers" decode_mcp_server)
+  | "mcp_oauth_credentials_store" ->
+      check_value [ key ] (FEnum [ "auto"; "file"; "keyring"; "disabled" ])
+        value
+  | "model_providers" ->
+      ignore_result
+        (decode_map root "model_providers" decode_model_provider)
+  | "history" -> ignore_result (decode_history root)
+  | "file_opener" ->
+      check_value [ key ]
+        (FEnum [ "vscode"; "vscode-insiders"; "windsurf"; "cursor"; "none" ])
+        value
+  | "model_reasoning_effort" | "plan_mode_reasoning_effort" -> (
+      match value with
+      | T.String "" -> err [ key ] "reasoning effort must not be empty"
+      | T.String _ -> Ok ()
+      | v -> invalid_type [ key ] v "a string")
+  | "model_reasoning_summary" ->
+      check_value [ key ] (FEnum [ "auto"; "concise"; "detailed"; "none" ])
+        value
+  | "model_verbosity" ->
+      check_value [ key ] (FEnum [ "low"; "medium"; "high" ]) value
+  | "personality" ->
+      check_value [ key ] (FEnum [ "none"; "friendly"; "pragmatic" ]) value
+  | "projects" -> ignore_result (decode_projects root)
+  | "web_search" ->
+      check_value [ key ]
+        (FEnum [ "disabled"; "cached"; "indexed"; "live" ]) value
+  | "features" -> ignore_result (decode_features root)
+  | "shell_environment_policy" ->
+      ignore_result (decode_shell_environment_policy root)
+  | _ -> (
+      match List.assoc_opt key remaining_field_checks with
+      | Some check -> check_value [ key ] check value
+      | None -> Ok ())
+
+let validate_fields_in_document_order root entries =
+  check_map_values [] entries (fun key value ->
+      validate_field root (key, value))
+
+
 let decode root =
   match root with
   | T.Table entries ->
+      let* () = validate_fields_in_document_order root entries in
       let* model = opt_string root "model" in
       let* review_model = opt_string root "review_model" in
       let* model_provider = opt_string root "model_provider" in
@@ -818,31 +1739,9 @@ let decode root =
         opt_enum root "sandbox_mode" sandbox_mode_of_string
           [ "read-only"; "workspace-write"; "danger-full-access" ]
       in
-      let* sandbox_workspace_write =
-        match T.get "sandbox_workspace_write" root with
-        | None -> Ok None
-        | Some (T.Table _ as t) ->
-            let* writable_roots = opt_string_list_at [ "sandbox_workspace_write" ] t "writable_roots" in
-            let* network_access = opt_bool_at [ "sandbox_workspace_write" ] t "network_access" in
-            let* exclude_tmpdir_env_var =
-              opt_bool_at [ "sandbox_workspace_write" ] t "exclude_tmpdir_env_var"
-            in
-            let* exclude_slash_tmp = opt_bool_at [ "sandbox_workspace_write" ] t "exclude_slash_tmp" in
-            Ok
-              (Some
-                 {
-                   writable_roots = Option.value writable_roots ~default:[];
-                   network_access =
-                     Option.value network_access ~default:false;
-                   exclude_tmpdir_env_var =
-                     Option.value exclude_tmpdir_env_var ~default:false;
-                   exclude_slash_tmp =
-                     Option.value exclude_slash_tmp ~default:false;
-                 })
-        | Some v ->
-            invalid_type [ "sandbox_workspace_write" ] v
-              "struct SandboxWorkspaceWrite"
-      in
+      let* sandbox_workspace_write = decode_sandbox_workspace_write root in
+
+
       let* allow_login_shell = opt_bool root "allow_login_shell" in
       let* notify = opt_string_list root "notify" in
       let* instructions = opt_string root "instructions" in
@@ -893,24 +1792,9 @@ let decode root =
         opt_int root "background_terminal_max_timeout"
       in
       let* profile = opt_string root "profile" in
-      let* history =
-        match T.get "history" root with
-        | None -> Ok None
-        | Some (T.Table _ as t) ->
-            let* persistence =
-              match T.get "persistence" t with
-              | None -> Ok Save_all
-              | Some (T.String "save-all") -> Ok Save_all
-              | Some (T.String "none") -> Ok History_none
-              | Some (T.String s) ->
-                  unknown_variant [ "history"; "persistence" ] s
-                    [ "save-all"; "none" ]
-              | Some _ -> invalid_unit_variant [ "history"; "persistence" ]
-            in
-            let* max_bytes = opt_int_at ~expected:"usize" [ "history" ] t "max_bytes" in
-            Ok (Some { persistence; max_bytes })
-        | Some v -> invalid_type [ "history" ] v "struct History"
-      in
+      let* history = decode_history root in
+
+
       let* sqlite_home = opt_string root "sqlite_home" in
       let* log_dir = opt_string root "log_dir" in
       let* file_opener =
@@ -946,204 +1830,19 @@ let decode root =
       let* service_tier = opt_string root "service_tier" in
       let* chatgpt_base_url = opt_string root "chatgpt_base_url" in
       let* openai_base_url = opt_string root "openai_base_url" in
-      let* projects =
-        match T.get "projects" root with
-        | None -> Ok []
-        | Some (T.Table ps) ->
-            let rec go acc = function
-              | [] -> Ok (List.rev acc)
-              | (path, T.Table pc) :: rest -> (
-                  match List.assoc_opt "trust_level" pc with
-                  | None -> go ((path, { trust_level = None }) :: acc) rest
-                  | Some (T.String s) -> (
-                      match trust_level_of_string s with
-                      | Some t ->
-                          go ((path, { trust_level = Some t }) :: acc) rest
-                      | None ->
-                          unknown_variant
-                            [ "projects"; path; "trust_level" ]
-                            s [ "trusted"; "untrusted" ])
-                  | Some _ ->
-                      err [ "projects"; path; "trust_level" ]
-                        "wanted string or table")
-              | (path, v) :: _ ->
-                  invalid_type [ "projects"; path ] v "struct ProjectConfig"
-            in
-            go [] ps
-        | Some v -> invalid_type [ "projects" ] v "a map"
-      in
+      let* projects = decode_projects root in
+
+
       let* web_search =
         opt_enum root "web_search" web_search_mode_of_string
           [ "disabled"; "cached"; "indexed"; "live" ]
       in
-      let* features =
-        (* FeaturesToml (features/src/lib.rs): structured keys take
-           a bool or a config table (untagged FeatureToml); every
-           other key, known or unknown, flattens into
-           BTreeMap<String, bool>, so a non-bool value fails with
-           the path stopping at `features`.  tool_registry is a
-           plain struct table. *)
-        let structured =
-          [
-            "code_mode";
-            "code_mode_host";
-            "non_prefixed_mcp_tool_names";
-            "guardianv2";
-            "guardianv3";
-            "multi_agent_v2";
-            "token_budget";
-            "async_compaction";
-            "context_management";
-            "rollout_budget";
-            "current_time_reminder";
-            "send_message_to_user_async";
-            "sleep_tool";
-            "runtime_agent_instances";
-            "apps_mcp_path_override";
-            "network_proxy";
-          ]
-        in
-        match T.get "features" root with
-        | None -> Ok []
-        | Some (T.Table fs) ->
-            let rec go = function
-              | [] -> Ok fs
-              | (k, v) :: rest ->
-                  let* () =
-                    if k = "tool_registry" then
-                      match v with
-                      | T.Table _ -> Ok ()
-                      | _ ->
-                          invalid_type
-                            [ "features"; "tool_registry" ]
-                            v "struct ToolRegistryConfigToml"
-                    else if List.mem k structured then
-                      match v with
-                      | T.Boolean _ -> Ok ()
-                      | T.Table entries ->
-                          let toggle =
-                            if k = "send_message_to_user_async" then
-                              "root_agent"
-                            else "enabled"
-                          in
-                          (match List.assoc_opt toggle entries with
-                           | None | Some (T.Boolean _) -> Ok ()
-                           | Some _ ->
-                               err [ "features"; k ]
-                                 "data did not match any variant of \
-                                  untagged enum FeatureToml")
-                      | _ ->
-                          err [ "features"; k ]
-                            "data did not match any variant of untagged \
-                             enum FeatureToml"
-                    else
-                      match v with
-                      | T.Boolean _ -> Ok ()
-                      | _ -> invalid_type [ "features" ] v "a boolean"
-                  in
-                  go rest
-            in
-            go fs
-        | Some v -> invalid_type [ "features" ] v "struct FeaturesToml"
-      in
-      let* shell_environment_policy =
-        match T.get "shell_environment_policy" root with
-        | None -> Ok empty_shell_environment_policy
-        | Some (T.Table _ as t) ->
-            let* inherit_ =
-              match T.get "inherit" t with
-              | None -> Ok None
-              | Some (T.String "core") -> Ok (Some Inherit_core)
-              | Some (T.String "all") -> Ok (Some Inherit_all)
-              | Some (T.String "none") -> Ok (Some Inherit_none)
-              | Some (T.String s) ->
-                  unknown_variant [ "shell_environment_policy"; "inherit" ] s
-                    [ "core"; "all"; "none" ]
-              | Some _ ->
-                  invalid_unit_variant [ "shell_environment_policy"; "inherit" ]
-            in
-            let* ignore_default_excludes =
-              opt_bool_at [ "shell_environment_policy" ] t "ignore_default_excludes"
-            in
-            let* exclude = opt_string_list_at [ "shell_environment_policy" ] t "exclude" in
-            let* include_only = opt_string_list_at [ "shell_environment_policy" ] t "include_only" in
-            let* set =
-              match T.get "set" t with
-              | None -> Ok None
-              | Some v ->
-                  let* m =
-                    string_map_of_value [ "shell_environment_policy"; "set" ] v
-                  in
-                  Ok (Some m)
-            in
-            let* filters =
-              match T.get "filters" t with
-              | None -> Ok None
-              | Some v ->
-                  let* m =
-                    string_map_of_value
-                      [ "shell_environment_policy"; "filters" ]
-                      v
-                  in
-                  Ok (Some m)
-            in
-            let* experimental_use_profile =
-              opt_bool_at [ "shell_environment_policy" ] t "experimental_use_profile"
-            in
-            (* ShellEnvironmentPolicyToml Deserialize validation
-               (shell_environment_policy.rs), wording verbatim:
-               filters may not mix with the legacy arrays, filter
-               values are include/exclude, and filter patterns may
-               not repeat ignoring case (BTreeMap key order). *)
-            let* () =
-              match filters with
-              | None -> Ok ()
-              | Some filters ->
-                  if exclude <> None || include_only <> None then
-                    err [ "shell_environment_policy" ]
-                      "cannot mix `filters` with legacy `exclude` or \
-                       `include_only`"
-                  else
-                    let sorted =
-                      List.sort
-                        (fun (a, _) (b, _) -> String.compare a b)
-                        filters
-                    in
-                    let rec go seen = function
-                      | [] -> Ok ()
-                      | (pattern, value) :: rest ->
-                          if value <> "include" && value <> "exclude" then
-                            unknown_variant
-                              [
-                                "shell_environment_policy"; "filters"; pattern;
-                              ]
-                              value [ "include"; "exclude" ]
-                          else
-                            let folded = String.lowercase_ascii pattern in
-                            if List.mem folded seen then
-                              err [ "shell_environment_policy"; "filters" ]
-                                (Printf.sprintf
-                                   "duplicate shell environment filter `%s` \
-                                    ignoring case"
-                                   pattern)
-                            else go (folded :: seen) rest
-                    in
-                    go [] sorted
-            in
-            Ok
-              {
-                inherit_;
-                ignore_default_excludes;
-                exclude;
-                set;
-                include_only;
-                filters;
-                experimental_use_profile;
-              }
-        | Some v ->
-            invalid_type [ "shell_environment_policy" ] v
-              "struct ShellEnvironmentPolicyToml"
-      in
+      let* features = decode_features root in
+
+
+      let* shell_environment_policy = decode_shell_environment_policy root in
+
+
       let* project_root_markers =
         opt_string_list root "project_root_markers"
       in

@@ -3667,3 +3667,87 @@ HEAD 721ecc94 binary vs oracle.
   reasoning/approval/sandbox enum decode (approval variant
   list is cfg-02 drift), tui keymap, shell-env inherit, mcp
   env_vars/disabled/url list+get.
+
+## Fix round 5 / sixth-pass acceptance (2026-12-24, HEAD 3bec1ed1)
+
+Fresh scan: all 109 ConfigToml fields probed with a wrong-typed
+value (`<field> = 1.5`, features list, stderr+rc vs oracle).
+44 same, ~55 fields unvalidated in decode (rc0 vs oracle
+bootstrap rc1: daybreak, auto_review, browser_use, computer_use,
+permissions, tui, analytics, feedback, apps, otel, windows,
+notice, agents, goals, memories, skills, hooks, plugins,
+marketplaces, profiles, orchestrator, cloud, audio, realtime,
+tools, tool_suggest, ghost_snapshot, desktop, experimental_*
+strings/tables, ...), expected-name drift (sqlite_home/log_dir
+"path string", project_doc_max_bytes/tool_output_token_limit
+usize, background_terminal_max_timeout u64,
+ShellEnvironmentPolicyTomlRaw), and first-error order was
+struct order vs serde document order (analytics-before-model
+probe).  Nested probes: tui.notifications untagged, otel
+exporter variants/table form + protocol, goals/otel NonZero,
+missing-field idp (mcp_enterprise_managed_auth) and type
+(experimental_thread_store), flatten path truncation
+(permissions/plugins/apps), tui keymap binding shape,
+forced_chatgpt_workspace_id untagged Repr, audio
+microphone_channel untagged.
+
+Fix (codex_config_toml_types.ml): decode pre-validates every
+field in document order (validate_fields_in_document_order);
+typed fields reuse their decoders (sandbox_workspace_write/
+history/projects/features/shell_environment_policy extracted
+to decode_* functions), remaining fields use a transcribed
+field-check table (scalar/enum/string-map/nested-table/
+map-of/flatten-map/array-of-table/untagged shapes, nested
+scalar fields per upstream struct).  Unknown keys ignored
+(serde default).  Source-newer validations registered as
+cfg-268 version-drift (otel gateway, osc777, rollout_trace,
+code_mode, responses.process_mode, skills.catalog_layout,
+realtime.session_type, tui.max_conversation_width >= 20).
+Self-check 228/228 (new document-order check).  Binary flip
+expected on rebuild: root already routes config.toml and -c
+overrides through loader decode (pre-fix binary: -c
+analytics.enabled="yes" rc0 vs oracle rc1).
+
+Sixth-pass verdicts: cfg-267 consistent (new+fixed), cfg-268
+version-drift (new), cfg-266 narrowed (includeLayers answers
+in communicate-style probe, layers=[]; pass-5 hang not
+reproduced under this shape; appserver-owned).  Other 12
+true-diff unchanged at pre-fix binary: cfg-10/13/14/15/26/63/
+146/147/165/181/259/263 (root/cli/provider/appserver wiring
+or registered deviation).  Counts: 212 consistent / 12 drift
+/ 13 true / 31 blocked = 268 (was 211/11/13/31 = 266).
+
+Remaining library long tail in this cluster: complex nested
+tables checked for shape + scalar fields only (tui
+effects/rendering/presets/model_availability_nux, hooks
+events, permissions profile bodies, agents roles, skills
+config entries, tool_suggest entries, browser/computer-use
+origin/app policies, mcp idp body, otel tls/tool_result);
+keymap contexts checked for binding shape, not action names.
+
+## ococ overlap candidates (registered 2026-12-24, not replaced)
+
+Per new-stage instruction: differential convergence first,
+then ococ overlap scan.  Candidates only; no replacement
+this round.  Summary table occx/OCOC-OVERLAP.md is
+coordinator-maintained.
+
+| occx config module | ococ counterpart | overlap |
+|---|---|---|
+| codex_config_cloud_bundle_delivery / cloud_backend / origins_read_write (JSON value/parse/print) | lib/json.ml | JSON codec; occx shape already follows ococ, serde_json wording layer stays |
+| codex_toml_edit (comment-preserving edit) | lib/jsonc_edit.ml, lib/config_update.ml | decor-preserving edit engine pattern; TOML vs JSONC grammar differs |
+| codex_config_loader / layer_stack_state (discovery, layering) | lib/config_discovery.ml, lib/config_load.ml, lib/config_watch.ml | config discovery/merge/watch; codex layer precedence + trust is codex-specific |
+| codex_config_unicode / codex_config_idna (UCD/UTS46/NFC) | lib/unicode_norm.ml | NFC/normalization tables; occx tables are fuller (15.1 UCD), ococ verified in TUI use |
+| codex_config_model_provider (endpoint URL/IDNA/punycode) | sqrequest/sq_tls.ml (idna_label), lib/runner_provider.ml | punycode/IDNA label, provider header spellings |
+| codex_config_fuzzy_matching | lib/fuzzy.ml, lib/fuzzy_accents.ml | fuzzy scoring/accent folding |
+| codex_config_path_and_shell_env (wildmatch, shell env) | lib/tool_glob.ml | glob/wildmatch matching |
+| codex_config_toml_datetime / diagnostics datetime | lib/json.ml / sqrequest date parsing (bear_tls_server) | RFC3339/IMF-fixdate parse+format |
+| codex_config_plugin_archive_download (RSA verify, bignum) | sqrequest/bear_tls_server.ml | Montgomery bignum already copy-carried from there |
+| codex_config_execution_* / tls_* / zstd_* / complete_formula_ct / constant_time (crypto/compression primitives) | sqrequest/bear_chacha.ml, sqrequest/bear_mlkem.ml, sqrequest/sq_tls.ml, lib/x25519.ml, lib/push_crypto.ml | ChaCha/X25519/TLS primitives; zstd has no ococ counterpart found |
+| codex_config_http_* (request builder/transport decisions) | lib/http_engine.ml, lib/ai_http_runtime.ml, sqrequest/sqrequest.ml | HTTP request shape/transport |
+| codex_config_auth_claims_proxy_routing (JWT, proxy env) | lib/auth_login.ml, lib/oauth_refresh.ml, lib/credential_chain.ml | JWT/OAuth claim handling, credential store |
+| codex_config_mcp / mcp_text_rendering | lib/mcp.ml, lib/mcp_remote.ml, lib/mcp_wiring.ml | MCP server config shape/rendering |
+| codex_config_schema / schemars_generator | lib/schema_contracts.ml, lib/tool_schema_projection.ml | JSON-schema generation |
+| codex_config_git_root_discovery | lib/worktree.ml, lib/fs_util.ml | git root/worktree discovery |
+| codex_config_home_directory / path_utilities | lib/platform.ml, lib/fs_util.ml | home/platform path handling |
+| codex_config_blocking_lru_cache / capped_output_buffer / string_truncation_template | lib/shared_cache.ml, lib/tool_output.ml | LRU cache, output capping/truncation |

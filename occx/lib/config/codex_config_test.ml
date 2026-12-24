@@ -2808,5 +2808,51 @@ code_mode = { enabled = true }
            remove: codex mcp remove t"));
 
 
+  check "document-order field validation (fix round 5)"
+    (let decode src =
+       match T.parse src with
+       | Ok v -> Ty.decode v
+       | Error e -> Error { Ty.path = []; message = e.message }
+     in
+     let err_path src =
+       match decode src with Error e -> Some (e.Ty.path, e.Ty.message) | Ok _ -> None
+     in
+     err_path "analytics = { enabled = \"yes\" }\nmodel = 123\n"
+     = Some
+         ( [ "analytics"; "enabled" ],
+           "invalid type: string \"yes\", expected a boolean" )
+     && err_path "model = 123\nanalytics = { enabled = \"yes\" }\n"
+        = Some ([ "model" ], "invalid type: integer `123`, expected a string")
+     && err_path "tui = { notifications = \"bogus\" }\n"
+        = Some
+            ( [ "tui" ],
+              "data did not match any variant of untagged enum Notifications" )
+     && err_path "otel = { exporter = \"bogus\" }\n"
+        = Some
+            ( [ "otel"; "exporter" ],
+              "unknown variant `bogus`, expected one of `none`, `gateway`, \
+               `statsig`, `otlp-http`, `otlp-grpc`" )
+     && err_path "daybreak = 1.5\n"
+        = Some
+            ( [ "daybreak" ],
+              "invalid type: floating point `1.5`, expected a boolean" )
+     && err_path "sqlite_home = 1.5\n"
+        = Some
+            ( [ "sqlite_home" ],
+              "invalid type: floating point `1.5`, expected path string" )
+     && err_path "goals = { max_goal_token_budget = 0 }\n"
+        = Some
+            ( [ "goals"; "max_goal_token_budget" ],
+              "invalid value: integer `0`, expected a nonzero u64" )
+     && err_path "mcp_enterprise_managed_auth = {}\n"
+        = Some ([ "mcp_enterprise_managed_auth" ], "missing field `idp`")
+     && (match
+           decode
+             "analytics = { enabled = false }\n[tui]\nnotifications = \
+              [\"agent-turn-complete\"]\n[otel]\nexporter = \"none\"\n"
+         with
+         | Ok _ -> true
+         | Error _ -> false));
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

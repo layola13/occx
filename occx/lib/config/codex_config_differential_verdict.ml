@@ -84,7 +84,22 @@
    marketplace list, -c overrides, enum decode, mcp
    env_vars/disabled/url list+get) found no other new diffs
    beyond cfg-263 extensions.  Counts now: 211 / 11 / 13 / 31
-   = 266. *)
+   = 266.
+   Fix round 5 / sixth-pass acceptance (2026-12-24, HEAD
+   3bec1ed1): fresh 109-field wrong-type scan found ~55
+   ConfigToml fields unvalidated in decode (analytics/notice/
+   otel/tui.notifications/... accepted rc0 vs oracle bootstrap
+   error) plus expected-name drift (path string, usize/u64,
+   ShellEnvironmentPolicyTomlRaw) and struct-order vs serde
+   document-order first error.  Library fix: document-order
+   validation for all 109 fields incl. nested scalar/enum/
+   untagged/flatten shapes (cfg-267 consistent; source-newer
+   validations cfg-268 version-drift).  cfg-266 narrowed:
+   includeLayers answers in communicate-style probe but
+   layers=[] (pass-5 hang not reproduced this probe shape);
+   still appserver-owned.  Other 12 true-diff unchanged at
+   the pre-fix binary (root wiring pending).  Counts now:
+   212 / 12 / 13 / 31 = 268. *)
 
 type verdict = Consistent | Version_drift | True_diff | Blocked_live
 
@@ -362,7 +377,9 @@ let first_pass_verdicts : (string * string * verdict * string) list =
     ("cfg-263", "mcp add/list/get text rendering", True_diff, "narrowed round 4: binary still prints OAuth login hint on stdio add, list Auth lowercase unpadded, env_vars unmasked (FOO vs FOO=*****), get missing http_headers_helper + remove: lines; library codex_config_mcp_text_rendering now renders list/get text byte-exact vs oracle probes (Auth Display, padded columns, env masking, helper/remove lines) and login_hint decision ready, cli/root must call them; list/get --json byte-consistent");
     ("cfg-264", "required system/user/profile layers", Consistent, "new+fixed: loader always pushes system, base user and profile-v2 layers as empty tables when file missing or ignore_user_config (load_config_toml_for_required_layer/load_user_config_layer), matching oracle config/read layers for empty CODEX_HOME");
     ("cfg-265", "toml_edit table-removal decor", Consistent, "new+fixed: remove_table drops decor prefix (blank/comment block above header), keeps following section decor (sibling first-child normalization, later-sibling comment drop), emptied document renders empty, mcp remove prunes empty [mcp_servers] parent; oracle-probed byte cases in self-checks");
-    ("cfg-266", "appserver config/read includeLayers", True_diff, "new round 4: config/read with includeLayers=true gets no response at binary (25s probe, empty and populated CODEX_HOME; params {} answers, oracle answers both); appserver dispatch, config library origins/layers ready (cfg-259/264)");
+    ("cfg-266", "appserver config/read includeLayers", True_diff, "narrowed round 5: communicate-style probe answers includeLayers but layers=[] empty (pass-5 25s hang not reproduced under this probe shape; oracle probe flaky, no id=2 response captured); appserver dispatch must populate layers from config library config_read_layers (cfg-259/264)");
+    ("cfg-267", "ConfigToml field validation coverage + error order", Consistent, "new+fixed round 5: 109-field wrong-type scan (float probe, features list stderr) found ~55 fields unvalidated (daybreak/auto_review/browser_use/permissions/tui/analytics/otel/notice/... rc0 vs oracle bootstrap rc1) + expected-name drift (sqlite_home/log_dir path string, project_doc_max_bytes/tool_output_token_limit usize, background_terminal_max_timeout u64, ShellEnvironmentPolicyTomlRaw) + struct-order first error vs serde document order; decode now validates all fields in document order incl. nested scalar/enum/untagged Notifications/Repr/MicrophoneChannels, flatten path truncation (permissions/plugins/apps), otel exporter table form, missing-field idp/type; self-check 228/228, binary flip on rebuild (root already calls loader decode, incl. -c overrides)");
+    ("cfg-268", "source-newer field validations vs oracle", Version_drift, "round 5 validation follows source 52baeae where oracle 0.164.0-alpha.9 accepts: otel exporter gateway variant, tui notification_method osc777, rollout_trace/code_mode/responses.process_mode/skills.catalog_layout/realtime.session_type fields, tui.max_conversation_width >= 20 (G5)");
   ]
 
 let count v =
