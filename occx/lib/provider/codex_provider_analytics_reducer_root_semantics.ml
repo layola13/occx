@@ -952,14 +952,18 @@ let record_item_review_summary reducer key reviewer status resolution
 
 let emit_review_event reducer (review : pending_review_state) reviewer status
     resolution completed_at_ms =
+  (* item_review_summary_key: only command/file-change/MCP
+     subjects feed the per-item summary. *)
   (match review.item_id with
-   | Some item_id ->
+   | Some item_id
+     when List.mem review.subject_kind
+            [ "CommandExecution"; "FileChange"; "McpToolCall" ] ->
        record_item_review_summary reducer
          { thread_id = review.thread_id;
            turn_id = review.turn_id;
            item_id }
          reviewer status resolution review
-   | None -> ());
+   | Some _ | None -> ());
   let site =
     drop_site "review" review.thread_id (Some review.turn_id)
       (Some review.review_id) review.item_id

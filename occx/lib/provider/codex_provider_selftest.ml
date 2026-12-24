@@ -9613,6 +9613,412 @@ let () =
      && R.turn_snapshot r "evict-0" = J.null
      && R.turn_snapshot r "evict-257" <> J.null);
 
+  (* --- round 19: reducer response/notification supply --- *)
+  check "provider round19 reducer response notification tool lifecycle"
+    (let module R = P.Codex_provider_analytics_reducer_root_semantics in
+     let module N =
+       P.Codex_provider_analytics_reducer_notification_root_semantics
+     in
+     let r = R.create ~originator:"codex_cli_rs" () in
+     let fact fields = J.obj fields in
+     let ingest fields = N.ingest_full r (fact fields) in
+     let notify fields =
+       ingest
+         [ ("fact", J.str "Notification");
+           ("notification", J.obj fields) ]
+     in
+     let params_of events =
+       match events with
+       | [ event ] -> (
+           match J.get "event_params" event with
+           | Some params -> params
+           | None -> J.null)
+       | _ -> J.null
+     in
+     ignore
+       (ingest
+          [ ("fact", J.str "Initialize"); ("connection_id", J.int 7);
+            ( "params",
+              J.obj
+                [ ( "clientInfo",
+                    J.obj [ ("name", J.str "cli"); ("version", J.str "1") ] );
+                  ("capabilities", J.obj [ ("experimentalApi", J.bool true) ])
+                ] );
+            ("product_client_id", J.str "codex_cli_rs");
+            ("runtime", J.obj [ ("codex_rs_version", J.str "0") ]);
+            ("rpc_transport", J.str "stdio") ]);
+     let initialized =
+       ingest
+         [ ("fact", J.str "ClientResponse"); ("connection_id", J.int 7);
+           ("request_id", J.str "req-thread");
+           ( "response",
+             J.obj
+               [ ("kind", J.str "ThreadStart");
+                 ( "thread",
+                   J.obj
+                     [ ("id", J.str "th"); ("sessionId", J.str "sess");
+                       ("cwd", J.str "/nonexistent-occx-r19");
+                       ("ephemeral", J.bool false);
+                       ("threadSource", J.str "user");
+                       ("parentThreadId", J.null); ("forkedFromId", J.null);
+                       ("createdAt", J.int 10) ] );
+                 ("model", J.str "m") ] ) ]
+     in
+     ignore
+       (notify
+          [ ("kind", J.str "TurnStarted"); ("threadId", J.str "th");
+            ( "turn",
+              J.obj [ ("id", J.str "tu"); ("startedAt", J.int 100) ] ) ]);
+     let command_item =
+       J.obj
+         [ ("type", J.str "commandExecution"); ("id", J.str "cmd1");
+           ("source", J.str "agent"); ("status", J.str "completed");
+           ( "commandActions",
+             J.arr
+               [ J.obj [ ("type", J.str "read") ];
+                 J.obj [ ("type", J.str "search") ] ] );
+           ("exitCode", J.int 0); ("durationMs", J.int 40);
+           ("pluginId", J.str "plug@mk");
+           ("scriptPath", J.str "scripts/run.sh") ]
+     in
+     ignore
+       (notify
+          [ ("kind", J.str "ItemStarted"); ("threadId", J.str "th");
+            ("turnId", J.str "tu"); ("item", command_item);
+            ("startedAtMs", J.int 1000) ]);
+     let command_events =
+       notify
+         [ ("kind", J.str "ItemCompleted"); ("threadId", J.str "th");
+           ("turnId", J.str "tu"); ("item", command_item);
+           ("completedAtMs", J.int 1050) ]
+     in
+     let command_params = params_of command_events in
+     (* CUA: started event, completion, duplicate completion held. *)
+     let cua_item =
+       J.obj
+         [ ("type", J.str "mcpToolCall"); ("id", J.str "cua1");
+           ("server", J.str "node_repl"); ("tool", J.str "js");
+           ("status", J.str "completed"); ("durationMs", J.int 5) ]
+     in
+     let cua_started =
+       notify
+         [ ("kind", J.str "ItemStarted"); ("threadId", J.str "th");
+           ("turnId", J.str "tu"); ("item", cua_item);
+           ("startedAtMs", J.int 1100) ]
+     in
+     ignore
+       (ingest
+          [ ("fact", J.str "Custom");
+            ("custom", J.str "McpToolCallElicitation");
+            ( "input",
+              J.obj
+                [ ("thread_id", J.str "th"); ("turn_id", J.str "tu");
+                  ("item_id", J.str "cua1");
+                  ("elicitation_type", J.str "auth_or_link") ] ) ]);
+     let cua_completed =
+       notify
+         [ ("kind", J.str "ItemCompleted"); ("threadId", J.str "th");
+           ("turnId", J.str "tu"); ("item", cua_item);
+           ("completedAtMs", J.int 1120) ]
+     in
+     let cua_duplicate =
+       notify
+         [ ("kind", J.str "ItemCompleted"); ("threadId", J.str "th");
+           ("turnId", J.str "tu"); ("item", cua_item);
+           ("completedAtMs", J.int 1130) ]
+     in
+     let guardian =
+       notify
+         [ ("kind", J.str "ItemGuardianApprovalReviewCompleted");
+           ("threadId", J.str "th"); ("turnId", J.str "tu");
+           ("startedAtMs", J.int 900); ("completedAtMs", J.int 950);
+           ("reviewId", J.str "rev1"); ("targetItemId", J.str "cmd1");
+           ("review", J.obj [ ("status", J.str "approved") ]);
+           ("action", J.obj [ ("type", J.str "command") ]) ]
+     in
+     let archived =
+       notify
+         [ ("kind", J.str "ThreadArchived"); ("threadId", J.str "th") ]
+     in
+     N.codex_provider_analytics_reducer_notification_root_registry_count = 52
+     && List.length initialized = 1
+     && J.get_string "initialization_mode" (params_of initialized)
+        = Some "new"
+     && J.get "is_worktree" (params_of initialized) = Some J.null
+     && J.get_string "tool_name" command_params = Some "shell"
+     && J.get_string "terminal_status" command_params = Some "completed"
+     && J.get_int "duration_ms" command_params = Some 50
+     && J.get_int "command_read_action_count" command_params = Some 1
+     && J.get_string "script_path" command_params = Some "scripts/run.sh"
+     && List.length cua_started = 1
+     && J.get_string "event_type" (List.hd cua_started)
+        = Some "codex_cua_tool_call_started"
+     && J.get_string "elicitation_type" (params_of cua_completed)
+        = Some "auth_or_link"
+     && cua_duplicate = []
+     && J.get_string "subject_kind" (params_of guardian)
+        = Some "command_execution"
+     && J.get_string "action" (params_of archived) = Some "archived"
+     && J.get_int "tool_counts_total" (R.turn_snapshot r "tu") = Some 2);
+  check "provider round19 reducer turn event code mode control artifact"
+    (let module R = P.Codex_provider_analytics_reducer_root_semantics in
+     let module N =
+       P.Codex_provider_analytics_reducer_notification_root_semantics
+     in
+     let r = R.create ~originator:"codex_cli_rs" () in
+     let fact fields = J.obj fields in
+     let ingest fields = N.ingest_full r (fact fields) in
+     let custom name input =
+       ingest
+         [ ("fact", J.str "Custom"); ("custom", J.str name);
+           ("input", input) ]
+     in
+     let notify fields =
+       ingest
+         [ ("fact", J.str "Notification");
+           ("notification", J.obj fields) ]
+     in
+     ignore
+       (ingest
+          [ ("fact", J.str "Initialize"); ("connection_id", J.int 3);
+            ( "params",
+              J.obj
+                [ ( "clientInfo",
+                    J.obj [ ("name", J.str "cli"); ("version", J.str "1") ] ) ]
+            );
+            ("product_client_id", J.str "codex_cli_rs");
+            ("runtime", J.obj []); ("rpc_transport", J.str "stdio") ]);
+     ignore
+       (ingest
+          [ ("fact", J.str "ClientResponse"); ("connection_id", J.int 3);
+            ("request_id", J.str "r0");
+            ( "response",
+              J.obj
+                [ ("kind", J.str "ThreadStart");
+                  ( "thread",
+                    J.obj
+                      [ ("id", J.str "th"); ("sessionId", J.str "sess");
+                        ("cwd", J.str ""); ("ephemeral", J.bool true);
+                        ("threadSource", J.str "user");
+                        ("createdAt", J.int 1) ] );
+                  ("model", J.str "m") ] ) ]);
+     ignore
+       (ingest
+          [ ("fact", J.str "ClientRequest"); ("connection_id", J.int 3);
+            ("request_id", J.str "r1");
+            ( "request",
+              J.obj
+                [ ("method", J.str "turn/start");
+                  ( "params",
+                    J.obj
+                      [ ("threadId", J.str "th");
+                        ( "input",
+                          J.arr
+                            [ J.obj [ ("type", J.str "image") ];
+                              J.obj [ ("type", J.str "text") ] ] ) ] ) ] ) ]);
+     ignore
+       (ingest
+          [ ("fact", J.str "ClientResponse"); ("connection_id", J.int 3);
+            ("request_id", J.str "r1");
+            ( "response",
+              J.obj
+                [ ("kind", J.str "TurnStart");
+                  ("turn", J.obj [ ("id", J.str "tu") ]) ] ) ]);
+     ignore
+       (notify
+          [ ("kind", J.str "TurnStarted"); ("threadId", J.str "th");
+            ( "turn",
+              J.obj [ ("id", J.str "tu"); ("startedAt", J.int 100) ] ) ]);
+     ignore
+       (custom "TurnResolvedConfig"
+          (J.obj
+             [ ("turn_id", J.str "tu"); ("thread_id", J.str "th");
+               ("num_input_images", J.int 1);
+               ("active_plugin_ids_at_turn_start", J.arr []);
+               ( "turn_metadata",
+                 J.obj
+                   [ ("root_turn_id", J.str "tu");
+                     ("turn_trigger", J.str "user");
+                     ("codex_turn_source", J.null) ] );
+               ("submission_type", J.str "default");
+               ("ephemeral", J.bool true); ("model", J.str "m");
+               ("model_provider", J.str "openai");
+               ( "permission_profile",
+                 J.obj
+                   [ ("kind", J.str "Managed");
+                     ("has_full_disk_write_access", J.bool false);
+                     ("network_enabled", J.bool false);
+                     ("writable_roots_empty", J.bool false) ] );
+               ("permission_profile_cwd", J.str "");
+               ("reasoning_effort", J.str "high");
+               ("reasoning_summary", J.str "None");
+               ("service_tier", J.null); ("approval_policy", J.str "on-request");
+               ("approvals_reviewer", J.str "user");
+               ("guardian_v2_enabled", J.bool false);
+               ("multi_agent_version", J.str "v1");
+               ("sandbox_network_access", J.bool false);
+               ("windows_mxc_opt_out", J.bool false);
+               ("collaboration_mode", J.str "Default");
+               ("personality", J.str "None"); ("workspace_kind", J.null);
+               ("is_first_turn", J.bool true) ]));
+     ignore
+       (custom "TurnProfile"
+          (J.obj
+             [ ("turn_id", J.str "tu");
+               ( "profile",
+                 J.obj
+                   [ ( "critical_path",
+                       J.obj [ ("kind", J.str "Disabled") ] );
+                     ("before_first_sampling_ms", J.int 1);
+                     ("sampling_ms", J.int 2); ("compaction_ms", J.int 0);
+                     ("between_sampling_overhead_ms", J.int 0);
+                     ("tool_blocking_ms", J.int 0);
+                     ("after_last_sampling_ms", J.int 0);
+                     ("sampling_request_count", J.int 1);
+                     ("sampling_retry_count", J.int 0);
+                     ("tools_change_count", J.int 0) ] ) ]));
+     ignore
+       (notify
+          [ ("kind", J.str "TurnDiffUpdated"); ("threadId", J.str "th");
+            ("turnId", J.str "tu");
+            ( "diff",
+              J.str
+                "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1 +1 @@\n-old\n+new\n"
+            ) ]);
+     (* Code-mode cell attribution + subsequent response emission. *)
+     ignore
+       (custom "CodeModeToolCall"
+          (J.obj
+             [ ("variant", J.str "CellStarted"); ("thread_id", J.str "th");
+               ("turn_id", J.str "tu"); ("call_id", J.str "parent");
+               ("cell_id", J.str "cell1") ]));
+     ignore
+       (custom "CodeModeToolCall"
+          (J.obj
+             [ ("variant", J.str "ChildStarted"); ("thread_id", J.str "th");
+               ("turn_id", J.str "tu"); ("call_id", J.str "child");
+               ("cell_id", J.str "cell1") ]));
+     ignore
+       (custom "CodeModeToolCall"
+          (J.obj
+             [ ("variant", J.str "SamplingResponseCompleted");
+               ("thread_id", J.str "th"); ("turn_id", J.str "tu");
+               ("response_id", J.str "resp1");
+               ("tool_call_ids", J.arr [ J.str "parent" ]) ]));
+     let child_held =
+       custom "CodeModeToolCall"
+         (J.obj
+            [ ("variant", J.str "Completed"); ("thread_id", J.str "th");
+              ("turn_id", J.str "tu"); ("call_id", J.str "child");
+              ("cell_id", J.str "cell1"); ("tool_name", J.str "exec");
+              ("started_at_ms", J.int 1000); ("completed_at_ms", J.int 1010);
+              ("status", J.str "Completed") ])
+     in
+     let subsequent =
+       custom "CodeModeToolCall"
+         (J.obj
+            [ ("variant", J.str "SamplingResponseCompleted");
+              ("thread_id", J.str "th"); ("turn_id", J.str "tu");
+              ("response_id", J.str "resp2"); ("tool_call_ids", J.arr []) ])
+     in
+     let subsequent_params =
+       match subsequent with
+       | [ event ] -> (
+           match J.get "event_params" event with
+           | Some params -> params
+           | None -> J.null)
+       | _ -> J.null
+     in
+     let control_held =
+       custom "ControlToolCall"
+         (J.obj
+            [ ("thread_id", J.str "th"); ("turn_id", J.str "tu");
+              ("call_id", J.str "ctl1"); ("cell_id", J.null);
+              ("tool_name", J.str "wait"); ("started_at_ms", J.int 1020);
+              ("completed_at_ms", J.int 1030);
+              ("status", J.str "Rejected") ])
+     in
+     let artifact =
+       custom "ArtifactOperation"
+         (J.obj
+            [ ( "tracking",
+                J.obj
+                  [ ("thread_id", J.str "th"); ("turn_id", J.str "tu");
+                    ("product_client_id", J.str "pc");
+                    ("model_slug", J.str "m") ] );
+              ( "operation",
+                J.obj
+                  [ ("item_id", J.str "art1");
+                    ("lifecycle", J.str "started");
+                    ("occurred_at_ms", J.int 5);
+                    ("plugin_id", J.str "plug@mk");
+                    ("script_path", J.str "s.py"); ("skill", J.str "sk");
+                    ("artifact_type", J.str "slides");
+                    ("operation_kind", J.str "create");
+                    ("expected_output_count", J.int 1);
+                    ("output_format", J.str "pptx");
+                    ("execution_backend", J.str "local") ] ) ])
+     in
+     let completed_events =
+       notify
+         [ ("kind", J.str "TurnCompleted"); ("threadId", J.str "th");
+           ( "turn",
+             J.obj
+               [ ("id", J.str "tu"); ("status", J.str "completed");
+                 ("completedAt", J.int 200); ("durationMs", J.int 5000) ] ) ]
+     in
+     let turn_params =
+       match
+         List.find_opt
+           (fun event ->
+             J.get_string "event_type" event = Some "codex_turn_event")
+           completed_events
+       with
+       | Some event -> (
+           match J.get "event_params" event with
+           | Some params -> params
+           | None -> J.null)
+       | None -> J.null
+     in
+     let accepted_params =
+       match
+         List.find_opt
+           (fun event ->
+             J.get_string "event_type" event
+             = Some "codex_accepted_line_fingerprints")
+           completed_events
+       with
+       | Some event -> (
+           match J.get "event_params" event with
+           | Some params -> params
+           | None -> J.null)
+       | None -> J.null
+     in
+     child_held = [] && List.length subsequent = 1
+     && J.get_string "tool_event_type" subsequent_params
+        = Some "inner_tool_call"
+     && J.get_string "parent_call_id" subsequent_params = Some "parent"
+     && J.get_string "originating_response_id" subsequent_params
+        = Some "resp1"
+     && J.get_string "subsequent_response_id" subsequent_params
+        = Some "resp2"
+     && control_held = [] && List.length artifact = 1
+     && J.get_string "event_type" (List.hd artifact)
+        = Some "codex_artifact_operation"
+     && J.get_string "critical_path_status" turn_params = Some "disabled"
+     && J.get_string "sandbox_policy" turn_params = Some "workspace_write"
+     && J.get_string "service_tier" turn_params = Some "default"
+     && J.get_int "num_input_images" turn_params = Some 1
+     && J.get_int "total_tool_call_count" turn_params = Some 2
+     && J.get_int "accepted_added_lines" accepted_params = Some 1
+     && J.get_int "accepted_deleted_lines" accepted_params = Some 1
+     && List.exists
+          (fun event ->
+            J.get_string "event_type" event
+            = Some "codex_control_tool_call_event")
+          completed_events
+     && R.flush_thread r "th" = []);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

@@ -5524,3 +5524,65 @@ Codex_encoding_utilities, originator resolution from
 Codex_provider_login_root_supply_semantics, runtime metadata
 and queue record from the round-17 module; nothing replaced.
 ococ overlap unchanged.
+
+## Completeness deepening round 19: analytics reducer response/notification root supply (2026-12-25)
+
+Semantic deepening: one new module (semantic name, 2,000 lines
+<=2000: codex_provider_analytics_reducer_notification_root_semantics)
+transcribes the reducer arms round 18 left host-side —
+ingest_response (ThreadStart/ThreadResume/ThreadFork via
+emit_thread_initialized with the real is_worktree git probe,
+TurnStart/TurnSteer/TurnInterrupt request consumption),
+ingest_notification (ThreadArchived/Unarchived params,
+ItemStarted/ItemCompleted tool-item lifecycle for every
+tracked payload variant with outcome ladders, command /
+file-change / dynamic-content counts, web-search action and
+query counts, safe plugin script paths, CUA started events
+with duplicate-completion suppression, MCP elicitation
+classification consumption, verbatim missing-state drop
+warnings, ItemGuardianApprovalReviewCompleted subject /
+permission ladders, ThreadClosed cascade, realtime voice
+arms, TurnStarted/TurnDiffUpdated/TurnCompleted),
+maybe_emit_turn_event with codex_turn_event_params
+(critical-path flatten, sandbox/collaboration/
+reasoning-summary/personality modes, codex-error subreason
+ladder, dictation skip-None) and accepted_lines.rs (diff
+counts with hunk/header rules, fingerprint event, real
+repo-hash probe reused from round 17), plus the Custom arms
+ArtifactOperation, CodeModeToolCall (cell table, child
+attribution, sampling-response subsequent-response emission)
+and ControlToolCall; tool_response_attribution /
+enrich_tool_response_event now run inside record_tool_event
+in upstream order.  ingest_full is the complete dispatch
+(TurnResolvedConfig/TurnTokenUsage/TurnProfile delegate then
+maybe_emit, as upstream); queue_reducer_full adapts it onto
+the round-17 queue record.  Round-18 emit_review_event now
+gates item summaries to command/file-change/MCP subjects
+(item_review_summary_key).  52 registry entries.  Missing
+remains 0: no registry entry was removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache dune build -j 2
+--build-dir ~/workspace/.tmp-cache/build-provider-r19
+(provider selftest target) passes; codex_provider_selftest
+296 checks pass (2 new: thread-start initialization, command
+lifecycle event with action counts and safe script path, CUA
+started/completed with elicitation consumption and duplicate
+suppression, guardian-review-completed, archive params, tool
+counts; and full turn lifecycle — turn/start request/response,
+resolved config + profile + diff, code-mode cell/child/
+sampling attribution with subsequent-response emission,
+control tool held then flushed at TurnCompleted, artifact
+operation, turn event with critical-path/sandbox/service-tier
+ladders, accepted-line counts).  Remaining shallow surface:
+0 registered functions run through the generic engine;
+struct/enum field types remain Codex_json.t at the JSON
+boundary (protocol camelCase with snake_case fallback,
+permission-profile derived predicates and turn-metadata
+snapshot supplied on the fact); the analytics reducer is now
+complete — every AnalyticsFact and CustomAnalyticsFact arm
+ingests through ingest_full.  Overlap registered only: state
+tables / context ladder / review and steer emission from
+round 18, queue record / runtime metadata / repo-hash probe
+from round 17, wire spellings from
+Codex_analytics_events_traces; nothing replaced.  ococ
+overlap unchanged.
