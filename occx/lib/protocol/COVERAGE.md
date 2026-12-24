@@ -6938,7 +6938,7 @@ exact-name home with its attribute/impl/field semantics:
   ENTERPRISE_MANAGED_AUTHORIZATION_EXTENSION_ID.  Matcher
   evaluation is config-crate upstream, not protocol.
 - `codex_protocol_turn_permission_event_surface.ml` (1,312
-  lines, 16 pins): ResolvedPermissionProfile /
+  lines, 15 pins): ResolvedPermissionProfile /
   EscalationPermissions; raw filesystem seam
   (RawFileSystemSandboxEntry/Policy, missing-path behavior,
   FileSystemSandboxPolicyContext, TryFrom conversions incl.
@@ -7012,3 +7012,114 @@ Remaining: absent-name surface 0 (180/180 homed); shallow pins
 enum variant payloads/discriminants, field types per struct,
 derive-trait sets per type, and cfg(target_os) conditional
 surface.
+
+## Round 28 (2026-12-25) — private decl / variant / field-type / derive / cfg layer census
+
+Shallow pins and absent pub names were already 0, so this round
+censused the layers round 27 named as next: private (non-pub)
+decls, enum variant payloads/discriminants, field types per
+struct, derive-trait sets, and cfg(target_os) surface, across
+the owned crates at 52baeae (lexical, non-test .rs,
+#[cfg(test)] modules stripped; pub totals reconcile with
+round 27: 1272+13+16=1301 structs, 487+5+12=504 enums,
+142+15+7=164 consts, 1+6=7 statics, 12+1=13 traits).
+
+Census (`codex_private_variant_derive_cfg_census.ml`, 371
+lines, 3 pins): 453 private decls at indent <= 4 (244 const,
+83 struct, 73 type, 35 enum, 17 static, 1 trait) + 18 fn-local;
+69 pub(crate)/pub(super) decls, absent 0.  Enum variants 1,967
+(1,240 unit, 328 tuple, 399 struct), explicit discriminants 0,
+#[repr] 0 in owned crates; 197 variant names have no exact
+snake_case identifier in occx (upper bound — most bodied under
+prefixed constructors or wire strings).  Field lines 8,508
+(4,456 pub), 1,285 distinct type heads (Option 2,715, String
+1,262, Vec 414, bool 384, i64 163, ThreadId 139).  Derive
+attrs 1,826, trait names 12,499, 144 distinct sets (Clone
+1,714, Debug 1,699, PartialEq 1,584, Deserialize 1,513,
+Serialize 1,494, JsonSchema 1,437, TS 1,394, Eq 935, Copy 316,
+Default 233, Hash 52, ExperimentalApi 44, Display 33).
+#[cfg] attrs 270 (192 test, 38 target_os, 29 unix, 24 windows),
+77 platform cfgs, 28 cfg! macros, 1 cfg_attr.
+
+Of the private decls, 135 occurrences (133 unique names; the
+two STARTUP_BACKFILL_* constants each have cfg(not(test))/
+cfg(test) arms) occurred nowhere as an identifier in
+occx/lib/protocol at round start (d7902028): 67 const, 35
+struct, 18 enum, 10 static, 4 type, 1 trait.  Every one now
+has an exact-name home:
+
+- `codex_private_decl_protocol_history_surface.ml` (1,293
+  lines, 15 pins): ROOT_SEGMENT + agent-name validation;
+  CodexErrorInfoWire (serde(other) tag probe, strict known
+  payloads); MultiAgentModeWire (none -> Custom(""));
+  provider-auth default constants + non_zero_u64;
+  LegacyDynamicToolSpec + normalize_dynamic_tool_specs
+  (mixed canonical/legacy rejection, namespace grouping,
+  defer_loading derivation); NOW_OVERRIDE cfg(test) seam;
+  HookPromptXml parse/serialize; ToolSerde/ResourceSerde/
+  ResourceTemplateSerde adapters + deserialize_lossy_opt_i64;
+  RawMcpServerRequirement; FileSystemPermissionsDe /
+  SerializedManagedFileSystemPermissions /
+  TaggedPermissionProfile / PermissionProfileDe;
+  TRUNCATED_MARKER; ModelInfoWithLegacyBaseInstructions(Ref)
+  flatten + legacy promotion; METADATA_LINKS cfg!(linux|macos);
+  Resolved/PreparedFileSystemEntry; StoredTargetedModeration;
+  INTERNAL_CHAT_MESSAGE_METADATA_PASSTHROUGH_FIELD_BYTES +
+  ResultMetadataEntry; McpMedia data_url; ResolvedPaths
+  OnceLock; INVALID_PATH; history CODE_MODE_DELIVERY_INCOMPLETE
+  + RolloutEventVisitor/RolloutEventMap rejected-audio capture.
+- `codex_private_decl_rollout_state_surface.ml` (691 lines, 12
+  pins): compression retry delay / line-reader inner / age +
+  stale + runtime constants / CompressionPass /
+  CompressionMeasurement + outcome tags / ColdFileState /
+  histogram names + RATIO_BASIS_POINTS; UNAVAILABLE_DATA_URL;
+  EVENT_MSG_MARKERS + RolloutFileVisitor module type;
+  ROLLOUT_MAINTENANCE_LOCK; BackfillRolloutPath +
+  FILENAME_TS_FORMAT; persistence metric names + sample
+  denominator/label + TurnSizeTotals/CompletedTurnMeasurement/
+  TurnMeasurementUpdate/CountingWriter; RolloutCmd /
+  RolloutWriterTask / ThreadListArchiveFilter /
+  ThreadListRepairMode / RolloutLineRef; OtelDbTelemetry;
+  STARTUP_BACKFILL_* cfg pairs; MeasuredLines stop/metrics
+  semantics; log queue/batch/flush constants, LogDbCommand,
+  SpanLogContext/SpanFieldVisitor/MessageVisitor first-wins,
+  PROCESS_LOG_UUID OnceLock; DEFAULT_BUSY_TIMEOUT, GOALS_DB /
+  QUEUE_DB specs; FeedbackLogRow byte budget; reclamation
+  intervals/reserve/pages + PassOutcome sleep table +
+  ReclamationOptions; BACKUP_DIR_NAME + RECOVERY_BACKUPS
+  task-local collect; rollback-journal timeouts; macOS ACL
+  constants; IMAGE_DIRECTORY.
+- `codex_private_decl_app_prompts_utils_surface.ml` (625
+  lines, 10 pins): JsonSchemaEmitter + INTERFACE_MARKER;
+  TypeScriptFixtureCollector first-error; four
+  *ParamsTypeScript untagged TS enums; SandboxPolicyDeserialize
+  with legacy restricted-access rejection wording; multi-agent
+  hint texts verbatim; request-permission / full-access /
+  review-exit template aliases; four review LazyLock<Template>
+  statics as render functions; apps/plugins byte caps and
+  intro/usage texts verbatim; ABSOLUTE_PATH_BASE/HOME
+  thread-locals with restore; JsonByteCounter /
+  AsciiJsonFormatter (\uXXXX + surrogate pairs) /
+  BoundedBuffer WriteZero; MAX_DETAIL_BYTES.
+
+Production deviation found and fixed: MultiAgentMode "none"
+was accepted by the app-server thread/turn/settings params
+codecs but emitted back as "none"; upstream deserializes via
+MultiAgentModeWire (none -> Custom("")) and serializes
+{"custom":""}.  `normalize_multi_agent_mode_field` in
+codex_app_server_v2_thread_turn_codecs.ml now normalizes all
+three params paths.  Other private-constant values audited
+against production bodies (metric names, sample denominator,
+compression ages, busy timeouts, unavailable data URL,
+truncated marker, log queue capacity) already matched under
+prefixed names.
+
+ococ overlap registered only; nothing reused.
+
+Remaining: absent private-name surface 0 (135/135 homed);
+absent pub-name 0; shallow pins 0; explicit discriminants 0;
+repr 0.  Next layers not yet censused: private fn bodies per
+module, 197 absent variant names (upper bound, mostly
+prefixed/wire-string bodied), per-struct field-type tables,
+per-type derive sets, and cfg-arm body differences
+(77 platform cfgs).

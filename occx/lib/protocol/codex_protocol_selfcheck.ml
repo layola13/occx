@@ -3315,6 +3315,36 @@ let () =
     Codex_protocol.Codex_attribute_impl_field_census.checks;
   check "attribute/impl/field census pin count"
     (Codex_protocol.Codex_attribute_impl_field_census.check_count = 3);
+  List.iter
+    (fun (name, ok) ->
+      check ("private decl protocol/history surface: " ^ name) ok)
+    Codex_protocol.Codex_private_decl_protocol_history_surface.checks;
+  check "private decl protocol/history surface pin count"
+    (Codex_protocol.Codex_private_decl_protocol_history_surface
+     .check_count
+     = 15);
+  List.iter
+    (fun (name, ok) ->
+      check ("private decl rollout/state surface: " ^ name) ok)
+    Codex_protocol.Codex_private_decl_rollout_state_surface.checks;
+  check "private decl rollout/state surface pin count"
+    (Codex_protocol.Codex_private_decl_rollout_state_surface.check_count
+     = 12);
+  List.iter
+    (fun (name, ok) ->
+      check ("private decl app/prompts/utils surface: " ^ name) ok)
+    Codex_protocol.Codex_private_decl_app_prompts_utils_surface.checks;
+  check "private decl app/prompts/utils surface pin count"
+    (Codex_protocol.Codex_private_decl_app_prompts_utils_surface
+     .check_count
+     = 10);
+  List.iter
+    (fun (name, ok) ->
+      check ("private/variant/derive/cfg census: " ^ name) ok)
+    Codex_protocol.Codex_private_variant_derive_cfg_census.checks;
+  check "private/variant/derive/cfg census pin count"
+    (Codex_protocol.Codex_private_variant_derive_cfg_census.check_count
+     = 3);
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

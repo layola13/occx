@@ -189,7 +189,11 @@
   codex_protocol_turn_permission_event_surface
   codex_app_server_absent_wire_surface
   codex_rollout_state_wrapper_surface
-  codex_attribute_impl_field_census))
+  codex_attribute_impl_field_census
+  codex_private_decl_protocol_history_surface
+  codex_private_decl_rollout_state_surface
+  codex_private_decl_app_prompts_utils_surface
+  codex_private_variant_derive_cfg_census))
 
 (executable
  (name codex_protocol_selfcheck)

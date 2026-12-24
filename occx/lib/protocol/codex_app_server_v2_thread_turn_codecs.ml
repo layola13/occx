@@ -352,10 +352,20 @@ let validate_multi_agent_mode json =
   | Some (J.String "none") -> Ok ()
   | Some _ -> Error "unknown variant for MultiAgentMode"
 
+(* MultiAgentMode deserializes via MultiAgentModeWire, where
+   "none" becomes Custom(""); serializing emits {"custom":""},
+   never "none" (round 28 private-decl audit). *)
+let normalize_multi_agent_mode_field json =
+  match J.find "multiAgentMode" json with
+  | Some (J.String "none") ->
+      set_field json "multiAgentMode"
+        (J.obj [ ("custom", J.some (J.String "")) ])
+  | _ -> json
+
 let thread_start_params_of_json json =
   let* normalized = W.thread_start_params_of_json json in
   let* () = validate_multi_agent_mode normalized in
-  normalize_environments_field normalized
+  normalize_environments_field (normalize_multi_agent_mode_field normalized)
 
 let thread_start_params_to_json = thread_start_params_of_json
 
@@ -366,7 +376,7 @@ let turn_start_params_of_json json =
     W.validate_enum_field normalized "cyberAccessProgram"
       (List.map fst cyber_access_program_map)
   in
-  normalize_environments_field normalized
+  normalize_environments_field (normalize_multi_agent_mode_field normalized)
 
 let turn_start_params_to_json = turn_start_params_of_json
 
@@ -384,7 +394,7 @@ let thread_settings_update_params_of_json json =
     W.normalize_specs thread_settings_update_params_specs json
   in
   let* () = validate_multi_agent_mode normalized in
-  normalize_environments_field normalized
+  normalize_environments_field (normalize_multi_agent_mode_field normalized)
 
 let thread_settings_update_params_to_json =
   thread_settings_update_params_of_json
