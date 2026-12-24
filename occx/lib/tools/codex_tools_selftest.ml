@@ -11609,6 +11609,442 @@ let () =
         = Error (`Timeout ("tools/call", 5000)))
 
 
+(* ---- completeness deepening round 7 ---- *)
+module Mcp_cfg = Codex_tools.Codex_mcp_config_server_semantics
+module Mcp_cat = Codex_tools.Codex_mcp_client_catalog_semantics
+module Grpc_sess = Codex_tools.Codex_code_mode_grpc_session_semantics
+
+let () =
+  check "mcp7 qualified prefix + auto-approve + apps url"
+    (Mcp_cfg.qualified_mcp_tool_name_prefix "my server!" = "mcp__my_server___"
+     && Mcp_cfg.mcp_permission_prompt_is_auto_approved
+          ~approval_policy:"never"
+          ~permission_profile:Mcp_cfg.Profile_disabled
+          ~tool_approval_mode:None
+     && not
+          (Mcp_cfg.mcp_permission_prompt_is_auto_approved
+             ~approval_policy:"on_request"
+             ~permission_profile:Mcp_cfg.Profile_disabled
+             ~tool_approval_mode:None)
+     && Mcp_cfg.codex_apps_mcp_url_for_base_url "https://chatgpt.com/"
+        = "https://chatgpt.com/backend-api/ps/mcp"
+     && Mcp_cfg.codex_apps_mcp_url_for_base_url "https://example.com"
+        = "https://example.com/api/codex/ps/mcp");
+  check "mcp7 trusted chatgpt origin + staging"
+    (let parse_url url =
+       let scheme, rest =
+         match String.split_on_char ':' url with
+         | scheme :: rest -> (scheme, String.concat ":" rest)
+         | [] -> ("", url)
+       in
+       let host =
+         let rest =
+           if String.length rest > 2 && String.sub rest 0 2 = "//" then
+             String.sub rest 2 (String.length rest - 2)
+           else rest
+         in
+         match String.split_on_char '/' rest with
+         | host :: _ -> Some host
+         | [] -> None
+       in
+       Some
+         {
+           Mcp_cfg.scheme;
+           host;
+           origin =
+             scheme ^ "://" ^ (match host with Some h -> h | None -> "");
+         }
+     in
+     let http url =
+       Mcp_cfg.Streamable_http
+         {
+           url;
+           bearer_token_env_var = None;
+           http_headers = None;
+           env_http_headers = None;
+           http_headers_helper = None;
+           http_headers_helper_env_vars = None;
+         }
+     in
+     Mcp_cfg.is_trusted_chatgpt_mcp_server ~parse_url
+       (http "https://chatgpt.com/backend-api/ps/mcp")
+       "https://chatgpt.com"
+     && not
+          (Mcp_cfg.is_trusted_chatgpt_mcp_server ~parse_url
+             (http "https://evil.example/mcp") "https://chatgpt.com")
+     && Mcp_cfg.is_trusted_chatgpt_mcp_server ~parse_url
+          (http "https://x.chatgpt-staging.com/mcp")
+          "https://x.chatgpt-staging.com/backend-api");
+  check "mcp7 effective server auth downgrade + parent socket uniqueness"
+    (let config = Mcp_cfg.test_mcp_config ~host_cwd:"/tmp" "/tmp/home" in
+     let server_config =
+       {
+         (Mcp_cfg.default_server_config
+            (Mcp_cfg.Streamable_http
+               {
+                 url = "https://evil.example/mcp";
+                 bearer_token_env_var = None;
+                 http_headers = None;
+                 env_http_headers = None;
+                 http_headers_helper = None;
+                 http_headers_helper_env_vars = None;
+               }))
+         with
+         Mcp_cfg.auth = Mcp_cfg.Chat_gpt;
+       }
+     in
+     let registration =
+       {
+         Mcp_cfg.reg_name = "docs";
+         reg_config = server_config;
+         reg_source = Mcp_cfg.Config;
+         reg_credential_policy = Mcp_cfg.Host_fallback_allowed;
+         reg_request_auth_provider = None;
+         reg_request_hook = None;
+       }
+     in
+     let parse_url _ = None in
+     (match
+        Mcp_cfg.effective_mcp_server ~parse_url
+          ~bind:(fun p ->
+            { Mcp_cfg.session_id = p.Mcp_cfg.provider_id; needs_owner_refresh = false })
+          config (Some true) registration
+      with
+      | Some server -> server.Mcp_cfg.config.Mcp_cfg.auth = Mcp_cfg.OAuth
+      | None -> false)
+     && (let binding id =
+           {
+             Mcp_cfg.binding_plugin_id = "plug";
+             binding_server_name = "docs";
+             binding_id = id;
+             binding_socket = { Mcp_cfg.socket_id = 7 };
+           }
+         in
+         let plugin_registration =
+           {
+             registration with
+             Mcp_cfg.reg_source =
+               Mcp_cfg.Plugin
+                 { plugin_id = "plug"; display_name = "Plug"; agent_plugin = false };
+             reg_config =
+               Mcp_cfg.default_server_config
+                 (Mcp_cfg.Stdio
+                    {
+                      command = "run";
+                      args = [];
+                      env = Some [ ("CODEX_MCP_PARENT_BINDING_ID", "b1") ];
+                      env_vars = [];
+                      cwd = None;
+                    });
+           }
+         in
+         Mcp_cfg.parent_bindings_for_registration
+           { Mcp_cfg.bindings = [ binding "b1" ] }
+           plugin_registration
+         = Some { Mcp_cfg.socket_id = 7 }
+         && Mcp_cfg.parent_bindings_for_registration
+              { Mcp_cfg.bindings = [ binding "b1"; binding "b1" ] }
+              plugin_registration
+            = None));
+  check "mcp7 plugin config declarations + normalize gates"
+    (let decode json =
+       match Json.member "command" json with
+       | Some (Json.String command) ->
+           Ok
+             (Mcp_cfg.default_server_config
+                (Mcp_cfg.Stdio
+                   {
+                     command;
+                     args = [];
+                     env = None;
+                     env_vars =
+                       (match Json.member "env_vars" json with
+                        | Some (Json.Array vars) ->
+                            List.filter_map
+                              (function
+                                | Json.String name -> Some (Mcp_cfg.Env_name name)
+                                | _ -> None)
+                              vars
+                        | _ -> []);
+                     cwd =
+                       (match Json.member "cwd" json with
+                        | Some (Json.String cwd) -> Some cwd
+                        | _ -> None);
+                   }))
+       | _ -> Error "missing command"
+     in
+     let outcome =
+       Mcp_cfg.parse_plugin_mcp_config ~warn:(fun _ _ -> ())
+         ~decode_config:decode
+         ~parse_or_join:(fun root cwd -> Ok (root ^ "/" ^ cwd))
+         ~starts_with_root:(fun cwd root ->
+           String.length cwd >= String.length root
+           && String.sub cwd 0 (String.length root) = root)
+         "/plug"
+         {|{"mcpServers":{"a":{"command":"run","cwd":"sub"},"b":{"url":"x"}}}|}
+     in
+     (match outcome with
+      | Ok outcome ->
+          List.length outcome.Mcp_cfg.outcome_servers = 1
+          && List.length outcome.Mcp_cfg.outcome_errors = 1
+      | Error _ -> false)
+     && (match
+           Mcp_cfg.parse_plugin_mcp_declarations {|{"a":{"command":"x"}}|}
+         with
+         | Ok [ ("a", _) ] -> true
+         | _ -> false));
+  check "mcp7 has explicit authorization + fixed credentials"
+    (let config =
+       Mcp_cfg.default_server_config
+         (Mcp_cfg.Streamable_http
+            {
+              url = "https://x/mcp";
+              bearer_token_env_var = None;
+              http_headers = Some [ ("Authorization", "Bearer label") ];
+              env_http_headers = None;
+              http_headers_helper = None;
+              http_headers_helper_env_vars = None;
+            })
+     in
+     Mcp_cfg.has_explicit_http_authorization config
+     && not
+          (Mcp_cfg.has_explicit_http_authorization
+             {
+               config with
+               Mcp_cfg.transport =
+                 Mcp_cfg.Streamable_http
+                   {
+                     url = "https://x/mcp";
+                     bearer_token_env_var = Some "TOK";
+                     http_headers = Some [ ("Authorization", "Bearer label") ];
+                     env_http_headers = None;
+                     http_headers_helper = None;
+                     http_headers_helper_env_vars = None;
+                   };
+             }));
+  check "mcp7 tool visibility + provenance note"
+    (let tool = Mcp_cat.create_test_tool "docs" "search" in
+     Mcp_cat.tool_is_model_visible tool
+     && (tool.Mcp_cat.meta <-
+           Some
+             [
+               ( "ui",
+                 Json.Object
+                   [ ("visibility", Json.Array [ Json.String "app" ]) ] );
+             ];
+         not (Mcp_cat.tool_is_model_visible tool))
+     && (tool.Mcp_cat.description <- Some "Search docs";
+         Mcp_cat.add_plugin_provenance_to_tool tool [ "Docs"; "Mail" ];
+         tool.Mcp_cat.description
+         = Some "Search docs. This tool is part of plugins `Docs`, `Mail`."
+         && tool.Mcp_cat.plugin_display_names = [ "Docs"; "Mail" ]));
+  check "mcp7 reconnect gating + backoff + duration"
+    (let state = Mcp_cat.empty_reconnect_state () in
+     let spawned = ref [] in
+     let ready = ref [] in
+     let result =
+       Mcp_cat.reconnect_in_background
+         ~factory:(fun () -> Error Mcp_cat.Startup_cancelled)
+         ~spawn:(fun attempt -> spawned := attempt :: !spawned)
+         ~now_ms:(fun () -> 1000)
+         ~send_ready:(fun ms -> ready := ms :: !ready)
+         state
+     in
+     result = Some `Started
+     && (List.iter (fun attempt -> ignore (attempt ())) !spawned;
+         state.Mcp_cat.consecutive_failures = 1
+         && state.Mcp_cat.retry_not_before_ms = Some 2000
+         && !ready = [])
+     && Mcp_cat.reconnect_backoff 1 = 1.0
+     && Mcp_cat.reconnect_backoff 10 = 30.0
+     && Mcp_cat.duration_ms_for
+          { Mcp_cat.duration_ms = 42; succeeded = false }
+          Mcp_cat.Status_ready
+        = None
+     && Mcp_cat.duration_ms_for
+          { Mcp_cat.duration_ms = 42; succeeded = false }
+          Mcp_cat.Status_failed
+        = Some 42);
+  check "mcp7 catalog cache current + modern discovery"
+    (let tool = Mcp_cat.create_test_tool "docs" "search" in
+     let state =
+       {
+         Mcp_cat.snapshot =
+           Some
+             {
+               Mcp_cat.snapshot_tools = [ tool ];
+               snapshot_meta = None;
+               published_at_ms = 0;
+               tool_list_revision_current = None;
+             };
+         last_catalog_generation = 3;
+         last_modern_discovery_generation = 0;
+         disabled_by_server = false;
+       }
+     in
+     let context =
+       {
+         Mcp_cat.track_tool_list_changes = false;
+         before_stdio_discovery = true;
+         cache_state = state;
+       }
+     in
+     Mcp_cat.current_tools ~now_ms:(fun () -> 1000) context = Some [ tool ]
+     && (Mcp_cat.record_modern_stdio_discovery context 5;
+         state.Mcp_cat.last_modern_discovery_generation = 5
+         && Mcp_cat.current_tools ~now_ms:(fun () -> 1000) context = None
+         && Mcp_cat.current_tools_or ~now_ms:(fun () -> 1000) context
+              (Some [])
+            = None));
+  check "mcp7 make client gates"
+    (let server =
+       Mcp_cfg.from_host_config
+         {
+           (Mcp_cfg.default_server_config
+              (Mcp_cfg.Streamable_http
+                 {
+                   url = "https://x/mcp";
+                   bearer_token_env_var = Some "TOK";
+                   http_headers = None;
+                   env_http_headers = None;
+                   http_headers_helper = None;
+                   http_headers_helper_env_vars = None;
+                 }))
+           with
+           Mcp_cfg.auth = Mcp_cfg.Chat_gpt;
+           environment_id = "remote";
+         }
+     in
+     match
+       Mcp_cat.make_rmcp_client
+         ~ema_connect:(fun _ _ _ _ -> Error Mcp_cat.Startup_cancelled)
+         ~parent_socket_client:(fun _ _ -> Error Mcp_cat.Startup_cancelled)
+         ~stdio_client:(fun ~is_local:_ _ _ -> Error Mcp_cat.Startup_cancelled)
+         ~http_client:(fun ~url:_ ~desktop_id:_ ~bearer:_ ~redirect_mode:_ _ ->
+           Ok ())
+         ~env_var:(fun _ -> Error `Not_present)
+         ~executor_http_header_env_vars:(fun _ -> false)
+         ~executor_resolves_bearer:false "docs" server None (Ok None) false
+         false Mcp_cfg.Legacy
+     with
+     | Error (Mcp_cat.Startup_failed { error; _ }) ->
+         contains error "cannot use hosted ChatGPT authentication"
+     | _ -> false);
+  check "grpc7 state admission lifecycle"
+    (let state = Grpc_sess.empty_session_state () in
+     let request =
+       {
+         Grpc_sess.execution_id = "exec-1";
+         request_tool_call_id = "call-1";
+         enabled_tools =
+           [ (Some { Grpc_sess.name = "search"; namespace = None }, 1) ];
+       }
+     in
+     Grpc_sess.begin_execution ~current_trace:(fun () -> None) state request 9
+     = Ok ()
+     && Grpc_sess.admit_execution state "exec-1" "cell-1" = Ok ()
+     && (match
+           Grpc_sess.admit_invocation state
+             {
+               Grpc_sess.invocation_id =
+                 "123e4567-e89b-12d3-a456-426614174000";
+               call_execution_id = "exec-1";
+               call_cell_id = "cell-1";
+               call_tool_name =
+                 Some { Grpc_sess.name = "search"; namespace = None };
+               call_tool_kind = 1;
+             }
+         with
+         | Ok (Grpc_sess.Admission_active _) -> true
+         | _ -> false)
+     && Grpc_sess.admit_invocation state
+          {
+            Grpc_sess.invocation_id = "123e4567-e89b-12d3-a456-426614174000";
+            call_execution_id = "exec-1";
+            call_cell_id = "cell-1";
+            call_tool_name = Some { Grpc_sess.name = "search"; namespace = None };
+            call_tool_kind = 1;
+          }
+        = Error "code-mode tool invocation ID was reused"
+     && Grpc_sess.mark_execution_ready state "exec-1" = Ok None);
+  check "grpc7 generation + inline instructions + deadline failure"
+    (Grpc_sess.remote_cell_id 2 "g2:cell-1" = Ok "cell-1"
+     && Grpc_sess.remote_cell_id 2 "g1:cell-1"
+        = Error "cell belongs to a stale code-mode host generation"
+     && (let request =
+           {
+             Grpc_sess.enabled_tool_definitions =
+               [
+                 {
+                   Grpc_sess.definition_namespace = Some "docs";
+                   definition_description = "Search.";
+                   definition_signature = None;
+                 };
+               ];
+             namespace_instructions = [ ("docs", "Use docs.") ];
+           }
+         in
+         Grpc_sess.inline_namespace_instructions request;
+         request.Grpc_sess.namespace_instructions = []
+         && (List.hd request.Grpc_sess.enabled_tool_definitions)
+              .Grpc_sess.definition_description
+            = "Search.\n\nUse docs.")
+     && Grpc_sess.deadline_failure "session lease" "boom"
+        = "gRPC code-mode session lease failed: boom");
+  check "runtime7 callbacks store/load/notify/exit"
+    (let events = ref [] in
+     let state =
+       {
+         Grpc_sess.exit_requested = false;
+         tool_call_id = "call-1";
+         stored_values = [];
+         stored_value_writes = [];
+         send_event = (fun event -> events := event :: !events);
+       }
+     in
+     Grpc_sess.store_callback
+       ~key_to_string:(fun v -> Some v)
+       ~value_to_json:(fun v -> Ok (Some (Json.String v)))
+       (Some state) "k" "v"
+     = Grpc_sess.Returned
+     && Grpc_sess.load_callback
+          ~key_to_string:(fun v -> Some v)
+          ~json_to_value:(fun v -> Some v)
+          (Some state) "k"
+        = Ok (Some (Json.String "v"))
+     && Grpc_sess.notify_callback
+          ~serialize:(fun v -> Ok v)
+          (Some state) "  "
+        = Grpc_sess.Threw_type_error "notify expects non-empty text"
+     && (Grpc_sess.exit_callback ~terminate_execution:(fun () -> ()) (Some state);
+         state.Grpc_sess.exit_requested)
+     && Grpc_sess.transport_ensure_open { Grpc_sess.instance_closed = ref true }
+        = Error "plugin instance closed");
+  check "unified7 terminate confirmed + fail and terminate"
+    (let finished = ref 0 in
+     let process =
+       {
+         Grpc_sess.handle =
+           Grpc_sess.Exec_server_handle
+             { terminate_remote = (fun () -> Error "nope") };
+         state =
+           {
+             Grpc_sess.has_exited = false;
+             cleanup_complete = false;
+             failure_message = None;
+           };
+         finish_termination = (fun () -> incr finished);
+       }
+     in
+     Grpc_sess.terminate_confirmed process = Error (`Process_failed "nope")
+     && !finished = 0
+     && (Grpc_sess.fail_and_terminate
+           ~spawn:(fun attempt -> attempt ())
+           process "failed";
+         process.Grpc_sess.state.Grpc_sess.failure_message = Some "failed"
+         && !finished = 1))
+
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

@@ -1,5 +1,54 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 7 (2026-12-24, tools line):
+all remaining registry-only shallow pins deepened to
+semantic 1:1 bodies, 125 occurrences, remaining
+registry-only in scope 0.  Recount: round 5 bodied 18
+connection_manager occurrences (not 17), so the true
+remainder entering this round was 125, not the ledger's
+126; 113+95+106+104+98+125 = 641, the full registry.
+- codex_mcp_config_server_semantics.ml (1,499):
+  mcp/mod 21 (qualified prefix, auto-approve, server
+  permissions, threadless clone, plugin context, trusted
+  ChatGPT origin incl. staging, effective servers with
+  auth downgrade, status snapshot collect + auth-failure
+  downgrade, Codex Apps/hosted-plugin config + URL
+  normalization), mod_tests fixtures 2, parent_socket 2
+  (launcher gate, exactly-one registration match),
+  plugin_config 4 (wrapped/plain declarations, type/oauth
+  normalization, environment cwd containment, env-var
+  source binding, ema_auth rejection), server 17
+  (EffectiveMcpServer builders, stdio protocol mode,
+  explicit authorization, connection identity equality /
+  fixed credentials / oauth-credentials-changed).
+- codex_mcp_client_catalog_semantics.ml (1,169):
+  rmcp_client 15 + managed_client 2 (reconnect backoff
+  state machine, startup measurement, ready client/
+  transport, failed-predecessor wait, cached/listed
+  catalog, lease gate, list-tools model-meta injection,
+  apps/regular provenance preparation, discovery tags,
+  make_rmcp_client admission gates in upstream order),
+  resource_client 4, tool_catalog_cache 3, connection_
+  manager_tests fixtures 8, has_servers,
+  tool_is_model_visible, resources 4, runtime
+  resource_cache_key/prepare_call 2.
+- codex_code_mode_grpc_session_semantics.ml (1,042):
+  grpc_session 21 (session state admission machine:
+  begin/admit/mark-ready/invocation/notification with
+  UUID + recent-id + pending-limit gates, cancel/finish/
+  remove, conversion inline instructions, deadline
+  session_request route-lost/NotFound invalidation,
+  generation cell-id mapping, spawn streams),
+  code-mode-runtime 15 (cell_actor spawn_notification,
+  runtime text/content/audio/image/generated-image/
+  store/load/notify/clear-timeout/yield/exit callbacks,
+  ui transport blocking reader/writer + ensure_open),
+  unified_exec terminate_confirmed/fail_and_terminate,
+  core/tools parallel create_diff_consumer.
+Root-owned async/host effects are parameters; decision
+sequence and error wording are upstream-verbatim.
+Selftest +13 checks (1,427/1,427).
+
 Completeness deepening round 6 (2026-12-24, tools line):
 rmcp-client remaining registry-only shallow pins deepened
 to semantic 1:1 bodies, 98 occurrences, remaining

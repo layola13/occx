@@ -117,3 +117,17 @@ deepened).  Remaining by crate: codex-mcp 87, misc 38
 (code-mode grpc_session 21, code-mode-runtime 15,
 core/unified_exec process 2), core/tools 1; rmcp-client,
 ext/goal, apply-patch, shell-command and tools are 0.
+
+Deepening round 7 (2026-12-24): the last 125 registry-only
+occurrences now have semantic bodies (codex-mcp 86:
+mcp/mod 21, mod_tests 2, parent_socket 2, plugin_config
+4, server 17, rmcp_client/managed_client 17,
+resource_client 4, tool_catalog_cache 3,
+connection_manager_tests 8, has_servers 1,
+tool_is_model_visible 1, resources 4, runtime 2; misc
+38: code-mode grpc_session 21, code-mode-runtime 15,
+core/unified_exec process 2; core/tools parallel 1);
+registry-only remaining: 0 of the original 641.
+Recount correction: round 5 deepened 104 occurrences
+(connection_manager 18, not 17), so rounds sum
+113+95+106+104+98+125 = 641 exactly.
