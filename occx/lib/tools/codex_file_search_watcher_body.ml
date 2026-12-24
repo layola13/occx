@@ -21,6 +21,8 @@
 
 module Trunc = Codex_truncation
 module Tables = Codex_unicode_tables_body
+module Delta = Codex_unicode_delta_body
+module Nucleo_normalize = Codex_nucleo_normalize_body
 
 (* ============================================================ *)
 (* 0. UTF-8 codepoint helpers (shared by matcher + indices)     *)
@@ -113,41 +115,15 @@ let fold_codepoint cp = Tables.lowercase (Tables.simple_fold cp)
 let fold_string s =
   encode_utf8 (List.concat_map fold_codepoint (decode_utf8 s))
 
-(* nucleo chars::normalize: Latin variants of ASCII
-   letters map to the ASCII base (single codepoint;
-   æ/þ/ð/ŋ are not in the table and stay themselves,
-   ß -> s, ø -> o, đ -> d, ł -> l, ħ -> h, ŧ -> t,
-   ı -> i, ſ -> s, ƒ -> f).  Generated here from
-   canonical decomposition to an ASCII base plus the
-   explicit non-decomposing letters; the crate table
-   also covers some IPA/turned letters without
-   decomposition (registered byte-verify residual). *)
-let normalize_codepoint cp =
-  match cp with
-  | 0xDF -> 0x73 (* ß -> s *)
-  | 0xD8 -> 0x4F | 0xF8 -> 0x6F (* ø *)
-  | 0x110 -> 0x44 | 0x111 -> 0x64 (* đ *)
-  | 0x141 -> 0x4C | 0x142 -> 0x6C (* ł *)
-  | 0x126 -> 0x48 | 0x127 -> 0x68 (* ħ *)
-  | 0x166 -> 0x54 | 0x167 -> 0x74 (* ŧ *)
-  | 0x131 -> 0x69 (* ı *)
-  | 0x17F -> 0x73 (* ſ *)
-  | 0x192 -> 0x66 (* ƒ *)
-  | 0x130 -> 0x49 (* İ -> I in normalize table *)
-  | _ ->
-      if cp < 0xC0 then cp
-      else
-        match Tables.decompose_canonical cp with
-        | base :: rest
-          when base < 0x80
-               && ((base >= 0x41 && base <= 0x5A)
-                   || (base >= 0x61 && base <= 0x7A))
-               && rest <> []
-               && List.for_all
-                    (fun part -> Tables.combining_class part <> 0)
-                    rest ->
-            base
-        | _ -> cp
+(* nucleo chars::normalize: exact crate table
+   (DATA1/DATA2/DATA3 incl. the generate_table defect
+   and the unreachable DATA2 tail) in
+   Codex_nucleo_normalize_body.  Note this differs from
+   a decomposition approximation: e.g. U+0110 (Đ) and
+   U+0126 (Ħ) are identity (only the lowercase forms
+   are in DATA1), while IPA/turned/small-capital rows
+   map per the table. *)
+let normalize_codepoint cp = Nucleo_normalize.normalize cp
 
 (* Smart normalization base codepoint (kept name). *)
 let strip_diacritic cp = normalize_codepoint cp
@@ -526,26 +502,76 @@ type char_class =
   | Cls_number
 
 (* CharClass ordering matters in bonus_for
-   (class > Delimiter). *)
+   (class > Delimiter): crate order is Whitespace <
+   NonWord < Delimiter < Lower < Upper < Letter <
+   Number. *)
 let char_class_rank = function
   | Cls_whitespace -> 0
-  | Cls_delimiter -> 1
-  | Cls_non_word -> 2
+  | Cls_non_word -> 1
+  | Cls_delimiter -> 2
   | Cls_lower -> 3
   | Cls_upper -> 4
   | Cls_letter -> 5
   | Cls_number -> 6
 
+(* Rust char property over the 15.1 table plus the
+   Unicode 17 delta (is_lowercase/is_alphabetic/
+   is_whitespace; Numeric is Nd/Nl/No). *)
+let rust_property name cp =
+  let base =
+    if name = "Numeric" then
+      match Tables.category_of cp with
+      | "Nd" | "Nl" | "No" -> true
+      | _ -> false
+    else Tables.in_property name cp
+  in
+  match
+    List.find_opt
+      (fun (key, _, _) -> key = name)
+      Delta.rust_property_delta
+  with
+  | Some (_, additions, removals) ->
+      (base || Delta.in_ranges additions cp)
+      && not (Delta.in_ranges removals cp)
+  | None -> base
+
+(* nucleo chars::char_class: ASCII fast path (lower,
+   upper, number, whitespace, delimiter '/', else
+   NonWord); non-ASCII by Rust properties in crate
+   order: is_lowercase -> Lower, is_upper_case (key of
+   the Unicode 15 simple-fold table) -> Upper,
+   is_numeric -> Number, is_alphabetic -> Letter,
+   is_whitespace -> Whitespace, else NonWord. *)
 let char_class_of cp =
-  if cp = 0x2F then Cls_delimiter
-  else if Tables.in_property "White_Space" cp then Cls_whitespace
-  else
-    match Tables.category_of cp with
-    | "Ll" -> Cls_lower
-    | "Lu" | "Lt" -> Cls_upper
-    | "Nd" -> Cls_number
-    | cat when String.length cat = 2 && cat.[0] = 'L' -> Cls_letter
-    | _ -> Cls_non_word
+  if cp < 0x80 then
+    if cp >= 0x61 && cp <= 0x7A then Cls_lower
+    else if cp >= 0x41 && cp <= 0x5A then Cls_upper
+    else if cp >= 0x30 && cp <= 0x39 then Cls_number
+    else if
+      cp = 0x20 || (cp >= 0x09 && cp <= 0x0D)
+    then Cls_whitespace
+    else if cp = 0x2F then Cls_delimiter
+    else Cls_non_word
+  else if rust_property "Lowercase" cp then Cls_lower
+  else if
+    (* is_upper_case: simple_fold key; the fold table is
+       sorted, binary search via pair lookup shape *)
+    let table = Tables.simple_fold_table in
+    let lo = ref 0 and hi = ref (Array.length table - 1) in
+    let found = ref false in
+    while !lo <= !hi && not !found do
+      let mid = (!lo + !hi) / 2 in
+      let k, _ = table.(mid) in
+      if cp = k then found := true
+      else if cp < k then hi := mid - 1
+      else lo := mid + 1
+    done;
+    !found
+  then Cls_upper
+  else if rust_property "Numeric" cp then Cls_number
+  else if rust_property "Alphabetic" cp then Cls_letter
+  else if rust_property "White_Space" cp then Cls_whitespace
+  else Cls_non_word
 
 let bonus_boundary = 8
 let bonus_boundary_white = 8 (* match_paths *)
@@ -583,27 +609,61 @@ let grapheme_first_codepoints s =
   Tables.grapheme_clusters_codepoints (decode_utf8 s)
   |> List.map List.hd |> Array.of_list
 
-(* Smart normalization: normalize (Latin -> ASCII) is
-   applied when the needle itself contains no character
-   that normalization would change.  Case folding is
-   simple folding (single codepoint). *)
+(* Smart normalization (pattern.rs Atom::new with
+   CaseMatching::Ignore + Normalization::Smart): ASCII
+   needle chars are ascii-lowercased and do not affect
+   the normalize flag; non-ASCII needle chars are
+   simple-folded first, and normalize stays on only if
+   every folded char is unchanged by the normalize
+   table.  The needle itself is never normalize-mapped.
+   needle_normalizes reports the opposite of the flag
+   (historical name: needle contains a character that
+   normalization would change, after folding). *)
+let prepare_atom_needle atom =
+  let normalize = ref true in
+  let needle =
+    grapheme_first_codepoints atom.needle_text
+    |> Array.map (fun cp ->
+           if cp < 0x80 then
+             if cp >= 0x41 && cp <= 0x5A then cp + 32 else cp
+           else
+             let folded = Tables.simple_fold cp in
+             if normalize_codepoint folded <> folded then
+               normalize := false;
+             folded)
+  in
+  (needle, !normalize)
+
 let needle_normalizes needle_text =
   grapheme_first_codepoints needle_text
-  |> Array.exists (fun cp -> normalize_codepoint cp <> cp)
+  |> Array.exists (fun cp ->
+         cp >= 0x80
+         &&
+         let folded = Tables.simple_fold cp in
+         normalize_codepoint folded <> folded)
 
-let prepare_atom_needle atom =
-  let normalize = not (needle_normalizes atom.needle_text) in
-  grapheme_first_codepoints atom.needle_text
-  |> Array.map (fun cp ->
-         let cp = if normalize then normalize_codepoint cp else cp in
-         Tables.simple_fold cp)
-
+(* Haystack preparation (chars::char_class_and_normalize
+   with ignore_case): class is taken from the original
+   codepoint; case folding applies to Upper-class chars,
+   and to every char when normalize is on (normalize
+   first, then simple-fold).  With normalize off,
+   Lower/Letter/Number chars are not folded. *)
 let prepare_haystack ~normalize haystack =
   grapheme_first_codepoints haystack
   |> Array.map (fun cp ->
          let class_ = char_class_of cp in
-         let cp = if normalize then normalize_codepoint cp else cp in
-         (Tables.simple_fold cp, class_))
+         let case_fold = ref (class_ = Cls_upper) in
+         let cp =
+           if normalize && cp >= 0x80 then begin
+             case_fold := true;
+             normalize_codepoint cp
+           end
+           else cp
+         in
+         let cp =
+           if !case_fold then Tables.simple_fold cp else cp
+         in
+         (cp, class_))
 
 (* calculate_score: contiguous span [start, end) of the
    prepared haystack matched against the needle; the
@@ -759,17 +819,16 @@ let fuzzy_score_prepared hay needle =
       Some (min !best 0xFFFF, List.rev !positions)
 
 let score_fuzzy atom haystack =
-  let normalize = not (needle_normalizes atom.needle_text) in
+  let needle, normalize = prepare_atom_needle atom in
   fuzzy_score_prepared
     (prepare_haystack ~normalize haystack)
-    (prepare_atom_needle atom)
+    needle
 
 (* Score one atom against a haystack; None = no match.
    Indices are grapheme indices. *)
 let score_atom atom haystack =
-  let normalize = not (needle_normalizes atom.needle_text) in
+  let needle, normalize = prepare_atom_needle atom in
   let hay = prepare_haystack ~normalize haystack in
-  let needle = prepare_atom_needle atom in
   let hn = Array.length hay and nn = Array.length needle in
   let matches_at pos =
     pos + nn <= hn

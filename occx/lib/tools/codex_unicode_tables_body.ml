@@ -1,15 +1,21 @@
 (* Unicode character tables generated from the local UCD
    15.1.0 (/usr/share/unicode: UnicodeData, CaseFolding,
    SpecialCasing, Scripts, DerivedCoreProperties, PropList,
-   GraphemeBreakProperty, emoji-data).  Pinned crates
-   (regex-syntax 0.8.8, unicode-segmentation 1.12.0,
-   unicode-width 0.1.14/0.2.1, nucleo-matcher 0.3.1 fold
-   table Unicode 15.0) carry their own Unicode data; the
-   residual version delta is the registered byte-verify
-   item, this module replaces the previous major-block
-   approximations with exact 15.1 ranges/mappings.
-   Encodings: ranges "lo-hi,cp,..." hex; pairs "cp:val";
-   maps "cp:a,b;..." hex.  Parsed once at startup. *)
+   GraphemeBreakProperty, emoji-data).  Per-consumer
+   version deltas live in Codex_unicode_delta_body (fix
+   round 8): regex-syntax 0.8.8 is Unicode 16.0.0 (overlay
+   applied in Codex_unicode_property_ranges_body, not
+   here, so grapheme segmentation stays at
+   unicode-segmentation 1.12.0 = Unicode 15.1.0 and the
+   nucleo simple-fold table stays Unicode 15.0);
+   lowercase/full-fold/decomposition/combining-class
+   below consult the Unicode 17 delta additions (Rust
+   char::to_lowercase and unicode-normalization working
+   assumption).  Encodings: ranges "lo-hi,cp,..." hex;
+   pairs "cp:val"; maps "cp:a,b;..." hex.  Parsed once
+   at startup. *)
+
+module Delta = Codex_unicode_delta_body
 
 let parse_hex s = int_of_string ("0x" ^ s)
 
@@ -394,11 +400,16 @@ let full_fold_data =
 
 let full_fold_table = parse_map full_fold_data
 
-(* Full case folding (CaseFolding C+F): ß -> ss etc. *)
+(* Full case folding (CaseFolding C+F): ß -> ss etc.
+   Unicode 17 additions (new cased scripts) from the
+   delta module; existing fold mappings are stable. *)
 let full_fold cp =
   match map_lookup full_fold_table cp with
   | Some v -> v
-  | None -> [ cp ]
+  | None -> (
+      match map_lookup Delta.full_fold_additions cp with
+      | Some v -> v
+      | None -> [ cp ])
 
 let lowercase_data =
   "41:61;42:62;43:63;44:64;45:65;46:66;47:67;48:68;49:69;4a:6a;4b:6b;4c:6c;4d:6d;4e:6e;4f:6f;50:70;" ^
@@ -557,11 +568,16 @@ let lowercase_data =
 let lowercase_table = parse_map lowercase_data
 
 (* char::to_lowercase (context-free): simple lowercase
-   plus unconditional SpecialCasing expansions (U+0130). *)
+   plus unconditional SpecialCasing expansions (U+0130),
+   plus Unicode 17 delta additions (Garay capitals,
+   Cyrillic Tje, Latin Extended-D additions). *)
 let lowercase cp =
   match map_lookup lowercase_table cp with
   | Some v -> v
-  | None -> [ cp ]
+  | None -> (
+      match map_lookup Delta.lowercase_additions cp with
+      | Some v -> v
+      | None -> [ cp ])
 
 let decomp_data =
   "c0:41,300;c1:41,301;c2:41,302;c3:41,303;c4:41,308;c5:41,30a;c7:43,327;c8:45,300;c9:45,301;ca:45," ^
@@ -895,7 +911,12 @@ let ccc_data =
 let ccc_table = parse_pairs ccc_data
 
 let combining_class cp =
-  match pair_lookup ccc_table cp with Some v -> v | None -> 0
+  match pair_lookup ccc_table cp with
+  | Some v -> v
+  | None -> (
+      match pair_lookup Delta.combining_class_additions cp with
+      | Some v -> v
+      | None -> 0)
 
 (* Canonical decomposition (NFD): recursive decomposition
    (Hangul algorithmic) then stable canonical ordering by
@@ -910,7 +931,12 @@ let rec decompose_canonical cp =
   else
     match map_lookup decomp_table cp with
     | Some parts -> List.concat_map decompose_canonical parts
-    | None -> [ cp ]
+    | None -> (
+        (* Unicode 17 canonical decompositions (full NFD
+           sequences from the delta module) *)
+        match map_lookup Delta.decomposition_additions cp with
+        | Some parts -> parts
+        | None -> [ cp ])
 
 let nfd_codepoints cps =
   let decomposed = List.concat_map decompose_canonical cps in

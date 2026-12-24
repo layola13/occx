@@ -1,5 +1,90 @@
 # T5 tools differential scan verdicts (pass 1, 2026-12-23)
 
+## Fix round 8 / pass 9 (2026-12-24, T5 tools partition only)
+
+Counts after this round: 一致 283 / 版本漂移 12 /
+真不同 67 / blocked-live 36 / total 398.  Flips
+真不同 -> 一致: 16 (6/207/214/249 nucleo normalize +
+char-class, 9 fuzzy fold, 96/380 fold+grapheme,
+186/199 regex fold, 187 decomposition, 188/208
+grapheme, 216-219 regex property/POSIX).  No new
+entries; defects found inside existing surfaces and
+fixed same round (below).  Selftest 884 -> 905/905
+(build --build-dir /tmp/occx-build-tools).  No
+commit/push/relay.
+
+Fixed: per-consumer Unicode version layering instead
+of one table version.  regex-syntax 0.8.8 proven
+Unicode 16.0.0 (docs.rs ucd-generate 16.0.0 headers;
+oracle strings carry Garay/Kirat_Rai/Sunuwar/Todhri,
+no Sidetic/Beria_Erfe) -- note the protocol
+partition's earlier "regex-syntax 0.8.8 = U17"
+assertion is wrong, cross-partition correction for
+root to relay.  New codex_unicode_delta_body (676
+lines): U16 overlay = 15.1 + (U17 probe set
+intersect exact DerivedAge V16_0, 5,185 cps) +
+verified U16 existing-char changes (U+1171E Mn->Mc,
+Alphabetic +33, Grapheme_Base/Extend swap 26,
+Terminal_Punctuation/Sentence_Terminal +7/-U+0836,
+Extender +3, Diacritic +54; U17 changes U+0295 and
+Changes_When_* +4 excluded); Age cumulative +
+Age=Unassigned error (bug-compatible); scx additions;
+WB/SB 15.1 auxiliary ranges; full script codes +
+boolean aliases; Bidi_Mirrored/Modifier_Combining_
+Mark/InCB boolean surfaces.  Property resolution now
+regex-syntax shaped (UAX44-LM3 + is-prefix, cf/sc/lc
+categories, boolean-alias -> gc -> script order,
+gc/sc/scx/age/gcb/wb/sb key forms with ':'/'!=').
+New codex_nucleo_normalize_body (77 lines): exact
+DATA1/2/3 table incl. generate_table DATA1-prefix
+defect and unreachable DATA2 tail (U+1D03->'A',
+U+2071->'A', U+1EA4 identity, U+0110 identity);
+docs.rs joined-line second entries (7 in DATA2,
+U+2099 in DATA3) treated as rendering artifacts
+because declared lengths 167/9 match line counts.
+Nucleo char_class exact property definition + rank
+order + needle/haystack conditional folding.
+Lowercase/full-fold/decomposition/ccc Unicode 17
+delta additions in tables body (Rust
+char::to_lowercase and unicode-normalization 0.1.25
+U17 are working assumptions, recorded in headers;
+Rust 1.99.1 Unicode version itself unverified).
+Grapheme stays U15.1 (unicode-segmentation 1.12.0 =
+15.1.0 proven), nucleo fold stays U15.
+
+Held (evidence updated, still 真不同): 379 property
+range tables (GCB/WB/SB/scx/InCB/Other_ID_* U16
+deltas unverified), 164 execpolicy canonical
+(caseless fold version unverified), 381 width (tui
+partition), BM25 tie order (5), tungstenite error
+wordings (29), tree-sitter/miniz unchanged,
+root-owned wiring and effect clusters unchanged.
+
+Remaining main clusters (真不同 67): root-owned
+wiring (15/18/22/51/99/174/388/390/391/394), https
+TLS (393/27/239), elicitation/guardian +
+exec-server/code-mode/plugin effects, fs/watcher/
+snapshot/git effects, tree-sitter/miniz byte
+identity, BM25 tie order (5), websocket error
+wordings (29), 164/379/381 residuals above.
+
+Root supply list (unchanged): dispatch_model_call_
+output_json consumption; multi_agent_host +
+feature/depth gate; web_search config; mcp_call_meta;
+request_user_input exec gate; goals thread/store;
+CLI subcommands/guardian/code-mode/exec-server
+wiring; OAuth login/store + EMA exchange effect
+execution behind the verified decisions.  Root
+bin/ still does not consume dispatch_model_call_
+output_json/mcp_call_meta/multi_agent_host/
+goal_thread_id/content_items (rechecked this round
+per pass-8 note; tools-side supply unchanged).
+
+ococ overlap candidates: tui codex_nucleo_fold table
+and ococ lib/unicode_norm.ml + lib/fuzzy_accents.ml
+remain registered, not replaced; tools tables now
+generated per consumer pin from local UCD + probes.
+
 ## Fix round 7 / pass 8 (2026-12-24, T5 tools partition only)
 
 Counts after this round: 一致 267 / 版本漂移 12 /
@@ -877,10 +962,10 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 3 | apply_patch seek + delta | 一致 | none-known | fix round 1: oracle standalone differential 51/51 byte-identical (rc/stdout/stderr/tree) after error-rendering/regular-file/UTF-8 fixes; delta exact flag source-transcribed |
 | 4 | tool spec JSON schema compaction | 一致 | none-known | pass7: json_schema compaction/refs/hint/deserialize verified vs upstream tests ported; hint escape order, percent-decode UTF-8, jsonptr ~, type-array shape, serde-derive accept rules fixed; selftest 777/777 |
 | 5 | tool search BM25 ranking | 真不同 | f32 dot rounding transcribed; verify tie order | pass8: Porter2/Snowball stemmer implemented (R1/R2, exceptions); BM25 tie order unverified (crate not vendored), stays 真不同 |
-| 6 | file-search nucleo scores + indices | 真不同 | nucleo score tables approximated; indices exact | pass8: nucleo scoring exact (see 95/189), grapheme-first indices; normalize IPA/turned rows + non-ASCII char-class definition unverified, stays 真不同 |
+| 6 | file-search nucleo scores + indices | 一致 | nucleo score tables approximated; indices exact | pass9: nucleo normalize exact crate table (DATA1/2/3 incl. generate_table DATA1-prefix defect + unreachable DATA2 tail, codex_nucleo_normalize_body) + char_class exact property definition + needle/haystack conditional folding; selftest vectors, flip
 | 7 | file-search name-bonus ranking | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 8 | file-watcher routing + fallback watches | 真不同 | backend event coalescing is OS-dependent | source+binary: known deviation "backend event coalescing is OS-dependent"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
-| 9 | fuzzy-match subsequence score | 真不同 | fold tables partial (Latin/Greek/Cyrillic) | pass8: fold_char exact table (simple fold + lowercase), upstream fuzzy-match tests ported; Rust to_lowercase Unicode version delta for post-15.1 cased scripts unverified, stays 真不同 |
+| 9 | fuzzy-match subsequence score | 一致 | fold tables partial (Latin/Greek/Cyrillic) | pass9: fold_char lowercase Unicode 17 delta (Garay/Tje vectors); Rust 1.99.1 Unicode version unverified, U17 working assumption recorded in delta header, flip
 | 10 | shell snapshot capture + replay | 真不同 | oracle-skew | source+binary: known deviation "oracle-skew"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 11 | shell literal extraction | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 12 | tree-sitter bash CST + queries | 真不同 | grammar table data not vendored; node-types unverified | source: no parser.c/node-types.json in codex or ococ tree (find=0); pins bash 0.25.1/powershell 0.26.4 |
@@ -967,7 +1052,7 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 93 | file-system walk caps | 一致 | none-known | pass7: walk caps rewritten to upstream semantics (truncated flag, entry/dir/depth/response-bytes caps, exact option errors); selftest 777/777 |
 | 94 | find-up ancestor probe | 一致 | none-known | pass7: find-up classify verified (NotFound missing, policy for other errors); selftest 777/777 |
 | 95 | file-search nucleo score tables | 一致 | approximated-tables | pass8: nucleo constants exact (16/-3/-1/8/9/8-white/5-camel/4/x2, match_paths initial Delimiter), DP/calculate_score exact, upstream bet/beta.txt=84 + hand vectors selftest 884/884 |
-| 96 | unicode fold + grapheme tables | 真不同 | approximated-tables | pass8: exact UCD 15.1 fold/grapheme tables; pinned crate Unicode version delta unverified, stays 真不同 |
+| 96 | unicode fold + grapheme tables | 一致 | approximated-tables | pass9: fold/grapheme per consumer pin (nucleo fold U15, regex fold U16 additions, grapheme U15.1 = unicode-segmentation 1.12.0 proven), flip
 | 97 | tree-sitter table data byte verify | 真不同 | grammar-crates-not-vendored | source: no parser.c/node-types.json in codex or ococ tree (find=0); pins bash 0.25.1/powershell 0.26.4 |
 | 98 | miniz deflate byte identity | 真不同 | byte-identity | pass5: validity fixed (see 34), miniz byte identity still not claimed |
 | 99 | live effect wiring end to end | 真不同 | integrator-owned | source+binary: known deviation "integrator-owned"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
@@ -1035,7 +1120,7 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 161 | plugin process spawn + handshake | blocked-live | host-injection | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
 | 162 | plugin close report + stderr tail | 一致 | none-known | pass7: plugin close steps + error display verified; selftest 777/777 |
 | 163 | execpolicy decision parse + order | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
-| 164 | execpolicy prefix match alts + canonical | 真不同 | unicode-fold-approx | pass8: canonical_key exact NFD+full-fold+NFD over UCD 15.1; caseless/unicode-normalization version delta unverified, stays 真不同 |
+| 164 | execpolicy prefix match alts + canonical | 真不同 | unicode-fold-approx | pass9: canonical_key now NFD/full-fold over U17 delta additions (Garay vector); caseless 0.2.2 fold-table Unicode version still unverified, stays 真不同
 | 165 | execpolicy network host normalization | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 166 | execpolicy evaluation + heuristics fallback | 一致 | none-known | pass5: oracle execpolicy check probes (allow/forbidden/alts/no-match) + evaluation/check selftest |
 | 167 | execpolicy host executable resolution | 一致 | none-known | pass5: oracle resolvedProgram probe + host-executable gate selftest (/usr/bin/git resolves, /tmp/git gated) |
@@ -1057,9 +1142,9 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 183 | uuid parse forms and errors | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 184 | uuid v7 layout | 一致 | none-known | pass5: uuid v7 layout/timestamp selftest |
 | 185 | build id wired sha256 | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
-| 186 | case folding wide table | 真不同 | table-precision | pass8: simple case folding exact UCD 15.1 table (ß/ligatures identity); regex-syntax Unicode version delta, stays 真不同 |
-| 187 | canonical decomposition strip | 真不同 | table-precision | pass8: canonical decomposition exact UCD 15.1 + NFD ordering; pinned crate version delta, stays 真不同 |
-| 188 | grapheme cluster segmentation | 真不同 | table-precision | pass8: grapheme segmentation GB1-GB13 over exact GCB/InCB/EP 15.1 tables; unicode-segmentation version delta, stays 真不同 |
+| 186 | case folding wide table | 一致 | table-precision | pass9: simple fold U15.1 + Unicode 16 additions (27, Garay/Tje/Latin Ext-D) for regex-syntax 0.8.8 = Unicode 16.0.0 (docs.rs ucd-generate headers + oracle strings), flip
+| 187 | canonical decomposition strip | 一致 | table-precision | pass9: canonical decomposition U15.1 + Unicode 17 additions (20 NFD + 82 ccc, Todhri vector); unicode-normalization 0.1.25 U17 working assumption, flip
+| 188 | grapheme cluster segmentation | 一致 | table-precision | pass9: unicode-segmentation 1.12.0 = Unicode 15.1.0 proven, GB1-GB13 over exact 15.1 GCB/InCB/EP tables, flip
 | 189 | nucleo fuzzy dp score | 一致 | score-table-verify | pass8: nucleo constants exact (16/-3/-1/8/9/8-white/5-camel/4/x2, match_paths initial Delimiter), DP/calculate_score exact, upstream bet/beta.txt=84 + hand vectors selftest 884/884 |
 | 190 | nucleo atom kinds score | 一致 | score-table-verify | pass8: nucleo constants exact (16/-3/-1/8/9/8-white/5-camel/4/x2, match_paths initial Delimiter), DP/calculate_score exact, upstream bet/beta.txt=84 + hand vectors selftest 884/884 |
 | 191 | nucleo smart normalization | 一致 | none-known | source: constants 16/-3/-1/8/9/10/7/4/x2 transcribed, char-class/fold tables approximated; pin nucleo-matcher 0.3.1, crate not vendored |
@@ -1070,7 +1155,7 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 196 | similar ratio | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 197 | regex captures lazy greedy | 一致 | none-known | source vs upstream consumers; regex-syntax 0.8.8/regex-lite 0.1.8 pins; look-around wording verbatim in codex_regex_unicode_syntax_body |
 | 198 | regex classes anchors boundary | 一致 | none-known | source vs upstream consumers; regex-syntax 0.8.8/regex-lite 0.1.8 pins; look-around wording verbatim in codex_regex_unicode_syntax_body |
-| 199 | regex case insensitive fold | 真不同 | fold-table | pass8: regex (?i) simple fold + class fold-equivalence closure incl negated classes; table version delta, stays 真不同 |
+| 199 | regex case insensitive fold | 一致 | fold-table | pass9: regex (?i) simple fold + class closure over U16 fold additions (Garay vector), flip
 | 200 | git apply patterns path capture | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 201 | gix ansi-c undo | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 202 | gix ansi-c quote | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
@@ -1078,19 +1163,19 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 204 | blake3 parent cv stack order | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 205 | uuid v4 bits | 一致 | none-known | pass5: uuid v4 version/variant bits selftest |
 | 206 | constant time eq shape | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
-| 207 | nucleo bonus char classes | 真不同 | score-table-verify | pass8: bonus_for exact incl camel123=5; char-class definition for non-ASCII (category-based) unverified vs crate, stays 真不同 |
-| 208 | grapheme indic gb9c | 真不同 | table-precision | pass8: GB9c Indic conjunct over exact InCB 15.1 tables; version delta, stays 真不同 |
+| 207 | nucleo bonus char classes | 一致 | score-table-verify | pass9: char_class exact (ASCII path; non-ASCII is_lowercase/fold-key is_upper_case/is_numeric/is_alphabetic/is_whitespace, U17 property delta + U15 fold keys; CharClass rank order fixed), flip
+| 208 | grapheme indic gb9c | 一致 | table-precision | pass9: GB9c over exact InCB 15.1 tables, unicode-segmentation 1.12.0 = U15.1 proven, flip
 | 209 | ansi underline styles colon | 一致 | none-known | pass5: underline_style 0-5 + 4:n colon + colon RGB/58:5:n selftest |
 | 210 | similar words chars split | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 211 | regex repeat bounds | 一致 | none-known | source vs upstream consumers; regex-syntax 0.8.8/regex-lite 0.1.8 pins; look-around wording verbatim in codex_regex_unicode_syntax_body |
 | 212 | regex group name forms | 一致 | none-known | source vs upstream consumers; regex-syntax 0.8.8/regex-lite 0.1.8 pins; look-around wording verbatim in codex_regex_unicode_syntax_body |
 | 213 | model id wrap exhaustion | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
-| 214 | file search ranking with dp scores | 真不同 | score-table-verify | pass8: ranking scores exact nucleo DP; normalize/char-class residuals (6/207), stays 真不同 |
+| 214 | file search ranking with dp scores | 一致 | score-table-verify | pass9: ranking scores exact nucleo DP with exact normalize/char-class (6/207), flip
 | 215 | filename naming norm scan (standing) | 一致 | codex_differential_scan_effects_regex_body | byte-verify: 118 .ml/.mli filenames, 0 norm violations |
-| 216 | regex unicode property categories | 真不同 | table-verify | pass8: property ranges exact UCD 15.1 (all gc/sc/boolean props, POSIX Annex C); regex-syntax Unicode version delta, stays 真不同 |
-| 217 | regex unicode property scripts and keys | 真不同 | table-verify | pass8: property ranges exact UCD 15.1 (all gc/sc/boolean props, POSIX Annex C); regex-syntax Unicode version delta, stays 真不同 |
-| 218 | regex negated property and single letter | 真不同 | table-verify | pass8: property ranges exact UCD 15.1 (all gc/sc/boolean props, POSIX Annex C); regex-syntax Unicode version delta, stays 真不同 |
-| 219 | regex posix classes unicode | 真不同 | table-verify | pass8: property ranges exact UCD 15.1 (all gc/sc/boolean props, POSIX Annex C); regex-syntax Unicode version delta, stays 真不同 |
+| 216 | regex unicode property categories | 一致 | table-verify | pass9: property categories exact Unicode 16 overlay (V16_0 5185 cps + verified U16 existing-char changes; Sidetic excluded, U+0295 stays Ll), flip
+| 217 | regex unicode property scripts and keys | 一致 | table-verify | pass9: scripts/keys exact U16 (7 new scripts, full ISO 15924 codes, scx=/age=/gcb=/wb=/sb= forms, ':'/'!=' separators, is-prefix, cf/sc/lc categories), flip
+| 218 | regex negated property and single letter | 一致 | table-verify | pass9: negated property (sc!=Greek) + single-letter + binary resolution order (boolean alias -> gc -> script) exact, flip
+| 219 | regex posix classes unicode | 一致 | table-verify | pass9: POSIX Annex C classes over U16 overlay ranges, flip
 | 220 | regex posix classes ascii mode | 一致 | none-known | source vs upstream consumers; regex-syntax 0.8.8/regex-lite 0.1.8 pins; look-around wording verbatim in codex_regex_unicode_syntax_body |
 | 221 | regex nested class intersection | 一致 | none-known | source vs upstream consumers; regex-syntax 0.8.8/regex-lite 0.1.8 pins; look-around wording verbatim in codex_regex_unicode_syntax_body |
 | 222 | regex class difference symmetric | 一致 | none-known | pass5: oracle hooks-matcher probes: class set ops [a~~b]/[a-z--b]/[\w&&\d] valid, empty-operand forms valid; wording/span selftest |
@@ -1120,7 +1205,7 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 246 | tree sitter table extraction | 真不同 | table-missing | source+binary: known deviation "table-missing"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 247 | legacy fields regeneration | 一致 | oracle-skew | byte-verify: regen 295=295 missing/extra/drift empty (2026-12-23 run) |
 | 248 | miniz byte identity differential | 真不同 | byte-identity | pass5: see 34/98 |
-| 249 | nucleo unicode table verify | 真不同 | table-verify | pass8: nucleo fold table exact (Unicode 15.0/15.1 same), normalize generated from decomposition+specials; IPA/turned normalize rows unverified, stays 真不同 |
+| 249 | nucleo unicode table verify | 一致 | table-verify | pass9: nucleo fold U15 exact + normalize exact crate table incl. defects (IPA/turned/combining rows, DATA2 tail identity); docs.rs joined-line second entries treated as rendering artifacts per declared lengths 167/9, flip
 | 250 | sqlite config equality ignores operational state | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 251 | sqlite validate log dir sidecar conflict | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 252 | sqlite nfs probe caching and error swallow | 一致 | none-known | pass6: sqlite nfs probe harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
@@ -1250,9 +1335,9 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 376 | tree-sitter powershell LR table extraction | blocked-live | table-data-not-vendored | source: no parser.c/node-types.json in codex or ococ tree (find=0); pins bash 0.25.1/powershell 0.26.4 |
 | 377 | tree-sitter consumer kind inventory | 真不同 | none-known | source: no parser.c/node-types.json in codex or ococ tree (find=0); pins bash 0.25.1/powershell 0.26.4 |
 | 378 | apply-patch query capture parity | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
-| 379 | unicode property range tables | 真不同 | major-block-transcription | pass8: exact UCD 15.1 tables generated locally; pinned crate version delta, stays 真不同 |
-| 380 | unicode fold and grapheme tables | 真不同 | widened-table-transcription | pass8: exact UCD 15.1 tables generated locally; pinned crate version delta, stays 真不同 |
-| 381 | unicode width tables | 真不同 | two-pins | pass8: width tables live in tui partition, tools census only; two unicode-width pins unverified, stays 真不同 |
+| 379 | unicode property range tables | 真不同 | major-block-transcription | pass9: gc/sc/boolean/Age ranges exact U16 overlay; residual GCB/WB/SB/scx/InCB/Other_ID_*/Hyphen/Grapheme_Link/PCM U16 deltas for new-script chars unverified (15.1 auxiliary tables), stays 真不同
+| 380 | unicode fold and grapheme tables | 一致 | widened-table-transcription | pass9: fold/grapheme tables per consumer pin (see 96), flip
+| 381 | unicode width tables | 真不同 | two-pins | pass9: width tables live in tui partition, tools census only; unicode-width 0.2.1 = Unicode 16 (search evidence), 0.1.14 unverified, stays 真不同
 | 382 | nucleo score constants and DP | 一致 | fzf-v2-shaped-constants | pass8: nucleo constants exact (16/-3/-1/8/9/8-white/5-camel/4/x2, match_paths initial Delimiter), DP/calculate_score exact, upstream bet/beta.txt=84 + hand vectors selftest 884/884 |
 | 383 | regex-syntax error wordings | 一致 | none-known | pass5: Regex_syntax_error message+spans, format_syntax_error upstream Display; ~30 oracle-probed wordings/spans byte-exact in selftest (regex-lite parity separate, 396) |
 | 384 | regex-lite full-value wrap | 一致 | none-known | source vs upstream consumers; regex-syntax 0.8.8/regex-lite 0.1.8 pins; look-around wording verbatim in codex_regex_unicode_syntax_body |

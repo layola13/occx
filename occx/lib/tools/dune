@@ -122,6 +122,8 @@
   codex_mcp_http_client
   codex_git_process_effect
   codex_unicode_tables_body
+  codex_nucleo_normalize_body
+  codex_unicode_delta_body
   codex_tool_registry_assembly)
  (libraries unix threads)
  (foreign_stubs

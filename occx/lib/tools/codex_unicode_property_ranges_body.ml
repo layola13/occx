@@ -2,14 +2,24 @@
    algebra for the regex full-syntax body
    (Codex_regex_unicode_syntax_body): general categories,
    Alphabetic/Uppercase/Lowercase/White_Space and kin,
-   script names, gc=/sc= key forms, POSIX classes, and
-   the Perl \d/\s/\w Unicode forms, as regex-syntax
-   0.8.8 defines them.  Fix round 7: ranges are the
-   exact UCD 15.1 tables in Codex_unicode_tables_body
-   (all general categories, all scripts, derived/prop
-   boolean properties); residual is the pinned
-   regex-syntax Unicode version delta.  POSIX classes
-   follow UTS #18 Annex C compatibility properties. *)
+   script names, gc=/sc=/scx=/age=/gcb=/wb=/sb= key
+   forms (with ':' and '!=' separators), POSIX classes,
+   and the Perl \d/\s/\w Unicode forms, as regex-syntax
+   0.8.8 defines them.  Fix round 8: regex-syntax 0.8.8
+   is Unicode 16.0.0, so category/script/boolean ranges
+   are the exact UCD 15.1 tables in
+   Codex_unicode_tables_body plus the Unicode 16 overlay
+   in Codex_unicode_delta_body; name resolution follows
+   regex-syntax (UAX44-LM3 canonicalization incl. the
+   "is" prefix, canonical boolean-property aliases,
+   cf/sc/lc as general categories, full ISO 15924 script
+   codes).  Age is cumulative <= version (Age=Unassigned
+   errors, bug-compatible with regex-syntax).  GCB/WB/SB
+   ranges are UCD 15.1 auxiliary tables and
+   Script_Extensions is 15.1; their Unicode 16 deltas
+   for new-script characters are the remaining residual
+   in this surface.  POSIX classes follow UTS #18
+   Annex C compatibility properties. *)
 
 (* ============================================================ *)
 (* 2. Codepoint range sets (character-class algebra)            *)
@@ -72,20 +82,36 @@ let range_set_contains set cp =
 let range_set_is_empty set = set = []
 
 (* ============================================================ *)
-(* 3. Unicode property / POSIX range tables (UCD 15.1)          *)
+(* 3. Unicode property / POSIX range tables (UCD 15.1 + U16)    *)
 (* ============================================================ *)
 
 module Tables = Codex_unicode_tables_body
+module Delta = Codex_unicode_delta_body
+
+(* Unicode 16 overlay: (base + additions) - removals. *)
+let apply_delta delta name base =
+  match
+    List.find_opt (fun (key, _, _) -> key = name) delta
+  with
+  | Some (_, additions, removals) ->
+      range_difference (range_union base additions) removals
+  | None -> base
 
 let category name =
-  match List.assoc_opt name Tables.category_ranges with
-  | Some ranges -> ranges
-  | None -> []
+  let base =
+    match List.assoc_opt name Tables.category_ranges with
+    | Some ranges -> ranges
+    | None -> []
+  in
+  apply_delta Delta.regex_category_delta name base
 
 let boolean_property name =
-  match List.assoc_opt name Tables.property_ranges with
-  | Some ranges -> ranges
-  | None -> []
+  let base =
+    match List.assoc_opt name Tables.property_ranges with
+    | Some ranges -> ranges
+    | None -> []
+  in
+  apply_delta Delta.regex_property_delta name base
 
 let ascii_digit_ranges = [ (0x30, 0x39) ]
 let ascii_space_ranges = [ (0x09, 0x0D); (0x20, 0x20) ]
@@ -123,20 +149,27 @@ let perl_word_ranges ~unicode =
        @ category "Pc" @ boolean_property "Join_Control")
   else ascii_word_ranges
 
-(* Property name resolution.  regex-syntax accepts
-   canonical names, general-category abbreviations and
-   long names, script names and 4-letter codes, boolean
-   property names, and gc=/sc= key=value forms;
-   whitespace, '-' and '_' in names are ignored and
-   case is folded for the long forms. *)
+(* Property name resolution.  regex-syntax canonicalizes
+   names UAX44-LM3 style: whitespace, '-' and '_' are
+   ignored, ASCII case is folded, non-ASCII bytes are
+   dropped, and an "is" prefix is stripped (except the
+   "isc" name itself). *)
 let normalize_property_name name =
   let buf = Buffer.create (String.length name) in
   String.iter
     (fun c ->
-      if c <> ' ' && c <> '-' && c <> '_' then
-        Buffer.add_char buf (Char.lowercase_ascii c))
+      if
+        c <> ' ' && c <> '-' && c <> '_'
+        && Char.code c < 0x80
+      then Buffer.add_char buf (Char.lowercase_ascii c))
     name;
-  Buffer.contents buf
+  let key = Buffer.contents buf in
+  if
+    String.length key > 2
+    && String.sub key 0 2 = "is"
+    && key <> "isc"
+  then String.sub key 2 (String.length key - 2)
+  else key
 
 let category_long_names =
   [
@@ -182,88 +215,268 @@ let category_long_names =
   ]
 
 let category_by_name name =
-  match List.assoc_opt (normalize_property_name name)
-          category_long_names with
-  | Some "LC" ->
-      Some
-        (normalize_ranges
-           (category "Lu" @ category "Ll" @ category "Lt"))
-  | Some cat -> Some (category cat)
-  | None -> None
-
-(* Script lookup by long name (normalized) or ISO 15924
-   code for the common scripts; Tables.script_ranges
-   carries every script by long name. *)
-let script_codes =
-  [
-    ("latn", "Latin"); ("grek", "Greek"); ("cyrl", "Cyrillic");
-    ("armn", "Armenian"); ("hebr", "Hebrew"); ("arab", "Arabic");
-    ("deva", "Devanagari"); ("beng", "Bengali"); ("thai", "Thai");
-    ("geor", "Georgian"); ("ethi", "Ethiopic");
-    ("mong", "Mongolian"); ("tibt", "Tibetan"); ("hani", "Han");
-    ("hira", "Hiragana"); ("kana", "Katakana");
-    ("hang", "Hangul"); ("zyyy", "Common");
-    ("zinh", "Inherited"); ("qaai", "Inherited");
-    ("zzzz", "Unknown"); ("hira", "Hiragana");
-    ("jpan", "Han"); ("kore", "Hangul");
-  ]
-
-let script_ranges name =
-  let key = normalize_property_name name in
-  let by_long =
-    List.find_opt
-      (fun (script, _) -> normalize_property_name script = key)
-      Tables.script_ranges
-  in
-  match by_long with
-  | Some (_, ranges) -> Some ranges
-  | None -> (
-      match List.assoc_opt key script_codes with
-      | Some script -> List.assoc_opt script Tables.script_ranges
+  match normalize_property_name name with
+  | "any" -> Some [ (0, max_codepoint) ]
+  | "ascii" -> Some [ (0, 0x7F) ]
+  | "assigned" -> Some (range_complement (category "Cn"))
+  | key -> (
+      match List.assoc_opt key category_long_names with
+      | Some "LC" ->
+          Some
+            (normalize_ranges
+               (category "Lu" @ category "Ll" @ category "Lt"))
+      | Some cat -> Some (category cat)
       | None -> None)
 
+(* Script lookup by long name (normalized) or full
+   ISO 15924 code table (PropertyValueAliases plus the
+   Unicode 16 scripts) in the delta module; ranges are
+   the 15.1 script table plus the Unicode 16 overlay,
+   which also introduces the seven new scripts. *)
+let script_ranges name =
+  let key = normalize_property_name name in
+  let by_long_name long =
+    let base =
+      match List.assoc_opt long Tables.script_ranges with
+      | Some ranges -> ranges
+      | None -> []
+    in
+    let ranges =
+      apply_delta Delta.regex_script_delta long base
+    in
+    if ranges = [] && base = [] then
+      (* a script known only to the overlay, or unknown *)
+      match
+        List.find_opt
+          (fun (script, _, _) -> script = long)
+          Delta.regex_script_delta
+      with
+      | Some _ -> Some ranges
+      | None -> None
+    else Some ranges
+  in
+  let known_long =
+    List.find_opt
+      (fun (script, _) ->
+        normalize_property_name script = key)
+      Tables.script_ranges
+  in
+  match known_long with
+  | Some (long, _) -> by_long_name long
+  | None -> (
+      match List.assoc_opt key Delta.script_codes with
+      | Some "Katakana_Or_Hiragana" ->
+          (* Hrkt: union of the two kana scripts *)
+          (match (by_long_name "Hiragana", by_long_name "Katakana") with
+           | Some a, Some b -> Some (range_union a b)
+           | _ -> None)
+      | Some long -> by_long_name long
+      | None ->
+          (* new-script long names live only in the overlay *)
+          (match
+             List.find_opt
+               (fun (script, _, _) ->
+                 normalize_property_name script = key)
+               Delta.regex_script_delta
+           with
+           | Some (long, _, _) -> by_long_name long
+           | None -> None))
+
+(* Script_Extensions: scx(X) = sc(X) plus the
+   ScriptExtensions.txt additions for X. *)
+let script_extensions_ranges name =
+  match script_ranges name with
+  | None -> None
+  | Some base ->
+      let key = normalize_property_name name in
+      let long =
+        match
+          List.find_opt
+            (fun (script, _) ->
+              normalize_property_name script = key)
+            Tables.script_ranges
+        with
+        | Some (long, _) -> Some long
+        | None -> List.assoc_opt key Delta.script_codes
+      in
+      (match long with
+       | Some long -> (
+           match
+             List.assoc_opt long
+               Delta.script_extensions_additions
+           with
+           | Some additions -> Some (range_union base additions)
+           | None -> Some base)
+       | None -> Some base)
+
+(* Boolean properties: only the regex-syntax
+   property_bool table (65 names in the delta module)
+   resolves, by canonical name or PropertyAliases alias;
+   InCB_Consonant/Linker/Extend are values, not boolean
+   properties, and do not resolve here. *)
 let boolean_by_name name =
   let key = normalize_property_name name in
-  match
-    List.find_opt
-      (fun (prop, _) -> normalize_property_name prop = key)
-      Tables.property_ranges
-  with
-  | Some (_, ranges) -> Some ranges
+  match List.assoc_opt key Delta.boolean_property_aliases with
+  | Some canonical -> Some (boolean_property canonical)
   | None -> None
 
+(* Age: cumulative ranges for codepoints assigned in
+   or before the version.  Value aliases "16.0"/"v160"
+   (and "1.1"/"v11" style).  Age=Unassigned is in
+   regex-syntax's value table but its ages() lookup
+   fails, so it errors here too (None). *)
+let age_ranges value =
+  let v =
+    String.trim value |> String.lowercase_ascii
+    |> String.map (fun c -> if c = '_' || c = '-' then '.' else c)
+  in
+  let v =
+    if String.length v > 0 && v.[0] = 'v' then
+      let digits = String.sub v 1 (String.length v - 1) in
+      (* v160 -> 16.0, v11 -> 1.1, v151 -> 15.1 *)
+      let n = String.length digits in
+      if n >= 2 then
+        String.sub digits 0 (n - 1) ^ "."
+        ^ String.sub digits (n - 1) 1
+      else digits
+    else v
+  in
+  List.assoc_opt v Delta.age_ranges
+
+(* Break-property values (GCB/WB/SB): canonical long
+   names and PropertyValueAliases short codes, both
+   normalized.  "Other" is the complement of the listed
+   values.  GCB E_Base/E_Base_GAZ/E_Modifier are empty
+   at Unicode 15.1/16. *)
+let break_value_ranges table aliases value =
+  let key = normalize_property_name value in
+  match List.assoc_opt key aliases with
+  | Some "Other" ->
+      let listed =
+        List.concat_map snd table |> normalize_ranges
+      in
+      Some (range_complement listed)
+  | Some canonical -> (
+      match List.assoc_opt canonical table with
+      | Some ranges -> Some ranges
+      | None -> Some [] (* known value, empty set *))
+  | None -> None
+
+let gcb_aliases =
+  [
+    ("cn", "Control"); ("control", "Control");
+    ("cr", "CR"); ("eb", "E_Base"); ("ebase", "E_Base");
+    ("ebg", "E_Base_GAZ"); ("ebasegaz", "E_Base_GAZ");
+    ("em", "E_Modifier"); ("emodifier", "E_Modifier");
+    ("ex", "Extend"); ("extend", "Extend");
+    ("gaz", "Glue_After_Zwj");
+    ("glueafterzwj", "Glue_After_Zwj"); ("l", "L");
+    ("lf", "LF"); ("lv", "LV"); ("lvt", "LVT");
+    ("other", "Other"); ("xx", "Other");
+    ("pp", "Prepend"); ("prepend", "Prepend");
+    ("ri", "Regional_Indicator");
+    ("regionalindicator", "Regional_Indicator");
+    ("sm", "SpacingMark"); ("spacingmark", "SpacingMark");
+    ("t", "T"); ("v", "V"); ("zwj", "ZWJ");
+  ]
+
+let wb_aliases =
+  [
+    ("cr", "CR"); ("dq", "Double_Quote");
+    ("doublequote", "Double_Quote"); ("eb", "E_Base");
+    ("ebase", "E_Base"); ("ebg", "E_Base_GAZ");
+    ("ebasegaz", "E_Base_GAZ"); ("em", "E_Modifier");
+    ("emodifier", "E_Modifier"); ("ex", "ExtendNumLet");
+    ("extendnumlet", "ExtendNumLet");
+    ("extend", "Extend"); ("fo", "Format");
+    ("format", "Format"); ("gaz", "Glue_After_Zwj");
+    ("glueafterzwj", "Glue_After_Zwj");
+    ("hl", "Hebrew_Letter"); ("hebrewletter", "Hebrew_Letter");
+    ("ka", "Katakana"); ("katakana", "Katakana");
+    ("le", "ALetter"); ("aletter", "ALetter");
+    ("lf", "LF"); ("mb", "MidNumLet");
+    ("midnumlet", "MidNumLet"); ("ml", "MidLetter");
+    ("midletter", "MidLetter"); ("mn", "MidNum");
+    ("midnum", "MidNum"); ("nl", "Newline");
+    ("newline", "Newline"); ("nu", "Numeric");
+    ("numeric", "Numeric"); ("ri", "Regional_Indicator");
+    ("regionalindicator", "Regional_Indicator");
+    ("sq", "Single_Quote"); ("singlequote", "Single_Quote");
+    ("wsegspace", "WSegSpace"); ("other", "Other");
+    ("xx", "Other"); ("zwj", "ZWJ");
+  ]
+
+let sb_aliases =
+  [
+    ("at", "ATerm"); ("aterm", "ATerm"); ("cl", "Close");
+    ("close", "Close"); ("cr", "CR"); ("ex", "Extend");
+    ("extend", "Extend"); ("fo", "Format");
+    ("format", "Format"); ("le", "OLetter");
+    ("oletter", "OLetter"); ("lf", "LF");
+    ("lo", "Lower"); ("lower", "Lower"); ("nu", "Numeric");
+    ("numeric", "Numeric"); ("sc", "SContinue");
+    ("scontinue", "SContinue"); ("se", "Sep");
+    ("sep", "Sep"); ("sp", "Sp"); ("st", "STerm");
+    ("sterm", "STerm"); ("up", "Upper");
+    ("upper", "Upper"); ("other", "Other"); ("xx", "Other");
+  ]
+
 let property_ranges name =
+  (* key separator: '=', ':' or '!=' (negated value) *)
   let key_value =
-    match String.index_opt name '=' with
-    | Some i ->
+    let len = String.length name in
+    let rec find i =
+      if i >= len then None
+      else if
+        name.[i] = '!' && i + 1 < len && name.[i + 1] = '='
+      then
         Some
-          ( normalize_property_name (String.sub name 0 i),
-            String.sub name (i + 1) (String.length name - i - 1) )
-    | None -> None
+          ( String.sub name 0 i,
+            String.sub name (i + 2) (len - i - 2),
+            true )
+      else if name.[i] = '=' || name.[i] = ':' then
+        Some
+          ( String.sub name 0 i,
+            String.sub name (i + 1) (len - i - 1),
+            false )
+      else find (i + 1)
+    in
+    find 0
   in
   match key_value with
-  | Some (("gc" | "generalcategory"), value) ->
-      category_by_name (String.trim value)
-  | Some (("sc" | "script"), value) ->
-      script_ranges (String.trim value)
-  | Some _ -> None
+  | Some (key, value, negated) ->
+      let value = String.trim value in
+      let ranges =
+        match normalize_property_name key with
+        | "gc" | "generalcategory" -> category_by_name value
+        | "sc" | "script" -> script_ranges value
+        | "scx" | "scriptextensions" ->
+            script_extensions_ranges value
+        | "age" -> age_ranges value
+        | "gcb" | "graphemeclusterbreak" ->
+            break_value_ranges Tables.gcb_ranges gcb_aliases
+              value
+        | "wb" | "wordbreak" ->
+            break_value_ranges Delta.word_break_ranges
+              wb_aliases value
+        | "sb" | "sentencebreak" ->
+            break_value_ranges Delta.sentence_break_ranges
+              sb_aliases value
+        | _ -> None
+      in
+      (match (ranges, negated) with
+       | Some ranges, true -> Some (range_complement ranges)
+       | ranges, _ -> ranges)
   | None -> (
-      match normalize_property_name name with
-      | "alphabetic" | "alpha" -> Some alphabetic_ranges
-      | "uppercase" -> Some uppercase_property_ranges
-      | "lowercase" -> Some lowercase_property_ranges
-      | "whitespace" -> Some white_space_ranges
-      | "ascii" -> Some [ (0, 0x7F) ]
-      | "any" -> Some [ (0, max_codepoint) ]
-      | "assigned" ->
-          Some (range_complement (category "Cn"))
-      | _ -> (
-          match boolean_by_name name with
+      (* binary form: canonical boolean property (alias
+         table excludes cf/sc/lc, which are general
+         categories), then general category, then script *)
+      match boolean_by_name name with
+      | Some _ as hit -> hit
+      | None -> (
+          match category_by_name name with
           | Some _ as hit -> hit
-          | None -> (
-              match category_by_name name with
-              | Some _ as hit -> hit
-              | None -> script_ranges (String.trim name))))
+          | None -> script_ranges (String.trim name)))
 
 (* POSIX classes, Unicode forms per UTS #18 Annex C
    (regex-syntax): alpha Alphabetic, alnum Alphabetic
@@ -340,12 +553,16 @@ let posix_class_names =
 
 (* Case-fold closure of a range set (regex-syntax (?i)
    class expansion): if any member of a simple-fold
-   equivalence class is present, all members are. *)
+   equivalence class is present, all members are.
+   Simple folding is the Unicode 15.1 table plus the
+   Unicode 16 additions (Garay capitals, Cyrillic Tje,
+   Latin Extended-D) from the delta module. *)
 let expand_case_fold ranges =
   let additions = ref [] in
-  Array.iter
-    (fun (k, v) ->
-      if range_set_contains ranges k || range_set_contains ranges v
-      then additions := (k, k) :: (v, v) :: !additions)
-    Tables.simple_fold_table;
+  let visit (k, v) =
+    if range_set_contains ranges k || range_set_contains ranges v
+    then additions := (k, k) :: (v, v) :: !additions
+  in
+  Array.iter visit Tables.simple_fold_table;
+  Array.iter visit Delta.regex_simple_fold_additions;
   normalize_ranges (ranges @ !additions)

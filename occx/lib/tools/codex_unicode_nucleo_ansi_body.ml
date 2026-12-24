@@ -1,13 +1,14 @@
 (* Unicode/nucleo/ansi precision bodies.
-   Fix round 7: fold/grapheme/nucleo now exact-table
-   based (Codex_unicode_tables_body, UCD 15.1) with the
-   nucleo matcher in Codex_file_search_watcher_body
-   (Config::DEFAULT.match_paths(), BONUS_CAMEL123 5,
-   no leading-gap penalty, grapheme-first matching);
-   this module keeps the historical entry points plus
-   the ansi_to_tui SGR machine below.  Residual:
-   pinned-crate Unicode version delta and nucleo
-   normalize IPA/turned-letter rows (byte-verify). *)
+   Fix round 8: fold/grapheme/nucleo exact-table based
+   per consumer pin (Codex_unicode_tables_body UCD 15.1
+   + Codex_unicode_delta_body overlays: regex-syntax
+   Unicode 16 simple fold here, grapheme segmentation
+   Unicode 15.1, nucleo normalize exact crate table in
+   Codex_nucleo_normalize_body, nucleo matcher in
+   Codex_file_search_watcher_body
+   Config::DEFAULT.match_paths()); this module keeps
+   the historical entry points plus the ansi_to_tui
+   SGR machine below. *)
 
 module Fs = Codex_file_search_watcher_body
 
@@ -17,17 +18,50 @@ let encode_utf8 = Fs.encode_utf8
 let in_range cp lo hi = cp >= lo && cp <= hi
 
 module Tables = Codex_unicode_tables_body
+module Delta = Codex_unicode_delta_body
 
-(* Simple case folding (CaseFolding C+S), the fold
-   regex-syntax (?i) and nucleo use: single codepoint,
+(* Simple case folding (CaseFolding C+S) as
+   regex-syntax (?i) uses it: single codepoint,
    ß/ligatures do not expand (full folding is
    Tables.full_fold, used by execpolicy canonical_key).
-   Exact UCD 15.1 table in Codex_unicode_tables_body;
-   previous widened table expanded ß -> ss etc., which
-   is full folding and wrong for these consumers. *)
-let fold_codepoint_wide cp = [ Tables.simple_fold cp ]
+   Unicode 15.1 table plus the Unicode 16 additions
+   (regex-syntax 0.8.8 pin).  Nucleo's own fold stays
+   at Unicode 15 in the watcher body. *)
+let regex_simple_fold cp =
+  let folded = Tables.simple_fold cp in
+  if folded <> cp then folded
+  else
+    let table = Delta.regex_simple_fold_additions in
+    let lo = ref 0 and hi = ref (Array.length table - 1) in
+    let found = ref cp in
+    while !lo <= !hi do
+      let mid = (!lo + !hi) / 2 in
+      let k, v = table.(mid) in
+      if cp = k then begin
+        found := v;
+        lo := !hi + 1
+      end
+      else if cp < k then hi := mid - 1
+      else lo := mid + 1
+    done;
+    !found
 
-let fold_equivalents cp = Tables.fold_equivalents cp
+let fold_codepoint_wide cp = [ regex_simple_fold cp ]
+
+let fold_equivalents cp =
+  let base = Tables.fold_equivalents cp in
+  let folded = regex_simple_fold cp in
+  let equivalents = ref (folded :: base) in
+  Array.iter
+    (fun (k, v) ->
+      if
+        (v = folded || k = cp)
+        && not (List.mem k !equivalents)
+      then equivalents := k :: !equivalents;
+      if k = cp && not (List.mem v !equivalents) then
+        equivalents := v :: !equivalents)
+    Delta.regex_simple_fold_additions;
+  List.sort_uniq compare !equivalents
 
 let fold_string_wide s =
   encode_utf8 (List.concat_map fold_codepoint_wide (decode_utf8 s))

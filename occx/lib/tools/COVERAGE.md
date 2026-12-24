@@ -2385,3 +2385,34 @@ as the new tables module (registered, not replaced);
 ococ lib/unicode_norm.ml + lib/fuzzy_accents.ml remain
 candidates for the overlap phase.  No replacement,
 no commit/push/relay this round.
+
+## Fix round 8 / pass 9 (2026-12-24)
+
+Differential verdicts: 一致 283 / 版本漂移 12 / 真不同 67 /
+blocked-live 36 / total 398 (16 flips: nucleo
+normalize/char-class 6/207/214/249, fuzzy fold 9,
+fold+grapheme 96/380, regex fold 186/199,
+decomposition 187, grapheme 188/208, regex
+property/POSIX 216-219; see
+DIFFERENTIAL_SCAN_VERDICTS.md pass 9 section).
+Selftest 884 -> 905/905 (build dir
+/tmp/occx-build-tools).  New modules
+codex_unicode_delta_body.ml (676 lines: regex-syntax
+Unicode 16 overlay over UCD 15.1, Age/scx/WB/SB
+ranges, script codes/boolean aliases, Rust/
+unicode-normalization Unicode 17 delta additions)
+and codex_nucleo_normalize_body.ml (77 lines: exact
+nucleo DATA1/2/3 normalize incl. generate_table
+defect + unreachable DATA2 tail), both semantic
+names, registered in dune.  Per-consumer layering:
+regex U16, grapheme U15.1 (unicode-segmentation
+1.12.0), nucleo fold U15, lowercase/decomposition
+U17 delta (working assumption recorded in headers).
+Residual: 379 GCB/WB/SB/scx/InCB U16 deltas, 164
+caseless fold version, 381 width (tui), tree-sitter/
+miniz, root-owned wiring (supply list unchanged in
+verdicts), https TLS and effect clusters.  ococ
+overlap: tui codex_nucleo_fold, ococ
+lib/unicode_norm.ml + lib/fuzzy_accents.ml registered
+only; no replacement, no commit/push/relay this
+round.

@@ -5114,6 +5114,124 @@ let () =
 
 
 
+  (* fix round 8: nucleo normalize exact table incl.
+     generate_table defect + unreachable DATA2 tail *)
+  check "nucleo normalize data2 bug value"
+    (Fs.normalize_codepoint 0x1D03 = 0x41
+     && Fs.normalize_codepoint 0x1D00 = 0x41);
+  check "nucleo normalize data3 bug value"
+    (Fs.normalize_codepoint 0x2071 = 0x41
+     && Fs.normalize_codepoint 0x2184 = 0x45);
+  check "nucleo normalize data2 tail identity"
+    (Fs.normalize_codepoint 0x1EA4 = 0x1EA4
+     && Fs.normalize_codepoint 0x1EF3 = 0x1EF3
+     && Fs.normalize_codepoint 0x1EA1 = 0x6F);
+  check "nucleo normalize capital stroke identity"
+    (Fs.normalize_codepoint 0x110 = 0x110
+     && Fs.normalize_codepoint 0x111 = 0x64
+     && Fs.normalize_codepoint 0x126 = 0x126
+     && Fs.normalize_codepoint 0x127 = 0x68);
+  check "nucleo normalize ipa combining"
+    (Fs.normalize_codepoint 0x250 = 0x61
+     && Fs.normalize_codepoint 0x363 = 0x61
+     && Fs.normalize_codepoint 0xDF = 0x73
+     && Fs.normalize_codepoint 0x130 = 0x49);
+  (* nucleo char_class exact definition *)
+  check "char class ascii"
+    (Fs.char_class_of 0x2F = Fs.Cls_delimiter
+     && Fs.char_class_of 0x5F = Fs.Cls_non_word
+     && Fs.char_class_of 0x20 = Fs.Cls_whitespace
+     && Fs.char_class_of 0x61 = Fs.Cls_lower
+     && Fs.char_class_of 0x41 = Fs.Cls_upper
+     && Fs.char_class_of 0x31 = Fs.Cls_number);
+  check "char class property based"
+    (Fs.char_class_of 0x1C5 = Fs.Cls_upper
+     && Fs.char_class_of 0xAA = Fs.Cls_lower
+     && Fs.char_class_of 0x2160 = Fs.Cls_upper
+     && Fs.char_class_of 0xB2 = Fs.Cls_number
+     && Fs.char_class_of 0x5B0 = Fs.Cls_letter
+     && Fs.char_class_of 0xA0 = Fs.Cls_whitespace
+     && Fs.char_class_of 0x4E2D = Fs.Cls_letter
+     && Fs.char_class_of 0x13A0 = Fs.Cls_letter
+     && Fs.char_class_of 0xAB70 = Fs.Cls_lower);
+  (* fuzzy fold Unicode 17 lowercase delta *)
+  check "fuzzy garay fold"
+    (Txt.fuzzy_match "\xF0\x90\xB5\x90" "\xF0\x90\xB5\xB0"
+     = Some ([ 0 ], -100));
+  check "fuzzy tje fold"
+    (Txt.fuzzy_match "\xE1\xB2\x89" "\xE1\xB2\x8A"
+     = Some ([ 0 ], -100));
+  check "lowercase garay delta"
+    (T.lowercase 0x10D50 = [ 0x10D70 ]
+     && T.full_fold 0x10D50 = [ 0x10D70 ]);
+  check "nfd todhri delta"
+    (T.nfd_codepoints [ 0x105C9 ] = [ 0x105D2; 0x307 ]);
+  check "tables stay 15.1 for grapheme"
+    (T.category_of 0x1C89 = "Cn");
+  (* regex Unicode 16 property overlay *)
+  check "property u16 scripts"
+    (in_prop "sc=Todr" 0x105C0
+     && in_prop "sc=Todhri" 0x105C0
+     && in_prop "sc=Gara" 0x10D50
+     && P.property_ranges "sc=Sidetic" = None
+     && in_prop "gc=Cn" 0x10940);
+  check "property u16 categories"
+    (in_prop "gc=Lu" 0x1C89 && in_prop "gc=Ll" 0x1C8A
+     && in_prop "Lu" 0x10D50
+     && in_prop "gc=Ll" 0x295
+     && in_prop "gc=Mc" 0x1171E
+     && not (in_prop "gc=Mn" 0x1171E));
+  check "property u16 boolean changes"
+    (in_prop "Alphabetic" 0x363
+     && in_prop "Other_Alphabetic" 0x363
+     && in_prop "Terminal_Punctuation" 0x2024
+     && not (in_prop "Terminal_Punctuation" 0x836)
+     && in_prop "Bidi_Mirrored" 0x28
+     && in_prop "Modifier_Combining_Mark" 0x654
+     && in_prop "InCB" 0x94D
+     && P.property_ranges "InCB_Consonant" = None);
+  check "property name resolution"
+    (in_prop "sc:Greek" 0x3B1
+     && in_prop "sc!=Greek" 0x41
+     && not (in_prop "sc!=Greek" 0x3B1)
+     && in_prop "isGreek" 0x3B1
+     && in_prop "Is_Alpha" 0x41
+     && in_prop "cf" 0x200D
+     && in_prop "sc" 0x24
+     && in_prop "lc" 0x41
+     && in_prop "gc=Any" 0x10FFFF
+     && in_prop "gc=ASCII" 0x7F
+     && not (in_prop "gc=ASCII" 0x80));
+  check "property age"
+    (in_prop "age=16.0" 0x1C89
+     && not (in_prop "age=15.1" 0x1C89)
+     && in_prop "age=v160" 0x105C0
+     && in_prop "age=1.1" 0x41
+     && not (in_prop "age=1.1" 0x20AC)
+     && P.property_ranges "age=Unassigned" = None);
+  check "property break values"
+    (in_prop "gcb=Extend" 0x301
+     && in_prop "gcb=EX" 0x301
+     && in_prop "gcb=Other" 0x41
+     && P.property_ranges "gcb=E_Base" = Some []
+     && in_prop "wb=ALetter" 0x41
+     && in_prop "wb=LE" 0x41
+     && in_prop "wb=Katakana" 0x30A2
+     && in_prop "sb=Upper" 0x41
+     && in_prop "sb=ATerm" 0x2E);
+  check "property script extensions"
+    (in_prop "scx=Greek" 0x345
+     && not (in_prop "sc=Greek" 0x345)
+     && in_prop "scx=Todr" 0x105C0);
+  check "regex case fold garay"
+    (matches "(?i)^\xF0\x90\xB5\x90$" "\xF0\x90\xB5\xB0"
+     && P.range_set_contains
+          (P.expand_case_fold [ (0x10D50, 0x10D50) ])
+          0x10D70);
+  check "canonical garay"
+    (E.canonical_key "\xF0\x90\xB5\x90"
+     = E.canonical_key "\xF0\x90\xB5\xB0");
+
   (* Porter2 stemmer vectors *)
   let module Search = Codex_tools.Codex_tool_search in
   List.iter
