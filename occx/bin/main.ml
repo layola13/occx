@@ -565,13 +565,39 @@ let make_effects (m : Clap.matches) : Driver.effects =
             | Ok _ -> Ok true
             | Error e -> Error e));
     mcp_login =
-      (fun _ ->
-        Error "MCP OAuth login is not wired yet (owner: provider)");
+      (fun login_matches ->
+        with_config (fun _loaded config ->
+            let name =
+              Option.value (Clap.get_positional login_matches "name")
+                ~default:""
+            in
+            match
+              Codex_integration.Config_mcp_text.mcp_login_gate_of_config
+                config ~name
+            with
+            | Error _ as err -> err
+            | Ok () ->
+                Error
+                  "MCP OAuth login flow is not wired yet (owner: \
+                   provider)"));
     mcp_logout =
       (fun ~name ->
-        Ok
-          (Printf.sprintf
-             "Removed OAuth credentials for MCP server '%s'.\n" name));
+        with_config (fun loaded config ->
+            let signed_in =
+              match
+                Codex_turn.auth_status ~codex_home:loaded.home config
+              with
+              | Ok `Not_logged_in -> false
+              | Ok _ -> true
+              | Error _ -> false
+            in
+            match
+              Codex_integration.Config_mcp_text
+              .mcp_logout_decision_of_config config ~name ~signed_in
+                ~stored:false
+            with
+            | Ok line -> Ok (line ^ "\n")
+            | Error _ as err -> err));
     plugin_list_output =
       (fun ~available:_ ~json ->
         if json then Ok "[]\n" else Ok "No marketplace plugins found.\n");
