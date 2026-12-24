@@ -236,11 +236,20 @@ type host = {
   prefix_mcp_tool_names : bool;
   mcp_servers : mcp_server_input list;
   (* tools/call _meta (callId, x-codex-turn-metadata,
-     threadId/sessionId/windowId/itemId): root/session
-     supplied per call; progressToken is added by the
-     transport.  None = progressToken only. *)
+     threadId/sessionId/windowId/itemId, _codex_apps,
+     plugin_id, confirmation policies): root/session
+     supplied per call with the server and tool names, as
+     build_mcp_tool_call_request_meta receives them;
+     progressToken is added by the transport.  The meta
+     is built at the transport call, not at dispatch, so
+     the server identity is exact.  None = progressToken
+     only. *)
   mcp_call_meta :
-    call_id:string -> item_id:string -> Json.t option;
+    server:string ->
+    tool:string ->
+    call_id:string ->
+    item_id:string ->
+    Json.t option;
   on_mcp_notification : string -> string -> Json.t -> unit;
   on_mcp_server_request :
     string -> string -> Json.t -> Stdio.server_request_outcome;
@@ -302,7 +311,7 @@ let default_host ~cwd =
     web_search_context_size = None;
     prefix_mcp_tool_names = true;
     mcp_servers = [];
-    mcp_call_meta = (fun ~call_id:_ ~item_id:_ -> None);
+    mcp_call_meta = (fun ~server:_ ~tool:_ ~call_id:_ ~item_id:_ -> None);
     on_mcp_notification = (fun _ _ _ -> ());
     on_mcp_server_request =
       (fun _ _ _ ->
@@ -834,13 +843,18 @@ type assembly = {
   servers : connected_server list;
   startup_errors : (string * string) list;
   hosted_specs : Spec.tool_spec list;
-  current_mcp_meta : Json.t option ref;
+  pending_mcp_call : (string * string) ref;
   (* function-call item id for the in-flight dispatch
      (ToolCallOrigin.item_id upstream); set through
      dispatch_model_call_with_item_id so the model_call
      record shape root literals construct stays stable *)
   pending_item_id : string ref;
-  mcp_call_meta : call_id:string -> item_id:string -> Json.t option;
+  mcp_call_meta :
+    server:string ->
+    tool:string ->
+    call_id:string ->
+    item_id:string ->
+    Json.t option;
   close : unit -> unit;
 }
 
@@ -888,7 +902,7 @@ let tool_info_of_list_entry server entry =
   | _ -> None
 
 let mcp_dispatch_host host connected annotations approval_mode
-    ~current_meta : Dispatch.host =
+    ~pending_call : Dispatch.host =
   {
     Dispatch.prepare = (fun _ -> Ok ());
     approval_policy_error = (fun () -> None);
@@ -916,9 +930,14 @@ let mcp_dispatch_host host connected annotations approval_mode
           | Some value -> value
           | None -> tool_input
         in
+        let call_id, item_id = !pending_call in
+        let meta =
+          host.mcp_call_meta ~server:invocation.Dispatch.server
+            ~tool:invocation.Dispatch.tool ~call_id ~item_id
+        in
         match
           transport_call_tool connected ~name:invocation.Dispatch.tool
-            ~arguments ?meta:!current_meta ()
+            ~arguments ?meta ()
         with
         | Ok result -> Ok result
         | Error (message, code) -> Error (`Transport (message, code)));
@@ -1317,7 +1336,7 @@ let build host =
          ~call_id:"" ~spawn_options:host.multi_agent_spawn_options
          ~wait_options:host.multi_agent_wait_options)
   end;
-  let current_mcp_meta = ref None in
+  let pending_mcp_call = ref ("", "") in
   List.iter
     (fun (entry, info, annotations, title) ->
       let definition =
@@ -1331,7 +1350,7 @@ let build host =
       let runtime =
         Dispatch.registry_runtime
           (mcp_dispatch_host host entry annotations approval_mode
-             ~current_meta:current_mcp_meta)
+             ~pending_call:pending_mcp_call)
           definition ~call_id:""
       in
       let runtime =
@@ -1361,7 +1380,7 @@ let build host =
       (match hosted_web_search_spec host with
        | Some spec -> [ spec ]
        | None -> []);
-    current_mcp_meta;
+    pending_mcp_call;
     pending_item_id = ref "";
     mcp_call_meta = host.mcp_call_meta;
     close =
@@ -1561,9 +1580,8 @@ let payload_for_call registry tool_name call =
       | None -> Registry.Function_payload { arguments = call.arguments })
 
 let dispatch_model_call_result assembly call =
-  assembly.current_mcp_meta :=
-    assembly.mcp_call_meta ~call_id:call.call_id
-      ~item_id:!(assembly.pending_item_id);
+  assembly.pending_mcp_call :=
+    (call.call_id, !(assembly.pending_item_id));
   match
     resolve_tool_name assembly.registry ~namespace:call.namespace
       ~name:call.name

@@ -6381,8 +6381,8 @@ let () =
   let host =
     { (Assembly.default_host ~cwd:home) with
       mcp_call_meta =
-        (fun ~call_id ~item_id ->
-          seen := (call_id, item_id) :: !seen;
+        (fun ~server ~tool ~call_id ~item_id ->
+          seen := (server, tool, call_id, item_id) :: !seen;
           None) }
   in
   let host =
@@ -6403,8 +6403,11 @@ let () =
   check "dispatch output is function_call_output"
     (contains (Json.to_string output) "\"call_id\":\"call-9\"");
   ignore (Assembly.dispatch_model_call assembly call);
-  check "item id threaded then restored"
-    (!seen = [ ("call-9", ""); ("call-9", "fc-9") ]);
+  (* round 13: meta is built at the MCP transport call
+     with server/tool, so a goal dispatch builds none;
+     item threading is covered by the mock MCP wire
+     check in the round-13 section *)
+  check "no mcp meta built for goal dispatch" (!seen = []);
   assembly.close ()
 
 (* ---- fix round 12: shell snapshot effect ---- *)
@@ -6710,6 +6713,274 @@ let () =
        check "python tarfile reads occx pack" (rc = 0);
        check "python sees occx entries+data"
          (contains (read_all listing) "data.txt|occx-data"))
+
+
+(* ---- fix round 13: starlark policy evaluator ---- *)
+let () =
+  let module Star = Codex_tools.Codex_starlark_policy_evaluator in
+  let module Policy = Codex_tools.Codex_execpolicy_body in
+  let check_policy name contents command expected =
+    let dir = temp_dir "occx-star13" in
+    let path = Filename.concat dir "t.rules" in
+    write_text path contents;
+    let result =
+      Star.exec_policy_check_files ~windows:false
+        {
+          Policy.check_rules = [ path ];
+          check_pretty = false;
+          check_resolve_host_executables = true;
+          check_command = command;
+        }
+    in
+    match result with
+    | Ok output -> check_eq name expected output
+    | Error error -> check_eq name expected ("ERROR " ^ error)
+  in
+  let allow_git_status =
+    "{\"matchedRules\":[{\"prefixRuleMatch\":{\"matchedPrefix\":[\"git\",\"status\"],\"decision\":\"allow\"}}],\"decision\":\"allow\"}\n"
+  in
+  check_policy "starlark basic rule"
+    "prefix_rule(pattern=[\"git\",\"status\"], decision=\"allow\")\n"
+    [ "git"; "status" ] allow_git_status;
+  check_policy "starlark vars+concat+examples"
+    "x=[\"git\"]\nprefix_rule(pattern=x+[\"status\"], decision=\"prompt\", match=[\"git status\"], not_match=[\"git push\"])\n"
+    [ "git"; "status" ]
+    "{\"matchedRules\":[{\"prefixRuleMatch\":{\"matchedPrefix\":[\"git\",\"status\"],\"decision\":\"prompt\"}}],\"decision\":\"prompt\"}\n";
+  check_policy "starlark def+for+comp+fstring"
+    "def mk(c):\n    return [f\"{c}\", \"status\"]\nfor cmd in [\"git\"]:\n    prefix_rule(pattern=[x for x in mk(cmd) if x != \"\"])\n"
+    [ "git"; "status" ] allow_git_status;
+  check_policy "starlark methods+dict+slice"
+    "d={\"a\": \" Git Status \".strip().lower().split()}\nprefix_rule(pattern=d[\"a\"][0:2])\n"
+    [ "git"; "status" ] allow_git_status;
+  check_policy "starlark network+host_executable"
+    "network_rule(host=\"Api.GitHub.com\", protocol=\"https\", decision=\"deny\")\nhost_executable(name=\"git\", paths=[\"/usr/bin/git\"])\nprefix_rule(pattern=[\"git\",\"status\"])\n"
+    [ "/usr/bin/git"; "status" ]
+    "{\"matchedRules\":[{\"prefixRuleMatch\":{\"matchedPrefix\":[\"git\",\"status\"],\"decision\":\"allow\",\"resolvedProgram\":\"/usr/bin/git\"}}],\"decision\":\"allow\"}\n";
+  check_policy "starlark lambda+kwargs+sorted key"
+    "f=lambda a, b=\"status\": [a,b]\nprefix_rule(pattern=f(\"git\"))\n"
+    [ "git"; "status" ] allow_git_status;
+  (* deferred example validation: a later host_executable
+     declaration is visible to an earlier rule's examples *)
+  check_policy "starlark deferred validation sees host_executable"
+    "prefix_rule(pattern=[\"git\",\"status\"], match=[[\"/usr/bin/git\",\"status\"]])\nhost_executable(name=\"git\", paths=[\"/usr/bin/git\"])\n"
+    [ "git"; "status" ] allow_git_status;
+  (* error rendering, byte-compared with the oracle in
+     the round differential *)
+  let error_text contents =
+    match
+      Star.parse_policy ~windows:false ~identifier:"t.rules"
+        ~contents
+    with
+    | Ok _ -> "OK"
+    | Error error -> Policy.execpolicy_error_display error
+  in
+  check_eq "starlark error decision traceback"
+    "starlark error: Traceback (most recent call last):\n  * t.rules:1, in <module>\n      prefix_rule(pattern=[\"git\"], decision=\"bogus\")\nerror: invalid decision: bogus\n --> t.rules:1:1\n  |\n1 | prefix_rule(pattern=[\"git\"], decision=\"bogus\")\n  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  |\n"
+    (error_text
+       "prefix_rule(pattern=[\"git\"], decision=\"bogus\")\n");
+  check_eq "starlark error type of parameter"
+    "starlark error: Traceback (most recent call last):\n  * t.rules:1, in <module>\n      prefix_rule(pattern=\"git\")\nerror: Type of parameter `pattern` doesn't match, expected `list`, actual `string (repr: \"git\")`\n --> t.rules:1:1\n  |\n1 | prefix_rule(pattern=\"git\")\n  | ^^^^^^^^^^^^^^^^^^^^^^^^^^\n  |\n"
+    (error_text "prefix_rule(pattern=\"git\")\n");
+  check_eq "starlark error variable suggestion"
+    "starlark error: error: Variable `y` not found, did you mean `x`?\n --> t.rules:1:5\n  |\n1 | x = y + 1\n  |     ^\n  |\n"
+    (error_text "x = y + 1\n");
+  check_eq "starlark error nested div"
+    "starlark error: Traceback (most recent call last):\n  * t.rules:3, in <module>\n      x = f()\nerror: Floor division by zero: 1 // 0\n --> t.rules:2:12\n  |\n2 |     return 1 // 0\n  |            ^^^^^^\n  |\n"
+    (error_text "def f():\n    return 1 // 0\nx = f()\n");
+  check "starlark match example failure wording"
+    (contains
+       (error_text
+          "prefix_rule(pattern=[\"git\",\"status\"], match=[\"git push\"])\n")
+       "expected every example to match at least one rule");
+  check "starlark load rejected"
+    (contains (error_text "load(\"x.star\", \"y\")\n")
+       "No imports are available, you tried `x.star`");
+  check "starlark while reserved"
+    (contains
+       (error_text "while True:\n    pass\n")
+       "cannot use reserved keyword `while`");
+  (* multiple files accumulate in one parser *)
+  let dir = temp_dir "occx-star13-multi" in
+  let first = Filename.concat dir "a.rules" in
+  let second = Filename.concat dir "b.rules" in
+  write_text first "prefix_rule(pattern=[\"git\",\"status\"])\n";
+  write_text second "prefix_rule(pattern=[\"ls\"], decision=\"prompt\")\n";
+  (match
+     Star.load_policies ~windows:false [ first; second ]
+   with
+   | Ok policy ->
+       check_eq "starlark load_policies accumulates"
+         "{\"matchedRules\":[{\"prefixRuleMatch\":{\"matchedPrefix\":[\"ls\"],\"decision\":\"prompt\"}}],\"decision\":\"prompt\"}\n"
+         (Policy.exec_policy_check_run ~windows:false policy
+            {
+              Policy.check_rules = [ first; second ];
+              check_pretty = false;
+              check_resolve_host_executables = false;
+              check_command = [ "ls" ];
+            })
+   | Error error ->
+       check
+         ("starlark load_policies: " ^ Star.render_load_error error)
+         false);
+  (match
+     Star.load_policies ~windows:false
+       [ Filename.concat dir "missing.rules" ]
+   with
+   | Ok _ -> check "starlark load missing file errors" false
+   | Error error ->
+       check "starlark load missing file context"
+         (contains error.Star.load_context "failed to read policy at"
+          && contains error.Star.load_cause
+               "No such file or directory (os error 2)"))
+
+(* ---- fix round 13: full mcp _meta supply ---- *)
+let () =
+  let module Supply = Codex_tools.Codex_host_supply in
+  let module Assembly = Codex_tools.Codex_tool_registry_assembly in
+  let meta_json meta =
+    match meta with Some json -> Json.to_string json | None -> ""
+  in
+  (* codex_apps: _codex_apps call_id + host-owned root
+     lineage, plugin_id, browser connector product_sku
+     bounded + confirmation policies *)
+  let apps_meta =
+    Supply.mcp_call_meta_full ~server:"codex_apps"
+      ~thread_id:"th" ~session_id:"se" ~window_id:None
+      ~turn_metadata:
+        (Some
+           (Json.Object
+              [ ("product_sku", Json.String "stale");
+                ("turn_id", Json.String "t1") ]))
+      ~service_tier:None ~apps_mcp_product_sku:(Some "codex")
+      ~metadata:
+        {
+          Supply.connector_id = Some "connector_openai_browser";
+          plugin_id = Some "plugin-1";
+          codex_apps_meta =
+            Some
+              (Json.Object
+                 [ ("root_turn_id", Json.String "stale-root");
+                   ("connector_id", Json.String "c1") ]);
+        }
+      ~is_host_owned_apps:true ~root_turn_id:(Some "root-1")
+      ~is_guardian_session:false
+      ~confirmation_policies:(Some (Some "browser-policy", None))
+      ~call_id:"call-1" ~item_id:"fc-1"
+  in
+  check_eq "mcp meta full codex_apps shape+order"
+    "{\"callId\":\"call-1\",\"x-codex-turn-metadata\":{\"turn_id\":\"t1\",\"product_sku\":\"codex\"},\"_codex_apps\":{\"connector_id\":\"c1\",\"call_id\":\"call-1\",\"root_turn_id\":\"root-1\"},\"plugin_id\":\"plugin-1\",\"openai/confirmation_policies\":{\"browser_use\":\"browser-policy\"},\"threadId\":\"th\",\"sessionId\":\"se\",\"itemId\":\"fc-1\"}"
+    (meta_json apps_meta);
+  (* plain server: sku dropped, no apps/confirmation *)
+  let plain_meta =
+    Supply.mcp_call_meta_full ~server:"mock" ~thread_id:"th"
+      ~session_id:"se" ~window_id:(Some "th:1")
+      ~turn_metadata:
+        (Some
+           (Json.Object [ ("product_sku", Json.String "codex") ]))
+      ~service_tier:(Some "priority")
+      ~apps_mcp_product_sku:(Some "codex")
+      ~metadata:Supply.no_mcp_tool_metadata
+      ~is_host_owned_apps:false ~root_turn_id:None
+      ~is_guardian_session:false ~confirmation_policies:None
+      ~call_id:"c" ~item_id:""
+  in
+  check_eq "mcp meta full plain server"
+    "{\"callId\":\"c\",\"x-codex-turn-metadata\":{\"service_tier\":\"priority\"},\"threadId\":\"th\",\"sessionId\":\"se\",\"windowId\":\"th:1\"}"
+    (meta_json plain_meta);
+  (* node_repl guardian: empty confirmation object is
+     suppressed for guardian, sku bounded to other *)
+  let guardian_meta =
+    Supply.mcp_call_meta_full ~server:"node_repl"
+      ~thread_id:"th" ~session_id:"se" ~window_id:None
+      ~turn_metadata:(Some (Json.Object [])) ~service_tier:None
+      ~apps_mcp_product_sku:(Some "something-else")
+      ~metadata:Supply.no_mcp_tool_metadata
+      ~is_host_owned_apps:false ~root_turn_id:None
+      ~is_guardian_session:true ~confirmation_policies:None
+      ~call_id:"c" ~item_id:""
+  in
+  check_eq "mcp meta guardian suppresses confirmation"
+    "{\"callId\":\"c\",\"x-codex-turn-metadata\":{\"product_sku\":\"other\"},\"threadId\":\"th\",\"sessionId\":\"se\"}"
+    (meta_json guardian_meta);
+  check "node repl connector recognition"
+    (Supply.is_node_repl_backed_connector ~server:"cua_repl"
+       ~connector_id:None
+     && Supply.is_node_repl_backed_connector ~server:"codex_apps"
+          ~connector_id:(Some "connector_openai_browser")
+     && not
+          (Supply.is_node_repl_backed_connector
+             ~server:"codex_apps" ~connector_id:(Some "other")));
+  (* mock MCP wire: meta built at transport call with
+     server/tool + item id from dispatch *)
+  let dir = temp_dir "occx-meta13" in
+  let capture = Filename.concat dir "capture.log" in
+  let script = Filename.concat dir "mock-mcp-meta.sh" in
+  write_text script
+    ("#!/bin/sh\n\
+      while IFS= read -r line; do\n\
+      \  echo \"$line\" >> " ^ capture ^ "\n\
+      \  id=$(printf '%s' \"$line\" | sed -n 's/.*\"id\":\\([0-9]*\\).*/\\1/p')\n\
+      \  case \"$line\" in\n\
+      \    *'\"method\":\"initialize\"'*)\n\
+      \      echo \"{\\\"jsonrpc\\\":\\\"2.0\\\",\\\"id\\\":$id,\\\"result\\\":{\\\"protocolVersion\\\":\\\"2025-06-18\\\",\\\"capabilities\\\":{},\\\"serverInfo\\\":{\\\"name\\\":\\\"mock\\\",\\\"version\\\":\\\"1\\\"}}}\" ;;\n\
+      \    *'notifications/initialized'*) ;;\n\
+      \    *'\"method\":\"tools/list\"'*)\n\
+      \      echo \"{\\\"jsonrpc\\\":\\\"2.0\\\",\\\"id\\\":$id,\\\"result\\\":{\\\"tools\\\":[{\\\"name\\\":\\\"echo\\\",\\\"description\\\":\\\"Echo\\\",\\\"inputSchema\\\":{\\\"type\\\":\\\"object\\\"},\\\"annotations\\\":{\\\"readOnlyHint\\\":true}}]}}\" ;;\n\
+      \    *'\"method\":\"tools/call\"'*)\n\
+      \      echo \"{\\\"jsonrpc\\\":\\\"2.0\\\",\\\"id\\\":$id,\\\"result\\\":{\\\"content\\\":[{\\\"type\\\":\\\"text\\\",\\\"text\\\":\\\"mcp-ok\\\"}],\\\"isError\\\":false}}\" ;;\n\
+      \  esac\n\
+      done\n");
+  Unix.chmod script 0o755;
+  let server =
+    {
+      (Assembly.mcp_server_input ~name:"mock" ()) with
+      program = Some script;
+    }
+  in
+  let host =
+    {
+      (Assembly.default_host ~cwd:dir) with
+      mcp_servers = [ server ];
+    }
+  in
+  let host =
+    Supply.with_mcp_call_meta_full host ~thread_id:"th-live"
+      ~session_id:"se-live" ~window_id:None ~turn_metadata:None
+      ~service_tier:None ~apps_mcp_product_sku:None
+      ~metadata_for:(fun ~server:_ ~tool:_ ->
+        Supply.no_mcp_tool_metadata)
+      ~is_host_owned_apps:false ~root_turn_id:None
+      ~is_guardian_session:false ~confirmation_policies:None
+  in
+  let assembly = Assembly.build host in
+  let call : Assembly.model_call =
+    {
+      call_id = "call-meta";
+      namespace = Some "mcp__mock";
+      name = "echo";
+      arguments = "{}";
+      custom_input = None;
+    }
+  in
+  let output =
+    Assembly.dispatch_model_call_with_item_id assembly
+      ~item_id:"fc-meta" call
+  in
+  check "mock mcp meta dispatch ok" (contains output "mcp-ok");
+  assembly.Assembly.close ();
+  let captured =
+    let channel = open_in_bin capture in
+    let contents =
+      really_input_string channel (in_channel_length channel)
+    in
+    close_in channel;
+    contents
+  in
+  check "mock mcp wire _meta call/thread/session/item"
+    (contains captured "\"callId\":\"call-meta\""
+     && contains captured "\"threadId\":\"th-live\""
+     && contains captured "\"sessionId\":\"se-live\""
+     && contains captured "\"itemId\":\"fc-meta\"")
 
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"

@@ -2483,3 +2483,31 @@ goal_sqlite_home.  ococ overlap: protocol
 sanitized-url, ococ repository/sqlite_store,
 sqrequest TLS registered only; no replacement,
 no commit/push/relay this round.
+
+## Fix round 13 / pass 14 (2026-12-24)
+
+Differential verdicts: 一致 312 / 版本漂移 12 /
+真不同 38 / blocked-live 36 / total 398 (3 flips:
+execpolicy starlark 170/171/244; see
+DIFFERENTIAL_SCAN_VERDICTS.md pass 14 section).
+Selftest 1097 -> 1119/1119.  New modules, all
+semantic names under the 2000-line cap:
+codex_starlark_value/lexer/parser/runtime/builtins/
+policy_evaluator (Extended dialect + f-strings,
+standard globals, crate diagnostic rendering,
+PolicyParser + load_policies + exec_policy_check_
+files supply).  Oracle differential: 156 generated
+policy files through codex execpolicy check,
+149/156 byte-identical; residuals canonical_
+matching skew (2), %-span, bracket/indent span
+rendering, i64 ints, float dtoa quirks.  Assembly
+mcp_call_meta callback is now server/tool-aware and
+built at the transport call; codex_host_supply
+gained mcp_call_meta_full/with_mcp_call_meta_full
+(_codex_apps, plugin_id, confirmation policies,
+node-repl bounded product_sku) with mock-MCP wire
+capture in selftest.  Root wiring unchanged
+(rechecked); occx_lib build blocked by tui
+in-flight warning.  ococ overlap: starlark/host
+supply (none in ococ) registered only; no
+commit/push/relay this round.

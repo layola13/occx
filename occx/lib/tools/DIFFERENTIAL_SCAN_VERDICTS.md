@@ -1,5 +1,97 @@
 # T5 tools differential scan verdicts (pass 1, 2026-12-23)
 
+## Fix round 13 / pass 14 (2026-12-24, T5 tools partition only)
+
+Counts after this round: 一致 312 / 版本漂移 12 /
+真不同 38 / blocked-live 36 / total 398.  Flips
+真不同 -> 一致: 3 (170 execpolicy parser builtins
+validation order, 171 example validation deferred,
+244 effect wiring starlark execpolicy).  No new
+entries.  Selftest 1097 -> 1119/1119.  No
+commit/push/relay.  Evidence: upstream source 52baeae
+(parser.rs) + oracle differential over 156 generated
+policy files through `codex execpolicy check`
+(0.164.0-alpha.9): 149/156 byte-identical
+(stdout+stderr+rc); residuals are canonical_matching
+(2 cases, oracle predates the source field -- skew,
+kept), %-format span one caret, unterminated-bracket
+and bad-indent diagnostic rendering.  Toolchain
+disappeared mid-round (service restart) and was
+restored with occx-toolchain/restore-toolchain.sh.
+occx_lib build recheck blocked by tui partition
+in-flight partial-match warning, not tools.
+
+Fixed: starlark evaluator landed as six semantic
+modules under the 2000-line cap --
+codex_starlark_value.ml (spans/AST/values/diagnostic
+rendering), codex_starlark_lexer.ml (indentation,
+raw/triple/bytes/f-strings), codex_starlark_parser.ml
+(Extended dialect: def/lambda/comprehensions/dicts/
+slices/*args/**kwargs, comparison-chain and reserved
+keyword parse errors, load rejected with the
+no-loader wording), codex_starlark_runtime.ml
+(operators, indexing/slicing, %-format restricted to
+crate conversions, string/bytes non-iterable),
+codex_starlark_builtins.ml (standard globals,
+string/list/dict methods, starlark_module argument
+binding errors), codex_starlark_policy_evaluator.ml
+(closures, deferred example validation from the
+parse-start count, PolicyParser + load_policies +
+exec_policy_check_files supply).  Builtin bodies stay
+in codex_execpolicy_body and run in upstream
+validation order; diagnostics match the crate
+(traceback frames for builtin-raised errors, codemap
+underline, did-you-mean by edit distance over static
+module scope, frame source truncated at 80 chars).
+Registered residuals: i64 integers (crate has
+arbitrary precision), float rendering shape
+(scientific at exp>=6/<=-6, %.6e mantissa trimmed;
+99999999.0-class dtoa quirks), iterator values
+materialize as lists, bad-indent/unterminated-bracket
+span rendering, unicode case tables subset.
+
+Supply (held 真不同, root-owned): (394) assembly
+mcp_call_meta callback now carries server + tool and
+the meta is built at the MCP transport call (not at
+dispatch), so codex_host_supply gained the full
+build_mcp_tool_call_request_meta shape --
+mcp_call_meta_full / with_mcp_call_meta_full:
+node-repl product_sku bounded re-insertion,
+codex_apps _codex_apps (call_id, host-owned
+root_turn_id), plugin_id, openai/confirmation_
+policies (guardian-suppressed, empty object kept),
+then thread/session/window/item ids; mock MCP wire
+capture in selftest proves _meta reaches tools/call
+with the dispatch item id.  (174) exec_policy_check_
+files is the one-call CLI supply (load_policies
+anyhow context wordings + check JSON); root dispatch
+of `execpolicy check` remains.
+
+Held: root wiring rechecked (lib/codex_tools_
+runtime.ml still dispatch_model_call text,
+request_user_input_enabled=interactive, no goal/
+meta/multi-agent/execpolicy supply consumed).
+Remaining main clusters (真不同 38): root wiring
+(15/18/21/22/23/25/50/51/99/174/388/390/391/394),
+tree-sitter (12/97/246/373/375/377/378), miniz
+(34/98/248/385), code-mode/V8 (19/20/281), image
+(31/241), EMA (341/369/372), goldens skew (37/39),
+unicode (379/381), 398 cross-partition.
+
+Root supply list (one call each): Supply.dispatch_
+function_call_output for 388/15; Supply.with_mcp_
+call_meta_full (+ metadata_for) for 394; Supply.
+with_goal_host_of_config for 391; Starlark.exec_
+policy_check_files for 174; multi_agent_host +
+feature/depth gate; web_search config; request_
+user_input exec gate (390); CLI subcommands/
+guardian/code-mode/exec-server wiring; OAuth/EMA
+effect execution.
+
+ococ overlap candidates: starlark evaluator (none in
+ococ), host supply meta (none) -- registered, not
+replaced.
+
 ## Fix round 12 / pass 13 (2026-12-24, T5 tools partition only)
 
 Counts after this round: 一致 309 / 版本漂移 12 /
@@ -1575,11 +1667,11 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 167 | execpolicy host executable resolution | 一致 | none-known | pass5: oracle resolvedProgram probe + host-executable gate selftest (/usr/bin/git resolves, /tmp/git gated) |
 | 168 | execpolicy allowed prefixes + domains compile | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 169 | execpolicy preserves managed requirements | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
-| 170 | execpolicy parser builtins validation order | 真不同 | starlark-oracle | pass7: parser builtin value validation verified; starlark oracle open |
-| 171 | execpolicy example validation deferred | 真不同 | starlark-oracle | pass7: example validation deferred order verified; starlark oracle open |
+| 170 | execpolicy parser builtins validation order | 一致 | none-known | pass14: starlark evaluator executes parser.rs builtins in upstream order; oracle execpolicy-check differential 149/156 byte-identical (canonical_matching skew kept) |
+| 171 | execpolicy example validation deferred | 一致 | none-known | pass14: pending validations run after whole-file eval from parse-start count, not_match before match, later host_executable visible; oracle differential |
 | 172 | execpolicy amend line rendering + dedupe | 一致 | none-known | pass7: amend line rendering/dedupe verified (host normalize, deny rendering, prompt-user reject, \r dedupe fixed); selftest 777/777 |
 | 173 | execpolicy sandbox migration strip | 一致 | none-known | pass7: sandbox migration strip verified (exact shape, ascii-lowercase banned match, marker v1); selftest 777/777 |
-| 174 | execpolicy check CLI JSON output | 真不同 | root-cli-dispatch | pass5: check JSON format byte-verified vs oracle + selftest; CLI subcommand dispatch root-owned |
+| 174 | execpolicy check CLI JSON output | 真不同 | root-cli-dispatch | pass14: exec_policy_check_files supply (load + match + JSON, anyhow wordings) byte-verified vs oracle; CLI subcommand dispatch root-owned |
 | 175 | blake3 empty and abc vectors | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 176 | blake3 xof long output | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 177 | blake3 keyed hash | 一致 | none-known | pass5: blake3 keyed/derive-key/XOF/incremental + multi-length vectors selftest |
@@ -1649,7 +1741,7 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 241 | effect wiring image audio codecs | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 242 | effect wiring v8 isolate | blocked-live | host-injection | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
 | 243 | effect wiring noise tunnel | blocked-live | host-injection | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
-| 244 | effect wiring starlark execpolicy | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 244 | effect wiring starlark execpolicy | 一致 | none-known | pass14: PolicyParser/load_policies/exec_policy_check_files live in codex_starlark_policy_evaluator; oracle differential + selftest 1119/1119 |
 | 245 | effect wiring plugin headers children | 一致 | - | pass13: GNU header writer (Complete metadata, longname) + ustar/GNU/pax reader executed in plugin bundle effect; longname header mode/uid/gid + size-limit chunk count registered residual |
 | 246 | tree sitter table extraction | 真不同 | table-missing | source+binary: known deviation "table-missing"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 247 | legacy fields regeneration | 一致 | oracle-skew | byte-verify: regen 295=295 missing/extra/drift empty (2026-12-23 run) |
@@ -1799,7 +1891,7 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 391 | goals root thread/store + sqlite persistence | 真不同 | root-owned | pass13: sqlite store live (round 11) + host supply constructors (with_goal_host_of_config: configured > CODEX_SQLITE_HOME env > codex_home); root must call it with thread id + codex_home |
 | 392 | HTTP standalone GET stream notifications | 一致 | none-known | pass5: GET stream held open on reader thread, SSE notification/request dispatch + reply POST; mock HTTP selftest notification received; chunked split-prefix boundary 397 |
 | 393 | https MCP TLS transport | 一致 | host-injection | pass11: openssl s_client TLS transport, strict verify, custom CA policy/wordings; selftest TLS mock MCP |
-| 394 | MCP _meta progressToken/call metadata | 真不同 | root-call-meta | pass13: progressToken + mcp_call_meta_of_session supply (callId/turn-metadata tier+sku rules/thread/session/window/item order) + dispatch item-id threading; root supplies session ids + turn metadata; codex-apps/confirmation-policy meta residual (needs server+approval metadata) |
+| 394 | MCP _meta progressToken/call metadata | 真不同 | root-call-meta | pass14: server/tool-aware callback built at transport call + with_mcp_call_meta_full (_codex_apps/plugin_id/confirmation policies/node-repl sku); root supplies session ids + metadata_for |
 | 395 | MCP structuredContent number literal preservation | 一致 | none-known | pass6: structuredContent literal harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
 | 396 | regex-lite error Display parity | 一致 | none-known | pass10: regex-lite 0.1.8 hir/parse.rs transcribed -- bare static ERR_* messages, ASCII perl/boundary/fold, no \p/set-ops/nested classes, u flag no-op, U/R allowed; 36 selftest vectors |
 | 397 | HTTP GET stream chunked split-prefix boundary | 一致 | none-known | pass6: http chunk boundary harness in selftest (550/550), upstream-source verified; decision/pure layer, root effect wiring named in header |
